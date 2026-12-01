@@ -899,7 +899,7 @@ impl AetherEngine {
                 self.surface = vec![255; (w * h * 4) as usize];
                 // Real reflow: media queries and wrap widths depend on the
                 // viewport, so relayout — not just repaint.
-                self.relayout(); self.pdf_refit(); // PDF4-FIT (SR389): re-fit after the arm (a zoom inside it re-enters Resize)
+                self.relayout(); self.pdf_refit(); if js::html::img_environment_change(&|n: &crate::dom::NodeRef| self.box_of(n).is_some_and(|(_, y, _, h)| images::lazy_should_load(y, h, self.scroll_y as f32, self.height as f32))) > 0 { self.relayout(); } // PDF4-FIT (SR389): re-fit after the arm (a zoom inside it re-enters Resize); AETHERIMGENVIRONMENTCHANGE (SR1246): the new environment re-selects (HTML react to environment changes); an upgrade asked lays out what the img keeps showing
             }
             api::events::Event::Text(text) => {
                 // Typed characters land at the caret of the focused text control (input or textarea

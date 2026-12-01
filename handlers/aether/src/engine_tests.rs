@@ -20151,13 +20151,13 @@ hello!</pre>
     }
 
     /// AETHERIMGDENSITYDPR (SR1242): a `<source media="(min-width: 1000px)">` matches the real 1600 px viewport (l) and not an
-    /// 800 px one (the img's own s); the img is block-level in its picture, so its box takes the viewport's width (armed: s both).
+    /// 800 px one (the img's own s); the picture's img keeps its own width (SR1234; merge fix in SR1246) (armed: s both).
     #[test]
     fn img_density_dpr_picture_media_viewport() {
         let (s, _, l) = img_density_dpr_w_set();
         let body = format!("<picture><source media=\"(min-width: 1000px)\" srcset=\"{l}\"><img id=\"p\" src=\"{s}\"></picture>");
-        assert_eq!(img_density_dpr_probe((1600, 600), 100, &[("s", &s), ("l", &l)], &body, &["p"]), "p:l:1600x10:20x10");
-        assert_eq!(img_density_dpr_probe((800, 600), 100, &[("s", &s), ("l", &l)], &body, &["p"]), "p:s:800x4:4x4");
+        assert_eq!(img_density_dpr_probe((1600, 600), 100, &[("s", &s), ("l", &l)], &body, &["p"]), "p:l:20x10:20x10");
+        assert_eq!(img_density_dpr_probe((800, 600), 100, &[("s", &s), ("l", &l)], &body, &["p"]), "p:s:4x4:4x4");
     }
 
     /// AETHERIMGDENSITYDPR (SR1242): ratio 1 and an 800x600 viewport read trunk's picks for every case above.
@@ -20174,7 +20174,7 @@ hello!</pre>
                 &format!("<img id=\"x\" srcset=\"{a} 1x, {b} 2x\"><img id=\"w\" srcset=\"{set}\" sizes=\"100vw\"><img id=\"g\" srcset=\"{set}\" sizes=\"50vw\"><picture><source media=\"(min-width: 1000px)\" srcset=\"{l}\"><img id=\"p\" src=\"{s}\"></picture>"),
                 &["x", "w", "g", "p"]
             ),
-            "x:a:5x5:5x5;w:m:8x4:8x4;g:s:4x4:4x4;p:s:800x4:4x4"
+            "x:a:5x5:5x5;w:m:8x4:8x4;g:s:4x4:4x4;p:s:4x4:4x4"
         );
     }
 
@@ -20252,6 +20252,238 @@ hello!</pre>
         e.render_frame();
         let (ua, ub) = (format!("http://127.0.0.1:{port}/a.png"), format!("http://127.0.0.1:{port}/b.png"));
         assert_eq!(img_density_dpr_read(&mut e, &[("a", &ua), ("b", &ub)], &["x"]), "x:b:3x2:3x2");
+    }
+
+    // ---- AETHERIMGENVIRONMENTCHANGE (LEDGER SR1246): a zoom or resize after load re-selects through the image road (named tail block) ----
+
+    type ImgEnvHits = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): a local server: each `(path, w, h, rgb)` is a PNG of that size and colour, any other
+    /// path a 404; answers the port and the hit count per path.
+    fn img_env_server(files: &[(&str, u32, u32, [u8; 3])]) -> (u16, ImgEnvHits) {
+        use std::io::{BufRead, Write};
+        let files: std::collections::HashMap<String, Vec<u8>> = files
+            .iter()
+            .map(|(p, w, h, c)| {
+                let mut out = std::io::Cursor::new(Vec::new());
+                image::RgbaImage::from_pixel(*w, *h, image::Rgba([c[0], c[1], c[2], 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+                (p.to_string(), out.into_inner())
+            })
+            .collect();
+        let files = std::sync::Arc::new(files);
+        let hits: ImgEnvHits = Default::default();
+        let counted = hits.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (files, counted) = (files.clone(), counted.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                    *counted.lock().unwrap().entry(path.clone()).or_insert(0) += 1;
+                    match files.get(&path) {
+                        Some(b) => {
+                            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
+                            let _ = c.write_all(b);
+                        }
+                        None => {
+                            let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        }
+                    }
+                });
+            }
+        });
+        (port, hits)
+    }
+
+    fn img_env_hits(hits: &ImgEnvHits, path: &str) -> usize {
+        hits.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): `body` served from `port` on an 800x600 device at zoom `zoom` (set before the load);
+    /// every img logs `id:<currentSrc file>` on `load` and `id:error` on `error`.
+    fn img_env_engine(port: u16, zoom: u32, body: &str) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.set_device_size(800, 600);
+        e.set_zoom_pct(zoom);
+        img_env_load(&mut e, port, body);
+        e
+    }
+
+    fn img_env_load(e: &mut crate::AetherEngine, port: u16, body: &str) {
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script></head><body style=\"margin:0\">{body}<script>document.querySelectorAll('img').forEach(function (i) {{ i.addEventListener('load', function () {{ L(i.id + ':' + i.currentSrc.split('/').pop()); }}); i.addEventListener('error', function () {{ L(i.id + ':error'); }}); }});</script></body></html>");
+        let url = format!("http://127.0.0.1:{port}/page");
+        crate::images::set_page(&url, Vec::new());
+        e.load_html_styled(&url, &html, &[], true);
+        e.render_frame();
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): shell frames (`tick` + `render_frame`, 4 ms apart), `each` after every frame, until
+    /// the log reads `want` or `max` frames; answers the log.
+    fn img_env_frames(e: &mut crate::AetherEngine, want: &str, max: usize, mut each: impl FnMut(&crate::AetherEngine)) -> String {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            each(e);
+            if live_loop_log(e) == want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        live_loop_log(e)
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): the painted rgb at CSS (`x`, `y`).
+    fn img_env_px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        (e.surface()[i + 2], e.surface()[i + 1], e.surface()[i])
+    }
+
+    fn img_env_eval(e: &mut crate::AetherEngine, js: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(js).unwrap().to_string()
+    }
+
+    const IMG_ENV_RED: (u8, u8, u8) = (255, 0, 0);
+    const IMG_ENV_GREEN: (u8, u8, u8) = (0, 255, 0);
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): zoom 100 -> 200 on `a 1x (40x20 red), b 2x (80x40 green)`: b is fetched once, every
+    /// frame paints a or b (never the background or a broken box), then currentSrc is b, the box stays 40x20 CSS px, one
+    /// `load` follows the swap and the upgrade record is gone (armed on the SR1242 tree: /b.png never asked, currentSrc a).
+    #[test]
+    fn img_environment_change_zoom_upgrades_2x() {
+        let (port, hits) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0]), ("/b.png", 80, 40, [0, 255, 0])]);
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, http://127.0.0.1:{port}/b.png 2x\">"));
+        assert_eq!(img_env_frames(&mut e, "x:a.png", 500, |_| {}), "x:a.png");
+        assert_eq!(img_env_px(&e, 5, 5), IMG_ENV_RED);
+        e.set_zoom_pct(200);
+        let mut seen = Vec::new();
+        assert_eq!(img_env_frames(&mut e, "x:a.png,x:b.png", 500, |e| seen.push(img_env_px(e, 5, 5))), "x:a.png,x:b.png");
+        assert!(seen.iter().all(|p| *p == IMG_ENV_RED || *p == IMG_ENV_GREEN), "every frame paints a or b: {seen:?}");
+        img_env_frames(&mut e, "-", 3, |_| {});
+        assert_eq!(img_env_px(&e, 5, 5), IMG_ENV_GREEN, "the 2x paints after the swap");
+        assert_eq!(img_env_eval(&mut e, "var i = document.getElementById('x'), r = i.getBoundingClientRect(); i.currentSrc.split('/').pop() + ':' + r.width + 'x' + r.height"), "b.png:40x20");
+        assert_eq!((img_env_hits(&hits, "/a.png"), img_env_hits(&hits, "/b.png")), (1, 1));
+        assert_eq!(crate::images::env_upgrades(), 0, "a stored upgrade leaves the record");
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): `s 400w, m 800w, l 1600w` sizes=100vw: 800 -> 1600 upgrades m to l once.
+    #[test]
+    fn img_environment_change_resize_w_upgrades() {
+        let (port, hits) = img_env_server(&[("/s.png", 40, 20, [255, 0, 0]), ("/m.png", 80, 40, [255, 0, 0]), ("/l.png", 160, 80, [0, 255, 0])]);
+        let u = |f: &str| format!("http://127.0.0.1:{port}/{f}");
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"w\" srcset=\"{} 400w, {} 800w, {} 1600w\" sizes=\"100vw\">", u("s.png"), u("m.png"), u("l.png")));
+        assert_eq!(img_env_frames(&mut e, "w:m.png", 500, |_| {}), "w:m.png");
+        e.set_device_size(1600, 600);
+        let mut seen = Vec::new();
+        assert_eq!(img_env_frames(&mut e, "w:m.png,w:l.png", 500, |e| seen.push(img_env_px(e, 5, 5))), "w:m.png,w:l.png");
+        assert!(seen.iter().all(|p| *p == IMG_ENV_RED || *p == IMG_ENV_GREEN), "every frame paints m or l: {seen:?}");
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('w').currentSrc.split('/').pop()"), "l.png");
+        assert_eq!((img_env_hits(&hits, "/s.png"), img_env_hits(&hits, "/m.png"), img_env_hits(&hits, "/l.png")), (0, 1, 1));
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): art direction switches BOTH ways: `<source media="(min-width: 1000px)">` l over the
+    /// img's s: 800 -> 1600 fetches l (s painting meanwhile), 1600 -> 800 shows the stored s at once with no request.
+    #[test]
+    fn img_environment_change_picture_media_both_ways() {
+        let (port, hits) = img_env_server(&[("/s.png", 40, 20, [255, 0, 0]), ("/l.png", 40, 20, [0, 255, 0])]);
+        let mut e = img_env_engine(port, 100, &format!("<picture><source media=\"(min-width: 1000px)\" srcset=\"http://127.0.0.1:{port}/l.png\"><img id=\"p\" src=\"http://127.0.0.1:{port}/s.png\"></picture>"));
+        assert_eq!(img_env_frames(&mut e, "p:s.png", 500, |_| {}), "p:s.png");
+        e.set_device_size(1600, 600);
+        let mut seen = Vec::new();
+        assert_eq!(img_env_frames(&mut e, "p:s.png,p:l.png", 500, |e| seen.push(img_env_px(e, 5, 5))), "p:s.png,p:l.png");
+        assert!(seen.iter().all(|p| *p == IMG_ENV_RED || *p == IMG_ENV_GREEN), "every frame paints s or l: {seen:?}");
+        e.set_device_size(800, 600);
+        img_env_frames(&mut e, "-", 30, |e| assert_eq!(img_env_px(e, 5, 5), IMG_ENV_RED, "the narrow art shows at once"));
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('p').currentSrc.split('/').pop()"), "s.png");
+        assert_eq!((img_env_hits(&hits, "/s.png"), img_env_hits(&hits, "/l.png")), (1, 1));
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): loaded at zoom 200 (b, 2x), zoom 100 keeps b: no request for a, no `load`, and a
+    /// plain selection read after the pass is the kept answer (the raw switch is cleared).
+    #[test]
+    fn img_environment_change_zoom_down_keeps_2x() {
+        let (port, hits) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0]), ("/b.png", 80, 40, [0, 255, 0])]);
+        let b = format!("http://127.0.0.1:{port}/b.png");
+        let mut e = img_env_engine(port, 200, &format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, {b} 2x\">"));
+        assert_eq!(img_env_frames(&mut e, "x:b.png", 500, |_| {}), "x:b.png");
+        let passes = crate::js::html::img_environment_passes();
+        e.set_zoom_pct(100);
+        assert_eq!(crate::js::html::img_environment_passes(), passes + 1, "the zoom ran one scan");
+        assert_eq!(crate::images::img_source_density(&dom_by_id(&e, "x"), crate::images::SELECTION_VIEWPORT), Some((b.clone(), 2.0)), "the kept answer after the pass");
+        img_env_frames(&mut e, "-", 30, |e| assert_eq!(img_env_px(e, 5, 5), IMG_ENV_GREEN));
+        assert_eq!(live_loop_log(&e), "x:b.png", "no load for a kept candidate");
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('x').currentSrc.split('/').pop()"), "b.png");
+        assert_eq!(img_env_hits(&hits, "/a.png"), 0, "a lower zoom never downgrades");
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): 60 frames with no environment change run no scan; a Resize to the same size scans at
+    /// most once (the first since load) and never again; a NEW document at the same environment gets its first scan.
+    #[test]
+    fn img_environment_change_no_change_no_pass() {
+        let (port, _) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0]), ("/b.png", 80, 40, [0, 255, 0])]);
+        let body = format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, http://127.0.0.1:{port}/b.png 2x\">");
+        let mut e = img_env_engine(port, 100, &body);
+        assert_eq!(img_env_frames(&mut e, "x:a.png", 500, |_| {}), "x:a.png");
+        let p0 = crate::js::html::img_environment_passes();
+        img_env_frames(&mut e, "-", 60, |_| {});
+        assert_eq!(crate::js::html::img_environment_passes(), p0, "no per-frame scan");
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        let p1 = crate::js::html::img_environment_passes();
+        assert!(p1 <= p0 + 1);
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        assert_eq!(crate::js::html::img_environment_passes(), p1, "the stamp: same document, same environment");
+        img_env_load(&mut e, port, &body);
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        assert_eq!(crate::js::html::img_environment_passes(), p1 + 1, "a new document scans");
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        assert_eq!(crate::js::html::img_environment_passes(), p1 + 1);
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): plain `src` imgs are never asked again by a zoom or a resize.
+    #[test]
+    fn img_environment_change_plain_src_no_requests() {
+        let (port, hits) = img_env_server(&[("/q.png", 40, 20, [255, 0, 0]), ("/r.png", 40, 20, [0, 255, 0])]);
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"q\" src=\"http://127.0.0.1:{port}/q.png\"><img id=\"r\" src=\"http://127.0.0.1:{port}/r.png\">"));
+        let loaded = img_env_frames(&mut e, "q:q.png,r:r.png", 500, |_| {});
+        assert!(loaded == "q:q.png,r:r.png" || loaded == "r:r.png,q:q.png", "both load (two fetches settle in either order): {loaded}");
+        e.set_zoom_pct(200);
+        e.set_device_size(1600, 1200);
+        img_env_frames(&mut e, "-", 30, |_| {});
+        assert_eq!(live_loop_log(&e), loaded, "no load after the environment change");
+        assert_eq!((img_env_hits(&hits, "/q.png"), img_env_hits(&hits, "/r.png")), (1, 1));
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): an upgrade whose fetch fails (404) keeps painting a, fires no `error`, and currentSrc
+    /// stays a; its record stays (the bound: one per url).
+    #[test]
+    fn img_environment_change_failed_upgrade_keeps_shown() {
+        let (port, hits) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0])]);
+        let b = format!("http://127.0.0.1:{port}/b.png");
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, {b} 2x\">"));
+        assert_eq!(img_env_frames(&mut e, "x:a.png", 500, |_| {}), "x:a.png");
+        e.set_zoom_pct(200);
+        for _ in 0..500 {
+            e.tick();
+            e.render_frame();
+            assert_eq!(img_env_px(&e, 5, 5), IMG_ENV_RED, "a keeps painting");
+            if crate::images::failed(&b) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        assert!(crate::images::failed(&b), "the 2x fetch settled failed");
+        img_env_frames(&mut e, "-", 10, |e| assert_eq!(img_env_px(e, 5, 5), IMG_ENV_RED));
+        assert_eq!(live_loop_log(&e), "x:a.png", "no error event");
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('x').currentSrc.split('/').pop()"), "a.png");
+        assert_eq!((img_env_hits(&hits, "/b.png"), crate::images::env_upgrades()), (1, 1));
     }
 }
 
