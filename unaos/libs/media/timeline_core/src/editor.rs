@@ -4294,7 +4294,7 @@ impl EditorState {
     /// style is Ok with no commit. Refused by name: no selection `NoClip`; a media reel `NoSource`.
     pub fn title_style(&mut self, style: crate::TitleStyle) -> Result<(), EditError> {
         let c = self.selected().ok_or(EditError::NoClip)?;
-        if self.timeline.source(c.src).filter(|s| s.title.is_some()).map(|s| s.title_style) == Some(style) {
+        if self.clip_title_style(c) == Some(style) { // STRIATITLESTYLEHOVER (SR9910): the one per-clip title lookup (file tail)
             return Ok(());
         }
         let tl = self.timeline.set_title_style(c.src, style)?;
@@ -5382,7 +5382,7 @@ impl EditorState {
     /// missing source) `NoSource`.
     pub fn selected_title_style(&self) -> Result<crate::TitleStyle, EditError> {
         let c = self.selected().ok_or(EditError::NoClip)?;
-        self.timeline.source(c.src).filter(|s| s.title.is_some()).map(|s| s.title_style).ok_or(EditError::NoSource)
+        self.clip_title_style(c).ok_or(EditError::NoSource) // STRIATITLESTYLEHOVER (SR9910): the one per-clip title lookup (file tail)
     }
     /// STRIATITLESTYLEFACE: a [`TITLE_STEP_WORDS`] word through [`EditorState::title_style`] (`None` for any other word).
     fn title_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -13483,5 +13483,51 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIATITLESTYLEHOVER (LEDGER SR9910): a clip's title style and the one style line (named tail block) ----
+// NLE-TITLE-STYLE-HOVER: a title clip, selected or dwelt under the pointer, names its style on the face's idle line. The
+// per-clip lookup [`EditorState::clip_title_style`] is the one `selected_title_style` and `title_style` read; the text
+// [`title_style_line`] is the one SR9077's step note and the face's reel line (`Face::clip_reel_line`) write.
+
+/// STRIATITLESTYLEHOVER: the one style line, `title style: <size> <align> <RRGGBB>` (e.g. `title style: 10 centre FFFFFF`).
+pub fn title_style_line(s: crate::TitleStyle) -> String {
+    format!("title style: {}", s.words())
+}
+
+impl EditorState {
+    /// STRIATITLESTYLEHOVER: clip `c`'s title source's style; `None` for a media reel or a missing source.
+    pub fn clip_title_style(&self, c: Clip) -> Option<crate::TitleStyle> {
+        self.timeline.source(c.src).filter(|s| s.title.is_some()).map(|s| s.title_style)
+    }
+}
+
+#[cfg(test)]
+mod striatitlestylehover_tests {
+    use super::*;
+    use crate::{Kind, TitleAlign, TitleStyle};
+
+    /// A title clip reads its style, a media clip none; the line is SR9077's note text; the selected lookup rides it.
+    #[test]
+    fn striatitlestylehover_clip_title_style() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        let mut st = EditorState::new(tl);
+        st.seek(10);
+        assert_eq!(st.add_title("Hello", 25), Ok(()));
+        let title = st.selected().expect("the title clip selected");
+        let media = st.timeline.tracks[0].clips[0];
+        assert_eq!(st.clip_title_style(title), Some(TitleStyle::DEFAULT));
+        assert_eq!(st.clip_title_style(media), None, "a media reel has no title style");
+        assert_eq!(title_style_line(TitleStyle::DEFAULT), "title style: 10 centre FFFFFF");
+        assert_eq!(title_style_line(TitleStyle { size: 15, align: TitleAlign::Left, ink: [0xFF, 0xCC, 0x00] }), "title style: 15 left FFCC00");
+        assert_eq!(st.verb("title-ink"), Some(Ok(())));
+        assert_eq!(st.selected_title_style().ok(), st.clip_title_style(title));
+        let d = st.undo_depth();
+        let now = st.clip_title_style(title).unwrap();
+        assert_eq!(st.title_style(now), Ok(()), "the same style");
+        assert_eq!(st.undo_depth(), d, "no step for the same style");
     }
 }

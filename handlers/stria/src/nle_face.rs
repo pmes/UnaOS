@@ -4531,7 +4531,7 @@ impl Face {
     pub fn clip_reel_line(&self, c: Clip) -> Option<String> {
         let s = self.pcache.summary(&self.sources, c.src); // STRIAPERFPREVIEWCACHE (SR918): read once per reel (file tail)
         let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()); let name = format!("{}{}", reel_named(&c, name), label_tag(&c)); // STRIACLIPNAME (SR9221): a named clip reads `<name> (<reel>)`; STRIACLIPLABELMORE (SR9227): a labelled clip names its label (file tail)
-        reel_words(name, s, grade_note(c.grade)) // STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity
+        reel_words(name, self.state.clip_title_style(c).map(timeline_core::editor::title_style_line).or(s), grade_note(c.grade)) // STRIATITLESTYLEHOVER (SR9910): a title clip's summary is its style line (timeline_core editor.rs tail); STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity
     }
     /// STRIASOURCEINFO (SR875): the `info` word: the selected clip's reel line as `info: <reel>: <summary>`, standing
     /// [`INFO_SECS`] (a new `info` restarts it). Refused on the message line: nothing selected `info: no such clip`
@@ -10472,7 +10472,7 @@ impl Face {
             return;
         }
         if let Ok(s) = self.state.selected_title_style() {
-            self.note = Some(format!("title style: {}", s.words()));
+            self.note = Some(timeline_core::editor::title_style_line(s)); // STRIATITLESTYLEHOVER (SR9910): the one style line (timeline_core editor.rs tail)
         }
     }
 }
