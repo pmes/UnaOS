@@ -1428,7 +1428,7 @@ fn offset_parent_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 /// AETHERSTYLE3B (SR115): `scrollTop` / `scrollLeft` read the element's scroll offset of the last frame.
 fn scroll_pos_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    let (x, y) = if is_page_root(el) { page(|p| (p.scroll.0 as f32, p.scroll.1 as f32)) } else { crate::layout::element_scroll_offset(NodeId(el)) }; // AETHERWINDOWSCROLLAPPLY (SR1177): the root reads the viewport
+    let (x, y) = if is_page_root(el) { page(|p| (p.scroll.0 as f32, p.scroll.1 as f32)) } else { element_scroll_now(el) }; // AETHERWINDOWSCROLLAPPLY (SR1177): the root reads the viewport; AETHERAUDITJSSMALLFIXES (SR1263): an element reads its queued request
     Ok(num(if callee_str(vm, ctx) == "scrollTop" { y } else { x } as f64))
 }
 
@@ -1471,7 +1471,7 @@ fn scroll_to(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         y = Some(vm.to_number(&arg(vm, ctx, 1))? as f32);
     }
     if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), by); return Ok(Value::Undefined); } if by { // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
-        let (cx, cy) = crate::layout::element_scroll_offset(NodeId(el));
+        let (cx, cy) = element_scroll_now(el); // AETHERAUDITJSSMALLFIXES (SR1263): two scrollBy in one task add up
         x = x.map(|d| cx + d);
         y = y.map(|d| cy + d);
     }
@@ -4038,4 +4038,24 @@ pub(crate) fn style_om_overlay(root: &crate::dom::NodeRef) -> impl FnMut((usize,
 #[cfg(test)]
 pub(crate) fn style_om_rules() -> u64 {
     STYLE_OM_RULES.with(|c| c.get())
+}
+
+// ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): an element scroller reads back the position a script asked for in the same task (named tail block) ----
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): `el`'s scroll offset as script sees it: a queued instant request (`scrollTop =`, `scrollTo`,
+/// `scrollBy`) clamped and snapped by the frame's own `scroll_target` over the last layout, as browsers answer after a
+/// forced layout; with no request, or a smooth one, the frame's offset (mid-flight, the animated value). The apply, the
+/// paint and the `scroll` event stay on the frame.
+fn element_scroll_now(el: usize) -> (f32, f32) {
+    let cur = crate::layout::element_scroll_offset(NodeId(el));
+    let Some((x, y, b)) = crate::layout::pending_element_scroll(NodeId(el)) else { return cur };
+    with_layout(|f| {
+        let Some(tid) = f.tree.node_map.iter().find(|(_, n)| n.id() == NodeId(el) && n.is_element()).map(|(t, _)| *t) else { return cur };
+        let smooth = match b {
+            crate::layout::ScrollBehavior::Smooth => true,
+            crate::layout::ScrollBehavior::Instant => false,
+            crate::layout::ScrollBehavior::Auto => layout_core::scroll::smooth_behavior(&f.tree, tid),
+        };
+        if smooth { cur } else { layout_core::scroll::scroll_target(&f.tree, tid, x.unwrap_or(cur.0), y.unwrap_or(cur.1)) }
+    })
 }

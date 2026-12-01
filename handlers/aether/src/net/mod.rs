@@ -96,7 +96,7 @@ pub fn set_cookie(url: &str, cookie_str: &str) {
 /// own thread, off the tokio runtime). Pre-wired to the shared jar so those
 /// requests carry — and record — the same cookies as the page load.
 pub fn blocking_client_builder() -> http::blocking::ClientBuilder {
-    http::blocking::ClientBuilder::new().user_agent("UnaOS Aether/0.1.0").cookie_jar(cookie_jar()).cache(http_cache())
+    http::blocking::ClientBuilder::new().user_agent(crate::js::window::USER_AGENT).cookie_jar(cookie_jar()).cache(http_cache())
 }
 
 /// One shared HTTP client: connection pooling (keep-alive connection threads)
@@ -106,7 +106,7 @@ fn client() -> &'static Client {
     static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
     CLIENT.get_or_init(|| {
         Client::builder()
-            .user_agent("UnaOS Aether/0.1.0")
+            .user_agent(crate::js::window::USER_AGENT)
             .cookie_jar(cookie_jar())
             .cache(http_cache())
             .build()

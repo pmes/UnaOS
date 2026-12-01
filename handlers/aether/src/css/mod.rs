@@ -1203,7 +1203,7 @@ fn restyle_plan(
                 a.iter().filter(|x| !b.contains(*x)).chain(b.iter().filter(|x| !a.contains(*x))).copied().collect()
             }
             // Custom element definitions change without a recorded DOM change.
-            S::Defined => return None,
+            S::Defined => return None, S::Valid | S::Invalid | S::InRange | S::OutOfRange => return None, // AETHERAUDITJSSMALLFIXES (SR1263): validity flips with a value, a custom error or a descendant control (a form / fieldset) and no recorded change names it: a sheet that USES a validity state cascades whole (this loop walks only the states the sheets use)
             // AETHERTOP (SR146): the top layer changes without a recorded DOM change (a popover shown, a modal
             // dialog opened, the fullscreen element set): its generation says whether anything could have flipped.
             S::PopoverOpen | S::Modal | S::Fullscreen if prev.toplayer_gen != crate::js::toplayer::generation() => return None,

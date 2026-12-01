@@ -554,7 +554,7 @@ pub fn set_control_value(node: &NodeRef, value: String) {
         if is_page_node(p, node) {
             p.values.insert(node.id().0, value); cssom::reset(); // AETHERDIRAUTOINPUTVALUE (SR1199): a keystroke drops the per-version layout snapshot (getComputedStyle direction)
         }
-    });
+    }); if page(|p| is_page_node(p, node)) { touch(); crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: node.id().0, name: "value".into(), old: None, new: None }); } // AETHERAUDITJSSMALLFIXES (SR1263): a keystroke takes the road a script value write takes (controls.rs store_value): the restyle reaches `:placeholder-shown` / `[value]` scoped, a validity state whole
 }
 
 // ---------------------------------------------------------------------------------------------------
