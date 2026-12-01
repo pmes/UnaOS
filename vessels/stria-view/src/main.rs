@@ -10241,3 +10241,37 @@ mod striaspliteverytcwitness_tests {
         assert_eq!(face.state.undo_depth(), depth);
     }
 }
+
+// ---- STRIAMARKERSNOTEWIT (LEDGER SR10133): the markers note is the witness's note (named tail block) ----
+// SR9342's `markers` word places `EditorState::markers_note` on the face note (`Face::markers_verb`), never on
+// `last_error`: through `--do markers` the line is the witness's `"note"` field (`note_json`) and `"errors"` stays empty.
+#[cfg(test)]
+mod striamarkersnotewit_tests {
+    use super::*;
+
+    /// synth_fixture (25 fps): `markers` on a fresh face notes `markers: none`; with `mark` at 5 and 20 the playhead at
+    /// 12 / 20 / 0 notes the count and the nearest markers (hand-worked through `markers_note`); no error, no undo step.
+    #[test]
+    fn striamarkersnotewit_witness_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "markers"), Vec::<String>::new());
+        assert_eq!(note_json(&face), r#","note":"markers: none""#);
+        face.state.seek(5);
+        assert_eq!(drive(&mut face, "mark"), Vec::<String>::new());
+        face.state.seek(20);
+        assert_eq!(drive(&mut face, "mark"), Vec::<String>::new());
+        let depth = face.state.undo_depth();
+        face.state.seek(12);
+        assert_eq!(drive(&mut face, "markers"), Vec::<String>::new());
+        assert_eq!(note_json(&face), r#","note":"markers: 2, previous 00:00:00:05, next 00:00:00:20""#);
+        face.state.seek(20);
+        assert_eq!(drive(&mut face, "markers"), Vec::<String>::new());
+        assert_eq!(note_json(&face), r#","note":"markers: 2, previous 00:00:00:05""#);
+        face.state.seek(0);
+        assert_eq!(drive(&mut face, "markers"), Vec::<String>::new());
+        assert_eq!(note_json(&face), r#","note":"markers: 2, next 00:00:00:05""#);
+        assert_eq!(face.state.undo_depth(), depth, "the markers word adds no undo step");
+        println!("striamarkersnotewit witness: --do markers -> {}", note_json(&face));
+    }
+}
