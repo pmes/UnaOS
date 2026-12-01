@@ -28970,7 +28970,7 @@ fn striaexportagainsources_reload_since_is_named() {
     let _ = striaproxywatch_reload(&mut face, "A");
     face.last_error = None;
     assert!(face.verb("export-again as-exported"));
-    assert_eq!(face.last_error.take().as_deref(), Some("A reloaded since that export (the replay renders the current media)"));
+    assert_eq!(face.last_error.take().as_deref(), Some("A reloaded or relinked since that export (the replay renders the current media)"));
     assert_eq!(face.wait_exports(), 1);
     let line = face.last_error.take().expect("the replay's result line");
     assert!(line.ends_with(&format!(" -> {}", out.display())), "started after the reload: no clause: {line}");
@@ -29022,4 +29022,71 @@ fn striaexportagainsources_usage_no_clause() {
     assert!(!face.exporting());
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaexportagainsources: usage after a reload, no clause");
+}
+
+// ---- STRIAEXPORTAGAINRELINK (LEDGER SR9912): export-again as-exported also names the range's sequence reels relinked since that export (named tail block) ----
+// The kept snapshot's `seq_path` against the live model's: a sequence reel relinked (or redone) since that export is named
+// on the message row; one undone back to the exported pattern is not. Written, not run here.
+
+/// Two 4x4 three-frame sequences (A 7..=9, B 1..=3) and a face whose reel `SEQ` opened at A: (face, export dir, A, B).
+fn striaexportagainrelink_face(name: &str) -> (Face, std::path::PathBuf, String, String) {
+    let a = striaimportimagesequence_dir(&format!("again-relink-{name}-a"), 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir(&format!("again-relink-{name}-b"), 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (face, path) = striaseqrelinkundo_doc_face(&format!("again-relink-{name}"), &a, None);
+    let out = path.parent().unwrap().join("export");
+    (face, out, a, b)
+}
+
+/// An export at A, then `seq-relink SEQ <B>`: `as-exported` starts and names SEQ; the replay adds no undo step.
+#[test]
+fn striaexportagainrelink_seq_relink_is_named() {
+    let (mut face, out, _, b) = striaexportagainrelink_face("named");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert_eq!(face.last_error, None);
+    let depth = face.state.undo_depth();
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take().as_deref(), Some("SEQ reloaded or relinked since that export (the replay renders the current media)"));
+    assert_eq!(face.wait_exports(), 1);
+    assert_eq!(face.state.undo_depth(), depth, "the replay is a view word");
+    let _ = std::fs::remove_dir_all(&out);
+    println!("striaexportagainrelink: export at A, seq-relink B -> SEQ named");
+}
+
+/// An export at A, a relink to B undone back to A: the same files reopened, `as-exported` says nothing of SEQ.
+#[test]
+fn striaexportagainrelink_undo_back_is_silent() {
+    let (mut face, out, _, b) = striaexportagainrelink_face("undo");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error, None, "the old files open");
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take(), None, "the pattern is the exported one");
+    assert_eq!(face.wait_exports(), 1);
+    let _ = std::fs::remove_dir_all(&out);
+    println!("striaexportagainrelink: relink B undone to A -> silent");
+}
+
+/// A relink to B undone to A, an export at A, then redo to B: `as-exported` names SEQ.
+#[test]
+fn striaexportagainrelink_redo_is_named() {
+    let (mut face, out, a, b) = striaexportagainrelink_face("redo");
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some(a.as_str()));
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    assert!(face.verb("redo"));
+    assert_eq!(face.last_error, None, "the new files open");
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take().as_deref(), Some("SEQ reloaded or relinked since that export (the replay renders the current media)"));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = std::fs::remove_dir_all(&out);
+    println!("striaexportagainrelink: export at A, redo to B -> SEQ named");
 }

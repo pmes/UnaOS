@@ -20117,7 +20117,7 @@ impl Face {
 // the range is re-read off the snapshot's own marks / markers (the range as exported), an idle face starts over the
 // snapshot and a running job queues it (`export_or_queue`'s `ExportRequest.timeline` clone is then the snapshot). The live
 // timeline is swapped back on every road out of the replay. Bare `export-again` is unchanged (the live timeline). A view
-// word: no commit, no undo step, no dirty document. Face thread only, no lock. The replay reads the live `sources` (named by SR9900 when reloaded).
+// word: no commit, no undo step, no dirty document. Face thread only, no lock. The replay reads the live `sources` (named by SR9900 when reloaded, by SR9912 when relinked).
 // Owed: none (NLE-EXPORT-AGAIN-SNAPSHOT-SOURCES BUILT by SR9900, file tail).
 
 /// STRIAEXPORTAGAINSNAPSHOT (SR9887): the one argument `export-again` takes: replay the timeline the last export rendered.
@@ -20155,7 +20155,7 @@ impl Face {
             return Some(true);
         };
         let word = format!("export-again {AGAIN_AS_EXPORTED}");
-        let stale = self.stale_reels(a.sgen, a.used.as_deref()); // STRIAEXPORTAGAINSOURCES (SR9900): the range's reels reloaded since that export (file tail)
+        let stale = self.again_stale_reels(&tl, a.sgen, a.used.as_deref()); // STRIAEXPORTAGAINRELINK (SR9912): and those relinked since (file tail); STRIAEXPORTAGAINSOURCES (SR9900): the range's reels reloaded since that export (file tail)
         let before = (self.export.is_some(), self.export_queue.len()); // STRIAEXPORTAGAINSOURCES (SR9900): whether the replay takes (file tail)
         std::mem::swap(&mut self.state.timeline, &mut tl);
         let taken = self.replay_export(&word, a);
@@ -20171,14 +20171,14 @@ impl Face {
 // `Arc<Sources>` through `Arc::get_mut`, refused while another clone lives, so no old media survives a reload, and keeping
 // the job's Arc in `ExportAgain` would block every later reload, relink and import. So the replay is true about its media
 // instead: `ExportAgain` keeps the job's `sgen` and `used`, and `export-again as-exported` names on the message row the
-// range's reels reloaded since that export (`AGAIN_AS_EXPORTED_STALE`), through SR9116's one staleness test lifted by a move
+// range's reels reloaded or relinked since that export (`AGAIN_AS_EXPORTED_STALE`), through SR9116's one staleness test lifted by a move
 // into the pure `stale_reels` (`export_stale` calls it and keeps its own text and its `watch_seen.export`). Only when the
 // replay took (started or queued); a refusal carries no clause. The replay still runs, over the current media. Face thread
-// only, no lock. Owed: NLE-EXPORT-AGAIN-SNAPSHOT-RELINK (`seq_relink` / `seq_follow` change a sequence reel's media in place
-// without moving `sources_gen`, so a reel relinked since that export is replayed unnamed).
+// only, no lock. Owed: none (NLE-EXPORT-AGAIN-SNAPSHOT-RELINK BUILT by SR9912: a relinked sequence reel named by the
+// kept snapshot against the live model, file tail).
 
 /// STRIAEXPORTAGAINSOURCES (SR9900): the clause after the reels an `export-again as-exported` replay renders with new media.
-const AGAIN_AS_EXPORTED_STALE: &str = "reloaded since that export (the replay renders the current media)";
+const AGAIN_AS_EXPORTED_STALE: &str = "reloaded or relinked since that export (the replay renders the current media)";
 
 impl Face {
     /// STRIAEXPORTAGAINSOURCES (SR9900): the reels (by name) a job cloned at `sgen` would read that reloaded later, `used`
@@ -20190,7 +20190,7 @@ impl Face {
             .map(|(s, _)| self.state.timeline.source(*s).map(|x| x.reel.clone()).unwrap_or_else(|| format!("{s:?}")))
             .collect()
     }
-    /// STRIAEXPORTAGAINSOURCES (SR9900): append `<reels> reloaded since that export (...)` to the message row when the replay
+    /// STRIAEXPORTAGAINSOURCES (SR9900): append `<reels> reloaded or relinked since that export (...)` to the message row when the replay
     /// took (`before`, the running job and queue length before it, changed) and a reel of its range reloaded since.
     fn again_stale_note(&mut self, stale: &[String], before: (bool, usize)) {
         if stale.is_empty() || (self.export.is_some(), self.export_queue.len()) == before {
@@ -20201,5 +20201,40 @@ impl Face {
             Some(l) => format!("{l}; {clause}"),
             None => clause,
         });
+    }
+}
+
+// ---- STRIAEXPORTAGAINRELINK (LEDGER SR9912): export-again as-exported also names the range's sequence reels relinked since that export (named tail block) ----
+// SR9900 owed NLE-EXPORT-AGAIN-SNAPSHOT-RELINK: `seq_import`, `seq_relink` and `seq_follow` reopen a sequence reel's media
+// in place without moving `sources_gen` or `reloaded`, so `stale_reels` never named a reel relinked since that export.
+// Recording them the way a reload is recorded would wake `proxy_stale`, `scan_see` / `loudness_stale`, `drain_bg`,
+// `cache_sweep` and `export_stale` beyond naming, so the fact is read where it already lives: the kept snapshot
+// (`ExportAgain.timeline`) holds each reel's `seq_path`, and every sequence media change moves the live model's `seq_path`
+// (`set_seq_path`, the undo / redo model) or its `reel` (an id re-used after an undone import). `relinked_reels` compares
+// the two; `again_stale_reels` joins its names after `stale_reels`'s, each once. A relink undone back to the same pattern
+// reopens the same files: silent. No generation moves; `stale_reels` and `export_stale` are untouched. Face thread only,
+// no lock. Owed: NLE-SEQ-LEASE-REFUSAL.
+
+impl Face {
+    /// STRIAEXPORTAGAINRELINK (SR9912): the reels (by their live name) of `snap` in `used` (`None`: every reel) whose live
+    /// source has another sequence pattern or another reel name than the snapshot's. Pure.
+    fn relinked_reels(&self, snap: &Timeline, used: Option<&[timeline_core::SourceId]>) -> Vec<String> {
+        snap.sources
+            .iter()
+            .filter(|s| used.is_none_or(|u| u.contains(&s.id)))
+            .filter_map(|s| self.state.timeline.source(s.id).filter(|x| x.seq_path != s.seq_path || x.reel != s.reel))
+            .map(|x| x.reel.clone())
+            .collect()
+    }
+    /// STRIAEXPORTAGAINRELINK (SR9912): the range's reels reloaded since `sgen` ([`Face::stale_reels`]), then those relinked
+    /// since `snap` ([`Face::relinked_reels`]) not already named.
+    fn again_stale_reels(&self, snap: &Timeline, sgen: u64, used: Option<&[timeline_core::SourceId]>) -> Vec<String> {
+        let mut reels = self.stale_reels(sgen, used);
+        for r in self.relinked_reels(snap, used) {
+            if !reels.contains(&r) {
+                reels.push(r);
+            }
+        }
+        reels
     }
 }
