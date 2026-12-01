@@ -8073,7 +8073,7 @@ pub fn key_grab(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> O
     let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
     let mut best: Option<(f64, i64)> = None;
     for (kt, pct) in clip.opacity_keys.iter() {
-        let t = clip.at + (kt - clip.src_in);
+        let t = clip.key_at(kt); // STRIAOPACITYRATEFOLD (SR9972): the tick that shows the point, where it paints
         if !clip.covers(t) {
             continue;
         }
@@ -8140,7 +8140,7 @@ impl Drag {
         let base = if existing { c.opacity_keys.without(s0).ok_or(EditError::OpacityKey)? } else { c.opacity_keys };
         let lo = base.iter().map(|p| p.0).filter(|&t| t < s0).max().map_or(c.src_in, |t| (t + 1).max(c.src_in));
         let hi = base.iter().map(|p| p.0).filter(|&t| t > s0).min().map_or(c.src_out - 1, |t| (t - 1).min(c.src_out - 1));
-        let s1 = (s0 + self.delta).max(lo).min(hi);
+        let s1 = c.key_tick(c.key_at(s0) + self.delta).max(lo).min(hi); // STRIAOPACITYRATEFOLD (SR9972): the drag moves the point on the timeline, at the clip's rate and direction
         let pct = if dy == 0 { pct } else { self.snap_opacity_pct(y0, y1, &base, s0, pct) }; Ok((base.with(s1, pct).ok_or(EditError::OpacityKey)?, s1, pct)) // STRIAOPACITYDRAGDEL (SR9138): the percent snap (file tail)
     }
     /// STRIAOPACITYDRAGPT (SR9113): the opacity point drag's ONE commit: the clip `(track, idx)` selected, then
@@ -8502,7 +8502,7 @@ impl Drag {
         let l = self.layout;
         let Some(c) = st.timeline.tracks.get(self.track).and_then(|t| t.clips.get(self.idx)) else { return };
         let Some((s0, _)) = key_grab(&l, self.track, c, self.origin.0, self.origin.1) else { return };
-        let e = c.at + (s0 - c.src_in);
+        let e = c.key_at(s0); // STRIAOPACITYRATEFOLD (SR9972): the grabbed point's painted tick
         let ex = l.x_of(e) as f64 + (x - self.origin.0);
         if let Some(t) = snap_to(&l, &[st.playhead], ex) {
             self.delta = t - e;
@@ -8718,7 +8718,7 @@ impl Drag {
         }
         let (_, s, p) = self.opacity_key_landing(st).ok()?;
         let c = st.timeline.tracks.get(self.track)?.clips.get(self.idx)?;
-        Some(alloc::format!("opacity key: {p} % at {}", fmt(c.at + (s - c.src_in))))
+        Some(alloc::format!("opacity key: {p} % at {}", fmt(c.key_at(s)))) // STRIAOPACITYRATEFOLD (SR9972): the landed point's painted tick
     }
 }
 
@@ -10944,5 +10944,44 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+// ---- STRIAOPACITYRATEFOLD (LEDGER SR9972): the opacity point drag on a rated clip (named tail block) ----
+// The drag's four point ticks (`key_grab`, `opacity_key_landing`, `snap_opacity_key`, `opacity_key_note`) read
+// `Clip::key_at` / `Clip::key_tick`, so a press on the painted square of a rated or reversed clip grabs it and a drag moves
+// it on the timeline at the clip's rate and direction. At 1x forward every tick is the old one.
+
+#[cfg(test)]
+mod striaopacityratefold_tests {
+    use super::*;
+    use crate::{Clip, OpacityKeys};
+
+    /// 2x A 0..20 at 0 (ticks 0..10) with points (4, 20 %) and (16, 80 %): the 20 % point paints at `key_at(4)` = 2, a press
+    /// there grabs it (the 1x rule read tick 4 and found no point at source 2), and a drag of +1 tick lands on source
+    /// `key_tick(3)` = 6, the note naming tick 3 (hand-worked; written, not run).
+    #[test]
+    fn striaopacityratefold_grab_and_drag_at_2x() {
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        let c = Clip::new(crate::SourceId(0), 0, 20, 0).with_opacity_keys(k).at_rate(0x2_0000);
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![c];
+        let mut s = EditorState::new(tl);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((c.end(), c.key_at(4), c.key_at(16)), (10, 2, 8));
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        let (x, y) = (l.x_of(2) as f64 + 0.5, key_y(y0, y1, 20) as f64 + 0.5);
+        assert_eq!(key_grab(&l, 0, &c, x, y), Some((4, true)), "the painted square grabs its point");
+        let mut d = Drag::begin_opacity_key(&s, l, x, y).unwrap();
+        d.update(&s, x + l.zoom as f64, y);
+        assert_eq!(d.delta, 1);
+        let (keys, s1, p) = d.opacity_key_landing(&s).unwrap();
+        assert_eq!((s1, p), (6, 20), "one timeline tick at 2x is two source ticks");
+        assert_eq!(keys.iter().collect::<alloc::vec::Vec<_>>(), alloc::vec![(6, 20), (16, 80)]);
+        assert_eq!(d.opacity_key_note(&s, &note_ticks).as_deref(), Some(alloc::format!("opacity key: 20 % at {}", note_ticks(3)).as_str()));
+        d.finish(&mut s).unwrap();
+        assert_eq!(s.undo_depth(), 1, "ONE undo step");
     }
 }
