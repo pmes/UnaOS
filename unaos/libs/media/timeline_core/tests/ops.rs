@@ -9209,3 +9209,81 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIARAZORALLLOCK (LEDGER SR9820): the razor words skip locked tracks (named tail block) ----
+
+/// SR9205's base with A1 locked: `split-all` at 12 cuts V1 alone in ONE undo step, A1 keeps its three clips, the
+/// skipped count is 1; both locked refuses `Locked` with nothing changed and no undo step; nothing locked counts 0.
+#[test]
+fn striarazoralllock_split_all_skips_locked() {
+    use timeline_core::editor::EditorState;
+    let base = striarazorall_base();
+    let tl = base.set_track_lock(1, true).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.seek(12);
+    assert_eq!(st.razor_locked("split-all"), 1);
+    assert_eq!(st.verb("split-all"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips.len(), st.timeline.tracks[1].clips.len(), st.undo_depth()), (4, 3, 1));
+    assert_eq!(st.timeline.tracks[1].clips, tl.tracks[1].clips, "the locked track untouched");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 2)), vec![(0, 2)]));
+    let mut st = EditorState::new(base.clone());
+    st.seek(12);
+    assert_eq!(st.razor_locked("split-all"), 0);
+    assert_eq!(st.razor_locked("split"), 0, "any other word counts nothing");
+    println!("striarazoralllock: split-all with A1 locked -> V1 cut, 1 locked track skipped");
+}
+
+/// `split-sel` with (0,1) and (1,1) selected and A1 locked cuts V1 alone; with only (1,1) selected it refuses `Locked`
+/// and nothing moves.
+#[test]
+fn striarazoralllock_split_sel_skips_locked() {
+    use timeline_core::editor::EditorState;
+    let tl = striarazorall_base().set_track_lock(1, true).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.seek(12);
+    st.select_many(&[(0, 1), (1, 1)], false);
+    assert_eq!(st.razor_locked("split-sel"), 1);
+    assert_eq!(st.verb("split-sel"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips.len(), st.timeline.tracks[1].clips.len(), st.undo_depth()), (4, 3, 1));
+    let mut st = EditorState::new(tl.clone());
+    st.seek(12);
+    st.select(1, 1).unwrap();
+    assert_eq!(st.verb("split-sel"), Some(Err(EditError::Locked)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    println!("striarazoralllock: split-sel skips the pick on the locked A1");
+}
+
+/// Marks (12, 28) with V1 locked: `split-marks` cuts A1 alone at both marks (5 clips), V1 keeps 3, one undo step, the
+/// count is 1 (the track once, though both marks span it).
+#[test]
+fn striarazoralllock_split_marks_skips_locked() {
+    use timeline_core::editor::EditorState;
+    let tl = striarazorall_base().set_marks((Some(12), Some(28))).unwrap().set_track_lock(0, true).unwrap();
+    assert_eq!(tl.split_marks().unwrap(), tl.split_many(&[1], 12).unwrap().split_many(&[1], 28).unwrap());
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.razor_locked("split-marks"), 1);
+    assert_eq!(st.verb("split-marks"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips.len(), st.timeline.tracks[1].clips.len(), st.undo_depth()), (3, 5, 1));
+    assert_eq!(st.timeline.tracks[0].clips, tl.tracks[0].clips);
+    println!("striarazoralllock: split-marks with V1 locked -> A1 cut at both marks");
+}
+
+/// Every track locked: each razor word refuses `Locked` (the guard's outcome before SR9820), the timeline, the undo
+/// depth and the selection unchanged; `split-marks` no longer selects after a refused cut (its `commit(tl)?`).
+#[test]
+fn striarazoralllock_all_locked_refused() {
+    use timeline_core::editor::EditorState;
+    let tl = striarazorall_base().set_marks((Some(12), Some(28))).unwrap().set_track_lock(0, true).unwrap().set_track_lock(1, true).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.seek(12);
+    st.select_many(&[(0, 1), (1, 1)], false);
+    let set = st.set.clone();
+    for w in ["split-all", "split-sel", "split-marks"] {
+        assert_eq!(st.razor_locked(w), 2, "{w}");
+        assert_eq!(st.verb(w), Some(Err(EditError::Locked)), "{w}");
+        assert_eq!((st.undo_depth(), &st.timeline, &st.set), (0, &tl, &set), "{w}");
+    }
+    let mut st = EditorState::new(striarazorall_base());
+    st.seek(22);
+    assert_eq!(st.verb("split-all"), Some(Err(EditError::NoClip)), "nothing locked: NoClip as before");
+    println!("striarazoralllock: every track locked -> Locked, unchanged");
+}

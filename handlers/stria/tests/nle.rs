@@ -28816,3 +28816,39 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIARAZORALLLOCK (LEDGER SR9820): the razor words' skipped locked tracks on the face note (named tail block) ----
+
+/// synth_fixture (V1 and A1 alike) at 12: A1 locked -> `split-all: 1 clip split, 1 locked track skipped`; both locked ->
+/// the message `split-all: 2 locked tracks under the playhead, nothing else to cut`, nothing changed; marks set and both
+/// locked -> `split-marks: 2 locked tracks under the in or out mark, nothing else to cut`; unlocked, the parent's note.
+#[test]
+fn striarazoralllock_face_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let one = tl.set_track_lock(1, true).unwrap();
+    let mut face = Face::new(EditorState::new(one), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("split-all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-all: 1 clip split, 1 locked track skipped")));
+
+    let (tl, src) = synth_fixture();
+    let both = tl.set_track_lock(0, true).unwrap().set_track_lock(1, true).unwrap();
+    let mut face = Face::new(EditorState::new(both.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("split-all"));
+    assert_eq!(face.last_error.take().as_deref(), Some("split-all: 2 locked tracks under the playhead, nothing else to cut"));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &both));
+
+    let (tl, src) = synth_fixture();
+    let marked = tl.set_marks((Some(12), Some(28))).unwrap().set_track_lock(0, true).unwrap().set_track_lock(1, true).unwrap();
+    let mut face = Face::new(EditorState::new(marked), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("split-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("split-marks: 2 locked tracks under the in or out mark, nothing else to cut"));
+
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("split-all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-all: 2 clips split")), "unlocked: the parent's note");
+    println!("striarazoralllock: A1 locked -> split-all: 1 clip split, 1 locked track skipped");
+}

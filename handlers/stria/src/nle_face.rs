@@ -18956,17 +18956,17 @@ impl Face {
         if !matches!(v, "split-all" | "split-sel" | "split-marks") {
             return None;
         }
-        let n0: usize = self.state.timeline.tracks.iter().map(|t| t.clips.len()).sum(); // STRIASPLITMARKSNOTE (SR9493): the clip total before the word
+        let n0: usize = self.state.timeline.tracks.iter().map(|t| t.clips.len()).sum(); let k = self.state.razor_locked(v); // STRIASPLITMARKSNOTE (SR9493): the clip total before the word; STRIARAZORALLLOCK (SR9820): the locked tracks the word skips (file tail)
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
                 let n = if v == "split-marks" { self.state.timeline.tracks.iter().map(|t| t.clips.len()).sum::<usize>() - n0 } else { self.state.set.len() }; // STRIASPLITMARKSNOTE (SR9493): split-marks counts its cuts
                 self.last_error = None;
-                self.note = Some(format!("{v}: {n} clip{} split", if n == 1 { "" } else { "s" }));
+                self.note = Some(format!("{v}: {n} clip{} split{}", if n == 1 { "" } else { "s" }, razor_skip_note(k))); // STRIARAZORALLLOCK (SR9820): `, <k> locked track(s) skipped`, nothing at 0 (file tail)
             }
             Err(EditError::NoClip) => {
                 self.last_error = Some(match v { "split-all" => "split-all: no clip under the playhead", "split-sel" => "split-sel: no selected clip under the playhead", _ => "split-marks: no clip under the in or out mark" }.to_string()); // STRIASPLITMARKSNOTE (SR9493): the third word
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.last_error = Some(razor_locked_text(v, e, k)), // STRIARAZORALLLOCK (SR9820): every track to cut locked names the count, else `<word>: <e>` (file tail)
         }
         Some(true)
     }
@@ -20111,4 +20111,24 @@ impl Face {
         }
         Some(true)
     }
+}
+// ---- STRIARAZORALLLOCK (LEDGER SR9820): the razor words' skipped locked tracks on the note (named tail block) ----
+// NLE-RAZOR-ALL-LOCK. timeline_core's razor words skip a locked track (`EditorState::razor_locked` counts them, read
+// before the word). An accepted cut's note gains `, 1 locked track skipped` / `, <k> locked tracks skipped` (nothing
+// when none was skipped: the parent's note byte-identical). When every track the word would cut is locked the word is
+// refused `EditError::Locked` and the message line names the count and the place: `split-all: 2 locked tracks under the
+// playhead, nothing else to cut` (`split-sel` the same place, `split-marks` `under the in or out mark`).
+
+/// STRIARAZORALLLOCK: the note's tail for `k` skipped locked tracks (empty at 0).
+fn razor_skip_note(k: usize) -> String {
+    if k == 0 { String::new() } else { format!(", {k} locked track{} skipped", if k == 1 { "" } else { "s" }) }
+}
+
+/// STRIARAZORALLLOCK: the message for razor word `v` refused `e` with `k` locked tracks skipped.
+fn razor_locked_text(v: &str, e: EditError, k: usize) -> String {
+    if e != EditError::Locked || k == 0 {
+        return format!("{v}: {e}");
+    }
+    let place = if v == "split-marks" { "the in or out mark" } else { "the playhead" };
+    format!("{v}: {k} locked track{} under {place}, nothing else to cut", if k == 1 { "" } else { "s" })
 }

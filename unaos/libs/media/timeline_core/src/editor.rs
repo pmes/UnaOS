@@ -7244,14 +7244,14 @@ impl EditorState {
     }
     /// Cut every track at the playhead (`split-all`).
     pub fn split_all(&mut self) -> Result<(), EditError> {
-        let tracks: Vec<usize> = (0..self.timeline.tracks.len()).filter(|&k| self.razor_under(k).is_some()).collect();
-        self.split_tracks(&tracks)
+        let tracks: Vec<usize> = (0..self.timeline.tracks.len()).filter(|&k| self.razor_under(k).is_some() && !self.timeline.tracks[k].locked).collect(); // STRIARAZORALLLOCK (SR9820): a locked track is skipped (file tail)
+        self.split_tracks(&tracks).map_err(|e| self.razor_locked_err(e, "split-all")) // STRIARAZORALLLOCK (SR9820): nothing left but locked tracks refuses `Locked` (file tail)
     }
     /// Cut the selected clips at the playhead (`split-sel`); a selected clip not under the playhead is not cut.
     pub fn split_selected(&mut self) -> Result<(), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
-        let tracks: Vec<usize> = self.set.iter().filter(|&&(t, i)| self.razor_under(t) == Some(i)).map(|&(t, _)| t).collect();
-        self.split_tracks(&tracks)
+        let tracks: Vec<usize> = self.set.iter().filter(|&&(t, i)| self.razor_under(t) == Some(i) && !self.timeline.tracks[t].locked).map(|&(t, _)| t).collect(); // STRIARAZORALLLOCK (SR9820): a pick on a locked track is skipped (file tail)
+        self.split_tracks(&tracks).map_err(|e| self.razor_locked_err(e, "split-sel")) // STRIARAZORALLLOCK (SR9820): nothing left but locked tracks refuses `Locked` (file tail)
     }
     /// ONE commit of `Timeline::split_many` over `tracks`; the right halves become the set, the primary the right half on
     /// the old primary's track when that track was cut, else the first.
@@ -8141,8 +8141,8 @@ mod striatargetheader_tests {
 impl EditorState {
     /// Cut every track at the export marks (`split-marks`) and select the clips between them.
     pub fn split_marks(&mut self) -> Result<(), EditError> {
-        let tl = self.timeline.split_marks()?;
-        self.commit(tl);
+        let tl = self.timeline.split_marks().map_err(|e| self.razor_locked_err(e, "split-marks"))?; // STRIARAZORALLLOCK (SR9820): nothing left but locked tracks refuses `Locked` (file tail)
+        self.commit(tl)?; // STRIARAZORALLLOCK (SR9820): the guard's refusal was dropped here (NLE-COMMIT-RESULT-DROPPED class)
         let (lo, hi) = (self.timeline.marks.0.unwrap_or(0), self.timeline.marks.1.unwrap_or(i64::MAX));
         let mut picks: Vec<(usize, usize)> = Vec::new();
         for (k, tr) in self.timeline.tracks.iter().enumerate() {
@@ -13483,5 +13483,36 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIARAZORALLLOCK (LEDGER SR9820): the razor words skip locked tracks (named tail block) ----
+// NLE-RAZOR-ALL-LOCK. `split-all`, `split-sel` and `split-marks` leave a locked track out of the tracks they hand to
+// `Timeline::split_many` (the op's own filter for `split-marks`), so the unlocked tracks are cut in ONE commit and the
+// locked ones keep their clips; `commit`'s `Timeline::lock_guard` stays the backstop. [`EditorState::razor_locked`]
+// counts the locked tracks a word skipped (the face's note reads it); when the skip leaves nothing to cut the word is
+// refused `EditError::Locked` (what the guard gave before), with nothing locked the old `NoClip` is unchanged.
+impl EditorState {
+    /// STRIARAZORALLLOCK: how many locked tracks `word` skips at the present playhead / selection / marks: `split-all`
+    /// the locked tracks with a clip strictly under the playhead, `split-sel` the locked tracks of selected clips under
+    /// it, `split-marks` the locked tracks with a clip strictly spanning a set mark (each track once); 0 for any other word.
+    pub fn razor_locked(&self, word: &str) -> usize {
+        let tl = &self.timeline;
+        let locked = |k: usize| tl.tracks[k].locked;
+        let mut ks: Vec<usize> = match word {
+            "split-all" => (0..tl.tracks.len()).filter(|&k| locked(k) && self.razor_under(k).is_some()).collect(),
+            "split-sel" => self.set.iter().filter(|&&(t, i)| t < tl.tracks.len() && locked(t) && self.razor_under(t) == Some(i)).map(|&(t, _)| t).collect(),
+            "split-marks" => {
+                let marks = [tl.marks.0, tl.marks.1];
+                (0..tl.tracks.len()).filter(|&k| locked(k) && marks.iter().flatten().any(|&m| tl.spanning(k, m).is_some())).collect()
+            }
+            _ => Vec::new(),
+        };
+        ks.sort_unstable();
+        ks.dedup();
+        ks.len()
+    }
+    /// STRIARAZORALLLOCK: `NoClip` from a razor word that skipped a locked track becomes `Locked`; any other `e` is kept.
+    fn razor_locked_err(&self, e: EditError, word: &str) -> EditError {
+        if e == EditError::NoClip && self.razor_locked(word) > 0 { EditError::Locked } else { e }
     }
 }

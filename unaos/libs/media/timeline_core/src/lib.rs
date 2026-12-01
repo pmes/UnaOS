@@ -6157,7 +6157,7 @@ impl Timeline {
 // `Track::locked` is a plain field of the Timeline value (undo, `dirty`, save follow; the EDL keeps it as `* UNA LOCK`).
 // No op checks it: the editor's ONE `commit` (editor.rs) calls [`Timeline::lock_guard`] with the value before and after
 // every edit, so an op of either face, a drag or the kernel Player's keys that would change a locked track's clips,
-// transitions or audio crossfades is refused WHOLE by `EditError::Locked` (a multi-track op skips nothing). The toggle
+// transitions or audio crossfades is refused WHOLE by `EditError::Locked` (a multi-track op skips nothing; the razor words skip a locked track, SR9820). The toggle
 // changes only the flag and passes. Playback, the schedule, the render and export never read it.
 impl Timeline {
     /// The timeline with track `track`'s lock set to `on` (`EditError::NoTrack` for no such track).
@@ -6305,7 +6305,7 @@ impl Timeline {
         }
         let (mut tl, mut cut) = (self.clone(), false);
         for t in [a, b].into_iter().flatten() {
-            let ks: Vec<usize> = (0..tl.tracks.len()).filter(|&k| tl.spanning(k, t).is_some()).collect();
+            let ks: Vec<usize> = (0..tl.tracks.len()).filter(|&k| !tl.tracks[k].locked && tl.spanning(k, t).is_some()).collect(); // STRIARAZORALLLOCK (SR9820): a locked track is skipped (editor.rs tail)
             if !ks.is_empty() {
                 tl = tl.split_many(&ks, t)?;
                 cut = true;
