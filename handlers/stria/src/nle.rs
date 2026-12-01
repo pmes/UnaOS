@@ -3024,8 +3024,9 @@ fn take_kept(tl: &Timeline, run: &AudioRun, li: usize, sources: &Sources, slot: 
     let chn = ch.max(1) as usize;
     let n = n.max(0);
     let oc = samples(tl.tb.to_ns(c.at), rate);
-    let s_in = samples(tl.tb.to_ns(c.src_in), rate);
-    let s_out = samples(tl.tb.to_ns(c.src_out), rate);
+    let window = played_ns(tl.tb, &c); // STRIANORMALIZERATEONE (SR10164): the kept window `played_src` states (file tail)
+    let s_in = samples(window.start, rate);
+    let s_out = samples(window.end, rate);
     let o = samples(tl.tb.to_ns(run.out_t), rate);
     let live = slot.as_mut().and_then(|a| a.kept.take()).filter(|k| k.q == q && k.oc == oc && k.s_in == s_in && k.out_next == o);
     let (mut k, skip) = match live {
@@ -3245,9 +3246,12 @@ impl MixMeters {
 // `normalize` measured every clip over `src_in..src_out`; the mix plays a rated clip's runs for `Clip::len` ticks at
 // `rated_hz`, so they cover len x rate source ticks from the run's start: forward from `src_in` (`take_rated`, past
 // `src_out` when span / rate is not whole), reversed from `reverse_lo` = `src_at(end - 1)` (`take_reversed`); a kept-pitch
-// clip is clamped to its window (`take_kept`). `played_src` states that span; it MUST stay equal to what `take_rated`
-// (the eff-rate read from the layer's `src_t`), `take_reversed` (its `lo` from schedule.rs `AudioRun::reverse_lo`) and
-// `take_kept` (its `s_out` clamp) read on their own. Owed: NLE-NORMALIZE-RATE-ONE (the mix reads this fn instead).
+// clip is clamped to its window (`take_kept`). `played_src` states that span. `take_kept` reads its window from
+// `played_ns` (STRIANORMALIZERATEONE SR10164): one rule. `take_rated` and `take_reversed` state no span: each run reads
+// from its own start (the layer's `src_t`, or schedule.rs `AudioRun::reverse_lo`) for its own `n` samples at `rated_hz`,
+// and `played_src` is their union at tick grain. Across split runs they differ by a sub-tick at forward 1.5x (round eight
+// test `fold3r8_played_src_reversed_rated_split_runs`), and `rated_hz` rounds to 1 Hz; clamping those two roads to
+// `played_src` would change bytes and waits with NLE-RATE-PLAYS-PAST-OUT.
 
 /// STRIANORMALIZERATE (SR10136): the source ticks clip `c`'s audio plays in the mix: `src_in..src_out` at 1x, for an
 /// empty clip and for a kept-pitch clip; else `lo .. lo + ceil(len x rate)` with `lo` = `src_in` forward, `src_at(end - 1)`

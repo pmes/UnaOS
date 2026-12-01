@@ -35714,3 +35714,23 @@ fn fold3r8_recover_same_session_sequence_reel() {
     assert!(face.state.timeline.source_by_reel("SHOT").unwrap().seq_path.is_some());
     println!("fold3r8 FINDING recover: verb {r}; last_error {:?}; note {:?}; undo {depth} -> {}; timeline changed {}", face.last_error, face.note, face.state.undo_depth(), face.state.timeline != before);
 }
+
+// ---- STRIANORMALIZERATEONE (LEDGER SR10164): take_kept reads its window from played_ns (named tail block) ----
+
+/// Rule: a kept-pitch clip's window is `played_src`'s kept arm, `src_in..src_out`, at any rate and reversed or not; its
+/// `played_ns` is the window `take_kept` now reads (hand-worked at 25 fps: tick 3 = 120 ms = 5760 samples at 48000 Hz).
+/// Written, not run.
+#[test]
+fn strianormalizerateone_kept_window_is_played_src() {
+    use timeline_core::{Clip, SourceId};
+    let a = SourceId(0);
+    let kept = |q: u32, rev: bool| Clip { keep_pitch: true, ..Clip::new(a, 0, 3, 0).at_rate(q).reversed(rev) };
+    let tb = timeline_core::Timeline::new(25).tb;
+    for (q, rev) in [(0x2_0000u32, false), (0x8000, false), (0x1_8000, false), (0x2_0000, true)] {
+        let c = kept(q, rev);
+        assert_eq!(stria::nle::played_src(&c), 0..3, "rate {q:#x} rev {rev}: the kept window");
+        assert_eq!(stria::nle::played_ns(tb, &c), 0..120_000_000, "rate {q:#x} rev {rev}: 0..120 ms");
+        assert_eq!(stria::nle::played_ns(tb, &c), tb.to_ns(c.src_in)..tb.to_ns(c.src_out), "rate {q:#x} rev {rev}: the window take_kept read before");
+    }
+    println!("strianormalizerateone: kept clips at 2x, 0.5x, 1.5x and reversed 2x read the window 0..3");
+}
