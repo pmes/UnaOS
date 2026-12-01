@@ -8571,3 +8571,22 @@ mod striaselectkind_tests {
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
     }
 }
+// ---- STRIACLIPFINDMARKER (LEDGER SR9805): `--do find-clip:@<marker text>` rides the find-clip arm (named tail block) ----
+#[cfg(test)]
+mod striaclipfindmarker_tests {
+    use super::*;
+
+    /// On the synth fixture with a marker 5 "Intro", `--do find-clip:@intro` selects the two clips under it with no
+    /// error, the playhead at 0, and the note names the count.
+    #[test]
+    fn striaclipfindmarker_do_find_clip_marker() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.mark(5, "Intro").unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "find-clip:@intro");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("find-clip: 2 clips of @intro"));
+        assert_eq!((face.state.selection, face.state.playhead), (Some((0, 0)), 0));
+        println!("striaclipfindmarker: --do find-clip:@intro -> {:?}", face.message_text());
+    }
+}

@@ -9209,3 +9209,44 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIACLIPFINDMARKER (LEDGER SR9805): an `@<text>` find selects the clips at the markers whose name holds it (named tail block) ----
+
+/// V1 + A1 holding A[13,23)@0, B[0,10)@10, A[23,33)@25 (a gap 20..25), markers 5 "Intro", 12 "intro B", 21 "Outro":
+/// `@intro` finds the clips under 5 and 12 in `(at, track, idx)` order and the find steps through them; `@OUTRO` as a
+/// point marker in the gap finds nothing, as a range marker (len 5, to 26) the clips at 25; `@`, `@zz` find nothing; the
+/// reel find is unchanged; the timeline and the undo stack never move.
+#[test]
+fn striaclipfindmarker_finds_by_marker_and_steps() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+    }
+    let mut tl = tl.mark(5, "Intro").unwrap().mark(12, "intro B").unwrap().mark(21, "Outro").unwrap();
+    assert_eq!(tl.find_markers(" intro "), vec![0, 1]);
+    assert_eq!(tl.find_markers(""), Vec::<usize>::new());
+    assert_eq!(tl.find_reel("@intro"), vec![(0, 0), (1, 0), (0, 1), (1, 1)]);
+    assert_eq!(tl.find_reel("@OUTRO"), vec![], "a point marker in the gap: no clip at it");
+    tl.markers[2].len = 5;
+    assert_eq!(tl.find_reel("@OUTRO"), vec![(0, 2), (1, 2)], "a range marker [21, 26) reaches the clips at 25");
+    assert_eq!((tl.find_reel("@"), tl.find_reel("@zz")), (vec![], vec![]));
+    assert_eq!(tl.find_reel("a"), vec![(0, 0), (1, 0), (0, 2), (1, 2)], "the reel find as it was");
+    let mut st = EditorState::new(tl.clone());
+    let d0 = st.undo_depth();
+    assert_eq!(st.find("@intro", false), (1, 4));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
+    assert_eq!((st.selection, st.playhead), (Some((0, 0)), 0));
+    assert_eq!(st.find("@intro", false), (2, 4));
+    assert_eq!((st.selection, st.playhead), (Some((1, 0)), 0), "a repeat steps to the next match");
+    assert_eq!(st.find("@intro", false), (3, 4));
+    assert_eq!((st.selection, st.playhead), (Some((0, 1)), 10), "and the next");
+    assert_eq!(st.find("@intro", true), (2, 4));
+    assert_eq!((st.selection, st.playhead), (Some((1, 0)), 0), "back steps back");
+    assert_eq!(st.find("@zz", false), (0, 0));
+    assert_eq!((st.timeline == tl, st.undo_depth()), (true, d0), "view-only: no edit, no undo step");
+    println!("striaclipfindmarker: @intro -> 4 (1/4 2/4 3/4, back 2/4); @OUTRO point 0, range 2; @ / @zz 0");
+}
