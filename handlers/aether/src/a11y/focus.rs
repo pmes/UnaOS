@@ -234,34 +234,9 @@ pub fn tab(engine: &mut AetherEngine, backward: bool) -> Option<NodeRef> {
 /// the move came from the keyboard (`:focus-visible` matches and the focus ring paints).
 pub fn focus(engine: &mut AetherEngine, node: Option<NodeRef>, keyboard: bool) {
     crate::css::note_focus_modality(!keyboard);
-    if engine.focused_node != node {
-        if node.is_some() {
-            // A newly focused text control starts with a collapsed caret at 0 (as `AetherEngine::set_focus`).
-            engine.edit = crate::forms::edit::EditState::at(0);
-        }
-        engine.focused_node = node.clone();
-    }
+    engine.set_focus(node.clone()); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the ONE road: caret at 0, activeElement, the change commit and the focus events
     if node.is_some() {
         set_starting_point(node.clone());
-    }
-    let new_id = node.as_ref().map(|n| n.id().0);
-    let (w, h, scroll) = (engine.width as f32, engine.height as f32, (engine.scroll_x, engine.scroll_y));
-    if let Some(js) = engine.js_engine.as_mut() {
-        let old = crate::js::page(|p| p.focused);
-        if old != new_id {
-            js.set_viewport(w, h, scroll);
-            if let Some(o) = old {
-                crate::js::page(|p| p.focused = None);
-                crate::js::events::fire_focus(&mut js.vm, o, "blur", new_id);
-                crate::js::events::fire_focus(&mut js.vm, o, "focusout", new_id);
-            }
-            crate::js::page(|p| p.focused = new_id);
-            if let Some(n) = new_id {
-                crate::js::events::fire_focus(&mut js.vm, n, "focus", old);
-                crate::js::events::fire_focus(&mut js.vm, n, "focusin", old);
-            }
-            let _ = crate::js::take_mutated();
-        }
     }
     // A11YFACE (SR124): whether the author styles `:focus-visible` for the target (read now, while it holds
     // keyboard focus) decides whether its `outline: none` may remove the ring (render::focusring's table).
