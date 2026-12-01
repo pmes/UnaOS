@@ -34384,6 +34384,7 @@ fn striaundohistnamessiblings_face_history() {
     assert_eq!(face.state.undo_depth(), 2, "two steps");
     assert!(face.verb("history"));
     let line = face.note.take(); // fold3 r5: SR10051, the history line stands on the note alone
+    assert_eq!(face.last_error, None, "history leaves no error"); // fold3 r6: the error slot read again after `history` (round five moved the read to the note)
     assert_eq!(line.as_deref(), Some("history: 2 pan R 13 | 1 gain step -1.0 dB"));
     println!("striaundohistnamessiblings: {line:?}");
 }
@@ -34401,6 +34402,7 @@ fn striaundohistfacesteps_face_history() {
     assert_eq!(face.state.undo_depth(), 2, "two steps");
     assert!(face.verb("history"));
     let line = face.note.take(); // fold3 r5: SR10051, the history line stands on the note alone
+    assert_eq!(face.last_error, None, "history leaves no error"); // fold3 r6: the error slot read again after `history` (round five moved the read to the note)
     assert_eq!(line.as_deref(), Some("history: 2 opacity step -10 % | 1 slip +1"));
     println!("striaundohistfacesteps: {line:?}");
 }
@@ -34492,6 +34494,7 @@ fn striaundohistrippledrag_face_trim_drags_name_their_step() {
         assert_eq!(face.state.undo_depth(), 1, "{want}");
         assert!(face.verb("history"));
         assert_eq!(face.note.take(), Some(format!("history: 1 {want}"))); // fold3 r5: SR10051, the history line stands on the note alone
+        assert_eq!(face.last_error, None, "{want}: history leaves no error"); // fold3 r6: the error slot read again after `history` (round five moved the read to the note)
         println!("striaundohistrippledrag: {want}");
     }
 }
