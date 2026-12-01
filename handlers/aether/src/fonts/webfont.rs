@@ -389,7 +389,7 @@ pub fn apply_rules(sheets: &[css_core::stylesheet::Stylesheet], base: &str) -> u
                 css_core::urange::parse_urange_list(&css_core::serialize::to_css(v)).into_iter().flatten().collect()
             })
             .unwrap_or_default();
-        let mut chosen: Option<(&'static Face, String)> = None;
+        let mut chosen: Option<(&'static Face, String)> = None; let mut net = false;
         for src in ff.sources() {
             match src {
                 FontSource::Local(name) => {
@@ -417,7 +417,7 @@ pub fn apply_rules(sheets: &[css_core::stylesheet::Stylesheet], base: &str) -> u
                             break;
                         }
                     } else {
-                        crate::ledger::record_css(&format!("font-face-src-unavailable:{}", &abs[..abs.len().min(48)]));
+                        if !net { net = css_net_ask(&abs); } crate::ledger::record_css(&format!("font-face-src-unavailable:{}", &abs[..abs.len().min(48)])); // AETHERFONTFACECSSINSERTEDNET (SR1249): a url the parser-time sheets never named is asked of SR1235's one road (one source per rule)
                     }
                 }
             }
@@ -725,7 +725,7 @@ pub fn net_pending() -> bool {
 
 /// AETHERFONTFACENETSOURCE (SR1235): the engine tick's drain: this thread's settled fetches of THIS document go into the one
 /// byte store ([`store_bytes`], read by `url_sfnt`) or are marked failed; the prelude's wake fn then re-probes each face.
-pub fn take_net_settled() {
+pub fn take_net_settled() -> bool {
     let (me, epoch) = (std::thread::current().id(), NET_EPOCH.with(|e| e.get()));
     let mine: Vec<_> = {
         let mut d = NET_DONE.lock().unwrap();
@@ -742,7 +742,7 @@ pub fn take_net_settled() {
         };
         if let Some(a) = NET_ASKED.lock().unwrap().as_mut() { if ok { a.remove(&(me, url)); } else { a.insert((me, url), false); } }
     }
-    if any { crate::js::window::fontface_net_settled(net_pending()); }
+    if any { crate::js::window::fontface_net_settled(net_pending()); } any // AETHERFONTFACECSSINSERTEDNET (SR1249): the tick touches the page on a settle, so the next relayout (and any script layout read) registers a CSS face through apply_rules
 }
 
 /// AETHERFONTFACENETSOURCE (SR1235): a new document (the prelude's "reset"): this thread's asks, failures and unsettled
@@ -752,4 +752,49 @@ pub fn net_forget() {
     NET_EPOCH.with(|e| e.set(e.get() + 1));
     if let Some(a) = NET_ASKED.lock().unwrap().as_mut() { a.retain(|(t, _), _| *t != me); }
     NET_DONE.lock().unwrap().retain(|x| x.0 != me);
+}
+
+// ---- AETHERFONTFACECSSINSERTEDNET (LEDGER SR1249): an @font-face http(s) source the parser-time sheets never named, asked of SR1235's one road from apply_rules (named tail block) ----
+
+thread_local! {
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the http(s) font urls of this engine thread's document's parser-time sheets (the
+    /// loader's own discovery, [`font_urls`] over `net::inline_style_blocks` and the fetched sheets, at the page base the cascade
+    /// resolves with): the loader asked these (stored or failed). None before any document loads (an engine-less cascade).
+    static CSS_NET_KNOWN: std::cell::RefCell<Option<std::collections::HashSet<String>>> = const { std::cell::RefCell::new(None) };
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): true while a nested frame's snapshot cascade runs (it never fetches).
+    static CSS_NET_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// AETHERFONTFACECSSINSERTEDNET (SR1249): font requests in flight on this road per document (the seat's burst bound): a rule
+/// that finds it full is asked by a later cascade (every settle relayouts).
+const CSS_NET_MAX: usize = 6;
+
+/// AETHERFONTFACECSSINSERTEDNET (SR1249): `load_impl`, before any script runs: the document's parser-time sheets name the urls
+/// the loader asked; [`apply_rules`] never fetches those.
+pub fn css_net_known(html: &str, external: &[String]) {
+    let base = crate::images::page_base();
+    let known = crate::net::inline_style_blocks(html).iter().chain(external).flat_map(|css| font_urls(css, &base)).collect();
+    CSS_NET_KNOWN.with(|k| *k.borrow_mut() = Some(known));
+}
+
+/// AETHERFONTFACECSSINSERTEDNET (SR1249): runs `f` (a nested frame's cascade) with this road held.
+pub fn css_net_off<R>(f: impl FnOnce() -> R) -> R {
+    let was = CSS_NET_OFF.with(|o| o.replace(true));
+    let r = f();
+    CSS_NET_OFF.with(|o| o.set(was));
+    r
+}
+
+/// AETHERFONTFACECSSINSERTEDNET (SR1249): [`apply_rules`]' no-bytes branch: an http(s) `abs` the page's own cascade meets and the
+/// loader never asked goes to [`net_fetch`] as one composed rule (its in-flight set, failure memory, epoch, CSP gate and caps).
+/// True while it is in flight or waits for the cap (the rule asks no other source this cascade).
+fn css_net_ask(abs: &str) -> bool {
+    if !(abs.starts_with("http://") || abs.starts_with("https://")) || CSS_NET_OFF.with(|o| o.get()) || !CSS_NET_KNOWN.with(|k| k.borrow().as_ref().is_some_and(|k| !k.contains(abs))) {
+        return false;
+    }
+    let me = std::thread::current().id();
+    let (flying, this) = NET_ASKED.lock().unwrap().as_ref().map_or((0, false), |a| (a.iter().filter(|((t, _), f)| *t == me && **f).count(), a.get(&(me, abs.to_string())) == Some(&true)));
+    if this || flying >= CSS_NET_MAX {
+        return true;
+    }
+    net_fetch(&format!("@font-face{{font-family:a;src:url(\"{}\")}}", abs.replace('\\', "\\\\").replace('"', "\\\""))) > 0
 }

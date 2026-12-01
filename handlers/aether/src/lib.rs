@@ -257,7 +257,7 @@ impl AetherEngine {
                 }
             }
             let mut lt = layout::build_tree(&snap, w as f32, h as f32);
-            css::apply_stylesheets(&mut lt, &sheets);
+            crate::fonts::webfont::css_net_off(|| css::apply_stylesheets(&mut lt, &sheets)); // AETHERFONTFACECSSINSERTEDNET (SR1249): a nested frame's snapshot cascade never fetches a font
             let mut pixels = vec![255u8; (w as usize) * (h as usize) * 4];
             render::render_frame(&lt, &mut pixels, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
             frames::clear_aliases();
@@ -658,7 +658,7 @@ impl AetherEngine {
         }
         if self.js_engine.as_mut().map_or(0, |js| js::animations::poll(&mut js.vm)) > 0 && js::take_mutated() { self.relayout(); } // AETHERANIMATIONEVENTSSAMEFRAME (SR1219): HTML §8.1.7.3 "update animations and send events": the frame's animation events, `ready` and `finish` go out after the scroll steps and the timeline advance, before the rAF callbacks; a handler's write lays out this frame
         if self.js_engine.as_mut().map_or(0, |js| js.drain_raf_once()) > 0 && js::take_mutated() { self.relayout(); } // AETHERSCROLLEVENTRAFTIMING (SR1215): HTML §8.1.7.3: one rAF pass and the observer updates after the scroll steps and the animation update, before paint; a callback's DOM write lays out this frame
-        crate::fonts::webfont::take_net_settled(); self.scroll_state_restyle(true); if css::take_script_links_settled() > 0 { self.relayout(); } if images::take_lazy_loaded() > 0 { // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): a settled script link joins the cascade before its load / error task runs next frame; AETHERFONTFACENETSOURCE (SR1235): script font fetches settle into the one byte store; the faces waiting re-probe as the next task
+        if crate::fonts::webfont::take_net_settled() { crate::js::touch(); } self.scroll_state_restyle(true); if css::take_script_links_settled() > 0 { self.relayout(); } if images::take_lazy_loaded() > 0 { // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): a settled script link joins the cascade before its load / error task runs next frame; AETHERFONTFACENETSOURCE (SR1235): script font fetches settle into the one byte store; the faces waiting re-probe as the next task
             self.relayout(); // AETHERMEDIA (SR107): a lazy image arrived — its box takes its size
             self.lazy_images_pass();
         }
@@ -1912,7 +1912,7 @@ impl AetherEngine {
         add_history: bool,
     ) {
         let _vacant = self.js_engine.is_none().then(js::vacate); // AETHERJSREALMSTORESREST2 (SR1232): a first load's resets below run on an empty realm, not the resident engine's (a drop guard: every exit)
-        self.pdf = None; // PDF4 (SR324): every document load drops the PDF (load_pdf sets it after this runs)
+        self.pdf = None; crate::fonts::webfont::css_net_known(html, external_css); // PDF4 (SR324): every document load drops the PDF (load_pdf sets it after this runs)
         // AETHERCHROME (SR84): the session history is the truth; `history`/`history_idx` mirror it. A
         // new navigation drops the forward entries and appends one of a new document; a traversal or
         // reload (`add_history = false`) re-commits the current entry with the document it now holds.

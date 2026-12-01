@@ -717,7 +717,7 @@ pub fn collect_css_image_refs(
 
 /// The text of every `<style>` element in an HTML source (for the font prefetch; the cascade gets the
 /// sheets from the parsed DOM).
-fn inline_style_blocks(html: &str) -> Vec<String> {
+pub(crate) fn inline_style_blocks(html: &str) -> Vec<String> {
     let lower = html.to_ascii_lowercase();
     let mut out = Vec::new();
     let mut i = 0;

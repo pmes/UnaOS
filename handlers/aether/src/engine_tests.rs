@@ -20695,6 +20695,206 @@ hello!</pre>
         live_loop_frames(&mut a, "-", 3);
         assert_eq!(anim_per_document_keys(&a), 1, "A runs its own one, none of the dropped B's");
     }
+
+    // ---- AETHERFONTFACECSSINSERTEDNET (LEDGER SR1249): an @font-face http(s) source the parser-time sheets never named, fetched once through SR1235's road, the page swaps (named tail block) ----
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the `#t` span's laid-out width as the page script reads it.
+    const CIN_W: &str = "String(document.getElementById('t').getBoundingClientRect().width)";
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the shell's frames until `#t` re-measures away from `w0` (up to `max`): true when it did.
+    fn css_inserted_net_swapped(e: &mut crate::AetherEngine, w0: &str, max: usize) -> bool {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            if js_page_eval(e, CIN_W) != w0 {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        false
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): `script` (run after load) brings a sheet whose @font-face names `/shared.otf` for
+    /// `fam`; the span in `fam` swaps from the fallback, `document.fonts` lists the face loaded, and 60 more frames (each one
+    /// cascading through the width read) leave exactly ONE request. Armed: no request, no swap (the cascade ledgered the url
+    /// unavailable, since it could not tell it from a loader failure).
+    fn css_inserted_net_case(script: &str, fam: &str) {
+        let Some((port, hits)) = fontface_net_server() else { return };
+        let mut e = fontface_net_engine(port, &format!("<span id=\"t\" style=\"font: 40px {fam}, monospace\">abcdefgh</span>"));
+        let w0 = js_page_eval(&mut e, CIN_W);
+        js_page_eval(&mut e, &format!("{}; ''", script.replace("PORT", &port.to_string())));
+        assert!(css_inserted_net_swapped(&mut e, &w0, 500), "the span swaps to the fetched face");
+        live_loop_frames(&mut e, "-", 60);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "one request across every cascade");
+        let listed = js_page_eval(&mut e, "Array.from(document.fonts).map(function (f) { return f.family + '/' + f.status; }).join()");
+        assert!(listed.contains(&format!("{fam}/loaded")), "document.fonts lists the face: {listed}");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): a `<style>` a script inserts after load.
+    #[test]
+    fn fontface_css_inserted_net_style_swaps() {
+        css_inserted_net_case("var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatCss; src: url(/shared.otf) }'; document.head.appendChild(st)", "KatCss");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): a `<link rel=stylesheet>` a script inserts (SR1238's road; a data: sheet, read locally).
+    #[test]
+    fn fontface_css_inserted_net_link_sheet() {
+        css_inserted_net_case("var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'data:text/css,' + encodeURIComponent('@font-face { font-family: KatLink; src: url(http://127.0.0.1:PORT/shared.otf) }'); document.head.appendChild(l)", "KatLink");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): CSSOM `insertRule('@font-face{...}')` on a style element's sheet (SR1243).
+    #[test]
+    fn fontface_css_inserted_net_insert_rule() {
+        css_inserted_net_case("var s = document.createElement('style'); document.head.appendChild(s); s.sheet.insertRule('@font-face { font-family: KatRule; src: url(/shared.otf) }', 0)", "KatRule");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): a 404 (`/missing.otf?/shared.otf`: the server 404s it and counts it) is asked ONCE
+    /// across 60 frames and forced relayouts; the span keeps its fallback width.
+    #[test]
+    fn fontface_css_inserted_net_404_once() {
+        let Some((port, hits)) = fontface_net_server() else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatMiss, monospace\">abcdefgh</span>");
+        let w0 = js_page_eval(&mut e, CIN_W);
+        js_page_eval(&mut e, "var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatMiss; src: url(/missing.otf?/shared.otf) }'; document.head.appendChild(st); ''");
+        for _ in 0..6 {
+            live_loop_frames(&mut e, "-", 10);
+            js_page_eval(&mut e, "document.body.appendChild(document.createElement('i')); ''");
+        }
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "one request, the failure remembered");
+        assert_eq!(js_page_eval(&mut e, CIN_W), w0, "the fallback stays");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the seat's offline condition: a page loaded with NO loader (`load_html`,
+    /// `load_html_styled` with an external sheet) whose PARSER-TIME sheets name an http font makes ZERO requests (those urls
+    /// are the loader's: asked, stored or failed), and an engine-less cascade (a thread with no document) never fetches.
+    #[test]
+    fn fontface_css_inserted_net_parser_time_zero() {
+        let Some((port, hits)) = fontface_net_server() else { return };
+        let base = format!("http://127.0.0.1:{port}/page");
+        let rule = format!("@font-face {{ font-family: KatKnown; src: url(http://127.0.0.1:{port}/shared.otf) }}");
+        let html = format!("<!doctype html><html id=\"h\"><head><style>{rule}</style></head><body><span id=\"t\" style=\"font: 40px KatKnown, monospace\">abc</span></body></html>");
+        let mut a = crate::AetherEngine::new();
+        a.handle_event(crate::api::events::Event::Resize(400, 300));
+        a.load_html(&base, &html, true);
+        a.render_frame();
+        live_loop_frames(&mut a, "-", 60);
+        drop(a);
+        let mut b = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatKnown, monospace\">abc</span>");
+        let plain = "<!doctype html><html id=\"h\"><body><span id=\"t\" style=\"font: 40px KatKnown, monospace\">abc</span></body></html>";
+        b.load_html_styled(&base, plain, std::slice::from_ref(&rule), true);
+        b.render_frame();
+        live_loop_frames(&mut b, "-", 60);
+        let sheet = css_core::stylesheet::parse_stylesheet(&rule);
+        std::thread::spawn(move || crate::fonts::webfont::apply_rules(std::slice::from_ref(&sheet), "http://127.0.0.1/")).join().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0, "no loader-less page and no engine-less cascade fetches");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): a url whose bytes the loader prefetched (`store_bytes`): a script-inserted sheet
+    /// naming it registers at once with ZERO requests.
+    #[test]
+    fn fontface_css_inserted_net_prefetched_zero() {
+        let Some((port, hits)) = fontface_net_server() else { return };
+        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        crate::fonts::webfont::store_bytes(&format!("http://127.0.0.1:{port}/shared.otf"), otf);
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatPre, monospace\">abcdefgh</span>");
+        let w0 = js_page_eval(&mut e, CIN_W);
+        js_page_eval(&mut e, "var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatPre; src: url(/shared.otf) }'; document.head.appendChild(st); ''");
+        assert!(css_inserted_net_swapped(&mut e, &w0, 5), "registered from the byte store");
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0, "no request for a prefetched font");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): a parse-time script inserts the sheet (after the loader's discovery): `document.fonts.ready`
+    /// holds while the fetch flies and its handler sees the swapped width and the face loaded.
+    #[test]
+    fn fontface_css_inserted_net_ready_after_swap() {
+        let Some((port, _)) = fontface_net_server() else { return };
+        let body = "<span id=\"t\" style=\"font: 40px KatReady, monospace\">abcdefgh</span><script>var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatReady; src: url(/shared.otf) }'; document.head.appendChild(st); window.w0 = document.getElementById('t').getBoundingClientRect().width; document.fonts.ready.then(function (s) { L('ready:' + (document.getElementById('t').getBoundingClientRect().width !== w0) + ':' + Array.from(s).map(function (f) { return f.family + '/' + f.status; }).join()); });</script>";
+        let mut e = fontface_net_engine(port, body);
+        let want = "ready:true:KatReady/loaded";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the seat's burst bound: ten faces a script declares at once (no lazy loading) never
+    /// put more than 6 requests in flight (a 127.0.0.1 server holding each answer 150 ms, counting the concurrent peak), and all
+    /// ten arrive (each settle relayouts, the next cascade asks the next).
+    #[test]
+    fn fontface_css_inserted_net_burst_capped() {
+        use std::io::{BufRead, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let gauge = std::sync::Arc::new((AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)));
+        let g = gauge.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (otf, g) = (otf.clone(), g.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let now = g.0.fetch_add(1, SeqCst) + 1;
+                    g.1.fetch_max(now, SeqCst);
+                    g.2.fetch_add(1, SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    g.0.fetch_sub(1, SeqCst);
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: font/otf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", otf.len()).as_bytes());
+                    let _ = c.write_all(&otf);
+                });
+            }
+        });
+        let mut e = fontface_net_engine(port, "");
+        js_page_eval(&mut e, "var st = document.createElement('style'), r = ''; for (var i = 0; i < 10; i++) { r += '@font-face { font-family: KatBurst' + i + '; src: url(/c' + i + '.otf) } '; } st.textContent = r; document.head.appendChild(st); ''");
+        let mut n = String::new();
+        for _ in 0..1500 {
+            e.tick();
+            e.render_frame();
+            n = js_page_eval(&mut e, "String(document.fonts.size)");
+            if n == "10" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        assert_eq!(n, "10", "all ten faces arrive");
+        assert_eq!(gauge.2.load(SeqCst), 10, "one request per face");
+        assert!(gauge.1.load(SeqCst) <= 6, "never more than 6 in flight: peak {}", gauge.1.load(SeqCst));
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the seat's idle condition: with NO other activity (no script read, no event, no
+    /// mutation after the insert) the painted box of the span (`box_of`, read from Rust, so nothing re-cascades) takes the
+    /// fetched face within two frames of the tick whose drain settled the fetch (the settle's `touch` is the only wake).
+    #[test]
+    fn fontface_css_inserted_net_idle_swap_paints() {
+        let Some((port, _)) = fontface_net_server() else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"display: inline-block; font: 40px KatIdle, monospace\">abcdefgh</span>");
+        let width = |e: &crate::AetherEngine| e.box_of(&dom_by_id(e, "t")).map(|b| b.2).unwrap_or(-1.0);
+        let w0 = width(&e);
+        js_page_eval(&mut e, "var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatIdle; src: url(/shared.otf) }'; document.head.appendChild(st); ''");
+        let mut settled_at = None;
+        for i in 0..600 {
+            let flying = crate::fonts::webfont::net_pending();
+            e.tick();
+            e.render_frame();
+            if settled_at.is_none() && flying && !crate::fonts::webfont::net_pending() {
+                settled_at = Some(i);
+            }
+            if let Some(s) = settled_at {
+                if width(&e) != w0 {
+                    assert!(i - s <= 2, "painted {} frames after the settle", i - s);
+                    return;
+                }
+                assert!(i - s <= 2, "no swap within two frames of the settle");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        panic!("the fetch never settled ({settled_at:?})");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
