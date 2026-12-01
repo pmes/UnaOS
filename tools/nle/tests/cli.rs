@@ -768,3 +768,21 @@ fn striaclirangetc_marks_prints_json() {
     assert_eq!(err.lines().next(), Some("nle: mark: unknown verb; did you mean marks?"), "{err}");
     println!("striaclirangetc: marks marked / unmarked / past printed");
 }
+// ---- STRIAWITNESSJSONESCFACE (LEDGER SR10088): `nle marks` names through the one JSON escape (named tail block) ----
+
+/// Two markers whose EDL names are `"a\\b\"c"` (a backslash and a quote) and `"x\ny"` (a real LF once read): `nle marks`
+/// prints ONE line holding `"name":"a\\b\"c"` and `"name":"x\ny"` (hand-worked), as the witness's `"markers"` does.
+#[test]
+fn striawitnessjsonescface_marks_names_escaped() {
+    let dir = scratch("striawitnessjsonescface-marks");
+    let edl = dir.join("named.edl");
+    let text = EDL.replacen("* UNA SOURCE B 00:00:02:00\n", "* UNA SOURCE B 00:00:02:00\n* UNA MARKER 00:00:00:05 \"a\\\\b\\\"c\"\n* UNA MARKER 00:00:01:00 \"x\\ny\"\n", 1);
+    assert_ne!(text, EDL, "the marker lines went in");
+    std::fs::write(&edl, text).unwrap();
+    let (code, stdout, err) = nle(&["marks", &s(&edl)]);
+    assert_eq!((code, err.as_str()), (0, ""), "{stdout}");
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    assert!(stdout.contains(r#"{"t":5,"tc":"00:00:00:05","name":"a\\b\"c"}"#), "{stdout}");
+    assert!(stdout.contains(r#"{"t":25,"tc":"00:00:01:00","name":"x\ny"}"#), "{stdout}");
+    println!("striawitnessjsonescface: {stdout}");
+}

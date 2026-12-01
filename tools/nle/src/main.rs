@@ -607,7 +607,7 @@ fn range_ticks(tl: &Timeline, v: &str) -> Option<(i64, i64)> {
 /// STRIACLIRANGETC (SR9186): `nle marks <edl> [--fps N]` — plumbing only: the EDL parsed by the ONE reader, then ONE JSON
 /// line on stdout, exit 0: `fps`, `end`, the `* UNA MARK` marks (`in` / `out`, `null` unset, with `*_tc`), the range
 /// `export` renders (`Timeline::export_range`, else `0..end` with `whole`; a `range_check` refusal as `refused`) and every
-/// marker in tick order (stria-view's `{"t","name"}` shape and `"` shown `'` rule, `colour` / `len` when not the default).
+/// marker in tick order (stria-view's `{"t","name"}` shape, the name and `refused` JSON-escaped through timeline_core's one `json_str` (STRIAWITNESSJSONESCFACE SR10088), `colour` / `len` when not the default).
 /// Every timecode is `null` when the timeline has no integer fps. A bad file or EDL: `nle: <path>: <e>`, exit 1.
 fn marks_verb(args: &[String]) {
     let Some(path) = args.first() else { usage() };
@@ -627,7 +627,7 @@ fn marks_verb(args: &[String]) {
     let ranged = tl.export_range();
     let refused = match tl.range_check(&ranged) {
         Ok(()) => String::new(),
-        Err(e) => format!(",\"refused\":\"{}\"", e.replace('"', "'")),
+        Err(e) => format!(",\"refused\":\"{}\"", timeline_core::json_str(&e)), // STRIAWITNESSJSONESCFACE (SR10088): JSON-escaped through the one escape fn (timeline_core file tail)
     };
     let r = ranged.clone().unwrap_or(0..tl.end());
     let range = format!("{{\"in\":{},\"out\":{},\"in_tc\":{},\"out_tc\":{},\"whole\":{}{refused}}}", r.start, r.end, tc(r.start), tc(r.end), ranged.is_none());
@@ -635,7 +635,7 @@ fn marks_verb(args: &[String]) {
         .markers
         .iter()
         .map(|m| {
-            let mut s = format!("{{\"t\":{},\"tc\":{},\"name\":\"{}\"", m.at, tc(m.at), m.name.replace('"', "'"));
+            let mut s = format!("{{\"t\":{},\"tc\":{},\"name\":\"{}\"", m.at, tc(m.at), timeline_core::json_str(&m.name)); // STRIAWITNESSJSONESCFACE (SR10088): JSON-escaped through the one escape fn (timeline_core file tail)
             if m.colour != 0 {
                 s += &format!(",\"colour\":\"{}\"", timeline_core::MARKER_COLOURS.get(usize::from(m.colour)).copied().unwrap_or("?"));
             }
