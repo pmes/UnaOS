@@ -1393,3 +1393,27 @@ mod striatrackheightstep_tests {
         println!("striatrackheightstep: step token up, then refused at the end");
     }
 }
+
+// ---- STRIATRACKHEIGHTSEL (LEDGER SR9706): the sel track-height token rides the three-part arm (named tail block) ----
+#[cfg(test)]
+mod striatrackheightsel_tests {
+    use super::*;
+
+    /// `--do track-height:sel:+` steps the selected clip's track through the existing three-part arm; with nothing
+    /// selected it is refused by name.
+    #[test]
+    fn striatrackheightsel_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.select(1, 0).unwrap();
+        let errors = drive(&mut face, "track-height:sel:+");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(track_rows_json(&face), ",\"track_rows\":[[1,64]]");
+        assert_eq!(face.note.as_deref(), Some("track-height: 1 selected track up a rung"));
+        face.state.deselect();
+        let errors = drive(&mut face, "track-height:sel:+");
+        assert_eq!(errors, vec!["track-height: sel needs a selected clip".to_string()]);
+        assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+        println!("striatrackheightsel: sel token up, then refused with no selection");
+    }
+}
