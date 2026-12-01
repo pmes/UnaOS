@@ -5192,8 +5192,8 @@ fn striatrackspanmarks_refused() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(5);
     for (word, want) in [
-        ("track-marks", "track-marks: usage: track-marks <track|sel>"),
-        ("track-marks ", "track-marks: usage: track-marks <track|sel>"),
+        ("track-marks", "track-marks: usage: track-marks <track|sel|video|audio>"),
+        ("track-marks ", "track-marks: usage: track-marks <track|sel|video|audio>"),
         ("track-marks V9", "track-marks: no such track V9"),
         ("track-marks V1", "track-marks: V1 has no clip"),
     ] {
@@ -5307,4 +5307,59 @@ fn striatrackmarksselkey_keys_and_help() {
     assert_eq!(row.1, help_phrase(a));
     assert!(!row.1.is_empty() && row.1 != a, "a phrase, not the action");
     println!("striatrackmarksselkey: {k} -> {a}, help {:?}", help_phrase(a));
+}
+
+// ---- STRIATRACKMARKSKIND (LEDGER SR9771): track-marks video|audio, the span of all tracks of a kind (named tail block) ----
+
+/// Synth fixture (fps 25, V1 and A1 each 0..35) with V1's first clip removed (V1 10..35) and an empty V2 added: from
+/// tick 12 `track-marks video` sets the marks 10..35 (the empty V2 holds no clip and does not count) in one undo step,
+/// dirty, the note wording the kind, the playhead unmoved; a second press is refused as already spanning video (no new
+/// undo step); `track-marks audio` sets 0..35, a second undo step; `undo` puts the video span back.
+#[test]
+fn striatrackmarkskind_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.remove(0);
+    tl0.add_track(Kind::Video);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("track-marks video"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks video: marks 00:00:00:10 .. 00:00:01:10, 00:00:01:00")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.dirty(), face.state.playhead), ((Some(10), Some(35)), 1, true, 12));
+    assert!(face.verb("track-marks video"));
+    assert_eq!((face.last_error.take().as_deref(), face.marks(), face.state.undo_depth()), (Some("track-marks: marks already span video"), (Some(10), Some(35)), 1));
+    assert!(face.verb("track-marks  audio "));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks audio: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.state.playhead), ((Some(0), Some(35)), 2, 12));
+    assert!(face.verb("undo"));
+    assert_eq!(face.marks(), (Some(10), Some(35)));
+    println!("striatrackmarkskind: video set, already, audio set, undone");
+}
+
+/// The refusals, in `last_error`, each leaving the marks, the undo depth and the playhead: video tracks with no clip
+/// (V1 cleared, an empty V2), `VIDEO` (no form of the kind: the label reader), and no audio track at all.
+#[test]
+fn striatrackmarkskind_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.clear();
+    tl0.add_track(Kind::Video);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    for (word, want) in [
+        ("track-marks video", "track-marks: no clip on a video track"),
+        ("track-marks VIDEO", "track-marks: no such track VIDEO"),
+    ] {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{word}");
+        assert_eq!((face.marks(), face.state.playhead), ((None, None), 5), "{word}");
+    }
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    let (mut tl1, src) = synth_fixture();
+    tl1.tracks.retain(|t| t.kind == Kind::Video);
+    let mut face = Face::new(EditorState::new(tl1), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("track-marks audio"));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-marks: no audio track"));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.dirty()), ((None, None), 0, false));
+    println!("striatrackmarkskind: no clip on a video track, VIDEO, no audio track");
 }

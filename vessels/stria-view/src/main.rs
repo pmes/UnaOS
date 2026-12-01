@@ -1471,7 +1471,7 @@ mod striatrackspanmarks_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "track-marks");
-        assert_eq!(errors, vec![String::from("track-marks: usage: track-marks <track|sel>")]);
+        assert_eq!(errors, vec![String::from("track-marks: usage: track-marks <track|sel|video|audio>")]);
         assert_eq!((face.marks(), face.state.undo_depth()), ((None, None), 0));
         println!("striatrackspanmarks: button {hit:?}");
     }
@@ -1494,5 +1494,24 @@ mod striatrackmarkssel_tests {
         assert_eq!(face.message_text().as_deref(), Some("track-marks A1: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10"));
         assert_eq!((face.marks(), face.state.undo_depth()), ((Some(0), Some(35)), 1));
         println!("striatrackmarkssel: {:?}", face.message_text());
+    }
+}
+
+// ---- STRIATRACKMARKSKIND (LEDGER SR9771): the track-marks:video token on the parent's arm (named tail block) ----
+#[cfg(test)]
+mod striatrackmarkskind_tests {
+    use super::*;
+
+    /// `track-marks:video` rides the parent's arm to `track-marks video`: on the synth fixture (V1 0..35, the one video
+    /// track) the marks become 0..35 in one undo step and the message words the kind.
+    #[test]
+    fn striatrackmarkskind_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "track-marks:video");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("track-marks video: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10"));
+        assert_eq!((face.marks(), face.state.undo_depth()), ((Some(0), Some(35)), 1));
+        println!("striatrackmarkskind: {:?}", face.message_text());
     }
 }

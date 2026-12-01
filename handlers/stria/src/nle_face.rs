@@ -3826,7 +3826,7 @@ impl Face {
 // `Timeline::track_end`, through THE marks road `EditorState::set_marks` (ONE commit, one undo step, dirty). The label
 // by the chain's one reader `gap_info_track`; the note by the chain's writers `gaps_note_label` / `gaps_at` /
 // `gaps_len`: `track-marks V1: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10`. The playhead does not move. Refused in
-// `last_error`: `track-marks: usage: track-marks <track|sel>`, `track-marks: no such track V9`, `track-marks: V1 has no
+// `last_error`: `track-marks: usage: track-marks <track|sel|video|audio>`, `track-marks: no such track V9`, `track-marks: V1 has no
 // clip` (marks unchanged), `track-marks: marks already span V1` (the road would commit nothing: no undo step), and the
 // road's own `track-marks: <EditError>` (not reachable on a valid timeline: a clip's `at >= 0` and its length is
 // positive, so the start is below the end). Fold note: fold2-rmbp-stria's SR9353 `mark-track` marks the SELECTION's
@@ -3837,23 +3837,11 @@ impl Face {
     /// STRIATRACKSPANMARKS: `track-marks <label>` (`arg`, trimmed): the export marks to that track's span in one commit, or the refusal.
     fn track_marks_word(&mut self, arg: &str) -> bool {
         if arg.is_empty() {
-            self.last_error = Some(String::from("track-marks: usage: track-marks <track|sel>"));
+            self.last_error = Some(String::from("track-marks: usage: track-marks <track|sel|video|audio>"));
             return true;
         }
-        let t = match self.track_marks_track(arg) {
-            Ok(t) => t,
-            Err(e) => {
-                self.last_error = Some(format!("track-marks: {e}"));
-                return true;
-            }
-        };
+        let (label, a, b) = match self.track_marks_span(arg) { Ok(s) => s, Err(e) => { self.last_error = Some(format!("track-marks: {e}")); return true; } }; // STRIATRACKMARKSKIND (SR9771): the label and span for a label, sel or a kind (file tail)
         let tl = &self.state.timeline;
-        let label = gaps_note_label(tl, t);
-        let Some(a) = tl.track_start(t) else {
-            self.last_error = Some(format!("track-marks: {label} has no clip"));
-            return true;
-        };
-        let b = tl.track_end(t);
         if tl.marks == (Some(a), Some(b)) {
             self.last_error = Some(format!("track-marks: marks already span {label}"));
             return true;
@@ -3879,7 +3867,7 @@ impl Face {
 // writes only `V<n>` / `A<n>`. The note and the parent's refusals word the track's real label (`track-marks A1: marks ..`,
 // `track-marks: marks already span A1`); a selected clip's track always has a clip (`EditorState::select` refuses a
 // missing clip), so `has no clip` cannot follow `sel`. Nothing selected: `track-marks: sel needs a selected clip`, marks
-// unchanged, nothing committed. The usage line is `track-marks: usage: track-marks <track|sel>`. One commit through the
+// unchanged, nothing committed. The usage line is `track-marks: usage: track-marks <track|sel|video|audio>`. One commit through the
 // one marks road `set_marks`, as the parent. Fold notes: the sibling STRIATRACKENDSEL (SR9742) builds the same reading as
 // `track_end_track` on its own branch; the fold keeps ONE such reader and swaps this fn's body for it. fold2-rmbp-stria's
 // SR9353 `mark-track` already marks the selection's track span but falls back to the highest video track when nothing is
@@ -3909,3 +3897,49 @@ impl Face {
 // it. Fold note: the sibling STRIATRACKENDSELKEY (SR9750) adds `|| act == "track-end sel"` on the same dispatch line and
 // its rows at the same place: the fold keeps both terms and both rows.
 // Owed: NLE-TRACK-MARKS-SEL-KEY-APPKIT (AppKit sends no Alt chord as BrowserKey), NLE-TRACK-MARKS-SEL-KERNEL.
+
+// ---- STRIATRACKMARKSKIND (LEDGER SR9771): track-marks video|audio, the span of all tracks of a kind (named tail block) ----
+// NLE-TRACK-MARKS-KIND. `track-marks video` / `track-marks audio` set the in / out marks to the span of ALL tracks of that
+// kind taken together: in at the smallest `Timeline::track_start` over the kind's tracks that hold a clip, out at the
+// largest `Timeline::track_end` over the same tracks; one commit through the one marks road `set_marks`, as the parent.
+// The parent's word fn `track_marks_word` reads its label and span from `track_marks_span` (one call in place of its own
+// span lines): a kind word (exact, case-sensitive) is answered here, every other argument goes to the parent's reader
+// `track_marks_track` (`sel`, else the label reader `gap_info_track`) and keeps the parent's texts (`V1 has no clip`).
+// `video` / `audio` can never be labels: `gaps_note_label` writes only `V<n>` / `A<n>`; `VIDEO` falls to the label reader
+// (`track-marks: no such track VIDEO`). Every clip counts (muted, soloed, locked tracks and switched-off clips too), as
+// the label form reads every clip. The note words the kind in place of a label (`track-marks video: marks <tc> .. <tc>,
+// <length>`), as does the already-equal refusal (`track-marks: marks already span video`). Refused in `last_error`, marks
+// unchanged, nothing committed: `track-marks: no video track` (or audio) and `track-marks: no clip on a video track` (or
+// audio). The usage line is `track-marks: usage: track-marks <track|sel|video|audio>`. stria-view's parent arm carries
+// `track-marks:video`. No VERBS word, button, key or token arm.
+// Owed: NLE-TRACK-MARKS-KIND-KEY, NLE-TRACK-MARKS-KIND-KERNEL.
+
+impl Face {
+    /// STRIATRACKMARKSKIND: the note's label and the span `track-marks` works on, for a kind (`video` / `audio`: every
+    /// track of that kind holding a clip), `sel` or a track label; `Err` carries the refusal text after `track-marks: `.
+    fn track_marks_span(&self, arg: &str) -> Result<(String, i64, i64), String> {
+        let tl = &self.state.timeline;
+        let kind = match arg {
+            "video" => Some(Kind::Video),
+            "audio" => Some(Kind::Audio),
+            _ => None,
+        };
+        if let Some(k) = kind {
+            let ts: Vec<usize> = (0..tl.tracks.len()).filter(|&t| tl.tracks[t].kind == k).collect();
+            if ts.is_empty() {
+                return Err(format!("no {arg} track"));
+            }
+            let held: Vec<(i64, i64)> = ts.iter().filter_map(|&t| tl.track_start(t).map(|a| (a, tl.track_end(t)))).collect();
+            let (Some(a), Some(b)) = (held.iter().map(|s| s.0).min(), held.iter().map(|s| s.1).max()) else {
+                return Err(format!("no clip on a {arg} track"));
+            };
+            return Ok((arg.to_string(), a, b));
+        }
+        let t = self.track_marks_track(arg)?;
+        let label = gaps_note_label(tl, t);
+        let Some(a) = tl.track_start(t) else {
+            return Err(format!("{label} has no clip"));
+        };
+        Ok((label, a, tl.track_end(t)))
+    }
+}
