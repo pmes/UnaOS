@@ -8899,8 +8899,9 @@ impl EditorState {
     /// The one body of the two range words.
     fn marks_edit(&mut self, close: bool) -> Result<(), EditError> {
         let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::NoMarks) };
-        let tl = if close { self.timeline.extract_range(a, b)?.set_marks((Some(a), None))? } else { self.timeline.lift_range(a, b)? };
-        self.commit(tl);
+        if close && !self.marks_locked("extract-marks").is_empty() { return Err(EditError::Locked); } // STRIAEXTRACTMARKSLOCKS (SR9827): an extract that would change a locked track is refused whole (file tail)
+        let tl = if close { self.timeline.extract_range(a, b)?.set_marks((Some(a), None))? } else { self.timeline.lift_range(a, b).map_err(|e| self.marks_locked_err(e))? }; // STRIAEXTRACTMARKSLOCKS (SR9827): a lift that skipped only locked tracks is `Locked` (file tail)
+        self.commit(tl)?; // STRIAEXTRACTMARKSLOCKS (SR9827): the guard's refusal was dropped here (NLE-COMMIT-RESULT-DROPPED class)
         self.deselect();
         Ok(())
     }
@@ -13483,5 +13484,35 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIAEXTRACTMARKSLOCKS (LEDGER SR9827): the range words over locked tracks (named tail block) ----
+// NLE-EXTRACT-MARKS-LOCKS. `lift-marks` skips a locked track (`Timeline::lift_range` leaves it out) and lifts the rest in
+// ONE commit; when only locked tracks held material between the marks the word is refused `EditError::Locked` (the op's
+// `Range` mapped, as SR9820's razor words map `NoClip`). `extract-marks` closes the range on EVERY track, so a skipped
+// track would fall out of sync by the range length: an extract that would change a locked track (one with a clip ending
+// after the in mark) is refused `EditError::Locked` before any op runs. A locked track wholly before the in mark is
+// untouched and does not block. [`EditorState::marks_locked`] names the tracks (the face's note and refusal read it).
+// Fold note: `marks_edit`'s `self.commit(tl)?;` line is the identical edit sibling SR9825 makes on another branch (keep one).
+impl EditorState {
+    /// STRIAEXTRACTMARKSLOCKS: the locked tracks `word` concerns at the present marks, in track order: `lift-marks` those
+    /// with a clip overlapping the marked range (skipped), `extract-marks` those with a clip ending after the in mark
+    /// (blocking); empty for any other word, an unset mark, or an in mark at or after the out mark.
+    pub fn marks_locked(&self, word: &str) -> Vec<usize> {
+        let tl = &self.timeline;
+        let (Some(a), Some(b)) = tl.marks else { return Vec::new() };
+        if a >= b {
+            return Vec::new();
+        }
+        let hit = |at: i64, end: i64| match word {
+            "lift-marks" => at < b && end > a,
+            "extract-marks" => end > a,
+            _ => false,
+        };
+        (0..tl.tracks.len()).filter(|&k| tl.tracks[k].locked && tl.tracks[k].clips.iter().any(|c| hit(c.at, c.end()))).collect()
+    }
+    /// STRIAEXTRACTMARKSLOCKS: `Range` from a lift that skipped a locked track becomes `Locked`; any other `e` is kept.
+    fn marks_locked_err(&self, e: EditError) -> EditError {
+        if e == EditError::Range && !self.marks_locked("lift-marks").is_empty() { EditError::Locked } else { e }
     }
 }

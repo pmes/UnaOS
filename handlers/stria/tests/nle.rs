@@ -28816,3 +28816,32 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIAEXTRACTMARKSLOCKS (LEDGER SR9827): the range words' locked tracks on the face (named tail block) ----
+
+/// On the fixture marked 5..15 with A1 locked: `lift-marks` is taken and notes `lift-marks: 1 locked track skipped (A1)`;
+/// `extract-marks` is refused naming A1 with nothing changed; with V1 locked too, `lift-marks` names both and lifts nothing.
+#[test]
+fn striaextractmarkslocks_face_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let marked = tl0.set_track_lock(1, true).unwrap().set_marks((Some(5), Some(15))).unwrap();
+    let mut face = Face::new(EditorState::new(marked.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.take().as_deref(), Some("lift-marks: 1 locked track skipped (A1)"));
+    assert_eq!(face.state.timeline.tracks[1].clips, marked.tracks[1].clips);
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(marked.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("extract-marks: A1 locked; extract closes the gap on every track, unlock it or use lift-marks"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&marked, 0));
+    let both = marked.set_track_lock(0, true).unwrap();
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(both.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("lift-marks: 2 locked tracks between the marks (V1 A1), nothing else to lift"));
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("extract-marks: V1 A1 locked; extract closes the gap on every track, unlock them or use lift-marks"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&both, 0));
+    println!("striaextractmarkslocks: face notes name the locked tracks");
+}

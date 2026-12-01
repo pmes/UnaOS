@@ -9209,3 +9209,61 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+// ---- STRIAEXTRACTMARKSLOCKS (LEDGER SR9827): the range words over locked tracks (named tail block) ----
+
+/// striaextractmarks_base() with A1 locked and the marks at 5..15.
+fn striaextractmarkslocks_base() -> Timeline {
+    striaextractmarks_base().set_track_lock(1, true).unwrap().set_marks((Some(5), Some(15))).unwrap()
+}
+
+/// `lift_range` skips the locked A1 and lifts V1; `lift-marks` is ONE undo step, A1 keeps its clip, the word names A1.
+#[test]
+fn striaextractmarkslocks_lift_skips_locked() {
+    use timeline_core::editor::EditorState;
+    let tl = striaextractmarkslocks_base();
+    let (a, b) = (SourceId(0), SourceId(1));
+    let got = tl.lift_range(5, 15).unwrap();
+    assert_eq!(got.tracks[0].clips, vec![Clip::new(a, 0, 5, 0), Clip::new(b, 25, 30, 15)]);
+    assert_eq!(got.tracks[1].clips, tl.tracks[1].clips, "the locked track keeps its material");
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.marks_locked("lift-marks"), vec![1]);
+    assert_eq!(st.verb("lift-marks"), Some(Ok(())));
+    assert_eq!((&st.timeline, st.undo_depth()), (&got, 1));
+    println!("striaextractmarkslocks: lift-marks skips A1 -> V1 {:?}", got.tracks[0].clips);
+}
+
+/// `extract-marks` with A1 locked and holding material after the in mark is refused `Locked` whole (no undo step, the
+/// timeline unchanged; before SR9827 `marks_edit` dropped commit's refusal and answered Ok); a locked track whose clips
+/// all end at the in mark does not block, and the extract leaves it as it was.
+#[test]
+fn striaextractmarkslocks_extract_refused_locked() {
+    use timeline_core::editor::EditorState;
+    let tl = striaextractmarkslocks_base();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.marks_locked("extract-marks"), vec![1]);
+    assert_eq!(st.verb("extract-marks"), Some(Err(EditError::Locked)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+    let mut early = tl.clone();
+    early.tracks[1].clips = vec![Clip::new(SourceId(0), 0, 5, 0)];
+    let mut st = EditorState::new(early.clone());
+    assert!(st.marks_locked("extract-marks").is_empty());
+    assert_eq!(st.verb("extract-marks"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.timeline.tracks[1].clips, early.tracks[1].clips);
+    println!("striaextractmarkslocks: extract-marks refused {}", EditError::Locked);
+}
+
+/// Both tracks locked: `lift-marks` has nothing to lift but locked material and is refused `Locked`, nothing committed;
+/// with nothing locked an empty range is still `Range`.
+#[test]
+fn striaextractmarkslocks_all_locked_lift_refused() {
+    use timeline_core::editor::EditorState;
+    let tl = striaextractmarkslocks_base().set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.marks_locked("lift-marks"), vec![0, 1]);
+    assert_eq!(st.verb("lift-marks"), Some(Err(EditError::Locked)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
+    let mut st = EditorState::new(striaextractmarks_base().set_marks((Some(40), Some(50))).unwrap());
+    assert_eq!(st.verb("lift-marks"), Some(Err(EditError::Range)));
+    println!("striaextractmarkslocks: every track locked -> lift-marks {}", EditError::Locked);
+}
