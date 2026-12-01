@@ -1475,3 +1475,41 @@ fn striatcntsc24new_media_tb() {
     assert_eq!(edl::ntsc_media_tb(10_000_000_000, 240), None, "exact 24");
     println!("striatcntsc24new: 23.976 -> 1001/24000 (+4 ms too); +6 ms and exact 24 -> None");
 }
+
+// ---- STRIATCNTSC48NEW (LEDGER SR10153): 47.952 / 119.88 cadences take 48000/1001 / 120000/1001 (named tail block) ----
+
+/// STRIATCNTSC48NEW: 480 frames at 1001/48000 s and 1200 frames at 1001/120000 s (both 10.01 s) take their NTSC bases;
+/// inside the 0.05 % band (+4 ms) too, outside it (+6 ms) and exact 48.000 / 120.000 do not. Hand-worked: 48: want =
+/// 480 * 1_001e9 = 4.8048e14; +4 ms: 4e6 * 48_000 * 2000 = 3.84e14 < want; +6 ms: 5.76e14; exact: 1e7 * 48_000 * 2000 =
+/// 9.6e14. 120: want = 1.2012e15; +4 ms: 9.6e14 < want; +6 ms: 1.44e15; exact: 2.4e15.
+#[test]
+fn striatcntsc48new_media_tb() {
+    let ntsc48 = timeline_core::Timebase { num: 1001, den: 48000 };
+    let ntsc120 = timeline_core::Timebase { num: 1001, den: 120000 };
+    assert_eq!(edl::ntsc_media_tb(10_010_000_000, 480), Some(ntsc48));
+    assert_eq!(edl::ntsc_media_tb(10_010_000_000 + 4_000_000, 480), Some(ntsc48), "within 0.05 %");
+    assert_eq!(edl::ntsc_media_tb(10_010_000_000 + 6_000_000, 480), None, "outside 0.05 %");
+    assert_eq!(edl::ntsc_media_tb(10_000_000_000, 480), None, "exact 48");
+    assert_eq!(edl::ntsc_media_tb(10_010_000_000, 1200), Some(ntsc120));
+    assert_eq!(edl::ntsc_media_tb(10_010_000_000 + 4_000_000, 1200), Some(ntsc120), "within 0.05 %");
+    assert_eq!(edl::ntsc_media_tb(10_010_000_000 + 6_000_000, 1200), None, "outside 0.05 %");
+    assert_eq!(edl::ntsc_media_tb(10_000_000_000, 1200), None, "exact 120");
+    println!("striatcntsc48new: 47.952 -> 1001/48000, 119.88 -> 1001/120000 (+4 ms too); +6 ms and exact 48 / 120 -> None");
+}
+
+/// STRIATCNTSC48NEW: a 120000/1001 timeline writes NON-DROP at its nominal 120 with `* UNA NTSC`; frames 100..119 print as
+/// three digits (as an integer 1/120 timeline does) and read back equal. Hand-worked: 4000 = 33 * 120 + 40; 1319 = 10 * 120 + 119.
+#[test]
+fn striatcntsc48new_round_trips() {
+    let mut tl = Timeline::new(120);
+    tl.tb = timeline_core::Timebase { num: 1001, den: 120000 };
+    let a = tl.add_source("A", 4000);
+    let v = tl.add_track(Kind::Video);
+    tl.tracks[v].clips.push(Clip::new(a, 0, 1319, 0));
+    let text = edl::write(&tl, "N120").expect("a 119.88 timeline writes");
+    assert!(text.contains("\nFCM: NON-DROP FRAME\n* UNA FPS 120\n* UNA NTSC\n"), "{text}");
+    assert!(text.contains("* UNA SOURCE A 00:00:33:40\n"), "{text}");
+    assert!(text.contains("00:00:00:00 00:00:10:119 00:00:00:00 00:00:10:119\n"), "{text}");
+    assert_eq!(edl::parse(&text, 25), Ok(tl));
+    println!("striatcntsc48new: 120000/1001 writes `* UNA FPS 120` + `* UNA NTSC`, 00:00:10:119, and reads back");
+}
