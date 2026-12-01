@@ -41,10 +41,14 @@ FORBID :: AETHERAPP: .* -> (FAIL|SKIP) ::
 # user-aether main.rs `justify_witness` lays out and PAINTS one page of three fixed justified paragraphs (200px, 16px; plain,
 # inside <u>, and with a find match "bbbb cc") with the window's own calls, then reads line 1 of each off the canvas
 # (`justify_paint`): six ink runs split by >= 4 blank columns, the rightmost ink column within [box_r-3, box_r+1], no blank
-# column in the underline row between its first and last ink, no gap in the find highlight from "bbbb" to "cc". The layout
+# column in the underline row between its first and last ink, no gap in the find highlight from "bbbb" to "cc"; upper
+# bounds: the underline ends within the box and the glyphs' ink + 1 (ul-over), the find highlight within the ink of "cc"
+# + 1 and left of "dddd" (find-over); a fourth paragraph NOT justified with letter-spacing:2px ("bbbbb", a whole-fragment
+# find mark) must end its highlight within [ink-3, ink+1] of its glyphs (plain-mark; plain= and plain_ink= print it). The
+# FORBID on the FAIL prefix covers every reason, the three new ones included. The layout
 # line (second clause, the same `#j`): line 1's right edge within 0.51 px of the box, word k at an integral x within 0.51 px
 # of natural_k + k * (box - natural) / gaps, line 2 at 0 unstretched; spread is printed (< 2.04 by those bounds).
 REQUIRE :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
 FORBID :: AETHER: justify -> FAIL
-REQUIRE :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ ::
+REQUIRE :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
 FORBID :: AETHER: justify-paint -> FAIL
