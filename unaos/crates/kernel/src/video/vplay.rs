@@ -3510,7 +3510,7 @@ fn help_key(verb: &str) -> bool {
 }
 
 /// The help's rows, one per verb in EDIT_KEYS order, then the help's own: `(its keys joined " / ", its phrase)` (STRIAKHELP SR9128: `timeline_core::editor::help_phrase`); 0x7F shows
-/// `Delete`, 0x08 `Backspace`, every other byte itself.
+/// `Delete`, 0x08 `Backspace`, another control byte 0x01..=0x1A `Ctrl+<letter>` ([`ctrl_letter`]), every other byte itself.
 pub fn help_rows() -> Vec<(String, &'static str)> {
     let mut rows: Vec<(String, &'static str)> = help_transport(); // STRIAKHELPTRANSPORT (SR9147): the transport rows first, the host's order (file tail)
     for (b, verb) in EDIT_KEYS.iter().copied().chain(core::iter::once((HELP_KEY, "help"))) {
@@ -3528,7 +3528,7 @@ pub fn help_rows() -> Vec<(String, &'static str)> {
         match b {
             0x7F => k.push_str("Delete"),
             0x08 => k.push_str("Backspace"),
-            b => k.push(b as char),
+            b => match ctrl_letter(b) { Some(l) => { k.push_str("Ctrl+"); k.push(l as char); } None => k.push(b as char) }, // keeperfix (SR10234): a control byte 0x01..=0x1A shows Ctrl+<letter> (clip-off's 0x05 is Ctrl+e), never the raw byte (file tail)
         }
     }
     rows
@@ -5351,3 +5351,42 @@ fn cell_label(s: &str) -> alloc::borrow::Cow<'_, str> {
         alloc::borrow::Cow::Borrowed(s)
     }
 }
+
+// ---- keeperfix (SR10234): the help's control-byte labels (named tail block) ----
+// [`help_rows`] named 0x7F `Delete` and 0x08 `Backspace` and printed every other byte as itself, so clip-off's byte 0x05
+// (Ctrl+e since the keeper fold SR10233) showed a raw control character. A control byte 0x01..=0x1A is the keyboard's
+// Ctrl+<letter> on the ASCII path (0x01 = Ctrl+a .. 0x1A = Ctrl+z) and prints so; the two named bytes keep their names.
+// The const block below holds every key of [`EDIT_KEYS`], [`HELP_KEY`] and [`TRANSPORT_KEYS`] to a readable label at
+// compile time: a printable non-space ASCII byte, a named byte, or a Ctrl+<letter> byte (a space, Esc or any other
+// control byte added to a table fails the build).
+
+/// The letter a control byte 0x01..=0x1A stands for (Ctrl+<letter>), lowercase as the host face's chords spell it.
+const fn ctrl_letter(b: u8) -> Option<u8> {
+    if b >= 0x01 && b <= 0x1A { Some(b'a' + b - 1) } else { None }
+}
+
+/// Whether [`help_rows`] prints a readable label for a key byte.
+const fn help_key_readable(b: u8) -> bool {
+    b == 0x7F || b == 0x08 || ctrl_letter(b).is_some() || (b > 0x20 && b < 0x7F)
+}
+
+const _: () = {
+    let mut i = 0;
+    while i < EDIT_KEYS.len() {
+        assert!(help_key_readable(EDIT_KEYS[i].0), "an EDIT_KEYS byte has no readable help label");
+        i += 1;
+    }
+    assert!(help_key_readable(HELP_KEY), "HELP_KEY has no readable help label");
+    assert!(matches!(ctrl_letter(0x05), Some(b'e')), "clip-off's 0x05 is Ctrl+e");
+    let mut j = 0;
+    while j < TRANSPORT_KEYS.len() {
+        let s = TRANSPORT_KEYS[j].0.as_bytes();
+        assert!(!s.is_empty(), "a TRANSPORT_KEYS label is empty");
+        let mut c = 0;
+        while c < s.len() {
+            assert!(s[c] > 0x20 && s[c] < 0x7F, "a TRANSPORT_KEYS label is not printable ASCII");
+            c += 1;
+        }
+        j += 1;
+    }
+};
