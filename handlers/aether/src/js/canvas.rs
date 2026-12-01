@@ -2325,3 +2325,6 @@ const PRELUDE: &str = r##"
     });
 })();
 "##;
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the DOMMatrix constructor root follows the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_cell(&DOMMATRIX, &mut r.dommatrix); }

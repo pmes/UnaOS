@@ -518,6 +518,7 @@ fn fetch_once(url: &str, site: &str, left: Duration) -> Option<(String, Vec<u8>)
 /// part: its live document through the one serializer, at the URL its container's `src` names (resolved against the
 /// parent context's URL as a reference is), else its own URL. Its own resources are not gathered (PAGE-SAVE-FRAMES-DEEP).
 fn frame_parts(engine: &crate::AetherEngine) -> Vec<gneiss_pal::mhtml::Part> {
+    let _pg = crate::js::scope(&engine.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree
     let Some(doc) = engine.document.as_ref() else { return Vec::new() };
     let mut out: Vec<gneiss_pal::mhtml::Part> = Vec::new();
     for c in crate::frames::all() {

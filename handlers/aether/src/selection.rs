@@ -749,3 +749,6 @@ mod tests {
         assert_eq!(utf16_to_byte("ab", 9), 2);
     }
 }
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the selection, its order cache and the find marks follow the engine running script (GEN stays: a monotonic repaint cue) (named tail block) ----
+pub(crate) fn realm_swap(sel: &mut Option<Selection>, order: &mut Option<((u64, usize, usize), Rc<Order>)>, marks: &mut Vec<(Point, Point)>) { crate::js::swap_cell(&SEL, sel); crate::js::swap_ref(&ORDER, order); crate::js::swap_ref(&MARKS, marks); }

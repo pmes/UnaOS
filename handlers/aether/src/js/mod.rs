@@ -1195,6 +1195,14 @@ struct Realm {
     activation_last: Option<f64>, activation_sticky: bool, activation_history: bool,
     surfaces: HashMap<u32, crate::canvas::context::Canvas2D>, canvas_elements: HashMap<usize, u32>, gl: HashMap<u32, crate::canvas::GlSurface>,
     import_map: importmap::ImportMap, resolved: Vec<(String, String, Option<String>)>,
+    js_frames: HashMap<crate::frames::ContextId, window::frames::JsCtx>, navs: Vec<window::frames::NavRequest>, last_scan: (u64, usize), frames_helpers: Option<(Obj, Obj)>, aux: HashMap<crate::frames::ContextId, window::frames::Aux>, closes: Vec<crate::frames::ContextId>, frame_tree: crate::frames::Tree, // AETHERJSREALMSTORESREST2 (SR1232): the frame tree, selection, media and the small stores, one line per store file
+    sel: Option<crate::selection::Selection>, sel_order: Option<((u64, usize, usize), std::rc::Rc<crate::selection::Order>)>, marks: Vec<(crate::selection::Point, crate::selection::Point)>,
+    media: crate::media::Registry,
+    clipboard_written: Option<String>,
+    internals: HashMap<usize, internals::Internals>, faces: std::collections::BTreeMap<usize, (Option<usize>, bool)>,
+    td_queue: Vec<testdriver::Pending>, permissions: HashMap<String, String>,
+    dommatrix: Option<usize>,
+    webgl: webgl::GlState,
 }
 
 /// Exchanges every realm store's thread-local with `r` (one line per store file).
@@ -1217,6 +1225,14 @@ fn realm_swap(r: &mut Realm) {
     activation::realm_swap(r);
     crate::canvas::realm_swap(&mut r.surfaces, &mut r.canvas_elements, &mut r.gl);
     importmap::realm_swap(r);
+    window::frames::realm_swap(r);
+    crate::selection::realm_swap(&mut r.sel, &mut r.sel_order, &mut r.marks);
+    crate::media::realm_swap(&mut r.media);
+    clipboard::realm_swap(r);
+    internals::realm_swap(r);
+    testdriver::realm_swap(r);
+    canvas::realm_swap(r);
+    webgl::realm_swap(r);
 }
 
 /// A `RefCell` store's value and `v`, exchanged.
@@ -1230,4 +1246,36 @@ pub(crate) fn swap_cell<T: Default + 'static>(k: &'static std::thread::LocalKey<
         let cur = c.take();
         c.set(std::mem::replace(v, cur));
     });
+}
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): a load with no engine yet resets an empty realm, not the resident engine's (named tail block) ----
+
+/// AETHERJSREALMSTORESREST2 (SR1232): the guard [`vacate`] returns. A drop guard: its drop runs on every exit of its
+/// holder, early returns and unwinding included.
+pub struct Vacated {
+    prev: Option<std::rc::Weak<RefCell<PageState>>>,
+}
+
+impl Drop for Vacated {
+    /// No engine installed meanwhile (an early return, or a panic before the load built its engine): the parked engine
+    /// comes back. A load's new engine installed meanwhile stays resident (trunk's residency after a load) and the
+    /// parked engine stays in its own slot, so its state is never lost.
+    fn drop(&mut self) {
+        if let Some(prev) = self.prev.take() {
+            if owner_is(None) {
+                install_page(prev.upgrade().as_ref());
+            }
+        }
+    }
+}
+
+/// AETHERJSREALMSTORESREST2 (SR1232): parks the resident engine's page and realm in its own slot (nothing resident: an
+/// inactive guard, no swap), so a load that has no engine yet resets the empty realm and not another engine's.
+pub fn vacate() -> Vacated {
+    if owner_is(None) {
+        return Vacated { prev: None };
+    }
+    let prev = OWNER.with(|o| o.borrow().clone());
+    install_page(None);
+    Vacated { prev: Some(prev) }
 }
