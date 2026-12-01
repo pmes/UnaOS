@@ -29444,19 +29444,19 @@ fn striafacenoteproxywords_lines_on_note() {
 }
 
 // ---- STRIAFACENOTEUNDO (LEDGER SR10044): the count jump's landing line on the face note (named tail block) ----
-/// `undo <n>` / `redo <n>` that land write their line (text unchanged) on the face note with `last_error` cleared; a
+/// `undo <n>` / `redo <n>` that land write their line (with SR9934's depths suffix since the fold) on the face note with `last_error` cleared; a
 /// refused count moves nothing and stays on `last_error`, leaving no note.
 #[test]
 fn striafacenoteundo_landing_on_note() {
     let (mut face, split, top) = striaundojump_face();
     assert!(face.verb("undo 2"));
-    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("undo 2: back to before \"delete\"")));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("undo 2: back to before \"delete\" (1 back, 2 forward)"))); // SR10044's fold line: SR9934's depths ride the note
     assert_eq!(face.state.timeline, split);
     assert!(face.verb("undo 9"));
     assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("undo: \"9\" is not a count 1..=1"), None));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (1, 2));
     assert!(face.verb("redo 2"));
-    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("redo 2: forward to after \"slip+\"")));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("redo 2: forward to after \"slip +1\" (3 back, 0 forward)"))); // SR10044's fold line; SR9934's row: the line takes BOTH (SR9911's `slip +1`, the depths)
     assert_eq!(face.state.timeline, top);
     assert!(face.verb("redo 1"));
     assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("redo: nothing to redo"), None));

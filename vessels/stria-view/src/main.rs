@@ -8671,7 +8671,7 @@ mod striafacenoteundo_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut f, "at:12:0,split,undo:1"), Vec::<String>::new());
-        assert_eq!(f.note.as_deref(), Some("undo 1: back to before \"split\""));
+        assert_eq!(f.note.as_deref(), Some("undo 1: back to before \"split\" (0 back, 1 forward)")); // SR10044's fold line: SR9934's depths ride the note
         assert_eq!(drive(&mut f, "undo:1"), vec!["undo: nothing to undo".to_string()]);
         assert_eq!(f.note.as_deref(), None);
         println!("striafacenoteundo witness: undo:1 landing -> note; undo:1 of nothing -> errors");
