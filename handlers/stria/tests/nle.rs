@@ -10451,7 +10451,7 @@ fn striatracksmore_track_remove_note_cleared_by_next_input() {
     assert!(face.on(&input("track- V")));
     assert_eq!((face.state.selection, face.note.as_deref()), (Some((0, 0)), Some("track-: removed V (3 clips)")));
     assert!(face.on(&input("undo")));
-    assert_eq!((face.state.timeline.clone(), face.state.selection, face.state.selected(), face.note.clone()), (tl0.clone(), Some((1, 0)), a, None));
+    assert_eq!((face.state.timeline.clone(), face.state.selection, face.state.selected(), face.note.clone()), (tl0.clone(), Some((1, 0)), a, Some("undo: 2 back, 1 forward".to_string()))); // SR9837 (b): STRIAUNDOCOUNT (SR9311): a bare undo notes both depths
     println!("striatracksmore: track- A2 -> note {line:?}, cleared by zoom+; track- V then undo -> the A1 selection back on track 1");
 }
 // ---- STRIAROLLMORE (LEDGER SR954): the roll tool on the face — r / `roll-tool`, the trim-handle drag rolls (named tail block) ----
