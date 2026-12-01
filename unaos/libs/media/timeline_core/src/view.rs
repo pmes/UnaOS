@@ -762,7 +762,7 @@ pub const SNAP_PX: f64 = 6.0;
 pub const MARQUEE_MIN: f64 = 3.0;
 
 /// Where a moving edge may snap: every clip's `at` and `end` on any track except the `exclude`d clips', plus the
-/// playhead when `playhead`; sorted, deduped; STRIASNAPDRAG (SR836): tick 0 and the set in / out marks.
+/// playhead when `playhead`; sorted, deduped; STRIASNAPDRAG (SR836): tick 0 and the set in / out marks; STRIASNAPMAGNETAUDIO (SR9989): the audio onsets of `st.magnets` except the `exclude`d clips'.
 pub fn snap_targets(st: &EditorState, exclude: &[(usize, usize)], playhead: bool) -> Vec<i64> {
     let mut v = Vec::new();
     for (t, tr) in st.timeline.tracks.iter().enumerate() {
@@ -777,6 +777,7 @@ pub fn snap_targets(st: &EditorState, exclude: &[(usize, usize)], playhead: bool
         v.push(st.playhead);
     }
     v.extend(fixed_targets(&st.timeline)); // STRIASNAPDRAG (SR836): tick 0 and the set in / out marks (file tail)
+    v.extend(magnet_targets(st, exclude)); // STRIASNAPMAGNETAUDIO (SR9989): the audio onsets a snapping press found (file tail)
     v.sort_unstable();
     v.dedup();
     v
@@ -797,8 +798,9 @@ pub fn snap_to(l: &Layout, targets: &[i64], x: f64) -> Option<i64> {
 
 impl Drag {
     /// Snap the delta: each moving edge sits at pixel `x_of(edge) + (x - origin.x)` (a scrub's is the pointer); the
-    /// nearest (edge, target) pair within [`SNAP_PX`] sets `delta = target - edge` and the guide. A marquee never snaps.
+    /// nearest (edge, target) pair within [`SNAP_PX`] sets `delta = target - edge` and the guide. A marquee never snaps. A move, trim, ripple, roll, slide, transition edge or crossfade edge still on its press tick never snaps (SR9962, SR9999, SR10001).
     fn snap_delta(&mut self, st: &EditorState, x: f64) {
+        if matches!(self.kind, DragKind::TrimIn | DragKind::TrimOut | DragKind::Slide | DragKind::TransitionIn | DragKind::TransitionOut | DragKind::XfadeIn | DragKind::XfadeOut) && self.layout.tick_at(x) == self.origin_tick { return; } // STRIASTILLCLICKSNAPTRIM (SR9999): a trim / ripple / roll / slide press still on its tick is a click, never snapped into a trim (at the head: the ripple returns before the trim arm); STRIASTILLCLICKSNAPEDGE (SR10001): a transition / crossfade edge press too (the edge arms return after this line)
         let l = self.layout;
         let dx = x - self.origin.0;
         let one = [(self.track, self.idx)];
@@ -817,6 +819,7 @@ impl Drag {
                 { slide_ex = self.trim_exclude(); (vec![if self.kind == DragKind::TrimIn { c.at } else { c.end() }], &slide_ex, true) } // STRIAROLLMORE (SR954): a roll also excludes the butted next clip
             }
             DragKind::Move => {
+                if self.layout.tick_at(x) == self.origin_tick { return; } // STRIASHIFTCLICKSNAPMOVE (SR9962): a press still on its tick is a click, never snapped into a move (only this snap is skipped; `update` still follows the row)
                 let set: &[(usize, usize)] = if st.set.len() > 1 { &st.set } else { &one };
                 let edges = set
                     .iter()
@@ -1445,7 +1448,7 @@ mod waveform_tests {
 // moved that into this view so both faces share it. The ONE target list, [`snap_targets`], also takes the timeline's start
 // and the export marks (`Timeline::marks`, NLE5DRANGESAVE SR723) when set, so every snapping drag (move, trims, slide,
 // scrub, transition edges) on the host face and the kernel band gains them at once. Owed: NLE-SNAP-MARKERS (SR835's
-// markers here once landed), NLE-SNAP-TOGGLE, NLE-SNAP-MAGNET-AUDIO.
+// markers here once landed), NLE-SNAP-TOGGLE, NLE-SNAP-MAGNET-AUDIO (built by SR9989).
 
 /// The targets every drag has whatever moves: tick 0 and each set in / out mark.
 fn fixed_targets(tl: &Timeline) -> impl Iterator<Item = i64> {
@@ -10944,5 +10947,418 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+// ---- STRIASHIFTCLICKSNAPMOVE (LEDGER SR9962): a still press on a clip body is never snapped into a move (named tail block) ----
+// At zoom 4 or below a clip edge one tick from a snap target (the playhead, another clip's edge, tick 0, a mark) lies
+// within `SNAP_PX`, so `Drag::update` at the release point snapped a still press's delta off 0 and the click committed a
+// move: a Shift-click never removed its point or toggled its set, a plain click moved the clip. `snap_delta`'s Move arm
+// now skips the snap while the pointer is on its press tick (one line in place); the row follow in `update` is unchanged.
+
+#[cfg(test)]
+mod striashiftclicksnapmove_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, OpacityKeys, Timeline};
+
+    /// V1: A 0..5 at 2 (2..7), B 0..10 at 11 (11..21); zoom 4 (4 px a tick); the tracks band of a 320x56 canvas.
+    fn st(playhead: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 5, 2), Clip::new(a, 0, 10, 11)];
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(playhead);
+        s
+    }
+
+    /// M3: a Shift press on B (A selected) released at the press point, B's in edge 4 px off the playhead at 12: delta 0,
+    /// no guide, not moved, the set {A, B}; a plain press on A, its out edge 4 px off the playhead at 8: the same; a plain
+    /// press on B dragged 4 px (raw 1 tick) with the playhead at 13 still snaps (delta 2, the guide at 13).
+    #[test]
+    fn striashiftclicksnapmove_still_press_keeps_delta_zero() {
+        let mut s = st(12);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((l.zoom, l.t0), (4, 0));
+        let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
+        let xb = l.x_of(15) as f64 + 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xb, y, true, false, false).unwrap();
+        assert_eq!((d.kind, d.track, d.idx, d.additive), (DragKind::Move, 0, 1, true));
+        d.update(&s, xb, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "Shift still press");
+        assert_eq!(s.set, alloc::vec![(0, 0), (0, 1)]);
+        let mut s = st(8);
+        let xa = l.x_of(4) as f64 + 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xa, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.idx), (DragKind::Move, 0));
+        d.update(&s, xa, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "plain still press");
+        let mut s = st(13);
+        let mut d = Drag::begin_with(&mut s, l, xb, y, false, false, false).unwrap();
+        d.update(&s, xb + 4.0, y);
+        assert_eq!(l.tick_at(xb + 4.0) - d.origin_tick, 1, "the raw delta");
+        assert_eq!((d.delta, d.guide), (2, Some(13)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.tracks[0].clips[1].at, 13);
+        std::println!("striashiftclicksnapmove: still Shift / plain press delta 0; +1 tick snaps to the playhead 13");
+    }
+
+    /// M3: video A 0..20 at 2 keyed (4, 20 %) (16, 80 %), B 0..10 at 30 selected, zoom 4, playhead 23 (A's out edge 22 is
+    /// 4 px off): a Shift press on A's point 4 (tick 6) released at the press point is not moved and is its removal.
+    #[test]
+    fn striashiftclicksnapmove_removal_at_zoom_four() {
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 2).with_opacity_keys(k), Clip::new(a, 0, 10, 30)];
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(23);
+        s.select(0, 1).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        let (x, y) = (l.x_of(6) as f64 + 0.5, key_y(y0, y1, 20) as f64 + 0.5);
+        let mut d = Drag::begin_with(&mut s, l, x, y, true, false, false).unwrap();
+        d.update(&s, x, y);
+        assert_eq!((d.delta, d.moved()), (0, false));
+        assert_eq!((s.selection, s.set.clone()), (Some((0, 0)), alloc::vec![(0, 0), (0, 1)]));
+        let (keys, t) = d.opacity_key_removal(&s).unwrap();
+        assert_eq!((keys.iter().collect::<alloc::vec::Vec<_>>(), t), (alloc::vec![(16, 80)], 4));
+    }
+}
+
+// ---- STRIASTILLCLICKSNAPTRIM (LEDGER SR9999): a still press on the selected clip's trim handle is never snapped into a trim (named tail block) ----
+// At zoom 4 or below a trimmed edge one tick from a snap target lies within `SNAP_PX`, so `Drag::update` at the release
+// point snapped a still handle press's delta off 0 and the click committed a one-tick trim, ripple, roll or slide.
+// `snap_delta` now returns at its head for those kinds while the pointer is on its press tick (one new line; at the head
+// because the ripple returns before the trim arm). The parent's Move guard (SR9962) is the other line of the same rule.
+
+#[cfg(test)]
+mod striastillclicksnaptrim_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// V1: A 0..10 at 2 (2..12), B 0..10 at 13 (13..23); zoom 4 (4 px a tick); clip `sel` selected.
+    fn st(sel: usize, playhead: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 2), Clip::new(a, 0, 10, 13)];
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(playhead);
+        s.select(0, sel).unwrap();
+        s
+    }
+
+    /// M3 (hand-worked numbers): each press is updated at its own point. A's out handle (playhead 23; B's in 13 is 4 px
+    /// off A's out 12): delta 0, no guide, not moved; B's in handle (A's out 12 is 4 px off B's in 13): the same; Shift on
+    /// A's out handle (a ripple; B rides, the playhead 13 is 4 px off): the same; Ctrl on A's out handle (a slide; B's in
+    /// 13 is 4 px off A's out, tick 0 is 8 px off A's in): the same.
+    #[test]
+    fn striastillclicksnaptrim_still_handle_keeps_delta_zero() {
+        let mut s = st(0, 23);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((l.zoom, l.t0), (4, 0));
+        let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
+        let xo = l.x_of(12) as f64 - 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xo, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.idx, d.origin_tick), (DragKind::TrimOut, 0, 11));
+        d.update(&s, xo, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still trim out");
+        let mut s = st(1, 23);
+        let xi = l.x_of(13) as f64 + 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xi, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.idx, d.origin_tick), (DragKind::TrimIn, 1, 13));
+        d.update(&s, xi, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still trim in");
+        let mut s = st(0, 13);
+        let mut d = Drag::begin_with(&mut s, l, xo, y, true, false, false).unwrap();
+        assert_eq!((d.kind, d.ripple), (DragKind::TrimOut, true));
+        d.update(&s, xo, y);
+        assert_eq!((d.ripple, d.delta, d.guide, d.moved()), (true, 0, None, false), "still ripple");
+        let mut s = st(0, 23);
+        let mut d = Drag::begin_with(&mut s, l, xo, y, false, false, true).unwrap();
+        assert_eq!(d.kind, DragKind::Slide);
+        d.update(&s, xo, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still slide");
+        std::println!("striastillclicksnaptrim: still trim out / trim in / ripple / slide press delta 0 at zoom 4");
+    }
+
+    /// M3 (hand-worked numbers): A's out handle pressed at tick 11 and dragged 4 px (raw 1 tick) puts the edge on B's in
+    /// 13: delta 1, the guide at 13; the commit ends A at 13.
+    #[test]
+    fn striastillclicksnaptrim_crossed_tick_still_snaps() {
+        let mut s = st(0, 23);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
+        let xo = l.x_of(12) as f64 - 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xo, y, false, false, false).unwrap();
+        d.update(&s, xo + 4.0, y);
+        assert_eq!(l.tick_at(xo + 4.0) - d.origin_tick, 1, "the raw delta");
+        assert_eq!((d.delta, d.guide), (1, Some(13)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.tracks[0].clips[0].end(), 13);
+    }
+}
+
+// ---- STRIASTILLCLICKSNAPEDGE (LEDGER SR10001): a still press on a transition or crossfade edge is never snapped into a length change (named tail block) ----
+// At zoom 4 or below a transition's or an audio crossfade's right edge (`at + dur`) one tick from a snap target lies within
+// `SNAP_PX`, so `Drag::update` at the release point snapped a still edge press's delta off 0 (`snap_transition`,
+// `snap_xfade`) and the click committed a one-tick length change. The parent's head line in `snap_delta` (SR9999) now
+// takes the four edge kinds too: the one rule, one line (the edge arms return after it). The left edge sits on the cut's
+// own clip edges and snapped at 0 already. An edge drag of less than one tick no longer snaps, at any zoom.
+
+#[cfg(test)]
+mod striastillclicksnapedge_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// V1 and A1: A 0..10 at 0, B 0..10 at 10 (source 50 ticks); a 4-tick dissolve on V1's cut 10 and a 4-tick
+    /// equal-power crossfade on A1's cut 10 (both right edges at 14); zoom 4 (4 px a tick); the playhead at 15.
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 10)];
+        }
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let tl = tl.add_audio_xfade(1, 10, 4, crate::Curve::EqualPower).unwrap();
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(15);
+        s
+    }
+
+    /// The layout and the press point on each right edge zone: x one px left of tick 14 (origin tick 13), y the middle
+    /// of the dissolve's widget / the crossfade's bracket.
+    fn press(s: &EditorState) -> (Layout, f64, f64, f64) {
+        let l = Layout::of_role(Role::Tracks, 320, 120, s);
+        assert_eq!((l.zoom, l.t0), (4, 0));
+        assert!(l.rows >= 2, "both rows on the band: {}", l.rows);
+        let (_, ty0, _, ty1) = l.transition_rect(0, &s.timeline.tracks[0].transitions[0]);
+        let (_, xy0, _, xy1) = l.xfade_rect(&s.timeline.audio_xfades[0]);
+        (l, l.x_of(14) as f64 - 1.0, (ty0 + ty1) as f64 / 2.0, (xy0 + xy1) as f64 / 2.0)
+    }
+
+    /// M3 (hand-worked numbers): each edge press is updated at its own point; the playhead 15 is 4 px off the right
+    /// edge 14 (within `SNAP_PX`): delta 0, no guide, not moved, for the dissolve's right edge and the crossfade's.
+    #[test]
+    fn striastillclicksnapedge_still_edge_keeps_delta_zero() {
+        let mut s = st();
+        let (l, x, yt, yx) = press(&s);
+        let mut d = Drag::begin_transition_edge(&mut s, l, x, yt, false).unwrap();
+        assert_eq!((d.kind, d.origin_tick), (DragKind::TransitionOut, 13));
+        d.update(&s, x, yt);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still transition edge");
+        let mut s = st();
+        let mut d = Drag::begin_xfade_edge(&mut s, l, x, yx, false).unwrap();
+        assert_eq!((d.kind, d.origin_tick), (DragKind::XfadeOut, 13));
+        d.update(&s, x, yx);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still crossfade edge");
+        std::println!("striastillclicksnapedge: still transition / crossfade right edge press delta 0 at zoom 4");
+    }
+
+    /// M3 (hand-worked numbers): each right edge pressed at tick 13 and dragged 4 px (raw 1 tick) puts the edge on the
+    /// playhead 15: delta 1, the guide at 15; the commit makes the dissolve 5 ticks / the crossfade 5 ticks.
+    #[test]
+    fn striastillclicksnapedge_crossed_tick_still_snaps() {
+        let mut s = st();
+        let (l, x, yt, yx) = press(&s);
+        let mut d = Drag::begin_transition_edge(&mut s, l, x, yt, false).unwrap();
+        d.update(&s, x + 4.0, yt);
+        assert_eq!(l.tick_at(x + 4.0) - d.origin_tick, 1, "the raw delta");
+        assert_eq!((d.delta, d.guide), (1, Some(15)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.tracks[0].transitions[0].dur, 5);
+        let mut s = st();
+        let mut d = Drag::begin_xfade_edge(&mut s, l, x, yx, false).unwrap();
+        d.update(&s, x + 4.0, yx);
+        assert_eq!((d.delta, d.guide), (1, Some(15)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.audio_xfades[0].dur, 5);
+    }
+}
+// ---- STRIASNAPMAGNETAUDIO (LEDGER SR9989): audio transients as snap targets (named tail block) ----
+// SR836 owed NLE-SNAP-MAGNET-AUDIO: a moving edge snapped to clip edges, the playhead, tick 0 and the marks, never to
+// a sound. The onsets are read from SR827's peak tables (the face's, through [`PeakSource`]) by [`onsets`], mapped to
+// timeline ticks through `Clip::src_at` (rate-aware) by [`magnets_of`], and kept on `EditorState.magnets` (session
+// data: never in undo, never dirty) because [`Drag::update`] reads only the editor state and `Drag` is `Copy`. A
+// snapping press fills the field, a no-snap press clears it (nle_face.rs `press`); [`snap_targets`] takes the onsets
+// of every clip it does not exclude, so every snapping drag stops on them. Empty (the default, the kernel Player, any
+// face with no table): the list is exactly as before. The three thresholds were chosen by the seat with no ruling and
+// no run behind them. Owed: NLE-SNAP-MAGNET-KERNEL, NLE-SNAP-MAGNET-STEREO, NLE-SNAP-MAGNET-REVERSE, NLE-SNAP-MAGNET-MUTED.
+
+/// An onset bucket is at least this loud (about -12 dBFS on the table's 0..=255 scale).
+pub const MAGNET_FLOOR: u8 = 64;
+/// An onset bucket rises at least this much over the bucket before it (0 before bucket 0).
+pub const MAGNET_RISE: u8 = 48;
+/// At most one onset per this many buckets (100 ms at [`PEAKS_PER_SEC`]).
+pub const MAGNET_GAP: usize = 10;
+
+/// The onset buckets of `p.buckets[b0..b1]`, ascending: bucket `b` is one when it is at least [`MAGNET_FLOOR`], rises
+/// at least [`MAGNET_RISE`] over bucket `b - 1`, and lies [`MAGNET_GAP`] or more buckets after the last onset kept.
+pub fn onsets(p: &Peaks, b0: usize, b1: usize) -> Vec<usize> {
+    let mut v: Vec<usize> = Vec::new();
+    for b in b0..b1.min(p.buckets.len()) {
+        let (cur, prev) = (p.buckets[b], if b == 0 { 0 } else { p.buckets[b - 1] });
+        if cur >= MAGNET_FLOOR && cur.saturating_sub(prev) >= MAGNET_RISE && v.last().is_none_or(|&l| b >= l + MAGNET_GAP) {
+            v.push(b);
+        }
+    }
+    v
+}
+
+/// Every audio onset on the timeline as `(track, clip index, timeline tick)`: each forward clip on an audio track whose
+/// source has a table; tick `t` of the clip holds an onset when one lies in its bucket span
+/// `[bucket(src_at(t)), bucket(src_at(t + 1)))` (SR827's map: `bucket(s) = s * tb.num * per_sec / tb.den`).
+pub fn magnets_of(st: &EditorState, src: &dyn PeakSource) -> Vec<(usize, usize, i64)> {
+    let tl = &st.timeline;
+    let mut out = Vec::new();
+    for (ti, tr) in tl.tracks.iter().enumerate() {
+        if tr.kind != Kind::Audio {
+            continue;
+        }
+        for (i, c) in tr.clips.iter().enumerate() {
+            if c.reverse {
+                continue;
+            }
+            let Some(p) = src.peaks(c.src) else { continue };
+            if p.per_sec == 0 || p.buckets.is_empty() {
+                continue;
+            }
+            let (k, d) = (tl.tb.num as i128 * p.per_sec as i128, tl.tb.den.max(1) as i128);
+            let bucket = |s: i64| (s as i128 * k).div_euclid(d);
+            let len = p.buckets.len() as i128;
+            let (b0, b1) = (bucket(c.src_in).clamp(0, len) as usize, bucket(c.src_out).clamp(0, len) as usize);
+            let on = onsets(p, b0, b1);
+            let mut n = 0;
+            for t in c.at..c.end() {
+                let lo = bucket(c.src_at(t));
+                let hi = bucket(c.src_at(t + 1)).max(lo + 1);
+                while n < on.len() && (on[n] as i128) < lo {
+                    n += 1;
+                }
+                if n < on.len() && (on[n] as i128) < hi {
+                    out.push((ti, i, t));
+                    n += 1;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The onset ticks of `st.magnets` whose clip is not `exclude`d ([`snap_targets`]'s list).
+fn magnet_targets<'a>(st: &'a EditorState, exclude: &'a [(usize, usize)]) -> impl Iterator<Item = i64> + 'a {
+    st.magnets.iter().filter(move |&&(t, i, _)| !exclude.contains(&(t, i))).map(|&(_, _, k)| k)
+}
+
+#[cfg(test)]
+mod striasnapmagnetaudio_tests {
+    use super::*;
+    use crate::{Clip, SourceId, Timeline};
+
+    /// A test hook: one table for every source.
+    struct Fixed(Peaks);
+    impl PeakSource for Fixed {
+        fn peaks(&self, _src: SourceId) -> Option<&Peaks> {
+            Some(&self.0)
+        }
+        fn gain_q16(&self, _cdb: i32) -> i64 {
+            65536
+        }
+    }
+
+    fn table(buckets: Vec<u8>) -> Peaks {
+        Peaks { per_sec: PEAKS_PER_SEC, buckets, chans: Vec::new(), lod: Vec::new() }
+    }
+
+    /// A 2-s table (200 buckets, 4 a tick at 25 fps), silent but for bursts at buckets 40 (source tick 10) and 120
+    /// (source tick 30).
+    fn two_hits() -> Peaks {
+        let mut b = alloc::vec![0u8; 200];
+        b[40..44].copy_from_slice(&[200, 180, 160, 140]);
+        b[120..124].copy_from_slice(&[200, 180, 160, 140]);
+        table(b)
+    }
+
+    /// 25 fps, one source of 50 ticks, the tracks of `kinds`, `clips[t]` on track t.
+    fn st(kinds: &[Kind], clips: &[Vec<Clip>]) -> EditorState {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        for (t, &k) in kinds.iter().enumerate() {
+            tl.add_track(k);
+            tl.tracks[t].clips = clips[t].clone();
+        }
+        EditorState::new(tl)
+    }
+
+    /// M3: one onset per rise over the floor; a rise under the floor is none; a burst inside the gap is one.
+    #[test]
+    fn striasnapmagnetaudio_onsets_rise_floor_and_gap() {
+        assert_eq!(onsets(&table(alloc::vec![0, 0, 100, 100, 100, 0, 0]), 0, 7), alloc::vec![2]);
+        assert!(onsets(&table(alloc::vec![0, 50, 50, 0]), 0, 4).is_empty(), "50 rises 50 but is under the floor");
+        assert_eq!(onsets(&table(alloc::vec![0, 70, 140, 210]), 0, 4), alloc::vec![1], "the burst is one onset");
+        let mut b = alloc::vec![0u8; 30];
+        b[1] = 100;
+        b[11] = 100;
+        assert_eq!(onsets(&table(b.clone()), 0, 30), alloc::vec![1, 11], "a gap apart: two");
+        assert_eq!(onsets(&table(b), 5, 30), alloc::vec![11], "the window clips the scan");
+        assert_eq!(onsets(&table(alloc::vec![100]), 0, 1), alloc::vec![0], "bucket 0 rises from silence");
+    }
+
+    /// M3: a 1x clip of source 4..40 at 100 holds the onsets at 106 and 126; a 2x clip of 0..40 at 0 at 5 and 15; a
+    /// video track and a reversed clip hold none; no table: none.
+    #[test]
+    fn striasnapmagnetaudio_magnets_map_through_src_at() {
+        let a = SourceId(0);
+        let hook = Fixed(two_hits());
+        let s = st(&[Kind::Audio], &[alloc::vec![Clip::new(a, 4, 40, 100)]]);
+        assert_eq!(magnets_of(&s, &hook), alloc::vec![(0, 0, 106), (0, 0, 126)]);
+        let s = st(&[Kind::Audio], &[alloc::vec![Clip { rate_q16: 0x2_0000, ..Clip::new(a, 0, 40, 0) }]]);
+        assert_eq!(magnets_of(&s, &hook), alloc::vec![(0, 0, 5), (0, 0, 15)]);
+        let s = st(&[Kind::Video], &[alloc::vec![Clip::new(a, 4, 40, 100)]]);
+        assert!(magnets_of(&s, &hook).is_empty());
+        let s = st(&[Kind::Audio], &[alloc::vec![Clip { reverse: true, ..Clip::new(a, 4, 40, 100) }]]);
+        assert!(magnets_of(&s, &hook).is_empty());
+        let s = st(&[Kind::Audio], &[alloc::vec![Clip::new(a, 4, 40, 100)]]);
+        assert!(magnets_of(&s, &Fixed(table(Vec::new()))).is_empty());
+    }
+
+    /// M3: V 0..10 dragged by its body so its in edge lands 3 px short of the audio onset at 36 (A: source 4..40 at
+    /// 30, onsets 36 and 56) snaps to it (delta 36, the guide at 36); with no onsets the raw 35 stands. The onsets join
+    /// the list, the excluded clip's own do not, and an empty field leaves the list as SR836 made it.
+    #[test]
+    fn striasnapmagnetaudio_move_snaps_to_an_onset_not_its_own() {
+        let a = SourceId(0);
+        let st0 = st(&[Kind::Video, Kind::Audio], &[alloc::vec![Clip::new(a, 0, 10, 0)], alloc::vec![Clip::new(a, 4, 40, 30)]]);
+        assert_eq!(snap_targets(&st0, &[(0, 0)], true), alloc::vec![0, 30, 66], "no onsets: SR836's list");
+        let mut st1 = st0.clone();
+        st1.magnets = magnets_of(&st1, &Fixed(two_hits()));
+        assert_eq!(st1.magnets, alloc::vec![(1, 0, 36), (1, 0, 56)]);
+        assert_eq!(snap_targets(&st1, &[(0, 0)], true), alloc::vec![0, 30, 36, 56, 66]);
+        assert_eq!(snap_targets(&st1, &[(1, 0)], false), alloc::vec![0, 10], "the dragged clip's own onsets are not targets");
+        let l = Layout::of_role(Role::Tracks, 800, 96, &st0);
+        let (z, y) = (l.zoom as f64, l.row_y(0) as f64 + ROW_H as f64 / 2.0);
+        let x = l.x_of(5) as f64 + 1.0;
+        let to = x + 36.0 * z - 3.0;
+        let mut s = st1.clone();
+        let mut d = Drag::begin_with(&mut s, l, x, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.track, d.idx, d.origin_tick), (DragKind::Move, 0, 0, 5));
+        d.update(&s, to, y);
+        assert_eq!(l.tick_at(to) - d.origin_tick, 35, "the raw delta");
+        assert_eq!((d.delta, d.guide), (36, Some(36)));
+        let mut s = st0.clone();
+        let mut d = Drag::begin_with(&mut s, l, x, y, false, false, false).unwrap();
+        d.update(&s, to, y);
+        assert_eq!((d.delta, d.guide), (35, None), "no onsets: nothing in reach");
     }
 }
