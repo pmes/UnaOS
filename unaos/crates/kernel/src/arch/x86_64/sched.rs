@@ -6583,7 +6583,7 @@ fn run() -> ! {
 /// Teardown MIRRORS `exit`: restore the kernel CR3 first (this task ran under its own CR3, which is
 /// still live on this core; that `mov cr3` full-flush retires the slot's user TLB entries) BEFORE the
 /// slot is freed, so no core is left standing on a dead or reused root.
-fn reap_killed(task: Box<Task>) {
+fn reap_killed(task: Box<Task>) { let tid = task.id; // APSTACK (SR10238): named on the `[stack] ap-room` line at the tail. LINE-NEUTRAL fold, code first
     // WINX-7: post the completion here too. A REAPED task never runs `exit()` — the scheduler drops
     // it where it stands — so without this a joiner parked on a killed thread would wait forever,
     // which is the one way a `kill` could leave a process MORE stuck than before it was killed.
@@ -6635,7 +6635,7 @@ fn reap_killed(task: Box<Task>) {
     // wake path, and retires at its next syscall return. Called AFTER the drop so no Box and no lock is
     // held; legal in this context for the same reason `park_blocked`/`drain_due_sleepers` are — the
     // scheduler context takes the sleeper/bucket locks and re-readies outside them, in that order.
-    let _ = kill_wake_parked();
+    let _ = kill_wake_parked(); super::stackguard::ap_reap_room(tid); // APSTACK (SR10238): this AP's high mark after the reap, said once per new peak past the old 16 KiB. LINE-NEUTRAL fold, code first
 }
 
 /// TEARDOWN-1: is the task running on THIS core carrying an ARMED kill? Two atomic loads on the fast

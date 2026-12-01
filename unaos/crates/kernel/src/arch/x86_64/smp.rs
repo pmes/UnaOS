@@ -33,7 +33,7 @@ pub(super) const TRAMPOLINE_ADDR: usize = 0x8000;
 const SIPI_VECTOR: u8 = (TRAMPOLINE_ADDR >> 12) as u8;
 
 /// Per-AP kernel stack size (the BSP keeps its UEFI boot stack; only APs need new ones).
-const AP_STACK_SIZE: usize = 4096 * 4; // 16 KiB
+const AP_STACK_SIZE: usize = 4096 * 16; // 64 KiB. APSTACK (SR10238): the killed-task reap (`sched::reap_killed` -> `wm::close` -> composite -> chrome text) runs here and measured 16040 B; 16 KiB overflowed five times. aarch64 secondaries are 64 KiB too
 
 /// 16-byte-aligned AP kernel stacks in `.bss`, one per logical CPU (index 0 / the BSP is unused).
 /// Static, not heap: APs touch no shared allocator state during bring-up.
@@ -922,7 +922,7 @@ pub fn ap_stack_bounds(cpu: usize) -> Option<(u64, u64)> {
 
 // ── STACKGUARD2 (rmbp-ledger B403): the AP stacks' guard page ────────────────────────────────────────────
 
-/// The unmapped page under each AP stack (the slab's first page; the usable 16 KiB sits above it).
+/// The unmapped page under each AP stack (the slab's first page; the usable `AP_STACK_SIZE` sits above it).
 const AP_GUARD: usize = 4096;
 
 /// `(guard page, usable lo, usable top)` of AP `cpu`'s static stack; `None` for the BSP / out of range.
