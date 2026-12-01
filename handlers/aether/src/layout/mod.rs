@@ -404,14 +404,14 @@ impl layout_core::Host for AetherHost {
     }
     /// AETHERIMGALT (SR681): the page's eager images are fetched and decoded before `images::set_page`, so one absent
     /// from the store has failed (fetch / decode error, refused, over the fetch cap, no source); a `loading=lazy` one
-    /// absent is still pending (`images::request_lazy` installs it later).
+    /// absent is still pending (`images::request_lazy` installs it later) until it settles failed (AETHERIMGLAZYBROKEN SR1228).
     fn img_state(node: &NodeRef) -> layout_core::ImgState {
         let Some(src) = crate::images::img_source(node, crate::images::SELECTION_VIEWPORT) else { return layout_core::ImgState::Failed };
         if crate::images::get(&src).is_some() {
             return layout_core::ImgState::Loaded;
         }
         let lazy = node.as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()));
-        if lazy { layout_core::ImgState::Pending } else { layout_core::ImgState::Failed }
+        if lazy && !crate::images::failed(&crate::images::resolve(&crate::images::page_base(), &src)) { layout_core::ImgState::Pending } else { layout_core::ImgState::Failed } // AETHERIMGLAZYBROKEN (SR1228): a settled-failed lazy img is broken: its alt text shows
     }
     fn option_selected(node: &NodeRef) -> Option<bool> {
         crate::js::option_selectedness(node)
