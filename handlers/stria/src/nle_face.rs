@@ -4587,7 +4587,9 @@ impl Face {
     pub fn clip_reel_line(&self, c: Clip) -> Option<String> {
         let s = self.pcache.summary(&self.sources, c.src); // STRIAPERFPREVIEWCACHE (SR918): read once per reel (file tail)
         let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()); let name = format!("{}{}", reel_named(&c, name), label_tag(&c)); // STRIACLIPNAME (SR9221): a named clip reads `<name> (<reel>)`; STRIACLIPLABELMORE (SR9227): a labelled clip names its label (file tail)
-        reel_words(name, self.state.clip_title_style(c).map(timeline_core::editor::title_style_line).or(s.map(|s| s + &self.seq_marks_fact(c.src))), grade_note(c.grade)) // STRIATITLESTYLEHOVER (SR9910): a title clip's summary is its style line (timeline_core editor.rs tail); STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity; STRIASEQHOLESCOUNTALL (SR9842): SR9194's mark counts on the line, the wire lost in the fold2 pick (file tail)
+        let style = self.state.clip_title_style(c).map(timeline_core::editor::title_style_line); // fold3 r5 (SR9910): the title's style line, read once
+        let note = if style.is_some() { grade_note(c.grade).replacen("  ", " ", 1) } else { grade_note(c.grade) }; // fold3 r5 (SR9910): a title's style and its grade joined by one space, as the row's line reads
+        reel_words(name, style.or(s.map(|s| s + &self.seq_marks_fact(c.src))), note) // STRIATITLESTYLEHOVER (SR9910): a title clip's summary is its style line (timeline_core editor.rs tail); STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity; STRIASEQHOLESCOUNTALL (SR9842): SR9194's mark counts on the line, the wire lost in the fold2 pick (file tail)
     }
     /// STRIASOURCEINFO (SR875): the `info` word: the selected clip's reel line as `info: <reel>: <summary>`, standing
     /// [`INFO_SECS`] (a new `info` restarts it). Refused on the message line: nothing selected `info: no such clip`
