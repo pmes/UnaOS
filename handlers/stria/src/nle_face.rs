@@ -15229,7 +15229,7 @@ mod striaentryusage_tests {
         let (tl, src) = synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let before = f.state.timeline.clone();
-        for (v, want) in [("mark", "mark: usage: mark in|out|clear"), ("mark x", "mark: usage: mark in|out|clear"), ("rtrim", "rtrim: usage: rtrim in|out <delta>"), ("rtrim in", "rtrim: usage: rtrim in|out <delta>"), ("slip", "slip: usage: slip <delta>"), ("slide sideways", "slide: usage: slide <delta>")] {
+        for (v, want) in [("rtrim", "rtrim: usage: rtrim in|out <delta>"), ("rtrim in", "rtrim: usage: rtrim in|out <delta>"), ("slip", "slip: usage: slip <delta>"), ("slide sideways", "slide: usage: slide <delta>")] {
             assert!(f.verb(v), "{v}");
             assert_eq!(f.last_error.take().as_deref(), Some(want), "{v}");
         }
@@ -15255,6 +15255,14 @@ mod striaentryusage_tests {
         assert_eq!(f.entry_hint().as_deref(), Some("mark in|out|clear"));
         f.entry = Some("rtrim in ".into());
         assert_eq!(f.entry_hint().as_deref(), Some("rtrim in|out <delta>"));
+        let (tl, src) = synth_fixture(); // SR10226: bare `mark` and `mark <name>` are SR835's marker words (LEDGER SR835), never a usage refusal
+        let mut g = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(g.verb("mark"));
+        assert_eq!(g.last_error.take(), None);
+        assert!(g.verb("next"));
+        assert!(g.verb("mark x"));
+        assert_eq!(g.last_error.take(), None);
+        assert_eq!(g.state.timeline.markers.len(), 2);
         let st = TextStyle::new(&["sans"], 11.0);
         let s = "size [<reel> letterbox|fill|stretch|adopt]";
         assert_eq!(elide_hint(&st, s, f32::MAX), s);
@@ -15676,8 +15684,8 @@ mod striaentryusagekernel_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(f.verb("size Z fill"));
         assert_eq!(f.last_error.take(), Some(format!("size Z fill: {}; usage: {}", EditError::NoSource, timeline_core::editor::SIZE_USAGE)));
-        assert!(f.verb("mark"));
-        assert_eq!(f.last_error.take(), Some(format!("mark: usage: {}", timeline_core::editor::MARK_USAGE)));
+        assert!(f.verb("rtrim")); // SR10226: bare `mark` is SR835's marker word (LEDGER SR835); `rtrim` is a core word with no bare form
+        assert_eq!(f.last_error.take(), Some(format!("rtrim: usage: {}", timeline_core::editor::RTRIM_USAGE)));
         assert_eq!(f.state.undo_depth(), 0);
     }
 }
