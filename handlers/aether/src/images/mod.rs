@@ -353,27 +353,7 @@ fn media_condition_matches(q: &str, vp: (f32, f32)) -> bool {
 /// descriptors become densities against `source_size`; the smallest density at or above the
 /// ratio wins, else the densest below it. Ties keep the earlier candidate.
 pub fn select_candidate(candidates: &[Candidate], source_size: f32, dpr: f32) -> Option<String> {
-    let mut best: Option<(f32, &str)> = None;
-    for c in candidates {
-        let d = match (c.width, c.density) {
-            (Some(w), _) => w / source_size.max(1.0),
-            (None, Some(x)) => x,
-            (None, None) => 1.0,
-        };
-        let better = match best {
-            None => true,
-            Some((bd, _)) => match (bd >= dpr, d >= dpr) {
-                (true, true) => d < bd,
-                (false, true) => true,
-                (true, false) => false,
-                (false, false) => d > bd,
-            },
-        };
-        if better {
-            best = Some((d, &c.url));
-        }
-    }
-    best.map(|(_, u)| u.to_string())
+    select_candidate_density(candidates, source_size, dpr).map(|(u, _)| u) // AETHERIMGDENSITYCORRECTED (SR1229): the loop is select_candidate_density (file tail)
 }
 
 /// Picks the srcset candidate for the selection viewport at 1x, `sizes` absent (`100vw`):
@@ -429,43 +409,7 @@ pub fn can_decode_type(mime: &str) -> bool {
 /// `srcset` is non-empty, whose `media` matches the viewport and whose `type` (when given) is
 /// decodable supplies the set (with its own `sizes`); else the img's own attributes do.
 pub fn img_source(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<String> {
-    let el = img.as_element()?;
-    if let Some(parent) = img.parent() {
-        if parent.as_element().is_some_and(|p| p.name.local.as_ref() == "picture") {
-            for child in parent.children() {
-                if &child == img {
-                    break;
-                }
-                let Some(c) = child.as_element() else { continue };
-                if c.name.local.as_ref() != "source" {
-                    continue;
-                }
-                let a = c.attributes.borrow();
-                let Some(srcset) = a.get("srcset").filter(|s| !s.trim().is_empty()) else { continue };
-                if let Some(m) = a.get("media").filter(|m| !m.trim().is_empty()) {
-                    if !media_condition_matches(m, vp) {
-                        continue;
-                    }
-                }
-                if let Some(t) = a.get("type").filter(|t| !t.trim().is_empty()) {
-                    if !can_decode_type(t) {
-                        continue;
-                    }
-                }
-                let set = source_set(Some(srcset), None);
-                if set.is_empty() {
-                    continue;
-                }
-                return select_candidate(&set, source_size(a.get("sizes"), vp), 1.0);
-            }
-        }
-    }
-    let a = el.attributes.borrow();
-    let set = source_set(a.get("srcset"), a.get("src"));
-    if set.is_empty() {
-        return None;
-    }
-    select_candidate(&set, source_size(a.get("sizes"), vp), 1.0)
+    img_source_density(img, vp).map(|(u, _)| u) // AETHERIMGDENSITYCORRECTED (SR1229): the walk is img_source_density (file tail)
 }
 
 /// `loading=lazy` on an `<img>` (HTML §2.5.7 lazy loading attribute). The fetch side defers such an
@@ -614,4 +558,84 @@ fn take_own_lazy_done() -> Vec<(String, Option<image::RgbaImage>)> {
     let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *q).into_iter().partition(|e| e.0 == me);
     *q = rest;
     mine.into_iter().map(|(_, k, img)| (k, img)).collect()
+}
+
+// ---- AETHERIMGDENSITYCORRECTED (LEDGER SR1229): the selected candidate's density reaches layout and naturalWidth (named tail block) ----
+
+/// AETHERIMGDENSITYCORRECTED (SR1229): [`select_candidate`]'s ONE selection, answering the chosen url WITH its pixel density
+/// (a width descriptor's `w / source_size`, an x descriptor's `x`, else 1): HTML §4.8.4.3.6 keeps it as the "current pixel
+/// density" the natural size is corrected by.
+pub fn select_candidate_density(candidates: &[Candidate], source_size: f32, dpr: f32) -> Option<(String, f32)> {
+    let mut best: Option<(f32, &str)> = None;
+    for c in candidates {
+        let d = match (c.width, c.density) {
+            (Some(w), _) => w / source_size.max(1.0),
+            (None, Some(x)) => x,
+            (None, None) => 1.0,
+        };
+        let better = match best {
+            None => true,
+            Some((bd, _)) => match (bd >= dpr, d >= dpr) {
+                (true, true) => d < bd,
+                (false, true) => true,
+                (true, false) => false,
+                (false, false) => d > bd,
+            },
+        };
+        if better {
+            best = Some((d, &c.url));
+        }
+    }
+    best.map(|(d, u)| (u.to_string(), d))
+}
+
+/// AETHERIMGDENSITYCORRECTED (SR1229): [`img_source`]'s ONE selection (the `<picture>` walk, then the img's own set), answering
+/// the selected url with its pixel density.
+pub fn img_source_density(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<(String, f32)> {
+    let el = img.as_element()?;
+    if let Some(parent) = img.parent() {
+        if parent.as_element().is_some_and(|p| p.name.local.as_ref() == "picture") {
+            for child in parent.children() {
+                if &child == img {
+                    break;
+                }
+                let Some(c) = child.as_element() else { continue };
+                if c.name.local.as_ref() != "source" {
+                    continue;
+                }
+                let a = c.attributes.borrow();
+                let Some(srcset) = a.get("srcset").filter(|s| !s.trim().is_empty()) else { continue };
+                if let Some(m) = a.get("media").filter(|m| !m.trim().is_empty()) {
+                    if !media_condition_matches(m, vp) {
+                        continue;
+                    }
+                }
+                if let Some(t) = a.get("type").filter(|t| !t.trim().is_empty()) {
+                    if !can_decode_type(t) {
+                        continue;
+                    }
+                }
+                let set = source_set(Some(srcset), None);
+                if set.is_empty() {
+                    continue;
+                }
+                return select_candidate_density(&set, source_size(a.get("sizes"), vp), 1.0);
+            }
+        }
+    }
+    let a = el.attributes.borrow();
+    let set = source_set(a.get("srcset"), a.get("src"));
+    if set.is_empty() {
+        return None;
+    }
+    select_candidate_density(&set, source_size(a.get("sizes"), vp), 1.0)
+}
+
+/// AETHERIMGDENSITYCORRECTED (SR1229): the density-corrected intrinsic size of an `<img>` (HTML §4.8.4.3.6): the selected
+/// source's decoded size divided by its pixel density (a `2x` 6x4 bitmap is 3x2 CSS px); a density that is not a positive
+/// finite number reads as 1. Keyed by the raw selected url, as layout's store read always was.
+pub fn img_density_size(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<(f32, f32)> {
+    let (src, d) = img_source_density(img, vp)?;
+    let d = if d.is_finite() && d > 0.0 { d } else { 1.0 };
+    get(&src).map(|i| (i.width() as f32 / d, i.height() as f32 / d))
 }
