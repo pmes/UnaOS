@@ -392,6 +392,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close"), // STRIAGAPWORDSKEYS (SR9307): GTK chords for the gap words (file tail)
     ("Ctrl+Alt+7", "gap-close-all"), ("Ctrl+Alt+8", "gap-close-tracks"), ("Ctrl+Alt+9", "gap-close-sync"), // STRIAGAPCLOSEKEYS (SR9391): GTK chords for the gap close words (file tail)
     ("Alt+Shift+M", "track-marks sel"), // STRIATRACKMARKSSELKEY (SR9762): GTK chord, the in / out marks to the selected clip's track span (file tail)
+    ("Alt+Shift+dollar", "track-marks here"), // STRIATRACKMARKSHEREKEY (SR9792): GTK chord (US layout's Alt+Shift+4), the in / out marks to the clip under the playhead on the selected track (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -501,7 +502,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() || act == "track-marks sel" { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIATRACKMARKSSELKEY (SR9762): the track-marks sel chord, the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || act == "track-marks sel" || act == "track-marks here" { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIATRACKMARKSSELKEY (SR9762): the track-marks sel chord, the same road; STRIATRACKMARKSHEREKEY (SR9792): the track-marks here chord, the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2612,6 +2613,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("gap-next", "playhead to the next gap"), ("gap-prev", "playhead to the previous gap"), ("gap-close", "close the gap under the playhead"), // STRIAGAPWORDSKEYS (SR9307)
     ("gap-close-all", "close every gap on the track"), ("gap-close-tracks", "close every gap on every track"), ("gap-close-sync", "close the gaps empty on every track"), // STRIAGAPCLOSEKEYS (SR9391)
     ("track-marks sel", "marks to the selected clip's track"), // STRIATRACKMARKSSELKEY (SR9762)
+    ("track-marks here", "marks to the clip under the playhead"), // STRIATRACKMARKSHEREKEY (SR9792)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3990,3 +3992,18 @@ impl Face {
         Ok((String::from("here"), c.at, c.end()))
     }
 }
+
+// ---- STRIATRACKMARKSHEREKEY (LEDGER SR9792): the track-marks here chord (named tail block) ----
+// NLE-TRACK-MARKS-HERE-KEY, built by SR9792. `Alt+Shift+dollar` (a KEYS row, GTK's BrowserKey spelling: `Alt+` then
+// `Shift+` then the keysym `dollar`; the keysym is the US layout's Alt+Shift+4, another layout reaches `dollar` on its
+// own key) fires the parent's face word `track-marks here` (STRIATRACKMARKSHERE SR9787): the in / out marks to the span
+// of the clip under the playhead on the primary selection's track in one commit, or the parent's refusals
+// (`track-marks: sel needs a selected clip`, `track-marks: no clip on A1 at the playhead`). `track-marks here` is not a
+// VERBS word (the word is `track-marks`), so the key reader's ONE dispatch line admits it by one more exact term
+// (`act == "track-marks here"`, appended after SR9762's `track-marks sel` term) and it rides `Face::verb`; no new fn.
+// The spelling: `Alt+Shift+dollar` was free on every stria ref replayed (931 refs, 760 distinct blobs, one python
+// process); Alt keeps it off BrowserText, clear of quartzite's Ctrl+c / v / a and of the plain Shift selection keys;
+// quartzite's window shortcuts take only `<Alt>Left` / `<Alt>Right`. The HELP row phrases it. Fold note: the sibling
+// STRIATRACKMARKSALLKEY (SR9785) appends `|| act == "track-marks all"` on the same dispatch line and its rows at the
+// same place: the fold keeps every term and every row.
+// Owed: NLE-TRACK-MARKS-HERE-KEY-MAC (AppKit sends no Alt chord as BrowserKey).
