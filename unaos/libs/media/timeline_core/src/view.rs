@@ -3102,12 +3102,12 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
 // colour bar. A narrower body is SR839's head exactly. [`paint_strip`] blits every tile through SR839's unchanged
 // [`paint_head`] (Fill, the crop, the off-canvas refusal per tile) via the same `thumb(src, src_tick)` hook; a tile whose
 // still is not decoded yet keeps the bar. No hook or no head still: nothing (every golden and the kernel band unchanged).
-// Owed: NLE-THUMBNAILS-RATE (with STRIACLIPSPEED SR829 the middle tick becomes `clip.src_at(clip.at + k * sw / zoom)`, the
+// NLE-THUMBNAILS-RATE BUILT by STRIATHUMBSRATE SR9952 (a middle tick is SR829's `src_at` of the tile's left tick, the
 // one line in `head_tiles`), NLE-THUMBNAILS-STRIP-CACHE (more visible tiles than the face's THUMB_CACHE re-decode each paint).
 
 /// THE tile rule: the stills `(x, w, src_tick)` of a video clip body `x0..x1` whose head still is `sw` px wide at `zoom` px
 /// per tick. `sw <= 0` or an empty body: none. A body narrower than `2 * sw`: the head alone, `(x0, min(sw, bw), src_in)`.
-/// Otherwise the head `(x0, sw, src_in)`, middles `(x0 + k * sw, sw, src_in + min(k * sw / zoom, len - 1))` for k = 1.. while
+/// Otherwise the head `(x0, sw, src_in)`, middles `(x0 + k * sw, sw, src_at(at + min(k * sw / zoom, len - 1)))` for k = 1.. while
 /// the tile ends at or before the tail's left, and the tail `(x1 - sw, sw, src_out - 1)`.
 pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> Vec<(i64, i64, i64)> {
     let bw = x1 - x0;
@@ -3121,7 +3121,7 @@ pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> V
     let mut tiles = vec![(x0, sw, clip.src_in)];
     let mut k = 1i64;
     while x0 + (k + 1) * sw <= x1 - sw {
-        tiles.push((x0 + k * sw, sw, clip.src_in + (k * sw / z).min(last)));
+        tiles.push((x0 + k * sw, sw, crate::Clip { reverse: false, ..*clip }.src_at(clip.at + (k * sw / z).min(last)))); // STRIATHUMBSRATE (SR9952): the source tick under the tile's left column at the clip's rate, forward arm (file tail)
         k += 1;
     }
     tiles.push((x1 - sw, sw, clip.src_out - 1));
@@ -10944,5 +10944,73 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+
+// ---- STRIATHUMBSRATE (LEDGER SR9952): filmstrip ticks through the clip's rate (named tail block) ----
+// RULES. A filmstrip middle in [`head_tiles`] shows the source frame under the tile's left column at the clip's speed:
+// `src_at(at + min(k * sw / zoom, len - 1))` (STRIACLIPSPEED SR829's map; `len` is already the rated length, so the tick is
+// always below `src_out`). At 1x `src_at(at + d)` is `src_in + d`, so every 1x tile, golden and existing assert is unchanged.
+// A reversed clip takes the FORWARD arm (`reverse: false`): its strip stays in source order, as its head (`src_in`) and tail
+// (`src_out - 1`) are, now at its rate. The head and tail keys are unchanged. `head_tiles` is read by `paint_strip` and
+// `thumb_want`, so the painter, Stria's fill and the kernel Player's fill move together, with no edit outside this line.
+// Owed: NLE-THUMBNAILS-REVERSE (a reversed strip in played order: the head key moves off `src_in`), NLE-THUMBNAILS-RATE-TAIL
+// (above 1x the clip's last tick can show a frame below `src_out - 1`: 10 source ticks at 2x play source 8 last, the tail
+// tile shows 9, a frame the clip never plays).
+
+#[cfg(test)]
+mod striathumbsrate_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Kind, SourceId, Timeline};
+
+    #[test]
+    fn striathumbsrate_double_speed_strip_spans_the_whole_source() {
+        let c = Clip::new(SourceId(0), 5, 55, 0).at_rate(0x2_0000);
+        assert_eq!(c.len(), 25);
+        assert_eq!(head_tiles(17, 215, 48, 8, &c), alloc::vec![(17, 48, 5), (65, 48, 17), (113, 48, 29), (167, 48, 54)], "middles every 6 ticks show source every 12");
+        let r = Clip { reverse: true, ..c };
+        assert_eq!(head_tiles(17, 215, 48, 8, &r), head_tiles(17, 215, 48, 8, &c), "a reversed clip's strip keeps source order");
+    }
+
+    #[test]
+    fn striathumbsrate_half_speed_strip_runs_at_half_rate() {
+        let c = Clip::new(SourceId(0), 5, 55, 0).at_rate(0x8000);
+        assert_eq!(c.len(), 100);
+        let mut want = alloc::vec![(17, 48, 5)];
+        for k in 1..=6 {
+            want.push((17 + 48 * k, 48, 5 + 3 * k));
+        }
+        want.push((367, 48, 54));
+        assert_eq!(head_tiles(17, 415, 48, 8, &c), want, "middles every 6 ticks show source every 3");
+        // a hold (STRIAKFREEZE: one source tick over 50 timeline ticks): every tile shows the held frame
+        let h = Clip::new(SourceId(0), 7, 8, 0).at_rate(crate::hold_rate(50));
+        assert_eq!(h.len(), 50);
+        assert!(head_tiles(1, 399, 48, 8, &h).iter().all(|t| t.2 == 7), "a hold's strip is its one frame");
+    }
+
+    #[test]
+    fn striathumbsrate_one_x_unchanged_and_want_names_rated_keys() {
+        let c = Clip::new(SourceId(0), 5, 55, 0);
+        let tiles = head_tiles(17, 415, 48, 8, &c);
+        for (k, t) in tiles.iter().enumerate().skip(1).take(tiles.len() - 2) {
+            assert_eq!(t.2, c.src_in + (k as i64 * 48 / 8).min(c.len() - 1), "1x: the old middle rule");
+        }
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 60);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(SourceId(0), 0, 50, 0).at_rate(0x2_0000)];
+        let st = EditorState::new(tl);
+        let l = Layout::of(480, 200, &st);
+        assert_eq!(l.zoom, 8, "the default zoom this test's ticks are written for");
+        let held = core::cell::RefCell::new(alloc::collections::BTreeMap::new());
+        let mut order = Vec::new();
+        while let Some(k) = { let h = held.borrow(); thumb_want(&st.timeline, &l, &|s, t| h.get(&(s, t)).copied()) } {
+            assert!(order.len() < 50, "the want rule must run dry");
+            order.push(k);
+            held.borrow_mut().insert(k, Some(48i64));
+        }
+        assert_eq!(order, alloc::vec![(SourceId(0), 0), (SourceId(0), 12), (SourceId(0), 24), (SourceId(0), 49)], "the head, the rated middles, the tail");
+        std::println!("striathumbsrate: 2x keys {order:?}");
     }
 }
