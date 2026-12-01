@@ -8057,7 +8057,9 @@ mod striadragnote_tests {
     use super::*;
 
     /// NLE2B's gesture (`at:12:0,press:81:100,move:105:100,release`: B's in handle 3 ticks right) leaves the note
-    /// `trim: B in by +00:00:00:03` past `release`'s BrowserClick, with no error; the next input (`ruler:0`) clears it.
+    /// `trim: B in by +00:00:00:03` past `release`'s BrowserClick, with no error; the next input (`zoom+`) clears it. SR10224: was
+    /// `ruler:0`, a bare BrowserClick, which on a face whose surface sends buttons is a release's twin and no taken input
+    /// (STRIANOTEONE SR9243; it does not seek there either), so it no longer clears the note.
     #[test]
     fn striadragnote_release_token_keeps_the_note() {
         let (tl, src) = nle_face::synth_fixture();
@@ -8065,9 +8067,9 @@ mod striadragnote_tests {
         let errors = drive(&mut face, "at:12:0,press:81:100,move:105:100,release");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(face.note.as_deref(), Some("trim: B in by +00:00:00:03"));
-        assert!(drive(&mut face, "ruler:0").is_empty());
+        assert!(drive(&mut face, "zoom+").is_empty());
         assert_eq!(face.note, None, "the next input clears it");
-        println!("striadragnote: release token -> trim: B in by +00:00:00:03 kept; ruler:0 clears it");
+        println!("striadragnote: release token -> trim: B in by +00:00:00:03 kept; zoom+ clears it");
     }
 }
 // ---- STRIADOCINFOPATH (LEDGER SR9475): the `doc-info:<arg>` token (named tail block) ----
