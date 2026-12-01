@@ -101,7 +101,7 @@ pub fn scroll_size<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> (f32, f32) {
     // extents in the border-box space of `id`
     let mut maxx = 0.0f32;
     let mut maxy = 0.0f32;
-    fn extend<H: Host>(tree: &LayoutTree<H>, id: NodeId, ox: f32, oy: f32, maxx: &mut f32, maxy: &mut f32) {
+    fn extend<H: Host>(tree: &LayoutTree<H>, id: NodeId, ox: f32, oy: f32, maxx: &mut f32, maxy: &mut f32, cb: bool) { // AETHERCSSOMSCROLLEXTENT (SR1275): `cb` = a positioned box (an abspos box's containing block) at or below the scroller on this path
         let Ok(l) = tree.taffy.layout(id) else { return };
         if let Some(il) = tree.inline.get(&id) {
             let (cx, cy) = (ox + l.border.left + l.padding.left, oy + l.border.top + l.padding.top);
@@ -118,7 +118,7 @@ pub fn scroll_size<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> (f32, f32) {
                             *maxx = maxx.max(ax + al.size.width + al.margin.right);
                             *maxy = maxy.max(ay + al.size.height + al.margin.bottom);
                             if !clips(tree, *node) {
-                                extend(tree, *node, ax, ay, maxx, maxy);
+                                extend(tree, *node, ax, ay, maxx, maxy, cb);
                             }
                         }
                     }
@@ -137,19 +137,20 @@ pub fn scroll_size<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> (f32, f32) {
             if tree.paint_map.get(&k).and_then(|p| p.position_kind) == Some(3) {
                 continue;
             }
+            if !cb && tree.paint_map.get(&k).and_then(|p| p.position_kind) == Some(2) { continue; } // AETHERCSSOMSCROLLEXTENT (SR1275): an abspos box whose containing block is outside this box is not its overflow (css-overflow-3 §2.2)
             let Ok(kl) = tree.taffy.layout(k) else { continue };
             let (kx, ky) = (ox + kl.location.x, oy + kl.location.y);
             *maxx = maxx.max(kx + kl.size.width + kl.margin.right.max(0.0));
             *maxy = maxy.max(ky + kl.size.height + kl.margin.bottom.max(0.0));
             if !clips(tree, k) {
-                extend(tree, k, kx, ky, maxx, maxy);
+                extend(tree, k, kx, ky, maxx, maxy, cb || matches!(tree.paint_map.get(&k).and_then(|p| p.position_kind), Some(1..=4)));
             }
         }
     }
     fn clips<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> bool {
         tree.paint_map.get(&id).and_then(|p| p.clip).unwrap_or(false)
     }
-    extend(tree, id, 0.0, 0.0, &mut maxx, &mut maxy);
+    extend(tree, id, 0.0, 0.0, &mut maxx, &mut maxy, matches!(tree.paint_map.get(&id).and_then(|p| p.position_kind), Some(1..=4))); // AETHERCSSOMSCROLLEXTENT (SR1275): a positioned scroller is its abspos descendants' containing block
     // the end padding belongs to the scrollable overflow (css-overflow-3 §2.2)
     let w = (maxx - bl + l.padding.right).max(cw);
     let h = (maxy - bt + l.padding.bottom).max(ch);

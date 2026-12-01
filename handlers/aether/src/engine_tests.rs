@@ -25256,6 +25256,117 @@ hello!</pre>
         stylesheet_import_wait(&mut e, 60, |_| false);
         assert_eq!(pll_total(&hits), 0);
     }
+
+    // ---- AETHERCSSOMSCROLLEXTENT (LEDGER SR1275): scrollWidth / scrollHeight read layout_core's one scroll extent (named tail block) ----
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): a 400x300 page holding `body` (margin 0), laid out and painted once.
+    fn cssom_scroll_extent_engine(body: &str) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): `#id`'s (scrollWidth, scrollHeight, clientWidth, clientHeight).
+    fn cssom_scroll_extent_of(e: &mut crate::AetherEngine, id: &str) -> (f64, f64, f64, f64) {
+        let m = |e: &mut crate::AetherEngine, k: &str| js_num(e, &format!("document.getElementById('{id}').{k}"));
+        (m(e, "scrollWidth"), m(e, "scrollHeight"), m(e, "clientWidth"), m(e, "clientHeight"))
+    }
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): THE truncation idiom: a nowrap / hidden title reads `scrollWidth > clientWidth`
+    /// when its text overflows and not when it fits (armed: scrollWidth was clientWidth, so both read false).
+    #[test]
+    fn cssom_scroll_extent_truncation_idiom() {
+        let t = "white-space:nowrap;overflow:hidden;width:100px";
+        let mut e = cssom_scroll_extent_engine(&format!(r#"<div id="long" style="{t}">A very long title that cannot fit in the box</div><div id="short" style="{t}">Hi</div>"#));
+        let js = |e: &mut crate::AetherEngine, src: &str| e.js_engine.as_mut().unwrap().eval_string(src).unwrap();
+        assert_eq!(js(&mut e, "String(document.getElementById('long').scrollWidth > document.getElementById('long').clientWidth)"), "true", "armed: false before SR1275");
+        assert_eq!(js(&mut e, "String(document.getElementById('short').scrollWidth > document.getElementById('short').clientWidth)"), "false");
+        assert_eq!(cssom_scroll_extent_of(&mut e, "short").0, 100.0, "a fitting title's scrolling area is its client box");
+    }
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): a clamped block of six 20px lines in 40px reads scrollHeight 120 (the line boxes).
+    #[test]
+    fn cssom_scroll_extent_clamped_lines() {
+        let mut e = cssom_scroll_extent_engine(r#"<div id="c" style="width:100px;height:40px;overflow:hidden;line-height:20px">a<br>b<br>c<br>d<br>e<br>f</div>"#);
+        let (_, sh, _, ch) = cssom_scroll_extent_of(&mut e, "c");
+        assert_eq!(ch, 40.0);
+        assert_eq!(sh, 120.0, "six line boxes (armed: 40)");
+    }
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): an `overflow: visible` box reports its overflowing child (CSSOM View measures it as
+    /// if it scrolled): a 300px child in a 100px box reads scrollWidth 300 (armed: 100).
+    #[test]
+    fn cssom_scroll_extent_visible_box() {
+        let mut e = cssom_scroll_extent_engine(r#"<div id="v" style="width:100px;height:50px"><div style="width:300px;height:10px"></div></div>"#);
+        assert_eq!(cssom_scroll_extent_of(&mut e, "v"), (300.0, 50.0, 100.0, 50.0));
+    }
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): an `overflow: auto` scroller of twenty 50px rows in 200px reads scrollHeight 1000
+    /// (armed: 200) — the extent its own clamp already used.
+    #[test]
+    fn cssom_scroll_extent_auto_scroller() {
+        let rows: String = (0..20).map(|_| r#"<div style="height:50px"></div>"#).collect();
+        let mut e = cssom_scroll_extent_engine(&format!(r#"<div id="p" style="width:100px;height:200px;overflow:auto">{rows}</div>"#));
+        assert_eq!(cssom_scroll_extent_of(&mut e, "p"), (100.0, 1000.0, 100.0, 200.0));
+    }
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): the end paddings belong to the scrolling area (Chromium LayoutNG: inline-end too): a
+    /// 300x100 child in a 100x50 box with `padding: 0 20px 10px 0` reads 320 x 110 against a 120 x 60 client box.
+    #[test]
+    fn cssom_scroll_extent_end_padding() {
+        let mut e = cssom_scroll_extent_engine(r#"<div id="pd" style="width:100px;height:50px;padding:0 20px 10px 0;overflow:auto"><div style="width:300px;height:100px"></div></div>"#);
+        assert_eq!(cssom_scroll_extent_of(&mut e, "pd"), (320.0, 110.0, 120.0, 60.0));
+    }
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): an abspos child counts toward the box that is its containing block (`position:
+    /// relative`: 150 + 20 = 170) and NOT toward a static box (its containing block is the initial one: 100).
+    #[test]
+    fn cssom_scroll_extent_abspos_containing_block() {
+        let a = r#"<div style="position:absolute;left:150px;top:0;width:20px;height:20px"></div>"#;
+        let mut e = cssom_scroll_extent_engine(&format!(r#"<div id="ar" style="position:relative;width:100px;height:50px">{a}</div><div id="as" style="width:100px;height:50px">{a}</div>"#));
+        assert_eq!(cssom_scroll_extent_of(&mut e, "ar").0, 170.0, "its containing block counts it");
+        assert_eq!(cssom_scroll_extent_of(&mut e, "as").0, 100.0, "a static box is not in its containing block chain");
+    }
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): THE CLAMP moves with the gate (the seat's condition 1): a static scroller does not
+    /// scroll to an abspos box whose containing block is outside it (max 0: its 50px of content fits), a positioned one does
+    /// (top 500 + 20 - 100 = 420). Armed: the static scroller clamped at 420 too before SR1275.
+    #[test]
+    fn cssom_scroll_extent_abspos_clamp() {
+        let kids = r#"<div style="height:50px"></div><div style="position:absolute;top:500px;left:0;width:20px;height:20px"></div>"#;
+        let mut e = cssom_scroll_extent_engine(&format!(r#"<div id="ps" style="height:100px;overflow:auto">{kids}</div><div id="pr" style="position:relative;height:100px;overflow:auto">{kids}</div>"#));
+        e.js_engine.as_mut().unwrap().eval_string("document.getElementById('ps').scrollTop = 10000; document.getElementById('pr').scrollTop = 10000").unwrap();
+        e.tick();
+        assert_eq!(js_num(&mut e, "document.getElementById('ps').scrollTop"), 0.0, "outside containing block: not in the clamp");
+        assert_eq!(js_num(&mut e, "document.getElementById('pr').scrollTop"), 420.0, "inside containing block: in the clamp");
+        assert_eq!(cssom_scroll_extent_of(&mut e, "pr").1, 520.0);
+        assert_eq!(cssom_scroll_extent_of(&mut e, "ps").1, 100.0);
+    }
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): scroll-to-bottom: `p.scrollTop = p.scrollHeight` lands at scrollHeight - clientHeight
+    /// (1000 - 200 = 800) after a tick.
+    #[test]
+    fn cssom_scroll_extent_scroll_to_bottom() {
+        let rows: String = (0..20).map(|_| r#"<div style="height:50px"></div>"#).collect();
+        let mut e = cssom_scroll_extent_engine(&format!(r#"<div id="p" style="height:200px;overflow:auto">{rows}</div>"#));
+        e.js_engine.as_mut().unwrap().eval_string("var p = document.getElementById('p'); p.scrollTop = p.scrollHeight").unwrap();
+        e.tick();
+        assert_eq!(js_num(&mut e, "document.getElementById('p').scrollTop"), 800.0);
+        assert_eq!(js_num(&mut e, "document.getElementById('p').scrollHeight - document.getElementById('p').clientHeight"), 800.0);
+    }
+
+    /// AETHERCSSOMSCROLLEXTENT (SR1275): KNOWN DEFECT, owed AETHER-TEXTAREA-SCROLLHEIGHT: a textarea's value is not in the box
+    /// tree (only the painter breaks its rows), so ten lines in rows=2 read scrollHeight == clientHeight (Chromium: the rows).
+    #[test]
+    fn cssom_scroll_extent_textarea_known_defect() {
+        let lines: Vec<String> = (0..10).map(|k| format!("line {k}")).collect();
+        let mut e = cssom_scroll_extent_engine(&format!(r#"<textarea id="ta" rows="2">{}</textarea>"#, lines.join("\n")));
+        let (_, sh, _, ch) = cssom_scroll_extent_of(&mut e, "ta");
+        assert_eq!(sh, ch, "pinned until AETHER-TEXTAREA-SCROLLHEIGHT");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
