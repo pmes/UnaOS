@@ -188,6 +188,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("kind" | "ease" | "clip-pick"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, ["clip-pick", w @ ("reel" | "reel-prev" | "reel-first" | "reel-last"), name] => SMessage::Input { target: SURFACE.into(), text: format!("clip-pick {w} {name}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIACLIPPICKREEL (SR9592): `clip-pick:reel:<name>` (a name holding a colon cannot ride a token); STRIACLIPPICKREELPREV (SR9630): and `clip-pick:reel-prev:<name>`; STRIACLIPPICKREELENDS (SR9657): and `clip-pick:reel-first:<name>` / `clip-pick:reel-last:<name>`
         ["clip-pick", "reel-nth", k, name] => SMessage::Input { target: SURFACE.into(), text: format!("clip-pick reel-nth {k} {name}") }, // STRIACLIPPICKREELNTH (SR9669): `clip-pick:reel-nth:<k>:<name>`
         ["clip-pick", "reel-nth", k] => SMessage::Input { target: SURFACE.into(), text: format!("clip-pick reel-nth {k}") }, // STRIACLIPPICKREELNTHSEL (SR9704): `clip-pick:reel-nth:<k>` reads the selection's reel
+        ["clip-pick", "at", rest @ ..] => SMessage::Input { target: SURFACE.into(), text: format!("clip-pick at {}", rest.join(":")) }, // STRIACLIPPICKAT (SR9775): `clip-pick:at:<HH:MM:SS:FF>` (the split timecode rejoined) or `clip-pick:at:<ticks>`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -1284,5 +1285,25 @@ mod striaclippickreelsel_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 2)), 0, false), "a view word");
         assert!(f.note.as_deref().is_some_and(|n| n.ends_with(", 2 of 2 of A")), "{:?}", f.note);
+    }
+}
+
+// ---- STRIACLIPPICKAT (LEDGER SR9775): `clip-pick:at:<time>` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaclippickat_tests {
+    use super::*;
+
+    /// `--do clip-pick:at:00:00:01:02` (six parts) reaches the word as `clip-pick at 00:00:01:02`: V1's third clip, the
+    /// playhead untouched, no error and no undo step; `clip-pick:at:12` (three parts) carries a tick: V1's second clip.
+    #[test]
+    fn striaclippickat_do_at() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:at:00:00:01:02");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty(), f.state.playhead), (Some((0, 2)), 0, false, 0), "a view word");
+        let errors = drive(&mut f, "clip-pick:at:12");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.playhead), (Some((0, 1)), 0));
     }
 }

@@ -3309,9 +3309,10 @@ impl Face {
         let n = tl.tracks[t].clips.len();
         let label = clip_info_track(tl, t);
         let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
-        let range = if n == 1 { "1, first, last, next, prev, here, longest, shortest, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, reel-nth <k> <name>, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, longest, shortest, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, reel-nth <k> <name>, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail); STRIACLIPPICKREEL (SR9592): and reel <name> (file tail); STRIACLIPPICKREELPREV (SR9630): and reel-prev <name> (file tail); STRIACLIPPICKREELENDS (SR9657): and reel-first / reel-last <name> (file tail); STRIACLIPPICKREELNTH (SR9669): and reel-nth <k> <name> (file tail); STRIACLIPPICKLONGEST (SR9772): and longest / shortest (file tail)
+        let range = if n == 1 { "1, first, last, next, prev, here, longest, shortest, at <time>, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, reel-nth <k> <name>, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, longest, shortest, at <time>, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, reel-nth <k> <name>, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail); STRIACLIPPICKREEL (SR9592): and reel <name> (file tail); STRIACLIPPICKREELPREV (SR9630): and reel-prev <name> (file tail); STRIACLIPPICKREELENDS (SR9657): and reel-first / reel-last <name> (file tail); STRIACLIPPICKREELNTH (SR9669): and reel-nth <k> <name> (file tail); STRIACLIPPICKLONGEST (SR9772): and longest / shortest (file tail); STRIACLIPPICKAT (SR9775): and at <time> (file tail)
         let mut reel_tail = String::new(); let pick = match arg.as_slice() { // STRIACLIPPICKREELCOUNT (SR9643): the reel forms' `, <k> of <n> of <name>` note tail (file tail)
             _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")), [w @ ("reel" | "reel-prev" | "reel-first" | "reel-last" | "reel-nth"), ..] => self.clip_pick_reel(v, t, n, &label, ReelPick::of(w)).map(|(k, tail)| { reel_tail = tail; k - 1 }), // STRIACLIPPICKREEL (SR9592): the next clip of the named reel on the listed track (file tail); STRIACLIPPICKREELPREV (SR9630): reel-prev the previous one (file tail); STRIACLIPPICKREELCOUNT (SR9643): the count tail kept for the note (file tail); STRIACLIPPICKREELENDS (SR9657): reel-first / reel-last through the same arm (file tail); STRIACLIPPICKREELNTH (SR9669): and reel-nth (file tail)
+            ["at"] => Err("clip-pick: at needs a time".to_string()), ["at", s] => self.clip_pick_at(t, &label, s), // STRIACLIPPICKAT (SR9775): the clip at a typed tick or HH:MM:SS:FF on the listed track (file tail)
             [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
             [w] => match self.clip_pick_number(w, t, n, &label) { // STRIACLIPPICKLAST (SR9526): first / last name the first and last clip (file tail); STRIACLIPPICKSTEP (SR9541): the word read by `clip_pick_number`, next / prev step from the selection (file tail)
                 Ok(k) if (1..=n).contains(&k) => Ok(k - 1),
@@ -3356,7 +3357,7 @@ impl Face {
     /// `Err(Some(refusal))` for a step past either end, `Err(None)` for any other word (the parent's range refusal).
     fn clip_pick_number(&self, w: &str, t: usize, n: usize, label: &str) -> Result<usize, Option<String>> {
         let at = self.state.selection.filter(|&(st, c)| st == t && c < n).map(|(_, c)| c);
-        match (w, at) { ("here", _) => self.clip_pick_here(t, label), // STRIACLIPPICKHERE (SR9572): the playhead's clip on the listed track (file tail)
+        match (w, at) { ("here", _) => self.clip_pick_here(t, label, self.state.playhead), // STRIACLIPPICKHERE (SR9572): the playhead's clip on the listed track (file tail); STRIACLIPPICKAT (SR9775): the playhead passed as the tick (file tail)
             ("longest" | "shortest", _) => self.clip_pick_extreme(t, w == "longest").map(|i| i + 1).ok_or(None), // STRIACLIPPICKLONGEST (SR9772): the longest / shortest clip by Clip::len, a tie the earliest (file tail)
             ("first", _) | ("next", None) => Ok(1),
             ("last", _) | ("prev", None) => Ok(n),
@@ -3415,8 +3416,8 @@ impl Face {
 // first as before. A view word, no commit.
 impl Face {
     /// STRIACLIPPICKHERE: the 1-based place of the clip on track `t` under the playhead; `Err(Some(refusal))` in a gap.
-    fn clip_pick_here(&self, t: usize, label: &str) -> Result<usize, Option<String>> {
-        let (tl, ph) = (&self.state.timeline, self.state.playhead);
+    fn clip_pick_here(&self, t: usize, label: &str, ph: i64) -> Result<usize, Option<String>> { // STRIACLIPPICKAT (SR9775): the tick a parameter: the playhead from `here`, the typed time from `at` (file tail)
+        let tl = &self.state.timeline; // STRIACLIPPICKAT (SR9775): `ph` is the parameter (file tail)
         tl.clip_at(t, ph).map(|i| i + 1).ok_or_else(|| Some(format!("clip-pick: no clip on {label} at {}", clip_info_time(tl, ph))))
     }
 }
@@ -3657,5 +3658,31 @@ impl Face {
             }
         }
         best
+    }
+}
+
+// ---- STRIACLIPPICKAT (LEDGER SR9775): clip-pick at <time> (named tail block) ----
+// The parent's pick match hands the form `at <time>` here (after the empty-track refusal): the typed time is a bare tick
+// count (ASCII digits, no sign) or a non-drop `HH:MM:SS:FF` at the timeline's fps read by THE one timecode parser
+// `timeline_core::edl::parse_tc` (made `pub`; it refuses `;` and any malformed field, FF >= fps or MM / SS >= 60), and
+// the place comes from the chain's `Face::clip_pick_here` given that tick (THE search `Timeline::clip_at`), so the
+// parent's select road (`EditorState::select`) and note (`clip_info_note`) run unchanged. A timeline whose time base is
+// not an integer fps takes ticks only. Refusals keep the selection: `at needs a time` (the parent's arm), `<s> is not a
+// time: <the parser's text>`, `<s> is not a tick count (...)`, a gap `no clip on <label> at <time>`. A view word: no
+// commit, the playhead is only read by `here`, never by `at`, and never written. Owed NLE-CLIP-PICK-AT-KEY,
+// NLE-CLIP-PICK-KERNEL.
+impl Face {
+    /// STRIACLIPPICKAT: the 0-based clip on track `t` at the typed time `s`; `Err(refusal)` otherwise.
+    fn clip_pick_at(&self, t: usize, label: &str, s: &str) -> Result<usize, String> {
+        let tl = &self.state.timeline;
+        let tick = if s.bytes().all(|b| b.is_ascii_digit()) {
+            s.parse::<i64>().map_err(|_| format!("clip-pick: {s} is not a time: too many ticks"))?
+        } else {
+            let fps = tl.fps().ok_or_else(|| format!("clip-pick: {s} is not a tick count (the time base is not an integer fps)"))?;
+            timeline_core::edl::parse_tc(s, fps, 0).map_err(|e| format!("clip-pick: {s} is not a time: {}", e.to_string().trim_start_matches("line 0: ")))?
+        };
+        // `clip_pick_here`'s one refusal is the gap, always `Some(text)`; were it ever `None`, the gap text is still
+        // written here, so last_error never comes back empty.
+        self.clip_pick_here(t, label, tick).map(|k| k - 1).map_err(|e| e.unwrap_or_else(|| format!("clip-pick: no clip on {label} at {}", clip_info_time(tl, tick))))
     }
 }

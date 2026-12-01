@@ -124,7 +124,7 @@ pub fn timecode(t: i64, fps: u32) -> String {
 }
 
 /// Ticks for `HH:MM:SS:FF` at `fps`.
-fn parse_tc(s: &str, fps: u32, line: usize) -> Result<i64, EdlError> {
+pub fn parse_tc(s: &str, fps: u32, line: usize) -> Result<i64, EdlError> { // STRIACLIPPICKAT (SR9775): pub, the stria face reads a typed clip-pick time through it
     if s.contains(';') {
         return Err(EdlError::DropFrame { line });
     }
