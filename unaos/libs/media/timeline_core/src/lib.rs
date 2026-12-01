@@ -7540,7 +7540,7 @@ impl Timeline {
 }
 // ---- STRIATRACKDUP (LEDGER SR9320): the track copy (named tail block) ----
 // `Timeline::dup_track(i)` is ONE pure op like every edit: a clone of track `i` (its kind, clips and transitions: the
-// whole `Track` the model holds; no link exists on this cut, so none is carried) inserted at `i + 1`. The explicit audio
+// whole `Track` the model holds: mute, solo, gain and lock carried; its clips' link groups cleared by the STRIATRACKDUPSTATE2 tail, SR10079, re-cut of SR9896) inserted at `i + 1`. The explicit audio
 // crossfades are keyed by track index: every record past `i` moves up one and each record of `i` is copied to `i + 1`.
 // Refused by name: past the last track `EditError::NoTrack`; a kind already at [`TRACKS_PER_KIND`] (the EDL writer's
 // V9 / A9 limit) `EditError::TrackDup`.
@@ -7563,6 +7563,7 @@ impl Timeline {
         }
         tl.audio_xfades.extend(copies);
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
+        let tl = tl.unlink_track(track + 1)?;
         tl.validate()?;
         Ok(tl)
     }
@@ -10176,5 +10177,21 @@ impl EditError {
             EditError::SplitEvery => EditError::SplitCount,
             e => e,
         }
+    }
+}
+// ---- STRIATRACKDUPSTATE2 (LEDGER SR10079, re-cut of SR9896): the copied track unlinked (named tail block) ----
+// NLE-TRACK-DUP-STATE. `dup_track`'s clone carries the whole `Track` (mute, solo, gain, lock), and its clips their
+// `Clip::group`: left so, each copy would JOIN the original's link group (`mates` walks every track). `unlink_track` clears
+// every clip of one track to group 0 through THE group setter, [`Timeline::set_group`]; a track with no clips is returned
+// as it is (`set_group` refuses empty picks). No stored track name exists on this cut (the label is positional).
+impl Timeline {
+    /// STRIATRACKDUPSTATE: every clip of `track` unlinked (group 0); `EditError::NoTrack` past the end.
+    pub fn unlink_track(&self, track: usize) -> Result<Timeline, EditError> {
+        let n = self.tracks.get(track).ok_or(EditError::NoTrack)?.clips.len();
+        if n == 0 {
+            return Ok(self.clone());
+        }
+        let picks: Vec<(usize, usize)> = (0..n).map(|i| (track, i)).collect();
+        self.set_group(&picks, 0)
     }
 }
