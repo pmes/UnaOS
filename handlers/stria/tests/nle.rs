@@ -5426,3 +5426,61 @@ fn striatrackmarksall_refused() {
     assert_eq!((face.marks(), face.state.undo_depth(), face.dirty()), ((None, None), 0, false));
     println!("striatrackmarksall: no clip on any track, ALL, no tracks");
 }
+
+// ---- STRIATRACKMARKSALLKEY (LEDGER SR9785): the track-marks all chord (named tail block) ----
+
+/// Synth fixture (fps 25, V1 and A1 each 0..35) with the first clip of V1 and of A1 removed (both 10..35): from tick 12
+/// the chord `Alt+Shift+asterisk` (BrowserKey) sets the marks 10..35 in one undo step, dirty, the note wording `all`, the
+/// playhead unmoved; a second press is refused as already spanning all (no new undo step); the chord's name as
+/// BrowserText is not taken.
+#[test]
+fn striatrackmarksallkey_chord() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.remove(0);
+    tl0.tracks[1].clips.remove(0);
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(!face.on(&bandy::SMessage::BrowserText("Alt+Shift+asterisk".into())), "a chord name is read from BrowserKey only");
+    assert_eq!((face.marks(), face.state.undo_depth()), ((None, None), 0));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+asterisk".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks all: marks 00:00:00:10 .. 00:00:01:10, 00:00:01:00")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.dirty(), face.state.playhead), ((Some(10), Some(35)), 1, true, 12));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+asterisk".into())));
+    assert_eq!((face.last_error.take().as_deref(), face.marks(), face.state.undo_depth()), (Some("track-marks: marks already span all"), (Some(10), Some(35)), 1));
+    println!("striatrackmarksallkey: Alt+Shift+asterisk -> all marks 10..35, already");
+}
+
+/// Every track cleared of clips: the chord is refused in `last_error`, the marks, the undo depth and the playhead
+/// unchanged, not dirty.
+#[test]
+fn striatrackmarksallkey_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    for t in tl0.tracks.iter_mut() {
+        t.clips.clear();
+    }
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+asterisk".into())));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-marks: no clip on any track"));
+    assert_eq!((face.marks(), face.state.playhead, face.state.undo_depth(), face.dirty()), ((None, None), 5, 0, false));
+    println!("striatrackmarksallkey: no clip on any track, refused");
+}
+
+/// KEYS has exactly one `Alt+Shift+asterisk` row, bound to `track-marks all`, which is no VERBS word (no button); its
+/// help row holds the chord and a phrase that is not the action.
+#[test]
+fn striatrackmarksallkey_keys_and_help() {
+    use stria::nle_face::VERBS;
+    let rows: Vec<&(&str, &str)> = KEYS.iter().filter(|(k, _)| *k == "Alt+Shift+asterisk").collect();
+    assert_eq!(rows.len(), 1);
+    let (k, a) = *rows[0];
+    assert_eq!(a, "track-marks all");
+    assert!(!VERBS.contains(&a), "a key's action, no button");
+    let help = help_rows();
+    let row = help.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+    assert_eq!(row.1, help_phrase(a));
+    assert!(!row.1.is_empty() && row.1 != a, "a phrase, not the action");
+    println!("striatrackmarksallkey: {k} -> {a}, help {:?}", help_phrase(a));
+}
