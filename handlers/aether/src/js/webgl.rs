@@ -65,7 +65,7 @@ fn kind_index(k: ObjKind) -> u8 {
 }
 
 #[derive(Default)]
-struct GlState {
+pub(super) struct GlState {
     /// (surface, kind, name) → host root of the wrapper.
     objs: HashMap<(u32, u8, u32), usize>,
     /// surface → the lost context may be restored (its webglcontextlost was canceled).
@@ -1407,3 +1407,6 @@ pub fn install(vm: &mut Vm) {
     register_iface("WebGLContextEvent", cev);
     attr(vm, cev.proto, "statusMessage", ctx_event_status, None);
 }
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the WebGL object state follows the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&STATE, &mut r.webgl); }

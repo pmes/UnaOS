@@ -743,7 +743,7 @@ fn ensure_validity(vm: &mut Vm, node: usize, parent: usize, child: Option<usize>
 pub fn detach_node(node: usize) {
     let Some(parent) = parent_of(node) else { return };
     let index = super::range::index_of(node);
-    super::traversal::removing(node);
+    super::cssom::style_detaching(node); super::traversal::removing(node);
     super::range::removing(node, parent, index);
     let removal = with_doc(|d| crate::dom::removing_steps(d, NodeId(node), NodeId(parent)));
     with_doc_mut(|d| d.detach(NodeId(node)));
@@ -769,7 +769,7 @@ pub fn ensure_pre_insert_validity(vm: &mut Vm, node: usize, parent: usize, child
 /// that `touch()` bumped to (the engine's scoped restyle turns the changes into dirty roots and cascades the whole
 /// document when a version carries none: css/mod.rs `restyle_plan`).
 fn restyle_root(change: crate::css::Change) {
-    crate::css::note_change(page(|p| p.version), change);
+    super::cssom::style_change(&change); crate::css::note_change(page(|p| p.version), change);
 }
 
 /// DOM "insert" (§4.2.3): `node` (or a fragment's children) into `parent` before `child`.

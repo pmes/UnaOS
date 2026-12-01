@@ -190,6 +190,7 @@ impl AetherEngine {
     /// Every document the engine holds: the top-level document first, then each nested browsing
     /// context's active document (creation order) — all Document nodes of the page's one arena.
     pub fn documents(&self) -> Vec<crate::dom::NodeRef> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         let Some(doc) = self.document.clone() else { return Vec::new() };
         let mut out = vec![doc.clone()];
         for bc in frames::all() {
@@ -202,6 +203,7 @@ impl AetherEngine {
 
     /// The browsing-context tree as it stands (the top-level traversable first).
     pub fn frame_tree(&self) -> Vec<frames::BrowsingContext> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         frames::all()
     }
 
@@ -272,7 +274,7 @@ impl AetherEngine {
     /// the page's stylesheets. The M3 mutation→relayout half-loop.
     pub fn relayout(&mut self) {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
-        crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); let Some(document) = self.document.clone() else { return };
+        crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); let Some(document) = self.document.clone() else { return }; if js::cssom::take_style_dirty() { self.stylesheets = js::cssom::current_sheets(); } // AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a script changed a style element: re-collect the sheets (StyleCache then cascades whole)
         // A script may have inserted media elements: register them (poster requests queue).
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
         media::scan(&document, &base);
@@ -498,6 +500,7 @@ impl AetherEngine {
 
     /// The selected text, serialized per the HTML `innerText` algorithm (`Selection.toString()`).
     pub fn selected_text(&self) -> String {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         if let Some(p) = &self.pdf { return p.selected_text(); } // PDF4 (SR324)
         match (&self.layout_tree, &self.document) {
             (Some(l), Some(d)) => selection::selection_text(l, d),
@@ -508,6 +511,7 @@ impl AetherEngine {
     /// `BrowserCopy`: the selected text for the shell's clipboard, as `BrowserClipboardSet`; None when
     /// nothing is selected.
     pub fn copy_selection(&self) -> Option<bandy::SMessage> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         let t = self.selected_text();
         (!t.is_empty()).then_some(bandy::SMessage::BrowserClipboardSet(t))
     }
@@ -543,6 +547,7 @@ impl AetherEngine {
 
     /// The page's media elements and what Aether knows of each.
     pub fn media_elements(&self) -> Vec<media::Element> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         media::snapshot()
     }
 
@@ -1255,6 +1260,7 @@ impl AetherEngine {
     /// AETHERAPIS (SR145): text a page wrote through `navigator.clipboard.writeText` since the last call, as the
     /// shell's clipboard signal (the same one AETHERSELECT uses for a selection copy); None when nothing was written.
     pub fn clipboard_written(&self) -> Option<bandy::SMessage> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         crate::js::clipboard::take_written().map(bandy::SMessage::BrowserClipboardSet)
     }
 
@@ -1860,6 +1866,7 @@ impl AetherEngine {
     /// (url, title, mime). Removes that `PlayMedia` from the media outbox, so
     /// a shell uses either this or [`Self::take_media_requests`], not both.
     pub fn take_pending_media(&mut self) -> Option<(String, String, String)> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         media::take_play_request()
     }
 
@@ -1905,6 +1912,7 @@ impl AetherEngine {
         scripts_override: Option<(&[String], &[String])>,
         add_history: bool,
     ) {
+        let _vacant = self.js_engine.is_none().then(js::vacate); // AETHERJSREALMSTORESREST2 (SR1232): a first load's resets below run on an empty realm, not the resident engine's (a drop guard: every exit)
         self.pdf = None; // PDF4 (SR324): every document load drops the PDF (load_pdf sets it after this runs)
         // AETHERCHROME (SR84): the session history is the truth; `history`/`history_idx` mirror it. A
         // new navigation drops the forward entries and appends one of a new document; a traversal or
@@ -1945,8 +1953,10 @@ impl AetherEngine {
                 }
             }
         }
+        let media_carry = media::take_queued(); // AETHERJSREALMSTORESREST2 (SR1232): the old page's queued media messages (its MediaStops) leave its realm before it is parked
         let (document, mut js_engine) =
             js::loader::load(url, html, pre, (self.width as f32, self.height as f32), external_css.to_vec());
+        media::requeue(media_carry); // AETHERJSREALMSTORESREST2 (SR1232): ... and lead the new realm's outbox, where the per-thread outbox had them
         let leftover = css::seed_parser_links(external_css); let external_css = &leftover[..]; // AETHERPARSERLINKLIVE (SR1241): parser links join the per-link road (LINKED); only sheets with no element stay positional
         // AETHERSELECT: `getSelection()` answers with the live Selection (window.rs installs a stub).
         js::dom::selection::bind_get_selection(&mut js_engine.vm);
@@ -1978,16 +1988,7 @@ impl AetherEngine {
         // AETHERDEBT SR93: the document's policies (headers + <meta>) are current before the style
         // collection and the media scan consult them, script or not.
         crate::security::sync();
-        let mut sheets: Vec<String> = Vec::new();
-        if let Ok(styles) = document.select("style") {
-            for style_node in styles {
-                let text = style_node.as_node().text_contents();
-                // CSP style-src-elem (nonce / hash): a refused <style> is not applied.
-                if crate::security::style_element_allowed(style_node.as_node().id().0, &text) {
-                    sheets.push(text);
-                }
-            }
-        }
+        let mut sheets: Vec<String> = js::cssom::style_element_sheets(&document); js::cssom::take_style_dirty_quiet(); // AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the one style-element collector (CSP style-src-elem gate inside)
         sheets.extend(external_css.iter().cloned());
 
         // Register the page's <video>/<audio> elements: each video's poster request

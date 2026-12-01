@@ -19916,6 +19916,372 @@ hello!</pre>
         live_loop_frames(&mut e, "-", 3);
         assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "browser: rgb(0, 0, 255)");
     }
+
+    // ---- AETHERPAINTINDEXPERENGINE (LEDGER SR1231): two engines on one thread keep their own paint index and text boxes ----
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): engine A's page with text: DAMAGE_RECTS_FIXED's header (with a label) and a
+    /// paragraph above the tall filler.
+    const PAINT_INDEX_MINE: &str = r#"<div style="position:fixed;top:0;left:0;width:100px;height:20px;background-color:rgb(255, 0, 0)">mine</div>
+        <p style="margin:40px 0 0 0">alpha beta gamma</p><div style="height:2000px"></div>"#;
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): engine B's page: the same box order as A's (so colliding taffy ids), the fixed
+    /// header 200px lower and wider, other text.
+    const PAINT_INDEX_OTHER: &str = r#"<div style="position:fixed;top:200px;left:50px;width:300px;height:40px;background-color:rgb(0, 0, 255)">other</div>
+        <div style="height:2000px"></div>"#;
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): the text boxes on record, as comparable geometry.
+    fn paint_index_geometry() -> Vec<(u64, f32, f32, f32, f32)> {
+        crate::render::text_boxes().iter().map(|b| (u64::from(b.node), b.x, b.w, b.top, b.bottom)).collect()
+    }
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): A's fixed header, then engine B paints another document; A's +50 scroll damages
+    /// the strip and A's header (SR1139's own expectation), and A's next frame equals a full repaint (armed: A's
+    /// holder_damage read B's ink for A's header id and damaged the wrong rect: a stale header ghost).
+    #[test]
+    fn paint_index_per_engine_scroll_damage_kept() {
+        let mut a = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        let _b = damage_rects_engine(PAINT_INDEX_OTHER);
+        a.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(a.damage_rects, vec![(0, 250, 400, 50), (0, 0, 102, 22)], "A's strip and A's header after B painted (armed)");
+        a.render_frame();
+        let mut c = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        c.damage_rects.push((0, 0, 400, 300));
+        c.render_frame();
+        assert!(a.surface() == c.surface(), "A's blitted frame equals a full repaint after B painted (armed)");
+    }
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): under A's scope, A's header ink and A's text boxes read the same before and after
+    /// engine B loads and paints another document (armed: both read B's frame).
+    #[test]
+    fn paint_index_per_engine_subtree_ink_and_text_boxes_kept() {
+        let a = damage_rects_engine(PAINT_INDEX_MINE);
+        let holders = crate::scroll_holders(a.layout_tree.as_ref());
+        assert_eq!(holders.len(), 1, "one holder: A's header");
+        let read = |e: &crate::AetherEngine| {
+            let _pg = crate::js::scope(&e.js_engine);
+            (crate::render::subtree_ink(&holders), paint_index_geometry())
+        };
+        let before = read(&a);
+        assert!(before.0 .0.is_some() && !before.1.is_empty(), "A's ink and text boxes are on record: {before:?}");
+        let _b = damage_rects_engine(PAINT_INDEX_OTHER);
+        assert_eq!(read(&a), before, "A reads its own index and text boxes after B painted (armed)");
+    }
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): A and B painted, each read in turn (A parked); A dropped, its arena dies; a third
+    /// engine's load and paint switch documents and the sweep takes A's parked entry, B's stays.
+    #[test]
+    fn paint_index_per_engine_dropped_engine_swept() {
+        let a = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        let b = damage_rects_engine(PAINT_INDEX_OTHER);
+        let ka = crate::layout::doc_key(a.document.as_ref().expect("a document")).expect("A's key");
+        let kb = crate::layout::doc_key(b.document.as_ref().expect("b document")).expect("B's key");
+        {
+            let _pg = crate::js::scope(&a.js_engine);
+            crate::render::text_boxes();
+        }
+        assert_eq!(crate::render::paint_index_docs(), vec![kb], "B parked while A's index is resident");
+        {
+            let _pg = crate::js::scope(&b.js_engine);
+            crate::render::text_boxes();
+        }
+        assert_eq!(crate::render::paint_index_docs(), vec![ka], "A parked while B's index is resident");
+        let w = std::rc::Rc::downgrade(a.document.as_ref().expect("a document").arena());
+        drop(a);
+        assert_eq!(w.strong_count(), 0, "the dropped engine's arena died");
+        let _c = damage_rects_engine(PAINT_INDEX_MINE);
+        assert_eq!(crate::render::paint_index_docs(), vec![kb], "A's entry swept, B's parked");
+    }
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): one engine's frames and scrolls never park (its key is constant), and its blitted
+    /// frames equal a full repaint.
+    #[test]
+    fn paint_index_per_engine_single_engine_never_parks() {
+        let mut e = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        for dy in [50.0, 50.0, -30.0] {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            e.render_frame();
+        }
+        assert!(crate::render::paint_index_docs().is_empty(), "one engine parks nothing");
+        let mut c = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, 70.0));
+        c.damage_rects.push((0, 0, 400, 300));
+        c.render_frame();
+        assert!(e.surface() == c.surface(), "the single engine's blitted frames equal a full repaint");
+    }
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): js::PAGE holding no document (a headless path, a bare tree painted) makes the
+    /// install a no-op: the resident text boxes read and a bare paint of the same tree write in place, nothing parks.
+    #[test]
+    fn paint_index_per_engine_no_document_is_noop() {
+        let a = damage_rects_engine(PAINT_INDEX_MINE);
+        let before = paint_index_geometry();
+        assert!(!before.is_empty(), "A's text boxes are on record");
+        let doc = crate::js::page(|p| p.doc.take());
+        assert!(doc.is_some(), "A's document was in js::PAGE");
+        let read = paint_index_geometry();
+        let mut px = vec![0u8; 400 * 300 * 4];
+        crate::render::render_frame(a.layout_tree.as_ref().expect("a layout"), &mut px, 400, 300, 0.0, 0.0, &[(0, 0, 400, 300)]);
+        let painted = paint_index_geometry();
+        crate::js::page(|p| p.doc = doc);
+        assert_eq!(read, before, "no document: the resident text boxes are read as they are");
+        assert_eq!(painted, before, "no document: the bare paint of the same tree writes the resident record");
+        assert!(crate::render::paint_index_docs().is_empty(), "nothing parked");
+    }
+
+    // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the frame tree, the selection, media and the small script stores follow the engine running script (named tail block) ----
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): an engine on `body` at `url`, laid out, ticked and painted (its iframes'
+    /// documents painted into their child surfaces).
+    fn js_realm_rest2_engine(url: &str, body: &str) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html(url, &html, true);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): a 300x150 video at the page's top-left on `src`.
+    fn js_realm_rest2_video(src: &str) -> String {
+        format!(r#"<video style="display:block;width:300px;height:150px"><source src="{src}" type="video/webm"></video>"#)
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): a click inside `js_realm_rest2_video`'s box (stages its PlayMedia).
+    fn js_realm_rest2_click_video(e: &mut crate::AetherEngine) {
+        e.handle_event(crate::api::events::Event::MouseDown(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::MouseUp(50.0, 50.0));
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): a srcdoc iframe whose document's text is `marker`.
+    fn js_realm_rest2_iframe(marker: &str) -> String {
+        format!(r#"<iframe style="display:block;width:300px;height:60px;border:0" srcdoc='<!doctype html><html><body style="margin:0">{marker}</body></html>'></iframe>"#)
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): `e`'s first iframe element.
+    fn js_realm_rest2_first_iframe(e: &crate::AetherEngine) -> crate::dom::NodeRef {
+        let doc = e.document.clone().expect("a document");
+        doc.select("iframe").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("an iframe")
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): A holds one iframe; B is built with two and navigates its first: A's frame tree
+    /// and documents stay A's (armed: B's load reset the one tree, A read B's three contexts).
+    #[test]
+    fn js_realm_rest2_iframe_tree_armed() {
+        let mut a = js_realm_rest2_engine("file:///a/", &js_realm_rest2_iframe("AFRAME"));
+        assert_eq!(a.frame_tree().len(), 2, "A alone: the top and its iframe");
+        let mut b = js_realm_rest2_engine("file:///b/", &format!("{}{}", js_realm_rest2_iframe("BFRAME1"), js_realm_rest2_iframe("BFRAME2")));
+        js_page_eval(&mut b, "document.querySelector('iframe').srcdoc = '<p>BNAV</p>'; 'ok'");
+        b.tick();
+        a.tick();
+        b.tick();
+        assert_eq!(a.frame_tree().len(), 2, "A's tree after B's load and navigation (armed: 3)");
+        let docs = a.documents();
+        assert_eq!(docs.len(), 2, "A's documents");
+        assert!(docs[1].text_contents().contains("AFRAME"), "A's nested document is A's: {:?}", docs[1].text_contents());
+        assert_eq!(b.frame_tree().len(), 3, "B's own tree: the top and its two iframes");
+        assert!(b.documents().iter().any(|d| d.text_contents().contains("BFRAME2")), "B's documents are B's");
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): A selects all; B is built and selects all: A's selected text and copy stay A's
+    /// (armed: B's first load reset the one selection, B's select replaced it).
+    #[test]
+    fn js_realm_rest2_selection_armed() {
+        let mut a = sel_engine(SEL_PAGE);
+        a.select_all();
+        let at = a.selected_text();
+        assert!(at.contains("alpha beta"), "A's selection: {at:?}");
+        let mut b = sel_engine(r#"<!DOCTYPE html><html><body style="margin:0;font:16px sans-serif"><p>zulu yankee</p></body></html>"#);
+        b.select_all();
+        let bt = b.selected_text();
+        assert!(bt.contains("zulu") && !bt.contains("alpha"), "B's selection is B's: {bt:?}");
+        assert_eq!(a.selected_text(), at, "A's selected text after B selected (armed: B's)");
+        assert!(matches!(a.copy_selection(), Some(bandy::SMessage::BrowserClipboardSet(t)) if t == at), "A copies A's selection");
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): B clicks its video, then A clicks its own: each takes its own staged play
+    /// request, then none (armed: the one outbox queued B's request first and A took it).
+    #[test]
+    fn js_realm_rest2_media_not_taken() {
+        let mut a = js_realm_rest2_engine("file:///a/", &js_realm_rest2_video("/media/a.webm"));
+        let mut b = js_realm_rest2_engine("file:///b/", &js_realm_rest2_video("/media/b.webm"));
+        js_realm_rest2_click_video(&mut b);
+        js_realm_rest2_click_video(&mut a);
+        assert_eq!(a.take_pending_media().map(|m| m.0).as_deref(), Some("file:///media/a.webm"), "A takes A's request (armed: B's)");
+        assert_eq!(b.take_pending_media().map(|m| m.0).as_deref(), Some("file:///media/b.webm"), "B takes B's request");
+        assert!(a.take_pending_media().is_none() && b.take_pending_media().is_none(), "each take consumed its own");
+        assert_eq!(a.media_elements().len(), 1, "A lists its one video");
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): the first-load hole — B's FIRST load (no js engine yet) runs load_impl's resets
+    /// before its engine exists: A's selection, staged media and painted child surface survive it (armed: the resets
+    /// hit the resident engine, A).
+    #[test]
+    fn js_realm_rest2_first_load_keeps_resident() {
+        let body = format!("{}<p id=t>alpha beta</p>{}", js_realm_rest2_video("/media/a.webm"), js_realm_rest2_iframe("AFRAME"));
+        let mut a = js_realm_rest2_engine("file:///a/", &body);
+        js_realm_rest2_click_video(&mut a);
+        a.select_all();
+        let at = a.selected_text();
+        assert!(at.contains("alpha beta"), "A's selection: {at:?}");
+        let iframe = js_realm_rest2_first_iframe(&a);
+        {
+            let _s = crate::js::scope(&a.js_engine);
+            assert!(crate::frames::child_surface(&iframe).is_some(), "A's iframe document was painted");
+        }
+        let b = js_realm_rest2_engine("file:///b/", "<p>zulu</p>");
+        assert_eq!(a.selected_text(), at, "A's selection survives B's first load (armed: empty)");
+        {
+            let _s = crate::js::scope(&a.js_engine);
+            assert!(crate::frames::child_surface(&iframe).is_some(), "A's child surface survives B's first load (armed: cleared)");
+        }
+        assert_eq!(a.take_pending_media().map(|m| m.0).as_deref(), Some("file:///media/a.webm"), "A's staged media survives B's first load");
+        drop(b);
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): one engine never swaps with the moved stores and the scoped readers in use.
+    #[test]
+    fn js_realm_rest2_single_engine_zero_swaps() {
+        let body = format!("{}<p>alpha beta</p>{}", js_realm_rest2_video("/media/a.webm"), js_realm_rest2_iframe("AFRAME"));
+        let mut e = js_realm_rest2_engine("file:///a/", &body);
+        let s0 = crate::js::page_swaps();
+        js_realm_rest2_click_video(&mut e);
+        e.select_all();
+        assert!(e.selected_text().contains("alpha beta"), "the selection");
+        assert!(e.copy_selection().is_some(), "a copy");
+        assert_eq!(e.frame_tree().len(), 2, "the tree");
+        assert_eq!(e.documents().len(), 2, "the documents");
+        assert!(e.clipboard_written().is_none(), "nothing written");
+        assert_eq!(e.media_elements().len(), 1, "the video");
+        assert!(e.take_pending_media().is_some(), "the staged request");
+        e.tick();
+        e.render_frame();
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine never swaps");
+    }
+    // ---- AETHERSTYLEELEMENTSCRIPTINSERTED (LEDGER SR1240): a style element a script inserts, rewrites, moves or removes reaches paint (named tail block) ----
+
+    const SESI_BODY: &str = "<div id=\"t\" style=\"height:50px\"></div>";
+    const SESI_RED: (u8, u8, u8) = (255, 0, 0);
+    const SESI_BLUE: (u8, u8, u8) = (0, 0, 255);
+    const SESI_WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): runs `js`, then 5 shell frames (`tick` + `render_frame`); answers `#t`'s painted
+    /// pixel (10, 10) as rgb and its getComputedStyle backgroundColor.
+    fn sesi(e: &mut crate::AetherEngine, js: &str) -> ((u8, u8, u8), String) {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{js}; ''")).unwrap();
+        for _ in 0..5 {
+            e.tick();
+            e.render_frame();
+        }
+        let i = (10 * 400 + 10) * 4;
+        let p = (e.surface()[i + 2], e.surface()[i + 1], e.surface()[i]);
+        let cs = e.js_engine.as_mut().unwrap().eval_string("getComputedStyle(document.getElementById('t')).backgroundColor").unwrap();
+        (p, cs.to_string())
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a `<style>` appended after load paints, and the pixels agree with
+    /// getComputedStyle (armed: the pixel stayed white while getComputedStyle read red).
+    #[test]
+    fn style_element_script_inserted_appended_paints() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let (p, cs) = sesi(&mut e, "var s = document.createElement('style'); s.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s)");
+        assert_eq!(p, SESI_RED, "the appended sheet paints");
+        assert_eq!(cs, "rgb(255, 0, 0)", "getComputedStyle agrees with the pixels");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): rewriting a style element's textContent, then its text node's data, repaints.
+    #[test]
+    fn style_element_script_inserted_text_rewrite_repaints() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, "window.s1 = document.createElement('style'); s1.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s1)").0, SESI_RED);
+        assert_eq!(sesi(&mut e, "s1.textContent = '#t{background-color:rgb(0, 0, 255)}'"), (SESI_BLUE, "rgb(0, 0, 255)".to_string()), "textContent rewrite");
+        assert_eq!(sesi(&mut e, "s1.firstChild.data = '#t{background-color:rgb(255, 0, 0)}'"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "Text.data edit");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): removing the style element restores the unstyled paint.
+    #[test]
+    fn style_element_script_inserted_removal_restores() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, "window.s1 = document.createElement('style'); s1.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s1)").0, SESI_RED);
+        let (p, cs) = sesi(&mut e, "s1.remove()");
+        assert_eq!(p, SESI_WHITE, "the removed sheet no longer paints");
+        assert_ne!(cs, "rgb(255, 0, 0)");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): tree order decides: a style appended after another wins; one inserted BEFORE an
+    /// existing one loses to it; moving the first after the second makes it win.
+    #[test]
+    fn style_element_script_inserted_tree_order() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let mk = "window.mk = function (c) { var s = document.createElement('style'); s.textContent = '#t{background-color:' + c + '}'; return s; }";
+        assert_eq!(sesi(&mut e, &format!("{mk}; window.a = mk('rgb(255, 0, 0)'); document.head.appendChild(a); window.b = mk('rgb(0, 0, 255)'); document.head.appendChild(b)")).0, SESI_BLUE, "the later sheet wins");
+        assert_eq!(sesi(&mut e, "document.head.insertBefore(mk('rgb(0, 255, 0)'), a)"), (SESI_BLUE, "rgb(0, 0, 255)".to_string()), "a sheet inserted before loses");
+        assert_eq!(sesi(&mut e, "document.head.appendChild(a)"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "moving a style re-orders it");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a `media` that does not match does not paint (getComputedStyle agrees); setting
+    /// it to `screen` paints; a non-CSS `type` never applies.
+    #[test]
+    fn style_element_script_inserted_media_and_type() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let (p, cs) = sesi(&mut e, "window.s1 = document.createElement('style'); s1.setAttribute('media', 'print'); s1.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s1)");
+        assert_eq!(p, SESI_WHITE, "media=print does not paint on screen");
+        assert_ne!(cs, "rgb(255, 0, 0)", "getComputedStyle agrees");
+        assert_eq!(sesi(&mut e, "s1.setAttribute('media', 'screen')").0, SESI_RED, "media=screen paints");
+        assert_eq!(sesi(&mut e, "var x = document.createElement('style'); x.setAttribute('type', 'text/x-other'); x.textContent = '#t{background-color:rgb(0, 0, 255)}'; document.head.appendChild(x)").0, SESI_RED, "a non-CSS type does not apply");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a style inside a subtree stops applying when the subtree is removed.
+    #[test]
+    fn style_element_script_inserted_removed_subtree_stops() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, "window.w = document.createElement('div'); var s = document.createElement('style'); s.textContent = '#t{background-color:rgb(255, 0, 0)}'; w.appendChild(s); document.body.appendChild(w)").0, SESI_RED);
+        assert_eq!(sesi(&mut e, "w.remove()").0, SESI_WHITE, "the subtree's style left with it");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a page whose script never touches a style element re-collects nothing: 30 frames
+    /// idle, then 30 frames each writing an attribute and appending a 200-node subtree (relayout runs, the hook scans the added
+    /// subtree once), 0 re-collects; one style mutation, exactly 1.
+    #[test]
+    fn style_element_script_inserted_no_recollect_without_style_mutation() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let base = crate::js::cssom::style_recollects();
+        for _ in 0..30 {
+            e.tick();
+            e.render_frame();
+        }
+        for i in 0..30 {
+            e.js_engine.as_mut().unwrap().eval_string(&format!("document.getElementById('t').setAttribute('data-k', '{i}'); var d = document.createElement('div'); for (var j = 0; j < 200; j++) {{ d.appendChild(document.createElement('span')); }} document.body.appendChild(d); ''")).unwrap();
+            e.tick();
+            e.render_frame();
+        }
+        assert_eq!(crate::js::cssom::style_recollects() - base, 0, "no style mutation, no re-collect");
+        assert_eq!(sesi(&mut e, "var s = document.createElement('style'); s.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s)").0, SESI_RED);
+        assert_eq!(crate::js::cssom::style_recollects() - base, 1, "one style mutation, one re-collect");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): parse-time pages paint as before: a plain `<style>` and one a parse-time script
+    /// appended both paint, with no re-collect over 5 idle frames.
+    #[test]
+    fn style_element_script_inserted_parser_time_unchanged() {
+        let mut a = live_loop_engine("<style>#t{background-color:rgb(255, 0, 0)}</style>", SESI_BODY, "");
+        let base = crate::js::cssom::style_recollects();
+        assert_eq!(sesi(&mut a, "0"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "a parse-time style");
+        let mut b = live_loop_engine("<script>var s = document.createElement('style'); s.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s);</script>", SESI_BODY, "");
+        assert_eq!(sesi(&mut b, "0").0, SESI_RED, "a style a parse-time script wrote");
+        assert_eq!(crate::js::cssom::style_recollects() - base, 0, "no re-collect on a page that did not mutate after load");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): an SVG `<style>` paints as the load path always applied it, now through the one
+    /// collector, and keeps painting across a re-collect; getComputedStyle now reads it too.
+    #[test]
+    fn style_element_script_inserted_svg_style() {
+        let mut e = live_loop_engine("", "<div id=\"t\" style=\"height:50px\"></div><svg width=\"1\" height=\"1\"><style>#t{background-color:rgb(255, 0, 0)}</style></svg>", "");
+        assert_eq!(sesi(&mut e, "0"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "the SVG style paints and getComputedStyle agrees");
+        assert_eq!(sesi(&mut e, "var s = document.createElement('style'); s.textContent = '#x{color:red}'; document.head.appendChild(s)").0, SESI_RED, "a re-collect keeps the SVG style");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
