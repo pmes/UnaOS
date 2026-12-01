@@ -750,7 +750,7 @@ mod striatitleclip_tests {
 // event channel word (`V`, `V2`..`V9`, `A`, `A2`..`A9`; `V1` / `A1` read too). One line per flagged track, MUTE lines then
 // SOLO lines, written last in the header (after `* UNA MARK`, before the blank line) and only when a flag is set, so an
 // EDL with no flag writes as before. A flag is written only for a track the EDL carries (a track of its kind at or after it
-// holds a clip: the reader makes tracks up to the highest channel an event names), so `write(parse(write(tl)))` stays
+// holds a clip, or any track once `* UNA TRACKS` is written: SR9946's `recreated`), so `write(parse(write(tl)))` stays
 // byte-identical. Read once the tracks exist; refused as a syntax error: not exactly one word, an unknown channel, a channel
 // naming no track, the same word twice for one track.
 
@@ -767,10 +767,10 @@ fn flag_lines(tl: &Timeline, word: &str, pick: fn(&crate::Track) -> bool) -> Str
 
 /// STRIATRACKMUTESOLO / STRIATRACKGAIN (SR864, lifted here so both header writers share it): track `ti`'s event channel
 /// word (`V`, `V2`, `A`, `A2` ...) when the EDL carries the track (a track of its kind at or after it holds a clip: the
-/// reader makes tracks up to the highest channel an event names); `None` for a track the reader would not re-create.
+/// reader makes tracks up to the highest channel an event names, and every track once `* UNA TRACKS` is written: [`recreated`]); `None` for a track the reader would not re-create.
 fn carried_ch(tl: &Timeline, ti: usize) -> Option<String> {
     let t = tl.tracks.get(ti)?;
-    if !tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty()) {
+    if !recreated(tl, ti) { // STRIATRACKLOCKEMPTY (SR9946): NLE-TRACKS-FLAGS, an empty trailing track's MUTE / SOLO / TGAIN is written (file tail)
         return None;
     }
     let num = tl.track_number(ti).unwrap_or(1);
@@ -834,7 +834,7 @@ mod striatrackmutesolo_tests {
         assert_eq!(plain.replace("\n\n001", "\n* UNA MUTE A2\n* UNA SOLO V\n\n001"), text, "only the two lines differ");
     }
 
-    /// M3: each refusal names its line; an empty trailing track's flag is not written (the reader would not make it).
+    /// M3: each refusal names its line; an empty trailing track's flag is written after `* UNA TRACKS` (SR9946: the reader re-creates it).
     #[test]
     fn striatrackmutesolo_edl_refusals() {
         let text = write(&tl(), "T").unwrap();
@@ -849,7 +849,7 @@ mod striatrackmutesolo_tests {
         let mut empty = tl();
         let t = empty.add_track(Kind::Audio);
         empty = empty.set_track_flags(t, true, false).unwrap();
-        assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
+        assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap().replace("\n\n001", "\n* UNA TRACKS 2 3\n* UNA MUTE A3\n\n001")); // STRIATRACKLOCKEMPTY (SR9946): moved in place, the empty A3's MUTE is now written
     }
 }
 
@@ -1253,7 +1253,7 @@ mod striatrackgain_tests {
         assert_eq!(plain.replace("\n\n001", "\n* UNA TGAIN A2 -602\n\n001"), write(&only, "T").unwrap(), "only the one line differs");
     }
 
-    /// M3: each refusal names its line; an empty trailing track's gain is not written (the reader would not make it).
+    /// M3: each refusal names its line; an empty trailing track's gain is written after `* UNA TRACKS` (SR9946: the reader re-creates it).
     #[test]
     fn striatrackgain_edl_refusals() {
         let text = write(&tl(), "T").unwrap();
@@ -1271,7 +1271,7 @@ mod striatrackgain_tests {
         let mut empty = tl();
         let t = empty.add_track(Kind::Audio);
         empty = empty.set_track_gain(t, -600).unwrap();
-        assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap());
+        assert_eq!(write(&empty, "T").unwrap(), write(&tl(), "T").unwrap().replace("\n\n001", "\n* UNA TRACKS 1 3\n* UNA TGAIN A3 -600\n\n001")); // STRIATRACKLOCKEMPTY (SR9946): moved in place, the empty A3's TGAIN is now written
     }
 }
 
@@ -2463,7 +2463,7 @@ fn sourcemon_line(tl: &Timeline) -> String {
 // `* UNA LOCK <ch>` sets a track's [`crate::Track::locked`]; `<ch>` is the event channel word (`V`, `V2`..`V9`, `A`,
 // `A2`..`A9`; `V1` / `A1` read too). One line per locked track, written last in the header (after `* UNA MARK`, before
 // the blank line) and only when a track is locked, so an EDL with no lock writes as before. A lock is written only for a
-// track the EDL carries (a track of its kind at or after it holds a clip: the reader makes tracks up to the highest channel
+// track the EDL carries (a track of its kind at or after it holds a clip, or any track once `* UNA TRACKS` is written: SR9946's `recreated`; the reader makes tracks up to the highest channel
 // an event names), so `write(parse(write(tl)))` stays byte-identical. Read once the tracks exist; a syntax error: not
 // exactly one word, an unknown channel, a channel naming no track, the same track twice. [`track_of`] is the editor's
 // `track-lock <label>` resolver too (one channel parser).
@@ -2478,7 +2478,7 @@ pub(crate) fn track_of(tl: &Timeline, word: &str) -> Option<usize> {
 fn lock_lines(tl: &Timeline) -> String {
     let mut s = String::new();
     for (ti, t) in tl.tracks.iter().enumerate() {
-        let carried = tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty());
+        let carried = recreated(tl, ti); // STRIATRACKLOCKEMPTY (SR9946): NLE-TRACK-LOCK-EMPTY, an empty trailing track's lock is written (file tail)
         if !t.locked || !carried {
             continue;
         }
@@ -2563,3 +2563,16 @@ fn name_line(c: &Clip) -> String {
 // transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
 
 // fold: `kind_code` is STRIAHISTORYNAMES' (SR9106, same body), kept ONCE and made pub for this block.
+// ---- STRIATRACKLOCKEMPTY (LEDGER SR9946): an empty trailing track's LOCK / MUTE / SOLO / TGAIN lines are written (named tail block) ----
+// The header writers (SR9200's `lock_lines`, SR837 / SR864's `carried_ch`) wrote a track's line only when a track of its
+// kind at or after it holds a clip, because the reader once made tracks only up to the highest channel an event names.
+// Since SR856 the `* UNA TRACKS` line is written exactly when a kind has an empty trailing track and the reader takes it as
+// a floor, so EVERY track is re-created; this is the one predicate both writers read (NLE-TRACK-LOCK-EMPTY,
+// NLE-TRACKS-FLAGS). `tracks_line` is SR856's own test, called, not copied.
+
+/// STRIATRACKLOCKEMPTY: the reader re-creates track `ti` (a track of its kind at or after it holds a clip, or the header
+/// carries `* UNA TRACKS`); `false` for no such track.
+fn recreated(tl: &Timeline, ti: usize) -> bool {
+    let Some(t) = tl.tracks.get(ti) else { return false };
+    tl.tracks[ti..].iter().any(|u| u.kind == t.kind && !u.clips.is_empty()) || !tracks_line(tl).is_empty()
+}

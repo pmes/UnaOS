@@ -1268,3 +1268,56 @@ fn striamarksgoto_seek_no_commit() {
     assert_eq!(st.playhead, 15);
     println!("striamarksgoto: (5,15) goto-in 5, goto-out 15, +0 undo; out 50 -> 35; unset in MarkUnset");
 }
+// ---- STRIATRACKLOCKEMPTY (LEDGER SR9946): an empty trailing track keeps its lock, mute, solo and gain across save and reopen (named tail block) ----
+
+/// An empty trailing A2 locked writes `* UNA TRACKS 2 2` then `* UNA LOCK A2` last in the header, reads back equal and
+/// rewrites byte-identical; the same timeline unlocked writes the TRACKS line and no lock line.
+#[test]
+fn striatracklockempty_trailing_lock_round_trips() {
+    let mut tl = cut();
+    let a2 = tl.add_track(Kind::Audio);
+    let unlocked = edl::write(&tl, "CUT ONE").unwrap();
+    assert!(unlocked.contains("* UNA TRACKS 2 2\n\n001") && !unlocked.contains("UNA LOCK"), "{unlocked}");
+    let locked = tl.set_track_lock(a2, true).unwrap();
+    let text = edl::write(&locked, "CUT ONE").unwrap();
+    assert!(text.contains("* UNA TRACKS 2 2\n* UNA LOCK A2\n\n001"), "{text}");
+    assert_eq!(unlocked.replace("\n\n001", "\n* UNA LOCK A2\n\n001"), text, "only the one line differs");
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!(back, locked);
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    println!("striatracklockempty: empty A2 locked -> * UNA TRACKS 2 2 + * UNA LOCK A2, round trip");
+}
+
+/// An empty trailing A2 muted, soloed and at -6 dB writes its MUTE, SOLO and TGAIN lines after `* UNA TRACKS` (with the
+/// lock line when locked) and reads back equal, byte-identical on rewrite.
+#[test]
+fn striatracklockempty_trailing_flags_round_trip() {
+    let mut tl = cut();
+    let a2 = tl.add_track(Kind::Audio);
+    let f = tl.set_track_flags(a2, true, true).unwrap().set_track_gain(a2, -600).unwrap().set_track_lock(a2, true).unwrap();
+    let text = edl::write(&f, "CUT ONE").unwrap();
+    assert!(text.contains("* UNA TRACKS 2 2\n* UNA LOCK A2\n* UNA MUTE A2\n* UNA SOLO A2\n* UNA TGAIN A2 -600\n\n001"), "{text}");
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!(back, f);
+    assert_eq!((back.tracks[a2].muted, back.tracks[a2].solo, back.tracks[a2].gain_cdb, back.tracks[a2].locked), (true, true, -600, true));
+    assert_eq!(edl::write(&back, "CUT ONE").unwrap(), text);
+    println!("striatracklockempty: empty A2 muted, soloed, -6 dB, locked -> four lines, round trip");
+}
+
+/// The words: `track+ audio` then `track-lock A2` are two undo steps; the written document reopens with A2 locked; undo of
+/// the lock writes no lock line.
+#[test]
+fn striatracklockempty_word_saves() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(cut());
+    assert_eq!(st.verb("track+ audio"), Some(Ok(())));
+    assert_eq!(st.verb("track-lock A2"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 2, "two steps");
+    let text = edl::write(&st.timeline, "CUT ONE").unwrap();
+    assert!(text.contains("* UNA LOCK A2\n"), "{text}");
+    assert!(edl::parse(&text, 25).unwrap().tracks[3].locked, "the reopened A2 is locked");
+    assert!(st.undo());
+    let text = edl::write(&st.timeline, "CUT ONE").unwrap();
+    assert!(text.contains("* UNA TRACKS 2 2\n") && !text.contains("UNA LOCK"), "{text}");
+    println!("striatracklockempty: track+ audio, track-lock A2 -> saved and reopened locked; undo -> no lock line");
+}
