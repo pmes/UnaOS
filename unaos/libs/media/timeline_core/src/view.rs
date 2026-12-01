@@ -310,11 +310,12 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
     let (ry, ty) = (l.ruler_y as i64, l.tracks_y as i64); let mut tc = alloc::string::String::new(); // STRIAPERFTHREE (SR9037): one ruler timecode buffer (edl.rs tail)
     c.rect(0, ry, w as i64, ty, RULER);
     let t_end = if l.band_on(ry, ty) { l.tick_at(w as f64) + 1 } else { l.t0 - 1 }; // STRIAPERFCANVASFILL (SR919): an off-canvas ruler runs no tick
+    let every = ruler_label_every(&l, tl, fps, t_end, labels.as_deref()); // STRIAZOOMFITRULERLABELS (SR9960): the squeezed label stride, measured once per paint (file tail)
     for t in l.ruler_ticks(t_end, fps) { // STRIAZOOMFITTHREE (SR9040): every tick, or whole seconds when squeezed (file tail)
         let x = l.x_of(t);
         if ruler_second(tl, t, fps) { // STRIATCTHREE (SR9030): a drop-frame base marks where the label's second changes (file tail)
             c.rect(x, ry + RULER_H as i64 / 2, x + 1, ty, TICK);
-            if let Some(text) = labels.as_mut().filter(|_| l.zoom as i64 * fps >= 60 * l.squeeze.max(1) as i64) {
+            if let Some(text) = labels.as_mut().filter(|_| ruler_labelled(&l, t, fps, every)) { // STRIAZOOMFITRULERLABELS (SR9960): squeezed, every k-th long mark on a stride the whole timecode fits (file tail)
                 text.text(&mut c, &ruler_tc(tl, t, fps), x as f32 + 2.0, ry as f32 + 9.0, (x as i32, w as i32)); // STRIATCTHREE (SR9030): drop-frame labels on a drop-frame base (file tail)
             }
         } else if l.zoom >= 4 {
@@ -4899,10 +4900,7 @@ impl Layout {
         if sq == 1 {
             return (self.t0..=t_end).step_by(1);
         }
-        let mut s = fps.max(1);
-        while s * (self.zoom.max(1) as i64) < RULER_STEP_MIN * sq {
-            s *= 2;
-        }
+        let s = self.ruler_stride(fps, RULER_STEP_MIN); // STRIAZOOMFITRULERLABELS (SR9960): the one power-of-two stride rule, moved to the file tail
         let start = -((-self.t0).div_euclid(s)) * s;
         (start..=t_end).step_by(s as usize)
     }
@@ -10944,5 +10942,116 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+// ---- STRIAZOOMFITRULERLABELS (LEDGER SR9960): timecode labels on a squeezed ruler (named tail block) ----
+// A squeezed ruler (a zoom-fit wider than the window) painted its marks and no timecode: [`paint_in`]'s label filter asked
+// one second to span 60 px, and squeezed it nearly never does. [`ruler_label_every`] picks the label stride by THE ruler's
+// one power-of-two rule ([`Layout::ruler_stride`], which [`Layout::ruler_ticks`] calls at [`RULER_STEP_MIN`]) at the
+// label's floor: the widest timecode through the hook's `width` plus its x offset and [`RULER_LABEL_GAP`] (none answered:
+// [`RULER_LABEL_PX`]), so every label stands whole on a long mark and none overlaps the next. Squeeze 1 keeps the old rule.
+
+/// STRIAZOOMFITRULERLABELS: a squeezed label's floor (px) when the hook answers no width (the old 60 px a second).
+pub const RULER_LABEL_PX: i64 = 60;
+/// STRIAZOOMFITRULERLABELS: the room (px) kept between a squeezed label's end and the next label.
+pub const RULER_LABEL_GAP: f32 = 4.0;
+
+impl Layout {
+    /// The smallest `fps * 2^k` ticks whose marks stand at least `px` px apart at this zoom and squeeze.
+    pub fn ruler_stride(&self, fps: i64, px: i64) -> i64 {
+        let sq = self.squeeze.max(1) as i64;
+        let mut s = fps.max(1);
+        while s * (self.zoom.max(1) as i64) < px * sq {
+            s *= 2;
+        }
+        s
+    }
+}
+
+/// STRIAZOOMFITRULERLABELS: the squeezed ruler's label stride (ticks), 0 at squeeze 1 (the old rule labels).
+fn ruler_label_every(l: &Layout, tl: &Timeline, fps: i64, t_end: i64, t: Option<&dyn Text>) -> i64 {
+    if l.squeeze.max(1) == 1 {
+        return 0;
+    }
+    let widest = t.and_then(|t| [l.t0.max(0), t_end.max(0)].iter().filter_map(|&k| t.width(&ruler_tc(tl, k, fps))).reduce(f32::max));
+    let px = widest.map_or(RULER_LABEL_PX, |sw| (sw + 2.0 + RULER_LABEL_GAP) as i64 + 1);
+    l.ruler_stride(fps, px)
+}
+
+/// STRIAZOOMFITRULERLABELS: whether the long mark at tick `t` takes its timecode: at squeeze 1 a second of 60 px or more
+/// (the old rule), squeezed a multiple of the label stride `every`.
+fn ruler_labelled(l: &Layout, t: i64, fps: i64, every: i64) -> bool {
+    if l.squeeze.max(1) == 1 {
+        return l.zoom as i64 * fps >= 60 * l.squeeze.max(1) as i64;
+    }
+    every > 0 && t.rem_euclid(every) == 0
+}
+
+#[cfg(test)]
+mod striazoomfitrulerlabels_tests {
+    use super::*;
+
+    /// Every ruler label `paint_in` draws; measures `.1` px a char when non-zero, else answers no width.
+    struct Rec(Vec<alloc::string::String>, f32);
+    impl Text for Rec {
+        fn text(&mut self, _: &mut Canvas, s: &str, _: f32, _: f32, _: (i32, i32)) {
+            self.0.push(alloc::string::String::from(s));
+        }
+        fn width(&self, s: &str) -> Option<f32> {
+            (self.1 > 0.0).then(|| self.1 * s.chars().count() as f32)
+        }
+    }
+
+    /// The ruler labels on a `w` x 120 canvas (one video track, 25 fps) at `zoom` / `squeeze` from tick 0.
+    fn ruler(w: u32, zoom: u32, squeeze: u32, per_char: f32) -> Vec<alloc::string::String> {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let st = EditorState::new(tl);
+        let mut l = Layout::of(w, 120, &st);
+        l.zoom = zoom;
+        l.squeeze = squeeze;
+        l.t0 = 0;
+        let mut rec = Rec(Vec::new(), per_char);
+        paint_in(&st, l, Order::Rgba, Some(&mut rec), None, None);
+        rec.0.into_iter().filter(|s| s.contains(':')).collect()
+    }
+
+    /// Squeeze 4 at zoom 1 (6.25 px a second): no width answered, the 60 px floor gives a 400-tick stride (100 px):
+    /// seven labels across 640 px, where the old 60 px a second rule painted none.
+    #[test]
+    fn striazoomfitrulerlabels_squeezed_no_width() {
+        let got = ruler(640, 1, 4, 0.0);
+        assert_eq!(got.len(), 7, "{got:?}");
+        assert_eq!(got.first().map(|s| s.as_str()), Some("00:00:00:00"));
+        assert_eq!(got.get(1).map(|s| s.as_str()), Some("00:00:16:00"));
+        assert_eq!(got.last().map(|s| s.as_str()), Some("00:01:36:00"));
+    }
+
+    /// A 110 px timecode (10 px a char) needs 117 px: the stride doubles to 800 ticks (200 px), every label whole.
+    #[test]
+    fn striazoomfitrulerlabels_squeezed_measured() {
+        assert_eq!(ruler(640, 1, 4, 10.0), ["00:00:00:00", "00:00:32:00", "00:01:04:00", "00:01:36:00"]);
+    }
+
+    /// Squeeze 1 keeps the old rule: zoom 8 at 25 fps (200 px a second) labels every second.
+    #[test]
+    fn striazoomfitrulerlabels_unsqueezed_as_before() {
+        assert_eq!(ruler(260, 8, 1, 0.0), ["00:00:00:00", "00:00:01:00"]);
+    }
+
+    /// `ruler_stride` at RULER_STEP_MIN is the doubling loop `ruler_ticks` held before the move, over a few zooms.
+    #[test]
+    fn striazoomfitrulerlabels_stride_as_before() {
+        let st = EditorState::new(Timeline::new(25));
+        for (zoom, squeeze, fps) in [(1u32, 2u32, 25i64), (1, 4, 25), (1, 64, 30), (2, 8, 24), (3, 16, 60), (1, 1024, 25)] {
+            let mut l = Layout::of(640, 120, &st);
+            l.zoom = zoom;
+            l.squeeze = squeeze;
+            let mut old = fps.max(1);
+            while old * (zoom.max(1) as i64) < RULER_STEP_MIN * squeeze as i64 {
+                old *= 2;
+            }
+            assert_eq!(l.ruler_stride(fps, RULER_STEP_MIN), old, "zoom {zoom} squeeze {squeeze} fps {fps}");
+        }
     }
 }
