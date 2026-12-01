@@ -6571,7 +6571,7 @@ fn pan_curve(c: &mut Canvas, l: &Layout, st: &EditorState, row: usize, clip: cra
         c.rect(x, y, x + 1, y + 2, PAN_INK);
     }
     for &(s, p) in clip.pan_keys.points() {
-        let t = clip.key_at(s); // STRIAPANRATE (SR10008): the first tick that plays the point (tests/mix.rs tail)
+        let Some(t) = clip.shown_at(s) else { continue }; // STRIAPANRATEEDGE (SR10024): the one shown rule (lib.rs tail)
         if !clip.covers(t) {
             continue;
         }
@@ -7984,7 +7984,7 @@ pub const PAN_PT_HIT: i64 = 3;
 fn pan_point_near(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> Option<(i64, i8)> {
     let mut best: Option<(f64, (i64, i8))> = None;
     for &(s, p) in clip.pan_keys.points() {
-        let t = clip.key_at(s); // STRIAPANRATE (SR10008): the first tick that plays the point (tests/mix.rs tail)
+        let Some(t) = clip.shown_at(s) else { continue }; // STRIAPANRATEEDGE (SR10024): the one shown rule (lib.rs tail)
         if !clip.covers(t) {
             continue;
         }

@@ -5550,7 +5550,7 @@ impl Clip {
 
 // ---- STRIAPOINTNAVALL (LEDGER SR9150): source ticks to the ticks a clip shows, for every point kind (named tail block) ----
 // [`Clip::shown_ticks`] is THE source-to-timeline map every point kind's ticks go through (`Clip::key_at`, the clip's rate and direction since SR10008, kept only
-// where the clip `covers` the tick) before [`key_nav`] searches them: pan points through [`Clip::pan_point_ticks`] today.
+// inside the clip's source window, a last-step skip on the clip's last tick: `Clip::shown_at`, SR10024) before [`key_nav`] searches them: pan points through [`Clip::pan_point_ticks`] today.
 // Owed chains on `EditorState::point_nav`'s one ticks line, each gated by `all`, at the fold:
 // gain env (NLE-POINT-NAV-GAINENV) `.chain(c.shown_ticks(c.gain_env.points().iter().map(|p| p.0)).filter(move |_| all))`;
 // opacity (NLE-POINT-NAV-OPACITY) `.chain(c.shown_ticks(c.opacity_keys.iter().map(|p| p.0)).filter(move |_| all))`;
@@ -5562,7 +5562,7 @@ impl Clip {
         I: IntoIterator<Item = i64>,
         I::IntoIter: 'a,
     {
-        src.into_iter().map(move |s| self.key_at(s)).filter(move |&t| self.covers(t)) // STRIAPANRATE (SR10008): the one inverse of the clip's clock (tests/mix.rs tail)
+        src.into_iter().filter_map(move |s| self.shown_at(s)) // STRIAPANRATEEDGE (SR10024): the one shown rule (file tail)
     }
 }
 // ---- STRIAREVERSEHANDLE (LEDGER SR9130): the one handle room and handle tick, both directions (named tail block) ----
@@ -8073,5 +8073,20 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIAPANRATEEDGE (LEDGER SR10024): the one rule for where a point is shown (named tail block) ----
+// A point on source tick `k` is SHOWN only when `k` is inside the clip's source window `src_in..src_out`, at the first tick
+// that plays it kept inside the clip ([`Clip::key_shown`]: `key_at(k)` clamped to `end() - 1`), so a source tick a fast clip
+// skips at its last step shows on the clip's last tick. Every point mark reads [`Clip::shown_at`] (paint, grab, navigation);
+// a VALUE reading does not (`schedule::dips` keeps `key_at`: a point no tick plays is no dip).
+impl Clip {
+    /// STRIAPANRATEEDGE: the first timeline tick that plays source tick `k`, kept inside the clip (the one clamp).
+    pub fn key_shown(&self, k: i64) -> i64 {
+        self.key_at(k).min((self.end() - 1).max(self.at))
+    }
+    /// STRIAPANRATEEDGE: THE timeline tick a point on source tick `k` is shown at; `None` outside the clip's source window.
+    pub fn shown_at(&self, k: i64) -> Option<i64> {
+        (self.src_in..self.src_out).contains(&k).then(|| self.key_shown(k))
     }
 }

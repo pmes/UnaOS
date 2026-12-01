@@ -1140,10 +1140,10 @@ fn striapanrate_heard_and_shown() {
 
     let c = striapanrate_b(0x2_0000, true).tracks[1].clips[0];
     assert_eq!(c.pan_at(11), 50, "reversed 2x: tick 11 plays source 7");
-    assert_eq!(c.pan_point_ticks().collect::<Vec<_>>(), vec![11], "reversed 2x: source 0 lands on end() 15");
+    assert_eq!(c.pan_point_ticks().collect::<Vec<_>>(), vec![14, 11], "reversed 2x: source 0, skipped at the last step, shows on 14");
 
     let c = Clip::new(SourceId(0), 0, 10, 10).at_rate(0x4_0000);
-    assert_eq!(c.shown_ticks([9]).count(), 0, "4x: source 9 is skipped at the last step");
+    assert_eq!(c.shown_ticks([9]).collect::<Vec<_>>(), vec![12], "4x: source 9, skipped at the last step, shows on the last tick 12");
     assert_eq!(c.shown_ticks([8]).collect::<Vec<_>>(), vec![12]);
     println!("striapanrate: pan read and shown on the clip's own clock (hand-worked numbers)");
 }
@@ -1186,6 +1186,49 @@ fn striapanrate_drag_at_2x() {
     assert_eq!(d.kind, DragKind::PanPoint);
     d.update(&st, l.x_of(13) as f64, y);
     assert_eq!(d.delta, -2, "one timeline tick at 2x is two source ticks");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -90i8), (6, 70)]);
+    assert_eq!(st.undo_depth(), d0 + 1, "ONE undo step");
+}
+// ---- STRIAPANRATEEDGE (LEDGER SR10024): a point skipped at the last step (named tail block) ----
+
+/// 2x B (source 0..10 at 10, end 15): source 9 is skipped at the last step (`key_at` 15 = `end()`) and shows on the last
+/// tick 14; ticks outside the source window show nothing (2x `key_at(-1)` is 10); at 1x `shown_at` is `key_at`
+/// (hand-worked numbers; written, not run).
+#[test]
+fn striapanrateedge_shown_rule() {
+    let c = striapanrate_b(0x2_0000, false).tracks[1].clips[0];
+    assert_eq!((c.key_at(9), c.key_shown(9), c.shown_at(9)), (15, 14, Some(14)), "2x: the last-step skip on the last tick");
+    assert_eq!((c.shown_at(10), c.shown_at(-1)), (None, None), "outside the source window");
+    assert_eq!(c.key_at(-1), 10, "the handle tick the window test drops");
+    assert_eq!(c.shown_ticks([9, 8]).collect::<Vec<_>>(), vec![14, 14]);
+    let c = striapanrate_b(0x1_0000, false).tracks[1].clips[0];
+    for k in 0..10 {
+        assert_eq!(c.shown_at(k), Some(c.key_at(k)), "1x: source {k}");
+    }
+}
+
+/// 2x B with points (0, -90) and (9, 70): the (9, 70) point shows on 14, `pan next` from 12 stops there (no undo step),
+/// a press on its plus mark grabs it and two ticks left lands it on `key_tick(13)` = 6, ONE undo step (hand-worked
+/// numbers; written, not run).
+#[test]
+fn striapanrateedge_point_nav_and_grab() {
+    use timeline_core::view::{Drag, DragKind, Layout, pan_curve_y};
+    let mut tl = striapanrate_b(0x2_0000, false);
+    tl = tl.clear_pan_key(1, 0, 8).unwrap().set_pan_key(1, 0, 9, 70).unwrap();
+    assert_eq!(tl.tracks[1].clips[0].pan_point_ticks().collect::<Vec<_>>(), vec![10, 14]);
+    let mut st = EditorState::new(tl);
+    st.select(1, 0).unwrap();
+    st.seek(12);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("pan next"), Some(Ok(())));
+    assert_eq!((st.playhead, st.undo_depth()), (14, d0), "2x: the skipped point shows on the last tick");
+    let l = Layout::of(320, 160, &st);
+    let (x, y) = (l.x_of(14) as f64, pan_curve_y(&l, 1, 70) as f64);
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!(d.kind, DragKind::PanPoint);
+    d.update(&st, l.x_of(12) as f64, y);
+    assert_eq!(d.delta, -3, "key_tick(15 - 2) = 6, from 9");
     assert_eq!(d.finish(&mut st), Ok(()));
     assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -90i8), (6, 70)]);
     assert_eq!(st.undo_depth(), d0 + 1, "ONE undo step");
