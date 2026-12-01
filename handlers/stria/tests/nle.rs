@@ -28816,3 +28816,106 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIARECENTOPEN (LEDGER SR9816): open-recent on the face, the open and every refusal (named tail block) ----
+
+fn striarecentopen_dir(name: &str) -> std::path::PathBuf {
+    common::fresh_dir("striarecentopen", name)
+}
+
+/// A title-only document at `fps` (one video track, one title clip: no media file to find), written to `path`.
+fn striarecentopen_title_doc(path: &std::path::Path, fps: u32) {
+    let mut tl = Timeline::new(fps);
+    tl.add_track(Kind::Video);
+    let mut st = stria::nle_face::EditorState::new(tl);
+    st.add_title("Hi", 25).unwrap();
+    std::fs::write(path, edl::write(&st.timeline, "two").unwrap()).unwrap();
+}
+
+/// `open-recent 2` opens the second listed document in the face: its path, its parsed timeline, clean, no undo step, the
+/// playhead fresh, the success note, the list refolded with it first.
+#[test]
+fn striarecentopen_opens_the_second_document() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let d = striarecentopen_dir("open");
+    let (one, two) = (d.join("one.edl"), d.join("two.edl"));
+    let (tl, src) = synth_fixture();
+    std::fs::write(&one, edl::write(&tl, "one").unwrap()).unwrap();
+    striarecentopen_title_doc(&two, 25);
+    let (s1, s2) = (one.to_string_lossy().into_owned(), two.to_string_lossy().into_owned());
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(one.as_path())).with_recent(vec![s1.clone(), s2.clone()]);
+    face.state.seek(7);
+    assert!(face.verb("open-recent 2"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.doc_path(), Some(two.as_path()));
+    let want = edl::parse(&std::fs::read_to_string(&two).unwrap(), 25).unwrap();
+    assert_eq!(face.state.timeline, want);
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (0, 0, false));
+    assert_eq!(face.note.as_deref(), Some("open-recent: two.edl opened, 1 clip"));
+    assert_eq!(face.recent(), [s2, s1]);
+    println!("striarecentopen: open-recent 2 -> {}", face.note.as_deref().unwrap_or_default());
+}
+
+/// Every refusal is named on the message row and leaves the face as it was (timeline, document, undo depth, list):
+/// no list, the usage, already open, a missing file, a reel with no path, another frame rate, unsaved changes, an export
+/// running. THE reel walk's refusal is the text stria-view's `load` dies with.
+#[test]
+fn striarecentopen_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, add_doc_reels, synth_fixture};
+    let d = striarecentopen_dir("refused");
+    let (one, two, gone, reels, rate) = (d.join("one.edl"), d.join("two.edl"), d.join("gone.edl"), d.join("reels.edl"), d.join("rate.edl"));
+    let (tl, src) = synth_fixture();
+    std::fs::write(&one, edl::write(&tl, "one").unwrap()).unwrap();
+    std::fs::write(&reels, edl::write(&tl, "reels").unwrap()).unwrap();
+    striarecentopen_title_doc(&two, 25);
+    striarecentopen_title_doc(&rate, 30);
+    assert_eq!(add_doc_reels(&mut Sources::new(&tl), &tl, &reels, &[], None), Err("no --src for reel A".to_string()), "load's die text");
+
+    let (tl0, src0) = synth_fixture();
+    let mut bare = Face::new(EditorState::new(tl0), src0, (320, 160), PixelOrder::Rgba, false);
+    assert!(bare.verb("open-recent 1"));
+    assert_eq!(bare.last_error.take().as_deref(), Some("open-recent: no recent document"));
+
+    let list: Vec<String> = [&one, &two, &gone, &reels, &rate].iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(one.as_path())).with_recent(list);
+    let snap = |f: &Face| (f.state.timeline.clone(), f.doc_path().map(std::path::Path::to_path_buf), f.state.undo_depth(), f.recent().to_vec());
+    let was = snap(&face);
+    let usage = "open-recent: usage: open-recent <n>, 1 to 5, 5 recent documents".to_string();
+    let cases = [
+        ("open-recent", usage.clone()),
+        ("open-recent 9", usage.clone()),
+        ("open-recent 0", usage.clone()),
+        ("open-recent x", usage),
+        ("open-recent 1", format!("open-recent: {} is already open", one.display())),
+        ("open-recent 4", format!("open-recent: {}: no --src for reel A", reels.display())),
+        ("open-recent 5", format!("open-recent: {}: 30 fps, this window's clock runs 25 fps", rate.display())),
+    ];
+    for (word, want) in cases {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take(), Some(want), "{word}");
+        assert!(snap(&face) == was, "{word} left the face");
+    }
+    assert!(face.verb("open-recent 3"));
+    let line = face.last_error.take().unwrap();
+    assert!(line.starts_with(&format!("open-recent: {}: ", gone.display())), "{line}");
+    assert!(snap(&face) == was, "a missing file left the face");
+
+    let kept = face.state.timeline.clone();
+    face.state.timeline.tracks[0].clips.pop();
+    let dirty = snap(&face);
+    assert!(face.verb("open-recent 2"));
+    assert_eq!(face.last_error.take().as_deref(), Some("open-recent: unsaved changes; save first"));
+    assert!(snap(&face) == dirty, "unsaved changes left the face");
+    face.state.timeline = kept;
+
+    let out = striarecentopen_dir("refused-export");
+    face.export_paused_at(&out, "png", 3).unwrap();
+    assert!(face.verb("open-recent 2"));
+    assert_eq!(face.last_error.take().as_deref(), Some("open-recent: export running; open after it ends"));
+    assert!(snap(&face) == was, "an export left the face");
+    assert!(face.exporting(), "the export still runs");
+    assert!(face.cancel_export());
+    assert!(face.wait_export());
+    face.last_error.take();
+    println!("striarecentopen: 11 refusals named, the face kept");
+}
