@@ -3363,7 +3363,7 @@ impl Face {
             return None;
         }
         let Some((filter, order, time, find, count)) = source_list_args(rest.trim()) else {
-            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, time, count or find", rest.trim()));
+            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, time, count or find", rest.trim()));
             return Some(true);
         };
         if self.source_list_find_refused(find) { return Some(true); } self.last_error = None;
@@ -3446,7 +3446,7 @@ fn source_list_sorted(mut v: Vec<(String, usize, i64)>, order: SourceOrder) -> V
     if order == SourceOrder::ByClips {
         v.sort_by(|a, b| b.1.cmp(&a.1));
     }
-    source_list_by_name(v, order)
+    source_list_by_time(source_list_by_name(v, order), order)
 }
 
 /// STRIASOURCELISTSORT: `source_list_head`, with ` by-clips` after the form (before its first `:`) when `by_clips`.
@@ -3472,6 +3472,7 @@ enum SourceOrder {
     Bin,
     ByClips,
     ByName,
+    ByTime,
 }
 
 /// STRIASOURCELISTNAME: an order token of the `source-list` argument (`by-clips` / `by-name`); `None` for any other word.
@@ -3479,6 +3480,7 @@ fn source_list_order(w: &str) -> Option<SourceOrder> {
     match w {
         "by-clips" => Some(SourceOrder::ByClips),
         "by-name" => Some(SourceOrder::ByName),
+        "by-time" => Some(SourceOrder::ByTime),
         _ => None,
     }
 }
@@ -3489,6 +3491,7 @@ fn source_order_word(o: SourceOrder) -> &'static str {
         SourceOrder::Bin => "",
         SourceOrder::ByClips => "by-clips",
         SourceOrder::ByName => "by-name",
+        SourceOrder::ByTime => "by-time",
     }
 }
 
@@ -3639,4 +3642,19 @@ impl Face {
         let time_words = if time && clips > 0 { format!(", {}", self.sources_len_words(len)) } else { String::new() };
         format!("{head}: {sources}, {used} used, {} unused, {clip_words}{time_words}", n - used)
     }
+}
+
+// ---- STRIASOURCELISTBYTIME (LEDGER SR9698): `source-list by-time`, longest first (named tail block) ----
+// `by-time` is one more order token of the `source-list` argument (`SourceOrder::ByTime`, read by `source_list_order`,
+// named by `source_order_word`): the parent's ONE sort fn (`source_list_sorted`) chains this stable sort on the ONE
+// walk's summed timeline length (`Face::source_clip_counts`), longest first, ties in bin order, an unused source as zero;
+// it composes with the filter, `time`, `count` and `find` as the other orders do and is refused beside another order.
+
+/// STRIASOURCELISTBYTIME: the walk's (reel, count, len) list, longest summed length first when `order` is `ByTime`
+/// (stable: ties keep bin order; an unused source's length is 0).
+fn source_list_by_time(mut v: Vec<(String, usize, i64)>, order: SourceOrder) -> Vec<(String, usize, i64)> {
+    if order == SourceOrder::ByTime {
+        v.sort_by(|a, b| b.2.cmp(&a.2));
+    }
+    v
 }

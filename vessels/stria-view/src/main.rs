@@ -1258,3 +1258,31 @@ mod striasourcelistcount_tests {
         println!("striasourcelistcount: --do source-list:count / :time:count / :count:find:a -> {:?}", face.message_text());
     }
 }
+
+// ---- STRIASOURCELISTBYTIME (LEDGER SR9698): `--do source-list:by-time` through the existing arms (named tail block) ----
+#[cfg(test)]
+mod striasourcelistbytime_tests {
+    use super::*;
+
+    /// On the synthetic cut (A on 4 clips of 10 ticks, B on 2, 25 fps) plus an unplayed C, `--do source-list:by-time`
+    /// (the two-part arm) notes `source-list by-time: A 4 clips, B 2 clips, C unused`, `--do source-list:used:by-time`
+    /// (three-part) notes `source-list used by-time: 2 sources: ...` and `--do source-list:used:by-time:time` (four-part)
+    /// adds each length; none meets an error, pushes an undo step or changes the timeline.
+    #[test]
+    fn striasourcelistbytime_do_by_time() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.add_source("C", 50);
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "source-list:by-time");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list by-time: A 4 clips, B 2 clips, C unused"));
+        let errors = drive(&mut face, "source-list:used:by-time");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list used by-time: 2 sources: A 4 clips, B 2 clips"));
+        let errors = drive(&mut face, "source-list:used:by-time:time");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.message_text().as_deref(), Some("source-list used by-time time: 2 sources: A 4 clips 00:00:01:15, B 2 clips 00:00:00:20"));
+        assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &tl));
+        println!("striasourcelistbytime: --do source-list:by-time / :used:by-time / :used:by-time:time -> {:?}", face.message_text());
+    }
+}
