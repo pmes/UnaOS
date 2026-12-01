@@ -28816,3 +28816,59 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAKEYSSTORELIVE (LEDGER SR9905): the key map re-taken while open (named tail block) ----
+
+/// A changed key map text replaces the overlay on an open face: `j stop` now stops, `p` is no longer the map's.
+#[test]
+fn striakeysstorelive_live_text_replaces_the_map() {
+    let mut f = striakeyboardmap_face("p play");
+    f.set_keymap("j stop");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.keymap(), &parse_keymap("j stop").unwrap());
+    assert!(striakeyboardmap_text(&mut f, " "));
+    assert!(f.playing);
+    assert!(striakeyboardmap_text(&mut f, "j"));
+    assert!(!f.playing, "j stops under the new map");
+    println!("striakeysstorelive: p play -> j stop while open");
+}
+
+/// A refused text keeps the overlay in force and names why by the same text the open uses.
+#[test]
+fn striakeysstorelive_refused_text_keeps_the_map_in_force() {
+    let mut f = striakeyboardmap_face("p play");
+    f.set_keymap("p spilt");
+    assert_eq!(f.last_error.take().as_deref(), Some("keys: line 1: unknown action \"spilt\""));
+    assert_eq!(f.keymap(), &parse_keymap("p play").unwrap(), "the map in force is kept");
+    f.set_keymap("? none");
+    assert_eq!(f.last_error.take().as_deref(), Some("keys: no key shows the help"));
+    assert_eq!(f.keymap(), &parse_keymap("p play").unwrap());
+    assert!(striakeyboardmap_text(&mut f, "p"));
+    assert!(f.playing, "p still plays");
+    println!("striakeysstorelive: refused texts keep p play");
+}
+
+/// Empty text is the empty map: the built-in table alone.
+#[test]
+fn striakeysstorelive_empty_text_is_the_builtin_table() {
+    let mut f = striakeyboardmap_face("p play");
+    f.set_keymap("");
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert!(f.keymap().is_empty());
+    println!("striakeysstorelive: \"\" -> the built-in table");
+}
+
+/// Re-taking a map is view-only: no undo step, nothing dirtied.
+#[test]
+fn striakeysstorelive_view_only() {
+    let (tl, src) = synth_fixture();
+    let before = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (640, 480), PixelOrder::Rgba, false).with_keymap("p play");
+    f.set_keymap("j stop");
+    f.set_keymap("j spilt");
+    assert!(!f.dirty());
+    assert_eq!(f.state.timeline, before);
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, before, "no undo step to take back");
+    println!("striakeysstorelive: view-only");
+}
