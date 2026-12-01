@@ -20439,6 +20439,7 @@ hello!</pre>
                         }
                         "/plain.css" => ("text/plain", "#t { background-color: rgb(255, 0, 0) }"),
                         p if p.starts_with("/imp/") => ("text/css", stylesheet_import_body(p)), // AETHERSTYLESHEETIMPORT (SR1244): the import tests' sheets
+                        p if p.starts_with("/ub/") => sheet_url_base_body(p), // AETHERSHEETURLBASE (SR1252): the sheet-base tests' pages, sheets and images
                         _ => {
                             let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                             return;
@@ -21329,6 +21330,158 @@ hello!</pre>
         let (port, _) = script_inserted_stylesheet_server();
         let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/font.css); body { font-family: KatImp }</style>", &[]);
         assert!(stylesheet_import_wait(&mut e, 500, |_| crate::fonts::webfont::faces_json().contains("KatImp")), "the imported face registers");
+    }
+
+    // ---- AETHERSHEETURLBASE (LEDGER SR1252): a relative url() inside a link / imported sheet resolves against THAT sheet's url (named tail block) ----
+
+    const UB_GREEN_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"#008000\"/></svg>";
+    const UB_BLUE_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\" fill=\"#0000ff\"/></svg>";
+    const UB_DIVS: &str = "<body style=\"margin:0\"><div id=\"t\" style=\"height:40px\"></div><div id=\"u\" style=\"height:40px\"></div></body></html>";
+
+    /// AETHERSHEETURLBASE (SR1252): the `/ub/` paths SR1238's server answers: pages under /ub/p/, sheets in sibling and nested
+    /// directories whose `url()`s are sheet-relative, and the images (SVG) only at the SHEET-relative paths.
+    fn sheet_url_base_body(p: &str) -> (&'static str, &'static str) {
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        match p {
+            "/ub/p/one.html" => ("text/html", leak(format!("<!doctype html><html id=\"h\"><head><link rel=\"stylesheet\" href=\"/ub/s1/a.css\"><style>#u {{ background-image: url(img/u.svg) }}</style></head>{UB_DIVS}"))),
+            "/ub/p/two.html" => ("text/html", leak(format!("<!doctype html><html id=\"h\"><head><link rel=\"stylesheet\" href=\"/ub/s1/a.css\"><link rel=\"stylesheet\" href=\"/ub/s2/b.css\"></head>{UB_DIVS}"))),
+            "/ub/s1/a.css" => ("text/css", "#t { background-image: url(bg.svg) }"),
+            "/ub/s2/b.css" => ("text/css", "#u { background-image: url(bg.svg) }"),
+            "/ub/css/a.css" => ("text/css", "#t { background-image: url(img/x.svg) }"),
+            "/ub/one/a.css" => ("text/css", "@import url(two/b.css);"),
+            "/ub/one/two/b.css" => ("text/css", "#t { background-image: url(img/x.svg) }"),
+            "/ub/f/g.css" => ("text/css", "@font-face { font-family: KatUbS; src: url(g.otf) format('opentype'); }"),
+            "/ub/s1/bg.svg" | "/ub/css/img/x.svg" | "/ub/one/two/img/x.svg" | "/ub/late/a.svg" | "/ub/late/b.svg" | "/ub/late/c.svg" => ("image/svg+xml", UB_GREEN_SVG),
+            "/ub/s2/bg.svg" | "/ub/p/img/u.svg" => ("image/svg+xml", UB_BLUE_SVG),
+            _ => ("text/plain", ""),
+        }
+    }
+
+    /// AETHERSHEETURLBASE (SR1252): the shell's road (`net::fetch_page` then `load_page`) for a page under /ub/p/.
+    async fn sheet_url_base_shell(port: u16, page: &str) -> crate::AetherEngine {
+        let page = crate::net::fetch_page(&format!("http://127.0.0.1:{port}{page}")).await.expect("the local page opens");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_page(page, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERSHEETURLBASE (SR1252): two parser sheets in sibling directories each name `url(bg.svg)`: each box paints ITS sheet's
+    /// image (armed: the shell stored both under the one page-relative key, so both boxes painted whichever arrived last).
+    #[tokio::test]
+    async fn sheet_url_base_parser_link_sibling_dirs() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = sheet_url_base_shell(port, "/ub/p/two.html").await;
+        let before = pll_total(&hits);
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), (SI_GREEN, SI_BLUE), "each sheet's own bg.svg");
+        assert_eq!(pll_total(&hits), before, "the engine asks nothing the shell did not");
+    }
+
+    /// AETHERSHEETURLBASE (SR1252): a parser sheet in another directory and a style element on the shell's road paint as before
+    /// with no request beyond the shell's (the style element keeps the DOCUMENT base: /ub/p/img/u.svg).
+    #[tokio::test]
+    async fn sheet_url_base_parser_link_no_new_requests() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = sheet_url_base_shell(port, "/ub/p/one.html").await;
+        let before = pll_total(&hits);
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), (SI_GREEN, SI_BLUE));
+        assert_eq!(pll_total(&hits), before, "no new request");
+        assert_eq!((sis_hits(&hits, "/ub/s1/bg.svg"), sis_hits(&hits, "/ub/p/img/u.svg")), (1, 1));
+    }
+
+    /// AETHERSHEETURLBASE (SR1252): a parser sheet's `@font-face src: url(f.otf)` finds the bytes the shell stored under the
+    /// SHEET-relative url (`webfont::font_urls(css, sheet_url)`, net::fetch_page) (armed: looked up page-relative, unavailable).
+    #[test]
+    fn sheet_url_base_parser_link_font() {
+        use base64::Engine as _;
+        let Some(b64) = fontface_ctor_b64() else { return };
+        let (port, _) = script_inserted_stylesheet_server();
+        let css = "@font-face { font-family: KatUbP; src: url(f.otf) format('opentype'); }";
+        for u in crate::fonts::webfont::font_urls(css, &format!("http://127.0.0.1:{port}/ub/f/f.css")) {
+            crate::fonts::webfont::store_bytes(&u, base64::engine::general_purpose::STANDARD.decode(&b64).unwrap());
+        }
+        let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/ub/f/f.css\">", &[("/ub/f/f.css", Some(css))]);
+        live_loop_frames(&mut e, "-", 5);
+        assert!(crate::fonts::webfont::faces_json().contains("KatUbP"), "the sheet-relative face registers");
+    }
+
+    /// AETHERSHEETURLBASE (SR1252): a script-inserted link sheet at /ub/css/a.css with `url(img/x.svg)`: the request goes to
+    /// /ub/css/img/x.svg, once, the image paints, and getComputedStyle reports the absolute url (armed: nobody fetched it).
+    #[test]
+    fn sheet_url_base_script_link_image() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.appendChild(mk('/ub/css/a.css', 'a'))"));
+        assert_eq!(live_loop_frames(&mut e, "a", 500), "a");
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the sheet-relative image paints");
+        assert_eq!((sis_hits(&hits, "/ub/css/img/x.svg"), sis_hits(&hits, "/img/x.svg")), (1, 0));
+        sis_eval(&mut e, "L(getComputedStyle(document.getElementById('t')).backgroundImage)");
+        assert!(live_loop_log(&e).ends_with(&format!(",url(\"http://127.0.0.1:{port}/ub/css/img/x.svg\")")), "{}", live_loop_log(&e));
+    }
+
+    /// AETHERSHEETURLBASE (SR1252): through an @import two directories down (/ub/one/a.css imports two/b.css): b.css's
+    /// `url(img/x.svg)` asks /ub/one/two/img/x.svg and paints (armed: nobody fetched it).
+    #[test]
+    fn sheet_url_base_import_nested_image() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/ub/one/a.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 800, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the imported sheet's image paints");
+        assert_eq!(sis_hits(&hits, "/ub/one/two/img/x.svg"), 1);
+    }
+
+    /// AETHERSHEETURLBASE (SR1252): a script link sheet's `@font-face src: url(g.otf)` resolves against the SHEET (bytes stored
+    /// at the sheet-relative url stand in for the owed fetch, AETHER-FONTFACE-CSS-INSERTED-NET) (armed: page-relative).
+    #[test]
+    fn sheet_url_base_script_link_font() {
+        use base64::Engine as _;
+        let Some(b64) = fontface_ctor_b64() else { return };
+        let (port, _) = script_inserted_stylesheet_server();
+        crate::fonts::webfont::store_bytes(&format!("http://127.0.0.1:{port}/ub/f/g.otf"), base64::engine::general_purpose::STANDARD.decode(&b64).unwrap());
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.appendChild(mk('/ub/f/g.css', 'g'))"));
+        assert_eq!(live_loop_frames(&mut e, "g", 500), "g");
+        assert!(stylesheet_import_wait(&mut e, 50, |_| crate::fonts::webfont::faces_json().contains("KatUbS")), "the sheet-relative face registers");
+    }
+
+    /// AETHERSHEETURLBASE (SR1252): the store-time pass over sheet text: relative refs absolute against the sheet (unquoted, quoted,
+    /// escaped, inside image-set, a `src:` list, an `@import` string, `../`); `data:`, absolute and `#…` refs, a string that
+    /// reads `url(` and a comment left byte for byte.
+    #[test]
+    fn sheet_url_base_forms() {
+        let f = |s: &str| crate::css::sheet_url_base(s.to_string(), "http://h.test/a/s.css", false);
+        assert_eq!(f("#t { background: url(x.png) }"), "#t { background: url(http://h.test/a/x.png) }");
+        assert_eq!(f("#t { background: url( \"y.png\" ) }"), "#t { background: url( \"http://h.test/a/y.png\" ) }");
+        assert_eq!(f("#t { background-image: url(../up.png) }"), "#t { background-image: url(http://h.test/up.png) }");
+        assert!(f("#t { background: url(a\\ b.png) }").contains("http://h.test/a/a%20b.png"), "{}", f("#t { background: url(a\\ b.png) }"));
+        assert_eq!(f("#t { background-image: image-set(url(i.png) 1x) }"), "#t { background-image: image-set(url(http://h.test/a/i.png) 1x) }");
+        assert_eq!(f("@font-face { font-family: K; src: local(x), url(f.otf) format('opentype') }"), "@font-face { font-family: K; src: local(x), url(http://h.test/a/f.otf) format('opentype') }");
+        assert_eq!(f("@import \"i.css\";"), "@import \"http://h.test/a/i.css\";");
+        for same in ["#t { background: url(data:image/png;base64,AA==) }", "#t { background: url(https://o.test/z.png) }", "#t { mask: url(#m) }", "#t::after { content: \"url(q.png)\" }", "/* url(c.png) */ #t { color: red }"] {
+            assert_eq!(f(same), same);
+        }
+    }
+
+    /// AETHERSHEETURLBASE (SR1252): the seat's measure (not built here): a background image that first applies AFTER load through
+    /// (a) `el.style.backgroundImage` by script, (b) a class toggled onto an element whose rule's image no shell prefetch saw, (c)
+    /// a script-inserted `<style>` rule is never requested and never paints: no road fetches it (owed AETHER-CSS-IMAGE-LATE-FETCH).
+    #[test]
+    fn sheet_url_base_late_image_known_defect() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut got = Vec::new();
+        for (tag, head, js) in [
+            ("a", String::new(), format!("document.getElementById('t').style.backgroundImage = 'url(http://127.0.0.1:{port}/ub/late/a.svg)'")),
+            ("b", "<style>.on { background-image: url(/ub/late/b.svg) }</style>".to_string(), "document.getElementById('t').className = 'on'".to_string()),
+            ("c", String::new(), "var s = document.createElement('style'); s.textContent = '#t { background-image: url(/ub/late/c.svg) }'; document.head.appendChild(s)".to_string()),
+        ] {
+            let mut e = script_inserted_stylesheet_engine(port, &head, &[]);
+            sis_eval(&mut e, &js);
+            let painted = stylesheet_import_wait(&mut e, 150, |e| imgalt_px(e, 5, 5) == SI_GREEN);
+            got.push(format!("{tag}:{}/{painted}", sis_hits(&hits, &format!("/ub/late/{tag}.svg"))));
+        }
+        assert_eq!(got.join(","), "a:0/false,b:0/false,c:0/false");
     }
 }
 
