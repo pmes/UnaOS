@@ -7504,7 +7504,7 @@ mod striaxformhover_tests {
 // edge or an envelope drag. [`Drag::begin_grab`] is THE ordered list both faces call before their (unchanged) `begin_with`:
 // (1) a transition widget's edge ([`Drag::begin_transition_edge`], `nosnap`), (2) a press elsewhere on a widget selects that
 // transition ([`Grab::Pick`], no drag), and a press off every widget clears the transition selection, (3) with no `shift` /
-// `slip`, the selected audio clip's envelope ([`Drag::begin_gain_env`]); `None`: the caller's `begin_with` decides. It calls
+// `slip` and no pan point under the press (SR9973), the selected audio clip's envelope ([`Drag::begin_gain_env`]); `None`: the caller's `begin_with` decides. It calls
 // the three existing fns and copies none of their rules.
 
 /// STRIAKGAINENV (SR9111): what a press took before `begin_with`.
@@ -7530,6 +7530,7 @@ impl Drag {
         if shift || slip {
             return None;
         }
+        if pan_point_grip(st, &l, x, y, shift, slip).is_some() { return None; } // STRIAPANAUTOPTSHARE (SR9973): a pan point under the press is begin_with's (file tail)
         Drag::begin_gain_env(st, l, x, y).map(Grab::Drag)
     }
 }
@@ -7975,8 +7976,8 @@ mod striagainenvdel_tests {
 // `EditorState::move_pan_key` (one undo step). The point is found again from the press pixel on every call (no new
 // [`Drag`] field). The kernel Player refuses the kind in `edit_press` (it plays pan centred: NLE-PAN-AUTO-KERNEL).
 
-/// STRIAPANDRAGPT (SR9112): how near (px, in x and in y) a press must come to a pan point's plus mark to grab it.
-pub const PAN_PT_HIT: i64 = 3;
+/// STRIAPANDRAGPT (SR9112): how near (px, in x and in y) a press must come to a pan point's plus mark to grab it: the envelope's one radius [`ENV_GRAB`] (SR9973).
+pub const PAN_PT_HIT: i64 = ENV_GRAB as i64; // STRIAPANAUTOPTSHARE (SR9973): the envelope's one radius
 
 /// STRIAPANDRAGPT (SR9112): the pan point `(source tick, pan)` of `clip` on track row `row` whose plus mark lies within
 /// [`PAN_PT_HIT`] px of `(x, y)` (the nearest by the larger of the two distances; a tie: the earlier point); only points the
