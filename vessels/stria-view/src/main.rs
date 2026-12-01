@@ -1202,3 +1202,29 @@ mod striaplayheadsnapendswhere_tests {
         println!("striaplayheadsnapendswhere witness: at 29 where first names 0, where last marker names 30; playhead kept");
     }
 }
+
+// ---- STRIAPLAYHEADSNAPENDSCOUNT (LEDGER SR9717): playhead-snap:list:first rides the rest arm (named tail block) ----
+#[cfg(test)]
+mod striaplayheadsnapendscount_tests {
+    use super::*;
+
+    /// STRIAPLAYHEADSNAPENDSCOUNT M3: `playhead-snap:list:first` and `playhead-snap:list:last:marker` ride the rest arm to
+    /// THE word with the look and the end: from 29 the first target (0) and the last marker (30) are each worded alone in
+    /// the list note and the playhead stays at 29.
+    #[test]
+    fn striaplayheadsnapendscount_token_lists() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline = face.state.timeline.mark(30, "M").unwrap();
+        face.state.seek(29);
+        let errors = drive(&mut face, "playhead-snap:list:first");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.take().as_deref(), Some("playhead-snap list first: earlier 00:00:00:00 clip edge"));
+        assert_eq!(face.state.playhead, 29, "list does not move the playhead");
+        let errors = drive(&mut face, "playhead-snap:list:last:marker");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.note.take().as_deref(), Some("playhead-snap list last marker: later 00:00:01:05 marker M"));
+        assert_eq!(face.state.playhead, 29);
+        println!("striaplayheadsnapendscount witness: at 29 list first words 0, list last marker words 30; playhead kept");
+    }
+}
