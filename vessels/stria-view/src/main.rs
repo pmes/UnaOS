@@ -188,6 +188,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         [w @ ("kind" | "ease" | "marker-trim-here" | "marker-split-here"), arg] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {arg}") }, // NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAMARKERTRIMHERESTART (SR9547): `marker-trim-here:start`; STRIAMARKERSPLITEVEN (SR9603): `marker-split-here:4`
         ["marker-split-here", "every", len] => SMessage::Input { target: SURFACE.into(), text: format!("marker-split-here every {len}") }, // STRIAMARKERSPLITLEN (SR9629): `marker-split-here:every:5`
         ["marker-split-here", "marks", "all"] => SMessage::Input { target: SURFACE.into(), text: "marker-split-here marks all".into() }, // STRIAMARKERSPLITMARKSALL (SR9670): `marker-split-here:marks:all`
+        ["marker-split-here", "marks", "all", "info"] => SMessage::Input { target: SURFACE.into(), text: "marker-split-here marks all info".into() }, // STRIAMARKERSPLITMARKSINFO (SR9715): `marker-split-here:marks:all:info`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };

@@ -4810,3 +4810,53 @@ fn striamarkersplitoverlap_face_skips_shared_tick() {
     assert_eq!(got, vec![(5, 5, String::from("B")), (8, 7, String::from("O")), (10, 3, String::from("M1")), (15, 3, String::from("M2"))]);
     println!("striamarkersplitoverlap: B cut at the shared mark, O whole, one cut skipped, undo; a prior marker refuses; O keeps its own tick");
 }
+
+// ---- STRIAMARKERSPLITMARKSINFO (LEDGER SR9715): marker-split-here marks all info notes the plan, changing nothing (named tail block) ----
+
+/// STRIAMARKERSPLITMARKSINFO M3: the info form notes the markers and kept cut ticks the real word would cut (with
+/// SR9700's skipped clause), or the real word's own refusal text; it never commits, pushes no undo step, leaves the
+/// document clean; afterwards the real word cuts as before.
+#[test]
+fn striamarkersplitmarksinfo_face_notes_and_refuses() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 12).unwrap().mark(18, "D").unwrap().range_marker(18, 10).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-split-here marks all info"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here marks all: no mark inside a range marker"), "no marks set");
+    assert_eq!((f.state.undo_depth(), &f.state.timeline), (depth, &tl0));
+    assert_eq!(f.state.set_marks((Some(9), Some(23))), Ok(()));
+    let tl0 = f.state.timeline.clone();
+    let depth = f.state.undo_depth();
+    let dirty = f.dirty();
+    assert!(f.verb(" marker-split-here  marks all  info "));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks all info: 2 markers into 4 parts: B at 00:00:00:09; D at 00:00:00:23"));
+    assert_eq!((f.state.undo_depth(), &f.state.timeline, f.dirty()), (depth, &tl0, dirty), "the info form changes nothing");
+    f.state.timeline = f.state.timeline.mark(23, "Q").unwrap();
+    let tl1 = f.state.timeline.clone();
+    assert!(f.verb("marker-split-here marks all info"));
+    assert_eq!(f.note.take(), None);
+    assert_eq!(f.last_error.take().as_deref(), Some("marker-split-here marks all: a marker already sits at 00:00:00:23"), "the real word's refusal");
+    assert_eq!((f.state.undo_depth(), &f.state.timeline), (depth, &tl1));
+    f.state.timeline = f.state.timeline.unmark(23).unwrap();
+    assert_eq!(f.state.set_marks((Some(9), Some(14))), Ok(()));
+    let depth = f.state.undo_depth();
+    assert!(f.verb("marker-split-here marks all info"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks all info: 1 marker into 3 parts: B at 00:00:00:09, 00:00:00:14"));
+    assert_eq!(f.state.undo_depth(), depth);
+    assert!(f.verb("marker-split-here marks all"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks all: 1 marker into 3 parts"), "the real word still cuts");
+    assert_eq!(f.state.undo_depth(), depth + 1);
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(5, "B").unwrap().range_marker(5, 12).unwrap().mark(8, "O").unwrap().range_marker(8, 6).unwrap();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert_eq!(f.state.set_marks((Some(10), None)), Ok(()));
+    let tl0 = f.state.timeline.clone();
+    assert!(f.verb("marker-split-here marks all info"));
+    assert_eq!(f.note.take().as_deref(), Some("marker-split-here marks all info: 1 marker into 2 parts, 1 cut skipped where a marker already starts: B at 00:00:00:10"));
+    assert_eq!(f.state.timeline, tl0);
+    println!("striamarkersplitmarksinfo: the info form notes the plan or the real refusal, commits nothing; the real word still cuts");
+}

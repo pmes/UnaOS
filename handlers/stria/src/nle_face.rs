@@ -3480,7 +3480,7 @@ impl Face {
 impl Face {
     /// The `marker-split-here` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn marker_split_here_verb(&mut self, v: &str) -> Option<bool> {
-        if let Some(all) = timeline_core::editor::marker_split_marks_word(v) { return Some(if all { self.marker_split_marks_all_verb(v) } else { self.marker_split_marks_verb(v) }); } if let Some(l) = timeline_core::editor::marker_split_every_word(v) { return Some(self.marker_split_every_verb(v, l)); } if let Some(Some(n)) = timeline_core::editor::marker_split_here_word(v) { return Some(self.marker_split_even_verb(v, n)); } if timeline_core::editor::marker_split_here_word(v).is_none() { // STRIAMARKERSPLITMARKS (SR9651): `marker-split-here marks`, first (file tail); STRIAMARKERSPLITMARKSALL (SR9670): `marks all` (file tail); STRIAMARKERSPLITLEN (SR9629): `marker-split-here every <len>` (file tail); STRIAMARKERSPLITEVEN (SR9603): `marker-split-here <n>` (file tail)
+        if marker_split_marks_info_word(v) { return Some(self.marker_split_marks_all_verb(v)); } if let Some(all) = timeline_core::editor::marker_split_marks_word(v) { return Some(if all { self.marker_split_marks_all_verb(v) } else { self.marker_split_marks_verb(v) }); } if let Some(l) = timeline_core::editor::marker_split_every_word(v) { return Some(self.marker_split_every_verb(v, l)); } if let Some(Some(n)) = timeline_core::editor::marker_split_here_word(v) { return Some(self.marker_split_even_verb(v, n)); } if timeline_core::editor::marker_split_here_word(v).is_none() { // STRIAMARKERSPLITMARKSINFO (SR9715): `marks all info`, first (file tail); STRIAMARKERSPLITMARKS (SR9651): `marker-split-here marks`, first (file tail); STRIAMARKERSPLITMARKSALL (SR9670): `marks all` (file tail); STRIAMARKERSPLITLEN (SR9629): `marker-split-here every <len>` (file tail); STRIAMARKERSPLITEVEN (SR9603): `marker-split-here <n>` (file tail)
             return None;
         }
         let covering = self.state.marker_covering();
@@ -3660,7 +3660,8 @@ impl Face {
         let (cuts, skipped) = timeline_core::editor::marker_split_marks_all_plan(&self.state.timeline); // STRIAMARKERSPLITOVERLAP (SR9700): THE plan, the skipped count (file tail)
         let ticks: Vec<i64> = cuts.iter().flat_map(|(_, t)| t.iter().copied()).collect();
         let taken = ticks.iter().enumerate().find(|&(i, &t)| self.state.timeline.marker_at(t).is_some() || ticks[..i].contains(&t)).map(|(_, &t)| t);
-        match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
+        let info = marker_split_marks_info_word(v); if info && !cuts.is_empty() && taken.is_none() { self.note = Some(self.marker_split_marks_info_note(&cuts, skipped)); return true; } // STRIAMARKERSPLITMARKSINFO (SR9715): the info form notes the plan the word would cut (file tail)
+        match if info { Err(EditError::Marker) } else { self.state.verb(v).unwrap_or(Err(EditError::Marker)) } { // STRIAMARKERSPLITMARKSINFO (SR9715): the info form never calls the verb (a view word: no commit, no undo step); here it would refuse, so this Err only selects the parent's own refusal arms below, worded byte for byte as the real word's
             Ok(()) => {
                 let k = cuts.len();
                 self.note = Some(format!("marker-split-here marks all: {k} marker{} into {} parts{}", if k == 1 { "" } else { "s" }, ticks.len() + k, marker_split_skipped_note(skipped))); // STRIAMARKERSPLITOVERLAP (SR9700): the skipped clause (file tail)
@@ -3683,4 +3684,30 @@ impl Face {
 /// The note's skipped clause: empty for 0, else `, <s> cut[s] skipped where a marker already starts`.
 fn marker_split_skipped_note(s: usize) -> String {
     if s == 0 { String::new() } else { format!(", {s} cut{} skipped where a marker already starts", if s == 1 { "" } else { "s" }) }
+}
+
+// ---- STRIAMARKERSPLITMARKSINFO (LEDGER SR9715): the marker-split-here marks all info form's note (named tail block) ----
+// `marker-split-here marks all info` is a VIEW form of the face (NLE-MARKER-SPLIT-MARKS-INFO): it rides
+// `marker_split_marks_all_verb` (routed first on `marker_split_here_verb`'s line), reads THE plan, ticks and `taken` that
+// fn computes, and never calls `EditorState::verb`: no commit, no undo step, not dirty. When the real word would cut, the
+// note is `marker-split-here marks all info: <k> marker(s) into <p> part(s)` (p as the real note counts it), SR9700's
+// skipped clause, then `: <name> at <tc>[, <tc>]; <name> at ..` (each planned marker and its kept cut ticks, by THE tc
+// writer `marker_tc`). When it would refuse, the parent's own arms word the refusal, so the text is the real word's.
+// No list cap: the plan holds each tick at most once and the marks give at most TWO ticks, so it names at most two
+// markers and two ticks.
+
+/// STRIAMARKERSPLITMARKSINFO (SR9715): `marker-split-here marks all info` (any whitespace between the four tokens).
+fn marker_split_marks_info_word(v: &str) -> bool {
+    let mut w = v.split_ascii_whitespace();
+    matches!((w.next(), w.next(), w.next(), w.next(), w.next()), (Some("marker-split-here"), Some("marks"), Some("all"), Some("info"), None))
+}
+
+impl Face {
+    /// STRIAMARKERSPLITMARKSINFO (SR9715): the info note for a non-empty plan `cuts` with `skipped` ticks dropped.
+    fn marker_split_marks_info_note(&self, cuts: &[(timeline_core::Marker, Vec<i64>)], skipped: usize) -> String {
+        let k = cuts.len();
+        let p = cuts.iter().map(|(_, t)| t.len()).sum::<usize>() + k;
+        let list = cuts.iter().map(|(m, t)| format!("{} at {}", m.name, t.iter().map(|&x| self.marker_tc(x)).collect::<Vec<String>>().join(", "))).collect::<Vec<String>>().join("; ");
+        format!("marker-split-here marks all info: {k} marker{} into {p} part{}{}: {list}", if k == 1 { "" } else { "s" }, if p == 1 { "" } else { "s" }, marker_split_skipped_note(skipped))
+    }
 }
