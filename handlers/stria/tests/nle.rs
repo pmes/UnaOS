@@ -29116,3 +29116,67 @@ fn striaseqleaserefusal_held_clone_still_refuses() {
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaseqleaserefusal held: proxy build holds a clone -> `seq: {}; import after it ends`", stria::nle_face::SEQ_SOURCES_BUSY);
 }
+// ---- STRIASEQSIZELOAD (LEDGER SR9953): the document's frame size is checked at load (named tail block) ----
+// THE document open road `add_doc_sequence` compares the opened files' frame size with the SEQPATH line's `WxH`; a
+// mismatch reads lost by the relink's own text, a line with no size opens as before, and an undo's reopen rides the same
+// road. Written, not run here.
+
+/// A document whose sequence reel `SEQ` (3 ticks) names `pat` with `size` on its SEQPATH line, opened through the document
+/// open road: (sources, the opened timeline, the document path, the road's answer).
+fn striaseqsizeload_open(name: &str, pat: &str, size: Option<(u32, u32)>) -> (Sources, Timeline, std::path::PathBuf, Option<bool>) {
+    let d = common::fresh_dir("striaseqsizeload", name);
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(String::from(pat));
+    tl.sources[0].seq_size = size;
+    let path = d.join("doc.edl");
+    let text = edl::write(&tl, "doc").unwrap();
+    std::fs::write(&path, &text).unwrap();
+    let opened = edl::parse(&text, 25).unwrap();
+    let mut src = Sources::new(&opened);
+    let got = src.add_doc_sequence(&stria::nle::seq_doc_resolve(&opened.sources[0], &path));
+    (src, opened, path, got)
+}
+
+#[test]
+fn striaseqsizeload_doc_size_mismatch_reads_lost() {
+    let pat = striaimportimagesequence_dir("sizeload-small", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let (src, opened, path, got) = striaseqsizeload_open("mismatch", &pat, Some((8, 8)));
+    assert_eq!(got, Some(false), "refused, the document still loads");
+    assert_eq!(src.seq_lost_of("SEQ"), Some("4x4 frames, the reel is 8x8"), "the relink's own text");
+    let mut face = Face::new(EditorState::new(opened), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert_eq!(face.last_error.take().as_deref(), Some("SEQ: 4x4 frames, the reel is 8x8"), "named on the message row");
+    assert_eq!(face.reel_line(), None, "the reel reads lost");
+    let big = striaimportimagesequence_dir("sizeload-big", 8, 8, &[(7, [10, 10, 10]), (8, [20, 20, 20]), (9, [30, 30, 30])]);
+    assert!(face.verb(&format!("seq-relink SEQ {big}")));
+    assert_eq!(face.last_error, None, "files of the recorded size relink");
+    assert_eq!((face.state.undo_depth(), face.reel_line().as_deref()), (1, Some("SEQ: seq 7..=9 8x8")));
+    println!("striaseqsizeload: SEQPATH 8x8 over 4x4 files -> lost `SEQ: 4x4 frames, the reel is 8x8`; relink to 8x8 files");
+}
+
+#[test]
+fn striaseqsizeload_matching_or_no_size_opens() {
+    let pat = striaimportimagesequence_dir("sizeload-open", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    for (name, size) in [("match", Some((4, 4))), ("nosize", None)] {
+        let (src, opened, path, got) = striaseqsizeload_open(name, &pat, size);
+        assert_eq!((got, src.seq_lost()), (Some(true), None), "{name}: opened as before");
+        let face = Face::new(EditorState::new(opened), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+        assert_eq!((face.last_error.as_deref(), face.reel_line().as_deref()), (None, Some("SEQ: seq 7..=9 4x4")), "{name}");
+    }
+    println!("striaseqsizeload: SEQPATH 4x4 and no size over 4x4 files both open");
+}
+
+#[test]
+fn striaseqsizeload_undo_reopen_checks_size() {
+    let a = striaimportimagesequence_dir("sizeload-undo-a", 4, 4, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    let b = striaimportimagesequence_dir("sizeload-undo-b", 4, 4, &[(1, [10, 10, 10]), (2, [20, 20, 20]), (3, [30, 30, 30])]);
+    let (mut face, _) = striaseqrelinkundo_doc_face("sizeload-undo", &a, Some((4, 4)));
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"));
+    assert!(face.verb(&format!("seq-relink SEQ {b}")));
+    assert_eq!(face.last_error, None);
+    let again = striaimportimagesequence_dir("sizeload-undo-a", 8, 8, &[(7, [200, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])]);
+    assert_eq!(again, a, "the old files replaced by files of another size");
+    assert!(face.verb("undo"));
+    assert_eq!(face.last_error.take().as_deref(), Some("undo: SEQ: 8x8 frames, the reel is 4x4"), "one road, one rule");
+    assert_eq!(face.reel_line(), None, "the reel reads lost, as at load");
+    println!("striaseqsizeload: relink, old files become 8x8, undo -> `undo: SEQ: 8x8 frames, the reel is 4x4`");
+}
