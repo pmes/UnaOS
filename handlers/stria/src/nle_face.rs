@@ -3238,7 +3238,7 @@ impl Face {
         match save_frame(&self.state.timeline, &self.sources, ph, &path) {
             Ok(_) => {
                 let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-                self.last_error = Some(format!("frame: {name}"));
+                self.track_gain_note(Some(format!("frame: {name}"))); // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
                 self.frame_saved = Some(path);
             }
             Err(e) => {
@@ -3248,9 +3248,9 @@ impl Face {
         }
         Some(true)
     }
-    /// The message while it is a `frame` line (`frame: <name>` or `frame: <why>`).
+    /// The message while it is a `frame` line (`frame: <why>` on `last_error`, `frame: <name>` on the note since SR9938).
     pub fn frame_message(&self) -> Option<&str> {
-        self.last_error.as_deref().filter(|m| m.starts_with("frame: "))
+        self.last_error.as_deref().filter(|m| m.starts_with("frame: ")).or_else(|| self.note.as_deref().filter(|m| m.starts_with("frame: "))) // STRIAFACENOTEUSERS (SR9938): a saved frame's line is the note
     }
     /// The file the last `frame` verb wrote (`None` on a fresh face or after a refused `frame`).
     pub fn frame_saved(&self) -> Option<&std::path::Path> {
@@ -3594,7 +3594,7 @@ pub fn speed_verb(st: &mut EditorState, v: &str) -> Result<(), EditError> {
 
 // ---- STRIAMARKERS (LEDGER SR835): the marker words' message line (named tail block) ----
 // `mark [<name>]` / `unmark` (the Mark / Unmark buttons, the `m` key) are timeline_core's `EditorState::verb` words (ONE commit
-// each); the face only words THE message (`last_error`) around them: `marked <name> at <tc>`, `unmarked <name> at <tc>`,
+// each); the face only words THE message around them (a success on the face note since SR9938, a refusal on `last_error`): `marked <name> at <tc>`, `unmarked <name> at <tc>`,
 // `mark: <name> is already at <tc>`, `unmark: no marker at <tc>` (tc the playhead's `HH:MM:SS:FF`, its tick when the rate is
 // not an integer fps).
 
@@ -3608,7 +3608,8 @@ impl Face {
         let before = self.state.timeline.marker_at(ph).map(|m| m.name.clone()); let count = self.state.timeline.markers.len(); // STRIAMARKERRENAME (SR895): the count `unmark all` reports
         let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
         let now = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
-        self.last_error = Some(match (word, r, before) {
+        let ok = r.is_ok(); // STRIAFACENOTEUSERS (SR9938): a success goes to the note (file tail)
+        let line = match (word, r, before) {
             (timeline_core::editor::MarkerWord::Mark(Some(_)), Ok(()), Some(b)) => format!("renamed {b} to {} at {tc}", now.clone().unwrap_or_default()), // STRIAMARKERRENAME (SR895)
             (timeline_core::editor::MarkerWord::Mark(_), Ok(()), _) => format!("marked {} at {tc}", now.unwrap_or_default()),
             (timeline_core::editor::MarkerWord::Unmark, Ok(()), b) => format!("unmarked {} at {tc}", b.unwrap_or_default()),
@@ -3617,7 +3618,12 @@ impl Face {
             (timeline_core::editor::MarkerWord::UnmarkAll, Ok(()), _) => format!("unmarked {count} markers"), // STRIAMARKERRENAME (SR895)
             (timeline_core::editor::MarkerWord::UnmarkAll, Err(EditError::Marker), _) => "unmark all: no markers".to_string(), // STRIAMARKERRENAME (SR895)
             (_, Err(e), _) => format!("{}: {e}", v.trim()),
-        });
+        };
+        if ok { // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
+            self.track_gain_note(Some(line));
+        } else {
+            self.last_error = Some(line);
+        }
         Some(true)
     }
 }
@@ -4111,10 +4117,13 @@ impl Face {
     }
     fn finish_loudness(&mut self) {
         let Some(mut j) = self.loudness.take() else { return };
-        self.last_error = Some(match j.handle.take().map(|h| h.join()) {
+        let joined = j.handle.take().map(|h| h.join()); // STRIAFACENOTEJOBS (SR10033): the join taken first so its outcome is known
+        let ok = matches!(&joined, Some(Ok(Ok(_)))) && !j.watch.cancel.load(Relaxed); // STRIAFACENOTEJOBS (SR10033): a reading (Ok), not cancelled
+        self.last_error = Some(match joined { // STRIAFACENOTEJOBS (SR10033)
             Some(Ok(_)) if j.watch.cancel.load(Relaxed) => "loudness: cancelled".to_string(), Some(Ok(r)) => loudness_reading_line(&r, &j.range), // STRIALOUDNESSNEXT (SR995): the range and true peak after the LUFS (file tail); STRIALOUDNESSCANCEL (SR903): the job's own flag names the cancel, as the export's
             _ => "loudness: the measure thread panicked".to_string(),
         }); let c = self.loudness_stale(&j); self.stale_say(&c); // STRIANORMALIZESTALE (SR9168): a measure cloned before a reload of a reel it read says so (file tail)
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a reading and its clause move to the face note (file tail)
     }
 }
 
@@ -4917,7 +4926,7 @@ impl Face {
             return false;
         }
         j.shown = line.clone();
-        self.last_error = Some(line);
+        self.track_gain_note(Some(line)); // STRIAFACENOTEJOBS (SR10033): a progress line is the face note (file tail)
         true
     }
 }
@@ -5027,10 +5036,8 @@ impl Face {
         let mut w = v.split_ascii_whitespace();
         w.next().filter(|w| *w == "normalize")?;
         let toks: Vec<&str> = w.collect(); let os = if toks.contains(&"tp") { crate::nle::TRUE_PEAK_OS } else { 1 }; let mut rest = toks.into_iter().filter(|t| *t != "tp"); let (arg, extra) = (rest.next(), rest.next()); // STRIANORMALIZEMORE (SR963): a `tp` token measures the true (oversampled) peak (file tail)
-        self.last_error = Some(match self.normalize(arg, extra, os) {
-            Ok(line) | Err(line) => format!("normalize: {line}"),
-        });
-        Some(true)
+        let r = self.normalize(arg, extra, os); // STRIAFACENOTEJOBS (SR10033): the outcome first (one &mut borrow at a time)
+        Some(self.normalize_lufs_say(r)) // STRIAFACENOTEJOBS (SR10033): a success or `measuring` on the note, a refusal on last_error (SR9054's one writer)
     }
     /// The rule behind [`Face::normalize_verb`]: `Ok` the success line, `Err` the refusal (the timeline unmoved).
     fn normalize(&mut self, arg: Option<&str>, extra: Option<&str>, os: u32) -> Result<String, String> {
@@ -5177,7 +5184,7 @@ impl Face {
         let newer = autosave_newer(&doc, 0); // STRIAAUTOSAVEMORE (SR972): the one mtime rule (file tail)
         if newer {
             let name = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
-            self.last_error = Some(format!("autosave: {} is newer than {}; the word recover loads it", name(&path), name(&doc)));
+            self.set_note(Some(format!("autosave: {} is newer than {}; the word recover loads it", name(&path), name(&doc)))); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the face note; a refusal at open stays on last_error
         }
     }
     /// STRIAAUTOSAVE (SR883): the `recover` word; a refusal is `recover: <why>` on the message row.
@@ -5213,12 +5220,12 @@ impl Face {
 // (`verb_unnamed`), so every undo step a face word commits carries that word, the face's own roads too (a selected
 // transition's `delete` / `[` / `]`, the `in` / `out` marks); the outer word wins over the editor word it calls (`slip+`, not
 // `slip 1`). `history` is view-only: the last `HISTORY_N` undo entries, newest first, as ONE line on the message row
-// (`last_error`, THE message: `serve` logs it, stria-view lists it under `errors`); it commits nothing and dirties nothing.
+// (the face note alone, STRIAFACENOTEHISTORY SR10051: `serve` no longer warns on it); it commits nothing and dirties nothing.
 impl Face {
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
         if let Some(r) = self.undo_jump_verb(v) { return r; } if let Some(r) = self.history_rows_verb(v) { return r; } if v == "history" {
-            self.last_error = Some(self.state.history_line(timeline_core::editor::HISTORY_N)); self.note = self.last_error.clone().map(|l| self.with_redo(l, timeline_core::editor::HISTORY_N)); // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail)
+            self.history_note(timeline_core::editor::HISTORY_N); // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone (file tail)
             return true;
         }
         let armed = self.state.arm_word(v);
@@ -5441,8 +5448,11 @@ impl Face {
             return Some(true);
         }
         let reel = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone());
-        let line = self.proxy_start(c.src, &reel).unwrap_or_else(|e| e);
+        let r = self.proxy_start(c.src, &reel); // STRIAFACENOTEJOBS (SR10033): the start's outcome kept
+        let ok = r.is_ok(); // STRIAFACENOTEJOBS (SR10033)
+        let line = r.unwrap_or_else(|e| e); // STRIAFACENOTEJOBS (SR10033)
         self.last_error = Some(format!("proxy: {reel}: {line}"));
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a start (reused / building) is the face note (file tail)
         Some(true)
     }
     /// Reuse a fresh proxy (`reused <path>`) or start the job (`building (new|stale) -> <path>`); refused by name: `no source
@@ -5515,7 +5525,10 @@ impl Face {
             Some(Ok(Err(e))) => Err(if j.cancel.load(Relaxed) { format!("cancelled at {}/{} frames", j.done.load(Relaxed), j.total.load(Relaxed)) } else { e }), // STRIAPROXYOFF (SR915): Esc's stop by name
             _ => Err("the proxy thread panicked".to_string()),
         };
-        self.last_error = Some(format!("proxy: {}: {}", j.reel, r.unwrap_or_else(|e| e))); self.proxy_next(); // STRIAPROXYOFF (SR915): `proxy all` chains the next reel (file tail)
+        let ok = r.is_ok(); // STRIAFACENOTEJOBS (SR10033)
+        self.last_error = Some(format!("proxy: {}: {}", j.reel, r.unwrap_or_else(|e| e)));
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a finished build is the face note (file tail)
+        self.proxy_next(); // STRIAPROXYOFF (SR915): `proxy all` chains the next reel (file tail)
     }
 }
 
@@ -6082,7 +6095,7 @@ impl Face {
         let arg = v.strip_prefix("history ")?.trim();
         let max = timeline_core::editor::UNDO_MAX;
         self.last_error = Some(match arg.parse::<usize>() {
-            Ok(n) if (1..=max).contains(&n) => { let s = self.state.history_line(n); self.note = Some(self.with_redo(s.clone(), n)); s } // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail)
+            Ok(n) if (1..=max).contains(&n) => return self.history_note(n), // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone, last_error untouched by success (file tail)
             _ => format!("history: {arg:?} is not a count 1..={max}"),
         });
         Some(true)
@@ -6161,7 +6174,7 @@ impl Face {
 // ---- STRIATRACKORDERKEYS (LEDGER SR922): track-up / track-down name the move on the message row (named tail block) ----
 // `Alt+Up` / `Alt+Down` (KEYS rows, HELP phrases) and the two transport words reach `Face::verb`, whose first line hands them
 // here: the ONE dispatch (`EditorState::verb` -> `move_track`, one commit) runs, a refusal is `<word>: <why>` as before, and a
-// move is named on the message row from the state after it (`EditorState::track_move_line`: `track-up: V2 above V1`).
+// move is named on the message row from the state after it (`EditorState::track_move_line`: `track-up: V2 above V1`; the face note since SR9938).
 impl Face {
     /// The `track-up` / `track-down` words; `None` for any other word.
     fn track_order_word(&mut self, v: &str) -> Option<bool> {
@@ -6171,7 +6184,7 @@ impl Face {
             _ => return None,
         };
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
-            Ok(()) => self.last_error = self.state.track_move_line(up),
+            Ok(()) => self.track_gain_note(self.state.track_move_line(up)), // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
@@ -6232,6 +6245,7 @@ impl Face {
         }
         let line = if self.sources.clear_proxy(c.src) { "off (the preview reads the original)" } else { "no proxy attached" };
         self.last_error = Some(format!("proxy: {reel}: {line}"));
+        self.job_say(true); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the face note; the refusals above returned (file tail)
     }
     /// `proxy all`: every source whose reel has a path, in source order, through [`Face::proxy_next`].
     fn proxy_all(&mut self) {
@@ -6245,22 +6259,26 @@ impl Face {
             return;
         }
         self.last_error = Some(format!("proxy: all: {} reels", queue.len()));
+        self.job_say(true); // STRIAFACENOTEJOBS (SR10033): the queue's head is the face note (file tail)
         self.proxy_queue = queue;
         self.proxy_next();
     }
     /// Run the queue's next reels through SR882's `proxy_start` until one starts a job or the queue empties; each step is
     /// appended to the message line as `; <reel>: <outcome>` (`proxy: <reel>: <outcome>` when the line is empty).
     fn proxy_next(&mut self) {
-        let mut line = self.last_error.take();
+        let (mut line, mut ok) = self.proxy_line_take(); // STRIAFACENOTEJOBS (SR10033): the head from last_error or a proxy note (file tail)
         while self.proxy.is_none() && !self.proxy_queue.is_empty() {
             let (src, reel) = self.proxy_queue.remove(0);
-            let r = self.proxy_start(src, &reel).unwrap_or_else(|e| e);
+            let r = self.proxy_start(src, &reel); // STRIAFACENOTEJOBS (SR10033)
+            ok &= r.is_ok(); // STRIAFACENOTEJOBS (SR10033): one refused start keeps the chain on last_error
+            let r = r.unwrap_or_else(|e| e); // STRIAFACENOTEJOBS (SR10033)
             line = Some(match line {
                 Some(l) => format!("{l}; {reel}: {r}"),
                 None => format!("proxy: {reel}: {r}"),
             });
         }
         self.last_error = line;
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): an all-success chain headed by a note is the face note (file tail)
     }
     /// Esc's proxy arm: ask the running job to stop (its next frame refuses) and drop the `proxy all` queue; false when
     /// no job runs.
@@ -6296,12 +6314,14 @@ impl Face {
         if attached.is_empty() && refused.is_empty() {
             return;
         }
+        let ok = refused.is_empty(); // STRIAFACENOTEPROXYWORDS (SR10045): any refused reel keeps the line on last_error
         let mut line = format!("proxy: attached {}", if attached.is_empty() { "none".to_string() } else { attached.join(", ") });
         for r in refused {
             line.push_str("; ");
             line.push_str(&r);
         }
         self.last_error = Some(line);
+        self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): an all-attached line is the face note (file tail)
     }
 }
 
@@ -6447,8 +6467,10 @@ impl Face {
         }
         self.proxy_queue.retain(|(s, _)| *s != src);
         let tail = self.purge_files(src); // STRIAPROXYMORE (SR979): the one file removal (file tail)
-        let line = self.last_error.take().unwrap_or_else(|| "proxy:".to_string());
+        let (line, ok) = self.proxy_line_take(); // STRIAFACENOTEPROXYWORDS (SR10045): proxy_off's line from last_error or the note (file tail)
+        let line = line.unwrap_or_else(|| "proxy:".to_string()); // STRIAFACENOTEPROXYWORDS (SR10045)
         self.last_error = Some(format!("{line}; {tail}"));
+        self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): a completed purge is the face note (file tail)
     }
     /// The reels whose source has an attached proxy, in source order (the witness's `"proxy"` field).
     pub fn proxy_reels(&self) -> Vec<String> {
@@ -6498,16 +6520,19 @@ impl Face {
             return;
         }
         let mut parts = Vec::new();
+        let mut ok = true; // STRIAFACENOTEPROXYWORDS (SR10045): no busy part yet
         for (src, reel) in sources {
             if running == Some(src) {
                 let (d, t) = progress.unwrap_or((0, 0));
                 parts.push(format!("{reel}: busy ({d}/{t}): Esc cancels the build"));
+                ok = false; // STRIAFACENOTEPROXYWORDS (SR10045): a busy part keeps the line on last_error
                 continue;
             }
             let off = if self.sources.clear_proxy(src) { "off, " } else { "" };
             parts.push(format!("{reel}: {off}{}", self.purge_files(src)));
         }
         self.last_error = Some(format!("proxy: purge all: {}", parts.join("; ")));
+        self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): a completed purge all is the face note (file tail)
     }
 }
 
@@ -6546,7 +6571,7 @@ impl Face {
 impl Face {
     /// `undo <n>` / `redo <n>`: the steps and the landing line, or the refusal; `None` for any other word.
     fn undo_jump_verb(&mut self, v: &str) -> Option<bool> {
-        self.last_error = Some(self.state.undo_jump_word(v)?); // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too
+        self.undo_jump_say(v)?; // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too; STRIAFACENOTEUNDO (SR10044): a landing on the note, a refusal on last_error (file tail)
         Some(true)
     }
 }
@@ -7730,7 +7755,7 @@ pub fn autosave_newer(doc: &std::path::Path, generation: usize) -> bool {
 
 impl Face {
     /// STRIAAUTOSAVEMORE (SR972): offer the kept autosave newer than the document: its own line, or appended to SR883's
-    /// offer (`...; <kept> too: the word recover 1 loads it`); any other standing message is left alone.
+    /// offer (`...; <kept> too: the word recover 1 loads it`); any other standing note is left alone.
     fn offer_kept_autosave(&mut self) {
         let Some(doc) = self.doc_path.clone() else { return };
         if !autosave_newer(&doc, 1) {
@@ -7738,12 +7763,12 @@ impl Face {
         }
         let name = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
         let keep = autosave_keep_path(&doc);
-        let line = match self.last_error.take() {
+        let line = match self.note.take() { // STRIAFACENOTEAUTOSAVE (SR10053): the offer rides the note
             None => format!("autosave: {} is newer than {}; the word recover 1 loads it", name(&keep), name(&doc)),
-            Some(offer) if offer.starts_with("autosave: ") => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)),
+            Some(offer) if autosave_newer(&doc, 0) => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)), // STRIAFACENOTEAUTOSAVE (SR10053): SR883's offer stands by the mtime rule, never by its wording
             Some(other) => other,
         };
-        self.last_error = Some(line);
+        self.set_note(Some(line)); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the face note
     }
 }
 // ---- STRIAEXPORTQUEUEMORE (LEDGER SR971): the queue's range / audio on the list, the Esc and running counts (named tail block) ----
@@ -8877,8 +8902,8 @@ impl Face {
 // ---- STRIAUNDOTHREE (LEDGER SR9027): redo entries on the noted history line, picked by pointer (named tail block) ----
 // The history words' note (SR973) carries the redo entries after the undo line: `history: 1 split || redo: r1 delete | r2
 // slip+` (the top n redo entries, next first, from timeline_core's ONE name store through `EditorState::redo_history`);
-// with an empty redo stack the note is the history line unchanged. `last_error` keeps SR876's line (serve's log, stria-
-// view's errors). A press on an entry `r<q> <word>` runs SR934's one jump road, `redo <q>`: forward to after that entry,
+// with an empty redo stack the note is the history line unchanged. The line rides the note alone (SR10051: `last_error` is
+// cleared, so serve does not warn and stria-view lists it under note). A press on an entry `r<q> <word>` runs SR934's one jump road, `redo <q>`: forward to after that entry,
 // named on the message line; a press elsewhere in the redo part is taken and moves nothing. Owed: NLE-UNDO-PICK-SPLIT.
 
 /// STRIAUNDOTHREE (SR9027): the separator between the undo line and the redo entries on the note.
@@ -9281,9 +9306,7 @@ impl Face {
             Ok(Some(_)) if !stands => Err("the selection moved".to_string()),
             Ok(Some(NormalizeRead::Peak(peak))) => self.normalize_finish(peak, j.target, j.os), Ok(Some(NormalizeRead::Lufs(l))) => { let r = self.normalize_lufs_finish(l, j.target); return self.normalize_lufs_say(r) | self.stale_say(&stale); } Ok(Some(NormalizeRead::LufsMany(rs))) => { let r = self.normalize_lufs_many_finish(j.lufs.as_ref(), rs, j.target); return self.normalize_lufs_say(r) | self.stale_say(&stale); } Ok(Some(NormalizeRead::PeakMany(ps))) => self.normalize_peak_many_finish(j.lufs.as_ref(), ps, j.target, j.os), // STRIANORMALIZELUFSMORE (SR9086): a selection's readings set every gain in one commit (file tail); STRIANORMALIZELUFS (SR9054): a loudness reading sets the gain through its own finish (file tail)
         };
-        self.last_error = Some(match r {
-            Ok(line) | Err(line) => format!("normalize: {line}"),
-        });
+        self.normalize_lufs_say(r); // STRIAFACENOTEJOBS (SR10033): a success on the note, a refusal or cancel on last_error (SR9054's one writer)
         self.stale_say(&stale); true // STRIANORMALIZESTALE (SR9168): the clause after the outcome (file tail)
     }
 }
@@ -10090,8 +10113,8 @@ mod striasourceviewer_tests {
 // readings move one-for-one with the gain (BS.1770's relative gate is scale-free; only the -70 LUFS absolute gate is
 // not). The gain goes through SR838's one road (`set_selected_gain`: validate, one commit, one undo step), the scan
 // through SR9035's (`scan.thread`: off the face's thread under `serve`, joined by `normalize_tick`). The success line is
-// the face note (`Face.note`, read by `message_text` after `last_error`); `measuring` and every refusal ride
-// `last_error` as SR878's lines do. A host-face word: the kernel Player never sees it (the gain is the `* UNA GAIN` it reads).
+// the face note (`Face.note`, read by `message_text` after `last_error`), and so is `measuring` (SR10033); every refusal
+// rides `last_error` as SR878's lines do. A host-face word: the kernel Player never sees it (the gain is the `* UNA GAIN` it reads).
 
 /// STRIANORMALIZELUFS (SR9054): the target when the word names none, centi-LU (-23 LUFS, EBU R128).
 pub const NORMALIZE_LUFS_TARGET_CDB: i32 = -2300;
@@ -10129,7 +10152,7 @@ impl Face {
         Some(self.normalize_lufs_say(r))
     }
     /// The rule behind [`Face::normalize_lufs_verb`]: `Ok` the success line (or `measuring` for a served face's scan,
-    /// `Err` with that word so it rides `last_error`), `Err` a refusal (the timeline unmoved).
+    /// `Ok` too, so it rides the face note since SR10033), `Err` a refusal (the timeline unmoved).
     fn normalize_lufs(&mut self, arg: Option<&str>, extra: Option<&str>) -> Result<String, String> {
         if let Some(x) = extra {
             return Err(format!("{x} is not a LUFS level"));
@@ -10156,7 +10179,7 @@ impl Face {
         let (tl, sources) = (self.state.timeline.clone(), self.sources.clone()); let run = LufsRun::new(&[((track, index), c)], true); let w = run.watches[0].clone(); // STRIANORMALIZELUFSMORE (SR9086): the measure's watch, SR903's stop and progress (file tail)
         let handle = std::thread::spawn(move || normalize_lufs_read(&tl, track, index, &sources, Some(w), target).map(|r| r.map(NormalizeRead::Lufs)).map_err(|e| e.to_string())); // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail); STRIANORMALIZELUFSMORE (SR9086): watched
         self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle, sgen: self.sources_gen }); // STRIANORMALIZELUFSMORE (SR9086): the run rides the job
-        Err(NORMALIZE_SCANNING.to_string())
+        Ok(NORMALIZE_SCANNING.to_string()) // STRIAFACENOTEJOBS (SR10033): `measuring` is a progress line, the face note
     }
     /// The gain from a loudness reading `r` set through SR838's one road, and its line: `lufs <l> LUFS, true peak <t>
     /// dBTP -> gain <g>`, ` (true-peak bound)` when the ceiling set it.
@@ -11277,7 +11300,7 @@ impl Face {
             return false;
         }
         run.shown = line.clone();
-        self.last_error = Some(line);
+        self.track_gain_note(Some(line)); // STRIAFACENOTEJOBS (SR10033): a progress line is the face note (file tail)
         true
     }
     /// The selected audio clips (`EditorState.set`, video clips skipped) when there are two or more; else `None`.
@@ -11321,7 +11344,7 @@ impl Face {
             Ok(Some(NormalizeRead::LufsMany(rs)))
         });
         self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle, sgen: self.sources_gen });
-        Some(Err(NORMALIZE_SCANNING.to_string()))
+        Some(Ok(NORMALIZE_SCANNING.to_string())) // STRIAFACENOTEJOBS (SR10033): `measuring` is a progress line, the face note
     }
     /// The dBFS `normalize` over a selection (NLE-NORMALIZE-PEAK-MULTI): `None` unless two or more audio clips are
     /// selected; each clip's own exact peak at the mix's rate (SR9035's `peak_mix`, `os` SR963's oversampling).
@@ -20758,5 +20781,87 @@ impl Face {
         let mut c = Canvas { w: l.w, h: l.h, order: vo(self.order), px };
         c.rect(0, y, l.w as i64, y + 1, view::GUIDE);
         c.px
+    }
+}
+
+// ---- STRIAFACENOTEUSERS (LEDGER SR9938): synchronous word successes on the face note (named tail block) ----
+// SR980 owed NLE-FACE-NOTE-USERS: success lines that rode `last_error` (the road `serve` warns on and the witness lists under
+// errors). `track-up` / `track-down` (SR922), the marker words (SR835 / SR895) and `frame` (SR830) now write their success
+// line, its text unchanged, through SR9243's one writer `set_note` with `last_error` cleared; a refusal stays on `last_error`.
+// FOLD NOTE: the fn below is SR9880 / SR9893's `track_gain_note`, same name, signature and body, written here because those
+// branches are not ancestors of this cut; the fold keeps ONE copy.
+impl Face {
+    /// STRIATRACKGAINMSG (SR9880): the success line of a track or clip gain word, built by its caller, on the note.
+    fn track_gain_note(&mut self, line: Option<String>) {
+        self.last_error = None;
+        self.set_note(line);
+    }
+}
+
+// ---- STRIAFACENOTEJOBS (LEDGER SR10033): job success and progress lines on the face note (named tail block) ----
+// SR9938 owed NLE-FACE-NOTE-JOBS: the loudness, normalize and proxy jobs put their start, progress and success lines in
+// `last_error`, the road `serve` warns on and the witness lists under errors. Those lines, text unchanged, now go through
+// SR9880 / SR9893's `track_gain_note`; a failure, refusal, `busy` or cancel stays on `last_error` (the code's own Result
+// decides). A `proxy all` chain moves only when its head was a success on the note and every start in it succeeded; the
+// watch reload's rebuild (no head) keeps `last_error`, so its watch note stands (owed NLE-FACE-NOTE-PROXYWATCH).
+impl Face {
+    /// A job's line already on `last_error` moves to the face note when `ok` (a success or progress line).
+    fn job_say(&mut self, ok: bool) {
+        if ok && self.last_error.is_some() {
+            let l = self.last_error.take();
+            self.track_gain_note(l);
+        }
+    }
+    /// `proxy_next`'s head (and `proxy_purge`'s, SR10045): a standing `last_error` (`false`: it stays there), else a `proxy: ` note taken (`true`), else
+    /// none (`false`: the watch path keeps today's road).
+    fn proxy_line_take(&mut self) -> (Option<String>, bool) {
+        if let Some(l) = self.last_error.take() {
+            return (Some(l), false);
+        }
+        if self.note.as_deref().is_some_and(|n| n.starts_with("proxy: ")) {
+            return (self.note.take(), true);
+        }
+        (None, false)
+    }
+}
+
+// ---- STRIAFACENOTEPROXYWORDS (LEDGER SR10045): the proxy words' lines on the face note (named tail block) ----
+// SR10033 owed NLE-FACE-NOTE-PROXYWORDS: `proxy off`, `proxy purge`, `proxy purge all` and the open-time auto-attach wrote
+// their lines in `last_error`. A line written on the word's completion path now moves, text unchanged, through SR10033's
+// `job_say` (`proxy_purge` takes `proxy_off`'s line as its head through `proxy_line_take`): `no proxy attached`, `no proxy
+// files` and `no source path` move as completed outcomes. Every early-return refusal (no clip, the source's own busy job,
+// no reels, the usage) and every composed line with a busy part or a refused reel stays on `last_error`. No new fn.
+
+// ---- STRIAFACENOTEUNDO (LEDGER SR10044): the count jump's landing line on the face note (named tail block) ----
+// SR9938 owed NLE-FACE-NOTE-UNDO: timeline_core `EditorState::undo_jump_word` returns ONE String for a landing and a
+// refusal. A landing steps n in 1..=depth entries, so the stacks always move; a refusal returns before any step. The face
+// reads the two depths around the one core call (never the line's wording): moved, the landing line goes to the note
+// through `track_gain_note` (`last_error` cleared); unmoved, the refusal stays on `last_error`. Text unchanged.
+impl Face {
+    /// STRIAFACENOTEUNDO: `undo <n>` / `redo <n>` through the one core rule, its line on the note or the error line;
+    /// `None` for any other word.
+    fn undo_jump_say(&mut self, v: &str) -> Option<()> {
+        let was = (self.state.undo_depth(), self.state.redo_depth());
+        let line = self.state.undo_jump_word(v)?;
+        if (self.state.undo_depth(), self.state.redo_depth()) == was {
+            self.last_error = Some(line);
+        } else {
+            self.track_gain_note(Some(line));
+        }
+        Some(())
+    }
+}
+
+// ---- STRIAFACENOTEHISTORY (LEDGER SR10051): the history line on the face note alone (named tail block) ----
+// SR9938 owed NLE-FACE-NOTE-HISTORY: `history` and `history <n>` wrote both fields, `last_error` the bare line and the note
+// SR9027's `with_redo` line, and `message_text` reads `last_error` first, so the row showed the bare line until `serve` / the
+// witness took it and a pick worked only after that. A success (the word's road, `history: nothing to undo` included) now
+// writes the note alone through `track_gain_note` (`last_error` cleared); the count refusal stays on `last_error`. Text unchanged.
+impl Face {
+    /// STRIAFACENOTEHISTORY: the top `n` undo entries (and the redo entries) on the note; always `Some(true)`.
+    fn history_note(&mut self, n: usize) -> Option<bool> {
+        let line = self.with_redo(self.state.history_line(n), n);
+        self.track_gain_note(Some(line));
+        Some(true)
     }
 }

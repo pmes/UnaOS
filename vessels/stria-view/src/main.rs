@@ -1136,7 +1136,7 @@ mod striaexportframe_tests {
         assert_eq!(face.frame_message(), Some("frame: reel-00-00-00-00.png"));
         assert_eq!(frame_json(&face), format!(",\"frame\":\"{}\"", png.display()));
         std::fs::remove_file(&png).unwrap();
-        assert_eq!(drive(&mut face, "frame"), vec!["frame: reel-00-00-00-00.png".to_string()]);
+        assert_eq!((drive(&mut face, "frame"), face.note.as_deref()), (Vec::<String>::new(), Some("frame: reel-00-00-00-00.png"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
         assert!(png.exists());
         assert_eq!(frame_json(&face), format!(",\"frame\":\"{}\"", png.display()), "the key outlives the taken message");
         let (tl, src) = nle_face::synth_fixture();
@@ -1176,12 +1176,12 @@ mod striamarkers_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(markers_json(&face), "");
-        assert_eq!(drive(&mut face, "mark"), vec!["marked M1 at 00:00:00:00".to_string()]);
+        assert_eq!((drive(&mut face, "mark"), face.note.as_deref()), (Vec::<String>::new(), Some("marked M1 at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"}]"#);
-        assert_eq!(drive(&mut face, "ruler:12,mark"), vec!["marked M2 at 00:00:00:12".to_string()]);
+        assert_eq!((drive(&mut face, "ruler:12,mark"), face.note.as_deref()), (Vec::<String>::new(), Some("marked M2 at 00:00:00:12")));
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":12,"name":"M2"}]"#);
         println!("striamarkers witness: {}", markers_json(&face));
-        assert_eq!(drive(&mut face, "unmark,ruler:0,unmark"), vec!["unmarked M2 at 00:00:00:12".to_string(), "unmarked M1 at 00:00:00:00".to_string()]);
+        assert_eq!((drive(&mut face, "unmark,ruler:0,unmark"), face.note.as_deref()), (Vec::<String>::new(), Some("unmarked M1 at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the ruler click clears the first unmark's note (`laid_clear`), the last one stands
         assert_eq!(markers_json(&face), "");
     }
 }
@@ -1503,7 +1503,7 @@ mod strialoudnessreadout_tests {
         assert!(f.loudness_pending());
         assert!(f.wait_loudness());
         let want = nle_face::loudness_reading_line(&stria::nle::loudness_reading(&tl2, 0..tl2.end(), &src2, None), &None); // STRIALOUDNESSNEXT (SR995): the line carries the range and true peak
-        assert_eq!(f.last_error.take(), Some(want.clone()));
+        assert_eq!(f.note.take(), Some(want.clone())); // STRIAFACENOTEJOBS (SR10033): the job line is the note
         println!("strialoudnessreadout witness: button {id} {label:?} -> {want}");
     }
 }
@@ -1924,7 +1924,7 @@ mod striaundohistory_tests {
     use super::*;
 
     /// The transport row carries `history` right before `help`; `--do ...,history` puts the undo history line on the
-    /// message (the witness's `errors`, THE message road) and commits nothing.
+    /// message (the witness's `note`, SR10051: the face note alone) and commits nothing.
     #[test]
     fn striaundohistory_button_and_line() {
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
@@ -1932,8 +1932,8 @@ mod striaundohistory_tests {
         assert_eq!(&ids[ids.len() - 2..], &["history", "help"]);
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let errors = drive(&mut f, "at:12:0,split,history");
-        assert_eq!(errors, vec!["history: 1 split".to_string()]);
+        let errors = (drive(&mut f, "at:12:0,split,history"), f.note.as_deref().map(str::to_string)); // STRIAFACENOTEHISTORY (SR10051): the line is the note
+        assert_eq!(errors, (Vec::<String>::new(), Some("history: 1 split".to_string())));
         assert_eq!(f.state.undo_depth(), 1);
     }
 }
@@ -2277,13 +2277,13 @@ mod striaundohistorydrag_tests {
     use super::*;
 
     /// `--do ...,history:<n>` is the face's `history <n>`: the top n undo entries on the message line (the witness's
-    /// `errors`), nothing committed.
+    /// `note`, SR10051; a refused count stays in `errors`), nothing committed.
     #[test]
     fn striaundohistorydrag_count_token() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let errors = drive(&mut f, "at:12:0,split,history:1");
-        assert_eq!(errors, vec!["history: 1 split".to_string()]);
+        let errors = (drive(&mut f, "at:12:0,split,history:1"), f.note.as_deref().map(str::to_string)); // STRIAFACENOTEHISTORY (SR10051): the line is the note
+        assert_eq!(errors, (Vec::<String>::new(), Some("history: 1 split".to_string())));
         assert_eq!(f.state.undo_depth(), 1);
         let errors = drive(&mut f, "history:0");
         assert_eq!(errors, vec!["history: \"0\" is not a count 1..=256".to_string()]);
@@ -2466,16 +2466,14 @@ mod striaundojump_tests {
     use super::*;
 
     /// `--do ...,undo:<n>` / `redo:<n>` are the face's `undo <n>` / `redo <n>`: n steps, the landing named on the message
-    /// line (the witness's `errors`).
+    /// line (the witness's `note`, SR10044).
     #[test]
     fn striaundojump_count_tokens() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let errors = drive(&mut f, "at:12:0,split,undo:1");
-        assert_eq!(errors, vec!["undo 1: back to before \"split\"".to_string()]);
+        assert_eq!((drive(&mut f, "at:12:0,split,undo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("undo 1: back to before \"split\""))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (0, 1));
-        let errors = drive(&mut f, "redo:1");
-        assert_eq!(errors, vec!["redo 1: forward to after \"split\"".to_string()]);
+        assert_eq!((drive(&mut f, "redo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("redo 1: forward to after \"split\""))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (1, 0));
     }
 }
@@ -2747,12 +2745,12 @@ mod striamarkersmore_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(matches!(token(&mut face, "mark").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark"));
-        assert_eq!(drive(&mut face, "mark:Intro"), vec!["marked Intro at 00:00:00:00".to_string()]);
-        assert_eq!(drive(&mut face, "ruler:12,mark:Outro"), vec!["marked Outro at 00:00:00:12".to_string()]);
-        assert_eq!(drive(&mut face, "mark:Opening"), vec!["renamed Outro to Opening at 00:00:00:12".to_string()]);
+        assert_eq!((drive(&mut face, "mark:Intro"), face.note.as_deref()), (Vec::<String>::new(), Some("marked Intro at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
+        assert_eq!((drive(&mut face, "ruler:12,mark:Outro"), face.note.as_deref()), (Vec::<String>::new(), Some("marked Outro at 00:00:00:12")));
+        assert_eq!((drive(&mut face, "mark:Opening"), face.note.as_deref()), (Vec::<String>::new(), Some("renamed Outro to Opening at 00:00:00:12")));
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"Intro"},{"t":12,"name":"Opening"}]"#);
         println!("striamarkersmore witness: {}", markers_json(&face));
-        assert_eq!(drive(&mut face, "unmark all"), vec!["unmarked 2 markers".to_string()]);
+        assert_eq!((drive(&mut face, "unmark all"), face.note.as_deref()), (Vec::<String>::new(), Some("unmarked 2 markers")));
         assert_eq!(markers_json(&face), "");
     }
 }
@@ -4475,7 +4473,7 @@ const WAIT_TICKS: u32 = 3000;
 
 /// `wait` / `wait:<kind>` (`kind` one of `nle_face::BUSY_KINDS`; bare `wait`: any of them): drive the face clock
 /// ([`Face::clock_tick`], `serve`'s body, one frame of the timeline's rate apart) until `Face::busy(kind)` is false, a
-/// repaint after each tick that asks for one; each tick's message line goes to `errors`. Still busy after
+/// repaint after each tick that asks for one; each tick's `last_error` (a failure, refusal or cancel) goes to `errors`, a progress or success line is the face note and only the last one stands for `"note"` (STRIAFACENOTEWITNESSPROGRESS SR10055). Still busy after
 /// the bound: the named error `<tok>: still running after <n> ticks`. Any other token is `None`
 /// (`wait:x` stays a bad token). Playback and a hover dwell are not waited on.
 /// STRIAWITNESSWAITMORE (SR9237): `wait:<kind>:<ticks>` sets the bound (`<ticks>` ASCII digits, a u32 of at least 1;
@@ -4530,7 +4528,7 @@ mod striawitnesswait_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "loudness,wait:loudness");
         assert!(!errors.iter().any(|e| e.contains("still running")), "{errors:?}");
-        assert!(errors.iter().any(|e| e.starts_with("loudness: ")), "{errors:?}");
+        assert!(!errors.iter().any(|e| e.starts_with("loudness: ")) && f.note.as_deref().is_some_and(|n| n.starts_with("loudness: ")), "{errors:?} {:?}", f.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note
         assert!(!f.busy(""));
         assert_eq!(scan_json(&f), r#","scan":{"kind":"loudness","stale":false}"#);
         println!("striawitnesswait witness: {}", scan_json(&f));
@@ -4798,7 +4796,7 @@ mod striawitnesswaitmore_tests {
         f.serve_threads();
         assert!(f.scan.thread);
         let errors = drive(&mut f, "at:5:1,normalize,wait:normalize");
-        assert!(errors.iter().any(|e| e == "normalize: measuring"), "{errors:?}");
+        assert!(!errors.iter().any(|e| e == "normalize: measuring") && errors.iter().map(String::as_str).chain(f.note.as_deref()).any(|e| e.starts_with("normalize: ")), "{errors:?} {:?}", f.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note: `measuring` left the errors
         assert!(!errors.iter().any(|e| e.contains("still running")), "{errors:?}");
         assert!(!f.busy("normalize"));
         assert_eq!(scan_json(&f), r#","scan":{"kind":"normalize","stale":false}"#);
@@ -8595,5 +8593,107 @@ mod striabindrag_tests {
         assert_eq!(face.state.timeline, tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap());
         assert_eq!(face.state.undo_depth(), 1);
         println!("striabindrag witness: --split --bin --do {script} -> B 0..50 at 10 on V1 and A1");
+    }
+}
+
+// ---- STRIAFACENOTEUSERS (LEDGER SR9938): the marker words' success line is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenoteusers_tests {
+    use super::*;
+
+    /// `mark` leaves no error and the line carries `"note":"marked M1 at 00:00:00:00"`; `unmark` with no marker is an error.
+    #[test]
+    fn striafacenoteusers_witness_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "mark"), Vec::<String>::new());
+        assert_eq!(note_json(&face), r#","note":"marked M1 at 00:00:00:00""#);
+        assert_eq!(drive(&mut face, "unmark,unmark"), vec!["unmark: no marker at 00:00:00:00".to_string()]);
+        assert_eq!(note_json(&face), "");
+        println!("striafacenoteusers witness: mark -> note; unmark of nothing -> errors");
+    }
+}
+
+// ---- STRIAFACENOTEJOBS (LEDGER SR10033): a job's success line is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenotejobs_tests {
+    use super::*;
+
+    /// `loudness,wait:loudness` leaves no error (its progress and reading lines are notes) and the line carries
+    /// `"note":"loudness: ..."`; `proxy` with no clip selected stays an error.
+    #[test]
+    fn striafacenotejobs_witness_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "loudness,wait:loudness"), Vec::<String>::new());
+        assert!(note_json(&face).starts_with(r#","note":"loudness: "#), "{}", note_json(&face));
+        assert_eq!(drive(&mut face, "proxy"), vec!["proxy: no clip selected".to_string()]);
+        println!("striafacenotejobs witness: loudness -> {}; proxy of nothing -> errors", note_json(&face));
+    }
+}
+
+// ---- STRIAFACENOTEUNDO (LEDGER SR10044): the count jump's landing line is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenoteundo_tests {
+    use super::*;
+
+    /// `undo:1` that lands leaves no error and the line on the note; `undo:1` on an empty stack is an error, no note.
+    #[test]
+    fn striafacenoteundo_witness_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut f, "at:12:0,split,undo:1"), Vec::<String>::new());
+        assert_eq!(f.note.as_deref(), Some("undo 1: back to before \"split\""));
+        assert_eq!(drive(&mut f, "undo:1"), vec!["undo: nothing to undo".to_string()]);
+        assert_eq!(f.note.as_deref(), None);
+        println!("striafacenoteundo witness: undo:1 landing -> note; undo:1 of nothing -> errors");
+    }
+}
+
+// ---- STRIAFACENOTEHISTORY (LEDGER SR10051): the history line is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenotehistory_tests {
+    use super::*;
+
+    /// `history` leaves no error and its line on the note; `history:x` is an error and leaves no note.
+    #[test]
+    fn striafacenotehistory_witness_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut f, "at:12:0,split,history"), Vec::<String>::new());
+        assert_eq!(f.note.as_deref(), Some("history: 1 split"));
+        assert_eq!(drive(&mut f, "history:x"), vec!["history: \"x\" is not a count 1..=256".to_string()]);
+        assert_eq!(f.note.as_deref(), None);
+        println!("striafacenotehistory witness: history -> note; history:x -> errors");
+    }
+}
+
+// ---- STRIAFACENOTEAUTOSAVE (LEDGER SR10053): the open-time autosave offer is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenoteautosave_tests {
+    use super::*;
+
+    /// A newer `<stem>.autosave.edl` is offered at open on the note (no error); the `recover` token is a taken input, so it
+    /// clears the note, applies the autosave in one step and leaves no error.
+    #[test]
+    fn striafacenoteautosave_witness_note() {
+        let exe = std::env::current_exe().expect("the test binary");
+        let dir = exe.parent().expect("its directory").join("striafacenoteautosave-witness");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("cut.edl");
+        let (tl, src) = nle_face::synth_fixture();
+        std::fs::write(&doc, edl::write(&tl, "cut").unwrap()).unwrap();
+        std::fs::write(nle_face::autosave_path(&doc), edl::write(&tl.split(0, 15).unwrap(), "cut").unwrap()).unwrap();
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&doc).unwrap().set_modified(past).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+        assert_eq!(face.last_error, None);
+        assert_eq!(note_json(&face), r#","note":"autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it""#);
+        assert_eq!(drive(&mut face, "recover"), Vec::<String>::new());
+        assert_eq!(note_json(&face), "", "the taken input cleared the offer");
+        assert_eq!(face.state.undo_depth(), 1, "recover is one step");
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striafacenoteautosave witness: the offer on the note at open; recover clears it with no error");
     }
 }
