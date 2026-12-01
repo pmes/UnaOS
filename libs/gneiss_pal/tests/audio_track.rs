@@ -34,28 +34,46 @@ fn core_data(sub: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../unaos/libs/media/audio_core/tests/data").join(sub)
 }
 
-/// Fetch a listed vector into `target/audiotrack-vectors` (sha256-checked); None offline.
+/// Fetch a listed vector into `target/audiotrack-vectors` (sha256-checked). None ONLY when the host
+/// has no network (curl cannot resolve or connect), and that skip is printed. Every other failure (a
+/// download that fails or completes with the wrong bytes, a failed rename, a cached file with the
+/// wrong sha256) fails the test naming the file: none of them is "offline" (SR10074).
 fn vector(name: &str) -> Option<Vec<u8>> {
     let list = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/audiotrack-vectors.txt")).unwrap();
     let line = list.lines().find(|l| l.split_whitespace().next() == Some(name)).expect("listed");
     let mut it = line.split_whitespace().skip(1);
     let (sha, url) = (it.next().unwrap(), it.next().unwrap());
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/audiotrack-vectors");
-    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{name}: cannot create {}: {e}", dir.display()));
+    let sha256 = |f: &Path| -> String {
+        let o = Command::new("sha256sum").arg(f).output().unwrap_or_else(|e| panic!("{name}: cannot run sha256sum on {}: {e}", f.display()));
+        String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap_or("").to_string()
+    };
     let p = dir.join(name);
     if !p.exists() {
-        let tmp = p.with_extension("part");
-        let ok = Command::new("curl").args(["-sSfL", "-m", "120", "-o"]).arg(&tmp).arg(url).status().map(|s| s.success()).unwrap_or(false);
-        if !ok {
-            eprintln!("SKIP (offline?) {url}");
-            return None;
+        // One temp file per vector (`sfx.mp3.part`), never `with_extension("part")`: that gave
+        // sfx.mp3 and sfx.flac the one `sfx.part`, and the two tests run in parallel.
+        let tmp = dir.join(format!("{name}.part"));
+        let st = Command::new("curl").args(["-sSfL", "-m", "120", "-o"]).arg(&tmp).arg(url).status().unwrap_or_else(|e| panic!("{name}: cannot run curl: {e}"));
+        if !st.success() {
+            let _ = std::fs::remove_file(&tmp);
+            // curl 6 = could not resolve the host, 7 = could not connect: no network, a printed skip
+            if matches!(st.code(), Some(6) | Some(7)) {
+                eprintln!("SKIPPED {name}: no network (curl exit {:?}) for {url}", st.code());
+                return None;
+            }
+            panic!("{name}: download from {url} failed, curl exit {:?}", st.code());
         }
-        std::fs::rename(&tmp, &p).ok()?;
+        let got = sha256(&tmp);
+        if got != sha {
+            let _ = std::fs::remove_file(&tmp);
+            panic!("{name}: the completed download from {url} has sha256 {got}, the list says {sha}; nothing was cached");
+        }
+        std::fs::rename(&tmp, &p).unwrap_or_else(|e| panic!("{name}: rename {} -> {} failed: {e}", tmp.display(), p.display()));
     }
-    let o = Command::new("sha256sum").arg(&p).output().ok()?;
-    let got = String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap_or("").to_string();
-    assert_eq!(got, sha, "sha256 of {name}");
-    std::fs::read(&p).ok()
+    let got = sha256(&p);
+    assert_eq!(got, sha, "{name}: the cached file {} has the wrong sha256; remove it and re-run", p.display());
+    Some(std::fs::read(&p).unwrap_or_else(|e| panic!("{name}: cannot read {}: {e}", p.display())))
 }
 
 fn audio_spec(fourcc: &[u8; 4], config_box: Option<[u8; 4]>, codec_id: &'static str, config: Vec<u8>, rate: u32, channels: u16) -> TrackSpec {
