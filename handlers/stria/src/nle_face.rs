@@ -1846,6 +1846,7 @@ impl Face {
     /// The face opened from `path` (`None`: no document, `save` refuses).
     pub fn with_doc(mut self, path: Option<&std::path::Path>) -> Face {
         self.doc_path = path.map(std::path::Path::to_path_buf); self.offer_autosave(); self.offer_kept_autosave();
+        self.load_snapshots(); // STRIASNAPSHOTEDL (SR9918): the document's kept versions back on the store; an autosave offer keeps the message row (file tail)
         self
     }
     /// The path the document was opened from.
@@ -1870,7 +1871,7 @@ impl Face {
     pub fn save(&mut self) -> Result<usize, String> {
         let Some(path) = self.doc_path.clone() else { return Err("no document path".into()) };
         let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
-        self.state.keep_source_mon(); let text = timeline_core::edl::write(&crate::nle::seq_doc_rel(self.sources.seq_rated(&self.state.timeline), &path), title).map_err(|e| format!("{}: {e}", path.display()))?; // STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`); STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
+        self.state.keep_source_mon(); let text = timeline_core::edl::write_kept(&crate::nle::seq_doc_rel(self.sources.seq_rated(&self.state.timeline), &path), title, &self.snapshot_doc(&path)).map_err(|e| format!("{}: {e}", path.display()))?; // STRIASNAPSHOTEDL (SR9918): the kept versions after the document (file tail); STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`); STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
         std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.clean = self.state.timeline.clone(); self.drop_autosave();
         Ok(text.len())
@@ -20110,5 +20111,35 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+
+// ---- STRIASNAPSHOTEDL (LEDGER SR9918): the kept versions ride the document (named tail block) ----
+// `save` writes each kept version after the document through timeline_core's `edl::write_kept` (each through the same
+// `Sources::seq_rated` and `nle::seq_doc_rel` as the main timeline); `with_doc` reads them back (`edl::parse_kept`) and
+// installs them through `EditorState::keep_snapshots` (the parent's keep rule, re-keyed by reel). An unreadable document
+// adds nothing (its open road reports it); a refusal reads `snapshots: <path>: <why>` on the message row unless an autosave
+// offer holds it, and the document still opens with the versions kept before the refusal. A keep or drop still does not
+// dirty the document (SR9239), so a version kept after the last save is lost when the face quits unsaved.
+
+/// STRIASNAPSHOTEDL: the message-row prefix of a refused read of the document's kept versions.
+const SNAPSHOT_LOAD: &str = "snapshots";
+
+impl Face {
+    /// STRIASNAPSHOTEDL: the kept versions as `save` writes them for the document at `path`.
+    fn snapshot_doc(&self, path: &std::path::Path) -> Vec<(String, Timeline)> {
+        self.state.snapshots_kept().iter().map(|(n, t)| (n.clone(), crate::nle::seq_doc_rel(self.sources.seq_rated(t), path))).collect()
+    }
+    /// STRIASNAPSHOTEDL: the document's kept versions installed on the store (see the block comment).
+    fn load_snapshots(&mut self) {
+        let Some(path) = self.doc_path.clone() else { return };
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let fps = self.state.timeline.fps().unwrap_or(25);
+        let r = timeline_core::edl::parse_kept(&text, fps).map_err(|e| e.to_string()).and_then(|kept| self.state.keep_snapshots(kept).map_err(|e| e.to_string()));
+        if let Err(e) = r {
+            if self.last_error.is_none() {
+                self.last_error = Some(format!("{SNAPSHOT_LOAD}: {}: {e}", path.display()));
+            }
+        }
     }
 }

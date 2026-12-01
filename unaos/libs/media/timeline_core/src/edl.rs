@@ -1503,7 +1503,7 @@ fn relabel(text: &str, fcm: &str, mut f: impl FnMut(&str, usize) -> Result<Strin
             out.push_str(fcm);
             continue;
         }
-        if t.starts_with("TITLE:") {
+        if t.starts_with("TITLE:") || t.starts_with(SNAPSHOT_LINE) { // STRIASNAPSHOTEDL (SR9918): a kept version's line is its own text, never relabelled (file tail)
             out.push_str(l);
             continue;
         }
@@ -2563,3 +2563,55 @@ fn name_line(c: &Clip) -> String {
 // transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
 
 // fold: `kind_code` is STRIAHISTORYNAMES' (SR9106, same body), kept ONCE and made pub for this block.
+
+// ---- STRIASNAPSHOTEDL (LEDGER SR9918): the `* UNA SNAPSHOT` lines (named tail block) ----
+// The editor's kept versions (`EditorState::snapshots_kept`) ride the document: after THE writer's own text, each version's
+// own `write(t, "snapshot")` text, every non-empty line prefixed `* UNA SNAPSHOT "<name>" `, oldest first. Reading
+// collects each name's lines and hands the body to THE parser. `parse` skips the lines (every `* UNA` arm matches its own
+// prefix) and `relabel` leaves them (a drop-frame document never rewrites a version's own timecodes). `write` never emits
+// the prefix itself (every comment it writes starts with its own word), so a version's body never holds a version.
+
+/// STRIASNAPSHOTEDL: the prefix of every line of a kept version carried in the document.
+pub const SNAPSHOT_LINE: &str = "* UNA SNAPSHOT ";
+
+/// STRIASNAPSHOTEDL: `write(tl, title)` followed by each kept version's own text (see the block comment); with nothing kept,
+/// `write`'s bytes.
+pub fn write_kept(tl: &Timeline, title: &str, kept: &[(String, Timeline)]) -> Result<String, EdlError> {
+    let mut s = write(tl, title)?;
+    for (name, t) in kept {
+        let q = quote(name);
+        for l in write(t, "snapshot")?.lines().filter(|l| !l.trim().is_empty()) {
+            s.push_str(SNAPSHOT_LINE);
+            s.push_str(&q);
+            s.push(' ');
+            s.push_str(l);
+            s.push('\n');
+        }
+    }
+    Ok(s)
+}
+
+/// STRIASNAPSHOTEDL: the kept versions a document carries, in file order, each body read by [`parse`]. A malformed quoted
+/// name, no text after it, or a name seen again after another version's lines is `Syntax` at that line; a body's own error
+/// passes through, its line counted inside that version's text.
+pub fn parse_kept(text: &str, fps_if_absent: u32) -> Result<Vec<(String, Timeline)>, EdlError> {
+    let mut groups: Vec<(String, String)> = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = i + 1;
+        let Some(r) = raw.trim().strip_prefix(SNAPSHOT_LINE) else { continue };
+        let bad = || EdlError::Syntax { line };
+        let (name, rest) = unquote_head(r).ok_or_else(bad)?;
+        let rest = rest.strip_prefix(' ').filter(|x| !x.trim().is_empty()).ok_or_else(bad)?;
+        if groups.last().is_some_and(|(n, _)| *n == name) {
+            if let Some((_, body)) = groups.last_mut() {
+                body.push_str(rest);
+                body.push('\n');
+            }
+        } else if groups.iter().any(|(n, _)| *n == name) {
+            return Err(bad());
+        } else {
+            groups.push((name, format!("{rest}\n")));
+        }
+    }
+    groups.into_iter().map(|(n, body)| parse(&body, fps_if_absent).map(|t| (n, t))).collect()
+}

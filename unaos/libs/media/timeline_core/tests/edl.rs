@@ -1268,3 +1268,48 @@ fn striamarksgoto_seek_no_commit() {
     assert_eq!(st.playhead, 15);
     println!("striamarksgoto: (5,15) goto-in 5, goto-out 15, +0 undo; out 50 -> 35; unset in MarkUnset");
 }
+
+// ---- STRIASNAPSHOTEDL (LEDGER SR9918): the kept versions ride the document (named tail block) ----
+
+/// Nothing kept writes `write`'s bytes; kept versions follow the document as `* UNA SNAPSHOT "<name>" ` lines that
+/// `parse` skips and `parse_kept` reads back in order (sixteen, the store's bound); `write` of a version never emits the
+/// prefix, and a version line that itself holds the prefix is carried inert inside that version; a bad quote and a name seen
+/// again after another version are `Syntax` at their line; a drop-frame document keeps a 25 fps version's own timecodes.
+/// Written, not run.
+#[test]
+fn striasnapshotedl_write_parse_kept() {
+    use timeline_core::edl::SNAPSHOT_LINE;
+    let main = cut();
+    let mut v = main.clone();
+    v.tracks[0].clips.pop();
+    v.validate().unwrap();
+    assert_eq!(edl::write_kept(&main, "CUT ONE", &[]).unwrap(), CUT, "nothing kept: write's bytes");
+    let kept: Vec<(String, Timeline)> = (0..16).map(|i| (format!("v {i}"), if i % 2 == 0 { v.clone() } else { main.clone() })).collect();
+    let text = edl::write_kept(&main, "CUT ONE", &kept).unwrap();
+    assert!(text.starts_with(CUT), "the document's own text first");
+    assert!(text[CUT.len()..].lines().all(|l| l.starts_with("* UNA SNAPSHOT \"v ")), "{text}");
+    assert_eq!(edl::parse(&text, 25).unwrap(), main, "parse skips the kept lines");
+    assert_eq!(edl::parse_kept(&text, 25).unwrap(), kept, "sixteen back, in order");
+    assert!(edl::parse_kept(CUT, 25).unwrap().is_empty(), "a plain document keeps none");
+    for (_, t) in &kept {
+        assert!(!edl::write(t, "snapshot").unwrap().lines().any(|l| l.trim().starts_with(SNAPSHOT_LINE)), "write never emits the prefix");
+    }
+    let one = edl::write_kept(&main, "T", &[("a".to_string(), v.clone())]).unwrap();
+    let nested = format!("{one}* UNA SNAPSHOT \"a\" * UNA SNAPSHOT \"b\" * UNA FPS 30\n");
+    assert_eq!(edl::parse_kept(&nested, 25).unwrap(), vec![("a".to_string(), v.clone())], "a nested line is inert inside its version");
+    let quote = format!("{one}* UNA SNAPSHOT \"x 001\n");
+    assert_eq!(edl::parse_kept(&quote, 25), Err(EdlError::Syntax { line: quote.lines().count() }));
+    let bare = format!("{one}* UNA SNAPSHOT \"a\"\n");
+    assert_eq!(edl::parse_kept(&bare, 25), Err(EdlError::Syntax { line: bare.lines().count() }), "no text after the name");
+    let two = edl::write_kept(&main, "T", &[("a".to_string(), v.clone()), ("b".to_string(), v.clone())]).unwrap();
+    let again = format!("{two}* UNA SNAPSHOT \"a\" * UNA FPS 25\n");
+    assert_eq!(edl::parse_kept(&again, 25), Err(EdlError::Syntax { line: again.lines().count() }), "a name seen again");
+    let mut long = Timeline::new(25);
+    long.add_source("L", 1500);
+    let lt = edl::write_kept(&main, "D", &[("long".to_string(), long.clone())]).unwrap();
+    assert!(lt.contains("* UNA SNAPSHOT \"long\" * UNA SOURCE L 00:01:00:00\n"), "{lt}");
+    let dropped = lt.replacen("FCM: NON-DROP FRAME\n* UNA FPS 25\n", "FCM: DROP FRAME\n* UNA FPS 30\n", 1);
+    assert!(edl::parse(&dropped, 25).is_ok(), "relabel leaves a version's 00:01:00:00 (a skipped drop label) alone");
+    assert_eq!(edl::parse_kept(&dropped, 25).unwrap()[0].1.sources[0].duration, 1500);
+    println!("striasnapshotedl: empty -> write's bytes; 16 versions round-trip; nested inert; bad quote / bare / repeat -> Syntax; drop-frame document opens");
+}
