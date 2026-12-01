@@ -9241,3 +9241,18 @@ fn striacommitresult_extend_locked_refuses() {
     assert_eq!(st.verb("extend-in"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
     assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
 }
+
+/// SR9200 through the gap words: `gap-close-tracks` closes V1's gap 10..15 (unlocked: B at 10, one step); with V1 locked
+/// it returns the refusal, timeline and undo depth unchanged.
+#[test]
+fn striacommitresult_gapclosetracks_locked_refuses() {
+    use timeline_core::editor::EditorState;
+    let tl = striacommitresult_gap();
+    let mut open = EditorState::new(tl.clone());
+    assert_eq!(open.verb("gap-close-tracks"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.timeline.tracks[0].clips[1].at, open.undo_depth()), (10, 1));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    assert_eq!(st.verb("gap-close-tracks"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+}

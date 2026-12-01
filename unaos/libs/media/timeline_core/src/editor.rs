@@ -10582,7 +10582,7 @@ impl EditorState {
         self.selection = self.selection.map(up);
         self.set = self.set.iter().map(|&p| up(p)).collect();
         self.transition = self.transition.map(up);
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(())
     }
     /// STRIATRACKDUP: the `track-dup` word of [`EditorState::verb`]; `None` for any other word.
@@ -10964,7 +10964,7 @@ impl EditorState {
     pub fn purge_unused(&mut self) -> Result<usize, EditError> {
         let tl = self.timeline.purge_unused()?;
         let n = self.timeline.sources.len() - tl.sources.len();
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(n)
     }
     /// STRIASOURCEPURGE: the `purge-unused` word of [`EditorState::verb`]; `None` for any other word.
@@ -11138,7 +11138,7 @@ impl EditorState {
     /// STRIAGAPCLOSETRACKS: every gap of every track closed (one commit).
     pub fn gap_close_tracks(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.close_gaps_tracks()?;
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(())
     }
     /// STRIAGAPCLOSETRACKS: `(gaps, tracks)`: the number of gaps on all tracks and of tracks with at least one gap.
@@ -11282,7 +11282,7 @@ impl EditorState {
         for pick in crate::picks_desc(&self.timeline, &self.set)? {
             tl = fill_step(&tl, pick, edge, partial)?; // STRIAFILLGAPPARTIAL (SR9498): the single-clip words pass their mode; STRIAFILLGAPSPARTIAL (SR9470)
         }
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(())
     }
 }
@@ -11361,7 +11361,7 @@ impl EditorState {
     /// STRIAGAPCLOSESYNC: every span empty on every track closed, sync kept (one commit).
     pub fn gap_close_sync(&mut self) -> Result<(), EditError> {
         let tl = self.timeline.close_common_gaps()?;
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round nine: the lock refusal is returned, not dropped
         Ok(())
     }
 }
