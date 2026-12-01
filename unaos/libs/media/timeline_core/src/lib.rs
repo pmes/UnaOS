@@ -7745,7 +7745,7 @@ impl Timeline {
             if tl.track_gaps(t).is_empty() {
                 continue;
             }
-            tl = tl.close_gaps(t)?;
+            tl = tl.close_all_gaps(t)?; // SR9837 (a): STRIAGAPCLOSEALL's close_gaps, renamed close_all_gaps by the fold (SR857 keeps close_gaps)
             closed = true;
         }
         if !closed {
