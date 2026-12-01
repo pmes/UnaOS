@@ -34463,7 +34463,7 @@ fn striaundostatusjump_refusals_unchanged() {
 }
 // ---- STRIAUNDOHISTRIPPLEDRAG (LEDGER SR9954): a roll / ripple / ripple-all trim drag names its undo entry (named tail block) ----
 
-/// Rule: on SR850's face (V1 clip 0's out handle at tick 10, clip 1 butted), the drag of that handle 3 ticks left names
+/// Rule: on SR850's face (V1 clip 0's out handle at tick 10, clip 1 butted with a 5-tick head handle for the roll), the drag of that handle 3 ticks left names
 /// its undo entry by the op it commits, in `Drag::finish_unnamed`'s order: under the roll tool `drag roll -3` (it read
 /// `drag trim out -3`), under the ripple-all tool with Shift `drag ripple-all out -3`, with Shift `drag ripple out -3`;
 /// with no tool and no Shift it keeps `drag trim out -3`. Alt (no snap) holds the delta at -3.
@@ -34475,7 +34475,11 @@ fn striaundohistrippledrag_face_trim_drags_name_their_step() {
         (None, bandy::MOD_SHIFT | bandy::MOD_ALT, "drag ripple out -3"),
         (None, bandy::MOD_ALT, "drag trim out -3"),
     ] {
-        let (mut face, _tl) = striarippletrim_face(0);
+        let (mut tl, src) = synth_fixture(); // fold3 r5: SR850's face (striarippletrim_face's V1) with a head handle on clip 1, so the roll's in edge has media
+        tl.tracks[0].clips[2] = Clip::new(SourceId(0), 38, 48, 20);
+        tl.tracks[0].clips[1] = Clip::new(SourceId(1), 5, 15, 10); // fold3 r5: B[5,15)@10, still butted at tick 10, 5 ticks of head handle (B[0,10) had none: `drag: negative time`)
+        let mut face = nlefaceexport_face(tl, src);
+        face.state.select(0, 0).unwrap();
         if let Some(t) = tool {
             assert!(face.verb(t), "{t}");
             face.last_error.take();
@@ -34486,7 +34490,7 @@ fn striaundohistrippledrag_face_trim_drags_name_their_step() {
         assert!(face.last_error.is_none(), "{want}: {:?}", face.last_error);
         assert_eq!(face.state.undo_depth(), 1, "{want}");
         assert!(face.verb("history"));
-        assert_eq!(face.last_error.take(), Some(format!("history: 1 {want}")));
+        assert_eq!(face.note.take(), Some(format!("history: 1 {want}"))); // fold3 r5: SR10051, the history line stands on the note alone
         println!("striaundohistrippledrag: {want}");
     }
 }
