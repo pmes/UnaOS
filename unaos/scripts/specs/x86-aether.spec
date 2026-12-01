@@ -36,3 +36,10 @@ FORBID :: AETHERPDF: .* -> (FAIL|SKIP) ::
 # --- SR109 restated: the drive's verdict (M3 + the chrome) -------------------------------------------------------
 REQUIRE :: AETHERAPP: image=/apps/AETHER\.ELF window=elf .* tab=1 url=1 back=1 find=[1-9]\d* -> PASS ::
 FORBID :: AETHERAPP: .* -> (FAIL|SKIP) ::
+
+# --- KERNELRADIUSTWIN (LEDGER SR9679): the kernel painter's elliptical corner -------------------------------------
+# AETHER.ELF paints `border-radius: 40px / 10px` on a 120x80 box at start (user-aether main.rs `radius_witness`) through
+# layout_core::boxpaint, the host's painter. The three numbers are layout_core tests/radius_calc.rs
+# `kernel_radius_twin_witness_box`'s: a 40px circle gives row0_x=31 col0_y=31 covered=8340, the old square road 0 0 9600.
+REQUIRE :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+FORBID :: AETHER: radius -> FAIL
