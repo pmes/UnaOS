@@ -788,3 +788,10 @@ fn frame_order(css: Vec<layout_core::anim::TimedEvent<NodeId>>, done: &[u64], ca
     all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
     all.into_iter().map(|(_, _, id, e, ty)| (e, id, ty)).collect()
 }
+
+// ---- AETHERANIMPERDOCUMENT (LEDGER SR1237): the queued cancels follow the engine running script (named tail block) ----
+
+/// AETHERANIMPERDOCUMENT (SR1237): exchanges [`CANCELED`] with the realm's parked copy (`js::realm_swap`).
+pub(super) fn realm_swap(r: &mut super::Realm) {
+    super::swap_ref(&CANCELED, &mut r.anim_canceled);
+}

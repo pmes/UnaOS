@@ -1184,6 +1184,7 @@ struct Realm {
     ranges: Vec<range::Live>,
     iters: Vec<traversal::Iter>,
     mutation_state: crate::dom::mutation::State, // AETHERJSREALMSTORESREST (SR1214): the rest of the stores, one line per store file
+    anim: crate::css::anim::RealmStores, anim_canceled: Vec<(u64, f64)>, // AETHERANIMPERDOCUMENT (SR1237): the CSS / Web Animations timeline stores and the queued cancels, per engine
     ce_registry: crate::dom::custom::Registry,
     net: net::NetState,
     parser: Option<Box<loader::ParserCtx>>, scripts: HashMap<usize, loader::ScriptRec>, opened: HashMap<usize, String>, external_async_running: u32, parsed_upto: usize,
@@ -1214,6 +1215,7 @@ fn realm_swap(r: &mut Realm) {
     range::realm_swap(r);
     traversal::realm_swap(r);
     crate::dom::mutation::realm_swap(&mut r.mutation_state);
+    crate::css::anim::realm_swap(&mut r.anim); animations::realm_swap(r); // AETHERANIMPERDOCUMENT (SR1237)
     crate::dom::custom::realm_swap(&mut r.ce_registry);
     net::realm_swap(r);
     loader::realm_swap(r);
