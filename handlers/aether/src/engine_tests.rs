@@ -26778,12 +26778,12 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value + ',' + document.getElementById('t').valueAsNumber"), "13:45,49500000");
     }
 
-    /// (31) Color value sanitization: a value that is not a valid simple colour becomes #000000 (HTML §4.10.5.1.15; Chromium
-    /// `ColorInputType::SanitizeValue`). Chromium: "#ff0000,#000000,#000000". AETHERINPUTTYPINGFACTS (SR1279) (was "red" -> #ff0000).
+    /// (31) Color value: a valid simple colour lowercases, none is #000000, a named colour serializes as its simple colour.
+    /// Chromium 158: #ff0000,#000000,#ff0000 (measured by SR1285; the audit's #000000 was wrong)
     #[test]
     fn audit_forms_color_normalization() {
         let mut e = audit_js_page("", r##"<input id="a" type="color" value="#FF0000"><input id="b" type="color"><input id="c" type="color" value="red">"##, "");
-        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).value; }).join(',')"), "#ff0000,#000000,#000000");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).value; }).join(',')"), "#ff0000,#000000,#ff0000");
     }
 
     /// (33) A password field paints masking discs, not the text: its ink differs from a text field holding the same
@@ -28979,12 +28979,12 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ':' + document.getElementById('a').validity.tooLong"), "abc:true");
     }
 
-    /// Color sanitization: "#ABCDEF" lowercases, "red" / "blue" (not simple colours) are #000000.
+    /// Color value: "#ABCDEF" lowercases; a named colour ("red", "blue") serializes as its simple colour. Chromium 158 (measured by SR1285).
     #[test]
     fn input_typing_color_sanitize() {
         let mut e = audit_js_page("", r##"<input id="a" type="color" value="#ABCDEF"><input id="b" type="color" value="red">"##, "");
-        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ':' + document.getElementById('b').value"), "#abcdef:#000000");
-        assert_eq!(audit_js_probe(&mut e, "(document.getElementById('b').value = 'blue', document.getElementById('b').value) + ':' + (document.getElementById('b').value = '#00FF00', document.getElementById('b').value)"), "#000000:#00ff00");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ':' + document.getElementById('b').value"), "#abcdef:#ff0000");
+        assert_eq!(audit_js_probe(&mut e, "(document.getElementById('b').value = 'blue', document.getElementById('b').value) + ':' + (document.getElementById('b').value = '#00FF00', document.getElementById('b').value)"), "#0000ff:#00ff00");
     }
 
     /// Same-name radios in two forms stay independent; form-less same-name radios are one group.

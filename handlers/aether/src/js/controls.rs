@@ -387,6 +387,18 @@ fn valid_email(s: &str) -> bool {
     lok && dok
 }
 
+/// A CSS `<color>` (css_core) serialized as a valid lowercase simple color (alpha dropped).
+fn css_color_hex(v: &str) -> Option<String> {
+    let cv = css_core::parser::parse_component_values(trim_ws(v));
+    match css_core::color::parse_color(&cv)? {
+        css_core::color::Color::Rgba(c) => {
+            let b = |x: f64| x.round().clamp(0.0, 255.0) as u8;
+            Some(format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b)))
+        }
+        _ => None,
+    }
+}
+
 fn is_simple_color(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|c| c.is_ascii_hexdigit())
 }
@@ -478,7 +490,7 @@ fn sanitize(el: usize, ty: &str, v: &str) -> String {
             if is_simple_color(v) {
                 v.to_ascii_lowercase()
             } else {
-                "#000000".into() // AETHERINPUTTYPINGFACTS (SR1279): a value that is not a valid simple colour is #000000 (HTML §4.10.5.1.15; Chromium ColorInputType::SanitizeValue)
+                css_color_hex(v).unwrap_or_else(|| "#000000".into())
             }
         }
         "date" => if parse_date(v).is_some() { v.to_string() } else { String::new() },
