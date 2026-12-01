@@ -500,6 +500,7 @@ pub enum EditError {
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
     OffGrid, // STRIARATEOFFGRIDTEXT (SR9848): a cut, follow or fill that would split a source frame of a speed-changed clip
     FreezeBase, // STRIAFREEZETBTEXT (SR9864): a freeze / freeze-all on a timeline whose time base is not 1/fps (no whole-frame hold)
+    DurationStep, // STRIACLIPDURSTEPRIPPLE (SR9878): a word after `duration-` / `duration+` that is not `ripple`
 }
 
 impl core::fmt::Display for EditError {
@@ -576,6 +577,7 @@ impl core::fmt::Display for EditError {
             EditError::OneTrack => "every selected clip is on one track",
             EditError::OffGrid => "the cut would split a source frame of a speed-changed clip; move it by a frame or change the speed", // STRIARATEOFFGRIDTEXT (SR9848)
             EditError::FreezeBase => "a freeze needs a whole-frame time base (1/fps), and this timeline's is not one", // STRIAFREEZETBTEXT (SR9864)
+            EditError::DurationStep => "a duration step is duration- or duration+, alone or with ripple", // STRIACLIPDURSTEPRIPPLE (SR9878)
         })
     }
 }

@@ -28816,3 +28816,57 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIACLIPDURSTEPRIPPLE (LEDGER SR9878): the ripple form of the duration steps on the face (named tail block) ----
+
+/// With B[0,10)@10 selected, `duration+ ripple` through the face's duration word is one commit: the note names 11 and A
+/// at 25 follows to 26; `duration- ripple` puts it back; `duration+ x` is refused by name on the message row, unchanged.
+#[test]
+fn striaclipdurstepripple_face_ripple_step() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("duration+ ripple"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")));
+    assert_eq!(face.state.undo_depth(), d0 + 1, "one commit");
+    assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+    assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+    assert!(face.verb("duration- ripple"));
+    assert_eq!(face.state.timeline, tl0, "back");
+    let before = face.state.timeline.clone();
+    assert!(face.verb("duration+ x"));
+    assert_eq!(face.last_error.take(), Some(format!("duration+: {}", EditError::DurationStep)));
+    assert_eq!(face.state.timeline, before, "refused, unchanged");
+    println!("striaclipdurstepripple: face duration+ ripple -> A at 26");
+}
+// ---- STRIACLIPDURSTEPRIPPLEBUTTONS (LEDGER SR9897): the ripple step buttons' words on the face (named tail block) ----
+
+/// `duration-ripple` / `duration+ripple` are VERBS words side by side before `help` (still last); with B[0,10)@10 selected
+/// `duration+ripple` is `duration+ ripple`: one commit, the note names 11 and A at 25 follows to 26; `duration-ripple` puts
+/// it back; with nothing selected the word is refused by name on the message row, unchanged.
+#[test]
+fn striaclipdurstepripplebuttons_face_button_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let i = VERBS.iter().position(|v| *v == "duration-ripple").expect("duration-ripple in VERBS");
+    assert_eq!(VERBS[i + 1], "duration+ripple");
+    assert!(VERBS.iter().position(|v| *v == "help").is_some_and(|h| i + 1 < h), "before help");
+    assert_eq!(VERBS.last(), Some(&"help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("duration+ripple"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")));
+    assert_eq!(face.state.undo_depth(), d0 + 1, "one commit");
+    assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+    assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+    assert!(face.verb("duration-ripple"));
+    assert_eq!(face.state.timeline, tl0, "back");
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("duration+ripple"));
+    assert_eq!(face.last_error.take(), Some(format!("duration+: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl0, "refused, unchanged");
+    println!("striaclipdurstepripplebuttons: face duration+ripple -> A at 26");
+}
