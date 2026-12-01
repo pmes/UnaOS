@@ -29233,3 +29233,75 @@ fn striaexportpresetopts_reopened_document_runs_the_knob() {
     let _ = std::fs::remove_dir_all(&a);
     println!("striaexportpresetopts: reopened run, {} bytes", bytes.len());
 }
+
+// ---- STRIAEXPORTPRESETUSER (LEDGER SR9891): the operator's export preset rows on the face (named tail block) ----
+// Written, not run (code-only arc).
+
+#[test]
+fn striaexportpresetuser_face_picks_and_cycles() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src).with_export_presets("tiny: h264 + aac:48 crf=40 scale=1/4");
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.preset_table().iter().map(|p| p.name).collect::<Vec<_>>(), ["web", "archive", "proxy", "tiny"]);
+    for want in ["web", "archive", "proxy", "tiny"] {
+        assert!(face.verb("preset"));
+        assert_eq!(face.export_preset().map(|p| p.name), Some(want));
+    }
+    assert_eq!(face.message_text(), Some("preset tiny: h264 + aac:48 crf=40 scale=1/4".to_string()));
+    assert!(face.verb("preset"));
+    assert_eq!(face.export_preset(), None, "the cycle ends at none after the operator's rows");
+    assert!(face.verb("preset tiny"));
+    assert_eq!(face.export_preset().map(|p| p.words()), Some("tiny: h264 + aac:48 crf=40 scale=1/4".to_string()));
+    assert!(face.verb("preset gif"));
+    assert_eq!(face.last_error.take(), Some("preset: unknown preset gif (web|archive|proxy|tiny)".to_string()));
+    assert!(face.verb("preset web tiny"));
+    assert_eq!(face.last_error.take(), Some("preset: usage: preset [none|web|archive|proxy|tiny]".to_string()));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false), "view only");
+    println!("striaexportpresetuser: preset steps web, archive, proxy, tiny, none");
+}
+
+#[test]
+fn striaexportpresetuser_export_takes_user_row() {
+    use stria::nle_export::{Container, PresetOpts, audio_named, export_as_with, scaled, video_named_with};
+    let (named, direct) = (nlefaceexport_dir("user-tiny"), nlefaceexport_dir("user-tiny-direct"));
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src).with_export_presets("tiny: h264 + aac:48 crf=40 scale=1/4");
+    assert!(face.verb(&format!("export {} --preset tiny", named.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the result line");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:48 in "), "{line}");
+    let p = *face.preset_table().iter().find(|p| p.name == "tiny").unwrap();
+    let (tl, src) = synth_fixture();
+    std::fs::create_dir_all(&direct).unwrap();
+    let enc = scaled(video_named_with(p.video, tl.tb, p.opts()).unwrap(), 4);
+    export_as_with(&tl, 0..tl.end(), &src, &direct, enc, audio_named(p.audio).unwrap(), Container::Mp4, &mut |_, _| Ok(())).unwrap();
+    assert_eq!(std::fs::read(named.join("movie.mp4")).unwrap(), std::fs::read(direct.join("movie.mp4")).unwrap(), "the operator's row is the table's encoder at a quarter size, byte-exact");
+    println!("striaexportpresetuser: tiny {line}");
+}
+
+#[test]
+fn striaexportpresetuser_refused_text_keeps_builtins() {
+    use timeline_core::export_presets::{USER_PRESET_BUILTIN, user_preset_refusal};
+    let (tl, src) = synth_fixture();
+    let face = nlefaceexport_face(tl.clone(), src).with_export_presets("ok: png + wav; web: h264 + aac");
+    assert_eq!(face.last_error, Some(user_preset_refusal("web: h264 + aac", USER_PRESET_BUILTIN)));
+    assert_eq!(face.preset_table().len(), 3, "a refused text keeps the built-in table whole");
+    let face = nlefaceexport_face(tl.clone(), synth_fixture().1).with_export_presets("a: gif + wav");
+    assert_eq!(face.last_error, Some(user_preset_refusal("a: gif + wav", "has an unknown format gif (h264|png|i420|y4m|raw)")));
+    let face = nlefaceexport_face(tl.clone(), synth_fixture().1).with_export_presets("a: h264 + ogg");
+    assert_eq!(face.last_error, Some(user_preset_refusal("a: h264 + ogg", "has an unknown audio ogg (wav|aac|mp4|none)")));
+    assert_eq!(face.preset_table().len(), 3);
+    let face = nlefaceexport_face(tl, synth_fixture().1).with_export_presets(" ;\n");
+    assert_eq!((face.last_error.clone(), face.preset_table().len()), (None, 3), "blank text: nothing said, the built-ins");
+}
+
+#[test]
+fn striaexportpresetuser_unknown_names_every_row() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src).with_export_presets("tiny: h264 + aac:48 crf=40 scale=1/4\nlossless: png + wav");
+    assert!(face.verb(&format!("export {} --preset gif", nlefaceexport_dir("user-gif").display())));
+    assert_eq!(face.last_error.take().as_deref().map(|l| l.contains("unknown preset gif (web|archive|proxy|tiny|lossless)")), Some(true));
+    assert!(face.verb(&format!("export {} --preset", nlefaceexport_dir("user-none").display())));
+    assert_eq!(face.last_error.take().as_deref().map(|l| l.contains("--preset needs one of web|archive|proxy|tiny|lossless")), Some(true));
+}

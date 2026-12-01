@@ -9209,3 +9209,67 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIAEXPORTPRESETUSER (LEDGER SR9891): the operator's preset rows through THE lookup (named tail block) ----
+// Written, not run (code-only arc).
+
+/// A listed line pastes back as a row: each built-in's `words()` under a new name parses to the same knobs.
+#[test]
+fn striaexportpresetuser_words_round_trip() {
+    use timeline_core::export_presets::{PRESETS, parse_user_presets};
+    for p in &PRESETS {
+        let line: &'static str = Box::leak(p.words().replacen(p.name, "mine", 1).into_boxed_str());
+        let rows = parse_user_presets(line, &PRESETS).unwrap_or_else(|e| panic!("{line}: {e}"));
+        assert_eq!(rows.len(), 1, "{line}");
+        assert_eq!(rows[0], timeline_core::export_presets::ExportPreset { name: "mine", ..*p }, "{line}");
+        assert_eq!(rows[0].words(), line);
+    }
+    let rows = parse_user_presets("tiny: h264 + aac:48 crf=40 scale=1/4;\n  ; lossless: png + wav\n", &PRESETS).unwrap();
+    assert_eq!(rows.iter().map(|p| p.words()).collect::<Vec<_>>(), ["tiny: h264 + aac:48 crf=40 scale=1/4", "lossless: png + wav"]);
+    assert_eq!((rows[0].qp, rows[0].scale, rows[1].scale), (PRESETS[0].qp, 4, 1));
+    assert_eq!(parse_user_presets("", &PRESETS), Ok(Vec::new()));
+    assert_eq!(parse_user_presets(" ;\n", &PRESETS), Ok(Vec::new()));
+}
+
+/// Every refusal names its row and the form, one const each.
+#[test]
+fn striaexportpresetuser_refusals_by_name() {
+    use timeline_core::export_presets::*;
+    let refused = |text: &'static str, row: &str, why: &str| {
+        assert_eq!(parse_user_presets(text, &PRESETS), Err(user_preset_refusal(row, why)), "{text}");
+    };
+    refused("tiny h264 + aac", "tiny h264 + aac", USER_PRESET_NO_NAME);
+    refused(": h264 + aac", ": h264 + aac", USER_PRESET_NO_NAME);
+    refused("my,tiny: h264 + aac", "my,tiny: h264 + aac", USER_PRESET_BAD_NAME);
+    refused("none: h264 + aac", "none: h264 + aac", USER_PRESET_NONE);
+    refused("web: h264 + aac", "web: h264 + aac", USER_PRESET_BUILTIN);
+    refused("a: png + wav; a: h264 + aac", "a: h264 + aac", USER_PRESET_TWICE);
+    refused("a: h264 aac", "a: h264 aac", USER_PRESET_NO_PLUS);
+    refused("a: h264 +", "a: h264 +", USER_PRESET_NO_PLUS);
+    refused("a: h264 + aac qp=20", "a: h264 + aac qp=20", USER_PRESET_KNOB);
+    refused("a: h264 + aac crf", "a: h264 + aac crf", USER_PRESET_KNOB);
+    refused("a: h264 + aac crf=20 crf=21", "a: h264 + aac crf=20 crf=21", USER_PRESET_KNOB_TWICE);
+    refused("a: h264 + aac aq=-1", "a: h264 + aac aq=-1", USER_PRESET_VALUE);
+    refused("a: h264 + aac scenecut=256", "a: h264 + aac scenecut=256", USER_PRESET_VALUE);
+    refused("a: h264 + aac crf=52", "a: h264 + aac crf=52", USER_PRESET_CRF);
+    refused("a: h264 + aac scale=2", "a: h264 + aac scale=2", USER_PRESET_SCALE);
+    refused("a: h264 + aac scale=1/0", "a: h264 + aac scale=1/0", USER_PRESET_SCALE);
+    assert!(user_preset_refusal("r", USER_PRESET_CRF).starts_with("export presets: row `r` has a crf above 51 (form <name>: "));
+}
+
+/// THE lookup takes its table; the built-in readers are it over `PRESETS`, unchanged.
+#[test]
+fn striaexportpresetuser_lookup_in_table() {
+    use timeline_core::export_presets::{PRESETS, parse_user_presets, preset_in, preset_named, preset_words, preset_words_in};
+    assert_eq!(preset_words(), "web|archive|proxy");
+    assert_eq!(preset_words_in(&PRESETS), preset_words());
+    for p in &PRESETS {
+        assert_eq!(preset_in(&PRESETS, p.name), preset_named(p.name));
+    }
+    let rows = parse_user_presets("tiny: h264 + aac:48 crf=40 scale=1/4", &PRESETS).unwrap();
+    let table: &'static [timeline_core::export_presets::ExportPreset] = Vec::leak(PRESETS.iter().copied().chain(rows).collect());
+    assert_eq!(preset_words_in(table), "web|archive|proxy|tiny");
+    assert_eq!(preset_in(table, "tiny").map(|p| (p.crf, p.scale)), Some((Some(40), 4)));
+    assert_eq!(preset_in(table, "web"), preset_named("web"));
+    assert_eq!(preset_named("tiny"), None, "the built-in lookup never sees an operator row");
+}

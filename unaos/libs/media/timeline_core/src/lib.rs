@@ -4417,7 +4417,6 @@ mod striafreezethree_tests {
 /// re-exports every name) and the kernel's `nle export --preset` (`video/export.rs`) read the same rows.
 pub mod export_presets {
     use alloc::string::String;
-    use alloc::vec::Vec;
 
     /// One export preset: a video word (the host's `VIDEO_NAMES`), an audio word (the host's `audio_named`), the H.264
     /// knobs it sets and the frame's divisor.
@@ -4454,12 +4453,12 @@ pub mod export_presets {
 
     /// The preset named `word`; None for any other word.
     pub fn preset_named(word: &str) -> Option<&'static ExportPreset> {
-        PRESETS.iter().find(|p| p.name == word)
+        preset_in(&PRESETS, word) // STRIAEXPORTPRESETUSER (SR9891): THE lookup over the built-in table (file tail)
     }
 
     /// The preset names as the usages and refusals spell them: `web|archive|proxy`.
     pub fn preset_words() -> String {
-        PRESETS.iter().map(|p| p.name).collect::<Vec<_>>().join("|")
+        preset_words_in(&PRESETS) // STRIAEXPORTPRESETUSER (SR9891): the names of the built-in table (file tail)
     }
 
     /// The coded size of a `w x h` frame divided by `div`: each side divided, rounded down to even (4:2:0), at least 2.
@@ -4485,6 +4484,7 @@ pub mod export_presets {
             }
         }
     }
+    pub use super::export_presets_user::*; // STRIAEXPORTPRESETUSER (SR9891): the table-taking lookup and the operator rows' parser (file tail)
 }
 
 // ---- STRIAXFORMKEYS (LEDGER SR9049): per-clip placement keyframes, linear between points through the one clamp (named tail block) ----
@@ -8078,5 +8078,129 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+
+// ---- STRIAEXPORTPRESETUSER (LEDGER SR9891): the operator's preset rows through THE lookup (named tail block) ----
+// NLE-EXPORT-PRESET-USER (owed by SR871 .. SR9021: the operator's own presets, not document state). THE lookup takes its
+// table ([`preset_in`], [`preset_words_in`]; `export_presets::preset_named` / `preset_words` read the built-in
+// `export_presets::PRESETS` through them, byte-identical), and ONE parser ([`parse_user_presets`]) reads the operator's
+// rows back in the form `ExportPreset::words` prints ([`USER_PRESET_FORM`]), so a listed line pastes back as a row. The
+// video and audio words are kept as words: the host's tables judge them. qp is not a knob of the form (`words` prints
+// none): a row takes the built-in table's. No store row exists yet (owed NLE-EXPORT-PRESET-USER-STORE): the host face takes
+// the text at open (`stria::nle_face::Face::with_export_presets`). Re-exported by `export_presets` (one `pub use` line).
+pub mod export_presets_user {
+    use super::export_presets::{ExportPreset, PRESETS};
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    /// The one row form, the inverse of `ExportPreset::words`.
+    pub const USER_PRESET_FORM: &str = "<name>: <video> + <audio>[ crf=N][ aq=N][ scenecut=N][ scale=1/N]";
+    /// A row with no `<name>: ` before its words.
+    pub const USER_PRESET_NO_NAME: &str = "has no `<name>: ` before its words";
+    /// A name holding whitespace or a separator.
+    pub const USER_PRESET_BAD_NAME: &str = "names a preset with whitespace, `:`, `,` or `;` in it";
+    /// The `preset` word's own `none`.
+    pub const USER_PRESET_NONE: &str = "names `none`, the preset word's no-preset";
+    /// A built-in name (`web`, `archive`, `proxy`).
+    pub const USER_PRESET_BUILTIN: &str = "names a built-in preset";
+    /// A name an earlier row took.
+    pub const USER_PRESET_TWICE: &str = "names a preset an earlier row named";
+    /// No `<video> + <audio>` after the name.
+    pub const USER_PRESET_NO_PLUS: &str = "has no `<video> + <audio>` after its name";
+    /// A knob word outside the form.
+    pub const USER_PRESET_KNOB: &str = "has a knob other than crf=N, aq=N, scenecut=N, scale=1/N";
+    /// The same knob given twice in one row.
+    pub const USER_PRESET_KNOB_TWICE: &str = "names one knob twice";
+    /// A knob value that is not a number 0..=255.
+    pub const USER_PRESET_VALUE: &str = "has a knob value that is not a number 0..=255";
+    /// A crf above the encoder's 51.
+    pub const USER_PRESET_CRF: &str = "has a crf above 51";
+    /// A scale that is not `1/N`, N 1..=255.
+    pub const USER_PRESET_SCALE: &str = "has a scale that is not 1/N with N 1..=255";
+
+    /// The preset named `word` in `table`; None for any other word. THE lookup (`preset_named` is it over the built-ins).
+    pub fn preset_in(table: &'static [ExportPreset], word: &str) -> Option<&'static ExportPreset> {
+        table.iter().find(|p| p.name == word)
+    }
+
+    /// The names of `table` as the usages and refusals spell them, `|`-joined.
+    pub fn preset_words_in(table: &[ExportPreset]) -> String {
+        table.iter().map(|p| p.name).collect::<Vec<_>>().join("|")
+    }
+
+    /// The rows of an operator's text: split on a newline or `;`, each trimmed, blank rows skipped (the parser's and the
+    /// host's one split).
+    pub fn user_preset_rows(text: &str) -> impl Iterator<Item = &str> {
+        text.split(['\n', ';']).map(str::trim).filter(|r| !r.is_empty())
+    }
+
+    /// The one refusal line: `export presets: row `<row>` <why> (form <USER_PRESET_FORM>)`.
+    pub fn user_preset_refusal(row: &str, why: &str) -> String {
+        alloc::format!("export presets: row `{row}` {why} (form {USER_PRESET_FORM})")
+    }
+
+    /// One knob value 0..=255.
+    fn knob_value(v: &str) -> Option<u8> {
+        if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        v.parse::<u8>().ok()
+    }
+
+    /// The operator's rows of `text` as table rows, in order (qp the built-in table's, scale 1 unless given), each name
+    /// not in `builtin` and not `none`. The first refused row refuses the whole text through [`user_preset_refusal`],
+    /// naming the row and why. An empty text is no rows.
+    pub fn parse_user_presets(text: &'static str, builtin: &[ExportPreset]) -> Result<Vec<ExportPreset>, String> {
+        let mut out: Vec<ExportPreset> = Vec::new();
+        for row in user_preset_rows(text) {
+            let refuse = |why: &str| Err(user_preset_refusal(row, why));
+            let Some((name, rest)) = row.split_once(": ") else { return refuse(USER_PRESET_NO_NAME) };
+            if name.is_empty() {
+                return refuse(USER_PRESET_NO_NAME);
+            }
+            if name.chars().any(|c| c.is_whitespace() || c == ':' || c == ',' || c == ';') {
+                return refuse(USER_PRESET_BAD_NAME);
+            }
+            if name == "none" {
+                return refuse(USER_PRESET_NONE);
+            }
+            if builtin.iter().any(|p| p.name == name) {
+                return refuse(USER_PRESET_BUILTIN);
+            }
+            if out.iter().any(|p| p.name == name) {
+                return refuse(USER_PRESET_TWICE);
+            }
+            let mut words = rest.split_whitespace();
+            let (Some(video), Some("+"), Some(audio)) = (words.next(), words.next(), words.next()) else { return refuse(USER_PRESET_NO_PLUS) };
+            let mut p = ExportPreset { name, video, audio, qp: PRESETS[0].qp, crf: None, scenecut: None, aq: None, scale: 1 };
+            let mut seen: Vec<&str> = Vec::new();
+            for knob in words {
+                let Some((k, v)) = knob.split_once('=') else { return refuse(USER_PRESET_KNOB) };
+                if !["crf", "aq", "scenecut", "scale"].contains(&k) {
+                    return refuse(USER_PRESET_KNOB);
+                }
+                if seen.contains(&k) {
+                    return refuse(USER_PRESET_KNOB_TWICE);
+                }
+                seen.push(k);
+                if k == "scale" {
+                    match v.strip_prefix("1/").and_then(knob_value) {
+                        Some(n) if n >= 1 => p.scale = n,
+                        _ => return refuse(USER_PRESET_SCALE),
+                    }
+                    continue;
+                }
+                let Some(n) = knob_value(v) else { return refuse(USER_PRESET_VALUE) };
+                match k {
+                    "crf" if n > 51 => return refuse(USER_PRESET_CRF),
+                    "crf" => p.crf = Some(n),
+                    "aq" => p.aq = Some(n),
+                    _ => p.scenecut = Some(n),
+                }
+            }
+            out.push(p);
+        }
+        Ok(out)
     }
 }
