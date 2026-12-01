@@ -23874,14 +23874,12 @@ hello!</pre>
         e
     }
 
-    /// SR1255 (7a) KNOWN DEFECT: `object-fit: contain`, a red square in 200x100. Browser: the side bars empty (white at x 10).
-    /// Today: red (stretched to fill). Cause: the `<img>` painter blits the decoded image over the whole box
-    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
-    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// SR1255 (7a), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `object-fit: contain`, a red square in 200x100: the side
+    /// bars are empty (white at x 10), as in the browser (the img painter fits through `paint_img_object_fit`).
     #[test]
-    fn audit_css_object_fit_contain_known_defect() {
+    fn audit_css_object_fit_contain() {
         let e = audit_css_fit_engine("object-fit:contain");
-        assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "today: stretched (browser: white)");
+        assert_eq!(imgalt_px(&e, 10, 50), (255, 255, 255), "browser: white");
     }
 
     /// SR1255 (7b): `object-fit: cover` fills the box.
@@ -23891,15 +23889,13 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "browser: the image reaches the side");
     }
 
-    /// SR1255 (7c) KNOWN DEFECT: `object-fit: contain; object-position: left`. Browser: red at x 10, white at x 190. Today: red at
-    /// both (stretched). Cause: the `<img>` painter blits the decoded image over the whole box
-    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
-    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// SR1255 (7c), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `object-fit: contain; object-position: left`: red at
+    /// x 10, white at x 190, as in the browser.
     #[test]
-    fn audit_css_object_position_known_defect() {
+    fn audit_css_object_position() {
         let e = audit_css_fit_engine("object-fit:contain;object-position:left");
         assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0));
-        assert_eq!(imgalt_px(&e, 190, 50), (255, 0, 0), "today: stretched (browser: white)");
+        assert_eq!(imgalt_px(&e, 190, 50), (255, 255, 255), "browser: white");
     }
 
     /// SR1255 (8): `aspect-ratio: 16/9` with a width gives the height.
@@ -24293,19 +24289,17 @@ hello!</pre>
         assert!(r.2 > 200 && r.0 < 60, "right {r:?}");
     }
 
-    /// SR1255 (24b) KNOWN DEFECT: `linear-gradient(green, green) 0 0 / 50% 100% no-repeat, blue`. Browser: green on the left half,
-    /// blue on the right. Today: green on both. Cause: a gradient layer is painted over the whole box
-    /// (`effects::paint_gradient(g, box_sx, box_sy, bw, bh, ..)`, handlers/aether/src/render/mod.rs:2747) without its layer's
-    /// `background-size` / `-position` / `-repeat`, which only the url-image layer resolves (`resolve_bg_geometry`, :2754).
-    /// Owed AETHER-PAINT-GRADIENT-LAYER-GEOMETRY.
+    /// SR1255 (24b), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `linear-gradient(green, green) 0 0 / 50% 100%
+    /// no-repeat, blue`: green on the left half, blue on the right, as in the browser (the gradient layer goes through
+    /// `resolve_bg_geometry` in `paint_gradient_layer`).
     #[test]
-    fn audit_css_multiple_backgrounds_known_defect() {
+    fn audit_css_multiple_backgrounds() {
         let e = audit_css_engine(
             "#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 50% 100% no-repeat, rgb(0, 0, 255) }",
             r#"<div id="g"></div>"#,
         );
         assert_eq!(imgalt_px(&e, 50, 10), (0, 255, 0), "the top layer");
-        assert_eq!(imgalt_px(&e, 150, 10), (0, 255, 0), "today: the layer fills the box (browser: blue)");
+        assert_eq!(imgalt_px(&e, 150, 10), (0, 0, 255), "browser: blue");
     }
 
     /// SR1255 (24c): `background-size: cover` stretches a small image over the whole box.
@@ -25801,6 +25795,1287 @@ hello!</pre>
     fn layout_grid_properties_without_grid_unmoved() {
         let r = layout_grid_rects("#g { grid-template-columns: 100px 100px; grid-auto-flow: column } #g div { height: 20px; grid-column: 2 }", LAYOUT_GRID_ABCD, &["a", "b"]);
         assert_eq!(r, vec![(0.0, 0.0, 400.0, 20.0), (0.0, 20.0, 400.0, 20.0)]);
+    }
+
+    // ---- AETHERAUDITFORMSPATTERNS (LEDGER SR1272): everyday form patterns probed against Chromium's answers (named tail block) ----
+
+    /// AETHERAUDITFORMSPATTERNS (SR1272): focus `#id` by a click at its centre (`click_id`), then type `s` as one `Text` event.
+    fn audit_forms_type(e: &mut crate::AetherEngine, id: &str, s: &str) {
+        click_id(e, id);
+        e.handle_event(crate::api::events::Event::Text(s.to_string()));
+    }
+
+    /// AETHERAUDITFORMSPATTERNS (SR1272): the staged navigation (`take_pending_nav`, what the shell would load) as
+    /// `<Method> <url> <content type|-> <body|->`, or `none`. The shell's actual send is not covered.
+    fn audit_forms_nav(e: &mut crate::AetherEngine) -> String {
+        match e.take_pending_nav() {
+            None => "none".to_string(),
+            Some(od) => format!("{:?} {} {} {}", od.method, od.url, od.content_type.as_deref().unwrap_or("-"), od.body.as_deref().unwrap_or("-")),
+        }
+    }
+
+    /// AETHERAUDITFORMSPATTERNS (SR1272): press each key in turn; after each, `document.activeElement.id` (comma-joined).
+    fn audit_forms_focus_walk(e: &mut crate::AetherEngine, keys: &[&str]) -> String {
+        let mut out = Vec::new();
+        for k in keys {
+            key(e, k);
+            out.push(audit_js_probe(e, "document.activeElement && document.activeElement.id"));
+        }
+        out.join(",")
+    }
+
+    // -- text input basics --
+
+    /// (1) Typing into a focused text input sets its value. Chromium: "abc".
+    #[test]
+    fn audit_forms_typing_sets_value() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "abc");
+    }
+
+    /// (1) Each typed key fires one `input` event with the value so far. Chromium: "in:a,in:ab".
+    #[test]
+    fn audit_forms_typing_fires_input_per_key() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "var xi = document.getElementById('i'); xi.addEventListener('input', function () { L('in:' + xi.value); })");
+        audit_forms_type(&mut e, "i", "a");
+        e.handle_event(crate::api::events::Event::Text("b".to_string()));
+        assert_eq!(live_loop_frames(&mut e, "in:a,in:ab", 200), "in:a,in:ab");
+    }
+
+    /// (1) KNOWN DEFECT: the typed `input` event's `inputType` / `data`. Browser: "insertText:a" (an InputEvent). Today:
+    /// "undefined:undefined". Cause: `after_edit` fires a plain Event (`js_engine.fire(node, "input", true)`,
+    /// handlers/aether/src/lib.rs:1208), never an InputEvent. Owed AETHER-INPUT-EVENT-INPUTEVENT.
+    #[test]
+    fn audit_forms_input_event_input_type_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "document.getElementById('i').addEventListener('input', function (ev) { L(ev.inputType + ':' + ev.data); })");
+        audit_forms_type(&mut e, "i", "a");
+        assert_eq!(live_loop_frames(&mut e, "undefined:undefined", 200), "undefined:undefined", "today: a plain Event (browser: insertText:a)");
+    }
+
+    /// (2) `maxlength=3` truncates typing at three characters. Chromium: "abc".
+    #[test]
+    fn audit_forms_maxlength_truncates_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" maxlength="3">"#, "");
+        audit_forms_type(&mut e, "i", "abcdef");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "abc");
+    }
+
+    /// (3) Typing into a `readonly` input changes nothing. Chromium: "x".
+    #[test]
+    fn audit_forms_readonly_ignores_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" readonly value="x">"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "x");
+    }
+
+    /// (3) A `readonly` input still takes focus on click. Chromium: activeElement "i". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_readonly_is_focusable() {
+        let mut e = audit_js_page("", r#"<input id="i" readonly value="x">"#, "");
+        click_id(&mut e, "i");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "i");
+    }
+
+    /// (4) A click on a `disabled` input does not focus it. Chromium: activeElement stays the body.
+    #[test]
+    fn audit_forms_disabled_not_focused_by_click() {
+        let mut e = audit_js_page("", r#"<input id="i" disabled>"#, "");
+        click_id(&mut e, "i");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement === document.body"), "true");
+    }
+
+    /// (4) A disabled control is not submitted. Chromium: `/go?a=1`.
+    #[test]
+    fn audit_forms_disabled_not_submitted() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="a" value="1"><input name="b" value="2" disabled><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a=1 - -");
+    }
+
+    /// (4) Typing after a click on a disabled input reaches nothing. Chromium: "".
+    #[test]
+    fn audit_forms_disabled_ignores_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" disabled>"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "");
+    }
+
+    const AUDIT_FORMS_FLAT: &str = "input { border: 0; padding: 0; background: rgb(255, 255, 255); font: 16px sans-serif; width: 200px; height: 20px; display: block; margin: 0 0 4px 0; outline: none; caret-color: transparent }";
+
+    /// (5) An empty input paints its placeholder text. Chromium: grey ink in the box (#757575 placeholder ink).
+    #[test]
+    fn audit_forms_placeholder_painted_when_empty() {
+        let mut e = audit_js_page(&format!("<style>{AUDIT_FORMS_FLAT}</style>"), r#"<input id="i" placeholder="MMMMMM">"#, "");
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "i", |(r, _, _)| r < 200) > 20, "placeholder ink");
+    }
+
+    /// (5) Once the user types, the placeholder is gone: a typed "." paints far less ink than the placeholder.
+    /// Chromium: the placeholder is hidden as soon as the value is non-empty. (A click on blank page blurs the field first,
+    /// so the focus ring is not counted.)
+    #[test]
+    fn audit_forms_placeholder_hidden_after_typing() {
+        let mut e = audit_js_page(&format!("<style>{AUDIT_FORMS_FLAT}</style>"), r#"<input id="a" placeholder="MMMMMM"><input id="b" placeholder="MMMMMM">"#, "");
+        audit_forms_type(&mut e, "b", ".");
+        e.handle_event(crate::api::events::Event::MouseDown(390.0, 290.0));
+        e.handle_event(crate::api::events::Event::MouseUp(390.0, 290.0));
+        e.render_frame();
+        let (a, b) = (audit_css_count(&mut e, "a", |(r, _, _)| r < 200), audit_css_count(&mut e, "b", |(r, _, _)| r < 200));
+        assert!(b * 2 < a, "typed field {b} vs placeholder field {a}");
+    }
+
+    /// (6) `autofocus` focuses the control on load. Chromium: activeElement "b". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_autofocus_on_load() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" autofocus>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "b");
+    }
+
+    /// (7) Typing changes `value`, never `defaultValue` (the attribute). Chromium: "xy|x".
+    #[test]
+    fn audit_forms_value_vs_default_value_after_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x" style="width:300px">"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value + '|' + document.getElementById('i').defaultValue"), "xy|x");
+    }
+
+    /// (7) Setting `defaultValue` on a field the user edited (dirty) keeps the value. Chromium: "xy".
+    #[test]
+    fn audit_forms_default_value_set_on_dirty_keeps_value() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x" style="width:300px">"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        js_page_eval(&mut e, "document.getElementById('i').defaultValue = 'z'; ''");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "xy");
+    }
+
+    /// (7) Setting `defaultValue` on a clean field changes the value too. Chromium: "z".
+    #[test]
+    fn audit_forms_default_value_set_on_clean_changes_value() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x">"#, "document.getElementById('i').defaultValue = 'z'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "z");
+    }
+
+    /// (8) `select()` selects the whole value. Chromium: "0,5".
+    #[test]
+    fn audit_forms_select_selects_all() {
+        let mut e = audit_js_page("", r#"<input id="i" value="hello">"#, "document.getElementById('i').select()");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart + ',' + document.getElementById('i').selectionEnd"), "0,5");
+    }
+
+    /// (8) `setSelectionRange(1, 3)` reads back. Chromium: "1,3".
+    #[test]
+    fn audit_forms_set_selection_range() {
+        let mut e = audit_js_page("", r#"<input id="i" value="hello">"#, "document.getElementById('i').setSelectionRange(1, 3)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart + ',' + document.getElementById('i').selectionEnd"), "1,3");
+    }
+
+    /// (8) KNOWN DEFECT: `selectionStart` after typing "abc". Browser: "3". Today: "0". Cause: `insert_text`
+    /// (handlers/aether/src/lib.rs:1219-1248) moves only the engine's `self.edit` caret; `selectionStart` reads the realm's
+    /// selection store (`selection_of`, js/controls.rs:1200), which typing never writes. Owed AETHER-TYPING-SELECTION-SYNC.
+    #[test]
+    fn audit_forms_selection_start_after_typing_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart"), "0", "today: 0 (browser: 3)");
+    }
+
+    /// (8) A click at the field's left edge puts the caret at 0; typing lands there. Chromium: "Zabcdefghij".
+    #[test]
+    fn audit_forms_caret_at_click_position() {
+        let mut e = audit_js_page("", r#"<input id="i" value="abcdefghij" style="width:300px">"#, "");
+        let (l, t, _, h) = imgalt_rect(&mut e, "i");
+        e.handle_event(crate::api::events::Event::MouseDown(l + 3.0, t + h / 2.0));
+        e.handle_event(crate::api::events::Event::MouseUp(l + 3.0, t + h / 2.0));
+        e.handle_event(crate::api::events::Event::Text("Z".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "Zabcdefghij");
+    }
+
+    // -- labels --
+
+    /// (9) A click on `<label for>` focuses its text input. Chromium: activeElement "i". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_label_for_focuses_input() {
+        let mut e = audit_js_page("", r#"<label id="l" for="i">Name</label> <input id="i">"#, "");
+        click_id(&mut e, "l");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "i");
+    }
+
+    /// (9) A click on a wrapping label's text toggles its checkbox. Chromium: true.
+    #[test]
+    fn audit_forms_wrapping_label_toggles_checkbox() {
+        let mut e = audit_js_page("", r#"<label><input type="checkbox" id="c"> <span id="t">Remember me</span></label>"#, "");
+        click_id(&mut e, "t");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked"), "true");
+    }
+
+    /// (9) A click on a wrapping label's text focuses its text input. Chromium: activeElement "i". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_wrapping_label_focuses_input() {
+        let mut e = audit_js_page("", r#"<label><span id="t">Email</span> <input id="i"></label>"#, "");
+        click_id(&mut e, "t");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "i");
+    }
+
+    /// (43) `label.control` and `input.labels` (a `for` label and a wrapping one). Chromium: "i,2".
+    #[test]
+    fn audit_forms_label_control_and_labels() {
+        let mut e = audit_js_page("", r#"<label id="l" for="i">A</label><label>B <input id="i"></label>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('l').control.id + ',' + document.getElementById('i').labels.length"), "i,2");
+    }
+
+    // -- checkbox / radio --
+
+    /// (10) A click changes `checked`, never `defaultChecked`. Chromium: "true,false".
+    #[test]
+    fn audit_forms_checkbox_checked_vs_default_checked() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "");
+        click_id(&mut e, "c");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked + ',' + document.getElementById('c').defaultChecked"), "true,false");
+    }
+
+    /// (10) A click clears `indeterminate` and checks. Chromium: "false,true".
+    #[test]
+    fn audit_forms_checkbox_click_clears_indeterminate() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "document.getElementById('c').indeterminate = true");
+        click_id(&mut e, "c");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').indeterminate + ',' + document.getElementById('c').checked"), "false,true");
+    }
+
+    /// (10) Space on a focused checkbox toggles it (click checks, Space unchecks). Chromium: false.
+    #[test]
+    fn audit_forms_checkbox_space_toggles() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "");
+        click_id(&mut e, "c");
+        key(&mut e, "Space");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked"), "false");
+    }
+
+    /// (10) The checkbox's value defaults to "on". Chromium: "on".
+    #[test]
+    fn audit_forms_checkbox_default_value_on() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').value"), "on");
+    }
+
+    /// (12) A click on a checkbox fires click (already toggled), then input, then change. Chromium: "click:true,input,change".
+    #[test]
+    fn audit_forms_checkbox_click_input_change_order() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "var xc = document.getElementById('c'); xc.addEventListener('click', function () { L('click:' + xc.checked); }); xc.addEventListener('input', function () { L('input'); }); xc.addEventListener('change', function () { L('change'); })");
+        click_id(&mut e, "c");
+        assert_eq!(live_loop_frames(&mut e, "click:true,input,change", 200), "click:true,input,change");
+    }
+
+    /// (11) KNOWN DEFECT: radios of the same name in another form. Browser: "true,true" (a different group). Today: "false,true".
+    /// Cause: `set_checkedness` (handlers/aether/src/js/html.rs:963-976) unchecks every same-name radio in the tree with no
+    /// form-owner filter (the validity road's `radio_group`, js/controls.rs:1578-1590, does filter). Owed AETHER-RADIO-GROUP-FORM-OWNER.
+    #[test]
+    fn audit_forms_radio_group_scoped_to_form_known_defect() {
+        let mut e = audit_js_page("", r#"<form><input type="radio" name="r" id="a" checked></form><form><input type="radio" name="r" id="b"></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').checked + ',' + document.getElementById('b').checked"), "false,true", "today: a unchecked (browser: true,true)");
+    }
+
+    /// (11) ArrowDown in a radio group moves focus to the next radio and checks it. Chromium: "b,true".
+    #[test]
+    fn audit_forms_radio_arrow_down_moves_and_checks() {
+        let mut e = audit_js_page("", r#"<input type="radio" name="r" id="a"><input type="radio" name="r" id="b"><input type="radio" name="r" id="c">"#, "");
+        click_id(&mut e, "a");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ',' + document.getElementById('b').checked"), "b,true");
+    }
+
+    /// (11) ArrowDown on the last radio wraps to the first. Chromium: "a,true".
+    #[test]
+    fn audit_forms_radio_arrow_wraps() {
+        let mut e = audit_js_page("", r#"<input type="radio" name="r" id="a"><input type="radio" name="r" id="b"><input type="radio" name="r" id="c">"#, "");
+        click_id(&mut e, "c");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ',' + document.getElementById('a').checked"), "a,true");
+    }
+
+    /// (11) Tab enters a radio group once, at its checked radio. Chromium: "x,b,y".
+    #[test]
+    fn audit_forms_radio_group_one_tab_stop() {
+        let mut e = audit_js_page("", r#"<input id="x"><input type="radio" name="r" id="a"><input type="radio" name="r" id="b" checked><input type="radio" name="r" id="c"><input id="y">"#, "");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab", "Tab", "Tab"]), "x,b,y");
+    }
+
+    // -- select --
+
+    /// (13) `value` / `selectedIndex` read the selected option. Chromium: "b,1".
+    #[test]
+    fn audit_forms_select_value_selected_index() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b" selected>B</option></select>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value + ',' + document.getElementById('s').selectedIndex"), "b,1");
+    }
+
+    /// (13) Setting `value` by script selects that option. Chromium: "0".
+    #[test]
+    fn audit_forms_select_set_value() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b" selected>B</option></select>"#, "document.getElementById('s').value = 'a'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedIndex"), "0");
+    }
+
+    /// (13) KNOWN DEFECT: ArrowDown on a focused closed select. Browser (Windows / Linux): picks B and fires change ("ch:b").
+    /// Today: nothing (""). Cause: the engine's arrow keys reach `listbox_key` (handlers/aether/src/a11y/keyboard.rs:60), whose `listbox_of`
+    /// (keyboard.rs:157-165) knows only an explicit ARIA listbox, never a native `<select>`. Owed AETHER-SELECT-KEYBOARD.
+    #[test]
+    fn audit_forms_select_keyboard_change_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b">B</option></select>"#, "var xs = document.getElementById('s'); xs.addEventListener('change', function () { L('ch:' + xs.value); })");
+        key(&mut e, "Tab");
+        key(&mut e, "ArrowDown");
+        assert_eq!((live_loop_frames(&mut e, "", 5), audit_js_probe(&mut e, "document.getElementById('s').value")), (String::new(), "a".to_string()), "today: no change (browser: ch:b)");
+    }
+
+    /// (13) KNOWN DEFECT: ArrowDown past a disabled option. Browser: "c". Today: "a" (the key does nothing). Cause: the engine's arrow keys reach `listbox_key` (handlers/aether/src/a11y/keyboard.rs:60), whose `listbox_of`
+    /// (keyboard.rs:157-165) knows only an explicit ARIA listbox, never a native `<select>`. Owed AETHER-SELECT-KEYBOARD.
+    #[test]
+    fn audit_forms_select_keyboard_skips_disabled_option_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b" disabled>B</option><option value="c">C</option></select>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value"), "a", "today: unchanged (browser: c)");
+    }
+
+    /// (13) KNOWN DEFECT: a `multiple` select's `value`. Browser: "2,A" (the FIRST selected option). Today: "2,C". Cause:
+    /// `selected_option` (handlers/aether/src/js/html.rs:1103-1106) takes the LAST selected option, the single-select rule, for
+    /// a multiple select too. Owed AETHER-SELECT-MULTIPLE-VALUE.
+    #[test]
+    fn audit_forms_select_multiple_selected_options_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="s" multiple><option selected>A</option><option>B</option><option selected>C</option></select>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedOptions.length + ',' + document.getElementById('s').value"), "2,C", "today: the last (browser: 2,A)");
+    }
+
+    /// (13) `options` flattens optgroups. Chromium: "3,C".
+    #[test]
+    fn audit_forms_select_optgroup_flattened() {
+        let mut e = audit_js_page("", r#"<select id="s"><optgroup label="G"><option>A</option><option>B</option></optgroup><option>C</option></select>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').options.length + ',' + document.getElementById('s').options[2].text"), "3,C");
+    }
+
+    /// (13) KNOWN DEFECT: a `size=4` select. Browser: a list box about four rows tall (about 70 px vs the dropdown's 19). Today:
+    /// 19 px, the dropdown's height. Cause: `control_intrinsic`'s Select arm (unaos/libs/web/layout_core/src/tree.rs:825-828)
+    /// is one line (`lh + 2`) whatever `size` / `multiple` say. Owed AETHER-SELECT-LISTBOX-SIZE.
+    #[test]
+    fn audit_forms_select_size_list_box_height_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="a"><option>A</option><option>B</option></select><br><select id="b" size="4"><option>A</option><option>B</option></select>"#, "");
+        let (ha, hb) = (imgalt_rect(&mut e, "a").3, imgalt_rect(&mut e, "b").3);
+        assert_eq!(hb, ha, "today: the same height (browser: about 4x)");
+    }
+
+    /// (13) The closed select paints the SELECTED option's text: a wide selected label inks more than a narrow one.
+    /// Chromium: the button shows the selected option's label.
+    #[test]
+    fn audit_forms_select_paints_selected_text() {
+        let css = "<style>select { width: 200px; display: block; margin-bottom: 4px }</style>";
+        let mut e = audit_js_page(css, r#"<select id="a"><option>i</option><option selected>MMMMMMMM</option></select><select id="b"><option selected>i</option><option>MMMMMMMM</option></select>"#, "");
+        e.render_frame();
+        let (a, b) = (audit_css_count(&mut e, "a", |(r, _, _)| r < 100), audit_css_count(&mut e, "b", |(r, _, _)| r < 100));
+        assert!(a > b + 20, "wide selected {a} vs narrow selected {b}");
+    }
+
+    /// (13) KNOWN DEFECT: an auto-width select with a long second option. Browser: the width fits the LONGEST option (b far
+    /// wider than a). Today: both 33 px. Cause: `control_intrinsic`'s Select arm (unaos/libs/web/layout_core/src/tree.rs:826-827)
+    /// measures the SELECTED option's label only. Owed AETHER-SELECT-WIDTH-LONGEST.
+    #[test]
+    fn audit_forms_select_width_fits_longest_option_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="a"><option>x</option></select><br><select id="b"><option>x</option><option>a much longer option label</option></select>"#, "");
+        let (wa, wb) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert_eq!(wb, wa, "today: the same width (browser: b fits the long label)");
+    }
+
+    // -- textarea --
+
+    /// (14) `rows` sizes the textarea's height. Chromium: rows=6 more than twice rows=2.
+    #[test]
+    fn audit_forms_textarea_rows_height() {
+        let mut e = audit_js_page("", r#"<textarea id="a" rows="2"></textarea><br><textarea id="b" rows="6"></textarea>"#, "");
+        let (ha, hb) = (imgalt_rect(&mut e, "a").3, imgalt_rect(&mut e, "b").3);
+        assert!(hb > ha * 2.0, "rows=6 {hb} vs rows=2 {ha}");
+    }
+
+    /// (14) KNOWN DEFECT: `cols` on a textarea. Browser: cols=40 more than twice cols=10 (about 323 vs 101 px). Today: both the
+    /// 400 px line width. Cause: `control_intrinsic`'s Textarea arm (unaos/libs/web/layout_core/src/tree.rs:829-834) computes
+    /// cols x the "0" advance + 17, yet the laid-out box is the containing width (not traced further; rows sizes the height:
+    /// `audit_forms_textarea_rows_height`). Owed AETHER-TEXTAREA-COLS-WIDTH.
+    #[test]
+    fn audit_forms_textarea_cols_width_known_defect() {
+        let mut e = audit_js_page("", r#"<textarea id="a" cols="10"></textarea><br><textarea id="b" cols="40"></textarea>"#, "");
+        let (wa, wb) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert_eq!((wa, wb), (400.0, 400.0), "today: the line width (browser: cols-sized)");
+    }
+
+    /// (14) A script-set CRLF value reads back normalized to LF. Chromium: length 3.
+    #[test]
+    fn audit_forms_textarea_crlf_normalized() {
+        let mut e = audit_js_page("", r#"<textarea id="t"></textarea>"#, "document.getElementById('t').value = 'a\\r\\nb'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value.length"), "3");
+    }
+
+    /// (14) Enter in a textarea inserts a newline (it never submits). Chromium: "a\nb".
+    #[test]
+    fn audit_forms_textarea_enter_inserts_newline() {
+        let mut e = audit_js_page("", r#"<form action="/go"><textarea id="t" name="t"></textarea></form>"#, "");
+        audit_forms_type(&mut e, "t", "a");
+        key(&mut e, "Enter");
+        e.handle_event(crate::api::events::Event::Text("b".to_string()));
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('t').value === 'a\\nb'"), audit_forms_nav(&mut e)), ("true".to_string(), "none".to_string()));
+    }
+
+    /// (14) `defaultValue` is the text content; a script `value` leaves it. Chromium: "hi,z".
+    #[test]
+    fn audit_forms_textarea_default_value_text_content() {
+        let mut e = audit_js_page("", r#"<textarea id="t">hi</textarea>"#, "document.getElementById('t').value = 'z'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').defaultValue + ',' + document.getElementById('t').value"), "hi,z");
+    }
+
+    /// (14) The parser drops a textarea's leading newline. Chromium: length 2.
+    #[test]
+    fn audit_forms_textarea_leading_newline_dropped() {
+        let mut e = audit_js_page("", "<textarea id=\"t\">\nhi</textarea>", "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value.length"), "2");
+    }
+
+    // -- buttons --
+
+    /// (15) A button's type defaults to "submit"; a bogus type is "submit" too. Chromium: "submit,submit".
+    #[test]
+    fn audit_forms_button_default_type_submit() {
+        let mut e = audit_js_page("", r#"<button id="a">A</button><button id="b" type="bogus">B</button>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').type + ',' + document.getElementById('b').type"), "submit,submit");
+    }
+
+    /// (15) A disabled submit button does not submit. Chromium: none.
+    #[test]
+    fn audit_forms_disabled_button_no_submit() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><button id="b" disabled>Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+    }
+
+    /// (15) KNOWN DEFECT: a click on a disabled button. Browser: no click event. Today: "click". Cause: the MouseUp road
+    /// dispatches the trusted click (`js_engine.click(&node)`, handlers/aether/src/lib.rs:949) before its `forms::is_disabled`
+    /// check (lib.rs:986), and `user_click` has no disabled-control gate. Owed AETHER-DISABLED-CONTROL-CLICK.
+    #[test]
+    fn audit_forms_disabled_button_no_click_event_known_defect() {
+        let mut e = audit_js_page("", r#"<button id="b" disabled>Go</button>"#, "document.getElementById('b').addEventListener('click', function () { L('click'); })");
+        click_id(&mut e, "b");
+        assert_eq!(live_loop_frames(&mut e, "click", 200), "click", "today: click fires (browser: none)");
+    }
+
+    /// (15) Enter on a focused submit button submits. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_button_enter_submits() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b">Go</button></form>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (15) Space on a focused submit button submits. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_button_space_submits() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b">Go</button></form>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "Space");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (44) A click on a span inside a submit button still submits. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_nested_span_in_button_submits() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button><span id="s">Go</span></button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (16) The submitter's `formaction` wins. Chromium: `/other?q=1`.
+    #[test]
+    fn audit_forms_formaction() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b" formaction="/other">Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/other?q=1 - -");
+    }
+
+    /// (16) `formmethod=post` on the submitter posts urlencoded. Chromium: POST body "q=1".
+    #[test]
+    fn audit_forms_formmethod_post() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b" formmethod="post">Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "Post https://example.com/go application/x-www-form-urlencoded q=1");
+    }
+
+    /// (16) `formnovalidate` on the submitter skips validation. Chromium: `/go?q=`.
+    #[test]
+    fn audit_forms_formnovalidate() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" required><button id="b" formnovalidate>Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q= - -");
+    }
+
+    // -- implicit submission --
+
+    /// (17) Enter in a text field submits through the default button, which is the submitter. Chromium: `/go?q=x&act=go`.
+    #[test]
+    fn audit_forms_implicit_submit_with_button() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"><button name="act" value="go">Go</button></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x&act=go - -");
+    }
+
+    /// (17) Enter in the only text field of a form with no button submits. Chromium: `/go?q=x`.
+    #[test]
+    fn audit_forms_implicit_submit_single_field() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x - -");
+    }
+
+    /// (17) Two text fields and no submit button: Enter does not submit (HTML §4.10.21.2). Chromium: none.
+    #[test]
+    fn audit_forms_implicit_submit_blocked_two_fields() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"><input name="r" value="y"></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+    }
+
+    /// (17) A disabled default button blocks implicit submission. Chromium: none.
+    #[test]
+    fn audit_forms_implicit_submit_disabled_default_button() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"><button disabled>Go</button></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+    }
+
+    /// (18) A `submit` listener's preventDefault cancels an Enter submission. Chromium: none, the listener ran.
+    #[test]
+    fn audit_forms_enter_submit_prevented() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="q" name="q" value="x"></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('sub'); })");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!((live_loop_frames(&mut e, "sub", 200), audit_forms_nav(&mut e)), ("sub".to_string(), "none".to_string()));
+    }
+
+    // -- requestSubmit / submit / submitter --
+
+    /// (19) `requestSubmit()` fires `submit` and navigates. Chromium: "submit" then `/go?q=1`.
+    #[test]
+    fn audit_forms_request_submit_fires_submit() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input name="q" value="1"></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('submit', function () { L('submit'); }); xf.requestSubmit()");
+        assert_eq!((live_loop_frames(&mut e, "submit", 200), audit_forms_nav(&mut e)), ("submit".to_string(), "Get https://example.com/go?q=1 - -".to_string()));
+    }
+
+    /// (19) `requestSubmit()` validates: a required empty field fires `invalid`, no `submit`, no navigation. Chromium: "invalid", none.
+    #[test]
+    fn audit_forms_request_submit_validates() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="q" name="q" required></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('submit', function () { L('submit'); }); document.getElementById('q').addEventListener('invalid', function () { L('invalid'); }); xf.requestSubmit()");
+        assert_eq!((live_loop_frames(&mut e, "invalid", 200), audit_forms_nav(&mut e)), ("invalid".to_string(), "none".to_string()));
+    }
+
+    /// (19) `submit()` fires no `submit` event and skips validation, yet navigates (the script navigation is staged at a
+    /// frame: polled). Chromium: "", `/go?q=`.
+    #[test]
+    fn audit_forms_submit_method_no_event_no_validation() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input name="q" required></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('submit', function () { L('submit'); }); xf.submit()");
+        let mut nav = audit_forms_nav(&mut e);
+        for _ in 0..250 {
+            if nav != "none" {
+                break;
+            }
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            nav = audit_forms_nav(&mut e);
+        }
+        assert_eq!((nav, live_loop_log(&e)), ("Get https://example.com/go?q= - -".to_string(), String::new()));
+    }
+
+    /// (20) KNOWN DEFECT: `SubmitEvent.submitter` on a click (the listener cancels). Browser: "by:b" (one event). Today:
+    /// "by:b,by:null". Cause: the click's activation (handlers/aether/src/js/events.rs:932-938, `submit_form_with`) fires the submit with its
+    /// submitter, then the engine's own `submit_form` (lib.rs:1405) fires a SECOND, submitter-less SubmitEvent through
+    /// `fire_submit` (lib.rs:1438-1452). Owed AETHER-FORMS-SUBMIT-EVENT-TWICE.
+    #[test]
+    fn audit_forms_submitter_clicked_button_known_defect() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><button id="a">A</button><button id="b">B</button></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('by:' + (ev.submitter && ev.submitter.id)); })");
+        click_id(&mut e, "b");
+        assert_eq!(live_loop_frames(&mut e, "by:b,by:null", 200), "by:b,by:null", "today: two submit events (browser: by:b)");
+    }
+
+    /// (20) KNOWN DEFECT: the submitter on implicit submission (Enter; the listener cancels). Browser: "by:a" (one event). Today:
+    /// "by:a,by:null". Cause: the click's activation (handlers/aether/src/js/events.rs:932-938, `submit_form_with`) fires the submit with its
+    /// submitter, then the engine's own `submit_form` (lib.rs:1405) fires a SECOND, submitter-less SubmitEvent through
+    /// `fire_submit` (lib.rs:1438-1452). Owed AETHER-FORMS-SUBMIT-EVENT-TWICE.
+    #[test]
+    fn audit_forms_submitter_implicit_default_button_known_defect() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="q" name="q"><button id="a">A</button><button id="b">B</button></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('by:' + (ev.submitter && ev.submitter.id)); })");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(live_loop_frames(&mut e, "by:a,by:null", 200), "by:a,by:null", "today: two submit events (browser: by:a)");
+    }
+
+    /// (19) `requestSubmit(button)` submits that button's name=value (staged at a frame: polled). Chromium: `/go?q=1&act=b`.
+    #[test]
+    fn audit_forms_request_submit_with_submitter() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input name="q" value="1"><button name="act" value="a">A</button><button id="b" name="act" value="b">B</button></form>"#, "document.getElementById('f').requestSubmit(document.getElementById('b'))");
+        let mut nav = audit_forms_nav(&mut e);
+        for _ in 0..250 {
+            if nav != "none" {
+                break;
+            }
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            nav = audit_forms_nav(&mut e);
+        }
+        assert_eq!(nav, "Get https://example.com/go?q=1&act=b - -");
+    }
+
+    // -- GET query building --
+
+    /// (21) Spaces encode as '+'. Chromium: `q=a+b`.
+    #[test]
+    fn audit_forms_get_space_plus() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="a b"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=a+b - -");
+    }
+
+    /// (21) Non-ASCII is UTF-8 percent-encoded; `&=+` are escaped. Chromium: `q=%C3%A9&r=%26%3D%2B`.
+    #[test]
+    fn audit_forms_get_utf8_and_reserved() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="é"><input name="r" value="&amp;=+"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=%C3%A9&r=%26%3D%2B - -");
+    }
+
+    /// (21) Repeated names and a multiple select give one entry per value, in tree order. Chromium: `t=1&t=2&s=A&s=C`.
+    #[test]
+    fn audit_forms_get_multiple_values() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="t" value="1"><input name="t" value="2"><select name="s" multiple><option selected>A</option><option>B</option><option selected>C</option></select><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?t=1&t=2&s=A&s=C - -");
+    }
+
+    /// (21) An unchecked checkbox is omitted; a hidden input is sent. Chromium: `h=x`.
+    #[test]
+    fn audit_forms_get_unchecked_omitted_hidden_sent() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="checkbox" name="c"><input type="hidden" name="h" value="x"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?h=x - -");
+    }
+
+    /// (21) Only the submitter's name=value is sent, never another named button's. Chromium: `q=1&b=two`.
+    #[test]
+    fn audit_forms_get_only_submitter_button() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><button name="b" value="one">1</button><button id="s" name="b" value="two">2</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1&b=two - -");
+    }
+
+    /// (21) A GET form replaces the action's own query. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_get_replaces_action_query() {
+        let mut e = audit_js_page("", r#"<form action="/go?x=1"><input name="q" value="1"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (21) A form with no action submits to the document's own URL. Chromium: `https://example.com/?q=1`.
+    #[test]
+    fn audit_forms_get_no_action_is_document_url() {
+        let mut e = audit_js_page("", r#"<form><input name="q" value="1"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/?q=1 - -");
+    }
+
+    /// (32) An `<input type=image>` submitter sends its click coordinates as name.x / name.y. Chromium: `q=1&i.x=<n>&i.y=<n>`.
+    #[test]
+    fn audit_forms_get_image_button_coordinates() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><input type="image" id="i" name="i" alt="Go" style="width:40px;height:20px"></form>"#, "");
+        click_id(&mut e, "i");
+        let nav = audit_forms_nav(&mut e);
+        assert!(nav.starts_with("Get https://example.com/go?q=1&i.x=") && nav.contains("&i.y="), "{nav}");
+    }
+
+    // -- POST bodies, enctype --
+
+    /// (22) A POST form sends an urlencoded body. Chromium: `q=a+b&r=%C3%A9` under application/x-www-form-urlencoded.
+    #[test]
+    fn audit_forms_post_urlencoded_body() {
+        let mut e = audit_js_page("", r#"<form action="/go" method="post"><input name="q" value="a b"><input name="r" value="é"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Post https://example.com/go application/x-www-form-urlencoded q=a+b&r=%C3%A9");
+    }
+
+    /// (22) A multipart form sends a boundary-delimited body with one part per entry. Chromium: content type
+    /// `multipart/form-data; boundary=...`, a part `Content-Disposition: form-data; name="q"` CRLF CRLF `v`.
+    #[test]
+    fn audit_forms_post_multipart_body() {
+        let mut e = audit_js_page("", r#"<form action="/go" method="post" enctype="multipart/form-data"><input name="q" value="v"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        let od = e.take_pending_nav().expect("a submission");
+        let ct = od.content_type.clone().unwrap_or_default();
+        let body = od.body.clone().unwrap_or_default();
+        assert!(ct.starts_with("multipart/form-data; boundary="), "content type {ct}");
+        assert!(body.contains("Content-Disposition: form-data; name=\"q\"\r\n\r\nv\r\n"), "body {body:?}");
+    }
+
+    /// (22) `enctype` / `method` reflect as enumerated attributes (bogus -> default, case-folded). Chromium:
+    /// "application/x-www-form-urlencoded,post,get".
+    #[test]
+    fn audit_forms_enctype_method_reflect() {
+        let mut e = audit_js_page("", r#"<form id="f" enctype="bogus" method="POST"></form><form id="g" method="bogus"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').enctype + ',' + document.getElementById('f').method + ',' + document.getElementById('g').method"), "application/x-www-form-urlencoded,post,get");
+    }
+
+    /// (23) `target=_blank` reflects; the engine stages the submission (Chromium opens it in a new tab: the shell's call).
+    /// Chromium: "_blank" and a navigation to `/go?q=1` (in a new browsing context).
+    #[test]
+    fn audit_forms_target_blank_staged() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go" target="_blank"><input name="q" value="1"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('f').target"), audit_forms_nav(&mut e)), ("_blank".to_string(), "Get https://example.com/go?q=1 - -".to_string()));
+    }
+
+    /// (24) `novalidate` on the form skips validation. Chromium: `/go?q=`.
+    #[test]
+    fn audit_forms_novalidate_form() {
+        let mut e = audit_js_page("", r#"<form action="/go" novalidate><input name="q" required><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q= - -");
+    }
+
+    // -- FormData / URLSearchParams --
+
+    /// (25) `new FormData(form)` lists entries in tree order, skipping unnamed, disabled and unchecked. Chromium: "a,b,c".
+    #[test]
+    fn audit_forms_formdata_entries_order() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="a" value="1"><input value="u"><input type="checkbox" name="b" checked><input name="d" disabled><input type="checkbox" name="e"><select name="c"><option>x</option></select></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "Array.from(new FormData(document.getElementById('f')).keys()).join(',')"), "a,b,c");
+    }
+
+    /// (25) append / getAll / set. Chromium: "1,2|3".
+    #[test]
+    fn audit_forms_formdata_append_set_getall() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="a" value="1"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var fd = new FormData(document.getElementById('f')); fd.append('a', '2'); var x = fd.getAll('a').join(','); fd.set('a', '3'); return x + '|' + fd.getAll('a').join(','); })()"), "1,2|3");
+    }
+
+    /// (25) An empty file input contributes an empty File named "" of type application/octet-stream. Chromium: "true||application/octet-stream".
+    #[test]
+    fn audit_forms_formdata_empty_file_entry() {
+        let mut e = audit_js_page("", r#"<form id="f"><input type="file" name="up"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var v = new FormData(document.getElementById('f')).get('up'); return [v instanceof File, v.name, v.type].join('|'); })()"), "true||application/octet-stream");
+    }
+
+    /// (25) `new FormData(form, submitter)` includes the submitter's entry. Chromium: "save".
+    #[test]
+    fn audit_forms_formdata_submitter_argument() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="1"><button id="b" name="act" value="save">S</button></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "new FormData(document.getElementById('f'), document.getElementById('b')).get('act')"), "save");
+    }
+
+    /// (25) `new URLSearchParams(new FormData(form)).toString()` url-encodes. Chromium: "q=a+b&r=%C3%A9".
+    #[test]
+    fn audit_forms_urlsearchparams_from_formdata() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="a b"><input name="r" value="é"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "new URLSearchParams(new FormData(document.getElementById('f'))).toString()"), "q=a+b&r=%C3%A9");
+    }
+
+    /// (25) A FormData request body serializes as multipart with the field. Chromium: the text holds `name="q"` and `v`.
+    #[test]
+    fn audit_forms_formdata_request_body_multipart() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="v"></form>"#, "new Request('https://example.com/x', { method: 'POST', body: new FormData(document.getElementById('f')) }).text().then(function (t) { L('mp:' + (t.indexOf('name=\"q\"') >= 0) + ':' + (t.indexOf('\\r\\n\\r\\nv\\r\\n') >= 0)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(live_loop_frames(&mut e, "mp:true:true", 250), "mp:true:true");
+    }
+
+    // -- constraint validation --
+
+    /// (26) KNOWN DEFECT: a required empty field and a click on submit. Browser: no navigation. Today: `/go?a=` is staged.
+    /// Cause: the click's activation runs validation and fires `invalid` (js/controls.rs:2466-2476 `submit_events`) but a trusted
+    /// click does not navigate from there (js/events.rs:936, `navigate = !trusted`); the engine's `submit_form`
+    /// (lib.rs:1405-1431) then builds and stages the navigation without checking validity. Owed AETHER-FORMS-USER-SUBMIT-VALIDATION.
+    #[test]
+    fn audit_forms_required_blocks_submit_known_defect() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="a" name="a" required><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a= - -", "today: submitted (browser: none)");
+    }
+
+    /// (26) KNOWN DEFECT: a blocked submission focuses the first invalid field. Browser: activeElement "a" (and the
+    /// validation bubble). Today: "s" (the clicked submit button keeps focus). Cause: `submit_events` (handlers/aether/src/js/controls.rs:2466-2476) fires
+    /// `invalid` but has no focus step (HTML interactive validation: focus the first unhandled invalid control). Owed
+    /// AETHER-FORMS-INVALID-FOCUS.
+    #[test]
+    fn audit_forms_required_focuses_first_invalid_known_defect() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="x" name="x" value="ok"><input id="a" name="a" required><input id="b" name="b" required><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "s", "today: the submit button (browser: a)");
+    }
+
+    /// (26) The blocked click submission fires `invalid` on each invalid field. Chromium: "inv:a,inv:b".
+    #[test]
+    fn audit_forms_invalid_event_on_click_submit() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="a" name="a" required><input id="b" name="b" required><button id="s">Go</button></form>"#, "['a', 'b'].forEach(function (k) { document.getElementById(k).addEventListener('invalid', function () { L('inv:' + k); }); })");
+        click_id(&mut e, "s");
+        assert_eq!(live_loop_frames(&mut e, "inv:a,inv:b", 200), "inv:a,inv:b");
+    }
+
+    /// (26) `setCustomValidity` sets the message and `customError`. Chromium: "nope,true,false".
+    #[test]
+    fn audit_forms_set_custom_validity() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x">"#, "document.getElementById('i').setCustomValidity('nope')");
+        assert_eq!(audit_js_probe(&mut e, "[document.getElementById('i').validationMessage, document.getElementById('i').validity.customError, document.getElementById('i').checkValidity()].join(',')"), "nope,true,false");
+    }
+
+    /// (26) KNOWN DEFECT: a custom validity error and a click on submit. Browser: no navigation. Today: `/go?q=x` is staged.
+    /// Cause: the click's activation runs validation and fires `invalid` (js/controls.rs:2466-2476 `submit_events`) but a trusted
+    /// click does not navigate from there (js/events.rs:936, `navigate = !trusted`); the engine's `submit_form`
+    /// (lib.rs:1405-1431) then builds and stages the navigation without checking validity. Owed AETHER-FORMS-USER-SUBMIT-VALIDATION.
+    #[test]
+    fn audit_forms_custom_validity_blocks_submit_known_defect() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="i" name="q" value="x"><button id="s">Go</button></form>"#, "document.getElementById('i').setCustomValidity('nope')");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x - -", "today: submitted (browser: none)");
+    }
+
+    /// (26) `reportValidity()` answers false and fires `invalid`. Chromium: "inv,false".
+    #[test]
+    fn audit_forms_report_validity() {
+        let mut e = audit_js_page("", r#"<input id="i" required>"#, "var xi = document.getElementById('i'); xi.addEventListener('invalid', function () { L('inv'); }); L(String(xi.reportValidity()))");
+        assert_eq!(live_loop_frames(&mut e, "inv,false", 200), "inv,false");
+    }
+
+    /// (26) `form.checkValidity()` is false with an invalid control. Chromium: "false".
+    #[test]
+    fn audit_forms_form_check_validity() {
+        let mut e = audit_js_page("", r#"<form id="f"><input required></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').checkValidity()"), "false");
+    }
+
+    /// (26) A required empty field: `validity.valueMissing`, and `validationMessage` non-empty. Chromium: "true,true".
+    #[test]
+    fn audit_forms_value_missing_message() {
+        let mut e = audit_js_page("", r#"<input id="i" required>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').validity.valueMissing + ',' + (document.getElementById('i').validationMessage.length > 0)"), "true,true");
+    }
+
+    /// (27) type=email: "foo" is a typeMismatch, "a@b.c" is not. Chromium: "true,false".
+    #[test]
+    fn audit_forms_email_type_mismatch() {
+        let mut e = audit_js_page("", r#"<input id="a" type="email" value="foo"><input id="b" type="email" value="a@b.c">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.typeMismatch + ',' + document.getElementById('b').validity.typeMismatch"), "true,false");
+    }
+
+    /// (27) type=url: "foo" is a typeMismatch, "https://x.y/" is not. Chromium: "true,false".
+    #[test]
+    fn audit_forms_url_type_mismatch() {
+        let mut e = audit_js_page("", r#"<input id="a" type="url" value="foo"><input id="b" type="url" value="https://x.y/">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.typeMismatch + ',' + document.getElementById('b').validity.typeMismatch"), "true,false");
+    }
+
+    /// (27) number: under min, over max, off step (min=0 is the step base; with no min the value attribute is, HTML
+    /// §4.10.5.4 / Chromium `FindStepBase`). Chromium: "true,true,true".
+    #[test]
+    fn audit_forms_number_range_step_flags() {
+        let mut e = audit_js_page("", r#"<input id="a" type="number" min="10" value="5"><input id="b" type="number" max="3" value="5"><input id="c" type="number" min="0" step="2" value="3">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "[document.getElementById('a').validity.rangeUnderflow, document.getElementById('b').validity.rangeOverflow, document.getElementById('c').validity.stepMismatch].join(',')"), "true,true,true");
+    }
+
+    /// (27) `pattern` is anchored to the whole value. Chromium: "12a" mismatches, "12" matches: "true,false".
+    #[test]
+    fn audit_forms_pattern_anchored() {
+        let mut e = audit_js_page("", r#"<input id="a" pattern="[0-9]+" value="12a"><input id="b" pattern="[0-9]+" value="12">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.patternMismatch + ',' + document.getElementById('b').validity.patternMismatch"), "true,false");
+    }
+
+    /// (27) KNOWN DEFECT: `minlength=4` after the user typed "ab". Browser: script value false, typed true ("false,true").
+    /// Today: "false,false". Cause: the validity computation (handlers/aether/src/js/controls.rs:1715-1767) never sets
+    /// `too_short` (nor `too_long`): the Flags fields exist (controls.rs:1659) with no arm. Owed AETHER-VALIDITY-TOO-SHORT.
+    #[test]
+    fn audit_forms_minlength_after_user_edit_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="a" minlength="4" value="ab"><input id="b" minlength="4">"#, "");
+        audit_forms_type(&mut e, "b", "ab");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.tooShort + ',' + document.getElementById('b').validity.tooShort"), "false,false", "today: never tooShort (browser: false,true)");
+    }
+
+    /// (27) `willValidate` is false for disabled, hidden and readonly, true otherwise. Chromium: "false,false,false,true".
+    #[test]
+    fn audit_forms_will_validate() {
+        let mut e = audit_js_page("", r#"<input id="a" disabled><input id="b" type="hidden"><input id="c" readonly><input id="d">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c', 'd'].map(function (k) { return document.getElementById(k).willValidate; }).join(',')"), "false,false,false,true");
+    }
+
+    // -- input types --
+
+    /// (28) KNOWN DEFECT: ArrowUp in a focused number field (step 2). Browser: "3". Today: "1". Cause: a number input is text-editable (handlers/aether/src/forms/mod.rs:121), so the keyboard road returns before any
+    /// widget key (a11y/keyboard.rs:50-52) and the edit road (lib.rs:1083) has no step arm. Owed AETHER-NUMBER-STEP-KEYS.
+    #[test]
+    fn audit_forms_number_arrow_up_steps_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number" value="1" step="2">"#, "");
+        click_id(&mut e, "n");
+        key(&mut e, "ArrowUp");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "1", "today: unchanged (browser: 3)");
+    }
+
+    /// (28) KNOWN DEFECT: ArrowDown in a focused number field. Browser: "4". Today: "5". Cause: a number input is text-editable (handlers/aether/src/forms/mod.rs:121), so the keyboard road returns before any
+    /// widget key (a11y/keyboard.rs:50-52) and the edit road (lib.rs:1083) has no step arm. Owed AETHER-NUMBER-STEP-KEYS.
+    #[test]
+    fn audit_forms_number_arrow_down_steps_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number" value="5">"#, "");
+        click_id(&mut e, "n");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "5", "today: unchanged (browser: 4)");
+    }
+
+    /// (28) `valueAsNumber` parses; empty is NaN. Chromium: "2.5,NaN".
+    #[test]
+    fn audit_forms_number_value_as_number() {
+        let mut e = audit_js_page("", r#"<input id="a" type="number" value="2.5"><input id="b" type="number">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').valueAsNumber + ',' + document.getElementById('b').valueAsNumber"), "2.5,NaN");
+    }
+
+    /// (28) A non-numeric script value sanitizes to "". Chromium: "".
+    #[test]
+    fn audit_forms_number_sanitizes_text() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number">"#, "document.getElementById('n').value = 'abc'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "");
+    }
+
+    /// (29) A range defaults to the midpoint of min / max. Chromium: "50,5".
+    #[test]
+    fn audit_forms_range_default_midpoint() {
+        let mut e = audit_js_page("", r#"<input id="a" type="range"><input id="b" type="range" min="0" max="10">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ',' + document.getElementById('b').value"), "50,5");
+    }
+
+    /// (29) A range clamps to max and snaps to step from min=0 (with no min the value attribute is the step base). Chromium: "100,20".
+    #[test]
+    fn audit_forms_range_clamp_and_step() {
+        let mut e = audit_js_page("", r#"<input id="a" type="range" value="200"><input id="b" type="range" min="0" step="10" value="23">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ',' + document.getElementById('b').value"), "100,20");
+    }
+
+    /// (30) A date input: an invalid date sanitizes to "", a valid one gives `valueAsDate` at UTC midnight.
+    /// Chromium: "|2024-03-05T00:00:00.000Z".
+    #[test]
+    fn audit_forms_date_value_and_value_as_date() {
+        let mut e = audit_js_page("", r#"<input id="a" type="date" value="2024-02-30"><input id="b" type="date" value="2024-03-05">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + '|' + document.getElementById('b').valueAsDate.toISOString()"), "|2024-03-05T00:00:00.000Z");
+    }
+
+    /// (30) A time input's `valueAsNumber` is milliseconds since midnight. Chromium: "13:45,49500000".
+    #[test]
+    fn audit_forms_time_value_as_number() {
+        let mut e = audit_js_page("", r#"<input id="t" type="time" value="13:45">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value + ',' + document.getElementById('t').valueAsNumber"), "13:45,49500000");
+    }
+
+    /// (31) KNOWN DEFECT: color value sanitization. Browser: "#ff0000,#000000,#000000" (a value that is not a valid simple colour
+    /// becomes #000000, HTML §4.10.5.1.15; Chromium `ColorInputType::SanitizeValue`). Today: "#ff0000,#000000,#ff0000" ("red"
+    /// accepted). Cause: `sanitize` falls back to `css_color_hex` (handlers/aether/src/js/controls.rs:489-494), parsing any CSS
+    /// colour. Owed AETHER-COLOR-VALUE-SANITIZE.
+    #[test]
+    fn audit_forms_color_normalization_known_defect() {
+        let mut e = audit_js_page("", r##"<input id="a" type="color" value="#FF0000"><input id="b" type="color"><input id="c" type="color" value="red">"##, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).value; }).join(',')"), "#ff0000,#000000,#ff0000", "today: red accepted (browser: #000000)");
+    }
+
+    /// (33) A password field paints masking discs, not the text: its ink differs from a text field holding the same
+    /// value, and is less (discs are smaller than M). Chromium: bullets.
+    #[test]
+    fn audit_forms_password_masked_paint() {
+        let mut e = audit_js_page(&format!("<style>{AUDIT_FORMS_FLAT}</style>"), r#"<input id="a" value="MMMMMM"><input id="b" type="password" value="MMMMMM">"#, "");
+        e.render_frame();
+        let (a, b) = (audit_css_count(&mut e, "a", |(r, _, _)| r < 128), audit_css_count(&mut e, "b", |(r, _, _)| r < 128));
+        assert!(b > 0 && b < a, "password ink {b} vs text ink {a}");
+    }
+
+    /// (34) search / tel reflect their type; a bogus type is "text". Chromium: "search,tel,text".
+    #[test]
+    fn audit_forms_type_reflection() {
+        let mut e = audit_js_page("", r#"<input id="a" type="search"><input id="b" type="TEL"><input id="c" type="bogus">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).type; }).join(',')"), "search,tel,text");
+    }
+
+    /// (34) A file input's `files` is empty; a click on it neither crashes nor navigates. Chromium: "0", none.
+    #[test]
+    fn audit_forms_file_input_empty_and_click() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="f" type="file" name="up"></form>"#, "");
+        click_id(&mut e, "f");
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('f').files.length"), audit_forms_nav(&mut e)), ("0".to_string(), "none".to_string()));
+    }
+
+    /// (35) autocomplete / inputMode / enterKeyHint reflect; a form's autocomplete defaults to "on". Chromium: "email,numeric,go,on".
+    #[test]
+    fn audit_forms_autocomplete_inputmode_enterkeyhint() {
+        let mut e = audit_js_page("", r#"<form id="f"><input id="i" autocomplete="email" inputmode="numeric" enterkeyhint="go"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "[document.getElementById('i').autocomplete, document.getElementById('i').inputMode, document.getElementById('i').enterKeyHint, document.getElementById('f').autocomplete].join(',')"), "email,numeric,go,on");
+    }
+
+    // -- form association --
+
+    /// (36) `form.elements.<name>`, `form.<name>` and `elements.length`. Chromium: "1,1,2".
+    #[test]
+    fn audit_forms_elements_named_access() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="1"><button>Go</button></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var f = document.getElementById('f'); return [f.elements.q.value, f.q.value, f.elements.length].join(','); })()"), "1,1,2");
+    }
+
+    /// (36) A radio group's named access is a RadioNodeList whose value is the checked radio's. Chromium: "2".
+    #[test]
+    fn audit_forms_radio_node_list_value() {
+        let mut e = audit_js_page("", r#"<form id="f"><input type="radio" name="r" value="1"><input type="radio" name="r" value="2" checked></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').elements.r.value"), "2");
+    }
+
+    /// (36) `control.form` and the `form=` attribute associate a control outside the form. Chromium: "f,f".
+    #[test]
+    fn audit_forms_form_attribute_association() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="a"></form><input id="x" name="x" value="1" form="f">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').form.id + ',' + document.getElementById('x').form.id"), "f,f");
+    }
+
+    /// (36) A `form=` control outside the form is submitted with it. Chromium: `/go?x=1`.
+    #[test]
+    fn audit_forms_form_attribute_submitted() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><button id="s">Go</button></form><input name="x" value="1" form="f">"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?x=1 - -");
+    }
+
+    /// (37) A disabled fieldset disables its descendants but not those in its first legend. Chromium: "true,false".
+    #[test]
+    fn audit_forms_fieldset_disabled_except_legend() {
+        let mut e = audit_js_page("", r#"<fieldset disabled><legend><input id="l"></legend><input id="i"></fieldset>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').matches(':disabled') + ',' + document.getElementById('l').matches(':disabled')"), "true,false");
+    }
+
+    /// (37) A control in a disabled fieldset is not submitted. Chromium: `/go?a=1`.
+    #[test]
+    fn audit_forms_fieldset_disabled_not_submitted() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="a" value="1"><fieldset disabled><input name="b" value="2"></fieldset><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a=1 - -");
+    }
+
+    /// (37) Typing into a control of a disabled fieldset reaches nothing. Chromium: "".
+    #[test]
+    fn audit_forms_fieldset_disabled_ignores_typing() {
+        let mut e = audit_js_page("", r#"<fieldset disabled><input id="i"></fieldset>"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "");
+    }
+
+    // -- reset --
+
+    /// (38) `reset()` restores the default value and checkedness. Chromium: "x,false".
+    #[test]
+    fn audit_forms_reset_restores_defaults() {
+        let mut e = audit_js_page("", r#"<form id="f"><input id="i" value="x" style="width:300px"><input type="checkbox" id="c"></form>"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        click_id(&mut e, "c");
+        js_page_eval(&mut e, "document.getElementById('f').reset(); ''");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value + ',' + document.getElementById('c').checked"), "x,false");
+    }
+
+    /// (38) `reset()` fires a `reset` event. Chromium: "reset".
+    #[test]
+    fn audit_forms_reset_event() {
+        let mut e = audit_js_page("", r#"<form id="f"><input></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('reset', function () { L('reset'); }); xf.reset()");
+        assert_eq!(live_loop_frames(&mut e, "reset", 200), "reset");
+    }
+
+    /// (38) A `type=reset` button click resets the form. Chromium: "x".
+    #[test]
+    fn audit_forms_reset_button_click() {
+        let mut e = audit_js_page("", r#"<form id="f"><input id="i" value="x" style="width:300px"><button type="reset" id="r">Reset</button></form>"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        click_id(&mut e, "r");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "x");
+    }
+
+    /// (38) A reset after a select pick restores the selected-by-default option. Chromium: "b".
+    #[test]
+    fn audit_forms_reset_restores_select() {
+        let mut e = audit_js_page("", r#"<form id="f"><select id="s"><option value="a">A</option><option value="b" selected>B</option></select></form>"#, "document.getElementById('s').value = 'a'; document.getElementById('f').reset()");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value"), "b");
+    }
+
+    // -- output, datalist --
+
+    /// (39) `<output>`: value is its text, defaultValue stays after a value write, `form` associates. Chromium: "5|5,7,f".
+    #[test]
+    fn audit_forms_output_element() {
+        let mut e = audit_js_page("", r#"<form id="f"><output id="o" name="o">5</output></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var o = document.getElementById('o'); var v = o.value; o.value = '7'; return v + '|' + [o.defaultValue, o.textContent, o.form.id].join(','); })()"), "5|5,7,f");
+    }
+
+    /// (39) An `<output>` is not submitted. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_output_not_submitted() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><output name="o">5</output><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (40) A `list` datalist: `input.list` is the datalist, and typing still works. Chromium: "d,ab".
+    #[test]
+    fn audit_forms_datalist_input() {
+        let mut e = audit_js_page("", r#"<input id="i" list="d"><datalist id="d"><option value="x"></option></datalist>"#, "");
+        audit_forms_type(&mut e, "i", "ab");
+        assert_eq!(audit_js_probe(&mut e, "(document.getElementById('i').list && document.getElementById('i').list.id) + ',' + document.getElementById('i').value"), "d,ab");
+    }
+
+    // -- details / summary, dialog --
+
+    /// (41) A click on `<summary>` opens its details. Chromium: "true".
+    #[test]
+    fn audit_forms_details_summary_click() {
+        let mut e = audit_js_page("", r#"<details id="d"><summary id="s">More</summary><p>Body</p></details>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('d').open"), "true");
+    }
+
+    /// (41) Enter on a focused summary toggles its details. Chromium: "s,true".
+    #[test]
+    fn audit_forms_details_summary_enter() {
+        let mut e = audit_js_page("", r#"<details id="d"><summary id="s">More</summary><p>Body</p></details>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "Enter");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ',' + document.getElementById('d').open"), "s,true");
+    }
+
+    /// (41) `open = true` sets the attribute and fires `toggle` asynchronously. Chromium: "attr:true,sync,toggle:open".
+    #[test]
+    fn audit_forms_details_toggle_event() {
+        let mut e = audit_js_page("", r#"<details id="d"><summary>More</summary></details>"#, "var xd = document.getElementById('d'); xd.addEventListener('toggle', function (ev) { L('toggle:' + ev.newState); }); xd.open = true; L('attr:' + xd.hasAttribute('open')); L('sync')");
+        assert_eq!(live_loop_frames(&mut e, "attr:true,sync,toggle:open", 250), "attr:true,sync,toggle:open");
+    }
+
+    /// (42) KNOWN DEFECT: a `method=dialog` form's submit button. Browser: the dialog closes with returnValue "ok" ("false,ok"),
+    /// no navigation. Today: "true," (still open, no returnValue), no navigation. Cause: nothing closes the dialog: the
+    /// engine's builder returns None for method dialog (handlers/aether/src/forms/mod.rs:481-483) and the script road's
+    /// `navigate` (js/forms.rs:330) has no dialog arm (not traced further). Owed AETHER-FORMS-METHOD-DIALOG.
+    #[test]
+    fn audit_forms_dialog_method_closes_known_defect() {
+        let mut e = audit_js_page("", r#"<dialog id="d" open><form method="dialog"><button id="b" value="ok">OK</button></form></dialog>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('d').open + ',' + document.getElementById('d').returnValue"), audit_forms_nav(&mut e)), ("true,".to_string(), "none".to_string()), "today: still open (browser: false,ok)");
+    }
+
+    // -- focus order --
+
+    /// (45) Tab skips disabled and tabindex=-1; Shift+Tab goes back. Chromium: "a,d,e,d".
+    #[test]
+    fn audit_forms_tab_order_skips() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" disabled><input id="c" tabindex="-1"><input id="d"><button id="e">Go</button>"#, "");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab", "Tab", "Tab", "Shift+Tab"]), "a,d,e,d");
+    }
+
+    /// (45) A positive tabindex comes first. Chromium: "b,a".
+    #[test]
+    fn audit_forms_tab_order_positive_tabindex() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" tabindex="1">"#, "");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab", "Tab"]), "b,a");
+    }
+
+    /// (45) Tab from a clicked field moves to the next one. Chromium: "b".
+    #[test]
+    fn audit_forms_tab_from_clicked_field() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b"><input id="c">"#, "");
+        click_id(&mut e, "a");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab"]), "b");
+    }
+
+    // -- form pseudo-classes --
+
+    const AUDIT_FORMS_GREEN: &str = "rgb(0, 128, 0)";
+
+    /// (45) `:focus` matches the clicked input. Chromium: green background. (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_pseudo_focus() {
+        let mut e = audit_js_page("<style>#i:focus { background-color: rgb(0, 128, 0) }</style>", r#"<input id="i">"#, "");
+        click_id(&mut e, "i");
+        assert_eq!(audit_css_cs(&mut e, "i", "background-color"), AUDIT_FORMS_GREEN);
+    }
+
+    /// (45) `:focus` paints: the clicked input's box shows the green background. Chromium: green pixels. (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_pseudo_focus_paints() {
+        let mut e = audit_js_page("<style>#i:focus { background: rgb(0, 200, 0) }</style>", r#"<input id="i">"#, "");
+        click_id(&mut e, "i");
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "i", |p| p == (0, 200, 0)) > 50, "focused field paints green");
+    }
+
+    /// (45) `:disabled` matches a disabled input. Chromium: green.
+    #[test]
+    fn audit_forms_pseudo_disabled() {
+        let mut e = audit_js_page("<style>#i:disabled { background-color: rgb(0, 128, 0) }</style>", r#"<input id="i" disabled>"#, "");
+        assert_eq!(audit_css_cs(&mut e, "i", "background-color"), AUDIT_FORMS_GREEN);
+    }
+
+    /// (45) KNOWN DEFECT: `:checked` on a checkbox the user clicked (attribute absent). Browser: rgb(0, 128, 0). Today:
+    /// rgba(0, 0, 0, 0). Cause: css_core's `html_state` `S::Checked` (unaos/libs/web/css_core/src/matching.rs:110-113) reads the
+    /// `checked` ATTRIBUTE, never the dirty checkedness a click sets (the realm's `page.checked`, js/html.rs:962). Owed
+    /// AETHER-CSS-CHECKED-DIRTY.
+    #[test]
+    fn audit_forms_pseudo_checked_after_click_known_defect() {
+        let mut e = audit_js_page("<style>#c:checked { background-color: rgb(0, 128, 0) }</style>", r#"<input type="checkbox" id="c">"#, "");
+        click_id(&mut e, "c");
+        assert_eq!(audit_css_cs(&mut e, "c", "background-color"), "rgba(0, 0, 0, 0)", "today: no match (browser: green)");
+    }
+
+    /// (45) `:required` matches a required input. Chromium: green.
+    #[test]
+    fn audit_forms_pseudo_required() {
+        let mut e = audit_js_page("<style>#i:required { background-color: rgb(0, 128, 0) }</style>", r#"<input id="i" required>"#, "");
+        assert_eq!(audit_css_cs(&mut e, "i", "background-color"), AUDIT_FORMS_GREEN);
+    }
+
+    /// (45) `:read-only` matches a readonly input and a plain div, not an editable input. Chromium: "true,true,false".
+    #[test]
+    fn audit_forms_pseudo_read_only() {
+        let mut e = audit_js_page("", r#"<input id="a" readonly><div id="b">x</div><input id="c">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).matches(':read-only'); }).join(',')"), "true,true,false");
+    }
+
+    /// (45) KNOWN DEFECT: `:default` on the form's default button. Browser: "true,false,true". Today: "false,false,true". Cause:
+    /// css_core's `html_state` `S::Default` (unaos/libs/web/css_core/src/matching.rs:114-117) has only the checkbox / radio /
+    /// option arms, no default-button arm. Owed AETHER-CSS-DEFAULT-BUTTON.
+    #[test]
+    fn audit_forms_pseudo_default_known_defect() {
+        let mut e = audit_js_page("", r#"<form><button id="a">A</button><button id="b">B</button><input type="checkbox" id="c" checked></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).matches(':default'); }).join(',')"), "false,false,true", "today: no button arm (browser: true,false,true)");
+    }
+
+    /// (45) KNOWN DEFECT: `:indeterminate` on a script-indeterminate checkbox and an unchecked radio group. Browser: "true,true".
+    /// Today: "false,false". Cause: css_core's `html_state` (unaos/libs/web/css_core/src/matching.rs:102-132) has no
+    /// `S::Indeterminate` arm (the `_ => false` fallback). Owed AETHER-CSS-INDETERMINATE.
+    #[test]
+    fn audit_forms_pseudo_indeterminate_known_defect() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c"><input type="radio" name="r" id="r">"#, "document.getElementById('c').indeterminate = true");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').matches(':indeterminate') + ',' + document.getElementById('r').matches(':indeterminate')"), "false,false", "today: no arm (browser: true,true)");
+    }
+
+    /// (45) `:placeholder-shown` is in flight (SR1263) and not probed; `:optional` matches a non-required input. Chromium: "true,false".
+    #[test]
+    fn audit_forms_pseudo_optional() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" required>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').matches(':optional') + ',' + document.getElementById('b').matches(':optional')"), "true,false");
+    }
+
+    /// (45) `:enabled` matches an enabled input, not a disabled one. Chromium: "true,false".
+    #[test]
+    fn audit_forms_pseudo_enabled() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" disabled>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').matches(':enabled') + ',' + document.getElementById('b').matches(':enabled')"), "true,false");
     }
 
     // ---- AETHERAUDITTEXTPATTERNS (LEDGER SR1273): everyday text / typography / inline-layout patterns probed against Chromium's answers (named tail block) ----
@@ -27470,6 +28745,1497 @@ hello!</pre>
         let mut e = audit_css_engine("", r#"<div style="width:100px;line-height:20px">aaaa <span id="s">bbbb cccc dddd</span></div>"#);
         let w = js_num(&mut e, "document.getElementById('s').offsetWidth");
         assert!((30.0..40.0).contains(&w), "today: the first fragment ({w}; browser: about 75.6)");
+    }
+
+    // ---- AETHERAUDITPLATFORMAPIS (LEDGER SR1276): the platform-API audit (named tail block) ----
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): one RFC 6455 echo loop for `audit_api_server`'s `/ws`: each (unfragmented)
+    /// client frame is unmasked and sent back unmasked; a ping answers a pong; a close frame is echoed and ends it.
+    fn audit_api_ws_echo(rd: &mut impl std::io::Read, w: &mut std::net::TcpStream) {
+        use std::io::Write;
+        loop {
+            let mut h = [0u8; 2];
+            if rd.read_exact(&mut h).is_err() {
+                return;
+            }
+            let op = h[0] & 0x0f;
+            let mut len = (h[1] & 0x7f) as usize;
+            if len == 126 {
+                let mut b = [0u8; 2];
+                if rd.read_exact(&mut b).is_err() {
+                    return;
+                }
+                len = u16::from_be_bytes(b) as usize;
+            } else if len == 127 {
+                let mut b = [0u8; 8];
+                if rd.read_exact(&mut b).is_err() {
+                    return;
+                }
+                len = u64::from_be_bytes(b) as usize;
+            }
+            let mut mask = [0u8; 4];
+            if h[1] & 0x80 != 0 && rd.read_exact(&mut mask).is_err() {
+                return;
+            }
+            let mut p = vec![0u8; len];
+            if rd.read_exact(&mut p).is_err() {
+                return;
+            }
+            if h[1] & 0x80 != 0 {
+                for (i, b) in p.iter_mut().enumerate() {
+                    *b ^= mask[i % 4];
+                }
+            }
+            if op == 0xA {
+                continue;
+            }
+            let mut f = vec![0x80 | if op == 0x9 { 0xA } else { op }];
+            if p.len() < 126 {
+                f.push(p.len() as u8);
+            } else {
+                f.push(126);
+                f.extend_from_slice(&(p.len() as u16).to_be_bytes());
+            }
+            f.extend_from_slice(&p);
+            if w.write_all(&f).is_err() || op == 0x8 {
+                return;
+            }
+        }
+    }
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): `audit_js_server`'s shape (127.0.0.1:0, a detached accept thread, a detached
+    /// thread per connection, never joined; every socket reads with a 5 s timeout) for the routes that need the
+    /// request: `/echo` (JSON of method, content-type, x-test, cookie, body; `X-Reply: r1`), `/redir` (302 to /echo),
+    /// `/teapot` (418), `/setcookie` (an HttpOnly and a script-visible cookie), `/noacao` (no CORS header), `/stream`
+    /// (three writes), `/page.html`, `/sse` (one event), `/lib.js`, OPTIONS (a preflight allowing x-test, except
+    /// `/nopre`), `/ws` (an RFC 6455 echo), `/text`, `/slow` (3 s), `/data.json`; anything else 404.
+    fn audit_api_server() -> u16 {
+        use std::io::{BufRead, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                std::thread::spawn(move || {
+                    let _ = c.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut hs: Vec<(String, String)> = Vec::new();
+                    loop {
+                        let mut line = String::new();
+                        if !rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':') {
+                            hs.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
+                        }
+                    }
+                    let hv = |k: &str| hs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+                    let mut body = vec![0u8; hv("content-length").parse::<usize>().unwrap_or(0)];
+                    let _ = rd.read_exact(&mut body);
+                    let mut it = first.split_whitespace();
+                    let method = it.next().unwrap_or("GET").to_string();
+                    let path = it.next().unwrap_or("/").to_string();
+                    if method == "OPTIONS" {
+                        let allow = if path == "/nopre" { "" } else { "Access-Control-Allow-Headers: x-test, content-type\r\n" };
+                        let _ = c.write_all(format!("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT\r\n{allow}Content-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+                        return;
+                    }
+                    if path == "/ws" {
+                        let key = gneiss_pal::api::http::ws::accept_key(&hv("sec-websocket-key"));
+                        let _ = c.write_all(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {key}\r\n\r\n").as_bytes());
+                        audit_api_ws_echo(&mut rd, &mut c);
+                        return;
+                    }
+                    if path == "/stream" {
+                        let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 9\r\nConnection: close\r\n\r\n");
+                        for part in [b"aaa", b"bbb", b"ccc"] {
+                            let _ = c.write_all(part);
+                            let _ = c.flush();
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                        }
+                        return;
+                    }
+                    if path == "/sse" {
+                        let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\ndata: hi\n\n");
+                        let _ = c.flush();
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        return;
+                    }
+                    if path == "/slow" {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                    }
+                    let echo = serde_json::json!({ "m": method, "ct": hv("content-type"), "h": hv("x-test"), "cookie": hv("cookie"), "body": String::from_utf8_lossy(&body) }).to_string();
+                    let (status, ty, extra, body): (&str, &str, &str, String) = match path.as_str() {
+                        "/echo" | "/nopre" => ("200 OK", "application/json", "X-Reply: r1\r\n", echo),
+                        "/redir" => ("302 Found", "text/plain", "Location: /echo\r\n", String::new()),
+                        "/teapot" => ("418 I'm a teapot", "text/plain", "", "tea".into()),
+                        "/setcookie" => ("200 OK", "text/plain", "Set-Cookie: auditapi_ho=1; HttpOnly; Path=/\r\nSet-Cookie: auditapi_vis=2; Path=/\r\n", "set".into()),
+                        "/noacao" => ("200 OK", "text/plain", "", "secret".into()),
+                        "/page.html" => ("200 OK", "text/html", "", "<!doctype html><p id=\"x\">doc</p>".into()),
+                        "/lib.js" => ("200 OK", "text/javascript", "", "self.libv = 5;".into()),
+                        "/data.json" => ("200 OK", "application/json", "", "{\"n\":7}".into()),
+                        "/text" | "/slow" => ("200 OK", "text/plain", "", "hello".into()),
+                        _ => ("404 Not Found", "text/plain", "", String::new()),
+                    };
+                    let acao = if path == "/noacao" { "" } else { "Access-Control-Allow-Origin: *\r\n" };
+                    let _ = c.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {ty}\r\n{acao}{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): `audit_js_net`'s shape on `audit_api_server`: `PORT2` in `setup` is a second
+    /// `audit_api_server` (another origin), `PORT` the page's, `DEAD` a refused port.
+    fn audit_api_net(body: &str, setup: &str) -> crate::AetherEngine {
+        let port = audit_api_server();
+        let mut e = fontface_net_engine(port, body);
+        let mut src = setup.to_string();
+        if src.contains("PORT2") {
+            src = src.replace("PORT2", &audit_api_server().to_string());
+        }
+        let src = src.replace("PORT", &port.to_string()).replace("DEAD", &audit_js_dead_port().to_string());
+        js_page_eval(&mut e, &format!("try {{ {src} }} catch (x) {{ L('throw:' + x) }}; ''"));
+        e
+    }
+
+    /// AETHERAUDITPLATFORMAPIS (SR1276): a generous wait for async work: up to 400 live-loop frames 10 ms apart
+    /// (at least 4 s of wall clock) until the log reads `want`; answers the log.
+    fn audit_api_frames(e: &mut crate::AetherEngine, want: &str) -> String {
+        for _ in 0..400 {
+            if live_loop_frames(e, want, 1) == want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        live_loop_log(e)
+    }
+
+    // -- fetch --
+
+    /// fetch `text()`. Chromium: `txt:hello`.
+    #[test]
+    fn audit_api_fetch_text() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.text(); }).then(function (t) { L('txt:' + t); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "txt:hello"), "txt:hello");
+    }
+
+    /// fetch `blob()`: size and the content type. Chromium: `blob:5:text/plain`.
+    #[test]
+    fn audit_api_fetch_blob() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.blob(); }).then(function (b) { L('blob:' + b.size + ':' + b.type); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "blob:5:text/plain"), "blob:5:text/plain");
+    }
+
+    /// fetch `arrayBuffer()`. Chromium: `ab:5:true`.
+    #[test]
+    fn audit_api_fetch_array_buffer() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.arrayBuffer(); }).then(function (b) { L('ab:' + b.byteLength + ':' + (b instanceof ArrayBuffer)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "ab:5:true"), "ab:5:true");
+    }
+
+    /// a 418 resolves with its status, statusText and `ok` false. Chromium: `418:I'm a teapot:false`.
+    #[test]
+    fn audit_api_fetch_status_text() {
+        let mut e = audit_api_net("", "fetch('/teapot').then(function (r) { L(r.status + ':' + r.statusText + ':' + r.ok); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "418:I'm a teapot:false"), "418:I'm a teapot:false");
+    }
+
+    /// `headers.get` is case-insensitive. Chromium: `h:r1:application/json`.
+    #[test]
+    fn audit_api_fetch_headers_get() {
+        let mut e = audit_api_net("", "fetch('/echo').then(function (r) { L('h:' + r.headers.get('X-REPLY') + ':' + r.headers.get('content-type')); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "h:r1:application/json"), "h:r1:application/json");
+    }
+
+    /// iterating response headers yields lower-case names in sorted order. Chromium: `it:true:true:true`.
+    #[test]
+    fn audit_api_fetch_headers_iteration() {
+        let mut e = audit_api_net("", "fetch('/echo').then(function (r) { var k = Array.from(r.headers.keys()); L('it:' + (k.join() === k.slice().sort().join()) + ':' + (k.indexOf('x-reply') >= 0) + ':' + k.every(function (x) { return x === x.toLowerCase(); })); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "it:true:true:true"), "it:true:true:true");
+    }
+
+    /// POST of a JSON body with an explicit content-type reaches the server as sent. Chromium: `post:POST:application/json:{"a":1}`.
+    #[test]
+    fn audit_api_fetch_post_json() {
+        let mut e = audit_api_net("", "fetch('/echo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ a: 1 }) }).then(function (r) { return r.json(); }).then(function (j) { L('post:' + j.m + ':' + j.ct + ':' + j.body); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "post:POST:application/json:{\"a\":1}"), "post:POST:application/json:{\"a\":1}");
+    }
+
+    /// a FormData body sets `multipart/form-data; boundary=` and carries the field. Chromium: `fd:true:true`.
+    #[test]
+    fn audit_api_fetch_form_data_body() {
+        let mut e = audit_api_net("", "var fd = new FormData(); fd.append('a', '1'); fetch('/echo', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (j) { L('fd:' + (j.ct.indexOf('multipart/form-data; boundary=') == 0) + ':' + (j.body.indexOf('name=\"a\"') >= 0)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "fd:true:true"), "fd:true:true");
+    }
+
+    /// a URLSearchParams body sets the urlencoded content type. Chromium:
+    /// `usp:application/x-www-form-urlencoded;charset=UTF-8:a=1&b=x+y`.
+    #[test]
+    fn audit_api_fetch_url_search_params_body() {
+        let mut e = audit_api_net("", "fetch('/echo', { method: 'POST', body: new URLSearchParams({ a: '1', b: 'x y' }) }).then(function (r) { return r.json(); }).then(function (j) { L('usp:' + j.ct + ':' + j.body); }, function (x) { L('rej:' + x); })");
+        let want = "usp:application/x-www-form-urlencoded;charset=UTF-8:a=1&b=x+y";
+        assert_eq!(audit_api_frames(&mut e, want), want);
+    }
+
+    /// `redirect: 'follow'` (the default): `redirected` true, `url` the final one. Chromium: `rd:true:true:200`.
+    #[test]
+    fn audit_api_fetch_redirect_follow() {
+        let mut e = audit_api_net("", "fetch('/redir', { redirect: 'follow' }).then(function (r) { L('rd:' + r.redirected + ':' + /\\/echo$/.test(r.url) + ':' + r.status); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "rd:true:true:200"), "rd:true:true:200");
+    }
+
+    /// a refused connection rejects with a TypeError. Chromium: `nf:TypeError:true`.
+    #[test]
+    fn audit_api_fetch_network_failure_type_error() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:DEAD/').then(function () { L('nf:resolved'); }, function (x) { L('nf:' + x.name + ':' + (x instanceof TypeError)); })");
+        assert_eq!(audit_api_frames(&mut e, "nf:TypeError:true"), "nf:TypeError:true");
+    }
+
+    /// the network-failure TypeError's message is Chromium's `Failed to fetch` (apps match on it). Chromium: `msg:Failed to fetch`.
+    #[test]
+    fn audit_api_fetch_network_failure_message() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:DEAD/').then(function () { L('msg:resolved'); }, function (x) { L('msg:' + x.message); })");
+        assert_eq!(audit_api_frames(&mut e, "msg:Failed to fetch"), "msg:Failed to fetch");
+    }
+
+    /// after `abort()`, `signal.aborted` and an AbortError DOMException `reason`, synchronously. Chromium: `true:AbortError:true`.
+    #[test]
+    fn audit_api_fetch_abort_signal_state() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var c = new AbortController(); c.abort(); return c.signal.aborted + ':' + c.signal.reason.name + ':' + (c.signal.reason instanceof DOMException); })()"), "true:AbortError:true");
+    }
+
+    /// a fetch under `AbortSignal.timeout(50)` rejects with TimeoutError. Chromium: `to:TimeoutError`.
+    #[test]
+    fn audit_api_fetch_abort_signal_timeout() {
+        let mut e = audit_api_net("", "fetch('/slow', { signal: AbortSignal.timeout(50) }).then(function () { L('to:resolved'); }, function (x) { L('to:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "to:TimeoutError"), "to:TimeoutError");
+    }
+
+    /// `credentials` / `mode` / `cache` / `referrerPolicy` init members are accepted. Chromium: `opt:true`.
+    #[test]
+    fn audit_api_fetch_init_options_accepted() {
+        let mut e = audit_api_net("", "fetch('/text', { credentials: 'include', mode: 'cors', cache: 'no-store', referrerPolicy: 'no-referrer' }).then(function (r) { L('opt:' + r.ok); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "opt:true"), "opt:true");
+    }
+
+    /// `new Request` resolves its url against the page and keeps method and headers. Chromium: `POST:true:v`.
+    #[test]
+    fn audit_api_request_constructor() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/x?y=1', { method: 'POST', headers: { 'X-Test': 'v' }, body: 'b' }); return q.method + ':' + (q.url === location.origin + '/x?y=1') + ':' + q.headers.get('x-test'); })()"), "POST:true:v");
+    }
+
+    /// `Request.clone()` keeps url and method. Chromium: `true:PUT`.
+    #[test]
+    fn audit_api_request_clone() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/c', { method: 'PUT' }); var k = q.clone(); return (k.url === q.url) + ':' + k.method; })()"), "true:PUT");
+    }
+
+    /// `new Response(body, init)`: status, ok, headers, json(). Chromium: `resp:201:true:v:1`.
+    #[test]
+    fn audit_api_response_constructor() {
+        let mut e = audit_js_page("", "", "var r = new Response('{\"a\":1}', { status: 201, headers: { 'X-K': 'v' } }); r.json().then(function (j) { L('resp:' + r.status + ':' + r.ok + ':' + r.headers.get('x-k') + ':' + j.a); })");
+        assert_eq!(live_loop_frames(&mut e, "resp:201:true:v:1", 100), "resp:201:true:v:1");
+    }
+
+    /// the static `Response.json()` sets application/json. Chromium: `rj:application/json:2`.
+    #[test]
+    fn audit_api_response_json_static() {
+        let mut e = audit_js_page("", "", "var r = Response.json({ a: 2 }); r.json().then(function (j) { L('rj:' + r.headers.get('content-type') + ':' + j.a); })");
+        assert_eq!(live_loop_frames(&mut e, "rj:application/json:2", 100), "rj:application/json:2");
+    }
+
+    /// Headers append combines with `, `; set / delete / has. Chromium: `1, 2|false|3`.
+    #[test]
+    fn audit_api_headers_constructor_ops() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var h = new Headers({ a: '1' }); h.append('A', '2'); var g = h.get('a'); h.set('b', '3'); h.delete('a'); return g + '|' + h.has('a') + '|' + h.get('b'); })()"), "1, 2|false|3");
+    }
+
+    /// `response.clone()`: both bodies readable. Chromium: `cl:hello:hello`.
+    #[test]
+    fn audit_api_fetch_response_clone() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { var k = r.clone(); return Promise.all([r.text(), k.text()]); }).then(function (t) { L('cl:' + t[0] + ':' + t[1]); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "cl:hello:hello"), "cl:hello:hello");
+    }
+
+    /// reading a body twice: `bodyUsed` true, the second read rejects TypeError. Chromium: `used:true,second:TypeError`.
+    #[test]
+    fn audit_api_fetch_body_used_twice() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.text().then(function () { L('used:' + r.bodyUsed); return r.text(); }); }).then(function () { L('second:ok'); }, function (x) { L('second:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "used:true,second:TypeError"), "used:true,second:TypeError");
+    }
+
+    /// `response.body` is a ReadableStream read to `done` with getReader(), chunk by chunk. Chromium: `rd:true:aaabbbccc`.
+    #[test]
+    fn audit_api_fetch_body_reader_chunks() {
+        let mut e = audit_api_net("", "fetch('/stream').then(function (r) { var rd = r.body.getReader(), s = '', isStream = r.body instanceof ReadableStream; function pump() { return rd.read().then(function (c) { if (c.done) { L('rd:' + isStream + ':' + s); return; } s += new TextDecoder().decode(c.value); return pump(); }); } return pump(); }).then(null, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "rd:true:aaabbbccc"), "rd:true:aaabbbccc");
+    }
+
+    /// a ReadableStream request body with `duplex: 'half'` constructs and exposes `request.body`. Chromium: `up:true`.
+    #[test]
+    fn audit_api_request_stream_body_duplex() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new Request('/echo', { method: 'POST', body: new ReadableStream(), duplex: 'half' }); return 'up:' + (q.body instanceof ReadableStream); })()"), "up:true");
+    }
+
+    /// KNOWN DEFECT: a ReadableStream request body WITHOUT `duplex` throws TypeError (Fetch §5.4: "If init["duplex"]
+    /// does not exist, throw a TypeError"). Chromium: `throw:TypeError`. Today: `constructed`. Cause: the Request
+    /// constructor (handlers/aether/src/api/fetch.rs PRELUDE, the init reads at :1209-1242) never reads `duplex`, and
+    /// fetch() refuses every stream body (`streaming request bodies are not supported`, fetch.rs:1461). Owed
+    /// AETHER-FETCH-UPLOAD-STREAM.
+    #[test]
+    fn audit_api_request_stream_body_needs_duplex_known_defect() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { new Request('/echo', { method: 'POST', body: new ReadableStream() }); return 'constructed'; } catch (x) { return 'throw:' + x.name; } })()"), "constructed");
+    }
+
+    // -- XMLHttpRequest --
+
+    /// readyState through `onreadystatechange`: 1 at open, then 2, 3, 4. Chromium: `rs:1234`.
+    #[test]
+    fn audit_api_xhr_ready_state_sequence() {
+        let mut e = audit_api_net("", "var rs = [], x = new XMLHttpRequest(); x.onreadystatechange = function () { rs.push(x.readyState); }; x.onloadend = function () { L('rs:' + rs.join('')); }; x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "rs:1234"), "rs:1234");
+    }
+
+    /// the progress event order of a small GET: loadstart first, at least one progress, then load, loadend. Chromium:
+    /// `ev:loadstart,progress,load,loadend` (the NUMBER of progress events is left open: XHR §3.6.9 fires one per chunk
+    /// at most every 50 ms plus one at end-of-body, Aether fires two for this one-chunk body, Chromium's throttle is
+    /// believed to fire one; unsure, so repeats are collapsed).
+    #[test]
+    fn audit_api_xhr_event_order() {
+        let mut e = audit_api_net("", "var ev = [], x = new XMLHttpRequest(); ['loadstart', 'progress', 'load', 'loadend'].forEach(function (t) { x.addEventListener(t, function () { if (ev[ev.length - 1] !== t) { ev.push(t); } if (t == 'loadend') { L('ev:' + ev.join(',')); } }); }); x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "ev:loadstart,progress,load,loadend"), "ev:loadstart,progress,load,loadend");
+    }
+
+    /// the default responseType is '' and responseText the body. Chromium: `rt::hello`.
+    #[test]
+    fn audit_api_xhr_response_text() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.onload = function () { L('rt:' + x.responseType + ':' + x.responseText); }; x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "rt::hello"), "rt::hello");
+    }
+
+    /// responseType arraybuffer. Chromium: `xab:true:5`.
+    #[test]
+    fn audit_api_xhr_array_buffer() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.responseType = 'arraybuffer'; x.onload = function () { L('xab:' + (x.response instanceof ArrayBuffer) + ':' + x.response.byteLength); }; x.open('GET', '/text'); x.send()");
+        assert_eq!(audit_api_frames(&mut e, "xab:true:5"), "xab:true:5");
+    }
+
+    /// responseType blob. Chromium: `xb:true:5:text/plain`.
+    #[test]
+    fn audit_api_xhr_blob() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/text'); x.responseType = 'blob'; x.onload = function () { L('xb:' + (x.response instanceof Blob) + ':' + x.response.size + ':' + x.response.type); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "xb:true:5:text/plain"), "xb:true:5:text/plain");
+    }
+
+    /// responseType document parses an HTML response. Chromium: `xd:true:doc`.
+    #[test]
+    fn audit_api_xhr_document() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/page.html'); x.responseType = 'document'; x.onload = function () { L('xd:' + (x.response instanceof Document) + ':' + x.response.getElementById('x').textContent); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "xd:true:doc"), "xd:true:doc");
+    }
+
+    /// setRequestHeader reaches the server. Chromium: `srh:v`.
+    #[test]
+    fn audit_api_xhr_set_request_header() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/echo'); x.setRequestHeader('X-Test', 'v'); x.onload = function () { L('srh:' + JSON.parse(x.responseText).h); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "srh:v"), "srh:v");
+    }
+
+    /// getResponseHeader is case-insensitive; getAllResponseHeaders has lower-case `name: value\r\n` lines. Chromium: `gr:r1:true`.
+    #[test]
+    fn audit_api_xhr_get_response_header() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/echo'); x.onload = function () { L('gr:' + x.getResponseHeader('X-Reply') + ':' + (x.getAllResponseHeaders().indexOf('x-reply: r1\\r\\n') >= 0)); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "gr:r1:true"), "gr:r1:true");
+    }
+
+    /// abort() of a sent request: `abort` sees readyState 4 and status 0, then readyState is 0. Chromium: `abort:4:0,after:0`.
+    #[test]
+    fn audit_api_xhr_abort() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/slow'); x.onabort = function () { L('abort:' + x.readyState + ':' + x.status); }; x.onload = function () { L('load'); }; x.send(); x.abort(); L('after:' + x.readyState)");
+        assert_eq!(audit_api_frames(&mut e, "abort:4:0,after:0"), "abort:4:0,after:0");
+    }
+
+    /// `timeout` fires `ontimeout`, readyState 4. Chromium: `to:4`.
+    #[test]
+    fn audit_api_xhr_timeout() {
+        let mut e = audit_api_net("", "var x = new XMLHttpRequest(); x.open('GET', '/slow'); x.timeout = 50; x.ontimeout = function () { L('to:' + x.readyState); }; x.onload = function () { L('load'); }; x.send()");
+        assert_eq!(audit_api_frames(&mut e, "to:4"), "to:4");
+    }
+
+    /// `xhr.upload` is an XMLHttpRequestUpload EventTarget. Chromium: `true:function`.
+    #[test]
+    fn audit_api_xhr_upload_present() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var x = new XMLHttpRequest(); return (x.upload instanceof XMLHttpRequestUpload) + ':' + typeof x.upload.addEventListener; })()"), "true:function");
+    }
+
+    /// a FormData POST sends multipart. Chromium: `xfd:POST:true`.
+    #[test]
+    fn audit_api_xhr_form_data_post() {
+        let mut e = audit_api_net("", "var fd = new FormData(); fd.append('k', 'v'); var x = new XMLHttpRequest(); x.open('POST', '/echo'); x.onload = function () { var j = JSON.parse(x.responseText); L('xfd:' + j.m + ':' + (j.ct.indexOf('multipart/form-data; boundary=') == 0)); }; x.send(fd)");
+        assert_eq!(audit_api_frames(&mut e, "xfd:POST:true"), "xfd:POST:true");
+    }
+
+    // -- CORS (another loopback port is another origin) --
+
+    /// KNOWN DEFECT: a simple cross-origin GET answered with `Access-Control-Allow-Origin: *` resolves with type cors (no
+    /// preflight). Chromium: `cors:cors:true`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
+    /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
+    /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
+    /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
+    /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
+    #[test]
+    fn audit_api_cors_simple_get_allowed_known_defect() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/text').then(function (r) { L('cors:' + r.type + ':' + r.ok); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+    }
+
+    /// a cross-origin GET without the header rejects TypeError. Chromium: `nocors:TypeError`. (Today the refusal comes
+    /// at the preflight AETHER-CORS-PSEUDO-HEADER-PREFLIGHT forces, not at the response check; the page sees the same.)
+    #[test]
+    fn audit_api_cors_missing_header_rejects() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/noacao').then(function (r) { L('nocors:resolved'); }, function (x) { L('nocors:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "nocors:TypeError"), "nocors:TypeError");
+    }
+
+    /// KNOWN DEFECT: a custom header triggers a preflight the server allows (`Access-Control-Allow-Headers: x-test`).
+    /// Chromium: `pf:v`. Today: `rej:TypeError`. Cause: the fetch prelude always adds the internal pseudo-field
+    /// `:cache-mode` (handlers/aether/src/api/fetch.rs:1467), `RequestContext::capture` keeps it in the header list
+    /// (security/mod.rs:400), and `policed_send` hands that list to `cors::needs_preflight` (fetch.rs:295;
+    /// security/cors.rs:104 via `unsafe_header_names` :85), so every cross-origin `cors` request is preflighted and the
+    /// preflight asks for `:cache-mode`, which no server allows ("Request header field :cache-mode is not allowed by
+    /// Access-Control-Allow-Headers", read from `api::fetch::request_log`). Owed AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.
+    #[test]
+    fn audit_api_cors_preflight_allowed_known_defect() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/echo', { headers: { 'X-Test': 'v' } }).then(function (r) { return r.json(); }).then(function (j) { L('pf:' + j.h); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "rej:TypeError"), "rej:TypeError");
+    }
+
+    /// a preflight that does not allow the header rejects TypeError. Chromium: `pfno:TypeError`. (Today it would reject
+    /// for `:cache-mode` alone: AETHER-CORS-PSEUDO-HEADER-PREFLIGHT.)
+    #[test]
+    fn audit_api_cors_preflight_refused() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/nopre', { headers: { 'X-Test': 'v' } }).then(function () { L('pfno:resolved'); }, function (x) { L('pfno:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "pfno:TypeError"), "pfno:TypeError");
+    }
+
+    /// `mode: 'no-cors'` resolves opaque with status 0. Chromium: `nc:opaque:0`.
+    #[test]
+    fn audit_api_cors_no_cors_opaque() {
+        let mut e = audit_api_net("", "fetch('http://127.0.0.1:PORT2/noacao', { mode: 'no-cors' }).then(function (r) { L('nc:' + r.type + ':' + r.status); }, function (x) { L('rej:' + x.name); })");
+        assert_eq!(audit_api_frames(&mut e, "nc:opaque:0"), "nc:opaque:0");
+    }
+
+    // -- WebSocket, EventSource, beacon --
+
+    /// a loopback WebSocket opens (readyState 1, empty protocol) and echoes text. Chromium: `open:1:,msg:hi`.
+    #[test]
+    fn audit_api_websocket_open_echo_text() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); ws.onopen = function () { L('open:' + ws.readyState + ':' + ws.protocol); ws.send('hi'); }; ws.onmessage = function (e) { L('msg:' + e.data); ws.close(); }; ws.onerror = function () { L('error'); }");
+        assert_eq!(audit_api_frames(&mut e, "open:1:,msg:hi"), "open:1:,msg:hi");
+    }
+
+    /// binaryType arraybuffer echoes a binary frame as an ArrayBuffer. Chromium: `bin:true:3:2`.
+    #[test]
+    fn audit_api_websocket_binary_array_buffer() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); ws.binaryType = 'arraybuffer'; ws.onopen = function () { ws.send(new Uint8Array([1, 2, 3])); }; ws.onmessage = function (e) { L('bin:' + (e.data instanceof ArrayBuffer) + ':' + e.data.byteLength + ':' + new Uint8Array(e.data)[1]); ws.close(); }; ws.onerror = function () { L('error'); }");
+        assert_eq!(audit_api_frames(&mut e, "bin:true:3:2"), "bin:true:3:2");
+    }
+
+    /// the default binaryType is blob and a binary frame arrives as a Blob. Chromium: `bt:blob:true:3`.
+    #[test]
+    fn audit_api_websocket_binary_blob_default() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); var bt = ws.binaryType; ws.onopen = function () { ws.send(new Uint8Array([1, 2, 3]).buffer); }; ws.onmessage = function (e) { L('bt:' + bt + ':' + (e.data instanceof Blob) + ':' + e.data.size); ws.close(); }; ws.onerror = function () { L('error'); }");
+        assert_eq!(audit_api_frames(&mut e, "bt:blob:true:3"), "bt:blob:true:3");
+    }
+
+    /// close(4000, 'bye'): the echoed close gives code, reason, wasClean. Chromium: `close:4000:bye:true`.
+    #[test]
+    fn audit_api_websocket_close_code() {
+        let mut e = audit_api_net("", "var ws = new WebSocket('ws://127.0.0.1:PORT/ws'); ws.onopen = function () { ws.close(4000, 'bye'); }; ws.onclose = function (e) { L('close:' + e.code + ':' + e.reason + ':' + e.wasClean); }");
+        assert_eq!(audit_api_frames(&mut e, "close:4000:bye:true"), "close:4000:bye:true");
+    }
+
+    /// an EventSource delivers a `data:` event as `message`. Chromium: `sse:hi:1`.
+    #[test]
+    fn audit_api_event_source_message() {
+        let mut e = audit_api_net("", "var es = new EventSource('/sse'); es.onmessage = function (e) { L('sse:' + e.data + ':' + es.readyState); es.close(); }");
+        assert_eq!(audit_api_frames(&mut e, "sse:hi:1"), "sse:hi:1");
+    }
+
+    /// navigator.sendBeacon to a loopback url returns true. Chromium: `true`.
+    #[test]
+    fn audit_api_send_beacon_true() {
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "navigator.sendBeacon('/echo', 'x')"), "true");
+    }
+
+    // -- Web Storage (the storage fixture held) --
+
+    /// length, key(i), key out of range null, clear. Chromium: `2:a,b:null|0`.
+    #[test]
+    fn audit_api_local_storage_length_key_clear() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ls_clear");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { localStorage.clear(); localStorage.setItem('a', '1'); localStorage.setItem('b', '2'); var s = localStorage.length + ':' + [localStorage.key(0), localStorage.key(1)].sort().join() + ':' + localStorage.key(5); localStorage.clear(); return s + '|' + localStorage.length; })()"), "2:a,b:null|0");
+    }
+
+    /// values are coerced to strings; a property write stores an item. Chromium: `string:1|[object Object]|q`.
+    #[test]
+    fn audit_api_local_storage_string_coercion() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ls_coerce");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { localStorage.setItem('n', 1); localStorage.setItem('o', {}); localStorage.p = 'q'; return typeof localStorage.getItem('n') + ':' + localStorage.getItem('n') + '|' + localStorage.getItem('o') + '|' + localStorage.getItem('p'); })()"), "string:1|[object Object]|q");
+    }
+
+    /// a 1 MiB value stays under the quota. Chromium: `1048576`.
+    #[test]
+    fn audit_api_local_storage_one_megabyte() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ls_big");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { localStorage.setItem('big', 'x'.repeat(1 << 20)); return localStorage.getItem('big').length; })()"), "1048576");
+    }
+
+    /// sessionStorage length and clear. Chromium: `2:0`.
+    #[test]
+    fn audit_api_session_storage_length_clear() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_ss");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { sessionStorage.clear(); sessionStorage.setItem('a', '1'); sessionStorage.setItem('b', '2'); var n = sessionStorage.length; sessionStorage.clear(); return n + ':' + sessionStorage.length; })()"), "2:0");
+    }
+
+    // -- cookies (the jar is shared by host: every name is this test's own) --
+
+    /// `max-age=0` deletes a cookie. Chromium: `true:false`.
+    #[test]
+    fn audit_api_cookie_max_age_delete() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_ma=1; path=/'; var a = document.cookie.indexOf('auditapi_ma=1') >= 0; document.cookie = 'auditapi_ma=; max-age=0; path=/'; return a + ':' + (document.cookie.indexOf('auditapi_ma') >= 0); })()"), "true:false");
+    }
+
+    /// a past `expires` deletes a cookie. Chromium: `true:false`.
+    #[test]
+    fn audit_api_cookie_expires_delete() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_ex=1; path=/'; var a = document.cookie.indexOf('auditapi_ex=1') >= 0; document.cookie = 'auditapi_ex=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'; return a + ':' + (document.cookie.indexOf('auditapi_ex') >= 0); })()"), "true:false");
+    }
+
+    /// `SameSite=Lax` and `SameSite=None; Secure` (on https) are accepted. Chromium: `true:true`.
+    #[test]
+    fn audit_api_cookie_same_site_accepted() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_lax=1; SameSite=Lax; path=/'; document.cookie = 'auditapi_none=1; SameSite=None; Secure; path=/'; return (document.cookie.indexOf('auditapi_lax=1') >= 0) + ':' + (document.cookie.indexOf('auditapi_none=1') >= 0); })()"), "true:true");
+    }
+
+    /// `document.cookie` joins cookies with `; `. Chromium: `true`.
+    #[test]
+    fn audit_api_cookie_join_separator() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { document.cookie = 'auditapi_j1=1; path=/'; document.cookie = 'auditapi_j2=2; path=/'; var p = document.cookie.split('; '); return p.indexOf('auditapi_j1=1') >= 0 && p.indexOf('auditapi_j2=2') >= 0; })()"), "true");
+    }
+
+    /// a loopback `Set-Cookie: ...; HttpOnly` is hidden from script and sent back; its sibling is visible. Chromium:
+    /// `dc:true:false,sent:true`.
+    #[test]
+    fn audit_api_cookie_http_only() {
+        let mut e = audit_api_net("", "fetch('/setcookie').then(function () { L('dc:' + /auditapi_vis=2/.test(document.cookie) + ':' + /auditapi_ho/.test(document.cookie)); return fetch('/echo').then(function (r) { return r.json(); }); }).then(function (j) { L('sent:' + /auditapi_ho=1/.test(j.cookie)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "dc:true:false,sent:true"), "dc:true:false,sent:true");
+    }
+
+    // -- IndexedDB (the storage fixture held) --
+
+    /// open with an upgrade: oldVersion 0, newVersion 1, the store created. Chromium: `up:0:1,ok:true`.
+    #[test]
+    fn audit_api_idb_open_upgrade() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_up");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function (e) { L('up:' + e.oldVersion + ':' + e.newVersion); q.result.createObjectStore('s'); }; q.onsuccess = function () { L('ok:' + q.result.objectStoreNames.contains('s')); }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "up:0:1,ok:true"), "up:0:1,ok:true");
+    }
+
+    /// put then get in transactions. Chromium: `get:5`.
+    #[test]
+    fn audit_api_idb_put_get() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_put");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { q.result.createObjectStore('s'); }; q.onsuccess = function () { var db = q.result, tx = db.transaction('s', 'readwrite'); tx.objectStore('s').put({ v: 5 }, 'k'); tx.oncomplete = function () { var g = db.transaction('s').objectStore('s').get('k'); g.onsuccess = function () { L('get:' + g.result.v); }; }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "get:5"), "get:5");
+    }
+
+    /// a cursor walks keys in order. Chromium: `cur:a,b,c`.
+    #[test]
+    fn audit_api_idb_cursor() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_cur");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { var s = q.result.createObjectStore('s'); s.put(2, 'b'); s.put(1, 'a'); s.put(3, 'c'); }; q.onsuccess = function () { var ks = [], c = q.result.transaction('s').objectStore('s').openCursor(); c.onsuccess = function () { var k = c.result; if (k) { ks.push(k.key); k.continue(); } else { L('cur:' + ks.join()); } }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "cur:a,b,c"), "cur:a,b,c");
+    }
+
+    /// an index looks a record up by its indexed field. Chromium: `idx:1`.
+    #[test]
+    fn audit_api_idb_index() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_idx");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { var s = q.result.createObjectStore('s', { keyPath: 'id' }); s.createIndex('by', 'n'); s.put({ id: 1, n: 'x' }); s.put({ id: 2, n: 'y' }); }; q.onsuccess = function () { var g = q.result.transaction('s').objectStore('s').index('by').get('x'); g.onsuccess = function () { L('idx:' + g.result.id); }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "idx:1"), "idx:1");
+    }
+
+    /// deleteDatabase, then a fresh open upgrades from 0 again. Chromium: `del,re:0`.
+    #[test]
+    fn audit_api_idb_delete_database() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_idb_del");
+        let mut e = audit_api_net("", "var q = indexedDB.open('auditapi_db', 1); q.onupgradeneeded = function () { q.result.createObjectStore('s'); }; q.onsuccess = function () { q.result.close(); var d = indexedDB.deleteDatabase('auditapi_db'); d.onsuccess = function () { L('del'); var r = indexedDB.open('auditapi_db', 1); r.onupgradeneeded = function (e) { L('re:' + e.oldVersion); }; }; d.onerror = function () { L('delerr'); }; }; q.onerror = function () { L('err'); }");
+        assert_eq!(audit_api_frames(&mut e, "del,re:0"), "del,re:0");
+    }
+
+    // -- Cache API, service worker, storage estimate (the storage fixture held) --
+
+    /// `caches` put / match round trip on a loopback (secure) origin. Chromium: `cache:true:x`.
+    #[test]
+    fn audit_api_cache_put_match() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_cache");
+        let mut e = audit_api_net("", "var has = 'caches' in window; caches.open('auditapi_c').then(function (c) { return c.put('/k', new Response('x')).then(function () { return c.match('/k'); }); }).then(function (r) { return r.text(); }).then(function (t) { L('cache:' + has + ':' + t); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "cache:true:x"), "cache:true:x");
+    }
+
+    /// an uncontrolled page's `navigator.serviceWorker.controller` is null. Chromium: `null`.
+    #[test]
+    fn audit_api_service_worker_controller_null() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_sw");
+        let mut e = audit_api_net("", "");
+        assert_eq!(audit_js_probe(&mut e, "navigator.serviceWorker.controller"), "null");
+    }
+
+    /// `navigator.storage.estimate()` resolves numeric usage and a positive quota. Chromium: `est:number:true`.
+    #[test]
+    fn audit_api_storage_estimate() {
+        let _root = crate::storage::test_root::TestRoot::new("auditapi_est");
+        let mut e = audit_api_net("", "navigator.storage.estimate().then(function (s) { L('est:' + typeof s.usage + ':' + (s.quota > 0)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "est:number:true"), "est:number:true");
+    }
+
+    // -- navigation, history, URL --
+
+    /// pushState with a path changes pathname / search / href. Chromium: `/a/b|?x=1|https://example.com/a/b?x=1`.
+    #[test]
+    fn audit_api_history_push_state_path() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(history.pushState(null, '', '/a/b?x=1'), location.pathname + '|' + location.search + '|' + location.href)"), "/a/b|?x=1|https://example.com/a/b?x=1");
+    }
+
+    /// pushState to another origin throws SecurityError. Chromium: `throw:SecurityError`.
+    #[test]
+    fn audit_api_history_push_state_cross_origin() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { history.pushState(null, '', 'https://other.test/'); return 'pushed'; } catch (x) { return 'throw:' + x.name; } })()"), "throw:SecurityError");
+    }
+
+    /// back() then forward() fire popstate with each entry's state. Chromium: `pop:1,pop:2`.
+    #[test]
+    fn audit_api_history_back_forward() {
+        let mut e = audit_js_page("", "", "var n = 0; addEventListener('popstate', function (e) { L('pop:' + (e.state && e.state.a)); if (n++ == 0) { history.forward(); } }); history.pushState({ a: 1 }, '', '#1'); history.pushState({ a: 2 }, '', '#2'); history.back()");
+        assert_eq!(live_loop_frames(&mut e, "pop:1,pop:2", 200), "pop:1,pop:2");
+    }
+
+    /// hashchange carries `oldURL`. Chromium: `old:https://example.com/`.
+    #[test]
+    fn audit_api_hashchange_old_url() {
+        let mut e = audit_js_page("", "", "addEventListener('hashchange', function (e) { L('old:' + e.oldURL); }); location.hash = 'q'");
+        assert_eq!(live_loop_frames(&mut e, "old:https://example.com/", 200), "old:https://example.com/");
+    }
+
+    /// `location.assign` stages a navigation the shell carries out. Chromium: navigates to `https://example.com/next`.
+    #[test]
+    fn audit_api_location_assign_staged() {
+        let mut e = audit_js_page("", "", "location.assign('https://example.com/next')");
+        e.tick();
+        assert_eq!(e.take_pending_nav().map(|n| n.url).as_deref(), Some("https://example.com/next"));
+    }
+
+    /// `location.replace` stages a navigation. Chromium: navigates to `https://example.com/r`.
+    #[test]
+    fn audit_api_location_replace_staged() {
+        let mut e = audit_js_page("", "", "location.replace('https://example.com/r')");
+        e.tick();
+        assert_eq!(e.take_pending_nav().map(|n| n.url).as_deref(), Some("https://example.com/r"));
+    }
+
+    /// `location.reload` stages a navigation to the page itself. Chromium: reloads `https://example.com/`.
+    #[test]
+    fn audit_api_location_reload_staged() {
+        let mut e = audit_js_page("", "", "location.reload()");
+        e.tick();
+        assert_eq!(e.take_pending_nav().map(|n| n.url).as_deref(), Some("https://example.com/"));
+    }
+
+    /// location's parts. Chromium: `https://example.com|example.com|https:|/p|?q=1|#h`.
+    #[test]
+    fn audit_api_location_parts() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(history.pushState(null, '', '/p?q=1#h'), [location.origin, location.host, location.protocol, location.pathname, location.search, location.hash].join('|'))"), "https://example.com|example.com|https:|/p|?q=1|#h");
+    }
+
+    /// URL `../` and protocol-relative resolution. Chromium: `https://a.test/x/c|https://b.test/p`.
+    #[test]
+    fn audit_api_url_relative_resolution() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new URL('../c', 'https://a.test/x/y/z').href + '|' + new URL('//b.test/p', 'https://a.test/').href"), "https://a.test/x/c|https://b.test/p");
+    }
+
+    /// mutating `url.searchParams` updates `href`. Chromium: `https://a.test/p?y=2+3`.
+    #[test]
+    fn audit_api_url_search_params_updates_href() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var u = new URL('https://a.test/p?x=1'); u.searchParams.set('y', '2 3'); u.searchParams.delete('x'); return u.href; })()"), "https://a.test/p?y=2+3");
+    }
+
+    /// URLSearchParams sort (stable), entries iteration and `size`. Chromium: `a=1&a=0&b=2|3`.
+    #[test]
+    fn audit_api_url_search_params_sort_iterate() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var q = new URLSearchParams('b=2&a=1&a=0'); q.sort(); return Array.from(q.entries()).map(function (p) { return p.join('='); }).join('&') + '|' + q.size; })()"), "a=1&a=0&b=2|3");
+    }
+
+    /// special characters encode as the URL Standard says. Chromium: `k=a%26b%3Dc%2Bd+%C3%A9|/a%20b`.
+    #[test]
+    fn audit_api_url_special_characters() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new URLSearchParams({ k: 'a&b=c+d ' + String.fromCharCode(233) }).toString() + '|' + new URL('https://a.test/a b').pathname"), "k=a%26b%3Dc%2Bd+%C3%A9|/a%20b");
+    }
+
+    /// `URL.canParse`. Chromium (120+): `false:true:true`.
+    #[test]
+    fn audit_api_url_can_parse() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "URL.canParse('x') + ':' + URL.canParse('https://a') + ':' + URL.canParse('x', 'https://a/')"), "false:true:true");
+    }
+
+    /// KNOWN DEFECT: `history.scrollRestoration` reads auto and takes manual (SPA routers set manual and restore scroll
+    /// themselves). Chromium: `auto:manual`. Today: `auto:auto`. Cause: `history_scroll_restoration`
+    /// (handlers/aether/src/js/window.rs:1020) answers a constant "auto" and the attribute is installed with no setter
+    /// (window.rs:1572), so the write is dropped. Owed AETHER-SCROLL-RESTORATION (already owed by SR1177, carried).
+    #[test]
+    fn audit_api_history_scroll_restoration_known_defect() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var a = history.scrollRestoration; history.scrollRestoration = 'manual'; return a + ':' + history.scrollRestoration; })()"), "auto:auto");
+    }
+
+    /// the Navigation API: `navigation.currentEntry.url`. Chromium (102+): `object:https://example.com/`.
+    #[test]
+    fn audit_api_navigation_api_present() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof navigation + ':' + (navigation.currentEntry && navigation.currentEntry.url)"), "object:https://example.com/");
+    }
+
+    // -- timers and scheduling --
+
+    /// ten nested setTimeout(0) take at least the HTML §8.6 clamp (4 ms from level 5). Chromium: `clamp:true`.
+    #[test]
+    fn audit_api_timer_nested_clamp() {
+        let mut e = audit_js_page("", "", "var t0 = performance.now(), n = 0; function f() { if (++n < 10) { setTimeout(f, 0); } else { L('clamp:' + (performance.now() - t0 >= 15)); } } setTimeout(f, 0)");
+        assert_eq!(live_loop_frames(&mut e, "clamp:true", 300), "clamp:true");
+    }
+
+    /// a 20 ms interval's third tick is at least ~60 ms in. Chromium: `iv:true`.
+    #[test]
+    fn audit_api_timer_interval_cadence() {
+        let mut e = audit_js_page("", "", "var t0 = performance.now(), n = 0, iv = setInterval(function () { if (++n == 3) { clearInterval(iv); L('iv:' + (performance.now() - t0 >= 55)); } }, 20)");
+        assert_eq!(live_loop_frames(&mut e, "iv:true", 300), "iv:true");
+    }
+
+    /// rAF timestamps increase and are not ahead of performance.now(). Chromium: `raf:true:true:number`.
+    #[test]
+    fn audit_api_raf_timestamp_increasing() {
+        let mut e = audit_js_page("", "", "requestAnimationFrame(function (t1) { requestAnimationFrame(function (t2) { L('raf:' + (t2 > t1) + ':' + (t1 <= performance.now()) + ':' + typeof t1); }); })");
+        assert_eq!(live_loop_frames(&mut e, "raf:true:true:number", 200), "raf:true:true:number");
+    }
+
+    /// requestIdleCallback with a timeout option runs; a cancelled one does not. Chromium: `idle:boolean`.
+    #[test]
+    fn audit_api_idle_callback_timeout_cancel() {
+        let mut e = audit_js_page("", "", "var id = requestIdleCallback(function () { L('cancelled'); }); cancelIdleCallback(id); requestIdleCallback(function (d) { L('idle:' + typeof d.didTimeout); }, { timeout: 50 })");
+        assert_eq!(live_loop_frames(&mut e, "idle:boolean", 200), "idle:boolean");
+    }
+
+    /// `scheduler.postTask` resolves with the callback's value. Chromium (94+): `pt:7`.
+    #[test]
+    fn audit_api_scheduler_post_task() {
+        let mut e = audit_js_page("", "", "scheduler.postTask(function () { return 7; }, { priority: 'user-visible' }).then(function (v) { L('pt:' + v); })");
+        assert_eq!(live_loop_frames(&mut e, "pt:7", 200), "pt:7");
+    }
+
+    /// `performance.timeOrigin` is an epoch-ms number. Chromium: `true`.
+    #[test]
+    fn audit_api_performance_time_origin() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof performance.timeOrigin === 'number' && performance.timeOrigin > 1e12"), "true");
+    }
+
+    /// one `navigation` timing entry of type navigate. Chromium: `1:navigate`.
+    #[test]
+    fn audit_api_performance_navigation_entry() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var n = performance.getEntriesByType('navigation'); return n.length + ':' + (n[0] && n[0].type); })()"), "1:navigate");
+    }
+
+    /// a finished fetch leaves a `resource` entry with initiatorType fetch. Chromium: `res:1:fetch`.
+    #[test]
+    fn audit_api_performance_resource_entry() {
+        let mut e = audit_api_net("", "fetch('/text').then(function (r) { return r.text(); }).then(function () { setTimeout(function () { var es = performance.getEntriesByType('resource').filter(function (x) { return /\\/text$/.test(x.name); }); L('res:' + es.length + ':' + (es[0] && es[0].initiatorType)); }, 0); }, function (x) { L('rej:' + x); })");
+        assert_eq!(audit_api_frames(&mut e, "res:1:fetch"), "res:1:fetch");
+    }
+
+    /// a PerformanceObserver of type mark sees a later mark. Chromium: `po:auditapi_m`.
+    #[test]
+    fn audit_api_performance_observer_mark() {
+        let mut e = audit_js_page("", "", "new PerformanceObserver(function (l) { L('po:' + l.getEntries().map(function (x) { return x.name; }).join()); }).observe({ type: 'mark' }); performance.mark('auditapi_m')");
+        assert_eq!(live_loop_frames(&mut e, "po:auditapi_m", 200), "po:auditapi_m");
+    }
+
+    // -- observers --
+
+    /// IntersectionObserver with an element root: intersecting, rootBounds the root's box. Chromium: `io:true:100`.
+    #[test]
+    fn audit_api_intersection_root_element() {
+        let body = "<div id=\"sc\" style=\"height:100px;overflow:auto\"><div id=\"t\" style=\"height:20px\">t</div><div style=\"height:500px\"></div></div>";
+        let mut e = audit_js_page("", body, "new IntersectionObserver(function (es) { L('io:' + es[0].isIntersecting + ':' + Math.round(es[0].rootBounds.height)); }, { root: document.getElementById('sc') }).observe(document.getElementById('t'))");
+        assert_eq!(live_loop_frames(&mut e, "io:true:100", 200), "io:true:100");
+    }
+
+    /// disconnect before the first update: no callback. Chromium: `end`.
+    #[test]
+    fn audit_api_intersection_disconnect() {
+        let mut e = audit_js_page("", "<div id=\"t\">t</div>", "var o = new IntersectionObserver(function () { L('cb'); }); o.observe(document.getElementById('t')); o.disconnect(); setTimeout(function () { L('end'); }, 100)");
+        assert_eq!(live_loop_frames(&mut e, "end", 300), "end");
+    }
+
+    /// a target half inside the viewport reports intersectionRatio 0.5. Chromium: `r:0.5`.
+    #[test]
+    fn audit_api_intersection_ratio_half() {
+        let body = "<div style=\"height:250px\"></div><div id=\"t\" style=\"height:100px\">t</div><div style=\"height:500px\"></div>";
+        let mut e = audit_js_page("", body, "new IntersectionObserver(function (es) { L('r:' + Math.round(es[0].intersectionRatio * 10) / 10); }, { threshold: [0, 0.5, 1] }).observe(document.getElementById('t'))");
+        assert_eq!(live_loop_frames(&mut e, "r:0.5", 200), "r:0.5");
+    }
+
+    /// the entry's target, boundingClientRect, time and rootBounds. Chromium: `f:true:20:true:400`.
+    #[test]
+    fn audit_api_intersection_entry_fields() {
+        let mut e = audit_js_page("", "<div id=\"t\" style=\"height:20px\">t</div>", "var t = document.getElementById('t'); new IntersectionObserver(function (es) { var x = es[0]; L('f:' + (x.target === t) + ':' + Math.round(x.boundingClientRect.height) + ':' + (x.time > 0) + ':' + Math.round(x.rootBounds.width)); }).observe(t)");
+        assert_eq!(live_loop_frames(&mut e, "f:true:20:true:400", 200), "f:true:20:true:400");
+    }
+
+    /// ResizeObserver borderBoxSize / contentBoxSize and contentRect's padding offset. Chromium: `ro:100:130:100:10`.
+    #[test]
+    fn audit_api_resize_observer_box_sizes() {
+        let mut e = audit_js_page("", "<div id=\"b\" style=\"width:100px;height:10px;padding:10px;border:5px solid\"></div>", "new ResizeObserver(function (es) { var x = es[0]; L('ro:' + Math.round(x.contentRect.width) + ':' + Math.round(x.borderBoxSize[0].inlineSize) + ':' + Math.round(x.contentBoxSize[0].inlineSize) + ':' + Math.round(x.contentRect.x)); }).observe(document.getElementById('b'))");
+        assert_eq!(live_loop_frames(&mut e, "ro:100:130:100:10", 200), "ro:100:130:100:10");
+    }
+
+    /// unobserve stops later notifications. Chromium: `ro,end`.
+    #[test]
+    fn audit_api_resize_observer_unobserve() {
+        let mut e = audit_js_page("", "<div id=\"b\" style=\"width:100px;height:10px\"></div>", "var b = document.getElementById('b'), o = new ResizeObserver(function () { L('ro'); o.unobserve(b); b.style.width = '150px'; setTimeout(function () { L('end'); }, 100); }); o.observe(b)");
+        assert_eq!(live_loop_frames(&mut e, "ro,end", 300), "ro,end");
+    }
+
+    /// MutationObserver attributeOldValue. Chromium: `mo:class:a`.
+    #[test]
+    fn audit_api_mutation_attribute_old_value() {
+        let mut e = audit_js_page("", "<div id=\"d\" class=\"a\"></div>", "var d = document.getElementById('d'); new MutationObserver(function (rs) { L('mo:' + rs[0].attributeName + ':' + rs[0].oldValue); }).observe(d, { attributes: true, attributeOldValue: true }); d.className = 'b'");
+        assert_eq!(live_loop_frames(&mut e, "mo:class:a", 100), "mo:class:a");
+    }
+
+    /// MutationObserver characterDataOldValue. Chromium: `cd:x:y`.
+    #[test]
+    fn audit_api_mutation_character_data_old_value() {
+        let mut e = audit_js_page("", "<p id=\"p\">x</p>", "var t = document.getElementById('p').firstChild; new MutationObserver(function (rs) { L('cd:' + rs[0].oldValue + ':' + rs[0].target.data); }).observe(t, { characterData: true, characterDataOldValue: true }); t.data = 'y'");
+        assert_eq!(live_loop_frames(&mut e, "cd:x:y", 100), "cd:x:y");
+    }
+
+    /// takeRecords empties the queue: the callback never runs. Chromium: `tr:1:childList,end`.
+    #[test]
+    fn audit_api_mutation_take_records() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'), o = new MutationObserver(function () { L('cb'); }); o.observe(d, { childList: true }); d.appendChild(document.createElement('i')); var r = o.takeRecords(); L('tr:' + r.length + ':' + r[0].type); setTimeout(function () { L('end'); }, 50)");
+        assert_eq!(live_loop_frames(&mut e, "tr:1:childList,end", 200), "tr:1:childList,end");
+    }
+
+    /// attributeFilter reports only the named attribute. Chromium: `af:1:data-a`.
+    #[test]
+    fn audit_api_mutation_attribute_filter() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'); new MutationObserver(function (rs) { L('af:' + rs.length + ':' + rs[0].attributeName); }).observe(d, { attributeFilter: ['data-a'] }); d.setAttribute('data-b', '1'); d.setAttribute('data-a', '1')");
+        assert_eq!(live_loop_frames(&mut e, "af:1:data-a", 100), "af:1:data-a");
+    }
+
+    /// disconnect drops the pending records. Chromium: `end`.
+    #[test]
+    fn audit_api_mutation_disconnect() {
+        let mut e = audit_js_page("", "<div id=\"d\"></div>", "var d = document.getElementById('d'), o = new MutationObserver(function () { L('cb'); }); o.observe(d, { childList: true }); d.appendChild(document.createElement('i')); o.disconnect(); setTimeout(function () { L('end'); }, 50)");
+        assert_eq!(live_loop_frames(&mut e, "end", 200), "end");
+    }
+
+    // -- structured data --
+
+    /// structuredClone of a Set and a cycle. Chromium: `true:2:true:true`.
+    #[test]
+    fn audit_api_structured_clone_set_cycle() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var o = { s: new Set([1, 2]) }; o.self = o; var c = structuredClone(o); return (c.s instanceof Set) + ':' + c.s.size + ':' + (c.self === c) + ':' + (c !== o); })()"), "true:2:true:true");
+    }
+
+    /// structuredClone of a function throws DataCloneError. Chromium: `DataCloneError`.
+    #[test]
+    fn audit_api_structured_clone_function_throws() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { structuredClone({ f: function () {} }); return 'cloned'; } catch (x) { return x.name; } })()"), "DataCloneError");
+    }
+
+    /// TextDecoder `stream: true` holds a split sequence. Chromium: `|233`.
+    #[test]
+    fn audit_api_text_decoder_streaming() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var d = new TextDecoder(); return d.decode(new Uint8Array([0xC3]), { stream: true }) + '|' + d.decode(new Uint8Array([0xA9])).charCodeAt(0); })()"), "|233");
+    }
+
+    /// a fatal TextDecoder throws TypeError on invalid UTF-8. Chromium: `TypeError`.
+    #[test]
+    fn audit_api_text_decoder_fatal() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array([0xFF])); return 'decoded'; } catch (x) { return x.name; } })()"), "TypeError");
+    }
+
+    /// TextDecoder label normalisation and utf-16le. Chromium: `utf-8|windows-1252|hi`.
+    #[test]
+    fn audit_api_text_decoder_labels() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new TextDecoder('UTF8').encoding + '|' + new TextDecoder('latin1').encoding + '|' + new TextDecoder('utf-16le').decode(new Uint8Array([104, 0, 105, 0]))"), "utf-8|windows-1252|hi");
+    }
+
+    /// atob of an invalid string throws InvalidCharacterError. Chromium: `InvalidCharacterError`.
+    #[test]
+    fn audit_api_atob_invalid() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { atob('*'); return 'decoded'; } catch (x) { return x.name; } })()"), "InvalidCharacterError");
+    }
+
+    /// btoa of a non-Latin-1 string throws InvalidCharacterError. Chromium: `InvalidCharacterError`.
+    #[test]
+    fn audit_api_btoa_non_latin1() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { btoa(String.fromCharCode(0x100)); return 'encoded'; } catch (x) { return x.name; } })()"), "InvalidCharacterError");
+    }
+
+    /// Blob size, lower-cased type, slice (also negative). Chromium: `5:text/plain:2:2`.
+    #[test]
+    fn audit_api_blob_size_type_slice() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var b = new Blob(['abc', 'de'], { type: 'Text/Plain' }); return b.size + ':' + b.type + ':' + b.slice(1, 3).size + ':' + b.slice(-2).size; })()"), "5:text/plain:2:2");
+    }
+
+    /// Blob arrayBuffer() and stream(). Chromium: `ab:5,st:true:5`.
+    #[test]
+    fn audit_api_blob_array_buffer_stream() {
+        let mut e = audit_js_page("", "", "var b = new Blob(['hello']); b.arrayBuffer().then(function (ab) { L('ab:' + ab.byteLength); return b.stream().getReader().read(); }).then(function (c) { L('st:' + (c.value instanceof Uint8Array) + ':' + c.value.length); }, function (x) { L('rej:' + x); })");
+        assert_eq!(live_loop_frames(&mut e, "ab:5,st:true:5", 200), "ab:5,st:true:5");
+    }
+
+    /// File name, lastModified, a Blob. Chromium: `n.txt:42:true:1`.
+    #[test]
+    fn audit_api_file_constructor() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var f = new File(['a'], 'n.txt', { type: 'text/plain', lastModified: 42 }); return f.name + ':' + f.lastModified + ':' + (f instanceof Blob) + ':' + f.size; })()"), "n.txt:42:true:1");
+    }
+
+    /// FileReader.readAsDataURL. Chromium: `du:data:text/plain;base64,aGk=`.
+    #[test]
+    fn audit_api_file_reader_data_url() {
+        let mut e = audit_js_page("", "", "var fr = new FileReader(); fr.onload = function () { L('du:' + fr.result); }; fr.readAsDataURL(new Blob(['hi'], { type: 'text/plain' }))");
+        assert_eq!(live_loop_frames(&mut e, "du:data:text/plain;base64,aGk=", 200), "du:data:text/plain;base64,aGk=");
+    }
+
+    /// FileReader.readAsArrayBuffer's events in order and the result. Chromium: `ev:loadstart,progress,load,loadend:2`.
+    #[test]
+    fn audit_api_file_reader_array_buffer_events() {
+        let mut e = audit_js_page("", "", "var ev = [], fr = new FileReader(); ['loadstart', 'progress', 'load', 'loadend'].forEach(function (t) { fr.addEventListener(t, function () { ev.push(t); if (t == 'loadend') { L('ev:' + ev.join(',') + ':' + fr.result.byteLength); } }); }); fr.readAsArrayBuffer(new Blob(['hi']))");
+        let want = "ev:loadstart,progress,load,loadend:2";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// fetch of a blob: object URL; after revokeObjectURL the fetch rejects TypeError. Chromium: `ou:ob,after:TypeError`.
+    #[test]
+    fn audit_api_object_url_fetch_revoke() {
+        let mut e = audit_js_page("", "", "var u = URL.createObjectURL(new Blob(['ob'])); fetch(u).then(function (r) { return r.text(); }).then(function (t) { L('ou:' + t); URL.revokeObjectURL(u); return fetch(u); }).then(function () { L('after:resolved'); }, function (x) { L('after:' + x.name); })");
+        assert_eq!(live_loop_frames(&mut e, "ou:ob,after:TypeError", 200), "ou:ob,after:TypeError");
+    }
+
+    /// crypto.subtle.digest SHA-256 of `abc` (FIPS 180-2 vector). Chromium: the hex below.
+    #[test]
+    fn audit_api_subtle_digest_sha256() {
+        let mut e = audit_js_page("", "", "crypto.subtle.digest('SHA-256', new TextEncoder().encode('abc')).then(function (b) { L('d:' + Array.from(new Uint8Array(b)).map(function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('')); }, function (x) { L('rej:' + x); })");
+        let want = "d:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// getRandomValues over 65536 bytes throws QuotaExceededError. Chromium: `QuotaExceededError`.
+    #[test]
+    fn audit_api_get_random_values_quota() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { try { crypto.getRandomValues(new Uint8Array(65537)); return 'filled'; } catch (x) { return x.name; } })()"), "QuotaExceededError");
+    }
+
+    /// KNOWN DEFECT: CompressionStream / DecompressionStream gzip round trip. Chromium (80+): `cs:hello`. Today: ABSENT
+    /// (`throw:ReferenceError: CompressionStream is not defined`; DecompressionStream exists). Cause: no compressor in
+    /// aether's dependencies (handlers/aether/src/api/streams.rs:13-15: the one DEFLATE encoder is git_core's, not a
+    /// dependency). Owed AETHER-COMPRESSION-STREAM.
+    #[test]
+    fn audit_api_compression_stream_round_trip_known_defect() {
+        let mut e = audit_js_page("", "", "new Response(new Blob(['hello']).stream().pipeThrough(new CompressionStream('gzip')).pipeThrough(new DecompressionStream('gzip'))).text().then(function (t) { L('cs:' + t); }, function (x) { L('rej:' + x); })");
+        let want = "throw:ReferenceError: CompressionStream is not defined";
+        assert_eq!(live_loop_frames(&mut e, want, 20), want);
+    }
+
+    // -- messaging --
+
+    /// window.postMessage to self: asynchronous, cloned data, origin, source. Chromium:
+    /// `sync,pm:1:true:https://example.com:true`.
+    #[test]
+    fn audit_api_post_message_self() {
+        let mut e = audit_js_page("", "", "var o = { a: [1] }; addEventListener('message', function (e) { L('pm:' + e.data.a[0] + ':' + (e.data !== o) + ':' + e.origin + ':' + (e.source === window)); }); postMessage(o, '*'); L('sync')");
+        let want = "sync,pm:1:true:https://example.com:true";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want);
+    }
+
+    /// a mismatched targetOrigin is dropped. Chromium: `m:y`.
+    #[test]
+    fn audit_api_post_message_target_origin_mismatch() {
+        let mut e = audit_js_page("", "", "addEventListener('message', function (e) { L('m:' + e.data); }); postMessage('x', 'https://other.test'); postMessage('y', '*')");
+        assert_eq!(live_loop_frames(&mut e, "m:y", 200), "m:y");
+        assert_eq!(live_loop_frames(&mut e, "never", 10), "m:y");
+    }
+
+    /// MessageChannel: port2 posts, port1 receives. Chromium: `mc:p:true`.
+    #[test]
+    fn audit_api_message_channel_ports() {
+        let mut e = audit_js_page("", "", "var ch = new MessageChannel(); ch.port1.onmessage = function (e) { L('mc:' + e.data + ':' + (e.target === ch.port1)); }; ch.port2.postMessage('p')");
+        assert_eq!(live_loop_frames(&mut e, "mc:p:true", 200), "mc:p:true");
+    }
+
+    /// a transferred ArrayBuffer is detached in the sender. Chromium: `det:0,got:8`.
+    #[test]
+    fn audit_api_message_channel_transfer() {
+        let mut e = audit_js_page("", "", "var ch = new MessageChannel(), ab = new ArrayBuffer(8); ch.port1.onmessage = function (e) { L('got:' + e.data.byteLength); }; ch.port2.postMessage(ab, [ab]); L('det:' + ab.byteLength)");
+        assert_eq!(live_loop_frames(&mut e, "det:0,got:8", 200), "det:0,got:8");
+    }
+
+    /// BroadcastChannel reaches the other channel of the name, not the sender. Chromium: `bc:z,end`.
+    #[test]
+    fn audit_api_broadcast_channel_pair() {
+        let mut e = audit_js_page("", "", "var a = new BroadcastChannel('auditapi_bc_pair'), b = new BroadcastChannel('auditapi_bc_pair'); a.onmessage = function () { L('self'); }; b.onmessage = function (e) { L('bc:' + e.data); setTimeout(function () { L('end'); }, 50); }; a.postMessage('z')");
+        assert_eq!(live_loop_frames(&mut e, "bc:z,end", 300), "bc:z,end");
+    }
+
+    /// a Worker's importScripts of a blob: script. Chromium: `w:5`.
+    #[test]
+    fn audit_api_worker_import_scripts() {
+        let mut e = audit_js_page("", "", "var lib = URL.createObjectURL(new Blob(['self.libv = 5;'], { type: 'text/javascript' })); var w = new Worker(URL.createObjectURL(new Blob(['importScripts(\"' + lib + '\"); postMessage(self.libv);'], { type: 'text/javascript' }))); w.onmessage = function (e) { L('w:' + e.data); }; w.onerror = function (e) { L('w:error:' + e.message); }");
+        assert_eq!(live_loop_frames(&mut e, "w:5", 300), "w:5");
+    }
+
+    /// an uncaught error in a Worker fires `error` on the Worker object with its message. Chromium: `we:true`.
+    #[test]
+    fn audit_api_worker_error_event() {
+        let mut e = audit_js_page("", "", "var w = new Worker(URL.createObjectURL(new Blob(['throw new Error(\"wboom\");'], { type: 'text/javascript' }))); w.onerror = function (e) { L('we:' + /wboom/.test(e.message)); e.preventDefault(); }");
+        assert_eq!(live_loop_frames(&mut e, "we:true", 300), "we:true");
+    }
+
+    /// terminate() stops a Worker's messages. Chromium: `n:1`.
+    #[test]
+    fn audit_api_worker_terminate() {
+        let mut e = audit_js_page("", "", "var n = 0, w = new Worker(URL.createObjectURL(new Blob(['setInterval(function () { postMessage(1); }, 5);'], { type: 'text/javascript' }))); w.onmessage = function () { if (n++ == 0) { w.terminate(); setTimeout(function () { L('n:' + n); }, 150); } }");
+        assert_eq!(live_loop_frames(&mut e, "n:1", 400), "n:1");
+    }
+
+    /// SharedWorker exists. Chromium (desktop): `function`.
+    #[test]
+    fn audit_api_shared_worker_present() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof SharedWorker"), "function");
+    }
+
+    // -- events and the rest of the platform --
+
+    /// `new EventTarget()` dispatches to its listener. Chromium: `true:1`.
+    #[test]
+    fn audit_api_event_target_constructor() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var t = new EventTarget(), n = 0; t.addEventListener('x', function (e) { n += e.target === t ? 1 : 0; }); return t.dispatchEvent(new Event('x')) + ':' + n; })()"), "true:1");
+    }
+
+    /// a listener's `signal` option removes it at abort. Chromium: `1`.
+    #[test]
+    fn audit_api_listener_signal_option() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var c = new AbortController(), n = 0, d = document.body; d.addEventListener('x', function () { n++; }, { signal: c.signal }); d.dispatchEvent(new Event('x')); c.abort(); d.dispatchEvent(new Event('x')); return n; })()"), "1");
+    }
+
+    /// stopImmediatePropagation stops the target's later listeners and the bubble. Chromium: `a`.
+    #[test]
+    fn audit_api_stop_immediate_propagation() {
+        let mut e = audit_js_page("", "<div id=\"p\"><span id=\"s\">s</span></div>", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var l = [], s = document.getElementById('s'); document.getElementById('p').addEventListener('x', function () { l.push('p'); }); s.addEventListener('x', function (e) { l.push('a'); e.stopImmediatePropagation(); }); s.addEventListener('x', function () { l.push('b'); }); s.dispatchEvent(new Event('x', { bubbles: true })); return l.join(); })()"), "a");
+    }
+
+    /// composedPath in the light tree: target to window. Chromium: `6:SPAN:true`.
+    #[test]
+    fn audit_api_composed_path_light() {
+        let mut e = audit_js_page("", "<div><span id=\"s\">s</span></div>", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var p; var s = document.getElementById('s'); s.addEventListener('x', function (e) { p = e.composedPath(); }); s.dispatchEvent(new Event('x')); return p.length + ':' + p[0].tagName + ':' + (p[p.length - 1] === window); })()"), "6:SPAN:true");
+    }
+
+    /// lifecycle handlers exist; a shown page is visible. Chromium: `true|true|true|visible|false`.
+    #[test]
+    fn audit_api_lifecycle_visibility() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "['onbeforeunload' in window, 'onpagehide' in window, 'onvisibilitychange' in document, document.visibilityState, document.hidden].join('|')"), "true|true|true|visible|false");
+    }
+
+    /// document.currentScript in an inline script, null in a timer. Chromium: `cs:cs,t:null`.
+    #[test]
+    fn audit_api_current_script() {
+        let mut e = audit_js_page("<script id=\"cs\">L('cs:' + document.currentScript.id); setTimeout(function () { L('t:' + document.currentScript); }, 0);</script>", "", "");
+        assert_eq!(live_loop_frames(&mut e, "cs:cs,t:null", 200), "cs:cs,t:null");
+    }
+
+    /// top-level await in an inline module. Chromium: `m1,m2`.
+    #[test]
+    fn audit_api_module_top_level_await() {
+        let mut e = audit_js_page("<script type=\"module\">L('m1'); await Promise.resolve(); L('m2');</script>", "", "");
+        assert_eq!(live_loop_frames(&mut e, "m1,m2", 200), "m1,m2");
+    }
+
+    /// KNOWN DEFECT: an inline module's import.meta.url is the document's base URL (HTML §8.1.3.8: an inline module
+    /// script's base URL). Chromium: `mu:https://example.com/`. Today: `mu:https://example.com/#inline-module-1`. Cause:
+    /// `run_module` (handlers/aether/src/js/loader.rs:583) names an inline module `<base>#inline-module-<n>` and that
+    /// module name is what `import.meta.url` reads. Owed AETHER-INLINE-MODULE-META-URL.
+    #[test]
+    fn audit_api_inline_module_meta_url_known_defect() {
+        let mut e = audit_js_page("<script type=\"module\">L('mu:' + import.meta.url);</script>", "", "");
+        assert_eq!(live_loop_frames(&mut e, "mu:https://example.com/#inline-module-1", 200), "mu:https://example.com/#inline-module-1");
+    }
+
+    /// Intl.PluralRules cardinal and ordinal en-US. Chromium: `one|other|two|few|other`.
+    #[test]
+    fn audit_api_intl_plural_rules() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var c = new Intl.PluralRules('en-US'), o = new Intl.PluralRules('en-US', { type: 'ordinal' }); return [c.select(1), c.select(2), o.select(2), o.select(3), o.select(11)].join('|'); })()"), "one|other|two|few|other");
+    }
+
+    /// Intl.Collator numeric, case-insensitive primary order. Chromium: `a,a2,a10,b,C`.
+    #[test]
+    fn audit_api_intl_collator() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "['b', 'a10', 'C', 'a', 'a2'].sort(new Intl.Collator('en', { numeric: true }).compare).join()"), "a,a2,a10,b,C");
+    }
+
+    /// Intl.RelativeTimeFormat. Chromium: `1 day ago|yesterday|in 2 hours`.
+    #[test]
+    fn audit_api_intl_relative_time_format() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new Intl.RelativeTimeFormat('en').format(-1, 'day') + '|' + new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-1, 'day') + '|' + new Intl.RelativeTimeFormat('en').format(2, 'hours')"), "1 day ago|yesterday|in 2 hours");
+    }
+
+    /// Intl.ListFormat. Chromium: `a, b, and c|a or b`.
+    #[test]
+    fn audit_api_intl_list_format() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new Intl.ListFormat('en', { type: 'conjunction' }).format(['a', 'b', 'c']) + '|' + new Intl.ListFormat('en', { type: 'disjunction' }).format(['a', 'b'])"), "a, b, and c|a or b");
+    }
+
+    /// Date toLocaleString en-US in UTC (U+202F before AM normalised: Chromium builds differ, unsure). Chromium:
+    /// `1/2/2020, 3:04:05 AM`.
+    #[test]
+    fn audit_api_date_to_locale_string() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "new Date(Date.UTC(2020, 0, 2, 3, 4, 5)).toLocaleString('en-US', { timeZone: 'UTC' }).replace(/\\u202f/g, ' ')"), "1/2/2020, 3:04:05 AM");
+    }
+
+    /// getTimezoneOffset is an integer number of minutes. Chromium: `true`.
+    #[test]
+    fn audit_api_date_timezone_offset() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "Number.isInteger(new Date(2020, 0, 1).getTimezoneOffset())"), "true");
+    }
+
+    /// navigator.hardwareConcurrency is a positive integer. Chromium: `true`.
+    #[test]
+    fn audit_api_hardware_concurrency() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "Number.isInteger(navigator.hardwareConcurrency) && navigator.hardwareConcurrency >= 1"), "true");
+    }
+
+    /// KNOWN DEFECT: navigator.permissions.query resolves a PermissionStatus state. Chromium: `perm:true`. Today: ABSENT
+    /// (`navigator.permissions` is undefined; the call throws TypeError). Cause: the Navigator interface
+    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `permissions`. Owed AETHER-PERMISSIONS-API.
+    #[test]
+    fn audit_api_permissions_query_known_defect() {
+        let mut e = audit_js_page("", "", "navigator.permissions.query({ name: 'geolocation' }).then(function (s) { L('perm:' + (['granted', 'denied', 'prompt'].indexOf(s.state) >= 0)); }, function (x) { L('rej:' + x); })");
+        let want = "throw:TypeError: Cannot read properties of undefined (reading 'query')";
+        assert_eq!(live_loop_frames(&mut e, want, 20), want);
+    }
+
+    /// matchMedia for prefers-reduced-motion and `media` serialisation. Chromium (default settings):
+    /// `false:true:(prefers-color-scheme: dark)`.
+    #[test]
+    fn audit_api_match_media_reduced_motion() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "matchMedia('(prefers-reduced-motion: reduce)').matches + ':' + matchMedia('(prefers-reduced-motion: no-preference)').matches + ':' + matchMedia('(prefers-color-scheme: dark)').media"), "false:true:(prefers-color-scheme: dark)");
+    }
+
+    /// innerWidth / innerHeight / devicePixelRatio / screen / outerWidth / clientWidth at 400x300. Chromium:
+    /// `400|300|1|true|true|true|400`.
+    #[test]
+    fn audit_api_window_metrics() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "[innerWidth, innerHeight, devicePixelRatio, screen.width >= innerWidth, outerWidth >= innerWidth, screen.availWidth > 0, document.documentElement.clientWidth].join('|')"), "400|300|1|true|true|true|400");
+    }
+
+    /// the console's table / group / time / assert / count / dir do not throw. Chromium: `ok`.
+    #[test]
+    fn audit_api_console_methods() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(console.table([{ a: 1 }]), console.group('g'), console.groupCollapsed('h'), console.groupEnd(), console.groupEnd(), console.time('t'), console.timeLog('t'), console.timeEnd('t'), console.assert(false, 'x'), console.count(), console.countReset(), console.dir({}), console.debug('d'), 'ok')"), "ok");
+    }
+
+    /// KNOWN DEFECT: Notification exists with permission `default`. Chromium: `function:default`. Today: ABSENT
+    /// (`throw:ReferenceError: Notification is not defined`, so an unguarded `Notification.permission` read throws).
+    /// Cause: no Notification interface anywhere in handlers/aether/src (grep). Owed AETHER-NOTIFICATION-API.
+    #[test]
+    fn audit_api_notification_permission_known_defect() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "typeof Notification + ':' + Notification.permission"), "throw:ReferenceError: Notification is not defined");
+    }
+
+    /// KNOWN DEFECT: navigator.geolocation exists. Chromium: `true:function`. Today: ABSENT (`'geolocation' in
+    /// navigator` false; reading getCurrentPosition throws TypeError). Cause: the Navigator interface
+    /// (handlers/aether/src/js/window.rs:1580-1594) installs no `geolocation`. Owed AETHER-GEOLOCATION-API.
+    #[test]
+    fn audit_api_geolocation_present_known_defect() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "('geolocation' in navigator) + ':' + typeof navigator.geolocation.getCurrentPosition"), "throw:TypeError: Cannot read properties of undefined (reading 'getCurrentPosition')");
+    }
+
+    /// requestFullscreen without user activation rejects TypeError. Chromium: `fs:TypeError`.
+    #[test]
+    fn audit_api_request_fullscreen_rejects() {
+        let mut e = audit_js_page("", "", "document.body.requestFullscreen().then(function () { L('fs:resolved'); }, function (x) { L('fs:' + x.name); })");
+        assert_eq!(live_loop_frames(&mut e, "fs:TypeError", 200), "fs:TypeError");
+    }
+
+    /// the `navigator.share` feature check is consistent with canShare (both absent on desktop Linux). Chromium: `true:true`.
+    #[test]
+    fn audit_api_navigator_share_check() {
+        let mut e = audit_js_page("", "", "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var s = typeof navigator.share; return (s === 'undefined' || s === 'function') + ':' + (typeof navigator.canShare === s); })()"), "true:true");
+    }
+
+    /// document.fonts.ready resolves with the FontFaceSet, status loaded. Chromium: `fr:true:loaded`.
+    #[test]
+    fn audit_api_fonts_ready() {
+        let mut e = audit_js_page("", "", "document.fonts.ready.then(function (f) { L('fr:' + (f === document.fonts) + ':' + document.fonts.status); })");
+        assert_eq!(live_loop_frames(&mut e, "fr:true:loaded", 200), "fr:true:loaded");
+    }
+
+    /// reportError fires a synchronous window `error` ErrorEvent. Chromium: `re:rx:true,after`.
+    #[test]
+    fn audit_api_report_error() {
+        let mut e = audit_js_page("", "", "addEventListener('error', function (e) { L('re:' + e.error.message + ':' + (e instanceof ErrorEvent)); e.preventDefault(); }); reportError(new Error('rx')); L('after')");
+        assert_eq!(live_loop_frames(&mut e, "re:rx:true,after", 100), "re:rx:true,after");
+    }
+
+    /// window.onerror gets five arguments, the fifth the Error. Chromium: `oe:5:true:number`.
+    #[test]
+    fn audit_api_window_onerror_arguments() {
+        let mut e = audit_js_page("", "", "window.onerror = function (m, s, l, c, err) { L('oe:' + arguments.length + ':' + (err instanceof Error) + ':' + typeof l); return true; }; setTimeout(function () { throw new Error('q'); }, 0)");
+        assert_eq!(live_loop_frames(&mut e, "oe:5:true:number", 200), "oe:5:true:number");
+    }
+
+    // ---- AETHERIMGOBJECTFITGRADIENTGEOM (LEDGER SR1265): img object-fit / object-position; gradient layer size / position / repeat (named tail block) ----
+
+    /// SR1265: a 200x100 svg, the left half red, the right half blue.
+    const FIT_WIDE_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='100' height='100' fill='red'/><rect x='100' width='100' height='100' fill='blue'/></svg>";
+    /// SR1265: a 40x40 green svg.
+    const FIT_SMALL_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='lime'/></svg>";
+    /// SR1265: a 400x400 red svg.
+    const FIT_BIG_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='400'><rect width='400' height='400' fill='red'/></svg>";
+    const FIT_W: (u8, u8, u8) = (255, 255, 255);
+    const FIT_R: (u8, u8, u8) = (255, 0, 0);
+    const FIT_G: (u8, u8, u8) = (0, 255, 0);
+    const FIT_B: (u8, u8, u8) = (0, 0, 255);
+
+    /// SR1265: an img `src` with inline `style` (display:block) at the page origin, ticked and painted.
+    fn img_fit_engine(style: &str, src: &str) -> crate::AetherEngine {
+        let mut e = audit_css_engine("", &format!(r#"<img id="i" style="display:block;{style}" src="{src}">"#));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// SR1265: `contain` letterboxes a red square in 200x100: image pixels exactly x 50..150, the bars the backdrop.
+    #[test]
+    fn img_object_fit_contain_letterboxes() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain", AUDIT_CSS_RED_SVG);
+        let row: Vec<_> = [49, 50, 149, 150].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(row, vec![FIT_W, FIT_R, FIT_R, FIT_W]);
+    }
+
+    /// SR1265: `cover` scales a 200x100 red|blue image into 100x100 keeping its aspect (200x100, centred): only the centre band
+    /// shows (x 0..50 red, 50..100 blue); nothing paints outside the box.
+    #[test]
+    fn img_object_fit_cover_crops_keeps_aspect() {
+        let e = img_fit_engine("width:100px;height:100px;object-fit:cover", FIT_WIDE_SVG);
+        let got: Vec<_> = [(0, 50), (49, 50), (50, 50), (99, 99), (100, 50), (50, 100)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_R, FIT_B, FIT_B, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `none` paints a 40x40 image at its natural size, centred in 200x100 (x 80..120, y 30..70).
+    #[test]
+    fn img_object_fit_none_natural_centred() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:none", FIT_SMALL_SVG);
+        let got: Vec<_> = [(80, 30), (119, 69), (79, 50), (120, 50), (100, 29), (100, 70)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `scale-down`: a 400x400 image shrinks as `contain` (100x100 at x 50); a 40x40 one stays natural (as `none`).
+    #[test]
+    fn img_object_fit_scale_down_both() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:scale-down", FIT_BIG_SVG);
+        let got: Vec<_> = [49, 50, 149, 150].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_R, FIT_R, FIT_W], "large: contain");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:scale-down", FIT_SMALL_SVG);
+        let got: Vec<_> = [79, 80, 119, 120].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_G, FIT_G, FIT_W], "small: natural");
+    }
+
+    /// SR1265: `object-position` `0 0` / `100% 100%` (percentages of the free space) and `10px 20px` (lengths, which the media
+    /// parser ignores: the img road goes through `resolve_bg_geometry`).
+    #[test]
+    fn img_object_position_corners_and_lengths() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain;object-position:0 0", AUDIT_CSS_RED_SVG);
+        assert_eq!((imgalt_px(&e, 99, 50), imgalt_px(&e, 100, 50)), (FIT_R, FIT_W), "0 0");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain;object-position:100% 100%", AUDIT_CSS_RED_SVG);
+        assert_eq!((imgalt_px(&e, 99, 50), imgalt_px(&e, 100, 50)), (FIT_W, FIT_R), "100% 100%");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:none;object-position:10px 20px", FIT_SMALL_SVG);
+        let got: Vec<_> = [(10, 20), (49, 59), (9, 30), (50, 30), (30, 19), (30, 60)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W, FIT_W, FIT_W], "10px 20px");
+    }
+
+    /// SR1265: a fitted image sits in the CONTENT box: 180x80 content inside 10px padding, `contain` -> 80x80 at x 60..140,
+    /// y 10..90; the padding stays the backdrop.
+    #[test]
+    fn img_object_fit_content_box() {
+        let e = img_fit_engine("width:180px;height:80px;padding:10px;object-fit:contain", AUDIT_CSS_RED_SVG);
+        let got: Vec<_> = [(60, 10), (139, 89), (59, 50), (140, 50), (100, 9), (100, 90)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_R, FIT_W, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: a `cover` img inside a rounded `overflow: hidden` box keeps the rounded clip (the corner stays the backdrop).
+    #[test]
+    fn img_object_fit_radius_clip() {
+        let mut e = audit_css_engine(
+            "",
+            &format!(r#"<div style="width:200px;height:100px;overflow:hidden;border-radius:50px"><img style="display:block;width:200px;height:100px;object-fit:cover" src="{AUDIT_CSS_RED_SVG}"></div>"#),
+        );
+        e.tick();
+        e.render_frame();
+        assert_eq!((imgalt_px(&e, 1, 1), imgalt_px(&e, 100, 50)), (FIT_W, FIT_R));
+    }
+
+    /// SR1265: `fill` is today's blit, byte-identical to no `object-fit`, and still over the BORDER box (the padding is
+    /// painted: browsers paint `fill` in the content box; owed AETHER-IMG-FILL-CONTENT-BOX).
+    #[test]
+    fn img_object_fit_fill_identical() {
+        let a = img_fit_engine("width:180px;height:80px;padding:10px;object-fit:fill", FIT_WIDE_SVG);
+        let b = img_fit_engine("width:180px;height:80px;padding:10px", FIT_WIDE_SVG);
+        assert!(a.surface()[..] == b.surface()[..], "fill == unset");
+        assert_eq!((imgalt_px(&a, 2, 2), imgalt_px(&a, 197, 97)), (FIT_R, FIT_B), "today: the padding is painted");
+    }
+
+    /// SR1265: `0 100% / 100% 2px no-repeat` is an underline: rows 18..20 of a 200x20 box red, row 17 the backdrop.
+    #[test]
+    fn gradient_layer_geom_underline() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) no-repeat 0 100% / 100% 2px }", r#"<div id="g"></div>"#);
+        let got: Vec<_> = [(100, 17), (100, 18), (199, 19), (200, 19), (0, 0)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_R, FIT_R, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `background-size: 20px 20px` tiles a hard-stop gradient: period 20 on both axes, red 0..10 blue 10..20.
+    #[test]
+    fn gradient_layer_geom_stripes_tile() {
+        let e = audit_css_engine(
+            "#g { width: 200px; height: 40px; background-image: linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%); background-size: 20px 20px }",
+            r#"<div id="g"></div>"#,
+        );
+        for x in 0..200 {
+            let want = if x % 20 < 10 { FIT_R } else { FIT_B };
+            assert_eq!((imgalt_px(&e, x, 5), imgalt_px(&e, x, 25)), (want, want), "x {x}");
+        }
+    }
+
+    /// SR1265: a single-value `background-size: 50%` on a gradient (no natural ratio) is `50% 100%`: the left half, full height.
+    #[test]
+    fn gradient_layer_geom_single_value_size() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) no-repeat; background-size: 50% }", r#"<div id="g"></div>"#);
+        let got: Vec<_> = [(50, 0), (99, 19), (100, 10), (150, 10)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: two sized gradient layers over a url layer stack in order (first on top).
+    #[test]
+    fn gradient_layer_geom_layers_stack() {
+        let blue = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='blue'/></svg>";
+        let mut e = audit_css_engine(
+            &format!(r#"#g {{ width: 200px; height: 20px; background: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) 0 0 / 50px 100% no-repeat, linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 100px 100% no-repeat, url("{blue}") 0 0 / 150px 100% no-repeat }}"#),
+            r#"<div id="g"></div>"#,
+        );
+        e.tick();
+        e.render_frame();
+        let got: Vec<_> = [25, 75, 125, 175].iter().map(|&x| imgalt_px(&e, x, 10)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_G, FIT_B, FIT_W]);
+    }
+
+    /// SR1265: a gradient with every default is today's one call: the frame equals an explicit `0 0 / auto repeat`.
+    #[test]
+    fn gradient_layer_geom_default_identical() {
+        let g = "linear-gradient(to right, rgb(255, 0, 0), rgb(0, 0, 255))";
+        let a = audit_css_engine(&format!("#g {{ width: 203px; height: 21px; background: {g} }}"), r#"<div id="g"></div>"#);
+        let b = audit_css_engine(&format!("#g {{ width: 203px; height: 21px; background: {g} 0 0 / auto repeat }}"), r#"<div id="g"></div>"#);
+        assert!(a.surface()[..] == b.surface()[..]);
+    }
+
+    /// SR1265 (the seat's condition): a 4px dot-grid over an 800x600 box rasterises ONE tile per paint (the buffer road, not
+    /// 30000 per-tile calls) and keeps the period.
+    #[test]
+    fn gradient_layer_geom_small_tiles_one_raster() {
+        crate::render::gradient_layer_rasters(true);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        e.load_html(
+            "file:///grid.html",
+            "<!doctype html><html><body style=\"margin:0\"><div style=\"width:800px;height:600px;background-image:linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%);background-size:4px 4px\"></div></body></html>",
+            true,
+        );
+        e.render_frame();
+        let calls = crate::render::gradient_layer_rasters(false);
+        assert!((1..=4).contains(&calls), "rasters per load+frame: {calls}");
+        for &(x, y) in &[(0, 0), (1, 300), (2, 7), (3, 599), (797, 1), (798, 598)] {
+            let want = if x % 4 < 2 { FIT_R } else { FIT_B };
+            assert_eq!(imgalt_px(&e, x, y), want, "({x}, {y})");
+        }
     }
 
     // ---- AETHERLINEBREAKFACTS (LEDGER SR1281): break opportunities across inline boundaries, no-break spaces, wbr / U+200B, the soft hyphen, hyphens, pre-wrap hang, tab-size, line-break, anywhere's min-content (named tail block) ----
