@@ -35656,8 +35656,8 @@ fn fold3r8_marks_decor_note_two_words_in_a_row() {
     println!("fold3r8 FINDING marks_decor: first {first:?}; second {second:?}");
 }
 
-/// A reversed 2x clip A 10..30 at 0 (len 10) on A1, cut into runs by A2's cuts at 3 and 7: the source span each run
-/// reads against `played_src`.
+/// Clip A 10..30 at 0 on A1 in four cases (reversed 2x (len 10), reversed 1.5x, forward 2x, forward 1.5x), cut into runs
+/// by A2's cuts at 3 and 7: the source span each run reads against `played_src`.
 #[test]
 fn fold3r8_played_src_reversed_rated_split_runs() {
     use timeline_core::schedule::audio_runs;
