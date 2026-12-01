@@ -6217,12 +6217,12 @@ mod striatracklock_tests {
 
 // ---- STRIACLIPLABEL (LEDGER SR9203): the clip's colour label, the palette and its one op (named tail block) ----
 // A clip carries `label` (0 = none; n = `CLIP_LABELS[n - 1]`). The names, their order and their pixels
-// (`view::CLIP_LABEL_RGBA`) are SR984's marker palette (`MARKER_COLOURS` / `MARKER_RGBA`, on the fold line, not on this
-// cut), written once more so the fold can make them one table (owed NLE-CLIP-LABEL-PALETTE). `* UNA LABEL <name>` in the
+// (`view::CLIP_LABEL_RGBA`) ARE SR984's marker palette: `CLIP_LABELS` is `MARKER_COLOURS` and `view::CLIP_LABEL_RGBA`
+// is `view::MARKER_RGBA` by another name, ONE table (NLE-CLIP-LABEL-PALETTE, SR9890). `* UNA LABEL <name>` in the
 // EDL; the editor's `label` / `select-label` words; the painter's stripe on a labelled body.
 
-/// STRIACLIPLABEL: the label colours' names; label n (1..=8) is `CLIP_LABELS[n - 1]`.
-pub const CLIP_LABELS: [&str; 8] = ["orange", "red", "yellow", "green", "cyan", "blue", "purple", "pink"];
+/// STRIACLIPLABEL: the label colours' names; label n (1..=8) is `CLIP_LABELS[n - 1]`, the [`MARKER_COLOURS`] table.
+pub const CLIP_LABELS: [&str; 8] = MARKER_COLOURS;
 
 /// STRIACLIPLABEL: the label a word names: a [`CLIP_LABELS`] name (any case) is its index + 1, `none` is 0, digits
 /// `0..=8` are themselves; `None` for every other word.
