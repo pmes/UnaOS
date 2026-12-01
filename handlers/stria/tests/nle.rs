@@ -4746,7 +4746,7 @@ fn striazoomtofit_face_fits_the_window() {
     assert_eq!((face.state.zoom, face.layout().t0), (16, 0));
     assert_eq!(clean(&face), (0, false, true), "a view change, not an edit");
     assert!(face.verb("zoom-fit"));
-    assert!(face.verb("undo"));
+    assert!(face.verb("undo")); assert_eq!(face.last_error.take().as_deref(), Some("undo: nothing to undo")); // SR9837 (b): SR9330's undo_count_word (STRIAUNDOCOUNT / STRIAUNDOALL) notes an undo and refuses an empty stack by name on the fold; was: assert!(face.verb("undo"));
     assert_eq!(face.state.zoom, 9, "undo is not a view step");
     assert!(face.verb("zoom-"));
     assert_eq!(face.state.zoom, 4);
@@ -6818,6 +6818,7 @@ fn striagradeface_message_row_reads_the_grade() {
         assert!(face.verb("undo"));
     }
     assert_eq!(face.state.timeline, tl);
+    assert_eq!(face.note.take(), Some(format!("undo: 0 back, {depth} forward"))); // SR9837 (b): SR9330's undo note stands over the reel line on the fold
     assert_eq!(face.message_text(), Some(plain.clone()));
     println!("striagradeface: message row {plain:?} + \"  bright 50 contrast -50 sat 50\"");
 }
@@ -9730,7 +9731,7 @@ fn striahelpsearchlive_matches_the_action_word() {
     let mut f = nle5dkeyshelp_face(640, 480, false);
     assert!(f.verb("help nudge"));
     let rows = f.help_rows_shown();
-    assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), vec![help_phrase("nudge-"), help_phrase("nudge+")]);
+    assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), vec![help_phrase("nudge-"), help_phrase("nudge+"), help_phrase("nudge-10"), help_phrase("nudge+10")]); // SR9837 (b): SR855 STRIANUDGE's two HELP rows legitimately changed it on the fold; was: vec![help_phrase("nudge-"), help_phrase("nudge+")]
     assert!(f.verb("help"));
     assert!(!f.help_shown());
     assert!(f.verb("help"));
@@ -11729,7 +11730,7 @@ fn striaxfademore_face_note_is_not_an_error() {
     face.on(&bandy::SMessage::BrowserMouseMove(1.0, 1.0, 0));
     assert_eq!(face.note.as_deref(), Some("xfade: 10 equal"), "a pointer move keeps the note");
     face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "undo".into() });
-    assert_eq!(face.note, None, "the next typed word clears it");
+    assert_eq!(face.note.as_deref(), Some("undo: 0 back, 1 forward"), "the next typed word replaces it"); // SR9837 (b): SR9330's undo_count_word (STRIAUNDOCOUNT / STRIAUNDOALL) notes an undo and refuses an empty stack by name on the fold; was: assert_eq!(face.note, None, "the next typed word clears it");
     face.state.select(0, 1).unwrap();
     assert!(face.verb("xfade"));
     assert_eq!(face.note, None);
@@ -19270,7 +19271,7 @@ fn striaexportpreset_save_needs_a_finish() {
     let help = VERBS.iter().position(|v| *v == "help").unwrap();
     let again = VERBS.iter().position(|v| *v == "export-again").unwrap();
     let presets = VERBS.iter().position(|v| *v == "export-presets").expect("export-presets is a VERBS word");
-    assert!(again < presets && presets + 1 == help);
+    assert!(again < presets && presets < help && help + 1 == VERBS.len()); // SR9837 (b): later arcs' rows / words sit between on the fold (relative order kept, seat ruling 9); was: assert!(again < presets && presets + 1 == help);
     let (tl, src) = synth_fixture();
     let mut f = nlefaceexport_face(tl, src);
     assert!(f.verb("export-preset save Daily"));
@@ -20603,7 +20604,7 @@ fn strianoteone_one_note_one_rule() {
     assert_eq!(face.message_text().as_deref(), Some("x: y"), "an error wins over the note");
     face.last_error = None;
     assert!(face.on(&input("undo")));
-    assert_eq!((face.note.clone(), face.state.timeline.clone()), (None, tl0.clone()), "the next word clears it");
+    assert_eq!((face.note.clone(), face.state.timeline.clone()), (Some("undo: 0 back, 1 forward".to_string()), tl0.clone()), "the next word replaces it"); // SR9837 (b): SR9330's undo_count_word (STRIAUNDOCOUNT / STRIAUNDOALL) notes an undo and refuses an empty stack by name on the fold; was: (None, tl0.clone()), "the next word clears it"
     assert!(face.on(&input("track+ audio")));
     assert!(face.on(&input("track- A2")));
     let line = "track-: removed A2 (0 clips)";
@@ -23834,7 +23835,7 @@ fn striamarkerstepkeys_chords_are_keys_of_verbs_words_with_help() {
     let q = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
     { let p: Vec<usize> = chords.iter().map(|c| KEYS.iter().position(|r| r == c).expect(c.1)).collect(); assert!(p.windows(2).all(|w| w[0] < w[1]) && p.last().is_some_and(|&x| x < q), "the chords in this order before ?"); } // SR9837 (b): later arcs' rows sit between on the fold (SR932 / SR9042 / SR9166 lay the export rows after ?); was: assert_eq!(&KEYS[q - 2..q], &chords[..], "the chords sit right before ?");
     let h = HELP.iter().position(|r| r.0 == "help").expect("the help phrase");
-    assert_eq!((HELP[h - 2].0, HELP[h - 1].0), ("marker-left", "marker-right"));
+    { let l = HELP.iter().position(|r| r.0 == "marker-left").expect("marker-left"); assert!(HELP[l + 1].0 == "marker-right" && l + 1 < h); } // SR9837 (b): later arcs' rows / words sit between on the fold (relative order kept, seat ruling 9); was: assert_eq!((HELP[h - 2].0, HELP[h - 1].0), ("marker-left", "marker-right"));
     let help = VERBS.iter().position(|v| *v == "help").unwrap();
     let rows = help_rows();
     for (k, w) in chords {
@@ -24098,7 +24099,7 @@ fn striamarkspankeys_chords_send_the_mark_span_words() {
     let k = KEYS.iter().position(|r| *r == ("?", "help")).unwrap();
     { let p: Vec<usize> = rows.iter().map(|c| KEYS.iter().position(|r| r == c).expect(c.1)).collect(); assert!(p.windows(2).all(|w| w[0] < w[1]) && p.last().is_some_and(|&x| x < k), "the chords in this order before ?"); } // SR9837 (b): later arcs' rows sit between on the fold (SR932 / SR9042 / SR9166 lay the export rows after ?); was: assert_eq!(&KEYS[k - 3..k], &rows);
     let h = HELP.iter().position(|r| r.0 == "help").unwrap();
-    assert_eq!(HELP[h - 3..h].iter().map(|r| r.0).collect::<Vec<_>>(), vec!["mark-selection", "mark-clip", "mark-track"]);
+    { let p: Vec<usize> = ["mark-selection", "mark-clip", "mark-track"].iter().map(|w| HELP.iter().position(|r| r.0 == *w).expect(w)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]) && p[2] < h); } // SR9837 (b): later arcs' rows / words sit between on the fold (relative order kept, seat ruling 9); was: assert_eq!(HELP[h - 3..h].iter().map(|r| r.0).collect::<Vec<_>>(), vec!["mark-selection", "mark-clip", "mark-track"]);
     let help = help_rows();
     for (c, w) in rows {
         assert!(VERBS.contains(&w), "{w}");
@@ -24686,7 +24687,7 @@ fn striatrackclearmarks_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
     { let w = ["track-clear-before", "track-clear-marks"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(pos("track-clear-before").map(|i| i + 1), pos("track-clear-marks"));
-    assert_eq!(pos("track-clear-marks").map(|i| i + 2), pos("help")); // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` sits between it and help
+    assert!(pos("track-clear-marks") < pos("track-cut-marks") && pos("track-cut-marks") < pos("help") && VERBS.last() == Some(&"help")); // STRIATRACKCUTMARKS (SR9407): `track-cut-marks` sits between it and help // SR9837 (b): later arcs' rows / words sit between on the fold (relative order kept, seat ruling 9); was: assert_eq!(pos("track-clear-marks").map(|i| i + 2), pos("help"));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -25580,7 +25581,7 @@ fn striatrackcutmarks_face_word() {
     use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
     let pos = |w: &str| VERBS.iter().position(|v| *v == w);
     { let w = ["track-clear-marks", "track-cut-marks"]; let p: Vec<usize> = w.iter().map(|x| VERBS.iter().position(|v| v == x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } // SR9837 (b): the words in this relative order (seat ruling 9's precedent), later arcs' words sit between them on the fold; was: assert_eq!(pos("track-clear-marks").map(|i| i + 1), pos("track-cut-marks"));
-    assert_eq!(pos("track-cut-marks").map(|i| i + 1), pos("help"));
+    assert!(pos("track-cut-marks").is_some() && pos("track-cut-marks") < pos("help") && VERBS.last() == Some(&"help")); // SR9837 (b): later arcs' rows / words sit between on the fold (relative order kept, seat ruling 9); was: assert_eq!(pos("track-cut-marks").map(|i| i + 1), pos("help"));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
@@ -27153,7 +27154,7 @@ fn striatrackinfohover_face_hover() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     let (x, y) = face.layout().point(0, 22);
-    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "an empty spot of V1");
+    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): V1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap"), "an empty spot of V1"); // SR9837 (b): the track-info gap count legitimately changed it on the fold; was: Some("track-info (hover): V1, 3 clips, 00:00:00:00 .. 00:00:01:10")
     let (x, y) = face.layout().point(1, 5);
     assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "a clip on A1");
     face.state.select(0, 0).unwrap();
@@ -27166,7 +27167,7 @@ fn striatrackinfohover_falls_back() {
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     let (x, y) = face.layout().point(1, 5);
-    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
+    assert_eq!(striatrackinfohover_at(&mut face, x, y).as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap")); // SR9837 (b): the track-info gap count legitimately changed it on the fold; was: Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10")
     let ruler = face.layout().ruler_y as f64 + 1.0;
     assert_eq!(striatrackinfohover_at(&mut face, x, ruler).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "the ruler");
     assert_eq!(striatrackinfohover_at(&mut face, x, 10.0).as_deref(), Some("track-info: V1, 3 clips, 00:00:00:00 .. 00:00:01:10"), "the preview band");
@@ -27215,7 +27216,7 @@ fn striawords_lists_the_matching_words() {
     assert_eq!(f.last_error.take(), None);
     assert_eq!(f.note.take(), Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), stria::nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !VERBS.contains(&a) && !stria::nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count())));
     for (w, want) in [
-        ("words ZOOM", "words ZOOM: zoom- (-), zoom+ (+)"),
+        ("words ZOOM", "words ZOOM: zoom- (-), zoom+ (+), zoom-fit (\\), zoom-sel (|)"), // SR9837 (b): SR907 STRIAZOOMFITKEYS' two key rows legitimately changed it on the fold; was: "words ZOOM: zoom- (-), zoom+ (+)"
         ("words key", "words key: key-for, key-of"),
         ("words marker   colour", "words marker colour: marker colour"),
     ] {
@@ -27678,7 +27679,7 @@ fn striawordsargs_lists_the_key_actions() {
     assert_eq!(f.note.take(), Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), acts.len())));
     for (w, want) in [
         ("words shuttle", "words shuttle: shuttle- (j), shuttle+ (l)"),
-        ("words NUDGE", "words NUDGE: nudge- (Left), nudge+ (Right)"),
+        ("words NUDGE", "words NUDGE: nudge- (Left), nudge+ (Right), nudge-10 (Shift+Left), nudge+10 (Shift+Right)"), // SR9837 (b): SR855 STRIANUDGE's two key rows legitimately changed it on the fold; was: "words NUDGE: nudge- (Left), nudge+ (Right)"
         ("words 10", "words 10: slip-10 (Ctrl+comma), slip+10 (Ctrl+period), slide-10 (Ctrl+Shift+less), slide+10 (Ctrl+Shift+greater)"),
         ("words stop", "words stop: stop (k)"),
     ] {

@@ -7972,7 +7972,7 @@ mod striatrackinfohover_tests {
         let (x, y) = f.layout().point(1, 5);
         let errors = drive(&mut f, &format!("move:{x}:{y},track-info"));
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10"));
+        assert_eq!(f.note.as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap")); // SR9837 (b): the track-info gap count legitimately changed it on the fold; was: Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10")
         assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }
@@ -7995,7 +7995,7 @@ mod striawords_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         drive(&mut face, "words:zoom");
-        assert_eq!(face.note.as_deref(), Some("words zoom: zoom- (-), zoom+ (+)"));
+        assert_eq!(face.note.as_deref(), Some("words zoom: zoom- (-), zoom+ (+), zoom-fit (\\), zoom-sel (|)")); // SR9837 (b): SR907 STRIAZOOMFITKEYS' two key rows legitimately changed it on the fold; was: Some("words zoom: zoom- (-), zoom+ (+)")
         drive(&mut face, "words");
         assert_eq!(face.note.as_deref(), Some(format!("words: {} words, {} key actions, try words <text>", nle_face::VERBS.len(), nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !nle_face::VERBS.contains(&a) && !nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count()).as_str()));
         assert!(!face.dirty());
