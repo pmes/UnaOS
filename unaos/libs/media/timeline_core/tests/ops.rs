@@ -9637,7 +9637,7 @@ fn strialinkrate_step_the_mate_cannot_land_is_refused() {
     let mut st = EditorState::new(tl.clone());
     st.select(0, 0).unwrap();
     assert_eq!(st.trim(Edge::Out, -1), Err(EditError::LinkRate));
-    assert_eq!(st.verb("{"), Some(Err(EditError::LinkRate)), "the `{` word rides the same trim");
+    assert_eq!(st.verb("{"), Some(Err(EditError::LinkRate)), "the `{{` word rides the same trim");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "nothing committed");
     assert_eq!(EditError::LinkRate.to_string(), "a linked clip at another speed cannot move its edge by that many ticks (trim or slip by a step it can land)");
 }
