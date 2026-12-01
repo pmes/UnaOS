@@ -517,7 +517,7 @@ impl EditorState {
     pub fn slip_selected(&mut self, delta: i64) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.slip(track, idx, delta)?;
-        let tl = tl.linked(track, idx, |t, k, i, _| t.slip(k, i, delta))?; self.commit(tl)?; // STRIALINKTRIM (SR910): every link mate slips by the same source delta, all-or-nothing (lib.rs tail)
+        let tl = tl.linked(track, idx, |t, k, i, m| t.slip(k, i, link_slip_delta(t, track, idx, &m, delta)?))?; self.commit(tl)?; // STRIALINKTRIM (SR910): every link mate slips by the same source delta, all-or-nothing (lib.rs tail); STRIALINKRATESLIP (SR10016): a mate of another rate or direction slips the primary's timeline span (file tail)
         Ok(())
     }
     /// Slide the selected clip by `delta` timeline ticks (`Timeline::slide`); the selection stays on it.
@@ -13518,4 +13518,28 @@ fn link_rate_edge(c0: &Clip, t: &Timeline, track: usize, idx: usize, m: &Clip, e
         Edge::In => (Edge::In, -grow),
         Edge::Out => (Edge::Out, grow),
     })
+}
+// ---- STRIALINKRATESLIP (LEDGER SR10016): a link mate of another rate or direction slips by the primary's timeline span (named tail block) ----
+// SR910's linked slip handed every mate the primary's SOURCE delta, so a mate at another `rate_q16` moved its picture by
+// another number of timeline ticks (`slip 2` on a 1x primary moved a 2x mate's picture one tick against two), and a mate
+// of the other direction moved its picture the opposite timeline way (a reversed clip slipped +d shows each source tick
+// d/r ticks LATER, a forward one d/r EARLIER). `link_slip_delta` gives the mate the source delta whose picture shift
+// equals the primary's (`d_m / r_m == d / r_0`), negated across directions; a span the mate's rate cannot lay exactly is
+// refused by the parent's `LinkRate`, which `Timeline::linked` makes the whole slip's refusal. A mate of the primary's own
+// rate and direction keeps SR910's source delta unchanged.
+
+/// STRIALINKRATESLIP: the source delta that slips link mate `m` by the same timeline span as the primary (clip `idx` of
+/// `track` in `t`, already slipped by `delta`; a slip keeps its rate and direction).
+fn link_slip_delta(t: &Timeline, track: usize, idx: usize, m: &Clip, delta: i64) -> Result<i64, EditError> {
+    let c0 = t.tracks.get(track).and_then(|tr| tr.clips.get(idx)).ok_or(EditError::NoClip)?;
+    if (m.rate_q16, m.reverse) == (c0.rate_q16, c0.reverse) {
+        return Ok(delta);
+    }
+    let r0 = crate::eff_rate(c0.rate_q16) as i128;
+    let n = delta as i128 * crate::eff_rate(m.rate_q16) as i128;
+    if n % r0 != 0 {
+        return Err(EditError::LinkRate);
+    }
+    let d = i64::try_from(n / r0).map_err(|_| EditError::OutOfSource)?;
+    Ok(if m.reverse != c0.reverse { -d } else { d })
 }

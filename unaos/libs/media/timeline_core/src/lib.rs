@@ -573,7 +573,7 @@ impl core::fmt::Display for EditError {
             EditError::SameFades => "no other clip matches the primary clip's fades", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
-            EditError::LinkRate => "a linked clip at another speed cannot move its edge by that many ticks (trim by a step it can land)", // STRIALINKRATE (SR9866)
+            EditError::LinkRate => "a linked clip at another speed cannot move its edge by that many ticks (trim or slip by a step it can land)", // STRIALINKRATE (SR9866); STRIALINKRATESLIP (SR10016): the slip door too
         })
     }
 }
@@ -3030,7 +3030,7 @@ impl Timeline {
 
 // ---- STRIALINKTRIM (LEDGER SR910): a trim, ripple trim or slip carried to every link mate (named tail block) ----
 // The editor's trim doors (`EditorState::trim`, `ripple_trim`, `slip_selected`) run their op on the primary clip, then
-// `linked` runs the same op, by the same source delta, on every other member of its group (`Timeline::mates`), chained
+// `linked` runs the same op, by the same source delta (a mate of another rate or direction: the same timeline span, editor.rs SR9866 / SR10016 tails), on every other member of its group (`Timeline::mates`), chained
 // on the edited timeline: one refusal refuses the whole edit, success is ONE commit. Group 0 is the primary alone, so
 // `linked` returns the timeline unchanged. None of these ops reorders a track or touches a group, so the picks hold.
 impl Timeline {

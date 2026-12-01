@@ -28838,3 +28838,24 @@ fn strialinkrate_face_trim_word() {
     assert_eq!(face.state.undo_depth(), 1);
     println!("strialinkrate: linked pair at 1x / 0.5x ends at {}", face.state.timeline.tracks[1].clips[2].end());
 }
+
+// ---- STRIALINKRATESLIP (LEDGER SR10016): the face's slip word carries a link mate of another speed by timeline ticks (named tail block) ----
+#[test]
+fn strialinkrateslip_face_slip_word() {
+    let (mut tl, src) = synth_fixture();
+    let a = tl.tracks[1].clips[2].src;
+    tl.tracks[1].clips[2] = Clip::new(a, 23, 28, 25).at_rate(0x8000);
+    let tl = tl.set_group(&[(0, 2), (1, 2)], 1).unwrap();
+    let tl0 = tl.clone();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 2).unwrap();
+    let _ = face.verb("slip 1");
+    assert!(face.last_error.take().is_some_and(|e| e.contains("trim or slip by a step it can land")), "a span the 0.5x mate cannot land");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "nothing committed");
+    let _ = face.verb("slip 2");
+    assert_eq!(face.last_error.take(), None);
+    let want = tl0.slip(0, 2, 2).unwrap().slip(1, 2, 1).unwrap();
+    assert_eq!(face.state.timeline, want, "picture and sound slipped the same two ticks");
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("strialinkrateslip: linked pair at 1x / 0.5x slipped to src_in {} / {}", face.state.timeline.tracks[0].clips[2].src_in, face.state.timeline.tracks[1].clips[2].src_in);
+}

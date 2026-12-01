@@ -9248,7 +9248,7 @@ fn strialinkrate_step_the_mate_cannot_land_is_refused() {
     assert_eq!(st.trim(Edge::Out, -1), Err(EditError::LinkRate));
     assert_eq!(st.verb("{"), Some(Err(EditError::LinkRate)), "the `{` word rides the same trim");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "nothing committed");
-    assert_eq!(EditError::LinkRate.to_string(), "a linked clip at another speed cannot move its edge by that many ticks (trim by a step it can land)");
+    assert_eq!(EditError::LinkRate.to_string(), "a linked clip at another speed cannot move its edge by that many ticks (trim or slip by a step it can land)");
 }
 
 /// A 2x mate (20 source ticks over 10): `]` moves both starts to tick 1 (the mate's in by two source ticks, its end kept at
@@ -9282,5 +9282,55 @@ fn strialinkrate_reversed_mate_trims_its_timeline_edge() {
     let m = st.timeline.tracks[1].clips[0];
     assert_eq!((m.src_in, m.src_out, m.at, m.end()), (2, 10, 0, 8), "the reversed mate's src_in moved, its start kept");
     assert_eq!(st.timeline, tl.trim_out(0, 0, 8).unwrap().trim_in(1, 0, 2).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+}
+
+// ---- STRIALINKRATESLIP (LEDGER SR10016): a link mate of another rate or direction slips by the primary's timeline span (named tail block) ----
+
+/// A 2x mate (20 source ticks over 10): `slip 2` on the 1x primary slips the mate by four source ticks, the same two
+/// timeline ticks of picture; ONE undo step restores both (hand-worked numbers).
+#[test]
+fn strialinkrateslip_double_speed_mate_slips_the_same_span() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip::new(a, 0, 20, 0).at_rate(0x2_0000));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("slip 2"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.slip(0, 0, 2).unwrap().slip(1, 0, 4).unwrap());
+    let m = st.timeline.tracks[1].clips[0];
+    assert_eq!((m.src_in, m.src_out, m.at, m.end()), (4, 24, 0, 10), "the mate slipped by its own four source ticks");
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+}
+
+/// A 0.5x mate (5 source ticks over 10): `slip 1` would need half a source tick, refused whole by the parent's `LinkRate`
+/// (nothing committed, the primary untouched too); `slip 2` slips the mate by one (hand-worked numbers).
+#[test]
+fn strialinkrateslip_span_the_mate_cannot_land_is_refused() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip::new(a, 0, 5, 0).at_rate(0x8000));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("slip 1"), Some(Err(EditError::LinkRate)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "nothing committed");
+    assert_eq!(st.verb("slip 2"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.slip(0, 0, 2).unwrap().slip(1, 0, 1).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+}
+
+/// A reversed 1x mate (a behaviour change: SR910 slipped it the primary's source way, so its picture moved the opposite
+/// timeline way): `slip 2` slips it by -2, so both pictures move two ticks earlier (hand-worked numbers: the primary's
+/// source 2 and the mate's source 12 both move from tick 2 to tick 0).
+#[test]
+fn strialinkrateslip_reversed_mate_slips_the_other_source_way() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip { reverse: true, ..Clip::new(a, 5, 15, 0) });
+    assert_eq!((tl.tracks[0].clips[0].src_at(2), tl.tracks[1].clips[0].src_at(2)), (2, 12));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("slip 2"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.slip(0, 0, 2).unwrap().slip(1, 0, -2).unwrap());
+    assert_eq!((st.timeline.tracks[0].clips[0].src_at(0), st.timeline.tracks[1].clips[0].src_at(0)), (2, 12), "both pictures moved together");
     assert_eq!(st.undo_depth(), 1);
 }
