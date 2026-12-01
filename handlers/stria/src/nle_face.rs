@@ -3625,7 +3625,7 @@ fn mod_set(word: &str, arg: &str) -> Result<(bool, String), String> {
 
 /// The `key-bound` note for `arg` (`Ok`), or its refusal (`Err`).
 fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDALL (SR9598): `all` lists every chord containing the set (file tail)
-    let (unbound, arg) = lead_cut(arg, "unbound"); let (count, arg) = count_cut(arg); let mut hidden = 0usize; let sets = arg.eq_ignore_ascii_case("sets"); let find = find_text(arg); let (plain, set) = if sets { (true, String::from("plain")) } else if let Some(t) = find { (true, format!("find {t}")) } else if unbound { (true, String::from("unbound")) } else if count { (true, String::from("count")) } else { mod_set("key-bound", arg)? }; let all = all || sets || find.is_some() || count || unbound; // STRIAKEYBOUNDUNBOUND (SR9705): `unbound [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDCOUNT (SR9694): `count [find <text>]` cut first, walked as plain all, the private-use skips counted in `hidden` (file tail); STRIAKEYBOUNDFIND (SR9648): `find <text>` read beside `sets`, walked as plain all, the note named `find <text>` (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` read before the modifier-set parse, walked as plain all (file tail)
+    let (multi, arg) = lead_cut(arg, "multi"); let (unbound, arg) = lead_cut(arg, "unbound"); let (count, arg) = count_cut(arg); let mut hidden = 0usize; let sets = arg.eq_ignore_ascii_case("sets"); let find = find_text(arg); let (plain, set) = if sets { (true, String::from("plain")) } else if let Some(t) = find { (true, format!("find {t}")) } else if multi { (true, String::from("multi")) } else if unbound { (true, String::from("unbound")) } else if count { (true, String::from("count")) } else { mod_set("key-bound", arg)? }; let all = all || sets || find.is_some() || count || unbound || multi; // STRIAKEYBOUNDMULTI (SR9719): `multi [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDUNBOUND (SR9705): `unbound [find <text>]` cut first, walked as plain all (file tail); STRIAKEYBOUNDCOUNT (SR9694): `count [find <text>]` cut first, walked as plain all, the private-use skips counted in `hidden` (file tail); STRIAKEYBOUNDFIND (SR9648): `find <text>` read beside `sets`, walked as plain all, the note named `find <text>` (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` read before the modifier-set parse, walked as plain all (file tail)
     let all_s = if all && find.is_none() { " all" } else { "" }; // STRIAKEYBOUNDALL (SR9598): the note echoes `all` (file tail); STRIAKEYBOUNDFIND (SR9648): not for `find` (file tail)
     let mut seen: Vec<String> = Vec::new();
     let mut bound: Vec<String> = Vec::new(); let mut nexact = 0usize; let mut tally: Vec<(String, usize)> = Vec::new(); // STRIAKEYBOUNDSETS (SR9620): the per-set counts; STRIAKEYBOUNDALL (SR9598): exact keys go before the wider chords (file tail)
@@ -3636,10 +3636,10 @@ fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDA
             continue;
         }
         seen.push(spelt.clone());
-        let Some(lab) = key_label(&k[k.len() - rest.len()..]) else { hidden += count_hidden(count, find, act); if unbound { set_tally(&mut tally, act); } continue }; // STRIAKEYBOUNDCOUNT (SR9694): a private-use entry counted as not shown (file tail); STRIAKEYBOUNDUNBOUND (SR9705): its action tallied as bound (file tail)
-        if find_miss(find, act) { continue; } if count || unbound { set_tally(&mut tally, act); } if sets { set_tally(&mut tally, &extra); } if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail); STRIAKEYBOUNDSETS (SR9620): each counted key tallied under its set (file tail); STRIAKEYBOUNDFIND (SR9648): an action without the text is skipped (file tail); STRIAKEYBOUNDCOUNT (SR9694): each counted key tallied under its action (file tail)
+        let Some(lab) = key_label(&k[k.len() - rest.len()..]) else { hidden += count_hidden(count, find, act); if unbound || multi { set_tally(&mut tally, act); } continue }; // STRIAKEYBOUNDMULTI (SR9719): its key counted under its action (file tail); STRIAKEYBOUNDCOUNT (SR9694): a private-use entry counted as not shown (file tail); STRIAKEYBOUNDUNBOUND (SR9705): its action tallied as bound (file tail)
+        if find_miss(find, act) { continue; } if count || unbound || multi { set_tally(&mut tally, act); } if sets { set_tally(&mut tally, &extra); } if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDMULTI (SR9719): each key tallied under its action (file tail); STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail); STRIAKEYBOUNDSETS (SR9620): each counted key tallied under its set (file tail); STRIAKEYBOUNDFIND (SR9648): an action without the text is skipped (file tail); STRIAKEYBOUNDCOUNT (SR9694): each counted key tallied under its action (file tail)
     }
-    if unbound { return Ok(unbound_note(find, &tally)); } if count { return Ok(count_note(find, &tally, hidden)); } if sets { return Ok(sets_note(tally)); } if bound.is_empty() { // STRIAKEYBOUNDUNBOUND (SR9705): the words-with-no-key note (file tail); STRIAKEYBOUNDCOUNT (SR9694): the totals note (file tail); STRIAKEYBOUNDSETS (SR9620): the counts note (file tail)
+    if multi { return Ok(multi_note(find, &tally)); } if unbound { return Ok(unbound_note(find, &tally)); } if count { return Ok(count_note(find, &tally, hidden)); } if sets { return Ok(sets_note(tally)); } if bound.is_empty() { // STRIAKEYBOUNDMULTI (SR9719): the actions-with-more-than-one-key note (file tail); STRIAKEYBOUNDUNBOUND (SR9705): the words-with-no-key note (file tail); STRIAKEYBOUNDCOUNT (SR9694): the totals note (file tail); STRIAKEYBOUNDSETS (SR9620): the counts note (file tail)
         return Ok(format!("key-bound {set}{all_s}: none")); // STRIAKEYBOUNDALL (SR9598): ` all` echoed (file tail)
     }
     let more = if bound.len() > BOUND_SHOWN { format!(", and {} more", bound.len() - BOUND_SHOWN) } else { String::new() };
@@ -3654,7 +3654,7 @@ impl Face {
         if w.next() != Some("key-bound") {
             return None;
         }
-        let a = w.collect::<Vec<_>>(); match unbound_arg(v).or_else(|| count_arg(v)).or_else(|| find_arg(v)).unwrap_or_else(|| sets_alone(&a).and_then(|_| trail_flag("key-bound", "all", &a))).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDUNBOUND (SR9705): `unbound [find <text>]` cut from the raw word before `count` (file tail); STRIAKEYBOUNDCOUNT (SR9694): `count [find <text>]` cut from the raw word before `find` (file tail); STRIAKEYBOUNDFIND (SR9648): `find <text>` cut from the raw word first (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` takes no other word (file tail); STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
+        let a = w.collect::<Vec<_>>(); match multi_arg(v).or_else(|| unbound_arg(v)).or_else(|| count_arg(v)).or_else(|| find_arg(v)).unwrap_or_else(|| sets_alone(&a).and_then(|_| trail_flag("key-bound", "all", &a))).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDMULTI (SR9719): `multi [find <text>]` cut from the raw word before `unbound` (file tail); STRIAKEYBOUNDUNBOUND (SR9705): `unbound [find <text>]` cut from the raw word before `count` (file tail); STRIAKEYBOUNDCOUNT (SR9694): `count [find <text>]` cut from the raw word before `find` (file tail); STRIAKEYBOUNDFIND (SR9648): `find <text>` cut from the raw word first (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` takes no other word (file tail); STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
             Ok(n) => self.note = Some(n),
             Err(e) => self.last_error = Some(e),
         }
@@ -3891,4 +3891,41 @@ fn unbound_note(find: Option<&str>, tally: &[(String, usize)]) -> String {
         };
     }
     format!("key-bound {name}: {} {} with no key: {}", free.len(), if free.len() == 1 { "word" } else { "words" }, free.join(", "))
+}
+
+// ---- STRIAKEYBOUNDMULTI (LEDGER SR9719): key-bound multi notes the actions more than one key reaches (named tail block) ----
+// `key-bound multi` notes the actions that MORE than one key reaches, each with its key count, in the walk's first-seen
+// order, through the parent's ONE [`key_bound`] and its ONE walk run as `plain all` (as `count` and `unbound` are):
+// each walked key is tallied under its action through the ONE [`set_tally`] on the push line, and an AppKit private-use
+// entry on the [`key_label`] skip line too, so a key that is not shown still counts (the number is shown and private-use
+// keys together: `delete 4`). Notes: `key-bound multi: 15 actions with more than one key: zoom+ 2, redo 3, delete 4, ..`,
+// `key-bound multi: no action has more than one key`. `key-bound multi find <text>` keeps the actions holding the text
+// (ASCII case-insensitive, the parent's [`find_miss`], applied here since the private-use line has no find skip):
+// `key-bound multi find slip: 2 actions with more than one key: slip-10 2, slip+10 2`, `key-bound multi find <t>: no
+// action holding '<t>' has more than one key`, `key-bound multi find <t>: no action holds '<t>'`. Parsed by the general
+// [`lead_arg`] / [`lead_cut`]: `key-bound multi find` alone refuses `key-bound: name the text to find (key-bound multi
+// find <text>)`, any other word after `multi` refuses `key-bound: multi takes nothing or find <text> ('<rest>')`. A view
+// word: no undo step, not dirty. Owed: NLE-KEY-BOUND-KERNEL (the parent's).
+
+/// The [`key_bound`] argument for `key-bound multi [find <text>]` (see [`lead_arg`]).
+fn multi_arg(v: &str) -> Option<Result<(String, bool), String>> {
+    lead_arg(v, "multi")
+}
+
+/// The `key-bound multi` note: the actions in `tally` holding the `find` text (all without one) with more than one key
+/// (shown and private-use keys counted together), in tally order, each with its key count.
+fn multi_note(find: Option<&str>, tally: &[(String, usize)]) -> String {
+    let name = find.map_or(String::from("multi"), |t| format!("multi find {t}"));
+    let held: Vec<&(String, usize)> = tally.iter().filter(|(a, _)| !find_miss(find, a)).collect();
+    if let (Some(t), true) = (find, held.is_empty()) {
+        return format!("key-bound {name}: no action holds '{t}'");
+    }
+    let many: Vec<String> = held.into_iter().filter(|(_, n)| *n > 1).map(|(a, n)| format!("{a} {n}")).collect();
+    if many.is_empty() {
+        return match find {
+            Some(t) => format!("key-bound {name}: no action holding '{t}' has more than one key"),
+            None => format!("key-bound {name}: no action has more than one key"),
+        };
+    }
+    format!("key-bound {name}: {} {} with more than one key: {}", many.len(), if many.len() == 1 { "action" } else { "actions" }, many.join(", "))
 }

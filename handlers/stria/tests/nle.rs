@@ -4878,3 +4878,57 @@ fn striakeyboundunbound_lists_the_words_no_key_reaches() {
     assert_eq!(f.state.timeline, tl0, "key-bound unbound pushed no undo step");
     println!("striakeyboundunbound: 21 words with no key; mark 3; key 4; MARKER C 1; play all bound; zzz none held");
 }
+
+// ---- STRIAKEYBOUNDMULTI (LEDGER SR9719): key-bound multi notes the actions more than one key reaches (named tail block) ----
+
+/// `key-bound multi` notes the actions more than one key reaches with their key counts (15: the parent's one walk
+/// replayed over KEYS, shown and private-use keys counted together), in first-seen order; `key-bound multi find <text>`
+/// keeps the actions holding the text, with true notes for none held and none with two keys; refusals name every form;
+/// the parent chain's notes unchanged; a view word.
+#[test]
+fn striakeyboundmulti_notes_the_actions_with_more_than_one_key() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-bound multi find", "key-bound: name the text to find (key-bound multi find <text>)"),
+        ("key-bound MULTI find   ", "key-bound: name the text to find (key-bound multi find <text>)"),
+        ("key-bound multi all", "key-bound: multi takes nothing or find <text> ('all')"),
+        ("key-bound multi count", "key-bound: multi takes nothing or find <text> ('count')"),
+        ("key-bound multi unbound", "key-bound: multi takes nothing or find <text> ('unbound')"),
+        ("key-bound unbound multi", "key-bound: unbound takes nothing or find <text> ('multi')"),
+        ("key-bound count multi", "key-bound: count takes nothing or find <text> ('multi')"),
+        ("key-bound multiple", "key-bound: 'multiple' is not a modifier set"),
+        ("key-bound unbound find", "key-bound: name the text to find (key-bound unbound find <text>)"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    let all = "key-bound multi: 15 actions with more than one key: zoom+ 2, redo 3, delete 4, home 2, end 2, undo 2, save 2, nudge- 2, nudge+ 2, slip-10 2, slip+10 2, slide-10 2, slide+10 2, cut- 2, cut+ 2";
+    for (w, want) in [
+        ("key-bound multi", all),
+        ("key-bound  MULTI  ", all),
+        ("key-bound multi find slip", "key-bound multi find slip: 2 actions with more than one key: slip-10 2, slip+10 2"),
+        ("key-bound multi  find   SLIP", "key-bound multi find SLIP: 2 actions with more than one key: slip-10 2, slip+10 2"),
+        ("key-bound multi find zoom", "key-bound multi find zoom: 1 action with more than one key: zoom+ 2"),
+        ("key-bound multi find -", "key-bound multi find -: 4 actions with more than one key: nudge- 2, slip-10 2, slide-10 2, cut- 2"),
+        ("key-bound multi find mark", "key-bound multi find mark: no action holding 'mark' has more than one key"),
+        ("key-bound multi find play", "key-bound multi find play: no action holding 'play' has more than one key"),
+        ("key-bound multi find zzz", "key-bound multi find zzz: no action holds 'zzz'"),
+        ("key-bound find multi", "key-bound find multi: none"),
+        ("key-bound unbound find mark", "key-bound unbound find mark: 3 words with no key: unmark, marker colour, marker range"),
+        ("key-bound count", "key-bound count: 50 keys bound to 39 actions, 7 not shown"),
+        ("key-bound sets", "key-bound sets: plain 33 keys, Ctrl 4 keys, Meta 4 keys, Ctrl+Alt 2 keys, Ctrl+Shift 3 keys, Meta+Shift 3 keys, Ctrl+Alt+Shift 1 key"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-bound multi pushed no undo step");
+    println!("striakeyboundmulti: 15 actions with more than one key; slip 2; zoom 1; '-' 4; mark none; zzz none held");
+}

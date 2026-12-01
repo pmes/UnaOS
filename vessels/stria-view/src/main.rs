@@ -1254,3 +1254,25 @@ mod striakeyboundunbound_tests {
         println!("striakeyboundunbound witness: key-bound:unbound -> 21 words with no key");
     }
 }
+
+// ---- STRIAKEYBOUNDMULTI (LEDGER SR9719): `key-bound:multi` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyboundmulti_tests {
+    use super::*;
+
+    /// STRIAKEYBOUNDMULTI M3: `--do key-bound:multi` and `--do key-bound:multi find slip` reach the face whole through
+    /// the existing two-part arm and note the actions more than one key reaches; not dirty.
+    #[test]
+    fn striakeyboundmulti_witness_multi() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-bound:multi");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.take().as_deref(), Some("key-bound multi: 15 actions with more than one key: zoom+ 2, redo 3, delete 4, home 2, end 2, undo 2, save 2, nudge- 2, nudge+ 2, slip-10 2, slip+10 2, slide-10 2, slide+10 2, cut- 2, cut+ 2"));
+        drive(&mut face, "key-bound:multi find slip");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.as_deref(), Some("key-bound multi find slip: 2 actions with more than one key: slip-10 2, slip+10 2"));
+        assert!(!face.dirty());
+        println!("striakeyboundmulti witness: key-bound:multi -> 15 actions with more than one key");
+    }
+}
