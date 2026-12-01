@@ -20438,6 +20438,7 @@ hello!</pre>
                             ("text/css", "#t { background-color: rgb(255, 0, 0) }")
                         }
                         "/plain.css" => ("text/plain", "#t { background-color: rgb(255, 0, 0) }"),
+                        p if p.starts_with("/imp/") => ("text/css", stylesheet_import_body(p)), // AETHERSTYLESHEETIMPORT (SR1244): the import tests' sheets
                         _ => {
                             let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                             return;
@@ -21272,6 +21273,430 @@ hello!</pre>
         animation_display_none_subtree_eval(&mut e, "t.classList.remove('p')");
         assert_eq!(live_loop_frames(&mut e, "start:k,end:k", 120), "start:k,end:k");
         assert_eq!(live_loop_frames(&mut e, "-", 10), "start:k,end:k", "one end");
+    }
+
+    // ---- AETHERSTYLESHEETIMPORT (LEDGER SR1244): @import loaded through SR1238's fetch, applied at its position, cycle / depth guarded (named tail block) ----
+
+    const SI_GREEN: (u8, u8, u8) = (0, 128, 0);
+    const SI_BLUE: (u8, u8, u8) = (0, 0, 255);
+    const SI_RED: (u8, u8, u8) = (255, 0, 0);
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): the `/imp/` sheets SR1238's server answers (text/css): a link-relative import, a 2-deep
+    /// chain, a cycle, a self-import, an endless `dN` chain and an `@font-face` with SR1225's data: font.
+    fn stylesheet_import_body(p: &str) -> &'static str {
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        match p {
+            "/imp/link.css" => "@import url(inner.css);",
+            "/imp/inner.css" => "#t { background-color: rgb(0, 128, 0) }",
+            "/imp/n1.css" => "@import url(n2.css); #u { background-color: rgb(0, 0, 255) }",
+            "/imp/n2.css" => "#t { background-color: rgb(0, 128, 0) }",
+            "/imp/ca.css" => "@import url(cb.css); #t { background-color: rgb(0, 128, 0) }",
+            "/imp/cb.css" => "@import url(ca.css); #u { background-color: rgb(0, 0, 255) }",
+            "/imp/self.css" => "@import url(self.css); #t { background-color: rgb(0, 128, 0) }",
+            "/imp/font.css" => leak(format!("@font-face {{ font-family: KatImp; src: url(data:font/otf;base64,{}) format('opentype'); }}", fontface_ctor_b64().unwrap_or_default())),
+            p => match p.strip_prefix("/imp/d").and_then(|r| r.strip_suffix(".css")).and_then(|n| n.parse::<u32>().ok()) {
+                Some(n) => leak(format!("@import url(d{}.css); #t {{ background-color: rgb(0, 128, 0) }}", n + 1)),
+                None => "",
+            },
+        }
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): the shell's frames (tick + render, 4 ms apart) until `done` holds, at most `max`.
+    fn stylesheet_import_wait(e: &mut crate::AetherEngine, max: usize, done: impl Fn(&crate::AetherEngine) -> bool) -> bool {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            if done(e) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        false
+    }
+
+    fn stylesheet_import_ledgered(name: &str) -> bool {
+        crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, name)
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): a style element's `@import` is fetched once and its rules paint (armed: never fetched,
+    /// never applied).
+    #[test]
+    fn stylesheet_import_style_element() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/green.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the imported rule applies");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!((imgalt_px(&e, 5, 5), imgalt_px(&e, 5, 45)), (SI_GREEN, SI_GREEN));
+        assert_eq!(sis_hits(&hits, "/green.css"), 1);
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): a link's relative `@import` resolves against the LINK's url, not the document's.
+    #[test]
+    fn stylesheet_import_link_relative_to_link() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.appendChild(mk('/imp/link.css', 'l'))"));
+        assert_eq!(live_loop_frames(&mut e, "l", 500), "l");
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the link's import applies");
+        assert_eq!((sis_hits(&hits, "/imp/inner.css"), sis_hits(&hits, "/inner.css")), (1, 0));
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): an import inside an imported sheet (2 deep) applies, each sheet fetched once.
+    #[test]
+    fn stylesheet_import_nested_two_deep() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/n1.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 800, |e| (imgalt_px(e, 5, 5), imgalt_px(e, 5, 45)) == (SI_GREEN, SI_BLUE)), "both levels apply");
+        assert_eq!((sis_hits(&hits, "/imp/n1.css"), sis_hits(&hits, "/imp/n2.css")), (1, 1));
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): a cycle a -> b -> a applies both sheets once each, ledgers the back import and returns.
+    #[test]
+    fn stylesheet_import_cycle() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/ca.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 800, |e| (imgalt_px(e, 5, 5), imgalt_px(e, 5, 45)) == (SI_GREEN, SI_BLUE)), "both sheets apply");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!((sis_hits(&hits, "/imp/ca.css"), sis_hits(&hits, "/imp/cb.css")), (1, 1));
+        assert!(stylesheet_import_ledgered(&format!("stylesheet-import-cycle:http://127.0.0.1:{port}/imp/ca.css")));
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): a sheet that imports itself applies once and terminates.
+    #[test]
+    fn stylesheet_import_self_import() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/self.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the sheet applies");
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(sis_hits(&hits, "/imp/self.css"), 1);
+        assert!(stylesheet_import_ledgered(&format!("stylesheet-import-cycle:http://127.0.0.1:{port}/imp/self.css")));
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): the import's media and supports() conditions gate it (css_core's evaluation).
+    #[test]
+    fn stylesheet_import_media_print_and_supports() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let head = "<style>@import url(/green.css) print; @import url(/blue.css) supports(display: block); @import url(/imp/inner.css) supports(foo: bar);</style>";
+        let mut e = script_inserted_stylesheet_engine(port, head, &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_BLUE), "supports(display: block) applies");
+        assert!(stylesheet_import_wait(&mut e, 500, |_| sis_hits(&hits, "/imp/inner.css") == 1 && sis_hits(&hits, "/green.css") == 1));
+        live_loop_frames(&mut e, "-", 20);
+        assert_eq!(imgalt_px(&e, 5, 5), SI_BLUE, "supports(foo: bar) does not apply");
+        assert_ne!(imgalt_px(&e, 5, 45), SI_GREEN, "print does not apply on screen");
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): the importing sheet applies before its import arrives, and its own rule beats the
+    /// imported one at equal specificity (the import sits BEFORE the sheet's rules).
+    #[test]
+    fn stylesheet_import_position_precedence() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/green.css); #t { background-color: rgb(0, 0, 255) }</style>", &[]);
+        assert_eq!(imgalt_px(&e, 5, 5), SI_BLUE, "the importing sheet applies at once");
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 45) == SI_GREEN), "the import arrives");
+        assert_eq!(imgalt_px(&e, 5, 5), SI_BLUE, "the sheet's own rule wins");
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): `layer(base)` puts the imported rules in that layer: a later rule of the same layer
+    /// wins (an unlayered import would beat it).
+    #[test]
+    fn stylesheet_import_layer() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = "<style>@import url(/green.css) layer(base);</style><style>@layer base { #t { background-color: rgb(255, 0, 0) } }</style>";
+        let mut e = script_inserted_stylesheet_engine(port, head, &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 45) == SI_GREEN), "the import arrives");
+        assert_eq!(imgalt_px(&e, 5, 5), SI_RED, "the layer's later rule wins");
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): one request per url per document: two style elements and a later script style import
+    /// the same sheet.
+    #[test]
+    fn stylesheet_import_one_request_per_url() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/green.css);</style><style>@import url(/green.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |e| imgalt_px(e, 5, 5) == SI_GREEN));
+        sis_eval(&mut e, "var s = document.createElement('style'); s.textContent = '@import url(/green.css);'; document.head.appendChild(s)");
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(imgalt_px(&e, 5, 5), SI_GREEN);
+        assert_eq!(sis_hits(&hits, "/green.css"), 1);
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): an endless chain stops 8 sheets deep: d8 is fetched, d9 never; the refused import is
+    /// ledgered and the frames return.
+    #[test]
+    fn stylesheet_import_depth_limit() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/d1.css);</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 3000, |_| sis_hits(&hits, "/imp/d8.css") == 1), "the chain reaches d8");
+        live_loop_frames(&mut e, "-", 40);
+        assert_eq!(sis_hits(&hits, "/imp/d9.css"), 0);
+        assert!(stylesheet_import_ledgered(&format!("stylesheet-import-depth:http://127.0.0.1:{port}/imp/d9.css")));
+        assert_eq!(imgalt_px(&e, 5, 5), SI_GREEN);
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): a 404 import applies nothing and the rest of its sheet still applies (asked once).
+    #[test]
+    fn stylesheet_import_failed_import() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/missing.css); #t { background-color: rgb(0, 128, 0) }</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |_| sis_hits(&hits, "/missing.css") == 1));
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(imgalt_px(&e, 5, 5), SI_GREEN);
+        assert_eq!(sis_hits(&hits, "/missing.css"), 1);
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): an import still in flight when its document is replaced is dropped at settle: the next
+    /// document never takes its rules.
+    #[test]
+    fn stylesheet_import_document_gone() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/slow-red.css);</style>", &[]);
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page2"), "<!doctype html><html id=\"h\"><body style=\"margin:0\"><div id=\"t\" style=\"height:40px\"></div></body></html>", &[], true);
+        assert!(stylesheet_import_wait(&mut e, 500, |_| sis_hits(&hits, "/slow-red.css") == 1));
+        live_loop_frames(&mut e, "-", 150);
+        assert_ne!(imgalt_px(&e, 5, 5), SI_RED);
+    }
+
+    /// AETHERSTYLESHEETIMPORT (SR1244): an `@font-face` inside an imported sheet registers (a data: source; SR1225's fixture).
+    #[test]
+    fn stylesheet_import_font_face() {
+        if fontface_ctor_b64().is_none() {
+            return;
+        }
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/font.css); body { font-family: KatImp }</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 500, |_| crate::fonts::webfont::faces_json().contains("KatImp")), "the imported face registers");
+    }
+
+    // ---- AETHERIMGENVIRONMENTCHANGE (LEDGER SR1246): a zoom or resize after load re-selects through the image road (named tail block) ----
+
+    type ImgEnvHits = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): a local server: each `(path, w, h, rgb)` is a PNG of that size and colour, any other
+    /// path a 404; answers the port and the hit count per path.
+    fn img_env_server(files: &[(&str, u32, u32, [u8; 3])]) -> (u16, ImgEnvHits) {
+        use std::io::{BufRead, Write};
+        let files: std::collections::HashMap<String, Vec<u8>> = files
+            .iter()
+            .map(|(p, w, h, c)| {
+                let mut out = std::io::Cursor::new(Vec::new());
+                image::RgbaImage::from_pixel(*w, *h, image::Rgba([c[0], c[1], c[2], 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+                (p.to_string(), out.into_inner())
+            })
+            .collect();
+        let files = std::sync::Arc::new(files);
+        let hits: ImgEnvHits = Default::default();
+        let counted = hits.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (files, counted) = (files.clone(), counted.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                    *counted.lock().unwrap().entry(path.clone()).or_insert(0) += 1;
+                    match files.get(&path) {
+                        Some(b) => {
+                            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
+                            let _ = c.write_all(b);
+                        }
+                        None => {
+                            let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        }
+                    }
+                });
+            }
+        });
+        (port, hits)
+    }
+
+    fn img_env_hits(hits: &ImgEnvHits, path: &str) -> usize {
+        hits.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): `body` served from `port` on an 800x600 device at zoom `zoom` (set before the load);
+    /// every img logs `id:<currentSrc file>` on `load` and `id:error` on `error`.
+    fn img_env_engine(port: u16, zoom: u32, body: &str) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.set_device_size(800, 600);
+        e.set_zoom_pct(zoom);
+        img_env_load(&mut e, port, body);
+        e
+    }
+
+    fn img_env_load(e: &mut crate::AetherEngine, port: u16, body: &str) {
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script></head><body style=\"margin:0\">{body}<script>document.querySelectorAll('img').forEach(function (i) {{ i.addEventListener('load', function () {{ L(i.id + ':' + i.currentSrc.split('/').pop()); }}); i.addEventListener('error', function () {{ L(i.id + ':error'); }}); }});</script></body></html>");
+        let url = format!("http://127.0.0.1:{port}/page");
+        crate::images::set_page(&url, Vec::new());
+        e.load_html_styled(&url, &html, &[], true);
+        e.render_frame();
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): shell frames (`tick` + `render_frame`, 4 ms apart), `each` after every frame, until
+    /// the log reads `want` or `max` frames; answers the log.
+    fn img_env_frames(e: &mut crate::AetherEngine, want: &str, max: usize, mut each: impl FnMut(&crate::AetherEngine)) -> String {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            each(e);
+            if live_loop_log(e) == want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        live_loop_log(e)
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): the painted rgb at CSS (`x`, `y`).
+    fn img_env_px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        (e.surface()[i + 2], e.surface()[i + 1], e.surface()[i])
+    }
+
+    fn img_env_eval(e: &mut crate::AetherEngine, js: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(js).unwrap().to_string()
+    }
+
+    const IMG_ENV_RED: (u8, u8, u8) = (255, 0, 0);
+    const IMG_ENV_GREEN: (u8, u8, u8) = (0, 255, 0);
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): zoom 100 -> 200 on `a 1x (40x20 red), b 2x (80x40 green)`: b is fetched once, every
+    /// frame paints a or b (never the background or a broken box), then currentSrc is b, the box stays 40x20 CSS px, one
+    /// `load` follows the swap and the upgrade record is gone (armed on the SR1242 tree: /b.png never asked, currentSrc a).
+    #[test]
+    fn img_environment_change_zoom_upgrades_2x() {
+        let (port, hits) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0]), ("/b.png", 80, 40, [0, 255, 0])]);
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, http://127.0.0.1:{port}/b.png 2x\">"));
+        assert_eq!(img_env_frames(&mut e, "x:a.png", 500, |_| {}), "x:a.png");
+        assert_eq!(img_env_px(&e, 5, 5), IMG_ENV_RED);
+        e.set_zoom_pct(200);
+        let mut seen = Vec::new();
+        assert_eq!(img_env_frames(&mut e, "x:a.png,x:b.png", 500, |e| seen.push(img_env_px(e, 5, 5))), "x:a.png,x:b.png");
+        assert!(seen.iter().all(|p| *p == IMG_ENV_RED || *p == IMG_ENV_GREEN), "every frame paints a or b: {seen:?}");
+        img_env_frames(&mut e, "-", 3, |_| {});
+        assert_eq!(img_env_px(&e, 5, 5), IMG_ENV_GREEN, "the 2x paints after the swap");
+        assert_eq!(img_env_eval(&mut e, "var i = document.getElementById('x'), r = i.getBoundingClientRect(); i.currentSrc.split('/').pop() + ':' + r.width + 'x' + r.height"), "b.png:40x20");
+        assert_eq!((img_env_hits(&hits, "/a.png"), img_env_hits(&hits, "/b.png")), (1, 1));
+        assert_eq!(crate::images::env_upgrades(), 0, "a stored upgrade leaves the record");
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): `s 400w, m 800w, l 1600w` sizes=100vw: 800 -> 1600 upgrades m to l once.
+    #[test]
+    fn img_environment_change_resize_w_upgrades() {
+        let (port, hits) = img_env_server(&[("/s.png", 40, 20, [255, 0, 0]), ("/m.png", 80, 40, [255, 0, 0]), ("/l.png", 160, 80, [0, 255, 0])]);
+        let u = |f: &str| format!("http://127.0.0.1:{port}/{f}");
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"w\" srcset=\"{} 400w, {} 800w, {} 1600w\" sizes=\"100vw\">", u("s.png"), u("m.png"), u("l.png")));
+        assert_eq!(img_env_frames(&mut e, "w:m.png", 500, |_| {}), "w:m.png");
+        e.set_device_size(1600, 600);
+        let mut seen = Vec::new();
+        assert_eq!(img_env_frames(&mut e, "w:m.png,w:l.png", 500, |e| seen.push(img_env_px(e, 5, 5))), "w:m.png,w:l.png");
+        assert!(seen.iter().all(|p| *p == IMG_ENV_RED || *p == IMG_ENV_GREEN), "every frame paints m or l: {seen:?}");
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('w').currentSrc.split('/').pop()"), "l.png");
+        assert_eq!((img_env_hits(&hits, "/s.png"), img_env_hits(&hits, "/m.png"), img_env_hits(&hits, "/l.png")), (0, 1, 1));
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): art direction switches BOTH ways: `<source media="(min-width: 1000px)">` l over the
+    /// img's s: 800 -> 1600 fetches l (s painting meanwhile), 1600 -> 800 shows the stored s at once with no request.
+    #[test]
+    fn img_environment_change_picture_media_both_ways() {
+        let (port, hits) = img_env_server(&[("/s.png", 40, 20, [255, 0, 0]), ("/l.png", 40, 20, [0, 255, 0])]);
+        let mut e = img_env_engine(port, 100, &format!("<picture><source media=\"(min-width: 1000px)\" srcset=\"http://127.0.0.1:{port}/l.png\"><img id=\"p\" src=\"http://127.0.0.1:{port}/s.png\"></picture>"));
+        assert_eq!(img_env_frames(&mut e, "p:s.png", 500, |_| {}), "p:s.png");
+        e.set_device_size(1600, 600);
+        let mut seen = Vec::new();
+        assert_eq!(img_env_frames(&mut e, "p:s.png,p:l.png", 500, |e| seen.push(img_env_px(e, 5, 5))), "p:s.png,p:l.png");
+        assert!(seen.iter().all(|p| *p == IMG_ENV_RED || *p == IMG_ENV_GREEN), "every frame paints s or l: {seen:?}");
+        e.set_device_size(800, 600);
+        img_env_frames(&mut e, "-", 30, |e| assert_eq!(img_env_px(e, 5, 5), IMG_ENV_RED, "the narrow art shows at once"));
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('p').currentSrc.split('/').pop()"), "s.png");
+        assert_eq!((img_env_hits(&hits, "/s.png"), img_env_hits(&hits, "/l.png")), (1, 1));
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): loaded at zoom 200 (b, 2x), zoom 100 keeps b: no request for a, no `load`, and a
+    /// plain selection read after the pass is the kept answer (the raw switch is cleared).
+    #[test]
+    fn img_environment_change_zoom_down_keeps_2x() {
+        let (port, hits) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0]), ("/b.png", 80, 40, [0, 255, 0])]);
+        let b = format!("http://127.0.0.1:{port}/b.png");
+        let mut e = img_env_engine(port, 200, &format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, {b} 2x\">"));
+        assert_eq!(img_env_frames(&mut e, "x:b.png", 500, |_| {}), "x:b.png");
+        let passes = crate::js::html::img_environment_passes();
+        e.set_zoom_pct(100);
+        assert_eq!(crate::js::html::img_environment_passes(), passes + 1, "the zoom ran one scan");
+        assert_eq!(crate::images::img_source_density(&dom_by_id(&e, "x"), crate::images::SELECTION_VIEWPORT), Some((b.clone(), 2.0)), "the kept answer after the pass");
+        img_env_frames(&mut e, "-", 30, |e| assert_eq!(img_env_px(e, 5, 5), IMG_ENV_GREEN));
+        assert_eq!(live_loop_log(&e), "x:b.png", "no load for a kept candidate");
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('x').currentSrc.split('/').pop()"), "b.png");
+        assert_eq!(img_env_hits(&hits, "/a.png"), 0, "a lower zoom never downgrades");
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): 60 frames with no environment change run no scan; a Resize to the same size scans at
+    /// most once (the first since load) and never again; a NEW document at the same environment gets its first scan.
+    #[test]
+    fn img_environment_change_no_change_no_pass() {
+        let (port, _) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0]), ("/b.png", 80, 40, [0, 255, 0])]);
+        let body = format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, http://127.0.0.1:{port}/b.png 2x\">");
+        let mut e = img_env_engine(port, 100, &body);
+        assert_eq!(img_env_frames(&mut e, "x:a.png", 500, |_| {}), "x:a.png");
+        let p0 = crate::js::html::img_environment_passes();
+        img_env_frames(&mut e, "-", 60, |_| {});
+        assert_eq!(crate::js::html::img_environment_passes(), p0, "no per-frame scan");
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        let p1 = crate::js::html::img_environment_passes();
+        assert!(p1 <= p0 + 1);
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        assert_eq!(crate::js::html::img_environment_passes(), p1, "the stamp: same document, same environment");
+        img_env_load(&mut e, port, &body);
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        assert_eq!(crate::js::html::img_environment_passes(), p1 + 1, "a new document scans");
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        assert_eq!(crate::js::html::img_environment_passes(), p1 + 1);
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): plain `src` imgs are never asked again by a zoom or a resize.
+    #[test]
+    fn img_environment_change_plain_src_no_requests() {
+        let (port, hits) = img_env_server(&[("/q.png", 40, 20, [255, 0, 0]), ("/r.png", 40, 20, [0, 255, 0])]);
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"q\" src=\"http://127.0.0.1:{port}/q.png\"><img id=\"r\" src=\"http://127.0.0.1:{port}/r.png\">"));
+        let loaded = img_env_frames(&mut e, "q:q.png,r:r.png", 500, |_| {});
+        assert!(loaded == "q:q.png,r:r.png" || loaded == "r:r.png,q:q.png", "both load (two fetches settle in either order): {loaded}");
+        e.set_zoom_pct(200);
+        e.set_device_size(1600, 1200);
+        img_env_frames(&mut e, "-", 30, |_| {});
+        assert_eq!(live_loop_log(&e), loaded, "no load after the environment change");
+        assert_eq!((img_env_hits(&hits, "/q.png"), img_env_hits(&hits, "/r.png")), (1, 1));
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): an upgrade whose fetch fails (404) keeps painting a, fires no `error`, and currentSrc
+    /// stays a; its record stays (the bound: one per url).
+    #[test]
+    fn img_environment_change_failed_upgrade_keeps_shown() {
+        let (port, hits) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0])]);
+        let b = format!("http://127.0.0.1:{port}/b.png");
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, {b} 2x\">"));
+        assert_eq!(img_env_frames(&mut e, "x:a.png", 500, |_| {}), "x:a.png");
+        e.set_zoom_pct(200);
+        for _ in 0..500 {
+            e.tick();
+            e.render_frame();
+            assert_eq!(img_env_px(&e, 5, 5), IMG_ENV_RED, "a keeps painting");
+            if crate::images::failed(&b) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        assert!(crate::images::failed(&b), "the 2x fetch settled failed");
+        img_env_frames(&mut e, "-", 10, |e| assert_eq!(img_env_px(e, 5, 5), IMG_ENV_RED));
+        assert_eq!(live_loop_log(&e), "x:a.png", "no error event");
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('x').currentSrc.split('/').pop()"), "a.png");
+        assert_eq!((img_env_hits(&hits, "/b.png"), crate::images::env_upgrades()), (1, 1));
     }
 }
 
