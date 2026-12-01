@@ -21197,7 +21197,7 @@ mod striasnapmagnetaudio_tests {
         f.state.magnets = vec![(1, 0, 3)];
         f.on(&btn(true, x, y, bandy::MOD_ALT));
         assert!(f.state.magnets.is_empty(), "a no-snap press clears the onsets");
-        f.on(&SMessage::BrowserMouseMove(to, y, bandy::MOD_ALT));
+        f.on(&SMessage::BrowserMouseMove(to, y, 0));
         assert_eq!(f.dragging().map(|d| (d.delta, d.guide)), Some((-8, None)));
         let mut f = face(false);
         f.on(&btn(true, x, y, 0));
