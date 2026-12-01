@@ -966,7 +966,7 @@ pub fn set_checkedness(_vm: &mut Vm, n: usize, v: bool) {
             let root = dom::root_of(n);
             let others: Vec<usize> = with_doc(|d| {
                 d.descendants(NodeId(root))
-                    .filter(|i| i.0 != n && d.element(*i).is_some_and(|e| e.is_html("input") && e.attr("name") == Some(name.as_str())))
+                    .filter(|i| i.0 != n && d.element(*i).is_some_and(|e| e.is_html("input") && e.attr("name") == Some(name.as_str())) && super::controls::form_owner_in(d, i.0) == super::controls::form_owner_in(d, n)) // AETHERINPUTTYPINGFACTS (SR1279): a radio group is the same-name radios with the same form owner (HTML §4.10.5.1.18)
                     .map(|i| i.0)
                     .collect()
             });

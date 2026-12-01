@@ -45,7 +45,7 @@ pub fn handle_key(engine: &mut AetherEngine, key: &str) -> bool {
         let backward = mods.shift || key.ends_with("ISO_Left_Tab");
         return focus::tab(engine, backward).is_some();
     }
-    let Some(node) = engine.focused_node.clone() else { return false };
+    let Some(node) = engine.focused_node.clone() else { return false }; if let Some(used) = number_step_key(engine, &node, k) { return used; } // AETHERINPUTTYPINGFACTS (SR1279): a number field steps on ArrowUp / ArrowDown
     // A text field keeps its editing keys.
     if crate::forms::is_text_editable(&node) {
         return false;
@@ -221,4 +221,13 @@ fn listbox_key(engine: &mut AetherEngine, node: &NodeRef, k: Key) -> bool {
         focus::focus(engine, Some(target), true);
     }
     true
+}
+
+// ---- AETHERINPUTTYPINGFACTS (LEDGER SR1279): the number field's ArrowUp / ArrowDown step (named tail block) ----
+
+/// AETHERINPUTTYPINGFACTS (SR1279): ArrowUp / ArrowDown in an editable `type=number` field step its value (the engine's
+/// `number_step`); None for any other key or control.
+fn number_step_key(engine: &mut AetherEngine, node: &NodeRef, k: Key) -> Option<bool> {
+    let number = matches!(k, Key::Up | Key::Down) && tag(node) == "input" && crate::forms::input_type(node) == "number" && crate::forms::is_text_editable(node);
+    number.then(|| engine.number_step(node, k == Key::Up))
 }

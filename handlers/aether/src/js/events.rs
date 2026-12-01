@@ -23,7 +23,7 @@ const E_PATH: usize = 7;
 
 const F_BUBBLES: u32 = 1;
 const F_CANCELABLE: u32 = 2;
-const F_COMPOSED: u32 = 4;
+pub(super) const F_COMPOSED: u32 = 4;
 const F_STOP: u32 = 8;
 const F_STOP_IMMEDIATE: u32 = 16;
 const F_CANCELED: u32 = 32;
@@ -40,7 +40,7 @@ fn flags(vm: &Vm, e: Obj) -> u32 {
     slot_num(vm, e, E_FLAGS) as u32
 }
 
-fn set_flag(vm: &mut Vm, e: Obj, f: u32, on: bool) {
+pub(super) fn set_flag(vm: &mut Vm, e: Obj, f: u32, on: bool) {
     let cur = flags(vm, e);
     let v = if on { cur | f } else { cur & !f };
     set_slot(vm, e, E_FLAGS, num(v as f64));
