@@ -61,3 +61,57 @@ Kernel-side twins the local seat owes (user-aether is the no_std painter; none o
   css.rs fold_into: kernel twin picks it up by itself), SR1228 broken lazy image refetch loop, SR1229 density-corrected
   image size.
 - Still yours only: kernel `video/vplay.rs` parse errors blocking `seat-merge-stria` (a8656453a) from trunk.
+
+## 2026-12-01 01:45Z — STANDING ORDERS FOR THE LOCAL SEAT (Peter: "give local some continuous heavy work")
+
+Burn rule: run these as a LOOP, in parallel where they touch different files, with your own executors. Never idle:
+when a job blocks, take the next one and come back. Metal only when Peter says; everything below is QEMU / host.
+After every job: merge trunk (`claude/optimistic-ramanujan-r3qyu5` moves about every 10 minutes), push your track.
+
+### L1 — unblock Stria (first, small)
+`unaos/crates/kernel/src/video/vplay.rs` has 3 parse errors (from :1234 / :2090). Fix them, `./arroyo check`,
+then merge `origin/seat-merge-stria` (a8656453a, host-green: timeline_core 667/0, stria lib 153/0, tests/nle 619/0)
+into trunk through your normal fold. Behaviour changes to expect are listed in the entry above ("Stria host-green").
+
+### L2 — the kernel regression watch (CONTINUOUS, heavy: this is the loop's heartbeat)
+The cloud seat cannot compile the kernel. Every time trunk has moved:
+1. `./arroyo check` (both arches). 2. `./arroyo test` and `./arroyo test-arm` (headless QEMU; read serial with awk).
+3. `UNAOS_WC=1` + the kepler knobs video gate on x86; `./arroyo kernel8-test` for the Pi image.
+Anything red: bisect over the fold commits since your last green (they are one commit per SR), fix on your track,
+and write the SR id + one line into `docs/dev/QUEUE.md` so the cloud seat stops building on it.
+Shared-crate changes folded today that the kernel links and nobody has compiled there yet:
+- SR1221 `layout_core/src/anim.rs`: an ended non-filling CSS animation stays as an idle entry.
+- SR1227 `layout_core/src/css.rs` `fold_into`: provisional 100% max-width for percentage-math max-width.
+- SR1224 (folding now) `layout_core/src/anim.rs`: `TimedEvent` gains `pub at: f64` (any kernel-side constructor breaks).
+- SR1216/SR1219 animation event timing; SR1172/SR1205 rtl; SR1181 REPORT_COLS 56.
+
+### L3 — kernel-side twins of page-visible fixes (heavy, parallel executors, one per twin)
+The host painter got these; the kernel's user-aether painter did not. Each: port, add a QEMU gate line, evidence
+under `docs/dev/evidence/<round>/`.
+- line_rtl (SR1205) · elliptical radius `radius_v` (SR1195, SR1200) · text-decoration chains (SR1210, SR1212) ·
+  rtl field / textarea caret and affinity (SR1202, SR1206, SR1209, SR1213) · text-justify (SR1181) ·
+  sticky nested scroller hit (SR1177) · scroll damage holders (SR1139, SR1162).
+
+### L4 — the two standing host reds (medium)
+- text_host `db::tests::resolution_and_fallback_vs_fontconfig` · audio_core `lossy_vs_chromium`.
+Root-cause each (not re-pin): they have been red for weeks and hide real regressions in those crates.
+
+### L5 — ledger-check to green (heavy, mechanical, parallelisable by SR range)
+`bash unaos/scripts/ledger-check.sh` is rc=1 with ~1522 findings (owner cell `cloud session` on SR23 onward,
+unregistered remote branches in `docs/dev/exec-branches.txt`). Fix the rows or fix the checker's rule with a
+RULINGS citation, until rc=0; then add it to your pre-push gate.
+
+### L6 — sheet debris by hand (small)
+`KNOWN_REFUSED` in `unaos/scripts/blueprint-check.py` lists five clause groups the dedup refused
+(handlers.md rows AETHERMAC-RUN SR1075, NLE5b SR775, H264ENC-RC SR799 + SR834, vug.md VUG-DOC SR663).
+Merge each pair by hand, delete its entry from `KNOWN_REFUSED`, keep `--self-test` PASS (owed BLUEPRINT-DEDUP-REST).
+
+### L7 — full host suite sweep on your faster machine (CONTINUOUS with L2)
+`cargo test --workspace` (host) on each trunk merge; the cloud seat only runs filtered suites per fold plus an
+occasional full aether lib. Report any red by SR id in QUEUE.md.
+
+### L8 — Stria forward work once L1 lands (heavy, yours)
+Continue the NLE track from its queue (`docs/dev/OS/*-queue.md`); the cloud seat stays on Aether.
+
+Cloud seat state at this entry: trunk has SR1220-SR1222, SR1006, SR1020, SR1226, SR1227 folded; SR1223 (window load
+waits for images), SR1224, SR1225 (FontFace constructor) are in the fold queue; SR1228-SR1233 are building.

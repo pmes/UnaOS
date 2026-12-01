@@ -1153,7 +1153,7 @@ pub fn computed_value(el: usize, prop: &str) -> String {
     // for an inherited property the element does not declare — CSSOM §9's resolved value for the properties the
     // layout report does not compute.
     if let Some(v) = cascaded_value(el, prop) {
-        return v;
+        return if matches!(prop, "min-width" | "max-width" | "min-height" | "max-height") { minmax_computed(el, &v) } else { v }; // AETHERCSSOMMINMAXUSED (SR1227)
     }
     let inline = inline_block(el).get(prop);
     if !inline.is_empty() {
@@ -3842,3 +3842,21 @@ fn flushed_live_scroll(f: &mut Flushed) {
 
 // ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the cascaded-declarations and flushed-layout caches follow the engine running script (named tail block) ----
 pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FLUSHED, &mut r.flushed); super::swap_ref(&CASCADED, &mut r.cascaded); }
+
+// ---- AETHERCSSOMMINMAXUSED (LEDGER SR1227): getComputedStyle min-* / max-* read the computed value (named tail block) ----
+
+/// AETHERCSSOMMINMAXUSED (SR1227): the computed `min-width` / `max-width` / `min-height` / `max-height` from cascaded value
+/// `v` (CSSOM §9 resolved value = computed for these): an absolute, font-relative or viewport length and a math function
+/// with no percentage are px through layout_core's own `css::parse_px` (`eval_length` for the math), at the element's
+/// font and the root's, as [`crate::css`]'s `inset_font_rel` builds its context (ex / ch at fs/2); a percentage, a
+/// percentage-bearing math function and a keyword (`none`, `auto`, `min-content` ...) parse_px cannot resolve stay as written.
+fn minmax_computed(el: usize, v: &str) -> String {
+    if v.contains('%') {
+        return v.to_string();
+    }
+    let fs = |e: usize| computed_value(e, "font-size").trim_end_matches("px").parse::<f32>().unwrap_or(16.0);
+    let root = with_doc(|d| d.document_element().map(|r| r.0));
+    let (f, rf) = (fs(el), root.map_or(16.0, fs));
+    let cx = layout_core::css::ParseCx { viewport: crate::css::parse_cx().viewport, font: (f, rf, f * 0.5, f * 0.5), container: (None, None) };
+    layout_core::css::parse_px(v, &cx).map_or_else(|| v.to_string(), |px| format!("{}px", trim_num(px as f64)))
+}

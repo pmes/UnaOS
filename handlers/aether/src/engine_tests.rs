@@ -18822,6 +18822,272 @@ hello!</pre>
         assert!(log.starts_with("e:false"), "known defect: a failed lazy img reads complete false: {log}");
     }
 
+    // ---- AETHERCSSOMMINMAXUSED (LEDGER SR1227): a %-math max-width keeps the auto-margin road; gCS reads the four computed (named tail block) ----
+
+    fn cssom_minmax_engine(html: &str, w: u32) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(w, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    fn cssom_minmax_rect(e: &mut crate::AetherEngine, id: &str) -> (f64, f64) {
+        let left = js_num(e, &format!("document.getElementById('{id}').getBoundingClientRect().left"));
+        let width = js_num(e, &format!("document.getElementById('{id}').getBoundingClientRect().width"));
+        (left, width)
+    }
+
+    fn cssom_minmax_cs(e: &mut crate::AetherEngine, id: &str, p: &str) -> String {
+        font_synth_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('{p}')"))
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): the web's page shell `max-width: min(90%, 600px); margin: 0 auto` is 600 wide at
+    /// x 200 in 1000 and 360 wide at x 20 in 400 (armed: before SR1227 blockwidth zeroed the auto margins, x 0).
+    #[test]
+    fn cssom_minmax_used_shell_centred() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div id="s" style="max-width: min(90%, 600px); margin: 0 auto; height: 20px">x</div></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_rect(&mut e, "s"), (200.0, 600.0), "600 wide at x 200 in 1000");
+        let mut e = cssom_minmax_engine(html, 400);
+        assert_eq!(cssom_minmax_rect(&mut e, "s"), (20.0, 360.0), "360 wide at x 20 in 400");
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): AETHER-CENTER-MAXWIDTH-MATH — `<center>` + `max-width: min(300px, 50%)` in 800 is
+    /// 300 wide at x 250 (armed: it stayed at the start).
+    #[test]
+    fn cssom_minmax_used_center_math() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><center><div id="a" style="max-width: min(300px, 50%); height: 20px">x</div></center></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 800);
+        assert_eq!(cssom_minmax_rect(&mut e, "a"), (250.0, 300.0));
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): `min-width: clamp(100px, 50%, 300px)` floors a shrinking flex item at 200 in a
+    /// 400px row beside a 350px item.
+    #[test]
+    fn cssom_minmax_used_clamp_min_flex() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div style="display: flex; width: 400px"><div id="a" style="flex: 1 1 0; min-width: clamp(100px, 50%, 300px); height: 10px"></div><div style="flex: 0 0 350px; height: 10px"></div></div></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_rect(&mut e, "a").1, 200.0);
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): a plain px max-width keeps its road (300 at x 350 in 1000, gCS `300px`).
+    #[test]
+    fn cssom_minmax_used_px_unchanged() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div id="s" style="max-width: 300px; margin: 0 auto; height: 20px">x</div></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_rect(&mut e, "s"), (350.0, 300.0));
+        assert_eq!(cssom_minmax_cs(&mut e, "s", "max-width"), "300px");
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): a float / inline-block parent whose child has a %-math max-width keeps its
+    /// shrink-to-fit width (the provisional 100% max is not a pass-1 width source); values from the pre-SR1227 probe.
+    #[test]
+    fn cssom_minmax_used_shrink_parent_kept() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div id="fl" style="float: left"><div id="fc" style="max-width: min(90%, 600px)">hello world</div></div><br style="clear: both"><span id="ib" style="display: inline-block"><div id="ic" style="max-width: min(90%, 600px)">hello world</div></span></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        let got = [cssom_minmax_rect(&mut e, "fl").1, cssom_minmax_rect(&mut e, "fc").1, cssom_minmax_rect(&mut e, "ib").1, cssom_minmax_rect(&mut e, "ic").1];
+        assert_eq!(got, [66.0, 66.0, 66.0, 66.0], "the pre-SR1227 probe: float 66 / child 66, inline-block 66 / child 66");
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): getComputedStyle for the four reads the computed value: a percentage and %-bearing
+    /// math as written, `none`, and a length or %-free math in px (armed: `2em` read `2em`); undeclared the initial.
+    #[test]
+    fn cssom_minmax_used_gcs_strings() {
+        let html = r#"<!doctype html><html><body style="margin: 0">
+            <div id="a" style="max-width: 50%">a</div>
+            <div id="b" style="max-width: calc(100% - 20px)">b</div>
+            <div id="c" style="min-width: clamp(100px, 50%, 300px)">c</div>
+            <div id="d" style="max-height: none">d</div>
+            <div id="m" style="max-width: min(90%, 600px)">m</div>
+            <div id="e" style="font-size: 20px; max-width: 2em">e</div>
+            <div id="f" style="font-size: 20px; min-width: min(600px, 10em)">f</div>
+            <div id="g" style="max-height: calc(10px + 1vw)">g</div>
+            <div id="h">h</div>
+        </body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_cs(&mut e, "a", "max-width"), "50%");
+        assert_eq!(cssom_minmax_cs(&mut e, "b", "max-width"), "calc(100% - 20px)");
+        assert_eq!(cssom_minmax_cs(&mut e, "c", "min-width"), "clamp(100px, 50%, 300px)");
+        assert_eq!(cssom_minmax_cs(&mut e, "d", "max-height"), "none");
+        assert_eq!(cssom_minmax_cs(&mut e, "m", "max-width"), "min(90%, 600px)");
+        assert_eq!(cssom_minmax_cs(&mut e, "e", "max-width"), "40px", "armed: 2em at a 20px font");
+        assert_eq!(cssom_minmax_cs(&mut e, "f", "min-width"), "200px", "armed: %-free math in px");
+        assert_eq!(cssom_minmax_cs(&mut e, "g", "max-height"), "20px", "armed: 10px + 1vw at 1000");
+        let h: Vec<String> = ["max-width", "min-width", "max-height", "min-height"].iter().map(|p| cssom_minmax_cs(&mut e, "h", p)).collect();
+        assert_eq!(h, ["none", "0px", "none", "0px"]);
+    }
+
+    // ---- AETHERDIRNAMESUBMIT (LEDGER SR1226): the dirname entry carries the element's resolved directionality (named tail block) ----
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a GET form `#f` (action /s) holding `fields`, `<html{html_attr}>`, scripts on.
+    fn dirname_submit_engine(html_attr: &str, fields: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html{html_attr}><body><form id=f action=/s>{fields}</form></body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.load_html("https://example.com/page", &html, true);
+        e
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): (the engine builder's GET query, `new FormData(f)`'s entries as raw `k=v&...`).
+    fn dirname_submit_both(e: &mut crate::AetherEngine) -> (String, String) {
+        let control = {
+            let doc = e.document.clone().expect("a document");
+            doc.select("#f [name]").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("a named control")
+        };
+        let od = e.build_form_submission(&control).expect("submission built");
+        let q = od.url.split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
+        let fd = e.js_engine.as_mut().unwrap().eval_string("var a = []; new FormData(document.getElementById('f')).forEach(function (v, k) { a.push(k + '=' + v); }); a.join('&')").unwrap();
+        (q, fd)
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): an ltr text field submits `dirname=ltr` right after its own entry, on both builders.
+    #[test]
+    fn dirname_submit_ltr_field() {
+        let mut e = dirname_submit_engine("", "<input name=q value=hi dirname=q.dir>");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi&q.dir=ltr".into(), "q=hi&q.dir=ltr".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): `dir=rtl` submits rtl (armed: both builders hard-coded "ltr").
+    #[test]
+    fn dirname_submit_dir_rtl_field() {
+        let mut e = dirname_submit_engine("", "<input name=q dir=rtl value=hi dirname=q.dir>");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi&q.dir=rtl".into(), "q=hi&q.dir=rtl".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): `dir=auto` resolves from the value: Hebrew and Arabic rtl (armed), Latin ltr.
+    #[test]
+    fn dirname_submit_dir_auto_from_value() {
+        for (value, want) in [("שלום", "rtl"), ("مرحبا", "rtl"), ("hello", "ltr")] {
+            let mut e = dirname_submit_engine("", &format!("<input name=q dir=auto value=\"{value}\" dirname=q.dir>"));
+            let (q, fd) = dirname_submit_both(&mut e);
+            assert!(q.ends_with(&format!("&q.dir={want}")), "{value}: query {q}");
+            assert_eq!(fd, format!("q={value}&q.dir={want}"), "{value}");
+        }
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a field with no `dir` inherits `<html dir=rtl>` (armed); a `dir=ltr` ancestor wins.
+    #[test]
+    fn dirname_submit_inherited_from_html() {
+        let mut e = dirname_submit_engine(" dir=rtl", "<input name=a dirname=a.dir><div dir=ltr><input name=b dirname=b.dir></div>");
+        assert_eq!(dirname_submit_both(&mut e), ("a=&a.dir=rtl&b=&b.dir=ltr".into(), "a=&a.dir=rtl&b=&b.dir=ltr".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a textarea carries its direction too (armed for rtl).
+    #[test]
+    fn dirname_submit_textarea() {
+        let mut e = dirname_submit_engine("", "<textarea name=t dir=rtl dirname=t.dir>x</textarea>");
+        assert_eq!(dirname_submit_both(&mut e), ("t=x&t.dir=rtl".into(), "t=x&t.dir=rtl".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): tel / email / url / hidden / password carry `dirname` (armed: absent before); a
+    /// number field (not an auto-directionality element) does not.
+    #[test]
+    fn dirname_submit_text_like_types() {
+        let mut e = dirname_submit_engine(
+            "",
+            "<input type=tel name=a value=1 dirname=ad><input type=email name=b value=2 dirname=bd><input type=url name=c value=3 dirname=cd><input type=hidden name=d value=4 dirname=dd><input type=password name=p value=5 dirname=pd><input type=number name=n value=6 dirname=nd>",
+        );
+        let want = "a=1&ad=ltr&b=2&bd=ltr&c=3&cd=ltr&d=4&dd=ltr&p=5&pd=ltr&n=6";
+        assert_eq!(dirname_submit_both(&mut e), (want.into(), want.into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): an empty `dirname` attribute adds nothing.
+    #[test]
+    fn dirname_submit_empty_attr_adds_nothing() {
+        let mut e = dirname_submit_engine("", "<input name=q dir=rtl value=hi dirname=\"\">");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi".into(), "q=hi".into()));
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a script-set value re-resolves `dir=auto` on both builders (the live value road).
+    #[test]
+    fn dirname_submit_dir_auto_live_value() {
+        let mut e = dirname_submit_engine("", "<input id=q name=q dir=auto value=hello dirname=q.dir>");
+        e.js_engine.as_mut().unwrap().eval_string("document.getElementById('q').value = 'שלום'; 'ok'").unwrap();
+        let (q, fd) = dirname_submit_both(&mut e);
+        assert!(q.ends_with("&q.dir=rtl"), "query {q}");
+        assert_eq!(fd, "q=שלום&q.dir=rtl");
+    }
+
+    /// AETHERDIRNAMESUBMIT (SR1226): a form without `dirname` submits exactly what it did before.
+    #[test]
+    fn dirname_submit_no_dirname_identical() {
+        let mut e = dirname_submit_engine(" dir=rtl", "<input name=q value=hi><textarea name=t>x</textarea>");
+        assert_eq!(dirname_submit_both(&mut e), ("q=hi&t=x".into(), "q=hi&t=x".into()));
+    }
+
+    // ---- AETHERWINDOWLOADWAITSIMAGES (LEDGER SR1223): the window's load waits for the document's eager images in flight (named tail block) ----
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a page at SR1220's 127.0.0.1 server (`img_complete_pending_server`: `/cp-slow`
+    /// answers after 300 ms, `/cp-missing` is a 404) logging `rs:<readyState>` at each readystatechange, `dcl`, and `wl`
+    /// at the window's load with the `#p` img's `complete` and naturalWidth (when there is one) and the readiness; loaded
+    /// by `load_html_styled` (no prefetch: the parser's http imgs go through the off-thread road).
+    fn window_load_waits_page(port: u16, body: &str, frame: bool) -> crate::AetherEngine {
+        let html = format!(
+            "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }} document.addEventListener('readystatechange', function () {{ L('rs:' + document.readyState); }}); document.addEventListener('DOMContentLoaded', function () {{ L('dcl'); }}); addEventListener('load', function () {{ var p = document.getElementById('p'); L('wl' + (p ? ':' + p.complete + ':' + p.naturalWidth : '') + ':' + document.readyState); }});</script></head><body style=\"margin:0\">{body}</body></html>"
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &html, &[], true);
+        if frame {
+            e.render_frame();
+        }
+        e
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): an eager http img in flight holds the window's load: when the load returns the
+    /// page has seen `dcl` and reads `interactive`; the img's `load` comes first and the window's load handler reads it
+    /// complete with its natural width, readiness `complete` (armed: `wl:false:0:complete` before `il`).
+    #[test]
+    fn window_load_waits_images_eager_http() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-slow-wl1.gif\" onload=\"L('il')\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl", "armed: the window's load fired before the img settled");
+        assert_eq!(e.js_engine.as_mut().unwrap().eval_string("document.readyState").unwrap(), "interactive");
+        let want = "rs:interactive,dcl,il,rs:complete,wl:true:1:complete";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want, "DOMContentLoaded < img load < window load");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), want, "one window load");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a broken eager img (404) settles with `error` and the window's load follows it.
+    #[test]
+    fn window_load_waits_images_broken_img() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-missing-wl2.gif\" onerror=\"L('ie')\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl");
+        let want = "rs:interactive,dcl,ie,rs:complete,wl:true:0:complete";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want, "an error settles the wait");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a `loading=lazy` img far below the fold never holds the load: it fired inside
+    /// the load itself.
+    #[test]
+    fn window_load_waits_images_lazy_below_fold() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<div style=\"height:3000px\"></div><img id=\"z\" loading=\"lazy\" width=\"10\" height=\"10\" src=\"/cp-slow-wl3.gif\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a page with no image fires its events in today's order, all inside the load.
+    #[test]
+    fn window_load_waits_images_no_image_order() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<p>x</p>", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a driver that never ticks (`event_loop::settle` only, script_oracle's) still
+    /// gets the window's load at the settle's end with the eager img still in flight (`complete` false: today's reading kept).
+    #[test]
+    fn window_load_waits_images_settle_only_driver() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-slow-wl5.gif\">", false);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl");
+        crate::event_loop::settle(e.js_engine.as_mut().unwrap(), 200);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:false:0:complete", "load is never lost");
+    }
+
     // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the frame tree, the selection, media and the small script stores follow the engine running script (named tail block) ----
 
     /// AETHERJSREALMSTORESREST2 (SR1232): an engine on `body` at `url`, laid out, ticked and painted (its iframes'
