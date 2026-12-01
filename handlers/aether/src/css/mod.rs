@@ -557,12 +557,12 @@ dialog:modal::backdrop { background-color: rgba(0, 0, 0, 0.1); }\
 thread_local! {
     /// AETHERTOP (SR146): the top layer as the last cascade of the page's document saw it — each element (DOM node)
     /// with its `::backdrop`'s background colour and alpha (None: no backdrop paints — `transparent`, or no rule).
-    static TOP_LAYER_PAINT: std::cell::RefCell<Vec<(html_core::NodeId, Option<((u8, u8, u8), f32)>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TOP_LAYER_PAINT: std::cell::RefCell<Vec<(usize, Vec<(html_core::NodeId, Option<((u8, u8, u8), f32)>)>)>> = const { std::cell::RefCell::new(Vec::new()) }; // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): by document
 }
 
 /// The top layer to paint above the document, in order, each with its `::backdrop` colour (see `TOP_LAYER_PAINT`).
-pub(crate) fn top_layer_paint() -> Vec<(html_core::NodeId, Option<((u8, u8, u8), f32)>)> {
-    TOP_LAYER_PAINT.with(|t| t.borrow().clone())
+pub(crate) fn top_layer_paint(tree: &LayoutTree) -> Vec<(html_core::NodeId, Option<((u8, u8, u8), f32)>)> { // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): the painted tree's document
+    let d = tree.node_map.values().next().and_then(crate::layout::doc_key); TOP_LAYER_PAINT.with(|t| t.borrow().iter().find(|e| Some(e.0) == d).map(|e| e.1.clone()).unwrap_or_default()) // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): that document's list only
 }
 
 /// The `::backdrop` of each top-layer element: its `background-color` (or a `background` that is one colour) from
@@ -835,7 +835,7 @@ fn apply_stylesheets_with(
     if hover.is_some() {
         let own = crate::js::page(|p| p.doc.clone()).is_some_and(|d| any.same_document(&d));
         let list = if own { any.with_doc(|doc, _| top_layer_backdrops(doc, &rules)) } else { Vec::new() };
-        TOP_LAYER_PAINT.with(|t| *t.borrow_mut() = list);
+        TOP_LAYER_PAINT.with(|t| { let mut t = t.borrow_mut(); t.retain(|e| Some(e.0) != dk); if let Some(d) = dk { t.push((d, list)); } }); // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): this tree's document only
     }
     if let (Some(els), Some(hover)) = (recorded, hover) {
         STYLE_CACHE.with(|c| {
@@ -2049,6 +2049,7 @@ fn forget_dead_cascades(dead: &[usize]) {
     STYLE_CACHE.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
     LAST_CURSORS.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
     LAST_CASCADE.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+    TOP_LAYER_PAINT.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0))); // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): and the top-layer paint lists
 }
 
 /// AETHERENGINETHREADSTATEISOLATION (SR1198): the documents each store holds — [CHANGES, STYLE_CACHE, LAST_CURSORS,
@@ -2146,14 +2147,7 @@ pub(crate) fn box_used(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
     if !layout_core::is_block_level(tree, tid) {
         return false;
     }
-    let mut a = Some(tid);
-    while let Some(n) = a {
-        if tree.taffy.style(n).map_or(true, |s| s.display == Display::None) {
-            return false;
-        }
-        a = tree.taffy.parent(n);
-    }
-    true
+    !in_display_none(tree, tid) // AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): the ancestor walk is its own fn (tail), unchanged
 }
 
 /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): cssom-1 §9: padding-* is a resolved-value-is-used-value property, so
@@ -2206,4 +2200,28 @@ fn inset_used(tree: &LayoutTree, tid: taffy::NodeId, i: usize, ins: &dyn Fn(usiz
         }
         _ => None,
     }
+}
+
+// ---- AETHERANIMATIONDISPLAYNONESUBTREE (LEDGER SR1230): box_used's display: none ancestor walk as its own fn (named tail block) ----
+
+/// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): `tid` or a taffy ancestor of it is `display: none` (a box without a style
+/// counts as none) — [`box_used`]'s walk, split out unchanged so an inline box can ask it (`anim::sync`'s hidden-subtree
+/// rule); `display: contents` leaves the taffy display at its default and does not hide.
+pub(crate) fn in_display_none(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
+    let mut a = Some(tid);
+    while let Some(n) = a {
+        if tree.taffy.style(n).map_or(true, |s| s.display == Display::None) {
+            return true;
+        }
+        a = tree.taffy.parent(n);
+    }
+    false
+}
+
+// ---- AETHERTOPLAYERCSSOMPERDOCUMENT (LEDGER SR1233): the top-layer paint list keyed by document (named tail block) ----
+
+/// AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): the documents TOP_LAYER_PAINT holds a list for (the sweep test's reader).
+#[cfg(test)]
+pub(crate) fn top_layer_docs() -> usize {
+    TOP_LAYER_PAINT.with(|t| t.borrow().len())
 }
