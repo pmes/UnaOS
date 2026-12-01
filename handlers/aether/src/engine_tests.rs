@@ -14180,7 +14180,7 @@ b</div>
     fn rtl_field_paint(e: &mut crate::AetherEngine, id: &str, caret: usize, anchor: usize, on: bool) -> Vec<u8> {
         let n = dom_by_id(e, id);
         e.set_focus(Some(n.clone()));
-        e.edit = forms::edit::EditState { caret, anchor, ..Default::default() }; // AETHERTEXTAREAWRAPAFFINITY (SR1213): the new fields at their defaults
+        e.edit = forms::edit::EditState { caret, anchor, ..Default::default() }; e.typing_sync_out(&n); // AETHERINPUTTYPINGFACTS (SR1279): the poked caret is the selection owner's too (the paint reads the owner); AETHERTEXTAREAWRAPAFFINITY (SR1213): the new fields at their defaults
         e.caret_on = on;
         e.damage_node(&n);
         e.render_frame();
@@ -25667,14 +25667,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "in:a,in:ab", 200), "in:a,in:ab");
     }
 
-    /// (1) KNOWN DEFECT: the typed `input` event's `inputType` / `data`. Browser: "insertText:a" (an InputEvent). Today:
-    /// "undefined:undefined". Cause: `after_edit` fires a plain Event (`js_engine.fire(node, "input", true)`,
-    /// handlers/aether/src/lib.rs:1208), never an InputEvent. Owed AETHER-INPUT-EVENT-INPUTEVENT.
+    /// (1) The typed `input` event is an InputEvent: `inputType` / `data`. Chromium: "insertText:a". AETHERINPUTTYPINGFACTS (SR1279):
+    /// `after_typing` fires it through `typing_input_event` (was a plain Event: SR1272's AETHER-INPUT-EVENT-INPUTEVENT pin).
     #[test]
-    fn audit_forms_input_event_input_type_known_defect() {
+    fn audit_forms_input_event_input_type() {
         let mut e = audit_js_page("", r#"<input id="i">"#, "document.getElementById('i').addEventListener('input', function (ev) { L(ev.inputType + ':' + ev.data); })");
         audit_forms_type(&mut e, "i", "a");
-        assert_eq!(live_loop_frames(&mut e, "undefined:undefined", 200), "undefined:undefined", "today: a plain Event (browser: insertText:a)");
+        assert_eq!(live_loop_frames(&mut e, "insertText:a", 200), "insertText:a");
     }
 
     /// (2) `maxlength=3` truncates typing at three characters. Chromium: "abc".
@@ -25794,14 +25793,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart + ',' + document.getElementById('i').selectionEnd"), "1,3");
     }
 
-    /// (8) KNOWN DEFECT: `selectionStart` after typing "abc". Browser: "3". Today: "0". Cause: `insert_text`
-    /// (handlers/aether/src/lib.rs:1219-1248) moves only the engine's `self.edit` caret; `selectionStart` reads the realm's
-    /// selection store (`selection_of`, js/controls.rs:1200), which typing never writes. Owed AETHER-TYPING-SELECTION-SYNC.
+    /// (8) `selectionStart` after typing "abc". Chromium: "3". AETHERINPUTTYPINGFACTS (SR1279): the realm's selection store owns
+    /// the selection and the engine caret writes it back at every edit (was "0": SR1272's AETHER-TYPING-SELECTION-SYNC pin).
     #[test]
-    fn audit_forms_selection_start_after_typing_known_defect() {
+    fn audit_forms_selection_start_after_typing() {
         let mut e = audit_js_page("", r#"<input id="i">"#, "");
         audit_forms_type(&mut e, "i", "abc");
-        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart"), "0", "today: 0 (browser: 3)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart"), "3");
     }
 
     /// (8) A click at the field's left edge puts the caret at 0; typing lands there. Chromium: "Zabcdefghij".
@@ -25890,14 +25888,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "click:true,input,change", 200), "click:true,input,change");
     }
 
-    /// (11) KNOWN DEFECT: radios of the same name in another form. Browser: "true,true" (a different group). Today: "false,true".
-    /// Cause: `set_checkedness` (handlers/aether/src/js/html.rs:963-976) unchecks every same-name radio in the tree with no
-    /// form-owner filter (the validity road's `radio_group`, js/controls.rs:1578-1590, does filter). Owed AETHER-RADIO-GROUP-FORM-OWNER.
+    /// (11) Radios of the same name in another form are another group. Chromium: "true,true". AETHERINPUTTYPINGFACTS (SR1279):
+    /// `set_checkedness` unchecks only same-owner radios (was "false,true": SR1272's AETHER-RADIO-GROUP-FORM-OWNER pin).
     #[test]
-    fn audit_forms_radio_group_scoped_to_form_known_defect() {
+    fn audit_forms_radio_group_scoped_to_form() {
         let mut e = audit_js_page("", r#"<form><input type="radio" name="r" id="a" checked></form><form><input type="radio" name="r" id="b"></form>"#, "");
         click_id(&mut e, "b");
-        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').checked + ',' + document.getElementById('b').checked"), "false,true", "today: a unchecked (browser: true,true)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').checked + ',' + document.getElementById('b').checked"), "true,true");
     }
 
     /// (11) ArrowDown in a radio group moves focus to the next radio and checks it. Chromium: "b,true".
@@ -26518,14 +26515,13 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.patternMismatch + ',' + document.getElementById('b').validity.patternMismatch"), "true,false");
     }
 
-    /// (27) KNOWN DEFECT: `minlength=4` after the user typed "ab". Browser: script value false, typed true ("false,true").
-    /// Today: "false,false". Cause: the validity computation (handlers/aether/src/js/controls.rs:1715-1767) never sets
-    /// `too_short` (nor `too_long`): the Flags fields exist (controls.rs:1659) with no arm. Owed AETHER-VALIDITY-TOO-SHORT.
+    /// (27) `minlength=4`: a script value is never too short, the user's "ab" is. Chromium: "false,true". AETHERINPUTTYPINGFACTS
+    /// (SR1279): `typing_length_flags` after a user edit (was "false,false": SR1272's AETHER-VALIDITY-TOO-SHORT pin).
     #[test]
-    fn audit_forms_minlength_after_user_edit_known_defect() {
+    fn audit_forms_minlength_after_user_edit() {
         let mut e = audit_js_page("", r#"<input id="a" minlength="4" value="ab"><input id="b" minlength="4">"#, "");
         audit_forms_type(&mut e, "b", "ab");
-        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.tooShort + ',' + document.getElementById('b').validity.tooShort"), "false,false", "today: never tooShort (browser: false,true)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.tooShort + ',' + document.getElementById('b').validity.tooShort"), "false,true");
     }
 
     /// (27) `willValidate` is false for disabled, hidden and readonly, true otherwise. Chromium: "false,false,false,true".
@@ -26537,24 +26533,24 @@ hello!</pre>
 
     // -- input types --
 
-    /// (28) KNOWN DEFECT: ArrowUp in a focused number field (step 2). Browser: "3". Today: "1". Cause: a number input is text-editable (handlers/aether/src/forms/mod.rs:121), so the keyboard road returns before any
-    /// widget key (a11y/keyboard.rs:50-52) and the edit road (lib.rs:1083) has no step arm. Owed AETHER-NUMBER-STEP-KEYS.
+    /// (28) ArrowUp in a focused number field (step 2). Chromium: "3". AETHERINPUTTYPINGFACTS (SR1279): the keyboard road's
+    /// `number_step_key` steps through `step_el` (was "1": SR1272's AETHER-NUMBER-STEP-KEYS pin).
     #[test]
-    fn audit_forms_number_arrow_up_steps_known_defect() {
+    fn audit_forms_number_arrow_up_steps() {
         let mut e = audit_js_page("", r#"<input id="n" type="number" value="1" step="2">"#, "");
         click_id(&mut e, "n");
         key(&mut e, "ArrowUp");
-        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "1", "today: unchanged (browser: 3)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "3");
     }
 
-    /// (28) KNOWN DEFECT: ArrowDown in a focused number field. Browser: "4". Today: "5". Cause: a number input is text-editable (handlers/aether/src/forms/mod.rs:121), so the keyboard road returns before any
-    /// widget key (a11y/keyboard.rs:50-52) and the edit road (lib.rs:1083) has no step arm. Owed AETHER-NUMBER-STEP-KEYS.
+    /// (28) ArrowDown in a focused number field. Chromium: "4". AETHERINPUTTYPINGFACTS (SR1279): the keyboard road's
+    /// `number_step_key` steps through `step_el` (was "5": SR1272's AETHER-NUMBER-STEP-KEYS pin).
     #[test]
-    fn audit_forms_number_arrow_down_steps_known_defect() {
+    fn audit_forms_number_arrow_down_steps() {
         let mut e = audit_js_page("", r#"<input id="n" type="number" value="5">"#, "");
         click_id(&mut e, "n");
         key(&mut e, "ArrowDown");
-        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "5", "today: unchanged (browser: 4)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "4");
     }
 
     /// (28) `valueAsNumber` parses; empty is NaN. Chromium: "2.5,NaN".
@@ -26600,14 +26596,12 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value + ',' + document.getElementById('t').valueAsNumber"), "13:45,49500000");
     }
 
-    /// (31) KNOWN DEFECT: color value sanitization. Browser: "#ff0000,#000000,#000000" (a value that is not a valid simple colour
-    /// becomes #000000, HTML §4.10.5.1.15; Chromium `ColorInputType::SanitizeValue`). Today: "#ff0000,#000000,#ff0000" ("red"
-    /// accepted). Cause: `sanitize` falls back to `css_color_hex` (handlers/aether/src/js/controls.rs:489-494), parsing any CSS
-    /// colour. Owed AETHER-COLOR-VALUE-SANITIZE.
+    /// (31) Color value sanitization: a value that is not a valid simple colour becomes #000000 (HTML §4.10.5.1.15; Chromium
+    /// `ColorInputType::SanitizeValue`). Chromium: "#ff0000,#000000,#000000". AETHERINPUTTYPINGFACTS (SR1279) (was "red" -> #ff0000).
     #[test]
-    fn audit_forms_color_normalization_known_defect() {
+    fn audit_forms_color_normalization() {
         let mut e = audit_js_page("", r##"<input id="a" type="color" value="#FF0000"><input id="b" type="color"><input id="c" type="color" value="red">"##, "");
-        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).value; }).join(',')"), "#ff0000,#000000,#ff0000", "today: red accepted (browser: #000000)");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).value; }).join(',')"), "#ff0000,#000000,#000000");
     }
 
     /// (33) A password field paints masking discs, not the text: its ink differs from a text field holding the same
@@ -26900,6 +26894,240 @@ hello!</pre>
     fn audit_forms_pseudo_enabled() {
         let mut e = audit_js_page("", r#"<input id="a"><input id="b" disabled>"#, "");
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').matches(':enabled') + ',' + document.getElementById('b').matches(':enabled')"), "true,false");
+    }
+
+    // ---- AETHERINPUTTYPINGFACTS (LEDGER SR1279): one selection per text control, beforeinput / input as InputEvents, the number step, tooShort / tooLong, color sanitization, radio groups by form owner (named tail block) ----
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): `#id`'s `selectionStart,selectionEnd` (the realm's store, the one owner).
+    fn input_typing_sel(e: &mut crate::AetherEngine, id: &str) -> String {
+        audit_js_probe(e, &format!("document.getElementById('{id}').selectionStart + ':' + document.getElementById('{id}').selectionEnd"))
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): a log of `type:inputType:data` for every beforeinput and input at `#i`.
+    const INPUT_TYPING_LOG: &str = "var xi = document.getElementById('i'); ['beforeinput', 'input'].forEach(function (t) { xi.addEventListener(t, function (ev) { L(ev.type + ':' + ev.inputType + ':' + ev.data); }); })";
+
+    /// Typing "a" then "b": each key fires beforeinput then input, both InputEvents with insertText and the typed data.
+    #[test]
+    fn input_typing_beforeinput_input_sequence() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, INPUT_TYPING_LOG);
+        audit_forms_type(&mut e, "i", "a");
+        e.handle_event(crate::api::events::Event::Text("b".to_string()));
+        assert_eq!(live_loop_log(&e), "beforeinput:insertText:a,input:insertText:a,beforeinput:insertText:b,input:insertText:b");
+    }
+
+    /// The InputEvent's interface: instanceof InputEvent, bubbles, composed, isComposing false; beforeinput cancelable, input not.
+    #[test]
+    fn input_typing_input_event_interface() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "var xi = document.getElementById('i'); ['beforeinput', 'input'].forEach(function (t) { xi.addEventListener(t, function (ev) { L(t + ':' + (ev instanceof InputEvent) + ':' + ev.bubbles + ':' + ev.composed + ':' + ev.isComposing + ':' + ev.cancelable + ':' + ev.isTrusted); }); })");
+        audit_forms_type(&mut e, "i", "a");
+        assert_eq!(live_loop_log(&e), "beforeinput:true:true:true:false:true:true,input:true:true:true:false:false:true");
+    }
+
+    /// preventDefault on beforeinput blocks that key: the value, the engine caret AND the realm's selection are unchanged.
+    #[test]
+    fn input_typing_beforeinput_cancel_blocks_key() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "document.getElementById('i').addEventListener('beforeinput', function (ev) { if (ev.data === 'b' || ev.inputType === 'deleteContentBackward') ev.preventDefault(); })");
+        audit_forms_type(&mut e, "i", "a");
+        e.handle_event(crate::api::events::Event::Text("b".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "a");
+        assert_eq!((e.edit.anchor, e.edit.caret), (1, 1), "the engine caret");
+        assert_eq!(input_typing_sel(&mut e, "i"), "1:1", "the realm's selection");
+        key(&mut e, "BackSpace");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "a", "a canceled delete");
+        assert_eq!((e.edit.anchor, e.edit.caret), (1, 1));
+        assert_eq!(input_typing_sel(&mut e, "i"), "1:1");
+        e.handle_event(crate::api::events::Event::Text("c".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "ac");
+    }
+
+    /// Backspace and Delete: deleteContentBackward / deleteContentForward with null data.
+    #[test]
+    fn input_typing_delete_input_types() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "var xi = document.getElementById('i'); xi.addEventListener('input', function (ev) { L(ev.inputType + ':' + ev.data); })");
+        audit_forms_type(&mut e, "i", "abc");
+        key(&mut e, "Left");
+        key(&mut e, "BackSpace");
+        key(&mut e, "Delete");
+        assert_eq!(live_loop_log(&e), "insertText:abc,deleteContentBackward:null,deleteContentForward:null");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "a");
+    }
+
+    /// Enter in a textarea is insertLineBreak (null data).
+    #[test]
+    fn input_typing_textarea_enter_line_break() {
+        let mut e = audit_js_page("", r#"<textarea id="i"></textarea>"#, "document.getElementById('i').addEventListener('input', function (ev) { L(ev.inputType + ':' + ev.data); })");
+        audit_forms_type(&mut e, "i", "a");
+        key(&mut e, "Return");
+        assert_eq!(live_loop_log(&e), "insertText:a,insertLineBreak:null");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value === 'a\\n'"), "true");
+    }
+
+    /// The IDL selection follows the engine caret: typing, ArrowLeft, Shift+ArrowLeft (backward), Home, End.
+    #[test]
+    fn input_typing_selection_follows_caret() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(input_typing_sel(&mut e, "i"), "3:3");
+        key(&mut e, "Left");
+        assert_eq!(input_typing_sel(&mut e, "i"), "2:2");
+        key(&mut e, "Shift+Left");
+        assert_eq!(input_typing_sel(&mut e, "i"), "1:2");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionDirection"), "backward");
+        key(&mut e, "Home");
+        assert_eq!(input_typing_sel(&mut e, "i"), "0:0");
+        key(&mut e, "End");
+        assert_eq!(input_typing_sel(&mut e, "i"), "3:3");
+    }
+
+    /// The masked-input restore: the input handler rewrites the value and calls setSelectionRange(2, 2); the next key lands at 2.
+    #[test]
+    fn input_typing_masked_restore() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "var xi = document.getElementById('i'); xi.addEventListener('input', function () { if (xi.value === 'abc') { xi.value = 'xyz!'; xi.setSelectionRange(2, 2); } })");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(input_typing_sel(&mut e, "i"), "2:2");
+        e.handle_event(crate::api::events::Event::Text("Q".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "xyQz!");
+        assert_eq!(input_typing_sel(&mut e, "i"), "3:3");
+    }
+
+    /// An input listener that shortens the value without touching the selection: the caret clamps to the end (Chromium).
+    #[test]
+    fn input_typing_listener_shortens_value() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "var xi = document.getElementById('i'); xi.addEventListener('input', function () { if (xi.value === 'abcd') xi.value = 'ab'; })");
+        audit_forms_type(&mut e, "i", "abcd");
+        assert_eq!(input_typing_sel(&mut e, "i"), "2:2");
+        e.handle_event(crate::api::events::Event::Text("Z".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "abZ");
+    }
+
+    /// A click places the caret and selectionStart follows it (past the text: the end; the left edge: 0).
+    #[test]
+    fn input_typing_click_places_selection() {
+        let mut e = audit_js_page("", r#"<input id="i" value="abcdefghij" style="width:300px">"#, "");
+        click_id(&mut e, "i");
+        assert_eq!(input_typing_sel(&mut e, "i"), "10:10");
+        let (l, t, _, h) = imgalt_rect(&mut e, "i");
+        e.handle_event(crate::api::events::Event::MouseDown(l + 3.0, t + h / 2.0));
+        e.handle_event(crate::api::events::Event::MouseUp(l + 3.0, t + h / 2.0));
+        assert_eq!(input_typing_sel(&mut e, "i"), "0:0");
+    }
+
+    /// select() then typing replaces the whole value.
+    #[test]
+    fn input_typing_select_then_type_replaces() {
+        let mut e = audit_js_page("", r#"<input id="i" value="hello">"#, "");
+        click_id(&mut e, "i");
+        audit_js_probe(&mut e, "document.getElementById('i').select()");
+        e.handle_event(crate::api::events::Event::Text("X".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "X");
+    }
+
+    /// A script `value` puts the caret at the end: focus() then typing appends.
+    #[test]
+    fn input_typing_script_value_caret_at_end() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "var xi = document.getElementById('i'); xi.value = 'abc'; xi.focus()");
+        e.handle_event(crate::api::events::Event::Text("Z".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "abcZ");
+        assert_eq!(input_typing_sel(&mut e, "i"), "4:4");
+    }
+
+    /// UTF-16 offsets: an astral character and a combining sequence before the caret; setSelectionRange inside the value lands
+    /// the next key between them.
+    #[test]
+    fn input_typing_utf16_astral_combining() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "");
+        audit_forms_type(&mut e, "i", "a\u{1F600}e\u{301}");
+        assert_eq!(input_typing_sel(&mut e, "i"), "5:5", "1 + 2 (a surrogate pair) + 1 + 1 (the combining mark)");
+        audit_js_probe(&mut e, "document.getElementById('i').setSelectionRange(3, 3)");
+        e.handle_event(crate::api::events::Event::Text("Z".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value === 'a\\uD83D\\uDE00Ze\\u0301'"), "true");
+        assert_eq!(input_typing_sel(&mut e, "i"), "4:4");
+    }
+
+    /// A script select() on the focused field paints its highlight on the next frame (no edit in between).
+    #[test]
+    fn input_typing_script_select_repaints() {
+        let mut e = audit_js_page("", r#"<input id="i" value="MMMMMM">"#, "");
+        click_id(&mut e, "i");
+        let (w, h) = (e.width, e.height);
+        e.damage_rects.push((0, 0, w, h));
+        e.render_frame();
+        let blue = |(r, _, b): (u8, u8, u8)| b as i32 > r as i32 + 60;
+        let before = audit_css_count(&mut e, "i", blue);
+        audit_js_probe(&mut e, "document.getElementById('i').select()");
+        e.tick();
+        e.render_frame();
+        let after = audit_css_count(&mut e, "i", blue);
+        assert!(after > before + 20, "the highlight paints on the next frame ({before} -> {after})");
+    }
+
+    /// Number ArrowUp: from empty to 1, one plain `input` per step, `change` on commit (Enter).
+    #[test]
+    fn input_typing_number_up_from_empty() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number">"#, "var xn = document.getElementById('n'); xn.addEventListener('input', function (ev) { L('in:' + xn.value + ':' + (ev instanceof InputEvent)); }); xn.addEventListener('change', function () { L('change'); })");
+        click_id(&mut e, "n");
+        key(&mut e, "ArrowUp");
+        key(&mut e, "ArrowUp");
+        key(&mut e, "Return");
+        assert_eq!(live_loop_log(&e), "in:1:false,in:2:false,change");
+    }
+
+    /// Number ArrowUp with step 0.5 from 1.5 is 2; at max it stays and fires no input; ArrowDown then steps down.
+    #[test]
+    fn input_typing_number_step_and_max() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number" value="1.5" step="0.5"><input id="m" type="number" value="5" max="5">"#, "document.getElementById('m').addEventListener('input', function () { L('in:' + document.getElementById('m').value); })");
+        click_id(&mut e, "n");
+        key(&mut e, "ArrowUp");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "2");
+        click_id(&mut e, "m");
+        key(&mut e, "ArrowUp");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('m').value"), "5");
+        assert_eq!(live_loop_log(&e), "", "clamped at max: no input");
+        key(&mut e, "ArrowDown");
+        assert_eq!(live_loop_log(&e), "in:4");
+    }
+
+    /// tooShort after the user types one character with minlength=3; a script value clears it; a script-set short value is never.
+    #[test]
+    fn input_typing_too_short_user_only() {
+        let mut e = audit_js_page("", r#"<input id="a" minlength="3"><input id="b" minlength="3" value="x"><textarea id="t" minlength="2"></textarea>"#, "");
+        audit_forms_type(&mut e, "a", "x");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.tooShort + ':' + document.getElementById('a').checkValidity() + ':' + document.getElementById('b').validity.tooShort"), "true:false:false");
+        audit_js_probe(&mut e, "document.getElementById('a').value = 'y'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.tooShort"), "false");
+        audit_forms_type(&mut e, "t", "x");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').validity.tooShort"), "true");
+    }
+
+    /// tooLong after a user edit of a value longer than maxlength (a deletion that leaves it over); never for the script value.
+    #[test]
+    fn input_typing_too_long_after_user_edit() {
+        let mut e = audit_js_page("", r#"<input id="a" maxlength="2" value="abcd">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.tooLong"), "false");
+        click_id(&mut e, "a");
+        key(&mut e, "End");
+        key(&mut e, "BackSpace");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ':' + document.getElementById('a').validity.tooLong"), "abc:true");
+    }
+
+    /// Color sanitization: "#ABCDEF" lowercases, "red" / "blue" (not simple colours) are #000000.
+    #[test]
+    fn input_typing_color_sanitize() {
+        let mut e = audit_js_page("", r##"<input id="a" type="color" value="#ABCDEF"><input id="b" type="color" value="red">"##, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ':' + document.getElementById('b').value"), "#abcdef:#000000");
+        assert_eq!(audit_js_probe(&mut e, "(document.getElementById('b').value = 'blue', document.getElementById('b').value) + ':' + (document.getElementById('b').value = '#00FF00', document.getElementById('b').value)"), "#000000:#00ff00");
+    }
+
+    /// Same-name radios in two forms stay independent; form-less same-name radios are one group.
+    #[test]
+    fn input_typing_radio_groups_by_form_owner() {
+        let mut e = audit_js_page("", r#"<form><input type="radio" name="r" id="a"></form><form><input type="radio" name="r" id="b"></form><input type="radio" name="r" id="c"><input type="radio" name="r" id="d">"#, "");
+        click_id(&mut e, "a");
+        click_id(&mut e, "b");
+        click_id(&mut e, "c");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c', 'd'].map(function (k) { return document.getElementById(k).checked; }).join(':')"), "true:true:true:false");
+        click_id(&mut e, "d");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c', 'd'].map(function (k) { return document.getElementById(k).checked; }).join(':')"), "true:true:false:true");
     }
 }
 

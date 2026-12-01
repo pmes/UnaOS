@@ -53,7 +53,7 @@ pub fn reset() {
     INDETERMINATE.with(|s| s.borrow_mut().clear());
     SUBMITTING.with(|s| s.borrow_mut().clear());
     SELECTION.with(|s| s.borrow_mut().clear());
-    CUSTOM.with(|s| s.borrow_mut().clear());
+    CUSTOM.with(|s| s.borrow_mut().clear()); USER_EDITED.with(|s| s.borrow_mut().clear()); // AETHERINPUTTYPINGFACTS (SR1279): the user-edit flags
 }
 
 // ------------------------------------------------------------------------------------------------ element helpers
@@ -387,18 +387,6 @@ fn valid_email(s: &str) -> bool {
     lok && dok
 }
 
-/// A CSS `<color>` (css_core) serialized as a valid lowercase simple color (alpha dropped).
-fn css_color_hex(v: &str) -> Option<String> {
-    let cv = css_core::parser::parse_component_values(trim_ws(v));
-    match css_core::color::parse_color(&cv)? {
-        css_core::color::Color::Rgba(c) => {
-            let b = |x: f64| x.round().clamp(0.0, 255.0) as u8;
-            Some(format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b)))
-        }
-        _ => None,
-    }
-}
-
 fn is_simple_color(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|c| c.is_ascii_hexdigit())
 }
@@ -490,7 +478,7 @@ fn sanitize(el: usize, ty: &str, v: &str) -> String {
             if is_simple_color(v) {
                 v.to_ascii_lowercase()
             } else {
-                css_color_hex(v).unwrap_or_else(|| "#000000".into())
+                "#000000".into() // AETHERINPUTTYPINGFACTS (SR1279): a value that is not a valid simple colour is #000000 (HTML §4.10.5.1.15; Chromium ColorInputType::SanitizeValue)
             }
         }
         "date" => if parse_date(v).is_some() { v.to_string() } else { String::new() },
@@ -578,7 +566,7 @@ pub fn value_of(el: usize) -> String {
 
 /// Sets the dirty value without the setter's cursor move (setRangeText, stepUp).
 fn store_value(el: usize, v: String) {
-    page(|p| p.values.insert(el, v));
+    page(|p| p.values.insert(el, v)); USER_EDITED.with(|s| s.borrow_mut().remove(&el)); // AETHERINPUTTYPINGFACTS (SR1279): a script write: the value is no longer the user's
     super::touch();
     crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "value".into(), old: None, new: None }); // AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
 }
@@ -1090,6 +1078,11 @@ fn step_impl(vm: &mut Vm, ctx: &CallCtx, down: bool) -> JsResult<Value> {
     let ty = input_type(el);
     let a = arg(vm, ctx, 0);
     let n = if a.is_undefined() { 1 } else { vm.to_int32(&a)? } as f64;
+    step_el(vm, el, ty, n, down)
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): stepUp / stepDown by `n` steps of input `el` of type `ty`: the IDL methods' body, which the user's arrow keys share.
+fn step_el(vm: &mut Vm, el: usize, ty: &'static str, n: f64, down: bool) -> JsResult<Value> {
     if !numeric_type(ty) {
         return throw_dom(vm, "InvalidStateError", "This form element is not steppable.");
     }
@@ -1180,7 +1173,7 @@ fn set_selection(el: usize, start: u32, end: u32, dir: u8) {
     let old = selection_of(el);
     SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start, end, dir }));
     if (old.start, old.end, old.dir) != (start, end, dir) {
-        queue_select(el);
+        queue_select(el); super::touch(); // AETHERINPUTTYPINGFACTS (SR1279): the focused control's highlight / caret paints on the next frame
     }
 }
 
@@ -1736,7 +1729,7 @@ fn flags(vm: &mut Vm, el: usize) -> Flags {
                 if ty == "url" {
                     f.type_mismatch = url::Url::parse(&v).is_err();
                 }
-                if matches!(ty, "text" | "search" | "url" | "tel" | "email" | "password") {
+                if matches!(ty, "text" | "search" | "url" | "tel" | "email" | "password") { (f.too_long, f.too_short) = typing_length_flags(el, &v); // AETHERINPUTTYPINGFACTS (SR1279): maxlength / minlength after a user edit
                     if let Some(p) = attr_value(el, "pattern") {
                         f.pattern_mismatch = if multiple { v.split(',').any(|x| !pattern_matches(vm, &p, x)) } else { !pattern_matches(vm, &p, &v) };
                     }
@@ -1760,7 +1753,7 @@ fn flags(vm: &mut Vm, el: usize) -> Flags {
                 }
             }
         }
-        "textarea" => f.value_missing = has(el, "required") && mutable(el) && value_of(el).is_empty(),
+        "textarea" => { f.value_missing = has(el, "required") && mutable(el) && value_of(el).is_empty(); (f.too_long, f.too_short) = typing_length_flags(el, &value_of(el)); } // AETHERINPUTTYPINGFACTS (SR1279): maxlength / minlength after a user edit
         "select" => f.value_missing = select_value_missing(el),
         _ => {}
     }
@@ -2382,7 +2375,7 @@ fn reset_control(vm: &mut Vm, el: usize) -> JsResult<()> {
                 p.checked.remove(&el);
             });
             let l = utf16_len(&value_of(el));
-            SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start: l, end: l, dir: 0 })); if local(el) == "input" && input_type(el) == "file" { set_files(vm, el, Vec::new()); }
+            SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start: l, end: l, dir: 0 })); if local(el) == "input" && input_type(el) == "file" { set_files(vm, el, Vec::new()); } USER_EDITED.with(|s| s.borrow_mut().remove(&el)); // AETHERINPUTTYPINGFACTS (SR1279): a reset value is not the user's
         }
         "select" => {
             for o in select_options(el) {
@@ -2666,4 +2659,86 @@ fn set_files(vm: &mut Vm, el: usize, files: Vec<Value>) {
 }
 
 // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the file roots and the control maps follow the engine running script (named tail block) ----
-pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FILES, &mut r.files); super::swap_ref(&FILE_NAMES, &mut r.file_names); super::swap_ref(&SELECTION, &mut r.selection); super::swap_ref(&CUSTOM, &mut r.custom); super::swap_ref(&INDETERMINATE, &mut r.indeterminate); }
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FILES, &mut r.files); super::swap_ref(&FILE_NAMES, &mut r.file_names); super::swap_ref(&SELECTION, &mut r.selection); super::swap_ref(&CUSTOM, &mut r.custom); super::swap_ref(&INDETERMINATE, &mut r.indeterminate); super::swap_ref(&USER_EDITED, &mut r.user_edited); }
+
+// ---- AETHERINPUTTYPINGFACTS (LEDGER SR1279): the user's selection, InputEvents, length constraints and number step on the realm's stores (named tail block) ----
+
+thread_local! {
+    /// AETHERINPUTTYPINGFACTS (SR1279): the controls whose value was last changed by a USER edit (typing, the number step),
+    /// not by script: tooLong / tooShort apply only to these (HTML §4.10.5.1 maxlength / minlength).
+    static USER_EDITED: RefCell<std::collections::HashSet<usize>> = RefCell::new(std::collections::HashSet::new());
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): UTF-16 offset `u` of `value` as a byte offset (a unit inside a surrogate pair rounds up).
+fn typing_byte_at(value: &str, u: u32) -> usize {
+    let mut acc = 0u32;
+    for (i, c) in value.char_indices() {
+        if acc >= u {
+            return i;
+        }
+        acc += c.len_utf16() as u32;
+    }
+    value.len()
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): text control `el`'s selection (the one owner) as the engine caret reads it: (anchor,
+/// caret) byte offsets into `value`; a backward selection's caret is its start.
+pub fn typing_selection(el: usize, value: &str) -> (usize, usize) {
+    let s = selection_of(el);
+    let (a, c) = (typing_byte_at(value, s.start), typing_byte_at(value, s.end));
+    if s.dir == 2 { (c, a) } else { (a, c) }
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): the user put `el`'s selection at engine byte offsets (`anchor`, `caret`) into `value`
+/// (no `select` event: AETHER-INPUT-SELECT-EVENT owed).
+pub fn set_typing_selection(el: usize, value: &str, anchor: usize, caret: usize) {
+    let u = |b: usize| utf16_len(value.get(..b).unwrap_or(value));
+    let (a, c) = (u(anchor), u(caret));
+    let dir = if c < a { 2 } else if c > a { 1 } else { 0 };
+    SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start: a.min(c), end: a.max(c), dir }));
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): a trusted InputEvent `ty` at `el` (Input Events 2: bubbles, composed, `inputType`,
+/// `data`, isComposing false; cancelable for `beforeinput`), the `user_key` shape. False when a listener canceled it.
+pub fn typing_input_event(vm: &mut Vm, el: usize, ty: &str, input_type: &str, data: Option<&str>) -> bool {
+    if super::engine_poisoned() {
+        return true;
+    }
+    let init = vm.new_plain_object();
+    let ri = root(vm, Value::Object(init));
+    let g = Value::Object(vm.realm().global);
+    for (k, v) in [("view", g), ("inputType", s(input_type)), ("data", data.map_or(Value::Null, s)), ("isComposing", Value::Bool(false))] {
+        let _ = vm.create_data_property(init, PropertyKey::from_str(k), v);
+    }
+    let e = super::events::new_event(vm, "InputEvent", ty, true, ty == "beforeinput", Some(init));
+    super::events::set_flag(vm, e, super::events::F_COMPOSED, true);
+    let r = root(vm, Value::Object(e));
+    let (ok, _) = super::events::dispatch(vm, e, super::TargetKey::Node(el));
+    unroot(vm, r);
+    unroot(vm, ri);
+    ok
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): a user edit changed `el`'s value: its length constraints apply.
+pub fn typing_user_edited(el: usize) {
+    USER_EDITED.with(|s| s.borrow_mut().insert(el));
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): (tooLong, tooShort) of `el` holding `v`, only while a user edit is its value; lengths in
+/// UTF-16 code units, an empty value is never too short.
+fn typing_length_flags(el: usize, v: &str) -> (bool, bool) {
+    if !USER_EDITED.with(|s| s.borrow().contains(&el)) {
+        return (false, false);
+    }
+    let len = utf16_len(v);
+    let lim = |a: &str| attr_value(el, a).and_then(|x| x.trim().parse::<u32>().ok());
+    (lim("maxlength").is_some_and(|m| len > m), len > 0 && lim("minlength").is_some_and(|m| len < m))
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): the user's ArrowUp / ArrowDown on number input `el`: one stepUp / stepDown through the
+/// IDL methods' `step_el`. True when the value moved.
+pub fn user_step(vm: &mut Vm, el: usize, up: bool) -> bool {
+    let before = value_of(el);
+    let _ = step_el(vm, el, input_type(el), 1.0, !up);
+    value_of(el) != before
+}

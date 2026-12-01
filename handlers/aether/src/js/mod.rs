@@ -1181,7 +1181,7 @@ struct Realm {
     file_names: HashMap<usize, Vec<String>>,
     selection: HashMap<usize, controls::Sel>,
     custom: HashMap<usize, String>,
-    indeterminate: HashSet<usize>,
+    indeterminate: HashSet<usize>, user_edited: HashSet<usize>, // AETHERINPUTTYPINGFACTS (SR1279): controls.rs USER_EDITED (tooLong / tooShort follow a user edit)
     ranges: Vec<range::Live>,
     iters: Vec<traversal::Iter>,
     mutation_state: crate::dom::mutation::State, // AETHERJSREALMSTORESREST (SR1214): the rest of the stores, one line per store file
