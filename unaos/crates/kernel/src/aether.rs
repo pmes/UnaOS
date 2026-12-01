@@ -419,8 +419,7 @@ fn panel_drive(slot: u64) {
     evs.extend(b"/system/doc/panel.html".iter().map(|&c| key(c)));
     evs.push(key(b'\n'));
     let nav = step(slot, ":: AETHER: nav", &evs);
-    let focus = if nav.is_some() { // the watch hit; its tail can be the favicon line's that follows every nav (`step`'s grace keeps the LAST tail), so the wheel lines carry the verdict
-        step(slot, ":: AETHER: focus", &[key(b'\t')]) } else { None };
+    let focus = if nav.as_deref().is_some_and(|t| t.starts_with("PASS")) { step(slot, ":: AETHER: focus", &[key(b'\t')]) } else { None };
     let at = focus.as_deref().filter(|t| t.starts_with("PASS")).map(|t| ints(t, "at=")).unwrap_or_default();
     let [x0, y, _] = at[..] else {
         serial_println!(":: AETHERPANEL: nav={:?} focus={:?} -> SKIP ::", nav.as_deref(), focus.as_deref());

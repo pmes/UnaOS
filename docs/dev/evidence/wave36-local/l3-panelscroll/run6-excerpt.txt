@@ -1,0 +1,92 @@
+# run6 — UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 at ea03f4c93 (panel_drive with the Tab-on-watch-hit gate), rc=1; start load 17.63 16.55 17.31 after 901s
+# sidecar:
+#   mode=full
+#   completion_at=-
+#   grace=20
+#   wall=300.9
+#   cap=300
+#   spec=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/scripts/specs/x86-test.spec
+#   sha=ea03f4c9
+#   label=test
+#   completion=complete
+#   complete_line=6349
+#   artifact=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/target/x86_64_esp
+#   log_bytes=700266
+#   log_sha256=90d5171a44bec111f74bb4851c7fa8aeea8669ffa0cafb3174dbd37036b3af1b
+# serial.log 6870 lines; awk on root-pass / AETHER / aetherapp:
+[vfs] root-pass HOLD probe=witness-fixture at=5199ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+[vfs] root-pass HOLD probe=tests-aether at=5200ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+[vfs] root-pass BOUND source=global match=/KERNEL.ELF at=7913ms source_seen_at=5199ms wait_ms=2714ms pass=59 held=witness-fixture,tests-aether :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+[aetherapp] bytes=3953400 entry=0x200000 segs=3 stack=262144 note_flags=Some(1)
+:: AETHER: theme mode=light accent=crispy bus=0 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=529 start_ms=1053 heap_kib=4443 ::
+:: AETHER: focus -> PASS href=keys.html at=48,111,138 ::
+:: AETHER: hover -> PASS href=keys.html ::
+:: AETHER: select -> PASS chars=12 ::
+:: AETHER: clip -> FAIL reason=refused set=-13 chars=12 ::
+:: AETHER: nav -> PASS how=click path=/system/doc/keys.html lines=85 hist=2/2 ::
+:: AETHER: favicon -> SKIP reason=none ::
+:: AETHER: nav -> PASS how=newtab path=/aether:newtab lines=13 hist=1/1 ::
+:: AETHER: tab -> PASS how=new tabs=2 active=2 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/welcome.html ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/welcome.html lines=57 hist=2/2 ::
+:: AETHER: favicon -> SKIP reason=none ::
+:: AETHER: find -> PASS hits=3 cur=2 ::
+:: AETHER: nav -> PASS how=back path=/aether:newtab lines=13 hist=1/2 ::
+:: AETHER: zoom -> PASS pct=110 w=261 h=210 ::
+:: AETHER: tab -> PASS how=close tabs=1 active=1 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/fixture.pdf ::
+:: AETHER: pdf -> PASS pages=2 page=1/2 dpi=88 w=245 h=123 painted=9332 bytes=952 ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/fixture.pdf lines=0 hist=3/3 ::
+:: AETHER: favicon -> SKIP reason=none ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/panel.html ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/panel.html lines=4 hist=4/4 ::
+:: AETHER: favicon -> SKIP reason=none ::
+:: AETHER: focus -> PASS href=keys.html at=1,252,85 ::
+:: AETHER: hover -> PASS href=keys.html ::
+:: AETHER: wheel -> PASS panel=60 page=0 ink=190 ptop=150 leak=0 ::
+:: AETHER: wheel -> PASS panel=60 page=60 ink=130 ptop=90 leak=0 ::
+:: AETHERPANEL: w1=Some("PASS panel=60 page=0 ink=190 ptop=150 leak=0") w2=Some("PASS panel=60 page=60 ink=130 ptop=90 leak=0") -> PASS ::
+:: AETHER: omnibox -> PASS how=enter kind=url text=https://example.org ::
+:: AETHER: net url=https://example.org/ status=0 bytes=0 ms=3 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-38 ::
+:: AETHER: nav -> FAIL reason=no-page code=-38 how=omnibox path=https://example.org/ lines=6 hist=5/5 ::
+[aetherapp] pid=40 slot=0 entry=0x10000200000 sight_ms=96 spawn_ms=23 report_ms=1048 wait_ms=20000 kill=killed, row reaped tail=Some("PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=529 start_ms=1053 heap_kib=4443")
+[aetherapp] drive focus=Some("PASS href=keys.html at=48,111,138") hover=Some("PASS href=keys.html") select=Some("PASS chars=12") clip=Some("FAIL reason=refused set=-13 chars=12") nav=Some("PASS how=click path=/system/doc/keys.html lines=85 hist=2/2")
+[aetherapp] chrome tab=Some("PASS how=new tabs=2 active=2") url=Some("PASS how=omnibox path=/system/doc/welcome.html lines=57 hist=2/2") find=Some("PASS hits=3 cur=2") back=Some("PASS how=back path=/aether:newtab lines=13 hist=1/2") zoom=Some("PASS pct=110 w=261 h=210") close=Some("PASS how=close tabs=1 active=1") https=Some("PASS how=enter kind=url text=htt
+:: AETHERNET: drive=SKIP(no-server) reason=no-kernel-served-page (x86: no in-kernel HTTP responder, no ring-3 loopback) proof=aether-url-on-a-networked-boot ::
+:: AETHERNET: omnibox=SKIP(no-server) text=https://example.org routed=url proof=aether-omnibox-on-a-networked-boot ::
+:: AETHERPDF: tail=Some("PASS pages=2 page=1/2 dpi=88 w=245 h=123 painted=9332 bytes=952") -> PASS ::
+:: AETHERAPP: image=/apps/AETHER.ELF window=elf painted=13340 lines=57 hover=1 nav=1 select=12 tab=1 url=1 back=1 find=3 -> PASS ::
+:: AETHER: theme mode=light accent=crispy bus=0 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1760 faces=3 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=684 start_ms=728 heap_kib=4059 ::
+# hand score: python3 scripts/mbench.py --replay target/serial.log --spec scripts/specs/x86-aether.spec --platform x86 (rc=1):
+       1 hit(s), first @ line 1861
+  ✅ REQUIRE    :: AETHERPDF: tail=.* -> PASS ::
+       1 hit(s), first @ line 1885
+  ✅ REQUIRE    :: AETHERAPP: image=/apps/AETHER\.ELF window=elf .* tab=1 url=1 back=1 find=[1-9]\d* -> PASS ::
+       1 hit(s), first @ line 1886
+  ✅ REQUIRE    :: AETHER: wheel -> PASS panel=60 page=0 ink=
+       1 hit(s), first @ line 1869
+  ✅ REQUIRE    :: AETHERPANEL: w1=.* -> PASS ::
+       1 hit(s), first @ line 1871
+  ❌ FORBID*    -> FAIL
+       73 hit(s), first @ line 433: :: TPDRAG: decoded=true mover_seq=0110 buttons=0111 d1=-21/0 d3=6/0 -> FAIL ::
+  ❌ FORBID*    FAIL ::
+       30 hit(s), first @ line 433: :: TPDRAG: decoded=true mover_seq=0110 buttons=0111 d1=-21/0 d3=6/0 -> FAIL ::
+  ✅ FORBID*    PANIC
+       0 hits
+  ✅ FORBID*    -> FLICKER
+       0 hits
+  ✅ FORBID     :: AETHERPDF: .* -> (FAIL|SKIP) ::
+       0 hits
+  ✅ FORBID     :: AETHERAPP: .* -> (FAIL|SKIP) ::
+       0 hits
+  ✅ FORBID     :: AETHERPANEL: .* -> (FAIL|SKIP) ::
+       0 hits
+  ─────
+  ❌ MBENCH FAIL — 5/5 required witnesses, 103 forbidden hit(s), 6870 lines scanned [full wall 300.9s]
+  (* = default FORBID, always on)
