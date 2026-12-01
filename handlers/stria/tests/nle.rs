@@ -28816,3 +28816,29 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIATRANSSTEPNOTEFOLD (LEDGER SR9901): the step note and the length note share one length phrase (named tail block) ----
+
+/// With a 5-tick dissolve at 10 on V1: `transition-next` notes `transition: D 00:00:00:05 (5 ticks) on V1`, `]` (the input
+/// road) lengthens it to 6 and notes `transition: 00:00:00:06 (6 ticks)`, and the next step note carries that same phrase.
+#[test]
+fn striatransstepnotefold_step_and_length_share_one_phrase() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("transition-next"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("transition: D 00:00:00:05 (5 ticks) on V1"));
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "]".into() }));
+    assert_eq!(face.last_error.take(), None);
+    let len_note = face.note.clone().unwrap();
+    assert_eq!(len_note, "transition: 00:00:00:06 (6 ticks)");
+    assert!(face.verb("transition-next"));
+    assert_eq!(face.last_error.take(), None);
+    let step_note = face.note.clone().unwrap();
+    assert_eq!(step_note, "transition: D 00:00:00:06 (6 ticks) on V1");
+    let phrase = len_note.strip_prefix("transition: ").unwrap();
+    assert!(step_note.ends_with(&format!("{phrase} on V1")), "one length phrase");
+    println!("striatransstepnotefold: step {step_note:?}, length {len_note:?}");
+}

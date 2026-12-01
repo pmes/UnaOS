@@ -8325,10 +8325,7 @@ impl Face {
     /// The selected transition's length as the note's text; `None` with none selected.
     fn transition_note(&self) -> Option<String> {
         let n = self.state.selected_transition()?.dur;
-        Some(match self.state.timeline.fps() {
-            Some(f) => format!("transition: {} ({n} ticks)", timeline_core::edl::timecode(n, f)),
-            None => format!("transition: {n} ticks"),
-        })
+        Some(format!("transition: {}", transition_len_phrase(&self.state.timeline, n))) // STRIATRANSSTEPNOTEFOLD (SR9901): the one length phrase (file tail)
     }
 }
 
@@ -16115,10 +16112,7 @@ impl Face {
         let tl = &self.state.timeline;
         let kind = transition_kind_label(x.kind); // STRIATRANSITIONSTEPMORE (SR9310): the one label fn (file tail)
         let black = if x.from_black { " from black" } else if x.to_black { " to black" } else { "" };
-        let len = match tl.fps() {
-            Some(f) => format!("{} ({} ticks)", timeline_core::edl::timecode(x.dur, f), x.dur),
-            None => format!("{} ticks", x.dur),
-        };
+        let len = transition_len_phrase(tl, x.dur); // STRIATRANSSTEPNOTEFOLD (SR9901): the one length phrase (file tail)
         let ch = if tl.tracks.get(t)?.kind == timeline_core::Kind::Video { "V" } else { "A" };
         Some(format!("transition: {kind}{black} {len} on {ch}{}", tl.track_number(t)?))
     }
@@ -20110,5 +20104,32 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIATRANSSTEPNOTEFOLD (LEDGER SR9901): one transition length phrase (named tail block) ----
+// SR991's length note (`Face::transition_note`) and SR9291's step note (`Face::transition_seek_line`) both word a
+// transition's length; this fn is the one phrase they share: `HH:MM:SS:FF (<n> ticks)` (`edl::timecode` at the
+// timeline's integer fps), `<n> ticks` off a 1/fps time base. Every existing text is byte-identical.
+
+/// STRIATRANSSTEPNOTEFOLD: a transition length of `n` ticks as the notes word it.
+fn transition_len_phrase(tl: &Timeline, n: i64) -> String {
+    match tl.fps() {
+        Some(f) => format!("{} ({n} ticks)", timeline_core::edl::timecode(n, f)),
+        None => format!("{n} ticks"),
+    }
+}
+
+#[cfg(test)]
+mod striatransstepnotefold_tests {
+    use super::*;
+
+    /// At 25 fps 5 ticks read `00:00:00:05 (5 ticks)`; off a 1/fps time base (1001/30000) they read `5 ticks`.
+    #[test]
+    fn striatransstepnotefold_phrase_both_forms() {
+        let mut tl = Timeline::new(25);
+        assert_eq!(transition_len_phrase(&tl, 5), "00:00:00:05 (5 ticks)");
+        tl.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+        assert_eq!(tl.fps(), None);
+        assert_eq!(transition_len_phrase(&tl, 5), "5 ticks");
     }
 }
