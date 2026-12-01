@@ -19197,7 +19197,7 @@ fn striaseqrelinkundo_undo_reopens_the_old_files() {
     assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 1..=3 4x4"), "and the redone one");
     assert!(face.dirty());
     assert!(face.verb("undo") && face.verb("undo"), "an undo with nothing to undo is still taken");
-    assert_eq!((face.last_error.as_deref(), face.reel_line().as_deref()), (None, Some("SEQ: seq 7..=9 4x4")));
+    assert_eq!((face.last_error.as_deref(), face.reel_line().as_deref()), (Some("undo: nothing to undo"), Some("SEQ: seq 7..=9 4x4"))); // fold3 r7 (R7a): SR9311's undo_count_word refuses a bare undo on an empty stack by name (`undo: nothing to undo`, SR934's text) and nothing moves; precedent SR9837 (b); was: (None, Some("SEQ: seq 7..=9 4x4"))
     println!("striaseqrelinkundo: A 7..=9 -> relink B 1..=3; undo -> 7..=9 clean; redo -> 1..=3 dirty");
 }
 
