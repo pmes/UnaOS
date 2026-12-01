@@ -77,7 +77,7 @@ pub struct SpecifiedStyle<H: Host> {
     pub justify: Option<taffy::style::JustifyContent>,
     pub align_items: Option<taffy::style::AlignItems>, pub align_content: Option<taffy::style::AlignContent>, // AETHERCSSALIGNCONTENTFIELD (SR1016): align-content's own field, folded by fold_into on a flex container
     pub align_self: Option<taffy::style::AlignSelf>, pub align_self_auto: bool, pub justify_items: Option<taffy::style::AlignItems>, pub justify_self: Option<taffy::style::AlignSelf>, pub justify_self_auto: bool, // AETHERCSSALIGNSELFARM (SR1068): an explicit align-self auto (taffy None), carried over an earlier rule by merge_specified
-    pub box_sizing: Option<taffy::style::BoxSizing>,
+    pub box_sizing: Option<taffy::style::BoxSizing>, pub order: Option<i32>, // AETHERFLEXORDERRTL (SR1293): css-flexbox-1 §5.4 `order` (tree::flex_order_children reads it)
     /// `display: flex` (Some(true)) versus any other display (Some(false)).
     /// Aether lays every block out as a column flex box, so a real flex
     /// container is the one that gets CSS flex semantics: row by default,
@@ -1162,8 +1162,8 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         "text-justify" => { if let Some(c) = text_justify_code::<H>(value) { style.paint.text_justify = Some(c); } } "text-align-last" => { if let Some(c) = text_align_last_code::<H>(value) { style.paint.text_align_last = Some(c); } } "text-align" | "text-align-all" => text_align_apply::<H>(prop, value, style), // AETHERTEXTALIGNLAST (SR1062): text-align-last parses through text_align_last_code; AETHERTEXTALIGNALL (SR1185): text-align and its css-text-4 longhand text-align-all share ONE table (text_align_code)
         "justify-content" => match align_word::<H>(value) {
             "center" => style.justify = Some(taffy::style::JustifyContent::CENTER),
-            "flex-end" | "end" => style.justify = Some(taffy::style::JustifyContent::END),
-            "flex-start" | "start" | "normal" => style.justify = Some(taffy::style::JustifyContent::START),
+            "flex-end" => style.justify = Some(taffy::style::JustifyContent::FLEX_END), "end" => style.justify = Some(taffy::style::JustifyContent::END), // AETHERFLEXORDERRTL (SR1293): flex-end / flex-start are flex-relative (main-end of a reversed row is the left), end / start writing-mode-relative
+            "flex-start" | "normal" => style.justify = Some(taffy::style::JustifyContent::FLEX_START), "start" => style.justify = Some(taffy::style::JustifyContent::START),
             "space-between" => style.justify = Some(taffy::style::JustifyContent::SPACE_BETWEEN),
             "space-around" => style.justify = Some(taffy::style::JustifyContent::SPACE_AROUND),
             "space-evenly" => style.justify = Some(taffy::style::JustifyContent::SPACE_EVENLY),
@@ -1319,7 +1319,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             "ltr" => style.paint.rtl = Some(false),
             _ => {}
         },
-        "unicode-bidi" => style.paint.unicode_bidi = unicode_bidi_code(value).or(style.paint.unicode_bidi),
+        "unicode-bidi" => style.paint.unicode_bidi = unicode_bidi_code(value).or(style.paint.unicode_bidi), "order" => apply_order::<H>(value, style), // AETHERFLEXORDERRTL (SR1293)
         "color-scheme" => { if let Some(s) = parse_color_scheme(value) { style.paint.color_scheme = Some(s); } } // AETHERCSSWIDECOLORCONTROLSDARK (SR1031)
         // css-text-decor-3 §4: offset-x offset-y [blur] && [color], comma-separated layers.
         "text-shadow" => {
@@ -2363,8 +2363,8 @@ pub fn resolve_vars<H: Host>(value: &str, depth: u8) -> String {
 pub fn extract_css_url(value: &str) -> Option<String> {
     let start = value.find("url(")?;
     let rest = &value[start + 4..];
-    let end = rest.find(')')?;
-    let inner = rest[..end].trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    let end = css_url_end(rest)?;
+    let inner = css_url_unescape(&rest[..end]);
     if inner.is_empty() {
         return None;
     }
@@ -2380,7 +2380,7 @@ pub fn strip_css_urls(value: &str) -> String {
     while let Some(start) = rest.find("url(") {
         out.push_str(&rest[..start]);
         out.push(' ');
-        match rest[start + 4..].find(')') {
+        match css_url_end(&rest[start + 4..]) {
             Some(end) => rest = &rest[start + 4 + end + 1..],
             None => return out,
         }
@@ -2609,7 +2609,7 @@ pub fn merge_specified<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyl
     take!(display, flex_direction, width, height, position,
           inset_top, inset_left, inset_right, inset_bottom, justify, align_items, align_content, align_self, justify_items, justify_self,
           max_width, max_height, min_width, min_height, box_sizing,
-          flex_container, flex_wrap, row_gap, row_gap_normal, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio); // SR1181: row_gap_normal
+          flex_container, flex_wrap, row_gap, row_gap_normal, column_gap, flex_grow, flex_shrink, flex_basis, aspect_ratio, order); // SR1181: row_gap_normal; SR1293: order
     merge_paint(&mut dst.paint, &src.paint); dst.merge_inherit_box(src); merge_grid(dst, src);
     dst.transition.merge(&src.transition);
     dst.animation.merge(&src.animation);
@@ -3995,7 +3995,7 @@ fn font_rel_undo<H: Host>(paint: &mut PaintStyle<H>, prop: &str, fr: &FontRelUnd
 /// (tests/css_wide_initial.rs) pins that every arm name is here or in [`ALL_SKIPPED`], so a new arm reds the pin.
 pub const ALL_LONGHANDS: &[&str] = &[
     "display", "list-style-type", "list-style-image", "content", "counter-reset", "counter-set", "counter-increment", "quotes",
-    "flex-direction", "flex-wrap", "row-gap", "column-gap", "flex-grow", "flex-shrink", "flex-basis",
+    "flex-direction", "flex-wrap", "row-gap", "column-gap", "flex-grow", "flex-shrink", "flex-basis", "order", // SR1293: order
     "width", "min-width", "max-width", "height", "min-height", "max-height",
     "table-layout", "border-collapse", "caption-side", "border-spacing",
     "overflow-x", "overflow-y", "scrollbar-gutter", "scroll-behavior", "scroll-snap-type", "scroll-snap-align", "scroll-snap-stop",
@@ -4351,8 +4351,8 @@ fn self_alignment<H: Host>(prop: &str, word: &str, auto: bool) -> Option<Option<
     match word {
         "auto" if auto => Some(None),
         "center" => Some(Some(A::CENTER)),
-        "flex-end" | "end" => Some(Some(A::END)),
-        "flex-start" | "start" => Some(Some(A::START)),
+        "flex-end" => Some(Some(A::FLEX_END)), "end" => Some(Some(A::END)), // AETHERFLEXORDERRTL (SR1293): flex-relative vs writing-mode-relative
+        "flex-start" => Some(Some(A::FLEX_START)), "start" => Some(Some(A::START)),
         "baseline" => Some(Some(A::BASELINE)),
         "stretch" | "normal" => Some(Some(A::STRETCH)),
         "inherit" => None,
@@ -5011,8 +5011,8 @@ fn apply_align_self<H: Host>(word: &str, style: &mut SpecifiedStyle<H>) {
     let v = match word {
         "auto" => None,
         "center" => Some(A::CENTER),
-        "flex-end" | "end" => Some(A::END),
-        "flex-start" | "start" => Some(A::START),
+        "flex-end" => Some(A::FLEX_END), "end" => Some(A::END), // AETHERFLEXORDERRTL (SR1293): flex-relative vs writing-mode-relative
+        "flex-start" => Some(A::FLEX_START), "start" => Some(A::START),
         "baseline" => Some(A::BASELINE),
         "stretch" | "normal" => Some(A::STRETCH),
         "inherit" => return,
@@ -5483,7 +5483,7 @@ fn cursor_urls(value: &str) -> Option<Vec<(String, f32, f32)>> {
     items[..items.len().saturating_sub(1)]
         .iter()
         .map(|it| {
-            let e = it.find(')').filter(|_| it.len() >= 4 && it[..4].eq_ignore_ascii_case("url("))?;
+            let e = 4 + css_url_end(it.get(4..).filter(|_| it.len() >= 4 && it[..4].eq_ignore_ascii_case("url("))?)?;
             let n = it[e + 1..].split_whitespace().map(|t| t.parse::<f32>().ok()).collect::<Option<Vec<f32>>>()?;
             let (x, y) = match n[..] { [] => (0.0, 0.0), [x, y] => (x, y), _ => return None };
             Some((extract_css_url(&it[..=e])?, x, y))
@@ -5771,6 +5771,22 @@ fn merge_grid<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyle<H>) {
     }
 }
 
+// ---- AETHERFLEXORDERRTL (LEDGER SR1293): css-flexbox-1 §5.4 `order` (named tail block) ----
+
+/// AETHERFLEXORDERRTL (SR1293): `order: <integer>` (not inherited, initial 0) into `SpecifiedStyle::order`; `initial` /
+/// `unset` are 0, `inherit` stays neutral, anything else is refused and recorded (`order-value:`). A real flex or grid
+/// container sorts its taffy child list by it (`tree::flex_order_children`).
+fn apply_order<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
+    match value {
+        "initial" | "unset" => style.order = Some(0),
+        "inherit" => {}
+        v => match v.parse::<i32>() {
+            Ok(n) => style.order = Some(n),
+            Err(_) => H::record_css(&format!("order-value:{}", clip(v))),
+        },
+    }
+}
+
 // ---- AETHERCSSCOLORMIXOKLCH (LEDGER SR1268): accent-color in the caret-color shape (named tail block) ----
 
 /// AETHERCSSCOLORMIXOKLCH (SR1268): an `accent-color` value (css-ui-4 §6.1: `auto | <color>`, inherited) as
@@ -5793,4 +5809,66 @@ fn accent_color_value<H: Host>(v: &str) -> Option<Option<(u8, u8, u8)>> {
             None
         }
     }
+}
+
+// ---- AETHERSMALLFIXESTHREE (LEDGER SR1290): url() honours CSS string syntax (named tail block) ----
+
+/// AETHERSMALLFIXESTHREE (SR1290): css-syntax-3 §4.3.5 / §4.3.6: the byte index of the `)` that closes a `url(` whose body
+/// is `rest`: a quote opens a string that ends only at its matching unescaped quote (parentheses and commas inside it are
+/// literal), and a backslash escapes the next char in either form; None when the url is unclosed.
+fn css_url_end(rest: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut it = rest.char_indices();
+    while let Some((i, c)) = it.next() {
+        match (quote, c) {
+            (_, '\\') => {
+                it.next();
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, ')') => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): a url body (between `url(` and its `)`) as the url, unescaped ONCE (css_core re-serializes
+/// every url as a `"`-string escaping `"` and `\`): whitespace trimmed, a quoted body's quotes dropped, css-syntax-3 §4.3.7
+/// escapes processed: `\` + 1-6 hex digits + one optional whitespace is that code point (0, a surrogate or past U+10FFFF is
+/// U+FFFD), `\` + newline is nothing, `\` + any other char is that char.
+fn css_url_unescape(body: &str) -> String {
+    let b = body.trim();
+    let (b, q) = match b.chars().next() {
+        Some(c @ ('"' | '\'')) => (&b[1..], Some(c)),
+        _ => (b, None),
+    };
+    let mut out = String::with_capacity(b.len());
+    let mut it = b.chars().peekable();
+    while let Some(c) = it.next() {
+        if Some(c) == q {
+            break;
+        }
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut hex = String::new();
+        while hex.len() < 6 && it.peek().is_some_and(|h| h.is_ascii_hexdigit()) {
+            hex.extend(it.next());
+        }
+        if hex.is_empty() {
+            match it.next() {
+                Some('\n') | None => {}
+                Some(e) => out.push(e),
+            }
+            continue;
+        }
+        if it.peek().is_some_and(|w| w.is_ascii_whitespace()) {
+            it.next();
+        }
+        out.push(u32::from_str_radix(&hex, 16).ok().filter(|&n| n != 0).and_then(char::from_u32).unwrap_or('\u{FFFD}'));
+    }
+    out.trim().to_string()
 }

@@ -1005,9 +1005,9 @@ use layout_core::taffy::style::AlignSelf;
 fn align_self_keywords() {
     let one = |v: &str| styled(&[("align-self", v)]).align_self;
     assert_eq!(one("center"), Some(AlignSelf::CENTER), "armed: center");
-    assert_eq!(one("flex-end"), Some(AlignSelf::END), "flex-end");
+    assert_eq!(one("flex-end"), Some(AlignSelf::FLEX_END), "flex-end"); // SR1293: flex-relative
     assert_eq!(one("end"), Some(AlignSelf::END), "end");
-    assert_eq!(one("flex-start"), Some(AlignSelf::START), "flex-start");
+    assert_eq!(one("flex-start"), Some(AlignSelf::FLEX_START), "flex-start"); // SR1293: flex-relative
     assert_eq!(one("start"), Some(AlignSelf::START), "start");
     assert_eq!(one("baseline"), Some(AlignSelf::BASELINE), "baseline");
     assert_eq!(one("stretch"), Some(AlignSelf::STRETCH), "stretch");
@@ -1271,7 +1271,7 @@ fn justify_items_self_words() {
     let one = |p: &str, v: &str| styled(&[(p, v)]);
     let ji = |v: &str| one("justify-items", v).justify_items;
     assert_eq!(ji("center"), Some(AlignItems::CENTER), "armed: justify-items: center");
-    for (v, want) in [("end", AlignItems::END), ("flex-end", AlignItems::END), ("start", AlignItems::START), ("flex-start", AlignItems::START),
+    for (v, want) in [("end", AlignItems::END), ("flex-end", AlignItems::FLEX_END), ("start", AlignItems::START), ("flex-start", AlignItems::FLEX_START), // SR1293: flex-relative
                       ("stretch", AlignItems::STRETCH), ("normal", AlignItems::STRETCH), ("baseline", AlignItems::BASELINE),
                       ("first baseline", AlignItems::BASELINE), ("safe center", AlignItems::CENTER), ("initial", AlignItems::STRETCH)] {
         assert_eq!(ji(v), Some(want), "justify-items: {v}");
@@ -1283,7 +1283,7 @@ fn justify_items_self_words() {
     let js = |v: &str| one("justify-self", v);
     assert_eq!(js("center").justify_self, Some(AlignSelf::CENTER), "armed: justify-self: center");
     assert_eq!(js("end").justify_self, Some(AlignSelf::END), "justify-self: end");
-    assert_eq!(js("flex-start").justify_self, Some(AlignSelf::START), "justify-self: flex-start");
+    assert_eq!(js("flex-start").justify_self, Some(AlignSelf::FLEX_START), "justify-self: flex-start"); // SR1293: flex-relative
     assert_eq!(js("normal").justify_self, Some(AlignSelf::STRETCH), "justify-self: normal");
     for (v, want) in [("center", Some(AlignSelf::CENTER)), ("end", Some(AlignSelf::END)), ("baseline", Some(AlignSelf::BASELINE))] {
         assert_eq!(js(v).justify_self, one("align-self", v).align_self, "justify-self: {v} is align-self's word");
@@ -2228,7 +2228,7 @@ fn place_shorthands_items_self() {
     assert_eq!(one("place-items", "first baseline").align_items, one("align-items", "baseline").align_items, "first baseline is one value");
     assert_eq!(one("place-items", "end start").align_items, one("align-items", "end").align_items, "two values: the first");
     assert_eq!(one("place-items", "bogus").align_items, None, "bogus refused");
-    assert_eq!(one("place-self", "flex-end").align_self, Some(AlignSelf::END), "place-self: flex-end");
+    assert_eq!(one("place-self", "flex-end").align_self, Some(AlignSelf::FLEX_END), "place-self: flex-end"); // SR1293: flex-relative
     assert_eq!(one("place-self", "center start").align_self, Some(AlignSelf::CENTER), "place-self: center start");
     let s = one("place-self", "auto");
     assert_eq!(s.align_self, None, "place-self: auto");

@@ -112,13 +112,13 @@ impl Drop for FakeStria {
 }
 
 /// The shell's job, synchronously: fire the engine's queued requests on the bus, then feed
-/// Stria's replies back until `done` sees the one we wait for (5 s cap). Returns every reply.
+/// Stria's replies back until `done` sees the one we wait for (30 s cap). Returns every reply.
 fn pump(engine: &mut AetherEngine, syn: &Synapse, rx: &mut tokio::sync::broadcast::Receiver<SMessage>, done: impl Fn(&SMessage) -> bool) -> Vec<SMessage> {
     for req in engine.take_media_requests() {
         syn.fire(req);
     }
     let mut got = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30); // AETHERTESTFLAKEHARDENING (SR1288): 30 s, not 5: FakeStria's replies come from another thread, which a loaded fold machine starves
     while Instant::now() < deadline {
         match rx.try_recv() {
             Ok(m) => {
@@ -248,7 +248,7 @@ fn play_paints_each_frame_then_ended_keeps_the_last() {
     }
     // Paint after every frame: the counter in the box follows the pts.
     let mut seen = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30); // AETHERTESTFLAKEHARDENING (SR1288): 30 s, not 5 (the loaded fold machine)
     while Instant::now() < deadline {
         let Ok(m) = rx.try_recv() else {
             std::thread::sleep(Duration::from_millis(1));

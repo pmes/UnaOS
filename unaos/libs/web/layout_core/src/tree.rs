@@ -1187,7 +1187,7 @@ pub fn default_font_size(tag: &str, inherited: f32) -> f32 {
 /// anywhere down the tree still wins.
 fn propagate_text_align<H: Host>(tree: &mut LayoutTree<H>) {
     fn walk<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId, inherited: Option<u8>) {
-        let effective = tree.paint_map.get(&id).and_then(|p| p.text_align).or(inherited); logical_dir_resolve(tree, id); rtl_start_blocks(tree, id, effective); float_logical_align(tree, id);
+        let effective = tree.paint_map.get(&id).and_then(|p| p.text_align).or(inherited); logical_dir_resolve(tree, id); rtl_start_blocks(tree, id, effective); float_logical_align(tree, id); flex_dir_rtl(tree, id); // AETHERFLEXORDERRTL (SR1293): taffy's own direction on a real flex / grid container
         if let Some(align) = effective.filter(|&a| a != 0 && a != 4 && a != 7 && a != 8) {
             if let Ok(st) = tree.taffy.style(id) {
                 let mut st = st.clone();
@@ -1711,7 +1711,7 @@ pub fn apply_specs<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, R
         let entry = tree.paint_map.entry(node_id).or_default();
         css::merge_paint(entry, &spec.paint);
     }
-    system_color_pass(tree); inherit_box_pass(tree, specs, &mut abs_nodes); size_flex_items_by_content(tree, specs);
+    system_color_pass(tree); inherit_box_pass(tree, specs, &mut abs_nodes); size_flex_items_by_content(tree, specs); root_pct_height(tree); flex_order_children(tree, specs); // AETHERFLEXORDERRTL (SR1293)
     // AETHERCAPTIONSIDECSS (SR462): a caption whose cascaded, inherited caption-side is bottom goes after the rows.
     caption_side_order(tree);
     // Static-position fallback: `position:absolute` with no inset specified
@@ -2268,7 +2268,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
     if fixed_viewport(tree, &mut fixed_saved) {
         run_pass(tree);
     }
-    record_fixed(tree, &fixed_saved);
+    let mut abs_saved = Vec::new(); if abs_static_out(tree, &mut abs_saved) { run_pass(tree); } record_fixed(tree, &fixed_saved); // AETHERFLEXORDERRTL (SR1293): an inset-less abspos / fixed box leaves the flow at its static place
     // AETHERFIT2 (SR191): restored FIRST — a record taken after another pass rewrote a size gives that pass's
     // own restore below the last word on its field.
     for f in fixed_saved {
@@ -2281,7 +2281,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
             let _ = tree.taffy.set_style(f.id, st);
         }
     }
-    img_alt_uncap(tree, alt_caps); for (id, d) in mc_heights {
+    abs_static_restore(tree, abs_saved); img_alt_uncap(tree, alt_caps); for (id, d) in mc_heights {
         if let Ok(st) = tree.taffy.style(id) {
             let mut st = st.clone();
             st.size.height = d;
@@ -4451,4 +4451,121 @@ fn fixed_transform_cb<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> O
         cur = tree.taffy.parent(n);
     }
     None
+}
+
+// ---- AETHERFLEXORDERRTL (LEDGER SR1293): out-of-flow static abspos, the root percentage height, `order`, taffy's direction (named tail block) ----
+
+/// AETHERFLEXORDERRTL (SR1293): css-position-3 §3.4 / CSS 2.2 §10.3.7: an absolutely positioned (or fixed) box with every
+/// inset auto sits at its static position and is OUT of flow. `apply_specs` keeps it taffy `Relative` so the passes learn
+/// that place; here, after the last [`fixed_viewport`], each such box (not under an inline formatting root: owed
+/// AETHER-LAYOUT-ABS-STATIC-INLINE) becomes `Absolute`: under a block box its insets are the settled in-flow place (its
+/// location less the parent's border and its own margin: taffy's out-of-flow area is the padding box), under a real flex /
+/// grid container they stay auto (taffy's alignment-based static position, css-flexbox-1 §4.1). The caller lays out again
+/// (the following siblings move up, the parent's auto height excludes it); [`abs_static_restore`] puts the fallback back.
+fn abs_static_out<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Vec<(taffy::NodeId, Style)>) -> bool {
+    let mut ids: Vec<taffy::NodeId> = tree.paint_map.iter().filter(|(_, p)| matches!(p.position_kind, Some(2 | 3))).map(|(id, _)| *id).collect();
+    ids.sort_by_key(|id| u64::from(*id));
+    let auto = LengthPercentageAuto::auto();
+    for id in ids {
+        let Ok(st) = tree.taffy.style(id).cloned() else { continue };
+        if st.position != Position::Relative || st.display == Display::None || st.inset.left != auto || st.inset.right != auto || st.inset.top != auto || st.inset.bottom != auto {
+            continue;
+        }
+        let Some(parent) = tree.taffy.parent(id) else { continue };
+        if inline::is_ifc_root(tree, parent) {
+            continue;
+        }
+        let flex = tree.paint_map.get(&parent).and_then(|p| p.flex_container) == Some(true) || tree.taffy.style(parent).is_ok_and(|s| s.display == Display::Grid);
+        let mut n = st.clone();
+        n.position = Position::Absolute;
+        if !flex {
+            let (Ok(l), Ok(pl)) = (tree.taffy.layout(id), tree.taffy.layout(parent)) else { continue };
+            n.inset.left = LengthPercentageAuto::length(l.location.x - pl.border.left - l.margin.left);
+            n.inset.top = LengthPercentageAuto::length(l.location.y - pl.border.top - l.margin.top);
+        }
+        saved.push((id, st));
+        let _ = tree.taffy.set_style(id, n);
+    }
+    !saved.is_empty()
+}
+
+/// AETHERFLEXORDERRTL (SR1293): [`abs_static_out`]'s position and insets put back (the layout it settled stays).
+fn abs_static_restore<H: Host>(tree: &mut LayoutTree<H>, saved: Vec<(taffy::NodeId, Style)>) {
+    for (id, old) in saved.into_iter().rev() {
+        if let Ok(st) = tree.taffy.style(id) {
+            let mut st = st.clone();
+            st.position = old.position;
+            st.inset = old.inset;
+            let _ = tree.taffy.set_style(id, st);
+        }
+    }
+}
+
+/// AETHERFLEXORDERRTL (SR1293): CSS 2.2 §10.5 / §10.1: the root element's containing block is the initial containing block,
+/// the viewport, whose height is definite: the `html` box's percentage height / min-height / max-height resolve against
+/// it (the box tree's root is the document box, whose auto height left `html { height: 100% }` indefinite and the whole
+/// `html, body { height: 100% }` chain at 0). Rewritten through [`dim_vp`] / [`lpa_vp`] at the fold (a resize builds a new
+/// tree); body's and every deeper % then resolve through taffy against a definite parent.
+fn root_pct_height<H: Host>(tree: &mut LayoutTree<H>) {
+    let vh = tree.viewport.1;
+    let Some(html) = tree.node_map.iter().find_map(|(id, n)| n.tag().filter(|t| t == "html").map(|_| *id)) else { return };
+    let Ok(st) = tree.taffy.style(html) else { return };
+    let (h, mn, mx) = (dim_vp(st.size.height, vh), lpa_vp(st.min_size.height, vh), lpa_vp(st.max_size.height, vh));
+    if h != st.size.height || mn != st.min_size.height || mx != st.max_size.height {
+        let mut st = st.clone();
+        (st.size.height, st.min_size.height, st.max_size.height) = (h, mn, mx);
+        let _ = tree.taffy.set_style(html, st);
+    }
+}
+
+/// AETHERFLEXORDERRTL (SR1293): css-flexbox-1 §5.4 / css-grid-2 §8: a real flex or grid container lays its items out (and
+/// paints them: the painter walks this child list) in order-modified document order: the taffy child list stably sorted
+/// by (`order`, DOM index). Only a container with a non-zero `order` child is touched; DOM, Tab and selector order are the
+/// DOM's own. A box with no DOM node of its own (an anonymous item, a pseudo-element) keeps its place after its predecessor.
+fn flex_order_children<H: Host>(tree: &mut LayoutTree<H>, specs: &[(taffy::NodeId, Rc<SpecifiedStyle<H>>)]) {
+    let order: NodeMap<i32> = specs.iter().filter_map(|(k, s)| s.order.filter(|&o| o != 0).map(|o| (*k, o))).collect();
+    if order.is_empty() {
+        return;
+    }
+    for (id, spec) in specs {
+        if spec.flex_container != Some(true) {
+            continue;
+        }
+        let kids = tree.taffy.children(*id).unwrap_or_default();
+        if !kids.iter().any(|k| order.contains_key(k)) {
+            continue;
+        }
+        let me = tree.node_map.get(id).cloned();
+        let mut last = 0usize;
+        let mut keyed: Vec<(i32, usize, usize, taffy::NodeId)> = Vec::new();
+        for (i, &k) in kids.iter().enumerate() {
+            let own = tree.node_map.get(&k).filter(|n| n.parent().zip(me.as_ref()).is_some_and(|(p, m)| p.same(m)));
+            if let Some(n) = own {
+                last = n.preceding_siblings().len();
+            }
+            keyed.push((order.get(&k).copied().unwrap_or(0), last, i, k));
+        }
+        keyed.sort_by_key(|t| (t.0, t.1, t.2));
+        let sorted: Vec<taffy::NodeId> = keyed.into_iter().map(|t| t.3).collect();
+        if sorted != kids {
+            let _ = tree.taffy.set_children(*id, &sorted);
+        }
+    }
+}
+
+/// AETHERFLEXORDERRTL (SR1293): css-writing-modes-4 §2.1: a real flex or grid container lays out in its used `direction`
+/// ([`is_rtl`]) through taffy's own `Style::direction` (taffy 0.15.1: an rtl row's main-start is the right, an rtl grid's
+/// columns run right to left, Start vs FlexStart resolved against it). Each container takes its OWN direction, so an ltr
+/// island inside rtl stays ltr and nothing is mirrored twice; the block approximation keeps its own rtl hooks.
+fn flex_dir_rtl<H: Host>(tree: &mut LayoutTree<H>, id: taffy::NodeId) {
+    let Ok(st) = tree.taffy.style(id) else { return };
+    if tree.paint_map.get(&id).and_then(|p| p.flex_container) != Some(true) && st.display != Display::Grid {
+        return;
+    }
+    let d = if is_rtl(tree, id) { taffy::style::Direction::Rtl } else { taffy::style::Direction::Ltr };
+    if st.direction != d {
+        let mut st = st.clone();
+        st.direction = d;
+        let _ = tree.taffy.set_style(id, st);
+    }
 }

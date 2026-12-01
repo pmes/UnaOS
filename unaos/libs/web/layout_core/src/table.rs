@@ -318,7 +318,7 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
     for (ri, (&r, line)) in rows.iter().zip(&grid).enumerate() {
         if let Ok(st) = tree.taffy.style(r) {
             let mut st = st.clone();
-            st.flex_direction = taffy::style::FlexDirection::Row;
+            st.flex_direction = taffy::style::FlexDirection::Row; st.direction = table_dir(crate::tree::is_rtl(tree, r)); // AETHERFLEXORDERRTL (SR1293): an rtl table runs its columns right to left
             st.flex_wrap = FlexWrap::NoWrap;
             st.align_items = AlignItems::STRETCH;
             st.gap.width = LengthPercentage::length(spacing);
@@ -343,7 +343,7 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
                 st.flex_grow = 0.0;
                 if spans_rows {
                     st.position = taffy::style::Position::Absolute;
-                    st.inset.left = LengthPercentageAuto::length(col_x[col] + if collapse && col > 0 { -shared } else { 0.0 });
+                    start_inset(&mut st, crate::tree::is_rtl(tree, r), LengthPercentageAuto::length(col_x[col] + if collapse && col > 0 { -shared } else { 0.0 })); // AETHERFLEXORDERRTL (SR1293): the inline-start side
                     st.inset.top = LengthPercentageAuto::length(0.0);
                     st.margin.left = LengthPercentageAuto::length(0.0);
                 } else {
@@ -351,7 +351,7 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
                     // leading margin.
                     let skipped: f32 = widths[next_col..col].iter().sum::<f32>() + spacing * (col - next_col) as f32;
                     let base = if collapse && col > 0 { -shared } else { 0.0 };
-                    st.margin.left = LengthPercentageAuto::length(base + skipped);
+                    start_margin(&mut st, crate::tree::is_rtl(tree, r), LengthPercentageAuto::length(base + skipped)); // AETHERFLEXORDERRTL (SR1293): the inline-start side
                     flow_i += 1;
                     next_col = col + span;
                 }
@@ -364,4 +364,24 @@ fn layout_table<H: Host>(tree: &mut LayoutTree<H>, table: NodeId, min_content: &
     for &(c, ri, _, rs) in &spanning {
         tree.rowspans.push((c, rows[ri..ri + rs].to_vec()));
     }
+}
+
+// ---- AETHERFLEXORDERRTL (LEDGER SR1293): rtl tables run their columns right to left (named tail block) ----
+
+/// AETHERFLEXORDERRTL (SR1293): CSS 2.2 §17.5: an rtl table's columns run right to left. A row is a taffy flex row, so its
+/// used direction ([`crate::tree::is_rtl`]) becomes taffy's own `Style::direction` (an rtl row's main-start is the right).
+fn table_dir(rtl: bool) -> taffy::style::Direction {
+    if rtl { taffy::style::Direction::Rtl } else { taffy::style::Direction::Ltr }
+}
+
+/// AETHERFLEXORDERRTL (SR1293): a row-spanning cell's column offset on the row's inline-start side (right under rtl; the
+/// other side auto). The columns keep their widths, so the offset from the start edge is the same number.
+fn start_inset(st: &mut taffy::Style, rtl: bool, v: LengthPercentageAuto) {
+    (st.inset.left, st.inset.right) = if rtl { (LengthPercentageAuto::auto(), v) } else { (v, LengthPercentageAuto::auto()) };
+}
+
+/// AETHERFLEXORDERRTL (SR1293): an in-flow cell's leading margin (the skipped columns, the collapsed-border pull-back) on the
+/// row's inline-start side (right under rtl; the other side 0: margins do not apply to table cells).
+fn start_margin(st: &mut taffy::Style, rtl: bool, v: LengthPercentageAuto) {
+    (st.margin.left, st.margin.right) = if rtl { (LengthPercentageAuto::length(0.0), v) } else { (v, LengthPercentageAuto::length(0.0)) };
 }
