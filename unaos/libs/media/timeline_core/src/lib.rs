@@ -9656,13 +9656,12 @@ mod striafreezetbtext_tests {
 // long, and on a reversed clip (SR9067) `trim_out` moves the START (`trimmed_at` anchors on the source edge the start
 // shows), so the clip grew the wrong side even at 1x. A rated or reversed pick now takes `rated_span`: the source span
 // whose timeline length (THE `Clip::len` road, `rated_len`) is the asked one, the largest such, `scale_q16(len)`. A slow
-// clip has no span for some lengths (0.5x: an odd one), off its frame grid, refused `EditError::Rate` as `cut_clean`
-// refuses an off-grid cut (its Display text reads false here: NLE-RATE-OFFGRID-TEXT). The span is laid on the source edge
+// clip has no span for some lengths (0.5x: an odd one), off its frame grid, refused `EditError::OffGrid` (SR9848) as
+// `cut_clean` refuses an off-grid cut. The span is laid on the source edge
 // the timeline END shows: forward `src_out` through `trim_out` / `ripple_trim_out`, reversed `src_in` through `trim_in` /
 // `ripple_trim_in` (both keep `at` on a reversed clip). The 1x forward path is SR9286's, unchanged.
-// Fold note (NLE-RATED-SPAN-ONE): SR9845's `fill_src_delta` (editor.rs, exec-rmbp-striafillgaprate) words the same span
-// (`scale_q16(want)`, `rated_len(n) != want` refused `Rate`); at the fold its two lines become
-// `let n = crate::rated_span(&c, want)?;`, one conversion for fill and duration.
+// NLE-RATED-SPAN-ONE (SR10170): SR9845's `fill_src_delta` (editor.rs) takes this same `rated_span`
+// (`let n = crate::rated_span(&c, want)?;`): one conversion for fill and duration, its own copy gone.
 
 /// STRIACLIPDURATIONRATE: the source span whose timeline length at `c`'s rate is exactly `want`; `OffGrid` when none (SR9848).
 pub(crate) fn rated_span(c: &Clip, want: i64) -> Result<i64, EditError> {

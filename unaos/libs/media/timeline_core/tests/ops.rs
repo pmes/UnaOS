@@ -14286,3 +14286,43 @@ fn striaundohisttrackgainunity_unity_names_track() {
     assert_eq!((st.timeline.tracks[1].gain_cdb, st.timeline.tracks[0].gain_cdb, st.undo_depth()), (0, 0, 2));
     assert_eq!(st.history_line(HISTORY_N), "history: 2 track-gain 0.0 A1 | 1 track-gain step -1.0 dB A1");
 }
+
+// ---- STRIARATEDSPANONE (LEDGER SR10170): fill and duration take ONE span conversion, `rated_span` (named tail block) ----
+
+/// NLE-RATED-SPAN-ONE. `fill-gap` asks the clip's length plus the gap through the same `rated_span` `set_duration` takes,
+/// so the two roads land on the same timeline. Hand-worked: 2x B 40..60@20 (len 10), C@50: want 30, span 60, src_out
+/// 100. Reversed 0.5x B 40..45@20 (len 10), C@34: want 14, span 7, src_in 38, at 20, end 34; C@33: want 13, span 6 has
+/// length 12, off the grid, both refused `OffGrid`, nothing changed. Written, not run.
+#[test]
+fn striaratedspanone_fill_and_duration_one_span() {
+    use timeline_core::editor::EditorState;
+    let tl = striafillgaprate_fast_track();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.set_duration(&[(0, 1)], 30, false).unwrap(), "2x: fill == duration 30");
+    assert_eq!(st.timeline.tracks[0].clips[1].src_out, 100);
+    let track = |c_at: i64| {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 200);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = vec![Clip::new(a, 40, 45, 20).at_rate(0x8000).reversed(true), Clip::new(a, 0, 10, c_at)];
+        tl.validate().unwrap();
+        tl
+    };
+    let tl = track(34);
+    assert_eq!(tl.tracks[0].clips[0].len(), 10);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.set_duration(&[(0, 0)], 14, false).unwrap(), "reversed 0.5x: fill == duration 14");
+    let b = st.timeline.tracks[0].clips[0];
+    assert_eq!((b.src_in, b.src_out, b.at, b.end(), st.undo_depth()), (38, 45, 20, 34, 1));
+    let tl = track(33);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fill-gap"), Some(Err(EditError::OffGrid)));
+    assert_eq!(tl.set_duration(&[(0, 0)], 13, false), Err(EditError::OffGrid));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
+    println!("striaratedspanone: 2x fill == duration 30; reversed 0.5x fill == duration 14; gap 3 both {}", EditError::OffGrid);
+}
