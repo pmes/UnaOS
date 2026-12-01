@@ -25802,6 +25802,1287 @@ hello!</pre>
         let r = layout_grid_rects("#g { grid-template-columns: 100px 100px; grid-auto-flow: column } #g div { height: 20px; grid-column: 2 }", LAYOUT_GRID_ABCD, &["a", "b"]);
         assert_eq!(r, vec![(0.0, 0.0, 400.0, 20.0), (0.0, 20.0, 400.0, 20.0)]);
     }
+
+    // ---- AETHERAUDITFORMSPATTERNS (LEDGER SR1272): everyday form patterns probed against Chromium's answers (named tail block) ----
+
+    /// AETHERAUDITFORMSPATTERNS (SR1272): focus `#id` by a click at its centre (`click_id`), then type `s` as one `Text` event.
+    fn audit_forms_type(e: &mut crate::AetherEngine, id: &str, s: &str) {
+        click_id(e, id);
+        e.handle_event(crate::api::events::Event::Text(s.to_string()));
+    }
+
+    /// AETHERAUDITFORMSPATTERNS (SR1272): the staged navigation (`take_pending_nav`, what the shell would load) as
+    /// `<Method> <url> <content type|-> <body|->`, or `none`. The shell's actual send is not covered.
+    fn audit_forms_nav(e: &mut crate::AetherEngine) -> String {
+        match e.take_pending_nav() {
+            None => "none".to_string(),
+            Some(od) => format!("{:?} {} {} {}", od.method, od.url, od.content_type.as_deref().unwrap_or("-"), od.body.as_deref().unwrap_or("-")),
+        }
+    }
+
+    /// AETHERAUDITFORMSPATTERNS (SR1272): press each key in turn; after each, `document.activeElement.id` (comma-joined).
+    fn audit_forms_focus_walk(e: &mut crate::AetherEngine, keys: &[&str]) -> String {
+        let mut out = Vec::new();
+        for k in keys {
+            key(e, k);
+            out.push(audit_js_probe(e, "document.activeElement && document.activeElement.id"));
+        }
+        out.join(",")
+    }
+
+    // -- text input basics --
+
+    /// (1) Typing into a focused text input sets its value. Chromium: "abc".
+    #[test]
+    fn audit_forms_typing_sets_value() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "abc");
+    }
+
+    /// (1) Each typed key fires one `input` event with the value so far. Chromium: "in:a,in:ab".
+    #[test]
+    fn audit_forms_typing_fires_input_per_key() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "var xi = document.getElementById('i'); xi.addEventListener('input', function () { L('in:' + xi.value); })");
+        audit_forms_type(&mut e, "i", "a");
+        e.handle_event(crate::api::events::Event::Text("b".to_string()));
+        assert_eq!(live_loop_frames(&mut e, "in:a,in:ab", 200), "in:a,in:ab");
+    }
+
+    /// (1) KNOWN DEFECT: the typed `input` event's `inputType` / `data`. Browser: "insertText:a" (an InputEvent). Today:
+    /// "undefined:undefined". Cause: `after_edit` fires a plain Event (`js_engine.fire(node, "input", true)`,
+    /// handlers/aether/src/lib.rs:1208), never an InputEvent. Owed AETHER-INPUT-EVENT-INPUTEVENT.
+    #[test]
+    fn audit_forms_input_event_input_type_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "document.getElementById('i').addEventListener('input', function (ev) { L(ev.inputType + ':' + ev.data); })");
+        audit_forms_type(&mut e, "i", "a");
+        assert_eq!(live_loop_frames(&mut e, "undefined:undefined", 200), "undefined:undefined", "today: a plain Event (browser: insertText:a)");
+    }
+
+    /// (2) `maxlength=3` truncates typing at three characters. Chromium: "abc".
+    #[test]
+    fn audit_forms_maxlength_truncates_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" maxlength="3">"#, "");
+        audit_forms_type(&mut e, "i", "abcdef");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "abc");
+    }
+
+    /// (3) Typing into a `readonly` input changes nothing. Chromium: "x".
+    #[test]
+    fn audit_forms_readonly_ignores_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" readonly value="x">"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "x");
+    }
+
+    /// (3) A `readonly` input still takes focus on click. Chromium: activeElement "i". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_readonly_is_focusable() {
+        let mut e = audit_js_page("", r#"<input id="i" readonly value="x">"#, "");
+        click_id(&mut e, "i");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "i");
+    }
+
+    /// (4) A click on a `disabled` input does not focus it. Chromium: activeElement stays the body.
+    #[test]
+    fn audit_forms_disabled_not_focused_by_click() {
+        let mut e = audit_js_page("", r#"<input id="i" disabled>"#, "");
+        click_id(&mut e, "i");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement === document.body"), "true");
+    }
+
+    /// (4) A disabled control is not submitted. Chromium: `/go?a=1`.
+    #[test]
+    fn audit_forms_disabled_not_submitted() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="a" value="1"><input name="b" value="2" disabled><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a=1 - -");
+    }
+
+    /// (4) Typing after a click on a disabled input reaches nothing. Chromium: "".
+    #[test]
+    fn audit_forms_disabled_ignores_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" disabled>"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "");
+    }
+
+    const AUDIT_FORMS_FLAT: &str = "input { border: 0; padding: 0; background: rgb(255, 255, 255); font: 16px sans-serif; width: 200px; height: 20px; display: block; margin: 0 0 4px 0; outline: none; caret-color: transparent }";
+
+    /// (5) An empty input paints its placeholder text. Chromium: grey ink in the box (#757575 placeholder ink).
+    #[test]
+    fn audit_forms_placeholder_painted_when_empty() {
+        let mut e = audit_js_page(&format!("<style>{AUDIT_FORMS_FLAT}</style>"), r#"<input id="i" placeholder="MMMMMM">"#, "");
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "i", |(r, _, _)| r < 200) > 20, "placeholder ink");
+    }
+
+    /// (5) Once the user types, the placeholder is gone: a typed "." paints far less ink than the placeholder.
+    /// Chromium: the placeholder is hidden as soon as the value is non-empty. (A click on blank page blurs the field first,
+    /// so the focus ring is not counted.)
+    #[test]
+    fn audit_forms_placeholder_hidden_after_typing() {
+        let mut e = audit_js_page(&format!("<style>{AUDIT_FORMS_FLAT}</style>"), r#"<input id="a" placeholder="MMMMMM"><input id="b" placeholder="MMMMMM">"#, "");
+        audit_forms_type(&mut e, "b", ".");
+        e.handle_event(crate::api::events::Event::MouseDown(390.0, 290.0));
+        e.handle_event(crate::api::events::Event::MouseUp(390.0, 290.0));
+        e.render_frame();
+        let (a, b) = (audit_css_count(&mut e, "a", |(r, _, _)| r < 200), audit_css_count(&mut e, "b", |(r, _, _)| r < 200));
+        assert!(b * 2 < a, "typed field {b} vs placeholder field {a}");
+    }
+
+    /// (6) `autofocus` focuses the control on load. Chromium: activeElement "b". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_autofocus_on_load() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" autofocus>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "b");
+    }
+
+    /// (7) Typing changes `value`, never `defaultValue` (the attribute). Chromium: "xy|x".
+    #[test]
+    fn audit_forms_value_vs_default_value_after_typing() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x" style="width:300px">"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value + '|' + document.getElementById('i').defaultValue"), "xy|x");
+    }
+
+    /// (7) Setting `defaultValue` on a field the user edited (dirty) keeps the value. Chromium: "xy".
+    #[test]
+    fn audit_forms_default_value_set_on_dirty_keeps_value() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x" style="width:300px">"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        js_page_eval(&mut e, "document.getElementById('i').defaultValue = 'z'; ''");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "xy");
+    }
+
+    /// (7) Setting `defaultValue` on a clean field changes the value too. Chromium: "z".
+    #[test]
+    fn audit_forms_default_value_set_on_clean_changes_value() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x">"#, "document.getElementById('i').defaultValue = 'z'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "z");
+    }
+
+    /// (8) `select()` selects the whole value. Chromium: "0,5".
+    #[test]
+    fn audit_forms_select_selects_all() {
+        let mut e = audit_js_page("", r#"<input id="i" value="hello">"#, "document.getElementById('i').select()");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart + ',' + document.getElementById('i').selectionEnd"), "0,5");
+    }
+
+    /// (8) `setSelectionRange(1, 3)` reads back. Chromium: "1,3".
+    #[test]
+    fn audit_forms_set_selection_range() {
+        let mut e = audit_js_page("", r#"<input id="i" value="hello">"#, "document.getElementById('i').setSelectionRange(1, 3)");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart + ',' + document.getElementById('i').selectionEnd"), "1,3");
+    }
+
+    /// (8) KNOWN DEFECT: `selectionStart` after typing "abc". Browser: "3". Today: "0". Cause: `insert_text`
+    /// (handlers/aether/src/lib.rs:1219-1248) moves only the engine's `self.edit` caret; `selectionStart` reads the realm's
+    /// selection store (`selection_of`, js/controls.rs:1200), which typing never writes. Owed AETHER-TYPING-SELECTION-SYNC.
+    #[test]
+    fn audit_forms_selection_start_after_typing_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="i">"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').selectionStart"), "0", "today: 0 (browser: 3)");
+    }
+
+    /// (8) A click at the field's left edge puts the caret at 0; typing lands there. Chromium: "Zabcdefghij".
+    #[test]
+    fn audit_forms_caret_at_click_position() {
+        let mut e = audit_js_page("", r#"<input id="i" value="abcdefghij" style="width:300px">"#, "");
+        let (l, t, _, h) = imgalt_rect(&mut e, "i");
+        e.handle_event(crate::api::events::Event::MouseDown(l + 3.0, t + h / 2.0));
+        e.handle_event(crate::api::events::Event::MouseUp(l + 3.0, t + h / 2.0));
+        e.handle_event(crate::api::events::Event::Text("Z".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "Zabcdefghij");
+    }
+
+    // -- labels --
+
+    /// (9) A click on `<label for>` focuses its text input. Chromium: activeElement "i". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_label_for_focuses_input() {
+        let mut e = audit_js_page("", r#"<label id="l" for="i">Name</label> <input id="i">"#, "");
+        click_id(&mut e, "l");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "i");
+    }
+
+    /// (9) A click on a wrapping label's text toggles its checkbox. Chromium: true.
+    #[test]
+    fn audit_forms_wrapping_label_toggles_checkbox() {
+        let mut e = audit_js_page("", r#"<label><input type="checkbox" id="c"> <span id="t">Remember me</span></label>"#, "");
+        click_id(&mut e, "t");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked"), "true");
+    }
+
+    /// (9) A click on a wrapping label's text focuses its text input. Chromium: activeElement "i". (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_wrapping_label_focuses_input() {
+        let mut e = audit_js_page("", r#"<label><span id="t">Email</span> <input id="i"></label>"#, "");
+        click_id(&mut e, "t");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "i");
+    }
+
+    /// (43) `label.control` and `input.labels` (a `for` label and a wrapping one). Chromium: "i,2".
+    #[test]
+    fn audit_forms_label_control_and_labels() {
+        let mut e = audit_js_page("", r#"<label id="l" for="i">A</label><label>B <input id="i"></label>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('l').control.id + ',' + document.getElementById('i').labels.length"), "i,2");
+    }
+
+    // -- checkbox / radio --
+
+    /// (10) A click changes `checked`, never `defaultChecked`. Chromium: "true,false".
+    #[test]
+    fn audit_forms_checkbox_checked_vs_default_checked() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "");
+        click_id(&mut e, "c");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked + ',' + document.getElementById('c').defaultChecked"), "true,false");
+    }
+
+    /// (10) A click clears `indeterminate` and checks. Chromium: "false,true".
+    #[test]
+    fn audit_forms_checkbox_click_clears_indeterminate() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "document.getElementById('c').indeterminate = true");
+        click_id(&mut e, "c");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').indeterminate + ',' + document.getElementById('c').checked"), "false,true");
+    }
+
+    /// (10) Space on a focused checkbox toggles it (click checks, Space unchecks). Chromium: false.
+    #[test]
+    fn audit_forms_checkbox_space_toggles() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "");
+        click_id(&mut e, "c");
+        key(&mut e, "Space");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').checked"), "false");
+    }
+
+    /// (10) The checkbox's value defaults to "on". Chromium: "on".
+    #[test]
+    fn audit_forms_checkbox_default_value_on() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').value"), "on");
+    }
+
+    /// (12) A click on a checkbox fires click (already toggled), then input, then change. Chromium: "click:true,input,change".
+    #[test]
+    fn audit_forms_checkbox_click_input_change_order() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c">"#, "var xc = document.getElementById('c'); xc.addEventListener('click', function () { L('click:' + xc.checked); }); xc.addEventListener('input', function () { L('input'); }); xc.addEventListener('change', function () { L('change'); })");
+        click_id(&mut e, "c");
+        assert_eq!(live_loop_frames(&mut e, "click:true,input,change", 200), "click:true,input,change");
+    }
+
+    /// (11) KNOWN DEFECT: radios of the same name in another form. Browser: "true,true" (a different group). Today: "false,true".
+    /// Cause: `set_checkedness` (handlers/aether/src/js/html.rs:963-976) unchecks every same-name radio in the tree with no
+    /// form-owner filter (the validity road's `radio_group`, js/controls.rs:1578-1590, does filter). Owed AETHER-RADIO-GROUP-FORM-OWNER.
+    #[test]
+    fn audit_forms_radio_group_scoped_to_form_known_defect() {
+        let mut e = audit_js_page("", r#"<form><input type="radio" name="r" id="a" checked></form><form><input type="radio" name="r" id="b"></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').checked + ',' + document.getElementById('b').checked"), "false,true", "today: a unchecked (browser: true,true)");
+    }
+
+    /// (11) ArrowDown in a radio group moves focus to the next radio and checks it. Chromium: "b,true".
+    #[test]
+    fn audit_forms_radio_arrow_down_moves_and_checks() {
+        let mut e = audit_js_page("", r#"<input type="radio" name="r" id="a"><input type="radio" name="r" id="b"><input type="radio" name="r" id="c">"#, "");
+        click_id(&mut e, "a");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ',' + document.getElementById('b').checked"), "b,true");
+    }
+
+    /// (11) ArrowDown on the last radio wraps to the first. Chromium: "a,true".
+    #[test]
+    fn audit_forms_radio_arrow_wraps() {
+        let mut e = audit_js_page("", r#"<input type="radio" name="r" id="a"><input type="radio" name="r" id="b"><input type="radio" name="r" id="c">"#, "");
+        click_id(&mut e, "c");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ',' + document.getElementById('a').checked"), "a,true");
+    }
+
+    /// (11) Tab enters a radio group once, at its checked radio. Chromium: "x,b,y".
+    #[test]
+    fn audit_forms_radio_group_one_tab_stop() {
+        let mut e = audit_js_page("", r#"<input id="x"><input type="radio" name="r" id="a"><input type="radio" name="r" id="b" checked><input type="radio" name="r" id="c"><input id="y">"#, "");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab", "Tab", "Tab"]), "x,b,y");
+    }
+
+    // -- select --
+
+    /// (13) `value` / `selectedIndex` read the selected option. Chromium: "b,1".
+    #[test]
+    fn audit_forms_select_value_selected_index() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b" selected>B</option></select>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value + ',' + document.getElementById('s').selectedIndex"), "b,1");
+    }
+
+    /// (13) Setting `value` by script selects that option. Chromium: "0".
+    #[test]
+    fn audit_forms_select_set_value() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b" selected>B</option></select>"#, "document.getElementById('s').value = 'a'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedIndex"), "0");
+    }
+
+    /// (13) KNOWN DEFECT: ArrowDown on a focused closed select. Browser (Windows / Linux): picks B and fires change ("ch:b").
+    /// Today: nothing (""). Cause: the engine's arrow keys reach `listbox_key` (handlers/aether/src/a11y/keyboard.rs:60), whose `listbox_of`
+    /// (keyboard.rs:157-165) knows only an explicit ARIA listbox, never a native `<select>`. Owed AETHER-SELECT-KEYBOARD.
+    #[test]
+    fn audit_forms_select_keyboard_change_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b">B</option></select>"#, "var xs = document.getElementById('s'); xs.addEventListener('change', function () { L('ch:' + xs.value); })");
+        key(&mut e, "Tab");
+        key(&mut e, "ArrowDown");
+        assert_eq!((live_loop_frames(&mut e, "", 5), audit_js_probe(&mut e, "document.getElementById('s').value")), (String::new(), "a".to_string()), "today: no change (browser: ch:b)");
+    }
+
+    /// (13) KNOWN DEFECT: ArrowDown past a disabled option. Browser: "c". Today: "a" (the key does nothing). Cause: the engine's arrow keys reach `listbox_key` (handlers/aether/src/a11y/keyboard.rs:60), whose `listbox_of`
+    /// (keyboard.rs:157-165) knows only an explicit ARIA listbox, never a native `<select>`. Owed AETHER-SELECT-KEYBOARD.
+    #[test]
+    fn audit_forms_select_keyboard_skips_disabled_option_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="s"><option value="a">A</option><option value="b" disabled>B</option><option value="c">C</option></select>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value"), "a", "today: unchanged (browser: c)");
+    }
+
+    /// (13) KNOWN DEFECT: a `multiple` select's `value`. Browser: "2,A" (the FIRST selected option). Today: "2,C". Cause:
+    /// `selected_option` (handlers/aether/src/js/html.rs:1103-1106) takes the LAST selected option, the single-select rule, for
+    /// a multiple select too. Owed AETHER-SELECT-MULTIPLE-VALUE.
+    #[test]
+    fn audit_forms_select_multiple_selected_options_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="s" multiple><option selected>A</option><option>B</option><option selected>C</option></select>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').selectedOptions.length + ',' + document.getElementById('s').value"), "2,C", "today: the last (browser: 2,A)");
+    }
+
+    /// (13) `options` flattens optgroups. Chromium: "3,C".
+    #[test]
+    fn audit_forms_select_optgroup_flattened() {
+        let mut e = audit_js_page("", r#"<select id="s"><optgroup label="G"><option>A</option><option>B</option></optgroup><option>C</option></select>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').options.length + ',' + document.getElementById('s').options[2].text"), "3,C");
+    }
+
+    /// (13) KNOWN DEFECT: a `size=4` select. Browser: a list box about four rows tall (about 70 px vs the dropdown's 19). Today:
+    /// 19 px, the dropdown's height. Cause: `control_intrinsic`'s Select arm (unaos/libs/web/layout_core/src/tree.rs:825-828)
+    /// is one line (`lh + 2`) whatever `size` / `multiple` say. Owed AETHER-SELECT-LISTBOX-SIZE.
+    #[test]
+    fn audit_forms_select_size_list_box_height_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="a"><option>A</option><option>B</option></select><br><select id="b" size="4"><option>A</option><option>B</option></select>"#, "");
+        let (ha, hb) = (imgalt_rect(&mut e, "a").3, imgalt_rect(&mut e, "b").3);
+        assert_eq!(hb, ha, "today: the same height (browser: about 4x)");
+    }
+
+    /// (13) The closed select paints the SELECTED option's text: a wide selected label inks more than a narrow one.
+    /// Chromium: the button shows the selected option's label.
+    #[test]
+    fn audit_forms_select_paints_selected_text() {
+        let css = "<style>select { width: 200px; display: block; margin-bottom: 4px }</style>";
+        let mut e = audit_js_page(css, r#"<select id="a"><option>i</option><option selected>MMMMMMMM</option></select><select id="b"><option selected>i</option><option>MMMMMMMM</option></select>"#, "");
+        e.render_frame();
+        let (a, b) = (audit_css_count(&mut e, "a", |(r, _, _)| r < 100), audit_css_count(&mut e, "b", |(r, _, _)| r < 100));
+        assert!(a > b + 20, "wide selected {a} vs narrow selected {b}");
+    }
+
+    /// (13) KNOWN DEFECT: an auto-width select with a long second option. Browser: the width fits the LONGEST option (b far
+    /// wider than a). Today: both 33 px. Cause: `control_intrinsic`'s Select arm (unaos/libs/web/layout_core/src/tree.rs:826-827)
+    /// measures the SELECTED option's label only. Owed AETHER-SELECT-WIDTH-LONGEST.
+    #[test]
+    fn audit_forms_select_width_fits_longest_option_known_defect() {
+        let mut e = audit_js_page("", r#"<select id="a"><option>x</option></select><br><select id="b"><option>x</option><option>a much longer option label</option></select>"#, "");
+        let (wa, wb) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert_eq!(wb, wa, "today: the same width (browser: b fits the long label)");
+    }
+
+    // -- textarea --
+
+    /// (14) `rows` sizes the textarea's height. Chromium: rows=6 more than twice rows=2.
+    #[test]
+    fn audit_forms_textarea_rows_height() {
+        let mut e = audit_js_page("", r#"<textarea id="a" rows="2"></textarea><br><textarea id="b" rows="6"></textarea>"#, "");
+        let (ha, hb) = (imgalt_rect(&mut e, "a").3, imgalt_rect(&mut e, "b").3);
+        assert!(hb > ha * 2.0, "rows=6 {hb} vs rows=2 {ha}");
+    }
+
+    /// (14) KNOWN DEFECT: `cols` on a textarea. Browser: cols=40 more than twice cols=10 (about 323 vs 101 px). Today: both the
+    /// 400 px line width. Cause: `control_intrinsic`'s Textarea arm (unaos/libs/web/layout_core/src/tree.rs:829-834) computes
+    /// cols x the "0" advance + 17, yet the laid-out box is the containing width (not traced further; rows sizes the height:
+    /// `audit_forms_textarea_rows_height`). Owed AETHER-TEXTAREA-COLS-WIDTH.
+    #[test]
+    fn audit_forms_textarea_cols_width_known_defect() {
+        let mut e = audit_js_page("", r#"<textarea id="a" cols="10"></textarea><br><textarea id="b" cols="40"></textarea>"#, "");
+        let (wa, wb) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert_eq!((wa, wb), (400.0, 400.0), "today: the line width (browser: cols-sized)");
+    }
+
+    /// (14) A script-set CRLF value reads back normalized to LF. Chromium: length 3.
+    #[test]
+    fn audit_forms_textarea_crlf_normalized() {
+        let mut e = audit_js_page("", r#"<textarea id="t"></textarea>"#, "document.getElementById('t').value = 'a\\r\\nb'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value.length"), "3");
+    }
+
+    /// (14) Enter in a textarea inserts a newline (it never submits). Chromium: "a\nb".
+    #[test]
+    fn audit_forms_textarea_enter_inserts_newline() {
+        let mut e = audit_js_page("", r#"<form action="/go"><textarea id="t" name="t"></textarea></form>"#, "");
+        audit_forms_type(&mut e, "t", "a");
+        key(&mut e, "Enter");
+        e.handle_event(crate::api::events::Event::Text("b".to_string()));
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('t').value === 'a\\nb'"), audit_forms_nav(&mut e)), ("true".to_string(), "none".to_string()));
+    }
+
+    /// (14) `defaultValue` is the text content; a script `value` leaves it. Chromium: "hi,z".
+    #[test]
+    fn audit_forms_textarea_default_value_text_content() {
+        let mut e = audit_js_page("", r#"<textarea id="t">hi</textarea>"#, "document.getElementById('t').value = 'z'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').defaultValue + ',' + document.getElementById('t').value"), "hi,z");
+    }
+
+    /// (14) The parser drops a textarea's leading newline. Chromium: length 2.
+    #[test]
+    fn audit_forms_textarea_leading_newline_dropped() {
+        let mut e = audit_js_page("", "<textarea id=\"t\">\nhi</textarea>", "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value.length"), "2");
+    }
+
+    // -- buttons --
+
+    /// (15) A button's type defaults to "submit"; a bogus type is "submit" too. Chromium: "submit,submit".
+    #[test]
+    fn audit_forms_button_default_type_submit() {
+        let mut e = audit_js_page("", r#"<button id="a">A</button><button id="b" type="bogus">B</button>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').type + ',' + document.getElementById('b').type"), "submit,submit");
+    }
+
+    /// (15) A disabled submit button does not submit. Chromium: none.
+    #[test]
+    fn audit_forms_disabled_button_no_submit() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><button id="b" disabled>Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+    }
+
+    /// (15) KNOWN DEFECT: a click on a disabled button. Browser: no click event. Today: "click". Cause: the MouseUp road
+    /// dispatches the trusted click (`js_engine.click(&node)`, handlers/aether/src/lib.rs:949) before its `forms::is_disabled`
+    /// check (lib.rs:986), and `user_click` has no disabled-control gate. Owed AETHER-DISABLED-CONTROL-CLICK.
+    #[test]
+    fn audit_forms_disabled_button_no_click_event_known_defect() {
+        let mut e = audit_js_page("", r#"<button id="b" disabled>Go</button>"#, "document.getElementById('b').addEventListener('click', function () { L('click'); })");
+        click_id(&mut e, "b");
+        assert_eq!(live_loop_frames(&mut e, "click", 200), "click", "today: click fires (browser: none)");
+    }
+
+    /// (15) Enter on a focused submit button submits. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_button_enter_submits() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b">Go</button></form>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (15) Space on a focused submit button submits. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_button_space_submits() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b">Go</button></form>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "Space");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (44) A click on a span inside a submit button still submits. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_nested_span_in_button_submits() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button><span id="s">Go</span></button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (16) The submitter's `formaction` wins. Chromium: `/other?q=1`.
+    #[test]
+    fn audit_forms_formaction() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b" formaction="/other">Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/other?q=1 - -");
+    }
+
+    /// (16) `formmethod=post` on the submitter posts urlencoded. Chromium: POST body "q=1".
+    #[test]
+    fn audit_forms_formmethod_post() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="hidden" name="q" value="1"><button id="b" formmethod="post">Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "Post https://example.com/go application/x-www-form-urlencoded q=1");
+    }
+
+    /// (16) `formnovalidate` on the submitter skips validation. Chromium: `/go?q=`.
+    #[test]
+    fn audit_forms_formnovalidate() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" required><button id="b" formnovalidate>Go</button></form>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q= - -");
+    }
+
+    // -- implicit submission --
+
+    /// (17) Enter in a text field submits through the default button, which is the submitter. Chromium: `/go?q=x&act=go`.
+    #[test]
+    fn audit_forms_implicit_submit_with_button() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"><button name="act" value="go">Go</button></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x&act=go - -");
+    }
+
+    /// (17) Enter in the only text field of a form with no button submits. Chromium: `/go?q=x`.
+    #[test]
+    fn audit_forms_implicit_submit_single_field() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x - -");
+    }
+
+    /// (17) Two text fields and no submit button: Enter does not submit (HTML §4.10.21.2). Chromium: none.
+    #[test]
+    fn audit_forms_implicit_submit_blocked_two_fields() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"><input name="r" value="y"></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+    }
+
+    /// (17) A disabled default button blocks implicit submission. Chromium: none.
+    #[test]
+    fn audit_forms_implicit_submit_disabled_default_button() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="q" name="q" value="x"><button disabled>Go</button></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+    }
+
+    /// (18) A `submit` listener's preventDefault cancels an Enter submission. Chromium: none, the listener ran.
+    #[test]
+    fn audit_forms_enter_submit_prevented() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="q" name="q" value="x"></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('sub'); })");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!((live_loop_frames(&mut e, "sub", 200), audit_forms_nav(&mut e)), ("sub".to_string(), "none".to_string()));
+    }
+
+    // -- requestSubmit / submit / submitter --
+
+    /// (19) `requestSubmit()` fires `submit` and navigates. Chromium: "submit" then `/go?q=1`.
+    #[test]
+    fn audit_forms_request_submit_fires_submit() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input name="q" value="1"></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('submit', function () { L('submit'); }); xf.requestSubmit()");
+        assert_eq!((live_loop_frames(&mut e, "submit", 200), audit_forms_nav(&mut e)), ("submit".to_string(), "Get https://example.com/go?q=1 - -".to_string()));
+    }
+
+    /// (19) `requestSubmit()` validates: a required empty field fires `invalid`, no `submit`, no navigation. Chromium: "invalid", none.
+    #[test]
+    fn audit_forms_request_submit_validates() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="q" name="q" required></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('submit', function () { L('submit'); }); document.getElementById('q').addEventListener('invalid', function () { L('invalid'); }); xf.requestSubmit()");
+        assert_eq!((live_loop_frames(&mut e, "invalid", 200), audit_forms_nav(&mut e)), ("invalid".to_string(), "none".to_string()));
+    }
+
+    /// (19) `submit()` fires no `submit` event and skips validation, yet navigates (the script navigation is staged at a
+    /// frame: polled). Chromium: "", `/go?q=`.
+    #[test]
+    fn audit_forms_submit_method_no_event_no_validation() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input name="q" required></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('submit', function () { L('submit'); }); xf.submit()");
+        let mut nav = audit_forms_nav(&mut e);
+        for _ in 0..250 {
+            if nav != "none" {
+                break;
+            }
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            nav = audit_forms_nav(&mut e);
+        }
+        assert_eq!((nav, live_loop_log(&e)), ("Get https://example.com/go?q= - -".to_string(), String::new()));
+    }
+
+    /// (20) KNOWN DEFECT: `SubmitEvent.submitter` on a click (the listener cancels). Browser: "by:b" (one event). Today:
+    /// "by:b,by:null". Cause: the click's activation (handlers/aether/src/js/events.rs:932-938, `submit_form_with`) fires the submit with its
+    /// submitter, then the engine's own `submit_form` (lib.rs:1405) fires a SECOND, submitter-less SubmitEvent through
+    /// `fire_submit` (lib.rs:1438-1452). Owed AETHER-FORMS-SUBMIT-EVENT-TWICE.
+    #[test]
+    fn audit_forms_submitter_clicked_button_known_defect() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><button id="a">A</button><button id="b">B</button></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('by:' + (ev.submitter && ev.submitter.id)); })");
+        click_id(&mut e, "b");
+        assert_eq!(live_loop_frames(&mut e, "by:b,by:null", 200), "by:b,by:null", "today: two submit events (browser: by:b)");
+    }
+
+    /// (20) KNOWN DEFECT: the submitter on implicit submission (Enter; the listener cancels). Browser: "by:a" (one event). Today:
+    /// "by:a,by:null". Cause: the click's activation (handlers/aether/src/js/events.rs:932-938, `submit_form_with`) fires the submit with its
+    /// submitter, then the engine's own `submit_form` (lib.rs:1405) fires a SECOND, submitter-less SubmitEvent through
+    /// `fire_submit` (lib.rs:1438-1452). Owed AETHER-FORMS-SUBMIT-EVENT-TWICE.
+    #[test]
+    fn audit_forms_submitter_implicit_default_button_known_defect() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="q" name="q"><button id="a">A</button><button id="b">B</button></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('by:' + (ev.submitter && ev.submitter.id)); })");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(live_loop_frames(&mut e, "by:a,by:null", 200), "by:a,by:null", "today: two submit events (browser: by:a)");
+    }
+
+    /// (19) `requestSubmit(button)` submits that button's name=value (staged at a frame: polled). Chromium: `/go?q=1&act=b`.
+    #[test]
+    fn audit_forms_request_submit_with_submitter() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input name="q" value="1"><button name="act" value="a">A</button><button id="b" name="act" value="b">B</button></form>"#, "document.getElementById('f').requestSubmit(document.getElementById('b'))");
+        let mut nav = audit_forms_nav(&mut e);
+        for _ in 0..250 {
+            if nav != "none" {
+                break;
+            }
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            nav = audit_forms_nav(&mut e);
+        }
+        assert_eq!(nav, "Get https://example.com/go?q=1&act=b - -");
+    }
+
+    // -- GET query building --
+
+    /// (21) Spaces encode as '+'. Chromium: `q=a+b`.
+    #[test]
+    fn audit_forms_get_space_plus() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="a b"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=a+b - -");
+    }
+
+    /// (21) Non-ASCII is UTF-8 percent-encoded; `&=+` are escaped. Chromium: `q=%C3%A9&r=%26%3D%2B`.
+    #[test]
+    fn audit_forms_get_utf8_and_reserved() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="é"><input name="r" value="&amp;=+"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=%C3%A9&r=%26%3D%2B - -");
+    }
+
+    /// (21) Repeated names and a multiple select give one entry per value, in tree order. Chromium: `t=1&t=2&s=A&s=C`.
+    #[test]
+    fn audit_forms_get_multiple_values() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="t" value="1"><input name="t" value="2"><select name="s" multiple><option selected>A</option><option>B</option><option selected>C</option></select><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?t=1&t=2&s=A&s=C - -");
+    }
+
+    /// (21) An unchecked checkbox is omitted; a hidden input is sent. Chromium: `h=x`.
+    #[test]
+    fn audit_forms_get_unchecked_omitted_hidden_sent() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input type="checkbox" name="c"><input type="hidden" name="h" value="x"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?h=x - -");
+    }
+
+    /// (21) Only the submitter's name=value is sent, never another named button's. Chromium: `q=1&b=two`.
+    #[test]
+    fn audit_forms_get_only_submitter_button() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><button name="b" value="one">1</button><button id="s" name="b" value="two">2</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1&b=two - -");
+    }
+
+    /// (21) A GET form replaces the action's own query. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_get_replaces_action_query() {
+        let mut e = audit_js_page("", r#"<form action="/go?x=1"><input name="q" value="1"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (21) A form with no action submits to the document's own URL. Chromium: `https://example.com/?q=1`.
+    #[test]
+    fn audit_forms_get_no_action_is_document_url() {
+        let mut e = audit_js_page("", r#"<form><input name="q" value="1"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/?q=1 - -");
+    }
+
+    /// (32) An `<input type=image>` submitter sends its click coordinates as name.x / name.y. Chromium: `q=1&i.x=<n>&i.y=<n>`.
+    #[test]
+    fn audit_forms_get_image_button_coordinates() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><input type="image" id="i" name="i" alt="Go" style="width:40px;height:20px"></form>"#, "");
+        click_id(&mut e, "i");
+        let nav = audit_forms_nav(&mut e);
+        assert!(nav.starts_with("Get https://example.com/go?q=1&i.x=") && nav.contains("&i.y="), "{nav}");
+    }
+
+    // -- POST bodies, enctype --
+
+    /// (22) A POST form sends an urlencoded body. Chromium: `q=a+b&r=%C3%A9` under application/x-www-form-urlencoded.
+    #[test]
+    fn audit_forms_post_urlencoded_body() {
+        let mut e = audit_js_page("", r#"<form action="/go" method="post"><input name="q" value="a b"><input name="r" value="é"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Post https://example.com/go application/x-www-form-urlencoded q=a+b&r=%C3%A9");
+    }
+
+    /// (22) A multipart form sends a boundary-delimited body with one part per entry. Chromium: content type
+    /// `multipart/form-data; boundary=...`, a part `Content-Disposition: form-data; name="q"` CRLF CRLF `v`.
+    #[test]
+    fn audit_forms_post_multipart_body() {
+        let mut e = audit_js_page("", r#"<form action="/go" method="post" enctype="multipart/form-data"><input name="q" value="v"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        let od = e.take_pending_nav().expect("a submission");
+        let ct = od.content_type.clone().unwrap_or_default();
+        let body = od.body.clone().unwrap_or_default();
+        assert!(ct.starts_with("multipart/form-data; boundary="), "content type {ct}");
+        assert!(body.contains("Content-Disposition: form-data; name=\"q\"\r\n\r\nv\r\n"), "body {body:?}");
+    }
+
+    /// (22) `enctype` / `method` reflect as enumerated attributes (bogus -> default, case-folded). Chromium:
+    /// "application/x-www-form-urlencoded,post,get".
+    #[test]
+    fn audit_forms_enctype_method_reflect() {
+        let mut e = audit_js_page("", r#"<form id="f" enctype="bogus" method="POST"></form><form id="g" method="bogus"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').enctype + ',' + document.getElementById('f').method + ',' + document.getElementById('g').method"), "application/x-www-form-urlencoded,post,get");
+    }
+
+    /// (23) `target=_blank` reflects; the engine stages the submission (Chromium opens it in a new tab: the shell's call).
+    /// Chromium: "_blank" and a navigation to `/go?q=1` (in a new browsing context).
+    #[test]
+    fn audit_forms_target_blank_staged() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go" target="_blank"><input name="q" value="1"><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('f').target"), audit_forms_nav(&mut e)), ("_blank".to_string(), "Get https://example.com/go?q=1 - -".to_string()));
+    }
+
+    /// (24) `novalidate` on the form skips validation. Chromium: `/go?q=`.
+    #[test]
+    fn audit_forms_novalidate_form() {
+        let mut e = audit_js_page("", r#"<form action="/go" novalidate><input name="q" required><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q= - -");
+    }
+
+    // -- FormData / URLSearchParams --
+
+    /// (25) `new FormData(form)` lists entries in tree order, skipping unnamed, disabled and unchecked. Chromium: "a,b,c".
+    #[test]
+    fn audit_forms_formdata_entries_order() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="a" value="1"><input value="u"><input type="checkbox" name="b" checked><input name="d" disabled><input type="checkbox" name="e"><select name="c"><option>x</option></select></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "Array.from(new FormData(document.getElementById('f')).keys()).join(',')"), "a,b,c");
+    }
+
+    /// (25) append / getAll / set. Chromium: "1,2|3".
+    #[test]
+    fn audit_forms_formdata_append_set_getall() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="a" value="1"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var fd = new FormData(document.getElementById('f')); fd.append('a', '2'); var x = fd.getAll('a').join(','); fd.set('a', '3'); return x + '|' + fd.getAll('a').join(','); })()"), "1,2|3");
+    }
+
+    /// (25) An empty file input contributes an empty File named "" of type application/octet-stream. Chromium: "true||application/octet-stream".
+    #[test]
+    fn audit_forms_formdata_empty_file_entry() {
+        let mut e = audit_js_page("", r#"<form id="f"><input type="file" name="up"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var v = new FormData(document.getElementById('f')).get('up'); return [v instanceof File, v.name, v.type].join('|'); })()"), "true||application/octet-stream");
+    }
+
+    /// (25) `new FormData(form, submitter)` includes the submitter's entry. Chromium: "save".
+    #[test]
+    fn audit_forms_formdata_submitter_argument() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="1"><button id="b" name="act" value="save">S</button></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "new FormData(document.getElementById('f'), document.getElementById('b')).get('act')"), "save");
+    }
+
+    /// (25) `new URLSearchParams(new FormData(form)).toString()` url-encodes. Chromium: "q=a+b&r=%C3%A9".
+    #[test]
+    fn audit_forms_urlsearchparams_from_formdata() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="a b"><input name="r" value="é"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "new URLSearchParams(new FormData(document.getElementById('f'))).toString()"), "q=a+b&r=%C3%A9");
+    }
+
+    /// (25) A FormData request body serializes as multipart with the field. Chromium: the text holds `name="q"` and `v`.
+    #[test]
+    fn audit_forms_formdata_request_body_multipart() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="v"></form>"#, "new Request('https://example.com/x', { method: 'POST', body: new FormData(document.getElementById('f')) }).text().then(function (t) { L('mp:' + (t.indexOf('name=\"q\"') >= 0) + ':' + (t.indexOf('\\r\\n\\r\\nv\\r\\n') >= 0)); }, function (x) { L('rej:' + x); })");
+        assert_eq!(live_loop_frames(&mut e, "mp:true:true", 250), "mp:true:true");
+    }
+
+    // -- constraint validation --
+
+    /// (26) KNOWN DEFECT: a required empty field and a click on submit. Browser: no navigation. Today: `/go?a=` is staged.
+    /// Cause: the click's activation runs validation and fires `invalid` (js/controls.rs:2466-2476 `submit_events`) but a trusted
+    /// click does not navigate from there (js/events.rs:936, `navigate = !trusted`); the engine's `submit_form`
+    /// (lib.rs:1405-1431) then builds and stages the navigation without checking validity. Owed AETHER-FORMS-USER-SUBMIT-VALIDATION.
+    #[test]
+    fn audit_forms_required_blocks_submit_known_defect() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="a" name="a" required><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a= - -", "today: submitted (browser: none)");
+    }
+
+    /// (26) KNOWN DEFECT: a blocked submission focuses the first invalid field. Browser: activeElement "a" (and the
+    /// validation bubble). Today: "s" (the clicked submit button keeps focus). Cause: `submit_events` (handlers/aether/src/js/controls.rs:2466-2476) fires
+    /// `invalid` but has no focus step (HTML interactive validation: focus the first unhandled invalid control). Owed
+    /// AETHER-FORMS-INVALID-FOCUS.
+    #[test]
+    fn audit_forms_required_focuses_first_invalid_known_defect() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="x" name="x" value="ok"><input id="a" name="a" required><input id="b" name="b" required><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "s", "today: the submit button (browser: a)");
+    }
+
+    /// (26) The blocked click submission fires `invalid` on each invalid field. Chromium: "inv:a,inv:b".
+    #[test]
+    fn audit_forms_invalid_event_on_click_submit() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="a" name="a" required><input id="b" name="b" required><button id="s">Go</button></form>"#, "['a', 'b'].forEach(function (k) { document.getElementById(k).addEventListener('invalid', function () { L('inv:' + k); }); })");
+        click_id(&mut e, "s");
+        assert_eq!(live_loop_frames(&mut e, "inv:a,inv:b", 200), "inv:a,inv:b");
+    }
+
+    /// (26) `setCustomValidity` sets the message and `customError`. Chromium: "nope,true,false".
+    #[test]
+    fn audit_forms_set_custom_validity() {
+        let mut e = audit_js_page("", r#"<input id="i" value="x">"#, "document.getElementById('i').setCustomValidity('nope')");
+        assert_eq!(audit_js_probe(&mut e, "[document.getElementById('i').validationMessage, document.getElementById('i').validity.customError, document.getElementById('i').checkValidity()].join(',')"), "nope,true,false");
+    }
+
+    /// (26) KNOWN DEFECT: a custom validity error and a click on submit. Browser: no navigation. Today: `/go?q=x` is staged.
+    /// Cause: the click's activation runs validation and fires `invalid` (js/controls.rs:2466-2476 `submit_events`) but a trusted
+    /// click does not navigate from there (js/events.rs:936, `navigate = !trusted`); the engine's `submit_form`
+    /// (lib.rs:1405-1431) then builds and stages the navigation without checking validity. Owed AETHER-FORMS-USER-SUBMIT-VALIDATION.
+    #[test]
+    fn audit_forms_custom_validity_blocks_submit_known_defect() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="i" name="q" value="x"><button id="s">Go</button></form>"#, "document.getElementById('i').setCustomValidity('nope')");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x - -", "today: submitted (browser: none)");
+    }
+
+    /// (26) `reportValidity()` answers false and fires `invalid`. Chromium: "inv,false".
+    #[test]
+    fn audit_forms_report_validity() {
+        let mut e = audit_js_page("", r#"<input id="i" required>"#, "var xi = document.getElementById('i'); xi.addEventListener('invalid', function () { L('inv'); }); L(String(xi.reportValidity()))");
+        assert_eq!(live_loop_frames(&mut e, "inv,false", 200), "inv,false");
+    }
+
+    /// (26) `form.checkValidity()` is false with an invalid control. Chromium: "false".
+    #[test]
+    fn audit_forms_form_check_validity() {
+        let mut e = audit_js_page("", r#"<form id="f"><input required></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').checkValidity()"), "false");
+    }
+
+    /// (26) A required empty field: `validity.valueMissing`, and `validationMessage` non-empty. Chromium: "true,true".
+    #[test]
+    fn audit_forms_value_missing_message() {
+        let mut e = audit_js_page("", r#"<input id="i" required>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').validity.valueMissing + ',' + (document.getElementById('i').validationMessage.length > 0)"), "true,true");
+    }
+
+    /// (27) type=email: "foo" is a typeMismatch, "a@b.c" is not. Chromium: "true,false".
+    #[test]
+    fn audit_forms_email_type_mismatch() {
+        let mut e = audit_js_page("", r#"<input id="a" type="email" value="foo"><input id="b" type="email" value="a@b.c">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.typeMismatch + ',' + document.getElementById('b').validity.typeMismatch"), "true,false");
+    }
+
+    /// (27) type=url: "foo" is a typeMismatch, "https://x.y/" is not. Chromium: "true,false".
+    #[test]
+    fn audit_forms_url_type_mismatch() {
+        let mut e = audit_js_page("", r#"<input id="a" type="url" value="foo"><input id="b" type="url" value="https://x.y/">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.typeMismatch + ',' + document.getElementById('b').validity.typeMismatch"), "true,false");
+    }
+
+    /// (27) number: under min, over max, off step (min=0 is the step base; with no min the value attribute is, HTML
+    /// §4.10.5.4 / Chromium `FindStepBase`). Chromium: "true,true,true".
+    #[test]
+    fn audit_forms_number_range_step_flags() {
+        let mut e = audit_js_page("", r#"<input id="a" type="number" min="10" value="5"><input id="b" type="number" max="3" value="5"><input id="c" type="number" min="0" step="2" value="3">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "[document.getElementById('a').validity.rangeUnderflow, document.getElementById('b').validity.rangeOverflow, document.getElementById('c').validity.stepMismatch].join(',')"), "true,true,true");
+    }
+
+    /// (27) `pattern` is anchored to the whole value. Chromium: "12a" mismatches, "12" matches: "true,false".
+    #[test]
+    fn audit_forms_pattern_anchored() {
+        let mut e = audit_js_page("", r#"<input id="a" pattern="[0-9]+" value="12a"><input id="b" pattern="[0-9]+" value="12">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.patternMismatch + ',' + document.getElementById('b').validity.patternMismatch"), "true,false");
+    }
+
+    /// (27) KNOWN DEFECT: `minlength=4` after the user typed "ab". Browser: script value false, typed true ("false,true").
+    /// Today: "false,false". Cause: the validity computation (handlers/aether/src/js/controls.rs:1715-1767) never sets
+    /// `too_short` (nor `too_long`): the Flags fields exist (controls.rs:1659) with no arm. Owed AETHER-VALIDITY-TOO-SHORT.
+    #[test]
+    fn audit_forms_minlength_after_user_edit_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="a" minlength="4" value="ab"><input id="b" minlength="4">"#, "");
+        audit_forms_type(&mut e, "b", "ab");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').validity.tooShort + ',' + document.getElementById('b').validity.tooShort"), "false,false", "today: never tooShort (browser: false,true)");
+    }
+
+    /// (27) `willValidate` is false for disabled, hidden and readonly, true otherwise. Chromium: "false,false,false,true".
+    #[test]
+    fn audit_forms_will_validate() {
+        let mut e = audit_js_page("", r#"<input id="a" disabled><input id="b" type="hidden"><input id="c" readonly><input id="d">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c', 'd'].map(function (k) { return document.getElementById(k).willValidate; }).join(',')"), "false,false,false,true");
+    }
+
+    // -- input types --
+
+    /// (28) KNOWN DEFECT: ArrowUp in a focused number field (step 2). Browser: "3". Today: "1". Cause: a number input is text-editable (handlers/aether/src/forms/mod.rs:121), so the keyboard road returns before any
+    /// widget key (a11y/keyboard.rs:50-52) and the edit road (lib.rs:1083) has no step arm. Owed AETHER-NUMBER-STEP-KEYS.
+    #[test]
+    fn audit_forms_number_arrow_up_steps_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number" value="1" step="2">"#, "");
+        click_id(&mut e, "n");
+        key(&mut e, "ArrowUp");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "1", "today: unchanged (browser: 3)");
+    }
+
+    /// (28) KNOWN DEFECT: ArrowDown in a focused number field. Browser: "4". Today: "5". Cause: a number input is text-editable (handlers/aether/src/forms/mod.rs:121), so the keyboard road returns before any
+    /// widget key (a11y/keyboard.rs:50-52) and the edit road (lib.rs:1083) has no step arm. Owed AETHER-NUMBER-STEP-KEYS.
+    #[test]
+    fn audit_forms_number_arrow_down_steps_known_defect() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number" value="5">"#, "");
+        click_id(&mut e, "n");
+        key(&mut e, "ArrowDown");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "5", "today: unchanged (browser: 4)");
+    }
+
+    /// (28) `valueAsNumber` parses; empty is NaN. Chromium: "2.5,NaN".
+    #[test]
+    fn audit_forms_number_value_as_number() {
+        let mut e = audit_js_page("", r#"<input id="a" type="number" value="2.5"><input id="b" type="number">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').valueAsNumber + ',' + document.getElementById('b').valueAsNumber"), "2.5,NaN");
+    }
+
+    /// (28) A non-numeric script value sanitizes to "". Chromium: "".
+    #[test]
+    fn audit_forms_number_sanitizes_text() {
+        let mut e = audit_js_page("", r#"<input id="n" type="number">"#, "document.getElementById('n').value = 'abc'");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('n').value"), "");
+    }
+
+    /// (29) A range defaults to the midpoint of min / max. Chromium: "50,5".
+    #[test]
+    fn audit_forms_range_default_midpoint() {
+        let mut e = audit_js_page("", r#"<input id="a" type="range"><input id="b" type="range" min="0" max="10">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ',' + document.getElementById('b').value"), "50,5");
+    }
+
+    /// (29) A range clamps to max and snaps to step from min=0 (with no min the value attribute is the step base). Chromium: "100,20".
+    #[test]
+    fn audit_forms_range_clamp_and_step() {
+        let mut e = audit_js_page("", r#"<input id="a" type="range" value="200"><input id="b" type="range" min="0" step="10" value="23">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + ',' + document.getElementById('b').value"), "100,20");
+    }
+
+    /// (30) A date input: an invalid date sanitizes to "", a valid one gives `valueAsDate` at UTC midnight.
+    /// Chromium: "|2024-03-05T00:00:00.000Z".
+    #[test]
+    fn audit_forms_date_value_and_value_as_date() {
+        let mut e = audit_js_page("", r#"<input id="a" type="date" value="2024-02-30"><input id="b" type="date" value="2024-03-05">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').value + '|' + document.getElementById('b').valueAsDate.toISOString()"), "|2024-03-05T00:00:00.000Z");
+    }
+
+    /// (30) A time input's `valueAsNumber` is milliseconds since midnight. Chromium: "13:45,49500000".
+    #[test]
+    fn audit_forms_time_value_as_number() {
+        let mut e = audit_js_page("", r#"<input id="t" type="time" value="13:45">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value + ',' + document.getElementById('t').valueAsNumber"), "13:45,49500000");
+    }
+
+    /// (31) KNOWN DEFECT: color value sanitization. Browser: "#ff0000,#000000,#000000" (a value that is not a valid simple colour
+    /// becomes #000000, HTML §4.10.5.1.15; Chromium `ColorInputType::SanitizeValue`). Today: "#ff0000,#000000,#ff0000" ("red"
+    /// accepted). Cause: `sanitize` falls back to `css_color_hex` (handlers/aether/src/js/controls.rs:489-494), parsing any CSS
+    /// colour. Owed AETHER-COLOR-VALUE-SANITIZE.
+    #[test]
+    fn audit_forms_color_normalization_known_defect() {
+        let mut e = audit_js_page("", r##"<input id="a" type="color" value="#FF0000"><input id="b" type="color"><input id="c" type="color" value="red">"##, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).value; }).join(',')"), "#ff0000,#000000,#ff0000", "today: red accepted (browser: #000000)");
+    }
+
+    /// (33) A password field paints masking discs, not the text: its ink differs from a text field holding the same
+    /// value, and is less (discs are smaller than M). Chromium: bullets.
+    #[test]
+    fn audit_forms_password_masked_paint() {
+        let mut e = audit_js_page(&format!("<style>{AUDIT_FORMS_FLAT}</style>"), r#"<input id="a" value="MMMMMM"><input id="b" type="password" value="MMMMMM">"#, "");
+        e.render_frame();
+        let (a, b) = (audit_css_count(&mut e, "a", |(r, _, _)| r < 128), audit_css_count(&mut e, "b", |(r, _, _)| r < 128));
+        assert!(b > 0 && b < a, "password ink {b} vs text ink {a}");
+    }
+
+    /// (34) search / tel reflect their type; a bogus type is "text". Chromium: "search,tel,text".
+    #[test]
+    fn audit_forms_type_reflection() {
+        let mut e = audit_js_page("", r#"<input id="a" type="search"><input id="b" type="TEL"><input id="c" type="bogus">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).type; }).join(',')"), "search,tel,text");
+    }
+
+    /// (34) A file input's `files` is empty; a click on it neither crashes nor navigates. Chromium: "0", none.
+    #[test]
+    fn audit_forms_file_input_empty_and_click() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input id="f" type="file" name="up"></form>"#, "");
+        click_id(&mut e, "f");
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('f').files.length"), audit_forms_nav(&mut e)), ("0".to_string(), "none".to_string()));
+    }
+
+    /// (35) autocomplete / inputMode / enterKeyHint reflect; a form's autocomplete defaults to "on". Chromium: "email,numeric,go,on".
+    #[test]
+    fn audit_forms_autocomplete_inputmode_enterkeyhint() {
+        let mut e = audit_js_page("", r#"<form id="f"><input id="i" autocomplete="email" inputmode="numeric" enterkeyhint="go"></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "[document.getElementById('i').autocomplete, document.getElementById('i').inputMode, document.getElementById('i').enterKeyHint, document.getElementById('f').autocomplete].join(',')"), "email,numeric,go,on");
+    }
+
+    // -- form association --
+
+    /// (36) `form.elements.<name>`, `form.<name>` and `elements.length`. Chromium: "1,1,2".
+    #[test]
+    fn audit_forms_elements_named_access() {
+        let mut e = audit_js_page("", r#"<form id="f"><input name="q" value="1"><button>Go</button></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var f = document.getElementById('f'); return [f.elements.q.value, f.q.value, f.elements.length].join(','); })()"), "1,1,2");
+    }
+
+    /// (36) A radio group's named access is a RadioNodeList whose value is the checked radio's. Chromium: "2".
+    #[test]
+    fn audit_forms_radio_node_list_value() {
+        let mut e = audit_js_page("", r#"<form id="f"><input type="radio" name="r" value="1"><input type="radio" name="r" value="2" checked></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').elements.r.value"), "2");
+    }
+
+    /// (36) `control.form` and the `form=` attribute associate a control outside the form. Chromium: "f,f".
+    #[test]
+    fn audit_forms_form_attribute_association() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="a"></form><input id="x" name="x" value="1" form="f">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').form.id + ',' + document.getElementById('x').form.id"), "f,f");
+    }
+
+    /// (36) A `form=` control outside the form is submitted with it. Chromium: `/go?x=1`.
+    #[test]
+    fn audit_forms_form_attribute_submitted() {
+        let mut e = audit_js_page("", r#"<form id="f" action="/go"><button id="s">Go</button></form><input name="x" value="1" form="f">"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?x=1 - -");
+    }
+
+    /// (37) A disabled fieldset disables its descendants but not those in its first legend. Chromium: "true,false".
+    #[test]
+    fn audit_forms_fieldset_disabled_except_legend() {
+        let mut e = audit_js_page("", r#"<fieldset disabled><legend><input id="l"></legend><input id="i"></fieldset>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').matches(':disabled') + ',' + document.getElementById('l').matches(':disabled')"), "true,false");
+    }
+
+    /// (37) A control in a disabled fieldset is not submitted. Chromium: `/go?a=1`.
+    #[test]
+    fn audit_forms_fieldset_disabled_not_submitted() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="a" value="1"><fieldset disabled><input name="b" value="2"></fieldset><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a=1 - -");
+    }
+
+    /// (37) Typing into a control of a disabled fieldset reaches nothing. Chromium: "".
+    #[test]
+    fn audit_forms_fieldset_disabled_ignores_typing() {
+        let mut e = audit_js_page("", r#"<fieldset disabled><input id="i"></fieldset>"#, "");
+        audit_forms_type(&mut e, "i", "abc");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "");
+    }
+
+    // -- reset --
+
+    /// (38) `reset()` restores the default value and checkedness. Chromium: "x,false".
+    #[test]
+    fn audit_forms_reset_restores_defaults() {
+        let mut e = audit_js_page("", r#"<form id="f"><input id="i" value="x" style="width:300px"><input type="checkbox" id="c"></form>"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        click_id(&mut e, "c");
+        js_page_eval(&mut e, "document.getElementById('f').reset(); ''");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value + ',' + document.getElementById('c').checked"), "x,false");
+    }
+
+    /// (38) `reset()` fires a `reset` event. Chromium: "reset".
+    #[test]
+    fn audit_forms_reset_event() {
+        let mut e = audit_js_page("", r#"<form id="f"><input></form>"#, "var xf = document.getElementById('f'); xf.addEventListener('reset', function () { L('reset'); }); xf.reset()");
+        assert_eq!(live_loop_frames(&mut e, "reset", 200), "reset");
+    }
+
+    /// (38) A `type=reset` button click resets the form. Chromium: "x".
+    #[test]
+    fn audit_forms_reset_button_click() {
+        let mut e = audit_js_page("", r#"<form id="f"><input id="i" value="x" style="width:300px"><button type="reset" id="r">Reset</button></form>"#, "");
+        audit_forms_type(&mut e, "i", "y");
+        click_id(&mut e, "r");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value"), "x");
+    }
+
+    /// (38) A reset after a select pick restores the selected-by-default option. Chromium: "b".
+    #[test]
+    fn audit_forms_reset_restores_select() {
+        let mut e = audit_js_page("", r#"<form id="f"><select id="s"><option value="a">A</option><option value="b" selected>B</option></select></form>"#, "document.getElementById('s').value = 'a'; document.getElementById('f').reset()");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('s').value"), "b");
+    }
+
+    // -- output, datalist --
+
+    /// (39) `<output>`: value is its text, defaultValue stays after a value write, `form` associates. Chromium: "5|5,7,f".
+    #[test]
+    fn audit_forms_output_element() {
+        let mut e = audit_js_page("", r#"<form id="f"><output id="o" name="o">5</output></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "(function () { var o = document.getElementById('o'); var v = o.value; o.value = '7'; return v + '|' + [o.defaultValue, o.textContent, o.form.id].join(','); })()"), "5|5,7,f");
+    }
+
+    /// (39) An `<output>` is not submitted. Chromium: `/go?q=1`.
+    #[test]
+    fn audit_forms_output_not_submitted() {
+        let mut e = audit_js_page("", r#"<form action="/go"><input name="q" value="1"><output name="o">5</output><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=1 - -");
+    }
+
+    /// (40) A `list` datalist: `input.list` is the datalist, and typing still works. Chromium: "d,ab".
+    #[test]
+    fn audit_forms_datalist_input() {
+        let mut e = audit_js_page("", r#"<input id="i" list="d"><datalist id="d"><option value="x"></option></datalist>"#, "");
+        audit_forms_type(&mut e, "i", "ab");
+        assert_eq!(audit_js_probe(&mut e, "(document.getElementById('i').list && document.getElementById('i').list.id) + ',' + document.getElementById('i').value"), "d,ab");
+    }
+
+    // -- details / summary, dialog --
+
+    /// (41) A click on `<summary>` opens its details. Chromium: "true".
+    #[test]
+    fn audit_forms_details_summary_click() {
+        let mut e = audit_js_page("", r#"<details id="d"><summary id="s">More</summary><p>Body</p></details>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('d').open"), "true");
+    }
+
+    /// (41) Enter on a focused summary toggles its details. Chromium: "s,true".
+    #[test]
+    fn audit_forms_details_summary_enter() {
+        let mut e = audit_js_page("", r#"<details id="d"><summary id="s">More</summary><p>Body</p></details>"#, "");
+        key(&mut e, "Tab");
+        key(&mut e, "Enter");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ',' + document.getElementById('d').open"), "s,true");
+    }
+
+    /// (41) `open = true` sets the attribute and fires `toggle` asynchronously. Chromium: "attr:true,sync,toggle:open".
+    #[test]
+    fn audit_forms_details_toggle_event() {
+        let mut e = audit_js_page("", r#"<details id="d"><summary>More</summary></details>"#, "var xd = document.getElementById('d'); xd.addEventListener('toggle', function (ev) { L('toggle:' + ev.newState); }); xd.open = true; L('attr:' + xd.hasAttribute('open')); L('sync')");
+        assert_eq!(live_loop_frames(&mut e, "attr:true,sync,toggle:open", 250), "attr:true,sync,toggle:open");
+    }
+
+    /// (42) KNOWN DEFECT: a `method=dialog` form's submit button. Browser: the dialog closes with returnValue "ok" ("false,ok"),
+    /// no navigation. Today: "true," (still open, no returnValue), no navigation. Cause: nothing closes the dialog: the
+    /// engine's builder returns None for method dialog (handlers/aether/src/forms/mod.rs:481-483) and the script road's
+    /// `navigate` (js/forms.rs:330) has no dialog arm (not traced further). Owed AETHER-FORMS-METHOD-DIALOG.
+    #[test]
+    fn audit_forms_dialog_method_closes_known_defect() {
+        let mut e = audit_js_page("", r#"<dialog id="d" open><form method="dialog"><button id="b" value="ok">OK</button></form></dialog>"#, "");
+        click_id(&mut e, "b");
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('d').open + ',' + document.getElementById('d').returnValue"), audit_forms_nav(&mut e)), ("true,".to_string(), "none".to_string()), "today: still open (browser: false,ok)");
+    }
+
+    // -- focus order --
+
+    /// (45) Tab skips disabled and tabindex=-1; Shift+Tab goes back. Chromium: "a,d,e,d".
+    #[test]
+    fn audit_forms_tab_order_skips() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" disabled><input id="c" tabindex="-1"><input id="d"><button id="e">Go</button>"#, "");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab", "Tab", "Tab", "Shift+Tab"]), "a,d,e,d");
+    }
+
+    /// (45) A positive tabindex comes first. Chromium: "b,a".
+    #[test]
+    fn audit_forms_tab_order_positive_tabindex() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" tabindex="1">"#, "");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab", "Tab"]), "b,a");
+    }
+
+    /// (45) Tab from a clicked field moves to the next one. Chromium: "b".
+    #[test]
+    fn audit_forms_tab_from_clicked_field() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b"><input id="c">"#, "");
+        click_id(&mut e, "a");
+        assert_eq!(audit_forms_focus_walk(&mut e, &["Tab"]), "b");
+    }
+
+    // -- form pseudo-classes --
+
+    const AUDIT_FORMS_GREEN: &str = "rgb(0, 128, 0)";
+
+    /// (45) `:focus` matches the clicked input. Chromium: green background. (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_pseudo_focus() {
+        let mut e = audit_js_page("<style>#i:focus { background-color: rgb(0, 128, 0) }</style>", r#"<input id="i">"#, "");
+        click_id(&mut e, "i");
+        assert_eq!(audit_css_cs(&mut e, "i", "background-color"), AUDIT_FORMS_GREEN);
+    }
+
+    /// (45) `:focus` paints: the clicked input's box shows the green background. Chromium: green pixels. (SR1261, AETHERTEXTCHANGEFOCUSSYNC, made click / keyboard / script focus one road; pinned on the merged tree.)
+    #[test]
+    fn audit_forms_pseudo_focus_paints() {
+        let mut e = audit_js_page("<style>#i:focus { background: rgb(0, 200, 0) }</style>", r#"<input id="i">"#, "");
+        click_id(&mut e, "i");
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "i", |p| p == (0, 200, 0)) > 50, "focused field paints green");
+    }
+
+    /// (45) `:disabled` matches a disabled input. Chromium: green.
+    #[test]
+    fn audit_forms_pseudo_disabled() {
+        let mut e = audit_js_page("<style>#i:disabled { background-color: rgb(0, 128, 0) }</style>", r#"<input id="i" disabled>"#, "");
+        assert_eq!(audit_css_cs(&mut e, "i", "background-color"), AUDIT_FORMS_GREEN);
+    }
+
+    /// (45) KNOWN DEFECT: `:checked` on a checkbox the user clicked (attribute absent). Browser: rgb(0, 128, 0). Today:
+    /// rgba(0, 0, 0, 0). Cause: css_core's `html_state` `S::Checked` (unaos/libs/web/css_core/src/matching.rs:110-113) reads the
+    /// `checked` ATTRIBUTE, never the dirty checkedness a click sets (the realm's `page.checked`, js/html.rs:962). Owed
+    /// AETHER-CSS-CHECKED-DIRTY.
+    #[test]
+    fn audit_forms_pseudo_checked_after_click_known_defect() {
+        let mut e = audit_js_page("<style>#c:checked { background-color: rgb(0, 128, 0) }</style>", r#"<input type="checkbox" id="c">"#, "");
+        click_id(&mut e, "c");
+        assert_eq!(audit_css_cs(&mut e, "c", "background-color"), "rgba(0, 0, 0, 0)", "today: no match (browser: green)");
+    }
+
+    /// (45) `:required` matches a required input. Chromium: green.
+    #[test]
+    fn audit_forms_pseudo_required() {
+        let mut e = audit_js_page("<style>#i:required { background-color: rgb(0, 128, 0) }</style>", r#"<input id="i" required>"#, "");
+        assert_eq!(audit_css_cs(&mut e, "i", "background-color"), AUDIT_FORMS_GREEN);
+    }
+
+    /// (45) `:read-only` matches a readonly input and a plain div, not an editable input. Chromium: "true,true,false".
+    #[test]
+    fn audit_forms_pseudo_read_only() {
+        let mut e = audit_js_page("", r#"<input id="a" readonly><div id="b">x</div><input id="c">"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).matches(':read-only'); }).join(',')"), "true,true,false");
+    }
+
+    /// (45) KNOWN DEFECT: `:default` on the form's default button. Browser: "true,false,true". Today: "false,false,true". Cause:
+    /// css_core's `html_state` `S::Default` (unaos/libs/web/css_core/src/matching.rs:114-117) has only the checkbox / radio /
+    /// option arms, no default-button arm. Owed AETHER-CSS-DEFAULT-BUTTON.
+    #[test]
+    fn audit_forms_pseudo_default_known_defect() {
+        let mut e = audit_js_page("", r#"<form><button id="a">A</button><button id="b">B</button><input type="checkbox" id="c" checked></form>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c'].map(function (k) { return document.getElementById(k).matches(':default'); }).join(',')"), "false,false,true", "today: no button arm (browser: true,false,true)");
+    }
+
+    /// (45) KNOWN DEFECT: `:indeterminate` on a script-indeterminate checkbox and an unchecked radio group. Browser: "true,true".
+    /// Today: "false,false". Cause: css_core's `html_state` (unaos/libs/web/css_core/src/matching.rs:102-132) has no
+    /// `S::Indeterminate` arm (the `_ => false` fallback). Owed AETHER-CSS-INDETERMINATE.
+    #[test]
+    fn audit_forms_pseudo_indeterminate_known_defect() {
+        let mut e = audit_js_page("", r#"<input type="checkbox" id="c"><input type="radio" name="r" id="r">"#, "document.getElementById('c').indeterminate = true");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('c').matches(':indeterminate') + ',' + document.getElementById('r').matches(':indeterminate')"), "false,false", "today: no arm (browser: true,true)");
+    }
+
+    /// (45) `:placeholder-shown` is in flight (SR1263) and not probed; `:optional` matches a non-required input. Chromium: "true,false".
+    #[test]
+    fn audit_forms_pseudo_optional() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" required>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').matches(':optional') + ',' + document.getElementById('b').matches(':optional')"), "true,false");
+    }
+
+    /// (45) `:enabled` matches an enabled input, not a disabled one. Chromium: "true,false".
+    #[test]
+    fn audit_forms_pseudo_enabled() {
+        let mut e = audit_js_page("", r#"<input id="a"><input id="b" disabled>"#, "");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').matches(':enabled') + ',' + document.getElementById('b').matches(':enabled')"), "true,false");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
