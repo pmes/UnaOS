@@ -11149,3 +11149,158 @@ mod striadragshownsource_tests {
         assert_eq!(c.replays, 1, "a Move drag's key holds no source");
     }
 }
+// ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles under the pointer (named tail block) ----
+// NLE-CROP-DRAG-HANDLES: before a press, the pointer standing where a press would begin a crop drag shows what that press
+// would grab. The hover IS the press rule ([`CropDrag::hover`] is [`CropDrag::begin`] at the pointer: an edge, a corner, or
+// a cropped rect's inside, SR9032's move); [`paint_crop_hover`] paints the clip's crop rect through [`paint_crop_drag`]'s
+// one outline (at rest the deltas are 0, so `rect` is the clip's own crop over the picture `q`) and that grab's handle
+// ([`CropDrag::handle_rect`], an [`XFORM_HANDLE`] px square) in [`SELECT`]. No hover paints nothing: every golden keeps
+// its bytes. The kernel Player has no crop drag at all, so it shows no handles either.
+
+impl CropDrag {
+    /// STRIACROPDRAGHANDLES (SR9984): the crop drag a press at the pointer `(x, y)` would begin ([`CropDrag::begin`]), shown
+    /// before the press; `None` where a press begins none.
+    pub fn hover(st: &EditorState, l: Layout, sw: u32, sh: u32, x: f64, y: f64) -> Option<CropDrag> {
+        CropDrag::begin(st, l, sw, sh, x, y)
+    }
+    /// STRIACROPDRAGHANDLES (SR9984): the grab's [`XFORM_HANDLE`] px square on [`CropDrag::rect`], centred on the grabbed
+    /// edge's middle (left 1, top 2, right 4, bottom 8), a corner on its pixel, a move (15) on the rect's centre:
+    /// `(x0, y0, x1, y1)` canvas px.
+    pub fn handle_rect(&self) -> (i64, i64, i64, i64) {
+        let (x0, y0, x1, y1) = self.rect();
+        let on = |b: u8| self.sides & b != 0 && self.sides != 15;
+        let cx = if on(1) { x0 } else if on(4) { x1 - 1 } else { (x0 + x1) / 2 };
+        let cy = if on(2) { y0 } else if on(8) { y1 - 1 } else { (y0 + y1) / 2 };
+        let h = XFORM_HANDLE / 2;
+        (cx - h, cy - h, cx - h + XFORM_HANDLE, cy - h + XFORM_HANDLE)
+    }
+}
+
+/// STRIACROPDRAGHANDLES (SR9984): the hovered crop grab `d`: the crop rect ([`paint_crop_drag`]'s outline) and its handle
+/// square ([`CropDrag::handle_rect`]) in [`SELECT`]; `None` or a canvas of another size comes back untouched.
+pub fn paint_crop_hover(px: Vec<u8>, l: Layout, order: Order, d: Option<&CropDrag>) -> Vec<u8> {
+    let Some(d) = d else { return px };
+    if px.len() != l.w as usize * l.h as usize * 4 {
+        return px;
+    }
+    let mut c = Canvas { w: l.w, h: l.h, order, px: paint_crop_drag(px, l, order, Some(d)) };
+    let (x0, y0, x1, y1) = d.handle_rect();
+    c.rect(x0, y0, x1, y1, SELECT);
+    c.px
+}
+
+#[cfg(test)]
+mod striacropdraghandles_tests {
+    use super::*;
+    use crate::{Clip, Crop, Timeline};
+
+    /// SR960's fixture: V1 A 0..20 selected, playhead 5; the band 320 x 90 over a 160 x 90 still: `q` 160 x 90 at (80, 0).
+    fn fixture() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.playhead = 5;
+        let l = Layout::of_role(Role::Preview, 320, 90, &st);
+        (st, l)
+    }
+
+    fn at(px: &[u8], x: usize, y: usize) -> &[u8] {
+        &px[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4]
+    }
+
+    #[test]
+    fn striacropdraghandles_hover_is_the_press_rule() {
+        let (st, l) = fixture();
+        assert_eq!(CropDrag::hover(&st, l, 160, 90, 80.0, 45.0), CropDrag::begin(&st, l, 160, 90, 80.0, 45.0));
+        assert_eq!(CropDrag::hover(&st, l, 160, 90, 80.0, 45.0).map(|d| (d.sides, d.handle_rect())), Some((1, (78, 43, 83, 48))));
+        assert_eq!(CropDrag::hover(&st, l, 160, 90, 238.0, 88.0).map(|d| (d.sides, d.handle_rect())), Some((12, (237, 87, 242, 92))));
+        assert!(CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).is_none(), "the uncropped picture's middle grabs nothing");
+    }
+
+    #[test]
+    fn striacropdraghandles_paint_none_untouched_and_the_handle() {
+        let (st, l) = fixture();
+        let px = alloc::vec![0u8; 320 * 90 * 4];
+        assert_eq!(paint_crop_hover(px.clone(), l, Order::Rgba, None), px, "no hover: byte-identical");
+        let d = CropDrag::hover(&st, l, 160, 90, 80.0, 45.0).unwrap();
+        let out = paint_crop_hover(px.clone(), l, Order::Rgba, Some(&d));
+        assert_eq!(at(&out, 80, 45), &SELECT, "the left edge's handle");
+        assert_eq!(at(&out, 150, 0), &CROP_BADGE, "the crop rect's outline");
+        assert_eq!(at(&out, 150, 45), &[0u8; 4], "inside untouched");
+    }
+
+    #[test]
+    fn striacropdraghandles_cropped_inside_is_the_move_grip() {
+        let (mut st, l) = fixture();
+        st.timeline = st.timeline.set_crop(0, 0, Crop { l: 100, t: 100, r: 100, b: 100 }).unwrap();
+        let d = CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).expect("inside the crop rect: a move");
+        assert_eq!((d.sides, d.rect(), d.handle_rect()), (15, (96, 9, 224, 81), (158, 43, 163, 48)));
+        let out = paint_crop_hover(alloc::vec![0u8; 320 * 90 * 4], l, Order::Rgba, Some(&d));
+        assert_eq!(at(&out, 160, 45), &SELECT, "the centre grip");
+        assert_eq!(at(&out, 96, 20), &CROP_BADGE, "the cropped rect's left side");
+    }
+}
+// ---- STRIACROPHOVERCURSOR (LEDGER SR9971): the crop grab's pointer cursor (named tail block) ----
+// NLE-CROP-HOVER-CURSOR: the cursor a crop drag (live, or the press rule's at the pointer: [`CropDrag::begin`]) asks for, as
+// the css-ui-4 keyword bandy's `BrowserCursorChanged` carries (the same shape as [`XformDrag::cursor`]): a left / right
+// edge `ew-resize`, a top / bottom edge `ns-resize`, the top-left / bottom-right corner `nwse-resize`, the top-right /
+// bottom-left corner `nesw-resize`, a cropped rect's inside (SR9032's move, sides 15) `move`.
+
+impl CropDrag {
+    /// STRIACROPHOVERCURSOR (SR9971): the pointer cursor keyword for this crop drag's grab.
+    pub fn cursor(&self) -> &'static str {
+        match self.sides {
+            1 | 4 => "ew-resize",
+            2 | 8 => "ns-resize",
+            3 | 12 => "nwse-resize",
+            6 | 9 => "nesw-resize",
+            15 => "move",
+            _ => "default",
+        }
+    }
+}
+
+#[cfg(test)]
+mod striacrophovercursor_tests {
+    use super::*;
+    use crate::{Clip, Crop, Timeline};
+
+    /// SR960's fixture: V1 A 0..20 selected, playhead 5; the band 320 x 90 over a 160 x 90 still: `q` 160 x 90 at (80, 0).
+    fn fixture() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.playhead = 5;
+        let l = Layout::of_role(Role::Preview, 320, 90, &st);
+        (st, l)
+    }
+
+    #[test]
+    fn striacrophovercursor_edges_and_corners() {
+        let (st, l) = fixture();
+        let at = |x: f64, y: f64| CropDrag::hover(&st, l, 160, 90, x, y).map(|d| (d.sides, d.cursor()));
+        assert_eq!(at(80.0, 45.0), Some((1, "ew-resize")), "the left edge");
+        assert_eq!(at(239.0, 45.0), Some((4, "ew-resize")), "the right edge");
+        assert_eq!(at(160.0, 0.0), Some((2, "ns-resize")), "the top edge");
+        assert_eq!(at(160.0, 89.0), Some((8, "ns-resize")), "the bottom edge");
+        assert_eq!(at(80.0, 0.0), Some((3, "nwse-resize")), "the top-left corner");
+        assert_eq!(at(238.0, 88.0), Some((12, "nwse-resize")), "the bottom-right corner");
+        assert_eq!(at(239.0, 0.0), Some((6, "nesw-resize")), "the top-right corner");
+        assert_eq!(at(80.0, 89.0), Some((9, "nesw-resize")), "the bottom-left corner");
+        assert_eq!(at(160.0, 45.0), None, "the uncropped picture's middle grabs nothing");
+    }
+
+    #[test]
+    fn striacrophovercursor_cropped_inside_moves() {
+        let (mut st, l) = fixture();
+        st.timeline = st.timeline.set_crop(0, 0, Crop { l: 100, t: 100, r: 100, b: 100 }).unwrap();
+        let d = CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).expect("inside the crop rect: a move");
+        assert_eq!((d.sides, d.cursor()), (15, "move"));
+    }
+}

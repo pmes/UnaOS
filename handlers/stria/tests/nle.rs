@@ -17120,7 +17120,7 @@ fn striaexportreorderkey_drop_sits_before_help() {
 // ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor on the bus (named tail block) ----
 
 /// The cursor keyword follows the press rule at the pointer: nothing to fire at rest; onto the top-left handle
-/// `nwse-resize` (once), the top-right `nesw-resize`, the body `move` (a press and a drag there keep it), off the rect
+/// `nwse-resize` (once), the top-right `ew-resize` (inside the picture's right-edge crop grab: SR9971), the body `move` (a press and a drag there keep it), off the rect
 /// `default`; on a split face the preview Surface's pointer names the handle and a tracks-Surface move resets `default`;
 /// nothing is edited.
 #[test]
@@ -17148,7 +17148,7 @@ fn striaxformalignmore_cursor_follows_the_handle() {
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the top-left handle");
     assert_eq!(cur(face.cursor_changed()), None, "fired once");
     face.on(&SMessage::BrowserMouseMove(x1 as f64, y0 as f64, 0));
-    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nesw-resize"), "the top-right handle");
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the top-right handle sits in the crop grab of the picture's right edge (the press order, SR9971)");
     let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
     face.on(&SMessage::BrowserMouseMove(cx, cy, 0));
     assert_eq!(cur(face.cursor_changed()).as_deref(), Some("move"), "the body");
@@ -28958,4 +28958,83 @@ fn striadragpreviewsource_face_source_change_rebuilds_picture() {
     face.paint_role(Role::Whole);
     assert_eq!(face.preview_views(), 3, "an unchanged source is a hit");
     println!("striadragpreviewsource: a source change mid-drag = 1 view, the picture A's drop");
+}
+
+// ---- STRIACROPDRAGHANDLES (LEDGER SR9984): the crop handles drawn before a press (named tail block) ----
+
+/// STRIACROPDRAGHANDLES (SR9984): on one Surface a bare move onto the preview picture's left edge repaints and the face
+/// paints the grab's handle there in SELECT; a move to the uncropped picture's middle repaints it away; a further middle
+/// move asks no repaint; the hover edits nothing.
+#[test]
+fn striacropdraghandles_face_hover_repaints() {
+    let (mut face, (qx, _, qw, _), ym) = striacropmore_face();
+    let plain = face.paint();
+    let w = face.layout().w as usize;
+    let o = (ym as usize * w + qx as usize) * 4;
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx, ym, 0)), "onto the left edge: repaint");
+    assert_eq!(&face.paint()[o..o + 4], &timeline_core::view::SELECT, "the left edge's handle");
+    assert!(face.crop_dragging().is_none(), "no press, no drag");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx + qw / 2.0, ym, 0)), "off the edge: repaint");
+    assert_eq!(&face.paint()[o..o + 4], &plain[o..o + 4], "the handle gone");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(qx + qw / 2.0 + 1.0, ym, 0)), "a middle move: nothing to repaint");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, depth, false), "hover edits nothing");
+    println!("striacropdraghandles: left-edge hover lit at ({qx}, {ym}), gone in the middle");
+}
+
+/// STRIACROPDRAGHANDLES (SR9984): split, a preview-Surface move onto the picture's left edge repaints and the preview
+/// Surface paints the handle; a tracks-Surface move unlights it with a repaint.
+#[test]
+fn striacropdraghandles_split_preview_hover() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1);
+    face.state.select(0, 0).unwrap();
+    let _ = face.frames();
+    let s = face.still().expect("a preview still").clone();
+    let l = face.layout_for(stria::nle_face::Role::Preview);
+    let q = SizePolicy::Letterbox.place(s.width as usize, s.height as usize, l.w as usize, l.preview_h as usize).dst;
+    let (qx, ym) = (q.x as f64, (q.y + q.h / 2) as f64);
+    let o = ((q.y + q.h / 2) * l.w as usize + q.x) * 4;
+    let plain = face.paint_role(stria::nle_face::Role::Preview);
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(qx, ym, 0)), "onto the preview picture's left edge: repaint");
+    assert_eq!(&face.paint_role(stria::nle_face::Role::Preview)[o..o + 4], &timeline_core::view::SELECT);
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(5.0, 100.0, 1)), "a tracks-Surface move unlights it");
+    assert_eq!(&face.paint_role(stria::nle_face::Role::Preview)[o..o + 4], &plain[o..o + 4]);
+    assert_eq!(face.state.undo_depth(), 0);
+}
+// ---- STRIACROPHOVERCURSOR (LEDGER SR9971): the crop grab's cursor on the bus (named tail block) ----
+
+/// STRIACROPHOVERCURSOR (SR9971): on one Surface the cursor names the crop grab a press at the pointer would take: the
+/// picture's left edge `ew-resize` (once), its top edge `ns-resize`, the top-left corner `nwse-resize`, the top-right
+/// corner `nesw-resize`; a press on the left edge begins the crop drag and a move to the middle keeps `ew-resize`;
+/// Escape drops it; nothing is edited.
+#[test]
+fn striacrophovercursor_face_cursor_names_the_crop_grab() {
+    use bandy::SMessage;
+    let cur = |m: Option<SMessage>| match m {
+        Some(SMessage::BrowserCursorChanged(k)) => Some(k),
+        None => None,
+        Some(other) => panic!("not a cursor: {other:?}"),
+    };
+    let (mut face, (qx, qy, qw, _), ym) = striacropmore_face();
+    let (tl, depth) = (face.state.timeline.clone(), face.state.undo_depth());
+    face.on(&SMessage::BrowserMouseMove(qx, ym, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"), "the left edge");
+    assert_eq!(cur(face.cursor_changed()), None, "fired once");
+    face.on(&SMessage::BrowserMouseMove(qx + qw / 2.0, qy, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ns-resize"), "the top edge");
+    face.on(&SMessage::BrowserMouseMove(qx, qy, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nwse-resize"), "the top-left corner");
+    face.on(&SMessage::BrowserMouseMove(qx + qw - 1.0, qy, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("nesw-resize"), "the top-right corner");
+    face.on(&SMessage::BrowserMouseMove(qx, ym, 0));
+    assert_eq!(cur(face.cursor_changed()).as_deref(), Some("ew-resize"));
+    assert!(face.on(&SMessage::BrowserButton { down: true, x: qx, y: ym, mods: 0, surface: 0 }));
+    assert_eq!(face.crop_dragging().map(|d| d.sides), Some(1), "a press on the left edge begins the crop drag");
+    face.on(&SMessage::BrowserMouseMove(qx + qw / 2.0, ym, 0));
+    assert_eq!(cur(face.cursor_changed()), None, "the live crop drag keeps `ew-resize`");
+    assert!(face.on(&SMessage::BrowserKey("Escape".into())));
+    assert!(face.crop_dragging().is_none());
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, depth), "the cursor edits nothing");
+    println!("striacrophovercursor: the left edge at ({qx}, {ym}) names ew-resize, held through the drag");
 }
