@@ -5799,7 +5799,7 @@ fn track_word(tl: &Timeline, ti: usize) -> String {
 impl Face {
     /// The `close-gaps` word with its note; `None` for any other word.
     fn gaps_note_verb(&mut self, v: &str) -> Option<bool> {
-        if let Some(r) = self.gaps_three_note_verb(v) { return Some(r); } if let Some(r) = self.gaps_more_note_verb(v) { return Some(r); } if let Some(r) = self.gaps_all_note_verb(v) { return Some(r); } if v != "close-gaps" { // STRIAGAPSALLTRACKS (SR929): `close-gaps all` and its note (file tail); STRIAGAPSMORE (SR969): `close-all` and `close-gaps sync` (file tail); STRIAGAPSTHREE (SR9028): `close-sync` and `close-gaps keep` (file tail)
+        if let Some(r) = self.gaps_keep_all_note_verb(v) { return Some(r); } if let Some(r) = self.gaps_three_note_verb(v) { return Some(r); } if let Some(r) = self.gaps_more_note_verb(v) { return Some(r); } if let Some(r) = self.gaps_all_note_verb(v) { return Some(r); } if v != "close-gaps" { // STRIAGAPSALLTRACKS (SR929): `close-gaps all` and its note (file tail); STRIAGAPSMORE (SR969): `close-all` and `close-gaps sync` (file tail); STRIAGAPSTHREE (SR9028): `close-sync` and `close-gaps keep` (file tail); STRIAGAPSKEEPALL (SR9829): `close-gaps keep all` / `close-gaps keep sync` and their notes (file tail)
             return None;
         }
         let track = self.state.selection.map(|(t, _)| t);
@@ -20108,6 +20108,53 @@ impl Face {
                 self.note = Some(format!("{v}: {} selected on {}", track_info_count(self.state.set.len(), "clip"), track_info_count(ts.len(), "track")));
             }
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIAGAPSKEEPALL (LEDGER SR9829): the `close-gaps keep all` / `close-gaps keep sync` message row (named tail block) ----
+// Both words ride timeline_core's ONE verb dispatch (one commit). SR9028's note rule: `close-gaps keep all: closed 1 gap,
+// kept 1 gap` stands on the face note only when a faded gap stayed open (gaps counted by `gap_count_all`, the sync form by
+// `sync_gaps`). A refusal is on last_error: `close-gaps keep all: A1: <why>` names the refusing track (`track_name`, the op
+// asked again), `close-gaps keep sync: <why>`. Any other `close-gaps keep <x>` refuses naming every form (`GAPS_KEEP_FORMS`).
+/// STRIAGAPSKEEPALL: every `close-gaps keep` form, the usage refusal's one list.
+const GAPS_KEEP_FORMS: &str = "close-gaps keep, close-gaps keep all or close-gaps keep sync";
+impl Face {
+    /// The `close-gaps keep all` / `close-gaps keep sync` words with their notes, and the usage refusal for any other
+    /// `close-gaps keep <x>`; `None` for any other word (bare `close-gaps keep` is SR9028's).
+    fn gaps_keep_all_note_verb(&mut self, v: &str) -> Option<bool> {
+        let w: Vec<&str> = v.split_ascii_whitespace().collect();
+        let sync = match w.as_slice() {
+            ["close-gaps", "keep", "all"] => false,
+            ["close-gaps", "keep", "sync"] => true,
+            ["close-gaps", "keep", _, ..] => {
+                self.last_error = Some(format!("close-gaps keep: say {GAPS_KEEP_FORMS}"));
+                return Some(true);
+            }
+            _ => return None,
+        };
+        let word = if sync { "close-gaps keep sync" } else { "close-gaps keep all" };
+        let gaps = |tl: &Timeline| if sync { tl.sync_gaps().len() } else { tl.gap_count_all() };
+        let before = gaps(&self.state.timeline);
+        match self.state.verb(word) {
+            Some(Err(e)) => {
+                let tl = &self.state.timeline;
+                let name = match (sync, tl.close_gaps_keep_all()) {
+                    (false, Err((t, _))) => tl.track_name(t).map_or(String::new(), |n| format!("{n}: ")),
+                    _ => String::new(),
+                };
+                self.last_error = Some(format!("{word}: {name}{e}"));
+            }
+            Some(Ok(())) => {
+                let kept = gaps(&self.state.timeline);
+                if kept > 0 {
+                    let s = |n: usize| if n == 1 { "" } else { "s" };
+                    let closed = before.saturating_sub(kept);
+                    self.note = Some(format!("{word}: closed {closed} gap{}, kept {kept} gap{}", s(closed), s(kept)));
+                }
+            }
+            None => return Some(false),
         }
         Some(true)
     }
