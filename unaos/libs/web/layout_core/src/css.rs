@@ -2361,8 +2361,8 @@ pub fn resolve_vars<H: Host>(value: &str, depth: u8) -> String {
 pub fn extract_css_url(value: &str) -> Option<String> {
     let start = value.find("url(")?;
     let rest = &value[start + 4..];
-    let end = rest.find(')')?;
-    let inner = rest[..end].trim().trim_matches(|c| c == '"' || c == '\'').trim();
+    let end = css_url_end(rest)?;
+    let inner = css_url_unescape(&rest[..end]);
     if inner.is_empty() {
         return None;
     }
@@ -2378,7 +2378,7 @@ pub fn strip_css_urls(value: &str) -> String {
     while let Some(start) = rest.find("url(") {
         out.push_str(&rest[..start]);
         out.push(' ');
-        match rest[start + 4..].find(')') {
+        match css_url_end(&rest[start + 4..]) {
             Some(end) => rest = &rest[start + 4 + end + 1..],
             None => return out,
         }
@@ -5481,7 +5481,7 @@ fn cursor_urls(value: &str) -> Option<Vec<(String, f32, f32)>> {
     items[..items.len().saturating_sub(1)]
         .iter()
         .map(|it| {
-            let e = it.find(')').filter(|_| it.len() >= 4 && it[..4].eq_ignore_ascii_case("url("))?;
+            let e = 4 + css_url_end(it.get(4..).filter(|_| it.len() >= 4 && it[..4].eq_ignore_ascii_case("url("))?)?;
             let n = it[e + 1..].split_whitespace().map(|t| t.parse::<f32>().ok()).collect::<Option<Vec<f32>>>()?;
             let (x, y) = match n[..] { [] => (0.0, 0.0), [x, y] => (x, y), _ => return None };
             Some((extract_css_url(&it[..=e])?, x, y))
@@ -5767,4 +5767,66 @@ fn merge_grid<H: Host>(dst: &mut SpecifiedStyle<H>, src: &SpecifiedStyle<H>) {
     for i in 0..4 {
         if s.lines[i].is_some() { d.lines[i] = s.lines[i].clone(); }
     }
+}
+
+// ---- AETHERSMALLFIXESTHREE (LEDGER SR1290): url() honours CSS string syntax (named tail block) ----
+
+/// AETHERSMALLFIXESTHREE (SR1290): css-syntax-3 §4.3.5 / §4.3.6: the byte index of the `)` that closes a `url(` whose body
+/// is `rest`: a quote opens a string that ends only at its matching unescaped quote (parentheses and commas inside it are
+/// literal), and a backslash escapes the next char in either form; None when the url is unclosed.
+fn css_url_end(rest: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut it = rest.char_indices();
+    while let Some((i, c)) = it.next() {
+        match (quote, c) {
+            (_, '\\') => {
+                it.next();
+            }
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, ')') => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// AETHERSMALLFIXESTHREE (SR1290): a url body (between `url(` and its `)`) as the url, unescaped ONCE (css_core re-serializes
+/// every url as a `"`-string escaping `"` and `\`): whitespace trimmed, a quoted body's quotes dropped, css-syntax-3 §4.3.7
+/// escapes processed: `\` + 1-6 hex digits + one optional whitespace is that code point (0, a surrogate or past U+10FFFF is
+/// U+FFFD), `\` + newline is nothing, `\` + any other char is that char.
+fn css_url_unescape(body: &str) -> String {
+    let b = body.trim();
+    let (b, q) = match b.chars().next() {
+        Some(c @ ('"' | '\'')) => (&b[1..], Some(c)),
+        _ => (b, None),
+    };
+    let mut out = String::with_capacity(b.len());
+    let mut it = b.chars().peekable();
+    while let Some(c) = it.next() {
+        if Some(c) == q {
+            break;
+        }
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let mut hex = String::new();
+        while hex.len() < 6 && it.peek().is_some_and(|h| h.is_ascii_hexdigit()) {
+            hex.extend(it.next());
+        }
+        if hex.is_empty() {
+            match it.next() {
+                Some('\n') | None => {}
+                Some(e) => out.push(e),
+            }
+            continue;
+        }
+        if it.peek().is_some_and(|w| w.is_ascii_whitespace()) {
+            it.next();
+        }
+        out.push(u32::from_str_radix(&hex, 16).ok().filter(|&n| n != 0).and_then(char::from_u32).unwrap_or('\u{FFFD}'));
+    }
+    out.trim().to_string()
 }

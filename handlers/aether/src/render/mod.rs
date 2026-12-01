@@ -699,8 +699,8 @@ fn draw_decorations(
         for (a, b, y, h) in deco_rects(deco.style, x0, x1, underline_top(face, size, &deco, baseline, &m, t), t) { hline(a, b, y, h); }
     }
     if deco.line_through {
-        for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - m.line_through_offset, t) { hline(a, b, y, h); }
-    } if deco.overline { for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - m.overline_offset, t) { hline(a, b, y, h); } }
+        for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - deco.thickness.map_or(m.line_through_offset, |t| -(-(m.overline_offset / 3.0) - t / 2.0 + 0.5).floor()), t) { hline(a, b, y, h); }
+    } if deco.overline { for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - m.overline_offset - t, t) { hline(a, b, y, h); } }
 }
 
 /// How one background (or mask) layer maps onto a box: the painted image
@@ -4743,10 +4743,10 @@ fn wavy_path(x0: f32, x1: f32, y: f32, t: f32) -> Vec<(f32, f32, f32, f32)> {
 /// `baseline`, used thickness `t`. The base is `text-underline-position`: `under` (2) sits below the face's descent
 /// (`fonts::line_metrics`, whole px) by `t`, clear of g / j / p / y; auto and from-font (the face's post table is not
 /// consulted, as `fonts::decoration_metrics` documents: AETHER-CSS-TEXT-UNDERLINE-POSITION-FROM-FONT owed) are the auto
-/// gap `m.underline_offset`. `text-underline-offset` adds its length to that base (Blink's additive form, recalled:
+/// gap `m.underline_offset`. A set `text-underline-offset` replaces the auto gap and counts from the baseline (SR1290, measured in Chromium 158; was recalled:
 /// AETHER-CSS-TEXT-UNDERLINE-GEOMETRY-MEASURE owed); auto adds nothing.
 fn underline_top(face: &Font, size: f32, deco: &Deco, baseline: f32, m: &crate::fonts::DecoMetrics, t: f32) -> f32 {
-    let base = if deco.ul_pos == 2 { baseline + crate::fonts::line_metrics(face, size).1 + t } else { baseline + m.underline_offset };
+    let base = if deco.ul_pos == 2 { baseline + crate::fonts::line_metrics(face, size).1 + t } else if deco.ul_offset.is_some() { baseline } else { baseline + deco.thickness.map_or(m.underline_offset, |t| (t / 2.0).ceil().max(1.0)) }; // SR1290: Chromium 158: a set offset is from the baseline; an explicit thickness sets the auto gap
     base + deco.ul_offset.unwrap_or(0.0)
 }
 
