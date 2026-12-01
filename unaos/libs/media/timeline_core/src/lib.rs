@@ -5138,7 +5138,7 @@ mod striachaptersmp4_tests {
 // the LAST source tick and `end() - 1` a tick >= `src_in` (`len` is the ceiling). `len` is unchanged. The schedule needs no
 // arm: its continuity (`src_at(t + 1)`) holds on a descending clip, so a reversed clip seeks once and its run continues
 // backwards (the host's `vid_back` / `take_reversed` serve that). What a reversed clip does not support yet is refused
-// `Rate` by name (since SR9094 / SR9152 lifted; an off-grid cut or follow is `OffGrid` since SR9848) (NLE-REVERSE-EDIT / NLE-REVERSE-HANDLE owed): a cut through it (`cut_clean`: `split`, `place`), a
+// `Rate` by name (since SR9094 / SR9152 lifted; an off-grid cut or follow is `OffGrid` since SR9848) (NLE-REVERSE-EDIT BUILT by SR9094, NLE-REVERSE-HANDLE BUILT by SR9130): a cut through it (`cut_clean`: `split`, `place`), a
 // slide's butted follow (`slide_follows_rated`), and the editor's trims (`EditorState::trim` / `ripple_trim`). Its outgoing
 // handle runs below `src_in` at its rate (`Clip::handle_at`: STRIAREVERSEHANDLE SR9130 at 1x, STRIAREVERSERATE SR9152 at
 // any rate), so no handle is refused for being reversed.
@@ -5373,8 +5373,8 @@ mod striachaptersmkv_tests {
 // it. A trim moves one source edge and the timeline edge that SHOWS it (`trimmed_at`): forward `trim_in` keeps the end and
 // `trim_out` the start, as before; reversed, the anchors flip, so every untouched tick keeps its frame. `moved_cut` keys a
 // cut on the source tick it sees (`head_edge` / `tail_edge`). The editor names the TIMELINE edge on a reversed selection
-// (editor.rs tail `timeline_edge`). Still refused by name: a reversed OUTGOING of a handle (`validate_reverse`,
-// NLE-REVERSE-HANDLE owed), a cut or follow off a rated clip's frame grid (`OffGrid` since SR9848).
+// (editor.rs tail `timeline_edge`). Still refused by name: a cut or follow off a rated clip's frame grid (`OffGrid` since SR9848); a reversed
+// outgoing of a handle is not refused (NLE-REVERSE-HANDLE BUILT by SR9130; `validate_reverse` gone since SR9152).
 
 /// STRIAREVERSEEDIT: clip `c` cut at timeline tick `at` (head keeps `at`, the tail starts at `at`), either direction; `at`
 /// may lie past an edge (a slide's follow). `k = floor((at - c.at) * rate)` source ticks go to the head: forward the head
@@ -5603,9 +5603,10 @@ impl Clip {
 // list segment at a negative `media_rate` lays the window its magnitude would, played backwards (`lay_edit_list`).
 
 impl Clip {
-    /// STRIAREVERSEHANDLE: how many handle (timeline) ticks `k` keep `handle_at(k)` inside `0..duration`: at 1x
+    // STRIAREVERSEHANDLE: how many handle (timeline) ticks `k` keep `handle_at(k)` inside `0..duration` is `Clip::handle_room`: at 1x
+    // `duration - src_out` forward, `src_in` reversed.
     /// STRIAREVERSEHANDLE: the source tick of handle tick `k` (0 = the first tick past the clip's end): at 1x `src_out + k`
-    /// `duration - src_out` forward, `src_in - 1 - k` reversed; STRIAREVERSERATE (SR9152): the clip's own `src_at` continued, at its rate; STRIAREVERSERATE (SR9152): at the clip's rate.
+    /// forward, `src_in - 1 - k` reversed; STRIAREVERSERATE (SR9152): the clip's own `src_at` continued, at its rate.
     pub fn handle_at(&self, k: i64) -> i64 {
         self.src_at(self.end() + k) // STRIAREVERSERATE (SR9152): one rule, both directions, any rate
     }
