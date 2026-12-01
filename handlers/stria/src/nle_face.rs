@@ -6994,6 +6994,10 @@ impl Face {
                 }
                 Some(true)
             }
+            SMessage::BrowserKey(k) if matches!(k.as_str(), "Return" | "KP_Enter") || (k.split('+').any(|m| matches!(m, "Ctrl" | "Alt" | "Meta" | "Super")) && !k.rsplit('+').next().is_some_and(|last| ["Shift_", "Control_", "Alt_", "Meta_", "Super_"].iter().any(|p| last.starts_with(p)))) => { // STRIAREPAIRFACE ruling 3 (SR10219, port of fce2cb34e + a8656453a): Enter and a chord (Ctrl / Alt / Meta / Super with a non-modifier key; Shift alone types a printable, a bare modifier is no key: SR744's pins) dismiss the help, unapplied (Escape and `?` through Face::key, as before); SR941 owns the keys while the help shows
+                self.help = false;
+                Some(true)
+            }
             SMessage::BrowserText(t) if t.as_str() != "?" && t.chars().count() == 1 && t.chars().all(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c)) => {
                 let q = format!("{}{}", self.help_query.as_deref().unwrap_or(""), t);
                 if help_matching_in(self.keys(), &q).is_empty() {
