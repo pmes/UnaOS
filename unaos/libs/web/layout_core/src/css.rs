@@ -457,7 +457,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             if !matches!(value, "inherit" | "initial" | "unset" | "revert") {
                 style.paint.list_item = Some(value == "list-item");
             }
-            apply_display(value, style);
+            apply_display(value, style); line_clamp_block(Some(value), style);
         }
         // css-lists-3 §3: the marker style (inherited); `list-style` takes
         // its type keyword (position/image parts are not painted).
@@ -1805,6 +1805,8 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
                 None => H::record_css(&format!("cursor-value:{}", clip(value))),
             }
         }
+        "text-overflow" => match value { "clip" | "initial" | "unset" => style.paint.text_overflow = Some(0), "ellipsis" => style.paint.text_overflow = Some(1), v if is_neutral_keyword(v) => {} v => H::record_css(&format!("text-overflow-value:{}", clip(v))) }, // AETHERTEXTELLIPSISCLAMP (SR1267)
+        "line-clamp" | "-webkit-line-clamp" => line_clamp_arm::<H>(value, style), // AETHERTEXTELLIPSISCLAMP (SR1267)
         // Vendor-prefixed spellings of properties this engine implements
         // with the SAME value grammar. Only these are aliased: the old
         // `-webkit-box-*` flexbox properties (box-flex/box-align/box-pack)
@@ -2464,7 +2466,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         writing_mode, text_orientation, container_type, contain_size,
         scrollbar_gutter, scroll_smooth, snap_type, snap_align, snap_stop, scroll_padding, col_span,
         deco_clone, text_combine, scroll_margin, container_scroll,
-        outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme,
+        outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme, text_overflow, line_clamp,
     );
     clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
     if let Some(src_list) = &src.font_rel {
@@ -4021,7 +4023,7 @@ pub const ALL_LONGHANDS: &[&str] = &[
     // SR1038 / SR1045 folds: text-decoration-style / -thickness, text-underline-offset / -position (the arms landed with their folds).
     "text-decoration-style", "text-decoration-thickness", "text-underline-offset", "text-underline-position",
     "caret-color", // SR1040 fold
-    "color-scheme", // SR1031 fold: the color-scheme arm (inherited; `all` resets it)
+    "color-scheme", "text-overflow", "line-clamp", // SR1031 fold: the color-scheme arm (inherited; `all` resets it)
 ];
 
 /// AETHERCSSWIDEALL (SR1021): the arm names `all` does not iterate, by reason.
@@ -4033,7 +4035,7 @@ pub const ALL_SKIPPED: &[&str] = &[
     // LOGICAL names: `apply_logical` / the scroll-margin arms re-apply them as the physical longhands listed.
     "overflow-inline", "overflow-block", "scroll-margin-block", "scroll-margin-inline", "scroll-margin-block-start", "scroll-margin-block-end", "scroll-margin-inline-start", "scroll-margin-inline-end",
     // ALIAS spellings of a listed name (the same field, the same value grammar).
-    "grid-gap", "grid-row-gap", "grid-column-gap", "-webkit-text-combine", "-ms-text-combine-horizontal", "page-break-before", "page-break-after", "page-break-inside", "-webkit-column-break-before", "-webkit-column-break-after", "-webkit-column-break-inside", "-webkit-box-shadow", "word-wrap", "-webkit-mask", "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat", "place-content", "place-items", "place-self", // SR1074
+    "grid-gap", "grid-row-gap", "grid-column-gap", "-webkit-text-combine", "-ms-text-combine-horizontal", "page-break-before", "page-break-after", "page-break-inside", "-webkit-column-break-before", "-webkit-column-break-after", "-webkit-column-break-inside", "-webkit-box-shadow", "word-wrap", "-webkit-mask", "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position", "-webkit-mask-repeat", "place-content", "place-items", "place-self", "-webkit-line-clamp", // SR1074
 ];
 
 /// AETHERCSSWIDEALL (SR1021): `all: inherit | initial | unset` applies the keyword to each of [`ALL_LONGHANDS`] through
@@ -5398,4 +5400,51 @@ fn radius_v_corner(prior: Option<[f32; 4]>, r: &[f32; 4], i: usize, value: &str,
 /// None when the vertical radii equal the horizontal ones and none is a percentage (a % resolves per axis, so it rides Some).
 fn radius_v_norm(h: &[f32; 4], v: [f32; 4]) -> Option<[f32; 4]> {
     if v == *h && h.iter().all(|&a| a >= 0.0) { None } else { Some(v) }
+}
+
+// ---- AETHERTEXTELLIPSISCLAMP (LEDGER SR1267): line-clamp parsing and the -webkit-box block road (named tail block) ----
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): the bit of `PaintStyle::line_clamp` that says `display` is `-webkit-box` /
+/// `-webkit-inline-box` (the low bits are the clamp count, 0 = `none`).
+pub const CLAMP_WEBKIT_BOX: u32 = 1 << 31;
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): `line-clamp` / `-webkit-line-clamp` (css-overflow-4 §4): `none` (and the
+/// initial / unset keywords) is 0, a positive integer N clamps to N lines; anything else is recorded. The
+/// `-webkit-box` bit is kept.
+fn line_clamp_arm<H: Host>(value: &str, style: &mut SpecifiedStyle<H>) {
+    let n = match value {
+        "none" | "initial" | "unset" => 0,
+        v => match v.parse::<u32>() {
+            Ok(n) if n >= 1 && n < CLAMP_WEBKIT_BOX => n,
+            _ => {
+                if !is_neutral_keyword(v) {
+                    H::record_css(&format!("line-clamp-value:{}", clip(v)));
+                }
+                return;
+            }
+        },
+    };
+    let bit = style.paint.line_clamp.unwrap_or(0) & CLAMP_WEBKIT_BOX;
+    style.paint.line_clamp = Some(bit | n);
+    line_clamp_block(None, style);
+}
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): called by the `display` arm (with its value: it sets or clears the
+/// `-webkit-box` bit) and by the clamp arm, so the cascade order of the two declarations does not matter (the cascade
+/// applies every winning declaration onto one style). A `-webkit-box` / `-webkit-inline-box` with a positive clamp
+/// leaves the flex road for the block road (it becomes an inline formatting root whose lines the clamp counts, as
+/// Chromium lays a clamped `-webkit-box` out); a real `display: flex` keeps flex and ignores the clamp (Chromium).
+fn line_clamp_block<H: Host>(display: Option<&str>, style: &mut SpecifiedStyle<H>) {
+    if let Some(d) = display.filter(|d| !matches!(*d, "inherit" | "initial" | "unset" | "revert")) {
+        let n = style.paint.line_clamp.unwrap_or(0) & !CLAMP_WEBKIT_BOX;
+        let bit = if matches!(d, "-webkit-box" | "-webkit-inline-box") { CLAMP_WEBKIT_BOX } else { 0 };
+        if bit != 0 || style.paint.line_clamp.is_some() {
+            style.paint.line_clamp = Some(bit | n);
+        }
+    }
+    let lc = style.paint.line_clamp.unwrap_or(0);
+    if lc & CLAMP_WEBKIT_BOX != 0 && lc & !CLAMP_WEBKIT_BOX != 0 && style.flex_container == Some(true) {
+        style.flex_container = Some(false);
+        style.paint.flex_container = Some(false);
+    }
 }

@@ -287,6 +287,10 @@ pub struct PaintStyle<H: Host> {
     pub color_scheme: Option<u8>, pub sys_color: Option<u8>, pub sys_background: Option<u8>, pub sys_border: Option<(u8, u8)>, // SR1046: system colour keyword slots (index into SYSTEM_COLORS; border = (index, side mask)), resolved by tree::system_color_pass
     /// AETHERCSSBORDERCOLORSTORED (SR1058): a border colour declared on a side with no entry (style none here), kept per side [top, right, bottom, left] as (colour or the grey carrier, currentcolor) for the road that creates the side later (`border-width`, a style longhand, the merge onto an earlier rule's sides).
     pub border_pending: Option<[Option<((u8, u8, u8), bool)>; 4]>,
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): `text-overflow` (css-overflow-3 §5, not inherited): 0 clip, 1 ellipsis.
+    pub text_overflow: Option<u8>,
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): `line-clamp` / `-webkit-line-clamp` (css-overflow-4): low bits N (0 = none), bit 31 [`crate::css::CLAMP_WEBKIT_BOX`] = `display` is `-webkit-box` / `-webkit-inline-box`; read through [`crate::inline::clamp_of`].
+    pub line_clamp: Option<u32>,
 }
 
 
@@ -402,6 +406,8 @@ impl<H: Host> Default for PaintStyle<H> {
             currentcolor: 0,
             color_scheme: None, sys_color: None, sys_background: None, sys_border: None,
             border_pending: None,
+            text_overflow: None,
+            line_clamp: None,
         }
     }
 }

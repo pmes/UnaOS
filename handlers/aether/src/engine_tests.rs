@@ -22624,12 +22624,10 @@ hello!</pre>
         assert_eq!(js_num(&mut e, "document.getElementById('s').scrollTop").round(), 200.0, "browser: landed");
     }
 
-    /// SR1255 (11a) KNOWN DEFECT: `text-overflow: ellipsis` on a clipped nowrap line. Browser: the line ends in "…", so its last
-    /// 16 columns differ from the `clip` line's. Today: the two lines paint identically. Cause: unparsed: `text-overflow` has no
-    /// `apply_declaration` arm and falls to the catch-all that ledgers `property:text-overflow`
-    /// (unaos/libs/web/layout_core/src/css.rs:1813-1815). Owed AETHER-CSS-TEXT-OVERFLOW-ELLIPSIS.
+    /// SR1255 (11a): `text-overflow: ellipsis` on a clipped nowrap line: the line ends in "…", so its last 16 columns differ from
+    /// the `clip` line's (AETHER-CSS-TEXT-OVERFLOW-ELLIPSIS BUILT by SR1267: the paint-time cutter `layout_core::inline::text_cut`).
     #[test]
-    fn audit_css_text_overflow_ellipsis_known_defect() {
+    fn audit_css_text_overflow_ellipsis() {
         let mut e = audit_css_engine(
             ".t { width: 100px; height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; margin-bottom: 10px }",
             r#"<div class="t" id="c" style="text-overflow:clip">abcdefghijklmnopqrstuvwxyz abcdefghij</div><div class="t" id="l" style="text-overflow:ellipsis">abcdefghijklmnopqrstuvwxyz abcdefghij</div>"#,
@@ -22637,19 +22635,18 @@ hello!</pre>
         e.render_frame();
         assert_eq!(imgalt_ink(&e, 101, 400, 0, 50), 0, "no ink right of the boxes");
         let sig = |e: &crate::AetherEngine, y0: usize| -> Vec<(u8, u8, u8)> { (y0..y0 + 20).flat_map(|y| (84..100).map(move |x| (x, y))).map(|(x, y)| imgalt_px(e, x, y)).collect() };
-        assert_eq!(sig(&e, 0), sig(&e, 30), "today: no ellipsis (browser: the ends differ)");
+        assert_ne!(sig(&e, 0), sig(&e, 30), "browser: the ends differ");
     }
 
-    /// SR1255 (11b) KNOWN DEFECT: `display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2`, 20px lines.
-    /// Browser: 40 tall. Today: 100 (all five lines). Cause: unparsed: `-webkit-line-clamp` (and `line-clamp`) reach the
-    /// `apply_declaration` catch-all (unaos/libs/web/layout_core/src/css.rs:1813-1815). Owed AETHER-CSS-LINE-CLAMP.
+    /// SR1255 (11b): `display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2`, 20px lines: 40 tall
+    /// (AETHER-CSS-LINE-CLAMP BUILT by SR1267: the clamped `-webkit-box` is an inline formatting root, its height line 2's bottom).
     #[test]
-    fn audit_css_line_clamp_known_defect() {
+    fn audit_css_line_clamp() {
         let mut e = audit_css_engine(
             "#l { width: 100px; line-height: 20px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }",
             r#"<div id="l">one two three four five six seven eight nine ten eleven twelve</div>"#,
         );
-        assert_eq!(imgalt_rect(&mut e, "l").3.round(), 100.0, "today: unclamped (browser: 40)");
+        assert_eq!(imgalt_rect(&mut e, "l").3.round(), 40.0, "browser: 40");
     }
 
     /// SR1255 (12) KNOWN DEFECT: `position: fixed; top: 0; left: 0` inside a `transform: translateX(0)` box at (30, 50). Browser:
@@ -23249,7 +23246,7 @@ hello!</pre>
     }
 
     /// SR1255 (34a): `width: fit-content` is the text's width, about 76 for "hello world" (the run-1 reference, an `inline-block` span of the
-    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block_known_defect`); the width is
+    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block`, 400 before SR1267); the width is
     /// pinned to the host fonts' range (Liberation Sans / DejaVu Sans Mono, 16px).
     #[test]
     fn audit_css_width_fit_content() {
@@ -23259,7 +23256,7 @@ hello!</pre>
     }
 
     /// SR1255 (34b): `width: min-content` is the longest word, about 53 for "bbbbbb" (the run-1 reference, an `inline-block` span of the
-    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block_known_defect`); the width is
+    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block`, 400 before SR1267); the width is
     /// pinned to the host fonts' range (Liberation Sans / DejaVu Sans Mono, 16px).
     #[test]
     fn audit_css_width_min_content() {
@@ -23269,7 +23266,7 @@ hello!</pre>
     }
 
     /// SR1255 (34c): `width: max-content` overflows a 100px parent with the unwrapped line, about 172 (the run-1 reference, an `inline-block` span of the
-    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block_known_defect`); the width is
+    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block`, 400 before SR1267); the width is
     /// pinned to the host fonts' range (Liberation Sans / DejaVu Sans Mono, 16px).
     #[test]
     fn audit_css_width_max_content() {
@@ -23347,7 +23344,7 @@ hello!</pre>
     }
 
     /// SR1255 (36f): `10ch` in 16px monospace is ten `0` advances, about 96 (the run-1 reference, an `inline-block` span of the
-    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block_known_defect`); the width is
+    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block`, 400 before SR1267); the width is
     /// pinned to the host fonts' range (Liberation Sans / DejaVu Sans Mono, 16px).
     #[test]
     fn audit_css_unit_ch() {
@@ -23426,7 +23423,7 @@ hello!</pre>
     }
 
     /// SR1255 (39b): an absolute box with only `left` shrinks to fit its text, about 76 for "hello world" (the run-1 reference, an `inline-block` span of the
-    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block_known_defect`); the width is
+    /// same text after a block, read 400 wide: that is `audit_css_inline_block_text_after_block`, 400 before SR1267); the width is
     /// pinned to the host fonts' range (Liberation Sans / DejaVu Sans Mono, 16px).
     #[test]
     fn audit_css_abs_shrink_to_fit() {
@@ -23435,15 +23432,14 @@ hello!</pre>
         assert!(a > 65.0 && a < 90.0, "browser: about 76, got {a}");
     }
 
-    /// SR1255 (34d) KNOWN DEFECT: an `inline-block` span holding text right after a block sibling. Browser: shrink-to-fit, about
-    /// 76 for "hello world". Today: 400, the containing block's width. Cause: `apply_display` turns `inline-block` into a block
-    /// (a column flex, unaos/libs/web/layout_core/src/css.rs:3080-3086) and the shrink-to-fit is left to the inline pass; an
-    /// inline-block that is the whole inline run after a block takes the placeholder full width (as far as one read goes:
-    /// `blockwidth.rs`'s placeholder turn). Owed AETHER-LAYOUT-INLINE-BLOCK-SHRINK.
+    /// SR1255 (34d): an `inline-block` span holding text right after a block sibling is shrink-to-fit, about 76 for "hello world"
+    /// (AETHER-LAYOUT-INLINE-BLOCK-SHRINK BUILT by SR1267: the lone inline-block column child takes `align-self: start`,
+    /// `blockwidth::lone_atomic_shrink`; it was 400, stretched).
     #[test]
-    fn audit_css_inline_block_text_after_block_known_defect() {
+    fn audit_css_inline_block_text_after_block() {
         let mut e = audit_css_engine("", r#"<div id="f" style="width:fit-content">hello world</div><span id="s" style="display:inline-block">hello world</span>"#);
-        assert_eq!(imgalt_rect(&mut e, "s").2.round(), 400.0, "today: full width (browser: about 76)");
+        let s = imgalt_rect(&mut e, "s").2;
+        assert!(s > 65.0 && s < 90.0, "browser: about 76, got {s}");
     }
 
     /// SR1255 (40a): a `flex: 1; min-height: 0` child of a 200px column flex takes the rest (150), not its content.
@@ -23532,6 +23528,171 @@ hello!</pre>
         );
         let b = imgalt_rect(&mut e, "b");
         assert_eq!((b.0.round(), b.1.round()), (0.0, 10.0), "today: stacked (browser: (50, 0))");
+    }
+
+    // ---- AETHERTEXTELLIPSISCLAMP (LEDGER SR1267): text-overflow ellipsis, line-clamp and the lone inline-block's shrink (named tail block) ----
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): in the band x0..x1 x y0..y1, the rightmost ink column and how many rows carry ink in
+    /// its last 4 columns (the "…"'s last dot is a short band at the baseline; a letter's stem spans many rows).
+    fn ellipsis_tail(e: &crate::AetherEngine, x0: usize, x1: usize, y0: usize, y1: usize) -> (usize, usize) {
+        let r = (x0..x1).rev().find(|&x| imgalt_ink(e, x, x + 1, y0, y1) > 0).unwrap_or(0);
+        let rows = (y0..y1).filter(|&y| imgalt_ink(e, r.saturating_sub(3), r + 1, y, y + 1) > 0).count();
+        (r, rows)
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): the pixels of the 100 x `h` band at y0.
+    fn ellipsis_sig(e: &crate::AetherEngine, y0: usize, h: usize) -> Vec<(u8, u8, u8)> {
+        (y0..y0 + h).flat_map(|y| (0..100).map(move |x| (x, y))).map(|(x, y)| imgalt_px(e, x, y)).collect()
+    }
+
+    const TE_LONG: &str = "abcdefghijklmnopqrstuvwxyz abcdefghij";
+    const TE_BOX: &str = ".t { width: 100px; height: 20px; line-height: 20px; white-space: nowrap; overflow: hidden; margin-bottom: 10px }";
+    const LC_TEXT: &str = "one two three four five six seven eight nine ten eleven twelve";
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): a clipped nowrap line with `text-overflow: ellipsis` ends inside the box in a dot (the
+    /// "…"); the `clip` twin's last ink is a letter at the edge (armed).
+    #[test]
+    fn text_ellipsis_ends_before_the_edge_with_dots() {
+        let mut e = audit_css_engine(
+            TE_BOX,
+            &format!(r#"<div class="t" id="l" style="text-overflow:ellipsis">{TE_LONG}</div><div class="t" id="c" style="text-overflow:clip">{TE_LONG}</div>"#),
+        );
+        e.render_frame();
+        let (r, rows) = ellipsis_tail(&e, 0, 120, 0, 20);
+        assert!(r > 80 && r < 100, "the ellipsis ends inside the box: {r}");
+        assert!((1..=3).contains(&rows), "the last ink is a dot: {rows} rows");
+        let (_, crow) = ellipsis_tail(&e, 0, 120, 30, 50);
+        assert!(crow > 3, "armed: the clip line ends in a letter: {crow} rows");
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): a line that fits paints exactly as with `clip`.
+    #[test]
+    fn text_ellipsis_fitting_line_untouched() {
+        let mut e = audit_css_engine(TE_BOX, r#"<div class="t" style="text-overflow:ellipsis">abc def</div><div class="t" style="text-overflow:clip">abc def</div>"#);
+        e.render_frame();
+        assert!(imgalt_ink(&e, 0, 100, 0, 20) > 0, "the text paints");
+        assert_eq!(ellipsis_sig(&e, 0, 20), ellipsis_sig(&e, 30, 20));
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): `text-overflow: clip` (the initial value) paints as no declaration at all.
+    #[test]
+    fn text_ellipsis_clip_is_today() {
+        let mut e = audit_css_engine(TE_BOX, &format!(r#"<div class="t" style="text-overflow:clip">{TE_LONG}</div><div class="t">{TE_LONG}</div>"#));
+        e.render_frame();
+        assert_eq!(ellipsis_sig(&e, 0, 20), ellipsis_sig(&e, 30, 20));
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): the cut is paint only: textContent keeps every character, and scrollWidth /
+    /// clientWidth read as the `clip` twin's (the cut moves no fragment; that an overflow-hidden box's scrollWidth reads its
+    /// clientWidth for a nowrap line is the CSSOM's own road, owed AETHER-CSSOM-SCROLLWIDTH-HIDDEN-TEXT).
+    #[test]
+    fn text_ellipsis_keeps_text_and_scroll_metrics() {
+        let mut e = audit_css_engine(TE_BOX, &format!(r#"<div class="t" id="l" style="text-overflow:ellipsis">{TE_LONG}</div><div class="t" id="c">{TE_LONG}</div>"#));
+        e.render_frame();
+        assert_eq!(js_page_eval(&mut e, "document.getElementById('l').textContent"), TE_LONG);
+        let m = |e: &mut crate::AetherEngine, id: &str| (js_num(e, &format!("document.getElementById('{id}').scrollWidth")), js_num(e, &format!("document.getElementById('{id}').clientWidth")));
+        assert_eq!(m(&mut e, "l"), m(&mut e, "c"), "the ellipsis box measures as its clip twin");
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): a 2-line clamp of 5 lines with no `overflow: hidden`: 40 tall, the third line and
+    /// after paint nothing (Chromium hides them under -webkit-box), line 2 ends in the ellipsis.
+    #[test]
+    fn line_clamp_two_of_five_hides_the_rest() {
+        let mut e = audit_css_engine(
+            "#l { width: 100px; line-height: 20px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2 }",
+            &format!(r#"<div id="l">{LC_TEXT}</div>"#),
+        );
+        assert_eq!(imgalt_rect(&mut e, "l").3.round(), 40.0);
+        e.render_frame();
+        assert!(imgalt_ink(&e, 0, 100, 0, 20) > 0 && imgalt_ink(&e, 0, 100, 20, 40) > 0, "lines 1 and 2 paint");
+        assert_eq!(imgalt_ink(&e, 0, 200, 40, 120), 0, "no ink under line 2");
+        let (r, rows) = ellipsis_tail(&e, 0, 100, 20, 40);
+        assert!(r < 100 && (1..=3).contains(&rows), "line 2 ends in a dot: col {r}, {rows} rows");
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): a 3-line clamp of 2 lines keeps its natural height and paints as the unclamped twin.
+    #[test]
+    fn line_clamp_more_than_lines_is_natural() {
+        let mut e = audit_css_engine(
+            ".b { width: 100px; line-height: 20px } #a { line-clamp: 3 }",
+            r#"<div class="b" id="a">aaaa bbbb cccc dddd</div><div class="b" id="b">aaaa bbbb cccc dddd</div>"#,
+        );
+        assert_eq!((imgalt_rect(&mut e, "a").3.round(), imgalt_rect(&mut e, "b").3.round()), (40.0, 40.0));
+        e.render_frame();
+        assert_eq!(ellipsis_sig(&e, 0, 40), ellipsis_sig(&e, 40, 40));
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): `-webkit-line-clamp: none` clamps nothing.
+    #[test]
+    fn line_clamp_none_is_natural() {
+        let mut e = audit_css_engine(
+            "#l { width: 100px; line-height: 20px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: none }",
+            &format!(r#"<div id="l">{LC_TEXT}</div>"#),
+        );
+        assert_eq!(imgalt_rect(&mut e, "l").3.round(), 100.0);
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): the unprefixed `line-clamp: 2` on a plain block container clamps to 40.
+    #[test]
+    fn line_clamp_unprefixed_on_a_block() {
+        let mut e = audit_css_engine("#l { width: 100px; line-height: 20px; line-clamp: 2 }", &format!(r#"<div id="l">{LC_TEXT}</div>"#));
+        assert_eq!(imgalt_rect(&mut e, "l").3.round(), 40.0);
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): a real flex container ignores the clamp (Chromium), and so does a `-webkit-box` a later
+    /// `display: flex` replaced (the autoprefixer order): both stay 100 tall.
+    #[test]
+    fn line_clamp_ignored_on_a_flex_container() {
+        let mut e = audit_css_engine(
+            ".f { width: 100px; line-height: 20px; -webkit-line-clamp: 2; -webkit-box-orient: vertical } #f { display: flex } #p { display: -webkit-box; display: flex }",
+            &format!(r#"<div class="f" id="f">{LC_TEXT}</div><div class="f" id="p">{LC_TEXT}</div>"#),
+        );
+        assert_eq!((imgalt_rect(&mut e, "f").3.round(), imgalt_rect(&mut e, "p").3.round()), (100.0, 100.0));
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): the clamp declared before `display: -webkit-box` (one rule, and across two rules)
+    /// still clamps: the order of the two declarations does not matter.
+    #[test]
+    fn line_clamp_order_independent() {
+        let mut e = audit_css_engine(
+            ".l { width: 100px; line-height: 20px } #a { -webkit-line-clamp: 2; display: -webkit-box } .c { -webkit-line-clamp: 2 } #b { display: -webkit-box }",
+            &format!(r#"<div class="l" id="a">{LC_TEXT}</div><div class="l c" id="b">{LC_TEXT}</div>"#),
+        );
+        assert_eq!((imgalt_rect(&mut e, "a").3.round(), imgalt_rect(&mut e, "b").3.round()), (40.0, 40.0));
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): an author width on the lone inline-block after a block wins.
+    #[test]
+    fn inline_block_shrink_explicit_width_wins() {
+        let mut e = audit_css_engine("", r#"<div>x</div><span id="s" style="display:inline-block;width:150px">hello world</span>"#);
+        assert_eq!(imgalt_rect(&mut e, "s").2.round(), 150.0);
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): its padding adds to the shrunk text width (about 76 + 20).
+    #[test]
+    fn inline_block_shrink_with_padding() {
+        let mut e = audit_css_engine("", r#"<div>x</div><span id="s" style="display:inline-block;padding:0 10px">hello world</span>"#);
+        let s = imgalt_rect(&mut e, "s").2;
+        assert!(s > 85.0 && s < 110.0, "browser: about 96, got {s}");
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): two inline-blocks after a block sit on one line, each its own width.
+    #[test]
+    fn inline_block_shrink_two_share_a_line() {
+        let mut e = audit_css_engine("", r#"<div>x</div><span id="a" style="display:inline-block">one</span> <span id="b" style="display:inline-block">two</span>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a"), imgalt_rect(&mut e, "b"));
+        assert_eq!(a.1.round(), b.1.round(), "one line");
+        assert!(a.2 < 60.0 && b.0 >= a.0 + a.2 - 0.5, "a {a:?} b {b:?}");
+    }
+
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): a lone inline-block holding a `width: 100%` block shrinks to the block's content, and the
+    /// percentage resolves against the shrunk width.
+    #[test]
+    fn inline_block_shrink_percent_child() {
+        let mut e = audit_css_engine("", r#"<div>x</div><span id="s" style="display:inline-block"><div id="c" style="width:100%">hello world</div></span>"#);
+        let (s, c) = (imgalt_rect(&mut e, "s").2, imgalt_rect(&mut e, "c").2);
+        assert!(s > 65.0 && s < 90.0, "browser: about 76, got {s}");
+        assert_eq!(c.round(), s.round(), "the child fills the shrunk box");
     }
 }
 

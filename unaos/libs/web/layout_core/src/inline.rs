@@ -1429,3 +1429,81 @@ fn plaintext_align<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx: &Ctx<F
     let align = align_code(root_run.text_align, rtl);
     (align, last_line_align(align, root_run.text_align_last, rtl), rtl)
 }
+
+// ---- AETHERTEXTELLIPSISCLAMP (LEDGER SR1267): the text-overflow / line-clamp cutter over the finished line boxes, and the clamped auto height (named tail block) ----
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): a box's line clamp count (`PaintStyle::line_clamp` without the `-webkit-box`
+/// bit), None for `none` / unset.
+pub fn clamp_of<H: Host>(p: &crate::PaintStyle<H>) -> Option<u32> {
+    p.line_clamp.map(|n| n & !crate::css::CLAMP_WEBKIT_BOX).filter(|&n| n > 0)
+}
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): what the painter does with one text fragment instead of drawing it as laid out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextCut {
+    /// Not painted: it sits on a line the clamp dropped, or after the ellipsis on its line.
+    Hide,
+    /// Paint `text[..n]`, then the ellipsis.
+    Cut(usize),
+}
+
+fn cut_line_of(il: &InlineLayout, baseline: f32) -> Option<usize> {
+    il.lines.iter().position(|&(t, h, _)| baseline >= t - 0.01 && baseline <= t + h + 0.01)
+}
+
+/// A char boundary the cut may take: not before a combining mark, a ZWJ or a variation selector (so a base and its
+/// marks stay together: the grapheme approximation).
+fn cut_boundary(text: &str, b: usize) -> bool {
+    text[b..].chars().next().is_none_or(|c| !matches!(c, '\u{300}'..='\u{36F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{20D0}'..='\u{20FF}' | '\u{FE00}'..='\u{FE0F}' | '\u{FE20}'..='\u{FE2F}' | '\u{200D}'))
+}
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): css-overflow-3 §5 `text-overflow: ellipsis` and css-overflow-4 line-clamp, decided
+/// at paint over the FINISHED line boxes (no relayout; the fragments, so the scroll extent and the DOM text, stay as
+/// laid out). `cw` = the root's content width, `ellipsis` = text-overflow is ellipsis and the inline axis does not
+/// overflow visibly, `clamp` = the line count, `ell_w` = the ellipsis advance, `measure` = the fragment's advancer.
+/// A line takes the ellipsis when its text ends past `cw` (ellipsis on) or it is line N of a clamp that dropped
+/// lines; the ellipsis follows the leftmost text fragment crossing `cw - ell_w` (else, on a fitting clamp line, the
+/// line's last one), cut at the longest boundary that fits; the fragments after it on the line are hidden. None =
+/// paint as laid out.
+pub fn text_cut(il: &InlineLayout, fi: usize, cw: f32, ellipsis: bool, clamp: Option<u32>, ell_w: f32, measure: &dyn Fn(&str) -> f32) -> Option<TextCut> {
+    let Some(Frag::Text { text, x, baseline, .. }) = il.frags.get(fi) else { return None };
+    let li = cut_line_of(il, *baseline)?;
+    let clamped = clamp.map(|n| n as usize).filter(|&n| il.lines.len() > n);
+    if clamped.is_some_and(|n| li >= n) {
+        return Some(TextCut::Hide);
+    }
+    let forced = clamped == Some(li + 1);
+    if !forced && !ellipsis {
+        return None;
+    }
+    let texts: Vec<(usize, f32, f32)> = il.frags.iter().enumerate().filter_map(|(i, f)| match f {
+        Frag::Text { x, width, baseline, .. } if cut_line_of(il, *baseline) == Some(li) => Some((i, *x, x + width)),
+        _ => None,
+    }).collect();
+    let end = texts.iter().fold(f32::MIN, |m, t| m.max(t.2));
+    if !forced && end <= cw + 0.5 {
+        return None;
+    }
+    let limit = cw - ell_w;
+    let target = texts.iter().filter(|t| t.2 > limit + 0.01).min_by(|a, b| a.1.total_cmp(&b.1)).or_else(|| texts.iter().max_by(|a, b| a.2.total_cmp(&b.2)))?;
+    if fi != target.0 {
+        return (*x >= target.1).then_some(TextCut::Hide);
+    }
+    if x + measure(text) <= limit + 0.01 {
+        return Some(TextCut::Cut(text.len()));
+    }
+    let bounds: Vec<usize> = text.char_indices().map(|(b, _)| b).filter(|&b| b > 0 && cut_boundary(text, b)).collect();
+    let fits = bounds.partition_point(|&b| x + measure(&text[..b]) <= limit + 0.01);
+    Some(TextCut::Cut(if fits == 0 { 0 } else { bounds[fits - 1] }))
+}
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): an IFC root's auto content height under a line clamp: the bottom of line N when
+/// the root has more than N line boxes, else `h` (called on `tree.rs` `passes`' IFC height, which it saves and
+/// restores). A real flex container is never an IFC root, so it ignores the clamp.
+pub(crate) fn line_clamp_height<H: Host>(tree: &LayoutTree<H>, id: NodeId, h: f32) -> f32 {
+    let Some(n) = tree.paint_map.get(&id).and_then(clamp_of).map(|n| n as usize) else { return h };
+    match tree.inline.get(&id).filter(|il| il.lines.len() > n).map(|il| il.lines[n - 1]) {
+        Some((t, lh, _)) => (t + lh).min(h),
+        None => h,
+    }
+}
