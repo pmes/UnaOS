@@ -4211,8 +4211,8 @@ mod striaseqbin_tests {
         assert!(j.contains("gone"), "names the pattern: {j}");
         let mut presses = Vec::new();
         let errors = drive_on(&mut face, "bin:0", Some((1, 0)), &mut presses);
-        assert!(errors.is_empty(), "{errors:?}");
-        assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("SHOT: lost: ")), "{:?}", face.last_error);
+        assert_eq!(errors.len(), 1, "{errors:?}"); // fold3 r7: `drive_on` moves `last_error` into the errors it returns (`if let Some(e) = face.last_error.take() { errors.push(e); }`); the form of striabinlostrangewit
+        assert!(errors[0].starts_with("SHOT: lost: "), "{errors:?}");
         assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "no edit, no undo step");
         let (tl, src) = nle_face::synth_fixture();
         let plain = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
