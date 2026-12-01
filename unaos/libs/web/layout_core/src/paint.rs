@@ -56,7 +56,7 @@ pub struct PaintStyle<H: Host> {
     pub bg_repeat: Option<u8>, pub bg_repeat_more: Option<Vec<u8>>,
     /// The image-replacement idiom (text-indent:-9999px): the fallback TEXT
     /// is hidden, but the box and its background image still paint.
-    pub text_hidden: Option<bool>,
+    pub text_hidden: Option<bool>, pub text_indent: Option<(f32, bool, bool)>, pub list_inside: Option<bool>, pub first_line_color: Option<(u8, u8, u8)>, // AETHERTEXTINDENTFIRSTLINE (SR1282): text-indent (value, %, hanging; css::text_indent_of), list-style-position inside, the ::first-line colour (aether generated.rs sets it on the block's box)
     /// mask-image url — an alpha stencil for this box's background paint.
     pub mask_image: Option<String>, pub cursor_urls: Option<Vec<(String, f32, f32)>>, // AETHERCSSIMAGESETCURSOR (SR1259): the cursor url candidates + hotspots (Some(empty) = a keyword-only cursor)
     /// mask-size / mask-position / mask-repeat, same grammar as their
@@ -314,7 +314,7 @@ impl<H: Host> Default for PaintStyle<H> {
             bg_size: None, bg_size_more: None,
             bg_position: None, bg_position_more: None,
             bg_repeat: None, bg_repeat_more: None,
-            text_hidden: None,
+            text_hidden: None, text_indent: None, list_inside: None, first_line_color: None,
             mask_image: None, cursor_urls: None,
             mask_size: None,
             mask_position: None,
