@@ -9150,7 +9150,7 @@ impl Face {
         self.split = Some(Split { bin: Some(BinSurface { grab: Some(grab), top, ..b }), ..s });
         moved
     }
-    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when either changed, except a range on a lost sequence row (its bar never paints, `Face::bin_lost_row`).
+    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when the first shown row changed, or a range move changed the bar it paints (`Face::bin_bar`: none under `view::BIN_RANGE_MIN` or on a lost sequence row).
     fn bin_move(&mut self, x: f64, y: f64) -> bool {
         let Some(s) = self.split else { return false };
         let Some(b) = s.bin else { return false };
@@ -9162,7 +9162,7 @@ impl Face {
             BinGrab::Range { row, x0, .. } => (BinGrab::Range { row, x0, x: x as i64 }, b.top),
         };
         let changed = top != view::bin_clamp(tl, h, b.top) || grab != g;
-        let changed = changed && !matches!(grab, BinGrab::Range { row, .. } if self.bin_lost_row(row).is_some()); // STRIABINLOSTRANGEMOVE (SR10110): a lost sequence row's move paints nothing, so no repaint (SR10019's rule, file tail)
+        let changed = changed && (matches!(grab, BinGrab::Thumb { .. }) || self.bin_bar(Some(g)) != self.bin_bar(Some(grab))); // STRIABINLOSTRANGEMOVE (SR10110) / STRIABINRANGEMINMOVE (SR10150): a range move repaints only when its bar changes (none under BIN_RANGE_MIN or on a lost row; `Face::bin_bar`, file tail)
         self.split = Some(Split { bin: Some(BinSurface { grab: Some(grab), top, ..b }), ..s });
         changed
     }
@@ -9193,8 +9193,8 @@ impl Face {
     /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (a lost sequence row paints none, `Face::bin_lost_row`); unchanged otherwise.
     fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
         match self.bin() {
-            Some(b) => match b.grab {
-                Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)), // STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, file tail)
+            Some(b) => match self.bin_bar(b.grab) { // STRIABINRANGEMINMOVE (SR10150): the bar's one rule (file tail)
+                Some((row, x0, x)) => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)), // STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, in `Face::bin_bar`, file tail)
                 _ => px,
             },
             None => px,
@@ -24214,5 +24214,20 @@ impl Face {
 }
 
 // ---- STRIABINLOSTRANGEMOVE (LEDGER SR10110): a move on a lost sequence row asks no repaint (named tail block) ----
-// No fn of its own: SR9025's `Face::bin_move` narrows its `changed` by SR10019's `Face::bin_lost_row`, the same ask SR10030's
-// `bin_range_paint` guard makes, so a range move on a lost row (whose bar never paints) stores its x and returns false.
+// No fn of its own: SR9025's `Face::bin_move` narrows its `changed` by `Face::bin_bar` (SR10150), the one bar rule SR10030's
+// `bin_range_paint` asks, so a range move on a lost row (whose bar never paints) stores its x and returns false.
+
+// ---- STRIABINRANGEMINMOVE (LEDGER SR10150): a range move repaints only when its bar changes (named tail block) ----
+// SR9025's range-min rule and SR10019's lost rule, lifted from SR10030's `bin_range_paint` guard into ONE fn, `Face::bin_bar`,
+// which the painter and `Face::bin_move` both ask: a move under `view::BIN_RANGE_MIN` (or on a lost row) paints no bar, so it
+// returns false. Owed NLE-BIN-RANGE-CLAMP-MOVE: a bar move past the strip ends (clamped by `paint_bin_range`) still returns true.
+
+impl Face {
+    /// The range bar grab `g` paints: (row, x0, x) for a row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (not lost, `Face::bin_lost_row`); None otherwise.
+    fn bin_bar(&self, g: Option<BinGrab>) -> Option<(usize, i64, i64)> {
+        match g {
+            Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => Some((row, x0, x)),
+            _ => None,
+        }
+    }
+}

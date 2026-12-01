@@ -35237,3 +35237,30 @@ fn striatcntsc24new_from_media_ntsc() {
     assert_eq!(plain.tb, timeline_core::Timebase { num: 1, den: 25 }, "an exact 24 fps reel keeps 1/25");
     println!("striatcntsc24new: 23.976 reel at fps 25 -> 1001/24000, clip 0..24, * UNA NTSC, reads back; 24 fps reel -> 1/25");
 }
+
+// ---- STRIABINRANGEMINMOVE (LEDGER SR10150): a range move under BIN_RANGE_MIN asks no repaint (named tail block) ----
+// SR9025's `Face::bin_move` asks `Face::bin_bar`, the one bar rule `bin_range_paint` reads: a move that leaves the bar as
+// it was (none under `view::BIN_RANGE_MIN`) returns false. Written, not run; hand-worked: press at x 100 on live row B, spans
+// 2, 3 (no bar), 4 (the bar), 1 (the bar goes), 3 (no bar) against BIN_RANGE_MIN 4; the strip starts at x 2*4+12 = 20.
+
+#[test]
+fn striabinrangeminmove_short_move_asks_no_repaint() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.deselect();
+    face.state.seek(15);
+    let y = timeline_core::view::bin_point(1).1;
+    let rest = face.paint_role(stria::nle_face::Role::Bin);
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 100.0, y, mods: 0, surface: 2 });
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(102.0, y, 2)), "span 2: no bar, no repaint");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(103.0, y, 2)), "span 3: still no bar");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "the pixels equal rest");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(104.0, y, 2)), "span 4: the bar paints");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) != rest, "the bar shows");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(101.0, y, 2)), "span 1: the bar goes");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "back to rest");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(97.0, y, 2)), "span 3 to the left: no bar");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 97.0, y, mods: 0, surface: 2 }), "the release is the click");
+    assert_eq!(face.state.undo_depth(), 1, "the click's one lay");
+    println!("striabinrangeminmove: moves of span 2, 3 on live row B ask no repaint; 4 paints the bar; 1 takes it away");
+}
