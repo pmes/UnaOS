@@ -28816,3 +28816,49 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIAOPACITYUNKEYNOTERATE (LEDGER SR10017): the Shift-click removal note on the clip's own clock (named tail block) ----
+
+/// synth_fixture with V1's B (reel B 0..10 at 10) re-made by `f` and given the points (src `p`, 40 %) and (src 8, 80 %),
+/// selected, on a fresh face (undo depth 0).
+fn striaopacityunkeynoterate_face(f: impl Fn(Clip) -> Clip, p: i64) -> (Face, Timeline) {
+    let (mut tl, src) = synth_fixture();
+    let keys = timeline_core::OpacityKeys::NONE.with(p, 40).unwrap().with(8, 80).unwrap();
+    let b = tl.tracks[0].clips[1].src;
+    tl.tracks[0].clips[1] = f(Clip::new(b, 0, 10, 10)).with_opacity_keys(keys);
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    (face, tl)
+}
+
+/// M3 (written, not run; numbers hand-worked): B at 2x covers 10..15; its point src 4 paints at `key_at(4)` = 10 + 2 = 12.
+/// A Shift-click there is ONE commit removing it, and the note names 12 (the 1x shift named 14); undo restores.
+#[test]
+fn striaopacityunkeynoterate_two_x() {
+    let (mut face, tl) = striaopacityunkeynoterate_face(|c| c.at_rate(0x2_0000), 4);
+    let pts = |f: &Face| f.state.selected().unwrap().opacity_keys.iter().collect::<Vec<_>>();
+    assert_eq!(face.state.selected().unwrap().key_at(4), 12);
+    let (x, y) = striaopacitydragpt_point(&face, 0, 12);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    assert_eq!(face.dragging().map(|d| (d.kind, d.additive)), Some((DragKind::Move, true)));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!(pts(&face), vec![(8, 80)]);
+    assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (1, None, Some("opacity key cleared at 12")));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaopacityunkeynoterate: 2x B, Shift-click on src 4 notes 12 (key_at)");
+}
+
+/// M3 (written, not run; numbers hand-worked): B reversed at 1x; its point src 2 paints at `key_at(2)` = 10 + (9 - 2) = 17.
+/// A Shift-click there removes it, and the note names 17 (the 1x shift named 12).
+#[test]
+fn striaopacityunkeynoterate_reversed() {
+    let (mut face, _) = striaopacityunkeynoterate_face(|c| c.reversed(true), 2);
+    let pts = |f: &Face| f.state.selected().unwrap().opacity_keys.iter().collect::<Vec<_>>();
+    assert_eq!(face.state.selected().unwrap().key_at(2), 17);
+    let (x, y) = striaopacitydragpt_point(&face, 0, 17);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!(pts(&face), vec![(8, 80)]);
+    assert_eq!((face.state.undo_depth(), face.last_error.as_deref(), face.note.as_deref()), (1, None, Some("opacity key cleared at 17")));
+    println!("striaopacityunkeynoterate: reversed B, Shift-click on src 2 notes 17 (key_at)");
+}
