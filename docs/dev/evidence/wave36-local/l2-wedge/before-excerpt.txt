@@ -1,0 +1,38 @@
+# before — ./arroyo test 300 at 6dd74a67a (unpatched), rc=1; serial.log 1223 lines; awk excerpts
+# KELF/banner: x86_64 plain test lane (witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,sdwrite)
+## draincap fill torn by a second consumer (lines 820-827)
+820: [draincap] fill 19 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+821: [draincap] fill 20 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+822: [draincap] fill 21 0123456789ABCDEF0123456789ABCD[draincap] fill 21 01EF02312345678945678ABCDEF
+823: 9ABCDEF0[dr12aincap] f3456ill 72289ABC 01DEF012234567345678989ABCDEF
+824: ABCDEF012[drai3456789ncapABCD] fill 22 012345EF0123456789ABCDEF
+825: [draincap] fill 23 0123456789ABCDEF01234567867899AABCDBCDEF012EF01234567834569ABCDEF0123456789ABCDEF
+826: [draincap] fill 23 01234567789ABCDEF
+827: [draincap] f89ABCDEF0ill 24 0123123456789ABCDEF0123456789ABCDEF
+## pwrdrain fill torn, then the ring wedges (lines 994-1015)
+994: [pwrdrain] fill 59 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+995: [pwrdrain] fill 60 0123456789ABCDEF0123456789ABCDEF0123456789ABC[pwrdrDain] EF
+996: fill 60 0123456789ABCD[pwrdrain] fill 61 0123456789ABCDEF01EF01232345678456789AB9ABCDCDEF0123EF0123456784569ABC789ADEF
+997: BCDEF
+998: [p[pwwrdrairdrain] fn] fill 62 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+999: ill 61 0123456[pwrdrain] 78fill9A 63 0123456BC78DE9ABCDEF0123F0451234566789ABCDEF0789ABCDEF01234567123456789ABCDE89ABCDEF
+1000: F
+1001: [lock] registry full cpu=0 depth=32 at=sync.rs:1548 by=0 oldest=sync.rs:1548 oldest_at=sync.rs:1548 oldest_by=0@cpu0 oldest_ms=0 kat=1
+1002: [pwrshutoff] ring drained lines=65 bytes=4487 mirror=ok
+1003: :: LOCKREG: locks=37 wrapp:ed=7169/641675 held_max_ms=78 inversions=0 released_on_death=ok poisone: LOCKREG: locks=37d=1 retake w_ms=0 heap_check=ok mount_poison=skip(no-unafs) heap_reinit=ok free_first=ok named=ok overapprflow=0 -> PASS :: held_max_at=seync.rs:813 held_mad=7169x_/641675 heldvia=s_mync.rs:8ax_ms=78 i28nversions=0 h releelased_d_onmax_by=21@cpu2 poi_death=ok pson_slooists=0oned=1 reta/16 poikson_loste_ms=0 =0heap_ch card=skip(no-task)eck=ok mount_poison=skip(no-unafs) heap_reinit=ok free_first=ok named=ok overflow=0 -> PASS :: bind_d heead=skip(no-unafs) census_check=ok untracked_early=634506 untracked_gs=0 untracked_full=0 slot_high=3@cpu2 full_kat=ok release_stale=0 forceunlock_kld_max_at=sync.rat=ok
+1004: s:813 held_max_via=sync.[lors:828 heldck]_max_by=21@cpu2  relpoison_sleaseots=0/1d-o6 poison-death name=sync.rs:1344n_ atlost=0 car=d=skip(sync.rs:1344 by=16777214@cpu0 whyno=inte-task) bindnt_-gap death=tests locdead=skip(no-unkrafs) ceg reggap poisonensus_check=ok ed=1
+1005: untracked_early=634506 untracked_gs=0 untracked_full=0 slot_high=3@cpu2 full_kat=ok release_stale=0 forceunlock_kat=ok
+1006: [pwrshutoff] ring drained lines=0 bytes=0 mirror=ok
+1007: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+1008: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+1009: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+1010: [sinkdrain-test] ring drained lines=0 bytes=0 mirror=ok
+1011: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+1012: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+1013: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+1014: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+1015: [serial] dropped 1 lines, truncated 0 (staging ring full, depth 64)
+## counts
+drop markers: 216, first at line 1007, last line of log 1223
+lines after 1007 that are not drop markers:
+1010: [sinkdrain-test] ring drained lines=0 bytes=0 mirror=ok
