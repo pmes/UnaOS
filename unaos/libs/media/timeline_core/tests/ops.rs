@@ -9209,3 +9209,34 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIAGRADESLIDER (LEDGER SR9986): the grade slider drag over the selection set (named tail block) ----
+
+/// A set of two video clips (the primary at brightness 0, the other at 300): the slider armed on brightness, dragged a
+/// quarter swing right on the primary, moves BOTH by the primary's delta (250) in ONE undo step; undo restores both.
+#[test]
+fn striagradeslider_set_moves_each_by_the_delta() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{GradeDrag, Layout, pan_half};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 100, 0), Clip::new(a, 0, 100, 100)];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    st.select(0, 1).unwrap();
+    assert_eq!(st.verb("color 300 0 0"), Some(Ok(())));
+    let held = st.timeline.clone();
+    st.select_many(&[(0, 0), (0, 1)], false);
+    assert_eq!(st.selection, Some((0, 0)));
+    let l = Layout::of(320, 160, &st);
+    let (x0, x1) = (l.x_of(0), l.x_of(100));
+    let (x, y) = (((x0 + x1) / 2) as f64, l.row_y(0) as f64 + 20.0);
+    let mut d = GradeDrag::begin(&st, l, x, y, 0).expect("the primary's body begins the slider");
+    d.update(x + pan_half(x0, x1) as f64 / 4.0);
+    d.finish(&mut st).unwrap();
+    let b = |st: &EditorState, i: usize| st.timeline.tracks[0].clips[i].grade.brightness;
+    assert_eq!((b(&st, 0), b(&st, 1), st.undo_depth()), (250, 550, 2));
+    assert_eq!(st.verb("undo"), Some(Ok(())));
+    assert_eq!(st.timeline, held);
+}
