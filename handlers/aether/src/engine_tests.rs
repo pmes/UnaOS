@@ -22041,7 +22041,7 @@ hello!</pre>
                 });
             }
         });
-        let mut e = fontface_net_engine(port, "");
+        let mut e = fontface_net_engine(port, &(0..10).map(|i| format!("<span style=\"font-family: KatBurst{i}, monospace\">ab</span>")).collect::<String>()); // AETHERFONTFACELAZYLOAD (SR1253): the ten faces are used (unused faces are no longer fetched)
         js_page_eval(&mut e, "var st = document.createElement('style'), r = ''; for (var i = 0; i < 10; i++) { r += '@font-face { font-family: KatBurst' + i + '; src: url(/c' + i + '.otf) } '; } st.textContent = r; document.head.appendChild(st); ''");
         let mut n = String::new();
         for _ in 0..1500 {
@@ -22337,6 +22337,180 @@ hello!</pre>
             got.push(format!("{tag}:{}/{painted}", sis_hits(&hits, &format!("/ub/late/{tag}.svg"))));
         }
         assert_eq!(got.join(","), "a:0/false,b:0/false,c:0/false");
+    }
+
+    // ---- AETHERLINKSHEET (LEDGER SR1254): a link's own CSSStyleSheet over its applied text, origin-clean, in document.styleSheets (named tail block) ----
+
+    /// AETHERLINKSHEET (SR1254): `t(f)`: 'ok' or the thrown error's name.
+    const LS_TRY: &str = "window.t = function (f) { try { f(); return 'ok'; } catch (x) { return x.name; } }";
+
+    /// AETHERLINKSHEET (SR1254): a 127.0.0.1 server answering every request with a 302 to `to`.
+    fn link_sheet_redirect_server(to: String) -> u16 {
+        use std::io::{BufRead, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut line = String::new();
+                while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let _ = c.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+            }
+        });
+        port
+    }
+
+    /// AETHERLINKSHEET (SR1254): a parser link's `sheet` is null while the document parses and a CSSStyleSheet after its `load`:
+    /// its rules, `ownerNode`, absolute `href`, one stable object (armed: `sheet` was undefined).
+    #[test]
+    fn link_sheet_parser_link() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, &format!("{PLL_LINK}<script>L(String(document.getElementById('k').sheet))</script>"), &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "null,l", 100), "null,l");
+        sis_eval(&mut e, "var k = document.getElementById('k'), sh = k.sheet; L([sh instanceof CSSStyleSheet, sh.cssRules.length, sh.ownerNode === k, sh.href, sh === k.sheet, sh.type].join(' '))");
+        assert_eq!(live_loop_log(&e), format!("null,l,true 2 true http://127.0.0.1:{port}/green.css true text/css"));
+    }
+
+    /// AETHERLINKSHEET (SR1254): the loaders' probe on a script link: null right after insertion, `sheet.cssRules.length > 0` in
+    /// its `load`; a failed link and a link that is no longer a stylesheet answer null.
+    #[test]
+    fn link_sheet_script_link_load_probe() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, "window.l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/green.css'; l.addEventListener('load', function () { L('load:' + (l.sheet !== null && l.sheet.cssRules.length > 0)); }); document.head.appendChild(l); L(String(l.sheet))");
+        assert_eq!(live_loop_frames(&mut e, "null,load:true", 500), "null,load:true");
+        sis_eval(&mut e, "window.m = document.createElement('link'); m.rel = 'stylesheet'; m.href = '/missing.css'; m.addEventListener('error', function () { L('err:' + m.sheet); }); document.head.appendChild(m)");
+        assert_eq!(live_loop_frames(&mut e, "null,load:true,err:null", 500), "null,load:true,err:null");
+        sis_eval(&mut e, "l.rel = 'icon'; L('icon:' + l.sheet)");
+        assert_eq!(live_loop_log(&e), "null,load:true,err:null,icon:null");
+    }
+
+    /// AETHERLINKSHEET (SR1254): `document.styleSheets` lists link / style / link in document tree order, live (armed: 1, the style).
+    #[test]
+    fn link_sheet_document_stylesheets_order() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = "<link id=\"a\" rel=\"stylesheet\" href=\"/green.css\" onload=\"L('a')\"><style id=\"s\">#u { color: rgb(1, 2, 3) }</style><link id=\"b\" rel=\"stylesheet\" href=\"/blue.css\" onload=\"L('b')\">";
+        let mut e = parser_link_live_engine(port, head, &[("/green.css", Some(SIS_GREEN)), ("/blue.css", Some("#t { background-color: rgb(0, 0, 255) }"))]);
+        assert_eq!(live_loop_frames(&mut e, "a,b", 100), "a,b");
+        sis_eval(&mut e, "window.ss = document.styleSheets; var ids = []; for (var i = 0; i < ss.length; i++) { ids.push(ss[i].ownerNode.id); } L(ss.length + ':' + ids.join('/'))");
+        assert_eq!(live_loop_log(&e), "a,b,3:a/s/b");
+        sis_eval(&mut e, "document.getElementById('a').remove(); L(ss.length + ':' + ss[0].ownerNode.id + '/' + ss.item(1).ownerNode.id)");
+        assert_eq!(live_loop_log(&e), "a,b,3:a/s/b,2:s/b");
+    }
+
+    /// AETHERLINKSHEET (SR1254): `insertRule` on a same-origin link sheet paints through the one overlay and getComputedStyle
+    /// agrees; `deleteRule` restores the applied rules.
+    #[test]
+    fn link_sheet_insert_rule_paints() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+        sis_eval(&mut e, "window.sh = document.getElementById('k').sheet; sh.insertRule('#t { background-color: rgb(0, 0, 255) }', 2); L(sh.cssRules.length + ':' + getComputedStyle(document.getElementById('t')).backgroundColor)");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(live_loop_log(&e), "l,3:rgb(0, 0, 255)");
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 0, 255), "the inserted rule paints");
+        assert_eq!(imgalt_px(&e, 5, 45), PLL_GREEN, "the applied rules stay");
+        sis_eval(&mut e, "sh.deleteRule(2); L(getComputedStyle(document.getElementById('t')).backgroundColor)");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(live_loop_log(&e), "l,3:rgb(0, 0, 255),rgb(0, 128, 0)");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+    }
+
+    /// AETHERLINKSHEET (SR1254): `sheet.disabled` sets the CSSOM flag only (CSSOM §6.1: the attribute stays absent) and unpaints;
+    /// the link's `disabled` attribute sets the sheet's flag (HTML §4.6.7) and keeps the same sheet object.
+    #[test]
+    fn link_sheet_disabled() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        sis_eval(&mut e, "window.k = document.getElementById('k'); window.sh = k.sheet; sh.disabled = true; L([sh.disabled, k.disabled, k.hasAttribute('disabled')].join(' '))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(live_loop_log(&e), "l,true false false");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_WHITE, "the disabled sheet unpaints");
+        sis_eval(&mut e, "sh.disabled = false");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "re-enabled");
+        sis_eval(&mut e, "k.disabled = true; L([k.sheet === sh, sh.disabled].join(' '))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(live_loop_log(&e), "l,true false false,true true");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_WHITE, "the attribute unpaints");
+        sis_eval(&mut e, "k.disabled = false; L([k.sheet === sh, sh.disabled].join(' '))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(live_loop_log(&e), "l,true false false,true true,true false");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+    }
+
+    /// AETHERLINKSHEET (SR1254): an href swap keeps the old sheet object until the new text arrives, then a fresh one.
+    #[test]
+    fn link_sheet_href_swap_new_object() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        sis_eval(&mut e, "window.k = document.getElementById('k'); window.a = k.sheet; k.href = '/blue.css'; L(String(k.sheet === a))");
+        assert_eq!(live_loop_frames(&mut e, "l,true,l", 500), "l,true,l");
+        sis_eval(&mut e, "L([k.sheet !== a, k.sheet.cssRules.length, /\\/blue\\.css$/.test(k.sheet.href), k.sheet === k.sheet].join(' '))");
+        assert_eq!(live_loop_log(&e), "l,true,l,true 1 true true");
+    }
+
+    /// AETHERLINKSHEET (SR1254): a cross-origin sheet (a second loopback port, no CORS) paints but exposes no rule text by any
+    /// path: `cssRules`, `rules`, `insertRule`, `deleteRule`, `document.styleSheets[i].cssRules`, iteration all throw
+    /// SecurityError; `href`, `ownerNode` and `disabled` work.
+    #[test]
+    fn link_sheet_cross_origin() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let (other, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; {LS_TRY}; window.k = mk('http://127.0.0.1:{other}/green.css', 'x'); document.head.appendChild(k)"));
+        assert_eq!(live_loop_frames(&mut e, "x", 500), "x");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "a cross-origin sheet still applies");
+        sis_eval(&mut e, "window.sh = k.sheet; L([sh.href === k.href, sh.ownerNode === k].join(' '))");
+        sis_eval(&mut e, "L(t(function () { return sh.cssRules; }))");
+        sis_eval(&mut e, "L(t(function () { return sh.rules; }))");
+        sis_eval(&mut e, "L(t(function () { sh.insertRule('#t { color: red }', 0); }))");
+        sis_eval(&mut e, "L(t(function () { sh.deleteRule(0); }))");
+        sis_eval(&mut e, "L(t(function () { return document.styleSheets[0].cssRules; }))");
+        sis_eval(&mut e, "L(t(function () { for (var s of document.styleSheets) { s.cssRules; } }))");
+        sis_eval(&mut e, "L(JSON.stringify(sh) + String(sh.cssText) + String(sh.ownerRule))");
+        assert_eq!(live_loop_log(&e), "x,true true,SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,{}undefinednull");
+        sis_eval(&mut e, "sh.disabled = true");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_WHITE, "disabled unpaints");
+        sis_eval(&mut e, "sh.disabled = false");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "re-enabled: the applied text paints again");
+    }
+
+    /// AETHERLINKSHEET (SR1254): a same-origin url whose response is a redirect to another loopback port is not origin-clean.
+    #[test]
+    fn link_sheet_cross_origin_redirect() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let r = link_sheet_redirect_server(format!("http://127.0.0.1:{port}/green.css"));
+        let mut e = script_inserted_stylesheet_engine(r, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; {LS_TRY}; window.k = mk('/r.css', 'x'); document.head.appendChild(k)"));
+        assert_eq!(live_loop_frames(&mut e, "x", 500), "x");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+        sis_eval(&mut e, &format!("L(t(function () {{ return k.sheet.cssRules; }}) + ' ' + (k.sheet.href === 'http://127.0.0.1:{r}/r.css'))"));
+        assert_eq!(live_loop_log(&e), "x,SecurityError true");
+    }
+
+    /// AETHERLINKSHEET (SR1254): a page that never reads `sheet` makes no `__css_link` call in 30 frames; reads return one object
+    /// parsed once (a rule script inserted survives every later read).
+    #[test]
+    fn link_sheet_no_read_zero_work() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        let before = crate::js::stylesheets::link_sheet_reads();
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(crate::js::stylesheets::link_sheet_reads(), before, "no read, no work");
+        sis_eval(&mut e, "window.k = document.getElementById('k'); window.a = k.sheet; a.insertRule('#u { background-color: rgb(0, 0, 255) }', 2); L([k.sheet === a, k.sheet === a, k.sheet.cssRules.length].join(' '))");
+        live_loop_frames(&mut e, "-", 30);
+        sis_eval(&mut e, "L(k.sheet === a && k.sheet.cssRules.length)");
+        assert_eq!(live_loop_log(&e), "l,true true 3,3");
     }
 
     // ---- AETHERAUDITJSPATTERNS (LEDGER SR1256): everyday JS patterns probed against Chromium's answers (named tail block) ----
@@ -23158,6 +23332,193 @@ hello!</pre>
         let got = audit_js_probe(&mut e, "[JSON.stringify({ d: new Date(0) }), JSON.parse('{\"a\":1,\"b\":2}', function (k, v) { return typeof v === 'number' ? v * 10 : v; }).b, new Date(Date.UTC(2020, 1, 29)).toISOString(), JSON.stringify({ u: undefined, n: null, f: function () {} }), JSON.stringify([NaN])].join('|')");
         assert_eq!(got, "{\"d\":\"1970-01-01T00:00:00.000Z\"}|20|2020-02-29T00:00:00.000Z|{\"n\":null}|[null]");
     }
+
+    // ---- AETHERFONTFACELAZYLOAD (LEDGER SR1253): an @font-face face fetched only when a used family / style / code point needs it; the loader prefetches range-less or Latin-covering faces only (named tail block) ----
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the `unicode-range`s of one family's 20 subsets (Google Fonts' shape: one rule per
+    /// script; only `latin`, the first, touches U+0000-00FF). No exponent-shaped range (`U+0E00-0E7F`): `urange_of` reads those
+    /// as all (AETHER-FONTFACE-URANGE-SOURCE), so a sheet holding one fetches that subset too.
+    const LAZY_SUBSETS: [&str; 20] = ["U+0000-00FF, U+0131, U+2000-206F", "U+0100-024F", "U+0400-045F", "U+0460-052F", "U+0370-03FF", "U+1F00-1FFF", "U+1EA0-1EF9", "U+0900-097F", "U+0590-05FF", "U+0600-06FF", "U+0A00-0A7F", "U+0530-058F", "U+10A0-10FF", "U+1200-137F", "U+1780-17FF", "U+0C00-0C7F", "U+0980-09FF", "U+0B80-0BFF", "U+2200-22FF", "U+2600-26FF"];
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the 20-subset sheet of `KatSub` (weight 400), subset N at `/sN.otf`.
+    fn lazy_sheet() -> String {
+        LAZY_SUBSETS.iter().enumerate().map(|(i, r)| format!("@font-face {{ font-family: KatSub; font-weight: 400; src: url(/s{i}.otf); unicode-range: {r}; }}")).collect::<Vec<_>>().join(" ")
+    }
+
+    type LazyHits = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): a 127.0.0.1 server, one thread per connection, hits counted per path: `/page` = `page`
+    /// (text/html), `/sub.css` = [`lazy_sheet`] (text/css), any `*.otf` = SR1218's Loma.otf fixture, anything else 404 (SR1235's
+    /// `fontface_net_server` counts `/shared.otf` only and serves no sheet). None where the font is not installed.
+    fn lazy_load_server(page: String) -> Option<(u16, LazyHits)> {
+        use std::io::{BufRead, Write};
+        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        let hits: LazyHits = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let h2 = hits.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (otf, h2, page) = (otf.clone(), h2.clone(), page.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                    *h2.lock().unwrap().entry(path.clone()).or_insert(0) += 1;
+                    let (ty, body): (&str, Vec<u8>) = if path.ends_with(".otf") {
+                        ("font/otf", otf)
+                    } else if path == "/sub.css" {
+                        ("text/css", lazy_sheet().into_bytes())
+                    } else if path == "/page" {
+                        ("text/html", page.into_bytes())
+                    } else {
+                        ("", Vec::new())
+                    };
+                    if ty.is_empty() {
+                        let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    } else {
+                        let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {ty}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                        let _ = c.write_all(&body);
+                    }
+                });
+            }
+        });
+        Some((port, hits))
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the font requests so far, `path:n` sorted, comma-joined.
+    fn lazy_hits(hits: &LazyHits) -> String {
+        let h = hits.lock().unwrap();
+        let mut v: Vec<String> = h.iter().filter(|(p, _)| p.ends_with(".otf")).map(|(p, n)| format!("{p}:{n}")).collect();
+        v.sort();
+        v.join(",")
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the shell's frames until the font requests read `want` (up to `max`), then 30 more
+    /// (nothing else may come); answers the requests as they stand.
+    fn lazy_wait(e: &mut crate::AetherEngine, hits: &LazyHits, want: &str, max: usize) -> String {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            if lazy_hits(hits) == want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        live_loop_frames(e, "-", 30);
+        lazy_hits(hits)
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): a page script inserts `css` as a `<style>`.
+    fn lazy_insert(e: &mut crate::AetherEngine, css: &str) {
+        js_page_eval(e, &format!("var st = document.createElement('style'); st.textContent = {}; document.head.appendChild(st); ''", serde_json::to_string(css).unwrap()));
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): a script-inserted 20-subset sheet over ASCII text fetches exactly the latin subset
+    /// (armed: SR1249 asked all 20, six at a time); then 60 idle frames run no re-check and ask nothing.
+    #[test]
+    fn fontface_lazy_load_ascii_one_request() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatSub, monospace\">abcdefgh</span>");
+        lazy_insert(&mut e, &lazy_sheet());
+        assert_eq!(lazy_wait(&mut e, &hits, "/s0.otf:1", 500), "/s0.otf:1", "the latin subset only");
+        let (_, r0) = crate::fonts::webfont::lazy_counts();
+        assert!(r0 >= 1, "the post-layout re-check ran");
+        live_loop_frames(&mut e, "-", 60);
+        assert_eq!(crate::fonts::webfont::lazy_counts().1, r0, "no re-check while nothing grows");
+        assert_eq!(lazy_hits(&hits), "/s0.otf:1");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): Cyrillic text added later in that family fetches exactly the cyrillic subset, once.
+    #[test]
+    fn fontface_lazy_load_cyrillic_later() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatSub, monospace\">abcdefgh</span>");
+        lazy_insert(&mut e, &lazy_sheet());
+        assert_eq!(lazy_wait(&mut e, &hits, "/s0.otf:1", 500), "/s0.otf:1");
+        js_page_eval(&mut e, "document.getElementById('t').textContent += ' \u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}'; ''");
+        assert_eq!(lazy_wait(&mut e, &hits, "/s0.otf:1,/s2.otf:1", 500), "/s0.otf:1,/s2.otf:1", "the cyrillic subset joins, once");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): a declared family no element uses makes no request; switching an element to it by
+    /// class fetches it.
+    #[test]
+    fn fontface_lazy_load_unused_then_class() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\">abcdefgh</span>");
+        lazy_insert(&mut e, "@font-face { font-family: KatUnused; src: url(/u.otf) } #t { font: 40px monospace } #t.on { font-family: KatUnused, monospace }");
+        assert_eq!(lazy_wait(&mut e, &hits, "", 60), "", "an unused family is never fetched");
+        js_page_eval(&mut e, "document.getElementById('t').className = 'on'; ''");
+        assert_eq!(lazy_wait(&mut e, &hits, "/u.otf:1", 500), "/u.otf:1", "used by class, fetched");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): of a 400 and a 700 face, normal text fetches the 400 only; the 700 comes with bold text.
+    #[test]
+    fn fontface_lazy_load_bold_only_when_used() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatW, monospace\">abc</span>");
+        lazy_insert(&mut e, "@font-face { font-family: KatW; font-weight: 400; src: url(/w4.otf) } @font-face { font-family: KatW; font-weight: 700; src: url(/w7.otf) }");
+        assert_eq!(lazy_wait(&mut e, &hits, "/w4.otf:1", 500), "/w4.otf:1", "the regular face only");
+        js_page_eval(&mut e, "document.getElementById('t').insertAdjacentHTML('beforeend', '<b>xy</b>'); ''");
+        assert_eq!(lazy_wait(&mut e, &hits, "/w4.otf:1,/w7.otf:1", 500), "/w4.otf:1,/w7.otf:1", "bold text brings the bold face");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): `document.fonts.ready` resolves after the needed face loaded (its handler, reading
+    /// layout first as SR1249's does, sees it), and does not wait for an unused one (never fetched).
+    #[test]
+    fn fontface_lazy_load_ready_after_needed() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let body = "<span id=\"t\" style=\"font: 40px KatR, monospace\">abcdefgh</span><script>var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatR; src: url(/r.otf) } @font-face { font-family: KatRU; src: url(/ru.otf) }'; document.head.appendChild(st); document.fonts.ready.then(function (s) { document.getElementById('t').getBoundingClientRect(); L('ready:' + Array.from(s).map(function (f) { return f.family + '/' + f.status; }).join()); });</script>";
+        let mut e = fontface_net_engine(port, body);
+        let want = "ready:KatR/loaded";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+        assert_eq!(lazy_wait(&mut e, &hits, "/r.otf:1", 10), "/r.otf:1", "the unused face is never fetched");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): an explicit `FontFace.load()` (SR1235) fetches a face no text uses.
+    #[test]
+    fn fontface_lazy_load_explicit_load_fetches() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<script>var f = new FontFace('KatExp', 'url(/e.otf)'); f.load().then(function () { L('ok:' + f.status); }, function (x) { L('err:' + x.name); });</script>");
+        assert_eq!(live_loop_frames(&mut e, "ok:loaded", 500), "ok:loaded");
+        assert_eq!(lazy_hits(&hits), "/e.otf:1");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the seat's hot-path condition: a page with no @font-face records nothing at the
+    /// shaper's misses (armed by the counter itself: a used declared family then records).
+    #[test]
+    fn fontface_lazy_load_no_font_face_records_nothing() {
+        let Some((port, _)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<p id=\"t\" style=\"font: 20px KatNone, serif\">plain text, no web fonts</p><p>more text</p>");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(crate::fonts::webfont::lazy_counts().0, 0, "no @font-face: nothing recorded");
+        lazy_insert(&mut e, "@font-face { font-family: KatNone; src: url(/n.otf) }");
+        live_loop_frames(&mut e, "-", 10);
+        assert!(crate::fonts::webfont::lazy_counts().0 > 0, "a declared, used family records");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the page LOADER on a parser `<link>` to the 20-subset sheet prefetches the latin subset
+    /// only (armed: all 20), and the loaded ASCII page asks nothing more over 60 frames.
+    #[tokio::test]
+    async fn fontface_lazy_load_loader_latin_only() {
+        let html = "<!doctype html><html id=\"h\"><head><link rel=\"stylesheet\" href=\"/sub.css\"></head><body><span id=\"t\" style=\"font: 40px KatSub, monospace\">abcdefgh</span></body></html>";
+        let Some((port, hits)) = lazy_load_server(html.to_string()) else { return };
+        let page = crate::net::fetch_page(&format!("http://127.0.0.1:{port}/page")).await.expect("the local page opens");
+        assert_eq!(lazy_hits(&hits), "/s0.otf:1", "the loader prefetches the latin subset only");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_page(page, true);
+        e.render_frame();
+        live_loop_frames(&mut e, "-", 60);
+        assert_eq!(lazy_hits(&hits), "/s0.otf:1", "nothing more for ASCII text");
+    }
+
     // ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): five everyday behaviours SR1256 pinned as known defects (named tail block) ----
 
     /// AETHERAUDITJSSMALLFIXES (SR1263): a MediaQueryList fires ONE `change` (a MediaQueryListEvent with `matches` / `media`)

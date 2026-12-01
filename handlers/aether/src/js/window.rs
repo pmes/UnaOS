@@ -1789,7 +1789,7 @@ const SO_FONTS_READY: u8 = 44;
 /// the cascade, so once one has run every face the document can get is registered; `ready`'s resolver runs as the next task
 /// (both drivers run tasks). A no-op once taken, or with no page armed.
 pub fn fontfaceset_settle() {
-    if crate::fonts::webfont::net_pending() { return; } page(|p| if let Some((_, r)) = p.same_object.remove(&(usize::MAX, SO_FONTS_READY)) { p.tasks.push_back(super::Task::Callback(r)) }); // AETHERFONTFACENETSOURCE (SR1235): `ready` waits while a script font fetch is in flight; its drain settles it
+    if crate::fonts::webfont::net_pending() || crate::fonts::webfont::lazy_holds() { return; } page(|p| if let Some((_, r)) = p.same_object.remove(&(usize::MAX, SO_FONTS_READY)) { p.tasks.push_back(super::Task::Callback(r)) }); // AETHERFONTFACENETSOURCE (SR1235): `ready` waits while a script font fetch is in flight; its drain settles it; AETHERFONTFACELAZYLOAD (SR1253): and while a needed face waits for its re-check or the cap
 }
 
 /// AETHERFONTFACESETREADY (SR1218): `__fonts(op, a)`: "arm" roots `ready`'s resolver; "faces" the registered faces; "check"
