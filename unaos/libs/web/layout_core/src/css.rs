@@ -461,8 +461,8 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         }
         // css-lists-3 §3: the marker style (inherited); `list-style` takes
         // its type keyword (position/image parts are not painted).
-        "list-style-type" | "list-style" => {
-            for part in value.split_whitespace() {
+        "list-style-type" | "list-style" | "list-style-image" => {
+            for part in list_style_image::<H>(prop, value, style).split_whitespace() {
                 let code = match part {
                     "none" => Some(0),
                     "disc" => Some(1),
@@ -2466,7 +2466,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         deco_clone, text_combine, scroll_margin, container_scroll,
         outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme,
     );
-    clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
+    clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name, list_image); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
     if let Some(src_list) = &src.font_rel {
         let list = dst.font_rel.get_or_insert_with(Vec::new);
         for (p, v) in src_list {
@@ -3990,7 +3990,7 @@ fn font_rel_undo<H: Host>(paint: &mut PaintStyle<H>, prop: &str, fr: &FontRelUnd
 /// [`apply_declaration`] except `direction`. THE one list of the parsed longhand names; `css_wide_all_list_covers_arms`
 /// (tests/css_wide_initial.rs) pins that every arm name is here or in [`ALL_SKIPPED`], so a new arm reds the pin.
 pub const ALL_LONGHANDS: &[&str] = &[
-    "display", "list-style-type", "content", "counter-reset", "counter-set", "counter-increment", "quotes",
+    "display", "list-style-type", "list-style-image", "content", "counter-reset", "counter-set", "counter-increment", "quotes",
     "flex-direction", "flex-wrap", "row-gap", "column-gap", "flex-grow", "flex-shrink", "flex-basis",
     "width", "min-width", "max-width", "height", "min-height", "max-height",
     "table-layout", "border-collapse", "caption-side", "border-spacing",
@@ -5398,4 +5398,25 @@ fn radius_v_corner(prior: Option<[f32; 4]>, r: &[f32; 4], i: usize, value: &str,
 /// None when the vertical radii equal the horizontal ones and none is a percentage (a % resolves per axis, so it rides Some).
 fn radius_v_norm(h: &[f32; 4], v: [f32; 4]) -> Option<[f32; 4]> {
     if v == *h && h.iter().all(|&a| a >= 0.0) { None } else { Some(v) }
+}
+
+// ---- AETHERLISTSTYLECONTENTIMAGE (LEDGER SR1258): list-style-image in the longhand and the list-style shorthand (named tail block) ----
+
+/// AETHERLISTSTYLECONTENTIMAGE (SR1258): css-lists-3 §3.2 / §3.4: writes `PaintStyle::list_image` from the `list-style-image`
+/// longhand or the `list-style` shorthand: a `url()` is `Some(Some(url))`; the longhand's `none` / `initial` and a shorthand with
+/// no url (the shorthand resets its omitted longhands) are `Some(None)`; `inherit` / `unset` / `revert` leave the field to the
+/// painter's inheritance; a gradient is not parsed (owed AETHER-LIST-STYLE-IMAGE-GRADIENT). Returns the text the arm's
+/// type-keyword loop reads: the value, or "" for the image longhand (its `none` is not a type).
+fn list_style_image<'a, H: Host>(prop: &str, value: &'a str, style: &mut SpecifiedStyle<H>) -> &'a str {
+    if prop == "list-style-type" {
+        return value;
+    }
+    let kw = |k: &str| value.trim().eq_ignore_ascii_case(k);
+    if !(kw("inherit") || kw("unset") || kw("revert") || kw("revert-layer")) {
+        let url = extract_css_url(value);
+        if url.is_some() || prop == "list-style" || kw("none") || kw("initial") {
+            style.paint.list_image = Some(url);
+        }
+    }
+    if prop == "list-style-image" { "" } else { value }
 }
