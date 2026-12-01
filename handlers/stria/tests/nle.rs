@@ -34964,3 +34964,46 @@ fn striarecentmediapath_open_recent_reads_the_document() {
     assert_eq!(face.watch_reels(), vec!["A".to_string()], "A watched at the document's file");
     println!("striarecentmediapath: open-recent 2 -> {}", face.note.as_deref().unwrap_or_default());
 }
+// ---- STRIASNAPSHOTEDLAUTOSAVE (LEDGER SR10090): the autosave carries the kept versions; recover installs them (named tail block) ----
+
+/// Keep v1, then AUTOSAVE_EDITS splits: the autosave holds the timeline then `* UNA SNAPSHOT "v1" ` lines; a fresh face on
+/// the plain document keeps none until `recover`, which applies the timeline as one undo step and lists v1 (no commit);
+/// `snapshot-restore v1` gives the fixture back. A malformed kept line still recovers the timeline and names the refusal
+/// against the autosave's path (line N = the text's lines + 1, hand-worked), keeping none. Written, not run.
+#[test]
+fn striasnapshotedlautosave_autosave_carries_and_recover_installs() {
+    let typed = |f: &mut Face, w: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() });
+    let (mut face, doc, tl0) = striaautosave_face("snapshotedl");
+    assert!(typed(&mut face, "snapshot v1"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for t in 1..=AUTOSAVE_EDITS as i64 {
+        striaautosave_split(&mut face, t);
+    }
+    assert!(!face.autosave_tick());
+    let auto = autosave_path(&doc);
+    let text = std::fs::read_to_string(&auto).unwrap();
+    assert!(text.starts_with(&edl::write(&face.state.timeline, "cut").unwrap()), "the timeline first\n{text}");
+    assert!(text.contains("\n* UNA SNAPSHOT \"v1\" TITLE: snapshot\n"), "{text}");
+    let (_, src) = synth_fixture();
+    let mut g = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    assert_eq!(g.state.snapshot_names(), Vec::<&str>::new(), "the plain document keeps none");
+    g.last_error = None;
+    assert!(g.verb("recover"));
+    assert!(g.last_error.is_none(), "{:?}", g.last_error);
+    assert_eq!(g.state.timeline.tracks, face.state.timeline.tracks, "the autosave's clips");
+    assert_eq!(g.state.undo_depth(), 1, "one undo step; the versions commit nothing");
+    assert_eq!(g.state.snapshot_names(), vec!["v1"]);
+    assert!(typed(&mut g, "snapshot-restore v1"));
+    assert_eq!((g.state.timeline == tl0, g.state.undo_depth()), (true, 2));
+    std::fs::write(&auto, format!("{text}* UNA SNAPSHOT \"v2 broken\n")).unwrap();
+    let n = text.lines().count() + 1;
+    let (_, src2) = synth_fixture();
+    let mut h = Face::new(EditorState::new(tl0.clone()), src2, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    h.last_error = None;
+    assert!(h.verb("recover"));
+    assert_eq!(h.state.timeline.tracks, face.state.timeline.tracks, "the timeline is recovered all the same");
+    assert_eq!(h.state.undo_depth(), 1);
+    assert_eq!(h.last_error, Some(format!("snapshots: {}: line {n}: not an EDL line", auto.display())));
+    assert_eq!(h.state.snapshot_names(), Vec::<&str>::new(), "parse_kept reads all or nothing");
+    println!("striasnapshotedlautosave: keep v1, {AUTOSAVE_EDITS} splits -> autosave carries v1; recover lists v1; broken line -> named refusal");
+}
