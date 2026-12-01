@@ -29022,3 +29022,45 @@ fn striatrackorderdragescmore_crop_escape_drops_the_hold() {
     assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
     println!("striatrackorderdragescmore: a live crop drag, A1's header held, Escape, released on A2 -> nothing moved");
 }
+
+// ---- STRIATRACKORDERDRAGESCXFORMTEST (LEDGER SR10047): the placement drag's Escape drops a held header, a test (named tail block) ----
+
+/// Headers on, `track+ audio`, V1's clip at tick 12 placed (`pip off`, `scale 500`, SR9033's recipe): a press inside the
+/// placed rect begins a placement drag; a press on A1's header (the placement drag still live) holds A1; Escape drops the
+/// placement drag (taken by `xform_drag_on`, `Face::key` never runs) and the hold too; the release over A2's header moves
+/// nothing and is the click it always was (the target goes to A2). Written, not run.
+#[test]
+fn striatrackorderdragescxformtest_xform_escape_drops_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let esc = || bandy::SMessage::BrowserKey("Escape".into());
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    face.state.select_at(0, 12).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("pip off"));
+    assert!(face.verb("scale 500"));
+    let _ = face.frame();
+    let lw = face.layout_for(Role::Whole).with_message(false);
+    let (sw, sh) = face.still().map(|s| (s.width, s.height)).expect("a preview still");
+    let q = SizePolicy::Letterbox.place(sw as usize, sh as usize, lw.w as usize, lw.preview_h as usize).dst;
+    let xf = face.state.selected().map(|c| c.xform).unwrap();
+    let (rx, ry) = (q.x as f64 + q.w as f64 * (xf.x as f64 + xf.s as f64 / 2.0) / 1000.0, q.y as f64 + q.h as f64 * (xf.y as f64 + xf.s as f64 / 2.0) / 1000.0);
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    assert!(face.on(&button(true, rx, ry)));
+    assert!(face.xform_dragging().is_some(), "a live placement drag");
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.xform_dragging().is_some(), "the header press leaves the placement drag live");
+    assert!(face.on(&esc()), "Escape drops the placement drag");
+    assert!(face.xform_dragging().is_none());
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the hold was dropped: nothing moved, nothing committed");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    assert_eq!(face.state.target, Some(2), "the release is the click: it targets A2");
+    println!("striatrackorderdragescxformtest: a live placement drag, A1's header held, Escape, released on A2 -> nothing moved, the click targets A2");
+}
