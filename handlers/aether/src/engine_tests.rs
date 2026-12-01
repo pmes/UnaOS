@@ -18767,7 +18767,7 @@ hello!</pre>
             &format!("var W = {{ x: '{a}', y: '{b}', p: '{c}' }}; L(['x', 'y', 'p'].map(function (k) {{ var i = document.getElementById(k); return k + ':' + (i.currentSrc === W[k]) + ':' + i.naturalWidth + 'x' + i.naturalHeight + ':' + i.complete; }}).join(';')); \
               document.getElementById('x').decode().then(function () {{ L('dx'); }}, function () {{ L('dx-rej'); }}); document.getElementById('p').decode().then(function () {{ L('dp'); }}, function () {{ L('dp-rej'); }})"),
         );
-        let want = "x:true:3x2:true;y:true:6x4:true;p:true:8x8:true,dx,dp";
+        let want = "x:true:3x2:true;y:true:3x2:true;p:true:8x8:true,dx,dp"; // AETHERIMGDENSITYCORRECTED (SR1229): y selects 1600w at sizes=100vw of 800 = density 2, its 6x4 reads 3x2 (HTML density-corrected)
         assert_eq!(live_loop_frames(&mut e, want, 50), want, "the selected source's url and raw size; decode() resolves");
     }
 
@@ -19317,6 +19317,203 @@ hello!</pre>
         let want = "size:1:KatDoc:true";
         assert_eq!(live_loop_frames(&mut b, want, 4), want);
         drop(a);
+    }
+
+    // ---- AETHERIMGDENSITYCORRECTED (LEDGER SR1229): the selected candidate's density corrects the layout box and naturalWidth / naturalHeight (named tail block) ----
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): `ids`' layout box (getBoundingClientRect) and natural size, `id:WxH:NWxNH` joined by `;`.
+    fn img_density_probe(body: &str, ids: &[&str]) -> String {
+        let list = ids.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(", ");
+        let e = live_loop_engine(
+            "",
+            body,
+            &format!("L([{list}].map(function (k) {{ var i = document.getElementById(k), r = i.getBoundingClientRect(); return k + ':' + r.width + 'x' + r.height + ':' + i.naturalWidth + 'x' + i.naturalHeight; }}).join(';'))"),
+        );
+        live_loop_log(&e)
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): an unsized img whose only candidate is a `2x` 6x4 PNG lays out 3x2 CSS px and reads
+    /// naturalWidth 3 / naturalHeight 2 (HTML density-corrected; armed: 6x4 and 6x4).
+    #[test]
+    fn img_density_corrected_x2_box_and_natural() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"x\" srcset=\"{b} 2x\">"), &["x"]), "x:3x2:3x2");
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): a width descriptor's density is `w` / the `sizes` slot: `1600w` at `sizes=100vw` of the
+    /// 800 px selection viewport is density 2, so the 6x4 PNG lays out and reads 3x2 (armed: 6x4).
+    #[test]
+    fn img_density_corrected_w_descriptor() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"w\" srcset=\"{b} 1600w\" sizes=\"100vw\">"), &["w"]), "w:3x2:3x2");
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): a `<picture>` `<source srcset="… 2x">` supplies the density as well as the url: the img
+    /// lays out 2 high and reads 3x2, not its own 8x8 `src` (armed: 4 high, 6x4). Its WIDTH is its own at any density, as the
+    /// `1x` control `q` shows (AETHERIMGAUTOWIDTHASPECT SR1234: `picture` is inline and `source` renders nothing; before: 400).
+    #[test]
+    fn img_density_corrected_picture_source() {
+        let (b, c) = (img_natural_png(6, 4), img_natural_png(8, 8));
+        assert_eq!(
+            img_density_probe(&format!("<picture><source srcset=\"{b} 2x\"><img id=\"p\" src=\"{c}\"></picture><picture><source srcset=\"{b} 1x\"><img id=\"q\" src=\"{c}\"></picture>"), &["p", "q"]),
+            "p:3x2:3x2;q:6x4:6x4"
+        );
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): width AND height attributes keep the box byte-identical (12x8) while the natural size is
+    /// still corrected (3x2); a width attribute ALONE takes its height from the intrinsic ratio, 12 on the corrected 3x2 is 8
+    /// (AETHERIMGAUTOWIDTHASPECT SR1234; before: the intrinsic height 2).
+    #[test]
+    fn img_density_corrected_explicit_size() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<img id=\"e\" width=\"12\" height=\"8\" srcset=\"{b} 2x\"><img id=\"o\" width=\"12\" srcset=\"{b} 2x\">"), &["e", "o"]),
+            "e:12x8:3x2;o:12x8:3x2"
+        );
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): density 1 is byte-identical: a plain `src` and a `1x` candidate lay out and read 6x4.
+    #[test]
+    fn img_density_corrected_density1_unchanged() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"s\" src=\"{b}\"><img id=\"one\" srcset=\"{b} 1x\">"), &["s", "one"]), "s:6x4:6x4;one:6x4:6x4");
+    }
+
+    /// AETHERIMGDENSITYCORRECTED (SR1229): the painter draws the 6x4 `2x` bitmap scaled into its 3x2 box (render/mod.rs's img
+    /// blit samples the bitmap across the layout box): the PNG's blue pixels of the 400x300 BGRA frame are exactly 6 and their
+    /// bounding box is 3x2, no overflow, no crop (armed: 24, 6x4).
+    #[test]
+    fn img_density_corrected_painted_box() {
+        let b = img_natural_png(6, 4);
+        let mut e = live_loop_engine("", &format!("<img srcset=\"{b} 2x\">"), "");
+        e.render_frame();
+        let px: Vec<(usize, usize)> = (0..300usize).flat_map(|y| (0..400usize).map(move |x| (x, y))).filter(|&(x, y)| { let i = (y * 400 + x) * 4; e.surface()[i..i + 3] == [255, 0, 0] }).collect();
+        let (x0, x1) = (px.iter().map(|p| p.0).min(), px.iter().map(|p| p.0).max());
+        let (y0, y1) = (px.iter().map(|p| p.1).min(), px.iter().map(|p| p.1).max());
+        assert_eq!(px.len(), 6, "the bitmap fills its 3x2 box and nothing else");
+        assert_eq!((x1.unwrap() - x0.unwrap() + 1, y1.unwrap() - y0.unwrap() + 1), (3, 2), "the blue pixels are one 3x2 box");
+    }
+
+    // ---- AETHERIMGAUTOWIDTHASPECT (LEDGER SR1234): a loaded img's auto width is its own and one specified side derives the other from the intrinsic ratio (named tail block) ----
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): `ids`' layout boxes (getBoundingClientRect, rounded to 0.01), `id:WxH` joined by `;`.
+    fn img_autowidth_box(body: &str, ids: &[&str]) -> String {
+        let list = ids.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(", ");
+        let e = live_loop_engine(
+            "",
+            body,
+            &format!("function R(v) {{ return Math.round(v * 100) / 100; }} L([{list}].map(function (k) {{ var r = document.getElementById(k).getBoundingClientRect(); return k + ':' + R(r.width) + 'x' + R(r.height); }}).join(';'))"),
+        );
+        live_loop_log(&e)
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): a `display:block` img with an auto width is as wide as its 6x4 image, not its 400px
+    /// container (CSS2 §10.3.4; armed: 400x4).
+    #[test]
+    fn img_autowidth_aspect_block_not_stretched() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"b\" style=\"display:block\" src=\"{b}\">"), &["b"]), "b:6x4:6x4");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): a width attribute alone takes the height from the intrinsic ratio, 12 on 6x4 is 12x8
+    /// (HTML §15.4.3 / CSS2 §10.6.2; armed: 12x4).
+    #[test]
+    fn img_autowidth_aspect_width_attr_only() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<img id=\"o\" width=\"12\" src=\"{b}\">"), &["o"]), "o:12x8:6x4");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): CSS `width:12px` alone is 12x8 (armed: 12x4); CSS `height:8px` alone is 12x8 (armed, by
+    /// reading: 6x8).
+    #[test]
+    fn img_autowidth_aspect_css_one_side() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<img id=\"c\" style=\"width:12px\" src=\"{b}\"><img id=\"y\" style=\"height:8px\" src=\"{b}\">"), &["c", "y"]),
+            "c:12x8:6x4;y:12x8:6x4"
+        );
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): `max-width:100%` on a 6x4 img in a 3px container keeps the ratio, inline and block:
+    /// 3x2 (armed: 3x4, the clamped width with the intrinsic height).
+    #[test]
+    fn img_autowidth_aspect_max_width_keeps_ratio() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<div style=\"width:3px\"><img id=\"i\" style=\"max-width:100%\" src=\"{b}\"></div><div style=\"width:3px\"><img id=\"k\" style=\"display:block;max-width:100%\" src=\"{b}\"></div>"), &["i", "k"]),
+            "i:3x2:6x4;k:3x2:6x4"
+        );
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): CSS `width:100%` (height auto) on a 6x4 img in a 400px block is 400 wide with the ratio
+    /// height 266.67, 267 in the snapped layout box (armed: 400x4).
+    #[test]
+    fn img_autowidth_aspect_width_percent() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_autowidth_box(&format!("<div style=\"width:400px\"><img id=\"f\" style=\"width:100%\" src=\"{b}\"></div>"), &["f"]), "f:400x267");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): width AND height attributes are as given, 12x8, for the inline img beside a block sibling
+    /// and the block one (armed: 400x8 both).
+    #[test]
+    fn img_autowidth_aspect_both_attrs_as_given() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_density_probe(&format!("<img id=\"e\" width=\"12\" height=\"8\" src=\"{b}\"><img id=\"g\" style=\"display:block\" width=\"12\" height=\"8\" src=\"{b}\">"), &["e", "g"]),
+            "e:12x8:6x4;g:12x8:6x4"
+        );
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): KNOWN DEFECT, unchanged by SR1234 (owed AETHER-IMG-ATTR-HINT-HEIGHT-AUTO): `<img width=12
+    /// height=8>` with CSS `max-width:100%; height:auto` in a 3px container keeps the attribute height, 3x8 before and after
+    /// (browsers 3x2: the cascade does not record that `height:auto` was specified, so the attribute hint is not overridden).
+    #[test]
+    fn img_autowidth_aspect_attr_hint_height_auto_known_defect() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(img_density_probe(&format!("<div style=\"width:3px\"><img id=\"d\" width=\"12\" height=\"8\" style=\"max-width:100%;height:auto\" src=\"{b}\"></div>"), &["d"]), "d:3x8:6x4");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): an img with no decoded image (a broken data: PNG, no alt) sizes as before: the 16x16
+    /// icon (no intrinsic ratio, no media entry; before and after 16x16).
+    #[test]
+    fn img_autowidth_aspect_unloaded_unchanged() {
+        assert_eq!(img_autowidth_box("<img id=\"u\" width=\"12\" src=\"data:image/png;base64,AAAA\">", &["u"]), "u:16x16");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): a block-level canvas / iframe with an auto width takes its own width, not the 400px
+    /// container's (the media pin now reads the block builder's 100% placeholder as auto): default canvas 300x150 (armed:
+    /// 400x200), `width=40` canvas 40x150 (armed: 400x1500), iframe 300x150.
+    #[test]
+    fn img_autowidth_aspect_media_block_own_width() {
+        assert_eq!(img_autowidth_box("<canvas id=\"cv\"></canvas><canvas id=\"cw\" width=\"40\"></canvas>", &["cv", "cw"]), "cv:300x150;cw:40x150");
+        assert_eq!(img_autowidth_box("<iframe id=\"fr\"></iframe>", &["fr"]), "fr:300x150");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): INLINE replaced media are byte-identical (their style width is `auto`, the media pin's
+    /// old test): an inline-block canvas and iframe 300x150, a video 300x150.
+    #[test]
+    fn img_autowidth_aspect_media_inline_unchanged() {
+        assert_eq!(img_autowidth_box("<canvas id=\"cv\" style=\"display:inline-block\"></canvas>", &["cv"]), "cv:300x150");
+        assert_eq!(img_autowidth_box("<iframe id=\"fr\" style=\"display:inline-block\"></iframe>", &["fr"]), "fr:300x150");
+        assert_eq!(img_autowidth_box("<video id=\"vd\"></video>", &["vd"]), "vd:300x150");
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): an explicit author width still wins for every replaced element, `width:100%` included
+    /// (`has_width`): a block img in 400 is 400x267 (266.67 snapped), a canvas 400x200 (its 2:1 ratio).
+    #[test]
+    fn img_autowidth_aspect_author_width_wins() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_autowidth_box(&format!("<div style=\"width:400px\"><img id=\"m\" style=\"display:block;width:100%\" src=\"{b}\"><canvas id=\"cv\" style=\"width:100%\"></canvas></div>"), &["m", "cv"]),
+            "m:400x267;cv:400x200"
+        );
+    }
+
+    /// AETHERIMGAUTOWIDTHASPECT (SR1234): a `<video>` holding `<source>` children lays out the same size as a bare video and as
+    /// before, 300x150 (a video's children were never boxed, tree.rs `replaced_media`; `source` renders nothing now).
+    #[test]
+    fn img_autowidth_aspect_video_source_unchanged() {
+        assert_eq!(img_autowidth_box("<video id=\"v\"><source src=\"a.mp4\"><source src=\"b.webm\"></video><br><video id=\"w\"></video>", &["v", "w"]), "v:300x150;w:300x150");
     }
 }
 
