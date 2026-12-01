@@ -9620,6 +9620,7 @@ pub fn bin_shown_at(tl: &Timeline, h: u32, bv: Option<&BinView>, facts: Option<&
 pub fn bin_header_paint(c: &mut Canvas, w: u32, bv: Option<&BinView>, labels: Option<&mut dyn Text>, lx: i64) {
     if let (Some(text), Some(s)) = (labels, bv.and_then(BinView::header)) {
         text.text(c, &s, lx as f32, 13.0, (lx as i32, w as i32));
+        bin_header_hint(c, w, bv, text, lx, &s); // STRIABINHEADERHINT (SR9947): the click's affordance, right-aligned (file tail)
     }
 }
 
@@ -11050,5 +11051,124 @@ mod striatrackheightwheel_tests {
         assert_eq!(s.hit(&st.timeline, s.x_of(4) as f64 + 0.5, y), Hit::Clip(1, 0, 4));
         assert_eq!(s.header_at(5.0, 4.0), None, "the ruler's corner is no header");
         std::println!("striatrackheightwheel: header_at at row0 1 -> {:?}", s.header_at(5.0, y));
+    }
+}
+// ---- STRIABINHEADERHINT (LEDGER SR9947): the bin header names its click (named tail block) ----
+// NLE-BIN-HEADER-HINT (SR9269's owed "the painted header names no click affordance"). [`bin_header_paint`] (SR9214), THE
+// header painter, ends the shown header with a right-aligned [`bin_header_hint_text`]: `click: <next order>`, the order a
+// click on the header (bare `bin-sort`, [`BinSort::next`] ascending) then shows. It paints only through a hook that
+// answers [`Text::width`] for both texts and only when the hint clears the header by two pads; a hook with no width (the
+// recorders) or a bin with no room paints exactly as before (a long filter leaves no room and the hint drops). No header
+// (the default view, no free slot) paints nothing new. The kernel Player paints no bin.
+
+/// STRIABINHEADERHINT: the hint's head; the next order's word follows it.
+pub const BIN_HEADER_HINT: &str = "click: ";
+
+/// STRIABINHEADERHINT: the hint under `bv`: [`BIN_HEADER_HINT`] and the order a header click (bare `bin-sort`) moves to.
+pub fn bin_header_hint_text(bv: &BinView) -> alloc::string::String {
+    alloc::format!("{}{}", BIN_HEADER_HINT, bv.sort.next().name())
+}
+
+/// STRIABINHEADERHINT: the hint right-aligned on the header's slot (baseline 13), when `text` measures both the shown
+/// `header` (painted at `lx`) and the hint and the hint clears the header by `2 * BIN_PAD`; else nothing.
+fn bin_header_hint(c: &mut Canvas, w: u32, bv: Option<&BinView>, text: &mut dyn Text, lx: i64, header: &str) {
+    let Some(v) = bv else { return };
+    let hint = bin_header_hint_text(v);
+    let (Some(hw), Some(nw)) = (text.width(header), text.width(&hint)) else { return };
+    let x = w as f32 - BIN_PAD as f32 - nw;
+    if lx as f32 + hw + 2.0 * BIN_PAD as f32 > x {
+        return;
+    }
+    text.text(c, &hint, x, 13.0, (x as i32, w as i32));
+}
+
+#[cfg(test)]
+mod striabinheaderhint_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Every label the painter draws with its x; measures `per` px a char (none at `None`).
+    struct Rec(Vec<(alloc::string::String, f32)>, Option<f32>);
+
+    impl Text for Rec {
+        fn text(&mut self, _c: &mut Canvas, s: &str, x: f32, _baseline: f32, _clip: (i32, i32)) {
+            self.0.push((alloc::string::String::from(s), x));
+        }
+        fn width(&self, s: &str) -> Option<f32> {
+            self.1.map(|per| per * s.chars().count() as f32)
+        }
+    }
+
+    /// Four sources, two on tracks, at 25 fps.
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let c = tl.add_source("C", 50);
+        let a = tl.add_source("a", 10);
+        tl.add_source("B", 30);
+        tl.add_source("SHOT", 20);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(c, 0, 10, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl
+    }
+
+    fn view(sort: BinSort, filter: &str, desc: bool) -> BinView {
+        BinView { sort, filter: alloc::string::String::from(filter), desc }
+    }
+
+    fn labels(w: u32, per: Option<f32>, bv: &BinView) -> Vec<(alloc::string::String, f32)> {
+        let mut rec = Rec(Vec::new(), per);
+        paint_bin(&tl(), w, 100, Order::Rgba, Some(&mut rec as &mut dyn Text), None, Some(bv));
+        rec.0
+    }
+
+    #[test]
+    fn striabinheaderhint_hint_names_the_next_order() {
+        let got = labels(200, Some(6.0), &view(BinSort::Dur, "", false));
+        assert_eq!(got[0].0, "sort: dur");
+        assert_eq!(got[1], (alloc::string::String::from("click: kind"), 200.0 - BIN_PAD as f32 - 6.0 * 11.0));
+        assert_eq!(got.len(), 6, "the header, its hint, four rows");
+        assert_eq!(bin_header_hint_text(&view(BinSort::Doc, "", true)), "click: name");
+        assert_eq!(bin_header_hint_text(&view(BinSort::Doc, "c", false)), "click: name");
+        assert_eq!(bin_header_hint_text(&view(BinSort::Kind, "", false)), "click: doc");
+    }
+
+    #[test]
+    fn striabinheaderhint_hint_is_what_the_click_does() {
+        // A header click runs bare `bin-sort` (the face's `bin_header_click`): `sort.next()`, ascending.
+        for s in [BinSort::Doc, BinSort::Name, BinSort::Dur, BinSort::Kind] {
+            let before = view(s, "x", true);
+            let hint = bin_header_hint_text(&before);
+            let after = view(before.sort.next(), "x", false);
+            assert_eq!(hint.strip_prefix(BIN_HEADER_HINT), Some(after.sort.name()), "the order the hint named is the order the click shows");
+        }
+    }
+
+    #[test]
+    fn striabinheaderhint_no_width_no_hint() {
+        let got = labels(200, None, &view(BinSort::Dur, "", false));
+        assert_eq!(got[0].0, "sort: dur");
+        assert_eq!(got.len(), 5, "the header and four rows, as SR9240's");
+        assert!(got.iter().all(|(s, _)| !s.starts_with(BIN_HEADER_HINT)));
+    }
+
+    #[test]
+    fn striabinheaderhint_no_room_no_hint() {
+        let got = labels(90, Some(6.0), &view(BinSort::Dur, "", false));
+        assert_eq!(got[0].0, "sort: dur");
+        assert_eq!(got.len(), 5, "no room: the header only, then the rows");
+        let long = labels(200, Some(6.0), &view(BinSort::Dur, "a long filter text", false));
+        assert!(long.iter().all(|(s, _)| !s.starts_with(BIN_HEADER_HINT)), "a long filter leaves no room");
+    }
+
+    #[test]
+    fn striabinheaderhint_default_view_paints_nothing_new() {
+        let mut plain = Rec(Vec::new(), Some(6.0));
+        let want = paint_bin(&tl(), 200, 100, Order::Rgba, Some(&mut plain as &mut dyn Text), None, None);
+        let mut rec = Rec(Vec::new(), Some(6.0));
+        let got = paint_bin(&tl(), 200, 100, Order::Rgba, Some(&mut rec as &mut dyn Text), None, Some(&BinView::default()));
+        assert_eq!(got, want);
+        assert_eq!(rec.0, plain.0, "the same labels as no view");
     }
 }
