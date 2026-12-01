@@ -265,7 +265,7 @@ impl AetherEngine {
         }
         // The nested cascades set their own viewport and @font-face set: the page's come back.
         crate::css::set_viewport(self.width as f32, self.height as f32);
-        let parsed: Vec<css_core::stylesheet::Stylesheet> = self.stylesheets.iter().map(|s| css_core::stylesheet::parse_stylesheet(s)).collect();
+        let parsed: Vec<css_core::stylesheet::Stylesheet> = css::with_page_links(self.document.as_ref(), &self.stylesheets).iter().map(|s| css_core::stylesheet::parse_stylesheet(s)).collect();
         crate::fonts::webfont::apply_rules(&parsed, &crate::images::page_base());
         self.frames_painted = Some(key);
     }
@@ -289,7 +289,7 @@ impl AetherEngine {
         // AETHERPAINTPERF2 (SR132): the new box tree is laid out on the previous one's boxes (`layout::build_tree_kept`):
         // taffy re-lays only the boxes whose style, children or measure inputs moved.
         let kept = self.layout_tree.take();
-        let mut layout_tree = layout::build_tree_kept(&document, self.width as f32, self.height as f32, kept, &self.stylesheets);
+        let mut layout_tree = layout::build_tree_kept(&document, self.width as f32, self.height as f32, kept, &css::with_page_links(Some(&document), &self.stylesheets));
         // AETHERPAINTPERF (SR130): the restyle re-cascades only what the DOM changes since the last one can re-match.
         let hover: Vec<html_core::NodeId> = self.hover_path.iter().map(|n| n.id()).collect();
         css::apply_stylesheets_scoped(&mut layout_tree, &self.stylesheets, &hover);
@@ -777,7 +777,7 @@ impl AetherEngine {
                 mutated = js::take_mutated();
             }
             self.apply_hover_chain();
-            if mutated || self.stylesheets.iter().any(|s| s.contains(":hover")) {
+            if mutated || css::with_page_links(self.document.as_ref(), &self.stylesheets).iter().any(|s| s.contains(":hover")) {
                 self.relayout();
                 mutated = false;
             }
@@ -1894,6 +1894,7 @@ impl AetherEngine {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         if let Some(bytes) = page.pdf { return self.load_pdf(&page.base_url, bytes, add_history); } // PDF4 (SR324)
         images::set_page(&page.base_url, page.images);
+        css::parser_links_from_shell(page.sheet_urls); // AETHERPARSERLINKLIVE (SR1241): the shell's parser-link identity, taken by this load's seed
         self.load_impl(
             &page.base_url,
             &page.html,
@@ -1956,6 +1957,7 @@ impl AetherEngine {
         let (document, mut js_engine) =
             js::loader::load(url, html, pre, (self.width as f32, self.height as f32), external_css.to_vec());
         media::requeue(media_carry); // AETHERJSREALMSTORESREST2 (SR1232): ... and lead the new realm's outbox, where the per-thread outbox had them
+        let leftover = css::seed_parser_links(external_css); let external_css = &leftover[..]; // AETHERPARSERLINKLIVE (SR1241): parser links join the per-link road (LINKED); only sheets with no element stay positional
         // AETHERSELECT: `getSelection()` answers with the live Selection (window.rs installs a stub).
         js::dom::selection::bind_get_selection(&mut js_engine.vm);
         self.title = "Aether Browser".to_string();

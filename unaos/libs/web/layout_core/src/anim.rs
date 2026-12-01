@@ -1182,6 +1182,8 @@ pub enum AnimEvent<K> {
     AnimationEnd(K, String),
     /// AETHERSTYLE3B (SR115): a running CSS animation removed before its end (css-animations-2 §4.2).
     AnimationCancel(K, String),
+    /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): a transition was created, before its delay (css-transitions-2 §6.1 `transitionrun`).
+    TransitionRun(K, String),
 }
 
 impl<K> AnimEvent<K> {
@@ -1195,6 +1197,7 @@ impl<K> AnimEvent<K> {
             AnimEvent::AnimationIteration(..) => "animationiteration",
             AnimEvent::AnimationEnd(..) => "animationend",
             AnimEvent::AnimationCancel(..) => "animationcancel",
+            AnimEvent::TransitionRun(..) => "transitionrun",
         }
     }
     pub fn key(&self) -> &K {
@@ -1205,7 +1208,8 @@ impl<K> AnimEvent<K> {
             | AnimEvent::AnimationStart(k, _)
             | AnimEvent::AnimationIteration(k, _)
             | AnimEvent::AnimationEnd(k, _)
-            | AnimEvent::AnimationCancel(k, _) => k,
+            | AnimEvent::AnimationCancel(k, _)
+            | AnimEvent::TransitionRun(k, _) => k,
         }
     }
     /// AETHERSTYLE3B (SR115): the TransitionEvent `propertyName` / AnimationEvent `animationName`.
@@ -1217,13 +1221,14 @@ impl<K> AnimEvent<K> {
             | AnimEvent::AnimationStart(_, n)
             | AnimEvent::AnimationIteration(_, n)
             | AnimEvent::AnimationEnd(_, n)
-            | AnimEvent::AnimationCancel(_, n) => n,
+            | AnimEvent::AnimationCancel(_, n)
+            | AnimEvent::TransitionRun(_, n) => n,
         }
     }
     /// The DOM interface the event is (`TransitionEvent` / `AnimationEvent`).
     pub fn interface(&self) -> &'static str {
         match self {
-            AnimEvent::TransitionStart(..) | AnimEvent::TransitionEnd(..) | AnimEvent::TransitionCancel(..) => "TransitionEvent",
+            AnimEvent::TransitionStart(..) | AnimEvent::TransitionEnd(..) | AnimEvent::TransitionCancel(..) | AnimEvent::TransitionRun(..) => "TransitionEvent",
             _ => "AnimationEvent",
         }
     }
@@ -1587,6 +1592,7 @@ impl<K: Clone + PartialEq> Timeline<K> {
             paused_at: None,
             pending: false,
         });
+        ev(&mut self.events, AnimEvent::TransitionRun(key.clone(), String::from(prop)), (-delay).max(0.0).min(duration), now); // AETHERTRANSITIONDISPLAYNONERUN (SR1245): `transitionrun` at creation, elapsedTime clamped as `transitionstart`'s
         true
     }
 
