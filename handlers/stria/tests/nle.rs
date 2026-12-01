@@ -28816,3 +28816,36 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIACLIPSWAPSYNCBUTTON (LEDGER SR9968): the sync swap buttons' words on the face (named tail block) ----
+
+/// `swap-prev-sync` / `swap-next-sync` are VERBS words side by side before `help` (still last); with B[0,10)@10 selected
+/// on the fixture (V1 and A1 hold the same clips) `swap-next-sync` is `swap-next sync`: B to 25 on BOTH tracks, one undo
+/// step named by the sync form, the selection follows; `undo` puts it back; with nothing selected `swap-prev-sync` is
+/// refused on the message row naming `swap-prev sync`, unchanged.
+#[test]
+fn striaclipswapsyncbutton_face_button_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let i = VERBS.iter().position(|v| *v == "swap-prev-sync").expect("swap-prev-sync in VERBS");
+    assert_eq!(VERBS[i + 1], "swap-next-sync");
+    assert!(VERBS.iter().position(|v| *v == "help").is_some_and(|h| i + 1 < h), "before help");
+    assert_eq!(VERBS.last(), Some(&"help"));
+    let (tl0, src) = synth_fixture();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("swap-next-sync"));
+    assert_eq!(face.last_error.take(), None);
+    let want = vec![Clip::new(a, 13, 23, 0), Clip::new(a, 23, 33, 10), Clip::new(b, 0, 10, 25)];
+    assert_eq!((&face.state.timeline.tracks[0].clips, &face.state.timeline.tracks[1].clips), (&want, &want));
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((0, 2)), 1));
+    assert!(face.state.history(1).first().and_then(|e| e.1).is_some_and(|w| w.starts_with("swap-next sync")), "the undo entry names the sync form");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0);
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("swap-prev-sync"));
+    let msg = face.last_error.take().expect("refused");
+    assert!(msg.starts_with(&format!("swap-prev sync: {}", timeline_core::EditError::NoClip)), "{msg}");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "refused, unchanged");
+    println!("striaclipswapsyncbutton: swap-next-sync moved B to 25 on V1 and A1; swap-prev-sync bare -> {msg}");
+}
