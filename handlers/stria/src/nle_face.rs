@@ -11975,15 +11975,9 @@ impl Face {
     }
     /// STRIAPROXYSCAN (LEDGER SR9116): an export cloned at `sgen` before a reload: its result line names the reloaded reels.
     fn export_stale(&mut self, sgen: u64, used: Option<&[timeline_core::SourceId]>) { // STRIAPROXYWORKERSCAN (SR9132): `used`, the range's reels (None: every reel)
-        if !self.reloaded.iter().any(|(s, _)| self.sources_stale(Some(*s), sgen) && used.is_none_or(|u| u.contains(s))) { // STRIAPROXYWORKERSCAN (SR9132): a reload of a reel the range never reads says nothing
+        let reels = self.stale_reels(sgen, used); if reels.is_empty() { // STRIAEXPORTAGAINSOURCES (SR9900): the one test lifted by a move into `stale_reels` (file tail); STRIAPROXYWORKERSCAN (SR9132): a reload of a reel the range never reads says nothing
             return;
         }
-        let reels: Vec<String> = self
-            .reloaded
-            .iter()
-            .filter(|(s, _)| self.sources_stale(Some(*s), sgen) && used.is_none_or(|u| u.contains(s))) // STRIAPROXYWORKERSCAN (SR9132); STRIASTALEWITNESS (SR9209): the one rule
-            .map(|(s, _)| self.state.timeline.source(*s).map(|x| x.reel.clone()).unwrap_or_else(|| format!("{s:?}")))
-            .collect();
         let clause = format!("{} reloaded after the export started (it holds the old media)", reels.join(", ")); self.watch_seen.export = Some(reels);
         self.last_error = Some(match self.last_error.take() {
             Some(l) => format!("{l}; {clause}"),
@@ -14101,6 +14095,7 @@ pub struct ExportAgain {
     range: AgainRange,
     audio: AudioOut,
     timeline: Option<Timeline>, // STRIAEXPORTAGAINSNAPSHOT (SR9887): the timeline the job rendered (`None`: a preset run keeps none) (file tail)
+    sgen: u64, used: Option<Vec<timeline_core::SourceId>>, // STRIAEXPORTAGAINSOURCES (SR9900): the sources generation and the range's reels the job cloned at (file tail)
 }
 
 impl Face {
@@ -14111,7 +14106,7 @@ impl Face {
             (None, Some(r)) => AgainRange::Marks(r.clone()),
             (None, None) => AgainRange::Whole,
         };
-        self.last_export = Some(ExportAgain { dir: j.dir.clone(), fmt: j.video.clone(), range, audio: j.audio, timeline: Some(j.timeline.clone()) }); // STRIAEXPORTAGAINSNAPSHOT (SR9887): the rendered timeline kept (file tail)
+        self.last_export = Some(ExportAgain { dir: j.dir.clone(), fmt: j.video.clone(), range, audio: j.audio, timeline: Some(j.timeline.clone()), sgen: j.sgen, used: j.used.clone() }); // STRIAEXPORTAGAINSOURCES (SR9900): the job's generation and reels kept (file tail); STRIAEXPORTAGAINSNAPSHOT (SR9887): the rendered timeline kept (file tail)
     }
     /// The directory `export-again` would export into; `None` before any export has ended.
     pub fn last_export_dir(&self) -> Option<&std::path::Path> {
@@ -14263,7 +14258,7 @@ impl Face {
             timeline_core::PresetRange::Marks(a, b) => AgainRange::Marks(a..b),
             timeline_core::PresetRange::Marker(m) => AgainRange::Marker(m),
         };
-        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio, timeline: None }); // STRIAEXPORTAGAINSNAPSHOT (SR9887): a preset keeps no timeline (file tail); STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
+        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio, timeline: None, sgen: 0, used: None }); // STRIAEXPORTAGAINSOURCES (SR9900): read only by `as-exported`, which refuses a preset first (file tail); STRIAEXPORTAGAINSNAPSHOT (SR9887): a preset keeps no timeline (file tail); STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
     }
 }
 
@@ -20122,8 +20117,8 @@ impl Face {
 // the range is re-read off the snapshot's own marks / markers (the range as exported), an idle face starts over the
 // snapshot and a running job queues it (`export_or_queue`'s `ExportRequest.timeline` clone is then the snapshot). The live
 // timeline is swapped back on every road out of the replay. Bare `export-again` is unchanged (the live timeline). A view
-// word: no commit, no undo step, no dirty document. Face thread only, no lock. The replay reads the live `sources`.
-// Owed: NLE-EXPORT-AGAIN-SNAPSHOT-SOURCES.
+// word: no commit, no undo step, no dirty document. Face thread only, no lock. The replay reads the live `sources` (named by SR9900 when reloaded).
+// Owed: none (NLE-EXPORT-AGAIN-SNAPSHOT-SOURCES BUILT by SR9900, file tail).
 
 /// STRIAEXPORTAGAINSNAPSHOT (SR9887): the one argument `export-again` takes: replay the timeline the last export rendered.
 const AGAIN_AS_EXPORTED: &str = "as-exported";
@@ -20160,9 +20155,51 @@ impl Face {
             return Some(true);
         };
         let word = format!("export-again {AGAIN_AS_EXPORTED}");
+        let stale = self.stale_reels(a.sgen, a.used.as_deref()); // STRIAEXPORTAGAINSOURCES (SR9900): the range's reels reloaded since that export (file tail)
+        let before = (self.export.is_some(), self.export_queue.len()); // STRIAEXPORTAGAINSOURCES (SR9900): whether the replay takes (file tail)
         std::mem::swap(&mut self.state.timeline, &mut tl);
         let taken = self.replay_export(&word, a);
         std::mem::swap(&mut self.state.timeline, &mut tl);
+        self.again_stale_note(&stale, before); // STRIAEXPORTAGAINSOURCES (SR9900): the clause, only when the replay took (file tail)
         Some(taken)
+    }
+}
+
+// ---- STRIAEXPORTAGAINSOURCES (LEDGER SR9900): export-again as-exported names the range's reels reloaded since that export (named tail block) ----
+// SR9887 owed NLE-EXPORT-AGAIN-SNAPSHOT-SOURCES: the as-exported replay swaps the kept timeline in but reads the LIVE
+// `sources`. Every media change (`watch_sources`, `seq_import`, `seq_relink`, `seq_follow`) mutates IN PLACE behind the one
+// `Arc<Sources>` through `Arc::get_mut`, refused while another clone lives, so no old media survives a reload, and keeping
+// the job's Arc in `ExportAgain` would block every later reload, relink and import. So the replay is true about its media
+// instead: `ExportAgain` keeps the job's `sgen` and `used`, and `export-again as-exported` names on the message row the
+// range's reels reloaded since that export (`AGAIN_AS_EXPORTED_STALE`), through SR9116's one staleness test lifted by a move
+// into the pure `stale_reels` (`export_stale` calls it and keeps its own text and its `watch_seen.export`). Only when the
+// replay took (started or queued); a refusal carries no clause. The replay still runs, over the current media. Face thread
+// only, no lock. Owed: NLE-EXPORT-AGAIN-SNAPSHOT-RELINK (`seq_relink` / `seq_follow` change a sequence reel's media in place
+// without moving `sources_gen`, so a reel relinked since that export is replayed unnamed).
+
+/// STRIAEXPORTAGAINSOURCES (SR9900): the clause after the reels an `export-again as-exported` replay renders with new media.
+const AGAIN_AS_EXPORTED_STALE: &str = "reloaded since that export (the replay renders the current media)";
+
+impl Face {
+    /// STRIAEXPORTAGAINSOURCES (SR9900): the reels (by name) a job cloned at `sgen` would read that reloaded later, `used`
+    /// the range's reels (`None`: every reel). Pure: SR9116's one rule, moved out of [`Face::export_stale`].
+    fn stale_reels(&self, sgen: u64, used: Option<&[timeline_core::SourceId]>) -> Vec<String> {
+        self.reloaded
+            .iter()
+            .filter(|(s, _)| self.sources_stale(Some(*s), sgen) && used.is_none_or(|u| u.contains(s))) // STRIAPROXYWORKERSCAN (SR9132); STRIASTALEWITNESS (SR9209): the one rule
+            .map(|(s, _)| self.state.timeline.source(*s).map(|x| x.reel.clone()).unwrap_or_else(|| format!("{s:?}")))
+            .collect()
+    }
+    /// STRIAEXPORTAGAINSOURCES (SR9900): append `<reels> reloaded since that export (...)` to the message row when the replay
+    /// took (`before`, the running job and queue length before it, changed) and a reel of its range reloaded since.
+    fn again_stale_note(&mut self, stale: &[String], before: (bool, usize)) {
+        if stale.is_empty() || (self.export.is_some(), self.export_queue.len()) == before {
+            return;
+        }
+        let clause = format!("{} {AGAIN_AS_EXPORTED_STALE}", stale.join(", "));
+        self.last_error = Some(match self.last_error.take() {
+            Some(l) => format!("{l}; {clause}"),
+            None => clause,
+        });
     }
 }

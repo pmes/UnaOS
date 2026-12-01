@@ -28952,3 +28952,74 @@ fn striaexportagainsnapshot_refusal_keeps_the_live_timeline() {
     let _ = (std::fs::remove_dir_all(&a), std::fs::remove_dir_all(&b));
     println!("striaexportagainsnapshot: busy refusal, live timeline kept");
 }
+
+// ---- STRIAEXPORTAGAINSOURCES (LEDGER SR9900): export-again as-exported names the range's reels reloaded since that export (named tail block) ----
+
+/// A whole export, then reel A reloaded: `as-exported` starts over the current media and the message row names A; the
+/// replayed job's own line carries no SR9116 clause (it started after the reload); a second `as-exported` (no reload since)
+/// and bare `export-again` say nothing of it. No undo step, the document clean.
+#[test]
+fn striaexportagainsources_reload_since_is_named() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("again-sources");
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    let depth = face.state.undo_depth();
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take().as_deref(), Some("A reloaded since that export (the replay renders the current media)"));
+    assert_eq!(face.wait_exports(), 1);
+    let line = face.last_error.take().expect("the replay's result line");
+    assert!(line.ends_with(&format!(" -> {}", out.display())), "started after the reload: no clause: {line}");
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take(), None, "nothing reloaded since the last export");
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    assert!(face.verb("export-again"));
+    assert_eq!(face.last_error.take(), None, "bare export-again is unchanged");
+    assert_eq!(face.wait_exports(), 1);
+    assert_eq!(face.state.undo_depth(), depth);
+    assert!(!face.dirty());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaexportagainsources: A reloaded -> named, then silent");
+}
+
+/// The marked range [0, 10) reads only reel A: a reload of B since that export says nothing on `as-exported`.
+#[test]
+fn striaexportagainsources_reel_outside_range_silent() {
+    let (dir, _, pb, mut face, _) = striaproxyoff_face("again-sources-range");
+    face.state.set_marks((Some(0), Some(10))).unwrap();
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    std::fs::write(&pb, synth_source(6000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "B");
+    face.last_error = None;
+    assert!(face.verb("export-again as-exported"));
+    assert_eq!(face.last_error.take(), None, "B is outside the exported range");
+    assert_eq!(face.wait_exports(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaexportagainsources: B outside [0,10) silent");
+}
+
+/// A form `export-again` does not take after a reload is exactly the usage line: no replay, no clause.
+#[test]
+fn striaexportagainsources_usage_no_clause() {
+    let (dir, pa, _, mut face, _) = striaproxyoff_face("again-sources-usage");
+    let out = dir.join("export");
+    assert!(face.verb(&format!("export {} png none", out.display())));
+    assert_eq!(face.wait_exports(), 1);
+    let _ = face.last_error.take();
+    std::fs::write(&pa, synth_source(5000, 50, 25)).unwrap();
+    let _ = striaproxywatch_reload(&mut face, "A");
+    face.last_error = None;
+    assert!(face.verb("export-again now"));
+    assert_eq!(face.last_error.take().as_deref(), Some("export-again: usage: export-again [as-exported]"));
+    assert!(!face.exporting());
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaexportagainsources: usage after a reload, no clause");
+}
