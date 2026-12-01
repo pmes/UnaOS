@@ -4582,10 +4582,10 @@ struct SourceInfo {
 }
 
 impl Face {
-    /// STRIAINFOREEL (SR743) / STRIASOURCEINFO (SR875): clip `c`'s reel line, `<reel name>: <summary>` (`nle::Sources::summary`);
+    /// STRIAINFOREEL (SR743) / STRIASOURCEINFO (SR875): clip `c`'s reel line, `<reel name>: <summary>` (`nle::Sources::summary`; a sequence reel's `Sources::summary_in`, fold3 r6);
     /// `None` for a reel with nothing to say. THE one formatter `reel_line` and `info` read.
     pub fn clip_reel_line(&self, c: Clip) -> Option<String> {
-        let s = self.pcache.summary(&self.sources, c.src); // STRIAPERFPREVIEWCACHE (SR918): read once per reel (file tail)
+        let s = if self.sources.is_seq(c.src) { self.sources.summary_in(&self.state.timeline, c.src) } else { self.pcache.summary(&self.sources, c.src) }; // STRIAPERFPREVIEWCACHE (SR918): read once per reel (file tail); fold3 r6 (SR9842 / SR9088's fold note): a sequence reel's line reads `Sources::summary_in` uncached, its tokens follow the timeline (owed NLE-SEQ-REEL-LINE-CACHE)
         let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()); let name = format!("{}{}", reel_named(&c, name), label_tag(&c)); // STRIACLIPNAME (SR9221): a named clip reads `<name> (<reel>)`; STRIACLIPLABELMORE (SR9227): a labelled clip names its label (file tail)
         let style = self.state.clip_title_style(c).map(timeline_core::editor::title_style_line); // fold3 r5 (SR9910): the title's style line, read once
         let note = if style.is_some() { grade_note(c.grade).replacen("  ", " ", 1) } else { grade_note(c.grade) }; // fold3 r5 (SR9910): a title's style and its grade joined by one space, as the row's line reads
