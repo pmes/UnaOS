@@ -107,7 +107,7 @@ pub fn select_all(family: &str, want: Style) -> Vec<&'static Face> {
         }
         let face = c.face;
         let (b, o) = synthesis_threshold(Style { weight: styles[i].weight, ..face.style }, want, BOLD_THRESHOLD);
-        out.push(if b == face.synth_bold && o == face.synth_oblique { face } else { synth_variant(face, b, o) });
+        let f = if b == face.synth_bold && o == face.synth_oblique { face } else { synth_variant(face, b, o) }; note_range(f, &c.unicode_range); out.push(f); // AETHERFONTFACEURANGESHAPING (SR1260): the face handed out carries its rule's unicode-range to the fallback decision
     }
     out
 }
@@ -1021,7 +1021,7 @@ pub fn prefetch_font_urls(css: &str, base: &str) -> Vec<String> {
 /// not its text (`tokenizer.rs` `consume_number` drops `repr`; `serialize::number` prints the value), so the serialized
 /// descriptor never parsed: each item's source is rebuilt here from its tokens for `css_core::urange::parse_urange_list`.
 /// A non-integer number (an exponent-shaped hex such as `+0E00`, its digits already gone) makes the whole range unknown, read
-/// as all: never a missed face (AETHER-FONTFACE-URANGE-SOURCE owed).
+/// as all: never a missed face (AETHER-FONTFACE-URANGE-SOURCE BUILT by SR1260: such a number keeps its source, so the guard is unreachable for them).
 pub fn urange_of(v: &[css_core::CV]) -> Vec<(u32, u32)> {
     use css_core::Token;
     let mut src = String::new();
@@ -1033,6 +1033,7 @@ pub fn urange_of(v: &[css_core::CV]) -> Vec<(u32, u32)> {
             Token::Comma => src.push(','),
             Token::Whitespace => src.push(' '),
             Token::Number(n) | Token::Dimension(n, _) => {
+                if let Some(t0) = &n.src { src.push_str(t0); if let Token::Dimension(_, u) = t { src.push_str(u); } continue; } // AETHERFONTFACEURANGESHAPING (SR1260): an exponent-shaped hex keeps its source text (css_core `Num::src`)
                 if !n.is_integer {
                     return Vec::new();
                 }
@@ -1070,7 +1071,48 @@ mod lazy_load_tests {
         assert_eq!(r("U+1F00-1FFF"), vec![(0x1F00, 0x1FFF)]);
         assert_eq!(r("U+4??"), vec![(0x400, 0x4FF)]);
         assert_eq!(r("U+0000-00FF, U+0131, U+0152-0153, U+A720-A7FF"), vec![(0, 0xFF), (0x131, 0x131), (0x152, 0x153), (0xA720, 0xA7FF)]);
-        assert_eq!(r("U+0E00-0E7F"), vec![], "exponent-shaped: read as all");
-        assert_eq!(r("U+1E00-1EFF"), vec![], "exponent-shaped: read as all");
+        assert_eq!(r("U+0E00-0E7F"), vec![(0xE00, 0xE7F)], "exponent-shaped: its source text is kept (SR1260)");
+        assert_eq!(r("U+1E00-1EFF"), vec![(0x1E00, 0x1EFF)], "exponent-shaped: its source text is kept (SR1260)");
     }
+}
+
+// ---- AETHERFONTFACEURANGESHAPING (LEDGER SR1260): a web face is used only for the characters of its unicode-range (css-fonts-4 §4.5) at the one per-cluster fallback decision (named tail block) ----
+
+thread_local! {
+    /// AETHERFONTFACEURANGESHAPING (SR1260): face id -> its rule's unicode-range, for the faces [`select_all`] handed out in
+    /// this generation; only non-empty ranges (a system or range-less face is never limited).
+    static RANGED: std::cell::RefCell<(u64, HashMap<u32, Vec<(u32, u32)>>)> = std::cell::RefCell::new((0, HashMap::new()));
+}
+
+fn note_range(face: &Face, range: &[(u32, u32)]) {
+    RANGED.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.0 != generation() {
+            *m = (generation(), HashMap::new());
+        }
+        if !range.is_empty() {
+            m.1.insert(face.id, range.to_vec());
+        }
+    });
+}
+
+/// AETHERFONTFACEURANGESHAPING (SR1260): whether `face` may draw `c` (true unless its unicode-range excludes it).
+pub fn face_allows(face: &Face, c: char) -> bool {
+    RANGED.with(|m| {
+        let m = m.borrow();
+        m.0 != generation() || m.1.get(&face.id).is_none_or(|r| r.iter().any(|&(lo, hi)| (lo..=hi).contains(&(c as u32))))
+    })
+}
+
+/// AETHERFONTFACEURANGESHAPING (SR1260): whether any face of a run is range-limited.
+pub fn any_ranged(faces: &[&Face]) -> bool {
+    RANGED.with(|m| {
+        let m = m.borrow();
+        m.0 == generation() && !m.1.is_empty() && faces.iter().any(|f| m.1.contains_key(&f.id))
+    })
+}
+
+/// AETHERFONTFACEURANGESHAPING (SR1260): font_core's per-cluster fallback with each face limited to its unicode-range.
+pub fn shape_ranged(faces: &[&Face], fonts: &[&Font], text: &str, opts: &font_core::shape::ShapeOptions, dir: font_core::bidi::Direction) -> Vec<(usize, font_core::GlyphPos)> {
+    font_core::shape::shape_fallback_masked(fonts, text, opts, dir, &[], &|i, c| face_allows(faces[i], c))
 }

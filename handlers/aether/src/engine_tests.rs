@@ -24860,6 +24860,89 @@ hello!</pre>
         let b = imgalt_rect(&mut e, "b");
         assert_eq!((b.0.round(), b.1.round()), (0.0, 10.0), "today: stacked (browser: (50, 0))");
     }
+
+    // ---- AETHERFONTFACEURANGESHAPING (LEDGER SR1260): a web face is used only for the characters of its unicode-range (named tail block) ----
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): a page with the reference families `MonoRef` (the tree's JetBrains Mono) and
+    /// `InterRef` (the tree's Inter), both range-less, plus `faces` (more @font-face rules, `MONO` / `INTER` replaced by the
+    /// files' urls); each `(id, family, text)` is a 100px nowrap span; returns each span's width (getBoundingClientRect).
+    fn urange_shaping_widths(faces: &str, spans: &[(&str, &str, &str)]) -> std::collections::HashMap<String, String> {
+        let file = |rel: &str| format!("file://{}", std::fs::canonicalize(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel)).expect("the tree's font").display());
+        let (mono, inter) = (file("../../fonts/jetbrains-mono/JetBrainsMono-Variable.ttf"), file("../../fonts/inter/InterVariable.ttf"));
+        let faces = format!("@font-face {{ font-family: MonoRef; src: url(MONO); }} @font-face {{ font-family: InterRef; src: url(INTER); }} {faces}").replace("MONO", &mono).replace("INTER", &inter);
+        let body: String = spans.iter().map(|(id, fam, t)| format!("<div><span id=\"{id}\" style=\"font-family: {fam}\">{t}</span></div>")).collect();
+        let html = format!("<!doctype html><html><head><style>{faces} span {{ font-size: 100px; white-space: nowrap }}</style></head><body style=\"margin:0\">{body}</body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(1200, 1600));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        let js = e.js_engine.as_mut().unwrap();
+        spans.iter().map(|(id, _, _)| (id.to_string(), js.eval_string(&format!("String(document.getElementById('{id}').getBoundingClientRect().width)")).unwrap())).collect()
+    }
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): the arc's probe: family `P` declared twice, A (JetBrains Mono) `U+0041-005A`
+    /// then B (Inter) `U+0030-0039, U+0061-007A`: capitals come from A, lower case and digits from B (armed: B, the
+    /// last declared and first in the stack, supplied all three, the capitals measuring as InterRef).
+    #[test]
+    fn fontface_urange_shaping_probe() {
+        let faces = "@font-face { font-family: P; src: url(MONO); unicode-range: U+0041-005A; } @font-face { font-family: P; src: url(INTER); unicode-range: U+0030-0039, U+0061-007A; }";
+        let mut spans = Vec::new();
+        for (k, t) in [("cap", "AW"), ("low", "bil"), ("dig", "1")] {
+            for fam in ["P", "MonoRef", "InterRef"] {
+                spans.push((Box::leak(format!("{k}-{fam}").into_boxed_str()) as &str, fam, t));
+            }
+        }
+        let w = urange_shaping_widths(faces, &spans);
+        for k in ["cap", "low", "dig"] {
+            assert_ne!(w[&format!("{k}-MonoRef")], w[&format!("{k}-InterRef")], "{k}: the two references differ: {w:?}");
+        }
+        assert_eq!(w["cap-P"], w["cap-MonoRef"], "capitals from face A: {w:?}");
+        assert_eq!(w["low-P"], w["low-InterRef"], "lower case from face B: {w:?}");
+        assert_eq!(w["dig-P"], w["dig-InterRef"], "digits from face B: {w:?}");
+    }
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): a character in no face of the first family's range falls to the next family
+    /// in the list (`Q`: one Inter face for capitals only; `bil` measures as MonoRef, `AW` as InterRef).
+    #[test]
+    fn fontface_urange_shaping_next_family() {
+        let faces = "@font-face { font-family: Q; src: url(INTER); unicode-range: U+0041-005A; }";
+        let w = urange_shaping_widths(faces, &[("q-low", "Q, MonoRef", "bil"), ("m-low", "MonoRef", "bil"), ("i-low", "InterRef", "bil"), ("q-cap", "Q, MonoRef", "AW"), ("i-cap", "InterRef", "AW")]);
+        assert_ne!(w["m-low"], w["i-low"], "{w:?}");
+        assert_eq!(w["q-low"], w["m-low"], "lower case from the next family: {w:?}");
+        assert_eq!(w["q-cap"], w["i-cap"], "capitals from Q: {w:?}");
+    }
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): a face without unicode-range is unchanged (every character it has, from it),
+    /// beside a ranged family on the same page.
+    #[test]
+    fn fontface_urange_shaping_unranged_unchanged() {
+        let faces = "@font-face { font-family: U; src: url(INTER); } @font-face { font-family: R; src: url(MONO); unicode-range: U+0041-005A; }";
+        let w = urange_shaping_widths(faces, &[("u", "U, MonoRef", "AWbil1"), ("i", "InterRef", "AWbil1"), ("m", "MonoRef", "AWbil1"), ("r", "R, InterRef", "AW")]);
+        assert_ne!(w["i"], w["m"], "{w:?}");
+        assert_eq!(w["u"], w["i"], "the range-less face supplies everything: {w:?}");
+        let mono_aw = urange_shaping_widths("", &[("m", "MonoRef", "AW")]);
+        assert_eq!(w["r"], mono_aw["m"], "the ranged face still draws its range: {w:?}");
+    }
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): exponent-shaped and other real-world ranges parse to their bounds through
+    /// `urange_of` (css_core keeps an exponent-shaped number's source); SR1253's read-as-all guard holds only for a number
+    /// that is not a hex spelling at all (`U+1.5`).
+    #[test]
+    fn fontface_urange_shaping_exponent_ranges() {
+        let r = |v: &str| {
+            let sheet = css_core::stylesheet::parse_stylesheet(&format!("@font-face {{ font-family: K; src: url(k.otf); unicode-range: {v}; }}"));
+            let css_core::stylesheet::CssRule::FontFace(ff) = &sheet.rules[0] else { panic!("no @font-face") };
+            crate::fonts::webfont::urange_of(ff.descriptor("unicode-range").unwrap())
+        };
+        assert_eq!(r("U+0E00-0E7F"), vec![(0xE00, 0xE7F)]);
+        assert_eq!(r("U+1E00-1EFF"), vec![(0x1E00, 0x1EFF)]);
+        assert_eq!(r("U+1F600-1F64F"), vec![(0x1F600, 0x1F64F)]);
+        assert_eq!(r("U+4E00-9FFF"), vec![(0x4E00, 0x9FFF)]);
+        assert_eq!(r("U+4??"), vec![(0x400, 0x4FF)]);
+        assert_eq!(r("U+0E??"), vec![(0xE00, 0xEFF)]);
+        assert_eq!(r("U+0102-0103, U+0110-0111, U+1EA0-1EF9, U+20AB"), vec![(0x102, 0x103), (0x110, 0x111), (0x1EA0, 0x1EF9), (0x20AB, 0x20AB)]);
+        assert_eq!(r("U+1.5"), vec![], "the guard: not a hex spelling, read as all");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
