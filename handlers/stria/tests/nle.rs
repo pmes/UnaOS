@@ -28816,3 +28816,91 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAEXPORTLONEAUDIO (LEDGER SR9856): a lone audio word on the export verb is the audio, not a directory (named tail block) ----
+
+/// `export aac:96` with a document: the default `<stem>-export` directory, h264, AAC at 96 kb/s; no `aac:96` directory.
+/// Writes files under the test's scratch dir only.
+#[test]
+fn striaexportloneaudio_lone_aac96_default_dir() {
+    use gneiss_pal::dsp::demux::{Codec, Demuxer, TrackKind};
+    let root = nlefaceexport_dir("loneaudio-aac96");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src).with_doc(Some(root.join("doc.edl").as_path()));
+    let _ = (face.last_error.take(), face.note.take());
+    assert!(face.verb("export aac:96"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.wait_export());
+    let line = face.last_error.take().expect("the message line");
+    let dir = root.join("doc-export");
+    assert!(nle5dexportmessageduration_unwalled(&line).ends_with(&format!(" h264 + aac:96 -> {}", dir.display())), "{line}");
+    let d = Demuxer::open(std::fs::read(dir.join("movie.mp4")).unwrap()).unwrap();
+    let a = d.tracks().iter().find(|t| t.kind == TrackKind::Audio).expect("an audio track");
+    assert_eq!(a.codec, Codec::Aac, "AAC-LC");
+    assert_eq!(a.btrt.map(|(_, _, avg)| avg), Some(96_000), "the lone word's 96 kb/s is the track's avgBitrate");
+    assert!(!root.join("aac:96").exists() && !std::path::Path::new("aac:96").exists(), "the word made no directory");
+    let _ = std::fs::remove_dir_all(&root);
+    println!("striaexportloneaudio: {line}");
+}
+
+/// No document: every lone audio word is the audio, so the verb asks for the directory it lacks; a lone bad rate meets
+/// SR887's refusal. Nothing starts, no directory is made.
+#[test]
+fn striaexportloneaudio_lone_words_no_doc() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for w in ["wav", "aac", "mp4", "none", "aac:96"] {
+        assert!(face.verb(&format!("export {w}")));
+        assert_eq!(face.last_error.take().as_deref(), Some("export: no directory (no document path)"), "{w}");
+        assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
+    }
+    for (w, k) in [("aac:0", "0"), ("aac:x", "x")] {
+        assert!(face.verb(&format!("export {w}")));
+        let e = face.last_error.take().expect("the refusal");
+        assert!(e.starts_with(&format!("export: aac rate \"{k}\": aac:KBPS takes a whole number of kb/s above 0; the words are export ")), "{w}: {e}");
+        assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
+    }
+    println!("striaexportloneaudio: 5 lone audio words ask for the directory, 2 bad rates refused by name");
+}
+
+/// A picked preset leaves a lone audio word as the audio; `--preset` beside a lone audio or format word is refused by
+/// SR871's own text (both made a directory of that word before).
+#[test]
+fn striaexportloneaudio_preset_keeps_lone_audio() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("preset web"));
+    let _ = (face.last_error.take(), face.note.take());
+    assert!(face.verb("export aac"));
+    assert_eq!(face.last_error.take().as_deref(), Some("export: no directory (no document path)"));
+    assert!(face.verb("export aac:0"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("export: aac rate \"0\": ")), "a bad rate under a picked preset");
+    for w in ["aac", "none", "png", "h264"] {
+        assert!(face.verb(&format!("export {w} --preset web")));
+        assert_eq!(face.last_error.take().as_deref(), Some("export: --preset web takes only [<dir>]"), "{w}");
+        assert!(!face.exporting() && !std::path::Path::new(w).exists(), "{w}: no job, no directory");
+    }
+    println!("striaexportloneaudio: the picked preset keeps the lone audio; --preset beside a lone audio / format word refused");
+}
+
+/// `export marker <audio>` reads the lone word as the audio too (the one `export_audio_word`): no document asks for
+/// the directory; with one, the marker's range lands in `<stem>-export/<marker>` with that audio. Scratch dir only.
+#[test]
+fn striaexportloneaudio_export_marker_lone_audio() {
+    let mut f = striaexportrange_face("M2");
+    assert!(f.verb("export marker aac"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export marker: no directory (no document path)"));
+    assert!(!f.exporting() && f.export_queued() == 0 && !std::path::Path::new("aac").exists());
+    let root = striaexportrange_dir("loneaudio-marker");
+    let mut f = striaexportrange_face("M2").with_doc(Some(root.join("doc.edl").as_path()));
+    let _ = (f.last_error.take(), f.note.take());
+    assert!(f.verb("export marker aac:96"));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the result line");
+    let dir = root.join("doc-export").join("M2");
+    assert!(nle5dexportmessageduration_unwalled(&line).ends_with(&format!(" h264 + aac:96 -> {}", dir.display())), "{line}");
+    assert!(dir.join("movie.mp4").exists() && !root.join("aac:96").exists());
+    let _ = std::fs::remove_dir_all(&root);
+    println!("striaexportloneaudio: export marker aac:96 -> {line}");
+}
