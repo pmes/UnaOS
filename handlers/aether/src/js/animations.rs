@@ -371,6 +371,7 @@ pub fn poll(vm: &mut Vm) -> usize {
             let ids = json!(done).to_string();
             super::invoke(vm, "animation-finish", &f, &Value::Undefined, &[s(&ids)]);
             super::checkpoint(vm);
+            if !super::engine_poisoned() { super::invoke(vm, "animation-finish", &f, &Value::Undefined, &[s(&ids), Value::Bool(true)]); super::checkpoint(vm); } // AETHERANIMATIONEVENTSSAMEFRAME (SR1219): Web Animations 1 §4.4.15: `finished` resolved and its reactions run (the checkpoint above), then the `finish` event
             n += done.len();
         }
     }
@@ -712,13 +713,13 @@ const PRELUDE: &str = r#"
             if (st.readyRes) { var r = st.readyRes; st.readyRes = null; r(a); }
         });
     });
-    hide('__anim_settle', function (json) {
+    hide('__anim_settle', function (json, ev) { // AETHERANIMATIONEVENTSSAMEFRAME (SR1219): pass 1 resolves `finished`, pass 2 (ev) fires `finish`
         JSON.parse(json).forEach(function (id) {
             var a = OBJS.get(id);
             if (!a) { return; }
             var st = state(a);
-            if (!st.done) { st.done = true; st.resolve(a); }
-            dispatchPlayback(a, 'finish');
+            if (!ev && !st.done) { st.done = true; st.resolve(a); }
+            if (ev) { dispatchPlayback(a, 'finish'); }
         });
     });
     [AnimationEffect, KeyframeEffect, AnimationTimeline, DocumentTimeline, AnimationPlaybackEvent, Animation, CSSAnimation, CSSTransition].forEach(function (C) {
