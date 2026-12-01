@@ -2844,7 +2844,7 @@ impl Drag {
     /// THE commit of the gesture: one `trim`, `move_selected` / `move_set` or marquee selection (a scrub commits nothing),
     /// its undo entry named by the drag's kind ([`DragKind::word`]).
     pub fn finish(&self, st: &mut EditorState) -> Result<(), EditError> {
-        let armed = self.word().map_or(false, |w| st.arm_word(&w)); // STRIAHISTORYNAMES (SR9106): the word is owned (its delta); STRIAHISTORYRIPPLE (SR9072): the one word fn of a drag (file tail)
+        let armed = self.word_in(st).map_or(false, |w| st.arm_word(&w)); // STRIACLIPGAINDRAGWORD (SR9994): a gain line drag names its gain (file tail); STRIAHISTORYNAMES (SR9106): the word is owned (its delta); STRIAHISTORYRIPPLE (SR9072): the one word fn of a drag (file tail)
         let r = self.finish_unnamed(st);
         st.disarm_word(armed);
         r
@@ -10955,7 +10955,7 @@ mod striascrollfollowhit_tests {
 // ONE `EditorState::set_selected_gain` of [`Drag::gain_line_landing`]: the dB under the moved row ([`gain_cdb_at`]),
 // clamped to `GAIN_MIN_CDB..=GAIN_MAX_CDB`; no vertical travel commits nothing. The envelope stays empty. A unity clip
 // with no fade paints no line and takes no press (owed NLE-CLIP-GAIN-DRAG-UNITY); a clip with an envelope keeps SR9082's
-// rules (owed NLE-CLIP-GAIN-DRAG-ENV). The undo entry still reads `drag gain point` (owed NLE-CLIP-GAIN-DRAG-WORD).
+// rules (owed NLE-CLIP-GAIN-DRAG-ENV). The undo entry reads `drag gain <dB> dB` (NLE-CLIP-GAIN-DRAG-WORD BUILT by SR9994: `Drag::word_in`).
 
 /// STRIACLIPGAINDRAG (SR9982): a press at `(x, y)` on `clip`'s painted gain line on row `row` (see the block comment);
 /// `None` for a clip with an envelope, a clip whose line is not painted, a press in a trim-handle zone or off the line.
@@ -11092,5 +11092,93 @@ mod striaclipgaindrag_tests {
         assert!(matches!(Drag::begin_grab(&mut s, l, x, y, false, false, false), Some(Grab::Drag(d)) if d.kind == DragKind::GainEnv));
         assert!(Drag::begin_grab(&mut s, l, x, y, true, false, false).is_none(), "Shift: begin_with's");
         std::println!("striaclipgaindrag: begin_grab plain -> GainEnv, Shift -> None");
+    }
+}
+// ---- STRIACLIPGAINDRAGWORD (LEDGER SR9994): a gain line drag's undo entry names its gain (named tail block) ----
+// handlers.md §5 NLE5b NLE-CLIP-GAIN-DRAG-WORD (SR9982's owed id). [`Drag::word`] takes no state, so a gain line drag
+// (SR9982's second case of `DragKind::GainEnv`) was named by its kind and tick delta: `drag gain point +0`. [`Drag::finish`]
+// (both faces and the kernel Player) now arms [`Drag::word_in`]: for a gain line drag the gain it commits, read through
+// SR9982's [`Drag::gain_line_landing`] on the pre-commit state and written by THE dB rule [`db_text`] with its unit
+// (`drag gain -5.0 dB`, as the face's note `gain -5.0 dB`; at most 19 bytes, `drag gain -144.0 dB`, inside `WORD_MAX`);
+// every other drag (an envelope point drag included) keeps [`Drag::word`]'s word. A click with no travel commits nothing,
+// so no entry is named.
+
+impl Drag {
+    /// STRIACLIPGAINDRAGWORD (SR9994): the word [`Drag::finish`] names its undo entry with: `drag gain <dB> dB` for a gain
+    /// line drag (the gain [`Drag::gain_line_landing`] lands at), else [`Drag::word`]'s.
+    pub fn word_in(&self, st: &EditorState) -> Option<alloc::string::String> {
+        if self.kind == DragKind::GainEnv {
+            if let Some(Ok(v)) = self.gain_line_landing(st) {
+                return Some(alloc::format!("drag gain {} dB", db_text(v)));
+            }
+        }
+        self.word()
+    }
+}
+
+#[cfg(test)]
+mod striaclipgaindragword_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, GainEnv};
+
+    /// One audio track with `clip` (0..20 at 0) selected, the tracks band of a 320x56 canvas.
+    fn st(clip: Clip) -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![clip];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        (st, l)
+    }
+
+    /// A -6 dB clip, its state, and a press point on its painted gain line over tick 10.
+    fn minus6() -> (Clip, EditorState, Layout, f64, f64) {
+        let c = Clip { gain_cdb: -600, ..Clip::new(crate::SourceId(0), 0, 20, 0) };
+        let (s, l) = st(c);
+        let (top, bottom) = gain_env_rows(&l, 0);
+        let (x, y) = (l.x_of(10) as f64 + 0.5, gain_y(-600, top, bottom) as f64 + 0.5);
+        (c, s, l, x, y)
+    }
+
+    /// M3: dragged 5 px up the gain line drag's word is `drag gain <landing> dB`; the same drag as a move keeps
+    /// `Drag::word`'s; on a clip with an envelope (not a gain line drag) it stays `drag gain point`.
+    #[test]
+    fn striaclipgaindragword_word() {
+        let (c, s, l, x, y) = minus6();
+        let mut d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.update(&s, x, y - 5.0);
+        let v = match d.gain_line_landing(&s) {
+            Some(Ok(v)) => v,
+            other => panic!("not a gain line drag: {other:?}"),
+        };
+        let w = alloc::format!("drag gain {} dB", db_text(v));
+        assert_eq!(d.word_in(&s).as_deref(), Some(w.as_str()));
+        let mv = Drag { kind: DragKind::Move, ..d };
+        assert_eq!(mv.word_in(&s), mv.word(), "a move keeps Drag::word");
+        let enveloped = Clip { gain_env: GainEnv::EMPTY.with(4, -1200).unwrap(), ..c };
+        let (se, _) = st(enveloped);
+        assert_eq!(d.word_in(&se), d.word(), "an envelope keeps Drag::word");
+        assert!(d.word_in(&se).is_some_and(|w| w.starts_with("drag gain point")));
+        assert!(alloc::format!("drag gain {} dB", db_text(crate::GAIN_MIN_CDB)).len() <= crate::editor::WORD_MAX);
+        std::println!("striaclipgaindragword: -6 dB up 5 px -> {w}; move / envelope keep Drag::word");
+    }
+
+    /// M3: the release names the ONE undo entry `drag gain <dB> dB`; a click with no travel names nothing.
+    #[test]
+    fn striaclipgaindragword_history() {
+        let (_, mut s, l, x, y) = minus6();
+        let d = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d.finish(&mut s).unwrap();
+        assert_eq!((s.undo_depth(), s.history(1).len()), (0, 0), "a click names nothing");
+        let mut d2 = Drag::begin_gain_env(&s, l, x, y).unwrap();
+        d2.update(&s, x, y - 5.0);
+        let w = d2.word_in(&s).unwrap();
+        d2.finish(&mut s).unwrap();
+        assert_eq!(s.history(1), alloc::vec![(1, Some(w.as_str()))]);
+        assert!(w.starts_with("drag gain ") && w.ends_with(" dB") && !w.contains("point"));
+        std::println!("striaclipgaindragword: history -> {w}");
     }
 }

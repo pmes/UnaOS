@@ -28867,3 +28867,21 @@ fn striaclipgaindrag_face_click_commits_nothing() {
     assert!(face.note.as_deref().is_none_or(|n| !n.starts_with("gain")), "no gain note for a click");
     println!("striaclipgaindrag face: a click on the line commits nothing");
 }
+
+// ---- STRIACLIPGAINDRAGWORD (LEDGER SR9994): a gain line drag's undo entry names its gain (named tail block) ----
+
+/// M3: the face's drag of the -6 dB clip's gain line 5 px up names its undo entry (the second) `drag gain <dB> dB`, the
+/// note's dB.
+#[test]
+fn striaclipgaindragword_face_history_names_gain() {
+    let (mut face, _) = striaclipgaindrag_face();
+    let (x, y) = striagainenvdrag_point(&face, 1, 5);
+    let (top, bottom) = gain_env_rows(&face.layout(), 1);
+    let v = striaclipgaindrag_gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 5.0, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y - 5.0, 0));
+    let want = format!("drag gain {}", striaclipgaindrag_db_words(v));
+    assert_eq!(face.state.history(1), vec![(2, Some(want.as_str()))], "above the word's own entry");
+    println!("striaclipgaindragword face: history -> {want}");
+}
