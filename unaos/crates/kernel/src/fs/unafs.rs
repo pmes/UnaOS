@@ -6331,7 +6331,7 @@ pub mod execread {
         /// after this, so a try that turns out stale prints too (the timing is the card's either way; `stale` is not known here).
         #[inline(always)]
         pub fn done(&self, offset: u64, out: &[u8]) {
-            if offset == 0 && self.n >= 2 && out.starts_with(b"\x7fELF") {
+            if offset == 0 && self.n >= 2 && matches!(type_core::sniff_magic(out), Some(type_core::UNAOS_ELF | type_core::LINUX_ELF)) { // GATE-ARCH (SR9821): the ELF test is type_core's sniff, not a second magic
                 say(self, out.len());
             }
         }
