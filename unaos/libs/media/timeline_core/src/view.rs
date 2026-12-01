@@ -3120,7 +3120,7 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
 // ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail (named tail block) ----
 // A video clip body at least two heads wide shows more than its head: [`head_tiles`] (THE tile rule, read by BOTH this
 // painter and the face's fill, Stria's `Thumbs::fill_strip`) lays the head (`src_in`) at the body's left, the TAIL
-// (`src_out - 1`) right-aligned, and between them a FILMSTRIP: a still every head-width px, each the frame under the tile's
+// (the frame its last tick shows: `src_out - 1` at or below 1x) right-aligned, and between them a FILMSTRIP: a still every head-width px, each the frame under the tile's
 // left column (anchored to the clip, so a scroll keeps the keys; a zoom changes them). The gap left of the tail stays the
 // colour bar. A narrower body is SR839's head exactly. [`paint_strip`] blits every tile through SR839's unchanged
 // [`paint_head`] (Fill, the crop, the off-canvas refusal per tile) via the same `thumb(src, src_tick)` hook; a tile whose
@@ -3131,7 +3131,7 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
 /// THE tile rule: the stills `(x, w, src_tick)` of a video clip body `x0..x1` whose head still is `sw` px wide at `zoom` px
 /// per tick. `sw <= 0` or an empty body: none. A body narrower than `2 * sw`: the head alone, `(x0, min(sw, bw), src_in)`.
 /// Otherwise the head `(x0, sw, src_in)`, middles `(x0 + k * sw, sw, src_at(at + min(k * sw / zoom, len - 1)))` for k = 1.. while
-/// the tile ends at or before the tail's left, and the tail `(x1 - sw, sw, src_out - 1)`.
+/// the tile ends at or before the tail's left, and the tail `(x1 - sw, sw, src_at(at + len - 1))`.
 pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> Vec<(i64, i64, i64)> {
     let bw = x1 - x0;
     if sw <= 0 || bw <= 0 {
@@ -3147,7 +3147,7 @@ pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> V
         tiles.push((x0 + k * sw, sw, crate::Clip { reverse: false, ..*clip }.src_at(clip.at + (k * sw / z).min(last)))); // STRIATHUMBSRATE (SR9952): the source tick under the tile's left column at the clip's rate, forward arm (file tail)
         k += 1;
     }
-    tiles.push((x1 - sw, sw, clip.src_out - 1));
+    tiles.push((x1 - sw, sw, crate::Clip { reverse: false, ..*clip }.src_at(clip.at + last))); // STRIATHUMBSRATETAIL (SR10084): the frame the clip's last tick shows, forward arm (file tail)
     tiles
 }
 
@@ -4966,14 +4966,14 @@ impl Layout {
 }
 
 /// STRIATRACKSTHREE (SR9038): the header column over whatever ran left of the page: the ruler's corner, one header per row
-/// with a one-pixel edge, and the row's channel word. Nothing at all while `l.left` is 0.
+/// with a one-pixel edge, and the row's channel word, from the first shown row (`row0`). Nothing at all while `l.left` is 0.
 fn paint_headers(c: &mut Canvas, l: Layout, st: &EditorState, labels: &mut Option<&mut dyn Text>) {
     if l.left == 0 {
         return;
     }
     let left = l.left as i64;
     c.rect(0, l.ruler_y as i64, left, l.tracks_y as i64, RULER);
-    for row in 0..st.timeline.tracks.len().min(l.rows) {
+    for row in (0..st.timeline.tracks.len().min(l.rows)).skip(l.row0) { // STRIATRACKHEADERROW0PAINT (SR10102): no header for a row above the band, as the painter's rows (file tail)
         let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
         c.rect(0, y0, left, y1, RULER);
         c.rect(left - 1, y0, left, y1, TICK);
@@ -7533,7 +7533,7 @@ mod striaxformhover_tests {
 // (0) a track's painted gain badge (STRIATRACKGAINDRAG SR9987, `Drag::begin_track_gain`), (1) a transition widget's edge ([`Drag::begin_transition_edge`], `nosnap`), (2) a press elsewhere on a widget selects that
 // transition ([`Grab::Pick`], no drag), and a press off every widget clears the transition selection, (3) with no `shift` /
 // `slip` and no pan point under the press (SR9973), the selected audio clip's envelope ([`Drag::begin_gain_env`]); `None`: the caller's `begin_with` decides. It calls
-// the three existing fns and copies none of their rules.
+// the existing fns through its pure half [`Drag::hit_grab`] (SR10093, which the hover's `press_at` reads too) and copies none of their rules.
 
 /// STRIAKGAINENV (SR9111): what a press took before `begin_with`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -7548,18 +7548,20 @@ impl Drag {
     /// STRIAKGAINENV (SR9111): the press's begins in the host's order, before `begin_with` (see the block comment); the
     /// arguments are `begin_with`'s.
     pub fn begin_grab(st: &mut EditorState, l: Layout, x: f64, y: f64, shift: bool, nosnap: bool, slip: bool) -> Option<Grab> {
-        if let Some(d) = Drag::begin_track_gain(st, l, x, y, shift, slip) { return Some(Grab::Drag(d)); } // STRIATRACKGAINDRAG (SR9987): a track's gain badge first (file tail)
-        if let Some(d) = Drag::begin_transition_edge(st, l, x, y, nosnap) {
-            return Some(Grab::Drag(d));
+        let hit = Drag::hit_grab(st, l, x, y, shift, nosnap, slip); // STRIAPANAUTOPTSHARECURSOR (SR10093): the list's pure half (file tail); the writes below
+        if let Some(Ok(d)) = hit {
+            if d.kind == DragKind::TrackGain {
+                return Some(Grab::Drag(d));
+            }
+            if matches!(d.kind, DragKind::TransitionIn | DragKind::TransitionOut) {
+                return Some(st.select_transition(d.track, d.idx).map_or_else(|e| Grab::Pick(Err(e)), |()| Grab::Drag(d)));
+            }
         }
-        if let Some((t, i)) = l.transition_at(&st.timeline, x, y) {
+        if let Some(Err((t, i))) = hit {
             return Some(Grab::Pick(st.select_transition(t, i)));
         }
         st.transition = None;
-        if shift || slip {
-            return None;
-        }
-        Drag::begin_gain_env(st, l, x, y).map(Grab::Drag)
+        hit.and_then(Result::ok).map(Grab::Drag)
     }
 }
 
@@ -9028,23 +9030,20 @@ mod striakdragnotes_tests {
 }
 // ---- STRIABANDCURSORS (LEDGER SR9167): the band press rule's cursor (named tail block) ----
 // The cursor a press on the ruler / tracks band would grab: [`Drag::press_at`] runs the face's press order (a transition
-// widget's edge zone, its middle a click, else [`Drag::hit_with`] with no modifier) on the real state through the pure halves (SR9191), because the press
+// widget's edge zone, its middle a click, a gain badge and the envelope: [`Drag::begin_grab`]'s list through [`Drag::hit_grab`], SR10093; else [`Drag::hit_with`] with no modifier) on the real state through the pure halves (SR9191), because the press
 // rule selects the clip under a body press; [`Drag::cursor`] names the grab as the css-ui-4 keyword bandy's
 // `BrowserCursorChanged` carries. Owed: NLE-BAND-CURSOR-MODS (a hover has no modifier bits: no slip / slide shown before the
 // press), NLE-BAND-CURSOR-ROLL BUILT by SR9980 (the roll tool's cursor, file tail); NLE-BAND-CURSOR-COST BUILT by SR9191 (no scratch clone per read).
 
 impl Drag {
     /// STRIABANDCURSORS (SR9167): the drag a modifier-less press at `(x, y)` would begin, `st` untouched: the transition
-    /// edge drag, `None` on a widget's middle (a click), else [`Drag::hit_with`]; the pure halves read `st` (SR9191: no scratch clone)
+    /// edge drag, `None` on a widget's middle (a click), a gain badge / the envelope ([`Drag::hit_grab`], SR10093), else [`Drag::hit_with`]; the pure halves read `st` (SR9191: no scratch clone)
     /// (one set of zones: the press fns' own).
     pub fn press_at(st: &EditorState, l: Layout, x: f64, y: f64) -> Option<Drag> {
-        if let Some(d) = Drag::hit_transition_edge(st, l, x, y, false) {
-            return Some(d);
+        match Drag::hit_grab(st, l, x, y, false, false, false) { // STRIAPANAUTOPTSHARECURSOR (SR10093): begin_grab's one list (file tail)
+            Some(hit) => hit.ok(),
+            None => Drag::hit_with(st, l, x, y, false, false, false),
         }
-        if l.transition_at(&st.timeline, x, y).is_some() {
-            return None;
-        }
-        Drag::hit_with(st, l, x, y, false, false, false)
     }
     /// STRIABANDCURSORS (SR9167): the pointer cursor keyword for this drag's grab.
     pub fn cursor(&self) -> &'static str {
@@ -12904,11 +12903,11 @@ impl Drag {
 // `src_at(at + min(k * sw / zoom, len - 1))` (STRIACLIPSPEED SR829's map; `len` is already the rated length, so the tick is
 // always below `src_out`). At 1x `src_at(at + d)` is `src_in + d`, so every 1x tile, golden and existing assert is unchanged.
 // A reversed clip takes the FORWARD arm (`reverse: false`): its strip stays in source order, as its head (`src_in`) and tail
-// (`src_out - 1`) are, now at its rate. The head and tail keys are unchanged. `head_tiles` is read by `paint_strip` and
+// (`src_out - 1`) are, now at its rate. The head key is unchanged; the tail is SR10084's. `head_tiles` is read by `paint_strip` and
 // `thumb_want`, so the painter, Stria's fill and the kernel Player's fill move together, with no edit outside this line.
-// Owed: NLE-THUMBNAILS-REVERSE (a reversed strip in played order: the head key moves off `src_in`), NLE-THUMBNAILS-RATE-TAIL
-// (above 1x the clip's last tick can show a frame below `src_out - 1`: 10 source ticks at 2x play source 8 last, the tail
-// tile shows 9, a frame the clip never plays).
+// Owed: NLE-THUMBNAILS-REVERSE (a reversed strip in played order: the head key moves off `src_in`); NLE-THUMBNAILS-RATE-TAIL
+// BUILT by SR10084 (the tail tile is `src_at` of the clip's last tick, not `src_out - 1`: 10 source ticks at 2x show 8, as
+// the clip plays).
 
 #[cfg(test)]
 mod striathumbsrate_tests {
@@ -12920,7 +12919,7 @@ mod striathumbsrate_tests {
     fn striathumbsrate_double_speed_strip_spans_the_whole_source() {
         let c = Clip::new(SourceId(0), 5, 55, 0).at_rate(0x2_0000);
         assert_eq!(c.len(), 25);
-        assert_eq!(head_tiles(17, 215, 48, 8, &c), alloc::vec![(17, 48, 5), (65, 48, 17), (113, 48, 29), (167, 48, 54)], "middles every 6 ticks show source every 12");
+        assert_eq!(head_tiles(17, 215, 48, 8, &c), alloc::vec![(17, 48, 5), (65, 48, 17), (113, 48, 29), (167, 48, 53)], "middles every 6 ticks show source every 12, the tail the last played frame");
         let r = Clip { reverse: true, ..c };
         assert_eq!(head_tiles(17, 215, 48, 8, &r), head_tiles(17, 215, 48, 8, &c), "a reversed clip's strip keeps source order");
     }
@@ -12962,7 +12961,7 @@ mod striathumbsrate_tests {
             order.push(k);
             held.borrow_mut().insert(k, Some(48i64));
         }
-        assert_eq!(order, alloc::vec![(SourceId(0), 0), (SourceId(0), 12), (SourceId(0), 24), (SourceId(0), 49)], "the head, the rated middles, the tail");
+        assert_eq!(order, alloc::vec![(SourceId(0), 0), (SourceId(0), 12), (SourceId(0), 24), (SourceId(0), 48)], "the head, the rated middles, the tail the last played frame");
         std::println!("striathumbsrate: 2x keys {order:?}");
     }
 }
@@ -13455,5 +13454,129 @@ mod striaundohistrippledrag_tests {
         let w = Drag { delta: -1000, ..d }.word().unwrap();
         assert_eq!(w, "drag ripple-all out -1000");
         assert!(w.len() <= WORD_MAX, "{} > {WORD_MAX}", w.len());
+    }
+}
+// ---- STRIATHUMBSRATETAIL (LEDGER SR10084): a rated clip's tail tile is the frame its last tick plays (named tail block) ----
+// RULES. [`head_tiles`]'s tail is `src_at(at + len - 1)` on the forward arm, the frame the clip's last timeline tick shows,
+// not `src_out - 1`. `len` is the rated (ceiling) length, so the tick is at most `src_out - 1`, and exactly that at or below
+// 1x (every 1x, slowed and held tail is unchanged). Above 1x it can be lower: 10 source ticks at 2x play 0, 2, 4, 6, 8, so
+// the tail shows 8 (it showed 9, a frame the clip never plays). A reversed clip keeps SR9952's source order (forward arm);
+// its played order stays owed as NLE-THUMBNAILS-REVERSE. `paint_strip` and `thumb_want` read the one rule, so the painter,
+// Stria's fill and the kernel Player's fill ask and paint the same tail key.
+
+#[cfg(test)]
+mod striathumbsratetail_tests {
+    use super::*;
+    use crate::{Clip, SourceId};
+
+    #[test]
+    fn striathumbsratetail_double_speed_tail_is_the_last_played_frame() {
+        let c = Clip::new(SourceId(0), 0, 10, 0).at_rate(0x2_0000);
+        assert_eq!(c.len(), 5);
+        assert_eq!(c.src_at(c.end() - 1), 8);
+        assert_eq!(head_tiles(0, 10, 4, 2, &c), alloc::vec![(0, 4, 0), (6, 4, 8)], "the tail is source 8, the last frame played");
+        let r = Clip { reverse: true, ..c };
+        assert_eq!(head_tiles(0, 10, 4, 2, &r), head_tiles(0, 10, 4, 2, &c), "a reversed clip keeps source order");
+    }
+
+    #[test]
+    fn striathumbsratetail_tail_reads_the_clip_last_tick_at_every_rate() {
+        // hand-worked: len = ceil(10 / rate), tail = floor((len - 1) * rate)
+        let cases: [(u32, i64); 6] = [(0x8000, 9), (0x1_0000, 9), (0x1_8000, 9), (0x2_0000, 8), (0x3_0000, 9), (0x4_0000, 8)];
+        for (rate, tail) in cases {
+            let c = Clip::new(SourceId(0), 0, 10, 0).at_rate(rate);
+            let tiles = head_tiles(0, 10, 4, 2, &c);
+            assert_eq!(tiles.last().map(|t| t.2), Some(tail), "rate {rate:#x}");
+            assert_eq!(tail, c.src_at(c.end() - 1), "rate {rate:#x}: the frame the last tick plays");
+        }
+        let h = Clip::new(SourceId(0), 7, 8, 0).at_rate(crate::hold_rate(50));
+        assert_eq!(head_tiles(0, 10, 4, 2, &h).last().map(|t| t.2), Some(7), "a hold's tail is its one frame");
+    }
+}
+// ---- STRIAPANAUTOPTSHARECURSOR (LEDGER SR10093): begin_grab's list, pure, read by the hover (named tail block) ----
+// NLE-PAN-AUTO-PTSHARE-CURSOR: [`Drag::press_at`] (so [`Drag::cursor_at`] and the host's band cursor) walked only the
+// transition edge and the widget before `hit_with`, so over a track gain badge or the selected audio clip's envelope / gain
+// line the hover named a move while the press grabbed TrackGain / GainEnv. [`Drag::hit_grab`] is [`Drag::begin_grab`]'s
+// ordered list with `st` untouched (SR9191's split): `begin_grab` calls it and makes only the writes, `press_at` calls it.
+// Those grabs show [`Drag::cursor`]'s existing `default` (owed NLE-PAN-AUTO-PTSHARE-CURSOR-WORD).
+
+impl Drag {
+    /// STRIAPANAUTOPTSHARECURSOR (SR10093): `begin_grab`'s ordered list, `st` untouched: `Ok` the drag it begins (a track
+    /// gain badge, a transition edge, the selected audio clip's envelope / gain line), `Err((track, idx))` the transition
+    /// widget a press picks, `None` for the caller's `hit_with`.
+    pub fn hit_grab(st: &EditorState, l: Layout, x: f64, y: f64, shift: bool, nosnap: bool, slip: bool) -> Option<Result<Drag, (usize, usize)>> {
+        if let Some(d) = Drag::begin_track_gain(st, l, x, y, shift, slip) {
+            return Some(Ok(d));
+        }
+        if let Some(d) = Drag::hit_transition_edge(st, l, x, y, nosnap) {
+            return Some(Ok(d));
+        }
+        if let Some(ti) = l.transition_at(&st.timeline, x, y) {
+            return Some(Err(ti));
+        }
+        if shift || slip {
+            return None;
+        }
+        Drag::begin_gain_env(st, l, x, y).map(Ok)
+    }
+}
+// ---- STRIATRACKHEADERROW0PAINT (LEDGER SR10102): no header above the band (named tail block) ----
+// NLE-TRACK-HEADER-ROW0-PAINT. `paint_headers` painted every row by `row_y`, so with the column on and the band scrolled
+// (`row0` > 0) a hidden row's header edge (and, at the small ladder step, its word) clipped into the ruler's corner. Its
+// loop now takes the painter's own row guard `.skip(l.row0)`; at row0 0 and with no column the bytes are the old ones.
+
+#[cfg(test)]
+mod striatrackheaderrow0paint_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Tracks 320x56 at 64 px with the header column (left 32) scrolled to row0 1: ruler_y 0, tracks_y 16, hidden row 0 at
+    /// y -48..16. Hand-worked: the corner x 0..32, y 0..16 is all RULER (the playhead is at x_of(0) = 32, ruler ticks at
+    /// x >= 32, no target, no lock); row 1's header edge at (31, 20) is TICK; at row0 0, row 0's edge there is TICK too.
+    /// On the base the hidden row's edge made (31, 0..16) TICK.
+    #[test]
+    fn striatrackheaderrow0paint_corner_is_plain_when_scrolled() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(crate::Kind::Video);
+        tl.add_track(crate::Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_headers(true, &st).with_rows(Role::Tracks, 64);
+        assert_eq!((l.left, l.ruler_y, l.tracks_y, l.row0_max()), (HEADER_W, 0, RULER_H, 1));
+        let s = l.with_row0(1);
+        assert_eq!(s.row0, 1);
+        let px = |p: &[u8], x: usize, y: usize| p[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
+        let put = |c: [u8; 4]| Canvas::new(1, 1, Order::Rgba).put(c).to_vec();
+        let b = paint_in(&st, s, Order::Rgba, None, None, None);
+        for y in 0..RULER_H as usize {
+            for x in 0..HEADER_W as usize {
+                assert_eq!(px(&b, x, y), put(RULER), "corner ({x}, {y}) at row0 1");
+            }
+        }
+        assert_eq!(px(&b, 31, 20), put(TICK), "row 1's header edge");
+        let a0 = paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(px(&a0, 31, 5), put(RULER), "corner at row0 0");
+        assert_eq!(px(&a0, 31, 20), put(TICK), "row 0's header edge");
+        std::println!("striatrackheaderrow0paint: row0 1 -> the ruler corner stays plain");
+    }
+}
+
+// ---- STRIATRACKDUPMETERS (LEDGER SR10121): the hold and the latches follow a track-list edit (named tail block) ----
+// `MeterHold` keys its holds and latches by `MeterLevel::track` (a track index; `None` the master). After a track-list
+// edit or its undo / redo the face hands the edit's SR955 `TrackMap` here (Stria's `Face::verb` tail), so a hold or a
+// latch stays on its own track's row and a removed track's goes. Orders kept.
+impl MeterHold {
+    /// STRIATRACKDUPMETERS: every track key of `held` and `clipped` through `f` (`None`: that hold / latch goes); the
+    /// master's (`None` key) kept.
+    pub fn retrack(&mut self, f: impl Fn(usize) -> Option<usize>) {
+        let key = |k: Option<usize>| match k {
+            None => Some(None),
+            Some(t) => f(t).map(Some),
+        };
+        self.held = core::mem::take(&mut self.held).into_iter().filter_map(|(k, db, n)| key(k).map(|k| (k, db, n))).collect();
+        self.clipped = core::mem::take(&mut self.clipped).into_iter().filter_map(|k| key(k)).collect();
     }
 }

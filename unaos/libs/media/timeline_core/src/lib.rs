@@ -5046,7 +5046,7 @@ mod striagainenvelope_tests {
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the timeline ticks a keyed clip shows its points at (named tail block) ----
 // A clip's placement points sit on SOURCE ticks ([`XKeys`]); [`Clip::point_tick`] maps one back to the timeline (the
 // inverse of [`Clip::key_tick`]: [`Clip::key_at`], rated and reversed since SR10018) and [`Clip::point_ticks`] yields only the points the clip SHOWS (a trim can leave
-// a point outside the span). Read by the editor's `pip prev` / `pip next` and the painter's key marks.
+// a point outside the span). Read by the editor's `pip prev` / `pip next`, `point prev` / `point next` (SR10094) and the painter's key marks.
 impl Clip {
     /// The timeline tick source tick `src_t` shows at on this clip (the first tick that shows it, [`Clip::key_at`]).
     pub fn point_tick(&self, src_t: i64) -> i64 {
@@ -5550,7 +5550,7 @@ mod striachaptersrange_tests {
 // [`key_nav`] is THE nearest-point search every point kind calls (pan points here; SR9069's placement points, an opacity or
 // gain envelope at the fold): over any list of TIMELINE ticks, the nearest one strictly after (`fwd`) / before the playhead.
 // [`Clip::pan_point_ticks`] maps the clip's pan points (SOURCE ticks) back to the timeline (`Clip::key_at` since SR10008, the inverse
-// of the playhead's source tick in `EditorState::pan_key_at_playhead`) and keeps only the ones the clip shows (`covers`).
+// of the playhead's source tick in `EditorState::pan_key_at_playhead`) and keeps only the ones the clip shows (`Clip::shown_at`, SR10024: inside the source window, kept inside the clip; NLE-POINT-NAV-RATE, SR10096).
 
 /// STRIAPANSEEKPT: the nearest of `points` strictly after `playhead` (`fwd`) or strictly before it; `None` when there is none
 /// that way. The points may come in any order and repeat.
@@ -5572,7 +5572,7 @@ impl Clip {
 // Owed chains on `EditorState::point_nav`'s one ticks line, each gated by `all`, at the fold:
 // gain env (NLE-POINT-NAV-GAINENV) BUILT by SR9956 as `.chain(c.gain_env_point_ticks().filter(move |_| all))` (on `shown_ticks`);
 // opacity (NLE-POINT-NAV-OPACITY) BUILT by SR9949 as `.chain(c.opacity_point_ticks().filter(move |_| all))` (on `key_at`, not `shown_ticks`);
-// placement (NLE-POINT-NAV-XKEYS) `.chain(c.point_ticks().filter(move |_| all))`. "No point that way" is `EditError::NoPoint`.
+// placement (NLE-POINT-NAV-XKEYS) BUILT by SR10094 as `.chain(c.point_ticks().filter(move |_| all))` (SR9069's `Clip::point_ticks`, on `key_at` + `covers`, the ticks `pip prev|next` and the key marks read). "No point that way" is `EditError::NoPoint`.
 impl Clip {
     /// STRIAPOINTNAVALL: the timeline ticks this clip shows of the SOURCE ticks `src`, in their order.
     pub fn shown_ticks<'a, I>(&'a self, src: I) -> impl Iterator<Item = i64> + 'a
@@ -6102,7 +6102,7 @@ impl Timeline {
     }
 
     /// STRIACLIPSWAP: true when a transition (video track) or an audio fade (audio track) pins runs `lo..mid` / `mid..hi`.
-    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end, not a from-black on the span head / to-black on its tail (SR9983) (inner cuts ride through
+    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end, not a from-black on the span head / to-black on its tail (SR9983) or a black fade of the gap between the runs (SR10104) (inner cuts ride through
     /// `retarget_transitions`); on audio a fade on the edge heads `lo` / `mid` / `hi`, any fade to silence, or a DERIVED
     /// crossfade on an inner head (its video partner does not move; an explicit `audio_xfades` one rides).
     fn swap_pinned(&self, track: usize, lo: usize, mid: usize, hi: usize) -> bool {
@@ -6110,7 +6110,7 @@ impl Timeline {
         let (Some(e0), Some(e1), Some(l0), Some(l1)) = (t.clips.get(lo), t.clips.get(mid - 1), t.clips.get(mid), t.clips.get(hi - 1)) else { return false };
         let edges = [e0.at, e1.end(), l0.at, l1.end()];
         match t.kind {
-            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid) && !self.swap_outer_black(track, lo, hi, x)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): a from / to-black on the outer run edges is carried, not a pin (file tail)
+            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid) && !self.swap_outer_black(track, lo, mid, hi, x)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): a from / to-black on the outer run edges is carried, not a pin (file tail); STRIACLIPSWAPEDGEGAP (SR10104): and a black fade of the gap between the runs (file tail)
             Kind::Audio => {
                 [lo, mid, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some() && !(ci == mid && self.swap_mid_xfade(track, mid).is_some())) // STRIACLIPSWAPAUDIO (SR9265): an explicit record on the butted run-neighbour cut is carried, not a pin (file tail)
                     || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
@@ -6343,7 +6343,7 @@ impl Timeline {
 // `lift_many` + Overwrite `place`s run on a BARE copy (no transitions, no explicit audio crossfades), then
 // `retarget_transitions` moves every transition of the original to where its cut now is by source edges, so a cut INSIDE
 // a run rides with it; `place`'s `validate` and the final `validate` are the one gate. A transition or fade on a run's
-// edges is refused by name (`swap_pinned`, `EditError::Swap`; carrying it is owed NLE-CLIP-SWAP-EDGE). A derived audio
+// edges is refused by name (`swap_pinned`, `EditError::Swap`) unless a carry below takes it (SR9246, SR9265, SR9983, SR10104). A derived audio
 // crossfade on another track paired to a moved inner video transition is not followed (as `move_pair`): owed
 // NLE-CLIP-SWAP-AUDIOPAIR: the swap words refuse it, `EditError::SwapFade` (STRIACLIPSWAPAUDIOPAIR SR9873, file tail).
 impl Timeline {
@@ -6560,10 +6560,10 @@ impl Timeline {
     /// STRIASTATSMORE: [`Timeline::info`] as one JSON object:
     /// `{"tracks":2,"video":1,"audio":1,"clips":6,"end":35,"timecode":"00:00:01:10","transitions":0,"xfades":0,
     /// "reels":[{"reel":"A","clips":4},...],"unused":[]}`; the timecode at the timeline's frame rate, `fps` when its
-    /// time base is no `1/n`; `\` and `"` in a reel escaped.
+    /// time base is no `1/n`; a reel JSON-escaped through the one escape fn [`json_str`] (STRIAWITNESSJSONESCFACE SR10088).
     pub fn info_json(&self, fps: u32) -> String {
         let i = self.info();
-        let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let q = |s: &str| json_str(s); // STRIAWITNESSJSONESCFACE (SR10088): JSON-escaped through the one escape fn (file tail)
         let reels: Vec<String> = self.sources.iter().zip(&i.uses).map(|(s, n)| alloc::format!("{{\"reel\":\"{}\",\"clips\":{n}}}", q(&s.reel))).collect();
         let unused: Vec<String> = self.sources.iter().zip(&i.uses).filter(|(_, n)| **n == 0).map(|(s, _)| alloc::format!("\"{}\"", q(&s.reel))).collect();
         alloc::format!(
@@ -8168,24 +8168,27 @@ mod striagainenvrate_tests {
 // follow the old clip by its source edge, so the transition is taken out of the retarget's `before` (SR9246's
 // `swap_retarget` runs on that copy) and set back on its tick; the model's handle check (`validate_transitions`: the new
 // incoming's length, the new outgoing's handle) runs on the track, a refusal named `EditError::Swap`. A plain transition on
-// an outer edge and a black one across a gap between the runs stay refused (`swap_pinned`).
+// an outer edge stays refused (`swap_pinned`); a black one of the gap between the runs moves with its gap (STRIACLIPSWAPEDGEGAP SR10104).
 impl Timeline {
-    /// STRIACLIPSWAPEDGEOUTER: true when `x` on VIDEO `track` is a from-black on clip `lo`'s head or a to-black on clip `hi - 1`'s tail.
-    fn swap_outer_black(&self, track: usize, lo: usize, hi: usize, x: &Transition) -> bool {
+    /// STRIACLIPSWAPEDGEOUTER: true when `x` on VIDEO `track` is a from-black on clip `lo`'s head or a to-black on clip `hi - 1`'s tail,
+    /// or a black fade of the gap between runs `lo..mid` / `mid..hi` (STRIACLIPSWAPEDGEGAP SR10104).
+    fn swap_outer_black(&self, track: usize, lo: usize, mid: usize, hi: usize, x: &Transition) -> bool {
         let Some(t) = self.tracks.get(track) else { return false };
         let (Some(h), Some(e)) = (t.clips.get(lo), hi.checked_sub(1).and_then(|i| t.clips.get(i))) else { return false };
-        t.kind == Kind::Video && ((x.from_black && x.at == h.at) || (x.to_black && x.at == e.end()))
+        t.kind == Kind::Video && ((x.from_black && x.at == h.at) || (x.to_black && x.at == e.end()) || self.swap_gap(track, mid).is_some_and(|(s, g)| gap_black(x, s, g)))
     }
 
-    /// STRIACLIPSWAPEDGEOUTER: `swap_runs`' retarget of `tl` from `self`, keeping the outer black transitions on their ticks (see the block).
+    /// STRIACLIPSWAPEDGEOUTER: `swap_runs`' retarget of `tl` from `self`, keeping the outer black transitions on their ticks (see the block);
+    /// a gap's black fade on the new gap's edge (STRIACLIPSWAPEDGEGAP SR10104).
     fn swap_retarget_outer(&self, tl: &mut Timeline, track: usize, lo: usize, mid: usize, hi: usize) -> Result<(), EditError> {
-        let outer: Vec<Transition> = self.tracks[track].transitions.iter().filter(|x| self.swap_outer_black(track, lo, hi, x)).copied().collect();
+        let outer: Vec<Transition> = self.tracks[track].transitions.iter().filter(|x| self.swap_outer_black(track, lo, mid, hi, x)).copied().collect();
         if outer.is_empty() {
             return self.swap_retarget(tl, track, lo, mid, hi);
         }
         let mut before = self.clone();
         before.tracks[track].transitions.retain(|y| !outer.contains(y));
         before.swap_retarget(tl, track, lo, mid, hi)?;
+        let outer: Vec<Transition> = outer.iter().map(|x| Transition { at: self.swap_black_tick(tl, track, lo, mid, hi, x), ..*x }).collect(); // STRIACLIPSWAPEDGEGAP (SR10104): a gap's black fade onto the new gap's edge (file tail)
         let tr = &mut tl.tracks[track].transitions;
         tr.extend(outer);
         tr.sort_by_key(|y| y.at);
@@ -9460,6 +9463,54 @@ impl Timeline {
     }
 }
 
+// ---- STRIAEXTRACTXFADENOTE (LEDGER SR10092): how many joins a range lift drops and trims (named tail block) ----
+// NLE-EXTRACT-MARKS-XFADE-NOTE. `range_decor_counts(a, b)` runs the range lift's own two decor steps (`drop_inner_decor`,
+// then the parent's `fit_edge_decor`) on `self` and compares by (track, cut tick): a video transition or explicit audio
+// crossfade of `self` with no join at the same place in the result was dropped; one still there with another `dur` was
+// trimmed. No rule is copied: the count is what those fns do (a locked track's edge join included while
+// `fit_edge_decor` has no `!locked` filter, owed NLE-EXTRACT-MARKS-XFADE-LOCKS). A paired (derived) audio crossfade has no
+// record and is not counted. `extract_range` runs the same steps through `lift_range`, so the count is the extract's too.
+// `range_decor_line` is the ONE text both counts make (`None` when both are 0); the host face puts it on its note.
+impl Timeline {
+    /// STRIAEXTRACTXFADENOTE: how many joins a lift or extract of `a..b` drops and how many it trims; `self` unchanged.
+    pub fn range_decor_counts(&self, a: i64, b: i64) -> Result<(usize, usize), EditError> {
+        let fit = self.drop_inner_decor(a, b)?.fit_edge_decor(a, b)?;
+        let (mut dropped, mut trimmed) = (0, 0);
+        for (k, tr) in self.tracks.iter().enumerate() {
+            for x in &tr.transitions {
+                match fit.tracks[k].transitions.iter().find(|y| y.at == x.at) {
+                    None => dropped += 1,
+                    Some(y) if y.dur != x.dur => trimmed += 1,
+                    Some(_) => {}
+                }
+            }
+        }
+        for x in &self.audio_xfades {
+            match fit.audio_xfades.iter().find(|y| y.track == x.track && y.at == x.at) {
+                None => dropped += 1,
+                Some(y) if y.dur != x.dur => trimmed += 1,
+                Some(_) => {}
+            }
+        }
+        Ok((dropped, trimmed))
+    }
+
+    /// STRIAEXTRACTXFADENOTE: `<n> join(s) dropped, <m> join(s) trimmed to the in mark` (either part alone); `None` for 0, 0.
+    pub fn range_decor_line(dropped: usize, trimmed: usize) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if dropped > 0 {
+            parts.push(alloc::format!("{dropped} join{} dropped", if dropped == 1 { "" } else { "s" }));
+        }
+        if trimmed > 0 {
+            parts.push(alloc::format!("{trimmed} join{} trimmed to the in mark", if trimmed == 1 { "" } else { "s" }));
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        Some(parts.join(", "))
+    }
+}
+
 // ---- STRIALINKAUTOINSERT (LEDGER SR9811): the pair one lay laid, linked (named tail block) ----
 // `EditorState::place_tracks_at_playhead` (SR976) is THE road that lays one source range on several tracks in one act
 // (`insert` / `overwrite` of a loaded source, the source drop, the bin's unused AV reel). `link_laid` gives the copy it
@@ -10339,9 +10390,10 @@ impl Timeline {
 
 // ---- STRIAPOINTNAVGAINENV (LEDGER SR9956): the ticks a clip shows its gain-envelope points at (named tail block) ----
 // `point prev` / `point next` (`EditorState::point_nav` with `all`) also stop at the selected clip's gain-envelope points.
-// Their timeline ticks go through [`Clip::shown_ticks`], SR9150's one map, the same 1x shift the envelope's painter and grab
-// (view.rs) place a point's dot at, so the walk stops where the dots are drawn. On a rated or reversed clip that shift is
-// not where the schedule hears the point (`gain_env.at(src_at(t))`): owed NLE-POINT-NAV-GAINENV-RATE.
+// Their timeline ticks go through [`Clip::shown_ticks`], SR9150's one map, on [`Clip::shown_at`] (SR10024) over the rated and
+// reversed `key_at` (SR9972): the first tick that plays the point, where the schedule hears it (`gain_env.at(key_tick(t))`)
+// and the envelope's painter and grab (view.rs, `key_at`, SR10009) place its dot. NLE-POINT-NAV-GAINENV-RATE BUILT by SR10024,
+// pinned by SR10095 (tests/ops.rs tail). The nav clamp at a skipped last tick is SR10024's owed NLE-POINT-SHOWN-FOLD.
 impl Clip {
     /// STRIAPOINTNAVGAINENV: the timeline ticks of the gain-envelope points this clip shows, ascending.
     pub fn gain_env_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
@@ -10351,8 +10403,8 @@ impl Clip {
 // ---- STRIAPOINTNAVOPACITY (LEDGER SR9949): the ticks a clip shows its opacity points at (named tail block) ----
 // `point prev` / `point next` (`EditorState::point_nav` with `all`) also stop at the selected clip's opacity points. Their
 // timeline ticks go through [`Clip::key_at`], SR9175's one road every opacity-point reader takes (so the speed fold's body
-// swap NLE-OPACITY-RATE-FOLD reaches this walk too), kept only where the clip `covers` the tick. At this cut `key_at` is
-// the 1x shift, so the ticks equal `shown_ticks` over the same points.
+// swap NLE-OPACITY-RATE-FOLD reaches this walk too), kept only where the clip `covers` the tick. `key_at` is rated and reversed since SR9972 (SR10096 fixed the 1x claim), so these
+// ticks equal `shown_ticks` over the same points except where SR10024's `shown_at` differs (a last-step skip, a handle point): its fold line.
 impl Clip {
     /// STRIAPOINTNAVOPACITY: the timeline ticks of the opacity points this clip shows, ascending.
     pub fn opacity_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
@@ -10417,5 +10469,80 @@ impl Timeline {
         }
         let picks: Vec<(usize, usize)> = (0..n).map(|i| (track, i)).collect();
         self.set_group(&picks, 0)
+    }
+}
+// ---- STRIACLIPSWAPEDGEGAP (LEDGER SR10104): a black fade of the gap between the runs moves with its gap (named tail block) ----
+// NLE-CLIP-SWAP-EDGE-GAP. `swap_runs` keeps the gap between runs `lo..mid` (E) and `mid..hi` (L) between them, length
+// kept; after the swap it sits between clips `lo + (hi - mid) - 1` and `lo + (hi - mid)`. A to-black at the gap's start or
+// a from-black at its end (SR9028's one predicate `gap_black`) stays with its gap, as SR9028's keep close and SR9844's
+// reverse keep it: the to-black lands on the new gap's start (the tail of L, now the earlier run), the from-black on its
+// end (the head of E); kind, length, ease and ask kept, so the fade now sits on a different clip. SR9983's carry
+// (`swap_outer_black` / `swap_retarget_outer`) takes it; the model's handle check is the one gate, a refusal `Swap`.
+impl Timeline {
+    /// STRIACLIPSWAPEDGEGAP: the gap `start..end` between clips `mid - 1` and `mid` of `track`; `None` when they butt.
+    fn swap_gap(&self, track: usize, mid: usize) -> Option<(i64, i64)> {
+        let t = self.tracks.get(track)?;
+        let (o, i) = (t.clips.get(mid.checked_sub(1)?)?, t.clips.get(mid)?);
+        (o.end() < i.at).then_some((o.end(), i.at))
+    }
+
+    /// STRIACLIPSWAPEDGEGAP: the tick carried record `x` of `self` lands on in the swapped `tl`: a black fade of the gap
+    /// between the runs on the new gap's matching edge; any other (an outer edge one) on its own tick.
+    fn swap_black_tick(&self, tl: &Timeline, track: usize, lo: usize, mid: usize, hi: usize, x: &Transition) -> i64 {
+        match (self.swap_gap(track, mid), tl.swap_gap(track, lo + (hi - mid))) {
+            (Some((s, g)), Some((s2, g2))) if gap_black(x, s, g) => {
+                if x.to_black { s2 } else { g2 }
+            }
+            _ => x.at,
+        }
+    }
+}
+
+// ---- STRIAWITNESSJSONESCFACE (LEDGER SR10088): the one JSON string escape (named tail block) ----
+// NLE-WITNESS-JSONESC-FACE. SR9234's `json_str` lived in the stria-view binary, which `Timeline::info_json` (`nle stats`
+// and the witness's `"stats"`) and `nle marks` cannot call: info_json escaped only `\` and `"` (a reel holding U+0001 went
+// out raw) and `nle marks` swapped `"` for `'` with `\` and LF raw. The rule moved down here; stria-view's fn delegates.
+
+/// A string's body for a JSON string literal: `\` as `\\`, `"` as `\"`, newline / return / tab as `\n` `\r` `\t`, any
+/// other control character as `\u00XX`, everything else as is. THE one escape: stria-view's witness, `Timeline::info_json`
+/// and `nle marks` all call it.
+pub fn json_str(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => o.push_str("\\\\"),
+            '"' => o.push_str("\\\""),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&alloc::format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+#[cfg(test)]
+mod striawitnessjsonescface_tests {
+    use super::*;
+
+    /// `\`, `"`, LF, tab and U+0001 escaped (hand-worked: `a\\b\"c\n\t\u0001`); `'` and plain text as they are.
+    #[test]
+    fn striawitnessjsonescface_json_str() {
+        assert_eq!(json_str("a\\b\"c\n\t\u{1}"), "a\\\\b\\\"c\\n\\t\\u0001");
+        assert_eq!(json_str("it's A1"), "it's A1");
+        assert_eq!(json_str("x\ry"), "x\\ry");
+    }
+
+    /// A reel holding U+0001 (accepted by `edl::reel_ok`: not whitespace) is `A\u0001` in both of info_json's lists and
+    /// no byte below 0x20 is left in the object (hand-worked).
+    #[test]
+    fn striawitnessjsonescface_info_json_control() {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A\u{1}", 10);
+        let j = tl.info_json(25);
+        assert!(j.contains(r#""reels":[{"reel":"A\u0001","clips":0}]"#), "{j}");
+        assert!(j.contains(r#""unused":["A\u0001"]"#), "{j}");
+        assert!(!j.bytes().any(|b| b < 0x20), "{j}");
     }
 }

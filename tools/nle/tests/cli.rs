@@ -768,3 +768,63 @@ fn striaclirangetc_marks_prints_json() {
     assert_eq!(err.lines().next(), Some("nle: mark: unknown verb; did you mean marks?"), "{err}");
     println!("striaclirangetc: marks marked / unmarked / past printed");
 }
+// ---- STRIAWITNESSJSONESCFACE (LEDGER SR10088): `nle marks` names through the one JSON escape (named tail block) ----
+
+/// Two markers whose EDL names are `"a\\b\"c"` (a backslash and a quote) and `"x\ny"` (a real LF once read): `nle marks`
+/// prints ONE line holding `"name":"a\\b\"c"` and `"name":"x\ny"` (hand-worked), as the witness's `"markers"` does.
+#[test]
+fn striawitnessjsonescface_marks_names_escaped() {
+    let dir = scratch("striawitnessjsonescface-marks");
+    let edl = dir.join("named.edl");
+    let text = EDL.replacen("* UNA SOURCE B 00:00:02:00\n", "* UNA SOURCE B 00:00:02:00\n* UNA MARKER 00:00:00:05 \"a\\\\b\\\"c\"\n* UNA MARKER 00:00:01:00 \"x\\ny\"\n", 1);
+    assert_ne!(text, EDL, "the marker lines went in");
+    std::fs::write(&edl, text).unwrap();
+    let (code, stdout, err) = nle(&["marks", &s(&edl)]);
+    assert_eq!((code, err.as_str()), (0, ""), "{stdout}");
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    assert!(stdout.contains(r#"{"t":5,"tc":"00:00:00:05","name":"a\\b\"c"}"#), "{stdout}");
+    assert!(stdout.contains(r#"{"t":25,"tc":"00:00:01:00","name":"x\ny"}"#), "{stdout}");
+    println!("striawitnessjsonescface: {stdout}");
+}
+
+// ---- STRIAEXPORTFRAMEFORMATCLITEST (LEDGER SR10115): `nle frame` refuses a non-png path at the binary (named tail block) ----
+/// `nle frame <edl> 7 <out>`: a `.jpg` / `.jpeg` / `.webp` / `.JPG` out is refused through `save_frame`'s `frame_format`
+/// as `nle: frame: <out>: <FRAME_FORMATS>`, exit 1, nothing on stdout, no file; `.png` and `.PNG` write the 64x48 frame.
+#[test]
+fn striaexportframeformatclitest_frame_refuses_non_png() {
+    use stria::nle_face::FRAME_FORMATS;
+    let (dir, edl, srcs) = fixture("striaexportframeformatclitest");
+    let frame = |out: &Path| {
+        let o = s(out);
+        let mut args: Vec<&str> = vec!["frame", edl.as_str(), "7", o.as_str()];
+        args.extend(srcs.iter().map(String::as_str));
+        nle(&args)
+    };
+    for name in ["x.jpg", "x.jpeg", "x.webp", "x.JPG"] {
+        let out = dir.join(name);
+        let (code, stdout, err) = frame(&out);
+        let want = format!("nle: frame: {}: {FRAME_FORMATS}\n", out.display());
+        assert_eq!((code, err.as_str(), stdout.as_str()), (1, want.as_str(), ""), "{name}");
+        assert!(!out.exists(), "{name}: nothing written");
+    }
+    for name in ["x.png", "x.PNG"] {
+        let out = dir.join(name);
+        let (code, stdout, err) = frame(&out);
+        let want = format!("nle: frame 7 {W}x{H} -> {}\n", out.display());
+        assert_eq!((code, err.as_str(), stdout.as_str()), (0, "", want.as_str()), "{name}");
+        assert!(std::fs::read(&out).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"), "{name}: a PNG");
+    }
+    println!("striaexportframeformatclitest: jpg jpeg webp JPG refused exit 1, png PNG written 64x48");
+}
+
+// ---- STRIATCNTSCNEWCLI (LEDGER SR10106): the `--fps` doc names NTSC media (named tail block) ----
+/// STRIATCNTSCNEWCLI: main.rs's module doc (`//!` lines) says a 29.97 / 59.94 media file in the `<edl>` place takes its
+/// NTSC base over `--fps` (SR9992's `Sources::from_media`). A doc pin only; the behavioural test is owed
+/// (NLE-TC-NTSC-NEW-CLI-TEST).
+#[test]
+fn striatcntscnewcli_fps_doc_names_ntsc() {
+    let src = include_str!("../src/main.rs");
+    let doc: String = src.lines().filter(|l| l.starts_with("//!")).collect::<Vec<_>>().join("\n");
+    assert!(doc.contains("unless its video runs at 29.97 / 59.94"), "the --fps doc names the NTSC override");
+    println!("striatcntscnewcli: the --fps doc names 29.97 / 59.94 media");
+}

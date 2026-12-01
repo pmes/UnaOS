@@ -7,7 +7,7 @@
 //! ```text
 //! nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]
 //! nle render   <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]
-//! nle export   <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video png|raw|h264|i420|y4m] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio wav|aac[:KBPS]|mp4|none] [--aac] [--mkv] [--png] [--all] [--range IN..OUT]
+//! nle export   <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video h264|png|i420|y4m|raw] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio wav|aac[:KBPS]|mp4|none] [--aac] [--mkv] [--png] [--all] [--range IN..OUT]
 //! nle --make-src <out.mp4> <base> [frames] [fps]
 //! nle size <edl> <reel> <letterbox|fill|stretch|adopt> [--fps N]
 //! nle stats <edl> [--fps N]
@@ -30,7 +30,8 @@
 //! `render` writes `<stem>.rgba` (every output frame, `w*h*4` bytes each, in order) and `<stem>.f32`
 //! (interleaved little-endian f32 PCM), then one JSON line: frames, size,
 //! PCM frames, rate, channels, seeks, run-up frames and the FNV-1a 64 of the RGBA stream. `--fps` is the frame rate when
-//! the EDL carries no `* UNA FPS` line (default 25). `--make-src` writes `stria::nle::synth_source` (utp1 + PCM16).
+//! the EDL carries no `* UNA FPS` line, and of a media file in the `<edl>` place unless its video runs at 29.97 / 59.94
+//! (that file's NTSC base wins, STRIATCNTSCNEW SR9992) (default 25). `--make-src` writes `stria::nle::synth_source` (utp1 + PCM16).
 //! `export` (NLE5, SR204) drives `stria::nle_export::export` into `<dir>` (created): `%06d.png` per frame or
 //! `video.rgba` + `video.json`, and `audio.wav` or `audio.mp4`; one JSON line: codec, frames, files, bytes, the RGBA
 //! fnv (`render`'s) and PCM frames. `--video h264` (NLE5B, SR206) writes `movie.mp4` (H.264 + PCM16) under
@@ -519,14 +520,19 @@ fn completions(shell: &str) -> Option<String> {
 }
 
 // ---- STRIAEXPORTFRAME (LEDGER SR830): `nle frame`, the frame at a tick as a PNG through the face's one save (named tail block) ----
-/// `nle frame <edl|media> <tick> [<out.png>] [--fps N] [--src REEL=<media> ...]`: the frame tick `<tick>` shows, saved by
+/// `nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]`: the frame tick `<tick>` shows, saved by
 /// `stria::nle_face::save_frame` (the editor face's `frame` verb's own fn: the preview road and pixel_core's PNG writer) to
 /// `<out.png>`, else `stria::nle_face::frame_path` beside the EDL (`<stem>-<HH-MM-SS-FF>.png`). Prints
 /// `nle: frame <tick> <w>x<h> -> <path>`; a refusal is `nle: frame: <why>`, exit 1. Not in the usage text (owed
-/// NLE-EXPORT-FRAME-USAGE); a tick only (owed NLE-EXPORT-FRAME-TC).
+/// NLE-EXPORT-FRAME-USAGE). STRIAEXPORTFRAMETC (SR10117): a word holding ':' is a timecode, read after the load at the
+/// timeline's fps through `tc_word` (`--range`'s one rule; refused as `nle: frame: <why>`); any other word is a tick,
+/// refused before the load as before.
 fn frame_verb(args: &[String]) {
     let (Some(path), Some(at)) = (args.first(), args.get(1)) else { usage() };
-    let t: i64 = at.parse().unwrap_or_else(|_| bad("frame", at, "not a whole tick"));
+    let tick = (!at.contains(':')).then(|| {
+        at.parse::<i64>()
+            .unwrap_or_else(|_| bad("frame", at, "not a whole tick"))
+    }); // STRIAEXPORTFRAMETC (SR10117): a timecode waits for the load (it needs the fps)
     let mut rest = args[2..].iter().peekable();
     let out = rest.next_if(|a| !a.starts_with("--")).cloned();
     let (mut fps, mut srcs) = (25u32, Vec::new());
@@ -544,6 +550,10 @@ fn frame_verb(args: &[String]) {
         }
     }
     let (tl, sources) = load(path, fps, &srcs);
+    let t = tick.unwrap_or_else(|| {
+        tc_word(&tl, at) // STRIAEXPORTFRAMETC (SR10117): the timecode at the timeline's fps (file tail)
+            .unwrap_or_else(|why| die(format!("frame: {why}")))
+    });
     let out = out.map(std::path::PathBuf::from).unwrap_or_else(|| {
         let tc = tl.fps().map_or_else(|| t.to_string(), |f| edl::timecode(t, f));
         stria::nle_face::frame_path(Some(std::path::Path::new(path)), &tc)
@@ -592,11 +602,9 @@ fn range_ticks(tl: &Timeline, v: &str) -> Option<(i64, i64)> {
     match (a.contains(':'), b.contains(':')) {
         (false, false) => Some((a.parse::<i64>().ok()?, b.parse::<i64>().ok()?)),
         (true, true) => {
-            let Some(fps) = tl.fps() else { bad("--range", v, "a timecode needs an integer-fps timeline") };
-            let side = |t: &str| match edl::tc_ticks(t, fps) {
-                Ok(n) => n,
-                Err(edl::EdlError::DropFrame { .. }) => bad("--range", v, &format!("{t}: drop-frame timecode is not supported")),
-                Err(_) => bad("--range", v, &format!("{t}: not HH:MM:SS:FF at {fps} fps")),
+            let side = |t: &str| {
+                tc_word(tl, t) // STRIAEXPORTFRAMETC (SR10117): the per-side rule lifted to tc_word, words unchanged (file tail)
+                    .unwrap_or_else(|why| bad("--range", v, &why))
             };
             Some((side(a), side(b)))
         }
@@ -607,7 +615,7 @@ fn range_ticks(tl: &Timeline, v: &str) -> Option<(i64, i64)> {
 /// STRIACLIRANGETC (SR9186): `nle marks <edl> [--fps N]` — plumbing only: the EDL parsed by the ONE reader, then ONE JSON
 /// line on stdout, exit 0: `fps`, `end`, the `* UNA MARK` marks (`in` / `out`, `null` unset, with `*_tc`), the range
 /// `export` renders (`Timeline::export_range`, else `0..end` with `whole`; a `range_check` refusal as `refused`) and every
-/// marker in tick order (stria-view's `{"t","name"}` shape and `"` shown `'` rule, `colour` / `len` when not the default).
+/// marker in tick order (stria-view's `{"t","name"}` shape, the name and `refused` JSON-escaped through timeline_core's one `json_str` (STRIAWITNESSJSONESCFACE SR10088), `colour` / `len` when not the default).
 /// Every timecode is `null` when the timeline has no integer fps. A bad file or EDL: `nle: <path>: <e>`, exit 1.
 fn marks_verb(args: &[String]) {
     let Some(path) = args.first() else { usage() };
@@ -627,7 +635,7 @@ fn marks_verb(args: &[String]) {
     let ranged = tl.export_range();
     let refused = match tl.range_check(&ranged) {
         Ok(()) => String::new(),
-        Err(e) => format!(",\"refused\":\"{}\"", e.replace('"', "'")),
+        Err(e) => format!(",\"refused\":\"{}\"", timeline_core::json_str(&e)), // STRIAWITNESSJSONESCFACE (SR10088): JSON-escaped through the one escape fn (timeline_core file tail)
     };
     let r = ranged.clone().unwrap_or(0..tl.end());
     let range = format!("{{\"in\":{},\"out\":{},\"in_tc\":{},\"out_tc\":{},\"whole\":{}{refused}}}", r.start, r.end, tc(r.start), tc(r.end), ranged.is_none());
@@ -635,7 +643,7 @@ fn marks_verb(args: &[String]) {
         .markers
         .iter()
         .map(|m| {
-            let mut s = format!("{{\"t\":{},\"tc\":{},\"name\":\"{}\"", m.at, tc(m.at), m.name.replace('"', "'"));
+            let mut s = format!("{{\"t\":{},\"tc\":{},\"name\":\"{}\"", m.at, tc(m.at), timeline_core::json_str(&m.name)); // STRIAWITNESSJSONESCFACE (SR10088): JSON-escaped through the one escape fn (timeline_core file tail)
             if m.colour != 0 {
                 s += &format!(",\"colour\":\"{}\"", timeline_core::MARKER_COLOURS.get(usize::from(m.colour)).copied().unwrap_or("?"));
             }
@@ -662,4 +670,52 @@ fn stats_verb(args: &[String]) {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| die(format!("{path}: {e}")));
     let tl = edl::parse(&text, fps).unwrap_or_else(|e| die(format!("{path}: {e}")));
     println!("{}", tl.info_json(fps)); // STRIASTATSMORE (SR9252): THE writer, shared with the stria-view witness
+}
+
+// ---- STRIAEXPORTFRAMETC (LEDGER SR10117): the one timecode word for nle's CLI (named tail block) ----
+/// STRIAEXPORTFRAMETC (SR10117): ticks for a `HH:MM:SS:FF` word at the timeline's fps through `edl::tc_ticks` (the ONE
+/// parser), lifted out of `range_ticks` so `--range` and `nle frame` read one rule with one set of words. Refused: a
+/// timeline with no integer fps (unprefixed), a drop-frame word, any other word that is not a timecode at the fps (each
+/// prefixed `<s>: `). The caller decides a word is a timecode by its ':' (as `range_ticks` does).
+fn tc_word(tl: &Timeline, s: &str) -> Result<i64, String> {
+    let Some(fps) = tl.fps() else { return Err(String::from("a timecode needs an integer-fps timeline")) };
+    match edl::tc_ticks(s, fps) {
+        Ok(n) => Ok(n),
+        Err(edl::EdlError::DropFrame { .. }) => Err(format!("{s}: drop-frame timecode is not supported")),
+        Err(_) => Err(format!("{s}: not HH:MM:SS:FF at {fps} fps")),
+    }
+}
+
+#[cfg(test)]
+mod striaexportframetc_tests {
+    use super::*;
+
+    /// Hand-worked at 25 fps: 00:00:01:12 = 1 s * 25 + 12 = tick 37; a frame field at the fps and a drop-frame word are
+    /// refused with `range_ticks`'s words.
+    #[test]
+    fn striaexportframetc_tc_word_kats() {
+        let tl = Timeline::new(25);
+        assert_eq!(tc_word(&tl, "00:00:01:12"), Ok(37));
+        assert_eq!(tc_word(&tl, "00:00:00:00"), Ok(0));
+        assert_eq!(tc_word(&tl, "00:00:00:30"), Err(String::from("00:00:00:30: not HH:MM:SS:FF at 25 fps")));
+        assert_eq!(tc_word(&tl, "00:00:01;12"), Err(String::from("00:00:01;12: drop-frame timecode is not supported")));
+    }
+
+    /// A 1001/30000 time base has no integer fps: a timecode is refused by name.
+    #[test]
+    fn striaexportframetc_tc_word_needs_fps() {
+        let mut tl = Timeline::new(30);
+        tl.tb.num = 1001;
+        tl.tb.den = 30000;
+        assert_eq!(tc_word(&tl, "00:00:01:12"), Err(String::from("a timecode needs an integer-fps timeline")));
+    }
+
+    /// `tc_word` inverts `edl::timecode` at 25 fps.
+    #[test]
+    fn striaexportframetc_tc_word_round_trips() {
+        let tl = Timeline::new(25);
+        for t in [0i64, 1, 24, 25, 37, 1499] {
+            assert_eq!(tc_word(&tl, &edl::timecode(t, 25)), Ok(t), "{t}");
+        }
+    }
 }

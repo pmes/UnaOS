@@ -1348,3 +1348,51 @@ fn striapanautoptnote_note_reads_the_landed_point() {
     assert_eq!(m.pan_point_note(&st, &note_ticks), None, "another kind");
     println!("striapanautoptnote: (8, 127) -> {}", note.unwrap_or_default());
 }
+
+// ---- STRIAPANAUTOPTSHARECURSOR (LEDGER SR10093): the hover names what the press grabs (named tail block) ----
+
+/// On A2 with a gain envelope (A1 at -6 dB, so its badge is painted) the hover at the 0 dB envelope line names the
+/// envelope drag, where `hit_with` alone named a move; with a centred pan point there it names the pan point; the badge
+/// names the track gain drag; over the whole canvas `press_at` is the face's road (`begin_grab`, else `begin_with`) and
+/// touches nothing. Written, not run.
+#[test]
+fn striapanautoptsharecursor_hover_names_what_the_press_grabs() {
+    use timeline_core::GainEnv;
+    use timeline_core::view::{Drag, DragKind, Grab, Layout, pan_curve_y, track_gain_badge_rect};
+    let env = GainEnv::EMPTY.with(2, 0).unwrap().with(6, 0).unwrap();
+    let mut tl = keyed().set_gain_env(1, 0, env).unwrap();
+    tl.tracks[0].gain_cdb = -600;
+    let mut bare = EditorState::new(tl);
+    bare.select(1, 0).unwrap();
+    let l = Layout::of(320, 160, &bare);
+    let (x, y) = (l.x_of(9) as f64, pan_curve_y(&l, 1, 0) as f64);
+    assert_eq!(Drag::hit_with(&bare, l, x, y, false, false, false).map(|d| d.kind), Some(DragKind::Move), "the old read: a move");
+    assert_eq!(Drag::press_at(&bare, l, x, y).map(|d| d.kind), Some(DragKind::GainEnv), "the envelope the press grabs");
+    assert_eq!(Drag::cursor_at(&bare, l, x, y), "default");
+    let mut pan = EditorState::new(bare.timeline.set_pan_key(1, 0, 4, 0).unwrap());
+    pan.select(1, 0).unwrap();
+    assert_eq!(Drag::press_at(&pan, l, x, y).map(|d| d.kind), Some(DragKind::PanPoint), "the pan point beats the line");
+    let (bx0, by0, bx1, by1) = track_gain_badge_rect(&l, &bare.timeline, 0).expect("a -6 dB badge");
+    let (bx, by) = ((bx0 + bx1) as f64 / 2.0, (by0 + by1) as f64 / 2.0);
+    assert_eq!(Drag::press_at(&bare, l, bx, by).map(|d| (d.kind, d.track)), Some((DragKind::TrackGain, 0)));
+    for st in [&bare, &pan] {
+        let before = st.clone();
+        let mut py = 0.0;
+        while py < 160.0 {
+            let mut px = 0.0;
+            while px < 320.0 {
+                let mut s = st.clone();
+                let road = match Drag::begin_grab(&mut s, l, px, py, false, false, false) {
+                    Some(Grab::Drag(d)) => Some(d),
+                    Some(Grab::Pick(_)) => None,
+                    None => Drag::begin_with(&mut s, l, px, py, false, false, false),
+                };
+                assert_eq!(Drag::press_at(st, l, px, py), road, "({px}, {py})");
+                px += 3.0;
+            }
+            py += 3.0;
+        }
+        assert_eq!(st, &before, "the hover touched nothing");
+    }
+    println!("striapanautoptsharecursor: the line -> GainEnv (was Move), the pan point -> PanPoint, the badge -> TrackGain");
+}

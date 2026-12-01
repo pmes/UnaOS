@@ -5662,8 +5662,8 @@ fn striaclipswapkeys_run_neighbour_cut_moves_to_the_new_cut() {
     println!("striaclipswapkeys: run next 20 -> 5, run prev 10 -> 15");
 }
 
-/// Refusals named `Swap`: the new outgoing has no handle (B ends at its source's end; a to-black on the outer tail is carried, SR9983),
-/// and a from-black on a non-butted neighbour head (a 1-tick gap: no carry path).
+/// Refusals named `Swap`: the new outgoing has no handle (B ends at its source's end; a to-black on the outer tail is carried, SR9983);
+/// a from-black on a non-butted neighbour head (a 1-tick gap) moves with its gap (STRIACLIPSWAPEDGEGAP SR10104).
 #[test]
 fn striaclipswapkeys_refusals() {
     let (tl, a, b) = base();
@@ -5676,8 +5676,8 @@ fn striaclipswapkeys_refusals() {
     let mut q = tl.clone();
     q.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 11)];
     let f = q.add_transition_from_black(0, 11, timeline_core::TransitionKind::Dissolve, 5).unwrap();
-    assert_eq!(f.swap_clips(0, 0), Err(EditError::Swap), "a from-black on a gapped neighbour head");
-    println!("striaclipswapkeys: handle, gapped from-black refused; to-black tail carried");
+    assert_eq!(f.swap_clips(0, 0).map(|s| s.tracks[0].transitions[0].at), Ok(11), "STRIACLIPSWAPEDGEGAP (SR10104): a from-black on a gapped neighbour head stays on the gap's end, now on A");
+    println!("striaclipswapkeys: handle refused; to-black tail and gapped from-black carried");
 }
 // ---- STRIASTATSMORE (LEDGER SR9252): THE JSON writer of the facts (named tail block) ----
 
@@ -9833,8 +9833,8 @@ fn striaclipswapedgeouter_to_black_tail_stays_on_the_span_tail() {
 }
 
 /// Refusals named `Swap`: the new head clip is shorter than the from-black, the new tail clip has no handle for the
-/// to-black, a PLAIN dissolve on the outer tail butted to a clip outside the runs, and a to-black on the earlier run's
-/// tail across a gap between the runs (owed NLE-CLIP-SWAP-EDGE-PLAIN / NLE-CLIP-SWAP-EDGE-GAP).
+/// to-black, a PLAIN dissolve on the outer tail butted to a clip outside the runs (owed NLE-CLIP-SWAP-EDGE-PLAIN); a
+/// to-black on the earlier run's tail across a gap between the runs is carried with its gap (STRIACLIPSWAPEDGEGAP SR10104).
 #[test]
 fn striaclipswapedgeouter_refusals() {
     use timeline_core::TransitionKind::Dissolve;
@@ -9854,8 +9854,8 @@ fn striaclipswapedgeouter_refusals() {
     let mut q = tl.clone();
     q.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 12)];
     let q = q.add_transition_to_black(0, 10, Dissolve, 2).unwrap();
-    assert_eq!(q.swap_clips(0, 0), Err(EditError::Swap), "a to-black across the gap between the runs");
-    println!("striaclipswapedgeouter: short head, no handle, plain outer, gapped to-black refused");
+    assert_eq!(q.swap_clips(0, 0).map(|s| s.tracks[0].transitions[0].at), Ok(10), "STRIACLIPSWAPEDGEGAP (SR10104): a to-black across the gap between the runs stays on the gap's start, now on B");
+    println!("striaclipswapedgeouter: short head, no handle, plain outer refused; gapped to-black carried");
 }
 
 /// A1 mirrors V1 (A[0,10)@0 | B[20,30)@10) under a from-black 5 on V1's head, so A1's A fades in from silence: the bare
@@ -13077,4 +13077,437 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert!(tl.freeze(5, 25).is_ok(), "the same freeze on a tape-pitch clip lays the hold");
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
+}
+
+// ---- STRIATRACKDUPMETERS (LEDGER SR10121): the track map of one step, read without a field (named tail block) ----
+/// V1 + A1, two clips each, V1's first selected. Hand-worked: `track-dup` is `TrackMap::Insert(1)` forward (depth 0 -> 1);
+/// its `undo` the same map backward (depth 1 -> 0, the map on the redo side); its `redo` forward again; a plain `delete`
+/// carries no map; a mark two steps old names nothing; a dup then undo leaves a state equal in timeline and picks.
+#[test]
+fn striatrackdupmeters_track_step() {
+    use timeline_core::editor::{EditorState, TrackMap};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    for k in [Kind::Video, Kind::Audio] {
+        let t = tl.add_track(k);
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    }
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    let mark = |s: &EditorState| (s.commits(), s.undo_depth());
+    let m0 = mark(&st);
+    assert_eq!(st.verb("track-dup"), Some(Ok(())));
+    assert_eq!(st.track_step(m0.0, m0.1), Some((TrackMap::Insert(1), true)));
+    let m1 = mark(&st);
+    assert!(st.undo());
+    assert_eq!(st.track_step(m1.0, m1.1), Some((TrackMap::Insert(1), false)));
+    assert_eq!((&st.timeline, st.selection), (&tl, Some((0, 0))), "dup then undo: the timeline and the pick as before");
+    let m2 = mark(&st);
+    assert!(st.redo());
+    assert_eq!(st.track_step(m2.0, m2.1), Some((TrackMap::Insert(1), true)));
+    let m3 = mark(&st);
+    assert_eq!(st.verb("delete"), Some(Ok(())));
+    assert_eq!(st.track_step(m3.0, m3.1), None, "a plain edit moves no track");
+    assert_eq!(st.track_step(m2.0, m2.1), None, "two steps since the mark: nothing named");
+    println!("striatrackdupmeters: dup Insert(1) fwd, undo inv, redo fwd, delete none");
+}
+
+// ---- STRIAEXTRACTXFADENOTE (LEDGER SR10092): how many joins a range lift drops and trims (named tail block) ----
+
+/// striaextractxfadetrim_wide() (V1 = A1 = A[0,10)@0 B[20,30)@10, Dissolve V1 at 10 dur 4, explicit audio crossfade A1 at
+/// 10 dur 4). Hand-worked: over 12..15 both windows (10..14) reach across the in mark, so both are trimmed: (0, 2); over
+/// 10..15 both cuts sit ON the in mark, so both go: (2, 0); the undecorated timeline has none: (0, 0). The line names each.
+#[test]
+fn striaextractxfadenote_counts() {
+    let x = striaextractxfadetrim_wide();
+    let before = x.clone();
+    assert_eq!(x.range_decor_counts(12, 15), Ok((0, 2)));
+    assert_eq!(x.range_decor_counts(10, 15), Ok((2, 0)));
+    assert_eq!(x, before, "the count changes nothing");
+    let (plain, _) = striaextractkeys_decorated();
+    assert_eq!(plain.range_decor_counts(12, 15), Ok((0, 0)));
+    assert_eq!(Timeline::range_decor_line(0, 2).as_deref(), Some("2 joins trimmed to the in mark"));
+    assert_eq!(Timeline::range_decor_line(2, 0).as_deref(), Some("2 joins dropped"));
+    assert_eq!(Timeline::range_decor_line(1, 1).as_deref(), Some("1 join dropped, 1 join trimmed to the in mark"));
+    assert_eq!(Timeline::range_decor_line(0, 0), None);
+    println!("striaextractxfadenote: 12..15 -> {:?}, 10..15 -> {:?}", x.range_decor_counts(12, 15), x.range_decor_counts(10, 15));
+}
+// ---- STRIAUNDOHISTTRACKGAINCH (LEDGER SR10099): the channel track gain step names its step and its track (named tail block) ----
+
+/// `track-gain- <ch>` / `track-gain+ <ch>` read the selection step's name word for word, then the channel's track label
+/// (`track-gain+ A` names A1); a channel naming no track, an extra word or a lowercase channel stays the bare word; the
+/// valued form is unchanged. Written, not run; the history line hand-worked.
+#[test]
+fn striaundohisttrackgainch_channel_step_names_track() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    let names = [
+        ("track-gain- A1", "track-gain step -1.0 dB A1"),
+        ("track-gain+ A1", "track-gain step +1.0 dB A1"),
+        ("track-gain+ A", "track-gain step +1.0 dB A1"),
+        ("track-gain- V1", "track-gain step -1.0 dB V1"),
+        ("track-gain- A2", "track-gain- A2"),
+        ("track-gain- A1 1", "track-gain- A1 1"),
+        ("track-gain- a1", "track-gain- a1"),
+        ("track-gain A1 -3", "track-gain A1 -3"),
+        ("track-gain-", "track-gain step -1.0 dB"),
+    ];
+    for (v, want) in names {
+        assert_eq!(st.entry_word(v).as_deref(), Some(want), "{v}");
+    }
+    assert!("track-gain step +1.0 dB A9".len() <= WORD_MAX, "the longest name reads whole");
+    assert_eq!(st.verb("track-gain- A1"), Some(Ok(())));
+    assert_eq!(st.verb("track-gain+ V1"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[1].gain_cdb, st.timeline.tracks[0].gain_cdb, st.undo_depth()), (-100, 100, 2));
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 track-gain step +1.0 dB V1 | 1 track-gain step -1.0 dB A1");
+}
+
+// ---- STRIACLIPSWAPEDGEGAP (LEDGER SR10104): a black fade of the gap between the runs moves with its gap (named tail block) ----
+
+/// base() sources (A 100, B 60): V1 A[0,10)@0, B[20,25)@13 (gap 10..13) with an eased to-black 3 at 10. Hand-worked:
+/// the swap lays B@0..5, gap 5..8, A@8..18; the to-black lands on the gap's start 5, now on B (handle 35); back is the original.
+#[test]
+fn striaclipswapedgegap_to_black_moves_with_the_gap() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 13)];
+    let mut g = g.add_transition_to_black(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    g.tracks[0].transitions[0].ease = timeline_core::Ease::In;
+    g.validate().unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let s = g.swap_clips(0, 0).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 25, 0), Clip::new(a, 0, 10, 8)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 5, ..x0 }], "the fade to black is on B now, at the gap's start");
+    assert_eq!(s.swap_clips(0, 0).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapedgegap: to-black 3 (ease in) 10 -> 5 with its gap, on B");
+}
+
+/// The same clips with a from-black 4 at 13 (B len 5). Hand-worked: it lands on the gap's end 8, now on A (len 10); back
+/// is the original.
+#[test]
+fn striaclipswapedgegap_from_black_moves_with_the_gap() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 13)];
+    let g = g.add_transition_from_black(0, 13, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let s = g.swap_clips(0, 0).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 25, 0), Clip::new(a, 0, 10, 8)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 8, ..x0 }], "the fade from black is on A now, at the gap's end");
+    assert_eq!(s.swap_clips(0, 0).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapedgegap: from-black 4 13 -> 8 with its gap, on A");
+}
+
+/// A[0,10)@0 | gap 10..13 | B[20,25)@13, A[40,44)@18 with a to-black 1 at 10 and a from-black 2 at 13; the run of two
+/// passes A. Hand-worked: de 12, dl -13: B@0, A[40,44)@5, gap 9..12, A@12; both fades move with the gap: ticks 9 and 12.
+#[test]
+fn striaclipswapedgegap_both_fades_with_a_run() {
+    use timeline_core::TransitionKind::Dissolve;
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 13), Clip::new(a, 40, 44, 18)];
+    let g = g.add_transition_to_black(0, 10, Dissolve, 1).unwrap();
+    let g = g.add_transition_from_black(0, 13, Dissolve, 2).unwrap();
+    let s = g.swap_runs(0, 0, 1, 3).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 25, 0), Clip::new(a, 40, 44, 5), Clip::new(a, 0, 10, 12)]);
+    assert_eq!(s.tracks[0].transitions.iter().map(|x| (x.at, x.to_black, x.from_black)).collect::<Vec<_>>(), vec![(9, true, false), (12, false, true)]);
+    assert_eq!(s.swap_runs(0, 0, 2, 3).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapedgegap: to-black 10 -> 9, from-black 13 -> 12 with the gap");
+}
+
+/// Refusals named `Swap`: the new outgoing before the gap has no handle (B ends at its source's end 60), and the new
+/// incoming after the gap is shorter than the from-black (B len 5 < 8).
+#[test]
+fn striaclipswapedgegap_refusals() {
+    use timeline_core::TransitionKind::Dissolve;
+    let (tl, a, b) = base();
+    let mut h = tl.clone();
+    h.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 50, 60, 13)];
+    let h = h.add_transition_to_black(0, 10, Dissolve, 3).unwrap();
+    assert_eq!(h.swap_clips(0, 0), Err(EditError::Swap), "B as the new outgoing at 10 has no handle past 60");
+    let mut f = tl.clone();
+    f.tracks[0].clips = vec![Clip::new(b, 20, 25, 0), Clip::new(a, 0, 10, 8)];
+    let f = f.add_transition_from_black(0, 8, Dissolve, 8).unwrap();
+    assert_eq!(f.swap_clips(0, 0), Err(EditError::Swap), "B as the new incoming at 13 is 5 ticks, the from-black 8");
+    println!("striaclipswapedgegap: no handle, short incoming refused");
+}
+
+/// A1 mirrors V1 of the to-black case, so A1's A fades to silence at 10: the bare audio swap stays pinned; the sync swap
+/// carries the to-black to 5 on V1's B and A1's fade to silence follows onto A1's B (hand-worked).
+#[test]
+fn striaclipswapedgegap_sync_audio_fade_follows() {
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 13)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition_to_black(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    assert_eq!(g.fade_to_silence(1, 0), Some(Crossfade { at: 10, dur: 3, curve: Curve::Linear, partner: Partner::Silence }));
+    assert_eq!(g.swap_clips(1, 0), Err(EditError::Swap), "the bare audio swap: the fade to silence pins");
+    let s = g.swap_runs_sync(0, 0, 1, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 25, 0), Clip::new(a, 0, 10, 8)]);
+    assert_eq!(s.tracks[1].clips, s.tracks[0].clips, "A1 swapped with V1");
+    assert_eq!(s.tracks[0].transitions[0].at, 5);
+    assert_eq!(s.fade_to_silence(1, 0), Some(Crossfade { at: 5, dur: 3, curve: Curve::Linear, partner: Partner::Silence }), "the fade to silence is on A1's B now");
+    println!("striaclipswapedgegap: sync carries the gap's to-black and its audio fade onto B");
+}
+
+/// `swap-next` over the gap's to-black is ONE undo step; `undo` gives the original back.
+#[test]
+fn striaclipswapedgegap_word_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 25, 13)];
+    let g = g.add_transition_to_black(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let mut st = EditorState::new(g.clone());
+    st.select(0, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("swap-next"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.timeline, g.swap_clips(0, 0).unwrap());
+    assert!(st.undo());
+    assert_eq!(st.timeline, g);
+    println!("striaclipswapedgegap: swap-next over a gap's to-black, one undo step");
+}
+// ---- STRIASELECTFWDLOCK (LEDGER SR10119): the forward-select words skip a locked or muted track (named tail block) ----
+
+/// SR9216's fixture (V1 A@0, A@10, A@20; V2 B[0,10)@5, B[10,20)@20), hand-worked: a locked or muted track gives no pick
+/// to `select-fwd` / `select-back` / `select-track`; a primary there leaves no pick, refused `EditError::Select` with the
+/// selection kept; no undo step.
+#[test]
+fn striaselectfwdlock_locked_or_muted_track_gives_no_pick() {
+    let mut st = striaselectfwd_state();
+    let d0 = st.undo_depth();
+    st.timeline.tracks[1].locked = true;
+    st.seek(10);
+    assert_eq!(st.verb("select-fwd"), Some(Ok(())), "every track but the locked V2");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 1), (0, 2)], Some((0, 1))));
+    st.timeline.tracks[1].locked = false;
+    st.timeline.tracks[0].muted = true;
+    st.deselect();
+    st.seek(20);
+    assert_eq!(st.verb("select-back"), Some(Ok(())), "the muted V1 skipped: B@5 ends at 15");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 0)], Some((1, 0))));
+    assert_eq!(st.verb("select-track"), Some(Ok(())), "V2 is neither locked nor muted");
+    assert_eq!(st.set, vec![(1, 0), (1, 1)]);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-track"), Some(Err(EditError::Select)), "the primary's track is muted");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    st.seek(0);
+    assert_eq!(st.verb("select-fwd"), Some(Err(EditError::Select)), "the primary's track is muted");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    assert_eq!(st.undo_depth(), d0, "a view word: no commit");
+    println!("striaselectfwdlock: locked V2 / muted V1 give no pick; a primary there -> {}", EditError::Select);
+}
+
+/// A track out of the active set only because another is solo is not muted: it still gives picks (the `Track::muted`
+/// field is the rule, not `Timeline::active_tracks`). Hand-worked: all five clips start at or after 0.
+#[test]
+fn striaselectfwdlock_solo_elsewhere_is_not_muted() {
+    let mut st = striaselectfwd_state();
+    st.timeline.tracks[1].solo = true;
+    st.seek(0);
+    assert_eq!(st.verb("select-fwd"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]);
+    println!("striaselectfwdlock: a solo elsewhere skips nothing");
+}
+
+// ---- STRIAPOINTNAVXKEYS (LEDGER SR10094): point prev / next stop at the shown placement points (named tail block) ----
+/// A video clip at 10 from source 5 to 40 (ticks 10..45) with placement points at source 2 / 8 / 20 / 48: `key_at` puts
+/// them at 7 / 13 / 25 / 53 (hand-worked, 1x), and only 13 and 25 are shown. `point next` walks 10 -> 13 -> 25 then
+/// `NoPoint`, `point prev` walks back to 13 then `NoPoint`; `pan next` / `pan prev` stay pan-only (`NoPoint`); `pip next`
+/// walks the same ticks; no undo step, the document unchanged.
+#[test]
+fn striapointnavxkeys_point_words_walk_placement_points() {
+    use timeline_core::{XKeys, Xform};
+    let (mut tl, a, _) = base();
+    let keys = [(2, Xform::PIP), (8, Xform::NONE), (20, Xform::PIP), (48, Xform::NONE)].iter().fold(XKeys::NONE, |k, &(t, xf)| k.with(t, xf).unwrap());
+    tl.tracks[0].clips = vec![Clip { xkeys: keys, ..Clip::new(a, 5, 40, 10) }];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("pan next"), Some(Err(EditError::NoPoint)), "pan next is pan-only");
+    for to in [13, 25] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, to);
+    }
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)), "53 is past the clip");
+    assert_eq!(st.playhead, 25);
+    assert_eq!(st.verb("pan prev"), Some(Err(EditError::NoPoint)), "pan prev is pan-only");
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("point prev"), Some(Err(EditError::NoPoint)), "7 is before the clip");
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("pip next"), Some(Ok(())));
+    assert_eq!(st.playhead, 25, "pip next walks the same ticks");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}
+
+/// `Clip::point_ticks` (SR9069) is what the walk chains: on SR9131's pan-keyed clip (ticks 5..25 from source 20, pan
+/// points shown at 7 / 15 / 20) placement points at source 25 / 38 / 60 show at 10 / 23 (60 -> 45 is past the clip,
+/// hand-worked); an unkeyed clip gives none; `point next` stops at the nearest of either kind, `pan next` at pan points only.
+#[test]
+fn striapointnavxkeys_ticks_are_point_ticks() {
+    use timeline_core::{XKeys, Xform};
+    let tl = striapanseekpt_keyed();
+    let keys = XKeys::NONE.with(25, Xform::PIP).unwrap().with(38, Xform::NONE).unwrap().with(60, Xform::PIP).unwrap();
+    let c = Clip { xkeys: keys, ..tl.tracks[1].clips[0] };
+    assert_eq!(c.point_ticks().collect::<Vec<_>>(), vec![10, 23], "source 60 (tick 45) is past the clip");
+    assert_eq!(Clip::new(SourceId(0), 0, 10, 0).point_ticks().count(), 0, "no points, no ticks");
+    let mut both = tl.clone();
+    both.tracks[1].clips[0] = c;
+    let mut st = EditorState::new(both.clone());
+    st.select(1, 0).unwrap();
+    st.seek(0);
+    for to in [7, 10, 15, 20, 23] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, to);
+    }
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    st.seek(7);
+    assert_eq!(st.verb("pan next"), Some(Ok(())));
+    assert_eq!(st.playhead, 15, "pan next skips the placement point at 10");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &both), "view-only");
+}
+
+// ---- STRIAPOINTNAVGAINENVRATE (LEDGER SR10095): the gain point walk on a rated and a reversed clip (named tail block) ----
+// NLE-POINT-NAV-GAINENV-RATE was built by SR10024 (`Clip::shown_ticks` on `Clip::shown_at`, the rated `key_at` of SR9972).
+// These two tests pin it: the walk stops on the first tick that plays the point, where the schedule hears it
+// (`gain_env.at(key_tick(t))`) and the dot is painted (`key_at`). The nav clamp at a skipped last tick (`key_shown`) against
+// the unclamped dot paint is SR10024's own owed fold line (NLE-POINT-SHOWN-FOLD), not pinned here.
+
+/// HAND-WORKED: B[0,20)@10 at 2x (ticks 10..20), gain points on source 8 and 30. `key_at(8)` = 10 + (8 << 16) / 0x2_0000
+/// = 14 (the old 1x shift said 18); `src_at(14)` = 8; source 30 is outside the window, not shown. `point next` from 10
+/// stops at 14, then `NoPoint`; `point prev` from 19 stops at 14; view-only.
+#[test]
+fn striapointnavgainenvrate_rated_clip_stops_where_heard() {
+    let (mut tl, _, b) = base();
+    let env = timeline_core::GainEnv::EMPTY.with(8, -600).unwrap().with(30, 0).unwrap();
+    let c = Clip { gain_env: env, ..Clip::new(b, 0, 20, 10).at_rate(0x2_0000) };
+    assert_eq!(c.end(), 20, "20 source ticks at 2x take 10 timeline ticks");
+    assert_eq!(c.gain_env_point_ticks().collect::<Vec<_>>(), vec![14], "hand-worked: source 8 at tick 14, source 30 not shown");
+    assert_eq!((c.src_at(14), c.key_tick(14), c.src_at(13)), (8, 8, 6), "tick 14 is the first to play source 8");
+    tl.tracks[1].clips = vec![c];
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 14, "hand-worked: not the 1x shift's 18");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    st.seek(19);
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 14);
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}
+
+/// HAND-WORKED: B[0,20)@10 reversed at 1x (ticks 10..30), gain point on source 8. `key_at(8)` = 10 + (20 - 1 - 8) = 21
+/// (the 1x forward shift said 18); `src_at(21)` = 19 - 11 = 8. `point next` from 10 stops at 21, then `NoPoint`; view-only.
+#[test]
+fn striapointnavgainenvrate_reversed_clip_stops_where_heard() {
+    let (mut tl, _, b) = base();
+    let env = timeline_core::GainEnv::EMPTY.with(8, -600).unwrap();
+    let c = Clip { gain_env: env, ..Clip::new(b, 0, 20, 10).reversed(true) };
+    assert_eq!(c.gain_env_point_ticks().collect::<Vec<_>>(), vec![21], "hand-worked: source 8 at tick 21");
+    assert_eq!((c.src_at(21), c.key_tick(21)), (8, 8), "tick 21 plays source 8");
+    tl.tracks[1].clips = vec![c];
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 21, "hand-worked: not the forward shift's 18");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}
+
+// ---- STRIAPOINTNAVPANRATE (LEDGER SR10096): the `point` words over pan points on a rated and a reversed clip (named tail block) ----
+// NLE-POINT-NAV-RATE was built by SR10024 (`Clip::pan_point_ticks` runs `shown_ticks` on `Clip::shown_at`, the rated
+// `key_at` of SR9972). tests/mix.rs pins the tick lists and `pan next`; this pins `point prev` / `point next`
+// (`EditorState::point_nav` with `all`) over the same pan points.
+
+/// B = source B's 0..10 at tick 10 on A1, pan points (0, -90) and (8, 70), at `rate_q16`, reversed when `rev`.
+fn striapointnavpanrate_b(rate_q16: u32, rev: bool) -> Timeline {
+    let mut tl = Timeline::new(25);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(b, 0, 10, 10).at_rate(rate_q16).reversed(rev)];
+    tl.set_pan_key(0, 0, 0, -90).unwrap().set_pan_key(0, 0, 8, 70).unwrap()
+}
+
+/// HAND-WORKED, written, not run. 2x: end 15; `key_at(0)` = 10, `key_at(8)` = 10 + (8 << 16) / 0x2_0000 = 14 (the old 1x
+/// shift said 18, past the end); `point next` from 10 stops at 14, then `NoPoint`; `point prev` goes back to 10. Reversed
+/// 1x: end 20; `key_at(8)` = 10 + (10 - 1 - 8) = 11, `key_at(0)` = 10 + 9 = 19; `point next` from 10 stops at 11, then 19,
+/// then `NoPoint`; `point prev` from 19 stops at 11. View-only: no undo step, the document unchanged.
+#[test]
+fn striapointnavpanrate_point_words_on_a_rated_clip() {
+    use timeline_core::editor::EditorState;
+    let tl = striapointnavpanrate_b(0x2_0000, false);
+    assert_eq!(tl.tracks[0].clips[0].end(), 15, "10 source ticks at 2x take 5 timeline ticks");
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 14, "hand-worked: 2x, source 8 at 14, not the 1x shift's 18");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 10, "hand-worked: source 0 at 10");
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only");
+
+    let tl = striapointnavpanrate_b(0x1_0000, true);
+    assert_eq!(tl.tracks[0].clips[0].end(), 20);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 11, "hand-worked: reversed 1x, source 8 at 11");
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 19, "hand-worked: reversed 1x, source 0 at 19");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 11);
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only");
+    println!("striapointnavpanrate: point next stops at 14 (2x), 11 then 19 (reversed 1x) (hand-worked)");
+}
+
+// ---- STRIASOURCEUSEDRATE (LEDGER SR10120): `uses_of` on rated and reversed clips keeps src_in..src_out (named tail block) ----
+
+/// V1: X A[0,20)@0 at 2x (len 10), Y A[12,16)@10, R A[30,40)@20 reversed, B[0,5)@30; A1: Z A[38,39)@0, W A[20,30)@10 at
+/// 0.5x (len 20). A clip plays its whole source window `src_in..src_out` whatever its rate or direction.
+fn striasourceusedrate_tl() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0).at_rate(0x2_0000), Clip::new(a, 12, 16, 10), Clip { reverse: true, ..Clip::new(a, 30, 40, 20) }, Clip::new(b, 0, 5, 30)];
+    tl.tracks[1].clips = vec![Clip::new(a, 38, 39, 0), Clip::new(a, 20, 30, 10).at_rate(0x8000)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// Hand-worked: the 2x X plays source 0..20 (src_at(9) = 18), so it overlaps Y 12..16 (a src_in + len rule, 0..10,
+/// would miss it); the reversed R plays 39 down to 30 and overlaps Z 38..39; the 0.5x W plays 20..30 and only touches X
+/// and R (a src_in + len rule, 20..40, would hit R and Z). `used` selects the same through the one road, no undo step.
+#[test]
+fn striasourceusedrate_rated_and_reversed_ranges() {
+    use timeline_core::editor::EditorState;
+    let tl = striasourceusedrate_tl();
+    let (x, r, w) = (tl.tracks[0].clips[0], tl.tracks[0].clips[2], tl.tracks[1].clips[1]);
+    assert_eq!((x.len(), x.src_at(9)), (10, 18));
+    assert_eq!((w.len(), w.src_at(29)), (20, 29));
+    assert_eq!((r.src_at(20), r.src_at(29)), (39, 30));
+    assert_eq!(tl.uses_of(0, 0, false), vec![(0, 0), (0, 1)]);
+    assert_eq!(tl.uses_of(0, 2, false), vec![(0, 2), (1, 0)]);
+    assert_eq!(tl.uses_of(1, 1, false), vec![(1, 1)]);
+    assert_eq!(tl.uses_of(0, 0, true), vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.used(false), Ok(2));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    println!("striasourceusedrate: 2x 0..20 -> 2 clips, reversed 30..40 -> 2 clips, 0.5x 20..30 -> alone");
 }

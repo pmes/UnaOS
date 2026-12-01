@@ -729,7 +729,7 @@ fn vmix_rgba(kind: timeline_core::TransitionKind, t: timeline_core::schedule::Fr
 
 /// EDITMAP (LEDGER SR223): a media file as its own timeline.
 impl Sources {
-    /// Open `bytes` as the one source of a new timeline at `fps` (29.97 / 59.94 video: the NTSC base, STRIATCNTSCNEW) (reel `reel`) and lay each stream's whole edit list on
+    /// Open `bytes` as the one source of a new timeline at `fps` (23.976 / 29.97 / 59.94 video: the NTSC base, STRIATCNTSCNEW) (reel `reel`) and lay each stream's whole edit list on
     /// its own track (video V1, audio A1) through `Timeline::lay_edit_list` (source time 0 = the stream's first pts, the
     /// origin [`Media::open`] keeps; no edit list = the whole source). `Ok(None)` when the bytes are no container
     /// demux_core knows (`probe`): the caller reads them as an EDL.
@@ -741,7 +741,7 @@ impl Sources {
         let mut sources = Sources::new(&tl);
         let id = SourceId(0);
         sources.add(id, bytes.to_vec())?;
-        sources.ntsc_adopt(id, &mut tl); // STRIATCNTSCNEW (SR9992): 29.97 / 59.94 video makes the new timeline NTSC (file tail)
+        sources.ntsc_adopt(id, &mut tl); // STRIATCNTSCNEW (SR9992): 23.976 / 29.97 / 59.94 video makes the new timeline NTSC (file tail)
         let src = tl.add_source(reel, sources.duration(id).unwrap_or(0));
         let m = sources.get(id)?;
         let mut applied = None;
@@ -2944,7 +2944,7 @@ impl Sources {
 }
 
 // ---- STRIATCNTSCNEW (LEDGER SR9992): a new timeline from NTSC media (named tail block) ----
-// `from_media` builds its timeline at the caller's integer `fps`; a reel whose video runs at 29.97 / 59.94 (the cadence rule
+// `from_media` builds its timeline at the caller's integer `fps`; a reel whose video runs at 23.976 / 29.97 / 59.94 (the cadence rule
 // `timeline_core::edl::ntsc_media_tb`, SR9030's `ntsc_tb` beside it) gives the new timeline the NTSC base instead, whatever
 // `fps` the caller passed. It runs before the source length and the edit lists are laid, so both are in NTSC ticks.
 
@@ -3226,4 +3226,18 @@ pub fn mix_format(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources)
     let tl: &Timeline = &on;
     let steps = schedule(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?;
     format_walk(tl, &steps, sources, &mut RenderReport::default())
+}
+
+// ---- STRIATRACKDUPMETERS (LEDGER SR10121): the meters follow a track-list edit (named tail block) ----
+// `MixMeters.tracks` is keyed by track index and reset only at a seek / restart (`feed`), so after a track-list edit while
+// playing a meter stayed on its old index (painted in another track's row) and its track restarted from silence. The face
+// hands the edit's SR955 `TrackMap` here (`Face::verb`, nle_face.rs tail): every key goes through it, the master and the
+// feed's end stay, so the next tick continues each meter's window on its own track.
+impl MixMeters {
+    /// STRIATRACKDUPMETERS: every track meter's key through `f` (`None`: that meter goes), kept sorted by key.
+    pub fn retrack(&mut self, f: impl Fn(usize) -> Option<usize>) {
+        let moved: Vec<(usize, Meter)> = std::mem::take(&mut self.tracks).into_iter().filter_map(|(t, m)| f(t).map(|t| (t, m))).collect();
+        self.tracks = moved;
+        self.tracks.sort_by_key(|(t, _)| *t);
+    }
 }

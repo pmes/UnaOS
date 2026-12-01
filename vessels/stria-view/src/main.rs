@@ -4825,20 +4825,10 @@ mod striawitnesswaitmore_tests {
 // ---- STRIAEXPORTPRESETWITNESS (LEDGER SR9234): the witness's one JSON string escape (named tail block) ----
 /// A string's body for a JSON string literal: `\` as `\\`, `"` as `\"`, newline / return / tab as `\n` `\r` `\t`, any
 /// other control character as `\u00XX`, everything else as is. The `"presets"` and `"markers"` fields route through it.
+/// STRIAWITNESSJSONESCFACE (SR10088): the rule lives in timeline_core (`timeline_core::json_str`, shared with
+/// `Timeline::info_json` and `nle marks`); this fn delegates to it.
 fn json_str(s: &str) -> String {
-    let mut o = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => o.push_str("\\\\"),
-            '"' => o.push_str("\\\""),
-            '\n' => o.push_str("\\n"),
-            '\r' => o.push_str("\\r"),
-            '\t' => o.push_str("\\t"),
-            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
-            c => o.push(c),
-        }
-    }
-    o
+    timeline_core::json_str(s)
 }
 
 #[cfg(test)]
@@ -10239,5 +10229,292 @@ mod striaspliteverytcwitness_tests {
         let after: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
         assert_eq!(after, before);
         assert_eq!(face.state.undo_depth(), depth);
+    }
+}
+// ---- STRIABINMONITORUNUSEDLAYWIT (LEDGER SR10107): `bin:<row>` on an unused sequence row lays it (named tail block) ----
+#[cfg(test)]
+mod striabinmonitorunusedlaywit_tests {
+    use super::*;
+    use stria::nle_export::VideoEncoder;
+    use timeline_core::{Clip, Kind, Mode, SourceId};
+
+    /// `--split --bin --do seq:SHOT:<pat>,delete,bin:0`: the witness's bin row SHOT reads unused (`-`) with its sequence
+    /// facts; `bin:0` lays SHOT 0..3 at the playhead (0) on V1 through `bin_unused` / `Sources::feeds` (SR10012), one undo
+    /// step, the clip selected, the playhead at 3, the row then `V`; `undo` puts the unused state back. Hand-worked numbers.
+    #[test]
+    fn striabinmonitorunusedlaywit_bin_token_lays_an_unused_sequence_reel() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striabinmonitorunusedlaywit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (n, c) in [(7u64, [200u8, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])] {
+            let px: Vec<u8> = [c[0], c[1], c[2], 255].repeat(16);
+            let png = stria::nle_export::PngSequence.encode(4, 4, &px).unwrap().remove(0).data;
+            std::fs::write(dir.join(format!("frame_{n:04}.png")), png).unwrap();
+        }
+        let pat = format!("{}/frame_%04d.png", dir.display());
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let mut face = route(&c, Face::new(EditorState::new(tl.clone()), Sources::new(&tl), c.size, PixelOrder::Rgba, false));
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, &format!("seq:SHOT:{pat},delete"), Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(face.state.timeline.tracks[0].clips.is_empty(), "SHOT is on no track");
+        assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"SHOT","dur":"00:00:00:03","kind":"-","facts":"seq 7..=9 4x4"}]"#);
+        let tl0 = face.state.timeline.clone();
+        let depth = face.state.undo_depth();
+        let errors = drive_on(&mut face, "bin:0", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        let laid = Clip::new(SourceId(0), 0, 3, 0);
+        assert_eq!(face.state.timeline, tl0.place(0, laid, Mode::Insert).unwrap(), "laid on V1 at the playhead");
+        assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+        assert_eq!((face.state.selected(), face.state.playhead), (Some(laid), 3));
+        assert_eq!(bin_json(&c, &face), r#","bin":[{"reel":"SHOT","dur":"00:00:00:03","kind":"V","facts":"seq 7..=9 4x4"}]"#);
+        assert!(drive(&mut face, "undo").is_empty());
+        assert_eq!(face.state.timeline, tl0, "undo puts SHOT back on no track");
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striabinmonitorunusedlaywit witness: seq:SHOT,delete,bin:0 -> SHOT 0..3 at 0 on V1, undo 1, playhead 3");
+    }
+}
+
+// ---- STRIABINLOSTRANGEWIT (LEDGER SR10108): the bin drag tokens on a lost sequence row (named tail block) ----
+#[cfg(test)]
+mod striabinlostrangewit_tests {
+    use super::*;
+
+    /// A document whose sequence reel SHOT (3 ticks on V1) failed to open: `binpress:20:9,binmove:316:9,binrelease:316:9`
+    /// drags along row 0 (range 0..3 by hand: strip 20..316, `(296*3*2+296)/592` = 3) and the release is refused with the
+    /// click's one text `SHOT: lost: <why>` (SR10019's `bin_lost_row`): no edit, no undo step, not dirty; `bin:0` gives
+    /// the same text.
+    #[test]
+    fn striabinlostrangewit_drag_tokens_on_lost_row_refused() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striabinlostrangewit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gone = format!("{}/gone/f_%04d.png", dir.display());
+        let mut tl = Timeline::new(25);
+        let s = tl.add_source("SHOT", 3);
+        tl.add_track(timeline_core::Kind::Video);
+        tl.tracks[0].clips = vec![timeline_core::Clip::new(s, 0, 3, 0)];
+        tl.sources[0].seq_path = Some(gone.clone());
+        let edl_path = dir.join("shot.edl");
+        std::fs::write(&edl_path, edl::write(&tl, "shot").unwrap()).unwrap();
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
+        let (opened, sources) = load(&c);
+        let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
+        let _ = face.last_error.take();
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binpress:20:9,binmove:316:9,binrelease:316:9", Some((1, 0)), &mut presses);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].starts_with("SHOT: lost: "), "{errors:?}");
+        assert!(errors[0].contains("gone"), "names the pattern: {errors:?}");
+        assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&opened, 0, false), "no edit, no undo step, not dirty");
+        let click = drive_on(&mut face, "bin:0", Some((1, 0)), &mut presses);
+        assert_eq!(click, errors, "the drag and the click refuse with one text");
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striabinlostrangewit witness: --split --bin --do binpress:20:9,binmove:316:9,binrelease:316:9 on a lost SEQPATH reel -> {}, no edit", errors[0]);
+    }
+}
+
+// ---- STRIABINLOSTRANGEPAINTWIT (LEDGER SR10109): a stria-view bin drag on a lost row paints no range bar (named tail block) ----
+// SR10030's guard in `Face::bin_range_paint` on the witness's road: `load` + `route`, SR9025's `binpress` / `binmove`
+// tokens, and the bin blit of `Face::frames`. Written, not run; the numbers are hand-worked.
+#[cfg(test)]
+mod striabinlostrangepaintwit_tests {
+    use super::*;
+
+    /// The pixels of the bin's blit in `Face::frames` (the witness's one repaint).
+    fn striabinlostrangepaintwit_bin_px(face: &mut Face) -> Vec<u8> {
+        face.frames()
+            .into_iter()
+            .find_map(|m| match m {
+                SMessage::SurfaceBlit { url, pixels, .. } if url == nle_face::BIN_SURFACE => Some(pixels),
+                _ => None,
+            })
+            .expect("a bin blit")
+    }
+
+    /// SR9187's lost SHOT document (3 ticks on V1, SEQPATH a missing folder) under `--split --bin` at 320x160: the bin is
+    /// (320, 18), row 0 at y 9; a press at x 20 moved to x 316 picks range (0, 3) on strip (20, 316) (hand-worked). The
+    /// bin's pixels during the drag equal its pixels at rest; the release refuses by `SHOT: lost: <why>` (so the press
+    /// armed a range), nothing laid, and the bin is still at rest.
+    #[test]
+    fn striabinlostrangepaintwit_lost_row_drag_paints_nothing() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striabinlostrangepaintwit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gone = format!("{}/gone/f_%04d.png", dir.display());
+        let mut tl = Timeline::new(25);
+        let s = tl.add_source("SHOT", 3);
+        tl.add_track(timeline_core::Kind::Video);
+        tl.tracks[0].clips = vec![timeline_core::Clip::new(s, 0, 3, 0)];
+        tl.sources[0].seq_path = Some(gone.clone());
+        let edl_path = dir.join("shot.edl");
+        std::fs::write(&edl_path, edl::write(&tl, "shot").unwrap()).unwrap();
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
+        let (opened, sources) = load(&c);
+        let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
+        let _ = face.last_error.take();
+        let rest = striabinlostrangepaintwit_bin_px(&mut face);
+        let w = face.bin().expect("a bin").canvas.0;
+        assert_eq!(timeline_core::view::bin_point(0).1, 9.0);
+        assert!(timeline_core::view::bin_range(&face.state.timeline, w, 0, 20.0, 316.0).is_some(), "a range, not the click");
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binpress:20:9,binmove:316:9", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(striabinlostrangepaintwit_bin_px(&mut face) == rest, "no range bar on a lost row");
+        let errors = drive_on(&mut face, "binrelease:316:9", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("SHOT: lost: ")), "{:?}", face.last_error);
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+        assert!(striabinlostrangepaintwit_bin_px(&mut face) == rest, "the bin at rest after the refusal");
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striabinlostrangepaintwit witness: --split --bin --do binpress:20:9,binmove:316:9 on a lost SHOT row -> bin pixels unchanged; binrelease refused SHOT: lost");
+    }
+
+    /// The control: the same drag on synth row B (not lost; y 27, x 20 to 168) paints SR9025's range bar, so the bin's
+    /// pixels differ from rest: the lost test's equality is the guard, not a blit that never shows a bar.
+    #[test]
+    fn striabinlostrangepaintwit_live_row_drag_paints_the_bar() {
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        let rest = striabinlostrangepaintwit_bin_px(&mut face);
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binpress:20:27,binmove:168:27", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(striabinlostrangepaintwit_bin_px(&mut face) != rest, "a live row's drag paints the bar");
+        println!("striabinlostrangepaintwit witness: --split --bin --do binpress:20:27,binmove:168:27 on live row B -> bin pixels change");
+    }
+}
+
+// ---- STRIAGAPSNOTEWITNESS (LEDGER SR10114): the close-gaps keep notes ride the witness's `"note"` field (named tail block) ----
+#[cfg(test)]
+mod striagapsnotewitness_tests {
+    use super::*;
+
+    /// On the synth fixture with a to-black at 20 and a from-black at 25 on V1 (V1 and A1 each gapped 20..25, one sync
+    /// gap), each keep form's success line is SR990's `"note"` field, not an error: `close-gaps:keep` (V1 selected) and
+    /// `close-gaps:keep:sync` keep the faded gap (an equal value: no commit), `close-gaps:keep:all` keeps V1's gap and
+    /// closes A1's (one commit). A taken `zoom+` between the forms clears the note, so each line is the form's own.
+    /// Numbers hand-worked from `synth_fixture` (clips at 0..10, 10..20, 25..35 on both tracks).
+    #[test]
+    fn striagapsnotewitness_keep_notes_on_note_field() {
+        let (tl, src) = nle_face::synth_fixture();
+        let tl = tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+        let tl = tl.add_transition_from_black(0, 25, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+        let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(note_json(&face), "");
+        assert!(drive(&mut face, "at:12:0,close-gaps:keep").is_empty());
+        assert_eq!(note_json(&face), r#","note":"close-gaps keep: closed 0 gaps, kept 1""#);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.clone(), 0));
+        assert!(drive(&mut face, "zoom+").is_empty());
+        assert_eq!(note_json(&face), "");
+        assert!(drive(&mut face, "close-gaps:keep:sync").is_empty());
+        assert_eq!(note_json(&face), r#","note":"close-gaps keep sync: closed 0 gaps, kept 1 gap""#);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.clone(), 0));
+        assert!(drive(&mut face, "zoom+").is_empty());
+        assert_eq!(note_json(&face), "");
+        assert!(drive(&mut face, "close-gaps:keep:all").is_empty());
+        assert_eq!(note_json(&face), r#","note":"close-gaps keep all: closed 1 gap, kept 1 gap""#);
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.close_gaps_keep_all().unwrap(), 1));
+        assert!(drive(&mut face, "zoom+").is_empty());
+        assert_eq!(note_json(&face), "");
+        println!("striagapsnotewitness: close-gaps:keep / :keep:sync / :keep:all ride \"note\"; zoom+ clears it between them");
+    }
+}
+// ---- STRIABINMONITORWITNESS (LEDGER SR10116): `binload:` on a sequence row and a lost row (named tail block) ----
+// SR9919's witness through the existing `binload:<row>` token (`source_token`) and `"source"` field (`source_json`):
+// an open image sequence reel on no track loads into the source monitor as video and its insert lays on V1; a lost
+// document sequence row is refused `source: <reel>: lost: <why>` and nothing loads. Test-only. Written, not run.
+#[cfg(test)]
+mod striabinmonitorwitness_tests {
+    use super::*;
+    use timeline_core::{Clip, Kind, SourceId};
+
+    /// A folder beside the test binary holding `shot.edl`: reel SHOT (3 ticks) on NO track of one video track, its
+    /// `* UNA SEQPATH` = `pattern(dir)`; the `--split --bin` Cli over it, the folder and the document as written.
+    fn striabinmonitorwitness_edl(name: &str, pattern: impl Fn(&std::path::Path) -> String) -> (Cli, std::path::PathBuf, Timeline) {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striabinmonitorwitness-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tl = Timeline::new(25);
+        tl.add_source("SHOT", 3);
+        tl.add_track(Kind::Video);
+        tl.sources[0].seq_path = Some(pattern(&dir));
+        let edl_path = dir.join("shot.edl");
+        std::fs::write(&edl_path, edl::write(&tl, "shot").unwrap()).unwrap();
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
+        (c, dir, tl)
+    }
+
+    /// `binload:0,src-next` on an unused open sequence reel: loaded with kinds [Video] at source tick 1, no edit; then
+    /// `insert` lays SHOT 0..3 at 0 on V1, one undo step. Hand-worked: no marks -> `source_marked` (0, 3); `source_tracks`
+    /// -> [0] (the first video track); one video track, so `link_laid` leaves the timeline as placed.
+    #[test]
+    fn striabinmonitorwitness_binload_plays_a_sequence_row() {
+        use stria::nle_export::{AudioOut, Container, export_png};
+        let (c, dir, _) = striabinmonitorwitness_edl("seq", |d| format!("{}/frames/%06d.png", d.display()));
+        let (synth, synth_src) = nle_face::synth_fixture();
+        let (r, _) = export_png(&synth, 0..3, &synth_src, &dir.join("frames"), AudioOut::None, Container::Mp4).unwrap();
+        assert_eq!(r.frames, 3);
+        let (opened, sources) = load(&c);
+        let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
+        assert_eq!(face.last_error.take(), None, "the sequence opened");
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binload:0,src-next", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        let m = face.state.source.as_ref().expect("the reel loaded");
+        assert_eq!((m.src, m.kinds.clone()), (SourceId(0), vec![Kind::Video]), "a sequence reel feeds video");
+        assert_eq!(source_json(&face), r#","source":{"reel":"SHOT","at":1,"in":null,"out":null}"#);
+        assert!(face.state.source_view().is_some(), "the monitor's one-clip view for the frame road");
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "a load pushes nothing");
+        let errors = drive_on(&mut face, "insert", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(SourceId(0), 0, 3, 0)], "SHOT 0..3 at 0 on V1");
+        assert_eq!(face.state.undo_depth(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striabinmonitorwitness witness: --split --bin --do binload:0,src-next,insert on an unused sequence reel -> kinds [V], at 1, SHOT 0..3 at 0 on V1, undo 1");
+    }
+
+    /// `binload:0` on a lost SEQPATH row: one error `source: SHOT: lost: <why>` naming the pattern; nothing loaded, no
+    /// edit, no undo step, not dirty.
+    #[test]
+    fn striabinmonitorwitness_binload_refuses_a_lost_row() {
+        let (c, dir, _) = striabinmonitorwitness_edl("lost", |d| format!("{}/gone/f_%04d.png", d.display()));
+        let gone = format!("{}/gone/f_%04d.png", dir.display());
+        let (opened, sources) = load(&c);
+        let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
+        let _ = face.last_error.take();
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binload:0", Some((1, 0)), &mut presses);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].starts_with("source: SHOT: lost: "), "{errors:?}");
+        assert!(errors[0].contains(&gone), "names the pattern: {errors:?}");
+        assert!(face.state.source.is_none(), "nothing loaded");
+        assert_eq!(source_json(&face), "");
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "no edit, no undo step");
+        assert!(!face.dirty());
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striabinmonitorwitness witness: --split --bin --do binload:0 on a lost SEQPATH row -> source: SHOT: lost: ..., nothing loaded");
+    }
+}
+
+// ---- STRIAWITNESSJSONESCFACE (LEDGER SR10088): the witness's "stats" escaped by the one rule (named tail block) ----
+// `json_str` above delegates to `timeline_core::json_str`, which `Timeline::info_json` (the `"stats"` field) now calls too.
+
+#[cfg(test)]
+mod striawitnessjsonescface_tests {
+    use super::*;
+
+    /// A reel holding U+0001 prints `Z\u0001` inside the witness's `"stats"` (hand-worked), and the delegate gives the
+    /// core's bytes.
+    #[test]
+    fn striawitnessjsonescface_stats_control() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline.add_source("Z\u{1}", 10);
+        let j = stats_json(&face);
+        assert!(j.contains(r#"{"reel":"Z\u0001","clips":0}"#) && j.contains(r#""Z\u0001"]"#), "{j}");
+        assert!(!j.bytes().any(|b| b < 0x20), "{j}");
+        assert_eq!(json_str("a\\b\"c\n\u{1}"), timeline_core::json_str("a\\b\"c\n\u{1}"));
+        println!("striawitnessjsonescface witness: {j}");
     }
 }
