@@ -34240,6 +34240,1648 @@ hello!</pre>
     fn audit_layout_rtl_float_inline_start() {
         assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #f { float: inline-start; width: 50px; height: 10px }"#, r#"<div id="d"><div id="f"></div></div>"#, "f"), "350,0,50,10");
     }
+
+    // ---- AETHERAUDITINPUTEVENTS (LEDGER SR1291): pointer, mouse, wheel, keyboard and dispatch patterns probed against Chromium's measured answers (named tail block) ----
+
+    /// AETHERAUDITINPUTEVENTS (SR1291): the logging helpers every input audit page shares (`$(id)`, `R(node)` = id or nodeName,
+    /// `W(ids, types, fmt, capture)` logs `type@id[:fmt(e)]`); the Chromium oracle prepends the same text to the same setup.
+    const AUDIT_INPUT_PRE: &str = r##"var $ = function (i) { return i === 'doc' ? document : i === 'win' ? window : document.getElementById(i); }; var R = function (x) { return x ? (x.id || x.nodeName) : 'null'; }; var W = function (ids, types, f, cap) { ids.forEach(function (i) { types.forEach(function (t) { $(i).addEventListener(t, function (e) { L(t + '@' + i + (f ? ':' + f(e) : '')); }, !!cap); }); }); }; var MOD = function () { ['keydown','keypress','keyup'].forEach(function (t) { document.addEventListener(t, function (e) { if (/^(Shift|Control|Alt|Meta)$/.test(e.key)) e.stopImmediatePropagation(); }, true); }); };"##;
+
+    /// AETHERAUDITINPUTEVENTS (SR1291): `audit_js_page` with `css` in a `<style>` and `setup` after [`AUDIT_INPUT_PRE`].
+    fn audit_input_page(css: &str, body: &str, setup: &str) -> crate::AetherEngine {
+        audit_js_page(&format!("<style>{css}</style>"), body, &format!("{AUDIT_INPUT_PRE} {setup}"))
+    }
+
+    /// AETHERAUDITINPUTEVENTS (SR1291): Playwright `mouse.click(x, y)`'s sequence: a move to the point, the press, the release.
+    fn audit_input_click(e: &mut crate::AetherEngine, x: f64, y: f64) {
+        e.handle_event(crate::api::events::Event::MouseMove(x, y));
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y));
+    }
+
+    /// AETHERAUDITINPUTEVENTS (SR1291): Playwright `keyboard.press(k)`: the shell's key press, then its committed text when `k` is
+    /// one printable character.
+    fn audit_input_press(e: &mut crate::AetherEngine, k: &str) {
+        e.handle_event(crate::api::events::Event::KeyDown(k.to_string()));
+        if k.chars().count() == 1 {
+            e.handle_event(crate::api::events::Event::Text(k.to_string()));
+        }
+    }
+
+    /// AETHERAUDITINPUTEVENTS (SR1291): the page's `data-log` now (`live_loop_log`).
+    fn audit_input_log(e: &crate::AetherEngine) -> String {
+        live_loop_log(e)
+    }
+
+    /// (1) KNOWN DEFECT: the first move then a click at #c: the full pointer / mouse / click sequence. Chromium 158: `pointerover@c,pointerenter@c,mouseover@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c`. Today: `pointerover@c,mouseover@c,pointerenter@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c`. Cause: the boundary events go out per element, pointer then mouse: `pointer_moved` (handlers/aether/src/lib.rs:744) calls `user_mouse` (handlers/aether/src/js/events.rs:1412) once per element entered / left, and it fires that element's pointer boundary event just before its mouse one; Chromium fires every pointer boundary event first, then the mouse ones. Owed AETHER-INPUT-BOUNDARY-ORDER.
+    #[test]
+    fn audit_input_click_sequence_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['pointerover','pointerenter','mouseover','mouseenter','pointermove','mousemove','pointerdown','mousedown','pointerup','mouseup','click'])"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"pointerover@c,mouseover@c,pointerenter@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c"##, 3), r##"pointerover@c,mouseover@c,pointerenter@c,mouseenter@c,pointermove@c,mousemove@c,pointerdown@c,mousedown@c,pointerup@c,mouseup@c,click@c"##);
+    }
+
+    /// (2) a listener on the ancestor #a sees each button event of a click at #c, target #c. Chromium 158: `pointerdown@a:c,mousedown@a:c,pointerup@a:c,mouseup@a:c,click@a:c`.
+    #[test]
+    fn audit_input_click_bubbles_to_ancestor() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a'], ['pointerdown','mousedown','pointerup','mouseup','click'], function (e) { return R(e.target); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"pointerdown@a:c,mousedown@a:c,pointerup@a:c,mouseup@a:c,click@a:c"##, 3), r##"pointerdown@a:c,mousedown@a:c,pointerup@a:c,mouseup@a:c,click@a:c"##);
+    }
+
+    /// (3) `detail` is 1 on the mousedown, mouseup and click of a single click. Chromium 158: `mousedown@c:1,mouseup@c:1,click@c:1`.
+    #[test]
+    fn audit_input_click_detail_one() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['mousedown','mouseup','click'], function (e) { return e.detail; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:1,mouseup@c:1,click@c:1"##, 3), r##"mousedown@c:1,mouseup@c:1,click@c:1"##);
+    }
+
+    /// (4) KNOWN DEFECT: a double click: down/up/click with detail 1, then 2, then dblclick (detail 2). Chromium 158: `mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:2,mouseup@c:2,click@c:2,dblclick@c:2`. Today: `mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:1,mouseup@c:1,click@c:1`. Cause: the compatibility mousedown / mouseup always carry `detail` 1 (`mouse_button`, handlers/aether/src/js/events.rs:1545) and the click `detail` 1 (handlers/aether/src/js/events.rs:1630); the click count `selection_press` keeps (handlers/aether/src/lib.rs:389) never reaches script, and no `dblclick` is dispatched anywhere (the name is only in the handler list, handlers/aether/src/js/events.rs:588). Owed AETHER-INPUT-DBLCLICK.
+    #[test]
+    fn audit_input_dblclick_sequence_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['mousedown','mouseup','click','dblclick'], function (e) { return e.detail; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:1,mouseup@c:1,click@c:1"##, 3), r##"mousedown@c:1,mouseup@c:1,click@c:1,mousedown@c:1,mouseup@c:1,click@c:1"##);
+    }
+
+    /// (5) KNOWN DEFECT: a triple click: click detail 1, 2, 3. Chromium 158: `click@c:1,click@c:2,click@c:3`. Today: `click@c:1,click@c:1,click@c:1`. Cause: the compatibility mousedown / mouseup always carry `detail` 1 (`mouse_button`, handlers/aether/src/js/events.rs:1545) and the click `detail` 1 (handlers/aether/src/js/events.rs:1630); the click count `selection_press` keeps (handlers/aether/src/lib.rs:389) never reaches script, and no `dblclick` is dispatched anywhere (the name is only in the handler list, handlers/aether/src/js/events.rs:588). Owed AETHER-INPUT-DBLCLICK.
+    #[test]
+    fn audit_input_triple_click_detail_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['click'], function (e) { return e.detail; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        audit_input_click(&mut e, 50.0, 40.0);
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"click@c:1,click@c:1,click@c:1"##, 3), r##"click@c:1,click@c:1,click@c:1"##);
+    }
+
+    /// (6) KNOWN DEFECT: an `ondblclick` attribute handler runs on a double click. Chromium 158: `dbl`. Today: ``. Cause: the compatibility mousedown / mouseup always carry `detail` 1 (`mouse_button`, handlers/aether/src/js/events.rs:1545) and the click `detail` 1 (handlers/aether/src/js/events.rs:1630); the click count `selection_press` keeps (handlers/aether/src/lib.rs:389) never reaches script, and no `dblclick` is dispatched anywhere (the name is only in the handler list, handlers/aether/src/js/events.rs:588). Owed AETHER-INPUT-DBLCLICK.
+    #[test]
+    fn audit_input_dblclick_handler_attribute_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" ondblclick="L('dbl')" style="width:100px;height:100px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 50.0);
+        audit_input_click(&mut e, 50.0, 50.0);
+        assert_eq!(live_loop_frames(&mut e, r##""##, 3), r##""##);
+    }
+
+    /// (7) moving outside -> #a -> its grandchild #c: #a hears mouseover twice (the second bubbled from #c) and mouseenter once. Chromium 158: `mouseover@a:a,mouseenter@a:a,mouseover@a:c`.
+    #[test]
+    fn audit_input_mouseenter_does_not_bubble() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a'], ['mouseover','mouseenter'], function (e) { return R(e.target); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        e.handle_event(crate::api::events::Event::MouseMove(5.0, 5.0));
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mouseover@a:a,mouseenter@a:a,mouseover@a:c"##, 3), r##"mouseover@a:a,mouseenter@a:a,mouseover@a:c"##);
+    }
+
+    /// (8) moving #c -> #a -> outside: #a hears mouseout twice (one bubbled from #c) and mouseleave once. Chromium 158: `mouseout@a:c,mouseout@a:a,mouseleave@a:a`.
+    #[test]
+    fn audit_input_mouseleave_does_not_bubble() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a'], ['mouseout','mouseleave'], function (e) { return R(e.target); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseMove(5.0, 5.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mouseout@a:c,mouseout@a:a,mouseleave@a:a"##, 3), r##"mouseout@a:c,mouseout@a:a,mouseleave@a:a"##);
+    }
+
+    /// (9) `relatedTarget` of mouseover / mouseout moving #a -> child #b -> #a (bubbled ones included). Chromium 158: `mouseover@a:null,mouseout@a:b,mouseover@b:a,mouseover@a:a,mouseout@b:a,mouseout@a:a,mouseover@a:b`.
+    #[test]
+    fn audit_input_related_target_over_out() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a','b'], ['mouseover','mouseout'], function (e) { return R(e.relatedTarget); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(5.0, 5.0));
+        e.handle_event(crate::api::events::Event::MouseMove(25.0, 25.0));
+        e.handle_event(crate::api::events::Event::MouseMove(5.0, 5.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mouseover@a:null,mouseout@a:b,mouseover@b:a,mouseover@a:a,mouseout@b:a,mouseout@a:a,mouseover@a:b"##, 3), r##"mouseover@a:null,mouseout@a:b,mouseover@b:a,mouseover@a:a,mouseout@b:a,mouseout@a:a,mouseover@a:b"##);
+    }
+
+    /// (10) `relatedTarget` of mouseenter / mouseleave moving outside -> #a -> #b -> outside. Chromium 158: `mouseenter@a:null,mouseenter@b:a,mouseleave@b:h,mouseleave@a:h`.
+    #[test]
+    fn audit_input_related_target_enter_leave() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a','b'], ['mouseenter','mouseleave'], function (e) { return R(e.relatedTarget); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(5.0, 5.0));
+        e.handle_event(crate::api::events::Event::MouseMove(25.0, 25.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mouseenter@a:null,mouseenter@b:a,mouseleave@b:h,mouseleave@a:h"##, 3), r##"mouseenter@a:null,mouseenter@b:a,mouseleave@b:h,mouseleave@a:h"##);
+    }
+
+    /// (11) the first move into the page: relatedTarget is null (BODY/HTML were never entered before). Chromium 158: `pointerover@a:null,mouseover@a:null`.
+    #[test]
+    fn audit_input_first_move_related_null() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a'], ['mouseover','pointerover'], function (e) { return R(e.relatedTarget); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(5.0, 5.0));
+        assert_eq!(live_loop_frames(&mut e, r##"pointerover@a:null,mouseover@a:null"##, 3), r##"pointerover@a:null,mouseover@a:null"##);
+    }
+
+    /// (12) KNOWN DEFECT: jumping from outside straight onto #c: enter events run outermost first. Chromium 158: `pointerenter@a,pointerenter@b,pointerenter@c,mouseenter@a,mouseenter@b,mouseenter@c`. Today: `pointerenter@a,mouseenter@a,pointerenter@b,mouseenter@b,pointerenter@c,mouseenter@c`. Cause: the boundary events go out per element, pointer then mouse: `pointer_moved` (handlers/aether/src/lib.rs:744) calls `user_mouse` (handlers/aether/src/js/events.rs:1412) once per element entered / left, and it fires that element's pointer boundary event just before its mouse one; Chromium fires every pointer boundary event first, then the mouse ones. Owed AETHER-INPUT-BOUNDARY-ORDER.
+    #[test]
+    fn audit_input_nested_enter_order_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a','b','c'], ['mouseenter','pointerenter'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        assert_eq!(live_loop_frames(&mut e, r##"pointerenter@a,mouseenter@a,pointerenter@b,mouseenter@b,pointerenter@c,mouseenter@c"##, 3), r##"pointerenter@a,mouseenter@a,pointerenter@b,mouseenter@b,pointerenter@c,mouseenter@c"##);
+    }
+
+    /// (13) KNOWN DEFECT: jumping from #c straight outside: leave events run innermost first. Chromium 158: `pointerleave@c,pointerleave@b,pointerleave@a,mouseleave@c,mouseleave@b,mouseleave@a`. Today: `pointerleave@c,mouseleave@c,pointerleave@b,mouseleave@b,pointerleave@a,mouseleave@a`. Cause: the boundary events go out per element, pointer then mouse: `pointer_moved` (handlers/aether/src/lib.rs:744) calls `user_mouse` (handlers/aether/src/js/events.rs:1412) once per element entered / left, and it fires that element's pointer boundary event just before its mouse one; Chromium fires every pointer boundary event first, then the mouse ones. Owed AETHER-INPUT-BOUNDARY-ORDER.
+    #[test]
+    fn audit_input_nested_leave_order_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a','b','c'], ['mouseleave','pointerleave'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        assert_eq!(live_loop_frames(&mut e, r##"pointerleave@c,mouseleave@c,pointerleave@b,mouseleave@b,pointerleave@a,mouseleave@a"##, 3), r##"pointerleave@c,mouseleave@c,pointerleave@b,mouseleave@b,pointerleave@a,mouseleave@a"##);
+    }
+
+    /// (14) moving from #c to the unrelated #o: out, leaves (inner first), over, enter. Chromium 158: `mouseover@c,mouseover@b,mouseover@a,mouseenter@a,mouseenter@b,mouseenter@c,mouseout@c,mouseout@b,mouseout@a,mouseleave@c,mouseleave@b,mouseleave@a,mouseover@o,mouseenter@o`.
+    #[test]
+    fn audit_input_sibling_move_sequence() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a','b','c','o'], ['mouseout','mouseleave','mouseover','mouseenter'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 50.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mouseover@c,mouseover@b,mouseover@a,mouseenter@a,mouseenter@b,mouseenter@c,mouseout@c,mouseout@b,mouseout@a,mouseleave@c,mouseleave@b,mouseleave@a,mouseover@o,mouseenter@o"##, 3), r##"mouseover@c,mouseover@b,mouseover@a,mouseenter@a,mouseenter@b,mouseenter@c,mouseout@c,mouseout@b,mouseout@a,mouseleave@c,mouseleave@b,mouseleave@a,mouseover@o,mouseenter@o"##);
+    }
+
+    /// (15) two moves inside #c: one pointermove + mousemove pair each. Chromium 158: `pointermove@c,mousemove@c,pointermove@c,mousemove@c`.
+    #[test]
+    fn audit_input_mousemove_per_move() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['mousemove','pointermove'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(40.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseMove(45.0, 38.0));
+        assert_eq!(live_loop_frames(&mut e, r##"pointermove@c,mousemove@c,pointermove@c,mousemove@c"##, 3), r##"pointermove@c,mousemove@c,pointermove@c,mousemove@c"##);
+    }
+
+    /// (16) a second move to the same point. Chromium 158: `mousemove@c,mousemove@c`.
+    #[test]
+    fn audit_input_mousemove_no_move_no_event() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['mousemove'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(40.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseMove(40.0, 35.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mousemove@c,mousemove@c"##, 3), r##"mousemove@c,mousemove@c"##);
+    }
+
+    /// (17) `:hover` paints the hovered box (red at (10, 10)). Chromium 158: `[[255,0,0]]`.
+    #[test]
+    fn audit_input_hover_pixels() {
+        let mut e = audit_input_page(r##"#hv{position:absolute;left:0;top:0;width:100px;height:100px;background:rgb(0,0,255)} #hv:hover{background:rgb(255,0,0)}"##, r##"<div id="hv"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(10, 10)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(255, 0, 0)]);
+    }
+
+    /// (18) hovering the child #k: the parent matches `:hover` too (red at (10, 10)), the child keeps its green. Chromium 158: `[[255,0,0],[0,255,0]]`.
+    #[test]
+    fn audit_input_hover_pixels_ancestor() {
+        let mut e = audit_input_page(r##"#p{position:absolute;left:0;top:0;width:200px;height:100px;background:rgb(0,0,255)} #p:hover{background:rgb(255,0,0)} #k{position:absolute;left:150px;top:0;width:50px;height:50px;background:rgb(0,255,0)}"##, r##"<div id="p"><div id="k"></div></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(175.0, 25.0));
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(10, 10), (175, 25)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(255, 0, 0), (0, 255, 0)]);
+    }
+
+    /// (19) `:hover` is removed when the pointer leaves (blue again). Chromium 158: `[[0,0,255]]`.
+    #[test]
+    fn audit_input_hover_pixels_removed() {
+        let mut e = audit_input_page(r##"#hv{position:absolute;left:0;top:0;width:100px;height:100px;background:rgb(0,0,255)} #hv:hover{background:rgb(255,0,0)}"##, r##"<div id="hv"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        e.render_frame();
+        let got: Vec<(u8, u8, u8)> = [(10, 10)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![(0, 0, 255)]);
+    }
+
+    /// (20) `querySelectorAll(":hover")` over #c is the whole chain HTML/BODY/a/b/c. Chromium 158: `h/BODY/a/b/c`.
+    #[test]
+    fn audit_input_hover_query_chain() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"Array.prototype.map.call(document.querySelectorAll(':hover'), function (e) { return R(e); }).join('/')"##), r##"h/BODY/a/b/c"##);
+    }
+
+    /// (21) KNOWN DEFECT: an element shown under a stationary pointer: does it get mouseover without a move (Chromium dispatches a fake mousemove after layout). Chromium 158: `mouseover@z`. Today: ``. Cause: the hover path is recomputed only by `pointer_moved` (handlers/aether/src/lib.rs:744); a relayout never re-hit-tests the last pointer position (Chromium dispatches a fake mousemove after layout). Owed AETHER-INPUT-HOVER-RELAYOUT.
+    #[test]
+    fn audit_input_hover_after_layout_change_no_move_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div><div id="z" style="display:none;position:absolute;left:250px;top:200px;width:100px;height:100px"></div>"##, r##"W(['z'], ['mouseover'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        js_page_eval(&mut e, r##"try { document.getElementById('z').style.display = 'block' } catch (x) { L('throw:' + x) }; ''"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##""##, 3), r##""##);
+    }
+
+    /// (22) an element shown under the pointer gets mouseover on the next move. Chromium 158: `mouseover@z`.
+    #[test]
+    fn audit_input_hover_after_layout_change_next_move() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div><div id="z" style="display:none;position:absolute;left:250px;top:200px;width:100px;height:100px"></div>"##, r##"W(['z'], ['mouseover'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 250.0));
+        js_page_eval(&mut e, r##"try { document.getElementById('z').style.display = 'block' } catch (x) { L('throw:' + x) }; ''"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(301.0, 250.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mouseover@z"##, 3), r##"mouseover@z"##);
+    }
+
+    /// (23) mousemove clientX / clientY. Chromium 158: `mousemove@c:45/38`.
+    #[test]
+    fn audit_input_client_xy_mousemove() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['mousemove'], function (e) { return e.clientX + '/' + e.clientY; })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(45.0, 38.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mousemove@c:45/38"##, 3), r##"mousemove@c:45/38"##);
+    }
+
+    /// (24) KNOWN DEFECT: clientX / clientY on mousedown, mouseup and click. Chromium 158: `mousedown@c:45/38,mouseup@c:45/38,click@c:45/38`. Today: `mousedown@c:45/38,mouseup@c:45/38,click@c:0/0`. Cause: the trusted click is built by `click_with_activation` with an init of `detail` only (handlers/aether/src/js/events.rs:1630): no clientX / clientY, so pageX / offsetX read 0-based garbage. Owed AETHER-INPUT-CLICK-COORDS.
+    #[test]
+    fn audit_input_client_xy_button_and_click_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['mousedown','mouseup','click'], function (e) { return e.clientX + '/' + e.clientY; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 45.0, 38.0);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:45/38,mouseup@c:45/38,click@c:0/0"##, 3), r##"mousedown@c:45/38,mouseup@c:45/38,click@c:0/0"##);
+    }
+
+    /// (25) KNOWN DEFECT: after scrollTo(0, 50): clientY 100, pageY 150 on mousedown and click. Chromium 158: `mousedown@t2:100/150,click@t2:100/150`. Today: `mousedown@t2:100/150,click@t2:0/50`. Cause: the trusted click is built by `click_with_activation` with an init of `detail` only (handlers/aether/src/js/events.rs:1630): no clientX / clientY, so pageX / offsetX read 0-based garbage. Owed AETHER-INPUT-CLICK-COORDS.
+    #[test]
+    fn audit_input_page_xy_after_scroll_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div><div id="t2" style="position:absolute;left:0;top:100px;width:100px;height:200px"></div>"##, r##"scrollTo(0, 50); W(['t2'], ['mousedown','click'], function (e) { return e.clientY + '/' + e.pageY; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 100.0);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@t2:100/150,click@t2:0/50"##, 3), r##"mousedown@t2:100/150,click@t2:0/50"##);
+    }
+
+    /// (26) KNOWN DEFECT: offsetX / offsetY are relative to the target padding edge (border 5px at left 20, top 20). Chromium 158: `mousedown@t2:15/20,click@t2:15/20`. Today: `mousedown@t2:20/25,click@t2:-20/-20`. Cause: `ev_offset` subtracts the target's border-box rect (`client_rects`, handlers/aether/src/js/events.rs:2447-2448), not its padding edge; the trusted click is built by `click_with_activation` with an init of `detail` only (handlers/aether/src/js/events.rs:1630): no clientX / clientY, so pageX / offsetX read 0-based garbage. Owed AETHER-INPUT-OFFSET-PADDING-EDGE, AETHER-INPUT-CLICK-COORDS.
+    #[test]
+    fn audit_input_offset_xy_padding_edge_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="t2" style="position:absolute;left:20px;top:20px;width:100px;height:100px;border:5px solid black;padding:10px"></div>"##, r##"W(['t2'], ['mousedown','click'], function (e) { return e.offsetX + '/' + e.offsetY; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 40.0, 45.0);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@t2:20/25,click@t2:-20/-20"##, 3), r##"mousedown@t2:20/25,click@t2:-20/-20"##);
+    }
+
+    /// (27) screenX / screenY of a headless page at the window origin. Chromium 158: `mousedown@c:45/38`.
+    #[test]
+    fn audit_input_screen_xy() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['mousedown'], function (e) { return e.screenX + '/' + e.screenY; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 45.0, 38.0);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:45/38"##, 3), r##"mousedown@c:45/38"##);
+    }
+
+    /// (28) KNOWN DEFECT: movementX / movementY between two moves. Chromium 158: `mousemove@a:0/0,mousemove@a:7/4`. Today: `mousemove@a:0/0,mousemove@a:0/0`. Cause: `user_mouse`'s init (handlers/aether/src/js/events.rs:1445-1453) carries only clientX / clientY / screenX / screenY / relatedTarget: no `buttons`, no `movementX` / `movementY`. Owed AETHER-INPUT-MOUSEMOVE-MEMBERS.
+    #[test]
+    fn audit_input_movement_xy_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a'], ['mousemove'], function (e) { return e.movementX + '/' + e.movementY; })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(40.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseMove(47.0, 39.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mousemove@a:0/0,mousemove@a:0/0"##, 3), r##"mousemove@a:0/0,mousemove@a:0/0"##);
+    }
+
+    /// (29) KNOWN DEFECT: `button` / `buttons` on a move, the press, a held move, the release and a move after. Chromium 158: `mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/1,mouseup@a:0/0,mousemove@a:0/0`. Today: `mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/0,mouseup@a:0/0,mousemove@a:0/0`. Cause: `user_mouse`'s init (handlers/aether/src/js/events.rs:1445-1453) carries only clientX / clientY / screenX / screenY / relatedTarget: no `buttons`, no `movementX` / `movementY`. Owed AETHER-INPUT-MOUSEMOVE-MEMBERS.
+    #[test]
+    fn audit_input_buttons_during_drag_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['a'], ['mousemove','mousedown','mouseup'], function (e) { return e.button + '/' + e.buttons; })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(10.0, 10.0));
+        e.handle_event(crate::api::events::Event::MouseDown(10.0, 10.0));
+        e.handle_event(crate::api::events::Event::MouseMove(15.0, 15.0));
+        e.handle_event(crate::api::events::Event::MouseUp(15.0, 15.0));
+        e.handle_event(crate::api::events::Event::MouseMove(20.0, 20.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/0,mouseup@a:0/0,mousemove@a:0/0"##, 3), r##"mousemove@a:0/0,mousedown@a:0/1,mousemove@a:0/0,mouseup@a:0/0,mousemove@a:0/0"##);
+    }
+
+    /// (30) pointerId / pointerType / isPrimary / pressure (0.5 only while pressed) / width / height. Chromium 158: `pointermove@c:1/mouse/true/0/1/1,pointerdown@c:1/mouse/true/0.5/1/1,pointerup@c:1/mouse/true/0/1/1`.
+    #[test]
+    fn audit_input_pointer_members() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['pointermove','pointerdown','pointerup'], function (e) { return [e.pointerId, e.pointerType, e.isPrimary, e.pressure, e.width, e.height].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(40.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseDown(40.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseUp(40.0, 35.0));
+        assert_eq!(live_loop_frames(&mut e, r##"pointermove@c:1/mouse/true/0/1/1,pointerdown@c:1/mouse/true/0.5/1/1,pointerup@c:1/mouse/true/0/1/1"##, 3), r##"pointermove@c:1/mouse/true/0/1/1,pointerdown@c:1/mouse/true/0.5/1/1,pointerup@c:1/mouse/true/0/1/1"##);
+    }
+
+    /// (31) pointer `button` (-1 on a move) and `buttons`. Chromium 158: `pointermove@c:-1/0,pointerdown@c:0/1,pointermove@c:-1/1,pointerup@c:0/0`.
+    #[test]
+    fn audit_input_pointer_button_members() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['pointermove','pointerdown','pointerup'], function (e) { return e.button + '/' + e.buttons; })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(40.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseDown(40.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseMove(41.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseUp(41.0, 35.0));
+        assert_eq!(live_loop_frames(&mut e, r##"pointermove@c:-1/0,pointerdown@c:0/1,pointermove@c:-1/1,pointerup@c:0/0"##, 3), r##"pointermove@c:-1/0,pointerdown@c:0/1,pointermove@c:-1/1,pointerup@c:0/0"##);
+    }
+
+    /// (32) KNOWN DEFECT: setPointerCapture in pointerdown: the drag outside still targets #c; got / lost capture order around pointerup. Chromium 158: `pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:c`. Today: `pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:o`. Cause: the MouseUp arm dispatches the click at the release hit (`js_engine.click(&node)`, handlers/aether/src/lib.rs:949, node from `hit_test` at handlers/aether/src/lib.rs:929), not at the nearest common ancestor of the pointerdown and pointerup targets (which under capture are both the captured element). Owed AETHER-INPUT-CLICK-TARGET.
+    #[test]
+    fn audit_input_capture_sequence_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"var c = $('c'); c.addEventListener('pointerdown', function (e) { c.setPointerCapture(e.pointerId); }); W(['doc'], ['gotpointercapture','pointermove','mousemove','pointerup','mouseup','lostpointercapture','click'], function (e) { return R(e.target); }, true)"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseDown(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 50.0));
+        e.handle_event(crate::api::events::Event::MouseUp(300.0, 50.0));
+        assert_eq!(live_loop_frames(&mut e, r##"pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:o"##, 3), r##"pointermove@doc:c,mousemove@doc:c,gotpointercapture@doc:c,pointermove@doc:c,mousemove@doc:c,pointerup@doc:c,mouseup@doc:c,lostpointercapture@doc:c,click@doc:o"##);
+    }
+
+    /// (33) releasePointerCapture mid-drag: the next move goes to the element under the pointer. Chromium 158: `pointermove@doc:c,pointermove@doc:c,lostpointercapture@doc:c,pointermove@doc:o`.
+    #[test]
+    fn audit_input_capture_release_mid_drag() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"var c = $('c'), n = 0; c.addEventListener('pointerdown', function (e) { c.setPointerCapture(e.pointerId); }); c.addEventListener('pointermove', function (e) { if (n++ === 1) c.releasePointerCapture(e.pointerId); }); W(['doc'], ['pointermove','lostpointercapture'], function (e) { return R(e.target); }, true)"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseDown(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 50.0));
+        e.handle_event(crate::api::events::Event::MouseMove(310.0, 50.0));
+        e.handle_event(crate::api::events::Event::MouseUp(310.0, 50.0));
+        assert_eq!(live_loop_frames(&mut e, r##"pointermove@doc:c,pointermove@doc:c,lostpointercapture@doc:c,pointermove@doc:o"##, 3), r##"pointermove@doc:c,pointermove@doc:c,lostpointercapture@doc:c,pointermove@doc:o"##);
+    }
+
+    /// (34) no implicit capture for a mouse: a drag from #c to #o moves over #o. Chromium 158: `pointermove@doc:c/false,pointermove@doc:o/false,pointerup@doc:o/false`.
+    #[test]
+    fn audit_input_no_implicit_capture_mouse() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['doc'], ['pointermove','pointerup'], function (e) { return R(e.target) + '/' + $('c').hasPointerCapture(1); }, true)"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseDown(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 50.0));
+        e.handle_event(crate::api::events::Event::MouseUp(300.0, 50.0));
+        assert_eq!(live_loop_frames(&mut e, r##"pointermove@doc:c/false,pointermove@doc:o/false,pointerup@doc:o/false"##, 3), r##"pointermove@doc:c/false,pointermove@doc:o/false,pointerup@doc:o/false"##);
+    }
+
+    /// (35) preventDefault on pointerdown suppresses the compatibility mousedown / mouseup, not the click. Chromium 158: `pointerdown@doc:c,pointerup@doc:c,click@doc:c`.
+    #[test]
+    fn audit_input_pointerdown_prevent_default() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"$('c').addEventListener('pointerdown', function (e) { e.preventDefault(); }); W(['doc'], ['pointerdown','mousedown','pointerup','mouseup','click'], function (e) { return R(e.target); }, true)"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"pointerdown@doc:c,pointerup@doc:c,click@doc:c"##, 3), r##"pointerdown@doc:c,pointerup@doc:c,click@doc:c"##);
+    }
+
+    /// (36) KNOWN DEFECT: preventDefault on mousedown keeps focus off the clicked input. Chromium 158: `BODY`. Today: `i1`. Cause: focus moves in the MouseUp arm after the click (`set_focus`, handlers/aether/src/lib.rs:995) and never in the MouseDown arm (handlers/aether/src/lib.rs:921-925), so it also ignores a canceled mousedown. Owed AETHER-INPUT-FOCUS-ON-MOUSEDOWN.
+    #[test]
+    fn audit_input_mousedown_prevent_default_no_focus_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##, r##"$('i1').addEventListener('mousedown', function (e) { e.preventDefault(); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 160.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"R(document.activeElement)"##), r##"i1"##);
+    }
+
+    /// (37) preventDefault on mousedown starts no drag selection. Chromium 158: `[]`.
+    #[test]
+    fn audit_input_mousedown_prevent_default_no_selection() {
+        let mut e = audit_input_page(r##""##, r##"<p id="t" style="position:absolute;left:0;top:200px;margin:0;font:20px monospace;white-space:nowrap">alpha beta gamma</p>"##, r##"$('t').addEventListener('mousedown', function (e) { e.preventDefault(); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseDown(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseMove(60.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseMove(120.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseUp(120.0, 210.0));
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"'[' + getSelection().toString() + ']'"##), r##"[]"##);
+    }
+
+    /// (38) KNOWN DEFECT: a click on an input focuses it between mousedown and mouseup. Chromium 158: `mousedown@doc:i1,focus@i1,mouseup@doc:i1,click@doc:i1`. Today: `mousedown@doc:i1,mouseup@doc:i1,click@doc:i1,focus@i1`. Cause: focus moves in the MouseUp arm after the click (`set_focus`, handlers/aether/src/lib.rs:995) and never in the MouseDown arm (handlers/aether/src/lib.rs:921-925), so it also ignores a canceled mousedown. Owed AETHER-INPUT-FOCUS-ON-MOUSEDOWN.
+    #[test]
+    fn audit_input_focus_at_mousedown_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##, r##"W(['doc'], ['mousedown','mouseup','click'], function (e) { return R(e.target); }, true); W(['i1'], ['focus'])"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 160.0);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@doc:i1,mouseup@doc:i1,click@doc:i1,focus@i1"##, 3), r##"mousedown@doc:i1,mouseup@doc:i1,click@doc:i1,focus@i1"##);
+    }
+
+    /// (39) KNOWN DEFECT: clicking #i2 while #i1 is focused: mousedown, blur / focusout of #i1, focus / focusin of #i2, mouseup, click. Chromium 158: `mousedown@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2,mouseup@win:i2,click@win:i2`. Today: `mousedown@win:i2,mouseup@win:i2,click@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2`. Cause: focus moves in the MouseUp arm after the click (`set_focus`, handlers/aether/src/lib.rs:995) and never in the MouseDown arm (handlers/aether/src/lib.rs:921-925), so it also ignores a canceled mousedown. Owed AETHER-INPUT-FOCUS-ON-MOUSEDOWN.
+    #[test]
+    fn audit_input_focus_moves_between_inputs_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##, r##"$('i1').focus(); W(['win'], ['mousedown','mouseup','click','focus','blur','focusin','focusout'], function (e) { return R(e.target); }, true)"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 200.0, 160.0);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@win:i2,mouseup@win:i2,click@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2"##, 3), r##"mousedown@win:i2,mouseup@win:i2,click@win:i2,blur@win:i1,focusout@win:i1,focus@win:i2,focusin@win:i2"##);
+    }
+
+    /// (40) a click on blank page space blurs the focused input; activeElement is BODY. Chromium 158: `blur@i1,BODY`.
+    #[test]
+    fn audit_input_click_blank_blurs() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##, r##"$('i1').focus(); W(['i1'], ['blur'])"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 300.0, 250.0);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"blur@i1,BODY"##, 3), r##"blur@i1,BODY"##);
+    }
+
+    /// (41) KNOWN DEFECT: press on #b, release on its child #c: click targets #b (the nearest common ancestor). Chromium 158: `mousedown@doc:b,mouseup@doc:c,click@doc:b`. Today: `mousedown@doc:b,mouseup@doc:c,click@doc:c`. Cause: the MouseUp arm dispatches the click at the release hit (`js_engine.click(&node)`, handlers/aether/src/lib.rs:949, node from `hit_test` at handlers/aether/src/lib.rs:929), not at the nearest common ancestor of the pointerdown and pointerup targets (which under capture are both the captured element). Owed AETHER-INPUT-CLICK-TARGET.
+    #[test]
+    fn audit_input_click_target_common_ancestor_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['doc'], ['mousedown','mouseup','click'], function (e) { return R(e.target); }, true)"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(25.0, 25.0));
+        e.handle_event(crate::api::events::Event::MouseDown(25.0, 25.0));
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseUp(50.0, 40.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@doc:b,mouseup@doc:c,click@doc:c"##, 3), r##"mousedown@doc:b,mouseup@doc:c,click@doc:c"##);
+    }
+
+    /// (42) KNOWN DEFECT: press on #c, release on #o: click targets BODY (the common ancestor). Chromium 158: `mouseup@doc:o,click@doc:BODY`. Today: `mouseup@doc:o,click@doc:o`. Cause: the MouseUp arm dispatches the click at the release hit (`js_engine.click(&node)`, handlers/aether/src/lib.rs:949, node from `hit_test` at handlers/aether/src/lib.rs:929), not at the nearest common ancestor of the pointerdown and pointerup targets (which under capture are both the captured element). Owed AETHER-INPUT-CLICK-TARGET.
+    #[test]
+    fn audit_input_click_target_siblings_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['doc'], ['mouseup','click'], function (e) { return R(e.target); }, true)"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseDown(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::MouseMove(300.0, 50.0));
+        e.handle_event(crate::api::events::Event::MouseUp(300.0, 50.0));
+        assert_eq!(live_loop_frames(&mut e, r##"mouseup@doc:o,click@doc:o"##, 3), r##"mouseup@doc:o,click@doc:o"##);
+    }
+
+    /// (43) KNOWN DEFECT: the pressed #c is removed in mousedown; the release lands on #b. Chromium 158: `mouseup@doc:b` (the mouseup at #b, no click: its press target left the document). Today: the engine panics. Cause: removing the pressed element in its mousedown handler panics the next relayout: `handle_event` -> `relayout` -> `css::apply_stylesheets_with` -> `layout::remeasure` -> `layout_core::tree::remeasure_kept` -> taffy `round_layout` on a freed node ("invalid SlotMap key used"); not traced further. Owed AETHER-RELAYOUT-REMOVED-NODE-PANIC.
+    #[test]
+    #[should_panic(expected = "invalid SlotMap key used")]
+    fn audit_input_click_target_removed_on_down_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"$('c').addEventListener('mousedown', function () { $('c').remove(); }); W(['doc'], ['mouseup','click'], function (e) { return R(e.target); }, true)"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"mouseup@doc:b"##, 3), r##"mouseup@doc:b"##);
+    }
+
+    /// (44) a drag from the start of "alpha beta gamma" (20px monospace) to x=102 selects "alpha be". Chromium 158: `[alpha be]`.
+    #[test]
+    fn audit_input_drag_selection_text() {
+        let mut e = audit_input_page(r##""##, r##"<p id="t" style="position:absolute;left:0;top:200px;margin:0;font:20px monospace;white-space:nowrap">alpha beta gamma</p>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseDown(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseMove(60.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseMove(102.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseUp(102.0, 210.0));
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"'[' + getSelection().toString() + ']'"##), r##"[alpha be]"##);
+    }
+
+    /// (45) KNOWN DEFECT: a drag fires one selectstart (cancelable, bubbling) at the text node parent... target reported. Chromium 158: `selectstart@doc:#text/true/true`. Today: ``. Cause: no `selectstart` is dispatched anywhere under handlers/aether/src: `press_at` (handlers/aether/src/lib.rs:352) starts the selection without one, so it cannot be canceled. Owed AETHER-INPUT-SELECTSTART.
+    #[test]
+    fn audit_input_selectstart_on_drag_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<p id="t" style="position:absolute;left:0;top:200px;margin:0;font:20px monospace;white-space:nowrap">alpha beta gamma</p>"##, r##"W(['doc'], ['selectstart'], function (e) { return R(e.target) + '/' + e.cancelable + '/' + e.bubbles; })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseDown(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseMove(60.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseUp(60.0, 210.0));
+        assert_eq!(live_loop_frames(&mut e, r##""##, 3), r##""##);
+    }
+
+    /// (46) KNOWN DEFECT: preventDefault on selectstart blocks the drag selection. Chromium 158: `[]`. Today: `[alpha be]`. Cause: no `selectstart` is dispatched anywhere under handlers/aether/src: `press_at` (handlers/aether/src/lib.rs:352) starts the selection without one, so it cannot be canceled. Owed AETHER-INPUT-SELECTSTART.
+    #[test]
+    fn audit_input_selectstart_prevent_blocks_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<p id="t" style="position:absolute;left:0;top:200px;margin:0;font:20px monospace;white-space:nowrap">alpha beta gamma</p>"##, r##"document.addEventListener('selectstart', function (e) { e.preventDefault(); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseDown(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseMove(60.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseMove(102.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseUp(102.0, 210.0));
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"'[' + getSelection().toString() + ']'"##), r##"[alpha be]"##);
+    }
+
+    /// (47) a drag selection fires selectionchange at the document. Chromium 158: `sc`.
+    #[test]
+    fn audit_input_selectionchange_on_drag() {
+        let mut e = audit_input_page(r##""##, r##"<p id="t" style="position:absolute;left:0;top:200px;margin:0;font:20px monospace;white-space:nowrap">alpha beta gamma</p>"##, r##"var sc = 0; document.addEventListener('selectionchange', function () { if (!sc++) L('sc'); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseDown(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseMove(60.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseUp(60.0, 210.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##"sc"##, 400), r##"sc"##);
+    }
+
+    /// (48) a double click in "beta" selects the word. Chromium 158: `[beta]`.
+    #[test]
+    fn audit_input_dblclick_selects_word() {
+        let mut e = audit_input_page(r##""##, r##"<p id="t" style="position:absolute;left:0;top:200px;margin:0;font:20px monospace;white-space:nowrap">alpha beta gamma</p>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 80.0, 210.0);
+        audit_input_click(&mut e, 80.0, 210.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"'[' + getSelection().toString() + ']'"##), r##"[beta]"##);
+    }
+
+    /// (49) a triple click selects the paragraph. Chromium 158: `[alpha beta gamma]`.
+    #[test]
+    fn audit_input_triple_click_selects_block() {
+        let mut e = audit_input_page(r##""##, r##"<p id="t" style="position:absolute;left:0;top:200px;margin:0;font:20px monospace;white-space:nowrap">alpha beta gamma</p>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 80.0, 210.0);
+        audit_input_click(&mut e, 80.0, 210.0);
+        audit_input_click(&mut e, 80.0, 210.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"'[' + getSelection().toString() + ']'"##), r##"[alpha beta gamma]"##);
+    }
+
+    /// (50) KNOWN DEFECT: `user-select: none` blocks the drag selection. Chromium 158: `[]`. Today: `[alpha be]`. Cause: `press_at` (handlers/aether/src/lib.rs:352) / `selection_pointer_moved` never read `user-select` (no reference under lib.rs / selection.rs). Owed AETHER-INPUT-USER-SELECT-DRAG.
+    #[test]
+    fn audit_input_user_select_none_blocks_drag_known_defect() {
+        let mut e = audit_input_page(r##"#t{user-select:none}"##, r##"<p id="t" style="position:absolute;left:0;top:200px;margin:0;font:20px monospace;white-space:nowrap">alpha beta gamma</p>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseDown(1.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseMove(60.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseMove(102.0, 210.0));
+        e.handle_event(crate::api::events::Event::MouseUp(102.0, 210.0));
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"'[' + getSelection().toString() + ']'"##), r##"[alpha be]"##);
+    }
+
+    /// (51) `draggable` reflection and DnD presence. Chromium 158: `true/false/function/true`.
+    #[test]
+    fn audit_input_draggable_presence() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" draggable="true" style="width:50px;height:50px"></div><div id="n"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"[$('d').draggable, $('n').draggable, typeof DataTransfer, 'ondragstart' in window].join('/')"##), r##"true/false/function/true"##);
+    }
+
+    /// (52) KNOWN DEFECT: a real mouse drag of a draggable element fires dragstart. Chromium 158: `dragstart@d`. Today: ``. Cause: no HTML drag-and-drop source: a press-and-move on a draggable element only extends a text selection (`selection_pointer_moved`, handlers/aether/src/lib.rs:401); no dragstart. Owed AETHER-INPUT-DRAGSTART.
+    #[test]
+    fn audit_input_dragstart_on_real_drag_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" draggable="true" style="width:50px;height:50px;background:red"></div>"##, r##"W(['d'], ['dragstart'])"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(25.0, 25.0));
+        e.handle_event(crate::api::events::Event::MouseDown(25.0, 25.0));
+        e.handle_event(crate::api::events::Event::MouseMove(35.0, 35.0));
+        e.handle_event(crate::api::events::Event::MouseMove(100.0, 100.0));
+        e.handle_event(crate::api::events::Event::MouseMove(150.0, 150.0));
+        e.handle_event(crate::api::events::Event::MouseUp(150.0, 150.0));
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##""##, 3), r##""##);
+    }
+
+    /// (53) a wheel notch over #c: target, deltaX / deltaY / deltaMode 0 (pixels), cancelable, bubbles. Chromium 158: `wheel:c:0:100:0:true:true`.
+    #[test]
+    fn audit_input_wheel_members() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div><div style="height:2000px"></div>"##, r##"addEventListener('wheel', function (e) { L('wheel:' + R(e.target) + ':' + e.deltaX + ':' + e.deltaY + ':' + e.deltaMode + ':' + e.cancelable + ':' + e.bubbles); }, { passive: false })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        assert_eq!(live_loop_frames(&mut e, r##"wheel:c:0:100:0:true:true"##, 3), r##"wheel:c:0:100:0:true:true"##);
+    }
+
+    /// (54) wheel up: deltaY is negative. Chromium 158: `wheel:DIV:0:-100:0:true:true`.
+    #[test]
+    fn audit_input_wheel_up_negative() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div><div style="height:2000px"></div>"##, r##"scrollTo(0, 300); addEventListener('wheel', function (e) { L('wheel:' + R(e.target) + ':' + e.deltaX + ':' + e.deltaY + ':' + e.deltaMode + ':' + e.cancelable + ':' + e.bubbles); }, { passive: false })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, -100.0));
+        assert_eq!(live_loop_frames(&mut e, r##"wheel:DIV:0:-100:0:true:true"##, 3), r##"wheel:DIV:0:-100:0:true:true"##);
+    }
+
+    /// (55) wheel(0, 100) scrolls the document by 100. Chromium 158: `100`.
+    #[test]
+    fn audit_input_wheel_scrolls_document() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"100"##);
+    }
+
+    /// (56) preventDefault in a non-passive wheel listener stops the scroll. Chromium 158: `0`.
+    #[test]
+    fn audit_input_wheel_prevent_default_stops_scroll() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"addEventListener('wheel', function (e) { e.preventDefault(); }, { passive: false })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"0"##);
+    }
+
+    /// (57) a passive wheel listener cannot cancel: defaultPrevented false, the page scrolls. Chromium 158: `dp:false,100`.
+    #[test]
+    fn audit_input_wheel_passive_cannot_prevent() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"addEventListener('wheel', function (e) { e.preventDefault(); L('dp:' + e.defaultPrevented); }, { passive: true })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        js_page_eval(&mut e, r##"try { L(Math.round(scrollY)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"dp:false,100"##, 3), r##"dp:false,100"##);
+    }
+
+    /// (58) a window wheel listener added with no options is passive by default (the intervention): the page scrolls. Chromium 158: `dp:false,100`.
+    #[test]
+    fn audit_input_wheel_window_listener_default_passive() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"addEventListener('wheel', function (e) { e.preventDefault(); L('dp:' + e.defaultPrevented); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 40.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        js_page_eval(&mut e, r##"try { L(Math.round(scrollY)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"dp:false,100"##, 3), r##"dp:false,100"##);
+    }
+
+    /// (59) an element (not window / document / body) wheel listener with no options is NOT passive: it cancels the scroll. Chromium 158: `0`.
+    #[test]
+    fn audit_input_wheel_element_listener_cancels() {
+        let mut e = audit_input_page(r##""##, r##"<div id="w" style="width:100px;height:100px"></div><div style="height:2000px"></div>"##, r##"$('w').addEventListener('wheel', function (e) { e.preventDefault(); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"0"##);
+    }
+
+    /// (60) wheel over a nested scroller scrolls it, not the document. Chromium 158: `50/0`.
+    #[test]
+    fn audit_input_wheel_inner_scroller_first() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"50/0"##);
+    }
+
+    /// (61) a scroller already at its end chains the wheel to the document. Chromium 158: `200/100`.
+    #[test]
+    fn audit_input_wheel_chains_at_edge() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/100"##);
+    }
+
+    /// (62) KNOWN DEFECT: `overscroll-behavior: contain` stops the chain. Chromium 158: `200/0`. Today: `200/100`. Cause: `overscroll-behavior` is never read (no reference under unaos/libs/web/layout_core/src or handlers/aether/src): the Scroll arm hands what the scroller chain cannot take to the viewport unconditionally (handlers/aether/src/lib.rs:836-850, `layout_core::scroll::scrollers_at`). Owed AETHER-CSS-OVERSCROLL-BEHAVIOR.
+    #[test]
+    fn audit_input_wheel_overscroll_contain_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto;overscroll-behavior:contain"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').scrollTop = 200"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"200/100"##);
+    }
+
+    /// (63) an element scroll event does not bubble to a document bubble listener. Chromium 158: `in`.
+    #[test]
+    fn audit_input_scroll_event_element_no_bubble() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').addEventListener('scroll', function () { L('in'); }); document.addEventListener('scroll', function (e) { L('doc:' + R(e.target)); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##"in"##, 400), r##"in"##);
+    }
+
+    /// (64) a document capture listener sees the element scroll. Chromium 158: `cap:in`.
+    #[test]
+    fn audit_input_scroll_event_capture_sees_element() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"document.addEventListener('scroll', function (e) { if (!window.s1) { window.s1 = 1; L('cap:' + R(e.target)); } }, true)"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##"cap:in"##, 400), r##"cap:in"##);
+    }
+
+    /// (65) a page scroll fires scroll at the document, bubbling to window. Chromium 158: `win:#document`.
+    #[test]
+    fn audit_input_scroll_event_document_target() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"addEventListener('scroll', function (e) { if (!window.s1) { window.s1 = 1; L('win:' + R(e.target)); } })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##"win:#document"##, 400), r##"win:#document"##);
+    }
+
+    /// (66) `onscrollend` exists. Chromium 158: `true/true`.
+    #[test]
+    fn audit_input_scrollend_presence() {
+        let mut e = audit_input_page(r##""##, r##""##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"['onscrollend' in window, 'onscrollend' in document.documentElement].join('/')"##), r##"true/true"##);
+    }
+
+    /// (67) scrollend fires once after a wheel scroll settles. Chromium 158: `end:100`.
+    #[test]
+    fn audit_input_scrollend_after_wheel() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"addEventListener('scrollend', function () { L('end:' + Math.round(scrollY)); })"##);
+        e.tick();
+        e.render_frame();
+        e.handle_event(crate::api::events::Event::MouseMove(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 100.0));
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##"end:100"##, 400), r##"end:100"##);
+    }
+
+    /// (68) Space scrolls the document by a page (viewport 300). Chromium 158: `262` (0.875 x 300 = 262.5, floored; the engine rounds to 263: sub-pixel, asserted within 1).
+    #[test]
+    fn audit_input_key_scroll_space() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"space"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        let got: f64 = audit_js_probe(&mut e, r##"Math.round(scrollY)"##).parse().unwrap();
+        assert!((got - 262.0).abs() <= 1.0, "{got}");
+    }
+
+    /// (69) Shift+Space scrolls up a page from 1000. Chromium 158: `738`.
+    #[test]
+    fn audit_input_key_scroll_shift_space() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 1000)"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Shift+space"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"738"##);
+    }
+
+    /// (70) PageDown scrolls by a page. Chromium 158: `262` (0.875 x 300 = 262.5, floored; the engine rounds to 263: sub-pixel, asserted within 1).
+    #[test]
+    fn audit_input_key_scroll_page_down() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"PageDown"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        let got: f64 = audit_js_probe(&mut e, r##"Math.round(scrollY)"##).parse().unwrap();
+        assert!((got - 262.0).abs() <= 1.0, "{got}");
+    }
+
+    /// (71) End scrolls to the bottom (2000 - 300). Chromium 158: `1700`.
+    #[test]
+    fn audit_input_key_scroll_end() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"End"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"1700"##);
+    }
+
+    /// (72) Home scrolls to the top. Chromium 158: `0`.
+    #[test]
+    fn audit_input_key_scroll_home() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"scrollTo(0, 1000)"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Home"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"0"##);
+    }
+
+    /// (73) ArrowDown scrolls by a line step. Chromium 158: `40`.
+    #[test]
+    fn audit_input_key_scroll_arrow_down() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"ArrowDown"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"40"##);
+    }
+
+    /// (74) preventDefault on keydown stops keyboard scrolling. Chromium 158: `0`.
+    #[test]
+    fn audit_input_key_scroll_prevented() {
+        let mut e = audit_input_page(r##""##, r##"<div style="height:2000px"></div>"##, r##"addEventListener('keydown', function (e) { e.preventDefault(); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"PageDown"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"0"##);
+    }
+
+    /// (75) KNOWN DEFECT: ArrowDown scrolls the focused scroller, not the document. Chromium 158: `40/0`. Today: `0/40`. Cause: `key_scroll` (handlers/aether/src/lib.rs:1458) always scrolls the viewport; a focused scroll container never takes the arrow / page keys. Owed AETHER-INPUT-KEY-SCROLL-FOCUSED-SCROLLER.
+    #[test]
+    fn audit_input_key_scroll_focused_scroller_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="in" tabindex="0" style="position:absolute;left:0;top:0;width:200px;height:100px;overflow:auto"><div style="height:300px"></div></div><div style="height:2000px"></div>"##, r##"$('in').focus()"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"ArrowDown"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('in').scrollTop + '/' + Math.round(scrollY)"##), r##"0/40"##);
+    }
+
+    /// (76) Space in a focused text input does not scroll the page. Chromium 158: `0`.
+    #[test]
+    fn audit_input_key_space_in_input_no_scroll() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1"><div style="height:2000px"></div>"##, r##"$('i1').focus()"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"space"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"Math.round(scrollY)"##), r##"0"##);
+    }
+
+    /// (77) KNOWN DEFECT: press a: keydown / keypress / keyup with key, code, keyCode, which, charCode. Chromium 158: `keydown@doc:a/KeyA/65/65/0,keypress@doc:a/KeyA/97/97/97,keyup@doc:a/KeyA/65/65/0`. Today: `keydown@doc:a/KeyA/65/65/0,keyup@doc:a/KeyA/65/65/0`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. Owed AETHER-INPUT-KEYPRESS.
+    #[test]
+    fn audit_input_key_order_printable_known_defect() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown","keypress","keyup"], function (e) { return [e.key, e.code, e.keyCode, e.which, e.charCode].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"a"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:a/KeyA/65/65/0,keyup@doc:a/KeyA/65/65/0"##, 3), r##"keydown@doc:a/KeyA/65/65/0,keyup@doc:a/KeyA/65/65/0"##);
+    }
+
+    /// (78) KNOWN DEFECT: press 7: the legacy numbers. Chromium 158: `keydown@doc:7/Digit7/55/55/0,keypress@doc:7/Digit7/55/55/55,keyup@doc:7/Digit7/55/55/0`. Today: `keydown@doc:7/Digit7/55/55/0,keyup@doc:7/Digit7/55/55/0`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. Owed AETHER-INPUT-KEYPRESS.
+    #[test]
+    fn audit_input_key_digit_codes_known_defect() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown","keypress","keyup"], function (e) { return [e.key, e.code, e.keyCode, e.which, e.charCode].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"7"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:7/Digit7/55/55/0,keyup@doc:7/Digit7/55/55/0"##, 3), r##"keydown@doc:7/Digit7/55/55/0,keyup@doc:7/Digit7/55/55/0"##);
+    }
+
+    /// (79) ArrowLeft has no keypress. Chromium 158: `keydown@doc:ArrowLeft/ArrowLeft/37/37/0,keyup@doc:ArrowLeft/ArrowLeft/37/37/0`.
+    #[test]
+    fn audit_input_key_no_keypress_arrow() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown","keypress","keyup"], function (e) { return [e.key, e.code, e.keyCode, e.which, e.charCode].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"ArrowLeft"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:ArrowLeft/ArrowLeft/37/37/0,keyup@doc:ArrowLeft/ArrowLeft/37/37/0"##, 3), r##"keydown@doc:ArrowLeft/ArrowLeft/37/37/0,keyup@doc:ArrowLeft/ArrowLeft/37/37/0"##);
+    }
+
+    /// (80) Escape has no keypress. Chromium 158: `keydown@doc:Escape/Escape/27/27/0,keyup@doc:Escape/Escape/27/27/0`.
+    #[test]
+    fn audit_input_key_no_keypress_escape() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown","keypress","keyup"], function (e) { return [e.key, e.code, e.keyCode, e.which, e.charCode].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Escape"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Escape/Escape/27/27/0,keyup@doc:Escape/Escape/27/27/0"##, 3), r##"keydown@doc:Escape/Escape/27/27/0,keyup@doc:Escape/Escape/27/27/0"##);
+    }
+
+    /// (81) KNOWN DEFECT: Enter does fire keypress (charCode 13). Chromium 158: `keydown@doc:Enter/Enter/13/13/0,keypress@doc:Enter/Enter/13/13/13,keyup@doc:Enter/Enter/13/13/0`. Today: `keydown@doc:Enter/Enter/13/13/0,keyup@doc:Enter/Enter/13/13/0`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. Owed AETHER-INPUT-KEYPRESS.
+    #[test]
+    fn audit_input_key_enter_keypress_known_defect() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown","keypress","keyup"], function (e) { return [e.key, e.code, e.keyCode, e.which, e.charCode].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Enter"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Enter/Enter/13/13/0,keyup@doc:Enter/Enter/13/13/0"##, 3), r##"keydown@doc:Enter/Enter/13/13/0,keyup@doc:Enter/Enter/13/13/0"##);
+    }
+
+    /// (82) KNOWN DEFECT: Shift alone: keydown (shiftKey true) and keyup (shiftKey false), no keypress, location 1. Chromium 158: `keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/false`. Today: `keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/true`. Cause: `key_init` marks a modifier key's own modifier held for both its keydown and its keyup (handlers/aether/src/api/uievents.rs:203-208); on the keyup Chromium reports it released. Owed AETHER-INPUT-MODIFIER-KEYUP-STATE.
+    #[test]
+    fn audit_input_key_modifier_alone_known_defect() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown","keypress","keyup"], function (e) { return [e.key, e.code, e.location, e.shiftKey].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Shift"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/true"##, 3), r##"keydown@doc:Shift/ShiftLeft/1/true,keyup@doc:Shift/ShiftLeft/1/true"##);
+    }
+
+    /// (83) the right Shift: location 2. Chromium 158: `keydown@doc:ShiftRight/2`.
+    #[test]
+    fn audit_input_key_location_right_shift() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown"], function (e) { return e.code + '/' + e.location; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Shift_R"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:ShiftRight/2"##, 3), r##"keydown@doc:ShiftRight/2"##);
+    }
+
+    /// (84) keypad 1 with NumLock off (key End): location 3, keyCode 35. Chromium 158: `keydown@doc:End/Numpad1/3/35`.
+    #[test]
+    fn audit_input_key_location_numpad() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown"], function (e) { return [e.key, e.code, e.location, e.keyCode].join('/'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"KP_End"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:End/Numpad1/3/35"##, 3), r##"keydown@doc:End/Numpad1/3/35"##);
+    }
+
+    /// (85) KNOWN DEFECT: Shift+a (the shell sends GTK's shifted keysym, `Shift+A`): key is "A" on keydown, keypress and keyup (the Shift key's own events filtered: their release timing is not expressible through `Event`). Chromium 158: `keydown@doc:A/KeyA/65/true,keypress@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true`. Today: `keydown@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. Owed AETHER-INPUT-KEYPRESS.
+    #[test]
+    fn audit_input_key_shift_letter_case_known_defect() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.code, e.keyCode, e.shiftKey].join('/'); }); MOD()"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Shift+A"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true"##, 3), r##"keydown@doc:A/KeyA/65/true,keyup@doc:A/KeyA/65/true"##);
+    }
+
+    /// (86) Ctrl+s: key "s", ctrlKey and getModifierState("Control") true, no keypress (the Control key's own events filtered). Chromium 158: `keydown@doc:s/true/true/false,keyup@doc:s/true/true/false`.
+    #[test]
+    fn audit_input_key_ctrl_shortcut() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ['keydown','keypress','keyup'], function (e) { return [e.key, e.ctrlKey, e.getModifierState('Control'), e.getModifierState('Shift')].join('/'); }); MOD()"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Ctrl+s"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:s/true/true/false,keyup@doc:s/true/true/false"##, 3), r##"keydown@doc:s/true/true/false,keyup@doc:s/true/true/false"##);
+    }
+
+    /// (87) KNOWN DEFECT: typing a in a text field: keydown, keypress, beforeinput, input, keyup (order only; SR1279 owns the InputEvent members). Chromium 158: `keydown@i1,keypress@i1,beforeinput@i1,input@i1,keyup@i1`. Today: `keydown@i1,keyup@i1,input@i1`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0; the KeyDown arm fires keyup synchronously (handlers/aether/src/lib.rs:918) before the shell's Text arrives (handlers/aether/src/lib.rs:904), so the text's input lands after keyup (also a contract gap: `Event` has no KeyUp). Owed AETHER-INPUT-KEYPRESS, AETHER-INPUT-KEYUP-AFTER-TEXT.
+    #[test]
+    fn audit_input_key_input_order_text_field_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); W(['i1'], ['keydown','keypress','beforeinput','input','keyup'])"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"a"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@i1,keyup@i1,input@i1"##, 3), r##"keydown@i1,keyup@i1,input@i1"##);
+    }
+
+    /// (88) KNOWN DEFECT: preventDefault on keydown suppresses keypress and the typing; keyup still fires. Chromium 158: `keyup@i1,v=`. Today: `keyup@i1,input@i1,v=a`. Cause: the Text arm inserts the committed text unconditionally (`insert_text`, handlers/aether/src/lib.rs:904-908): a canceled keydown (or keypress, which is never fired) does not suppress it. Owed AETHER-INPUT-CANCELED-KEY-TEXT.
+    #[test]
+    fn audit_input_key_keydown_prevent_suppresses_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); $('i1').addEventListener('keydown', function (e) { e.preventDefault(); }); W(['i1'], ['keypress','input','keyup'])"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"a"##);
+        js_page_eval(&mut e, r##"try { L('v=' + $('i1').value) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keyup@i1,input@i1,v=a"##, 3), r##"keyup@i1,input@i1,v=a"##);
+    }
+
+    /// (89) KNOWN DEFECT: preventDefault on keypress suppresses the typing. Chromium 158: `v=`. Today: `v=a`. Cause: the Text arm inserts the committed text unconditionally (`insert_text`, handlers/aether/src/lib.rs:904-908): a canceled keydown (or keypress, which is never fired) does not suppress it; no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0. Owed AETHER-INPUT-CANCELED-KEY-TEXT, AETHER-INPUT-KEYPRESS.
+    #[test]
+    fn audit_input_key_keypress_prevent_suppresses_typing_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); $('i1').addEventListener('keypress', function (e) { e.preventDefault(); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"a"##);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"'v=' + $('i1').value"##), r##"v=a"##);
+    }
+
+    /// (90) preventDefault on a Tab keydown keeps focus. Chromium 158: `i1`.
+    #[test]
+    fn audit_input_key_tab_prevented() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##, r##"$('i1').focus(); addEventListener('keydown', function (e) { if (e.key === 'Tab') e.preventDefault(); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Tab"##);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"R(document.activeElement)"##), r##"i1"##);
+    }
+
+    /// (91) with nothing focused keys target BODY. Chromium 158: `keydown@doc:BODY`.
+    #[test]
+    fn audit_input_key_target_body() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ["keydown"], function (e) { return R(e.target); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"a"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:BODY"##, 3), r##"keydown@doc:BODY"##);
+    }
+
+    /// (92) keys target document.activeElement. Chromium 158: `keydown@doc:bt,keyup@doc:bt`.
+    #[test]
+    fn audit_input_key_target_active_element() {
+        let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); W(['doc'], ["keydown","keyup"], function (e) { return R(e.target); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"a"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:bt,keyup@doc:bt"##, 3), r##"keydown@doc:bt,keyup@doc:bt"##);
+    }
+
+    /// (93) a window keydown listener sees keys typed in an input. Chromium 158: `keydown@win:i1/x`.
+    #[test]
+    fn audit_input_key_window_sees_input() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1">"##, r##"$('i1').focus(); W(['win'], ['keydown'], function (e) { return R(e.target) + '/' + e.key; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"x"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@win:i1/x"##, 3), r##"keydown@win:i1/x"##);
+    }
+
+    /// (94) isTrusted: true for a real key, false for dispatchEvent. Chromium 158: `keydown@doc:true,keydown@doc:false`.
+    #[test]
+    fn audit_input_key_is_trusted() {
+        let mut e = audit_input_page(r##""##, r##""##, r##"W(['doc'], ['keydown'], function (e) { return e.isTrusted; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"a"##);
+        js_page_eval(&mut e, r##"try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:true,keydown@doc:false"##, 3), r##"keydown@doc:true,keydown@doc:false"##);
+    }
+
+    /// (95) KNOWN DEFECT: Enter on a button: click (detail 0) after keypress, before keyup. Chromium 158: `keydown@bt:Enter,keypress@bt:Enter,click@bt:0,keyup@bt:Enter`. Today: `keydown@bt:Enter,click@bt:1,keyup@bt:Enter`. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0; every click carries `detail` 1 (handlers/aether/src/js/events.rs:1630): an el.click() or keyboard-activation click has detail 0 in Chromium. Owed AETHER-INPUT-KEYPRESS, AETHER-INPUT-CLICK-DETAIL-ZERO.
+    #[test]
+    fn audit_input_key_enter_button_click_at_keydown_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); W(['bt'], ['keydown','keypress','click','keyup'], function (e) { return e.type === 'click' ? e.detail : e.key; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Enter"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt:Enter,click@bt:1,keyup@bt:Enter"##, 3), r##"keydown@bt:Enter,click@bt:1,keyup@bt:Enter"##);
+    }
+
+    /// (96) KNOWN DEFECT: Space on a button: click (detail 0) after keyup. Chromium 158: `keydown@bt: ,keypress@bt: ,keyup@bt: ,click@bt:0`. Today: `keydown@bt: ,click@bt:1,keyup@bt: `. Cause: no `keypress` is ever dispatched: the KeyDown arm fires keydown, the default, keyup (handlers/aether/src/lib.rs:914-918) and `user_key` (handlers/aether/src/js/events.rs:1561) builds only those two; charCode is always 0; the Space default (the button's activation) runs inside the KeyDown arm before its keyup (handlers/aether/src/lib.rs:914-918); Chromium activates a button on the Space keyup; every click carries `detail` 1 (handlers/aether/src/js/events.rs:1630): an el.click() or keyboard-activation click has detail 0 in Chromium. Owed AETHER-INPUT-KEYPRESS, AETHER-INPUT-SPACE-ACTIVATE-KEYUP, AETHER-INPUT-CLICK-DETAIL-ZERO.
+    #[test]
+    fn audit_input_key_space_button_click_at_keyup_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<button id="bt">b</button>"##, r##"$('bt').focus(); W(['bt'], ['keydown','keypress','click','keyup'], function (e) { return e.type === 'click' ? e.detail : e.key; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"space"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@bt: ,click@bt:1,keyup@bt: "##, 3), r##"keydown@bt: ,click@bt:1,keyup@bt: "##);
+    }
+
+    /// (97) KNOWN DEFECT: Enter on a focused link fires a trusted click (detail 0). Chromium 158: `click@ln:0/true`. Today: `click@ln:1/true`. Cause: every click carries `detail` 1 (handlers/aether/src/js/events.rs:1630): an el.click() or keyboard-activation click has detail 0 in Chromium. Owed AETHER-INPUT-CLICK-DETAIL-ZERO.
+    #[test]
+    fn audit_input_key_enter_link_click_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<a id="ln" href="#n">l</a>"##, r##"$('ln').focus(); W(['ln'], ['click'], function (e) { return e.detail + '/' + e.isTrusted; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Enter"##);
+        assert_eq!(live_loop_frames(&mut e, r##"click@ln:1/true"##, 3), r##"click@ln:1/true"##);
+    }
+
+    /// (98) Escape on a modal dialog: cancel then close; open false. Chromium 158: `cancel@dl,close@dl,open:false`.
+    #[test]
+    fn audit_input_key_escape_modal_dialog() {
+        let mut e = audit_input_page(r##""##, r##"<dialog id="dl">d<button>x</button></dialog>"##, r##"$('dl').showModal(); W(['dl'], ['cancel','close'])"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Escape"##);
+        e.tick();
+        e.render_frame();
+        js_page_eval(&mut e, r##"try { L('open:' + $('dl').open) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"cancel@dl,close@dl,open:false"##, 400), r##"cancel@dl,close@dl,open:false"##);
+    }
+
+    /// (99) Escape hides an open auto popover (toggle closed after the open one). Chromium 158: `toggle:open,toggle:closed`.
+    #[test]
+    fn audit_input_key_escape_popover() {
+        let mut e = audit_input_page(r##""##, r##"<div id="pp" popover>p</div>"##, r##"$('pp').showPopover(); $('pp').addEventListener('toggle', function (e) { L('toggle:' + e.newState); })"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Escape"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##"toggle:open,toggle:closed"##, 400), r##"toggle:open,toggle:closed"##);
+    }
+
+    /// (100) `accessKey` reflects the attribute. Chromium 158: `k/0`.
+    #[test]
+    fn audit_input_key_accesskey_reflect() {
+        let mut e = audit_input_page(r##""##, r##"<button id="bt" accesskey="k">b</button>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('bt').accessKey + '/' + document.createElement('a').accessKey.length"##), r##"k/0"##);
+    }
+
+    /// (101) Tab order over everyday focusables: a[href], button, [tabindex=0], [contenteditable], summary, select, textarea (an a without href, disabled, hidden, tabindex=-1 skipped). Chromium 158: `ah,bt,t0,ce,sm,se,ta`.
+    #[test]
+    fn audit_input_tab_order_focusables() {
+        let mut e = audit_input_page(r##""##, r##"<a id="na">no href</a><a id="ah" href="#x">a</a><button id="bt">b</button><input id="dis" disabled><input type="hidden" id="hid"><div id="t0" tabindex="0">t</div><span id="tm" tabindex="-1">m</span><div id="ce" contenteditable>c</div><details><summary id="sm">s</summary>d</details><select id="se"><option>o</option></select><textarea id="ta"></textarea>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"ah,bt,t0,ce,sm,se,ta"##, 3), r##"ah,bt,t0,ce,sm,se,ta"##);
+    }
+
+    /// (102) Tab skips display:none, visibility:hidden, inert and [hidden] subtrees. Chromium 158: `b1,b6`.
+    #[test]
+    fn audit_input_tab_skips_hidden_inert() {
+        let mut e = audit_input_page(r##""##, r##"<button id="b1">1</button><button id="b2" style="display:none">2</button><button id="b3" style="visibility:hidden">3</button><div inert><button id="b4">4</button></div><div hidden><button id="b5">5</button></div><button id="b6">6</button>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"b1,b6"##, 3), r##"b1,b6"##);
+    }
+
+    /// (103) positive tabindex first in ascending order, then tabindex 0 in tree order. Chromium 158: `p1,p2,z0,z1`.
+    #[test]
+    fn audit_input_tab_positive_tabindex_first() {
+        let mut e = audit_input_page(r##""##, r##"<button id="z0">0</button><button id="p2" tabindex="2">2</button><button id="p1" tabindex="1">1</button><button id="z1">z</button>"##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"p1,p2,z0,z1"##, 3), r##"p1,p2,z0,z1"##);
+    }
+
+    /// (104) Shift+Tab walks backwards. Chromium 158: `b2,b1`.
+    #[test]
+    fn audit_input_tab_shift_reverse() {
+        let mut e = audit_input_page(r##""##, r##"<button id="b1">1</button><button id="b2">2</button><button id="b3">3</button>"##, r##"$('b3').focus()"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Shift+Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Shift+Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"b2,b1"##, 3), r##"b2,b1"##);
+    }
+
+    /// (105) KNOWN DEFECT: Tab past the last focusable: focus leaves the document (activeElement BODY), the next Tab returns to the first. Chromium 158: `BODY,b1`. Today: `b1,b2`. Cause: sequential navigation wraps from the last focusable straight to the first (handlers/aether/src/a11y/focus.rs:145-147 `next`); Chromium hands focus to the browser UI first (activeElement BODY), and the next Tab re-enters at the first. Owed AETHER-INPUT-TAB-EXIT-DOCUMENT.
+    #[test]
+    fn audit_input_tab_wraps_past_end_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<button id="b1">1</button><button id="b2">2</button>"##, r##"$('b2').focus()"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        audit_input_press(&mut e, r##"Tab"##);
+        js_page_eval(&mut e, r##"try { L(R(document.activeElement)) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"b1,b2"##, 3), r##"b1,b2"##);
+    }
+
+    /// (106) Tab from #i1 to #i2: blur, focusout, focus, focusin with relatedTarget the other input. Chromium 158: `blur@win:i1/i2,focusout@win:i1/i2,focus@win:i2/i1,focusin@win:i2/i1`.
+    #[test]
+    fn audit_input_tab_focus_event_order() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##, r##"$('i1').focus(); W(['win'], ['focus','blur','focusin','focusout'], function (e) { return R(e.target) + '/' + R(e.relatedTarget); }, true)"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Tab"##);
+        assert_eq!(live_loop_frames(&mut e, r##"blur@win:i1/i2,focusout@win:i1/i2,focus@win:i2/i1,focusin@win:i2/i1"##, 3), r##"blur@win:i1/i2,focusout@win:i1/i2,focus@win:i2/i1,focusin@win:i2/i1"##);
+    }
+
+    /// (107) the Tab keydown targets #i1, its keyup the newly focused #i2. Chromium 158: `keydown@doc:i1,keyup@doc:i2`.
+    #[test]
+    fn audit_input_tab_keyup_targets_new_focus() {
+        let mut e = audit_input_page(r##""##, r##"<input id="i1" style="position:absolute;left:0;top:150px;width:100px;height:20px"><input id="i2" style="position:absolute;left:150px;top:150px;width:100px;height:20px">"##, r##"$('i1').focus(); W(['doc'], ['keydown','keyup'], function (e) { return R(e.target); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_press(&mut e, r##"Tab"##);
+        assert_eq!(live_loop_frames(&mut e, r##"keydown@doc:i1,keyup@doc:i2"##, 3), r##"keydown@doc:i1,keyup@doc:i2"##);
+    }
+
+    /// (108) capture / target / bubble on a real click (at the target, capture listeners first). Chromium 158: `doc:1:c,a:1:c,c:2:c,c:2:b,a:3:b,doc:3:b`.
+    #[test]
+    fn audit_input_dispatch_phases_real_click() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"['doc','a','c'].forEach(function (i) { [true, false].forEach(function (cap) { $(i).addEventListener('click', function (e) { L(i + ':' + e.eventPhase + ':' + (cap ? 'c' : 'b')); }, cap); }); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"doc:1:c,a:1:c,c:2:c,c:2:b,a:3:b,doc:3:b"##, 3), r##"doc:1:c,a:1:c,c:2:c,c:2:b,a:3:b,doc:3:b"##);
+    }
+
+    /// (109) stopPropagation at #b: its later listener still runs, #a does not. Chromium 158: `c,b1,b2`.
+    #[test]
+    fn audit_input_dispatch_stop_propagation() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"$('b').addEventListener('click', function (e) { L('b1'); e.stopPropagation(); }); $('b').addEventListener('click', function () { L('b2'); }); $('a').addEventListener('click', function () { L('a'); }); $('c').addEventListener('click', function () { L('c'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"c,b1,b2"##, 3), r##"c,b1,b2"##);
+    }
+
+    /// (110) stopImmediatePropagation at #b on a real click: b2 and #a are skipped. Chromium 158: `b1`.
+    #[test]
+    fn audit_input_dispatch_stop_immediate_real_click() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"$('b').addEventListener('click', function (e) { L('b1'); e.stopImmediatePropagation(); }); $('b').addEventListener('click', function () { L('b2'); }); $('a').addEventListener('click', function () { L('a'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"b1"##, 3), r##"b1"##);
+    }
+
+    /// (111) `currentTarget` vs `target` on a real click. Chromium 158: `click@a:a/c,click@doc:#document/c`.
+    #[test]
+    fn audit_input_dispatch_current_target() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['doc','a'], ['click'], function (e) { return R(e.currentTarget) + '/' + R(e.target); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"click@a:a/c,click@doc:#document/c"##, 3), r##"click@a:a/c,click@doc:#document/c"##);
+    }
+
+    /// (112) a listener added during dispatch does not run in that pass, only on the next click. Chromium 158: `first,added`.
+    #[test]
+    fn audit_input_dispatch_listener_added_during() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"var c = $('c'); c.addEventListener('click', function () { L('first'); c.addEventListener('click', function () { L('added'); }); }, { once: true })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"first,added"##, 3), r##"first,added"##);
+    }
+
+    /// (113) removing a later listener during dispatch prevents it. Chromium 158: `f`.
+    #[test]
+    fn audit_input_dispatch_listener_removed_during() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"var c = $('c'); function g() { L('g'); } c.addEventListener('click', function () { L('f'); c.removeEventListener('click', g); }); c.addEventListener('click', g)"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"f"##, 3), r##"f"##);
+    }
+
+    /// (114) a handleEvent object listener runs with `this` the object. Chromium 158: `he:click:obj`.
+    #[test]
+    fn audit_input_dispatch_handle_event_object() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"$('c').addEventListener('click', { handleEvent: function (e) { L('he:' + e.type + ':' + (this.k || 'x')); }, k: 'obj' })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"he:click:obj"##, 3), r##"he:click:obj"##);
+    }
+
+    /// (115) an onclick attribute returning false cancels: defaultPrevented true, no navigation. Chromium 158: `dp:true,hash:`.
+    #[test]
+    fn audit_input_dispatch_onclick_return_false() {
+        let mut e = audit_input_page(r##""##, r##"<a id="ln" href="#x" onclick="return false" style="display:block;width:100px;height:50px">l</a>"##, r##"document.addEventListener('click', function (e) { L('dp:' + e.defaultPrevented); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 25.0);
+        js_page_eval(&mut e, r##"try { L('hash:' + location.hash) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"dp:true,hash:"##, 3), r##"dp:true,hash:"##);
+    }
+
+    /// (116) preventDefault in a passive click listener is ignored. Chromium 158: `dp:false`.
+    #[test]
+    fn audit_input_dispatch_passive_click_prevent() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"$('c').addEventListener('click', function (e) { e.preventDefault(); }, { passive: true }); $('c').addEventListener('click', function (e) { L('dp:' + e.defaultPrevented); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"dp:false"##, 3), r##"dp:false"##);
+    }
+
+    /// (117) `window.event` is the event during dispatch, undefined after. Chromium 158: `in:true,after:undefined`.
+    #[test]
+    fn audit_input_dispatch_window_event() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"$('c').addEventListener('click', function (e) { L('in:' + (window.event === e)); setTimeout(function () { L('after:' + window.event); }, 0); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##"in:true,after:undefined"##, 400), r##"in:true,after:undefined"##);
+    }
+
+    /// (118) a throwing listener is reported to window.onerror and the next listener still runs. Chromium 158: `onerror,second`.
+    #[test]
+    fn audit_input_dispatch_error_isolated() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"window.onerror = function (m) { L('onerror'); return true; }; $('c').addEventListener('click', function () { throw new Error('boom'); }); $('c').addEventListener('click', function () { L('second'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"onerror,second"##, 3), r##"onerror,second"##);
+    }
+
+    /// (119) a dispatched MouseEvent("click") toggles a checkbox. Chromium 158: `true`.
+    #[test]
+    fn audit_input_dispatch_synthetic_click_checkbox() {
+        let mut e = audit_input_page(r##""##, r##"<input type="checkbox" id="cb">"##, r##"$('cb').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"$('cb').checked"##), r##"true"##);
+    }
+
+    /// (120) a dispatched MouseEvent("click") on a link follows it (activation behavior runs for untrusted clicks too). Chromium 158: `#s`.
+    #[test]
+    fn audit_input_dispatch_synthetic_click_link() {
+        let mut e = audit_input_page(r##""##, r##"<a id="ln" href="#s">l</a>"##, r##"$('ln').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"location.hash"##), r##"#s"##);
+    }
+
+    /// (121) el.click() on a link follows it. Chromium 158: `#e`.
+    #[test]
+    fn audit_input_dispatch_el_click_link() {
+        let mut e = audit_input_page(r##""##, r##"<a id="ln" href="#e">l</a>"##, r##"$('ln').click()"##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"location.hash"##), r##"#e"##);
+    }
+
+    /// (122) isTrusted: a real click true, el.click() and dispatchEvent false. Chromium 158: `click@c:true,click@c:false,click@c:false`.
+    #[test]
+    fn audit_input_dispatch_click_is_trusted() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['click'], function (e) { return e.isTrusted; }); "##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        js_page_eval(&mut e, r##"try { $('c').click(); $('c').dispatchEvent(new MouseEvent('click')) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"click@c:true,click@c:false,click@c:false"##, 3), r##"click@c:true,click@c:false,click@c:false"##);
+    }
+
+    /// (123) KNOWN DEFECT: el.click(): a PointerEvent with detail 0 (Chromium dispatches click as PointerEvent). Chromium 158: `click@c:0/0/0/0/PointerEvent`. Today: `click@c:1/0/0/0/MouseEvent`. Cause: `click_with_activation` builds every click as a MouseEvent (handlers/aether/src/js/events.rs:1631); Chromium's click (real, keyboard or el.click()) is a PointerEvent; every click carries `detail` 1 (handlers/aether/src/js/events.rs:1630): an el.click() or keyboard-activation click has detail 0 in Chromium. Owed AETHER-INPUT-CLICK-POINTEREVENT, AETHER-INPUT-CLICK-DETAIL-ZERO.
+    #[test]
+    fn audit_input_dispatch_el_click_members_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['click'], function (e) { return [e.detail, e.button, e.buttons, e.clientX, e.constructor.name].join('/'); }); $('c').click()"##);
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##"click@c:1/0/0/0/MouseEvent"##, 3), r##"click@c:1/0/0/0/MouseEvent"##);
+    }
+
+    /// (124) KNOWN DEFECT: a real click is a PointerEvent; mousedown a MouseEvent. Chromium 158: `mousedown@c:MouseEvent,click@c:PointerEvent`. Today: `mousedown@c:MouseEvent,click@c:MouseEvent`. Cause: `click_with_activation` builds every click as a MouseEvent (handlers/aether/src/js/events.rs:1631); Chromium's click (real, keyboard or el.click()) is a PointerEvent. Owed AETHER-INPUT-CLICK-POINTEREVENT.
+    #[test]
+    fn audit_input_dispatch_real_click_constructor_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"W(['c'], ['click','mousedown'], function (e) { return e.constructor.name; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"mousedown@c:MouseEvent,click@c:MouseEvent"##, 3), r##"mousedown@c:MouseEvent,click@c:MouseEvent"##);
+    }
+
+    /// (125) KNOWN DEFECT: headless desktop: no touch. Chromium 158: `false/0/function`. Today: `true/0/function`. Cause: the event-handler name list installed on Window includes touchstart / touchend / touchmove / touchcancel (handlers/aether/src/js/events.rs:597), so `'ontouchstart' in window` is true and touch-detection scripts take their touch path. Owed AETHER-INPUT-TOUCH-HANDLERS.
+    #[test]
+    fn audit_input_touch_absent_desktop_known_defect() {
+        let mut e = audit_input_page(r##""##, r##""##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"['ontouchstart' in window, navigator.maxTouchPoints, typeof TouchEvent].join('/')"##), r##"true/0/function"##);
+    }
+
+    /// (126) pointer / hover media features for a mouse. Chromium 158: `true/false/true/false`.
+    #[test]
+    fn audit_input_pointer_media_queries() {
+        let mut e = audit_input_page(r##""##, r##""##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"['(pointer: fine)', '(any-pointer: coarse)', '(any-hover: hover)', '(pointer: none)'].map(function (q) { return matchMedia(q).matches; }).join('/')"##), r##"true/false/true/false"##);
+    }
+
+    /// (127) elementFromPoint at the click point is the click target. Chromium 158: `c/c`.
+    #[test]
+    fn audit_input_element_from_point_agrees() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"$('a').addEventListener('click', function (e) { L(R(e.target) + '/' + R(document.elementFromPoint(50, 40))); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        assert_eq!(live_loop_frames(&mut e, r##"c/c"##, 3), r##"c/c"##);
+    }
+
+    /// (128) document.hasFocus() after a click; window focus / blur handlers exist. Chromium 158: `true/true/true`.
+    #[test]
+    fn audit_input_has_focus() {
+        let mut e = audit_input_page(r##""##, r##""##, r##""##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 10.0, 10.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"[document.hasFocus(), 'onfocus' in window, 'onblur' in window].join('/')"##), r##"true/true/true"##);
+    }
+
+    /// (129) input fires no visibilitychange. Chromium 158: `end`.
+    #[test]
+    fn audit_input_visibilitychange_not_spurious() {
+        let mut e = audit_input_page(r##""##, r##"<div id="a" style="position:absolute;left:0;top:0;width:200px;height:100px"><div id="b" style="position:absolute;left:20px;top:20px;width:100px;height:50px"><div id="c" style="position:absolute;left:10px;top:10px;width:40px;height:20px"></div></div></div><div id="o" style="position:absolute;left:250px;top:0;width:100px;height:100px"></div>"##, r##"document.addEventListener('visibilitychange', function () { L('vc'); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 40.0);
+        audit_input_press(&mut e, r##"a"##);
+        e.tick();
+        e.render_frame();
+        js_page_eval(&mut e, r##"try { L('end') } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"end"##, 400), r##"end"##);
+    }
+
+    /// (130) KNOWN DEFECT: a fragment link click: no beforeunload, the hash changes. Chromium 158: `hash:#b`. Today: `hash:`. Cause: a user click on a link stages the navigation for the shell (`pending_nav`, handlers/aether/src/lib.rs:981) even for a same-document fragment; location.hash does not change in the click task (the shell's load not covered; script `a.click()` / dispatched clicks do change it: `dispatch_el_click_link`). Owed AETHER-INPUT-FRAGMENT-LINK-CLICK.
+    #[test]
+    fn audit_input_beforeunload_fragment_link_known_defect() {
+        let mut e = audit_input_page(r##""##, r##"<a id="ln" href="#b" style="display:block;width:100px;height:50px">l</a>"##, r##"addEventListener('beforeunload', function (e) { L('bu'); e.preventDefault(); e.returnValue = 'x'; })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 50.0, 25.0);
+        e.tick();
+        e.render_frame();
+        js_page_eval(&mut e, r##"try { L('hash:' + location.hash) } catch (x) { L('throw:' + x) }; ''"##);
+        assert_eq!(live_loop_frames(&mut e, r##"hash:"##, 400), r##"hash:"##);
+    }
+
+    /// (131) a rAF queued in a click handler runs before the next paint and sees the new style. Chromium 158: `raf:77`.
+    #[test]
+    fn audit_input_raf_after_input_sees_style() {
+        let mut e = audit_input_page(r##""##, r##"<div id="d" style="width:50px;height:50px"></div>"##, r##"$('d').addEventListener('click', function () { $('d').style.width = '77px'; requestAnimationFrame(function () { L('raf:' + $('d').offsetWidth); }); })"##);
+        e.tick();
+        e.render_frame();
+        audit_input_click(&mut e, 25.0, 25.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(live_loop_frames(&mut e, r##"raf:77"##, 400), r##"raf:77"##);
+    }
+
+    /// (132) MouseEvent constructor defaults. Chromium 158: `false/0/0/0/0/false/`.
+    #[test]
+    fn audit_input_mouse_event_constructor_defaults() {
+        let mut e = audit_input_page(r##""##, r##""##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"(function () { var e = new MouseEvent('click'); return [e.bubbles, e.detail, e.button, e.buttons, e.clientX, e.isTrusted, e.view].join('/'); })()"##), r##"false/0/0/0/0/false/"##);
+    }
+
+    /// (133) KeyboardEvent constructor defaults. Chromium 158: `q//0/0/0/false/false`.
+    #[test]
+    fn audit_input_keyboard_event_constructor_defaults() {
+        let mut e = audit_input_page(r##""##, r##""##, r##""##);
+        e.tick();
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        assert_eq!(audit_js_probe(&mut e, r##"(function () { var e = new KeyboardEvent('keydown', { key: 'q' }); return [e.key, e.code, e.keyCode, e.which, e.location, e.repeat, e.bubbles].join('/'); })()"##), r##"q//0/0/0/false/false"##);
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
