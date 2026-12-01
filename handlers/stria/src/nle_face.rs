@@ -18900,6 +18900,7 @@ impl Face {
             (DragKind::Slip, Some(r)) => format!("slip: {r} by {}", self.drag_note_len(d.delta, true)),
             (DragKind::Slide, Some(r)) => format!("slide: {r} by {}", self.drag_note_len(d.delta, true)),
             (DragKind::TransitionIn | DragKind::TransitionOut, _) => format!("transition: {} long", self.drag_note_len(st.selected_transition()?.dur, false)),
+            (DragKind::TrackGain, _) => d.track_gain_note(&st.timeline)?, // STRIATRACKGAINDRAG (SR9987): timeline_core's line, live and finished
             _ => return None,
         })
     }
@@ -20110,5 +20111,35 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIATRACKGAINDRAG (LEDGER SR9987): the track gain badge drag's note (named tail block) ----
+// timeline_core's `DragKind::TrackGain` (begun by `Drag::begin_grab` through `press_grab`, committed by the generic
+// `Drag::finish`) words itself through `drag_note_text`'s one arm, `Drag::track_gain_note`: the live line
+// `track-gain: A1 -3.0 dB ..` while held, the same line as the note after the release. The face adds no fn.
+
+#[cfg(test)]
+mod striatrackgaindrag_tests {
+    use super::*;
+
+    /// M3: A1 at -6 dB; a press on its badge, 6 px up and the release set -3 dB in ONE undo step with the note
+    /// `track-gain: A1 -3.0 dB` (live with ` ..` before the release); a still click on the badge leaves the gain.
+    #[test]
+    fn striatrackgaindrag_face_drag_sets_gain_and_note() {
+        let (tl, src) = synth_fixture();
+        let tl = tl.set_track_gain(1, -600).unwrap();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let (x, y) = (4.0, face.layout().row_y(1) as f64 + 4.0);
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::TrackGain));
+        face.on(&SMessage::BrowserMouseMove(x, y - 6.0, 0));
+        assert_eq!(face.note.as_deref(), Some("track-gain: A1 -3.0 dB .."));
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-600, 0), "nothing committed yet");
+        face.on(&SMessage::BrowserButton { down: false, x, y: y - 6.0, mods: 0, surface: 0 });
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-300, 1));
+        assert_eq!(face.note.as_deref(), Some("track-gain: A1 -3.0 dB"));
+        face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
+        face.on(&SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 });
+        assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-300, 1), "a still click sets nothing");
     }
 }
