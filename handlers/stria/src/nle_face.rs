@@ -5565,7 +5565,7 @@ impl Face {
                 set(self, BinSurface { buttons: true, ..b });
                 self.bin_press(x, y) // STRIABINTHREE (SR9025): a press grabs the thumb or arms a row's range (file tail)
             }
-            SMessage::BrowserButton { down: false, x, y, mods, .. } => if mods & bandy::MOD_SHIFT != 0 { self.bin_load(x, y) } else { self.bin_release(x, y) }, // STRIABINTHREE (SR9025): a drag's end, else the click (file tail); STRIASOURCEVIEWER (SR9045): Shift on the release loads the row's reel (file tail)
+            SMessage::BrowserButton { down: false, x, y, mods, .. } => if mods & bandy::MOD_SHIFT != 0 { self.bin_load(x, y) } else if mods & (bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0 { self.bin_select(x, y) } else { self.bin_release(x, y) }, // STRIABINTHREE (SR9025): a drag's end, else the click (file tail); STRIASOURCEVIEWER (SR9045): Shift on the release loads the row's reel (file tail); STRIASOURCESELECTBIN (SR9903): Ctrl / Cmd on the release selects the row's source's clips (file tail)
             SMessage::BrowserClick(x, y, _) if !b.buttons => self.bin_click(x, y),
             SMessage::BrowserScroll(_, dy, _) => self.bin_scroll(dy), // STRIABINSCROLL (SR939): the wheel scrolls the rows (file tail)
             SMessage::BrowserMouseMove(x, y, _) => self.bin_move(x, y), _ => false, // STRIABINTHREE (SR9025): a move drives the press's drag (file tail)
@@ -20111,4 +20111,37 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIASOURCESELECTBIN (LEDGER SR9903): a Ctrl / Cmd release on a bin row selects every clip of its source (named tail block) ----
+// NLE-SOURCE-SELECT-BIN (SR9510's owed "a click on a bin entry"). A plain release on a bin row inserts its reel (SR885 /
+// SR9025) and a Shift release loads it (SR9045), so the select act rides Control or Super (Mac Cmd) on the release, the
+// pair `Drag::begin_with` reads; Shift wins (Shift+Ctrl stays the load). The row (`view::bin_hit_from`, the stored
+// source order: SR9214's shown order is not threaded there) sends `source-select <reel>` through `Face::verb`, so SR9510's
+// `source_select_word` does the lookup, the select-set road, the note and the refusals. That word takes the first source
+// of a name, so a row its reel cannot name (a later duplicate, an empty or edge-spaced reel) is refused by
+// `bin_select_refusal` before the word, the selection kept. A view act: no undo step, not dirty. A live range drag is
+// dropped, not laid.
+impl Face {
+    /// A Ctrl / Cmd release on the bin at `(x, y)`: every clip of that row's source selected through the `source-select`
+    /// word; false under the last row.
+    fn bin_select(&mut self, x: f64, y: f64) -> bool {
+        let Some(s) = self.split else { return false };
+        let Some(b) = s.bin else { return false };
+        self.split = Some(Split { bin: Some(BinSurface { grab: None, ..b }), ..s });
+        let tl = &self.state.timeline;
+        let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y) else { return false };
+        let Some(src) = tl.sources.get(i) else { return false };
+        let reel = src.reel.clone();
+        if reel.is_empty() || reel.trim() != reel || tl.source_by_reel(&reel).map(|s| s.id) != Some(src.id) {
+            self.last_error = Some(bin_select_refusal(i + 1, &reel));
+            return true;
+        }
+        self.verb(&format!("source-select {reel}"))
+    }
+}
+
+/// STRIASOURCESELECTBIN (SR9903): THE refusal for bin row `n` (from 1) whose reel the `source-select` word cannot name.
+fn bin_select_refusal(n: usize, reel: &str) -> String {
+    format!("source-select: bin row {n}: reel '{reel}' does not name this source (the word takes the first source of a name)")
 }
