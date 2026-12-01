@@ -3366,15 +3366,16 @@ impl Face {
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
+        let (rest, tail) = match source_list_tail_cut(rest.trim()) { Ok(c) => c, Err(w) => { self.last_error = Some(source_list_tail_refusal(&w)); return Some(true); } }; let rest = rest.as_str(); // STRIASOURCELISTTAIL (SR9789): `tail <n>` lifted from the argument before the readers (file tail)
         let Some((((((filter, order, time, find, count), rev), slen), short), head)) = source_list_args(rest.trim()).zip(source_list_reverse_of(rest.trim())).zip(source_list_len_of(rest.trim())).zip(source_list_short_of(rest.trim(), source_list_is_short)).zip(source_list_short_of(rest.trim(), source_list_is_head)) else {
-            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, by-len, reverse, time, len, short, head, count or find", rest.trim()));
+            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, by-len, reverse, time, len, short, head, {SOURCE_LIST_TAIL_USAGE}, count or find", rest.trim())); // STRIASOURCELISTTAIL (SR9789): the usage names `tail <n>`
             return Some(true);
         };
         if self.source_list_find_refused(find) { return Some(true); } self.last_error = None;
-        let counts = source_list_sorted(source_list_short_kept(source_list_short_kept(self.source_clip_counts(filter, find), short, &self.state.timeline, false), head, &self.state.timeline, true), order, rev, &self.state.timeline); if count { self.note = Some(source_list_head_short(source_list_head_len(source_list_head_reversed(self.source_list_count_note(&counts, filter, order, time, find), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short, head)); return Some(true); }
+        let counts = source_list_tail_kept(source_list_sorted(source_list_short_kept(source_list_short_kept(self.source_clip_counts(filter, find), short, &self.state.timeline, false), head, &self.state.timeline, true), order, rev, &self.state.timeline), tail); if count { self.note = Some(source_list_head_tail(source_list_head_short(source_list_head_len(source_list_head_reversed(self.source_list_count_note(&counts, filter, order, time, find), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short, head), filter, order, rev, time, slen, short, head, tail)); return Some(true); } // STRIASOURCELISTTAIL (SR9789): the last n of the sorted list, cut before the take(6) cap; the head names `tail <n>`
         let n = counts.len();
         if n == 0 {
-            self.note = Some(source_list_head_short(source_list_head_len(source_list_head_reversed(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short, head));
+            self.note = Some(source_list_head_tail(source_list_head_short(source_list_head_len(source_list_head_reversed(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short, head), filter, order, rev, time, slen, short, head, tail)); // STRIASOURCELISTTAIL (SR9789): the head names `tail <n>`
             return Some(true);
         }
         let mut list = counts
@@ -3390,7 +3391,7 @@ impl Face {
         if n > 6 {
             list.push_str(&format!(" ..; {n} sources"));
         }
-        self.note = Some(source_list_head_short(source_list_head_len(source_list_head_reversed(format!("{}: {list}", source_list_head_find(filter, n, order, time, find)), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short, head));
+        self.note = Some(source_list_head_tail(source_list_head_short(source_list_head_len(source_list_head_reversed(format!("{}: {list}", source_list_head_find(filter, n, order, time, find)), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short, head), filter, order, rev, time, slen, short, head, tail)); // STRIASOURCELISTTAIL (SR9789): the head names `tail <n>`
         Some(true)
     }
     /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order (STRIASOURCELISTUSED: `filter` Some(true) keeps the played, Some(false) the unplayed).
@@ -3868,4 +3869,67 @@ fn source_list_is_head(w: &str) -> bool {
 fn source_list_reads_end(tl: &Timeline, id: timeline_core::SourceId, dur: i64, start: bool) -> bool {
     let clips = tl.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| c.src == id);
     if start { clips.map(|c| c.src_in).min() == Some(0) } else { clips.map(|c| c.src_out).max() == Some(dur) }
+}
+
+// ---- STRIASOURCELISTTAIL (LEDGER SR9789): `source-list ... tail <n>`, the last n sources of the listing (named tail block) ----
+// `tail <n>` is a COUNT, not a filter: it keeps the last n sources of exactly what the note would list, after the walk,
+// the `short` / `head` narrowing, the order and `reverse`. `head` is NOT its twin: `head` (SR9774) is a flag of the
+// `short` filter (the sources some clip reads from the very start) and takes no number; the first-n form is owed as
+// NLE-SOURCE-LIST-FIRST. `tail` and the word after it are lifted from the RAW argument before `find` (after `find` they are
+// its text) by ONE cut (`source_list_tail_cut`), on the word's one new line, so the parent's readers see the rest
+// unchanged; a second `tail` stays in the rest and the parser refuses it by the usage text. The word after `tail` must be
+// a whole number above 0: a bare `tail`, a non-number, `0` or a negative refuses by ONE text (`source_list_tail_refusal`,
+// `tail 0` included: `'0' is not a count above 0`). n above the listing keeps the whole listing, head unchanged. The cut
+// runs BEFORE the fixed `take(6)` cap, which is untouched: the note shows the first six of the kept n, and its
+// ` ..; <n> sources` counts the KEPT list (n, the sources the tail selected), as the filter forms' `: <n> sources` does;
+// with `count` the totals count the kept list. The head names ` tail <n>` after ` head` (head order: filter, order,
+// reverse, time, len, short, head, tail <n>, count, find). A view word: no undo step, not dirty. The kernel Player has no
+// source-list word, so nothing is owed there.
+
+/// STRIASOURCELISTTAIL: the usage the refusals name for the count form.
+const SOURCE_LIST_TAIL_USAGE: &str = "tail <n>";
+
+/// STRIASOURCELISTTAIL: the raw `source-list` argument with its first `tail <n>` (before `find`) lifted out: `Ok((rest,
+/// None))` when no word before `find` is `tail` (the rest is the argument unchanged), `Ok((rest, Some(n)))` for a whole
+/// n above 0, `Err(word)` (the word after `tail`, empty when none) otherwise.
+fn source_list_tail_cut(arg: &str) -> Result<(String, Option<usize>), String> {
+    let (before, find) = source_list_find_cut(arg);
+    let words: Vec<&str> = before.split_whitespace().collect();
+    let Some(i) = words.iter().position(|w| *w == "tail") else { return Ok((arg.to_string(), None)) };
+    let w = words.get(i + 1).copied().unwrap_or("");
+    let n = w.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| w.to_string())?;
+    let kept = words.iter().enumerate().filter(|(j, _)| *j != i && *j != i + 1).map(|(_, w)| *w).collect::<Vec<_>>().join(" ");
+    let rest = match find {
+        Some(t) => format!("{kept} find {t}").trim().to_string(),
+        None => kept,
+    };
+    Ok((rest, Some(n)))
+}
+
+/// STRIASOURCELISTTAIL: the one refusal of the count form: `source-list tail: '<word>' is not a count above 0; usage tail <n>`.
+fn source_list_tail_refusal(w: &str) -> String {
+    format!("source-list tail: '{w}' is not a count above 0; usage {SOURCE_LIST_TAIL_USAGE}")
+}
+
+/// STRIASOURCELISTTAIL: the walk's sorted (and reversed) list kept to its last `n` when `tail` is `Some(n)`; n above the
+/// length keeps all; `None` returns the list unchanged.
+fn source_list_tail_kept(mut v: Vec<(String, usize, i64)>, tail: Option<usize>) -> Vec<(String, usize, i64)> {
+    if let Some(n) = tail {
+        v = v.split_off(v.len().saturating_sub(n));
+    }
+    v
+}
+
+/// STRIASOURCELISTTAIL: a whole `source-list` note with ` tail <n>` after ` head` (after ` short` / ` len` / ` time` /
+/// ` reverse` / the order when those are absent) when `tail`. It relies on the prefix invariant `source_list_head_short`
+/// keeps: every note begins with `source_list_head_by(filter, 0, order)`, then ` reverse`, ` time`, ` len`, ` short`,
+/// ` head`; a note that does not begin with that prefix passes through unchanged (never a panic).
+#[allow(clippy::too_many_arguments)] // STRIASOURCELISTTAIL (SR9789): `tail` is the ninth
+fn source_list_head_tail(note: String, filter: Option<bool>, order: SourceOrder, rev: bool, time: bool, slen: bool, short: bool, head: bool, tail: Option<usize>) -> String {
+    let Some(n) = tail else { return note };
+    let p = format!("{}{}{}{}{}{}", source_list_head_by(filter, 0, order), if rev { " reverse" } else { "" }, if time { " time" } else { "" }, if slen { " len" } else { "" }, if short { " short" } else { "" }, if head { " head" } else { "" });
+    match note.strip_prefix(p.as_str()) {
+        Some(rest) => format!("{p} tail {n}{rest}"),
+        None => note,
+    }
 }
