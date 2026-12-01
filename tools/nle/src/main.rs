@@ -133,9 +133,9 @@ fn main() {
             "--png" => video = "png".to_string(), // ADOPTPNG (SR405): the PNG sequence with its per-frame manifest (png_export, file tail)
             "--qp" => qp = num(&mut it, "--qp"),
             "--gop" => gop = Some(num(&mut it, "--gop")),
-            "--bitrate" => { bitrate = Some(num(&mut it, "--bitrate")); if preset_crf { crf = None } } // STRIAEXPORTPRESETSMORE (SR948): a `--bitrate` after a crf preset drops the preset's crf (the last flag written wins)
+            "--bitrate" => bitrate = { if preset_crf { crf = None } Some(num(&mut it, "--bitrate")) }, // STRIAEXPORTPRESETSMORE (SR948): a `--bitrate` after a crf preset drops the preset's crf (the last flag written wins); keeper fold SR10233: written as `bitrate = { .. }` so SR1033's scan reads the arm's variable
             "--mkv" => container = Container::Mkv,
-            "--crf" => { crf = Some(num(&mut it, "--crf")); preset_crf = false } // STRIAEXPORTPRESETSMORE (SR948): an operator's own crf stays exclusive with --bitrate
+            "--crf" => crf = { preset_crf = false; Some(num(&mut it, "--crf")) }, // STRIAEXPORTPRESETSMORE (SR948): an operator's own crf stays exclusive with --bitrate; keeper fold SR10233: `crf = { .. }` for SR1033's scan
             "--scenecut" => scenecut = Some({ let (k, took) = stria::nle_export::knob_or_default("--scenecut", it.clone().next().map(String::as_str)); if took { it.next(); } k }), // NLEFACEEXPORTQPWORDS (SR1091): the optional value through the lib
             "--min-keyint" => min_keyint = Some(num(&mut it, "--min-keyint")), // H264ENCSCENECUTKEYINTMIN (SR757): x264's --min-keyint, h264enc_core's `Config::min_keyint`
             "--two-pass" => two_pass = TwoPass::InProcess, // H264ENCTWOPASS (SR698): two exports, the second planned from the first
@@ -148,7 +148,7 @@ fn main() {
             "--qblur" => p2.qblur_q8 = Some({ let s = value(&mut it, "--qblur"); qblur_of(&s).unwrap_or_else(|| bad("--qblur", &s, "not a number within 0..=16")) }), // H264ENCTWOPASSQBLURCLI (SR766): x264's QP blur of the planned pass (Q8)
             "--qpstep" => p2.qpstep = Some({ let s = value(&mut it, "--qpstep"); qpstep_of(&s).unwrap_or_else(|| bad("--qpstep", &s, "not an integer within 0..=51")) }), // H264ENCTWOPASSQPSTEPCLI (SR773): x264's qpstep of the planned pass
             "--pass2" => p2 = pass2_cli_of(&value(&mut it, "--pass2")).unwrap_or_else(|e| die(format!("--pass2 {e}"))).over(p2), // H264ENCTWOPASSCLITABLE (SR790): any of the four plan knobs in one word, the last flag written winning; NLECLIPASS2VALUE (SR821): a missing value through `value`
-            "--preset" => { let s = value(&mut it, "--preset"); let p = preset_named(&s).unwrap_or_else(|| bad("--preset", &s, &format!("one of {}", preset_words()))); (video, audio, qp, crf, bitrate, scenecut, aq) = (p.video.into(), p.audio.into(), p.qp, p.crf, None, p.scenecut, p.aq); preset_crf = p.crf.is_some(); scale = p.scale; } // STRIAEXPORTPRESETS (SR871): THE preset table assigns the knobs below it; the last flag written wins; STRIAEXPORTPRESETSMORE (SR948): it records whether the crf is the preset's
+            "--preset" => scale = { let s = value(&mut it, "--preset"); let p = preset_named(&s).unwrap_or_else(|| bad("--preset", &s, &format!("one of {}", preset_words()))); (video, audio, qp, crf, bitrate, scenecut, aq) = (p.video.into(), p.audio.into(), p.qp, p.crf, None, p.scenecut, p.aq); preset_crf = p.crf.is_some(); p.scale }, // keeper fold SR10233: written as `scale = { .. }` so SR1033's scan reads the arm's variable (the assignments unchanged, scale last as before); STRIAEXPORTPRESETS (SR871): THE preset table assigns the knobs below it; the last flag written wins; STRIAEXPORTPRESETSMORE (SR948): it records whether the crf is the preset's
             "--scale" => scale = num(&mut it, "--scale"), // STRIAEXPORTPRESETSNEXT (SR989): the export frame's width / height divisor through stria's `scaled` (1 = the timeline's size)
             "--src" => {
                 let v = value(&mut it, "--src");
@@ -160,8 +160,7 @@ fn main() {
             _ => die(unknown_flag(a)), // NLECLIDIDYOUMEAN (SR816): the nearest arm within 2 by name, else SR801's text (file tail)
         }
     }
-    let (tl, sources) = load(edl_path, fps, &srcs);
-    let range = export_span(verb, &tl, 0..tl.end(), all, span.as_deref()); // STRIACLIRANGE (SR9172): schedule / render / export take ONE range: --range, else the document's marks unless --all (file tail)
+    let (tl, sources) = load(edl_path, fps, &srcs); let range = export_span(verb, &tl, 0..tl.end(), all, span.as_deref()); // keeper fold SR10233: one line with the load, so SR1033's scan sees every verb read --all / --range; STRIACLIRANGE (SR9172): schedule / render / export take ONE range: --range, else the document's marks unless --all (file tail)
     match verb.as_str() {
         "schedule" => {
             let steps = schedule(&tl, range, &sources).unwrap_or_else(|e| die(e.to_string()));

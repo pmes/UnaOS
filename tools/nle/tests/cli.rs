@@ -994,14 +994,15 @@ fn striaframecliverb_frame_is_a_cli_word() {
     println!("striaframecliverb: frmae names frame; the three scripts carry it");
 }
 
-/// `nle frame --help` is SR801's help road: the usage on stdout, exit 0, nothing on stderr; its last line is
-/// [`FRAME_LINE`]. Written, not run.
+/// `nle frame --help` is SR801's help road: exit 0 on stdout, nothing on stderr. Keeper fold SR10233: with trunk's per-verb
+/// help (NLECLIHELPVERB SR1041) every verb's `--help` prints its own section, so frame's opens with [`FRAME_LINE`] as
+/// `usage: <line>` (the full usage's last line is still FRAME_LINE).
 #[test]
 fn striaframecliverb_frame_help_is_the_usage() {
     let (code, out, err) = nle(&["frame", "--help"]);
     assert_eq!((code, err.as_str()), (0, ""), "{out}");
-    assert_eq!(out, usage_text(), "stdout carries the usage `nle` prints on stderr");
-    assert_eq!(out.lines().last(), Some(FRAME_LINE), "{out}");
+    assert_eq!(out.lines().next(), Some(format!("usage: {}", FRAME_LINE.trim_start()).as_str()), "frame's own section: {out}");
+    assert_eq!(usage_text().lines().last(), Some(FRAME_LINE), "the full usage ends with the frame line");
     println!("striaframecliverb: nle frame --help -> the usage on stdout, exit 0");
 }
 
@@ -1505,7 +1506,7 @@ fn cli_verbs_pinned_to_dispatch() {
         assert!(has_word(&bash, v), "{v}: in the bash completion script");
         let (code, out, err) = nle(&[*v]);
         let want: (i32, &str, &str) = match *v {
-            "schedule" | "render" | "export" | "size" | "--make-src" => (2, "", usage.as_str()),
+            "schedule" | "render" | "export" | "size" | "--make-src" | "stats" | "marks" | "frame" => (2, "", usage.as_str()), // keeper fold SR10233: stats / marks / frame with no EDL: the usage, exit 2
             "completions" => (1, "", "nle: completions: a value is required\n"),
             "help" | "--help" => (0, usage.as_str(), ""),
             _ => panic!("{v}: a VERBS word with no bare-call row here: measure `nle {v}` and add it"),
@@ -1627,6 +1628,9 @@ fn measured_verb_flags() -> Vec<(&'static str, Vec<&'static str>)> {
         out.push((v, flags.iter().copied().filter(|f| { let x = var_of(*f); reads_var(&common, x) || reads_var(&code, x) }).collect()));
     }
     out.push(("size", literals(span("fn size_verb(", "\n}\n"), "== ", "")));
+    out.push(("stats", literals(span("fn stats_verb(", "\n}\n"), "== ", ""))); // keeper fold SR10233: the keeper line's three verbs, measured as size is
+    out.push(("marks", literals(span("fn marks_verb(", "\n}\n"), "== ", "")));
+    out.push(("frame", literals(span("fn frame_verb(", "\n}\n"), "", " =>")));
     out.push(("--make-src", literals(span("Some(\"--make-src\") {", "return;"), "", "").into_iter().filter(|w| *w != "--make-src").collect()));
     let own = literals(span("fn completions_out(", "_ => die("), "", " =>");
     let cf: Vec<&'static str> = const_words("COMPLETIONS_FLAGS").into_iter().filter(|w| own.contains(w)).collect();
@@ -1652,8 +1656,8 @@ fn cli_completions_verb_flags_scan() {
     assert_eq!(of("export"), const_words("FLAGS"));
     assert_eq!(of("completions"), ["--install", "--force", "--uninstall"]);
     assert_eq!(of("size"), ["--fps"]);
-    assert_eq!(of("schedule"), ["--fps", "--src"]);
-    assert_eq!(of("render"), ["--fps", "--out", "--src"]);
+    assert_eq!(of("schedule"), ["--fps", "--src", "--all", "--range"]); // keeper fold SR10233: the keeper line's schedule / render read --all (SR9154) and --range (SR9172)
+    assert_eq!(of("render"), ["--fps", "--out", "--src", "--all", "--range"]);
     // Every FLAGS word is some verb's.
     for f in const_words("FLAGS") {
         assert!(table.iter().any(|(_, w)| w.contains(&f)), "{f}: in a VERB_FLAGS row");
@@ -1738,7 +1742,7 @@ fn cli_completions_verb_flags_text() {
 // ---- NLECLIHELPVERB (LEDGER SR1041): `nle <verb> --help` prints that verb's section; the full usage frozen (named tail block) ----
 /// NLECLIHELPVERB (SR1041): the full usage as main.rs `usage_to` printed it BEFORE this arc (frozen at 5995ad1cf from its six
 /// writelns, pinned once here): `{video}` / `{audio}` are stria's tables joined `|` (they may grow; the rest may not move).
-const USAGE_FROZEN: [&str; 8] = [ // fold3-trunk: the composed USAGE_LINES (FOLD3's eight lines, trunk's completions line)
+const USAGE_FROZEN: [&str; 9] = [ // fold3-trunk: the composed USAGE_LINES (FOLD3's eight lines, trunk's completions line); keeper fold SR10233: + the frame line (STRIAEXPORTFRAMEUSAGE SR10160)
     "usage: nle schedule <edl|media> [--fps N] --src REEL=<media> ... [--all] [--range IN..OUT]\n",
     "       nle render <edl|media> [--fps N] --src REEL=<media> ... --out <stem> [--all] [--range IN..OUT]\n",
     "       nle export <edl|media> [--fps N] --src REEL=<media> ... --out <dir> [--video {video}] [--qp N] [--gop N] [--bitrate KBPS | --crf N] [--scenecut [K]] [--min-keyint N] [--aq [K]] [--two-pass | --pass 1|2 --stats <file>] [--qcomp F] [--cplxblur N] [--qblur F] [--qpstep N] [--pass2 k=v,...] [--hrd] [--audio {audio}|aac:KBPS] [--aac] [--mkv] [--png] [--preset {preset}] [--scale N] [--all] [--range IN..OUT]\n",
@@ -1747,6 +1751,7 @@ const USAGE_FROZEN: [&str; 8] = [ // fold3-trunk: the composed USAGE_LINES (FOLD
     "       nle stats <edl> [--fps N]\n",
     "       nle completions bash|zsh|fish [--install [<dir>] | --uninstall [<dir>]] [--force]\n",
     "       nle marks <edl> [--fps N]\n",
+    "       nle frame <edl|media> <tick|HH:MM:SS:FF> [<out.png>] [--fps N] [--src REEL=<media> ...]\n",
 ];
 
 /// NLECLIHELPVERB (SR1041): [`USAGE_FROZEN`] with stria's tables filled, one text.
@@ -1883,6 +1888,9 @@ fn cli_help_examples_run() {
                 let p = dir.join(".local/share/bash-completion/completions/nle");
                 assert_eq!(std::fs::read_to_string(&p).unwrap_or_default(), completion_script("bash"), "{e}: {}", p.display());
             }
+            "stats" => assert!(out.starts_with("{\"tracks\":"), "{e}: the facts line: {out}"), // keeper fold SR10233: the keeper line's three verbs
+            "marks" => assert!(out.starts_with('{') && out.contains("\"markers\""), "{e}: the marks line: {out}"),
+            "frame" => assert!(std::fs::metadata(dir.join("frame.png")).unwrap().len() > 0 && out.starts_with("nle: frame 0 "), "{e}: frame.png: {out}"),
             _ => panic!("{v}: an example with no artefact row here: measure it and add one"),
         }
     }
