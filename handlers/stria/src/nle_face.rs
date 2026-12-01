@@ -5192,7 +5192,7 @@ impl Face {
         }
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tl = timeline_core::edl::parse(&text, self.state.timeline.fps().unwrap_or(25)).map_err(|e| format!("{}: {e}", path.display()))?;
-        if !self.state.restore(tl) {
+        if !self.state.restore_result(tl.clone()).map_err(|e| recover_refusal(&self.state.timeline, &tl, e))? { // STRIARESTORELOCK (SR9836): the lock refusal named, the autosave kept (file tail)
             return Err("the autosave matches the timeline".into());
         }
         self.autosave = Autosave { written: (generation == 0).then(|| self.state.timeline.clone()), depth: self.state.commits(), ticks: 0 };
@@ -20110,5 +20110,33 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIARESTORELOCK (LEDGER SR9836): recover's lock refusal named (named tail block) ----
+// NLE-COMMIT-RESULT-DROPPED-B. `recover_from` applies the autosave through `EditorState::restore_result`; over a locked
+// track whose content the autosave changes, `commit`'s guard refuses it and the face says which tracks
+// (`recover: A1 is locked; unlock it first`, `recover: V1, A1 are locked; unlock them first`). The refusal returns before
+// the face's autosave state is reset, and the file is never removed here, so nothing is lost: unlock, then `recover`.
+// Each named track is found by THE guard itself (`Timeline::lock_guard`) on a probe with only that track locked; the
+// guard's rule is not restated here.
+
+/// STRIARESTORELOCK: the text of a refused recover of `after` over `cur`; for `Locked`, every locked track the guard
+/// refuses; any other refusal its own text.
+fn recover_refusal(cur: &Timeline, after: &Timeline, e: EditError) -> String {
+    if e != EditError::Locked {
+        return e.to_string();
+    }
+    let refused = |i: usize| {
+        let mut probe = cur.clone();
+        for (j, t) in probe.tracks.iter_mut().enumerate() {
+            t.locked = j == i;
+        }
+        probe.lock_guard(after).is_err()
+    };
+    let labels: Vec<String> = (0..cur.tracks.len()).filter(|&i| cur.tracks[i].locked && refused(i)).map(|i| cur.track_label(i)).collect();
+    match labels.len() {
+        0 => e.to_string(),
+        1 => format!("{} is locked; unlock it first", labels[0]),
+        _ => format!("{} are locked; unlock them first", labels.join(", ")),
     }
 }

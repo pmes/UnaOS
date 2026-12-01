@@ -1701,3 +1701,29 @@ fn striacommitresult_locked_track_refuses_every_word() {
     }
     println!("striacommitresult: 29 words Ok unlocked, Locked with every track locked, nothing changed");
 }
+// ---- STRIARESTORELOCK (LEDGER SR9836): restore returns commit's lock refusal (named tail block) ----
+
+/// `restore_result` is `Ok(false)` for the same timeline, `Err(Locked)` (nothing changed, nothing pushed) when the new
+/// timeline changes a locked track, `Ok(true)` (one undo step) when it changes only unlocked tracks; the bool `restore`
+/// is false on the refusal too.
+#[test]
+fn striarestorelock_restore_result_refuses_a_locked_track() {
+    use timeline_core::editor::EditorState;
+    let tl0 = striacommitresult_tl();
+    let mut st = EditorState::new(tl0.clone());
+    assert_eq!(st.restore_result(tl0.clone()), Ok(false), "the same timeline");
+    assert!(!st.restore(tl0.clone()));
+    st.timeline.tracks[1].locked = true;
+    let locked = st.timeline.clone();
+    let a1 = tl0.split(1, 15).unwrap();
+    assert_eq!(st.restore_result(a1.clone()), Err(EditError::Locked), "A1 is locked and the restore changes it");
+    assert!(!st.restore(a1.clone()), "the bool delegate is false on the refusal (was true)");
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (locked.clone(), 0), "a refusal changes nothing and pushes nothing");
+    let v1 = locked.split(0, 15).unwrap();
+    assert_eq!(st.restore_result(v1.clone()), Ok(true), "only V1 changes: the lock does not refuse it");
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (v1, 1), "one undo step");
+    st.timeline.tracks[1].locked = false;
+    assert_eq!(st.restore_result(a1.clone()), Ok(true), "unlocked, the same restore runs");
+    assert_eq!(st.timeline, a1);
+    println!("striarestorelock: same Ok(false), locked A1 Err(Locked), V1-only Ok(true), unlocked Ok(true)");
+}

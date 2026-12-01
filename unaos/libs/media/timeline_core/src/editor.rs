@@ -2096,13 +2096,9 @@ fn grade_shift(o: crate::Grade, was: crate::Grade, to: crate::Grade) -> crate::G
 
 impl EditorState {
     /// Replace the timeline with `tl` through [`EditorState::commit`] (one undo step); false, and nothing pushed, when
-    /// `tl` is the current timeline.
+    /// `tl` is the current timeline or the lock refuses it.
     pub fn restore(&mut self, tl: Timeline) -> bool {
-        if tl == self.timeline {
-            return false;
-        }
-        self.commit(tl);
-        true
+        self.restore_result(tl) == Ok(true) // STRIARESTORELOCK (SR9836): false on the lock refusal too; the face reads `restore_result` (file tail)
     }
 }
 
@@ -13471,5 +13467,21 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIARESTORELOCK (LEDGER SR9836): restore returns commit's refusal (named tail block) ----
+// NLE-COMMIT-RESULT-DROPPED-B. [`EditorState::restore`] (SR883, the host face's `recover`) replaced the whole timeline
+// through `commit` and dropped its Result, so over a locked track it answered `true` with nothing changed. A recover is
+// an in-session replace through the ONE commit, so the lock guard refuses it as it refuses `snapshot-restore` (SR9825):
+// the body lives here, returning `commit`'s refusal; `restore` is its bool delegate.
+impl EditorState {
+    /// Replace the timeline with `tl` through [`EditorState::commit`] (one undo step): `Ok(true)`; `Ok(false)`, nothing
+    /// pushed, when `tl` is the current timeline; `commit`'s refusal (`EditError::Locked`), nothing changed, otherwise.
+    pub fn restore_result(&mut self, tl: Timeline) -> Result<bool, EditError> {
+        if tl == self.timeline {
+            return Ok(false);
+        }
+        self.commit(tl)?;
+        Ok(true)
     }
 }

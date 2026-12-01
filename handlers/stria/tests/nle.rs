@@ -28816,3 +28816,51 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIARESTORELOCK (LEDGER SR9836): recover over a locked track is refused by name, the autosave kept (named tail block) ----
+
+/// `recover` over a locked track whose content the autosave changes is refused `recover: <labels> is|are locked; unlock
+/// it|them first`, naming only the tracks the guard refuses; the timeline, the undo depth, the face's autosave state and
+/// the autosave file (byte for byte) stay; unlocked, the same recover applies the same bytes in one undo step.
+#[test]
+fn striarestorelock_recover_over_a_locked_track_keeps_the_autosave() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, autosave_path, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let doc = common::fresh_dir("striarestorelock", "recover").join("cut.edl");
+    let auto = autosave_path(&doc);
+    std::fs::write(&doc, edl::write(&tl0, "cut").unwrap()).unwrap();
+    let a1 = edl::write(&tl0.split(1, 15).unwrap(), "cut").unwrap();
+    std::fs::write(&auto, &a1).unwrap();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    face.last_error = None;
+    assert!(face.verb("track-lock A"));
+    assert_eq!(face.last_error.take(), None);
+    let held = |f: &Face| (f.state.timeline.clone(), f.state.undo_depth(), f.autosaved().cloned());
+    let before = held(&face);
+    assert!(face.verb("recover"));
+    assert_eq!(face.last_error.take().as_deref(), Some("recover: A1 is locked; unlock it first"));
+    assert_eq!(held(&face), before, "a refused recover changes nothing and keeps the autosave state");
+    assert_eq!(std::fs::read_to_string(&auto).unwrap(), a1, "the autosave survives the refusal byte for byte");
+
+    assert!(face.verb("track-lock V"));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.verb("recover"));
+    assert_eq!(face.last_error.take().as_deref(), Some("recover: A1 is locked; unlock it first"), "V1 is locked but unchanged: not named");
+
+    let both = edl::write(&tl0.split(0, 15).unwrap().split(1, 15).unwrap(), "cut").unwrap();
+    std::fs::write(&auto, &both).unwrap();
+    let before = held(&face);
+    assert!(face.verb("recover"));
+    assert_eq!(face.last_error.take().as_deref(), Some("recover: V1, A1 are locked; unlock them first"));
+    assert_eq!(held(&face), before);
+    assert_eq!(std::fs::read_to_string(&auto).unwrap(), both, "kept byte for byte");
+
+    assert!(face.verb("track-lock A") && face.verb("track-lock V"));
+    assert_eq!(face.last_error.take(), None);
+    let depth = face.state.undo_depth();
+    assert!(face.verb("recover"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(edl::write(&face.state.timeline, "cut").unwrap(), both, "the recover refused before applies the same bytes");
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+    assert!(auto.exists(), "the file stays until save");
+    println!("striarestorelock: locked recover refused by name (A1; V1, A1), autosave kept, unlocked recover applies the same bytes");
+}
