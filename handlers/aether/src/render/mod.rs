@@ -2744,7 +2744,7 @@ fn frame_walk(
                                 blend_px(surface, width, x, y, c, (a * 255.0).round() as u8);
                             }
                         };
-                        effects::paint_gradient(g, box_sx, box_sy, bw, bh, width, height, &cover, &mut blend_g);
+                        paint_gradient_layer(g, (layer.size, layer.position, layer.repeat), box_sx, box_sy, bw, bh, width, height, &cover, &mut blend_g);
                     }
                     // background-image paints over the color, under content,
                     // honouring background-size / -position / -repeat (the
@@ -2815,7 +2815,7 @@ fn frame_walk(
                 if tag == "img" || image_input {
                     let src = crate::images::img_source(dom_node, crate::images::SELECTION_VIEWPORT); // AETHERMEDIA SR107: <picture>
                     if let Some(img) = src.as_deref().and_then(crate::images::get) {
-                        image_painted = true;
+                        image_painted = true; if !paint_img_object_fit(spec.object_fit, spec.object_position.as_deref(), &img, layout_box, box_sx, box_sy, surface, width, height, damage_rects, clip) {
                         // The painted SPAN clamps to the viewport; the box
                         // ORIGIN must not. Clamping the origin re-anchors a
                         // scrolled-off image to the viewport edge, so it
@@ -2843,7 +2843,7 @@ fn frame_walk(
                                 }
                             }
                         }
-                    } else if tag == "img" { paint_img_alt(layout, node_id, box_sx, box_sy, layout_box, &inherited, surface, width, height, damage_rects, clip); } // AETHERIMGALT (SR681): a failed img paints its alt text
+                    } } else if tag == "img" { paint_img_alt(layout, node_id, box_sx, box_sy, layout_box, &inherited, surface, width, height, damage_rects, clip); } // AETHERIMGALT (SR681): a failed img paints its alt text
                 }
 
                 if tag == "canvas" {
@@ -5547,6 +5547,127 @@ fn index_install() {
 #[cfg(test)]
 pub(crate) fn paint_index_docs() -> Vec<usize> {
     INDEX_DOCS.with(|d| d.borrow().iter().map(|e| e.0).collect())
+}
+
+// ---- AETHERIMGOBJECTFITGRADIENTGEOM (LEDGER SR1265): img object-fit through media::object_fit_rect; gradient layers sized / positioned / tiled by resolve_bg_geometry (named tail block) ----
+
+/// AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): CSS Images 3 §5.5 for `<img>` (`<picture>`, an image input): a non-fill
+/// `object-fit` paints the image at its concrete object size (`media::object_fit_rect`, the media painter's one fit
+/// computation) placed by `object-position` (`resolve_bg_geometry`'s position half: keywords, %, lengths) in the CONTENT
+/// box and clipped to it. False for `fill` / unset: the caller keeps today's stretched border-box blit.
+#[allow(clippy::too_many_arguments)]
+fn paint_img_object_fit(
+    fit: Option<u8>, position: Option<&str>, img: &image::RgbaImage, layout_box: &taffy::Layout, box_sx: f32, box_sy: f32,
+    surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) -> bool {
+    let Some(fit) = fit.filter(|&f| f != 0) else { return false };
+    let (pad, bord) = (layout_box.padding, layout_box.border);
+    let (cx, cy) = (box_sx + pad.left + bord.left, box_sy + pad.top + bord.top);
+    let cw = (layout_box.size.width - pad.left - bord.left - pad.right - bord.right).max(1.0);
+    let ch = (layout_box.size.height - pad.top - bord.top - pad.bottom - bord.bottom).max(1.0);
+    let (iw, ih) = (img.width(), img.height());
+    let (_, _, ow, oh) = crate::media::object_fit_rect(fit, (0.0, 0.0), cw, ch, iw as f32, ih as f32);
+    let g = resolve_bg_geometry(None, Some(position.unwrap_or("50% 50%")), Some(1), cw, ch, ow, oh);
+    let (x0, y0) = (cx.max(0.0) as u32, cy.max(0.0) as u32);
+    let (x1, y1) = (((cx + cw).max(0.0) as u32).min(width), ((cy + ch).max(0.0) as u32).min(height));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if !in_damage(x, y, damage_rects) || !in_clip(x, y, clip) {
+                continue;
+            }
+            let Some((u, v)) = g.sample(x as f32 - cx, y as f32 - cy, iw, ih) else { continue };
+            let [r, gr, b, a] = img.get_pixel(u, v).0;
+            if a > 0 {
+                blend_px(surface, width, x, y, (r, gr, b), a);
+            }
+        }
+    }
+    true
+}
+
+/// SR1265: CSS Images 3 §5.2 default sizing of an image with no natural size or ratio (a gradient): an `auto` or missing
+/// `background-size` component is the positioning area's dimension, so `50%` reads `50% 100%` (resolve_bg_geometry's
+/// one-value branch would keep the area's ratio). None for unset / `auto` / `cover` / `contain` (each is the area).
+fn gradient_layer_size(size: Option<&str>) -> Option<String> {
+    let s = size.map(str::trim).filter(|s| !s.is_empty() && !matches!(*s, "auto" | "cover" | "contain"))?;
+    let c = split_components(s);
+    let fix = |t: Option<&&str>| match t {
+        Some(t) if *t != "auto" => t.to_string(),
+        _ => "100%".to_string(),
+    };
+    Some(format!("{} {}", fix(c.first()), fix(c.get(1))))
+}
+
+#[cfg(test)]
+thread_local! { static GRADIENT_RASTERS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) }; }
+/// SR1265 test hook: the `effects::paint_gradient` calls the gradient layers made since the last reset.
+#[cfg(test)]
+pub(crate) fn gradient_layer_rasters(reset: bool) -> usize {
+    GRADIENT_RASTERS.with(|c| { let n = c.get(); if reset { c.set(0) } n })
+}
+#[cfg(test)]
+fn count_gradient_raster() { GRADIENT_RASTERS.with(|c| c.set(c.get() + 1)); }
+#[cfg(not(test))]
+fn count_gradient_raster() {}
+
+/// SR1265: css-backgrounds-3 §3 for a gradient layer: sized by `background-size` against the area (`gradient_layer_size`),
+/// positioned and tiled by `background-position` / `-repeat` through the url layers' `resolve_bg_geometry`; `cover` (the
+/// box's rounded coverage) clips every tile to the box. A layer that is the whole box is today's one call (the default,
+/// byte-identical); up to 16 visible tiles are one `paint_gradient` each (coverage limited to the tile, so a pixel belongs to
+/// ONE tile); more rasterise ONE tile into a local buffer (no cache across frames) and blit it per pixel.
+#[allow(clippy::too_many_arguments)]
+fn paint_gradient_layer(
+    g: &effects::Gradient, (size, position, repeat): (Option<&str>, Option<&str>, Option<u8>), box_sx: f32, box_sy: f32,
+    bw: f32, bh: f32, width: u32, height: u32, cover: &dyn Fn(f32, f32) -> f32, blend: &mut dyn FnMut(u32, u32, (u8, u8, u8), f32),
+) {
+    let sized = gradient_layer_size(size);
+    let geo = resolve_bg_geometry(sized.as_deref().or(size), position, repeat, bw, bh, bw, bh);
+    if geo.off_x == 0.0 && geo.off_y == 0.0 && geo.w == bw && geo.h == bh {
+        count_gradient_raster();
+        return effects::paint_gradient(g, box_sx, box_sy, bw, bh, width, height, cover, blend);
+    }
+    if geo.w <= 0.01 || geo.h <= 0.01 {
+        return; // §3.9: a zero-size layer is not drawn
+    }
+    let (rx, ry) = (matches!(geo.repeat, 0 | 2), matches!(geo.repeat, 0 | 3));
+    let (vx0, vx1) = (box_sx.max(0.0) - box_sx, (box_sx + bw).min(width as f32) - box_sx);
+    let (vy0, vy1) = (box_sy.max(0.0) - box_sy, (box_sy + bh).min(height as f32) - box_sy);
+    if vx1 <= vx0 || vy1 <= vy0 {
+        return;
+    }
+    let span = |rep: bool, off: f32, t: f32, v0: f32, v1: f32| if rep { (((v0 - off) / t).floor() as i64, ((v1 - off) / t).ceil() as i64) } else { (0, 1) };
+    let ((ix0, ix1), (iy0, iy1)) = (span(rx, geo.off_x, geo.w, vx0, vx1), span(ry, geo.off_y, geo.h, vy0, vy1));
+    let (tw, th) = (geo.w.ceil().max(1.0) as u32, geo.h.ceil().max(1.0) as u32);
+    if (ix1 - ix0) * (iy1 - iy0) <= 16 || tw as u64 * th as u64 > 4_000_000 {
+        for iy in iy0..iy1 {
+            for ix in ix0..ix1 {
+                let (tx, ty) = (box_sx + geo.off_x + ix as f32 * geo.w, box_sy + geo.off_y + iy as f32 * geo.h);
+                let cov = |fx: f32, fy: f32| if fx >= tx && fx < tx + geo.w && fy >= ty && fy < ty + geo.h { cover(fx, fy) } else { 0.0 };
+                count_gradient_raster();
+                effects::paint_gradient(g, tx, ty, geo.w, geo.h, width, height, &cov, blend);
+            }
+        }
+        return;
+    }
+    let mut tile = vec![((0u8, 0u8, 0u8), 0.0f32); (tw * th) as usize];
+    count_gradient_raster();
+    effects::paint_gradient(g, 0.0, 0.0, geo.w, geo.h, tw, th, &|_, _| 1.0, &mut |x, y, c, a| tile[(y * tw + x) as usize] = (c, a));
+    let (sx0, sx1) = ((box_sx + vx0) as u32, ((box_sx + vx1).ceil().max(0.0) as u32).min(width));
+    let (sy0, sy1) = ((box_sy + vy0) as u32, ((box_sy + vy1).ceil().max(0.0) as u32).min(height));
+    for y in sy0..sy1 {
+        for x in sx0..sx1 {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let cov = cover(fx, fy);
+            let (mut u, mut v) = (fx - box_sx - geo.off_x, fy - box_sy - geo.off_y);
+            if cov <= 0.0 || (!rx && (u < 0.0 || u >= geo.w)) || (!ry && (v < 0.0 || v >= geo.h)) {
+                continue;
+            }
+            if rx { u = u.rem_euclid(geo.w); }
+            if ry { v = v.rem_euclid(geo.h); }
+            let (c, a) = tile[((v as u32).min(th - 1) * tw + (u as u32).min(tw - 1)) as usize];
+            blend(x, y, c, a * cov);
+        }
+    }
 }
 
 // ---- AETHERCSSIMAGELATEFETCH (LEDGER SR1257): a background / mask image the painter misses is asked once of the lazy image road (named tail block) ----
