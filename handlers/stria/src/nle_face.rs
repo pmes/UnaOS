@@ -6533,11 +6533,11 @@ impl Face {
 // `undo <n>` / `redo <n>` step the core's ONE `undo` / `redo` n times (n in 1..=the stack's depth), so every step stays its
 // own entry and `redo <n>` returns exactly. The message line names where it landed through SR876's names: the oldest of
 // the n entries undone (`history(n)` read BEFORE stepping), or the newest entry after a redo (`history(1)`); an unnamed
-// step reads `(unnamed)`. Any other count is refused by name and nothing moves. Plain `undo` / `redo` are unchanged.
+// step reads `(unnamed)`. Any other count is refused by name and nothing moves. Plain `undo` / `redo` are unchanged. SR9934: a jump that moved appends `(<u> back, <r> forward)`.
 impl Face {
     /// `undo <n>` / `redo <n>`: the steps and the landing line, or the refusal; `None` for any other word.
     fn undo_jump_verb(&mut self, v: &str) -> Option<bool> {
-        self.last_error = Some(self.state.undo_jump_word(v)?); // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too
+        self.last_error = Some(self.undo_jump_status(v)?); // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too; STRIAUNDOSTATUSJUMP (SR9934): a jump that moved carries both depths (file tail)
         Some(true)
     }
 }
@@ -16324,7 +16324,7 @@ impl Face {
             return Some(true);
         }
         self.last_error = None;
-        self.note = Some(format!("{word}: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
+        self.note = Some(format!("{word}: {}", self.depths_text())); // STRIAUNDOSTATUSJUMP (SR9934): the depth words from ONE fn (file tail)
         Some(true)
     }
 }
@@ -20210,5 +20210,29 @@ mod striamarkkeyundoname_tests {
         assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 0));
         assert!(f.state.history(1).is_empty());
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    }
+}
+
+// ---- STRIAUNDOSTATUSJUMP (LEDGER SR9934): the jump's landing line carries both depths (named tail block) ----
+// NLE-UNDO-STATUS-JUMP. `undo <n>` / `redo <n>` run timeline_core's ONE jump rule (`EditorState::undo_jump_word`, its line
+// and the kernel Player's line unchanged); when the jump moved the stacks, the face's landing line gains SR9311's depth
+// words: `undo 2: back to before "delete" (1 back, 2 forward)`. A refusal moves nothing and reads as before. The depth
+// words live in ONE fn, `depths_text`, which SR9311's bare `undo` / `redo` note also reads.
+
+impl Face {
+    /// STRIAUNDOSTATUSJUMP: `<u> back, <r> forward`, the two stacks' depths now.
+    fn depths_text(&self) -> String {
+        format!("{} back, {} forward", self.state.undo_depth(), self.state.redo_depth())
+    }
+
+    /// STRIAUNDOSTATUSJUMP: the jump's line from the one core rule, with the depths when it moved; `None` for any other
+    /// word.
+    fn undo_jump_status(&mut self, v: &str) -> Option<String> {
+        let was = (self.state.undo_depth(), self.state.redo_depth());
+        let line = self.state.undo_jump_word(v)?;
+        if (self.state.undo_depth(), self.state.redo_depth()) == was {
+            return Some(line);
+        }
+        Some(format!("{line} ({})", self.depths_text()))
     }
 }

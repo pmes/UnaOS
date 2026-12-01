@@ -2472,10 +2472,10 @@ mod striaundojump_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "at:12:0,split,undo:1");
-        assert_eq!(errors, vec!["undo 1: back to before \"split\"".to_string()]);
+        assert_eq!(errors, vec!["undo 1: back to before \"split\" (0 back, 1 forward)".to_string()]);
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (0, 1));
         let errors = drive(&mut f, "redo:1");
-        assert_eq!(errors, vec!["redo 1: forward to after \"split\"".to_string()]);
+        assert_eq!(errors, vec!["redo 1: forward to after \"split\" (1 back, 0 forward)".to_string()]);
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (1, 0));
     }
 }
