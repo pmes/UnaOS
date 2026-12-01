@@ -346,12 +346,12 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
     }
     paint_track_flags(&mut c, l, tl); paint_track_gains(&mut c, l, tl); paint_gain_env(&mut c, &l, st); // STRIAGAINENVELOPE (SR9047): the selected audio clip's gain envelope (file tail); STRIATRACKMUTESOLO (SR837): the inactive rows dimmed, the M / S badges (file tail); STRIATRACKGAINSTEP (SR901): the track gain readout badge (file tail)
     paint_through_marks(&mut c, l, tl); // STRIATHROUGHMARK (SR9299): each through edit's dashed tick when the layout asks (file tail); The selection (NLE2c: every clip of the set outlined), and the primary's two trim handles.
-    for &(row, i) in st.set.iter().filter(|s| s.0 >= l.row0) { // STRIATRACKHEIGHTSCROLL (SR9356): no frame for a row above the band
+    for &(row, i) in st.set.iter().filter(|s| s.0 >= l.row0 && l.marks_on(s.0)) { // STRIATRACKHEIGHTSCROLL (SR9356): no frame for a row above the band; STRIAPERFROLECULLMARKS (SR9933): none for a row wholly off the canvas (file tail)
         if let Some(clip) = tl.tracks.get(row).and_then(|tr| tr.clips.get(i)) {
             c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + l.row_h as i64, SELECT); paint_opacity_keys(&mut c, l, clip, l.row_y(row), l.row_y(row) + l.row_h as i64); // STRIAOPACITYDRAGPT (SR9113): every selected keyed clip's curve (file tail)
         }
     }
-    if let (Some((row, _)), Some(clip)) = (st.selection.filter(|s| s.0 >= l.row0), st.selected()) { // STRIATRACKHEIGHTSCROLL (SR9356): no handles for a row above the band
+    if let (Some((row, _)), Some(clip)) = (st.selection.filter(|s| s.0 >= l.row0 && l.marks_on(s.0)), st.selected()) { // STRIATRACKHEIGHTSCROLL (SR9356): no handles for a row above the band; STRIAPERFROLECULLMARKS (SR9933): none for a row wholly off the canvas (file tail)
         let (x0, x1) = (l.x_of(clip.at), l.x_of(clip.end()));
         let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
         c.frame(x0, y0, x1, y1, SELECT);
@@ -441,7 +441,7 @@ pub fn transition_mid(x: &Transition) -> i64 {
 /// Every transition's widget: the bracket (outlined white when selected), its kind glyph and, from black, a black
 /// marker on its outgoing (left) edge; NLE3cBLACK: to black, one on its incoming (right) edge.
 fn paint_transitions(c: &mut Canvas, l: Layout, st: &EditorState) {
-    for (row, tr) in st.timeline.tracks.iter().enumerate().take(l.rows).skip(l.row0) { // STRIATRACKHEIGHTSCROLL (SR9356): no widget above the band
+    for (row, tr) in st.timeline.tracks.iter().enumerate().take(l.rows).skip(l.row0).filter(|(row, _)| l.marks_on(*row)) { // STRIATRACKHEIGHTSCROLL (SR9356): no widget above the band; STRIAPERFROLECULLMARKS (SR9933): none for a row wholly off the canvas (file tail)
         for (i, x) in tr.transitions.iter().enumerate() {
             let (x0, y0, x1, y1) = l.transition_rect(row, x);
             if x1 <= 0 || x0 >= l.w as i64 {
@@ -11263,5 +11263,85 @@ mod striaperflabelstringclip_tests {
         let mut again = Rec(Vec::new());
         assert_eq!(paint_in(&st, l, Order::Rgba, Some(&mut again), None, None), first);
         assert_eq!(again.0, rec.0);
+    }
+}
+// ---- STRIAPERFROLECULLMARKS (LEDGER SR9933): the off-canvas row's selection, handles and transitions cull (named tail block) ----
+// NLE-PERF-ROLE-CULL-MARKS (owed by SR919): SR919's row loop skips the bodies and labels of a row wholly off the canvas
+// (`Layout::band_on`); the set's frames, the primary's frame, handles, pan and opacity curves, and the transition widgets
+// of such a row still ran rects that clamp to nothing. [`Layout::marks_on`] skips them through the same `band_on`, on the
+// row's band widened by [`MARK_REACH`]. Byte identity by reading, not by a run: every rect these paints draw for a row
+// lies within the reach of its band, so a skipped rect clamped to empty in `Canvas::rect` before. Rows never sit above
+// the canvas (`row_y` >= `tracks_y` for row >= row0), so an off row is one below `h`. The kernel Player's band takes it
+// through the shared `paint_in`. no_std + alloc only.
+
+/// STRIAPERFROLECULLMARKS: the most a row's selection / handle / pan / opacity / transition ink reaches past its band
+/// (px), traced by hand: frame and handles inside the row; the transition rect starts `row_h - 12` below the row top (11 px
+/// above it at `row_h` 1); the pan curve and its crosses at most 8 px past either edge and the opacity marks 4 above / 5
+/// below, both only when `row_h` < 12.
+pub const MARK_REACH: i64 = 12;
+
+impl Layout {
+    /// STRIAPERFROLECULLMARKS: whether row `row`'s band widened by [`MARK_REACH`] reaches any row of the canvas.
+    pub fn marks_on(&self, row: usize) -> bool {
+        let y0 = self.row_y(row);
+        self.band_on(y0 - MARK_REACH, y0 + self.row_h as i64 + MARK_REACH)
+    }
+}
+
+#[cfg(test)]
+mod striaperfrolecullmarks_tests {
+    use super::*;
+    use crate::{Clip, Timeline, TransitionKind};
+
+    /// `tracks` video tracks, each A (0..20) and B (20..40) with a 4-tick dissolve on the cut at 20.
+    fn state(tracks: usize) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 100);
+        let b = tl.add_source("B", 100);
+        for row in 0..tracks {
+            tl.add_track(Kind::Video);
+            tl.tracks[row].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 20, 40, 20)];
+        }
+        for row in 0..tracks {
+            tl = tl.add_transition(row, 20, TransitionKind::Dissolve, 4).unwrap();
+        }
+        EditorState::new(tl)
+    }
+
+    fn paint(st: &EditorState, l: Layout) -> Vec<u8> {
+        paint_in(st, l, Order::Rgba, None, None, None)
+    }
+
+    #[test]
+    fn striaperfrolecullmarks_marks_on_is_the_band_with_its_reach() {
+        let st = state(3);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        assert_eq!((0..3).map(|r| l.marks_on(r)).collect::<Vec<_>>(), alloc::vec![true, true, false], "row 1 reaches from 44, row 2 from 84");
+        for r in 0..3 {
+            let y0 = l.row_y(r);
+            assert_eq!(l.marks_on(r), l.band_on(y0 - 12, y0 + l.row_h as i64 + 12), "row {r}");
+        }
+    }
+
+    #[test]
+    fn striaperfrolecullmarks_short_canvas_is_the_tall_ones_top() {
+        let mut st = state(3);
+        st.select_transition(2, 0).unwrap();
+        st.select(1, 0).unwrap();
+        st.select_add(2, 1).unwrap();
+        let short = paint(&st, Layout::of_role(Role::Tracks, 320, 56, &st));
+        let tall = paint(&st, Layout::of_role(Role::Tracks, 320, 200, &st));
+        assert_eq!(short[..], tall[..320 * 56 * 4], "the short canvas is the tall one's first 56 rows");
+    }
+
+    #[test]
+    fn striaperfrolecullmarks_thin_rows_keep_the_rising_widget() {
+        let mut st = state(12);
+        st.select(7, 1).unwrap();
+        let short = Layout::of_role(Role::Tracks, 320, 40, &st).with_rows(Role::Tracks, 4);
+        let tall = Layout::of_role(Role::Tracks, 320, 200, &st).with_rows(Role::Tracks, 4);
+        assert_eq!(short.row_y(6), 40, "row 6 starts at the short canvas's foot");
+        assert!(short.marks_on(6) && !short.marks_on(9), "row 6's widget rises to 32; row 9's starts at 44");
+        assert_eq!(paint(&st, short)[..], paint(&st, tall)[..320 * 40 * 4], "the reach keeps row 6's rising widget painted");
     }
 }
