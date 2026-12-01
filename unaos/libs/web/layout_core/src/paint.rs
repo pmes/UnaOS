@@ -96,8 +96,8 @@ pub struct PaintStyle<H: Host> {
     pub ws_wrap: Option<u8>,
     /// word-break: 0 normal, 1 break-all, 2 keep-all. Inherited.
     pub word_break: Option<u8>,
-    /// overflow-wrap: 0 normal, 1 break-word/anywhere. Inherited.
-    pub overflow_wrap: Option<u8>,
+    /// overflow-wrap: 0 normal, 1 break-word, 2 anywhere (AETHERLINEBREAKFACTS SR1281). Inherited.
+    pub overflow_wrap: Option<u8>, pub hyphens: Option<u8>, pub tab_size: Option<f32>, pub line_break: Option<u8>, // AETHERLINEBREAKFACTS (SR1281): hyphens / tab-size / line-break, the TextMode codes; inherited
     /// letter-spacing in px. Inherited.
     pub letter_spacing: Option<f32>,
     /// text-decoration: line-through.
@@ -327,7 +327,7 @@ impl<H: Host> Default for PaintStyle<H> {
             radius: None, radius_v: None,
             white_space: None, ws_collapse: None, ws_wrap: None,
             word_break: None,
-            overflow_wrap: None,
+            overflow_wrap: None, hyphens: None, tab_size: None, line_break: None,
             letter_spacing: None,
             line_through: None, overline: None,
             decoration_color: None, decoration_style: None, decoration_thickness: None, underline_offset: None, underline_position: None, deco_alpha: None,

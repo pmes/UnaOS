@@ -333,7 +333,7 @@ pub struct TextMode {
     /// A collapsible space precedes the run's first word.
     pub lead: bool,
     /// A collapsible space follows the run's last word.
-    pub trail: bool,
+    pub trail: bool, pub break_before: bool, pub hyphens: u8, pub tab_size: Option<f32>, pub line_break: u8, // AETHERLINEBREAKFACTS (SR1281): a soft wrap opportunity ends the line so far; hyphens 0 manual 1 none 2 auto; tab-size None = 8, Some(n >= 0) spaces, Some(-px) a length; line-break 0 auto 1 loose 2 normal 3 strict 4 anywhere
 }
 
 /// One laid-out line: the characters to draw (spaces included) and its advance width in px.

@@ -1584,7 +1584,7 @@ fn rescale_ua_margins<H: Host>(tree: &mut LayoutTree<H>, sizes: &NodeMap<f32>) {
 /// opportunity, an atomic box's width — plus its own padding and border.
 fn min_content_width<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, id: taffy::NodeId, text: &NodeMap<TextRun>, fonts: &F) -> f32 {
     if let Some(run) = text.get(&id) {
-        return if is_img_alt(tree, id) { img_alt_measure(run, 0.0, fonts).0 } else { measure_text_run(run, 0.0, fonts).0 };
+        return if is_img_alt(tree, id) { img_alt_measure(run, 0.0, fonts).0 } else { measure_text_run(&TextRun { mode: crate::TextMode { overflow_wrap: if run.mode.overflow_wrap == 1 { 0 } else { run.mode.overflow_wrap }, ..run.mode }, ..run.clone() }, 0.0, fonts).0 }; // AETHERLINEBREAKFACTS (SR1281): break-word (1) adds no min-content opportunity, anywhere (2) does (css-text-3 §5.5)
     }
     let Ok(l) = tree.taffy.layout(id) else { return 0.0 };
     let edges = l.padding.left + l.padding.right + l.border.left + l.border.right;
@@ -1877,7 +1877,7 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
                 }
                 if let Some(v) = paint.and_then(|p| p.overflow_wrap) {
                     size.mode.overflow_wrap = v;
-                }
+                } if let Some(p) = paint { if let Some(v) = p.hyphens { size.mode.hyphens = v; } if let Some(v) = p.tab_size { size.mode.tab_size = Some(v); } if let Some(v) = p.line_break { size.mode.line_break = v; } } // AETHERLINEBREAKFACTS (SR1281): hyphens / tab-size / line-break ride the mode, inherited with `size`
                 if let Some(v) = paint.and_then(|p| p.letter_spacing) {
                     size.mode.letter_spacing = v;
                 }
@@ -2050,7 +2050,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
                     AvailableSpace::MinContent => 0.0,
                     AvailableSpace::MaxContent => vw_cap,
                 });
-                let (w, h) = if alt_ids.contains(&node_id) { img_alt_measure(run, wrap_width, fonts) } else { measure_text_run(run, wrap_width, fonts) };
+                let (w, h) = if alt_ids.contains(&node_id) { img_alt_measure(run, wrap_width, fonts) } else if known.width.is_none() && matches!(avail.width, AvailableSpace::MinContent) && run.mode.overflow_wrap == 1 { measure_text_run(&TextRun { mode: crate::TextMode { overflow_wrap: 0, ..run.mode }, ..run.clone() }, wrap_width, fonts) } else { measure_text_run(run, wrap_width, fonts) }; // AETHERLINEBREAKFACTS (SR1281): break-word adds no min-content opportunity, anywhere (2) does (css-text-3 §5.5)
                 Size { width: known.width.unwrap_or(w), height: known.height.unwrap_or(h) }
             })
         });
