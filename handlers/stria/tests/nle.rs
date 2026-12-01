@@ -4890,14 +4890,14 @@ fn striarevertinfodiff_track_count() {
     println!("striarevertinfodiff: {more} / {fewer}");
 }
 
-/// Every count equal but a clip trimmed: `; clips changed on V1` (SR9731). Only the marks differ: `; marks changed` (STRIAREVERTINFOOTHER SR9656).
+/// Every count equal but a clip trimmed: `; clips changed on V1 (1 of 3)` (SR9731, SR9739). Only the marks differ: `; marks changed` (STRIAREVERTINFOOTHER SR9656).
 #[test]
 fn striarevertinfodiff_changed_and_none() {
     let trimmed = striarevertinfodiff_note("revertinfodifftrim", |tl| {
         let a = tl.tracks[0].clips[2].src;
         tl.tracks[0].clips[2] = Clip::new(a, 23, 30, 25);
     });
-    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed on V1"), "{trimmed}"); // STRIAREVERTINFOCLIPS (SR9731): the track named
+    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3)"), "{trimmed}"); // STRIAREVERTINFOCLIPS (SR9731): the track named; STRIAREVERTINFOCLIPSWHICH (SR9739): its count
     let marks = striarevertinfodiff_note("revertinfodiffmarks", |tl| tl.marks = (Some(5), Some(30)));
     assert!(marks.ends_with(", no unsaved edits would be dropped; marks changed"), "{marks}"); // STRIAREVERTINFOOTHER (SR9656): a marks-only difference is named
     println!("striarevertinfodiff: {trimmed} / {marks}");
@@ -4967,7 +4967,7 @@ fn striarevertinfoother_after_clips() {
         tl.tracks[0].clips[2] = Clip::new(a, 23, 30, 25);
         striarevertinfoother_dissolve(tl);
     });
-    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed on V1, V1 +1 transition"), "{trimmed}"); // STRIAREVERTINFOCLIPS (SR9731): the track named
+    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3), V1 +1 transition"), "{trimmed}"); // STRIAREVERTINFOCLIPS (SR9731): the track named; STRIAREVERTINFOCLIPSWHICH (SR9739): its count
     println!("striarevertinfoother: {deltas} / {trimmed}");
 }
 
@@ -5093,11 +5093,34 @@ fn striarevertinfoclips_tracks_named() {
             tl.tracks[t].clips[2] = Clip::new(a, 23, 30, 25);
         }
     });
-    assert!(both.ends_with(", no unsaved edits would be dropped; clips changed on V1, A1"), "{both}");
+    assert!(both.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3), A1 (1 of 3)"), "{both}"); // STRIAREVERTINFOCLIPSWHICH (SR9739): each count
     let audio = striarevertinfoother_note("revertinfoclipsaudio", |_| {}, |tl| {
         let a = tl.tracks[1].clips[2].src;
         tl.tracks[1].clips[2] = Clip::new(a, 23, 30, 25);
     });
-    assert!(audio.ends_with(", no unsaved edits would be dropped; clips changed on A1"), "{audio}");
+    assert!(audio.ends_with(", no unsaved edits would be dropped; clips changed on A1 (1 of 3)"), "{audio}"); // STRIAREVERTINFOCLIPSWHICH (SR9739): its count
     println!("striarevertinfoclips: {both} / {audio}");
+}
+
+// ---- STRIAREVERTINFOCLIPSWHICH (LEDGER SR9739): revert info counts the differing clips per track (named tail block) ----
+
+/// Each named track says how many of its clips differ, any field counting: V1 clip 2 trimmed, A1 clip 0 regained (a
+/// gain-only change) and clip 2 trimmed: `V1 (1 of 3), A1 (2 of 3)`; every A1 clip regained: `A1 (3 of 3)`.
+#[test]
+fn striarevertinfoclipswhich_counted() {
+    let two = striarevertinfoother_note("revertinfoclipswhichtwo", |_| {}, |tl| {
+        for t in 0..2 {
+            let a = tl.tracks[t].clips[2].src;
+            tl.tracks[t].clips[2] = Clip::new(a, 23, 30, 25);
+        }
+        tl.tracks[1].clips[0] = tl.tracks[1].clips[0].gained(-600);
+    });
+    assert!(two.ends_with(", no unsaved edits would be dropped; clips changed on V1 (1 of 3), A1 (2 of 3)"), "{two}");
+    let all = striarevertinfoother_note("revertinfoclipswhichall", |_| {}, |tl| {
+        for c in tl.tracks[1].clips.iter_mut() {
+            *c = c.gained(-600);
+        }
+    });
+    assert!(all.ends_with(", no unsaved edits would be dropped; clips changed on A1 (3 of 3)"), "{all}");
+    println!("striarevertinfoclipswhich: {two} / {all}");
 }
