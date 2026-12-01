@@ -380,8 +380,8 @@ fn nle5drangesave_the_editors_mark_words_commit_and_write() {
     assert_eq!(st.verb("mark out"), Some(Ok(())));
     assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), Some(15)), 2));
     assert_eq!(edl::write(&st.timeline, "CUT ONE").unwrap(), nle5drangesave_at("* UNA MARK 5 15"));
-    assert_eq!(st.verb("mark out"), Some(Ok(())), "the same marks again");
-    assert_eq!(st.undo_depth(), 2, "commit nothing");
+    assert_eq!(st.verb("mark out"), Some(Ok(())), "STRIAMARKWORDTOGGLE (SR9807): the word at its mark clears it"); assert_eq!(st.timeline.marks, (Some(5), None)); assert!(st.undo());
+    assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), Some(15)), 2), "undo puts the out mark back");
     st.seek(2);
     assert_eq!(st.verb("mark out"), Some(Err(EditError::Marks)));
     assert_eq!(st.timeline.marks, (Some(5), Some(15)), "a refused mark leaves the marks");

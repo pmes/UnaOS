@@ -673,7 +673,7 @@ impl Face {
                 self.rate = 1; self.around = None; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.mark_toggle_word(act).unwrap_or_else(|| self.state.verb(act).unwrap_or(Err(EditError::NoClip))), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek; STRIAMARKKEYSTOGGLE (SR9163): I / O at their mark clear it (editor.rs tail)
+            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek; STRIAMARKKEYSTOGGLE (SR9163): I / O at their mark clear it (through the editor's word since SR9807, editor.rs tail); STRIAMARKKEYUNDONAME (SR9840): one road, so the key clear's undo step is named (file tail)
             "cancel" => return self.find_cancel() | (self.drag.take().is_some() || self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize()), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export; STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail); STRIAFINDNEXT (SR9225): Escape always clears the stored find text (file tail)
             _ => return false,
         };
@@ -12747,7 +12747,7 @@ impl Face {
     /// The face's `in` / `out` while a source is loaded: timeline_core's `mark in` / `mark out` (the loaded source's mark
     /// at the source playhead); a refusal is `last_error` `"<word>: <error>"`. `None` with nothing loaded.
     fn source_in_out(&mut self, v: &str) -> Option<bool> {
-        self.state.source.as_ref()?; if self.source_mark_toggle(v) { return Some(true); } // STRIASOURCEMARKS (SR9145): the same tick again clears that source mark (file tail)
+        self.state.source.as_ref()?; // STRIASOURCEMARKS (SR9145): the same tick again clears that source mark; STRIAMARKWORDTOGGLE (SR9807): through the editor's own mark word (timeline_core editor.rs tail)
         let w = if v == "in" { "mark in" } else { "mark out" };
         if let Some(Err(e)) = self.state.verb(w) {
             self.last_error = Some(format!("{v}: {e}"));
@@ -13134,22 +13134,13 @@ mod striasourcescrubmore_tests {
 }
 // ---- STRIASOURCEMARKS (LEDGER SR9145): the face's in / out toggle the source marks; a load starts its play memory fresh (named tail block) ----
 // With a source loaded the face's `in` / `out` ([`Face::source_in_out`]) pressed again at the source tick its mark already
-// sits on clear that source mark, as they toggle the timeline's marks unloaded ([`Face::source_mark_toggle`]; session
+// sits on clear that source mark, as they toggle the timeline's marks unloaded (the editor's `mark in` / `mark out`, SR9807; session
 // state: no commit, no undo step, no dirty). Every successful load on the face's two load roads (a `source` word through
 // [`Face::verb`], the bin's Shift release [`Face::bin_load`]) starts the source playhead's play memory fresh
 // ([`Face::forget_source_play`]), so a reload of the same reel at the tick last shown plays that tick (no skip, meters
 // reset). A refused load and `unload` keep the memory. The kernel Player never loads a source: unchanged.
 
 impl Face {
-    /// The face's `in` / `out` while a source is loaded, at the source tick that edge's mark already sits on: that mark
-    /// cleared, true. False otherwise (nothing loaded, or the mark elsewhere: the set road).
-    fn source_mark_toggle(&mut self, v: &str) -> bool {
-        let Some(m) = self.state.source.as_mut() else { return false };
-        let at = m.at;
-        let Some(marks) = timeline_core::editor::mark_toggle(m.marks, if v == "in" { Edge::In } else { Edge::Out }, at) else { return false }; // STRIAMARKKEYSTOGGLE (SR9163): the one mark toggle rule (editor.rs tail)
-        self.state.keep_source_marks(marks); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (timeline_core editor.rs tail)
-        true
-    }
     /// The source playhead's play memory forgotten: the next source play starts fresh (its reel stamped by `swap_reel`).
     fn forget_source_play(&mut self) {
         self.play.source_mem = PlayMemory::default();
@@ -13467,8 +13458,8 @@ impl Face {
 // ---- STRIAMARKKEYSTOGGLE (LEDGER SR9163): keys I / O go through the one mark toggle (named tail block) ----
 // The keys `I` / `O` try timeline_core's `EditorState::mark_toggle_word` before the editor's set road, so pressed again at
 // the tick their mark sits on they clear it: the timeline's (one commit) or, with a source loaded, the source's (session
-// state). The face's `in` / `out` toggles ([`Face::mark_verb`], [`Face::source_mark_toggle`]) read the same pure
-// `timeline_core::editor::mark_toggle`. The editor's `mark in` / `mark out` words still set (owed NLE-MARK-WORD-TOGGLE).
+// state). The face's `in` / `out` toggles ([`Face::mark_verb`], and through the editor's word [`Face::source_in_out`]) read the same pure
+// `timeline_core::editor::mark_toggle`. The editor's `mark in` / `mark out` words toggle through it too (STRIAMARKWORDTOGGLE SR9807).
 
 #[cfg(test)]
 mod striamarkkeystoggle_tests {
@@ -20110,5 +20101,114 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIAMARKWORDTOGGLE (LEDGER SR9807): the typed mark words toggle through the editor's one toggle (named tail block) ----
+// NLE-MARK-WORD-TOGGLE. The typed / `--do` words `mark in` / `mark out` fall through [`Face::verb`] to timeline_core's
+// `EditorState::verb`, whose mark words now try `mark_toggle_word` first, so they clear a mark at its tick as the keys do.
+// [`Face::source_in_out`] keeps no toggle of its own: its `mark in` / `mark out` call toggles the loaded source's mark.
+
+#[cfg(test)]
+mod striamarkwordtoggle_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// The typed `mark in` again at its tick clears the timeline's in mark; a refused out keeps its text.
+    #[test]
+    fn striamarkwordtoggle_typed_words_toggle_the_timeline_mark() {
+        let mut f = plain();
+        f.state.seek(5);
+        assert!(f.verb("mark in"));
+        assert_eq!(f.marks(), (Some(5), None));
+        assert!(f.verb("mark in"));
+        assert_eq!((f.marks(), f.state.undo_depth(), f.last_error.take()), ((None, None), 2, None), "mark in again at 5 clears in");
+        assert!(f.verb("mark in"));
+        f.state.seek(2);
+        assert!(f.verb("mark out"));
+        assert_eq!(f.last_error.take().as_deref(), Some("mark out: the in mark is not before the out mark"));
+        assert_eq!(f.marks(), (Some(5), None));
+    }
+
+    /// With B loaded the face's `in` again at the source tick clears B's in mark through the editor's word; no commit.
+    #[test]
+    fn striamarkwordtoggle_face_in_toggles_the_source_mark() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next"));
+        assert!(f.verb("in"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)));
+        assert!(f.verb("in"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "in again at 1 clears B's in");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
+    }
+}
+// ---- STRIAMARKKEYUNDONAME (LEDGER SR9840): the keys I / O clear through THE verb, named (named tail block) ----
+// NLE-MARK-KEY-UNDO-NAME. The keys `I` / `O` (`mark in` / `mark out`) call timeline_core's `EditorState::verb` alone: since
+// SR9807 its `marks_verb` tries `mark_toggle_word` first, so a key at its timeline mark clears it in the same one commit,
+// now named by the word (it read `(unnamed)` when the key tried the toggle outside `verb`). A loaded source's clear is
+// session state (no commit) and the set road is unchanged.
+
+#[cfg(test)]
+mod striamarkkeyundoname_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn text(f: &mut Face, k: &str) {
+        assert!(f.on(&SMessage::BrowserText(k.into())), "{k}");
+    }
+
+    /// `I` / `O` again at their timeline mark clear it in one commit named `mark in` / `mark out`; undo puts it back.
+    #[test]
+    fn striamarkkeyundoname_key_clear_is_named() {
+        let mut f = plain();
+        f.state.seek(5);
+        text(&mut f, "I");
+        text(&mut f, "I");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 2), "I again at 5 clears in");
+        assert_eq!(f.state.history(2), vec![(2, Some("mark in")), (1, Some("mark in"))]);
+        f.state.seek(15);
+        text(&mut f, "O");
+        text(&mut f, "O");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 4), "O again at 15 clears out");
+        assert_eq!(f.state.history(1), vec![(4, Some("mark out"))]);
+        assert!(f.on(&SMessage::BrowserKey("Ctrl+z".into())));
+        assert_eq!(f.marks(), (None, Some(15)), "undo restores the cleared out mark");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    }
+
+    /// The key road and the typed word leave the same marks, undo depth, history and dirty.
+    #[test]
+    fn striamarkkeyundoname_key_and_word_clear_alike() {
+        let (mut k, mut w) = (plain(), plain());
+        k.state.seek(5);
+        w.state.seek(5);
+        text(&mut k, "I");
+        text(&mut k, "I");
+        assert!(w.verb("mark in") && w.verb("mark in"));
+        assert_eq!((k.marks(), k.state.undo_depth(), k.dirty()), (w.marks(), w.state.undo_depth(), w.dirty()));
+        assert_eq!(k.state.history(2), w.state.history(2));
+        assert!(k.last_error.is_none() && w.last_error.is_none());
+    }
+
+    /// With B loaded, `I` again at the source tick clears B's in mark: no commit, no undo step, no history entry.
+    #[test]
+    fn striamarkkeyundoname_source_key_clear_makes_no_commit() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next"));
+        text(&mut f, "I");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)));
+        text(&mut f, "I");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "I again at 1 clears B's in");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 0));
+        assert!(f.state.history(1).is_empty());
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
     }
 }
