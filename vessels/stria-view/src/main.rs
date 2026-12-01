@@ -10241,3 +10241,52 @@ mod striaspliteverytcwitness_tests {
         assert_eq!(face.state.undo_depth(), depth);
     }
 }
+
+// ---- STRIAMARKBETWEENWIT (LEDGER SR10134): `--do mark-markers` through the witness (named tail block) ----
+#[cfg(test)]
+mod striamarkbetweenwit_tests {
+    use super::*;
+
+    /// `--do ruler:5,mark,ruler:20,mark` lays M1 at 5 and M2 at 20 on `synth_fixture` (25 fps, end 35); then
+    /// `ruler:12,mark-markers` (the VERBS arm of `token`, a plain seek and the word) sets the export marks 5 .. 20 in ONE
+    /// undo step, and the witness line carries `"range":[5,20]` and the note; `ruler:25,mark-markers` has no next marker:
+    /// 20 .. 35 (the programme end, 00:00:01:10); the word again at 25 changes nothing and adds no step. Hand-worked.
+    #[test]
+    fn striamarkbetweenwit_do_mark_markers_sets_range_and_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "ruler:5,mark,ruler:20,mark");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(markers_json(&face), r#","markers":[{"t":5,"name":"M1"},{"t":20,"name":"M2"}]"#);
+        assert_eq!(range_json(&face), "");
+        let depth = face.state.undo_depth();
+        let errors = drive(&mut face, "ruler:12,mark-markers");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(range_json(&face), r#","range":[5,20]"#);
+        assert_eq!(note_json(&face), r#","note":"mark-markers: 00:00:00:05 .. 00:00:00:20""#);
+        assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+        assert!(face.dirty(), "the marks are the document's");
+        let errors = drive(&mut face, "ruler:25,mark-markers");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(range_json(&face), r#","range":[20,35]"#);
+        assert_eq!(note_json(&face), r#","note":"mark-markers: 00:00:00:20 .. 00:00:01:10""#, "no next marker: the programme end");
+        assert_eq!(face.state.undo_depth(), depth + 2);
+        let errors = drive(&mut face, "mark-markers");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(range_json(&face), r#","range":[20,35]"#);
+        assert_eq!(face.state.undo_depth(), depth + 2, "unchanged marks: no step");
+        println!("striamarkbetweenwit: 12 -> [5,20], 25 -> [20,35], again -> no step");
+    }
+
+    /// `--do ruler:12,mark-markers` with no marker on the timeline: the witness's errors carry the face's refusal, no
+    /// range, no undo step.
+    #[test]
+    fn striamarkbetweenwit_do_mark_markers_refused_without_markers() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let depth = face.state.undo_depth();
+        assert_eq!(drive(&mut face, "ruler:12,mark-markers"), vec![String::from("mark-markers: no marker on the timeline")]);
+        assert_eq!(range_json(&face), "");
+        assert_eq!(face.state.undo_depth(), depth, "a refusal is not an undo step");
+    }
+}
