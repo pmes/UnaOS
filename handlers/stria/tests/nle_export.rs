@@ -634,16 +634,39 @@ fn nlerawexport_y4m_header_768x512_and_fps_reduced() {
     assert!(next[0].data.starts_with(b"FRAME\n") && next[0].data.len() == 6 + per, "the header once");
 }
 
+// NLE5-RAW-SIZE-SCALE (SR10139): a second size is letterboxed into the latched size, not refused. Hand-worked: an 8x4
+// frame into the 4x4 latch is yuv_core `fit(8, 4, 4, 4)`: 4*4 = 16 <= 4*8 = 32, so 4x2 at y 1; rows 0 and 3 are the
+// FIELD bars [0, 0, 0, 255], rows 1-2 the picture (white). Planes 4*4*3/2 = 24 bytes.
 #[test]
-fn nlerawexport_second_size_refused_by_name() {
-    use stria::nle_export::{ExportError, I420Raw, VideoEncoder, Y4m};
-    let encs: [Box<dyn VideoEncoder>; 2] = [Box::new(I420Raw::default()), Box::new(Y4m::new(25, 1))];
-    for mut enc in encs {
-        enc.encode(4, 4, &[0u8; 64]).unwrap();
-        let e = enc.encode(6, 6, &[0u8; 144]).unwrap_err();
-        assert!(matches!(e, ExportError::H264(h264enc_core::Error::FrameSize)), "{e}");
-        assert!(e.to_string().contains("frame does not match"), "{e}");
+fn nlerawexport_second_size_letterboxed() {
+    use stria::nle_export::{I420Raw, VideoEncoder, Y4m};
+    let white4 = [255u8; 4 * 4 * 4];
+    let white8 = [255u8; 8 * 4 * 4];
+    let mut want = Vec::new();
+    for row in 0..4 {
+        let px: [u8; 4] = if row == 0 || row == 3 { [0, 0, 0, 255] } else { [255; 4] };
+        for _ in 0..4 {
+            want.extend_from_slice(&px);
+        }
     }
+    let f = I420::from_rgba(4, 4, &want).unwrap();
+    let planes = [f.y, f.u, f.v].concat();
+    assert_eq!(planes.len(), 24, "4*4*3/2");
+    let raw = I420Raw::default();
+    let size = raw.size();
+    let y4m = Y4m::new(25, 1);
+    let y4m_size = y4m.size();
+    let encs: [(&str, Box<dyn VideoEncoder>); 2] = [("i420", Box::new(raw)), ("y4m", Box::new(y4m))];
+    for (name, mut enc) in encs {
+        enc.encode(4, 4, &white4).unwrap();
+        let next = enc.encode(8, 4, &white8).unwrap();
+        assert_eq!(next.len(), 1, "{name}: one unit");
+        let body: &[u8] = if name == "y4m" { next[0].data.strip_prefix(b"FRAME\n").expect("the FRAME marker") } else { &next[0].data };
+        assert!(body == planes, "{name}: the 8x4 frame letterboxed into 4x4, bars rows 0 and 3");
+        assert_eq!(enc.coded_size(8, 4), (4, 4), "{name}: the sidecar states the latch");
+    }
+    assert_eq!(size.get(), Some((4, 4)), "i420: the latch holds");
+    assert_eq!(y4m_size.get(), Some((4, 4)), "y4m: the latch holds");
 }
 
 // ---- NLE5DCLITABLE (LEDGER SR718): the one encoder table against tools/nle's old match (named tail block) ----

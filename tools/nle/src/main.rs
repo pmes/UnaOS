@@ -45,7 +45,7 @@
 //! `--png` (ADOPTPNG, LEDGER SR405) is `--video png`: the PNG sequence (`stria::nle_export::export_png`) read back per
 //! frame, `nle: frame <n> <w>x<h> <path>` on stderr per frame and `nle: export png frames=<n> sizes=<k>` last (a reel under
 //! Adopt keeps each frame's own size); the stdout JSON line is unchanged.
-//! `--video i420|y4m` (NLERAWEXPORT, LEDGER SR689) writes `video.i420` (raw planar 4:2:0) or `video.y4m` (YUV4MPEG2) + `video.json` over h264enc_core's ONE converter (`planar_export`, file tail): `nle: export <fmt> frames=<n> <w>x<h>` on stderr; a second size is refused (`frame does not match`).
+//! `--video i420|y4m` (NLERAWEXPORT, LEDGER SR689) writes `video.i420` (raw planar 4:2:0) or `video.y4m` (YUV4MPEG2) + `video.json` over h264enc_core's ONE converter (`planar_export`, file tail): `nle: export <fmt> frames=<n> <w>x<h>` on stderr; a later frame of another size (an Adopt reel) is letterboxed into the first size (NLE5-RAW-SIZE-SCALE, SR10139).
 
 use std::io::Write;
 
@@ -267,7 +267,7 @@ fn png_export(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, dir
 // ---- NLERAWEXPORT (LEDGER SR689): the raw planar arms of `export` (named tail block) ----
 /// NLERAWEXPORT (SR689): the `i420` / `y4m` arms of `export` — plumbing only: `stria::nle_export::I420Raw` / `Y4m` through
 /// `export_as`, then `nle: export <fmt> frames=<n> <w>x<h>` on stderr (the size the encoder latched); the report goes back to
-/// `export_verb`, which prints the one JSON line. A refusal (a second size: `frame does not match`) is printed, exit 1.
+/// `export_verb`, which prints the one JSON line. A refusal is printed, exit 1 (a second size is letterboxed into the first, SR10139, not refused).
 fn planar_export(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources, dir: &str, video: &str, aud: AudioOut, container: Container) -> ExportReport {
     let (enc, size): (Box<dyn VideoEncoder>, _) = if video == "y4m" {
         let e = Y4m::new(tl.tb.den as u32, tl.tb.num as u32);
