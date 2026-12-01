@@ -28768,6 +28768,7 @@ fn striamarkerpick_refusals() {
     assert_eq!(f.note.take().as_deref(), Some("marker-info: M2 at 20, 2 of 3"));
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerpick: refusals worded, the playhead kept");
+}
 // ---- STRIASELECTKIND (LEDGER SR9505): the `select-video` / `select-audio` words' note (named tail block) ----
 /// The note and what the word leaves alone (no undo step, not dirty, the timeline and playhead).
 fn striaselectkind_note(face: &mut Face, v: &str) -> Option<String> {
@@ -28815,4 +28816,63 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
+}
+// ---- STRIAGRADESLIDER (LEDGER SR9986): the armed grade slider (named tail block) ----
+
+/// `grade-slider` sits before `help`; bare it cycles off -> bright -> contrast -> sat -> off, a name sets it, a wrong
+/// form is refused by the one usage line; none of it commits, dirties or moves the playhead.
+#[test]
+fn striagradeslider_word_cycles_and_refuses() {
+    let at = VERBS.iter().position(|x| *x == "grade-slider").expect("a VERBS word");
+    let help_at = VERBS.iter().position(|x| *x == "help").expect("help");
+    assert!(at < help_at && VERBS.last() == Some(&"help"), "grade-slider before help, help last");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    for want in ["bright", "contrast", "sat", "off", "bright"] {
+        assert!(face.verb("grade-slider"));
+        assert_eq!((face.last_error.clone(), face.note.clone()), (None, Some(format!("grade-slider: {want}"))));
+    }
+    assert!(face.verb("grade-slider sat"));
+    assert_eq!(face.note.as_deref(), Some("grade-slider: sat"));
+    assert!(face.verb("grade-slider off"));
+    assert_eq!(face.note.as_deref(), Some("grade-slider: off"));
+    for bad in ["grade-slider hue", "grade-slider bright sat"] {
+        assert!(face.verb(bad), "{bad}");
+        assert_eq!(face.last_error.take().as_deref(), Some(stria::nle_face::GRADE_SLIDER_USAGE), "{bad}");
+    }
+    assert!(!face.verb("grade-sliders"), "only the word itself");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.playhead), (&tl, 0, 0));
+    assert!(!face.dirty(), "a view word");
+    println!("striagradeslider: bright -> contrast -> sat -> off cycle, usage refusals, no commit");
+}
+
+/// Armed on bright, a press on the selected V1 clip's body and a half-swing right read `grade-slider: bright 500 ..`
+/// while held and commit ONE undo step on release; with the slider off the same press begins a move as before.
+#[test]
+fn striagradeslider_armed_drag_commits_once() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    let l = face.layout();
+    let (x0, x1) = (l.x_of(0), l.x_of(10));
+    let (x, y) = (((x0 + x1) / 2) as f64, l.row_y(0) as f64 + 20.0);
+    let half = timeline_core::view::pan_half(x0, x1) as f64;
+    let button = |down: bool, x: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    face.on(&button(true, x));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(stria::nle_face::DragKind::Move), "off: the body press moves");
+    face.on(&button(false, x));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(face.verb("grade-slider bright"));
+    face.on(&button(true, x));
+    assert!(face.dragging().is_none(), "armed: no timeline drag");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(x + half / 2.0, y, 0)));
+    assert_eq!(face.note.as_deref(), Some("grade-slider: bright 500 contrast 0 sat 0 .."));
+    assert_eq!(face.state.undo_depth(), 0, "nothing committed while held");
+    face.on(&button(false, x + half / 2.0));
+    assert_eq!((face.state.timeline.tracks[0].clips[0].grade.brightness, face.state.undo_depth()), (500, 1));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("grade-slider: bright 500 contrast 0 sat 0")));
+    assert_eq!(face.state.timeline.tracks[0].clips[0].at, 0, "the clip did not move");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striagradeslider: off -> move; armed half swing -> bright 500, one undo step");
 }
