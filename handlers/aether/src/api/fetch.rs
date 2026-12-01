@@ -191,7 +191,7 @@ pub struct HttpReq {
 /// hop is re-checked: mixed content, CSP, the CORS check on the redirect, the tainted origin).
 fn client(req: &HttpReq) -> Result<gneiss_pal::api::http::blocking::Client, String> {
     gneiss_pal::api::http::blocking::ClientBuilder::new()
-        .user_agent("UnaOS Aether/0.1.0")
+        .user_agent(crate::js::window::USER_AGENT)
         // A long poll or a server-sent stream over fetch may sit idle for minutes between chunks.
         .timeout(Duration::from_millis(if req.timeout_ms > 0 { req.timeout_ms } else { 300_000 }))
         .max_redirects(0)

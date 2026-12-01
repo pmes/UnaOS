@@ -505,6 +505,7 @@ pub fn inner_text_of(el: usize) -> String {
         for c in d.children(n) {
             match d.data(c) {
                 html_core::NodeData::Text(t) => {
+                    if matches!(super::cssom::computed_value(n.0, "visibility").as_str(), "hidden" | "collapse") { continue; } // AETHERAUDITJSSMALLFIXES (SR1263): invisible text is not rendered text
                     if pre {
                         out.push((t.clone(), 0));
                     } else {
@@ -529,7 +530,7 @@ pub fn inner_text_of(el: usize) -> String {
                 }
                 html_core::NodeData::Element(e) => {
                     let tag = e.local.as_str();
-                    if matches!(tag, "script" | "style" | "head" | "template" | "noscript" | "title") || e.attr("hidden").is_some() {
+                    if matches!(tag, "script" | "style" | "head" | "template" | "noscript" | "title") || e.attr("hidden").is_some() || (super::cssom::computed_value(c.0, "display") == "none" && super::cssom::computed_value(n.0, "display") != "none") { // AETHERAUDITJSSMALLFIXES (SR1263): the root of a display:none subtree is not rendered (a not-rendered walk root keeps the markup walk)
                         continue;
                     }
                     if tag == "br" {
@@ -554,7 +555,7 @@ pub fn inner_text_of(el: usize) -> String {
             }
         }
     }
-    with_doc(|d| {
+    let _ = super::cssom::computed_value(el, "display"); with_doc(|d| { // AETHERAUDITJSSMALLFIXES (SR1263): the style flush runs here, outside the arena borrow (computed_value flushes nothing for a disconnected element); the walk's reads hit it
         let mut items: Vec<(String, u8)> = Vec::new();
         walk(d, NodeId(el), &mut items, false);
         // Collapse: spaces at line starts/ends removed, required line breaks merged (max wins).

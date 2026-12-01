@@ -46,7 +46,7 @@ fn host_key(url: &str) -> String {
 fn run(url: String, protocols: Vec<String>, origin: String, p: Poster, cmds: Receiver<Cmd>) {
     let cfg = ws::Config {
         protocols,
-        headers: vec![("Origin".into(), origin), ("User-Agent".into(), "UnaOS Aether/0.1.0".into())],
+        headers: vec![("Origin".into(), origin), ("User-Agent".into(), crate::js::window::USER_AGENT.into())],
         connect_timeout: Duration::from_secs(15),
         cookies: Some(crate::net::cookie_jar()),
         // Set-Cookie from the handshake is applied on the page's event loop with the `open` task.
