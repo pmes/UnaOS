@@ -20840,15 +20840,9 @@ impl Face {
 // SR980 owed NLE-FACE-NOTE-USERS: success lines that rode `last_error` (the road `serve` warns on and the witness lists under
 // errors). `track-up` / `track-down` (SR922), the marker words (SR835 / SR895) and `frame` (SR830) now write their success
 // line, its text unchanged, through SR9243's one writer `set_note` with `last_error` cleared; a refusal stays on `last_error`.
-// FOLD NOTE: the fn below is SR9880 / SR9893's `track_gain_note`, same name, signature and body, written here because those
-// branches are not ancestors of this cut; the fold keeps ONE copy.
-impl Face {
-    /// STRIATRACKGAINMSG (SR9880): the success line of a track or clip gain word, built by its caller, on the note.
-    fn track_gain_note(&mut self, line: Option<String>) {
-        self.last_error = None;
-        self.set_note(line);
-    }
-}
+// FOLD NOTE: this block carried SR9880 / SR9893's `track_gain_note`, same name, signature and body, written here because those
+// branches were not ancestors of its cut; the fold keeps ONE copy: fold3 round three (SR10077) kept SR9880's own, in the
+// STRIATRACKGAINMSG block, and took this one out.
 
 // ---- STRIAFACENOTEJOBS (LEDGER SR10033): job success and progress lines on the face note (named tail block) ----
 // SR9938 owed NLE-FACE-NOTE-JOBS: the loudness, normalize and proxy jobs put their start, progress and success lines in
