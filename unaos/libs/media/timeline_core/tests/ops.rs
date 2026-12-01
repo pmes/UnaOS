@@ -807,3 +807,19 @@ fn striagapclosesync_verb_one_undo_step() {
     assert_eq!((st.timeline.clone(), st.undo_depth()), (tl, 0));
     println!("striagapclosesync: gap-close-sync one undo step, undo restores");
 }
+
+// ---- STRIATRACKEND (LEDGER SR9695): the end of one track (named tail block) ----
+
+/// V1 (A@0, B@15, C@25..35) ends at 35, the clipless A1 and a track past the last read 0, V1's end is the timeline's;
+/// an empty track added leaves `common_gaps` as it was (skipped).
+#[test]
+fn striatrackend_track_end() {
+    let (tl, _, _, _) = striagapwords_tl();
+    assert_eq!((tl.track_end(0), tl.track_end(1), tl.track_end(9)), (35, 0, 0));
+    assert_eq!(tl.track_end(0), tl.end());
+    let before = tl.common_gaps();
+    let mut more = tl.clone();
+    more.add_track(Kind::Audio);
+    assert_eq!((more.track_end(2), more.common_gaps()), (0, before));
+    println!("striatrackend: V1 ends at 35, A1 and track 9 at 0, common_gaps unchanged by an empty track");
+}

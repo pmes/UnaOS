@@ -1899,7 +1899,7 @@ impl Timeline {
     pub fn common_gaps(&self) -> Vec<(i64, i64)> {
         let mut common: Option<Vec<(i64, i64)>> = None;
         for t in 0..self.tracks.len() {
-            let Some(end) = self.tracks[t].clips.iter().map(|c| c.end()).max() else { continue };
+            let Some(end) = (!self.tracks[t].clips.is_empty()).then(|| self.track_end(t)) else { continue };
             let mut empty = self.track_gaps(t);
             empty.push((end, i64::MAX));
             common = Some(match common {
@@ -1936,5 +1936,16 @@ impl Timeline {
         }
         self.pairs_kept(&tl)?;
         Ok(tl)
+    }
+}
+
+// ---- STRIATRACKEND (LEDGER SR9695): the end of one track (named tail block) ----
+// A track's END is the first tick after its last clip (the largest clip end on it), 0 for a track with no clip or no such
+// track. The one per-track end: `common_gaps` (a track with no clip still skipped there) and the face's `gap-info total`
+// both read it.
+impl Timeline {
+    /// STRIATRACKEND: the first tick after the last clip on `track`; 0 for a track with no clip or no such track.
+    pub fn track_end(&self, track: usize) -> i64 {
+        self.tracks.get(track).map_or(0, |t| t.clips.iter().map(|c| c.end()).max().unwrap_or(0))
     }
 }

@@ -3716,7 +3716,7 @@ impl Face {
 // `gap-info total all: 3 gaps on 2 tracks, 00:00:01:02` (tracks holding a gap; no whole, a sum across tracks can pass
 // the timeline's end). No gap: `gap-info total: no gap on V1` / `gap-info total all: no gap`; no tracks: refused
 // `gap-info total all: no such track`. A view word: no commit, no undo step, not dirty, the playhead and selection
-// untouched. Owed: NLE-TRACK-END (a core `Timeline::track_end` this fn and `Timeline::common_gaps` both call).
+// untouched. NLE-TRACK-END built by SR9695 (`Timeline::track_end`, which `Timeline::common_gaps` also reads).
 
 impl Face {
     /// STRIAGAPINFOTOTAL: `gap-info total [<label>|all]` (`rest`): the gap count and summed length of the read track
@@ -3753,7 +3753,7 @@ impl Face {
                 } else {
                     let n = gaps.len();
                     let sum = gaps.iter().map(|(a, b)| b - a).sum::<i64>();
-                    let end = tl.tracks[t].clips.iter().map(|c| c.end()).max().unwrap_or(0);
+                    let end = tl.track_end(t);
                     format!("gap-info total: {label} {n} gap{}, {} of {}", s(n), gaps_len(tl, sum), gaps_len(tl, end))
                 };
                 self.last_error = None;
