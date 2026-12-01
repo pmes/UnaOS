@@ -35734,3 +35734,44 @@ fn strianormalizerateone_kept_window_is_played_src() {
     }
     println!("strianormalizerateone: kept clips at 2x, 0.5x, 1.5x and reversed 2x read the window 0..3");
 }
+
+// ---- STRIABINRANGECLAMPMOVE (LEDGER SR10174): a range move past the strip ends asks no repaint (named tail block) ----
+// SR10150's `Face::bin_bar` returns the bar as painted: x clamped to `view::bin_strip`, a bar of no width none. A move that
+// leaves the painted bar as it was returns false. Written, not run; hand-worked on a 320 px bin canvas, strip (20, 316):
+// press x 100 on live row B; 330 -> 100..316 (true); 340, 316 -> 100..316 (false); 300 -> 100..300 (true); 10 -> 20..100
+// (true); 5, 20 -> 20..100 (false); release at 5 lays the range (span 95). Press x 10 on the swatch (`bin_hit` takes any
+// x in 0..w), move 15: span 5 but both ends clamp to 20, no bar (false); release at 15 is the click (the range is empty).
+
+#[test]
+fn striabinrangeclampmove_move_past_strip_asks_no_repaint() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.deselect();
+    face.state.seek(15);
+    let y = timeline_core::view::bin_point(1).1;
+    assert_eq!(timeline_core::view::bin_strip(face.bin().unwrap().canvas.0), (20, 316), "hand-worked strip");
+    let rest = face.paint_role(stria::nle_face::Role::Bin);
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 100.0, y, mods: 0, surface: 2 });
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(330.0, y, 2)), "past the right end: the bar shows, 100..316");
+    let p = face.paint_role(stria::nle_face::Role::Bin);
+    assert!(p != rest, "the bar paints");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(340.0, y, 2)), "further right: the same painted bar");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(316.0, y, 2)), "on the end: the same painted bar");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == p, "the pixels equal the first bar");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(300.0, y, 2)), "inside the strip: the bar shrinks");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) != p, "a shorter bar");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(10.0, y, 2)), "past the left end: the bar is 20..100");
+    let p2 = face.paint_role(stria::nle_face::Role::Bin);
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(5.0, y, 2)), "further left: the same painted bar");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(20.0, y, 2)), "on the left end: the same painted bar");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == p2, "the pixels equal the left bar");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 5.0, y, mods: 0, surface: 2 }), "the release lays the range");
+    assert_eq!(face.state.undo_depth(), 1, "one lay");
+    let q = face.paint_role(stria::nle_face::Role::Bin);
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 10.0, y, mods: 0, surface: 2 });
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(15.0, y, 2)), "span 5 on the swatch: clamped to no width, no bar");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == q, "no bar paints");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 15.0, y, mods: 0, surface: 2 }), "the release is the click");
+    assert_eq!(face.state.undo_depth(), 2, "the click's one lay");
+    println!("striabinrangeclampmove: moves past the strip ends that leave the painted bar ask no repaint; a no-width bar is none");
+}
