@@ -1208,6 +1208,7 @@ fn restyle_plan(
             // AETHERTOP (SR146): the top layer changes without a recorded DOM change (a popover shown, a modal
             // dialog opened, the fullscreen element set): its generation says whether anything could have flipped.
             S::PopoverOpen | S::Modal | S::Fullscreen if prev.toplayer_gen != crate::js::toplayer::generation() => return None,
+            S::Indeterminate => changes.iter().filter(|(v, _)| in_span(*v)).filter_map(|(_, c)| match c { Change::Attribute { el, name, .. } if name == "checked" || name == "indeterminate" => Some(NodeId(*el)), _ => None }).collect(), // AETHERSELECTCONTROLSTATES (SR1280): `dom::El::state` answers it from the live flag / radio group: the boxes whose checkedness or flag changed
             // Every other host-driven state is `dom::El::state`'s `html_state` fallback, which answers false for
             // it whatever the document does: nothing can flip it.
             _ => Vec::new(),

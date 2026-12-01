@@ -729,7 +729,7 @@ fn indeterminate_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn indeterminate_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let b = vm.to_boolean(&arg(vm, ctx, 0));
-    set_indeterminate(el, b);
+    set_indeterminate(el, b); super::html::note_form_state(el, "indeterminate"); // AETHERSELECTCONTROLSTATES (SR1280): `:indeterminate` restyles
     Ok(Value::Undefined)
 }
 
@@ -2771,6 +2771,14 @@ fn interactive_validation(vm: &mut Vm, form: usize) -> bool {
         super::html::focus_update(vm, Some(f));
     }
     ok
+}
+
+// ---- AETHERSELECTCONTROLSTATES (LEDGER SR1280): the indeterminate flag's reader for `:indeterminate` (named tail block) ----
+
+/// AETHERSELECTCONTROLSTATES (SR1280): the checkbox's `indeterminate` IDL flag, read by aether's `:indeterminate` (dom/select.rs);
+/// false while the store is borrowed (a cascade never waits on it).
+pub fn is_indeterminate(el: usize) -> bool {
+    INDETERMINATE.with(|s| s.try_borrow().is_ok_and(|s| s.contains(&el)))
 }
 
 // ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): the validity pseudo-classes read the ONE validity computation (named tail block) ----
