@@ -4935,7 +4935,7 @@ impl Layout {
         if self.left == 0 || x < 0.0 || x >= self.left as f64 || y < self.tracks_y as f64 || y >= self.h as f64 {
             return None;
         }
-        let row = ((y - self.tracks_y as f64) / self.row_h as f64) as usize;
+        let row = self.row0 + ((y - self.tracks_y as f64) / self.row_h as f64) as usize; // STRIATRACKHEIGHTWHEEL (SR9920): the first shown row is under tracks_y, as in `hit` (file tail)
         (row < self.rows).then_some(row)
     }
 }
@@ -11012,5 +11012,43 @@ mod striathumbsrate_tests {
         }
         assert_eq!(order, alloc::vec![(SourceId(0), 0), (SourceId(0), 12), (SourceId(0), 24), (SourceId(0), 49)], "the head, the rated middles, the tail");
         std::println!("striathumbsrate: 2x keys {order:?}");
+    }
+}
+// ---- STRIATRACKHEIGHTWHEEL (LEDGER SR9920): the header hit on a scrolled band names the track (named tail block) ----
+// [`Layout::header_at`] counted rows from `tracks_y` without SR9356's first-row offset, so on a scrolled band a press on the
+// first shown header named row 0 (the shown index), not the track painted there. It now adds `row0` back as `hit` does;
+// at offset 0 (every face default, `Layout::of`, the kernel band) the number is the old one. The Stria face's wheel over the
+// header column reads it as its place test (handlers/stria nle_face.rs `Face::rows_wheel`).
+
+#[cfg(test)]
+mod striatrackheightwheel_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    fn two_tracks() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(crate::Kind::Video);
+        tl.add_track(crate::Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        EditorState::new(tl)
+    }
+
+    /// Tracks 320x56 at 64 px with the header column shows one row: at offset 0 the first shown header is track 0; at
+    /// offset 1 the same pixel names track 1, the track `hit` finds right of the column.
+    #[test]
+    fn striatrackheightwheel_header_at_reads_row0() {
+        let st = two_tracks();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_headers(true, &st).with_rows(Role::Tracks, 64);
+        assert_eq!((l.left, l.row0_max()), (HEADER_W, 1));
+        let y = l.tracks_y as f64 + 2.0;
+        assert_eq!(l.header_at(5.0, y), Some(0));
+        let s = l.with_row0(1);
+        assert_eq!(s.header_at(5.0, y), Some(1), "the first shown header is track 1");
+        assert_eq!(s.hit(&st.timeline, s.x_of(4) as f64 + 0.5, y), Hit::Clip(1, 0, 4));
+        assert_eq!(s.header_at(5.0, 4.0), None, "the ruler's corner is no header");
+        std::println!("striatrackheightwheel: header_at at row0 1 -> {:?}", s.header_at(5.0, y));
     }
 }
