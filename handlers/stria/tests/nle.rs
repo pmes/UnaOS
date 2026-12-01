@@ -28859,3 +28859,23 @@ fn striaclipreverseaudiopair_face_message() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaclipreverseaudiopair: reverse-order -> {}", EditError::SwapFade);
 }
+// ---- STRIACLIPREVERSESYNC (LEDGER SR9898): the face's reverse-order sync reverses V1 and A1 in one undo step (named tail block) ----
+
+/// The fixture (V1 and A1 hold the same clips) with a dissolve 3 on V1's cut at 10: `reverse-order sync` on V1's run of
+/// three reverses both tracks through the one dispatch, no error, one undo step; `undo` puts the timeline back.
+#[test]
+fn striaclipreversesync_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert!(face.verb("reverse-order sync"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, tl.reverse_run_sync(0, 0, 3).unwrap());
+    assert_eq!(face.state.timeline.tracks[0].clips, face.state.timeline.tracks[1].clips, "both tracks reversed");
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaclipreversesync: reverse-order sync reversed V1 and A1");
+}

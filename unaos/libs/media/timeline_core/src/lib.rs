@@ -573,7 +573,7 @@ impl core::fmt::Display for EditError {
             EditError::SameFades => "no other clip matches the primary clip's fades", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
-            EditError::SwapFade => "the edit would change an audio fade a video transition implies on a track it does not move (swap-next sync / swap-prev sync carry a mirroring audio track; reverse-order has no sync form: remove the transition with transition-none, reverse-order, then put it back with transition-all)", // STRIACLIPREVERSEAUDIOPAIR (SR9885): one text for both words
+            EditError::SwapFade => "the edit would change an audio fade a video transition implies on a track it does not move (swap-next sync / swap-prev sync / reverse-order sync carry a mirroring audio track)", // STRIACLIPREVERSEAUDIOPAIR (SR9885); STRIACLIPREVERSESYNC (SR9898): one text names the three sync forms
         })
     }
 }
@@ -6621,8 +6621,8 @@ impl Timeline {
 // run mirror by tick (`S + E - at`, fields kept). A butted pair mirrors to a butted pair, so `validate` (the mirrored
 // cut's handle) is the one gate and any refusal there refuses the word whole as `EditError::Swap`. Refused by name
 // (`reverse_pinned`, `Swap`): a transition or fade on the run edges, an inner black transition, an inner DERIVED audio
-// crossfade (owed NLE-CLIP-REVERSE-EDGE / NLE-CLIP-REVERSE-SYNC). A derived audio crossfade on another track paired
-// to a mirrored inner video transition is not followed by the op (as `swap_runs`); the word refuses it `SwapFade` (STRIACLIPREVERSEAUDIOPAIR SR9885).
+// crossfade (owed NLE-CLIP-REVERSE-EDGE; `reverse_run_sync` lifts the derived one, STRIACLIPREVERSESYNC SR9898). A derived audio crossfade on another track paired
+// to a mirrored inner video transition is not followed by the op (as `swap_runs`); the word refuses it `SwapFade` (STRIACLIPREVERSEAUDIOPAIR SR9885); `reverse-order sync` carries a mirroring audio track (SR9898).
 impl Timeline {
     /// STRIAREVERSEORDER: clips `lo..hi` of `track` reverse their order inside the span they fill (see the block).
     pub fn reverse_run(&self, track: usize, lo: usize, hi: usize) -> Result<Timeline, EditError> {
@@ -6939,15 +6939,7 @@ impl Timeline {
         if !(lo < mid && mid < hi) || hi > t.clips.len() {
             return self.swap_runs(track, lo, mid, hi);
         }
-        let mut order = self.swap_mirrors(track, lo, hi);
-        order.push((track, lo));
-        order.sort_by_key(|&(k, _)| (self.tracks[k].kind == Kind::Audio, k));
-        let mut tl = self.clone();
-        for (k, klo) in order {
-            let r = tl.swap_runs_carried(self, track, lo, hi, k, klo, klo + (mid - lo), klo + (hi - lo)); // STRIASWAPSYNCKEYS (SR9297): an audio swap judged without the transitions riding in this op (file tail)
-            tl = if k == track { r? } else { r.map_err(|_| EditError::Swap)? };
-        }
-        Ok(tl)
+        self.sync_compose(track, lo, hi, |p, k, klo| p.swap_runs(k, klo, klo + (mid - lo), klo + (hi - lo))) // STRIACLIPREVERSESYNC (SR9898): the order and the loop moved to `sync_compose`, which reverse-order sync shares (file tail)
     }
 }
 
@@ -7076,20 +7068,20 @@ impl Timeline {
 // Inside `swap_runs_sync` a carried video transition can land on a tick where a not-yet-swapped audio mirror has a cut of
 // the same sources (equal runs of one source): `crossfade_of` pairs by tick and source, so the audio swap would be pinned
 // by the very transition that rides with it (and swapping audio first is pinned by the ORIGINAL pairing in every case).
-// So an AUDIO participant's `swap_runs` runs on a probe of the working value with the participating video tracks'
+// So an AUDIO participant's run op (`swap_runs`, or `reverse_run` for STRIACLIPREVERSESYNC SR9898) runs on a probe of the working value with the participating video tracks'
 // non-black transitions strictly inside the span hidden; they are put back after (the audio swap moves no video clip) and
 // `validate` is the gate on the restored value, where the derived crossfade pairs again on the new cut. A derived pairing
 // with a NON-participating video track, an explicit record, a fade to / from silence and every outer-edge pin still pin.
 impl Timeline {
-    /// STRIASWAPSYNCKEYS: `swap_runs(k, klo, kmid, khi)` on the sync op's working value `self`; `orig` is the op's input,
+    /// STRIASWAPSYNCKEYS: `op` (participant `k`'s run op; STRIACLIPREVERSESYNC SR9898) on the sync op's working value `self`; `orig` is the op's input,
     /// `track` / `lo..hi` its selected run (see the block).
     #[allow(clippy::too_many_arguments)]
-    fn swap_runs_carried(&self, orig: &Timeline, track: usize, lo: usize, hi: usize, k: usize, klo: usize, kmid: usize, khi: usize) -> Result<Timeline, EditError> {
+    fn run_carried(&self, orig: &Timeline, track: usize, lo: usize, hi: usize, k: usize, op: impl FnOnce(&Timeline) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
         if self.tracks.get(k).is_none_or(|t| t.kind != Kind::Audio) {
-            return self.swap_runs(k, klo, kmid, khi);
+            return op(self);
         }
         let Some(run) = orig.tracks.get(track).and_then(|t| t.clips.get(lo..hi)).filter(|r| !r.is_empty()) else {
-            return self.swap_runs(k, klo, kmid, khi);
+            return op(self);
         };
         let (s, e) = (run[0].at, run[run.len() - 1].end());
         let vids: Vec<usize> = orig
@@ -7103,7 +7095,7 @@ impl Timeline {
         for &v in &vids {
             probe.tracks[v].transitions.retain(|x| x.from_black || x.to_black || x.at <= s || x.at >= e);
         }
-        let mut tl = probe.swap_runs(k, klo, kmid, khi)?;
+        let mut tl = op(&probe)?;
         for &v in &vids {
             tl.tracks[v].transitions = self.tracks[v].transitions.clone();
         }
@@ -8088,7 +8080,7 @@ impl Timeline {
 // judged by the op's own pin (`swap_pinned`, `Swap`) and its carry, so its clips are cleared in both values before the
 // walk (derivation reads only video tracks and the asked audio track's own clips). The editor's swap and reverse-order word roads ask it
 // once before `commit`; the model op `swap_runs` does not (the sync form composes it video first, so a direct caller
-// still parts the fade, SR9265 test (d)). The follow is `swap-next sync` / `swap-prev sync`.
+// still parts the fade, SR9265 test (d)). The follow is `swap-next sync` / `swap-prev sync` / `reverse-order sync` (STRIACLIPREVERSESYNC SR9898).
 impl Timeline {
     /// STRIACLIPSWAPAUDIOPAIR: `Ok` when every audio track whose clips `after` leaves as they are keeps every implied
     /// fade it has in `self`; `EditError::SwapFade` when one is lost, changed or gained (see the block).
@@ -8101,5 +8093,38 @@ impl Timeline {
             }
         }
         a.same_implied_fades(&b, 0, 0).map_err(|_| EditError::SwapFade)
+    }
+}
+// ---- STRIACLIPREVERSESYNC (LEDGER SR9898): the sync compose both run ops share, and the sync reverse (named tail block) ----
+// NLE-CLIP-REVERSE-SYNC. `sync_compose` is the swap sync form's compose MOVED out of `swap_runs_sync` (SR9279) to take the
+// participant's run op: every track whose clips mirror `lo..hi` of `track` (`swap_mirrors`, a run test) plus the track,
+// VIDEO first, on ONE working value, each through `run_carried` (SR9297's probe: an audio participant's op runs with the
+// participating video's inner non-black transitions hidden); the selected track's refusal as its bare op names it, a
+// mirror's as `EditError::Swap`. `reverse_run_sync` is `reverse_run` composed that way: the mirroring audio run reverses
+// with its picture, its derived crossfades pair again on the mirrored cuts, and `reverse_pinned`'s inner DERIVED pin does
+// not fire inside the probe (the same mechanism that lifts the swap's). A track that does not mirror is left alone; the
+// editor's word then asks `swap_keeps_fades` (`SwapFade`) as the bare form does.
+impl Timeline {
+    /// STRIACLIPREVERSESYNC: `op(probe, k, klo)` on `track` and on every track that mirrors run `lo..hi`, video first.
+    fn sync_compose(&self, track: usize, lo: usize, hi: usize, op: impl Fn(&Timeline, usize, usize) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
+        let mut order = self.swap_mirrors(track, lo, hi);
+        order.push((track, lo));
+        order.sort_by_key(|&(k, _)| (self.tracks[k].kind == Kind::Audio, k));
+        let mut tl = self.clone();
+        for (k, klo) in order {
+            let r = tl.run_carried(self, track, lo, hi, k, |p| op(p, k, klo)); // STRIASWAPSYNCKEYS (SR9297): an audio participant judged without the transitions riding in this op
+            tl = if k == track { r? } else { r.map_err(|_| EditError::Swap)? };
+        }
+        Ok(tl)
+    }
+
+    /// STRIACLIPREVERSESYNC: [`Timeline::reverse_run`] on `track` and on every track that mirrors run `lo..hi`, video first
+    /// (see the block); bad indices are the bare op's refusal.
+    pub fn reverse_run_sync(&self, track: usize, lo: usize, hi: usize) -> Result<Timeline, EditError> {
+        let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        if hi < lo + 2 || hi > t.clips.len() {
+            return self.reverse_run(track, lo, hi);
+        }
+        self.sync_compose(track, lo, hi, |p, k, klo| p.reverse_run(k, klo, klo + (hi - lo)))
     }
 }

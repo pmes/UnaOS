@@ -8836,13 +8836,13 @@ impl EditorState {
 // ---- STRIAREVERSEORDER (LEDGER SR9260): the selected run reverses its order through the one commit (named tail block) ----
 // `reverse-order` mirrors the selected run inside its span (`Timeline::reverse_run`), ONE `commit`; the set keeps its
 // indices and the primary follows its clip. Refused by name: nothing selected `EditError::NoClip`; fewer than two clips,
-// a set that is not one run on one track, a pinned edge or a mirrored cut without its handle `EditError::Swap`; an implied audio fade on a track it does not move `EditError::SwapFade`, a locked track `EditError::Locked` (STRIACLIPREVERSEAUDIOPAIR SR9885).
+// a set that is not one run on one track, a pinned edge or a mirrored cut without its handle `EditError::Swap`; an implied audio fade on a track it does not move `EditError::SwapFade`, a locked track `EditError::Locked` (STRIACLIPREVERSEAUDIOPAIR SR9885). `reverse-order sync` reverses the mirroring tracks too (`Timeline::reverse_run_sync`, STRIACLIPREVERSESYNC SR9898).
 impl EditorState {
     /// STRIAREVERSEORDER: the selected run (at least two clips, one track, consecutive) reverses its order.
-    pub fn reverse_order_selected(&mut self) -> Result<(), EditError> {
+    pub fn reverse_order_selected(&mut self) -> Result<(), EditError> { self.reverse_order_selected_by(false) } fn reverse_order_selected_by(&mut self, sync: bool) -> Result<(), EditError> { // STRIACLIPREVERSESYNC (SR9898): the body takes `sync` (the `reverse-order sync` word, file tail)
         let (t, i) = self.selection.ok_or(EditError::NoClip)?;
         let (lo, hi) = self.selected_run().ok_or(EditError::Swap)?;
-        let tl = self.timeline.reverse_run(t, lo, hi + 1)?;
+        let tl = self.reverse_run_picked(sync, t, lo, hi + 1)?; // STRIACLIPREVERSESYNC (SR9898): `reverse_run`, or `reverse_run_sync` for the sync word (file tail)
         self.timeline.swap_keeps_fades(&tl)?; // STRIACLIPREVERSEAUDIOPAIR (SR9885): an implied audio fade on a track the word does not move is refused `SwapFade`, before the commit (lib.rs STRIACLIPSWAPAUDIOPAIR tail)
         self.commit(tl)?; // STRIACLIPREVERSEAUDIOPAIR (SR9885): the lock guard's refusal is returned, the selection kept
         self.selection = Some((t, if (lo..=hi).contains(&i) { lo + hi - i } else { i }));
@@ -8850,7 +8850,7 @@ impl EditorState {
     }
     /// The reverse word of [`EditorState::verb`]; `None` for any other word.
     fn reverse_order_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        (v == "reverse-order").then(|| self.reverse_order_selected())
+        (v == "reverse-order").then(|| self.reverse_order_selected()).or_else(|| (v == "reverse-order sync").then(|| self.reverse_order_selected_by(true))) // STRIACLIPREVERSESYNC (SR9898): the sync form
     }
 }
 // ---- STRIASPLITEVERY (LEDGER SR9259): the split-every word (named tail block) ----
@@ -13485,5 +13485,15 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIACLIPREVERSESYNC (LEDGER SR9898): the sync reverse word through the one commit (named tail block) ----
+// `reverse-order sync` is `reverse-order` whose op is `Timeline::reverse_run_sync`: every other track whose clips mirror the
+// selected run reverses in the same op, ONE `commit` (one undo step); the `swap_keeps_fades` ask, the lock refusal and the
+// selection follow are `reverse_order_selected_by`'s, shared with the bare word.
+impl EditorState {
+    /// STRIACLIPREVERSESYNC: the reverse op the words pick: the bare `reverse_run`, or `reverse_run_sync` when `sync`.
+    fn reverse_run_picked(&self, sync: bool, t: usize, lo: usize, hi: usize) -> Result<Timeline, EditError> {
+        if sync { self.timeline.reverse_run_sync(t, lo, hi) } else { self.timeline.reverse_run(t, lo, hi) }
     }
 }
