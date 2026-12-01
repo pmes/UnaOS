@@ -661,15 +661,7 @@ fn the_end(engine: &mut Engine, was_frozen: bool) {
             break;
         }
     }
-    let vm = &mut engine.vm;
-    page(|p| p.ready_state = "complete");
-    super::timeline::nav_mark(vm, "domComplete");
-    super::events::fire_simple(vm, TargetKey::Node(doc), "readystatechange", false, false);
-    super::checkpoint(vm);
-    super::timeline::nav_mark(vm, "loadEventStart");
-    super::events::fire_simple(vm, TargetKey::Window, "load", false, false);
-    super::checkpoint(vm);
-    super::timeline::nav_mark(vm, "loadEventEnd");
+    window_load_tail(&mut engine.vm, false); // AETHERWINDOWLOADWAITSIMAGES (SR1223): the load tail, owed while an eager img of the document is in flight (the live tick fires it)
     crate::event_loop::boot_drain(engine);
     if !was_frozen {
         crate::event_loop::thaw_clock();
@@ -863,3 +855,36 @@ fn reparse_opened(vm: &mut Vm, doc: usize) {
 
 // ---- AETHERJSREALMSTORESREST (LEDGER SR1214): the parser and the script records follow the engine running script (named tail block) ----
 pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&PARSER, &mut r.parser); super::swap_ref(&SCRIPTS, &mut r.scripts); super::swap_ref(&OPENED, &mut r.opened); super::swap_cell(&EXTERNAL_ASYNC_RUNNING, &mut r.external_async_running); super::swap_cell(&PARSED_UPTO, &mut r.parsed_upto); }
+
+// ---- AETHERWINDOWLOADWAITSIMAGES (LEDGER SR1223): the window's load waits for the document's eager images in flight (named tail block) ----
+
+/// AETHERWINDOWLOADWAITSIMAGES (SR1223): HTML §13.2.7 "the end", its load tail (readiness "complete", `readystatechange`,
+/// the window's `load`, the Navigation Timing marks), run by `the_end` and, while the readiness still reads "interactive",
+/// by each live tick (`AetherEngine::tick`, after its script turn). It waits while an eager (`loading` != lazy) img of the
+/// main document has its selected source in flight on the off-thread road (`images::pending`, the in-flight set): the
+/// road's settle (`images::take_lazy_loaded`) queues the img's `load` / `error` a tick earlier, so the window's `load`
+/// follows them; a lazy, broken, stored or data: img never waits. `force` (the settle road's end, `event_loop::settle`)
+/// fires an owed load whatever is still in flight, so a driver that never ticks never loses it.
+pub fn window_load_tail(vm: &mut Vm, force: bool) {
+    if page(|p| p.ready_state) != "interactive" {
+        return;
+    }
+    let imgs: Vec<usize> = with_doc(|d| (0..d.nodes.len()).filter(|&i| d.element(NodeId(i)).is_some_and(|e| e.is_html("img"))).collect());
+    let waits = !force && imgs.into_iter().any(|i| {
+        dom::in_main_document(i)
+            && !dom::node_ref(i).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()))
+            && super::html::img_selected_url(i).is_some_and(|u| crate::images::pending(&u))
+    });
+    if waits {
+        return;
+    }
+    let doc = dom::main_doc();
+    page(|p| p.ready_state = "complete");
+    super::timeline::nav_mark(vm, "domComplete");
+    super::events::fire_simple(vm, TargetKey::Node(doc), "readystatechange", false, false);
+    super::checkpoint(vm);
+    super::timeline::nav_mark(vm, "loadEventStart");
+    super::events::fire_simple(vm, TargetKey::Window, "load", false, false);
+    super::checkpoint(vm);
+    super::timeline::nav_mark(vm, "loadEventEnd");
+}

@@ -1971,7 +1971,7 @@ impl veil::Look {
     /// The login and lock backdrop: black at `theme::login_veil_a()` over the VEIL.
     #[inline]
     pub fn login() -> veil::Look {
-        veil::Look { face: 0x0000_0000, a: if login_reduce() { 255 } else { crate::video::theme::login_veil_a() } } // VEIL-REDUCE-ROW (B1128): Reduce transparency = the plain scrim
+        veil::Look { face: crate::video::theme::SCRIM, a: if login_reduce() { 255 } else { crate::video::theme::login_veil_a() } } // VEIL-REDUCE-ROW (B1128): Reduce transparency = the plain scrim
     }
 }
 

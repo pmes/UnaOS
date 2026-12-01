@@ -19014,6 +19014,79 @@ hello!</pre>
         let mut e = dirname_submit_engine(" dir=rtl", "<input name=q value=hi><textarea name=t>x</textarea>");
         assert_eq!(dirname_submit_both(&mut e), ("q=hi&t=x".into(), "q=hi&t=x".into()));
     }
+
+    // ---- AETHERWINDOWLOADWAITSIMAGES (LEDGER SR1223): the window's load waits for the document's eager images in flight (named tail block) ----
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a page at SR1220's 127.0.0.1 server (`img_complete_pending_server`: `/cp-slow`
+    /// answers after 300 ms, `/cp-missing` is a 404) logging `rs:<readyState>` at each readystatechange, `dcl`, and `wl`
+    /// at the window's load with the `#p` img's `complete` and naturalWidth (when there is one) and the readiness; loaded
+    /// by `load_html_styled` (no prefetch: the parser's http imgs go through the off-thread road).
+    fn window_load_waits_page(port: u16, body: &str, frame: bool) -> crate::AetherEngine {
+        let html = format!(
+            "<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }} document.addEventListener('readystatechange', function () {{ L('rs:' + document.readyState); }}); document.addEventListener('DOMContentLoaded', function () {{ L('dcl'); }}); addEventListener('load', function () {{ var p = document.getElementById('p'); L('wl' + (p ? ':' + p.complete + ':' + p.naturalWidth : '') + ':' + document.readyState); }});</script></head><body style=\"margin:0\">{body}</body></html>"
+        );
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &html, &[], true);
+        if frame {
+            e.render_frame();
+        }
+        e
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): an eager http img in flight holds the window's load: when the load returns the
+    /// page has seen `dcl` and reads `interactive`; the img's `load` comes first and the window's load handler reads it
+    /// complete with its natural width, readiness `complete` (armed: `wl:false:0:complete` before `il`).
+    #[test]
+    fn window_load_waits_images_eager_http() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-slow-wl1.gif\" onload=\"L('il')\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl", "armed: the window's load fired before the img settled");
+        assert_eq!(e.js_engine.as_mut().unwrap().eval_string("document.readyState").unwrap(), "interactive");
+        let want = "rs:interactive,dcl,il,rs:complete,wl:true:1:complete";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want, "DOMContentLoaded < img load < window load");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), want, "one window load");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a broken eager img (404) settles with `error` and the window's load follows it.
+    #[test]
+    fn window_load_waits_images_broken_img() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-missing-wl2.gif\" onerror=\"L('ie')\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl");
+        let want = "rs:interactive,dcl,ie,rs:complete,wl:true:0:complete";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want, "an error settles the wait");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a `loading=lazy` img far below the fold never holds the load: it fired inside
+    /// the load itself.
+    #[test]
+    fn window_load_waits_images_lazy_below_fold() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<div style=\"height:3000px\"></div><img id=\"z\" loading=\"lazy\" width=\"10\" height=\"10\" src=\"/cp-slow-wl3.gif\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a page with no image fires its events in today's order, all inside the load.
+    #[test]
+    fn window_load_waits_images_no_image_order() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<p>x</p>", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSIMAGES (SR1223): a driver that never ticks (`event_loop::settle` only, script_oracle's) still
+    /// gets the window's load at the settle's end with the eager img still in flight (`complete` false: today's reading kept).
+    #[test]
+    fn window_load_waits_images_settle_only_driver() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-slow-wl5.gif\">", false);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl");
+        crate::event_loop::settle(e.js_engine.as_mut().unwrap(), 200);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:false:0:complete", "load is never lost");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

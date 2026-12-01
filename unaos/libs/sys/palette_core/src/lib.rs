@@ -80,6 +80,8 @@ pub const STATUS_INK_DARK: [u32; 4] = [0x0089_CC7B, 0x00E8_AA4E, 0x00FF_958D, 0x
 
 /// `scrim` — black behind system-modal dialogs, at 30 % (Light) / 50 % (Dark), of 255.
 pub const SCRIM_ALPHA: (u32, u32) = (77, 128);
+/// `scrim`'s colour (black; the alpha above). The login and lock backdrop lays it at `theme::login_veil_a()` (GATE-APPEARANCE, SR9821).
+pub const SCRIM: u32 = 0x0000_0000;
 /// `rim.dark` — white at 8 % (of 255): the 1-device-px inner rim on dark windows and overlays.
 pub const RIM_DARK_ALPHA: u32 = 20;
 /// `rim.dark`'s colour (white; the alpha above).

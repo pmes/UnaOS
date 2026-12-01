@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! CHARTER: Amber Bytes (Disks) — seam: driver. The NVMe host controller (`UNAOS_NVME=1`, default OFF).
+//! CHARTER: Amber Bytes — driver (Amber Bytes = Disks, CODEX §2). The NVMe host controller (`UNAOS_NVME=1`, default OFF).
 //!
 //! # SCOPE — ZENBOOKNVME (zenbook-ledger Z2), rung 1
 //!

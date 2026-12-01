@@ -2259,7 +2259,7 @@ pub fn img_update_data(el: usize) {
 }
 
 /// The absolute url of `el`'s selected source (srcset / picture aware: the url layout and the fetch use).
-fn img_selected_url(el: usize) -> Option<String> {
+pub(crate) fn img_selected_url(el: usize) -> Option<String> {
     crate::images::img_source(&dom::node_ref(el), crate::images::SELECTION_VIEWPORT).and_then(|s| dom::resolve_url(dom::node_document(el), &s))
 }
 
