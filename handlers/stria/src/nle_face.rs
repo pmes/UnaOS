@@ -11095,7 +11095,7 @@ impl Face {
 //   whole timeline, any source: `None`) reloaded at a later generation (`stale_in`, the one rule; `Face::sources_stale`).
 // * WORKER: `Bg` keeps no lifelong clone. `wave_fill` (every paint, before `Thumbs::fill`) parks a lease (`bg_lease`: the
 //   clone and the generation) on it; each `BgJob` carries its own clone of the lease, dropped by the worker before its
-//   result is sent; `watch_sources` releases the lease (`bg_release`) before its `Arc::get_mut`. A job in flight still holds
+//   result is sent; `watch_sources` and the sequence sites (seq_import / seq_relink / seq_follow, SR9925) release the lease (`bg_release`) before their `Arc::get_mut`. A job in flight still holds
 //   its clone, so the reload waits (the note) and the next acting input retries: it never blocks. `drain_bg` drops a stale
 //   head or table with its placeholder, so the face asks again at the reload's generation.
 // * PROXY: `finish_proxy` asks `proxy_stale` first: a stale job attaches nothing; not cancelled, its reel goes to the front of
@@ -12871,7 +12871,7 @@ impl Face {
         Some(true)
     }
     /// STRIASEQIMPORT: the word's work, refused by name in this order: `<reel>: <EdlError::Reel>` (not CMX), `<reel>: reel
-    /// taken`, `EditError::NoTrack`, an export holding the sources, `<reel>: <add_sequence's refusal>` (no `%d`, a format,
+    /// taken`, `EditError::NoTrack`, the sources in use ([`SEQ_SOURCES_BUSY`]), `<reel>: <add_sequence's refusal>` (no `%d`, a format,
     /// no file matches, a header, a rate); then ONE commit of the reel and its clip.
     fn seq_import(&mut self, reel: &str, pat: &str) -> Result<(), String> {
         if !timeline_core::edl::reel_ok(reel) {
@@ -12884,7 +12884,8 @@ impl Face {
             return Err(EditError::NoTrack.to_string());
         }
         let id = timeline_core::SourceId(self.state.timeline.sources.len() as u32);
-        let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| String::from("an export holds the sources; import after it ends"))?;
+        self.bg_release(); // STRIASEQLEASEREFUSAL (SR9925): the decode worker's parked lease released first, as watch_sources does (file tail)
+        let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| format!("{SEQ_SOURCES_BUSY}; import after it ends"))?; // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
         sources.add_sequence(id, pat).map_err(|e| format!("{reel}: {e}"))?;
         let (rate, dur) = self.sources.seq_added(id).ok_or_else(|| format!("{reel}: not an image sequence"))?;
         let got = self.state.add_reel(reel, dur, None, rate).map_err(|e| format!("{reel}: {e}"))?;
@@ -14057,11 +14058,12 @@ impl Face {
         }
         Some(true)
     }
-    /// STRIASEQRELINK: the word's work, refused by name in this order: `<reel>: no such reel`, an export holding the
-    /// sources, `<reel>: <Sources::seq_relink's refusal>`; then at most ONE commit of the model's pattern.
+    /// STRIASEQRELINK: the word's work, refused by name in this order: `<reel>: no such reel`, the sources in use
+    /// ([`SEQ_SOURCES_BUSY`]), `<reel>: <Sources::seq_relink's refusal>`; then at most ONE commit of the model's pattern.
     fn seq_relink(&mut self, reel: &str, pat: &str) -> Result<(), String> {
         let id = self.state.timeline.source_by_reel(reel).map(|s| s.id).ok_or_else(|| format!("{reel}: no such reel"))?;
-        let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| String::from("an export holds the sources; relink after it ends"))?;
+        self.bg_release(); // STRIASEQLEASEREFUSAL (SR9925): the decode worker's parked lease released first, as watch_sources does (file tail)
+        let sources = std::sync::Arc::get_mut(&mut self.sources).ok_or_else(|| format!("{SEQ_SOURCES_BUSY}; relink after it ends"))?; // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
         let abs = sources.seq_relink(&self.state.timeline, id, pat).map_err(|e| format!("{reel}: {e}"))?;
         let want = match &self.doc_path {
             Some(doc) => crate::nle::seq_doc_rel_path(&abs, doc),
@@ -14813,7 +14815,7 @@ impl Face {
 // the open files are not in the snapshot. So the face compares each reel's `seq_path` before and after, and reopens a
 // reel whose pattern changed from the model through THE document open road (nle.rs `Sources::seq_reopen` ->
 // `add_doc_sequence`). A refusal leaves the reel lost and rides `last_error` as `<undo|redo>: <reel>: <why>`; the undo
-// stands either way. While an export holds the sources nothing reopens (named; owed NLE-SEQ-UNDO-EXPORT).
+// stands either way. While an export or a background job holds the sources nothing reopens (named; owed NLE-SEQ-UNDO-EXPORT).
 impl Face {
     /// STRIASEQRELINKUNDO (SR9196): the `undo` / `redo` words (taken as `Some(true)`); `None` for any other word.
     fn sequndo_verb(&mut self, v: &str) -> Option<bool> {
@@ -14834,8 +14836,9 @@ impl Face {
         if moved.is_empty() {
             return;
         }
+        self.bg_release(); // STRIASEQLEASEREFUSAL (SR9925): the decode worker's parked lease released first, as watch_sources does (file tail)
         let Some(sources) = std::sync::Arc::get_mut(&mut self.sources) else {
-            self.last_error = Some(format!("{v}: an export holds the sources; the reel follows after it ends"));
+            self.last_error = Some(format!("{v}: {SEQ_SOURCES_BUSY}; the reel follows after it ends")); // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
             return;
         };
         let errs: Vec<String> = moved.iter().filter_map(|s| sources.seq_reopen(s, self.doc_path.as_deref()).err()).collect();
@@ -20112,3 +20115,16 @@ impl Face {
         Some(true)
     }
 }
+
+// ---- STRIASEQLEASEREFUSAL (LEDGER SR9925): the sequence sites release the decode worker's lease; one true busy clause (named tail block) ----
+// SR9079's `bg_lease` parks a clone of the face's `Arc<Sources>` on the decode worker at every paint of a served face, and
+// only `watch_sources` released it (`bg_release`) before its `Arc::get_mut`. `seq_import`, `seq_relink` and `seq_follow`
+// took `get_mut` without it, so a served face that had painted refused every sequence import, relink or follow with a
+// text blaming an export that was not running. Each now calls the one `bg_release` first. The refusal that still stands
+// (a clone held by an export, a worker job in flight, a proxy build or a loudness / normalize scan) reads ONE clause,
+// `SEQ_SOURCES_BUSY`, with each site's own tail. No generation moves: a relink or follow reopens media without moving
+// `sources_gen`, so heads and tables cached from the old frames stay (as before). Face thread only, no lock.
+
+/// STRIASEQLEASEREFUSAL (SR9925): the clause a sequence import, relink or follow is refused with while another clone of
+/// the face's sources lives.
+pub const SEQ_SOURCES_BUSY: &str = "the sources are in use by an export or a background job";
