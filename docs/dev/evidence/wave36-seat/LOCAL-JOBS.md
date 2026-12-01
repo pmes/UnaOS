@@ -141,3 +141,40 @@ Host-only (no kernel surface), for your L3 twin list when the kernel painter gro
 (SR1238 script links, SR1240 script style elements, SR1241 live parser links, SR1243 style.sheet / insertRule,
 SR1244 @import), image road (SR1220 / 1222 / 1228 / 1229 / 1242 / 1246), fonts (SR1225 / 1235 / 1249), per-engine
 state (SR1231 / 1232 / 1233 / 1237), window load (SR1223 / 1236), animations (SR1221 / 1224 / 1230 / 1245).
+
+## 2026-12-01 07:15Z update — shared-core changes the local seat must build and watch
+
+Standing orders L1–L8 (01:45Z) stand. New since 04:30Z, in fold order on trunk
+(`claude/optimistic-ramanujan-r3qyu5`); each touches code the ring-3 AETHER.ELF (user-aether) links,
+so each needs `./arroyo check` on both arches and the user-aether build after it lands locally:
+
+- SR1253 / SR1260 (folded): `css_core` tokenizer `Num` gains `src` (source text of exponent-shaped
+  numbers) with a manual `PartialEq`; `font_core::shape_fallback_masked` added,
+  `shape_fallback_with` now delegates to it.
+- SR1257 (folded), SR1259, SR1258 (queued): `layout_core::PaintStyle` gains `cursor_urls` and
+  `list_image`; `paint::image_set_options`, `css::image_set_url` are new pub fns; an
+  `image-set(...)` background layer rides `BgLayer::Url` as a canonical string that only
+  `image_set_options` may decode. A kernel-side painter that reads `BgLayer::Url` must not fetch it raw.
+- SR1264 (building): CSS Grid through taffy. `layout_core/Cargo.toml` already enables taffy's `grid`
+  feature. **Bench check wanted as soon as it folds:** build user-aether on x86_64 and aarch64 against
+  its own lock (taffy 0.15.0; the host lock has 0.15.1) and confirm these types resolve:
+  `GridTemplateRepetition { count, tracks, line_names }`, `GridTemplateAreas` / `GridTemplateArea`,
+  `GridPlacement::{NamedLine, NamedSpan}`, `Style::item_is_replaced`. If 0.15.0 lacks one, note it in
+  `docs/dev/QUEUE.md` against SR1264 with the compiler line.
+- SR1266 (building): `layout_core::tree::fixed_viewport` / `record_fixed` change behaviour only for
+  `position: fixed` under a transformed or filtered ancestor.
+- SR1267 (building): `PaintStyle` gains `text_overflow` and `line_clamp`; `inline::{TextCut, text_cut,
+  line_clamp_height}` are new; `blockwidth` shrinks a lone inline-block child of a stretch block container.
+- SR1268 (designing): `css_core` colour parser gains `oklch()`, `oklab()`, `lab()`, `lch()`, `hwb()`,
+  `color()`, `color-mix()`. It needs `powf` / `cbrt` in a `no_std + alloc` build: check what libm the
+  kernel-side build of css_core has.
+
+L9 (new, continuous): after every `git pull` of trunk, run the kernel-side build of user-aether on
+both arches before anything else and bisect a break by fold commit (one fold = one commit, subject
+`fold <name> (SRnnnn): ...`). Report the SR id and the compiler line in `docs/dev/QUEUE.md`.
+
+L10 (new, heavy): the two audits are on trunk as tests: `cargo test -p aether --lib -- audit_css`
+(117) and `-- audit_js` (90+). Each remaining `_known_defect` test documents the browser's answer and
+the measured cause. On metal-free time, port the same probes to the kernel-side Aether where a twin
+exists and list which defects reproduce there (a table in `docs/dev/OS/`), so cloud fixes can be
+checked on the ring-3 build.
