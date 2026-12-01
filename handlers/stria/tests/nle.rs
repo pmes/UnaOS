@@ -29132,3 +29132,34 @@ fn striawordssyntax_lists_the_argument_forms() {
     assert_eq!((f.state.undo_depth(), g.state.undo_depth()), (0, 0), "words pushed no undo step");
     println!("striawordssyntax: words export -> {fit}");
 }
+// ---- STRIAXFORMHOVERLEAVE (LEDGER SR9929): any Surface but the split preview's clears its hover pointer (named tail block) ----
+
+/// On a split face with a bin (preview Surface 0, tracks 1, bin 2) a move on the preview Surface onto a placed, selected
+/// clip's top-left handle lights it; a bin resize keeps it lit; a bin move repaints and unlights it (HANDLE again);
+/// nothing is edited. Written, not run.
+#[test]
+fn striaxformhoverleave_bin_surface_unlights_the_handle() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, Role, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.select_at(0, 12).unwrap();
+    face.state.seek(12);
+    assert!(face.verb("pip"));
+    let _ = face.paint_role(Role::Preview);
+    let l = face.layout_for(Role::Preview).with_message(false);
+    let (sw, sh) = face.still().map(|s| (s.width, s.height)).expect("a preview still");
+    let rest = timeline_core::view::XformDrag::rest(&face.state, l, sw, sh).expect("a placed clip selected at the playhead");
+    let (x0, y0, _, _) = rest.rect();
+    let o = (y0 as usize * l.w as usize + x0 as usize) * 4;
+    let (tl, depth, dirty) = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty());
+    assert!(face.on(&SMessage::BrowserMouseMove(x0 as f64, y0 as f64, 0)), "onto the top-left handle on the preview Surface: repaint");
+    assert_eq!(&face.paint_role(Role::Preview)[o..o + 4], &timeline_core::view::SELECT, "the hovered handle");
+    let (bw, bh) = face.bin().expect("a bin Surface").canvas;
+    let _ = face.on(&SMessage::BrowserResize(bw, bh, 2));
+    assert_eq!(&face.paint_role(Role::Preview)[o..o + 4], &timeline_core::view::SELECT, "a resize is not a pointer message");
+    assert!(face.on(&SMessage::BrowserMouseMove(5.0, 5.0, 2)), "the pointer on the bin Surface: repaint");
+    assert_eq!(&face.paint_role(Role::Preview)[o..o + 4], &timeline_core::view::HANDLE, "unlit");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, depth, dirty), "hover edits nothing");
+    println!("striaxformhoverleave: a bin Surface move unlit the preview handle");
+}

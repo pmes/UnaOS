@@ -12028,22 +12028,22 @@ impl Face {
 // Surface's), and the placement drag already reads that Surface's own coordinates (`xform_drag_surface`). `Face::on`'s first
 // call is [`Face::xform_split_pointer`]: every pointer message of the preview Surface writes `xform_at` (a drag's moves and
 // release too, so the hover after a release stands where the pointer is); a bare move there (no placement drag live)
-// returns whether the lit corner changed; a button goes on to `xform_drag_on`. A pointer message of the tracks Surface
+// returns whether the lit corner changed; a button goes on to `xform_drag_on`. A pointer message of any other Surface (tracks, bin)
 // clears `xform_at`; when a corner was lit it runs `Face::on` once more (the cleared field makes this call fall through)
 // and asks the repaint that unlights it. `xform_hover` reads `xform_at` for `Role::Preview`: the corner is still the press
-// rule's (`view::XformDrag::hover`), the square still `view::paint_xform_hover`. Owed: NLE-XFORM-HOVER-LEAVE (bandy carries
-// no leave message: a pointer that leaves for no Surface keeps the last lit corner).
+// rule's (`view::XformDrag::hover`), the square still `view::paint_xform_hover`. NLE-XFORM-HOVER-LEAVE built by SR9929 (any
+// Surface but the preview clears it); owed NLE-XFORM-HOVER-LEAVE-BUS (no bandy leave message: a pointer that leaves for no Surface keeps the last lit corner).
 
 impl Face {
     /// STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (`Some(repaint)` for a bare move
-    /// there, or the tracks Surface's message that unlit a corner); `None` hands the message on.
+    /// there, or another Surface's message that unlit a corner); `None` hands the message on.
     fn xform_split_pointer(&mut self, msg: &SMessage) -> Option<bool> {
         let s = self.split?;
         if s.preview == s.tracks {
             return None;
         }
         let got = msg.surface()?;
-        if got == s.tracks {
+        if got != s.preview { // STRIAXFORMHOVERLEAVE (SR9929): any Surface but the preview (tracks, bin) clears the hover pointer (file tail)
             if self.xform_at.is_none() || matches!(msg, SMessage::BrowserResize(..)) {
                 return None;
             }
@@ -20247,3 +20247,10 @@ impl Face {
         elide_hint(style, &s, l.w as f32 - (self.tc_split(l) + 4) as f32)
     }
 }
+// ---- STRIAXFORMHOVERLEAVE (LEDGER SR9929): any Surface but the split preview's clears its hover pointer (named tail block) ----
+// NLE-XFORM-HOVER-LEAVE: SR9126's clear-and-unlight branch in [`Face::xform_split_pointer`] ran only for the tracks Surface,
+// so a bin Surface pointer message (or any other numbered Surface's) left `xform_at`, the lit handle and the preview grab
+// cursor stale. Its test is now "any Surface but the preview" (resize still kept out, the one re-entry still ends after one
+// step because the second call sees `xform_at == None`). The later `if got != s.preview { return None; }` is now
+// unreachable; it is left untouched so the edit stays one line. Owed: NLE-XFORM-HOVER-LEAVE-BUS (bandy carries no leave
+// message), the same bus need as SR9909's NLE-CLIP-INFO-HOVER-LEAVE-BUS.
