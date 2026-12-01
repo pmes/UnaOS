@@ -15655,7 +15655,7 @@ impl EditorState {
     /// The undo word of a roll / gain / fade / pan / slip / slide / nudge / track gain / opacity / grade / crop step word, with its amount; `None` for any other word.
     fn sibling_word(&self, v: &str) -> Option<String> {
         if v.starts_with("roll") && !v.contains(' ') {
-            let d = roll_words(&slipslide_word(v)?)?;
+            let d = roll_words(&slipslide_word(&format!("slip{}", &v["roll".len()..]))?.replacen("slip", "roll", 1))?; // fold3 r5 (SR9899): the step rule read on the `slip` form, as the host face's rewrite does (`slipslide_word` takes only slip / slide)
             return Some(format!("roll {d:+}"));
         }
         let ph = self.playhead;
@@ -15669,7 +15669,7 @@ impl EditorState {
             "fade-both" => Some(String::from("fade-both 0")),
             "pan" | "pan-" | "pan+" => self.pan_step(v).map(|p| pan_line(p).replacen("pan: ", "pan ", 1)),
             _ if v.starts_with("slip") || v.starts_with("slide") => slipslide_word(v).and_then(|w| slipslide_words(&w)).map(|(s, d)| format!("{} {d:+}", if s { "slip" } else { "slide" })), // STRIAUNDOHISTFACESTEPS (SR9911): `slip +1` .. `slide -10`
-            _ if v.starts_with("nudge") => slipslide_word(v).and_then(|w| nudge_words(&w)).map(|d| format!("nudge {d:+}")), // STRIAUNDOHISTFACESTEPS (SR9911): `nudge -1` .. `nudge +10`
+            _ if v.starts_with("nudge") => slipslide_word(&format!("slip{}", &v["nudge".len()..])).and_then(|w| nudge_words(&w.replacen("slip", "nudge", 1))).map(|d| format!("nudge {d:+}")), // STRIAUNDOHISTFACESTEPS (SR9911): `nudge -1` .. `nudge +10`; fold3 r5: the step rule read on the `slip` form (`slipslide_word` takes only slip / slide)
             "track-gain-" => Some(format!("track-gain step {} dB", crate::view::db_text(-GAIN_STEP_CDB))), // STRIAUNDOHISTFACESTEPS (SR9911)
             "track-gain+" => Some(format!("track-gain step {} dB", crate::view::db_text(GAIN_STEP_CDB))), // STRIAUNDOHISTFACESTEPS (SR9911)
             "track-gain" => Some(format!("track-gain {}", crate::view::db_text(0))), // STRIAUNDOHISTFACESTEPS (SR9911)

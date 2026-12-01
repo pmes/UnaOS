@@ -34382,7 +34382,7 @@ fn striaundohistnamessiblings_face_history() {
     assert!(face.verb("pan+"));
     assert_eq!(face.state.undo_depth(), 2, "two steps");
     assert!(face.verb("history"));
-    let line = face.last_error.take();
+    let line = face.note.take(); // fold3 r5: SR10051, the history line stands on the note alone
     assert_eq!(line.as_deref(), Some("history: 2 pan R 13 | 1 gain step -1.0 dB"));
     println!("striaundohistnamessiblings: {line:?}");
 }
@@ -34399,7 +34399,7 @@ fn striaundohistfacesteps_face_history() {
     assert!(face.verb("opacity-"));
     assert_eq!(face.state.undo_depth(), 2, "two steps");
     assert!(face.verb("history"));
-    let line = face.last_error.take();
+    let line = face.note.take(); // fold3 r5: SR10051, the history line stands on the note alone
     assert_eq!(line.as_deref(), Some("history: 2 opacity step -10 % | 1 slip +1"));
     println!("striaundohistfacesteps: {line:?}");
 }
