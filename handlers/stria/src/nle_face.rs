@@ -20119,8 +20119,8 @@ impl Face {
 // bin upward (y < 0: the witness tree is `VStack[preview, transport, tracks, bin]`, so the bin sits directly below the
 // tracks at the same x and bin (x, y) is tracks (x, y + canvas.1)) CARRIES it: SR9045's ONE load `Face::bin_load` puts
 // the row's reel in the source monitor (replacing a loaded source and its marks), its marks set to the range the bin
-// would lay (`view::bin_range` from the press x to the crossing x when at least `view::BIN_RANGE_MIN` px, else the whole
-// reel 0..duration, as the click: a reel's kept marks are not read), and SR9081's `Face::begin_source_drag` begins THE
+// would lay (`view::bin_range` from the press x to the crossing x when at least `view::BIN_RANGE_MIN` px, else the reel's
+// kept marks as `bin_load` read them, unset edges 0 / duration: NLE-BIN-DRAG-KEPT-MARKS, SR10006), and SR9081's `Face::begin_source_drag` begins THE
 // drag model's `DragKind::Source` (Insert, as the bin click's `insert`). The platform's implicit grab keeps the moves and
 // the release on the bin Surface: while that drag lives they are the existing `hover` / `release` in tracks pixels, so the
 // tracks paint the reel laid at the drop and the release is ONE `EditorState::drop_source` (one commit, one undo step);
@@ -20140,16 +20140,16 @@ impl Face {
         }
     }
     /// The carry at bin point `(x, y)` (above the bin): the armed row's reel loaded through `bin_load` and marked with the
-    /// bin's range, then the source drag at the tracks point. `None` with no row armed (a thumb grab, no grab); a refused
+    /// bin's range when ranged, else its kept marks, then the source drag at the tracks point. `None` with no row armed (a thumb grab, no grab); a refused
     /// load ends the row's drag with the refusal on the message line and begins nothing.
     fn bin_carry_begin(&mut self, x: f64, y: f64) -> Option<bool> {
         let s = self.split?;
         let b = s.bin?;
         let Some(BinGrab::Range { row, x0, .. }) = b.grab else { return None };
         let tl = &self.state.timeline;
-        let (src, dur) = tl.sources.get(row).map(|r| (r.id, r.duration))?;
+        let src = tl.sources.get(row).map(|r| r.id)?;
         let ranged = (x as i64 - x0).abs() >= view::BIN_RANGE_MIN;
-        let (a, z) = (if ranged { view::bin_range(tl, b.canvas.0, row, x0 as f64, x) } else { None }).unwrap_or((0, dur));
+        let range = if ranged { view::bin_range(tl, b.canvas.0, row, x0 as f64, x) } else { None }; // STRIABINDRAGKEPTMARKS (SR10006): a whole-reel carry keeps the reel's kept marks (file tail)
         let y_row = view::bin_point(row).1 - view::bin_offset(view::bin_clamp(tl, b.canvas.1, b.top)) as f64;
         self.split = Some(Split { bin: Some(BinSurface { grab: None, ..b }), ..s });
         self.bin_load(x0 as f64, y_row);
@@ -20157,7 +20157,7 @@ impl Face {
             return Some(true);
         }
         if let Some(m) = self.state.source.as_mut() {
-            m.marks = (Some(a), Some(z));
+            m.marks = range.map_or(m.marks, |(a, z)| (Some(a), Some(z)));
         }
         let th = self.canvas.1 as f64;
         self.begin_source_drag(x, y + th, bandy::MOD_SHIFT)?;
@@ -20204,7 +20204,7 @@ mod striabindrag_tests {
         f.on(&button(true, (x, yb)));
         assert!(f.on(&mv((x, yt - th))));
         assert_eq!(f.dragging().map(|d| (d.kind, d.to_track)), Some((DragKind::Source, 0)));
-        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (Some(0), Some(50)))));
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (None, None)))); // STRIABINDRAGKEPTMARKS (SR10006): B keeps no marks, so the carry sets none (0..50 at the drop)
         assert_eq!(f.bin().unwrap().grab, None, "the range bar goes");
         assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 0));
         assert!(f.on(&button(false, (x, yt - th))));
@@ -20264,5 +20264,97 @@ mod striabindrag_tests {
         f.on(&mv((319.0, -5.0)));
         assert!(f.dragging().is_none());
         assert!(f.state.source.is_none());
+    }
+}
+
+// ---- STRIABINDRAGKEPTMARKS (LEDGER SR10006): a whole-reel bin carry lays the reel's kept marks (named tail block) ----
+// SR9981 owed NLE-BIN-DRAG-KEPT-MARKS. `Face::bin_carry_begin` (STRIABINDRAG tail) no longer overwrites the marks SR9045's
+// `bin_load` read (SR9180's kept marks, through `load_source_at`) when the carry is not ranged: the monitor keeps mirroring
+// the document and SR9081's `drop_source` lays `source_marked` (in or 0 .. out or duration). A ranged carry still sets the
+// monitor's marks to its range (monitor only: NLE-BIN-DRAG-RANGE-MARKS owed). The bin click is unchanged: it still lays the
+// whole reel, so on a reel with kept marks the click and the carry now differ (NLE-BIN-CLICK-KEPT-MARKS owed).
+
+#[cfg(test)]
+mod striabindragkeptmarks_tests {
+    use super::*;
+    use timeline_core::{Mode, SourceId};
+
+    fn button(down: bool, (x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserButton { down, x, y, mods: 0, surface: 2 }
+    }
+
+    fn mv((x, y): (f64, f64)) -> SMessage {
+        SMessage::BrowserMouseMove(x, y, 2)
+    }
+
+    /// The split fixture (A, B on V1 / A1) with B keeping marks `m` on the document and the bin on Surface 2.
+    fn kept(m: (Option<i64>, Option<i64>)) -> Face {
+        let (tl, src) = synth_fixture();
+        let tl = tl.set_source_marks(SourceId(1), m).unwrap();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2)
+    }
+
+    /// `tl` with B `a..z` inserted at tick `at` on V1 and A1.
+    fn laid(tl: &Timeline, a: i64, z: i64, at: i64) -> Timeline {
+        let c = Clip::new(SourceId(1), a, z, at);
+        tl.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()
+    }
+
+    /// B keeps 5..20; row B carried straight up onto V1 at tick 10: the monitor shows B's kept marks, the release inserts
+    /// B 5..20 at 10 on V1 and A1 in ONE undo step, and undo restores the timeline with B's marks kept.
+    #[test]
+    fn striabindragkeptmarks_whole_reel_carry_lays_the_kept_marks() {
+        let mut f = kept((Some(5), Some(20)));
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (x, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (x, yb)));
+        assert!(f.on(&mv((x, yt - th))));
+        assert_eq!(f.dragging().map(|d| d.kind), Some(DragKind::Source));
+        assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (Some(5), Some(20)))));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!(f.state.timeline, laid(&tl0, 5, 20, 10));
+        assert_eq!(f.state.undo_depth(), 1);
+        assert!(f.verb("undo"));
+        assert_eq!(f.state.timeline, tl0);
+    }
+
+    /// B keeps an in mark only (30): the carry lays B 30..50 (the unset out is the reel's end) and the monitor's marks
+    /// stay the document's, the out unset.
+    #[test]
+    fn striabindragkeptmarks_in_only_lays_to_the_reel_end() {
+        let mut f = kept((Some(30), None));
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (x, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (x, yb)));
+        f.on(&mv((x, yt - th)));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(30), None)));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert_eq!(f.state.timeline, laid(&tl0, 30, 50, 10));
+        assert_eq!(f.state.undo_depth(), 1);
+    }
+
+    /// B keeps 5..20 but the row is dragged along (SR9025's 0..25) before it leaves the bin: the range wins and B 0..25
+    /// is laid at 10; B's kept marks on the document are untouched.
+    #[test]
+    fn striabindragkeptmarks_ranged_carry_lays_its_range() {
+        let mut f = kept((Some(5), Some(20)));
+        let tl0 = f.state.timeline.clone();
+        let th = f.canvas.1 as f64;
+        let (_, yt) = f.layout().point(0, 10);
+        let yb = view::bin_point(1).1;
+        f.on(&button(true, (20.0, yb)));
+        f.on(&mv((168.0, yb)));
+        assert!(f.on(&mv((168.0, yt - th))));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(0), Some(25))));
+        let (x, _) = f.layout().point(0, 10);
+        f.on(&mv((x, yt - th)));
+        assert!(f.on(&button(false, (x, yt - th))));
+        assert_eq!(f.state.timeline, laid(&tl0, 0, 25, 10));
+        assert_eq!(f.state.timeline.source(SourceId(1)).map(|s| s.marks), Some((Some(5), Some(20))));
     }
 }
