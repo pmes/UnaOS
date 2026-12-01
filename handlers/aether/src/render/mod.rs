@@ -3748,7 +3748,7 @@ fn frame_walk(
                         if i.text_hidden {
                             continue;
                         }
-                        let adv = plaintext_line_adv(i.advancer(), ifc, *baseline, i.rtl, inherited.rtl); // AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): the line's paragraph direction orders its glyphs
+                        let adv = plaintext_line_adv(i.advancer(), ifc, *baseline, i.rtl, inherited.rtl); let cut_own: String; let text: &String = match text_overflow_cut(layout, node_id, ifc, fi, &adv, inherited.rtl) { None => text, Some(None) => continue, Some(Some(s)) => { cut_own = s; &cut_own } }; // AETHERTEXTELLIPSISCLAMP (SR1267): the ellipsis / clamp cut; AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): the line's paragraph direction orders its glyphs
                         let ox = content_x + x - sx as f32;
                         let by = (exact_content_y + baseline).round() - sy as f32;
                         // The line box the fragment sits on (selection highlights span it, as Blink's do).
@@ -6258,4 +6258,32 @@ fn svg_flatten(p: &resvg::usvg::tiny_skia_path::Path) -> Vec<Vec<(f32, f32)>> {
         out.push(cur);
     }
     out
+}
+
+// ---- AETHERTEXTELLIPSISCLAMP (LEDGER SR1267): text-overflow ellipsis and line-clamp at text paint (named tail block) ----
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): the IFC root `root`'s cut of text fragment `fi` (`layout_core::inline::text_cut`
+/// over the finished line boxes): None = paint as laid out (every box without `text-overflow: ellipsis` or a line
+/// clamp answers at the first test, nothing measured), Some(None) = not painted, Some(Some(s)) = paint `s` (the kept
+/// prefix and the ellipsis, in the fragment's own font and colour). The ellipsis applies only when the inline axis
+/// does not overflow visibly; it is U+2026 unless every face of the fragment's stack lacks it (every glyph of the
+/// shaper's fallback is .notdef), then "...". An RTL root is not cut (AETHER-TEXT-OVERFLOW-RTL owed). The cut is paint
+/// only: the fragments, the scroll extent and the DOM text stay as laid out.
+fn text_overflow_cut(layout: &LayoutTree, root: NodeId, ifc: &layout_core::inline::InlineLayout, fi: usize, adv: &Advancer, rtl: bool) -> Option<Option<String>> {
+    let p = layout.paint_map.get(&root).filter(|p| p.text_overflow == Some(1) || p.line_clamp.is_some_and(|n| n & !layout_core::css::CLAMP_WEBKIT_BOX != 0))?;
+    let ellipsis = p.text_overflow == Some(1) && p.overflow.is_some_and(|o| o[0] != layout_core::scroll::VISIBLE);
+    let clamp = layout_core::inline::clamp_of(p);
+    if rtl || (!ellipsis && clamp.is_none()) {
+        return None;
+    }
+    let l = layout.taffy.layout(root).ok()?;
+    let cw = l.size.width - l.padding.left - l.padding.right - l.border.left - l.border.right;
+    let ell = if adv.shape("\u{2026}").glyphs.iter().all(|g| g.gid == 0) { "..." } else { "\u{2026}" };
+    match layout_core::inline::text_cut(ifc, fi, cw, ellipsis, clamp, adv.str(ell), &|s| adv.str(s))? {
+        layout_core::inline::TextCut::Hide => Some(None),
+        layout_core::inline::TextCut::Cut(n) => match ifc.frags.get(fi) {
+            Some(layout_core::inline::Frag::Text { text, .. }) => Some(Some(format!("{}{ell}", &text[..n]))),
+            _ => None,
+        },
+    }
 }

@@ -287,6 +287,10 @@ pub struct PaintStyle<H: Host> {
     pub currentcolor: u8,
     /// AETHERCSSWIDECOLORCONTROLSDARK (SR1031): css-color-adjust-1 §2.1 `color-scheme` (inherited): None unspecified (the parent's), Some(bits) bit 0 light, bit 1 dark, Some(0) `normal`; read through `tree::ua_colours`.
     pub color_scheme: Option<u8>, pub sys_color: Option<u8>, pub sys_background: Option<u8>, pub sys_border: Option<(u8, u8)>, // SR1046: system colour keyword slots (index into SYSTEM_COLORS; border = (index, side mask)), resolved by tree::system_color_pass
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): `text-overflow` (css-overflow-3 §5, not inherited): 0 clip, 1 ellipsis.
+    pub text_overflow: Option<u8>,
+    /// AETHERTEXTELLIPSISCLAMP (SR1267): `line-clamp` / `-webkit-line-clamp` (css-overflow-4): low bits N (0 = none), bit 31 [`crate::css::CLAMP_WEBKIT_BOX`] = `display` is `-webkit-box` / `-webkit-inline-box`; read through [`crate::inline::clamp_of`].
+    pub line_clamp: Option<u32>,
     /// AETHERCSSBORDERCOLORSTORED (SR1058): a border colour declared on a side with no entry (style none here), kept per side [top, right, bottom, left] as (colour or the grey carrier, currentcolor) for the road that creates the side later (`border-width`, a style longhand, the merge onto an earlier rule's sides).
     pub border_pending: Option<[Option<((u8, u8, u8), bool)>; 4]>,
     /// AETHERLAYOUTREMAINDERS (SR1299): `will-change` bits (1 a stacking context, 2 a fixed / absolute containing block), layout or
@@ -402,6 +406,8 @@ impl<H: Host> Default for PaintStyle<H> {
             scroll_margin: None,
             container_scroll: None,
             outline_style: None,
+            text_overflow: None,
+            line_clamp: None,
             outline_width: None,
             outline_color: None, caret_color: None, accent_color: None, isolate: None,
             outline_offset: None,

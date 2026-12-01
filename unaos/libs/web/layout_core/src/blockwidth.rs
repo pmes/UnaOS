@@ -29,7 +29,7 @@ fn walk<H: Host>(tree: &mut LayoutTree<H>, id: NodeId, saved: &mut Saved) {
     let Ok(st) = tree.taffy.style(id).cloned() else { return };
     let kids = tree.taffy.children(id).unwrap_or_default();
     let block = crate::collapse::is_block_container_pub(tree, id, &st);
-    for &k in &kids { abs_shrink(tree, k, block, saved); float_out(tree, id, k, block, saved); replaced_block_fit(tree, k, block, saved); } // ABSSHRINK (SR420); AETHERFLOATBFC (SR1292): a block-level float leaves the flow; AETHERLAYOUTREMAINDERS (SR1299): a block replaced box is not stretched
+    for &k in &kids { abs_shrink(tree, k, block, saved); float_out(tree, id, k, block, saved); replaced_block_fit(tree, k, block, saved); lone_atomic_shrink(tree, k, block, &st, saved); } // ABSSHRINK (SR420); AETHERTEXTELLIPSISCLAMP (SR1267); AETHERFLOATBFC (SR1292): a block-level float leaves the flow; AETHERLAYOUTREMAINDERS (SR1299): a block replaced box is not stretched
     if block {
         for &k in &kids {
             let Ok(kst) = tree.taffy.style(k).cloned() else { continue }; let kst = author_maxwidth_road(tree, k, kst, saved);
@@ -377,4 +377,37 @@ fn aspect_min<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Saved) -> bool {
         changed = true;
     }
     changed
+}
+
+// ---- AETHERTEXTELLIPSISCLAMP (LEDGER SR1267): a lone inline-block among blocks is shrink-to-fit (named tail block) ----
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): CSS 2.2 §10.3.9: an inline-block's auto width is shrink-to-fit. The builder keeps
+/// a run of ONE inline child as a direct child of a block container (`build_taffy_tree`'s flush, and
+/// `fix_display_contexts`'), so an inline-block alone between blocks was a column item that STRETCHED to the
+/// container (an inline-block after a block: 400 wide). Such a child (an in-flow, non-float element whose outer display
+/// is inline-level atomic, `display_kind` 2: inline-block / inline-flex / inline-grid / inline-table, with no author
+/// width and no `align-self`) of a block container whose `align-items` still stretches (text-align center / right
+/// already made it CENTER / END in `propagate_text_align`) takes `align-self: start` (end in rtl): taffy's own
+/// fit-content cross size, the ABSSHRINK road (BP-handlers-12: no second shrink-to-fit). Saved in the same list, so
+/// [`restore`] and the kept-tree undo put it back.
+fn lone_atomic_shrink<H: Host>(tree: &mut LayoutTree<H>, k: NodeId, block: bool, st: &Style, saved: &mut Saved) {
+    use crate::DomNode;
+    if !block || (st.align_items != taffy::style::AlignItems::NORMAL && st.align_items != taffy::style::AlignItems::STRETCH) {
+        return;
+    }
+    let Some(p) = tree.paint_map.get(&k) else { return };
+    if p.display_kind != Some(2) || p.has_width == Some(true) || matches!(p.position_kind, Some(2 | 3)) || p.float.is_some_and(|f| f != 0) {
+        return;
+    }
+    if !tree.node_map.get(&k).is_some_and(|n| n.is_element()) {
+        return;
+    }
+    let Ok(kst) = tree.taffy.style(k).cloned() else { return };
+    if !kst.size.width.is_auto() || kst.align_self.is_some() || kst.display == Display::None {
+        return;
+    }
+    let mut n = kst.clone();
+    n.align_self = Some(if crate::tree::is_rtl(tree, k) { AlignSelf::END } else { AlignSelf::START });
+    saved.push((k, kst));
+    let _ = tree.taffy.set_style(k, n);
 }

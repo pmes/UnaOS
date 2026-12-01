@@ -2152,7 +2152,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
         let heights = inline::layout_all(tree, &text_info, &elem_info, fonts);
         let mut changed = false;
         for (id, h) in heights {
-            let h = clear_floats(tree, id, h);
+            let h = inline::line_clamp_height(tree, id, clear_floats(tree, id, h)); // AETHERTEXTELLIPSISCLAMP (SR1267): a line clamp caps the auto height at line N
             let Ok(st) = tree.taffy.style(id) else { continue };
             // AETHERSTYLE3 (SR103): a vertical IFC root is as wide as its lines' block extent and as tall as
             // its inline size (or its longest line).
