@@ -5046,7 +5046,7 @@ mod striagainenvelope_tests {
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the timeline ticks a keyed clip shows its points at (named tail block) ----
 // A clip's placement points sit on SOURCE ticks ([`XKeys`]); [`Clip::point_tick`] maps one back to the timeline (the
 // inverse of [`Clip::key_tick`]: [`Clip::key_at`], rated and reversed since SR10018) and [`Clip::point_ticks`] yields only the points the clip SHOWS (a trim can leave
-// a point outside the span). Read by the editor's `pip prev` / `pip next` and the painter's key marks.
+// a point outside the span). Read by the editor's `pip prev` / `pip next`, `point prev` / `point next` (SR10094) and the painter's key marks.
 impl Clip {
     /// The timeline tick source tick `src_t` shows at on this clip (the first tick that shows it, [`Clip::key_at`]).
     pub fn point_tick(&self, src_t: i64) -> i64 {
@@ -5550,7 +5550,7 @@ mod striachaptersrange_tests {
 // [`key_nav`] is THE nearest-point search every point kind calls (pan points here; SR9069's placement points, an opacity or
 // gain envelope at the fold): over any list of TIMELINE ticks, the nearest one strictly after (`fwd`) / before the playhead.
 // [`Clip::pan_point_ticks`] maps the clip's pan points (SOURCE ticks) back to the timeline (`Clip::key_at` since SR10008, the inverse
-// of the playhead's source tick in `EditorState::pan_key_at_playhead`) and keeps only the ones the clip shows (`covers`).
+// of the playhead's source tick in `EditorState::pan_key_at_playhead`) and keeps only the ones the clip shows (`Clip::shown_at`, SR10024: inside the source window, kept inside the clip; NLE-POINT-NAV-RATE, SR10096).
 
 /// STRIAPANSEEKPT: the nearest of `points` strictly after `playhead` (`fwd`) or strictly before it; `None` when there is none
 /// that way. The points may come in any order and repeat.
@@ -5572,7 +5572,7 @@ impl Clip {
 // Owed chains on `EditorState::point_nav`'s one ticks line, each gated by `all`, at the fold:
 // gain env (NLE-POINT-NAV-GAINENV) BUILT by SR9956 as `.chain(c.gain_env_point_ticks().filter(move |_| all))` (on `shown_ticks`);
 // opacity (NLE-POINT-NAV-OPACITY) BUILT by SR9949 as `.chain(c.opacity_point_ticks().filter(move |_| all))` (on `key_at`, not `shown_ticks`);
-// placement (NLE-POINT-NAV-XKEYS) `.chain(c.point_ticks().filter(move |_| all))`. "No point that way" is `EditError::NoPoint`.
+// placement (NLE-POINT-NAV-XKEYS) BUILT by SR10094 as `.chain(c.point_ticks().filter(move |_| all))` (SR9069's `Clip::point_ticks`, on `key_at` + `covers`, the ticks `pip prev|next` and the key marks read). "No point that way" is `EditError::NoPoint`.
 impl Clip {
     /// STRIAPOINTNAVALL: the timeline ticks this clip shows of the SOURCE ticks `src`, in their order.
     pub fn shown_ticks<'a, I>(&'a self, src: I) -> impl Iterator<Item = i64> + 'a
@@ -10390,9 +10390,10 @@ impl Timeline {
 
 // ---- STRIAPOINTNAVGAINENV (LEDGER SR9956): the ticks a clip shows its gain-envelope points at (named tail block) ----
 // `point prev` / `point next` (`EditorState::point_nav` with `all`) also stop at the selected clip's gain-envelope points.
-// Their timeline ticks go through [`Clip::shown_ticks`], SR9150's one map, the same 1x shift the envelope's painter and grab
-// (view.rs) place a point's dot at, so the walk stops where the dots are drawn. On a rated or reversed clip that shift is
-// not where the schedule hears the point (`gain_env.at(src_at(t))`): owed NLE-POINT-NAV-GAINENV-RATE.
+// Their timeline ticks go through [`Clip::shown_ticks`], SR9150's one map, on [`Clip::shown_at`] (SR10024) over the rated and
+// reversed `key_at` (SR9972): the first tick that plays the point, where the schedule hears it (`gain_env.at(key_tick(t))`)
+// and the envelope's painter and grab (view.rs, `key_at`, SR10009) place its dot. NLE-POINT-NAV-GAINENV-RATE BUILT by SR10024,
+// pinned by SR10095 (tests/ops.rs tail). The nav clamp at a skipped last tick is SR10024's owed NLE-POINT-SHOWN-FOLD.
 impl Clip {
     /// STRIAPOINTNAVGAINENV: the timeline ticks of the gain-envelope points this clip shows, ascending.
     pub fn gain_env_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
@@ -10402,8 +10403,8 @@ impl Clip {
 // ---- STRIAPOINTNAVOPACITY (LEDGER SR9949): the ticks a clip shows its opacity points at (named tail block) ----
 // `point prev` / `point next` (`EditorState::point_nav` with `all`) also stop at the selected clip's opacity points. Their
 // timeline ticks go through [`Clip::key_at`], SR9175's one road every opacity-point reader takes (so the speed fold's body
-// swap NLE-OPACITY-RATE-FOLD reaches this walk too), kept only where the clip `covers` the tick. At this cut `key_at` is
-// the 1x shift, so the ticks equal `shown_ticks` over the same points.
+// swap NLE-OPACITY-RATE-FOLD reaches this walk too), kept only where the clip `covers` the tick. `key_at` is rated and reversed since SR9972 (SR10096 fixed the 1x claim), so these
+// ticks equal `shown_ticks` over the same points except where SR10024's `shown_at` differs (a last-step skip, a handle point): its fold line.
 impl Clip {
     /// STRIAPOINTNAVOPACITY: the timeline ticks of the opacity points this clip shows, ascending.
     pub fn opacity_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {

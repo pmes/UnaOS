@@ -13313,3 +13313,201 @@ fn striaselectfwdlock_solo_elsewhere_is_not_muted() {
     assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]);
     println!("striaselectfwdlock: a solo elsewhere skips nothing");
 }
+
+// ---- STRIAPOINTNAVXKEYS (LEDGER SR10094): point prev / next stop at the shown placement points (named tail block) ----
+/// A video clip at 10 from source 5 to 40 (ticks 10..45) with placement points at source 2 / 8 / 20 / 48: `key_at` puts
+/// them at 7 / 13 / 25 / 53 (hand-worked, 1x), and only 13 and 25 are shown. `point next` walks 10 -> 13 -> 25 then
+/// `NoPoint`, `point prev` walks back to 13 then `NoPoint`; `pan next` / `pan prev` stay pan-only (`NoPoint`); `pip next`
+/// walks the same ticks; no undo step, the document unchanged.
+#[test]
+fn striapointnavxkeys_point_words_walk_placement_points() {
+    use timeline_core::{XKeys, Xform};
+    let (mut tl, a, _) = base();
+    let keys = [(2, Xform::PIP), (8, Xform::NONE), (20, Xform::PIP), (48, Xform::NONE)].iter().fold(XKeys::NONE, |k, &(t, xf)| k.with(t, xf).unwrap());
+    tl.tracks[0].clips = vec![Clip { xkeys: keys, ..Clip::new(a, 5, 40, 10) }];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("pan next"), Some(Err(EditError::NoPoint)), "pan next is pan-only");
+    for to in [13, 25] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, to);
+    }
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)), "53 is past the clip");
+    assert_eq!(st.playhead, 25);
+    assert_eq!(st.verb("pan prev"), Some(Err(EditError::NoPoint)), "pan prev is pan-only");
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("point prev"), Some(Err(EditError::NoPoint)), "7 is before the clip");
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("pip next"), Some(Ok(())));
+    assert_eq!(st.playhead, 25, "pip next walks the same ticks");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}
+
+/// `Clip::point_ticks` (SR9069) is what the walk chains: on SR9131's pan-keyed clip (ticks 5..25 from source 20, pan
+/// points shown at 7 / 15 / 20) placement points at source 25 / 38 / 60 show at 10 / 23 (60 -> 45 is past the clip,
+/// hand-worked); an unkeyed clip gives none; `point next` stops at the nearest of either kind, `pan next` at pan points only.
+#[test]
+fn striapointnavxkeys_ticks_are_point_ticks() {
+    use timeline_core::{XKeys, Xform};
+    let tl = striapanseekpt_keyed();
+    let keys = XKeys::NONE.with(25, Xform::PIP).unwrap().with(38, Xform::NONE).unwrap().with(60, Xform::PIP).unwrap();
+    let c = Clip { xkeys: keys, ..tl.tracks[1].clips[0] };
+    assert_eq!(c.point_ticks().collect::<Vec<_>>(), vec![10, 23], "source 60 (tick 45) is past the clip");
+    assert_eq!(Clip::new(SourceId(0), 0, 10, 0).point_ticks().count(), 0, "no points, no ticks");
+    let mut both = tl.clone();
+    both.tracks[1].clips[0] = c;
+    let mut st = EditorState::new(both.clone());
+    st.select(1, 0).unwrap();
+    st.seek(0);
+    for to in [7, 10, 15, 20, 23] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, to);
+    }
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    st.seek(7);
+    assert_eq!(st.verb("pan next"), Some(Ok(())));
+    assert_eq!(st.playhead, 15, "pan next skips the placement point at 10");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &both), "view-only");
+}
+
+// ---- STRIAPOINTNAVGAINENVRATE (LEDGER SR10095): the gain point walk on a rated and a reversed clip (named tail block) ----
+// NLE-POINT-NAV-GAINENV-RATE was built by SR10024 (`Clip::shown_ticks` on `Clip::shown_at`, the rated `key_at` of SR9972).
+// These two tests pin it: the walk stops on the first tick that plays the point, where the schedule hears it
+// (`gain_env.at(key_tick(t))`) and the dot is painted (`key_at`). The nav clamp at a skipped last tick (`key_shown`) against
+// the unclamped dot paint is SR10024's own owed fold line (NLE-POINT-SHOWN-FOLD), not pinned here.
+
+/// HAND-WORKED: B[0,20)@10 at 2x (ticks 10..20), gain points on source 8 and 30. `key_at(8)` = 10 + (8 << 16) / 0x2_0000
+/// = 14 (the old 1x shift said 18); `src_at(14)` = 8; source 30 is outside the window, not shown. `point next` from 10
+/// stops at 14, then `NoPoint`; `point prev` from 19 stops at 14; view-only.
+#[test]
+fn striapointnavgainenvrate_rated_clip_stops_where_heard() {
+    let (mut tl, _, b) = base();
+    let env = timeline_core::GainEnv::EMPTY.with(8, -600).unwrap().with(30, 0).unwrap();
+    let c = Clip { gain_env: env, ..Clip::new(b, 0, 20, 10).at_rate(0x2_0000) };
+    assert_eq!(c.end(), 20, "20 source ticks at 2x take 10 timeline ticks");
+    assert_eq!(c.gain_env_point_ticks().collect::<Vec<_>>(), vec![14], "hand-worked: source 8 at tick 14, source 30 not shown");
+    assert_eq!((c.src_at(14), c.key_tick(14), c.src_at(13)), (8, 8, 6), "tick 14 is the first to play source 8");
+    tl.tracks[1].clips = vec![c];
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 14, "hand-worked: not the 1x shift's 18");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    st.seek(19);
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 14);
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}
+
+/// HAND-WORKED: B[0,20)@10 reversed at 1x (ticks 10..30), gain point on source 8. `key_at(8)` = 10 + (20 - 1 - 8) = 21
+/// (the 1x forward shift said 18); `src_at(21)` = 19 - 11 = 8. `point next` from 10 stops at 21, then `NoPoint`; view-only.
+#[test]
+fn striapointnavgainenvrate_reversed_clip_stops_where_heard() {
+    let (mut tl, _, b) = base();
+    let env = timeline_core::GainEnv::EMPTY.with(8, -600).unwrap();
+    let c = Clip { gain_env: env, ..Clip::new(b, 0, 20, 10).reversed(true) };
+    assert_eq!(c.gain_env_point_ticks().collect::<Vec<_>>(), vec![21], "hand-worked: source 8 at tick 21");
+    assert_eq!((c.src_at(21), c.key_tick(21)), (8, 8), "tick 21 plays source 8");
+    tl.tracks[1].clips = vec![c];
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 21, "hand-worked: not the forward shift's 18");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}
+
+// ---- STRIAPOINTNAVPANRATE (LEDGER SR10096): the `point` words over pan points on a rated and a reversed clip (named tail block) ----
+// NLE-POINT-NAV-RATE was built by SR10024 (`Clip::pan_point_ticks` runs `shown_ticks` on `Clip::shown_at`, the rated
+// `key_at` of SR9972). tests/mix.rs pins the tick lists and `pan next`; this pins `point prev` / `point next`
+// (`EditorState::point_nav` with `all`) over the same pan points.
+
+/// B = source B's 0..10 at tick 10 on A1, pan points (0, -90) and (8, 70), at `rate_q16`, reversed when `rev`.
+fn striapointnavpanrate_b(rate_q16: u32, rev: bool) -> Timeline {
+    let mut tl = Timeline::new(25);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(b, 0, 10, 10).at_rate(rate_q16).reversed(rev)];
+    tl.set_pan_key(0, 0, 0, -90).unwrap().set_pan_key(0, 0, 8, 70).unwrap()
+}
+
+/// HAND-WORKED, written, not run. 2x: end 15; `key_at(0)` = 10, `key_at(8)` = 10 + (8 << 16) / 0x2_0000 = 14 (the old 1x
+/// shift said 18, past the end); `point next` from 10 stops at 14, then `NoPoint`; `point prev` goes back to 10. Reversed
+/// 1x: end 20; `key_at(8)` = 10 + (10 - 1 - 8) = 11, `key_at(0)` = 10 + 9 = 19; `point next` from 10 stops at 11, then 19,
+/// then `NoPoint`; `point prev` from 19 stops at 11. View-only: no undo step, the document unchanged.
+#[test]
+fn striapointnavpanrate_point_words_on_a_rated_clip() {
+    use timeline_core::editor::EditorState;
+    let tl = striapointnavpanrate_b(0x2_0000, false);
+    assert_eq!(tl.tracks[0].clips[0].end(), 15, "10 source ticks at 2x take 5 timeline ticks");
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 14, "hand-worked: 2x, source 8 at 14, not the 1x shift's 18");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 10, "hand-worked: source 0 at 10");
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only");
+
+    let tl = striapointnavpanrate_b(0x1_0000, true);
+    assert_eq!(tl.tracks[0].clips[0].end(), 20);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 11, "hand-worked: reversed 1x, source 8 at 11");
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 19, "hand-worked: reversed 1x, source 0 at 19");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 11);
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only");
+    println!("striapointnavpanrate: point next stops at 14 (2x), 11 then 19 (reversed 1x) (hand-worked)");
+}
+
+// ---- STRIASOURCEUSEDRATE (LEDGER SR10120): `uses_of` on rated and reversed clips keeps src_in..src_out (named tail block) ----
+
+/// V1: X A[0,20)@0 at 2x (len 10), Y A[12,16)@10, R A[30,40)@20 reversed, B[0,5)@30; A1: Z A[38,39)@0, W A[20,30)@10 at
+/// 0.5x (len 20). A clip plays its whole source window `src_in..src_out` whatever its rate or direction.
+fn striasourceusedrate_tl() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0).at_rate(0x2_0000), Clip::new(a, 12, 16, 10), Clip { reverse: true, ..Clip::new(a, 30, 40, 20) }, Clip::new(b, 0, 5, 30)];
+    tl.tracks[1].clips = vec![Clip::new(a, 38, 39, 0), Clip::new(a, 20, 30, 10).at_rate(0x8000)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// Hand-worked: the 2x X plays source 0..20 (src_at(9) = 18), so it overlaps Y 12..16 (a src_in + len rule, 0..10,
+/// would miss it); the reversed R plays 39 down to 30 and overlaps Z 38..39; the 0.5x W plays 20..30 and only touches X
+/// and R (a src_in + len rule, 20..40, would hit R and Z). `used` selects the same through the one road, no undo step.
+#[test]
+fn striasourceusedrate_rated_and_reversed_ranges() {
+    use timeline_core::editor::EditorState;
+    let tl = striasourceusedrate_tl();
+    let (x, r, w) = (tl.tracks[0].clips[0], tl.tracks[0].clips[2], tl.tracks[1].clips[1]);
+    assert_eq!((x.len(), x.src_at(9)), (10, 18));
+    assert_eq!((w.len(), w.src_at(29)), (20, 29));
+    assert_eq!((r.src_at(20), r.src_at(29)), (39, 30));
+    assert_eq!(tl.uses_of(0, 0, false), vec![(0, 0), (0, 1)]);
+    assert_eq!(tl.uses_of(0, 2, false), vec![(0, 2), (1, 0)]);
+    assert_eq!(tl.uses_of(1, 1, false), vec![(1, 1)]);
+    assert_eq!(tl.uses_of(0, 0, true), vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.used(false), Ok(2));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    println!("striasourceusedrate: 2x 0..20 -> 2 clips, reversed 30..40 -> 2 clips, 0.5x 20..30 -> alone");
+}
