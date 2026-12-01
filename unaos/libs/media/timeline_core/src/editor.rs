@@ -3266,6 +3266,8 @@ pub enum TrackMap {
     Remove(usize),
     /// Two tracks swapped (SR877's `move_track`, tagged at the fold).
     Swap(usize, usize),
+    /// STRIATRACKORDERDRAGUNDOMAP (SR10036): track `.0` moved to track `.1`'s slot over the slots of its kind (`.2`, bit i = slot i).
+    Move(usize, usize, u64),
 }
 
 impl TrackMap {
@@ -3276,6 +3278,7 @@ impl TrackMap {
             TrackMap::Remove(r) if t == r => None,
             TrackMap::Remove(r) => Some(if t > r { t - 1 } else { t }),
             TrackMap::Swap(a, b) => Some(if t == a { b } else if t == b { a } else { t }),
+            TrackMap::Move(f, to, same) => Some(move_slot(t, f, to, same)), // STRIATRACKORDERDRAGUNDOMAP (SR10036): the rotation over the kind's slots (file tail)
         }
     }
     /// Where undoing the edit takes track `t` (`None`: the inserted track goes).
@@ -3285,6 +3288,7 @@ impl TrackMap {
             TrackMap::Insert(s) => Some(if t > s { t - 1 } else { t }),
             TrackMap::Remove(r) => Some(if t >= r { t + 1 } else { t }),
             TrackMap::Swap(..) => self.fwd(t),
+            TrackMap::Move(f, to, same) => Some(move_slot(t, to, f, same)), // STRIATRACKORDERDRAGUNDOMAP (SR10036): the move back (file tail)
         }
     }
 }
@@ -13491,8 +13495,8 @@ impl EditorState {
 // reorder op: SR877's `Timeline::swap_track` runs once per same-kind neighbour step from `from` to `to` on ONE Timeline
 // value (other-kind tracks skipped, so every slot keeps its kind; each step keeps SR922's implied-fade refusal), then ONE
 // `commit` (one undo step). The picks (selection, set, transition, target) follow through `retrack` with the composed
-// `track_swapped` permutation; a refused commit (`EditError::Locked`) puts them back. No `TrackMap` is tagged (as SR877's
-// `move_track`): after an undo the picks are NOT remapped (owed NLE-TRACK-ORDER-DRAG-UNDOMAP). Refused by name: no such
+// `track_swapped` permutation; a refused commit (`EditError::Locked`) puts them back. The edit tags `TrackMap::Move`
+// (SR10036), so undo / redo remap the picks. Refused by name: no such
 // track `EditError::NoTrack`; tracks of different kinds `EditError::Kind`. `from == to` commits nothing.
 impl EditorState {
     /// STRIATRACKORDERDRAG: track `from` moved to track `to`'s slot (same kind) by same-kind swaps, one commit.
@@ -13522,6 +13526,43 @@ impl EditorState {
             (self.selection, self.set, self.transition, self.target) = held;
             return Err(e);
         }
+        self.tag_move(from, to); // STRIATRACKORDERDRAGUNDOMAP (SR10036): undo / redo remap the picks (file tail)
         Ok(())
+    }
+}
+// ---- STRIATRACKORDERDRAGUNDOMAP (LEDGER SR10036): the header drag's track map (named tail block) ----
+// NLE-TRACK-ORDER-DRAG-UNDOMAP: `move_track_to` is a rotation over the same-kind slots from `from` to `to` (other-kind
+// slots stay), which no single `Swap` names when it takes more than one step, and an undo entry carries ONE map. So the
+// move tags `TrackMap::Move(from, to, mask)`, the mask the slots of the moved kind (slot kinds never change under the
+// move, so it is read off the committed timeline); SR955's `map_step` then remaps the selection, set, transition and
+// target through `inv` on undo and `fwd` on redo. A move touching a slot at index 64 or above tags nothing (the mask is a
+// u64): undo there leaves the picks unmapped as before (owed NLE-TRACK-ORDER-DRAG-UNDOMAP64).
+
+/// STRIATRACKORDERDRAGUNDOMAP: where slot `t` lands when the track at `from` moves to `to` over the slots in `same`.
+fn move_slot(t: usize, from: usize, to: usize, same: u64) -> usize {
+    if from == to || t >= 64 || same & (1u64 << t) == 0 {
+        return t;
+    }
+    if t == from {
+        return to;
+    }
+    if from < to && from < t && t <= to {
+        return 63 - (same & ((1u64 << t) - 1)).leading_zeros() as usize;
+    }
+    if to < from && to <= t && t < from {
+        return (same & !((2u64 << t) - 1)).trailing_zeros() as usize;
+    }
+    t
+}
+
+impl EditorState {
+    /// STRIATRACKORDERDRAGUNDOMAP: tag the move's entry with `TrackMap::Move` (nothing when a slot is 64 or above).
+    fn tag_move(&mut self, from: usize, to: usize) {
+        if from >= 64 || to >= 64 {
+            return;
+        }
+        let Some(k) = self.timeline.tracks.get(to).map(|tr| tr.kind) else { return };
+        let same = self.timeline.tracks.iter().take(64).enumerate().filter(|(_, tr)| tr.kind == k).fold(0u64, |m, (i, _)| m | (1u64 << i));
+        self.tag_map(TrackMap::Move(from, to, same));
     }
 }

@@ -250,6 +250,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
+        self.drop_stale_grab(msg); // STRIATRACKORDERDRAGSTALE (SR10022): any press, whichever road takes it, drops a stale header hold (file tail)
         if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); self.note = None; if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
         let primary = (self.state.selection, self.state.transition); let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail); STRIASCROLLFOLLOWMORE (SR9404): and the selected transition
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
@@ -615,6 +616,7 @@ impl Face {
     }
     /// The pointer moved: a live drag follows it.
     fn hover(&mut self, x: f64, y: f64) -> bool {
+        if let Some(r) = self.hover_track_header(x, y) { return r; } // STRIATRACKORDERDRAGPAINT (SR10021): a held header's move words the drop (file tail)
         let hc = self.xform_hover_corner(); if let Some(r) = self.hover_message(x, y) { return r || self.xform_hover_corner() != hc; } // STRIAXFORMHOVER (SR9107): a bare move repaints when the hovered placement handle changed (file tail); STRIAINFOREELHOVER (SR762): no drag: the pointer moves and the message follows the clip under it (file tail)
         let Some(d) = self.drag.as_mut() else { return false };
         let before = (d.delta, d.to_track, d.at, d.guide);
@@ -658,6 +660,7 @@ impl Face {
             return false;
         }
         let Some(act) = self.bound(k) else { return false }; // STRIAKEYBOARDMAP (SR886): the face's key overlay first, then KEYS (file tail)
+        self.help_cancel_grab(act); // STRIATRACKORDERDRAGSTALE (SR10022): Escape dismissing the help drops a held header too (file tail)
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } if let Some(r) = self.entry_open(act) { return r; } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
         if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey") || toptail_key(act) || swap_sync_key(act) { // STRIACROPMORE (SR960): the crop chords' SR900 step words; NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIAKXFORMKEYS (LEDGER SR9073): the key words through the face's one verb road; STRIATOPTAILKEYS (SR9232): the top / tail / extend words, the same road; STRIASWAPSYNCKEYS (SR9297): the sync swap words (file tail)
             return self.verb(act);
@@ -1739,7 +1742,7 @@ impl Face {
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
-        { let holes = seq_holes_cached(&mut self.seq_hole_cache, &self.sources, &st.timeline, l.t0..l.tick_at(l.w as f64) + 1, self.playing); let px = paint_marks(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_snap_badge(view::paint_source_ghost(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(view::paint_tick_marks(px, l, vo(self.order), &holes), l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks()); self.paint_help(px, l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail); STRIASEQSKIPFACE (SR9178): the hole ticks over the clip bodies, a playing face's list kept up to a second (file tail)
+        { let holes = seq_holes_cached(&mut self.seq_hole_cache, &self.sources, &st.timeline, l.t0..l.tick_at(l.w as f64) + 1, self.playing); let px = paint_marks(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_snap_badge(view::paint_source_ghost(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(view::paint_tick_marks(px, l, vo(self.order), &holes), l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks()); self.paint_help(self.paint_track_drop(px, l), l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail); STRIASEQSKIPFACE (SR9178): the hole ticks over the clip bodies, a playing face's list kept up to a second (file tail); STRIATRACKORDERDRAGPAINT (SR10021): the held header's drop line, under the help (file tail)
     }
     /// Every Surface's blit: [`Face::frame`] alone on one Surface; split, the preview's then the tracks'.
     pub fn frames(&mut self) -> Vec<SMessage> {
@@ -7823,6 +7826,7 @@ impl Face {
                 }
                 SMessage::BrowserKey(k) if k == "Escape" => {
                     self.crop_drag = None;
+                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
                     Some(true)
                 }
                 _ => None,
@@ -9889,6 +9893,7 @@ impl Face {
                 }
                 SMessage::BrowserKey(k) if k == "Escape" => {
                     self.xform_drag = None;
+                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
                     Some(true)
                 }
                 _ => None,
@@ -11692,6 +11697,7 @@ impl Face {
                 "BackSpace" => Some(self.entry_delete(true)), // STRIAENTRYMORE (SR9118): the char before the caret (file tail)
                 "Escape" => {
                     self.entry = None;
+                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
                     Some(true)
                 }
                 _ => Some(false),
@@ -20620,8 +20626,8 @@ impl Face {
 // through timeline_core's `EditorState::move_track_to` (SR877's same-kind swaps, ONE commit, one undo step). A release on
 // the same header or off the column is the click it always was (`pick_header`: THE `target` word). The message row names
 // the move as SR922's line does, the tracks named as they were before it: `track drag: A1 below A2`; a refusal is
-// `track drag: <why>` (kinds differ, a locked track, an implied crossfade). Owed: NLE-TRACK-ORDER-DRAG-PAINT (no drop mark
-// while held); Escape drops the hold (NLE-TRACK-ORDER-DRAG-ESC, SR10005's block below).
+// `track drag: <why>` (kinds differ, a locked track, an implied crossfade). The drop line and live note while held are
+// NLE-TRACK-ORDER-DRAG-PAINT (SR10021's block below); Escape drops the hold (NLE-TRACK-ORDER-DRAG-ESC, SR10005's block below).
 
 /// STRIATRACKORDERDRAG: the message row's word for the header drag.
 const TRACK_DRAG: &str = "track drag";
@@ -20642,12 +20648,11 @@ impl Face {
     /// release with no hold, on the same header or off the column goes on to the click (`None`).
     fn release_track_header(&mut self, x: f64, y: f64) -> Option<bool> {
         let from = self.track_grab.take()?;
+        self.note = None; // STRIATRACKORDERDRAGPAINT (SR10021): the live note goes with the hold; the move or its refusal is on last_error (file tail)
         let to = self.layout().header_at(x, y).filter(|&t| t != from)?;
-        let tl = &self.state.timeline;
-        let (a, b) = (tl.track_name(from).unwrap_or_default(), tl.track_name(to).unwrap_or_default());
-        let rel = if to < from { "above" } else { "below" };
+        let moved = self.track_drag_text(from, to); // STRIATRACKORDERDRAGPAINT (SR10021): the one wording the live note reads too (file tail)
         self.last_error = Some(match self.state.move_track_to(from, to) {
-            Ok(()) => format!("{TRACK_DRAG}: {a} {rel} {b}"),
+            Ok(()) => moved, // STRIATRACKORDERDRAGPAINT (SR10021): named as the tracks were before the move
             Err(e) => format!("{TRACK_DRAG}: {e}"),
         });
         Some(true)
@@ -20659,11 +20664,99 @@ impl Face {
 // cancel a running export; a second Escape does. Nothing is committed and no message is written; the release that follows
 // is the click it always was. `Face::press` clears a stale hold on its first lines, before any early return. Owed:
 // NLE-TRACK-ORDER-DRAG-STALE (a press taken by an `on` interceptor before `press` does not clear the hold, and Escape
-// dismissing help does not drop it).
+// dismissing help does not drop it): BUILT by SR10022's block below.
 
 impl Face {
     /// Escape's share after a live drag: drop the held header; true when one was held (nothing committed, no message).
     fn drop_track_grab(&mut self) -> bool {
+        if self.track_drop().is_some() { self.note = None; } // FOLD famorder (SR10021's fold note x the SR10022 / SR10040 clears): a dropped hold takes its live note with it
         self.track_grab.take().is_some()
+    }
+}
+// ---- STRIATRACKORDERDRAGSTALE (LEDGER SR10022): every press and a help-dismissing Escape drop a stale header hold (named tail block) ----
+// NLE-TRACK-ORDER-DRAG-STALE: `Face::on`'s first line drops a held header on every button press, on any Surface (the
+// button went down again, so the held header's release is lost), before the nine interceptors, `help_input` and the rest
+// can take the press; a press on a header then reaches `press_track_header`, which sets the fresh hold after this clear.
+// `Face::key` drops a held header when the bound action is "cancel" and the help shows, right before the help dismiss
+// returns; any other key that dismisses the help keeps the hold. Nothing is committed and no message is written. FOLD:
+// the parent's clear in `Face::press` (SR10005) is redundant after this block. Owed: NLE-TRACK-ORDER-DRAG-ESCMORE (an
+// Escape taken earlier, by `entry_input` closing the entry line or `crop_drag_on` / `xform_drag_on` dropping their drags,
+// keeps a held header): BUILT by SR10040's block below.
+
+impl Face {
+    /// Every button press, on any Surface, drops a stale header hold (nothing committed, no message).
+    fn drop_stale_grab(&mut self, msg: &SMessage) {
+        if matches!(msg, SMessage::BrowserButton { down: true, .. }) {
+            self.drop_track_grab();
+        }
+    }
+    /// With the help shown, the bound "cancel" action (KEYS `Escape`) drops a held header before the help dismiss.
+    fn help_cancel_grab(&mut self, act: &str) {
+        if self.help && act == "cancel" {
+            self.drop_track_grab();
+        }
+    }
+}
+// ---- STRIATRACKORDERDRAGESCMORE (LEDGER SR10040): an Escape taken by the entry line, the crop drag or the placement drag drops a held header (named tail block) ----
+// NLE-TRACK-ORDER-DRAG-ESCMORE: three roads take the raw key "Escape" before `Face::key` can see it: `entry_input`
+// closing the entry line, `crop_drag_on` dropping a live crop drag and `xform_drag_on` dropping a live placement drag.
+// Each of those Escape arms calls SR10005's one `drop_track_grab` on its own line, so the Escape the road takes drops a
+// held header too, the same shape as SR10022's help drop (which reads the bound "cancel" action; these three read the raw
+// key, as the roads themselves do). The drop sits in the arms, not at `on`'s top: dropping on every Escape there would
+// empty the hold before `key`'s cancel arm and cancel a running export on the same Escape. Return values unchanged,
+// nothing committed, no message. No new fn. Owed: NLE-TRACK-ORDER-DRAG-ESCMORE-XFORM-TEST (no test drives the
+// placement-drag Escape with a held header: it needs a PiP placement fixture): BUILT by SR10047's test (nle.rs tail).
+// ---- STRIATRACKORDERDRAGPAINT (LEDGER SR10021): the held header's drop line and live note (named tail block) ----
+// NLE-TRACK-ORDER-DRAG-PAINT: while a header is held (`track_grab`) and the pointer is over ANOTHER header of the same kind
+// (`Layout::header_at` through `Face::layout`, the query the release reads; a kind mismatch is `move_track_to`'s first
+// refusal, the one known without a trial), the face paints a drop line and the message row reads the release's own words
+// with ` ..` after them (STRIADRAGLIVE SR9491's live-line form): `track drag: A1 below A2 ..`. The line is the drag snap
+// guide's ink (`view::GUIDE`) as a 1 px horizontal rule (`Canvas::rect`, the shape of the placement drag's horizontal guide)
+// across the canvas width: at the top edge of the target row for a move up (`above`), on its bottom pixel row for a move
+// down (`below`). The target is derived from the hold and the pointer, no field of its own: with no header held nothing
+// paints and nothing is written, so every golden is byte-identical with no header held. The release clears the note and
+// words the move or its refusal on `last_error`; a press or Escape clears it through `clear_note` (acting inputs). Fold
+// note: a branch that adds a clear of `track_grab` (exec-rmbp-striatrackorderdragstale, SR10022) must clear `note` with
+// it when the live note shows. Owed: NLE-TRACK-ORDER-DRAG-PAINT-REFUSE (over a locked track or a target the implied
+// crossfade rule refuses, the line and the note still show and only the release says no), NLE-TRACK-ORDER-DRAG-PAINT-HELD
+// (the held header itself is not marked).
+
+impl Face {
+    /// The held header and the same-kind header under the pointer the release would move it to; `None` with no hold, the
+    /// pointer off the column, on the held header itself, or on a header of the other kind.
+    fn track_drop(&self) -> Option<(usize, usize)> {
+        let from = self.track_grab?;
+        let (x, y) = self.pointer?;
+        let tracks = &self.state.timeline.tracks;
+        let kind = tracks.get(from)?.kind;
+        let to = self.layout().header_at(x, y).filter(|&t| t != from && tracks.get(t).is_some_and(|tr| tr.kind == kind))?;
+        Some((from, to))
+    }
+    /// The header drag's words for moving `from` to `to`, the tracks named as they are before the move:
+    /// `track drag: A1 below A2` (the release's line and, with ` ..`, the live note).
+    fn track_drag_text(&self, from: usize, to: usize) -> String {
+        let tl = &self.state.timeline;
+        let (a, b) = (tl.track_name(from).unwrap_or_default(), tl.track_name(to).unwrap_or_default());
+        let rel = if to < from { "above" } else { "below" };
+        format!("{TRACK_DRAG}: {a} {rel} {b}")
+    }
+    /// A pointer move with a header held: the pointer follows and the live note is the drop target's words with ` ..`
+    /// (none off a target). Written on EVERY held move: `Face::on` clears `note` before each input (STRIATITLESTYLEFACE
+    /// SR9077), so a move that keeps its target keeps its note. `Some(target changed)`, the repaint; no hold: `None`.
+    fn hover_track_header(&mut self, x: f64, y: f64) -> Option<bool> {
+        self.track_grab?;
+        let was = self.track_drop();
+        self.pointer = Some((x, y));
+        let now = self.track_drop();
+        self.note = now.map(|(from, to)| format!("{} ..", self.track_drag_text(from, to)));
+        Some(now != was)
+    }
+    /// The drop line over the painted canvas; `px` untouched with no drop target (see the block comment).
+    fn paint_track_drop(&self, px: Vec<u8>, l: Layout) -> Vec<u8> {
+        let Some((from, to)) = self.track_drop() else { return px };
+        let y = if to < from { l.row_y(to) } else { l.row_y(to) + l.row_h as i64 - 1 };
+        let mut c = Canvas { w: l.w, h: l.h, order: vo(self.order), px };
+        c.rect(0, y, l.w as i64, y + 1, view::GUIDE);
+        c.px
     }
 }
