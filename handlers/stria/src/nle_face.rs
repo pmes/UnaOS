@@ -2274,6 +2274,8 @@ impl Face {
             self.last_error = Some(format!("export: busy ({d}/{t})"));
             return Some(true);
         }
+        if let Err(e) = &audio { self.last_error = Some(format!("export: {e}")); return Some(true); } // fold3 r5 (SR9856): a bad audio word is refused by name before the directory is asked for (`aac:0` with no document)
+        if let Err(e) = &opts { self.last_error = Some(format!("export: {e}")); return Some(true); } // fold3 r5 (SR9856): and `--preset` beside a lone audio or format word, by SR871's text
         let (dir, fmt) = match self.export_args(&args) { Ok(x) => x, Err(e) => { self.last_error = Some(format!("export: {e}")); return Some(true); } }; // STRIAEXPORTRANGE (SR9075): the dir / format grammar lifted once (file tail)
         if let Err(e) = audio.and_then(|a| opts.and_then(|o| self.export_or_queue(&dir, &fmt, if all { None } else { self.export_range() }, a, o))) { // STRIAEXPORTPRESETS (SR871): a preset's H.264 options (file tail) // STRIAEXPORTQUEUE (SR881): a running job queues the request (file tail)
             self.last_error = Some(format!("export: {e}"));
