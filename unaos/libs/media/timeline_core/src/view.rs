@@ -797,9 +797,9 @@ pub fn snap_to(l: &Layout, targets: &[i64], x: f64) -> Option<i64> {
 
 impl Drag {
     /// Snap the delta: each moving edge sits at pixel `x_of(edge) + (x - origin.x)` (a scrub's is the pointer); the
-    /// nearest (edge, target) pair within [`SNAP_PX`] sets `delta = target - edge` and the guide. A marquee never snaps. A move, trim, ripple, roll or slide still on its press tick never snaps (SR9962, SR9999).
+    /// nearest (edge, target) pair within [`SNAP_PX`] sets `delta = target - edge` and the guide. A marquee never snaps. A move, trim, ripple, roll, slide, transition edge or crossfade edge still on its press tick never snaps (SR9962, SR9999, SR10001).
     fn snap_delta(&mut self, st: &EditorState, x: f64) {
-        if matches!(self.kind, DragKind::TrimIn | DragKind::TrimOut | DragKind::Slide) && self.layout.tick_at(x) == self.origin_tick { return; } // STRIASTILLCLICKSNAPTRIM (SR9999): a trim / ripple / roll / slide press still on its tick is a click, never snapped into a trim (at the head: the ripple returns before the trim arm)
+        if matches!(self.kind, DragKind::TrimIn | DragKind::TrimOut | DragKind::Slide | DragKind::TransitionIn | DragKind::TransitionOut | DragKind::XfadeIn | DragKind::XfadeOut) && self.layout.tick_at(x) == self.origin_tick { return; } // STRIASTILLCLICKSNAPTRIM (SR9999): a trim / ripple / roll / slide press still on its tick is a click, never snapped into a trim (at the head: the ripple returns before the trim arm); STRIASTILLCLICKSNAPEDGE (SR10001): a transition / crossfade edge press too (the edge arms return after this line)
         let l = self.layout;
         let dx = x - self.origin.0;
         let one = [(self.track, self.idx)];
@@ -11102,5 +11102,86 @@ mod striastillclicksnaptrim_tests {
         assert_eq!((d.delta, d.guide), (1, Some(13)), "a crossed tick snaps");
         assert_eq!(d.finish(&mut s), Ok(()));
         assert_eq!(s.timeline.tracks[0].clips[0].end(), 13);
+    }
+}
+
+// ---- STRIASTILLCLICKSNAPEDGE (LEDGER SR10001): a still press on a transition or crossfade edge is never snapped into a length change (named tail block) ----
+// At zoom 4 or below a transition's or an audio crossfade's right edge (`at + dur`) one tick from a snap target lies within
+// `SNAP_PX`, so `Drag::update` at the release point snapped a still edge press's delta off 0 (`snap_transition`,
+// `snap_xfade`) and the click committed a one-tick length change. The parent's head line in `snap_delta` (SR9999) now
+// takes the four edge kinds too: the one rule, one line (the edge arms return after it). The left edge sits on the cut's
+// own clip edges and snapped at 0 already. An edge drag of less than one tick no longer snaps, at any zoom.
+
+#[cfg(test)]
+mod striastillclicksnapedge_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// V1 and A1: A 0..10 at 0, B 0..10 at 10 (source 50 ticks); a 4-tick dissolve on V1's cut 10 and a 4-tick
+    /// equal-power crossfade on A1's cut 10 (both right edges at 14); zoom 4 (4 px a tick); the playhead at 15.
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 10)];
+        }
+        let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let tl = tl.add_audio_xfade(1, 10, 4, crate::Curve::EqualPower).unwrap();
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(15);
+        s
+    }
+
+    /// The layout and the press point on each right edge zone: x one px left of tick 14 (origin tick 13), y the middle
+    /// of the dissolve's widget / the crossfade's bracket.
+    fn press(s: &EditorState) -> (Layout, f64, f64, f64) {
+        let l = Layout::of_role(Role::Tracks, 320, 120, s);
+        assert_eq!((l.zoom, l.t0), (4, 0));
+        assert!(l.rows >= 2, "both rows on the band: {}", l.rows);
+        let (_, ty0, _, ty1) = l.transition_rect(0, &s.timeline.tracks[0].transitions[0]);
+        let (_, xy0, _, xy1) = l.xfade_rect(&s.timeline.audio_xfades[0]);
+        (l, l.x_of(14) as f64 - 1.0, (ty0 + ty1) as f64 / 2.0, (xy0 + xy1) as f64 / 2.0)
+    }
+
+    /// M3 (hand-worked numbers): each edge press is updated at its own point; the playhead 15 is 4 px off the right
+    /// edge 14 (within `SNAP_PX`): delta 0, no guide, not moved, for the dissolve's right edge and the crossfade's.
+    #[test]
+    fn striastillclicksnapedge_still_edge_keeps_delta_zero() {
+        let mut s = st();
+        let (l, x, yt, yx) = press(&s);
+        let mut d = Drag::begin_transition_edge(&mut s, l, x, yt, false).unwrap();
+        assert_eq!((d.kind, d.origin_tick), (DragKind::TransitionOut, 13));
+        d.update(&s, x, yt);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still transition edge");
+        let mut s = st();
+        let mut d = Drag::begin_xfade_edge(&mut s, l, x, yx, false).unwrap();
+        assert_eq!((d.kind, d.origin_tick), (DragKind::XfadeOut, 13));
+        d.update(&s, x, yx);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "still crossfade edge");
+        std::println!("striastillclicksnapedge: still transition / crossfade right edge press delta 0 at zoom 4");
+    }
+
+    /// M3 (hand-worked numbers): each right edge pressed at tick 13 and dragged 4 px (raw 1 tick) puts the edge on the
+    /// playhead 15: delta 1, the guide at 15; the commit makes the dissolve 5 ticks / the crossfade 5 ticks.
+    #[test]
+    fn striastillclicksnapedge_crossed_tick_still_snaps() {
+        let mut s = st();
+        let (l, x, yt, yx) = press(&s);
+        let mut d = Drag::begin_transition_edge(&mut s, l, x, yt, false).unwrap();
+        d.update(&s, x + 4.0, yt);
+        assert_eq!(l.tick_at(x + 4.0) - d.origin_tick, 1, "the raw delta");
+        assert_eq!((d.delta, d.guide), (1, Some(15)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.tracks[0].transitions[0].dur, 5);
+        let mut s = st();
+        let mut d = Drag::begin_xfade_edge(&mut s, l, x, yx, false).unwrap();
+        d.update(&s, x + 4.0, yx);
+        assert_eq!((d.delta, d.guide), (1, Some(15)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.audio_xfades[0].dur, 5);
     }
 }

@@ -28866,3 +28866,26 @@ fn striastillclicksnaptrim_face_still_handle_at_zoom_four() {
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), l.tick_at(x)));
     println!("striastillclicksnaptrim face: zoom 4, playhead 21 -> a still Shift / plain press on B's out handle trims nothing");
 }
+
+// ---- STRIASTILLCLICKSNAPEDGE (LEDGER SR10001): a still press on a transition or crossfade edge is never snapped into a length change (named tail block) ----
+
+/// synth_fixture with a 4-tick dissolve on V1's cut 10 (its right edge at 14), zoom 4, the playhead at 15 (4 px off the
+/// edge): a press and release on the widget's right edge zone at one point changes nothing (no length change, no undo
+/// step, no refusal) and the transition stays selected (before SR10001 the release made the dissolve 5 ticks).
+#[test]
+fn striastillclicksnapedge_face_still_edge_at_zoom_four() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.zoom = 4;
+    face.state.seek(15);
+    let l = face.layout();
+    let (_, y0, _, y1) = l.transition_rect(0, &tl.tracks[0].transitions[0]);
+    let (x, y) = (l.x_of(14) as f64 - 1.0, (y0 + y1) as f64 / 2.0);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::TransitionOut));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "still edge press");
+    assert_eq!(face.state.transition, Some((0, 0)));
+    println!("striastillclicksnapedge face: zoom 4, playhead 15 -> a still press on the dissolve's right edge changes nothing");
+}
