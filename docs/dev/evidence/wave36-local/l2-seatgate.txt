@@ -1,0 +1,130 @@
+# SR9939 l2-seatgate — the ROOTHOLD run SR9860 owed, on seat-l1-stria at e0576d3a3 (branch exec-l2-seatgate, worktree cut from that tip, no merge)
+# Command for all three runs, from unaos/:
+#   UNAOS_WC=1 UNAOS_KEPLER=1 UNAOS_KEPLER_TAKEOVER=1 UNAOS_QUARRY=1 UNAOS_FTDIRX=1 UNAOS_FACET=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+# Banner on all three runs:
+#   ⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,nvidia-kepler,nvidia-kepler-takeover,wc,quarry,facet,sdwrite,ftdirx
+# Logs read with awk index() only. Copies of the logs and sidecars: /home/pmes/src/github.com/pmes/exec/scratch/l2-seatgate/ (not committed).
+
+## RUN 1 (tree as cut) — rc=1, completion=truncated, wall=359.3, 6428 lines, [serial] dropped lines: 0. Load 13.7 at start, 18-20 at end.
+# Not a pass. The guest wedged: from serial 6099 the e1000 lock (e1000.rs:1070) is held by task 41@cpu3 and spun on by 187@cpu3 (same cpu)
+# and 30@cpu2, 37@cpu4; at 6344 `held-too-long ... by=41@cpu3 ms=128787 waiters=3`. SOCK-2 at 6128:
+#   :: SOCK-2: ring-3 udp round-trip FAIL — witness=0x0 cleared=false killed=0 done=0 (want 0x1f/true/0/1) ::
+# The spec's COMPLETE marker (`:: zeolite: metrics ...`) never printed; the last lines are periodic [wc-w] rollup / SMPLOAD t=270 / STACK lines.
+# Run 1 ROOTHOLD lines (they printed before the wedge):
+435: :: TPDRAG: decoded=true mover_seq=0110 buttons=0111 d1=-21/0 d3=6/0 -> PASS ::
+1090: [vfs] root-pass HOLD probe=witness-fixture at=4968ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+1330: :: PWRDRAIN: a power verb drains the WHOLE ring before it calls the firmware — ring filled to 64 line(s) / 4352 B (22x DRAIN_BYTE_BUDGET=192), one power_drain() put every line on the wire (lines=64 bytes=4352) and left the ring EMPTY (residue=0), 0 dropped; the witness `[pwrshutoff] ring drained lin
+1438: [vfs] root-pass HOLD probe=tests-root at=5250ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+1439: [tests] hold attr at=5250ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1440: [tests] hold volumes at=5251ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1441: [tests] hold testf at=5251ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1442: [tests] hold rootdisk at=5251ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1443: [tests] hold bootfat at=5251ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1444: [tests] hold bootfatseam at=5251ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1676: [vfs] root = boot volume serial=0xef36f475 source=global match=/KERNEL.ELF sha=e0576d3a unafs=unbuilt matches=1 home=- files=1 aliased=usb->global window_off=0x3c080170 window_len=4096 file_off=0x1f9170 candidates=45 disks=global=present usb=present sdhc=present tegra-sd=unbuilt ::
+1733: [vfs] root-pass BOUND source=global match=/KERNEL.ELF at=7890ms source_seen_at=4969ms wait_ms=2921ms pass=58 held=witness-fixture,tests-root :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+1734: [tests] release n=6 verdict=bound at=7892ms held=attr,volumes,testf,rootdisk,bootfat,bootfatseam :: ROOTHOLD: the root pass has its verdict; the fixtures that read the root run now ::
+1750: :: ATTRSURF: set=0 get=0 list=0 query=0 denied=0 reason=no-unafs-volume -> SKIP ::
+1752: :: VOLUMES: shown=- efi=- -> SKIP reason=fat-root (homes live on the FAT by design) :: pure=true ::
+1763: :: TESTF: staged=10/24 missing=TEST.WAV,TEST.FLAC,TEST.OPUS,TEST.MP3,TEST.AAC,TEST.M4A,TEST.AIF,TEST.JPG,TEST.GIF,LOSSLESS.WEBP,LOSSY.WEBP,ANIM.WEBP,TEST.WEBM,TEST.MP4 -> FAIL :: dir=/system/test-f manifest=yes ::
+1782: :: ROOTDISK: root=fat lib=- apps_alias=- user_dir_at_root=- -> SKIP :: reason=fat-root (no UnaFS volume is /) ::
+1783: :: BOOTFAT: write_as_root=- unlock_path=- -> SKIP :: reason=fat-root (no UnaFS root: the FAT is /) ::
+1784: :: BOOTFATSEAM: direct_writers=- users=- holocron=- lfn=- fat_unlock=- -> SKIP :: reason=fat-root (no UnaFS root: the FAT is /) ::
+
+## RUN 2 (same tree, retried once at load 15.1; 10.8 at end) — rc=1, completion=complete, complete_line=6431, mode=full, wall=305.2, 6914 lines, [serial] dropped lines: 0
+# sidecar: sha=e0576d3a completion=complete complete_line=6431 log_sha256=133e7912f761b0512dc0f0147178ef8cac52d8f405ea22e9548964b0f4d162a1
+# rc=1 is the fault scan (the -> FAIL lines below). SOCK-2 at 6171 `-> PASS`; the e1000 lock was released (1592, ms=621 released=1).
+436: :: TPDRAG: decoded=true mover_seq=0110 buttons=0111 d1=-21/0 d3=6/0 -> PASS ::
+1084: [vfs] root-pass HOLD probe=witness-fixture at=6078ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+1327: :: PWRDRAIN: a power verb drains the WHOLE ring before it calls the firmware — ring filled to 64 line(s) / 4352 B (22x DRAIN_BYTE_BUDGET=192), one power_drain() put every line on the wire (lines=64 bytes=4352) and left the ring EMPTY (residue=0), 0 dropped; the witness `[pwrshutoff] ring drained lin
+1441: [vfs] root-pass HOLD probe=tests-root at=6514ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+1442: [tests] hold attr at=6515ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1443: [tests] hold volumes at=6516ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1444: [tests] hold testf at=6516ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1445: [tests] hold rootdisk at=6517ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1446: [tests] hold bootfat at=6517ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1447: [tests] hold bootfatseam at=6518ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+1673: [vfs] root = boot volume serial=0x0b46a2a3 source=global match=/KERNEL.ELF sha=e0576d3a unafs=unbuilt matches=1 home=- files=1 aliased=usb->global window_off=0x3c080170 window_len=4096 file_off=0x1f9170 candidates=55 disks=global=present usb=present sdhc=present tegra-sd=unbuilt ::
+1688: [vfs] root = boot volume serial=0x0b46a2a3 source=global match=/KERNEL.ELF sha=e0576d3a unafs=unbuilt matches=1 home=- files=1 aliased=usb->global window_off=0x3c080170 window_len=4096 file_off=0x1f9170 candidates=55 disks=global=present usb=present sdhc=present tegra-sd=unbuilt ::
+1755: [vfs] root-pass BOUND source=global match=/KERNEL.ELF at=9118ms source_seen_at=6078ms wait_ms=3040ms pass=75 held=witness-fixture,tests-root :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+1756: [tests] release n=6 verdict=bound at=9119ms held=attr,volumes,testf,rootdisk,bootfat,bootfatseam :: ROOTHOLD: the root pass has its verdict; the fixtures that read the root run now ::
+1759: :: ATTRSURF: set=0 get=0 list=0 query=0 denied=0 reason=no-unafs-volume -> SKIP ::
+1760: :: VOLUMES: shown=- efi=- -> SKIP reason=fat-root (homes live on the FAT by design) :: pure=true ::
+1769: :: TESTF: staged=24/24 missing=- -> PASS :: dir=/system/test-f manifest=yes ::
+1800: :: ROOTDISK: root=fat lib=- apps_alias=- user_dir_at_root=- -> SKIP :: reason=fat-root (no UnaFS volume is /) ::
+1801: :: BOOTFAT: write_as_root=- unlock_path=- -> SKIP :: reason=fat-root (no UnaFS root: the FAT is /) ::
+1802: :: BOOTFATSEAM: direct_writers=- users=- holocron=- lfn=- fat_unlock=- -> SKIP :: reason=fat-root (no UnaFS root: the FAT is /) ::
+6431: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+# Order on run 2: six holds at 1442-1447, [vfs] root = at 1673, root-pass BOUND at 1755, release at 1756, TESTF at 1769 (24/24 PASS).
+# Run 1 printed TESTF after the release too (1763) but staged=10/24 (14 media files missing, dir=/system/test-f manifest=yes); not chased.
+
+## RUN 3 — the go-red. unaos/crates/kernel/src/tests.rs line 8730, register_root's first line made
+#   pub fn register_root(name: &'static str, f: fn()) { if true { register(name, f); return; } // GO-RED (l2-seatgate), never committed
+# rc=1, completion=truncated, wall=300.9, 1974 lines, [serial] dropped lines: 0, sidecar sha=e0576d3a-dfdbc21 (dirty tree).
+# No `[tests] hold`, no `[tests] release`, no `root-pass HOLD probe=tests-root`; TESTF prints before the root verdict again:
+437: :: TPDRAG: decoded=true mover_seq=0110 buttons=0111 d1=-21/0 d3=6/0 -> PASS ::
+1069: [vfs] root-pass HOLD probe=witness-fixture at=8198ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+1312: :: PWRDRAIN: a power verb drains the WHOLE ring before it calls the firmware — ring filled to 64 line(s) / 4352 B (22x DRAIN_BYTE_BUDGET=192), one power_drain() put every line on the wire (lines=64 bytes=4352) and left the ring EMPTY (residue=0), 0 dropped; the witness `[pwrshutoff] ring drained lin
+1441: :: ATTRSURF: set=0 get=0 list=0 query=0 denied=0 reason=no-unafs-volume -> SKIP ::
+1442: :: VOLUMES: shown=- efi=- -> SKIP reason=fat-root (homes live on the FAT by design) :: pure=true ::
+1443: :: TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir (looked in /system/test-f, /boot/system/test-f; the builder stages it from builder/testf.list) ::
+1444: :: ROOTDISK: root=fat lib=- apps_alias=- user_dir_at_root=- -> SKIP :: reason=fat-root (no UnaFS volume is /) ::
+1445: :: BOOTFAT: write_as_root=- unlock_path=- -> SKIP :: reason=fat-root (no UnaFS root: the FAT is /) ::
+1446: :: BOOTFATSEAM: direct_writers=- users=- holocron=- lfn=- fat_unlock=- -> SKIP :: reason=fat-root (no UnaFS root: the FAT is /) ::
+1678: [vfs] root = boot volume serial=0x28191cfd source=global match=/KERNEL.ELF sha=e0576d3a-dfdbc21 unafs=unbuilt matches=1 home=- files=1 aliased=usb->global window_off=0x3bf35b60 window_len=4096 file_off=0x1f8b60 candidates=55 disks=global=present usb=present sdhc=present tegra-sd=unbuilt ::
+1688: [vfs] root = boot volume serial=0x28191cfd source=global match=/KERNEL.ELF sha=e0576d3a-dfdbc21 unafs=unbuilt matches=1 home=- files=1 aliased=usb->global window_off=0x3bf35b60 window_len=4096 file_off=0x1f8b60 candidates=55 disks=global=present usb=present sdhc=present tegra-sd=unbuilt ::
+# TESTF at 1443, [vfs] root = at 1678. root-pass BOUND never printed: from 1786 the bootdisk.rs:532 lock is held by 34@cpu3 (at bootdisk.rs:588)
+# with 4-5 waiters, and prefs.rs:218 by 44@cpu2, up to ms=252905 at the last line; the run ran out of wall there. That wedge is on the
+# go-red tree only (fixtures reading the root concurrently with the root pass); recorded, not chased.
+# Restore: `git checkout -- unaos/crates/kernel/src/tests.rs`; `git status --porcelain` printed nothing (0 lines).
+
+## Remaining FAIL lines of the complete run (run 2), grouped, not fixed. 73 `-> FAIL` lines, plus 4 other fault-scan lines.
+# [wc-d] verify ... -> FAIL : 42 lines (by window: win=1:1 win=2:27 win=3:8 win=4:2 win=6:3 win=8:1), first at 967, all got=0xbcbec2 at the window's first pixel
+#   lines 967,1001,1041,1427,2604,2634,2747,2810,2872,2932,3009,3326,3330,3331,3548,3561,3593,3609,3727,3751,3804,3820,4204,4259,4477,4836,4901,4913,4920,5134,5629,5663,5703,5729,5748,5860,5899,5991,6110,6135,6149,6159
+# Power / brightness / battery UI: BATTERY 759, BRIGHTKEYS 773, BEZEL 927, BRIGHTSTEP 1476, MENUBATT 2381 (:: FAIL ::), POWER-UI 6095
+# Compositor pump / desktop: PUMPWEDGE 1063,1488,3453; [dmgovlp] verdict 3341; DOCK 2438 and DOCKID 2558 (:: FAIL ::); DOCKPINS 2620; LOGINRENDER 3603;
+#   [vugres] selftest 3587; NOTIFY 4398; SOFTY 4445; APPMENU2 4765; DESKTOPCRAFT 4807; QUARRYHOVER 4864; STARTSCENE 4872; TEXTSCALE 5122;
+#   SHIMMERIDLE 5301; VEILCOST 5498; PERFHUD 5561; SCROLLVIEW 5881
+# Settings / prefs: SETTINGS 4242, SETTINGS-USERS 4246, PREFS-FIXTURE 4574
+# Shell accounting: VERDICTS 1424, HELPVERB 1439 (missing=[nle,vid]), OPENERS 1799
+# Input: I8042 3151
+# Network / telemetry: NOTELEMETRY 4027; zeolite DNS sinkhole FAIL 6430 (the line before the COMPLETE marker)
+# Full text (wc-d lines omitted), cut at 240 columns:
+759: :: BATTERY: live=ok watts_src=none strip_kept=no -> FAIL ::
+773: :: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+927: :: BEZEL: brightness=bad volume=ok mute=ok fade_ms=1500 scale=shared -> FAIL ::
+1063: :: PUMPWEDGE: age_ms=2029 last_step=desktop-app holder=- rehome=none deaths=0 -> FAIL :: pump=16@cpu5 passes=1 wedges=1 bound_ms=2000 heap_holder=none heap_spin_ms=0
+1424: :: VERDICTS: before_deferred=67 moved=22 reworded=19 announced=0 tags=WXAUDIT-0,USBUNPUB,LBA32,RTC,WXAUDIT-NXE,U2-0c,U2-0c,SNTP-X86-GATE,NETFETCH-PARSE,U1a,U1b,U2-0a -> FAIL ::
+1439: :: HELPVERB: verbs=105 documented=103 missing=[nle,vid] groups=8 -> FAIL ::
+1476: :: BRIGHTSTEP: steps=5 readback_ok=5 slider_sync=bad keys=ok driver=sim -> FAIL ::
+1488: :: PUMPWEDGE: age_ms=2047 last_step=u-probes holder=- rehome=wedge(pump=32@cpu2) deaths=1 -> FAIL :: pump=32@cpu2 passes=2 wedges=2 bound_ms=2000 heap_holder=none heap_spin_ms=0
+1799: :: OPENERS: test_f=24 typed=24 unhandled=10 -> FAIL :: opened=14 cores=14/14 owed=- dir=/system/test-f ::
+2381: :: MENUBATT: pct=82 charging=y mins=106 mv=12311 ma=1014 b0st=0x0080 item_w=68 glyph=26x12 gap=6 pct_glyphs=4 batt_x=1092 clock=72x20+1196+7 caption_x0=40 floor=145x110 red_pct=100 decode_ok=true gone_red=true absent_ok=true layout_ok=true 
+2438: :: DOCK: strip tiles=10 at x=94 w=1092 glyphs=8, probe=(1018,762) model=true geom=true restore=true specific=true miss=true vacate=false furniture park=parked/true :: FAIL ::
+2558: :: DOCKID: tiles=10 closed=win7 reopened=win7 recycle=true order=true set=false furniture=false count=true/10 pins=true/6 press=yes reconciled=3/3 folds=99 :: FAIL ::
+2620: :: DOCKPINS: pins=5 direct=4 landed=5 shell_windows=0->0 shell_posted=0 verb_posted=0 -> FAIL ::
+3151: :: I8042: init=ready irq=polled transport=ps2 table=ok inject=e0,1d,e0,9d mods=01,00 decoded=2 dropped=0 leds=ok typematic=set -> FAIL ::
+3341: [dmgovlp] verdict passes=12/12 drained=12/12 drag_evt=3 drag_px=17280 relay=3 narrow=8/12 cur=12/12 adopt=26 repaint=0 max_ms=32 adopt_stretch=4/4 -> FAIL
+3453: :: PUMPWEDGE: age_ms=2000 last_step=net holder=- rehome=wedge(pump=40@cpu3) deaths=2 -> FAIL :: pump=40@cpu3 passes=8429 wedges=3 bound_ms=2000 heap_holder=none heap_spin_ms=0
+3587: [vugres] selftest pos=true neg=false armed=true done=2 -> FAIL
+3603: :: LOGINRENDER: handler_max_ms=441 zero_pass_max_ms=180 worst_what=quarry.font:790 moved=wallpaper-probe:5,prefs-watch:13 -> FAIL :: bound_ms=100 anchor=desktop window=closed window_s=25 turns=103 zero_pass_turns=89
+4027: :: NOTELEMETRY: connects=1 uncaused=1 window_s=60 -> FAIL ::
+4242: :: SETTINGS: controls=11 tabs=16 loaded=1 saved=1 -> FAIL ::
+4246: :: SETTINGS-USERS: listed=0 added=0 deleted=0 refused=3 -> FAIL ::
+4398: :: NOTIFY: stack_max=3 center=FAIL ring=64 badge=FAIL dnd=0 posted=0 center_kept=2 unread=2 -> FAIL :: top=FAIL posts=ok ring_last=ok press=FAIL action=FAIL expire=ok dnd_collect=FAIL opened_unread=0 dismiss=ok focus=kept dropped=0
+4445: :: SOFTY: clock->center open=no close=ok -> FAIL ::
+4574: :: PREFS-FIXTURE: codec=1 types=1 file=1 temp_gone=1 malformed_refused=0 save_held=0 restored=1 loadclamp=0 clamp=1 wire=shared schema_rows=86 -> FAIL ::
+4765: :: APPMENU2: default_set=0 chords=[Q,W,H,M,comma,optesc] crystal=[forcequit] publishers=unbounded -> FAIL ::
+4807: :: DESKTOPCRAFT: corners=ok shadow=ok edge=ok(1px) shadow_dark=FAIL(look=light outer=ne inner=+140 bases=flat/wall) hairline=ok black=ok veil=OVER(663/463) windows=3 surface=2880x1800 -> FAIL ::
+4864: :: QUARRYHOVER: rows=FAIL sidebar=ok toolbar=ok repaints=3 wheel_panes=5 drive=synthetic raised=ok -> FAIL ::
+4872: :: STARTSCENE: gen_count=1 splash_scene=0 gop_stars=ok hold_ticks=0 login_backdrop=flat -> FAIL ::
+5122: :: TEXTSCALE: steps=5 overlap=0 cap=23 -> FAIL :: bumps=5 moved=3 fits=1 clipped=13 kit=ok restored=1 why=- stacked=2 windows=7/30 frames=8/8 reseat=3 clipped_after=0 seated=1 instgui=skip drag=ok
+5301: :: SHIMMERIDLE: idle_ms=199 ticks=0 max_us=0 reduce_motion_ticks=0 gate_steals=0 -> FAIL ::
+5498: :: VEILCOST: ratio_p99=9.46 shimmer_idle_us=0 -> FAIL ::
+5561: :: PERFHUD: visible=1 paint_us=549 fields=10 -> FAIL :: pixels=3/3 budget_us=300 under=0 fields_dirty=5 px=4208 full_us=1072 full_px=24360 scale=1.0 rect=140x174+1128+12 max_paint_us=1072 hud_paint_us=1072 cell=7x16 src=fixed ap=WC present=
+5881: :: SCROLLVIEW: steps=200 clamp=ok blit=ok thumb=ok quarry=ok hw=ok tree=ok icons=ok columns=ok tabs=ok types=ok overlay=ok sidebar=ok cols=ok -> FAIL :: ring3=FAIL(page-events)
+6095: :: POWER-UI: panel_ok=false notice_ok=true -> FAIL ::
+6430: :: zeolite: DNS sinkhole FAIL — witness=0x0 (list=false fat=false blocked+built=false subdomain=false nearmiss_ok=false fwd_decided=false fwd_relayed=false) cleared=false killed=0 done=0 ::
+
+## Not run: ./arroyo check, test-arm, kernel8-test, any other lane, metal. No code change committed. Run 1's e1000 wedge was seen once in two runs of the
+## unchanged tree; not bisected or chased.

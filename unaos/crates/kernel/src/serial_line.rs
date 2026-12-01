@@ -384,6 +384,7 @@ pub fn line_watch_check(text: &str) { // ARMTESTS (A109): the aarch64 console lo
     // SAFETY: `p`/`n` came from a `&'static str` in `line_watch_arm`, published len-then-pointer.
     let pre = unsafe { core::slice::from_raw_parts(p as *const u8, n) };
     if text.as_bytes().starts_with(pre) {
+        if TAIL_ARM.load(Relaxed) { tail_pin(text); } // AETHERDRIVETAIL (SR9814): the matched line's own tail (tail block)
         WATCH_HIT.store(true, core::sync::atomic::Ordering::Release);
     }
 }
@@ -411,18 +412,19 @@ fn line_note(b: &[u8]) {
 // the console (`nethang -> PASS`), so the glass reads the wire's own word, never a paraphrase of a tally.
 static TAIL_ARM: AtomicBool = AtomicBool::new(false);
 const TAIL_MAX: usize = 120;
-static TAIL: crate::sync::Mutex<([u8; TAIL_MAX], usize)> = crate::sync::Mutex::new(([0; TAIL_MAX], 0));
+static TAIL: crate::sync::Mutex<([u8; TAIL_MAX], usize, bool)> = crate::sync::Mutex::new(([0; TAIL_MAX], 0, false)); // AETHERDRIVETAIL (SR9814): .2 = pinned by the watch
 
 /// Arm the recorder for one fixture (clears the last tail).
 pub fn tail_arm() {
-    if let Some(mut t) = TAIL.try_lock() { t.1 = 0; }
+    if let Some(mut t) = TAIL.try_lock() { t.1 = 0; t.2 = false; }
     TAIL_ARM.store(true, Relaxed);
 }
 
 /// Disarm and take the last verdict tail the fixture printed (`None` = it printed no verdict line).
 pub fn tail_take() -> Option<alloc::string::String> {
     TAIL_ARM.store(false, Relaxed);
-    let t = TAIL.lock();
+    let mut t = TAIL.lock();
+    t.2 = false; // AETHERDRIVETAIL (SR9814): a pin never outlives its reader (tail_arm's try_lock may miss)
     if t.1 == 0 { return None; }
     core::str::from_utf8(&t.0[..t.1]).ok().map(alloc::string::String::from)
 }
@@ -439,7 +441,7 @@ pub fn verdict_tail(line: &str) -> Option<&str> {
 fn tail_note(b: &[u8]) {
     let Ok(s) = core::str::from_utf8(b) else { return };
     let Some(v) = verdict_tail(s) else { return };
-    if let Some(mut t) = TAIL.try_lock() {
+    if let Some(mut t) = TAIL.try_lock().filter(|t| !t.2) { // AETHERDRIVETAIL (SR9814): a pinned tail stays
         let mut k = v.len().min(TAIL_MAX);
         while k > 0 && !v.is_char_boundary(k) { k -= 1; }
         t.0[..k].copy_from_slice(&v.as_bytes()[..k]);
@@ -615,4 +617,27 @@ pub fn keplerlog_replay() {
         (lines, kept, dropped, shown)
     };
     serial_println!(":: KEPLERLOG: lines={} kept={} dropped={} shown={} -> {} ::", lines, kept, dropped, shown, if kept == 0 { "SKIP reason=no-fold" } else if shown >= kept { "PASS" } else { "FAIL" }); // GATEREVIEW F13: PASS was unconditional (it printed); now it is the replay of every kept line
+}
+
+// ---- AETHERDRIVETAIL (LEDGER SR9814): the watch pins the tail of the line that MATCHED it (named tail block) ----
+
+/// AETHERDRIVETAIL (SR9814): `line_watch_check` runs at the head of the ring-3 write path, BEFORE the line is emitted, and
+/// the fixtures that pair it with the recorder (aether.rs `selftest` / `step`, striaapp.rs, TEXTSCALE2) wait 50 ticks after
+/// the hit before `tail_take`; with last-wins a later verdict line replaced the watched one (every `:: AETHER: nav` step
+/// read the favicon line that follows it, `SKIP reason=none`; under load the page report read another emitter's `FAIL`).
+/// While the recorder is armed, the FIRST matched write's first line, when it carries a verdict tail, is written into
+/// the one store and pinned: `tail_note` leaves a pinned tail alone, `tail_arm` and `tail_take` clear the pin. A watched
+/// line with no verdict arrow pins nothing. Limit: the tail is read from the matched WRITE, so a program that writes a
+/// watched verdict line in pieces pins the first piece's tail (user-aether `Line::wire` and user-stria write one whole
+/// line per SYS_WRITE). try_lock, as `tail_note`: the write path runs IF-masked.
+fn tail_pin(text: &str) {
+    let line = text.split('\n').next().unwrap_or(text);
+    let Some(v) = verdict_tail(line) else { return };
+    if let Some(mut t) = TAIL.try_lock().filter(|t| !t.2) {
+        let mut k = v.len().min(TAIL_MAX);
+        while k > 0 && !v.is_char_boundary(k) { k -= 1; }
+        t.0[..k].copy_from_slice(&v.as_bytes()[..k]);
+        t.1 = k;
+        t.2 = true;
+    }
 }

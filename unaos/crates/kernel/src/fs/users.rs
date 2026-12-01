@@ -3942,10 +3942,10 @@ fn keyboot_key_root(name: &[u8], password: &[u8]) {
         }
         let kdf = ::unafs::KdfParams { m_kib: una_abi::RING_KDF_M_KIB, t: una_abi::RING_KDF_T, p: una_abi::RING_KDF_P };
         let t0 = crate::arch::ms();
-        let (slot, words) = match crate::keyring::volkey_seal(password, kdf) {
-            Ok(x) => x,
-            Err(::unafs::KeySlotError::NoMemory) => return why("kdf-memory"),
-            Err(_) => return why("seal"),
+        let (slot, words) = match keyboot_seal(password, kdf) { // SR9675: `keyring` rides `lumen`; keyboot_seal (file tail) carries its cfg
+            Some(Ok(x)) => x,
+            Some(Err(::unafs::KeySlotError::NoMemory)) => return why("kdf-memory"),
+            Some(Err(_)) => return why("seal"), None => return why("no-keyring"), // no `lumen`: no keyring module, so no slot is sealed
         };
         let seal_ms = crate::arch::ms().saturating_sub(t0); crate::fs::unafs::keyboot_adopt(h, slot.unwrap(&::unafs::Unlock::Recovery(words.as_str())).ok()); // crawl B 2: the open root's key, parked BEFORE the slot lands (the words' HKDF unwrap, no second Argon2id), so this boot's rebinds open the keyed root
         if !crate::fs::unafs::with_unafs(|fs| fs.set_key_slot(slot.clone()).is_ok()).unwrap_or(false) {
@@ -4118,4 +4118,23 @@ fn stage_wait_pending() -> bool {
         );
     }
     stage_wait_at(now, held, KB_HOLD_END.load(Acquire))
+}
+
+// ── SR9675 (L2, check leg `arm-pi`): KEYBOOT's seal call carries `keyring`'s own cfg ─────────────────────────────────
+// `crate::keyring` is `#[cfg(feature = "lumen")]` (lib.rs; holocron_core is a `lumen` dependency), and
+// `keyboot_key_root`'s body is compiled on `login` + (x86 `wc` + `unafs` | aarch64 `desktop_firmware`) alone, so a
+// `login` build without `lumen` (the `arm-pi` check leg) named a configured-out module. With `lumen` the seal runs
+// as before; without it there is no keyring and the keying refuses with `reason=no-keyring`, the volume unchanged.
+
+/// KEYBOOT: the root's key slot sealed by `keyring::volkey_seal`; `None` when this build has no keyring (no `lumen`).
+#[cfg(all(feature = "lumen", feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+fn keyboot_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Option<Result<(::unafs::KeySlot, ::unafs::RecoveryWords), ::unafs::KeySlotError>> {
+    Some(crate::keyring::volkey_seal(password, kdf))
+}
+
+/// KEYBOOT: no `lumen`, no keyring: nothing is sealed.
+#[cfg(all(not(feature = "lumen"), feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+fn keyboot_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Option<Result<(::unafs::KeySlot, ::unafs::RecoveryWords), ::unafs::KeySlotError>> {
+    let _ = (password, kdf);
+    None
 }

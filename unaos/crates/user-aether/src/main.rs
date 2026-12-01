@@ -363,10 +363,11 @@ fn lay(p: &mut Page, fonts: &mut txt::Fonts, w: i32, h: i32) {
 fn hit_at(p: &Page, fonts: &txt::Fonts, ptr: (i32, i32), scroll: f32) -> Option<layout_core::hit::Hit> {
     let tree = p.tree.as_ref()?;
     let (px, py) = (ptr.0 as f32, ptr.1 as f32 + scroll);
+    let held = held_pointer(tree, &p.boxes, (px, py), scroll); // AETHERELFFIXEDSTICKY (SR9728): the pointer in each box's own (flow) space
     layout_core::hit::hit(
         tree,
         &p.boxes,
-        |_| (px, py),
+        |i| held(i),
         |i, text, b| {
             if b == 0 {
                 return 0.0;
@@ -711,8 +712,9 @@ fn overlay(app: &App, page: &Page, cv: &mut paint::Canvas, fonts: &txt::Fonts) {
     if let Some(link) = app.focus.and_then(|k| page.links.get(k).copied()) {
         for (i, b) in page.boxes.iter().enumerate() {
             if page.box_link[i] == Some(link) {
-                let y = (b.top - app.scroll) as i32;
-                paint::outline(cv, b.x as i32 - 1, y, b.w as i32 + 2, (b.bottom - b.top) as i32, theme::cur().focus);
+                let (dx, dy) = page.tree.as_ref().map_or((0.0, 0.0), |t| paint::held_shift(t, b.ifc, app.scroll)); // AETHERELFFIXEDSTICKY (SR9728): where the box is painted
+                let y = (b.top + dy - app.scroll) as i32;
+                paint::outline(cv, (b.x + dx) as i32 - 1, y, b.w as i32 + 2, (b.bottom - b.top) as i32, theme::cur().focus);
             }
         }
     }
@@ -831,7 +833,9 @@ pub extern "C" fn _start() -> ! {
     let mut page = Page::open(&html, String::from_utf8_lossy(path).into_owned(), app.w, app.h); image_inputs(&page); // AETHERIMAGEINPUTELF (SR683)
     drop(html);
     let mut fonts = txt::Fonts(RefCell::new(txt));
-    lay(&mut page, &mut fonts, app.w, app.h); justify_witness(&mut fonts); // AETHERJUSTIFYELF (SR9682): the justified-paragraph witness, once
+    radius_witness(&mut fonts); // KERNELRADIUSTWIN (SR9679): the elliptical-corner witness, before the page's own layout
+    lay(&mut page, &mut fonts, app.w, app.h);
+    justify_witness(&mut fonts); // AETHERJUSTIFYELF (SR9682): the justified-paragraph witness, once, after the page's own layout
     app.hist.push_document(&page.path);
     chrome::start(&mut app, &page); // SR109: the person's files, the first tab's title
     let mut cv = paint::Canvas::new(app.w, app.h);
@@ -990,7 +994,8 @@ pub extern "C" fn _start() -> ! {
                 },
                 INPUT_EV_WHEEL => {
                     let n = p as u8 as i8 as f32; // positive = toward the top (Lumen's sense)
-                    app.scroll_to(app.scroll - n * 3.0 * STEP, &page);
+                    let rest = wheel_panels(&mut app, &mut page, -n * 3.0 * STEP); // AETHERELFPANELSCROLL (SR9729): the panel under the pointer first
+                    app.scroll_to(app.scroll + rest, &page);
                 }
                 INPUT_EV_WIN_RESIZE => {
                     let w = (((p >> 16) & 0xffff) as i32).clamp(64, MAX_W);
@@ -1039,8 +1044,9 @@ pub extern "C" fn _start() -> ! {
             }
             if !reported {
                 reported = true;
-                report(path, src.is_some(), &page, &cv, now_ms().saturating_sub(t_parse), now_ms().saturating_sub(t0));
+                report(path, src.is_some(), &page, &cv, now_ms().saturating_sub(t_parse), now_ms().saturating_sub(t0)); fixed_selftest(&mut fonts); // AETHERELFFIXEDSTICKY (SR9728)
             }
+            wheel_wire(&app, &page, &cv); // AETHERELFPANELSCROLL (SR9729)
             overlay(&app, &page, &mut cv, &fonts);
             chrome::blit(&app, &cv, &fonts); // SR109: the chrome on top, the page under it
             app.dirty = false;
@@ -1146,6 +1152,154 @@ fn image_inputs(page: &Page) {
     if n > 0 {
         Line::new(b":: AETHER: images -> n=").dec(n).put(b" decoded=").dec(ok).put(b" fail=").dec(n - ok).put(b" ::").wire();
     }
+}
+
+// ---- AETHERELFPANELSCROLL (LEDGER SR9729): a wheel over an overflow panel scrolls that panel first (named tail block) ----
+
+/// AETHERELFPANELSCROLL (SR9729): a wheel line is owed by the next repaint.
+static WHEEL_WIRE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// AETHERELFPANELSCROLL (SR9729): the host's `Event::Scroll` road (handlers/aether lib.rs) on this ring. The wheel's
+/// vertical delta `dy` (px, + = down) goes to the user-scrollable boxes under the pointer, innermost first
+/// (`layout_core::scroll::scrollers_at` at the pointer's document point, the viewport scroll as `vs`), through the shared
+/// `scroll::scroll_by` (its `set_offset` is the one clamp; what a panel at its end cannot take chains outward); the
+/// remainder is returned for the page. A panel that moved re-walks the hit boxes (`hit::text_boxes` bakes
+/// `content_shift`; the walk's order does not depend on the offset, so `Flat` and `box_link`, keyed by box index, stay
+/// valid; Flat's separators keep the offset-0 geometry) and repaints. Every wheel owes one `wheel_wire` line.
+fn wheel_panels(app: &mut App, page: &mut Page, dy: f32) -> f32 {
+    WHEEL_WIRE.store(true, core::sync::atomic::Ordering::Relaxed);
+    app.dirty = true;
+    let Some(tree) = page.tree.as_mut().filter(|_| page.pdf.is_none()) else { return dy };
+    let chain = layout_core::scroll::scrollers_at(tree, app.ptr.0 as f32, app.ptr.1 as f32 + app.scroll, (0.0, app.scroll));
+    if chain.is_empty() {
+        return dy;
+    }
+    let (_, ry) = layout_core::scroll::scroll_by(tree, &chain, 0.0, dy);
+    if ry != dy {
+        page.boxes = layout_core::hit::text_boxes(tree);
+    }
+    ry
+}
+
+/// AETHERELFPANELSCROLL (SR9729): after the repaint a wheel owed, `:: AETHER: wheel -> PASS panel=<offset y of the innermost
+/// scroller under the pointer, -1 none> page=<page scroll> ink=<first canvas row of pure blue #0000ff in the pointer's
+/// column, -1 none> ptop=<that scroller's padding-box top on the canvas> leak=<pure red #ff0000 px above ptop> ::` — what
+/// `tests aether`'s panel drive (kernel aether.rs) reads against crates/user-aether/doc/panel.html.
+fn wheel_wire(app: &App, page: &Page, cv: &paint::Canvas) {
+    if !WHEEL_WIRE.swap(false, core::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let vs = (0.0, app.scroll);
+    let s = page.tree.as_ref().and_then(|t| layout_core::scroll::scrollers_at(t, app.ptr.0 as f32, app.ptr.1 as f32 + app.scroll, vs).first().map(|&s| (t, s)));
+    let panel = s.map_or(-1, |(t, s)| layout_core::scroll::offset(t, s).1 as i64);
+    let ptop = s
+        .and_then(|(t, s)| Some(layout_core::scroll::box_origin(t, s, vs)?.1 + t.taffy.layout(s).ok()?.border.top - app.scroll))
+        .map_or(-1, |v| v as i64);
+    let x = app.ptr.0.clamp(0, cv.w - 1);
+    let ink = (0..cv.h).find(|&y| cv.px[(y * cv.w + x) as usize] == 0x0000FF).map_or(-1, |y| y as i64);
+    let above = (ptop.clamp(0, cv.h as i64) * cv.w as i64) as usize;
+    let leak = cv.px[..above].iter().filter(|&&p| p == 0xFF0000).count() as i64;
+    let mut l = Line::new(b":: AETHER: wheel -> PASS panel=");
+    l.dec(panel).put(b" page=").dec(app.scroll as i64).put(b" ink=").dec(ink).put(b" ptop=").dec(ptop).put(b" leak=").dec(leak).put(b" ::");
+    l.wire();
+}
+
+// ---- AETHERELFFIXEDSTICKY (LEDGER SR9728): the hit test where fixed and sticky boxes are painted, and its self-test (named tail block) ----
+
+/// AETHERELFFIXEDSTICKY (SR9728): `hit_at`'s per-box pointer: the document pointer `doc` moved back by
+/// `paint::held_shift` of box `i`'s IFC root (the box paint moves), so `layout_core::hit::pick` compares it with the box's
+/// flow place and a fixed or held sticky box is hit where it is painted. A tree with no such box keeps the one pointer;
+/// the shift is cached per IFC root (the boxes of one IFC are consecutive).
+fn held_pointer<'a>(tree: &'a style::Tree, boxes: &'a [TextBox], doc: (f32, f32), scroll: f32) -> impl Fn(usize) -> (f32, f32) + 'a {
+    let any = paint::has_holders(tree);
+    let last: core::cell::Cell<Option<(layout_core::taffy::NodeId, (f32, f32))>> = core::cell::Cell::new(None);
+    move |i| {
+        if !any {
+            return doc;
+        }
+        let ifc = boxes[i].ifc;
+        let (dx, dy) = match last.get() {
+            Some((k, d)) if k == ifc => d,
+            _ => {
+                let d = paint::held_shift(tree, ifc, scroll);
+                last.set(Some((ifc, d)));
+                d
+            }
+        };
+        (doc.0 - dx, doc.1 - dy)
+    }
+}
+
+/// AETHERELFFIXEDSTICKY (SR9728): the gate, once per start after the page report. A const page laid out at its own
+/// 200 x 1000 viewport: a blue flow box at y 900, a green `position: sticky; top: 0` box at y 300 in a 600 px parent, and a
+/// red `position: fixed; top: 10px; left: 100px` box whose parent sits below the fold (y 2120). Painted at scroll 0 and
+/// at scroll 400, the first row of each colour at its box's column 35 px in; and `hit_at` at the red text (102, 15) and
+/// the green text (2, 5) at scroll 400. Wire `:: AETHER: fixed -> PASS|FAIL fixed=<y0>/<y400> flow=<y0>/<y400>
+/// sticky=<y0>/<y400> hit=<fixed 0|1><sticky 0|1> ::`. PASS = fixed 10/10, flow moved by the scroll, sticky at its flow
+/// place at 0 and held at row 0 at 400, both hits inside their own box.
+fn fixed_selftest(fonts: &mut txt::Fonts) {
+    const HTML: &str = "<html><body style=\"margin:0\"><div style=\"height:300px\"></div>\
+        <div style=\"height:600px\"><div style=\"position:sticky;top:0;height:20px;width:40px;background:#00ff00\">S</div></div>\
+        <div style=\"height:20px;width:40px;background:#0000ff\"></div><div style=\"height:1200px\"></div>\
+        <div><div style=\"position:fixed;top:10px;left:100px;width:40px;height:20px;background:#ff0000\">F</div></div></body></html>";
+    const S: f32 = 400.0;
+    let (w, h) = (200, 1000);
+    let mut p = Page::open(HTML, String::from("selftest:fixed"), w, h);
+    lay(&mut p, fonts, w, h);
+    let mut rows = [[-1i64; 2]; 3]; // fixed, flow, sticky x (scroll 0, scroll S)
+    let mut hit = (false, false);
+    if let Some(t) = p.tree.as_ref() {
+        let mut cv = paint::Canvas::new(w, h);
+        for (k, s) in [0.0, S].into_iter().enumerate() {
+            paint::paint(&mut cv, t, s, p.bg, fonts, &p.inks, &NodeMap::new());
+            for (r, (col, c)) in [(135, 0xff0000u32), (35, 0x0000ff), (35, 0x00ff00)].into_iter().enumerate() {
+                rows[r][k] = (0..h).find(|&y| cv.px[(y * w + col) as usize] == c).map_or(-1, |y| y as i64);
+            }
+        }
+        let inside = |pt: (i32, i32)| hit_at(&p, &*fonts, pt, S).filter(|x| x.inside).map(|x| p.boxes[x.index].x);
+        hit = (inside((102, 15)).is_some_and(|x| x >= 100.0), inside((2, 5)).is_some_and(|x| x < 100.0));
+    }
+    let pass = rows[0] == [10, 10] && rows[1][0] == 900 && rows[1][1] == 900 - S as i64 && rows[2] == [300, 0] && hit == (true, true);
+    let mut l = Line::new(b":: AETHER: fixed -> ");
+    l.put(if pass { b"PASS" as &[u8] } else { b"FAIL" });
+    for (name, r) in [(b" fixed=" as &[u8], rows[0]), (b" flow=", rows[1]), (b" sticky=", rows[2])] {
+        l.put(name).dec(r[0]).put(b"/").dec(r[1]);
+    }
+    l.put(b" hit=").dec(hit.0 as i64).dec(hit.1 as i64).put(b" ::").wire();
+    p.free();
+}
+
+// ---- KERNELRADIUSTWIN (LEDGER SR9679): the elliptical-corner witness (named tail block) ----
+
+/// The box the witness paints: 120x80, black, `border-radius: 40px / 10px`, at the canvas origin.
+const RADIUS_PAGE: &str = "<!doctype html><html><body style=\"margin:0\"><div style=\"width:120px;height:80px;background:#000;border-radius:40px / 10px\"></div></body></html>";
+
+/// Once at start: RADIUS_PAGE through this ring's whole road (html_core, the cascade, layout_core, paint.rs) on a
+/// 160x100 white canvas. Wire: `:: AETHER: radius -> PASS rx=40 ry=10 row0_x=<n> col0_y=<n> covered=<n> ::` — PASS
+/// when the cascade carried radius [40; 4] and radius_v [10; 4] and the painted corner is elliptical (column 0's first
+/// covered y above 0 and below row 0's first covered x: a square box gives 0 / 0, a 40px circle equal values); else
+/// `-> FAIL reason=<radii|shape> ...`. The spec pins the three numbers (layout_core tests/radius_calc.rs
+/// `kernel_radius_twin_witness_box` derives them through the shared painter alone).
+fn radius_witness(fonts: &mut txt::Fonts) {
+    let mut page = Page::open(RADIUS_PAGE, String::from("radius"), 160, 100);
+    lay(&mut page, fonts, 160, 100);
+    let mut cv = paint::Canvas::new(160, 100);
+    let probe = page.tree.as_ref().map(|t| paint::radius_probe(&mut cv, t, fonts, &page.inks));
+    page.free();
+    let Some((row0, col0, covered, radii)) = probe else {
+        Line::new(b":: AETHER: radius -> FAIL reason=no-tree ::").wire();
+        return;
+    };
+    let carried = radii == Some(([40.0; 4], [10.0; 4]));
+    let elliptical = col0 > 0 && col0 < row0;
+    let mut l = Line::new(b":: AETHER: radius -> ");
+    l.put(match (carried, elliptical) {
+        (true, true) => b"PASS".as_slice(),
+        (false, _) => b"FAIL reason=radii",
+        (true, false) => b"FAIL reason=shape",
+    });
+    l.put(b" rx=40 ry=10 row0_x=").dec(row0).put(b" col0_y=").dec(col0).put(b" covered=").dec(covered).put(b" ::");
+    l.wire();
 }
 
 // ---- AETHERJUSTIFYELF (LEDGER SR9682): the kernel-side witness of text-align: justify (named tail block) ----

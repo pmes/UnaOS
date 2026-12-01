@@ -1,0 +1,46 @@
+# l3-radius (LEDGER SR9679 KERNELRADIUSTWIN) — gate evidence, exec-l3-radius cut 42dccb863
+# run: UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 -> unaos/target/serial.log (6658 lines, rc=1)
+# UNAOS_QUARRY=1 added: without it this trunk's kernel does not compile under UNAOS_WC=1 (tests.rs:192 / video/a11y.rs reach video::quarry::live, cfg(feature="quarry")); first run rc=101, log kept in the seat scratch.
+# the verb's rc=1 is its fault scan over lines this change does not emit (TPDRAG, BATTERY, BRIGHTKEYS, wc-d verify, PUMPWEDGE, ... 66 '-> FAIL' lines); the replay below was run by hand on the same capture.
+# sidecar serial.log.run:
+#   mode=full
+#   completion_at=-
+#   grace=20
+#   wall=317.2
+#   cap=300
+#   spec=/home/pmes/src/github.com/pmes/exec/l3-radius/unaos/scripts/specs/x86-test.spec
+#   sha=42dccb86-dab24e1
+#   label=test
+#   completion=complete
+#   complete_line=6154
+#   artifact=/home/pmes/src/github.com/pmes/exec/l3-radius/unaos/target/x86_64_esp
+#   log_bytes=667483
+#   log_sha256=3e0e8801d02f2b26cf675e98990657f26d9f3ad5ea4c2e71ed618a3490283c74
+
+## the gate's line, as awk read it: awk 'index($0,":: AETHER: radius"){print NR": "$0}' target/serial.log
+5908: :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+
+## the end marker (LADDER_TAIL_test = ':: PULSE-W:|:: zeolite:'), last line of the ladder and the capture's last line
+6155: :: zeolite: resolver bound :53 — awaiting an inbound query (UNAOS_NET=socket net-inject dns) — witness PENDING ::
+6658: [wc-w] rollup presents=1124 requested_px=51246646 presented_px=90764000 amp=1.77x full_presents=75 bracketq=retired(DESK_SPRITE_OCC) -> WIDENED
+
+## python3 scripts/mbench.py --replay target/serial.log --spec scripts/specs/x86-aether.spec --platform x86 (rc=1; the radius rows)
+  ✅ REQUIRE    :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+  ✅ FORBID     :: AETHER: radius -> FAIL
+## the lane's other rows (pre-existing on this trunk, not this change):
+  ❌ MBENCH FAIL — 1/4 required witnesses, 96 forbidden hit(s), 6658 lines scanned [full wall 317.2s]
+       FIRST-SHORTFALL x86-aether.spec:32 REQUIRE :: AETHER: pdf -> PASS pages=2 page=1/2 dpi=
+
+## go-red on the gate (the same capture with the radius line edited): circular numbers -> REQUIRE missing; square FAIL line -> REQUIRE missing + FORBID hit
+# circ:
+════════════ MBENCH VERDICT — x86-aether.spec vs /home/pmes/src/github.com/pmes/exec/scratch/l3-radius/serial-mut-circ.log ════════════
+  ❌ REQUIRE    :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+  ✅ FORBID     :: AETHER: radius -> FAIL
+# sq:
+  ❌ FORBID hit @ line 5908: :: AETHER: radius -> FAIL reason=shape rx=40 ry=10 row0_x=0 col0_y=0 covered=9600 ::
+════════════ MBENCH VERDICT — x86-aether.spec vs /home/pmes/src/github.com/pmes/exec/scratch/l3-radius/serial-mut-sq.log ════════════
+  ❌ REQUIRE    :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+  ❌ FORBID     :: AETHER: radius -> FAIL
+       1 hit(s), first @ line 5908: :: AETHER: radius -> FAIL reason=shape rx=40 ry=10 row0_x=0 col0_y=0 covered=9600 ::
+
+## artifact: LC_ALL=C grep -a -o -F ':: AETHER: radius -> ' target/AETHER-X86.ELF | wc -l -> 2

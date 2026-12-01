@@ -713,7 +713,7 @@ fn bt_tone(hz: u32, ms: u32) -> Result<(u64, u32), &'static str> {
 /// F-row level 0..=16). A headset's absolute volume (0..=127, `drivers/bt/avctp.rs`) is mapped onto it: `Some(abs)` sets
 /// the level `avctp::level_of` names (mute untouched), `None` only reads. Returns the absolute volume in force,
 /// `avctp::abs_of` of the level (one mapping, avctp's; every level round-trips).
-#[cfg(all(target_arch = "x86_64", feature = "a2dp"))]
+#[cfg(all(target_arch = "x86_64", feature = "a2dp", feature = "wc"))] // L2: `video::status` is the master and is `wc`-gated on x86
 pub fn bt_master(set: Option<u8>) -> u8 {
     if let Some(abs) = set {
         let (_, muted) = crate::video::status::volume();

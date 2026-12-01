@@ -1,0 +1,62 @@
+# run2 — UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300, rc=1
+# tree: c3b0ed7c7 + SR9781 (aether.rs ensure/boot_held, main.rs P_ROOT call); panel_drive still gated focus on the nav tail
+# sidecar:
+#   mode=full
+#   completion_at=-
+#   grace=20
+#   wall=322.7
+#   cap=300
+#   spec=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/scripts/specs/x86-test.spec
+#   sha=c3b0ed7c-d2ede36
+#   label=test
+#   completion=complete
+#   complete_line=6628
+#   artifact=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/target/x86_64_esp
+#   log_bytes=722914
+#   log_sha256=fa8df40d35be5625e465cd7c11e985c8ed76b2bf413a1229fa31b4cb8eb27a57
+# serial.log 7036 lines; awk on root-pass / AETHER / aetherapp / AETHERPANEL / AETHERPDF:
+[vfs] root-pass HOLD probe=witness-fixture at=6234ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+[vfs] root-pass HOLD probe=tests-aether at=6235ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+[vfs] apps mount /apps = fat boot volume source=global rooted=APPS ::
+[vfs] root-pass BOUND source=global match=/KERNEL.ELF at=9422ms source_seen_at=6235ms wait_ms=3187ms pass=65 held=witness-fixture,tests-aether :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+[aetherapp] bytes=3953408 entry=0x200000 segs=3 stack=262144 note_flags=Some(1)
+:: AETHER: theme mode=light accent=crispy bus=0 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=629 start_ms=1058 heap_kib=4443 ::
+:: AETHER: focus -> PASS href=keys.html at=48,111,138 ::
+:: AETHER: hover -> PASS href=keys.html ::
+:: AETHER: select -> PASS chars=12 ::
+:: AETHER: clip -> FAIL reason=refused set=-13 chars=12 ::
+:: AETHER: nav -> PASS how=click path=/system/doc/keys.html lines=85 hist=2/2 ::
+:: AETHER: favicon -> SKIP reason=none ::
+:: AETHER: nav -> PASS how=newtab path=/aether:newtab lines=13 hist=1/1 ::
+:: AETHER: tab -> PASS how=new tabs=2 active=2 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/welcome.html ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/welcome.html lines=57 hist=2/2 ::
+:: AETHER: favicon -> SKIP reason=none ::
+:: AETHER: find -> PASS hits=3 cur=2 ::
+:: AETHER: nav -> PASS how=back path=/aether:newtab lines=13 hist=1/2 ::
+:: AETHER: zoom -> PASS pct=110 w=261 h=210 ::
+:: AETHER: tab -> PASS how=close tabs=1 active=1 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/fixture.pdf ::
+:: AETHER: nav -> FAIL reason=no-page code=-5 how=omnibox path=/system/doc/fixture.pdf lines=6 hist=3/3 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/panel.html ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/panel.html lines=4 hist=4/4 ::
+:: AETHER: favicon -> SKIP reason=none ::
+:: AETHERPANEL: nav=Some("SKIP reason=none") focus=None -> SKIP ::
+:: AETHER: omnibox -> PASS how=enter kind=url text=https://example.org ::
+:: AETHER: net url=https://example.org/ status=0 bytes=0 ms=6 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-38 ::
+:: AETHER: nav -> FAIL reason=no-page code=-38 how=omnibox path=https://example.org/ lines=6 hist=5/5 ::
+[aetherapp] pid=40 slot=0 entry=0x10000200000 sight_ms=71 spawn_ms=32 report_ms=1055 wait_ms=20000 kill=killed, row reaped tail=Some("PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=629 start_ms=1058 heap_kib=4443")
+[aetherapp] drive focus=Some("PASS href=keys.html at=48,111,138") hover=Some("PASS href=keys.html") select=Some("PASS chars=12") clip=Some("FAIL reason=refused set=-13 chars=12") nav=Some("SKIP reason=none")
+[aetherapp] chrome tab=Some("PASS how=new tabs=2 active=2") url=Some("SKIP reason=none") find=Some("PASS hits=3 cur=2") back=Some("PASS how=back path=/aether:newtab lines=13 hist=1/2") zoom=Some("PASS") close=Some("PASS") https=Some("FAIL reason=no-page code=-38 how=omnibox path=https://example.org/ lines=6 hist=5/5")
+:: AETHERAPP: reason=no-nav ::
+:: AETHERNET: drive=SKIP(no-server) reason=no-kernel-served-page (x86: no in-kernel HTTP responder, no ring-3 loopback) proof=aether-url-on-a-networked-boot ::
+:: AETHERNET: omnibox=SKIP(no-server) text=https://example.org routed=fail proof=aether-omnibox-on-a-networked-boot ::
+:: AETHERPDF: tail=None -> FAIL ::
+:: AETHERAPP: image=/apps/AETHER.ELF window=elf painted=13340 lines=57 hover=1 nav=0 select=12 tab=1 url=0 back=1 find=3 -> FAIL ::
+:: AETHER: theme mode=light accent=crispy bus=0 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2089 faces=4 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=652 start_ms=761 heap_kib=4443 ::

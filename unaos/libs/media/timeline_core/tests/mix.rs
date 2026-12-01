@@ -320,3 +320,646 @@ fn nlexfadepower_a_bl_transition_fades_its_audio_from_and_to_silence() {
         assert_eq!(&edl::parse(&text, 25).unwrap(), tl);
     }
 }
+
+// ---- STRIATRACKGAIN (LEDGER SR864): every audio layer carries its clip's gain plus its track's (named tail block) ----
+
+/// M3: the two Layer sites follow `Timeline::heard_cdb`: two_tracks' A1 at -300 / A2 at -602 put -300 / -602 on their
+/// layers (A2's clip at -100 makes -702); the dissolve's UNDER layer (the outgoing) carries it too; the run boundaries,
+/// sources, seeks and envelopes, and the video schedule, are what they were; a track at 0 dB gives byte-identical runs.
+#[test]
+fn striatrackgain_layers_carry_the_track_gain() {
+    let tl = two_tracks();
+    let base = audio_runs(&tl, 0..20, &Gop).unwrap();
+    let mut g = tl.set_track_gain(0, -300).unwrap().set_track_gain(1, -602).unwrap();
+    g = g.set_gain(1, 0, -100).unwrap();
+    let runs = audio_runs(&g, 0..20, &Gop).unwrap();
+    assert_eq!(runs.len(), base.len());
+    for (r, b) in runs.iter().zip(&base) {
+        assert_eq!((r.out_t, r.len, r.layers.len()), (b.out_t, b.len, b.layers.len()));
+        for (l, m) in r.layers.iter().zip(&b.layers) {
+            assert_eq!((l.track, l.src, l.src_t, l.seek, l.env), (m.track, m.src, m.src_t, m.seek, m.env));
+            assert_eq!(l.gain_cdb, if l.track == 0 { -300 } else { -702 });
+        }
+    }
+    assert_eq!(schedule(&g, 0..20, &Gop).unwrap(), schedule(&tl, 0..20, &Gop).unwrap());
+    assert_eq!(audio_runs(&tl.set_track_gain(1, 0).unwrap(), 0..20, &Gop).unwrap(), base);
+    let x = xfade().set_gain(1, 0, -200).unwrap().set_track_gain(1, -400).unwrap();
+    let runs = audio_runs(&x, 0..60, &Gop).unwrap();
+    let (under, inc) = (runs[1].layers[0], runs[1].layers[1]);
+    assert!(runs[1].under(0) && !runs[1].under(1));
+    assert_eq!((under.src, under.gain_cdb, inc.src, inc.gain_cdb), (SourceId(0), -600, SourceId(1), -400));
+    assert_eq!(x.set_track_gain(1, 0).unwrap().set_gain(1, 0, 0).unwrap(), xfade());
+}
+
+
+// ---- STRIAPAN (LEDGER SR861): per-clip pan — the law, the layers, the edit road, the EDL line (named tail block) ----
+use timeline_core::editor::EditorState;
+use timeline_core::schedule::pan_q16;
+
+/// THE law: hard left, centre (-3.01 dB each side), hard right, and the power kept at every pan.
+#[test]
+fn striapan_law_hard_left_centre_hard_right() {
+    assert_eq!(pan_q16(-128), [ENV_ONE, 0]);
+    assert_eq!(pan_q16(-127), [ENV_ONE, 0]);
+    assert_eq!(pan_q16(0), [46341, 46341]);
+    assert_eq!(pan_q16(127), [0, ENV_ONE]);
+    let db = 20.0 * (46341.0f64 / 65536.0).log10();
+    assert!((db + 3.0103).abs() < 0.001, "centre {db} dB");
+    for p in -128i32..=127 {
+        let [l, r] = pan_q16(p as i8).map(|w| w as u64);
+        let sum = (l * l + r * r) as f64 / 65536.0;
+        assert!((sum - 65536.0).abs() <= 4.0, "pan {p}: {l}^2 + {r}^2 = {sum} x 65536");
+        if p > -127 {
+            assert!(r >= pan_q16((p - 1) as i8)[1] as u64, "pan {p}: the right weight rises");
+        }
+    }
+    println!("striapan law: -128 {:?} 0 {:?} 127 {:?} (centre {db:.4} dB)", pan_q16(-128), pan_q16(0), pan_q16(127));
+}
+
+/// `audio_runs` copies each clip's pan onto its layer, the crossfade's under layer the outgoing clip's.
+#[test]
+fn striapan_layers_carry_the_clip_pan() {
+    let tl = two_tracks().set_pan(0, 0, -64).unwrap().set_pan(1, 0, 100).unwrap();
+    let runs = audio_runs(&tl, 0..20, &Gop).unwrap();
+    for r in &runs {
+        for l in &r.layers {
+            assert_eq!(l.pan_cq8, if l.track == 0 { -64 } else { 100 });
+        }
+    }
+    assert_eq!(audio_runs(&two_tracks(), 0..20, &Gop).unwrap().iter().flat_map(|r| r.layers.iter()).filter(|l| l.pan_cq8 != 0).count(), 0);
+    // pan does not break runs: the same runs as the centred timeline
+    let shape = |tl: &Timeline| audio_runs(tl, 0..20, &Gop).unwrap().iter().map(|r| (r.out_t, r.len, r.layers.len())).collect::<Vec<_>>();
+    assert_eq!(shape(&tl), shape(&two_tracks()));
+    let x = audio_only(Curve::Linear).set_pan(0, 0, -127).unwrap().set_pan(0, 1, 127).unwrap();
+    let runs = audio_runs(&x, 0..60, &Gop).unwrap();
+    assert_eq!((runs[1].layers[0].src, runs[1].layers[0].pan_cq8), (SourceId(0), -127), "the under layer: the outgoing's pan");
+    assert_eq!((runs[1].layers[1].src, runs[1].layers[1].pan_cq8), (SourceId(1), 127));
+}
+
+/// `set_pan` sets one clip; only the clip's address is refused; a split keeps the pan on both halves.
+#[test]
+fn striapan_set_pan_and_split() {
+    let tl = two_tracks();
+    let p = tl.set_pan(0, 0, -128).unwrap();
+    assert_eq!(p.tracks[0].clips[0].pan_cq8, -128);
+    assert_eq!(p.tracks[1].clips[0].pan_cq8, 0);
+    assert_eq!(tl.set_pan(0, 3, 1).map(|_| ()), Err(EditError::NoClip));
+    assert_eq!(tl.set_pan(9, 0, 1).map(|_| ()), Err(EditError::NoTrack));
+    let s = tl.set_pan(0, 0, 40).unwrap().split(0, 4).unwrap();
+    assert_eq!((s.tracks[0].clips[0].pan_cq8, s.tracks[0].clips[1].pan_cq8), (40, 40));
+    assert_eq!(Clip::new(SourceId(0), 0, 1, 0).pan_cq8, 0);
+}
+
+/// The `pan <x>` word: one commit, one undo step, the same pan commits nothing, NoClip with nothing selected, a malformed
+/// word is not the verb.
+#[test]
+fn striapan_verb_one_undo_step_and_refusals() {
+    let mut st = EditorState::new(two_tracks());
+    assert_eq!(st.verb("pan 0.5"), Some(Err(EditError::NoClip)));
+    st.select(1, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("pan -0.5"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, -64); // round(-63.5) away from zero
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.verb("pan -0.5"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "the same pan commits nothing");
+    assert_eq!(st.verb("pan 1"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, 127);
+    assert_eq!(st.verb("pan -1"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, -127);
+    assert_eq!(st.verb("pan 0"), Some(Ok(())));
+    assert_eq!(st.timeline, two_tracks());
+    assert!(st.undo());
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, -127, "one undo step per pan");
+    for bad in ["pan 2", "pan -1.01", "pan x", "pan 0.5 0.5", "pan NaN", "pan inf", "pans 0.5"] {
+        assert_eq!(st.verb(bad), None, "{bad}");
+    }
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, -127);
+}
+
+/// The EDL: `* UNA PAN <cq8>` under a panned event only, read back exactly; refused as `Syntax` with no event above or a
+/// value that is not one i8.
+#[test]
+fn striapan_edl_round_trip_and_refusals() {
+    assert!(!edl::write(&two_tracks(), "MIX").unwrap().contains("UNA PAN"));
+    let tl = two_tracks().set_gain(1, 0, -602).unwrap().set_fades(1, 0, 0, 3).unwrap().set_pan(1, 0, -64).unwrap().set_pan(0, 0, 127).unwrap();
+    let text = edl::write(&tl, "MIX").unwrap();
+    assert!(text.contains("00:00:00:20\n* UNA PAN 127\n002"), "{text}");
+    assert!(text.contains("* UNA GAIN -602\n* UNA FADE 00:00:00:00 00:00:00:03\n* UNA PAN -64\n"), "{text}");
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!((back.tracks[0].clips[0].pan_cq8, back.tracks[1].clips[0].pan_cq8), (127, -64));
+    assert_eq!(edl::write(&back, "MIX").unwrap(), text);
+    let min = edl::write(&two_tracks().set_pan(0, 0, -128).unwrap(), "MIX").unwrap();
+    assert_eq!(edl::parse(&min, 25).unwrap().tracks[0].clips[0].pan_cq8, -128);
+    for (bad, with) in [("* UNA PAN 128", true), ("* UNA PAN x", true), ("* UNA PAN 1 2", true), ("* UNA PAN 5", false)] {
+        let mut lines: Vec<&str> = text.lines().collect();
+        let at = if with { lines.iter().position(|l| l.starts_with("001")).unwrap() + 1 } else { lines.iter().position(|l| l.starts_with("001")).unwrap() };
+        lines.insert(at, bad);
+        let t = lines.join("\n");
+        assert_eq!(edl::parse(&t, 25).map(|_| ()), Err(edl::EdlError::Syntax { line: at + 1 }), "{bad}");
+    }
+}
+
+// ---- STRIAPANFACE (LEDGER SR897): the face's pan words on the eighth grid, the pan tick on the body (named tail block) ----
+use timeline_core::view::{self, HANDLE_W, Order, TICK, clip_colour};
+
+/// `pan+` x8 walks the eighth grid to hard right (127), a 9th commits nothing; `pan-` steps back; bare `pan` centres; an
+/// off-grid pan steps from its nearest grid point; each step is one undo step; nothing selected refuses `NoClip`.
+#[test]
+fn striapanface_step_words_on_the_eighth_grid() {
+    let mut st = EditorState::new(two_tracks());
+    for w in ["pan", "pan-", "pan+"] {
+        assert_eq!(st.verb(w), Some(Err(EditError::NoClip)), "{w}");
+    }
+    st.select(1, 0).unwrap();
+    let d0 = st.undo_depth();
+    let grid = [16i8, 32, 48, 64, 79, 95, 111, 127];
+    for (i, want) in grid.iter().enumerate() {
+        assert_eq!(st.verb("pan+"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, *want, "step {}", i + 1);
+        assert_eq!(st.undo_depth(), d0 + i + 1, "one undo step per pan word");
+    }
+    assert_eq!(st.verb("pan+"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[1].clips[0].pan_cq8, st.undo_depth()), (127, d0 + 8), "hard right: no commit");
+    assert_eq!(st.verb("pan-"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, 111);
+    assert_eq!(st.verb("pan"), Some(Ok(())));
+    assert_eq!(st.timeline, two_tracks(), "bare pan centres");
+    assert_eq!(st.verb("pan 0.3"), Some(Ok(()))); // 38: nearest grid point 32 (k = 2)
+    assert_eq!(st.verb("pan+"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, 48);
+    assert_eq!(st.verb("pan -1"), Some(Ok(())));
+    assert_eq!(st.verb("pan-"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, -127, "hard left stays");
+    assert_eq!(st.verb("pan+"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, -111);
+    assert!(st.undo());
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, -127);
+    println!("striapanface: pan+ grid {grid:?}");
+}
+
+/// The pan tick: a centred clip paints as before; a panned audio clip gains exactly the 2 x 4 px TICK mark at its pan
+/// along the body's top edge; a panned VIDEO clip paints nothing new.
+#[test]
+fn striapanface_tick_paints_only_off_centre() {
+    let (w, h) = (320u32, 160u32);
+    let base = EditorState::new(two_tracks());
+    let plain = view::paint(&base, w, h, Order::Rgba, None, None);
+    let mut st = EditorState::new(two_tracks());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("pan"), Some(Ok(())));
+    st.deselect();
+    assert_eq!(view::paint(&st, w, h, Order::Rgba, None, None), plain, "pan 0 paints nothing");
+
+    let panned = EditorState::new(two_tracks().set_pan(0, 0, 127).unwrap());
+    let px = view::paint(&panned, w, h, Order::Rgba, None, None);
+    let l = view::Layout::of(w, h, &panned);
+    let (x0, x1, y0) = (l.x_of(0), l.x_of(20), l.row_y(0));
+    let xm = (x0 + x1) / 2 + ((x1 - x0) / 2 - HANDLE_W - 1);
+    let at = |x: i64, y: i64| &px[((y as usize) * w as usize + x as usize) * 4..][..4];
+    assert_eq!(at(xm - 1, y0 + 2), TICK);
+    assert_eq!(at(xm, y0 + 5), TICK);
+    assert_eq!(at(xm + 1, y0 + 3), clip_colour(0, Kind::Audio));
+    assert_eq!(at(xm, y0 + 6), clip_colour(0, Kind::Audio));
+    let changed = px.chunks(4).zip(plain.chunks(4)).filter(|(a, b)| a != b).count();
+    assert_eq!(changed, 8, "only the tick's 2 x 4 pixels");
+
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0)];
+    let v0 = view::paint(&EditorState::new(tl.clone()), w, h, Order::Rgba, None, None);
+    let v1 = view::paint(&EditorState::new(tl.set_pan(0, 0, -100).unwrap()), w, h, Order::Rgba, None, None);
+    assert_eq!(v0, v1, "no tick on a video clip");
+    println!("striapanface: tick at x {xm}, y {}..{}", y0 + 2, y0 + 6);
+}
+
+// ---- STRIAPANMORE (LEDGER SR959): the pan on the whole selection set (named tail block) ----
+
+/// A set of two audio clips takes `pan <x>` on both in ONE undo step; the same pan again commits nothing; `pan+` steps from
+/// the primary's pan and the whole set takes it; undo restores both; a one-clip selection still pans one clip.
+#[test]
+fn striapanmore_set_pans_every_clip_in_one_step() {
+    let mut st = EditorState::new(two_tracks());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    let d0 = st.undo_depth();
+    let pans = |st: &EditorState| (st.timeline.tracks[0].clips[0].pan_cq8, st.timeline.tracks[1].clips[0].pan_cq8);
+    assert_eq!(st.verb("pan 0.5"), Some(Ok(())));
+    assert_eq!((pans(&st), st.undo_depth()), ((64, 64), d0 + 1));
+    assert_eq!(st.verb("pan 0.5"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "the same pan on the whole set commits nothing");
+    assert_eq!(st.verb("pan+"), Some(Ok(())));
+    assert_eq!((pans(&st), st.undo_depth()), ((79, 79), d0 + 2));
+    assert!(st.undo());
+    assert_eq!(pans(&st), (64, 64), "one undo step for the whole set");
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("pan -1"), Some(Ok(())));
+    assert_eq!(pans(&st), (64, -127), "a set of one: only the selected clip");
+    println!("striapanmore: set pan 0.5 -> {:?}", pans(&st));
+}
+
+// ---- STRIAPANNEXT (LEDGER SR994): the pan drag on the pan tick's strip (named tail block) ----
+
+/// A press on the selected audio clip's top `PAN_GRIP_H` px between its handles begins a `Pan` drag; half the swing right reads
+/// 64 (previewed by `shown`, committed ONCE by `finish` through the one pan road); a far drag clamps at -127; the row's middle
+/// still moves, shift / slip at the grip do not pan, and a video clip's top is no grip.
+#[test]
+fn striapannext_pan_drag_on_the_grip() {
+    use timeline_core::view::{Drag, DragKind, Layout, PAN_GRIP_H, pan_half};
+    let (w, h) = (320u32, 160u32);
+    let mut st = EditorState::new(two_tracks());
+    st.select(0, 0).unwrap();
+    let l = Layout::of(w, h, &st);
+    let (x0, x1, y0) = (l.x_of(0), l.x_of(20), l.row_y(0));
+    let half = pan_half(x0, x1).max(1) as f64;
+    let (x, y) = ((x0 + x1) as f64 / 2.0, y0 as f64 + 2.0);
+    assert!(y < (y0 + PAN_GRIP_H) as f64);
+    let d0 = st.undo_depth();
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!((d.kind, d.track, d.idx), (DragKind::Pan, 0, 0));
+    d.update(&st, x + half / 2.0, y + 9.0);
+    assert_eq!((d.delta, d.guide, d.to_track), (64, None, 0));
+    assert!(d.moved());
+    assert_eq!(d.shown(&st).map(|s| s.timeline.tracks[0].clips[0].pan_cq8), Some(64), "the preview pans");
+    assert_eq!(st.timeline.tracks[0].clips[0].pan_cq8, 0, "the timeline is untouched until the release");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!((st.timeline.tracks[0].clips[0].pan_cq8, st.undo_depth()), (64, d0 + 1));
+
+    let mut far = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    far.update(&st, x - 4.0 * half, y);
+    assert_eq!(far.delta, -127 - 64, "clamped at hard left");
+    assert_eq!(far.finish(&mut st), Ok(()));
+    assert_eq!((st.timeline.tracks[0].clips[0].pan_cq8, st.undo_depth()), (-127, d0 + 2));
+
+    let mid = y0 as f64 + 20.0;
+    assert_eq!(Drag::begin_with(&mut st, l, x, mid, false, false, false).map(|d| d.kind), Some(DragKind::Move));
+    st.select(0, 0).unwrap();
+    assert_ne!(Drag::begin_with(&mut st, l, x, y, true, false, false).map(|d| d.kind), Some(DragKind::Pan), "shift adds, not pans");
+    st.select(0, 0).unwrap();
+    assert_eq!(Drag::begin_with(&mut st, l, x, y, false, false, true).map(|d| d.kind), Some(DragKind::Slip), "slip at the grip slips");
+
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0)];
+    let mut vs = EditorState::new(tl);
+    vs.select(0, 0).unwrap();
+    let vl = Layout::of(w, h, &vs);
+    let vy = vl.row_y(0) as f64 + 2.0;
+    assert_eq!(Drag::begin_with(&mut vs, vl, x, vy, false, false, false).map(|d| d.kind), Some(DragKind::Move), "no grip on a video clip");
+    println!("striapannext: grip drag +{} px -> pan 64, far left -> -127", half / 2.0);
+}
+
+// ---- STRIAKPAN (LEDGER SR9015): the per-channel pan factor both faces apply (named tail block) ----
+
+/// The lifted rule: on two channels the constant-power law over its centre (centre unity, hard side +3.01 dB, the other
+/// silent); one channel or more than two: unity for every pan.
+#[test]
+fn striakpan_pan_mix_q16_is_the_compensated_law() {
+    use timeline_core::schedule::pan_mix_q16;
+    assert_eq!(pan_mix_q16(0, 2), [65536, 65536]);
+    assert_eq!(pan_mix_q16(127, 2), [0, 92681]);
+    assert_eq!(pan_mix_q16(-128, 2), [92681, 0]);
+    assert_eq!(pan_mix_q16(-127, 2), [92681, 0]);
+    let c = pan_q16(0)[0] as i64;
+    assert_eq!(c, 46341);
+    let w = pan_q16(-64);
+    assert_eq!(pan_mix_q16(-64, 2), [w[0] as i64 * 65536 / c, w[1] as i64 * 65536 / c]);
+    for p in [-128i8, -64, -1, 0, 1, 64, 127] {
+        assert_eq!(pan_mix_q16(p, 1), [65536, 65536], "mono ignores pan");
+        assert_eq!(pan_mix_q16(p, 6), [65536, 65536], "surround ignores pan");
+    }
+    println!("striakpan: hard right {:?}, -64 {:?}", pan_mix_q16(127, 2), pan_mix_q16(-64, 2));
+}
+
+// ---- STRIAPANAUTOMATION (LEDGER SR9050): pan points on source ticks, the run split, the words and the EDL line (named tail block) ----
+use timeline_core::{PAN_KEYS_MAX, PanKeys};
+
+/// `PanKeys`: points stay sorted, a point at the same tick is replaced, the ninth is refused, `without` clears one and zeroes
+/// the freed slot; `at` holds flat outside the points and is linear and rounded half away from zero between them.
+#[test]
+fn striapanautomation_pan_keys_at_with_without() {
+    assert_eq!(PanKeys::EMPTY.at(5), None);
+    let k = PanKeys::EMPTY.with(3, 10).unwrap().with(0, 0).unwrap();
+    assert_eq!(k.points().to_vec(), vec![(0i64, 0i8), (3, 10)]);
+    assert_eq!([k.at(-4), k.at(0), k.at(1), k.at(2), k.at(3), k.at(99)], [Some(0), Some(0), Some(3), Some(7), Some(10), Some(10)]);
+    let m = PanKeys::EMPTY.with(0, 0).unwrap().with(3, -10).unwrap();
+    assert_eq!((m.at(1), m.at(2)), (Some(-3), Some(-7)));
+    let h = PanKeys::EMPTY.with(0, 0).unwrap().with(2, 1).unwrap();
+    assert_eq!(h.at(1), Some(1), "half rounds away from zero");
+    let h = PanKeys::EMPTY.with(0, 0).unwrap().with(2, -1).unwrap();
+    assert_eq!(h.at(1), Some(-1));
+    assert_eq!(k.with(3, -5).unwrap().points().to_vec(), vec![(0i64, 0i8), (3, -5)], "the same tick is replaced");
+    let mut full = PanKeys::EMPTY;
+    for i in 0..PAN_KEYS_MAX as i64 {
+        full = full.with(10 - i, i as i8).unwrap();
+    }
+    assert_eq!(full.n as usize, PAN_KEYS_MAX);
+    assert!(full.points().windows(2).all(|w| w[0].0 < w[1].0));
+    assert_eq!(full.with(99, 1), None, "full");
+    assert_eq!(full.with(10, 1).map(|f| f.n as usize), Some(PAN_KEYS_MAX), "a replace fits when full");
+    assert_eq!(k.without(3).unwrap(), PanKeys::EMPTY.with(0, 0).unwrap(), "the freed slot is zero again");
+    assert_eq!(k.without(1), None);
+    println!("striapanautomation keys: {:?} at 1,2 = {:?},{:?}", k.points(), k.at(1), k.at(2));
+}
+
+/// `audio_runs`: a clip with points splits its runs wherever its pan changes and each layer carries the pan at both edges;
+/// a flat stretch is one run; no points anywhere gives the unautomated runs with `pan_to == pan_cq8`; a split carries the
+/// curve to both halves.
+#[test]
+fn striapanautomation_runs_split_at_the_pan_and_carry_both_edges() {
+    let plain = audio_runs(&two_tracks(), 0..20, &Gop).unwrap();
+    assert!(plain.iter().flat_map(|r| r.layers.iter()).all(|l| l.pan_to == l.pan_cq8));
+    let tl = two_tracks().set_pan_key(0, 0, 0, -127).unwrap().set_pan_key(0, 0, 10, 127).unwrap();
+    let c = tl.tracks[0].clips[0];
+    assert_eq!([c.pan_at(0), c.pan_at(3), c.pan_at(5), c.pan_at(10), c.pan_at(19)], [-127, -51, 0, 127, 127]);
+    let runs = audio_runs(&tl, 0..20, &Gop).unwrap();
+    for r in &runs {
+        let l = r.layers.iter().find(|l| l.track == 0).unwrap();
+        assert_eq!((l.pan_cq8, l.pan_to), (c.pan_at(r.out_t), c.pan_at(r.out_t + r.len)), "run at {}", r.out_t);
+        if r.out_t < 10 {
+            assert_eq!(r.len, 1, "the ramp breaks every tick its pan changes");
+        }
+        let b = r.layers.iter().find(|l| l.track == 1);
+        assert!(b.is_none_or(|b| (b.pan_cq8, b.pan_to) == (0, 0)), "a clip without points keeps its static pan");
+    }
+    assert_eq!(runs.iter().find(|r| r.out_t == 10).map(|r| r.len), Some(5), "flat 10..15 is one run");
+    let s = tl.split(0, 4).unwrap();
+    for t in 0..20 {
+        let h = &s.tracks[0].clips[if t < 4 { 0 } else { 1 }];
+        assert_eq!(h.pan_at(t), c.pan_at(t), "tick {t}");
+    }
+    assert_eq!(tl.set_pan_key(0, 3, 0, 1).map(|_| ()), Err(EditError::NoClip));
+    assert_eq!(tl.clear_pan_key(0, 0, 4).map(|_| ()), Err(EditError::PanKey));
+    println!("striapanautomation runs: {} (unautomated {})", runs.len(), plain.len());
+}
+
+/// `pan-key` / `pan-key <x>` / `pan-unkey`: a point at the playhead's source tick, one undo step each, the same value commits
+/// nothing; refused `NoClip` with nothing selected or the playhead off the clip, `PanKey` full or nothing to clear; malformed
+/// words are not the verb.
+#[test]
+fn striapanautomation_words_one_undo_step_and_refusals() {
+    let mut st = EditorState::new(two_tracks());
+    assert_eq!(st.verb("pan-key"), Some(Err(EditError::NoClip)));
+    st.select(1, 0).unwrap();
+    st.seek(2);
+    assert_eq!(st.verb("pan-key"), Some(Err(EditError::NoClip)), "the playhead is off the clip");
+    st.seek(7);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("pan-key"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(2i64, 0i8)], "src_in 0 + (7 - at 5)");
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.verb("pan-key"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1, "the same point commits nothing");
+    assert_eq!(st.verb("pan-key -0.5"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(2i64, -64i8)]);
+    assert_eq!(st.verb("pan-unkey"), Some(Ok(())));
+    assert_eq!(st.timeline, two_tracks());
+    assert_eq!(st.verb("pan-unkey"), Some(Err(EditError::PanKey)));
+    assert!(st.undo());
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(2i64, -64i8)], "one undo step per word");
+    for t in 5..5 + PAN_KEYS_MAX as i64 {
+        st.seek(t);
+        assert_eq!(st.verb("pan-key 1"), Some(Ok(())));
+    }
+    st.seek(14);
+    assert_eq!(st.verb("pan-key 1"), Some(Err(EditError::PanKey)), "full");
+    for bad in ["pan-key 2", "pan-key x", "pan-keyx", "pan-key 0.5 1", "pan-unkey 1", "pan-keys"] {
+        assert_eq!(st.verb(bad), None, "{bad}");
+    }
+}
+
+/// The EDL: `* UNA PANKEYS <tc>=<cq8> ...` under an automated event only, after `* UNA PAN`, read back exactly; refused as
+/// `Syntax` with no event above, a token not `<tc>=<i8>`, ticks not rising, or more than eight points.
+#[test]
+fn striapanautomation_edl_round_trip_and_refusals() {
+    assert!(!edl::write(&two_tracks(), "MIX").unwrap().contains("PANKEYS"));
+    let tl = two_tracks().set_pan(1, 0, 20).unwrap().set_pan_key(1, 0, 0, -127).unwrap().set_pan_key(1, 0, 8, 127).unwrap();
+    let text = edl::write(&tl, "MIX").unwrap();
+    assert!(text.contains("* UNA PAN 20\n* UNA PANKEYS 00:00:00:00=-127 00:00:00:08=127\n"), "{text}");
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!(back.tracks[1].clips[0], tl.tracks[1].clips[0]);
+    assert_eq!(edl::write(&back, "MIX").unwrap(), text);
+    let nine: Vec<String> = (0..9).map(|i| format!("00:00:00:{i:02}=1")).collect();
+    let nine = format!("* UNA PANKEYS {}", nine.join(" "));
+    for (bad, with) in [
+        ("* UNA PANKEYS 00:00:00:01", true),
+        ("* UNA PANKEYS 00:00:00:02=1 00:00:00:01=2", true),
+        ("* UNA PANKEYS 00:00:00:01=1 00:00:00:01=2", true),
+        ("* UNA PANKEYS 00:00:00:01=128", true),
+        (nine.as_str(), true),
+        ("* UNA PANKEYS 00:00:00:01=5", false),
+    ] {
+        let mut lines: Vec<&str> = text.lines().collect();
+        let at = if with { lines.iter().position(|l| l.starts_with("001")).unwrap() + 1 } else { lines.iter().position(|l| l.starts_with("001")).unwrap() };
+        lines.insert(at, bad);
+        let t = lines.join("\n");
+        assert_eq!(edl::parse(&t, 25).map(|_| ()), Err(edl::EdlError::Syntax { line: at + 1 }), "{bad}");
+    }
+}
+
+// ---- STRIAPANAUTOWRITE (LEDGER SR9084): a keyed clip's pan words / drag write the point, the curve, the under split (named tail block) ----
+use timeline_core::view::{PAN_INK, pan_curve_y};
+
+/// A1 / A2 of `two_tracks` with A2's clip keyed hard left at its source tick 0 and hard right at 8 (timeline ticks 5 / 13).
+fn keyed() -> Timeline {
+    two_tracks().set_pan_key(1, 0, 0, -127).unwrap().set_pan_key(1, 0, 8, 127).unwrap()
+}
+
+/// On a keyed clip every pan word writes the point at the playhead's source tick (one undo step each), stepping from the pan
+/// shown there; the shown pan unchanged commits nothing; the static pan is untouched; off the clip `NoClip`; an unkeyed clip
+/// keeps the static road.
+#[test]
+fn striapanautowrite_pan_words_write_the_point_at_the_playhead() {
+    let mut st = EditorState::new(keyed());
+    st.select(1, 0).unwrap();
+    st.seek(9);
+    let pts = |st: &EditorState| st.timeline.tracks[1].clips[0].pan_keys.points().to_vec();
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_at(9), 0);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("pan"), Some(Ok(())));
+    assert_eq!((pts(&st).len(), st.undo_depth()), (2, d0), "shown centre already: no commit");
+    assert_eq!(st.verb("pan 0.5"), Some(Ok(())));
+    assert_eq!((pts(&st), st.undo_depth()), (vec![(0i64, -127i8), (4, 64), (8, 127)], d0 + 1));
+    assert_eq!(st.verb("pan+"), Some(Ok(())));
+    assert_eq!((pts(&st)[1], st.undo_depth()), ((4i64, 79i8), d0 + 2), "the step starts from the shown pan");
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_cq8, 0, "the static pan is untouched");
+    assert!(st.undo());
+    assert_eq!(pts(&st)[1], (4, 64));
+    st.seek(2);
+    assert_eq!(st.verb("pan 0.5"), Some(Err(EditError::NoClip)), "the playhead is off the keyed clip");
+    st.select(0, 0).unwrap();
+    st.seek(3);
+    assert_eq!(st.verb("pan 0.5"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].pan_cq8, st.timeline.tracks[0].clips[0].pan_keys.n), (64, 0), "unkeyed: the static pan");
+    println!("striapanautowrite words: {:?}", pts(&st));
+}
+
+/// The grip drag on a keyed clip starts at the pan shown at the playhead, previews the point and commits it once.
+#[test]
+fn striapanautowrite_pan_drag_writes_the_point() {
+    use timeline_core::view::{Drag, DragKind, Layout, pan_half};
+    let mut st = EditorState::new(keyed());
+    st.select(1, 0).unwrap();
+    st.seek(9);
+    let l = Layout::of(320, 160, &st);
+    let (x0, x1, y0) = (l.x_of(5), l.x_of(15), l.row_y(1));
+    let half = pan_half(x0, x1).max(1) as f64;
+    let (x, y) = ((x0 + x1) as f64 / 2.0, y0 as f64 + 2.0);
+    let d0 = st.undo_depth();
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!(d.kind, DragKind::Pan);
+    d.update(&st, x + half / 2.0, y);
+    assert_eq!(d.delta, 64, "from the shown pan 0");
+    let shown = d.shown(&st).expect("a preview");
+    assert_eq!(shown.timeline.tracks[1].clips[0].pan_at(9), 64, "the preview writes the point");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    let c = st.timeline.tracks[1].clips[0];
+    assert_eq!((c.pan_keys.points().to_vec(), c.pan_cq8, st.undo_depth()), (vec![(0i64, -127i8), (4, 64), (8, 127)], 0, d0 + 1));
+}
+
+/// A linear crossfade out of a keyed clip: the under layer's runs break wherever the outgoing clip's pan changes and carry
+/// its curve at both edges; without points the crossfade is one run as before.
+#[test]
+fn striapanautowrite_under_layer_splits_at_its_pan() {
+    let plain = audio_runs(&audio_only(Curve::Linear), 0..60, &Gop).unwrap();
+    assert_eq!(plain.iter().map(|r| (r.out_t, r.len)).collect::<Vec<_>>(), vec![(0, 20), (20, 8), (28, 32)]);
+    let tl = audio_only(Curve::Linear).set_pan_key(0, 0, 30, -127).unwrap().set_pan_key(0, 0, 38, 127).unwrap();
+    let o = tl.tracks[0].clips[0];
+    let runs = audio_runs(&tl, 0..60, &Gop).unwrap();
+    for r in runs.iter().filter(|r| (20..28).contains(&r.out_t)) {
+        assert_eq!(r.len, 1, "run at {}", r.out_t);
+        let u = r.layers[0];
+        assert_eq!((u.src, u.pan_cq8, u.pan_to), (SourceId(0), o.pan_at(r.out_t), o.pan_at(r.out_t + 1)), "run at {}", r.out_t);
+    }
+    assert_eq!(runs.iter().filter(|r| (20..28).contains(&r.out_t)).count(), 8);
+    assert_eq!(runs.first().map(|r| (r.out_t, r.len)), Some((0, 20)), "the held pan before the crossfade is one run");
+    println!("striapanautowrite under: {} runs (unkeyed {})", runs.len(), plain.len());
+}
+
+/// The pan curve paints only on the SELECTED keyed audio clip: a keyed clip unselected paints exactly as unkeyed; selected,
+/// the curve's ink sits at the shown pan's y and a point's plus mark at its tick.
+#[test]
+fn striapanautowrite_curve_paints_on_the_selected_keyed_clip() {
+    let (w, h) = (320u32, 160u32);
+    assert_eq!(view::paint(&EditorState::new(keyed()), w, h, Order::Rgba, None, None), view::paint(&EditorState::new(two_tracks()), w, h, Order::Rgba, None, None), "unselected: nothing new");
+    let mut plain = EditorState::new(two_tracks());
+    plain.select(1, 0).unwrap();
+    let mut st = EditorState::new(keyed());
+    st.select(1, 0).unwrap();
+    let (a, px) = (view::paint(&plain, w, h, Order::Rgba, None, None), view::paint(&st, w, h, Order::Rgba, None, None));
+    assert_ne!(a, px);
+    let l = view::Layout::of(w, h, &st);
+    let at = |x: i64, y: i64| &px[((y as usize) * w as usize + x as usize) * 4..][..4];
+    let (x, y) = (l.x_of(9) + 3, pan_curve_y(&l, 1, 0));
+    assert_eq!((at(x, y), at(x, y + 1)), (&PAN_INK[..], &PAN_INK[..]), "the curve at tick 9 (pan 0)");
+    let (xp, yp) = (l.x_of(13), pan_curve_y(&l, 1, 127));
+    assert_eq!((at(xp, yp + 2), at(xp + 2, yp)), (&PAN_INK[..], &PAN_INK[..]), "the plus at the hard-right point");
+    assert!(pan_curve_y(&l, 1, -127) < pan_curve_y(&l, 1, 127), "hard left up");
+}
+
+// ---- STRIAPANDRAGPT (LEDGER SR9112): drag a pan point; the set road writes keyed points (named tail block) ----
+
+/// A press on the hard-right point's plus mark of the selected keyed clip begins a `PanPoint` drag; two ticks left and 7 px
+/// up move it to source tick 6 at pan 63 (previewed by `shown`, committed ONCE); the other point is untouched.
+#[test]
+fn striapandragpt_point_drag_moves_tick_and_pan() {
+    use timeline_core::view::{Drag, DragKind, Layout, pan_curve_y};
+    let mut st = EditorState::new(keyed());
+    st.select(1, 0).unwrap();
+    let l = Layout::of(320, 160, &st);
+    let (x, y) = (l.x_of(13) as f64, pan_curve_y(&l, 1, 127) as f64);
+    let d0 = st.undo_depth();
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!((d.kind, d.track, d.idx), (DragKind::PanPoint, 1, 0));
+    d.update(&st, l.x_of(11) as f64, y - 7.0);
+    assert_eq!(d.delta, -2);
+    assert!(d.moved());
+    let shown = d.shown(&st).expect("a preview");
+    assert_eq!(shown.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -127i8), (6, 63)]);
+    assert_eq!(st.undo_depth(), d0, "the preview commits nothing");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    let c = st.timeline.tracks[1].clips[0];
+    assert_eq!((c.pan_keys.points().to_vec(), c.pan_cq8, st.undo_depth()), (vec![(0i64, -127i8), (6, 63)], 0, d0 + 1));
+    assert!(st.undo());
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(0i64, -127i8), (8, 127)]);
+    println!("striapandragpt drag: (8, 127) -> (6, 63)");
+}
+
+/// A point drag clamps: it never crosses or lands on its neighbour, stays inside the source window and the pan range; a
+/// y-only move counts as moved; shift / slip at the point do not grab it; an unselected or unkeyed clip has no point grip.
+#[test]
+fn striapandragpt_point_drag_clamps_at_neighbours_and_source() {
+    use timeline_core::view::{Drag, DragKind, Layout, pan_curve_y};
+    let mut st = EditorState::new(keyed());
+    st.select(1, 0).unwrap();
+    let l = Layout::of(320, 160, &st);
+    let (x, y) = (l.x_of(5) as f64, pan_curve_y(&l, 1, -127) as f64);
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    assert_eq!(d.kind, DragKind::PanPoint);
+    d.update(&st, l.x_of(14) as f64, y - 40.0);
+    assert_eq!(d.delta, 7, "stops one tick before the next point");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(7i64, -127i8), (8, 127)]);
+    let (x, y) = (l.x_of(13) as f64, pan_curve_y(&l, 1, 127) as f64);
+    let mut d = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    d.update(&st, x + 20.0 * l.zoom as f64, y + 40.0);
+    assert_eq!(d.delta, 1, "stops at the source window's last tick");
+    let mut e = Drag::begin_with(&mut st, l, x, y, false, false, false).expect("a drag");
+    e.update(&st, x, y - 2.0);
+    assert!(e.moved() && e.delta == 0, "a y-only move is a move");
+    assert_eq!(d.finish(&mut st), Ok(()));
+    assert_eq!(st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), vec![(7i64, -127i8), (9, 127)]);
+    let (x, y) = (l.x_of(14) as f64, pan_curve_y(&l, 1, 127) as f64);
+    assert_ne!(Drag::begin_with(&mut st, l, x, y, true, false, false).map(|d| d.kind), Some(DragKind::PanPoint));
+    assert_ne!(Drag::begin_with(&mut st, l, x, y, false, false, true).map(|d| d.kind), Some(DragKind::PanPoint));
+    let mut plain = EditorState::new(two_tracks());
+    plain.select(1, 0).unwrap();
+    assert_ne!(Drag::begin_with(&mut plain, l, x, y, false, false, false).map(|d| d.kind), Some(DragKind::PanPoint), "unkeyed");
+}
+
+/// `move_pan_key`: no point at `s0` and a point already at `s1` refuse `PanKey`; outside the source window `OutOfSource`;
+/// the point unchanged commits nothing; nothing selected `NoClip`.
+#[test]
+fn striapandragpt_move_pan_key_refusals_and_no_commit() {
+    let mut st = EditorState::new(keyed());
+    assert_eq!(st.move_pan_key(0, 1, 0), Err(EditError::NoClip));
+    st.select(1, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.move_pan_key(3, 4, 0), Err(EditError::PanKey));
+    assert_eq!(st.move_pan_key(0, 8, 0), Err(EditError::PanKey));
+    assert_eq!(st.move_pan_key(0, 10, 0), Err(EditError::OutOfSource));
+    assert_eq!(st.move_pan_key(0, -1, 0), Err(EditError::OutOfSource));
+    assert_eq!(st.move_pan_key(8, 8, 127), Ok(()));
+    assert_eq!(st.undo_depth(), d0, "refusals and the unchanged point commit nothing");
+    assert_eq!(st.move_pan_key(8, 8, 100), Ok(()));
+    assert_eq!((st.timeline.tracks[1].clips[0].pan_keys.points().to_vec(), st.undo_depth()), (vec![(0i64, -127i8), (8, 100)], d0 + 1));
+}
+
+/// A set of a keyed and an unkeyed audio clip: `pan <x>` writes the point at the playhead on the keyed one and the static pan
+/// on the other, in ONE undo step; a keyed clip off the playhead is left alone; a set of keyed clips all off the playhead
+/// commits nothing and is Ok.
+#[test]
+fn striapandragpt_set_writes_points_at_the_playhead() {
+    let mut st = EditorState::new(keyed());
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    st.seek(9);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("pan 0.5"), Some(Ok(())));
+    let (a, b) = (st.timeline.tracks[0].clips[0], st.timeline.tracks[1].clips[0]);
+    assert_eq!((a.pan_cq8, a.pan_keys.n, b.pan_cq8, b.pan_keys.points().to_vec(), st.undo_depth()), (64, 0, 0, vec![(0i64, -127i8), (4, 64), (8, 127)], d0 + 1));
+    st.seek(2);
+    assert_eq!(st.verb("pan -1"), Some(Ok(())));
+    let (a, b) = (st.timeline.tracks[0].clips[0], st.timeline.tracks[1].clips[0]);
+    assert_eq!((a.pan_cq8, b.pan_keys.n, b.pan_cq8, st.undo_depth()), (-127, 3, 0, d0 + 2), "the keyed clip off the playhead is left alone");
+    let mut both = EditorState::new(keyed().set_pan_key(0, 0, 0, 0).unwrap());
+    both.select(0, 0).unwrap();
+    both.select_add(1, 0).unwrap();
+    both.seek(30);
+    let tl = both.timeline.clone();
+    assert_eq!(both.verb("pan 0.5"), Some(Ok(())));
+    assert_eq!((both.timeline == tl, both.undo_depth()), (true, 0));
+    println!("striapandragpt set: keyed {:?}", st.timeline.tracks[1].clips[0].pan_keys.points());
+}

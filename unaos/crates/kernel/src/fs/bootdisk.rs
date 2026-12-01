@@ -2845,7 +2845,7 @@ pub fn root_pass_service() {
                 calls,
                 held_names()
             );
-            return;
+            #[cfg(feature = "tests-at-boot")] crate::tests::root_release("bound"); return; // ROOTHOLD (SR9860): the registry's held root-reading fixtures run after the verdict line (LINE-NEUTRAL, code first)
         }
     }
     let waited = now.saturating_sub(since);
@@ -2863,7 +2863,7 @@ pub fn root_pass_service() {
             calls,
             held_names(),
             disk_census()
-        );
+        ); #[cfg(feature = "tests-at-boot")] crate::tests::root_release("none"); // ROOTHOLD (SR9860): settled without a root, the held fixtures run and say so (LINE-NEUTRAL, code first)
     }
 }
 
