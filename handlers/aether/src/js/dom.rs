@@ -259,7 +259,7 @@ pub fn interface_name(id: usize) -> &'static str {
                     if e.local == "svg" {
                         "SVGSVGElement"
                     } else {
-                        "SVGElement"
+                        super::svg_dom::iface_for_tag(&e.local) // AETHERSVGDOMGEOMETRY (SR1297): SVGRectElement ... else SVGElement
                     }
                 }
                 Namespace::MathMl => "MathMLElement",

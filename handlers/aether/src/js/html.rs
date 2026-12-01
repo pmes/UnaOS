@@ -2038,7 +2038,7 @@ pub fn install(vm: &mut Vm) {
     let svg_graphics = interface(vm, "SVGGraphicsElement", Some(svg), None);
     register_iface("SVGGraphicsElement", svg_graphics);
     let svgsvg = interface(vm, "SVGSVGElement", Some(svg_graphics), None);
-    register_iface("SVGSVGElement", svgsvg);
+    register_iface("SVGSVGElement", svgsvg); super::svg_dom::install(vm); // AETHERSVGDOMGEOMETRY (SR1297): per-tag interfaces and the SVG DOM members
     let mathml = interface(vm, "MathMLElement", Some(element), None);
     register_iface("MathMLElement", mathml);
 

@@ -31267,16 +31267,16 @@ hello!</pre>
         assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
-    /// (51) KNOWN DEFECT: a <rect> is an SVGRectElement, SVGGraphicsElement and SVGElement. Chromium 158: `true:true:true`. Today: `false:false:true`. Cause: handlers/aether/src/js/dom.rs:259-262 answers SVGSVGElement for `svg` and SVGElement for every other SVG tag; no SVGRectElement / SVGCircleElement / SVGPathElement / SVGGElement / SVGTextElement interface exists, and a shape is not an SVGGraphicsElement. Owed AETHER-SVG-ELEMENT-IFACES.
+    /// (51) a <rect> is an SVGRectElement, SVGGraphicsElement and SVGElement. Chromium 158: `true:true:true`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_rect_interface_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); return (typeof SVGRectElement !== 'undefined' && r instanceof SVGRectElement) + ':' + (r instanceof SVGGraphicsElement) + ':' + (r instanceof SVGElement);"##), r##"false:false:true"##, "today (Chromium: true:true:true)");
+    fn audit_gfx_svg_dom_rect_interface() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); return (typeof SVGRectElement !== 'undefined' && r instanceof SVGRectElement) + ':' + (r instanceof SVGGraphicsElement) + ':' + (r instanceof SVGElement);"##), r##"true:true:true"##);
     }
 
-    /// (51) KNOWN DEFECT: circle / path / g / text answer their own interface names. Chromium 158: `[object SVGCircleElement],[object SVGPathElement],[object SVGGElement],[object SVGTextElement]`. Today: `[object SVGElement],[object SVGElement],[object SVGElement],[object SVGElement]`. Cause: handlers/aether/src/js/dom.rs:259-262 answers SVGSVGElement for `svg` and SVGElement for every other SVG tag; no SVGRectElement / SVGCircleElement / SVGPathElement / SVGGElement / SVGTextElement interface exists, and a shape is not an SVGGraphicsElement. Owed AETHER-SVG-ELEMENT-IFACES.
+    /// (51) circle / path / g / text answer their own interface names. Chromium 158: `[object SVGCircleElement],[object SVGPathElement],[object SVGGElement],[object SVGTextElement]`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_circle_path_interfaces_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><circle id="c"/><path id="p"/><g id="g"></g><text id="t"></text></svg>"##, r##"return ['c', 'p', 'g', 't'].map(function (i) { return Object.prototype.toString.call(document.getElementById(i)); }).join();"##), r##"[object SVGElement],[object SVGElement],[object SVGElement],[object SVGElement]"##, "today (Chromium: [object SVGCircleElement],[object SVGPathElement],[object SVGGElement],[object SVGTextElement])");
+    fn audit_gfx_svg_dom_circle_path_interfaces() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><circle id="c"/><path id="p"/><g id="g"></g><text id="t"></text></svg>"##, r##"return ['c', 'p', 'g', 't'].map(function (i) { return Object.prototype.toString.call(document.getElementById(i)); }).join();"##), r##"[object SVGCircleElement],[object SVGPathElement],[object SVGGElement],[object SVGTextElement]"##);
     }
 
     /// (51) createElementNS gives the SVG namespace and lower-case tagName. Chromium 158: `http://www.w3.org/2000/svg:circle`.
@@ -31285,64 +31285,64 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##""##, r##"var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); return c.namespaceURI + ':' + c.tagName;"##), r##"http://www.w3.org/2000/svg:circle"##);
     }
 
-    /// (51) KNOWN DEFECT: getBBox() of a rect. Chromium 158: `10,20,30,40`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    /// (51) getBBox() of a rect. Chromium 158: `10,20,30,40`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_get_bbox_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" x="10" y="20" width="30" height="40"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getBBox !== 'function') return 'absent'; var b = r.getBBox(); return [b.x, b.y, b.width, b.height].join();"##), r##"absent"##, "today (Chromium: 10,20,30,40)");
+    fn audit_gfx_svg_dom_get_bbox() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" x="10" y="20" width="30" height="40"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getBBox !== 'function') return 'absent'; var b = r.getBBox(); return [b.x, b.y, b.width, b.height].join();"##), r##"10,20,30,40"##);
     }
 
-    /// (51) KNOWN DEFECT: getBBox() of a <g> unions its children. Chromium 158: `10,10,60,50`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    /// (51) getBBox() of a <g> unions its children. Chromium 158: `10,10,60,50`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_get_bbox_group_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><g id="g"><rect x="10" y="10" width="10" height="10"/><circle cx="60" cy="50" r="10"/></g></svg>"##, r##"var g = document.getElementById('g'); if (typeof g.getBBox !== 'function') return 'absent'; var b = g.getBBox(); return [b.x, b.y, b.width, b.height].join();"##), r##"absent"##, "today (Chromium: 10,10,60,50)");
+    fn audit_gfx_svg_dom_get_bbox_group() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><g id="g"><rect x="10" y="10" width="10" height="10"/><circle cx="60" cy="50" r="10"/></g></svg>"##, r##"var g = document.getElementById('g'); if (typeof g.getBBox !== 'function') return 'absent'; var b = g.getBBox(); return [b.x, b.y, b.width, b.height].join();"##), r##"10,10,60,50"##);
     }
 
-    /// (51) KNOWN DEFECT: getBoundingClientRect of a shape is its painted box in the page. Chromium 158: `10,30,30,40`. Today (SR1287, the svg painted and sized): 0,0,0,0. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    /// (51) getBoundingClientRect of a shape is its painted box in the page. Chromium 158: `10,30,30,40`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_shape_client_rect_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<div style="height:10px"></div><svg width="200" height="100"><rect id="r" x="10" y="20" width="30" height="40"/></svg>"##, r##"var b = document.getElementById('r').getBoundingClientRect(); return [b.left, b.top, b.width, b.height].join();"##), r##"0,0,0,0"##, "today (Chromium: 10,30,30,40)");
+    fn audit_gfx_svg_dom_shape_client_rect() {
+        assert_eq!(audit_gfx_js(r##"<div style="height:10px"></div><svg width="200" height="100"><rect id="r" x="10" y="20" width="30" height="40"/></svg>"##, r##"var b = document.getElementById('r').getBoundingClientRect(); return [b.left, b.top, b.width, b.height].join();"##), r##"10,30,30,40"##);
     }
 
-    /// (51) KNOWN DEFECT: getTotalLength of a 3-4-5 path. Chromium 158: `50`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    /// (51) getTotalLength of a 3-4-5 path. Chromium 158: `50`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_get_total_length_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><path id="p" d="M0 0 L30 40"/></svg>"##, r##"var p = document.getElementById('p'); if (typeof p.getTotalLength !== 'function') return 'absent'; return p.getTotalLength();"##), r##"absent"##, "today (Chromium: 50)");
+    fn audit_gfx_svg_dom_get_total_length() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><path id="p" d="M0 0 L30 40"/></svg>"##, r##"var p = document.getElementById('p'); if (typeof p.getTotalLength !== 'function') return 'absent'; return p.getTotalLength();"##), r##"50"##);
     }
 
-    /// (51) KNOWN DEFECT: getPointAtLength halfway. Chromium 158: `25,0`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    /// (51) getPointAtLength halfway. Chromium 158: `25,0`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_get_point_at_length_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><path id="p" d="M0 0 L100 0"/></svg>"##, r##"var p = document.getElementById('p'); if (typeof p.getPointAtLength !== 'function') return 'absent'; var q = p.getPointAtLength(25); return q.x + ',' + q.y;"##), r##"absent"##, "today (Chromium: 25,0)");
+    fn audit_gfx_svg_dom_get_point_at_length() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><path id="p" d="M0 0 L100 0"/></svg>"##, r##"var p = document.getElementById('p'); if (typeof p.getPointAtLength !== 'function') return 'absent'; var q = p.getPointAtLength(25); return q.x + ',' + q.y;"##), r##"25,0"##);
     }
 
-    /// (51) KNOWN DEFECT: getCTM of a translated shape. Chromium 158: `5,6`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    /// (51) getCTM of a translated shape. Chromium 158: `5,6`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_get_ctm_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getCTM !== 'function') return 'absent'; var m = r.getCTM(); return m.e + ',' + m.f;"##), r##"absent"##, "today (Chromium: 5,6)");
+    fn audit_gfx_svg_dom_get_ctm() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getCTM !== 'function') return 'absent'; var m = r.getCTM(); return m.e + ',' + m.f;"##), r##"5,6"##);
     }
 
-    /// (51) KNOWN DEFECT: getScreenCTM includes the svg's place in the page. Chromium 158: `5,16`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    /// (51) getScreenCTM includes the svg's place in the page. Chromium 158: `5,16`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_get_screen_ctm_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<div style="height:10px"></div><svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getScreenCTM !== 'function') return 'absent'; var m = r.getScreenCTM(); return m.e + ',' + m.f;"##), r##"absent"##, "today (Chromium: 5,16)");
+    fn audit_gfx_svg_dom_get_screen_ctm() {
+        assert_eq!(audit_gfx_js(r##"<div style="height:10px"></div><svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (typeof r.getScreenCTM !== 'function') return 'absent'; var m = r.getScreenCTM(); return m.e + ',' + m.f;"##), r##"5,16"##);
     }
 
-    /// (51) KNOWN DEFECT: svg.viewBox.baseVal reads the viewBox. Chromium 158: `1,2,30,40`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    /// (51) svg.viewBox.baseVal reads the viewBox. Chromium 158: `1,2,30,40`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_viewbox_baseval_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="1 2 30 40"></svg>"##, r##"var s = document.getElementById('s'); if (!s.viewBox) return 'absent'; var v = s.viewBox.baseVal; return [v.x, v.y, v.width, v.height].join();"##), r##"absent"##, "today (Chromium: 1,2,30,40)");
+    fn audit_gfx_svg_dom_viewbox_baseval() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="1 2 30 40"></svg>"##, r##"var s = document.getElementById('s'); if (!s.viewBox) return 'absent'; var v = s.viewBox.baseVal; return [v.x, v.y, v.width, v.height].join();"##), r##"1,2,30,40"##);
     }
 
-    /// (51) KNOWN DEFECT: el.transform.baseVal is a list with one item. Chromium 158: `1`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    /// (51) el.transform.baseVal is a list with one item. Chromium 158: `1`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_transform_baseval_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (!r.transform) return 'absent'; return r.transform.baseVal.numberOfItems;"##), r##"absent"##, "today (Chromium: 1)");
+    fn audit_gfx_svg_dom_transform_baseval() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" transform="translate(5 6)"/></svg>"##, r##"var r = document.getElementById('r'); if (!r.transform) return 'absent'; return r.transform.baseVal.numberOfItems;"##), r##"1"##);
     }
 
-    /// (51) KNOWN DEFECT: an SVG element's className is an SVGAnimatedString. Chromium 158: `object:a b`. Today: `string:undefined`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    /// (51) an SVG element's className is an SVGAnimatedString. Chromium 158: `object:a b`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_classname_baseval_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" class="a b"/></svg>"##, r##"var c = document.getElementById('r').className; return typeof c + ':' + (c && c.baseVal);"##), r##"string:undefined"##, "today (Chromium: object:a b)");
+    fn audit_gfx_svg_dom_classname_baseval() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" class="a b"/></svg>"##, r##"var c = document.getElementById('r').className; return typeof c + ':' + (c && c.baseVal);"##), r##"object:a b"##);
     }
 
     /// (51) classList works on SVG elements. Chromium 158: `a b`.
@@ -31351,16 +31351,16 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" class="a"/></svg>"##, r##"var r = document.getElementById('r'); r.classList.add('b'); return r.getAttribute('class');"##), r##"a b"##);
     }
 
-    /// (51) KNOWN DEFECT: svg.width.baseVal.value reads the width. Chromium 158: `120`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 installs no SVGAnimated* attribute (`viewBox`, `transform`, `width`, `className`): an SVG element's className is Element's string. Owed AETHER-SVG-DOM-ANIMATED.
+    /// (51) svg.width.baseVal.value reads the width. Chromium 158: `120`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_svg_width_animated_length_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40"></svg>"##, r##"var s = document.getElementById('s'); if (!s.width || typeof s.width !== 'object') return 'absent'; return s.width.baseVal.value;"##), r##"absent"##, "today (Chromium: 120)");
+    fn audit_gfx_svg_dom_svg_width_animated_length() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40"></svg>"##, r##"var s = document.getElementById('s'); if (!s.width || typeof s.width !== 'object') return 'absent'; return s.width.baseVal.value;"##), r##"120"##);
     }
 
-    /// (51) KNOWN DEFECT: svg.createSVGPoint (the D3 / Leaflet pointer idiom). Chromium 158: `3,0`. Today: `absent`. Cause: handlers/aether/src/js/html.rs:2033-2040 registers SVGElement / SVGGraphicsElement / SVGSVGElement with no members of their own: no getBBox, getCTM, getScreenCTM, getTotalLength, getPointAtLength or createSVGPoint, and a shape's getBoundingClientRect is its CSS block box, not its geometry. Owed AETHER-SVG-DOM-GEOMETRY.
+    /// (51) svg.createSVGPoint (the D3 / Leaflet pointer idiom). Chromium 158: `3,0`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_create_svg_point_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var s = document.getElementById('s'); if (typeof s.createSVGPoint !== 'function') return 'absent'; var p = s.createSVGPoint(); p.x = 3; return p.x + ',' + p.y;"##), r##"absent"##, "today (Chromium: 3,0)");
+    fn audit_gfx_svg_dom_create_svg_point() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var s = document.getElementById('s'); if (typeof s.createSVGPoint !== 'function') return 'absent'; var p = s.createSVGPoint(); p.x = 3; return p.x + ',' + p.y;"##), r##"3,0"##);
     }
 
     /// (51) innerHTML on an svg parses SVG children. Chromium 158: `http://www.w3.org/2000/svg:circle`.
@@ -31369,16 +31369,16 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<svg id="s"></svg>"##, r##"var s = document.getElementById('s'); s.innerHTML = '<circle r="5"/>'; return s.firstChild.namespaceURI + ':' + s.firstChild.tagName;"##), r##"http://www.w3.org/2000/svg:circle"##);
     }
 
-    /// (52) KNOWN DEFECT: elementFromPoint inside a circle answers the circle. Chromium 158: `c`. Today (SR1287, the svg painted and sized): s. Cause: the shapes have no geometry in layout (each is a zero-height CSS box inside a zero-height svg, see AETHER-SVG-INLINE-SIZE), so hit testing never lands on a shape and answers the id-less body; not traced further. Owed AETHER-SVG-HIT-TEST.
+    /// (52) elementFromPoint inside a circle answers the circle. Chromium 158: `c`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_hit_shape_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><circle id="c" cx="50" cy="50" r="40" fill="rgb(255, 0, 0)"/></svg>"##, r##"var e = document.elementFromPoint(50, 50); return e && e.id;"##), r##"s"##, "today (Chromium: c)");
+    fn audit_gfx_svg_hit_shape() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><circle id="c" cx="50" cy="50" r="40" fill="rgb(255, 0, 0)"/></svg>"##, r##"var e = document.elementFromPoint(50, 50); return e && e.id;"##), r##"c"##);
     }
 
-    /// (52) KNOWN DEFECT: a click dispatched at a shape's point targets the shape. Chromium 158: `r`. Today (SR1287, the svg painted and sized): s. Cause: the shapes have no geometry in layout (each is a zero-height CSS box inside a zero-height svg, see AETHER-SVG-INLINE-SIZE), so hit testing never lands on a shape and answers the id-less body; not traced further. Owed AETHER-SVG-HIT-TEST.
+    /// (52) a click dispatched at a shape's point targets the shape. Chromium 158: `r`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_click_target_shape_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><rect id="r" width="100" height="100" fill="rgb(255, 0, 0)"/></svg>"##, r##"var t = ''; document.addEventListener('click', function (e) { t = e.target.id; }); var el = document.elementFromPoint(50, 50); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 50 })); return t;"##), r##"s"##, "today (Chromium: r)");
+    fn audit_gfx_svg_click_target_shape() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100" id="s"><rect id="r" width="100" height="100" fill="rgb(255, 0, 0)"/></svg>"##, r##"var t = ''; document.addEventListener('click', function (e) { t = e.target.id; }); var el = document.elementFromPoint(50, 50); el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 50 })); return t;"##), r##"r"##);
     }
 
     /// (52) KNOWN DEFECT: SMIL: <animate> is an SVGAnimateElement with beginElement. Chromium 158: `true:function`. Today: `false:undefined`. Cause: no SVGAnimateElement interface and no SMIL timeline exist (every non-svg SVG tag is a plain SVGElement, handlers/aether/src/js/dom.rs:259-262). Owed AETHER-SVG-SMIL.
@@ -31387,16 +31387,16 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect width="10" height="10"><animate id="a" attributeName="x" from="0" to="10" dur="1s"/></rect></svg>"##, r##"var a = document.getElementById('a'); return (typeof SVGAnimateElement !== 'undefined' && a instanceof SVGAnimateElement) + ':' + (typeof a.beginElement);"##), r##"false:undefined"##, "today (Chromium: true:function)");
     }
 
-    /// (52) KNOWN DEFECT: a CSS animation of an SVG shape's opacity (paused midway) computes the midpoint. Chromium 158: `0.5`. Today (SR1287): `1`. Cause: SR1287 stopped boxing an inline svg's children (layout_core `replaced_media`: the svg is drawn by its rasterizer), and css/anim's timeline registers CSS animations on the box tree's elements only, so a shape inside an svg has no running animation for getComputedStyle (the value matched before only because the shape was a zero-size CSS box). Owed AETHER-SVG-INLINE-ANIMATION.
+    /// (52) a CSS animation of an SVG shape's opacity (paused midway) computes the midpoint. Chromium 158: `0.5`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_css_animation_opacity_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: f 1s linear -0.5s paused"/></svg><style>@keyframes f { from { opacity: 0 } to { opacity: 1 } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).opacity;"##), r##"1"##, "today (Chromium: 0.5)");
+    fn audit_gfx_svg_css_animation_opacity() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: f 1s linear -0.5s paused"/></svg><style>@keyframes f { from { opacity: 0 } to { opacity: 1 } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).opacity;"##), r##"0.5"##);
     }
 
-    /// (52) KNOWN DEFECT: a CSS animation of an SVG shape's transform (paused midway) computes the midpoint. Chromium 158: `matrix(1, 0, 0, 1, 50, 0)`. Today (SR1287): `none`. Cause: SR1287 stopped boxing an inline svg's children (layout_core `replaced_media`: the svg is drawn by its rasterizer), and css/anim's timeline registers CSS animations on the box tree's elements only, so a shape inside an svg has no running animation for getComputedStyle (the value matched before only because the shape was a zero-size CSS box). Owed AETHER-SVG-INLINE-ANIMATION.
+    /// (52) a CSS animation of an SVG shape's transform (paused midway) computes the midpoint. Chromium 158: `matrix(1, 0, 0, 1, 50, 0)`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_css_animation_transform_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: g 1s linear -0.5s paused"/></svg><style>@keyframes g { from { transform: translateX(0px) } to { transform: translateX(100px) } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).transform;"##), r##"none"##, "today (Chromium: matrix(1, 0, 0, 1, 50, 0))");
+    fn audit_gfx_svg_css_animation_transform() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" width="10" height="10" style="animation: g 1s linear -0.5s paused"/></svg><style>@keyframes g { from { transform: translateX(0px) } to { transform: translateX(100px) } }</style>"##, r##"return getComputedStyle(document.getElementById('r')).transform;"##), r##"matrix(1, 0, 0, 1, 50, 0)"##);
     }
 
     /// (53) an svg image's viewBox scales its content. Chromium 158: [[255,0,0],[255,255,255]].
@@ -31734,10 +31734,10 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<svg id="s" viewBox="0 0 1 1"><lineargradient id="g"></lineargradient></svg>"##, r##"return document.getElementById('s').outerHTML;"##), r##"<svg id="s" viewBox="0 0 1 1"><linearGradient id="g"></linearGradient></svg>"##);
     }
 
-    /// (51) KNOWN DEFECT: ownerSVGElement of a shape is its svg. Chromium 158: `s`. Today: `absent`. Cause: SVGElement gets only `dataset` and the global handlers (handlers/aether/src/js/html.rs:2033-2036): no `ownerSVGElement` / `viewportElement`. Owed AETHER-SVG-ELEMENT-IFACES.
+    /// (51) ownerSVGElement of a shape is its svg. Chromium 158: `s`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_owner_svg_element_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg id="s"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); return r.ownerSVGElement === undefined ? 'absent' : (r.ownerSVGElement && r.ownerSVGElement.id);"##), r##"absent"##, "today (Chromium: s)");
+    fn audit_gfx_svg_dom_owner_svg_element() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); return r.ownerSVGElement === undefined ? 'absent' : (r.ownerSVGElement && r.ownerSVGElement.id);"##), r##"s"##);
     }
 
     /// (51) querySelectorAll finds SVG shapes by tag and attribute. Chromium 158: `2:1:1`.
@@ -31758,16 +31758,16 @@ hello!</pre>
         assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'); r.style.fill = 'red'; return r.style.fill + ':' + r.style.cssText;"##), r##"red:fill: red;"##);
     }
 
-    /// (51) KNOWN DEFECT: getComputedStyle(rect).fill resolves the presentation attribute. Chromium 158: `rgb(255, 0, 0)`. Today: the empty string. Cause: presentation attributes are not in the cascade `computed_value` reads (`author_declarations` via `cascaded_value`, handlers/aether/src/js/cssom.rs:1144), and `initial_value` (:1090) has no `fill`, so it answers the empty string. Owed AETHER-CSSOM-SVG-COMPUTED.
+    /// (51) getComputedStyle(rect).fill resolves the presentation attribute. Chromium 158: `rgb(255, 0, 0)`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_computed_fill_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" fill="#ff0000"/></svg>"##, r##"return getComputedStyle(document.getElementById('r')).fill;"##), r##""##, "today (Chromium: rgb(255, 0, 0))");
+    fn audit_gfx_svg_dom_computed_fill() {
+        assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r" fill="#ff0000"/></svg>"##, r##"return getComputedStyle(document.getElementById('r')).fill;"##), r##"rgb(255, 0, 0)"##);
     }
 
-    /// (51) KNOWN DEFECT: getComputedStyle(rect).strokeWidth from a CSS rule. Chromium 158: `3px`. Today: `3`. Cause: `stroke-width` is not a report property, so `computed_value` (handlers/aether/src/js/cssom.rs:1119-1151) answers the cascaded declaration as written (`cascaded_value`, :1144), not the computed length. Owed AETHER-CSSOM-SVG-COMPUTED.
+    /// (51) getComputedStyle(rect).strokeWidth from a CSS rule. Chromium 158: `3px`. SR1297 (AETHERSVGDOMGEOMETRY): flipped, the engine now gives the Chromium value.
     #[test]
-    fn audit_gfx_svg_dom_computed_stroke_width_known_defect() {
-        assert_eq!(audit_gfx_js(r##"<style>#r { stroke-width: 3 }</style><svg width="200" height="100"><rect id="r"/></svg>"##, r##"return getComputedStyle(document.getElementById('r')).strokeWidth;"##), r##"3"##, "today (Chromium: 3px)");
+    fn audit_gfx_svg_dom_computed_stroke_width() {
+        assert_eq!(audit_gfx_js(r##"<style>#r { stroke-width: 3 }</style><svg width="200" height="100"><rect id="r"/></svg>"##, r##"return getComputedStyle(document.getElementById('r')).strokeWidth;"##), r##"3px"##);
     }
 
     /// (51) dataset works on an SVG element. Chromium 158: `v`.
@@ -34621,6 +34621,291 @@ hello!</pre>
         let r = svgi_rect(&mut e, "s");
         assert!(r.0 == 0.0 && (r.1 - 18.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
         assert_eq!(imgalt_px(&e, 10, (r.1 + 5.0) as usize), SVGI_R);
+    }
+
+    // ---- AETHERSVGDOMGEOMETRY (LEDGER SR1297): the hit descent into an inline svg, its CSS animations, the SVG DOM geometry, reflectors, interfaces and computed paint values (named tail block) ----
+    // Every expected value is Chromium 158's (Playwright, `setContent` at 400x200, deviceScaleFactor 1, one worker, every
+    // non-loopback request refused, zero requests made: the page `audit_css_engine` builds).
+
+    /// SR1297: `audit_css_engine` ticked and painted, then the (r, g, b) at each point.
+    fn sdg_px(css: &str, body: &str, pts: &[(usize, usize)]) -> Vec<(u8, u8, u8)> {
+        let mut e = audit_css_engine(css, body);
+        e.tick();
+        e.render_frame();
+        pts.iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect()
+    }
+
+    /// SR1297: `elementFromPoint(x, y).id` for each point, joined by commas.
+    fn sdg_efp(body: &str, pts: &[(i32, i32)]) -> String {
+        let code = pts.iter().map(|(x, y)| format!("(document.elementFromPoint({x}, {y}) || {{}}).id")).collect::<Vec<_>>().join(", ");
+        audit_gfx_js(body, &format!("return [{code}].join();"))
+    }
+
+    /// SR1297: a circle hit inside, its bbox corner misses to the svg, outside the circle too. Chromium 158: `c,s,s`.
+    #[test]
+    fn svg_dom_geometry_hit_circle_fill() {
+        assert_eq!(sdg_efp(r#"<svg id="s" width="200" height="100"><circle id="c" cx="50" cy="50" r="40" fill="red"/></svg>"#, &[(50, 50), (5, 5), (150, 50)]), "c,s,s");
+    }
+
+    /// SR1297: a rect under `<g transform="translate(100 0)">`. Chromium 158: `r,s`.
+    #[test]
+    fn svg_dom_geometry_hit_group_transform() {
+        assert_eq!(sdg_efp(r#"<svg id="s" width="200" height="100"><g id="g" transform="translate(100 0)"><rect id="r" width="50" height="50"/></g></svg>"#, &[(120, 20), (20, 20)]), "r,s");
+    }
+
+    /// SR1297: a triangle path is hit in its fill, not in its bbox's far corner. Chromium 158: `p,s`.
+    #[test]
+    fn svg_dom_geometry_hit_path_fill_not_bbox() {
+        assert_eq!(sdg_efp(r#"<svg id="s" width="200" height="100"><path id="p" d="M0 0 L100 0 L0 100 Z"/></svg>"#, &[(10, 10), (90, 90)]), "p,s");
+    }
+
+    /// SR1297: a stroke-only line is hit in its 10px band only. Chromium 158: `l,s`.
+    #[test]
+    fn svg_dom_geometry_hit_stroke_only_line() {
+        assert_eq!(sdg_efp(r#"<svg id="s" width="200" height="100"><line id="l" x1="0" y1="50" x2="200" y2="50" stroke="blue" stroke-width="10"/></svg>"#, &[(100, 52), (100, 60)]), "l,s");
+    }
+
+    /// SR1297: `fill="none"` with a stroke: the centre misses, the ring hits. Chromium 158: `s,c`.
+    #[test]
+    fn svg_dom_geometry_hit_fill_none_ring() {
+        assert_eq!(sdg_efp(r#"<svg id="s" width="200" height="100"><circle id="c" cx="50" cy="50" r="40" fill="none" stroke="red" stroke-width="10"/></svg>"#, &[(50, 50), (50, 12)]), "s,c");
+    }
+
+    /// SR1297: a `pointer-events: none` overlay (attribute, then style) passes the hit to the rect under it. Chromium 158: `a,c`.
+    #[test]
+    fn svg_dom_geometry_hit_pointer_events_none_overlay() {
+        assert_eq!(sdg_efp(r#"<svg id="s" width="200" height="100"><rect id="a" width="100" height="100" fill="red"/><rect id="b" width="100" height="100" fill="blue" pointer-events="none"/><rect id="c" x="100" width="100" height="100" fill="red"/><rect id="d" x="100" width="100" height="100" fill="blue" style="pointer-events:none"/></svg>"#, &[(50, 50), (150, 50)]), "a,c");
+    }
+
+    /// SR1297: a `visibility="hidden"` overlay is no target. Chromium 158: `a`.
+    #[test]
+    fn svg_dom_geometry_hit_visibility_hidden() {
+        assert_eq!(sdg_efp(r#"<svg id="s" width="200" height="100"><rect id="a" width="100" height="100"/><rect id="b" width="100" height="100" visibility="hidden"/></svg>"#, &[(50, 50)]), "a");
+    }
+
+    /// SR1297: a hit inside a `<use>` instance targets the `<use>`. Chromium 158: `u`.
+    #[test]
+    fn svg_dom_geometry_hit_use_instance() {
+        assert_eq!(sdg_efp(r##"<svg id="s" width="200" height="100"><defs><rect id="d" width="40" height="40"/></defs><use id="u" href="#d" x="100" y="20"/></svg>"##, &[(120, 40)]), "u");
+    }
+
+    /// SR1297: a viewBox-scaled svg at an offset (x 30, y 20). Chromium 158: `r,s`.
+    #[test]
+    fn svg_dom_geometry_hit_viewbox_offset() {
+        assert_eq!(sdg_efp(r#"<div style="height:20px"></div><svg id="s" style="display:block;margin-left:30px" width="200" height="100" viewBox="0 0 20 10"><rect id="r" x="10" width="10" height="10"/></svg>"#, &[(180, 70), (80, 70)]), "r,s");
+    }
+
+    /// SR1297: svg `<text>` is hit in its box. Chromium 158: `t`.
+    #[test]
+    fn svg_dom_geometry_hit_text() {
+        assert_eq!(sdg_efp(r#"<svg id="s" width="200" height="100"><text id="t" x="10" y="60" font-size="40">MMM</text></svg>"#, &[(40, 45)]), "t");
+    }
+
+    /// SR1297: elementsFromPoint lists the shape, then the svg (no `<g>`). Chromium 158: `c,s,body,html`.
+    #[test]
+    fn svg_dom_geometry_elements_from_point() {
+        assert_eq!(audit_gfx_js(r#"<svg id="s" width="200" height="100"><g id="g"><circle id="c" cx="50" cy="50" r="40"/></g></svg>"#, "return document.elementsFromPoint(50, 50).map(function (e) { return e.id || e.localName; }).join();"), "c,s,body,html");
+    }
+
+    /// SR1297: a real click on a rect bubbles to a listener on its `<g>`; a document listener sees the circle, then the svg.
+    /// Chromium 158: `r>g` and `c,s,`.
+    #[test]
+    fn svg_dom_geometry_real_click_targets_and_bubbles() {
+        let mut e = audit_css_engine("", r#"<svg id="s" width="200" height="100"><g id="g"><rect id="r" width="100" height="100" fill="red"/></g></svg><script>window.L = ''; document.getElementById('g').addEventListener('click', function (e) { L += e.target.id + '>' + e.currentTarget.id; });</script>"#);
+        e.render_frame();
+        hit_rect_transform_click(&mut e, 50.0, 50.0);
+        assert_eq!(js_page_eval(&mut e, "L"), "r>g");
+        let mut e = audit_css_engine("", r#"<svg id="s" width="200" height="100"><circle id="c" cx="50" cy="50" r="40" fill="red"/></svg><script>window.L = ''; document.addEventListener('click', function (e) { L += e.target.id + ','; });</script>"#);
+        e.render_frame();
+        hit_rect_transform_click(&mut e, 50.0, 50.0);
+        hit_rect_transform_click(&mut e, 5.0, 5.0);
+        assert_eq!(js_page_eval(&mut e, "L"), "c,s,");
+    }
+
+    /// SR1297: hovering a circle makes it the mouseover target, and its `:hover { fill: blue }` paints. Chromium 158: `c,` and
+    /// (0, 0, 255) at (50, 30).
+    #[test]
+    fn svg_dom_geometry_hover_target_and_fill() {
+        let mut e = audit_css_engine("#c:hover { fill: blue }", r#"<svg id="s" width="200" height="100"><circle id="c" cx="50" cy="50" r="40" fill="red"/></svg><script>window.L = ''; document.addEventListener('mouseover', function (e) { L += e.target.id + ','; });</script>"#);
+        e.render_frame();
+        assert_eq!(imgalt_px(&e, 50, 30), (255, 0, 0));
+        e.pointer_moved(50.0, 50.0);
+        e.tick();
+        e.render_frame();
+        assert_eq!(js_page_eval(&mut e, "L"), "c,");
+        assert_eq!(imgalt_px(&e, 50, 30), (0, 0, 255));
+    }
+
+    /// SR1297 (the seat's condition b): repeated hits on an unchanged svg parse its geometry once.
+    #[test]
+    fn svg_dom_geometry_hits_parse_once() {
+        let mut e = audit_css_engine("", r#"<svg id="s" width="200" height="100"><circle id="c" cx="50" cy="50" r="40" fill="red"/></svg>"#);
+        e.render_frame();
+        crate::render::svg_geom_parses(true);
+        for k in 0..6 {
+            e.pointer_moved(40.0 + k as f64, 50.0);
+        }
+        assert_eq!(js_page_eval(&mut e, "[document.elementFromPoint(50, 50).id, document.elementFromPoint(60, 50).id].join()"), "c,c");
+        assert_eq!(crate::render::svg_geom_parses(false), 1);
+    }
+
+    /// SR1297 (the seat's condition d): the synthetic `aether-svg-<k>` ids live only in the painter's scratch copy: after a
+    /// paint, a hit and a getBBox the page's ids and markup are unchanged.
+    #[test]
+    fn svg_dom_geometry_ids_stay_out_of_the_page() {
+        let mut e = audit_css_engine("", r#"<svg id="s" width="200" height="100"><g><rect width="50" height="50"/></g></svg>"#);
+        let before = js_page_eval(&mut e, "document.getElementById('s').outerHTML");
+        e.render_frame();
+        e.pointer_moved(20.0, 20.0);
+        let got = js_page_eval(&mut e, "document.elementFromPoint(20, 20).getBBox().width + '|' + document.querySelectorAll('[id]').length + '|' + document.getElementById('s').outerHTML");
+        assert_eq!(got, format!("50|1|{before}"));
+    }
+
+    /// SR1297: a rotation keyframe on a shape (`to { transform: rotate(90deg) }`) paused at 22.5 degrees: the computed matrix
+    /// and the painted rect rotated about the svg origin. Chromium 158: `matrix(0.92388, 0.382683, -0.382683, 0.92388, 0, 0)`,
+    /// (135, 66) red and (150, 10) white (unanimated: the reverse).
+    #[test]
+    fn svg_dom_geometry_spin_animation_computed_and_painted() {
+        let (css, body) = ("@keyframes spin { to { transform: rotate(90deg) } }", r#"<svg width="200" height="200"><rect id="r" x="100" width="90" height="20" fill="red" style="animation: spin 1s linear -0.25s paused"/></svg>"#);
+        let mut e = audit_css_engine(css, body);
+        assert_eq!(audit_css_cs(&mut e, "r", "transform"), "matrix(0.92388, 0.382683, -0.382683, 0.92388, 0, 0)");
+        assert_eq!(sdg_px(css, body, &[(135, 66), (150, 10)]), vec![(255, 0, 0), (255, 255, 255)]);
+        assert_eq!(sdg_px("", r#"<svg width="200" height="200"><rect x="100" width="90" height="20" fill="red"/></svg>"#, &[(135, 66), (150, 10)]), vec![(255, 255, 255), (255, 0, 0)]);
+    }
+
+    /// SR1297: an animated 90 degree rotation about `transform-origin: center` (the svg viewport's centre under `transform-box:
+    /// view-box`), and about `100px 100px`. Chromium 158: (100, 150) red, (150, 100) white for both.
+    #[test]
+    fn svg_dom_geometry_spin_transform_origin() {
+        let css = "@keyframes q { from { transform: rotate(90deg) } to { transform: rotate(90deg) } }";
+        for o in ["center", "100px 100px"] {
+            let body = format!(r#"<svg width="200" height="200"><rect x="100" y="90" width="90" height="20" fill="red" style="animation: q 1s linear -0.5s paused; transform-origin: {o}"/></svg>"#);
+            assert_eq!(sdg_px(css, &body, &[(100, 150), (150, 100)]), vec![(255, 0, 0), (255, 255, 255)], "{o}");
+        }
+    }
+
+    /// SR1297 KNOWN DEFECT: the spinner keyframe `to { transform: rotate(360deg) }` paused at 22.5 degrees. Chromium 158 (on
+    /// the shape and on an HTML div alike): `matrix(0.92388, 0.382683, -0.382683, 0.92388, 0, 0)`. Today: the identity.
+    /// Cause: layout_core keeps `rotate()` as a matrix (unaos/libs/web/layout_core/src/anim.rs `interpolate_transform`
+    /// matches `TransformOp::Matrix` and lerps `interpolate_matrix`), and rotate(360deg)'s matrix is the identity, so every
+    /// frame of a full-turn spinner is the identity (a shared-core change). Owed AETHER-ANIM-ROTATE-TURNS.
+    #[test]
+    fn svg_dom_geometry_spin_full_turn_known_defect() {
+        let mut e = audit_css_engine("@keyframes spin { to { transform: rotate(360deg) } }", r#"<svg width="200" height="200"><rect id="r" x="100" width="90" height="20" fill="red" style="animation: spin 1s linear -0.0625s paused"/></svg>"#);
+        assert_eq!(audit_css_cs(&mut e, "r", "transform"), "matrix(1, 0, 0, 1, 0, 0)", "today (Chromium: matrix(0.92388, 0.382683, -0.382683, 0.92388, 0, 0))");
+    }
+
+    /// SR1297: an opacity animation paused midway paints half red; a translateX one moves the rect. Chromium 158: (255, 127,
+    /// 127); (60, 10) red and (10, 10) white.
+    #[test]
+    fn svg_dom_geometry_opacity_and_translate_painted() {
+        let p = sdg_px("@keyframes f { from { opacity: 0 } to { opacity: 1 } }", r#"<svg width="200" height="100"><rect width="100" height="100" fill="rgb(255,0,0)" style="animation: f 1s linear -0.5s paused"/></svg>"#, &[(50, 50)]);
+        assert!(p[0].0 == 255 && (p[0].1 as i32 - 127).abs() <= 3 && (p[0].2 as i32 - 127).abs() <= 3, "{p:?}");
+        assert_eq!(sdg_px("@keyframes g { from { transform: translateX(0px) } to { transform: translateX(100px) } }", r#"<svg width="200" height="100"><rect width="20" height="20" fill="rgb(255,0,0)" style="animation: g 1s linear -0.5s paused"/></svg>"#, &[(60, 10), (10, 10)]), vec![(255, 0, 0), (255, 255, 255)]);
+    }
+
+    /// SR1297: a static CSS transform on a shape paints, about its transform-origin. Chromium 158: (60, 10) red, (10, 10)
+    /// white; rotate(90deg) about 100px 50px: (100, 80) red, (130, 50) white.
+    #[test]
+    fn svg_dom_geometry_static_css_transform_painted() {
+        assert_eq!(sdg_px("#r { transform: translate(50px, 0) }", r#"<svg width="200" height="100"><rect id="r" width="20" height="20" fill="red"/></svg>"#, &[(60, 10), (10, 10)]), vec![(255, 0, 0), (255, 255, 255)]);
+        assert_eq!(sdg_px("#r { transform: rotate(90deg); transform-origin: 100px 50px }", r#"<svg width="200" height="100"><rect id="r" x="100" y="40" width="50" height="20" fill="red"/></svg>"#, &[(100, 80), (130, 50)]), vec![(255, 0, 0), (255, 255, 255)]);
+    }
+
+    /// SR1297: getBBox of a stroked, transformed rect, a circle, a cubic path and a group with transformed children.
+    /// Chromium 158: `10,20,30,40|25,15,50,50|10.000,27.500,85.000,52.500|30,10,40,40`.
+    #[test]
+    fn svg_dom_geometry_get_bbox() {
+        let got = audit_gfx_js(r#"<svg width="200" height="100"><rect id="a" x="10" y="20" width="30" height="40" stroke="red" stroke-width="10" transform="translate(5 5)"/><circle id="b" cx="50" cy="40" r="25"/><path id="c" d="M10 80 C 40 10, 65 10, 95 80"/><g id="d"><rect x="10" y="10" width="10" height="10" transform="translate(20 0)"/><g transform="scale(2)"><circle cx="30" cy="20" r="5"/></g></g></svg>"#, "var f = function (i, k) { var b = document.getElementById(i).getBBox(); return [b.x, b.y, b.width, b.height].map(function (v) { return k ? v.toFixed(3) : Math.round(v * 1000) / 1000; }).join(); }; return [f('a'), f('b'), f('c', 1), f('d')].join('|');");
+        assert_eq!(got, "10,20,30,40|25,15,50,50|10.000,27.500,85.000,52.500|30,10,40,40");
+    }
+
+    /// SR1297: getBBox of `<text>` MMM at 40px: x and width (within 2). Chromium 158: x 10, width 99.97.
+    #[test]
+    fn svg_dom_geometry_get_bbox_text() {
+        let got = audit_gfx_js(r#"<svg width="200" height="100"><text id="t" x="10" y="60" font-size="40">MMM</text></svg>"#, "var b = document.getElementById('t').getBBox(); return b.x + ',' + b.width;");
+        let v: Vec<f64> = got.split(',').map(|t| t.parse().unwrap()).collect();
+        assert!((v[0] - 10.0).abs() <= 2.0 && (v[1] - 99.97).abs() <= 2.0, "{got}");
+    }
+
+    /// SR1297: getBoundingClientRect of shapes in a viewBox-scaled svg at (30, 20): the fill box (no stroke). Chromium 158:
+    /// `130,40,50,40|50,40,40,40`.
+    #[test]
+    fn svg_dom_geometry_client_rect_scaled_offset() {
+        assert_eq!(audit_gfx_js(r#"<div style="height:20px"></div><svg style="display:block;margin-left:30px" width="200" height="100" viewBox="0 0 20 10"><rect id="r" x="10" y="2" width="5" height="4"/><rect id="k" x="2" y="2" width="4" height="4" stroke="red" stroke-width="1"/></svg>"#, "return ['r', 'k'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round).join(); }).join('|');"), "130,40,50,40|50,40,40,40");
+    }
+
+    /// SR1297: getScreenCTM / getCTM of a nested shape and of the svg in a scaled viewBox at (30, 20), and the mouse-to-user
+    /// space idiom. Chromium 158: `20,0,0,20,50,30|20,0,0,20,20,10|10,10,30,20|10,10,0,0` and `10,5`.
+    #[test]
+    fn svg_dom_geometry_ctm_and_mouse_idiom() {
+        let page = r#"<div style="height:20px"></div><svg id="s" style="display:block;margin-left:30px" width="200" height="100" viewBox="0 0 20 10"><g transform="translate(2 1)"><rect id="r" width="1" height="1" transform="scale(2)"/></g></svg>"#;
+        assert_eq!(audit_gfx_js(page, "var r = document.getElementById('r'), s = document.getElementById('s'); var R = function (v) { return Math.round(v * 1000) / 1000; }; var m = r.getScreenCTM(), c = r.getCTM(), n = s.getScreenCTM(), q = s.getCTM(); return [m.a, m.b, m.c, m.d, m.e, m.f].map(R).join() + '|' + [c.a, c.b, c.c, c.d, c.e, c.f].map(R).join() + '|' + [n.a, n.d, n.e, n.f].map(R).join() + '|' + [q.a, q.d, q.e, q.f].map(R).join();"), "20,0,0,20,50,30|20,0,0,20,20,10|10,10,30,20|10,10,0,0");
+        assert_eq!(audit_gfx_js(page, "var s = document.getElementById('s'); var p = s.createSVGPoint(); p.x = 130; p.y = 70; var q = p.matrixTransform(s.getScreenCTM().inverse()); return Math.round(q.x * 1000) / 1000 + ',' + Math.round(q.y * 1000) / 1000;"), "10,5");
+    }
+
+    /// SR1297: getTotalLength of a line, a rect, a circle (r 10, within 0.5), a cubic path and two subpaths. Chromium 158:
+    /// 50, 100, 62.427, 141.005, 30.
+    #[test]
+    fn svg_dom_geometry_get_total_length() {
+        let got = audit_gfx_js(r#"<svg width="200" height="100"><line id="l" x1="0" y1="0" x2="30" y2="40"/><rect id="r" width="30" height="20"/><circle id="c" cx="50" cy="50" r="10"/><path id="p" d="M10 80 C 40 10, 65 10, 95 80"/><path id="m" d="M0 0 L10 0 M0 10 L0 30"/></svg>"#, "return ['l', 'r', 'c', 'p', 'm'].map(function (i) { return document.getElementById(i).getTotalLength(); }).join();");
+        let v: Vec<f64> = got.split(',').map(|t| t.parse().unwrap()).collect();
+        for (g, want) in v.iter().zip([50.0, 100.0, 62.427, 141.005, 30.0]) {
+            assert!((g - want).abs() <= 0.5, "{got}");
+        }
+    }
+
+    /// SR1297: getPointAtLength on a rect, across a subpath jump, at a circle's start, and clamped. Chromium 158: `30 10,0
+    /// 15,60 50,0 0,0 0`.
+    #[test]
+    fn svg_dom_geometry_get_point_at_length() {
+        assert_eq!(audit_gfx_js(r#"<svg width="200" height="100"><rect id="r" width="30" height="20"/><path id="m" d="M0 0 L10 0 M0 10 L0 30"/><circle id="c" cx="50" cy="50" r="10"/></svg>"#, "var f = function (i, l) { var q = document.getElementById(i).getPointAtLength(l); return Math.round(q.x) + ' ' + Math.round(q.y); }; return [f('r', 40), f('m', 15), f('c', 0), f('r', 500), f('r', -5)].join();"), "30 10,0 15,60 50,0 0,0 0");
+    }
+
+    /// SR1297: isPointInFill / isPointInStroke at the centre, on the stroke and outside. Chromium 158: `true/false,false/true,false/false`.
+    #[test]
+    fn svg_dom_geometry_is_point_in_fill_stroke() {
+        assert_eq!(audit_gfx_js(r#"<svg width="200" height="100"><circle id="c" cx="50" cy="50" r="40" fill="red" stroke="blue" stroke-width="10"/></svg>"#, "var c = document.getElementById('c'), p = c.ownerSVGElement.createSVGPoint(), a = []; [[50, 50], [50, 7], [150, 50]].forEach(function (q) { p.x = q[0]; p.y = q[1]; a.push(c.isPointInFill(p) + '/' + c.isPointInStroke(p)); }); return a.join();"), "true/false,false/true,false/false");
+    }
+
+    /// SR1297: the animated-value reflectors read the attributes. Chromium 158: `1,40,120,120,5,2,5,4,a b,a b,2,2,4,30,5.000,0.500,#r,string`.
+    #[test]
+    fn svg_dom_geometry_reflectors() {
+        assert_eq!(audit_gfx_js(r##"<svg id="s" width="120" height="40" viewBox="1 2 30 40"><rect id="r" x="5" y="6" width="7" height="8" rx="2" class="a b" transform="translate(5 6) rotate(30)"/><circle id="c" cx="3" cy="4" r="5"/><line id="l" x1="1" y1="2" x2="3" y2="4"/><use id="u" href="#r"/></svg>"##, "var s = document.getElementById('s'), r = document.getElementById('r'), c = document.getElementById('c'), l = document.getElementById('l'), u = document.getElementById('u'); var t = r.transform.baseVal; var n0 = t.numberOfItems, i0 = t.getItem(0).type, i1 = t.getItem(1).type, a1 = t.getItem(1).angle; var m = t.consolidate().matrix; return [s.viewBox.baseVal.x, s.viewBox.baseVal.height, s.width.baseVal.value, s.width.animVal.value, r.x.baseVal.value, r.rx.baseVal.value, c.r.baseVal.value, l.y2.baseVal.value, r.className.baseVal, r.className.animVal, n0, i0, i1, a1, m.e.toFixed(3), m.b.toFixed(3), u.href.baseVal, typeof r.width.baseVal.valueAsString].join();"), "1,40,120,120,5,2,5,4,a b,a b,2,2,4,30,5.000,0.500,#r,string");
+    }
+
+    /// SR1297: a `.baseVal.value` / className write sets the attribute and repaints. Chromium 158: `100:k`, (125, 25) red,
+    /// (25, 25) white.
+    #[test]
+    fn svg_dom_geometry_reflector_write_repaints() {
+        let mut e = audit_css_engine("", r#"<svg id="s" width="200" height="100"><rect id="r" width="50" height="50" fill="rgb(255,0,0)"/></svg>"#);
+        e.render_frame();
+        assert_eq!(js_page_eval(&mut e, "var r = document.getElementById('r'); r.x.baseVal.value = 100; r.className.baseVal = 'k'; r.getAttribute('x') + ':' + r.getAttribute('class')"), "100:k");
+        e.tick();
+        e.render_frame();
+        assert_eq!((imgalt_px(&e, 125, 25), imgalt_px(&e, 25, 25)), ((255, 0, 0), (255, 255, 255)));
+    }
+
+    /// SR1297: the 14 per-tag interface names and their chain. Chromium 158: `SVGSVGElement,SVGRectElement,SVGCircleElement,
+    /// SVGPathElement,SVGGElement,SVGTextElement,SVGUseElement,SVGLineElement,SVGEllipseElement,SVGPolylineElement,
+    /// SVGPolygonElement,SVGImageElement,SVGDefsElement,SVGSymbolElement|true,true,true,false,true,true,true,function`.
+    #[test]
+    fn svg_dom_geometry_interfaces() {
+        assert_eq!(audit_gfx_js(r#"<svg id="s"><rect id="r"/><circle id="c"/><path id="p"/><g id="g"></g><text id="t"></text><use id="u"/><line id="l"/><ellipse id="e"/><polyline id="pl"/><polygon id="pg"/><image id="i"/><defs id="d"></defs><symbol id="sy"></symbol></svg>"#, "var ids = ['s', 'r', 'c', 'p', 'g', 't', 'u', 'l', 'e', 'pl', 'pg', 'i', 'd', 'sy']; var x = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); var $ = function (i) { return document.getElementById(i); }; return ids.map(function (i) { return Object.prototype.toString.call($(i)).slice(8, -1); }).join() + '|' + [x instanceof SVGRectElement, x instanceof SVGGeometryElement, $('c') instanceof SVGGeometryElement, $('g') instanceof SVGGeometryElement, $('g') instanceof SVGGraphicsElement, $('t') instanceof SVGTextContentElement, $('sy') instanceof SVGGraphicsElement, typeof SVGTextPositioningElement].join();"), "SVGSVGElement,SVGRectElement,SVGCircleElement,SVGPathElement,SVGGElement,SVGTextElement,SVGUseElement,SVGLineElement,SVGEllipseElement,SVGPolylineElement,SVGPolygonElement,SVGImageElement,SVGDefsElement,SVGSymbolElement|true,true,true,false,true,true,true,function");
+    }
+
+    /// SR1297: ownerSVGElement / viewportElement, null on the outer svg, the nested svg for its child. Chromium 158: `s/s,s/s,null/null,n/n`.
+    #[test]
+    fn svg_dom_geometry_owner_viewport_element() {
+        assert_eq!(audit_gfx_js(r#"<svg id="s"><g id="g"><rect id="r"/></g><svg id="n"><rect id="q"/></svg></svg>"#, "var f = function (i) { var e = document.getElementById(i); return (e.ownerSVGElement && e.ownerSVGElement.id) + '/' + (e.viewportElement && e.viewportElement.id); }; return [f('r'), f('g'), f('s'), f('q')].join();"), "s/s,s/s,null/null,n/n");
+    }
+
+    /// SR1297: presentation attributes in getComputedStyle, a CSS rule over the attribute, `style=""` over both, inheritance
+    /// from `<g>`, and the initial values. Chromium 158: `rgb(255, 0, 0)|2px|rgb(0, 128, 0)|rgb(0, 0, 255)|3px|rgb(0, 255,
+    /// 0)|rgb(1, 2, 3)|0.5|4px|1px, 2px|round|rgb(0, 0, 0)|1px|none`.
+    #[test]
+    fn svg_dom_geometry_computed_presentation_attributes() {
+        assert_eq!(audit_gfx_js(r##"<style>#b { fill: blue; stroke-width: 3 }</style><svg><rect id="a" fill="#ff0000" stroke-width="2" stroke="green"/><rect id="b" fill="red" stroke-width="5"/><rect id="c" fill="red" style="fill:lime"/><g fill="rgb(1, 2, 3)"><rect id="d"/></g><rect id="e" opacity="0.5" stroke-dashoffset="4" stroke-dasharray="1 2" stroke-linecap="round"/><rect id="f"/></svg>"##, "var g = function (i, p) { return getComputedStyle(document.getElementById(i)).getPropertyValue(p); }; return [g('a', 'fill'), g('a', 'stroke-width'), g('a', 'stroke'), g('b', 'fill'), g('b', 'stroke-width'), g('c', 'fill'), g('d', 'fill'), g('e', 'opacity'), g('e', 'stroke-dashoffset'), g('e', 'stroke-dasharray'), g('e', 'stroke-linecap'), g('f', 'fill'), g('f', 'stroke-width'), g('f', 'stroke')].join('|');"), "rgb(255, 0, 0)|2px|rgb(0, 128, 0)|rgb(0, 0, 255)|3px|rgb(0, 255, 0)|rgb(1, 2, 3)|0.5|4px|1px, 2px|round|rgb(0, 0, 0)|1px|none");
     }
 }
 

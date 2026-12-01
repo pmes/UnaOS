@@ -773,7 +773,7 @@ fn apply_stylesheets_with(
         STYLE_TIMING.with(|t| t.set((t0.elapsed(), std::time::Duration::ZERO)));
         return Round::default();
     };
-    let boxed: std::collections::HashSet<html_core::NodeId> = boxes.keys().copied().collect();
+    let boxed: std::collections::HashSet<html_core::NodeId> = svg_styled(&any, boxes.keys().copied().collect()); // AETHERSVGDOMGEOMETRY (SR1297): an inline svg's unboxed descendants are styled too (css/anim runs their animations)
     // AETHERGEN (SR71): the rules that style ::marker, ::before and ::after, one hashed set each.
     let pseudo_rules: [css_core::cascade::RuleSet<'_>; 3] = std::array::from_fn(|k| {
         use css_core::selectors::PseudoElement as PE;
@@ -2978,4 +2978,16 @@ fn scoped_cascade<'a>(
         (true, _) => 2,
     });
     (out, host.is_some())
+}
+
+// ---- AETHERSVGDOMGEOMETRY (LEDGER SR1297): an inline svg's unboxed descendants in the cascade's styled set (named tail block) ----
+
+/// AETHERSVGDOMGEOMETRY (SR1297): `boxed` plus the element descendants of every boxed `<svg>` (SR1287 boxes none of them: the
+/// svg's rasterizer draws them), so the cascade styles them and css/anim runs their CSS animations; they still get no box.
+/// A page without an inline svg keeps exactly its boxed set.
+fn svg_styled(any: &crate::dom::NodeRef, mut boxed: std::collections::HashSet<html_core::NodeId>) -> std::collections::HashSet<html_core::NodeId> {
+    let svg = |d: &html_core::Document, i: html_core::NodeId| d.element(i).is_some_and(|e| e.ns == html_core::Namespace::Svg && e.local == "svg");
+    let inner: Vec<html_core::NodeId> = any.with_doc(|d, _| boxed.iter().filter(|&&i| svg(d, i)).flat_map(|&s| d.descendants(s).filter(|&i| d.element(i).is_some()).collect::<Vec<_>>()).collect());
+    boxed.extend(inner);
+    boxed
 }
