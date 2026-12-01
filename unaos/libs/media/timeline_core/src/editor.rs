@@ -6404,6 +6404,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("marker-selection", "drop a marker at every selected clip start"), // STRIAMARKERSELKEY (SR9442)
     ("help", "show / hide this help"),
     ("seek-", "seek back a step"), ("seek+", "seek forward a step"), // STRIAKHELPTRANSPORT (SR9147): the Player's Left / Right, its transport route's seek (file tail)
+    ("key-for", "name the keys bound to a word"), // STRIAKEYFORHELP (SR9889): a keys-file chord bound to key-for reads a phrase
 ];
 
 /// The phrase for a key's word ([`HELP`]); the word itself when it has none.
