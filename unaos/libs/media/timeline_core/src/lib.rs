@@ -498,6 +498,7 @@ pub enum EditError {
     SameFades, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs fades` found no other clip with the primary selected clip's fades
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
+    SplitCount, // STRIASPLITERRORWORD (SR9932): split-count with n under 2, a missing / bad / extra argument, a clip shorter than n ticks, or past SPLIT_EVERY_MAX pieces
 }
 
 impl core::fmt::Display for EditError {
@@ -572,6 +573,7 @@ impl core::fmt::Display for EditError {
             EditError::SameFades => "no other clip matches the primary clip's fades", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
+            EditError::SplitCount => "split-count: one whole number n of 2 or more, each clip at least n ticks long, at most 256 pieces in all",
         })
     }
 }
@@ -6143,7 +6145,7 @@ impl Timeline {
         let mut hits: Vec<(i64, usize, usize)> = Vec::new();
         for (t, tr) in self.tracks.iter().enumerate() {
             for (i, c) in tr.clips.iter().enumerate() {
-                if self.source(c.src).is_some_and(|s| s.reel.to_ascii_lowercase().contains(want.as_str())) {
+                if self.find_hit(c, want.as_str()) { // STRIACLIPFINDMARKER (SR9805): the reel test, or an `@<text>` the markers (file tail)
                     hits.push((c.at, t, i));
                 }
             }
@@ -6697,7 +6699,7 @@ impl Timeline {
 // pieces, so lengths differ by at most one tick. Both piece rules are ONE formula: piece k of n starts at
 // `c.at + k*q + min(k, r)` (split-every: q = len, r = 0; split-count: q = L/n, r = L%n), so THE cut loop lives once in
 // [`Timeline::split_pieces`], through THE model cut [`Timeline::split`], under the one bound [`SPLIT_EVERY_MAX`].
-// n under 2, or a picked clip shorter than n ticks, refuses the whole word with `EditError::SplitEvery`.
+// n under 2, or a picked clip shorter than n ticks, refuses the whole word with `EditError::SplitCount`.
 
 impl Timeline {
     /// STRIASPLITCOUNT: THE cut loop of both split words. `shape(clip len)` gives `(n, q, r)` (`None` refuses the
@@ -6726,9 +6728,9 @@ impl Timeline {
     /// STRIASPLITCOUNT: every clip of `picks` cut into `n` pieces of equal length (see the block comment).
     pub fn split_count(&self, picks: &[(usize, usize)], n: i64) -> Result<Timeline, EditError> {
         if n < 2 {
-            return Err(EditError::SplitEvery);
+            return Err(EditError::SplitCount);
         }
-        self.split_pieces(picks, |l| (l >= n).then(|| (n, l / n, l % n)))
+        self.split_pieces(picks, |l| (l >= n).then(|| (n, l / n, l % n))).map_err(EditError::for_split_count)
     }
 }
 
@@ -8077,5 +8079,49 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIACLIPFINDMARKER (LEDGER SR9805): find-clip @<text>, the clips at the markers a text names (named tail block) ----
+// NLE-CLIP-FIND-MARKER. [`Timeline::find_reel`]'s ONE walk asks [`Timeline::find_hit`] per clip: a text led by `@` finds
+// the clips at every marker whose name holds the rest (ASCII case-insensitive, [`Timeline::find_markers`]); any other
+// text is the parent's reel test, byte for byte. So `find_reel` answers both ways, and a reel holding a literal `@` can no
+// longer be found by an `@`-led text (CMX reels are alphanumeric). A clip is AT a marker when it overlaps
+// `[at, at + max(len, 1))`: a point marker's tick, a range marker's range. Fold note: the marker-find family on other
+// branches (SR9557 ..) tests marker names by the same rule; one fn at the fold.
+impl Timeline {
+    /// STRIACLIPFINDMARKER: the indices of the markers whose name contains `text` (trimmed, ASCII case-insensitive), in
+    /// time order; empty for an empty `text`.
+    pub fn find_markers(&self, text: &str) -> Vec<usize> {
+        let want = text.trim().to_ascii_lowercase();
+        if want.is_empty() {
+            return Vec::new();
+        }
+        (0..self.markers.len()).filter(|&k| self.markers[k].name.to_ascii_lowercase().contains(want.as_str())).collect()
+    }
+    /// STRIACLIPFINDMARKER: true when clip `c` answers the lowercased find text `want`: led by `@`, the clip overlaps a
+    /// marker [`Timeline::find_markers`] finds for the rest; else its source's reel contains `want`.
+    fn find_hit(&self, c: &Clip, want: &str) -> bool {
+        match want.strip_prefix('@') {
+            Some(m) => self.find_markers(m).into_iter().any(|k| {
+                let mk = &self.markers[k];
+                c.at < mk.at + mk.len.max(1) && mk.at < c.end()
+            }),
+            None => self.source(c.src).is_some_and(|s| s.reel.to_ascii_lowercase().contains(want)),
+        }
+    }
+}
+
+// ---- STRIASPLITERRORWORD (LEDGER SR9932): split-count words its own refusal (named tail block) ----
+// Both split words share THE cut loop [`Timeline::split_pieces`], whose own refusal is `EditError::SplitEvery` (its text
+// names split-every). [`Timeline::split_count`] maps that refusal to `EditError::SplitCount` on its one return line, so a
+// refused `split-count` words split-count; `split_every` and its text are unchanged; `Handle` / `NoClip` pass through.
+
+impl EditError {
+    /// STRIASPLITERRORWORD: the cut loop's `SplitEvery` as split-count's `SplitCount`; any other error as is.
+    fn for_split_count(self) -> EditError {
+        match self {
+            EditError::SplitEvery => EditError::SplitCount,
+            e => e,
+        }
     }
 }
