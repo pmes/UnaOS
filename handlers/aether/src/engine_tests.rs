@@ -22040,7 +22040,7 @@ hello!</pre>
                 });
             }
         });
-        let mut e = fontface_net_engine(port, "");
+        let mut e = fontface_net_engine(port, &(0..10).map(|i| format!("<span style=\"font-family: KatBurst{i}, monospace\">ab</span>")).collect::<String>()); // AETHERFONTFACELAZYLOAD (SR1253): the ten faces are used (unused faces are no longer fetched)
         js_page_eval(&mut e, "var st = document.createElement('style'), r = ''; for (var i = 0; i < 10; i++) { r += '@font-face { font-family: KatBurst' + i + '; src: url(/c' + i + '.otf) } '; } st.textContent = r; document.head.appendChild(st); ''");
         let mut n = String::new();
         for _ in 0..1500 {
@@ -22184,6 +22184,192 @@ hello!</pre>
         live_loop_frames(&mut e, "-", 100);
         let log = live_loop_log(&e);
         assert!(!log.contains("ll") && !log.contains("el") && log.matches("wl:").count() == 1, "no link event: {log}");
+    }
+
+    // ---- AETHERFONTFACELAZYLOAD (LEDGER SR1253): an @font-face face fetched only when a used family / style / code point needs it; the loader prefetches range-less or Latin-covering faces only (named tail block) ----
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the `unicode-range`s of one family's 20 subsets (Google Fonts' shape: one rule per
+    /// script; only `latin`, the first, touches U+0000-00FF). No exponent-shaped range (`U+0E00-0E7F`): `urange_of` reads those
+    /// as all (AETHER-FONTFACE-URANGE-SOURCE), so a sheet holding one fetches that subset too.
+    const LAZY_SUBSETS: [&str; 20] = ["U+0000-00FF, U+0131, U+2000-206F", "U+0100-024F", "U+0400-045F", "U+0460-052F", "U+0370-03FF", "U+1F00-1FFF", "U+1EA0-1EF9", "U+0900-097F", "U+0590-05FF", "U+0600-06FF", "U+0A00-0A7F", "U+0530-058F", "U+10A0-10FF", "U+1200-137F", "U+1780-17FF", "U+0C00-0C7F", "U+0980-09FF", "U+0B80-0BFF", "U+2200-22FF", "U+2600-26FF"];
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the 20-subset sheet of `KatSub` (weight 400), subset N at `/sN.otf`.
+    fn lazy_sheet() -> String {
+        LAZY_SUBSETS.iter().enumerate().map(|(i, r)| format!("@font-face {{ font-family: KatSub; font-weight: 400; src: url(/s{i}.otf); unicode-range: {r}; }}")).collect::<Vec<_>>().join(" ")
+    }
+
+    type LazyHits = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): a 127.0.0.1 server, one thread per connection, hits counted per path: `/page` = `page`
+    /// (text/html), `/sub.css` = [`lazy_sheet`] (text/css), any `*.otf` = SR1218's Loma.otf fixture, anything else 404 (SR1235's
+    /// `fontface_net_server` counts `/shared.otf` only and serves no sheet). None where the font is not installed.
+    fn lazy_load_server(page: String) -> Option<(u16, LazyHits)> {
+        use std::io::{BufRead, Write};
+        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        let hits: LazyHits = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let h2 = hits.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (otf, h2, page) = (otf.clone(), h2.clone(), page.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                    *h2.lock().unwrap().entry(path.clone()).or_insert(0) += 1;
+                    let (ty, body): (&str, Vec<u8>) = if path.ends_with(".otf") {
+                        ("font/otf", otf)
+                    } else if path == "/sub.css" {
+                        ("text/css", lazy_sheet().into_bytes())
+                    } else if path == "/page" {
+                        ("text/html", page.into_bytes())
+                    } else {
+                        ("", Vec::new())
+                    };
+                    if ty.is_empty() {
+                        let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    } else {
+                        let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {ty}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                        let _ = c.write_all(&body);
+                    }
+                });
+            }
+        });
+        Some((port, hits))
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the font requests so far, `path:n` sorted, comma-joined.
+    fn lazy_hits(hits: &LazyHits) -> String {
+        let h = hits.lock().unwrap();
+        let mut v: Vec<String> = h.iter().filter(|(p, _)| p.ends_with(".otf")).map(|(p, n)| format!("{p}:{n}")).collect();
+        v.sort();
+        v.join(",")
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the shell's frames until the font requests read `want` (up to `max`), then 30 more
+    /// (nothing else may come); answers the requests as they stand.
+    fn lazy_wait(e: &mut crate::AetherEngine, hits: &LazyHits, want: &str, max: usize) -> String {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            if lazy_hits(hits) == want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        live_loop_frames(e, "-", 30);
+        lazy_hits(hits)
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): a page script inserts `css` as a `<style>`.
+    fn lazy_insert(e: &mut crate::AetherEngine, css: &str) {
+        js_page_eval(e, &format!("var st = document.createElement('style'); st.textContent = {}; document.head.appendChild(st); ''", serde_json::to_string(css).unwrap()));
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): a script-inserted 20-subset sheet over ASCII text fetches exactly the latin subset
+    /// (armed: SR1249 asked all 20, six at a time); then 60 idle frames run no re-check and ask nothing.
+    #[test]
+    fn fontface_lazy_load_ascii_one_request() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatSub, monospace\">abcdefgh</span>");
+        lazy_insert(&mut e, &lazy_sheet());
+        assert_eq!(lazy_wait(&mut e, &hits, "/s0.otf:1", 500), "/s0.otf:1", "the latin subset only");
+        let (_, r0) = crate::fonts::webfont::lazy_counts();
+        assert!(r0 >= 1, "the post-layout re-check ran");
+        live_loop_frames(&mut e, "-", 60);
+        assert_eq!(crate::fonts::webfont::lazy_counts().1, r0, "no re-check while nothing grows");
+        assert_eq!(lazy_hits(&hits), "/s0.otf:1");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): Cyrillic text added later in that family fetches exactly the cyrillic subset, once.
+    #[test]
+    fn fontface_lazy_load_cyrillic_later() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatSub, monospace\">abcdefgh</span>");
+        lazy_insert(&mut e, &lazy_sheet());
+        assert_eq!(lazy_wait(&mut e, &hits, "/s0.otf:1", 500), "/s0.otf:1");
+        js_page_eval(&mut e, "document.getElementById('t').textContent += ' \u{41f}\u{440}\u{438}\u{432}\u{435}\u{442}'; ''");
+        assert_eq!(lazy_wait(&mut e, &hits, "/s0.otf:1,/s2.otf:1", 500), "/s0.otf:1,/s2.otf:1", "the cyrillic subset joins, once");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): a declared family no element uses makes no request; switching an element to it by
+    /// class fetches it.
+    #[test]
+    fn fontface_lazy_load_unused_then_class() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\">abcdefgh</span>");
+        lazy_insert(&mut e, "@font-face { font-family: KatUnused; src: url(/u.otf) } #t { font: 40px monospace } #t.on { font-family: KatUnused, monospace }");
+        assert_eq!(lazy_wait(&mut e, &hits, "", 60), "", "an unused family is never fetched");
+        js_page_eval(&mut e, "document.getElementById('t').className = 'on'; ''");
+        assert_eq!(lazy_wait(&mut e, &hits, "/u.otf:1", 500), "/u.otf:1", "used by class, fetched");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): of a 400 and a 700 face, normal text fetches the 400 only; the 700 comes with bold text.
+    #[test]
+    fn fontface_lazy_load_bold_only_when_used() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatW, monospace\">abc</span>");
+        lazy_insert(&mut e, "@font-face { font-family: KatW; font-weight: 400; src: url(/w4.otf) } @font-face { font-family: KatW; font-weight: 700; src: url(/w7.otf) }");
+        assert_eq!(lazy_wait(&mut e, &hits, "/w4.otf:1", 500), "/w4.otf:1", "the regular face only");
+        js_page_eval(&mut e, "document.getElementById('t').insertAdjacentHTML('beforeend', '<b>xy</b>'); ''");
+        assert_eq!(lazy_wait(&mut e, &hits, "/w4.otf:1,/w7.otf:1", 500), "/w4.otf:1,/w7.otf:1", "bold text brings the bold face");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): `document.fonts.ready` resolves after the needed face loaded (its handler, reading
+    /// layout first as SR1249's does, sees it), and does not wait for an unused one (never fetched).
+    #[test]
+    fn fontface_lazy_load_ready_after_needed() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let body = "<span id=\"t\" style=\"font: 40px KatR, monospace\">abcdefgh</span><script>var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatR; src: url(/r.otf) } @font-face { font-family: KatRU; src: url(/ru.otf) }'; document.head.appendChild(st); document.fonts.ready.then(function (s) { document.getElementById('t').getBoundingClientRect(); L('ready:' + Array.from(s).map(function (f) { return f.family + '/' + f.status; }).join()); });</script>";
+        let mut e = fontface_net_engine(port, body);
+        let want = "ready:KatR/loaded";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+        assert_eq!(lazy_wait(&mut e, &hits, "/r.otf:1", 10), "/r.otf:1", "the unused face is never fetched");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): an explicit `FontFace.load()` (SR1235) fetches a face no text uses.
+    #[test]
+    fn fontface_lazy_load_explicit_load_fetches() {
+        let Some((port, hits)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<script>var f = new FontFace('KatExp', 'url(/e.otf)'); f.load().then(function () { L('ok:' + f.status); }, function (x) { L('err:' + x.name); });</script>");
+        assert_eq!(live_loop_frames(&mut e, "ok:loaded", 500), "ok:loaded");
+        assert_eq!(lazy_hits(&hits), "/e.otf:1");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the seat's hot-path condition: a page with no @font-face records nothing at the
+    /// shaper's misses (armed by the counter itself: a used declared family then records).
+    #[test]
+    fn fontface_lazy_load_no_font_face_records_nothing() {
+        let Some((port, _)) = lazy_load_server(String::new()) else { return };
+        let mut e = fontface_net_engine(port, "<p id=\"t\" style=\"font: 20px KatNone, serif\">plain text, no web fonts</p><p>more text</p>");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(crate::fonts::webfont::lazy_counts().0, 0, "no @font-face: nothing recorded");
+        lazy_insert(&mut e, "@font-face { font-family: KatNone; src: url(/n.otf) }");
+        live_loop_frames(&mut e, "-", 10);
+        assert!(crate::fonts::webfont::lazy_counts().0 > 0, "a declared, used family records");
+    }
+
+    /// AETHERFONTFACELAZYLOAD (SR1253): the page LOADER on a parser `<link>` to the 20-subset sheet prefetches the latin subset
+    /// only (armed: all 20), and the loaded ASCII page asks nothing more over 60 frames.
+    #[tokio::test]
+    async fn fontface_lazy_load_loader_latin_only() {
+        let html = "<!doctype html><html id=\"h\"><head><link rel=\"stylesheet\" href=\"/sub.css\"></head><body><span id=\"t\" style=\"font: 40px KatSub, monospace\">abcdefgh</span></body></html>";
+        let Some((port, hits)) = lazy_load_server(html.to_string()) else { return };
+        let page = crate::net::fetch_page(&format!("http://127.0.0.1:{port}/page")).await.expect("the local page opens");
+        assert_eq!(lazy_hits(&hits), "/s0.otf:1", "the loader prefetches the latin subset only");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_page(page, true);
+        e.render_frame();
+        live_loop_frames(&mut e, "-", 60);
+        assert_eq!(lazy_hits(&hits), "/s0.otf:1", "nothing more for ASCII text");
     }
 }
 
