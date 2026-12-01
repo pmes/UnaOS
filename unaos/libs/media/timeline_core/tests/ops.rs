@@ -13078,3 +13078,41 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
 }
+// ---- STRIASOURCEUSEDRATE (LEDGER SR10120): `uses_of` on rated and reversed clips keeps src_in..src_out (named tail block) ----
+
+/// V1: X A[0,20)@0 at 2x (len 10), Y A[12,16)@10, R A[30,40)@20 reversed, B[0,5)@30; A1: Z A[38,39)@0, W A[20,30)@10 at
+/// 0.5x (len 20). A clip plays its whole source window `src_in..src_out` whatever its rate or direction.
+fn striasourceusedrate_tl() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 20, 0).at_rate(0x2_0000), Clip::new(a, 12, 16, 10), Clip { reverse: true, ..Clip::new(a, 30, 40, 20) }, Clip::new(b, 0, 5, 30)];
+    tl.tracks[1].clips = vec![Clip::new(a, 38, 39, 0), Clip::new(a, 20, 30, 10).at_rate(0x8000)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// Hand-worked: the 2x X plays source 0..20 (src_at(9) = 18), so it overlaps Y 12..16 (a src_in + len rule, 0..10,
+/// would miss it); the reversed R plays 39 down to 30 and overlaps Z 38..39; the 0.5x W plays 20..30 and only touches X
+/// and R (a src_in + len rule, 20..40, would hit R and Z). `used` selects the same through the one road, no undo step.
+#[test]
+fn striasourceusedrate_rated_and_reversed_ranges() {
+    use timeline_core::editor::EditorState;
+    let tl = striasourceusedrate_tl();
+    let (x, r, w) = (tl.tracks[0].clips[0], tl.tracks[0].clips[2], tl.tracks[1].clips[1]);
+    assert_eq!((x.len(), x.src_at(9)), (10, 18));
+    assert_eq!((w.len(), w.src_at(29)), (20, 29));
+    assert_eq!((r.src_at(20), r.src_at(29)), (39, 30));
+    assert_eq!(tl.uses_of(0, 0, false), vec![(0, 0), (0, 1)]);
+    assert_eq!(tl.uses_of(0, 2, false), vec![(0, 2), (1, 0)]);
+    assert_eq!(tl.uses_of(1, 1, false), vec![(1, 1)]);
+    assert_eq!(tl.uses_of(0, 0, true), vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.used(false), Ok(2));
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
+    println!("striasourceusedrate: 2x 0..20 -> 2 clips, reversed 30..40 -> 2 clips, 0.5x 20..30 -> alone");
+}
