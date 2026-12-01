@@ -18821,6 +18821,138 @@ hello!</pre>
         let log = live_loop_frames(&mut e, "e:false", 500);
         assert!(log.starts_with("e:false"), "known defect: a failed lazy img reads complete false: {log}");
     }
+
+    // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the frame tree, the selection, media and the small script stores follow the engine running script (named tail block) ----
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): an engine on `body` at `url`, laid out, ticked and painted (its iframes'
+    /// documents painted into their child surfaces).
+    fn js_realm_rest2_engine(url: &str, body: &str) -> crate::AetherEngine {
+        let html = format!(r#"<!doctype html><html><body style="margin:0;font:16px sans-serif">{body}</body></html>"#);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html(url, &html, true);
+        e.render_frame();
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): a 300x150 video at the page's top-left on `src`.
+    fn js_realm_rest2_video(src: &str) -> String {
+        format!(r#"<video style="display:block;width:300px;height:150px"><source src="{src}" type="video/webm"></video>"#)
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): a click inside `js_realm_rest2_video`'s box (stages its PlayMedia).
+    fn js_realm_rest2_click_video(e: &mut crate::AetherEngine) {
+        e.handle_event(crate::api::events::Event::MouseDown(50.0, 50.0));
+        e.handle_event(crate::api::events::Event::MouseUp(50.0, 50.0));
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): a srcdoc iframe whose document's text is `marker`.
+    fn js_realm_rest2_iframe(marker: &str) -> String {
+        format!(r#"<iframe style="display:block;width:300px;height:60px;border:0" srcdoc='<!doctype html><html><body style="margin:0">{marker}</body></html>'></iframe>"#)
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): `e`'s first iframe element.
+    fn js_realm_rest2_first_iframe(e: &crate::AetherEngine) -> crate::dom::NodeRef {
+        let doc = e.document.clone().expect("a document");
+        doc.select("iframe").ok().and_then(|mut s| s.next()).map(|m| m.as_node().clone()).expect("an iframe")
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): A holds one iframe; B is built with two and navigates its first: A's frame tree
+    /// and documents stay A's (armed: B's load reset the one tree, A read B's three contexts).
+    #[test]
+    fn js_realm_rest2_iframe_tree_armed() {
+        let mut a = js_realm_rest2_engine("file:///a/", &js_realm_rest2_iframe("AFRAME"));
+        assert_eq!(a.frame_tree().len(), 2, "A alone: the top and its iframe");
+        let mut b = js_realm_rest2_engine("file:///b/", &format!("{}{}", js_realm_rest2_iframe("BFRAME1"), js_realm_rest2_iframe("BFRAME2")));
+        js_page_eval(&mut b, "document.querySelector('iframe').srcdoc = '<p>BNAV</p>'; 'ok'");
+        b.tick();
+        a.tick();
+        b.tick();
+        assert_eq!(a.frame_tree().len(), 2, "A's tree after B's load and navigation (armed: 3)");
+        let docs = a.documents();
+        assert_eq!(docs.len(), 2, "A's documents");
+        assert!(docs[1].text_contents().contains("AFRAME"), "A's nested document is A's: {:?}", docs[1].text_contents());
+        assert_eq!(b.frame_tree().len(), 3, "B's own tree: the top and its two iframes");
+        assert!(b.documents().iter().any(|d| d.text_contents().contains("BFRAME2")), "B's documents are B's");
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): A selects all; B is built and selects all: A's selected text and copy stay A's
+    /// (armed: B's first load reset the one selection, B's select replaced it).
+    #[test]
+    fn js_realm_rest2_selection_armed() {
+        let mut a = sel_engine(SEL_PAGE);
+        a.select_all();
+        let at = a.selected_text();
+        assert!(at.contains("alpha beta"), "A's selection: {at:?}");
+        let mut b = sel_engine(r#"<!DOCTYPE html><html><body style="margin:0;font:16px sans-serif"><p>zulu yankee</p></body></html>"#);
+        b.select_all();
+        let bt = b.selected_text();
+        assert!(bt.contains("zulu") && !bt.contains("alpha"), "B's selection is B's: {bt:?}");
+        assert_eq!(a.selected_text(), at, "A's selected text after B selected (armed: B's)");
+        assert!(matches!(a.copy_selection(), Some(bandy::SMessage::BrowserClipboardSet(t)) if t == at), "A copies A's selection");
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): B clicks its video, then A clicks its own: each takes its own staged play
+    /// request, then none (armed: the one outbox queued B's request first and A took it).
+    #[test]
+    fn js_realm_rest2_media_not_taken() {
+        let mut a = js_realm_rest2_engine("file:///a/", &js_realm_rest2_video("/media/a.webm"));
+        let mut b = js_realm_rest2_engine("file:///b/", &js_realm_rest2_video("/media/b.webm"));
+        js_realm_rest2_click_video(&mut b);
+        js_realm_rest2_click_video(&mut a);
+        assert_eq!(a.take_pending_media().map(|m| m.0).as_deref(), Some("file:///media/a.webm"), "A takes A's request (armed: B's)");
+        assert_eq!(b.take_pending_media().map(|m| m.0).as_deref(), Some("file:///media/b.webm"), "B takes B's request");
+        assert!(a.take_pending_media().is_none() && b.take_pending_media().is_none(), "each take consumed its own");
+        assert_eq!(a.media_elements().len(), 1, "A lists its one video");
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): the first-load hole — B's FIRST load (no js engine yet) runs load_impl's resets
+    /// before its engine exists: A's selection, staged media and painted child surface survive it (armed: the resets
+    /// hit the resident engine, A).
+    #[test]
+    fn js_realm_rest2_first_load_keeps_resident() {
+        let body = format!("{}<p id=t>alpha beta</p>{}", js_realm_rest2_video("/media/a.webm"), js_realm_rest2_iframe("AFRAME"));
+        let mut a = js_realm_rest2_engine("file:///a/", &body);
+        js_realm_rest2_click_video(&mut a);
+        a.select_all();
+        let at = a.selected_text();
+        assert!(at.contains("alpha beta"), "A's selection: {at:?}");
+        let iframe = js_realm_rest2_first_iframe(&a);
+        {
+            let _s = crate::js::scope(&a.js_engine);
+            assert!(crate::frames::child_surface(&iframe).is_some(), "A's iframe document was painted");
+        }
+        let b = js_realm_rest2_engine("file:///b/", "<p>zulu</p>");
+        assert_eq!(a.selected_text(), at, "A's selection survives B's first load (armed: empty)");
+        {
+            let _s = crate::js::scope(&a.js_engine);
+            assert!(crate::frames::child_surface(&iframe).is_some(), "A's child surface survives B's first load (armed: cleared)");
+        }
+        assert_eq!(a.take_pending_media().map(|m| m.0).as_deref(), Some("file:///media/a.webm"), "A's staged media survives B's first load");
+        drop(b);
+    }
+
+    /// AETHERJSREALMSTORESREST2 (SR1232): one engine never swaps with the moved stores and the scoped readers in use.
+    #[test]
+    fn js_realm_rest2_single_engine_zero_swaps() {
+        let body = format!("{}<p>alpha beta</p>{}", js_realm_rest2_video("/media/a.webm"), js_realm_rest2_iframe("AFRAME"));
+        let mut e = js_realm_rest2_engine("file:///a/", &body);
+        let s0 = crate::js::page_swaps();
+        js_realm_rest2_click_video(&mut e);
+        e.select_all();
+        assert!(e.selected_text().contains("alpha beta"), "the selection");
+        assert!(e.copy_selection().is_some(), "a copy");
+        assert_eq!(e.frame_tree().len(), 2, "the tree");
+        assert_eq!(e.documents().len(), 2, "the documents");
+        assert!(e.clipboard_written().is_none(), "nothing written");
+        assert_eq!(e.media_elements().len(), 1, "the video");
+        assert!(e.take_pending_media().is_some(), "the staged request");
+        e.tick();
+        e.render_frame();
+        assert_eq!(crate::js::page_swaps(), s0, "a single engine never swaps");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

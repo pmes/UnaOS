@@ -61,7 +61,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 /// The script-side record of one context.
-struct JsCtx {
+pub(in crate::js) struct JsCtx {
     realm: u32,
     global: Obj,
     /// The target serial of a child global (`TargetKey::Other`); 0 for the top (`TargetKey::Window`).
@@ -73,7 +73,7 @@ struct JsCtx {
 }
 
 /// A queued navigation of a child context.
-struct NavRequest {
+pub(in crate::js) struct NavRequest {
     ctx: ContextId,
     url: String,
     srcdoc: Option<String>,
@@ -97,7 +97,7 @@ thread_local! {
 /// AETHERWPT3 (SR138): an auxiliary browsing context — a top-level traversable with no container, held in the
 /// page's tree with no parent (`crate::frames` keeps it; [`container_live`] treats it as live).
 #[derive(Clone, Copy, Debug, Default)]
-struct Aux {
+pub(in crate::js) struct Aux {
     /// The opener browsing context (HTML §7.3.1 "opener browsing context"); None after `noopener` or a
     /// `window.opener = null` disown.
     opener: Option<ContextId>,
@@ -1723,3 +1723,6 @@ pub fn install(vm: &mut Vm) {
         idl::op(vm, i.proto, "getSVGDocument", 0, iframe_content_document);
     }
 }
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the browsing-context script state and the frame tree it indexes follow the engine running script (named tail block) ----
+pub(in crate::js) fn realm_swap(r: &mut crate::js::Realm) { crate::js::swap_ref(&JS, &mut r.js_frames); crate::js::swap_ref(&NAVS, &mut r.navs); crate::js::swap_cell(&LAST_SCAN, &mut r.last_scan); crate::js::swap_cell(&HELPERS, &mut r.frames_helpers); crate::js::swap_ref(&AUX, &mut r.aux); crate::js::swap_ref(&CLOSES, &mut r.closes); tree::realm_swap(&mut r.frame_tree); }
