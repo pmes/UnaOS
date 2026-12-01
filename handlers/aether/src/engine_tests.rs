@@ -27776,15 +27776,13 @@ hello!</pre>
         assert!(r.3 >= 40.0, "browser: the spaces wrap ({})", r.3);
     }
 
-    /// (7) KNOWN DEFECT: `pre-wrap` with 30 trailing spaces after "ab" in 60px. Browser: one line (preserved trailing
-    /// spaces hang, css-text-3 §4.1.3). Today: 60 (three lines). Cause: handlers/aether/src/fonts/lines.rs:150-158
-    /// places every space run through `place_word` as content, so trailing spaces wrap like `break-spaces`. Owed
-    /// AETHER-TEXT-PRE-WRAP-HANG.
+    /// (7) `pre-wrap` with 30 trailing spaces after "ab" in 60px: one line (preserved trailing spaces hang, css-text-3
+    /// §4.1.3). AETHER-TEXT-PRE-WRAP-HANG BUILT by AETHERLINEBREAKFACTS (SR1281): `unit_fit` in handlers/aether/src/fonts/lines.rs.
     #[test]
-    fn audit_text_ws_pre_wrap_trailing_spaces_hang_known_defect() {
+    fn audit_text_ws_pre_wrap_trailing_spaces_hang() {
         let body = format!("<div id=\"d\" style=\"width:60px;white-space:pre-wrap;line-height:20px\">ab{}</div>", " ".repeat(30));
         let r = audit_text_rect("", &body, "d");
-        assert_eq!(r.3.round(), 60.0, "today: the spaces wrap (browser: 20)");
+        assert_eq!(r.3.round(), 20.0, "browser: the spaces hang ({})", r.3);
     }
 
     // (8) tabs and tab-size
@@ -27797,22 +27795,19 @@ hello!</pre>
         assert!((a - b).abs() < 0.6, "browser: equal, 44.5 ({a} vs {b})");
     }
 
-    /// (8) KNOWN DEFECT: `tab-size: 2` on "\tb". Browser: 26.7 wide. Today: 44.5 (the 8-space stop). Cause:
-    /// handlers/aether/src/fonts/lines.rs:139 expands a tab to fixed 8-column stops and layout_core has no `tab-size`
-    /// arm (only js/cssom.rs / js/typed_om.rs name it). Owed AETHER-TEXT-TAB-SIZE.
+    /// (8) `tab-size: 2` on "\tb": 17.8 wide (a 2-space stop + b; local headless Chrome measured 17.80 at SR1281, the audit's
+    /// 26.7 was a slip). AETHER-TEXT-TAB-SIZE BUILT by AETHERLINEBREAKFACTS (SR1281): `tab_fill`.
     #[test]
-    fn audit_text_tab_size_two_known_defect() {
+    fn audit_text_tab_size_two() {
         let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:2\">\tb</span>", "a");
-        assert!((r.2 - 44.5).abs() < 1.0, "today: 8 spaces + b ({}; browser: 26.7)", r.2);
+        assert!((r.2 - 17.8).abs() < 1.0, "browser: 2 spaces + b, 17.8 ({})", r.2);
     }
 
-    /// (8) KNOWN DEFECT: `tab-size: 0` on "\tb". Browser: 8.9 wide. Today: 44.5 (the 8-space stop). Cause:
-    /// handlers/aether/src/fonts/lines.rs:139 expands a tab to fixed 8-column stops and layout_core has no `tab-size`
-    /// arm (only js/cssom.rs / js/typed_om.rs name it). Owed AETHER-TEXT-TAB-SIZE.
+    /// (8) `tab-size: 0` on "\tb": 8.9 wide (the tab is zero-width). AETHER-TEXT-TAB-SIZE BUILT by AETHERLINEBREAKFACTS (SR1281): `tab_fill`.
     #[test]
-    fn audit_text_tab_size_zero_known_defect() {
+    fn audit_text_tab_size_zero() {
         let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:0\">\tb</span>", "a");
-        assert!((r.2 - 44.5).abs() < 1.0, "today: 8 spaces + b ({}; browser: 8.9)", r.2);
+        assert!((r.2 - 8.9).abs() < 1.0, "browser: b alone, 8.9 ({})", r.2);
     }
 
     // (9) overflow-wrap
@@ -27839,10 +27834,10 @@ hello!</pre>
     }
 
     /// (9) KNOWN DEFECT: a float with `overflow-wrap: anywhere` in a zero-width box. Browser: one glyph wide
-    /// (anywhere's opportunities count toward min-content). Today: 89 (the whole word). Cause:
-    /// unaos/libs/web/layout_core/src/tree.rs:1587 `min_content_width` measures the run at width 0 through
-    /// `measure_text_run`, which never takes anywhere's opportunities (not traced further). Owed AETHER-OVERFLOW-WRAP-
-    /// ANYWHERE-MIN.
+    /// (anywhere's opportunities count toward min-content). Today: 89 (the whole word). Cause (AETHERLINEBREAKFACTS
+    /// SR1281): a float sizes at max-content and never asks min-content (AETHER-LAYOUT-FLOAT-SHRINK-MIN,
+    /// `audit_text_min_content_longest_word_float_known_defect`); the min-content road itself answers one glyph
+    /// (`line_break_facts_min_content_anywhere`).
     #[test]
     fn audit_text_overflow_wrap_anywhere_min_content_known_defect() {
         let r = audit_text_rect("", r#"<div style="width:0"><div id="f" style="float:left;overflow-wrap:anywhere">aaaaaaaaaa</div></div>"#, "f");
@@ -27858,14 +27853,12 @@ hello!</pre>
 
     // (10) word-break
 
-    /// (10) KNOWN DEFECT: "aaaa <span>bbbbbbbbbbbbbbbbbbbb</span>" in 100px. Browser: the long word moves to line 2
-    /// (top about 20). Today: it stays on line 1 (top 1) and overflows. Cause: a text run that follows an item ending
-    /// in a collapsible space starts `glued` (handlers/aether/src/fonts/lines.rs:115, `glued: prior && !mode.lead`), so
-    /// there is no break opportunity before it. Owed AETHER-LINE-BREAK-AFTER-ITEM-SPACE.
+    /// (10) "aaaa <span>bbbbbbbbbbbbbbbbbbbb</span>" in 100px: the long word moves to line 2 (top about 20).
+    /// AETHER-LINE-BREAK-AFTER-ITEM-SPACE BUILT by AETHERLINEBREAKFACTS (SR1281): layout_core inline.rs `break_before` ends the glue after a space.
     #[test]
-    fn audit_text_word_break_normal_moves_word_known_defect() {
+    fn audit_text_word_break_normal_moves_word() {
         let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px">aaaa <span id="w">bbbbbbbbbbbbbbbbbbbb</span></div>"#, "w");
-        assert!(r.1 < 5.0, "today: on line 1 ({}; browser: about 20)", r.1);
+        assert!(r.1 > 15.0, "browser: on line 2, about 20 ({})", r.1);
     }
 
     /// (10) `word-break: break-all` fills line 1: the long word starts after "aaaa " on line 1.
@@ -27907,13 +27900,11 @@ hello!</pre>
 
     // (12) <wbr> / (13) soft hyphen / (14) hyphens
 
-    /// (12) KNOWN DEFECT: "aaaaaa<wbr>bbbbbb" in 60px. Browser: two lines. Today: one (20). Cause: `wbr` is an ordinary
-    /// empty inline (unaos/libs/web/layout_core/src/tree.rs:168) that adds no break opportunity, and the run after it
-    /// starts glued (handlers/aether/src/fonts/lines.rs:115). Owed AETHER-TEXT-WBR.
+    /// (12) "aaaaaa<wbr>bbbbbb" in 60px: two lines. AETHER-TEXT-WBR BUILT by AETHERLINEBREAKFACTS (SR1281): a `wbr` piece is a break opportunity (`break_before`).
     #[test]
-    fn audit_text_wbr_breaks_known_defect() {
+    fn audit_text_wbr_breaks() {
         let r = audit_text_rect("", r#"<div id="d" style="width:60px;line-height:20px">aaaaaa<wbr>bbbbbb</div>"#, "d");
-        assert_eq!(r.3.round(), 20.0, "today: one line (browser: 40)");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines ({})", r.3);
     }
 
     /// (13) an unbroken soft hyphen is invisible: "aaa&shy;bbb" as wide as "aaabbb".
@@ -27924,25 +27915,20 @@ hello!</pre>
         assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
     }
 
-    /// (13) KNOWN DEFECT: a line broken at a soft hyphen. Browser: a hyphen glyph ends line 1 (ink to x 55+). Today: no
-    /// hyphen (ink ends at 52, the last a). Cause: handlers/aether/src/fonts/lines.rs:182 `soft_pieces` breaks at
-    /// U+00AD (font_core's UAX #14 opportunities) but nothing inserts the hyphen into the broken line (not traced
-    /// further). Owed AETHER-TEXT-SOFT-HYPHEN.
+    /// (13) a line broken at a soft hyphen ends with a hyphen glyph (ink to x 55+). AETHER-TEXT-SOFT-HYPHEN BUILT by AETHERLINEBREAKFACTS (SR1281): `shy_glyph`.
     #[test]
-    fn audit_text_shy_break_shows_hyphen_known_defect() {
+    fn audit_text_shy_break_shows_hyphen() {
         let e = audit_css_engine("", r#"<div id="d" style="width:60px;line-height:20px">aaaaaa&shy;bbbbbb</div>"#);
         let ink = audit_text_ink_x(&e, 0, 120, 0, 20);
-        assert!(ink.is_some_and(|(_, r)| r <= 53), "today: no hyphen ({ink:?})");
+        assert!(ink.is_some_and(|(_, r)| r > 54), "browser: the hyphen ends line 1 ({ink:?})");
     }
 
-    /// (14) KNOWN DEFECT: `hyphens: none` over "aaaaaa&shy;bbbbbb" in 60px. Browser: one line (soft hyphens are no
-    /// opportunity). Today: two (40). Cause: layout_core has no `hyphens` arm (unaos/libs/web/layout_core/src/css.rs
-    /// `apply_declaration` :427), so handlers/aether/src/fonts/lines.rs:182 `soft_pieces` keeps the U+00AD opportunity
-    /// whatever the value. Owed AETHER-CSS-HYPHENS.
+    /// (14) `hyphens: none` over "aaaaaa&shy;bbbbbb" in 60px: one line (soft hyphens are no opportunity). AETHER-CSS-HYPHENS BUILT by AETHERLINEBREAKFACTS (SR1281):
+    /// the layout_core arm and `shy_join`.
     #[test]
-    fn audit_text_hyphens_none_no_break_known_defect() {
+    fn audit_text_hyphens_none_no_break() {
         let r = audit_text_rect("", r#"<div id="d" style="width:60px;line-height:20px;hyphens:none">aaaaaa&shy;bbbbbb</div>"#, "d");
-        assert_eq!(r.3.round(), 40.0, "today: breaks at the soft hyphen (browser: 20)");
+        assert_eq!(r.3.round(), 20.0, "browser: one overflowing line ({})", r.3);
     }
 
     /// (14) KNOWN DEFECT: `hyphens: auto`, `lang=en`, "a internationalization" in 80px. Browser: "a inter-" on line 1
@@ -27958,13 +27944,11 @@ hello!</pre>
 
     // (15) nbsp / (16) CJK / (17) punctuation / line-break
 
-    /// (15) KNOWN DEFECT: "aaaa&nbsp;bbbb" in 40px. Browser: one line (U+00A0 is no break opportunity). Today: two
-    /// (40). Cause: handlers/aether/src/fonts/lines.rs:120 splits collapsible text with `split_whitespace`, whose
-    /// Unicode White_Space set includes U+00A0. Owed AETHER-TEXT-NBSP-BREAK.
+    /// (15) "aaaa&nbsp;bbbb" in 40px: one line (U+00A0 is no break opportunity). AETHER-TEXT-NBSP-BREAK BUILT by AETHERLINEBREAKFACTS (SR1281): `no_break_space`.
     #[test]
-    fn audit_text_nbsp_no_break_known_defect() {
+    fn audit_text_nbsp_no_break() {
         let r = audit_text_rect("", r#"<div id="d" style="width:40px;line-height:20px">aaaa&nbsp;bbbb</div>"#, "d");
-        assert_eq!(r.3.round(), 40.0, "today: breaks at the nbsp (browser: 20)");
+        assert_eq!(r.3.round(), 20.0, "browser: one line ({})", r.3);
     }
 
     /// (15) the same with an ordinary space breaks: two lines.
@@ -27991,13 +27975,11 @@ hello!</pre>
         assert!(ink.is_some_and(|(_, r)| r < 25), "browser: the word and its period on line 2 ({ink:?})");
     }
 
-    /// (17) KNOWN DEFECT: `line-break: anywhere` on a 178px word in 50px. Browser: four lines. Today: one (20). Cause:
-    /// layout_core has no `line-break` arm (unaos/libs/web/layout_core/src/css.rs `apply_declaration` :427; only
-    /// js/typed_om.rs names it). Owed AETHER-CSS-LINE-BREAK.
+    /// (17) `line-break: anywhere` on a 178px word in 50px: four lines. AETHER-CSS-LINE-BREAK BUILT by AETHERLINEBREAKFACTS (SR1281): the per-character fill.
     #[test]
-    fn audit_text_line_break_anywhere_known_defect() {
+    fn audit_text_line_break_anywhere() {
         let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;line-break:anywhere">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
-        assert_eq!(r.3.round(), 20.0, "today: one line (browser: 80)");
+        assert_eq!(r.3.round(), 80.0, "browser: four lines ({})", r.3);
     }
 
     // (18) text-align
@@ -37392,6 +37374,189 @@ hello!</pre>
         assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c', 'd'].map(function (k) { return document.getElementById(k).checked; }).join(':')"), "true:true:true:false");
         click_id(&mut e, "d");
         assert_eq!(audit_js_probe(&mut e, "['a', 'b', 'c', 'd'].map(function (k) { return document.getElementById(k).checked; }).join(':')"), "true:true:false:true");
+    }
+
+    // ---- AETHERLINEBREAKFACTS (LEDGER SR1281): break opportunities across inline boundaries, no-break spaces, wbr / U+200B, the soft hyphen, hyphens, pre-wrap hang, tab-size, line-break, anywhere's min-content (named tail block) ----
+    //
+    // Every expected value below was measured in local headless Chrome (google-chrome --headless=new, a file:// page, no
+    // network) at SR1281, on the same fonts as the audit block above (Liberation Sans 16px: `a` 8.9, space 4.45).
+
+    /// AETHERLINEBREAKFACTS (SR1281): the (left, top, width, height) of `#id` in a fresh page holding `body`.
+    fn lbf_rect(body: &str, id: &str) -> (f64, f64, f64, f64) {
+        audit_text_rect("", body, id)
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): a break opportunity does not depend on inline boxes (css-text-3 §5.1): five inline
+    /// wrappings of "aaaa bbbb cccc dddd eeee ffff" in 100px (a link, bold, code with padding, nested spans, a span
+    /// ending mid-line) keep the plain text's three lines, and the wrapped word sits on line 2 as in the plain layout.
+    #[test]
+    fn line_break_facts_inline_wrapping_invariance() {
+        let plain = lbf_rect(r#"<div id="d" style="width:100px;line-height:20px">aaaa bbbb cccc dddd eeee ffff</div>"#, "d");
+        assert_eq!(plain.3.round(), 60.0, "plain: three lines");
+        let cases = [
+            r##"aaaa bbbb <a id="x" href="#">cccc</a> dddd eeee ffff"##,
+            r#"aaaa bbbb cccc <b id="x">dddd</b> eeee ffff"#,
+            r#"aaaa bbbb <code id="x" style="padding:0 2px;font:inherit">cccc</code> dddd eeee ffff"#,
+            r#"aaaa bbbb <span><span id="x">cccc</span></span> dddd eeee ffff"#,
+            r#"<span>aaaa bbbb cccc</span> <i id="x">dddd</i> eeee ffff"#,
+        ];
+        for c in cases {
+            let body = format!(r#"<div id="d" style="width:100px;line-height:20px">{c}</div>"#);
+            let mut e = audit_css_engine("", &body);
+            let (d, x) = (imgalt_rect(&mut e, "d"), imgalt_rect(&mut e, "x"));
+            assert_eq!(d.3.round(), 60.0, "{c}: the plain text's three lines ({})", d.3);
+            assert!((15.0..30.0).contains(&x.1), "{c}: the wrapped word on line 2, Chrome 21 ({})", x.1);
+        }
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): no opportunity at an element boundary inside a word: "ab<b>cd</b>ef" in 30px stays one
+    /// overflowing line (Chrome 20).
+    #[test]
+    fn line_break_facts_no_break_inside_word() {
+        let r = lbf_rect(r#"<div id="d" style="width:30px;line-height:20px">ab<b>cd</b>ef</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "one line ({})", r.3);
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): a two-word link at a line end wraps whole to line 2 (Chrome: top 21, one line high).
+    #[test]
+    fn line_break_facts_link_wraps_whole() {
+        let r = lbf_rect(r##"<div style="width:100px;line-height:20px">aaaa bbbb <a id="l" href="#">cccc dddd</a></div>"##, "l");
+        assert!(r.1 > 15.0 && r.3 < 20.0, "the link on line 2, one fragment ({r:?})");
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): UAX #14 across an element boundary: after a hyphen ("well-<b>known</b>" in 50px)
+    /// and between ideographs ("中文<span>中文</span>" in 40px) the next element moves to line 2 (Chrome: top 21 both).
+    #[test]
+    fn line_break_facts_hyphen_and_cjk_across_boundary() {
+        let w = lbf_rect(r#"<div style="width:50px;line-height:20px">well-<b id="k">known</b></div>"#, "k");
+        assert!(w.1 > 15.0, "after the hyphen ({w:?})");
+        let c = lbf_rect(r#"<div style="width:40px;line-height:20px">中文<span id="k">中文</span></div>"#, "k");
+        assert!(c.1 > 15.0, "between ideographs ({c:?})");
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): an inline-block between words keeps its own opportunity (the formatter's Atomic arm,
+    /// unchanged): it wraps to line 2 in a 30px box (Chrome: top 25).
+    #[test]
+    fn line_break_facts_atomic_between_words() {
+        let r = lbf_rect(r#"<div style="width:30px;line-height:20px">aaaa <span id="i" style="display:inline-block;width:20px;height:10px"></span> bbbb</div>"#, "i");
+        assert!(r.1 > 15.0, "the inline-block on line 2 ({r:?})");
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): "10&nbsp;km" in 30px overflows on one line rather than break; U+202F and U+2060 hold
+    /// "aaaa?bbbb" together in 40px (Chrome 20 each).
+    #[test]
+    fn line_break_facts_no_break_spaces() {
+        for t in ["10&nbsp;km", "aaaa&#x202F;bbbb", "aaaa&#x2060;bbbb"] {
+            let r = lbf_rect(&format!(r#"<div id="d" style="width:30px;line-height:20px">{t}</div>"#), "d");
+            assert_eq!(r.3.round(), 20.0, "{t}: one line ({})", r.3);
+        }
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): U+200B breaks a long token in 60px (two lines) and gives no break under nowrap
+    /// (Chrome 40 / 20); `<wbr>` breaks it under normal white-space (the flipped `audit_text_wbr_breaks`).
+    #[test]
+    fn line_break_facts_zwsp_and_wbr() {
+        let z = lbf_rect(r#"<div id="d" style="width:60px;line-height:20px">aaaaaa&#x200B;bbbbbb</div>"#, "d");
+        assert_eq!(z.3.round(), 40.0, "U+200B breaks ({})", z.3);
+        let n = lbf_rect(r#"<div id="d" style="width:60px;line-height:20px;white-space:nowrap">aaaaaa&#x200B;bbbbbb</div>"#, "d");
+        assert_eq!(n.3.round(), 20.0, "nowrap: no break ({})", n.3);
+        let w = lbf_rect(r#"<div id="d" style="width:60px;line-height:20px">aaaa <span>aaaaaa<wbr>bbbbbb</span></div>"#, "d");
+        assert_eq!(w.3.round(), 60.0, "a wbr inside a span after a space: three lines ({})", w.3);
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): the soft-hyphen break is taken only when the text plus the hyphen fits: in 78px
+    /// "xx aaaaaa&shy;bbbbbb" keeps "aaaaaa" off line 1 (75.65 fits, 80.98 with the hyphen does not), so line 1 is "xx"
+    /// alone and the block has three lines (Chrome: 60, line 1 ink ends before x 20); unbroken in 200px it is one line.
+    #[test]
+    fn line_break_facts_soft_hyphen_fit() {
+        let e = audit_css_engine("", r#"<div id="d" style="width:78px;line-height:20px">xx aaaaaa&shy;bbbbbb</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 120, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r < 20), "line 1 holds only xx ({ink:?})");
+        let r = lbf_rect(r#"<div id="d" style="width:78px;line-height:20px">xx aaaaaa&shy;bbbbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 60.0, "xx / aaaaaa- / bbbbbb ({})", r.3);
+        let u = lbf_rect(r#"<div id="d" style="width:200px;line-height:20px">aaaaaa&shy;bbbbbb</div>"#, "d");
+        assert_eq!(u.3.round(), 20.0, "unbroken: one line ({})", u.3);
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): `hyphens`, `tab-size` and `line-break` are supported properties; a bad value is not
+    /// (Chrome: true, true, true, false).
+    #[test]
+    fn line_break_facts_supports() {
+        let mut e = audit_css_engine("", "<div></div>");
+        let q = "[CSS.supports('hyphens','none'),CSS.supports('tab-size','2'),CSS.supports('line-break','anywhere'),CSS.supports('hyphens','bogus')].map(Number).join('')";
+        let v = {
+            let js = e.js_engine.as_mut().expect("page must have booted");
+            js.eval_string(q).expect("probe must evaluate")
+        };
+        assert_eq!(v, "1110");
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): under pre-wrap the spaces at a line end hang: "aaaa" + 10 spaces + "bbbb" in 60px puts
+    /// bbbb at the start of line 2 (Chrome: left 0, top 21) and the box's scrollWidth stays 60.
+    #[test]
+    fn line_break_facts_pre_wrap_hang_next_word() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="width:60px;white-space:pre-wrap;line-height:20px">aaaa          <span id="n">bbbb</span></div>"#);
+        let n = imgalt_rect(&mut e, "n");
+        assert!(n.0 < 2.0 && n.1 > 15.0, "bbbb starts line 2 ({n:?})");
+        assert_eq!(js_num(&mut e, "document.getElementById('d').scrollWidth"), 60.0);
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): `tab-size: 20px` on "\tb" (Chrome 28.91; the tab is filled with whole spaces, so
+    /// within one space advance).
+    #[test]
+    fn line_break_facts_tab_size_length() {
+        let r = lbf_rect("<span id=\"a\" style=\"white-space:pre;tab-size:20px\">\tb</span>", "a");
+        assert!((r.2 - 28.9).abs() < 4.5, "about 28.9 ({})", r.2);
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): `line-break: anywhere` breaks at punctuation too: "aaaa.aaaa,aaaa" in 50px takes three
+    /// lines (Chrome 60).
+    #[test]
+    fn line_break_facts_line_break_anywhere_punctuation() {
+        let r = lbf_rect(r#"<div id="d" style="width:50px;line-height:20px;line-break:anywhere">aaaa.aaaa,aaaa</div>"#, "d");
+        assert_eq!(r.3.round(), 60.0, "three lines ({})", r.3);
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): `width: min-content` with `overflow-wrap: anywhere` is one glyph (Chrome 8.91); with
+    /// `break-word` it keeps the whole word (Chrome 88.98).
+    #[test]
+    fn line_break_facts_min_content_anywhere() {
+        let a = lbf_rect(r#"<div style="width:0"><div id="f" style="width:min-content;overflow-wrap:anywhere">aaaaaaaaaa</div></div>"#, "f");
+        assert!(a.2 < 12.0, "one glyph ({})", a.2);
+        let b = lbf_rect(r#"<div style="width:0"><div id="f" style="width:min-content;overflow-wrap:break-word">aaaaaaaaaa</div></div>"#, "f");
+        assert!(b.2 > 80.0, "the whole word ({})", b.2);
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): `#id`'s (left, top, width, client-rect count) after "aaaa bbbb " in a 100px box.
+    fn lbf_carried(inner: &str, id: &str) -> (f64, f64, f64, f64) {
+        let mut e = audit_css_engine("", &format!(r#"<div style="width:100px;line-height:20px">aaaa bbbb {inner}</div>"#));
+        let r = imgalt_rect(&mut e, id);
+        (r.0, r.1, r.2, js_num(&mut e, &format!("document.getElementById('{id}').getClientRects().length")))
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): a padded `<code>` whose word wraps starts on line 2 with its padding, one fragment
+    /// (Chrome: left 0, top 21, width 40 = 32 + 2 x 4, one rect).
+    #[test]
+    fn line_break_facts_carry_padded_code() {
+        let r = lbf_carried(r#"<code id="c" style="padding:0 4px;font:inherit">cccc</code>"#, "c");
+        assert!(r.0 < 1.0 && r.1 > 15.0 && (r.2 - 40.0).abs() < 3.0 && r.3 == 1.0, "line 2, padding included, one rect ({r:?})");
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): nested spans carry together: outer and inner both start line 2 with one rect each
+    /// (Chrome: left 0, top 21 for both).
+    #[test]
+    fn line_break_facts_carry_nested_spans() {
+        for id in ["o", "i"] {
+            let r = lbf_carried(r#"<span id="o"><span id="i">cccc</span></span>"#, id);
+            assert!(r.0 < 1.0 && r.1 > 15.0 && r.3 == 1.0, "#{id} on line 2, one rect ({r:?})");
+        }
+    }
+
+    /// AETHERLINEBREAKFACTS (SR1281): a link whose word wraps leaves no empty fragment on line 1 (Chrome: one rect, top 21).
+    #[test]
+    fn line_break_facts_carry_link() {
+        let r = lbf_carried(r##"<a id="l" href="#">cccc</a>"##, "l");
+        assert!(r.0 < 1.0 && r.1 > 15.0 && r.3 == 1.0, "line 2, one rect ({r:?})");
     }
 }
 

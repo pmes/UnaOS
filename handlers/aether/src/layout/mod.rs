@@ -509,7 +509,7 @@ fn mode_of(m: &TextMode) -> crate::fonts::lines::TextMode {
         word_spacing: m.word_spacing,
         rtl: m.rtl,
         lead: m.lead,
-        trail: m.trail,
+        trail: m.trail, break_before: m.break_before, hyphens: m.hyphens, tab_size: m.tab_size, line_break: m.line_break, // AETHERLINEBREAKFACTS (SR1281)
     }
 }
 

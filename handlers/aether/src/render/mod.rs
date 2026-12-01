@@ -3370,7 +3370,7 @@ fn frame_walk(
                             word_spacing: inherited.word_spacing,
                             rtl: inherited.rtl,
                             lead: spec_t.and_then(|p| p.ws_lead).unwrap_or(false),
-                            trail: spec_t.and_then(|p| p.ws_trail).unwrap_or(false),
+                            trail: spec_t.and_then(|p| p.ws_trail).unwrap_or(false), ..Default::default() // AETHERLINEBREAKFACTS (SR1281): the non-IFC fallback keeps today's mode for the new fields
                         };
                         let adv = inherited.advancer();
                         if inherited.nowrap && mode.white_space == 0 {

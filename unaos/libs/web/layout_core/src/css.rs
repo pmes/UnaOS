@@ -1554,14 +1554,15 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
             "break-all" => style.paint.word_break = Some(1),
             "keep-all" => style.paint.word_break = Some(2),
             // Legacy: word-break: break-word = overflow-wrap: anywhere.
-            "break-word" => style.paint.overflow_wrap = Some(1),
+            "break-word" => style.paint.overflow_wrap = Some(2), // AETHERLINEBREAKFACTS (SR1281): css-text-3 §5.2: the same as overflow-wrap: anywhere
             _ => {}
         },
         "overflow-wrap" | "word-wrap" => match value {
             "normal" => style.paint.overflow_wrap = Some(0),
-            "break-word" | "anywhere" => style.paint.overflow_wrap = Some(1),
+            "break-word" => style.paint.overflow_wrap = Some(1), "anywhere" => style.paint.overflow_wrap = Some(2), // AETHERLINEBREAKFACTS (SR1281): anywhere (2) also feeds min-content
             _ => {}
         },
+        "hyphens" | "tab-size" | "line-break" => line_break_facts_decl(prop, value, style, cx), // AETHERLINEBREAKFACTS (SR1281)
         "letter-spacing" => {
             if value == "normal" {
                 style.paint.letter_spacing = Some(0.0);
@@ -2461,7 +2462,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         background, color, font_size, weight, border, line_height, hidden, clip, underline,
         nowrap, family, italic, text_transform, border_width, bg_repeat, text_hidden,
         mask_repeat, text_align, text_align_last, text_justify, object_fit, flex_container, border_style, radius,
-        white_space, word_break, overflow_wrap, letter_spacing, line_through, overline, display_kind, decoration_color, decoration_style, decoration_thickness, underline_offset, underline_position,
+        white_space, word_break, overflow_wrap, hyphens, tab_size, line_break, letter_spacing, line_through, overline, display_kind, decoration_color, decoration_style, decoration_thickness, underline_offset, underline_position,
         ua_vmargin, border_collapse, caption_side, border_spacing, has_width, has_height, position_kind, z_index,
         list_item, list_style, vertical_align, float, flow_root, opacity, font_size_rel, table_fixed, bg_alpha,
         stretch, word_spacing, rtl, unicode_bidi, clear, tf_translate, tf_rotate, tf_scale, transform_origin, inset_px,
@@ -4017,7 +4018,7 @@ pub const ALL_LONGHANDS: &[&str] = &[
     "background-color", "background-image", "background-size", "background-position", "background-repeat", "box-shadow",
     "color", "font-family", "font-stretch", "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps", "font-synthesis-position", "font-variant-caps", "font-size", "font-weight", "font-style", "line-height",
     "word-spacing", "letter-spacing", "text-shadow", "visibility", "opacity",
-    "text-decoration-line", "white-space", "white-space-collapse", "text-wrap-mode", "word-break", "overflow-wrap", "box-sizing", "text-transform",
+    "text-decoration-line", "white-space", "white-space-collapse", "text-wrap-mode", "word-break", "overflow-wrap", "hyphens", "tab-size", "line-break", "box-sizing", "text-transform",
     "object-fit", "object-position", "mask-image", "mask-size", "mask-position", "mask-repeat",
     "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
     "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius",
@@ -5984,5 +5985,34 @@ fn break_inside_arm<H: Host>(prop: &str, value: &str, p: &mut PaintStyle<H>) {
         "avoid" | "avoid-column" => p.break_avoid = Some(true),
         "auto" | "avoid-page" | "avoid-region" => p.break_avoid = Some(false),
         _ => {}
+    }
+}
+
+// ---- AETHERLINEBREAKFACTS (LEDGER SR1281): hyphens / tab-size / line-break into the line breaker's paint fields (named tail block) ----
+
+/// AETHERLINEBREAKFACTS (SR1281): css-text-3 §5.4 `hyphens` (manual 0 / none 1 / auto 2), §4.2 `tab-size` (a number of
+/// spaces as `Some(n)`, a length as `Some(-px)`; negative refused) and §5.3 `line-break` (auto 0 / loose 1 / normal 2 /
+/// strict 3 / anywhere 4) into the paint fields tree.rs resolve copies into `TextMode` (inherited like word-break).
+/// `initial` writes the initial value; inherit / unset / revert leave the inherited one; any other value is dropped
+/// and recorded, so `@supports` answers false for it.
+fn line_break_facts_decl<H: Host>(prop: &str, value: &str, style: &mut SpecifiedStyle<H>, cx: &ParseCx) {
+    let v = value.trim().to_ascii_lowercase();
+    if matches!(v.as_str(), "inherit" | "unset" | "revert") {
+        return;
+    }
+    let ok = match (prop, v.as_str()) {
+        ("hyphens", "manual" | "initial") => Some(style.paint.hyphens = Some(0)),
+        ("hyphens", "none") => Some(style.paint.hyphens = Some(1)),
+        ("hyphens", "auto") => Some(style.paint.hyphens = Some(2)),
+        ("line-break", w) => ["auto", "loose", "normal", "strict", "anywhere"].iter().position(|k| *k == w).or((w == "initial").then_some(0)).map(|c| style.paint.line_break = Some(c as u8)),
+        ("tab-size", "initial") => Some(style.paint.tab_size = Some(8.0)),
+        ("tab-size", w) => match w.parse::<f32>() {
+            Ok(n) => (n.is_finite() && n >= 0.0).then(|| style.paint.tab_size = Some(n)),
+            Err(_) => parse_px(w, cx).filter(|px| px.is_finite() && *px >= 0.0).map(|px| style.paint.tab_size = Some(-px)),
+        },
+        _ => None,
+    };
+    if ok.is_none() {
+        H::record_css(&format!("{prop}-value:{}", clip(value)));
     }
 }

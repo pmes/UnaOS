@@ -107,7 +107,16 @@ pub fn scroll_size<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> (f32, f32) {
             let (cx, cy) = (ox + l.border.left + l.padding.left, oy + l.border.top + l.padding.top);
             for f in &il.frags {
                 match f {
-                    Frag::Text { x, width, .. } => *maxx = maxx.max(cx + x + width),
+                    Frag::Text { x, width, text, .. } => {
+                        // AETHERLINEBREAKFACTS (SR1281) at its fold onto SR1275: spaces hanging at a line end (css-text-3 §4.1.3) are
+                        // not scrollable overflow. A fragment ending in spaces counts up to the content edge, or its text share when
+                        // the text itself overflows (share by characters: AETHER-CSSOM-SCROLL-EXTENT-HANG-EXACT owed).
+                        let end = cx + x + width;
+                        let kept = text.trim_end_matches([' ', '\t']).chars().count();
+                        let all = text.chars().count();
+                        let end = if kept < all { end.min((ox + l.size.width - l.border.right - l.padding.right).max(cx + x + width * kept as f32 / all.max(1) as f32)) } else { end };
+                        *maxx = maxx.max(end);
+                    }
                     Frag::Box { x, y, w, h, .. } => {
                         *maxx = maxx.max(cx + x + w);
                         *maxy = maxy.max(cy + y + h);

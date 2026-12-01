@@ -606,7 +606,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                     idx += 1;
                     continue;
                 };
-                let mode = mode_of(run);
+                let mode = crate::TextMode { break_before: break_before(tree, &pieces, &run.text), ..mode_of(run) }; // AETHERLINEBREAKFACTS (SR1281): the line so far ends at a soft wrap opportunity
                 if !ctx.fonts.has_face(run.sel()) {
                     idx += 1;
                     continue;
@@ -675,7 +675,7 @@ pub(crate) fn layout_root<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, ctx:
                         continue;
                     }
                 }
-                let (lines, nl_end) = break_marked(ctx.fonts, &run.text, &mode, &adv, line_w, cur_x, has_content); // AETHERTEXTALIGNLASTPRE (SR1161): each line's preserved-newline mark
+                let (lines, nl_end) = break_marked(ctx.fonts, &run.text, &mode, &adv, line_w, cur_x, has_content); let (lines, nl_end) = match (lines.len() > 1 && lines[0].text.is_empty()).then(|| carry_open(tree, &mut pieces, &mut cur_x)).flatten() { Some(ids) => { break_line!(); reopen(tree, &ids, &mut pieces, &mut line_open, &mut cur_x, &mut has_content); let line_w = { let (l, r) = edges(&floats, y); r - l }; break_marked(ctx.fonts, &run.text, &crate::TextMode { break_before: false, ..mode }, &adv, line_w, cur_x, has_content) } None => (lines, nl_end) }; // AETHERLINEBREAKFACTS (SR1281): an inline box whose first content wraps starts on the next line; AETHERTEXTALIGNLASTPRE (SR1161): each line's preserved-newline mark
                 let preserved = matches!(mode.white_space, 2 | 3 | 5);
                 for (i, l) in lines.into_iter().enumerate() {
                     if i > 0 {
@@ -1571,5 +1571,73 @@ pub(crate) fn line_clamp_height<H: Host>(tree: &LayoutTree<H>, id: NodeId, h: f3
     match tree.inline.get(&id).filter(|il| il.lines.len() > n).map(|il| il.lines[n - 1]) {
         Some((t, lh, _)) => (t + lh).min(h),
         None => h,
+    }
+}
+
+// ---- AETHERLINEBREAKFACTS (LEDGER SR1281): break opportunities across inline element boundaries (named tail block) ----
+
+/// AETHERLINEBREAKFACTS (SR1281): css-text-3 §5.1 / UAX #14 — a break opportunity does not depend on inline element
+/// boundaries. True when the line so far (`pieces`) ends at a soft wrap opportunity before `text`, the next run: the
+/// nearest text piece ends in a space or U+200B, or UAX #14 (`font_core::linebreak`, the oracle `soft_pieces` asks)
+/// allows a break between its last two characters and the run's first two ("well-" + "known", "中" + "文"; never
+/// "ab" + "cd"); an empty `<wbr>` between them is one too. An atomic inline answers false (today's: atomics carry their
+/// own opportunity in the formatter's Atomic arm). The breaker's `glued` reads it (fonts/lines.rs, layout_core lines.rs).
+fn break_before<H: Host>(tree: &LayoutTree<H>, pieces: &[Piece], text: &str) -> bool {
+    for p in pieces.iter().rev() {
+        match p {
+            Piece::Text { text: prev, .. } => {
+                if prev.ends_with([' ', '\u{200b}']) {
+                    return true;
+                }
+                let head: Vec<char> = text.trim_start().chars().take(2).collect();
+                let tail: Vec<char> = prev.chars().rev().take(2).collect();
+                if head.is_empty() || tail.is_empty() {
+                    return false;
+                }
+                let joined: String = tail.iter().rev().chain(head.iter()).collect();
+                return font_core::linebreak::breaks(&joined).get(tail.len()).is_some_and(|b| *b == font_core::linebreak::Break::Allowed);
+            }
+            Piece::Open { node, .. } | Piece::Close { node, .. } if tag(tree, *node).as_deref() == Some("wbr") => return true,
+            Piece::Atomic { .. } => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// AETHERLINEBREAKFACTS (SR1281): an inline box whose first content wraps starts on the line that content lands on
+/// (no empty fragment on the line before). When the run's first line came back empty, the trailing Open pieces of the
+/// line in progress (nested Opens together, in order; none when anything follows them, a lead space included, or when
+/// nothing precedes them) leave it: `cur_x` rewinds to the first one's margin edge so the finished line ends before
+/// it. Returns their nodes, or None (nothing to carry: the formatter goes on as today).
+fn carry_open<H: Host>(tree: &LayoutTree<H>, pieces: &mut Vec<Piece>, cur_x: &mut f32) -> Option<Vec<NodeId>> {
+    let k = pieces.iter().rposition(|p| !matches!(p, Piece::Open { .. }))? + 1;
+    if k == pieces.len() {
+        return None;
+    }
+    let mut ids: Vec<NodeId> = Vec::new();
+    for p in pieces.split_off(k) {
+        if let Piece::Open { node, x } = p {
+            if ids.is_empty() {
+                *cur_x = x - tree.taffy.layout(node).map(|l| l.margin.left).unwrap_or(0.0);
+            }
+            ids.push(node);
+        }
+    }
+    Some(ids)
+}
+
+/// AETHERLINEBREAKFACTS (SR1281): re-opens the carried boxes at the start of the new line as the Open arm does (margin,
+/// the piece, border and padding: counted once, in the new line's fit) and drops them from the boxes the line continues.
+fn reopen<H: Host>(tree: &LayoutTree<H>, ids: &[NodeId], pieces: &mut Vec<Piece>, line_open: &mut Vec<NodeId>, cur_x: &mut f32, has_content: &mut bool) {
+    line_open.retain(|n| !ids.contains(n));
+    for &id in ids {
+        let (ml, bl, pl) = tree.taffy.layout(id).map(|l| (l.margin.left, l.border.left, l.padding.left)).unwrap_or_default();
+        *cur_x += ml;
+        pieces.push(Piece::Open { node: id, x: *cur_x });
+        *cur_x += bl + pl;
+        if bl + pl + ml > 0.0 {
+            *has_content = true;
+        }
     }
 }
