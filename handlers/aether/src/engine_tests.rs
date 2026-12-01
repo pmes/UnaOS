@@ -18821,6 +18821,102 @@ hello!</pre>
         let log = live_loop_frames(&mut e, "e:false", 500);
         assert!(log.starts_with("e:false"), "known defect: a failed lazy img reads complete false: {log}");
     }
+
+    // ---- AETHERCSSOMMINMAXUSED (LEDGER SR1227): a %-math max-width keeps the auto-margin road; gCS reads the four computed (named tail block) ----
+
+    fn cssom_minmax_engine(html: &str, w: u32) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(w, 300));
+        e.load_html("https://example.com/", html, true);
+        e.render_frame();
+        e
+    }
+
+    fn cssom_minmax_rect(e: &mut crate::AetherEngine, id: &str) -> (f64, f64) {
+        let left = js_num(e, &format!("document.getElementById('{id}').getBoundingClientRect().left"));
+        let width = js_num(e, &format!("document.getElementById('{id}').getBoundingClientRect().width"));
+        (left, width)
+    }
+
+    fn cssom_minmax_cs(e: &mut crate::AetherEngine, id: &str, p: &str) -> String {
+        font_synth_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).getPropertyValue('{p}')"))
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): the web's page shell `max-width: min(90%, 600px); margin: 0 auto` is 600 wide at
+    /// x 200 in 1000 and 360 wide at x 20 in 400 (armed: before SR1227 blockwidth zeroed the auto margins, x 0).
+    #[test]
+    fn cssom_minmax_used_shell_centred() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div id="s" style="max-width: min(90%, 600px); margin: 0 auto; height: 20px">x</div></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_rect(&mut e, "s"), (200.0, 600.0), "600 wide at x 200 in 1000");
+        let mut e = cssom_minmax_engine(html, 400);
+        assert_eq!(cssom_minmax_rect(&mut e, "s"), (20.0, 360.0), "360 wide at x 20 in 400");
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): AETHER-CENTER-MAXWIDTH-MATH — `<center>` + `max-width: min(300px, 50%)` in 800 is
+    /// 300 wide at x 250 (armed: it stayed at the start).
+    #[test]
+    fn cssom_minmax_used_center_math() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><center><div id="a" style="max-width: min(300px, 50%); height: 20px">x</div></center></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 800);
+        assert_eq!(cssom_minmax_rect(&mut e, "a"), (250.0, 300.0));
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): `min-width: clamp(100px, 50%, 300px)` floors a shrinking flex item at 200 in a
+    /// 400px row beside a 350px item.
+    #[test]
+    fn cssom_minmax_used_clamp_min_flex() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div style="display: flex; width: 400px"><div id="a" style="flex: 1 1 0; min-width: clamp(100px, 50%, 300px); height: 10px"></div><div style="flex: 0 0 350px; height: 10px"></div></div></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_rect(&mut e, "a").1, 200.0);
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): a plain px max-width keeps its road (300 at x 350 in 1000, gCS `300px`).
+    #[test]
+    fn cssom_minmax_used_px_unchanged() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div id="s" style="max-width: 300px; margin: 0 auto; height: 20px">x</div></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_rect(&mut e, "s"), (350.0, 300.0));
+        assert_eq!(cssom_minmax_cs(&mut e, "s", "max-width"), "300px");
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): a float / inline-block parent whose child has a %-math max-width keeps its
+    /// shrink-to-fit width (the provisional 100% max is not a pass-1 width source); values from the pre-SR1227 probe.
+    #[test]
+    fn cssom_minmax_used_shrink_parent_kept() {
+        let html = r#"<!doctype html><html><body style="margin: 0"><div id="fl" style="float: left"><div id="fc" style="max-width: min(90%, 600px)">hello world</div></div><br style="clear: both"><span id="ib" style="display: inline-block"><div id="ic" style="max-width: min(90%, 600px)">hello world</div></span></body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        let got = [cssom_minmax_rect(&mut e, "fl").1, cssom_minmax_rect(&mut e, "fc").1, cssom_minmax_rect(&mut e, "ib").1, cssom_minmax_rect(&mut e, "ic").1];
+        assert_eq!(got, [66.0, 66.0, 66.0, 66.0], "the pre-SR1227 probe: float 66 / child 66, inline-block 66 / child 66");
+    }
+
+    /// AETHERCSSOMMINMAXUSED (SR1227): getComputedStyle for the four reads the computed value: a percentage and %-bearing
+    /// math as written, `none`, and a length or %-free math in px (armed: `2em` read `2em`); undeclared the initial.
+    #[test]
+    fn cssom_minmax_used_gcs_strings() {
+        let html = r#"<!doctype html><html><body style="margin: 0">
+            <div id="a" style="max-width: 50%">a</div>
+            <div id="b" style="max-width: calc(100% - 20px)">b</div>
+            <div id="c" style="min-width: clamp(100px, 50%, 300px)">c</div>
+            <div id="d" style="max-height: none">d</div>
+            <div id="m" style="max-width: min(90%, 600px)">m</div>
+            <div id="e" style="font-size: 20px; max-width: 2em">e</div>
+            <div id="f" style="font-size: 20px; min-width: min(600px, 10em)">f</div>
+            <div id="g" style="max-height: calc(10px + 1vw)">g</div>
+            <div id="h">h</div>
+        </body></html>"#;
+        let mut e = cssom_minmax_engine(html, 1000);
+        assert_eq!(cssom_minmax_cs(&mut e, "a", "max-width"), "50%");
+        assert_eq!(cssom_minmax_cs(&mut e, "b", "max-width"), "calc(100% - 20px)");
+        assert_eq!(cssom_minmax_cs(&mut e, "c", "min-width"), "clamp(100px, 50%, 300px)");
+        assert_eq!(cssom_minmax_cs(&mut e, "d", "max-height"), "none");
+        assert_eq!(cssom_minmax_cs(&mut e, "m", "max-width"), "min(90%, 600px)");
+        assert_eq!(cssom_minmax_cs(&mut e, "e", "max-width"), "40px", "armed: 2em at a 20px font");
+        assert_eq!(cssom_minmax_cs(&mut e, "f", "min-width"), "200px", "armed: %-free math in px");
+        assert_eq!(cssom_minmax_cs(&mut e, "g", "max-height"), "20px", "armed: 10px + 1vw at 1000");
+        let h: Vec<String> = ["max-width", "min-width", "max-height", "min-height"].iter().map(|p| cssom_minmax_cs(&mut e, "h", p)).collect();
+        assert_eq!(h, ["none", "0px", "none", "0px"]);
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
