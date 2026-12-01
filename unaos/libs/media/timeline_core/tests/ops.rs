@@ -9359,3 +9359,62 @@ fn striacommitresult_liftmarks_locked_keeps_the_selection() {
     assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "refused: the selection kept");
 }
+
+/// `crop-marks` with marks 5..15 trims A to 5..10 and B to 10..15 and drops the selection (unlocked: one step, nothing
+/// selected); with V1 locked: the refusal, nothing moved, A still selected.
+#[test]
+fn striacommitresult_cropmarks_locked_keeps_the_selection() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let tl = tl.set_marks((Some(5), Some(15))).unwrap();
+    let mut open = EditorState::new(tl.clone());
+    open.select(0, 0).unwrap();
+    assert_eq!(open.verb("crop-marks"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.undo_depth(), open.selection), (1, None));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("crop-marks"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "refused: the selection kept");
+}
+
+/// `split-every 5` with A selected cuts A into two pieces and selects both (unlocked: three clips, one step); with V1
+/// locked: the refusal, nothing moved, the set still A alone.
+#[test]
+fn striacommitresult_splitevery_locked_keeps_the_set() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut open = EditorState::new(tl.clone());
+    open.select(0, 0).unwrap();
+    assert_eq!(open.verb("split-every 5"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.timeline.tracks[0].clips.len(), open.undo_depth(), open.set.clone()), (3, 1, vec![(0, 0), (0, 1)]));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("split-every 5"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "refused: the set kept");
+}
+
+/// `heal` with A[0,10)@0 and A[10,20)@10 (a through edit) both selected joins them (unlocked: one clip, one step, the set
+/// that clip); with V1 locked: the refusal, nothing moved, both still selected.
+#[test]
+fn striacommitresult_heal_locked_keeps_the_set() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, _) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10)];
+    tl.validate().unwrap();
+    let mut open = EditorState::new(tl.clone());
+    open.select(0, 0).unwrap();
+    open.select_add(0, 1).unwrap();
+    assert_eq!(open.verb("heal"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.timeline.tracks[0].clips.len(), open.undo_depth(), open.set.clone()), (1, 1, vec![(0, 0)]));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!(st.verb("heal"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1)]), "refused: the set kept");
+}
