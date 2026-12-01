@@ -6560,10 +6560,10 @@ impl Timeline {
     /// STRIASTATSMORE: [`Timeline::info`] as one JSON object:
     /// `{"tracks":2,"video":1,"audio":1,"clips":6,"end":35,"timecode":"00:00:01:10","transitions":0,"xfades":0,
     /// "reels":[{"reel":"A","clips":4},...],"unused":[]}`; the timecode at the timeline's frame rate, `fps` when its
-    /// time base is no `1/n`; `\` and `"` in a reel escaped.
+    /// time base is no `1/n`; a reel JSON-escaped through the one escape fn [`json_str`] (STRIAWITNESSJSONESCFACE SR10088).
     pub fn info_json(&self, fps: u32) -> String {
         let i = self.info();
-        let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+        let q = |s: &str| json_str(s); // STRIAWITNESSJSONESCFACE (SR10088): JSON-escaped through the one escape fn (file tail)
         let reels: Vec<String> = self.sources.iter().zip(&i.uses).map(|(s, n)| alloc::format!("{{\"reel\":\"{}\",\"clips\":{n}}}", q(&s.reel))).collect();
         let unused: Vec<String> = self.sources.iter().zip(&i.uses).filter(|(_, n)| **n == 0).map(|(s, _)| alloc::format!("\"{}\"", q(&s.reel))).collect();
         alloc::format!(
@@ -10495,5 +10495,54 @@ impl Timeline {
             }
             _ => x.at,
         }
+    }
+}
+
+// ---- STRIAWITNESSJSONESCFACE (LEDGER SR10088): the one JSON string escape (named tail block) ----
+// NLE-WITNESS-JSONESC-FACE. SR9234's `json_str` lived in the stria-view binary, which `Timeline::info_json` (`nle stats`
+// and the witness's `"stats"`) and `nle marks` cannot call: info_json escaped only `\` and `"` (a reel holding U+0001 went
+// out raw) and `nle marks` swapped `"` for `'` with `\` and LF raw. The rule moved down here; stria-view's fn delegates.
+
+/// A string's body for a JSON string literal: `\` as `\\`, `"` as `\"`, newline / return / tab as `\n` `\r` `\t`, any
+/// other control character as `\u00XX`, everything else as is. THE one escape: stria-view's witness, `Timeline::info_json`
+/// and `nle marks` all call it.
+pub fn json_str(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => o.push_str("\\\\"),
+            '"' => o.push_str("\\\""),
+            '\n' => o.push_str("\\n"),
+            '\r' => o.push_str("\\r"),
+            '\t' => o.push_str("\\t"),
+            c if (c as u32) < 0x20 => o.push_str(&alloc::format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o
+}
+
+#[cfg(test)]
+mod striawitnessjsonescface_tests {
+    use super::*;
+
+    /// `\`, `"`, LF, tab and U+0001 escaped (hand-worked: `a\\b\"c\n\t\u0001`); `'` and plain text as they are.
+    #[test]
+    fn striawitnessjsonescface_json_str() {
+        assert_eq!(json_str("a\\b\"c\n\t\u{1}"), "a\\\\b\\\"c\\n\\t\\u0001");
+        assert_eq!(json_str("it's A1"), "it's A1");
+        assert_eq!(json_str("x\ry"), "x\\ry");
+    }
+
+    /// A reel holding U+0001 (accepted by `edl::reel_ok`: not whitespace) is `A\u0001` in both of info_json's lists and
+    /// no byte below 0x20 is left in the object (hand-worked).
+    #[test]
+    fn striawitnessjsonescface_info_json_control() {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A\u{1}", 10);
+        let j = tl.info_json(25);
+        assert!(j.contains(r#""reels":[{"reel":"A\u0001","clips":0}]"#), "{j}");
+        assert!(j.contains(r#""unused":["A\u0001"]"#), "{j}");
+        assert!(!j.bytes().any(|b| b < 0x20), "{j}");
     }
 }

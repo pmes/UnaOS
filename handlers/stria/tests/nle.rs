@@ -35209,3 +35209,31 @@ fn striabinlostrangemove_unused_lost_row_move_asks_no_repaint() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
     println!("striabinlostrangemove: a range move on an unused lost SEQ row asks no repaint; SEQ: lost: {why}");
 }
+
+// ---- STRIATCNTSC24NEW (LEDGER SR10103): a new timeline from 23.976 media (named tail block) ----
+
+/// STRIATCNTSC24NEW: a 24-frame reel at 1001/24000 s a frame (23.976) opened as its own timeline at fps 25 takes 24000/1001
+/// (one tick per frame), lays its clip at it, writes NON-DROP with `* UNA NTSC` (SR9966) and reads back at that base; an
+/// exact 24.000 reel keeps the caller's 1/25.
+#[test]
+fn striatcntsc24new_from_media_ntsc() {
+    let mut t = gneiss_pal::dsp::demux::build::test_pattern_track(1, 64, 48, 24, 24, 10);
+    for (i, s) in t.samples.iter_mut().enumerate() {
+        s.dts = i as i64 * 1001;
+        s.pts = i as i64 * 1001;
+        s.duration = 1001;
+    }
+    let file = gneiss_pal::dsp::demux::build::mp4(&[t], &gneiss_pal::dsp::demux::build::Mp4Options::default());
+    let ntsc24 = timeline_core::Timebase { num: 1001, den: 24000 };
+    let (tl, _) = Sources::from_media("N", &file, 25).unwrap().expect("an MP4 is media");
+    assert_eq!(tl.tb, ntsc24, "23.976 video overrides the caller's fps");
+    assert_eq!(tl.tracks[0].clips, vec![Clip::new(SourceId(0), 0, 24, 0)], "24 frames are 24 NTSC ticks");
+    let text = edl::write(&tl, "N").expect("a 24000/1001 base writes (SR9966)");
+    assert!(text.contains("* UNA NTSC\n") && text.contains("FCM: NON-DROP FRAME"), "{text}");
+    assert_eq!(edl::parse(&text, 25).unwrap().tb, ntsc24, "reads back at 24000/1001");
+    let plain = gneiss_pal::dsp::demux::build::test_pattern_track(1, 64, 48, 24, 24, 10);
+    let file = gneiss_pal::dsp::demux::build::mp4(&[plain], &gneiss_pal::dsp::demux::build::Mp4Options::default());
+    let (plain, _) = Sources::from_media("P", &file, 25).unwrap().unwrap();
+    assert_eq!(plain.tb, timeline_core::Timebase { num: 1, den: 25 }, "an exact 24 fps reel keeps 1/25");
+    println!("striatcntsc24new: 23.976 reel at fps 25 -> 1001/24000, clip 0..24, * UNA NTSC, reads back; 24 fps reel -> 1/25");
+}
