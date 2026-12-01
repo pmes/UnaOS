@@ -3096,7 +3096,7 @@ fn striakundohist_jump_lands_and_returns() {
     assert_eq!(st.verb("]"), Some(Ok(())));
     assert_eq!(st.verb("mark in"), Some(Ok(())));
     let top = st.timeline.clone();
-    assert_eq!(st.undo_jump_word("undo 2").as_deref(), Some("undo 2: back to before \"]\""));
+    assert_eq!(st.undo_jump_word("undo 2").as_deref(), Some("undo 2: back to before \"trim in +1\"")); // SR9837 (b): STRIAHISTORYNAMES (SR9106): `]` -> `trim in +1`, its siblings flipped in place
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&after_split, 1, 2));
     assert_eq!(st.undo_jump_word("redo 2").as_deref(), Some("redo 2: forward to after \"mark in\""));
     assert_eq!((&st.timeline, st.undo_depth(), st.redo_depth()), (&top, 3, 0));
