@@ -19496,14 +19496,14 @@ hello!</pre>
         assert_eq!(live_loop_log(&a), "start:k,n1:true", "A's animation survives B's load and advances");
     }
 
-    /// AETHERANIMPERDOCUMENT (SR1237): A's 200 ms animation ends in A only though B (loaded mid-run, same markup: the same
+    /// AETHERANIMPERDOCUMENT (SR1237): A's 1 s animation ends in A only though B (loaded mid-run, same markup: the same
     /// node id for `#t`) listens for animation events (armed: B's load dropped A's animation, A never logged `end:k`).
     #[test]
     fn anim_per_document_events_stay_in_engine() {
-        let mut a = css_animation_restart_engine("#t { height: 10px; animation: k 200ms linear }", "<div id=\"t\"></div>");
+        let mut a = css_animation_restart_engine("#t { height: 10px; animation: k 1s linear }", "<div id=\"t\"></div>");
         assert_eq!(live_loop_frames(&mut a, "start:k", 60), "start:k");
         let mut b = css_animation_restart_engine("#t { height: 10px }", "<div id=\"t\"></div>");
-        for _ in 0..150 {
+        for _ in 0..400 {
             a.tick();
             a.render_frame();
             b.tick();
