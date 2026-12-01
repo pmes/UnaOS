@@ -27226,7 +27226,7 @@ fn striawords_lists_the_matching_words() {
     let note = f.note.take().expect("a words note");
     let n = VERBS.iter().filter(|v| v.contains("mark")).count() + 5; // STRIAWORDSARGS (SR9484): + mark-in, mark-out, mark in, mark out, mark clear (KEYS-only actions)
     assert!(n > 8, "more than eight mark words");
-    assert!(note.starts_with("words mark: mark (m), unmark, marker- (;), marker+ (')"), "{note}");
+    assert!(note.starts_with("words mark: mark in|out|clear (m), unmark, marker- (;), marker+ (')"), "{note}"); // STRIAWORDSSYNTAX (SR9937): mark's argument form before its key
     assert!(note.ends_with(&format!("; {n} words and actions")), "{note}");
     let list = note.strip_prefix("words mark: ").unwrap().split("; ").next().unwrap();
     assert_eq!(list.split(", ").count(), 8, "{note}");
@@ -29092,4 +29092,43 @@ fn striakeysstorelive_view_only() {
     assert!(f.verb("undo"));
     assert_eq!(f.state.timeline, before, "no undo step to take back");
     println!("striakeysstorelive: view-only");
+}
+// ---- STRIAWORDSSYNTAX (LEDGER SR9937): words names each listed word's argument form (named tail block) ----
+
+/// A listed word with a usage row reads `<word> <args> (<key>)` (the row of the one usage lookup after its word); a word
+/// without one is unchanged; the eight-item cap holds; with labels on, `words export` is fitted to the message row (ends
+/// in an ellipsis, a head of the whole note); a view word: no undo step, not dirty.
+#[test]
+fn striawordssyntax_lists_the_argument_forms() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, head) in [
+        ("words ease", "words ease: ease [linear|in|out|inout]"),
+        ("words goto", "words goto: goto <timecode|frames>"),
+        ("words export", "words export: export [--all] [<dir>] ["),
+        ("words mark", "words mark: mark in|out|clear (m), "),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        let note = f.note.take().expect("a words note");
+        assert!(note.starts_with(head), "{w}: {note}");
+    }
+    assert!(f.verb("words shuttle"));
+    assert_eq!(f.note.take().as_deref(), Some("words shuttle: shuttle- (j), shuttle+ (l)"), "no row: unchanged");
+    assert!(f.verb("words mark"));
+    let note = f.note.take().expect("a words note");
+    assert_eq!(note.strip_prefix("words mark: ").unwrap().split("; ").next().unwrap().split(", ").count(), 8, "{note}");
+    assert!(f.verb("words export"));
+    let whole = f.note.take().expect("a words note");
+    let (tl2, src2) = synth_fixture();
+    let mut g = Face::new(EditorState::new(tl2), src2, (320, 160), PixelOrder::Rgba, true);
+    assert!(g.verb("words export"));
+    let fit = g.note.take().expect("a words note");
+    assert!(fit.ends_with('…') && fit.len() < whole.len() && whole.starts_with(fit.trim_end_matches('…')), "{fit}");
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty() && !g.dirty(), "a view word is not dirty");
+    assert_eq!((f.state.undo_depth(), g.state.undo_depth()), (0, 0), "words pushed no undo step");
+    println!("striawordssyntax: words export -> {fit}");
 }

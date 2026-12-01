@@ -18728,7 +18728,7 @@ impl Face {
             })
             .collect();
         let more = if hits.len() > WORDS_SHOWN { format!("; {} {}", hits.len(), words_noun(&hits)) } else { String::new() };
-        self.note = Some(format!("words {text}: {}{more}", shown.join(", ")));
+        self.note = Some(self.words_fit(format!("words {text}: {}{more}", shown.iter().zip(&hits).map(|(s, x)| format!("{x}{}{}", words_syntax(x), &s[x.len()..])).collect::<Vec<String>>().join(", ")))); // STRIAWORDSSYNTAX (SR9937): each listed word's argument form before its key, the note fitted to the row (file tail)
         Some(true)
     }
 }
@@ -19147,7 +19147,7 @@ impl Face {
 // `words <text>` walks the KEYS actions that are not VERBS words after the words (one walk, one filter, one lookup
 // [`keys_for`], one cap [`WORDS_SHOWN`]): each reads `<action> (<first key>)`. The actions come from the parent's ONE
 // table accessor [`key_table`], deduped, in table order. The count suffix says `words and actions` when an action is
-// among the hits; the bare note counts both kinds. Owed: NLE-WORDS-SYNTAX (the argument forms of words).
+// among the hits; the bare note counts both kinds. NLE-WORDS-SYNTAX BUILT by SR9937 (STRIAWORDSSYNTAX tail block).
 
 /// The distinct [`key_table`] actions that are not [`VERBS`] words, in table order.
 fn key_actions() -> Vec<&'static str> {
@@ -20218,5 +20218,32 @@ impl Face {
             Ok(m) => self.keymap = m,
             Err(e) => self.last_error = Some(e.to_string()),
         }
+    }
+}
+// ---- STRIAWORDSSYNTAX (LEDGER SR9937): words names each listed word's argument form (named tail block) ----
+// NLE-WORDS-SYNTAX. `words <text>` lists each word with a usage row as `<word> <args> (<key>)`: the args are the row of
+// the ONE word -> usage lookup [`entry_usage`] (the entry hint and the usage refusals read it) after its leading word, so
+// `goto <timecode|frames>`, `mark in|out|clear (m)` (`mark`'s row lists no name form); a word without a row is
+// byte-identical. The finished note is fitted to the message row through the entry hint's ONE [`elide_hint`] (the row's
+// text width; labels off: whole), so `words export` ends in an ellipsis on a narrow glass. A view word still: no undo
+// step, not dirty. Owed: NLE-WORDS-KERNEL.
+
+/// ` <args>` of `word`'s [`entry_usage`] row (the row after its leading word; a row that does not begin with the word
+/// whole); empty when the word has no row (a KEYS action such as `mark in` is looked up whole, so it has none).
+fn words_syntax(word: &str) -> String {
+    let Some(row) = entry_usage(word) else { return String::new() };
+    match row.strip_prefix(word) {
+        Some(rest) if rest.starts_with(' ') => format!(" {}", rest.trim_start()),
+        _ => format!(" {row}"),
+    }
+}
+
+impl Face {
+    /// The `words` note `s` fitted to the message row's text width through [`elide_hint`] (from `tc_split + 4` to the
+    /// row's right edge, as `paint_message` places it); `s` whole with labels off.
+    fn words_fit(&self, s: String) -> String {
+        let Some(style) = self.labels.as_ref() else { return s };
+        let l = self.layout();
+        elide_hint(style, &s, l.w as f32 - (self.tc_split(l) + 4) as f32)
     }
 }
