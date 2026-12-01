@@ -9271,3 +9271,23 @@ fn striaopacityratefold_one_x_unchanged() {
         assert_eq!((c.key_tick(t), c.key_at(c.src_in + (t - c.at))), (c.src_in + (t - c.at), t), "tick {t}");
     }
 }
+// ---- STRIAGAINENVRATE (LEDGER SR10009): the `env` words at the source tick played (named tail block) ----
+
+/// Hand-worked: an audio clip on source 1's 0..10 at tick 10. At 2x, `env -6` at playhead 13 stores the point on source 6
+/// (the tick plays 6); reversed 1x, at playhead 12 on source 7. `key_at` of each point is the playhead (written, not run).
+#[test]
+fn striagainenvrate_env_word_at_the_source_tick_played() {
+    use timeline_core::editor::EditorState;
+    for (rate, rev, ph, s) in [(0x2_0000u32, false, 13i64, 6i64), (0x1_0000, true, 12, 7)] {
+        let (mut tl, _, b) = base();
+        tl.tracks[1].clips = vec![Clip::new(b, 0, 10, 10).at_rate(rate).reversed(rev)];
+        tl.validate().unwrap();
+        let mut st = EditorState::new(tl);
+        st.select(1, 0).unwrap();
+        st.seek(ph);
+        assert_eq!(st.verb("env -6"), Some(Ok(())), "rate {rate:#x} reversed {rev}");
+        let c = st.selected().unwrap();
+        assert_eq!((c.gain_env.points(), st.undo_depth()), (&[(s, -600)][..], 1), "rate {rate:#x} reversed {rev}");
+        assert_eq!(c.key_at(s), ph, "the point sits under the playhead");
+    }
+}

@@ -10410,7 +10410,7 @@ impl Face {
         match self.state.verb(v) {
             Some(Ok(())) => {
                 let ph = self.state.playhead;
-                self.note = self.state.selected().map(|c| format!("env: {} at {ph}, {} points", db_words(c.gain_env.at(c.src_tick(ph))), c.gain_env.points().len()));
+                self.note = self.state.selected().map(|c| format!("env: {} at {ph}, {} points", db_words(c.gain_env.at(c.key_tick(ph))), c.gain_env.points().len()));
             }
             Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
             None => return None,
@@ -11191,7 +11191,7 @@ impl Face {
     /// The note after an envelope drag's commit.
     fn gain_env_drag_note(&mut self, land: Option<(i64, i32)>) {
         let (Some((s, v)), Some(c)) = (land, self.state.selected()) else { return };
-        self.note = Some(format!("env: {} at {}, {} points", db_words(v), c.at + (s - c.src_in), c.gain_env.points().len()));
+        self.note = Some(format!("env: {} at {}, {} points", db_words(v), c.key_at(s), c.gain_env.points().len()));
     }
 }
 // ---- STRIANORMALIZELUFSMORE (LEDGER SR9086): Esc cancels the clip measure, its progress line, and normalize over a selection in one undo step (named tail block) ----
@@ -12002,7 +12002,7 @@ impl Face {
         let (env, s) = d.gain_env_removal(&self.state)?;
         let c = self.state.selected()?;
         match self.state.set_selected_gain_env(env) {
-            Ok(()) => self.note = Some(format!("env: removed at {}, {} points", c.at + (s - c.src_in), env.points().len())),
+            Ok(()) => self.note = Some(format!("env: removed at {}, {} points", c.key_at(s), env.points().len())),
             Err(e) => self.last_error = Some(format!("drag: {e}")),
         }
         Some(true)

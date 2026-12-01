@@ -8075,3 +8075,43 @@ impl Timeline {
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
     }
 }
+// ---- STRIAGAINENVRATE (LEDGER SR10009): the envelope's run break over a source span (named tail block) ----
+// A gain point lives on a SOURCE tick and is read through the parent's one clock pair (`Clip::key_tick`, `Clip::key_at`,
+// SR9972): the heard envelope (schedule.rs `genv_scale`), the paint, the press, the landing, the snap, the `env` words and
+// the face notes. A run's two edges are the envelope at `key_tick(t)` and `key_tick(t + 1)`, so tick `t` changes the gain
+// when ANY ramping segment meets the source span between them: [`GainEnv::ramps_over`] is that test (schedule.rs
+// `env_piece` and `under_piece`). A reversed tick plays its span downward; a tick above 1x spans more than one source
+// tick (a short ramp inside it still breaks the run); below 1x the span can be one tick. At 1x forward
+// `ramps_over(a, a + 1)` is `ramps(a)`, so every 1x forward run is the same as before.
+
+impl GainEnv {
+    /// STRIAGAINENVRATE: true when a RAMPING segment `[p0, p1)` (two neighbouring points of different value) meets the
+    /// source span between `a` and `b`: `[lo, max(hi, lo + 1))` with `lo` / `hi` the smaller / larger of the two.
+    pub fn ramps_over(&self, a: i64, b: i64) -> bool {
+        let (lo, hi) = (a.min(b), a.max(b));
+        let hi = hi.max(lo + 1);
+        self.points().windows(2).any(|w| w[0].0 < hi && lo < w[1].0 && w[0].1 != w[1].1)
+    }
+}
+
+#[cfg(test)]
+mod striagainenvrate_tests {
+    use super::*;
+
+    /// `ramps_over(a, a + 1)` is `ramps(a)` (1x forward); a reversed span (14 down to 13) and a 2x span (10 to 12) meet
+    /// the ramps a single-tick test misses; a span past the last point meets none (written, not run).
+    #[test]
+    fn striagainenvrate_ramps_over() {
+        let e = GainEnv::EMPTY.with(10, -600).unwrap().with(14, 0).unwrap();
+        for a in 0..30 {
+            assert_eq!(e.ramps_over(a, a + 1), e.ramps(a), "1x forward at {a}");
+            assert_eq!(e.ramps_over(a, a), e.ramps(a), "a one-tick span at {a}");
+        }
+        assert!(!e.ramps(14) && e.ramps_over(14, 13), "reversed: 14 down to 13 meets the ramp");
+        assert!(!e.ramps_over(15, 16) && !e.ramps_over(16, 15));
+        let s = GainEnv::EMPTY.with(11, -600).unwrap().with(12, 0).unwrap();
+        assert!(!s.ramps(10) && !s.ramps(12) && s.ramps_over(10, 12), "2x: the short ramp inside the span");
+        let flat = GainEnv::EMPTY.with(2, -600).unwrap().with(8, -600).unwrap();
+        assert!(!flat.ramps_over(0, 20), "a flat pair never ramps");
+    }
+}
