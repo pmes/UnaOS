@@ -3284,9 +3284,9 @@ impl Face {
 // ---- STRIASOURCEUSEDNEXT (LEDGER SR9387): `used-next` / `used-prev`, step to the next / previous clip of the source (named tail block) ----
 // A view word (no undo step, not dirty): timeline_core's `EditorState::used_step` selects the next / previous clip that
 // plays the primary's source (start tick, then track; no wrap) and seeks the playhead to its start. A success is the face
-// note `<word>: <reel> at <tick>`; no clip that way is `last_error` `used-next: no later clip of <reel>` / `used-prev: no
+// note `<word>: <reel> at <place>`; no clip that way is `last_error` `used-next: no later clip of <reel>` / `used-prev: no
 // earlier clip of <reel>`; nothing selected is `<word>: no clip selected`; any `<word> <x>` is the usage line.
-// The note carries the BARE tick: no face timecode rule is on this cut; `timeline_core::editor::jump_tc` is the fold swap.
+// The place is `HH:MM:SS:FF` on a `1/fps` base else `<t> ticks`, through `sources_len_words` (STRIASOURCEUSEDSTEPTC SR9802).
 impl Face {
     /// STRIASOURCEUSEDNEXT: the `used-next` / `used-prev` words; `None` for any other word.
     fn used_step_word(&mut self, v: &str) -> Option<bool> {
@@ -3305,7 +3305,7 @@ impl Face {
             Ok(None) => self.last_error = Some(format!("{word}: no {} clip of {reel}", if forward { "later" } else { "earlier" })),
             Ok(Some(_)) => {
                 self.last_error = None;
-                self.note = Some(format!("{word}: {reel} at {}", self.state.playhead));
+                self.note = Some(format!("{word}: {reel} at {}", self.sources_len_words(self.state.playhead))); // STRIASOURCEUSEDSTEPTC (SR9802): the place through the face's one timecode-or-tick writer
             }
         }
         Some(true)

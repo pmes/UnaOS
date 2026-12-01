@@ -1045,11 +1045,11 @@ mod striasourceusednext_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:5:0,used-next");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.message_text().as_deref(), Some("used-next: A at 0"));
+        assert_eq!(face.message_text().as_deref(), Some("used-next: A at 00:00:00:00"));
         assert_eq!((face.state.selection, face.state.playhead), (Some((1, 0)), 0));
         let errors = drive(&mut face, "used-next");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.message_text().as_deref(), Some("used-next: A at 25"));
+        assert_eq!(face.message_text().as_deref(), Some("used-next: A at 00:00:01:00"));
         assert_eq!((face.state.selection, face.state.playhead), (Some((0, 2)), 25));
         let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
         let ids: Vec<String> = row.iter().map(|b| match b { TetraNode::Button { id, .. } => id.clone(), _ => panic!("not a button") }).collect();

@@ -4078,19 +4078,19 @@ fn striasourceusednext_face_note() {
     face.state.select_add(1, 0).unwrap();
     face.state.select_add(0, 0).unwrap();
     assert!(face.verb("used-next"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 0")));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 00:00:00:00")));
     assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((1, 0)), vec![(1, 0)], 0));
     assert!(face.verb("used-next"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 25")));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 00:00:01:00")));
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 2)), 25));
     assert!(face.verb("used-next"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 25")));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 00:00:01:00")));
     assert_eq!(face.state.selection, Some((1, 2)));
     assert!(face.verb("used-next"));
     assert_eq!(face.last_error.take().as_deref(), Some("used-next: no later clip of A"));
     assert_eq!((face.state.selection, face.state.playhead), (Some((1, 2)), 25));
     assert!(face.verb("used-prev"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-prev: A at 25")));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-prev: A at 00:00:01:00")));
     assert_eq!(face.state.selection, Some((0, 2)));
     face.state.select(0, 1).unwrap();
     assert!(face.verb("used-next"));
@@ -4932,4 +4932,39 @@ fn striasourcelistfirst_face_first() {
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 1)), 12));
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
     println!("striasourcelistfirst: first keeps the first n of the listed order (after by-clips, reverse, used, head), cut before the take(6) cap whose count reads the kept list; composes with count and find; after find it is text; first with tail is refused by the usage naming both forms");
+}
+
+// ---- STRIASOURCEUSEDSTEPTC (LEDGER SR9802): the `used-prev` / `used-next` note says the place as a timecode (named tail block) ----
+
+/// On the synthetic cut (25 fps; A 13..23 at 0 on V and A, A 23..33 at 25) `used-next` from V's first A clip notes
+/// `used-next: A at 00:00:00:00`, then `used-next: A at 00:00:01:00`, and `used-prev` back `used-prev: A at 00:00:00:00`
+/// — the place through the face's one timecode-or-tick writer `sources_len_words`; on a `2/25` time base (not `1/n`) the
+/// same step notes `A at 25 ticks`; the refusals stay byte-identical; no undo step, not dirty.
+/// Fold note: the opacity key notes (`opacity key: <pct> % at <ph>`, `opacity key cleared at <ph>`, STRIAOPACITYKEYS
+/// SR9048) still word a timeline place as a bare tick; another chain's text, left as it is.
+#[test]
+fn striasourceusedsteptc_face_tc() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("used-next"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 00:00:00:00")));
+    assert!(face.verb("used-next"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 00:00:01:00")));
+    assert!(face.verb("used-prev"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-prev: A at 00:00:00:00")));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((1, 0)), 0));
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("used-next"));
+    assert_eq!(face.last_error.take().as_deref(), Some("used-next: no later clip of B"));
+    assert!(face.verb("used-prev x"));
+    assert_eq!(face.last_error.take().as_deref(), Some("used-prev: usage: used-prev"));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
+    face.state.timeline.tb = timeline_core::Timebase { num: 2, den: 25 };
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("used-next"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("used-next: A at 25 ticks")));
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 2)), 25));
+    println!("striasourceusedsteptc: used-next / used-prev note the place as HH:MM:SS:FF on 25 fps, `25 ticks` on a 2/25 base");
 }
