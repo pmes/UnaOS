@@ -28816,3 +28816,56 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIASEQHOLESCOUNTALL (LEDGER SR9842): the reel line counts every tick of the reel (named tail block) ----
+// The reel line's mark counts read the whole-range walk, so a hole off-screen counts too; the walk is kept only while the
+// line shows a hold reel (the selected clip here: labels off, no hover dwell) and dropped otherwise. Written, not run here.
+
+#[test]
+fn striaseqholescountall_counts_off_screen() {
+    let (pat, mut tl, _s, src) = striaseqholesmore_open("seqholescountall-far", true);
+    let c = tl.tracks[0].clips[0];
+    tl.tracks[0].clips.push(Clip { at: 10_000, ..c });
+    std::fs::remove_file(striaseqholesmore_file(&pat, 9)).unwrap();
+    assert_eq!(src.seq_hole_ticks(&tl, 0..320).len(), 1, "one hole in view: tick 2");
+    assert_eq!(src.seq_hole_ticks(&tl, i64::MIN..i64::MAX).len(), 2, "two holes on the timeline: ticks 2 and 10002");
+    let mut face = striaseqskipface_face(&tl, src);
+    let _ = face.paint();
+    assert!(face.seq_count_kept(), "a hold reel on the line: the count is kept");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 holes hold marks 2 missing"), "the off-screen tick counts");
+    assert!(face.verb("seq-retry"));
+    assert!(!face.seq_count_kept(), "a retry drops the count");
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4 holes hold"));
+    println!("striaseqholescountall: file 9 missing in both clips, one in view -> reel line `marks 2 missing`");
+}
+
+#[test]
+fn striaseqholescountall_walks_only_when_shown() {
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqholescountall-shown", true);
+    std::fs::remove_file(striaseqholesmore_file(&pat, 9)).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    let _ = face.paint();
+    assert!(!face.seq_count_kept(), "nothing on the reel line: no whole-range walk");
+    face.state.select(0, 0).unwrap();
+    let _ = face.paint();
+    assert!(face.seq_count_kept(), "the selected hold reel: the walk is kept");
+    face.state.deselect();
+    let _ = face.paint();
+    assert!(!face.seq_count_kept(), "the line shows no reel: the count is dropped");
+    println!("striaseqholescountall: the whole-range walk runs only while the reel line shows a hold reel");
+}
+
+#[test]
+fn striaseqholescountall_no_hold_no_count() {
+    let (pat, tl, _s, src) = striaseqholesmore_open("seqholescountall-refuse", false);
+    std::fs::remove_file(striaseqholesmore_file(&pat, 9)).unwrap();
+    let mut face = striaseqskipface_face(&tl, src);
+    let _ = face.paint();
+    assert!(!face.seq_count_kept(), "a refuse reel on the line: no whole-range walk, no stat");
+    assert!(!face.reel_line().unwrap_or_default().contains(" marks"), "no count on the line");
+    let (stl, ssrc) = synth_fixture();
+    let mut synth = Face::new(EditorState::new(stl), ssrc, (320, 160), PixelOrder::Rgba, false);
+    synth.state.select(0, 0).unwrap();
+    let _ = synth.paint();
+    assert!(!synth.seq_count_kept(), "a movie reel on the line: no walk");
+    println!("striaseqholescountall: a refuse reel or a movie reel on the line keeps no count");
+}
