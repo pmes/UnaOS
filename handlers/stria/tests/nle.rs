@@ -1304,12 +1304,13 @@ fn nlexfadepower_equal_power_doubles_the_midpoint_power() {
 }
 
 // ── NLERAWEXPORT (LEDGER SR689): the raw planar exports on SR394's two-size reel (handlers.md §5 NLEPROBE-HDR's RAW-EXPORT) ──
-// `video.json` states ONE size, so under Adopt both raw planar forms refuse the second size by the converter crate's own
-// name, as the H.264 export does; under Letterbox the y4m stream's header states the reel's first size at 25 fps.
+// `video.json` states ONE size, so under Adopt both raw planar forms letterbox the 1280x720 frames into the latched 768x512
+// (NLE5-RAW-SIZE-SCALE, SR10139; the H.264 export still refuses, owed NLE5-H264-ADOPT-SIZE); under Letterbox the y4m
+// stream's header states the reel's first size at 25 fps.
 
 #[test]
-fn nlerawexport_adopt_reel_refused_raw_planar() {
-    use stria::nle_export::{AudioOut, ExportError, I420Raw, VideoEncoder, Y4m, export};
+fn nlerawexport_adopt_reel_letterboxed_raw_planar() {
+    use stria::nle_export::{AudioOut, I420Raw, VideoEncoder, Y4m, export};
     use timeline_core::SizePolicy;
     let _ = nlesizeswitch_lines("");
     let Some(file) = nlesizeswitch_reel() else { return };
@@ -1321,9 +1322,18 @@ fn nlerawexport_adopt_reel_refused_raw_planar() {
     for (name, enc) in encs {
         let dir = root.join(name);
         std::fs::create_dir_all(&dir).unwrap();
-        let e = export(&adopt, 0..4, &src, &dir, enc, AudioOut::None).unwrap_err();
-        assert!(matches!(e, ExportError::H264(h264enc_core::Error::FrameSize)), "{name}: {e}");
-        assert!(e.to_string().contains("frame does not match"), "{name}: {e}");
+        let r = export(&adopt, 0..4, &src, &dir, enc, AudioOut::None).unwrap();
+        assert_eq!(r.frames, 4, "{name}: frames 2-3 fitted, not refused");
+        let json = std::fs::read_to_string(dir.join("video.json")).unwrap();
+        assert!(json.contains("\"w\":768,\"h\":512"), "{name}: the sidecar states the latch: {json}");
+        let body = std::fs::read(dir.join(format!("video.{name}"))).unwrap();
+        let per = 768 * 512 * 3 / 2;
+        let head: &[u8] = b"YUV4MPEG2 W768 H512 F25:1 Ip A1:1 C420jpeg\n";
+        let want = if name == "y4m" { head.len() + 4 * (6 + per) } else { 4 * per };
+        assert_eq!(body.len(), want, "{name}: four frames at 768x512 (hand-worked)");
+        if name == "y4m" {
+            assert!(body.starts_with(head), "{name}: the header's size is the latch");
+        }
     }
 
     let letterbox = tl.set_size_policy(SourceId(0), SizePolicy::Letterbox).unwrap();
@@ -1341,7 +1351,7 @@ fn nlerawexport_adopt_reel_refused_raw_planar() {
         let at = head.len() + i * (6 + per);
         assert_eq!(&y4m[at..at + 6], b"FRAME\n", "frame {i}: the FRAME marker");
     }
-    println!("nlerawexport: adopt refused i420 + y4m (frame does not match); letterbox y4m 768x512 F25:1 x4 in {}", root.display());
+    println!("nlerawexport: adopt i420 + y4m letterboxed into 768x512 x4; letterbox y4m 768x512 F25:1 x4 in {}", root.display());
 }
 
 // ---- NLE3ETRIMSTRETCH (LEDGER SR692): the face's drag-trim on a transitioned cut stretches the transition (named tail block) ----
@@ -13949,7 +13959,7 @@ fn striaxformkeysnav_face_buttons_and_nav() {
     assert_eq!(face.state.playhead, 18);
     assert_eq!(face.message_text().as_deref(), Some("pip: x 725 y 725 scale 250 keys 2"));
     assert!(face.verb("pip next"));
-    assert_eq!(face.last_error.take(), Some(format!("pip next: {}", timeline_core::EditError::XKey)));
+    assert_eq!(face.last_error.take(), Some(format!("pip next: {}", timeline_core::EditError::NoPoint))); // SR10152: was XKey
     assert_eq!((face.state.playhead, face.state.undo_depth()), (18, 3));
     assert!(face.verb("pip unkey"));
     assert_eq!(face.state.selected().map(|c| c.xkeys.len()), Some(1));
@@ -14972,8 +14982,8 @@ fn strianormalizelufsmore_progress_line_and_the_peak_scan() {
     println!("strianormalizelufsmore: {shown} progress lines");
 }
 
-/// Rule: `clip_alone` builds every track as `add_track` does (mute, solo and track gain at their defaults when they
-/// fold), with only the one clip on its own track.
+/// Rule: `clip_alone` builds every track as `add_track` does (mute, solo, track gain and lock at their defaults), with
+/// only the one clip on its own track.
 #[test]
 fn strianormalizelufsmore_clip_alone_tracks_are_fresh() {
     let (tl, _) = stria::nle_face::synth_fixture();
@@ -31239,8 +31249,8 @@ fn striakeyforhelp_key_words_read_the_help_table() {
 /// four clips (primary (0,0)) with the `source-select` note, no undo step, no dirt, the playhead, the marks and the
 /// timeline untouched; a Super (Cmd) release on row 1 selects B's two; row 2 (C) refuses `C is unused`, the set kept; a
 /// Shift+Ctrl release is still the load (the set kept, no undo step); a release under the last row is false; on a fresh
-/// face a plain release still inserts (one undo step). With two sources reeled `A` the second row refuses by the bin's
-/// text, the selection kept. Written, not run.
+/// face a plain release still inserts (one undo step). With two sources reeled `A` the second row selects its own clip
+/// (SR10137: the row's id, not its name; the bin refusal is retired). Written, not run.
 #[test]
 fn striasourceselectbin_ctrl_release_selects_the_rows_source() {
     use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
@@ -31279,9 +31289,9 @@ fn striasourceselectbin_ctrl_release_selects_the_rows_source() {
     let mut face = Face::new(EditorState::new(tl1.clone()), Sources::new(&tl1), (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
     face.state.select(0, 0).unwrap();
     assert!(up(&mut face, 1, bandy::MOD_CONTROL));
-    assert_eq!(face.last_error.take().as_deref(), Some("source-select: bin row 2: reel 'A' does not name this source (the word takes the first source of a name)"));
-    assert_eq!((face.state.selection, face.state.undo_depth(), &face.state.timeline), (Some((0, 0)), 0, &tl1), "the selection kept");
-    println!("striasourceselectbin: Ctrl row A 4 clips, Cmd row B 2, C unused, Shift+Ctrl loads, plain inserts, second A refused");
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select A: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.undo_depth(), &face.state.timeline), (Some((0, 1)), vec![(0, 1)], 0, &tl1), "SR10137: the row's own source");
+    println!("striasourceselectbin: Ctrl row A 4 clips, Cmd row B 2, C unused, Shift+Ctrl loads, plain inserts, second A selects its own clip");
 }
 // ---- STRIATITLESTYLEHOVER (LEDGER SR9910): a title clip's idle line names its style (named tail block) ----
 
@@ -35236,4 +35246,365 @@ fn striatcntsc24new_from_media_ntsc() {
     let (plain, _) = Sources::from_media("P", &file, 25).unwrap().unwrap();
     assert_eq!(plain.tb, timeline_core::Timebase { num: 1, den: 25 }, "an exact 24 fps reel keeps 1/25");
     println!("striatcntsc24new: 23.976 reel at fps 25 -> 1001/24000, clip 0..24, * UNA NTSC, reads back; 24 fps reel -> 1/25");
+}
+// ---- STRIANORMALIZEMUTEFIELD (LEDGER SR10135): the literal muted track reaches the normalize measure unmuted (named tail block) ----
+
+/// Rule (NLE-NORMALIZE-LUFS-MUTE-FIELD-TEST): a clip on a track with `Track.muted` set is measured alone as if unmuted
+/// (`clip_alone` rebuilds tracks through `add_track`): the alone timeline's track is unmuted, the reading equals the
+/// unmuted one on both normalize passes, and `normalize lufs -20` sets the same gain, the track left muted. Hand-worked
+/// (range 0..20: `Clip::new(a, 13, 33, 0)` at tick 0; active tracks [0]); written, not run.
+#[test]
+fn strianormalizemutefield_muted_track_is_measured() {
+    let (mut face, _) = strianormalize_face();
+    let srcs = stria::nle_face::synth_fixture().1;
+    let mut tl = face.state.timeline.clone();
+    tl.tracks[1].muted = true;
+    assert_eq!(tl.active_tracks().collect::<Vec<_>>(), vec![0], "the muted audio track is out of the mix");
+    let (alone, range) = stria::nle::clip_alone(&tl, 1, 0).unwrap();
+    assert_eq!(range, 0..20);
+    assert!(!alone.tracks[1].muted, "the alone track is fresh");
+    let plain = stria::nle::loudness_clip(&face.state.timeline, 1, 0, &srcs, None).unwrap();
+    assert!(plain.is_some(), "the unmuted clip reads");
+    assert_eq!(stria::nle::loudness_clip(&tl, 1, 0, &srcs, None).unwrap(), plain, "the muted clip reads the same");
+    let gated = stria::nle_face::normalize_lufs_read(&face.state.timeline, 1, 0, &srcs, None, -6500).unwrap();
+    assert_eq!(stria::nle_face::normalize_lufs_read(&tl, 1, 0, &srcs, None, -6500).unwrap(), gated, "the gate's second pass too");
+    let mut muted = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), srcs, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    muted.state.select(1, 0).unwrap();
+    assert!(face.verb("normalize lufs -20"));
+    assert!(muted.verb("normalize lufs -20"));
+    assert_eq!(muted.last_error, None, "a success is not an error");
+    assert!(muted.note.as_deref().is_some_and(|n| n.starts_with("normalize: lufs ")), "{:?}", muted.note);
+    assert_eq!(muted.state.selected().unwrap().gain_cdb, face.state.selected().unwrap().gain_cdb, "the same gain");
+    assert!(muted.state.timeline.tracks[1].muted, "the track stays muted");
+    println!("strianormalizemutefield: muted A1 -> gain {} cdB", muted.state.selected().unwrap().gain_cdb);
+}
+
+// ---- STRIANORMALIZERATE (LEDGER SR10136): normalize measures the source span a rated or reversed clip plays (named tail block) ----
+
+/// STRIANORMALIZERATE (SR10136): the synth fixture with `clips` alone on the audio track (track 1), the first selected and
+/// every other one added to the selection.
+fn strianormalizerate_face(clips: Vec<timeline_core::Clip>) -> stria::nle_face::Face {
+    let (mut tl, src) = stria::nle_face::synth_fixture();
+    assert_eq!(tl.source_by_reel("A").unwrap().id, timeline_core::SourceId(0), "the clips name reel A");
+    let n = clips.len();
+    tl.tracks[1].clips = clips;
+    let mut face = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), src, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    face.state.select(1, 0).unwrap();
+    for i in 1..n {
+        face.state.select_add(1, i).unwrap();
+    }
+    face
+}
+
+/// Rule: `played_src` is the span the mix's audio road reads (hand-worked): 1x and kept-pitch clips their window; a rated
+/// clip `lo .. lo + ceil(len x rate)`, `lo` = `src_in` forward, `src_at(end - 1)` reversed; `played_ns` is its ns form.
+#[test]
+fn strianormalizerate_played_src_pins() {
+    use timeline_core::{Clip, SourceId};
+    let a = SourceId(0);
+    let x2 = 0x2_0000;
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 13, 33, 0)), 13..33, "1x: the window");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 50, 0).at_rate(x2)), 0..50, "2x, whole: len 25 x 2");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 3, 0).at_rate(x2)), 0..4, "2x, odd: len ceil(1.5) = 2, 2 x 2 = 4 ticks");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 4, 0).at_rate(x2).reversed(true)), 1..5, "reversed 2x: lo = 3 - floor(1 x 2) = 1");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 50, 0).reversed(true)), 0..50, "reversed 1x: the window");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 50, 0).at_rate(0x1_8000)), 0..51, "1.5x: len ceil(33.3) = 34, 34 x 1.5 = 51");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 50, 0).at_rate(0x1_8000).reversed(true)), 0..51, "reversed 1.5x: lo = 49 - floor(49.5) = 0");
+    assert_eq!(stria::nle::played_src(&Clip::new(a, 0, 51, 0).at_rate(0x8000)), 0..51, "0.5x: len 102, 102 x 0.5 = 51");
+    assert_eq!(stria::nle::played_src(&Clip { keep_pitch: true, ..Clip::new(a, 0, 3, 0).at_rate(x2) }), 0..3, "kept pitch: clamped to the window");
+    let tb = timeline_core::Timeline::new(25).tb;
+    let c = Clip::new(a, 0, 3, 0).at_rate(x2);
+    assert_eq!(stria::nle::played_ns(tb, &c), tb.to_ns(0)..tb.to_ns(4));
+}
+
+/// Rule: a forward 2x clip A 0..3 plays source 0..4 (samples 0..7680, peak 7679 / 32768); `normalize` at -1 dBFS sets
+/// floor(-100 + 1260.29) = 1160 cdB (hand-worked), not the 1410 the window 0..3 (peak 5759) gave, in one undo step.
+#[test]
+fn strianormalizerate_forward_2x_measures_the_played_tail() {
+    let mut face = strianormalizerate_face(vec![timeline_core::Clip::new(timeline_core::SourceId(0), 0, 3, 0).at_rate(0x2_0000)]);
+    let want = stria::nle_face::normalize_gain_cdb(strianormalize_want_peak(0, 4), -100).unwrap();
+    assert_eq!(want, 1160, "hand-worked");
+    assert_eq!(stria::nle_face::normalize_gain_cdb(strianormalize_want_peak(0, 3), -100), Some(1410), "the window's gain, hand-worked");
+    let depth = face.state.undo_depth();
+    assert!(face.verb("normalize"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.selected().unwrap().gain_cdb, want);
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+}
+
+/// Rule: a reversed 2x clip A 0..4 plays source 1..5 (samples 1920..9600, peak 9599 / 32768); `normalize` sets
+/// floor(-100 + 1066.45) = 966 cdB (hand-worked), not the 1160 the window 0..4 gave.
+#[test]
+fn strianormalizerate_reversed_2x_measures_its_played_span() {
+    let mut face = strianormalizerate_face(vec![timeline_core::Clip::new(timeline_core::SourceId(0), 0, 4, 0).at_rate(0x2_0000).reversed(true)]);
+    let want = stria::nle_face::normalize_gain_cdb(strianormalize_want_peak(1, 5), -100).unwrap();
+    assert_eq!(want, 966, "hand-worked");
+    assert!(face.verb("normalize"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.selected().unwrap().gain_cdb, want);
+}
+
+/// Rule: over a selection each clip is measured over its own played span: forward 2x A 0..3 at 0 (0..4) and reversed 2x
+/// A 10..14 at 5 (lo = 13 - floor(1 x 2) = 11: 11..15, samples 21120..28800, no wrap of `i mod 10000`), one commit.
+#[test]
+fn strianormalizerate_selection_measures_each_played_span() {
+    let a = timeline_core::SourceId(0);
+    let mut face = strianormalizerate_face(vec![
+        timeline_core::Clip::new(a, 0, 3, 0).at_rate(0x2_0000),
+        timeline_core::Clip::new(a, 10, 14, 5).at_rate(0x2_0000).reversed(true),
+    ]);
+    let w0 = stria::nle_face::normalize_gain_cdb(strianormalize_want_peak(0, 4), -100).unwrap();
+    let w1 = stria::nle_face::normalize_gain_cdb(strianormalize_want_peak(11, 15), -100).unwrap();
+    let depth = face.state.undo_depth();
+    assert!(face.verb("normalize"));
+    assert_eq!(face.last_error, None);
+    let g: Vec<i32> = face.state.timeline.tracks[1].clips.iter().map(|c| c.gain_cdb).collect();
+    assert_eq!(g, vec![w0, w1]);
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+}
+// ---- STRIASOURCESELECTBINID (LEDGER SR10137): each row of a duplicated reel selects its own source's clips (named tail block) ----
+
+/// Three sources A (a0), A (a1), B; V1 holds a0 @0..10, a1 @10..20, a0 @20..30, A1 holds a1 @0..10; the bin on Surface 2.
+/// Hand-worked: a Ctrl release on row 0 selects a0's clips (0,0) (0,2), primary (0,0), note `source-select A: 2 clips
+/// selected`; on row 1 a1's clips (0,1) (1,0), primary (0,1), the same note text; the typed `source-select A` still takes
+/// the first source of the name, a0; row 2 (B, no clip) refuses `source-select: B is unused`, the set kept. No undo step,
+/// not dirty, the timeline unchanged. Written, not run.
+#[test]
+fn striasourceselectbinid_each_duplicate_row_selects_its_own_clips() {
+    use stria::nle_face::{EditorState, Face, PixelOrder};
+    let up = |face: &mut Face, row: usize| {
+        let (x, y) = timeline_core::view::bin_point(row);
+        face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_CONTROL, surface: 2 })
+    };
+    let mut tl = Timeline::new(25);
+    let a0 = tl.add_source("A", 30);
+    let a1 = tl.add_source("A", 30);
+    tl.add_source("B", 30);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a0, 0, 10, 0), Clip::new(a1, 0, 10, 10), Clip::new(a0, 10, 20, 20)];
+    tl.tracks[1].clips = vec![Clip::new(a1, 0, 10, 0)];
+    let mut face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    assert!(up(&mut face, 0));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select A: 2 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2)]), "row 0: a0");
+    assert!(up(&mut face, 1));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select A: 2 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 0)]), "row 1: a1, its own clips");
+    assert!(face.verb("source-select A"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select A: 2 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2)]), "the word: the first source of the name");
+    assert!(up(&mut face, 2));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-select: B is unused"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2)]), "the set kept");
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
+    println!("striasourceselectbinid: row 0 a0 2 clips, row 1 a1 2 clips, the word a0, B unused");
+}
+
+// ---- STRIAPROXYSAVEFRAME (LEDGER SR10142): a saved frame of a proxied reel reads the original (named tail block) ----
+
+/// NLE1's fixture with a proxy attached to reel A (the 5000 synth reel, so its frames differ from A's): the preview at tick 3
+/// keeps the proxy's frame, `save_frame` at tick 3 writes the ORIGINAL's frame, byte for byte the un-proxied preview's.
+/// Hand-worked: tick 3 is clip A[13,23)@0, so the frame is A's source tick 16; the project size stays 64x48.
+#[test]
+fn striaproxysaveframe_save_frame_reads_the_original() {
+    use gneiss_pal::dsp::image::decode_png;
+    use stria::nle_face::{preview, save_frame};
+    let (tl, src) = synth_fixture();
+    let a = tl.sources[0].id;
+    let orig = preview(&tl, &src, 3).unwrap().expect("A's original frame at 3");
+    src.set_proxy(a, synth_source(5000, 50, 25)).unwrap();
+    assert!(src.has_proxy(a));
+    let shown = preview(&tl, &src, 3).unwrap().expect("the proxy's frame at 3");
+    assert!(shown.rgba != orig.rgba, "the preview keeps the proxy");
+    let dir = fresh_dir("nle", "striaproxysaveframe-save");
+    let path = dir.join("three.png");
+    assert_eq!(save_frame(&tl, &src, 3, &path).unwrap(), (64, 48));
+    let img = decode_png(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!((img.width, img.height), (orig.width, orig.height));
+    assert!(img.rgba == orig.rgba, "the saved frame is the original's");
+    assert!(img.rgba != shown.rgba, "the saved frame is not the proxy's");
+    println!("striaproxysaveframe: tick 3 with A proxied -> the original 64x48 frame");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The face's `frame` verb over a proxied reel A writes the original's frame beside the document; the note names the file.
+#[test]
+fn striaproxysaveframe_face_frame_reads_the_original() {
+    use gneiss_pal::dsp::image::decode_png;
+    use stria::nle_face::preview;
+    let dir = fresh_dir("nle", "striaproxysaveframe-face");
+    let doc = dir.join("reel.edl");
+    let (tl, src) = synth_fixture();
+    let a = tl.sources[0].id;
+    let orig = preview(&tl, &src, 3).unwrap().expect("A's original frame at 3");
+    src.set_proxy(a, synth_source(5000, 50, 25)).unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(&doc));
+    face.state.seek(3);
+    assert!(face.verb("frame"));
+    let png = dir.join("reel-00-00-00-03.png");
+    assert!(png.exists(), "{}", png.display());
+    assert_eq!(face.frame_message(), Some("frame: reel-00-00-00-03.png"));
+    let img = decode_png(&std::fs::read(&png).unwrap()).unwrap();
+    assert!(img.rgba == orig.rgba, "the face's saved frame is the original's");
+    println!("striaproxysaveframe: face frame at 3 with A proxied -> {}", png.display());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- STRIAEXTRACTXFADELOCKS (LEDGER SR10151): a locked track's edge join stays, the lift commits, the note says so (named tail block) ----
+
+/// The fixture with a Dissolve on V1 at 10 dur 4 and an explicit audio crossfade on A1 at 10 dur 4, A1 locked, marks
+/// 12..15. Hand-worked: `range_decor_counts` is (0, 1) (V1's join trimmed to dur 2, A1's left at dur 4); `marks_lock_word`
+/// takes the lift (`lift-marks: 1 locked track skipped (A1)`) and the join line follows it. Before SR10151 the commit's
+/// lock guard refused the word: `lift-marks: 1 locked track between the marks (A1), nothing else to lift`. Written, not run.
+#[test]
+fn striaextractxfadelocks_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let tl = tl.add_audio_xfade(1, 10, 4, timeline_core::Curve::EqualPower).unwrap();
+    let marked = tl.set_track_lock(1, true).unwrap().set_marks((Some(12), Some(15))).unwrap();
+    let mut face = Face::new(EditorState::new(marked.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("lift-marks: 1 locked track skipped (A1), 1 join trimmed to the in mark"));
+    assert_eq!(face.state.undo_depth(), 1);
+    assert_eq!(face.state.timeline.tracks[0].transitions[0].dur, 2);
+    assert_eq!(face.state.timeline.tracks[1], marked.tracks[1]);
+    assert_eq!(face.state.timeline.audio_xfades, marked.audio_xfades);
+    println!("striaextractxfadelocks: A1 locked, lift-marks 12..15 -> {:?}", face.note);
+}
+
+// ---- STRIAPIPNAVONE (LEDGER SR10152): the face's pip prev refusal reads "no point that way" (named tail block) ----
+/// Points set at 11 and 18 on synth_fixture's clip 1 (as `striaxformkeysnav_face_buttons_and_nav`): from 11, `pip prev`
+/// has no point before it, and the message row reads `pip prev: no point that way` (`EditError::NoPoint`, as the point
+/// words), the playhead and the undo stack unmoved. Hand-worked; written, not run.
+#[test]
+fn striapipnavone_face_pip_prev_no_point() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    face.state.playhead = 11;
+    assert!(face.verb("pip tl"));
+    assert!(face.verb("pip key"));
+    face.state.playhead = 18;
+    assert!(face.verb("pip br"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), 3);
+    face.state.playhead = 11;
+    assert!(face.verb("pip prev"));
+    assert_eq!(face.last_error.take(), Some(format!("pip prev: {}", timeline_core::EditError::NoPoint)));
+    assert_eq!(timeline_core::EditError::NoPoint.to_string(), "no point that way");
+    assert_eq!((face.state.playhead, face.state.undo_depth()), (11, 3));
+    println!("striapipnavone: face pip prev from 11 -> pip prev: no point that way (hand-worked)");
+}
+// ---- STRIAUNDOHISTTRACKGAINUNITY (LEDGER SR10157): the unity channel form names its amount and its track in the history (named tail block) ----
+
+/// With V1's clip selected the face's `track-gain- A1` then `track-gain A1` arm their names through the one name store:
+/// the history line reads `track-gain 0.0 A1` for the unity step, not the bare word. Written, not run; hand-worked.
+#[test]
+fn striaundohisttrackgainunity_face_history() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("track-gain- A1"));
+    assert!(face.verb("track-gain A1"));
+    assert_eq!(face.state.undo_depth(), 2, "two steps");
+    assert!(face.verb("history"));
+    let line = face.note.take();
+    assert_eq!(line.as_deref(), Some("history: 2 track-gain 0.0 A1 | 1 track-gain step -1.0 dB A1"));
+    println!("striaundohisttrackgainunity: {line:?}");
+}
+
+// ---- STRIABINRANGEMINMOVE (LEDGER SR10150): a range move under BIN_RANGE_MIN asks no repaint (named tail block) ----
+// SR9025's `Face::bin_move` asks `Face::bin_bar`, the one bar rule `bin_range_paint` reads: a move that leaves the bar as
+// it was (none under `view::BIN_RANGE_MIN`) returns false. Written, not run; hand-worked: press at x 100 on live row B, spans
+// 2, 3 (no bar), 4 (the bar), 1 (the bar goes), 3 (no bar) against BIN_RANGE_MIN 4; the strip starts at x 2*4+12 = 20.
+
+#[test]
+fn striabinrangeminmove_short_move_asks_no_repaint() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.deselect();
+    face.state.seek(15);
+    let y = timeline_core::view::bin_point(1).1;
+    let rest = face.paint_role(stria::nle_face::Role::Bin);
+    face.on(&bandy::SMessage::BrowserButton { down: true, x: 100.0, y, mods: 0, surface: 2 });
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(102.0, y, 2)), "span 2: no bar, no repaint");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(103.0, y, 2)), "span 3: still no bar");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "the pixels equal rest");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(104.0, y, 2)), "span 4: the bar paints");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) != rest, "the bar shows");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(101.0, y, 2)), "span 1: the bar goes");
+    assert!(face.paint_role(stria::nle_face::Role::Bin) == rest, "back to rest");
+    assert!(!face.on(&bandy::SMessage::BrowserMouseMove(97.0, y, 2)), "span 3 to the left: no bar");
+    assert!(face.on(&bandy::SMessage::BrowserButton { down: false, x: 97.0, y, mods: 0, surface: 2 }), "the release is the click");
+    assert_eq!(face.state.undo_depth(), 1, "the click's one lay");
+    println!("striabinrangeminmove: moves of span 2, 3 on live row B ask no repaint; 4 paints the bar; 1 takes it away");
+}
+
+// ---- STRIAFACEUSAGEEXACT (LEDGER SR10158): the face's `export` usage is the tables, exactly (named tail block) ----
+/// NLE5D-FACE-USAGE-EXACT (owed by SR10118): the usage refusal is byte-equal to the line built from `VIDEO_NAMES`,
+/// `AUDIO_NAMES` (`aac` shown `aac[:KBPS]`) and `preset_words`, and each group is its table in order. Hand-worked with
+/// today's tables: `export: usage: export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy]`.
+#[test]
+fn striafaceusageexact_export_usage_is_the_tables() {
+    use stria::nle_export::{AUDIO_NAMES, VIDEO_NAMES, preset_words};
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("export a b c d"));
+    let u = face.last_error.take().expect("the usage refusal");
+    let audio: Vec<String> = AUDIO_NAMES.iter().map(|w| if *w == "aac" { "aac[:KBPS]".to_string() } else { w.to_string() }).collect();
+    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}]", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
+    assert_eq!(u, want, "the usage is the tables, exactly");
+    let groups: Vec<&str> = u.split(" [").skip(1).map(|g| g.strip_suffix(']').unwrap_or(g)).collect();
+    assert_eq!(groups.len(), 5, "{u}");
+    let video: Vec<&str> = groups[2].split('|').collect();
+    assert_eq!(video, VIDEO_NAMES.to_vec(), "the video group is VIDEO_NAMES in order: {u}");
+    let heard: Vec<&str> = groups[3].split('|').map(|w| if w == "aac[:KBPS]" { "aac" } else { w }).collect();
+    assert_eq!(heard, AUDIO_NAMES.to_vec(), "the audio group is AUDIO_NAMES in order: {u}");
+    assert!(video.iter().all(|w| !heard.contains(w)), "no word in both groups: {u}");
+    assert!(!face.exporting());
+    assert!(face.verb("export a png flac"));
+    let e = face.last_error.take().expect("the unknown-audio refusal");
+    assert_eq!(e, format!("export: unknown audio flac; the words are {}", &want["export: usage: ".len()..]), "the other refusal names the same exact usage");
+    assert!(!face.exporting());
+    println!("striafaceusageexact: {u}");
+}
+
+// ---- STRIASEQAUTOSAVE (LEDGER SR10161): the autosave carries a sequence reel as save writes it (named tail block) ----
+// `doc_text` writes `save`'s text (`seq_rated` / `seq_doc_rel`), so a reel imported in a lost session keeps its pattern
+// through `recover` and the next save. Written, not run here; the numbers are hand-worked.
+
+#[test]
+fn striaseqautosave_imported_reel_survives_recover() {
+    let (face, tl, pat) = striaseqimport_face("seqautosave");
+    let doc = common::fresh_dir("striaseqautosave", "doc").join("seq.edl");
+    std::fs::write(&doc, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(doc.as_path()));
+    assert!(face.verb(&format!("seq SHOT {pat}@12")));
+    assert_eq!(face.last_error, None);
+    let auto = autosave_path(&doc);
+    for _ in 0..AUTOSAVE_SECS * 25 {
+        let _ = face.autosave_tick();
+    }
+    assert!(auto.exists(), "tick 1500 (60 s at 25 fps) writes");
+    let text = std::fs::read_to_string(&auto).unwrap();
+    assert!(text.contains(&format!("* UNA SEQRATE SHOT 12\n* UNA SEQPATH SHOT \"{pat}\" 4x4\n")), "the pattern outside the document's folder, absolute: {text}");
+    assert_eq!(face.state.timeline.source_by_reel("SHOT").expect("the reel").seq_path, None, "the live model is not rewritten");
+    let mut g = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    assert!(g.verb("recover"));
+    assert_eq!(g.last_error, None);
+    assert_eq!(g.state.undo_depth(), 1, "one undo step");
+    let s = g.state.timeline.source_by_reel("SHOT").expect("the recovered reel").clone();
+    assert_eq!((s.seq_path.as_deref(), s.seq_rate, s.seq_size), (Some(pat.as_str()), Some((12, 1)), Some((4, 4))));
+    g.save().unwrap();
+    let saved = std::fs::read_to_string(&doc).unwrap();
+    assert_eq!(saved, text, "the recovered document saves the autosave's bytes");
+    let opened = edl::parse(&saved, 25).unwrap();
+    let r = opened.source_by_reel("SHOT").expect("the saved reel").clone();
+    let mut src = Sources::new(&opened);
+    assert_eq!(src.add_doc_sequence(&r), Some(true), "the saved document opens the reel with no --src");
+    println!("striaseqautosave: seq SHOT <pat>@12 -> autosave SEQPATH; recover + save -> the same bytes; reopen opens SHOT");
 }

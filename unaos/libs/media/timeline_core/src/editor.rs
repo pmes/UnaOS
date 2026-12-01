@@ -48,6 +48,7 @@ pub struct EditorState {
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
     pub transition: Option<(usize, usize)>, edits: u64, // STRIACLIPOFFKERNEL (SR9245): the settled edits (file tail `edits`)
     pub clipboard: Vec<(usize, crate::Kind, Clip)>, clip_from: Vec<(usize, Option<usize>)>, // STRIACOPYPASTE (SR854): the copied clips as (track, its kind, clip), replaced whole by `copy` / `cut` (file tail); STRIACLIPBOARDSTALETRACK (SR9831): `clip_from` each entry's (recorded track, that track now) (file tail)
+    clip_joins: Vec<(usize, usize, Option<Transition>, Option<crate::AudioXfade>)>, // STRIACOPYPASTETRANS (SR10147): the joins between copied neighbours as (outgoing entry, incoming entry, the cut's transition, its explicit audio crossfade), recorded by `copy`, cleared by `clip_from_reset`, laid by `paste_as` (file tail)
     commits: usize, // STRIAAUTOSAVECAP (SR913): every timeline change (commit, undo, redo), monotonic past UNDO_MAX; read by `commits()` (file tail)
     track_maps: (Vec<Option<TrackMap>>, Vec<Option<TrackMap>>), // STRIATRACKSMORE (SR955): the undo / redo entries' track maps, in lock-step with `undo` / `redo` (file tail)
     pub target: Option<usize>, // STRIAINSERTMARKSKEYSNEXT (SR985): the insert words' target track, session state like `selection` (file tail)
@@ -58,7 +59,7 @@ pub struct EditorState {
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None, snapshots: Vec::new(), edits: 0, attrs: None, magnets: Vec::new(), clip_from: Vec::new() } // STRIASOURCEVIEWER (SR9045): no source loaded; STRIASNAPMAGNETAUDIO (SR9989): no onsets; STRIACLIPBOARDSTALETRACK (SR9831): no clipboard tracks followed
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None, snapshots: Vec::new(), edits: 0, attrs: None, magnets: Vec::new(), clip_from: Vec::new(), clip_joins: Vec::new() } // STRIASOURCEVIEWER (SR9045): no source loaded; STRIASNAPMAGNETAUDIO (SR9989): no onsets; STRIACLIPBOARDSTALETRACK (SR9831): no clipboard tracks followed; STRIACOPYPASTETRANS (SR10147): no joins recorded
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -1309,6 +1310,7 @@ impl EditorState {
     /// The selected clips onto the clipboard (no edit).
     pub fn copy_selected(&mut self) -> Result<(), EditError> {
         self.clipboard = self.copied()?; self.clip_from_reset(); // STRIACLIPBOARDSTALETRACK (SR9831): the copied tracks followed from here (file tail)
+        self.clip_joins = self.set_joins(&self.set); // STRIACOPYPASTETRANS (SR10147): the joins between the copied neighbours, after the reset cleared the old ones (file tail)
         Ok(())
     }
     /// The selected clips onto the clipboard, then lifted (`lift_selected`, ONE commit); the clipboard changes only
@@ -1327,6 +1329,7 @@ impl EditorState {
         let base = self.selection.map_or(t0, |p| p.0);
         let items: Vec<(usize, crate::Kind, Clip)> = self.clipboard.iter().zip(&now).map(|(&(_, k, c), &t)| (t - t0 + base, k, Clip { at: c.at - a0 + self.playhead, ..c })).collect(); // STRIACLIPBOARDSTALEPASTE (SR9846): each item's track read from `now` (file tail)
         let tl = self.timeline.paste_as(&items, mode)?;
+        let tl = self.paste_joins(tl, &items)?; // STRIACOPYPASTETRANS (SR10147): the recorded joins laid on the pasted cuts before the one commit (file tail)
         self.commit_landed(tl, &items.iter().map(|&(t, _, c)| (t, c.at)).collect::<Vec<_>>(), Some((items[0].0, items[0].2.at)), false)?; // STRIARESELECTMORE (SR9839): the one rebuild over the pasted items (file tail)
         let end = items.iter().map(|e| e.2.end()).max().unwrap_or(self.playhead);
         self.seek(end);
@@ -5220,8 +5223,8 @@ mod striakshuttle_tests {
 
 // ---- STRIAXFORMKEYSNAV (LEDGER SR9069): the playhead to the selected clip's previous / next placement point (named tail block) ----
 // `pip prev` / `pip next` seek the playhead ([`EditorState::seek`]) to the nearest point the selected clip SHOWS
-// ([`crate::Clip::point_ticks`]) strictly before / after it. View-only: no commit, no undo step, the document unchanged.
-// Refused: no clip selected `EditError::NoClip`; no shown point that way (unkeyed, audio, past the last) `EditError::XKey`.
+// ([`crate::Clip::point_ticks`]) strictly before / after it, through THE shared [`crate::key_nav`] (SR10152). View-only: no commit, no undo step, the document unchanged.
+// Refused: no clip selected `EditError::NoClip`; no shown point that way (unkeyed, audio, past the last) `EditError::NoPoint` (SR10152, as `point prev|next`; was `XKey`).
 impl EditorState {
     /// The nav words of [`EditorState::verb`]; `None` when `v` is neither.
     fn xkey_nav_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -5232,13 +5235,13 @@ impl EditorState {
         };
         let Some(c) = self.selected() else { return Some(Err(EditError::NoClip)) };
         let ph = self.playhead;
-        let to = if next { c.point_ticks().filter(|&t| t > ph).min() } else { c.point_ticks().filter(|&t| t < ph).max() };
+        let to = crate::key_nav(c.point_ticks(), ph, next); // NLE-PIP-NAV-ONE (SR10152): THE shared nearest-point search (SR9131), as point prev|next
         Some(match to {
             Some(t) => {
                 self.seek(t);
                 Ok(())
             }
-            None => Err(EditError::XKey),
+            None => Err(EditError::NoPoint), // NLE-PIP-NAV-ONE (SR10152): no point that way, as point prev|next (was XKey)
         })
     }
 }
@@ -6077,6 +6080,7 @@ impl EditorState {
             "}" => trim("out", 1),
             "mark-in" if self.selected().is_some() => trim("in", self.playhead - self.selected().map_or(0, |c| c.at)),
             "mark-out" if self.selected().is_some() => trim("out", self.playhead - self.selected().map_or(0, |c| c.end())),
+            _ if v.split_ascii_whitespace().next() == Some("snapshot-restore") => Some(self.snapshot_restore_word(v)), // STRIASNAPSHOTHISTORY (SR10143): a put-back names the version it puts back, read at arm time before the put-back runs (file tail)
             _ => Some(self.sibling_word(v).unwrap_or_else(|| alloc::string::String::from(v))), // STRIAUNDOHISTNAMESSIBLINGS (SR9899): the roll / gain / fade / pan step words name what they commit (file tail)
         }
     }
@@ -7791,9 +7795,9 @@ mod striaentryusage_tests {
 // (`EditError::NoSource`), no clip uses that frame (`EditError::NoClip`); a refusal changes nothing.
 
 /// The first timeline tick clip `c` shows source tick `k` at: THE inverse of [`clip_src_tick`], its pair: `Clip::key_at`
-/// kept inside the clip (STRIAMATCHRATE SR10007).
+/// kept inside the clip: `Clip::key_shown` (STRIAMATCHRATE SR10007, NLE-MATCH-BACK-ONE SR10126).
 fn clip_tick_at(c: Clip, k: i64) -> i64 {
-    c.key_at(k).min((c.end() - 1).max(c.at)) // STRIAMATCHRATE (SR10007): the one inverse, kept inside the clip (file tail)
+    c.key_shown(k) // NLE-MATCH-BACK-ONE (SR10126): THE shown rule `Clip::key_shown` (SR10024), not a second clamp (file tail)
 }
 
 impl EditorState {
@@ -8250,21 +8254,13 @@ impl EditorState {
     /// The pasted value `tl` with each join between two copied neighbours of `picks` (indices into `self.timeline`, the
     /// value before the paste) laid again on the copies' cut, `delta` later.
     fn dup_joins(&self, mut tl: Timeline, picks: &[(usize, usize)], delta: i64, re: (usize, usize)) -> Result<Timeline, EditError> { // STRIACOPYHERETRACK (SR9340): `re` the copies' track rebase (file tail)
-        for &(t, i) in picks {
-            if !picks.contains(&(t, i + 1)) {
-                continue;
+        for (ko, _, x, a) in self.set_joins(picks) { // STRIACOPYPASTETRANS (SR10147): the join rule read through the one reader `set_joins` (same picks order, same put order) (file tail)
+            let t = picks[ko].0;
+            if let Some(x) = x {
+                tl = tl.put_transition(dup_lane(t, re), Transition { at: x.at + delta, ..x })?;
             }
-            let Some(tr) = self.timeline.tracks.get(t) else { continue };
-            let (Some(o), Some(n)) = (tr.clips.get(i), tr.clips.get(i + 1)) else { continue };
-            if o.end() != n.at {
-                continue;
-            }
-            let cut = n.at;
-            if let Some(x) = tr.transitions.iter().find(|x| x.at == cut && !x.from_black && !x.to_black) {
-                tl = tl.put_transition(dup_lane(t, re), Transition { at: cut + delta, ..*x })?;
-            }
-            if let Some(x) = self.timeline.audio_xfades.iter().find(|x| x.track == t && x.at == cut) {
-                tl = tl.add_audio_xfade(dup_lane(t, re), cut + delta, x.dur, x.curve)?;
+            if let Some(a) = a {
+                tl = tl.add_audio_xfade(dup_lane(t, re), a.at + delta, a.dur, a.curve)?;
             }
         }
         self.dup_edges(tl, picks, delta, re) // STRIACLIPDUPKERNEL (SR9250): the run's from / to black edges ride along (file tail)
@@ -9142,7 +9138,7 @@ impl EditorState {
     }
     /// STRIASNAPSHOTPICK: put back the newest kept version (one commit); an empty store is `EditError::Snapshot`.
     pub fn snapshot_restore_newest(&mut self) -> Result<(), EditError> {
-        let name = self.snapshots.last().map(|(n, _)| n.clone()).ok_or(EditError::Snapshot)?;
+        let name = self.snapshot_newest().map(String::from).ok_or(EditError::Snapshot)?; // STRIASNAPSHOTHISTORY (SR10143): the one newest rule (file tail)
         self.snapshot_restore(&name)
     }
 }
@@ -9539,8 +9535,8 @@ impl EditorState {
 // mirror keeps its own offset from the selected clip (read from `a + (o.src_in - c.src_in)`), so the pair stays in
 // sync on the new reel. Every clip is built by the ONE body `replace_pick` (the parent's literal, lifted), on one working
 // value, ONE `validate`, ONE commit (one undo step); any refusal refuses the whole word, nothing committed. A mirror on a
-// kind the source does not lay is left alone. The bare word `replace` is unchanged. Owed: NLE-CLIP-REPLACE-LINK-SR863
-// (follow clip links when SR863 lands), NLE-CLIP-REPLACE-LINKED-KEY (no chord / button).
+// kind the source does not lay is left alone. The bare word `replace` is unchanged. A linked clip follows its link instead
+// (STRIACLIPREPLACELINK SR10144, `replace_mates`, file tail). Owed: NLE-CLIP-REPLACE-LINKED-KEY (no chord / button).
 
 /// STRIACLIPREPLACE / STRIAREPLACELINKED: the clip `c` at `(track, idx)` in `tl` shows source `src` from source tick `a`,
 /// its length and every other field kept, its opacity points shifted to keep their timeline ticks (`replace_keys`).
@@ -9562,7 +9558,7 @@ fn replace_mirrors(tl: &Timeline, track: usize, c: &Clip, kinds: &[crate::Kind])
 }
 
 impl EditorState {
-    /// STRIAREPLACELINKED: `replace` on the selected clip and on each mirror on a track the source lays, ONE commit.
+    /// STRIAREPLACELINKED: `replace` on the selected clip and on each mirror (a linked clip: each same-reel mate, SR10144) on a track the source lays, ONE commit.
     pub fn replace_linked(&mut self) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let c = self.selected().ok_or(EditError::NoClip)?;
@@ -9574,7 +9570,7 @@ impl EditorState {
         let a = m.marks.0.unwrap_or(m.at);
         let mut tl = self.timeline.clone();
         replace_pick(&mut tl, (track, idx), &c, m.src, a)?;
-        for (pick, o) in replace_mirrors(&self.timeline, track, &c, &m.kinds) {
+        for (pick, o) in replace_mates(&self.timeline, (track, idx), &c, &m.kinds) { // STRIACLIPREPLACELINK (SR10144): a linked clip's mates, else the mirrors (file tail)
             replace_pick(&mut tl, pick, &o, m.src, a + (o.src_in - c.src_in))?;
         }
         tl.validate()?;
@@ -14987,6 +14983,7 @@ impl EditorState {
     /// STRIACLIPBOARDSTALETRACK: start following the clipboard's recorded tracks (each where it was copied from).
     fn clip_from_reset(&mut self) {
         self.clip_from = self.clipboard.iter().map(|e| (e.0, Some(e.0))).collect();
+        self.clip_joins.clear(); // STRIACOPYPASTETRANS (SR10147): a clipboard write holds no join until `copy` records them (file tail)
     }
     /// STRIACLIPBOARDSTALETRACK: the track clipboard entry `i` came from as the timeline stands now (`None`: that track
     /// was removed, or no entry `i`). When the followed list is out of step with the clipboard (another length, or a
@@ -15663,7 +15660,7 @@ impl EditorState {
 // value: the reading rounds the value to a percent, and SR9158's percent maps back by its own rounding (16 reads R 13,
 // `pan R 13` sets 17). Forms that already carry their amount (`roll 5`, `gain -3`, `fade-in 12`, `pan 0.5`) are unchanged.
 impl EditorState {
-    /// The undo word of a roll / gain / fade / pan / slip / slide / nudge / track gain (bare, or a channel step: `track-gain step -1.0 dB A1`) / opacity / grade / crop step word, with its amount; `None` for any other word.
+    /// The undo word of a roll / gain / fade / pan / slip / slide / nudge / track gain (bare, or a channel step or unity: `track-gain step -1.0 dB A1`, `track-gain 0.0 A1`) / opacity / grade / crop step word, with its amount; `None` for any other word.
     fn sibling_word(&self, v: &str) -> Option<String> {
         if v.starts_with("roll") && !v.contains(' ') {
             let d = roll_words(&slipslide_word(&format!("slip{}", &v["roll".len()..]))?.replacen("slip", "roll", 1))?; // fold3 r5 (SR9899): the step rule read on the `slip` form, as the host face's rewrite does (`slipslide_word` takes only slip / slide)
@@ -15688,8 +15685,8 @@ impl EditorState {
             "bright-" | "bright+" | "contrast-" | "contrast+" | "sat-" | "sat+" => Some(format!("{} step {}{GRADE_STEP}", &v[..v.len() - 1], &v[v.len() - 1..])), // STRIAUNDOHISTFACESTEPS (SR9911)
             "crop" => Some(String::from("crop 0 0 0 0")), // STRIAUNDOHISTFACESTEPS (SR9911): bare `crop` clears
             _ if v.len() == 7 && v.starts_with("crop-") && b"ltrb".contains(&v.as_bytes()[5]) && b"+-".contains(&v.as_bytes()[6]) => Some(format!("crop {} step {}{CROP_STEP}", &v[5..6], &v[6..7])), // STRIAUNDOHISTFACESTEPS (SR9911)
-            _ if v.starts_with("track-gain- ") || v.starts_with("track-gain+ ") => self.timeline.track_named(v[11..].trim()).and_then(|t| { // STRIAUNDOHISTTRACKGAINCH (SR10099): the channel step reads the selection step's name word for word, then its track's label
-                self.sibling_word(&v[..11]).map(|w| {
+            _ if v.starts_with("track-gain- ") || v.starts_with("track-gain+ ") || v.starts_with("track-gain ") => self.timeline.track_named(v[11..].trim()).and_then(|t| { // STRIAUNDOHISTTRACKGAINCH (SR10099): the channel step reads the selection step's name word for word, then its track's label; STRIAUNDOHISTTRACKGAINUNITY (SR10157): the unity form `track-gain <ch>` too (`track-gain 0.0 A1`)
+                self.sibling_word(v[..11].trim_end()).map(|w| {
                     format!("{w} {}", self.timeline.track_label(t))
                 })
             }),
@@ -16051,5 +16048,110 @@ mod striaclipduptoblackover_tests {
         assert!(!dup_tail_over(0, x, &one(1, Clip::new(a, 0, 10, 15)), ow));
         assert!(!dup_tail_over(0, x, &one(0, Clip::new(a, 0, 10, 15)), Some(crate::Mode::Insert)));
         assert!(!dup_tail_over(0, x, &one(0, Clip::new(a, 0, 10, 15)), Some(crate::Mode::InsertAll)));
+    }
+}
+// ---- STRIAMATCHBACKONE (LEDGER SR10126): match-back lands by the one shown rule (named tail block) ----
+// NLE-MATCH-BACK-ONE: [`clip_tick_at`] is `Clip::key_shown` (SR10024's fold line NLE-POINT-SHOWN-FOLD for the match
+// pair): `key_at` kept inside the clip is written once, in lib.rs, so `match-back` lands where a point on the same
+// source tick is shown. Values unchanged.
+// ---- STRIASNAPSHOTHISTORY (LEDGER SR10143): a put-back's undo entry names the version it puts back (named tail block) ----
+// NLE-SNAPSHOT-HISTORY. SR9106's [`EditorState::entry_word`] named a bare `snapshot-restore` (the Restore button, the
+// Ctrl/Meta+Shift+R chord) by the bare word, so the history line and `undo <n>` never said which kept version came back.
+// Its guarded arm now names `snapshot-restore <name>`: the typed name trimmed, or for the bare word the newest kept version
+// ([`EditorState::snapshot_newest`], the ONE newest rule the put-back `snapshot_restore_newest` reads too). The name is
+// read at arm time (`arm_word`, before `verb_unnamed` dispatches the word in both `EditorState::verb` and `Face::verb`), and
+// nothing on the road from there to the commit (`snapshot_verb` -> `snapshot_restore_newest` / `snapshot_restore` ->
+// `commit`) writes the store, so the name is the version put back. An empty store refuses the bare word and commits nothing.
+impl EditorState {
+    /// STRIASNAPSHOTHISTORY: the newest kept version's name (the store keeps the newest last); `None` when nothing is kept.
+    pub fn snapshot_newest(&self) -> Option<&str> {
+        self.snapshots.last().map(|(n, _)| n.as_str())
+    }
+    /// STRIASNAPSHOTHISTORY: the undo word of a `snapshot-restore` word: `snapshot-restore <name>`, the name the put-back
+    /// reads (typed, trimmed; bare: the newest); the bare word on an empty store (it refuses; nothing is committed or named).
+    fn snapshot_restore_word(&self, v: &str) -> String {
+        let rest = v.trim_start()["snapshot-restore".len()..].trim();
+        let name = if rest.is_empty() {
+            self.snapshot_newest().unwrap_or("")
+        } else {
+            rest
+        };
+        if name.is_empty() {
+            return String::from("snapshot-restore");
+        }
+        format!("snapshot-restore {name}")
+    }
+}
+// ---- STRIACLIPREPLACELINK (LEDGER SR10144): `replace all` follows the clip link (named tail block) ----
+// NLE-CLIP-REPLACE-LINK-SR863. A selected clip with a nonzero `Clip::group` takes its link mates (`Timeline::mates`, SR863's
+// linked-set road) INSTEAD of the mirror rule: an unlinked mirror beside it is left alone. A mate on a track whose kind the
+// loaded source does not lay is left alone (SR9298's rule). A mate whose old reel is not the selected clip's old reel is
+// left alone too (seat narrowing at the gate; owed NLE-CLIP-REPLACE-LINK-OTHERREEL). Each kept mate is built by the parent's
+// one body `replace_pick` from `a + (o.src_in - c.src_in)`, its own length kept; one refusal refuses the whole word. A
+// mate on the selected clip's own track is included. Group 0: `replace_mirrors`, unchanged.
+
+/// STRIACLIPREPLACELINK: the clips `replace all` swaps beside the selected clip `c` at `(track, idx)`: for a linked clip its
+/// mates on a laid kind from the same old reel, else the mirrors (`replace_mirrors`), each with its pick.
+fn replace_mates(tl: &Timeline, (track, idx): (usize, usize), c: &Clip, kinds: &[crate::Kind]) -> Vec<((usize, usize), Clip)> {
+    if c.group == 0 {
+        return replace_mirrors(tl, track, c, kinds);
+    }
+    tl.mates(track, idx)
+        .into_iter()
+        .filter(|&p| p != (track, idx))
+        .filter(|&(t, _)| kinds.contains(&tl.tracks[t].kind))
+        .map(|(t, i)| ((t, i), tl.tracks[t].clips[i]))
+        .filter(|(_, o)| o.src == c.src)
+        .collect()
+}
+// ---- STRIACOPYPASTETRANS (LEDGER SR10147): copy records the joins between copied neighbours, paste lays them (named tail block) ----
+// NLE-COPYPASTE-TRANSITIONS. SR854's clipboard held the clips only, so a pasted pair that had a transition or an explicit
+// audio crossfade on its cut landed with a hard cut. SR9230's join rule (a transition, not from or to black, or an explicit
+// audio crossfade, on the cut BETWEEN two butted set neighbours) is ONE reader, `set_joins`, which `dup_joins` and `copy`
+// both read. `copy` records the joins beside the clipboard (`clip_joins`, the copy-time snapshot like the clips:
+// session state, never in the Timeline, undo, the EDL or the dirty state; cleared by `clip_from_reset`, which every
+// clipboard writer calls after its write). `paste_as` lays each one on the pasted pair's cut through the model's own ops
+// (`put_transition`, `add_audio_xfade`) before its ONE commit. A copied butted pair always lands butted again (one delta,
+// one track offset); a recorded join whose pair is missing or not butted refuses the whole paste `EditError::Transition`
+// (dup's rule for a join the model refuses), which no copy then paste road reaches. `cut` records none: a joined pair
+// cannot be lifted (`EditError::Transition`). A join on the set's outer edge is not recorded.
+impl EditorState {
+    /// STRIACOPYPASTETRANS: each join between two butted neighbours of `picks` (indices into `self.timeline`) as
+    /// `(outgoing pick, incoming pick, the cut's transition, its explicit audio crossfade)`, in `picks` order.
+    fn set_joins(&self, picks: &[(usize, usize)]) -> Vec<(usize, usize, Option<Transition>, Option<crate::AudioXfade>)> {
+        let mut out = Vec::new();
+        for (ko, &(t, i)) in picks.iter().enumerate() {
+            let Some(ki) = picks.iter().position(|&p| p == (t, i + 1)) else { continue };
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let (Some(o), Some(n)) = (tr.clips.get(i), tr.clips.get(i + 1)) else { continue };
+            if o.end() != n.at {
+                continue;
+            }
+            let cut = n.at;
+            let x = tr.transitions.iter().find(|x| x.at == cut && !x.from_black && !x.to_black).copied();
+            let a = self.timeline.audio_xfades.iter().find(|x| x.track == t && x.at == cut).copied();
+            if x.is_some() || a.is_some() {
+                out.push((ko, ki, x, a));
+            }
+        }
+        out
+    }
+    /// STRIACOPYPASTETRANS: the pasted value `tl` with each recorded join laid on its pasted pair's cut (`items` in
+    /// clipboard order). A pair missing from `items` or not landed butted on one track: `EditError::Transition`.
+    fn paste_joins(&self, tl: Timeline, items: &[(usize, crate::Kind, Clip)]) -> Result<Timeline, EditError> {
+        let mut tl = tl;
+        for &(ko, ki, x, a) in &self.clip_joins {
+            let (Some(o), Some(n)) = (items.get(ko), items.get(ki)) else { return Err(EditError::Transition) };
+            if o.0 != n.0 || o.2.end() != n.2.at {
+                return Err(EditError::Transition);
+            }
+            if let Some(x) = x {
+                tl = tl.put_transition(n.0, Transition { at: n.2.at, ..x })?;
+            }
+            if let Some(a) = a {
+                tl = tl.add_audio_xfade(n.0, n.2.at, a.dur, a.curve)?;
+            }
+        }
+        Ok(tl)
     }
 }

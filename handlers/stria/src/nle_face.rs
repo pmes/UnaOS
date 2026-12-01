@@ -107,21 +107,20 @@ pub fn paint_in(st: &EditorState, l: Layout, order: PixelOrder, labels: Option<&
 // THE PREVIEW
 // ---------------------------------------------------------------------------------------------------------------------
 
-struct OneFrame(Option<Still>);
+struct OneFrame(Option<Still>, bool); // STRIAPROXYSAVEFRAME (SR10142): .1 = an attached proxy decodes (the preview); false for a saved frame
 
 impl RenderSink for OneFrame {
     fn frame(&mut self, _out_t: i64, width: u32, height: u32, rgba: &[u8]) {
         self.0 = Some(Still { width, height, rgba: rgba.to_vec() });
     }
     fn pcm(&mut self, _out_t: i64, _rate: u32, _channels: u16, _interleaved: &[f32]) {}
-    fn proxy(&self) -> bool { true } // STRIAPROXYMEDIA (SR882): the preview decodes a source's attached proxy (file tail)
+    fn proxy(&self) -> bool { self.1 } // STRIAPROXYMEDIA (SR882): the preview decodes a source's attached proxy (file tail); STRIAPROXYSAVEFRAME (SR10142): a saved frame does not
 }
 
 /// The frame tick `t` shows: `stria::nle::render` of `t..t+1` over the video tracks (the audio is not this face's).
 /// `None` when nothing on the timeline sizes a frame there.
 pub fn preview(tl: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
-    let video = video_of(&tl.playing()); // STRIAPERFMORE (SR974): the one video projection the still depends on (file tail); STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
-    preview_in(&video, sources, t) // STRIACLIPONKERNEL (SR9264): the one render-a-tick body (file tail)
+    preview_as(tl, sources, t, true) // STRIAPROXYSAVEFRAME (SR10142): the one projection and render (file tail), the preview's proxy on
 }
 
 /// NLE1's two-source fixture (`tests/nle.rs`): 25 fps, V1 + A1, A[13,23)@0, B[0,10)@10, A[23,33)@25 on both tracks,
@@ -1898,9 +1897,8 @@ impl Face {
     /// Write the timeline to the document's path; the bytes written. The face is clean after.
     pub fn save(&mut self) -> Result<usize, String> {
         let Some(path) = self.doc_path.clone() else { return Err("no document path".into()) };
-        let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
         self.keep_through_marks(); // STRIACLIPTHROUGHMARKSAVE (SR9913): the face's through-marks flag rides the document (file tail)
-        self.state.keep_source_mon(); let text = timeline_core::edl::write_kept(&crate::nle::seq_doc_rel(self.sources.seq_rated(&self.doc_timeline()), &path), title, &self.snapshot_doc(&path)).map_err(|e| format!("{}: {e}", path.display()))?; // STRIASNAPSHOTEDL (SR9918): the kept versions after the document (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, the autosave's one fn, equal to the live one after the two keep lines (file tail); STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`); STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
+        self.state.keep_source_mon(); let text = self.doc_text(&path)?; // STRIASEQAUTOSAVE (SR10161): the one text, `doc_text` (its write: seq_doc_rel over seq_rated over doc_timeline, versions through snapshot_doc), the autosave's too (file tail); STRIASNAPSHOTEDL (SR9918): the kept versions after the document (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, the autosave's one fn, equal to the live one after the two keep lines (file tail); STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`); STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
         std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.clean = self.state.timeline.clone(); self.drop_autosave();
         Ok(text.len())
@@ -3195,12 +3193,12 @@ impl Face {
 }
 
 // ---- STRIAEXPORTFRAME (LEDGER SR830): the playhead frame as a PNG (named tail block) ----
-// `frame [<path>]` saves the frame under the playhead: THE preview road (`preview`, one tick, the render's own frame size,
+// `frame [<path>]` saves the frame under the playhead: THE preview road (`preview_as`, the proxy off since SR10142, one tick, the render's own frame size,
 // never the face's scaled paint) through pixel_core's ONE PNG writer (`gneiss_pal::dsp::image::encode_rgba`, the one
 // `PngSequence` calls), written synchronously on the face's thread. The outcome is THE message (`last_error`): `frame: <file
 // name>` or `frame: <why>`; `frame_saved` keeps the path the last `frame` wrote for the witness. `nle frame` calls the same
-// `save_frame`. Owed: NLE-EXPORT-FRAME-FORMAT, NLE-EXPORT-FRAME-RANGE (the export door's `png` writes every frame of the
-// range), NLE-EXPORT-FRAME-KERNEL, NLE-EXPORT-FRAME-USAGE, NLE-EXPORT-FRAME-TC.
+// `save_frame`. Owed: NLE-EXPORT-FRAME-FORMAT, NLE-EXPORT-FRAME-RANGE closed by SR10129 (SR717 /
+// SR9154: the export door's `png` over the marks), NLE-EXPORT-FRAME-KERNEL, NLE-EXPORT-FRAME-USAGE, NLE-EXPORT-FRAME-TC.
 
 use gneiss_pal::dsp::image::PngError;
 
@@ -3240,11 +3238,11 @@ pub fn frame_path(doc: Option<&std::path::Path>, tc: &str) -> std::path::PathBuf
     }
 }
 
-/// STRIAEXPORTFRAME (SR830): the frame tick `t` shows ([`preview`]) as one PNG ([`gneiss_pal::dsp::image::encode_rgba`]) at
+/// STRIAEXPORTFRAME (SR830): the frame tick `t` shows ([`preview_as`] with the proxy off, SR10142: an attached proxy never reaches the file) as one PNG ([`gneiss_pal::dsp::image::encode_rgba`]) at
 /// `path`; its size. Nothing is written when the render or the encoder refuses.
 pub fn save_frame(tl: &Timeline, sources: &Sources, t: i64, path: &std::path::Path) -> Result<(u32, u32), FrameError> {
     frame_format(path)?;
-    let still = preview(tl, sources, t).map_err(FrameError::Render)?.ok_or(FrameError::NoFrame(t))?;
+    let still = preview_as(tl, sources, t, false).map_err(FrameError::Render)?.ok_or(FrameError::NoFrame(t))?; // STRIAPROXYSAVEFRAME (SR10142): a saved frame reads the original (file tail)
     let png = gneiss_pal::dsp::image::encode_rgba(still.width, still.height, &still.rgba).map_err(FrameError::Png)?;
     std::fs::write(path, &png).map_err(|e| FrameError::Io(path.to_path_buf(), e))?;
     Ok((still.width, still.height))
@@ -5099,7 +5097,7 @@ impl Face {
             return Err("not an audio clip".to_string());
         }
         let tb = self.state.timeline.tb;
-        let Some(peak) = self.normalize_peak(track, c, tb.to_ns(c.src_in)..tb.to_ns(c.src_out), target, os)? else { return Ok(NORMALIZE_SCANNING.to_string()) }; // STRIANORMALIZETHREE (SR9035): at the mix's rate, off the thread when served (file tail)
+        let Some(peak) = self.normalize_peak(track, c, crate::nle::played_ns(tb, &c), target, os)? else { return Ok(NORMALIZE_SCANNING.to_string()) }; // STRIANORMALIZETHREE (SR9035): at the mix's rate, off the thread when served (file tail); STRIANORMALIZERATE (SR10136): the span the mix plays, rated or reversed (nle.rs tail)
         self.normalize_finish(peak, target, os) // STRIANORMALIZETHREE (SR9035): the gain and its line moved to `normalize_finish` (file tail)
     }
 }
@@ -5194,7 +5192,8 @@ impl Face {
     /// STRIAAUTOSAVE (SR883): `save`'s text for `doc` (the ONE writer, titled by the document's stem).
     fn doc_text(&self, doc: &std::path::Path) -> Result<String, String> {
         let title = doc.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
-        timeline_core::edl::write_kept(&self.doc_timeline(), title, self.state.snapshots_kept()).map_err(|e| format!("{}: {e}", doc.display())) // STRIASNAPSHOTEDLAUTOSAVE (SR10090): the kept versions after it, raw like the timeline (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, a clone carrying the through-marks flag and the source monitor (file tail)
+        let tl = crate::nle::seq_doc_rel(self.sources.seq_rated(&self.doc_timeline()), doc); // STRIASEQAUTOSAVE (SR10161): save's sequence rate, pattern and size, and paths relative to the document's folder (file tail)
+        timeline_core::edl::write_kept(&tl, title, &self.snapshot_doc(doc)).map_err(|e| format!("{}: {e}", doc.display())) // STRIASEQAUTOSAVE (SR10161): the kept versions as save writes them, `snapshot_doc` (file tail); STRIASNAPSHOTEDLAUTOSAVE (SR10090): the kept versions after it (file tail); STRIAVIEWSTATEAUTOSAVE (SR9927): the timeline as saved, a clone carrying the through-marks flag and the source monitor (file tail)
     }
     /// STRIAAUTOSAVE (SR883): write the autosave atomically (the `.tmp` sibling, then rename over the autosave).
     fn write_autosave(&mut self, doc: &std::path::Path) -> Result<(), String> {
@@ -5432,7 +5431,7 @@ pub fn pan_line(pan_cq8: i8) -> String {
 // shared `Sources` (`Sources::set_proxy`); the preview's sinks then decode it, an export never does. A proxy whose stamp no
 // longer matches its source is STALE and rebuilt; one that matches is reused. View-only: no undo step, the document clean.
 // Owed: NLE-PROXY-OFF, NLE-PROXY-ALL, NLE-PROXY-CANCEL, NLE-PROXY-AUTO, NLE-PROXY-WATCH, NLE-PROXY-ADOPT, NLE-PROXY-AUDIO,
-// NLE-PROXY-SAVEFRAME (a saved frame of a proxied reel, through `preview`, is the proxy's).
+// NLE-PROXY-SAVEFRAME built by SR10142 (a saved frame of a proxied reel reads the original: `save_frame` asks `preview_as` with the proxy off).
 
 /// STRIAPROXYMEDIA (LEDGER SR882): one proxy render running off the face's thread; the thread returns the frames encoded.
 pub struct ProxyJob {
@@ -7618,7 +7617,7 @@ mod striametersmore_tests {
 // ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail stills (named tail block) ----
 // STRIAKTHUMBS (SR9019): SR949's `Thumbs::fill_strip` rule (a wide body's filmstrip and tail tiles after every head, a body
 // starting left of the canvas asking its head first) is timeline_core view.rs `thumb_want`'s second pass; `Thumbs::fill`
-// loops over it. Owed: NLE-THUMBNAILS-STRIP-CACHE; NLE-THUMBNAILS-RATE BUILT by SR9952 (SR829's `src_at` in `head_tiles`; its tail by SR10084).
+// loops over it. Owed: NLE-THUMBNAILS-STRIP-CACHE; NLE-THUMBNAILS-RATE BUILT by SR9952 (SR829's `src_at` in `head_tiles`; its tail by SR10084; a reversed strip in played order by SR10154).
 // ---- STRIAROLLMORE (LEDGER SR954): the roll tool — a face mode that turns the trim-handle drag into a roll (named tail block) ----
 // Every gesture on the selected clip's edge zone is taken (none = trim, Alt = no snap, Ctrl / Cmd = slide, Shift = ripple,
 // Shift + Ctrl / Cmd = slip), so the roll drag is a TOOL: `roll-tool` (a VERBS word, the `r` key, stria-view's Roll tool
@@ -9150,7 +9149,7 @@ impl Face {
         self.split = Some(Split { bin: Some(BinSurface { grab: Some(grab), top, ..b }), ..s });
         moved
     }
-    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when either changed, except a range on a lost sequence row (its bar never paints, `Face::bin_lost_row`).
+    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when the first shown row changed, or a range move changed the bar it paints (`Face::bin_bar`: none under `view::BIN_RANGE_MIN` or on a lost sequence row).
     fn bin_move(&mut self, x: f64, y: f64) -> bool {
         let Some(s) = self.split else { return false };
         let Some(b) = s.bin else { return false };
@@ -9162,7 +9161,7 @@ impl Face {
             BinGrab::Range { row, x0, .. } => (BinGrab::Range { row, x0, x: x as i64 }, b.top),
         };
         let changed = top != view::bin_clamp(tl, h, b.top) || grab != g;
-        let changed = changed && !matches!(grab, BinGrab::Range { row, .. } if self.bin_lost_row(row).is_some()); // STRIABINLOSTRANGEMOVE (SR10110): a lost sequence row's move paints nothing, so no repaint (SR10019's rule, file tail)
+        let changed = changed && (matches!(grab, BinGrab::Thumb { .. }) || self.bin_bar(Some(g)) != self.bin_bar(Some(grab))); // STRIABINLOSTRANGEMOVE (SR10110) / STRIABINRANGEMINMOVE (SR10150): a range move repaints only when its bar changes (none under BIN_RANGE_MIN or on a lost row; `Face::bin_bar`, file tail)
         self.split = Some(Split { bin: Some(BinSurface { grab: Some(grab), top, ..b }), ..s });
         changed
     }
@@ -9193,8 +9192,8 @@ impl Face {
     /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (a lost sequence row paints none, `Face::bin_lost_row`); unchanged otherwise.
     fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
         match self.bin() {
-            Some(b) => match b.grab {
-                Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)), // STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, file tail)
+            Some(b) => match self.bin_bar(b.grab) { // STRIABINRANGEMINMOVE (SR10150): the bar's one rule (file tail)
+                Some((row, x0, x)) => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)), // STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, in `Face::bin_bar`, file tail)
                 _ => px,
             },
             None => px,
@@ -11412,7 +11411,7 @@ impl Face {
     fn normalize_peak_many(&mut self, target: i32, os: u32) -> Option<Result<String, String>> {
         let clips = self.normalize_set()?;
         let tb = self.state.timeline.tb;
-        let spans: Vec<(timeline_core::SourceId, std::ops::Range<i64>)> = clips.iter().map(|(_, c)| (c.src, tb.to_ns(c.src_in)..tb.to_ns(c.src_out))).collect();
+        let spans: Vec<(timeline_core::SourceId, std::ops::Range<i64>)> = clips.iter().map(|(_, c)| (c.src, crate::nle::played_ns(tb, c))).collect(); // STRIANORMALIZERATE (SR10136): each clip over the span the mix plays (nle.rs tail)
         if !self.scan.thread { let _ = self.scan_see("normalize", self.sources_gen, &[]); // STRIAWITNESSWAIT (SR9222): a synchronous measure reads at the current generation: a fresh verdict (file tail)
             let mut ps = Vec::with_capacity(spans.len());
             for (src, ns) in &spans {
@@ -15848,17 +15847,9 @@ impl Face {
 // `timeline` after a paint shows a stale preview until the next edit (edit through the undo road, as `programme`).
 
 /// STRIACLIPONKERNEL: the frame tick `t` shows over `video`, a timeline holding only video tracks and no clip off (the
-/// body `preview` calls after its copy). `None` when it has no track or nothing sizes a frame there.
+/// paint's road after its cached copy; SR10142: `frame_in` with the proxy on, as `preview`). `None` when it has no track or nothing sizes a frame there.
 pub fn preview_in(video: &Timeline, sources: &Sources, t: i64) -> Result<Option<Still>, RenderError> {
-    if video.tracks.is_empty() {
-        return Ok(None);
-    }
-    let mut sink = OneFrame(None);
-    match render(video, t..t + 1, sources, &mut sink) {
-        Ok(_) => Ok(sink.0),
-        Err(RenderError::NoSize) => Ok(None),
-        Err(e) => Err(e),
-    }
+    frame_in(video, sources, t, true) // STRIAPROXYSAVEFRAME (SR10142): the one render-a-tick body (file tail), the preview's proxy on
 }
 
 /// STRIACLIPONKERNEL: the video-only playing view the paint previews (see the block head); `video_views` counts rebuilds.
@@ -20073,6 +20064,8 @@ impl Face {
 // `source-select <name>: <n> clips selected` (`1 clip selected`). Refusals keep the selection: the bare word is the usage
 // line, an unknown name `source-select: no source named <name>`, a source no clip plays `source-select: <name> is unused`.
 // Not `used` / `used all`: those start from the selected clip and keep it as the primary; this starts from a name.
+// STRIASOURCESELECTBINID (SR10137): everything after the name lookup is `source_select_pick`, shared with the bin's
+// Ctrl / Cmd release, which passes its row's own SourceId (so a duplicated reel's later row selects its own clips).
 impl Face {
     /// STRIASOURCESELECT: the `source-select` word; `None` for any other word.
     fn source_select_word(&mut self, v: &str) -> Option<bool> {
@@ -20090,10 +20083,17 @@ impl Face {
             self.last_error = Some(format!("source-select: no source named {name}"));
             return Some(true);
         };
+        Some(self.source_select_pick(id, name))
+    }
+    /// STRIASOURCESELECTBINID (SR10137): THE pick by id: every clip of source `id` selected (not additive), the note
+    /// naming `name`; `source-select: <name> is unused` when no clip plays it, the selection kept. The word passes the id
+    /// `source_by_reel` found; the bin's Ctrl / Cmd release passes its row's own id.
+    fn source_select_pick(&mut self, id: timeline_core::SourceId, name: &str) -> bool {
+        let tl = &self.state.timeline;
         let first = tl.tracks.iter().enumerate().find_map(|(t, tr)| tr.clips.iter().position(|c| c.src == id).map(|i| (t, i)));
         let Some((t, i)) = first else {
             self.last_error = Some(format!("source-select: {name} is unused"));
-            return Some(true);
+            return true;
         };
         let picks = tl.uses_of(t, i, true);
         let n = picks.len();
@@ -20103,7 +20103,7 @@ impl Face {
             1 => format!("source-select {name}: 1 clip selected"),
             _ => format!("source-select {name}: {n} clips selected"),
         });
-        Some(true)
+        true
     }
 }
 
@@ -22395,14 +22395,14 @@ pub fn action_of_in<S: AsRef<str>>(keys: &[(S, &'static str)], name: &str) -> Op
 // NLE-SOURCE-SELECT-BIN (SR9510's owed "a click on a bin entry"). A plain release on a bin row inserts its reel (SR885 /
 // SR9025) and a Shift release loads it (SR9045), so the select act rides Control or Super (Mac Cmd) on the release, the
 // pair `Drag::begin_with` reads; Shift wins (Shift+Ctrl stays the load). The row (`view::bin_hit_from`, the stored
-// source order: SR9214's shown order is not threaded there) sends `source-select <reel>` through `Face::verb`, so SR9510's
-// `source_select_word` does the lookup, the select-set road, the note and the refusals. That word takes the first source
-// of a name, so a row its reel cannot name (a later duplicate, an empty or edge-spaced reel) is refused by
-// `bin_select_refusal` before the word, the selection kept. A view act: no undo step, not dirty. A live range drag is
-// dropped, not laid.
+// source order: SR9214's shown order is not threaded there) hands its own SourceId to SR9510's `source_select_pick`
+// (STRIASOURCESELECTBINID, SR10137), the pick the `source-select` word makes after its name lookup: the select-set road,
+// the note and the unused refusal. No name is looked up, so a duplicated reel's later row selects its own clips, and a
+// row with an empty or edge-spaced reel selects too, its note naming the reel as stored (`source-select : 1 clip
+// selected` for an empty one). A view act: no undo step, not dirty. A live range drag is dropped, not laid.
 impl Face {
     /// A Ctrl / Cmd release on the bin at `(x, y)`: every clip of that row's source selected through the `source-select`
-    /// word; false under the last row.
+    /// pick, by the row's id; false under the last row.
     fn bin_select(&mut self, x: f64, y: f64) -> bool {
         let Some(s) = self.split else { return false };
         let Some(b) = s.bin else { return false };
@@ -22410,18 +22410,9 @@ impl Face {
         let tl = &self.state.timeline;
         let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y) else { return false };
         let Some(src) = tl.sources.get(i) else { return false };
-        let reel = src.reel.clone();
-        if reel.is_empty() || reel.trim() != reel || tl.source_by_reel(&reel).map(|s| s.id) != Some(src.id) {
-            self.last_error = Some(bin_select_refusal(i + 1, &reel));
-            return true;
-        }
-        self.verb(&format!("source-select {reel}"))
+        let (id, reel) = (src.id, src.reel.clone());
+        self.source_select_pick(id, &reel)
     }
-}
-
-/// STRIASOURCESELECTBIN (SR9903): THE refusal for bin row `n` (from 1) whose reel the `source-select` word cannot name.
-fn bin_select_refusal(n: usize, reel: &str) -> String {
-    format!("source-select: bin row {n}: reel '{reel}' does not name this source (the word takes the first source of a name)")
 }
 // ---- STRIATRACKINFOHOVERBTN (LEDGER SR9950): the Track ? button's word reads no pointer (named tail block) ----
 // NLE-TRACK-INFO-HOVER-BUTTON: a button press is `SMessage::Input` with no Surface (bandy's `SMessage::surface` is `None`),
@@ -24192,8 +24183,8 @@ mod striatrackdupmeters_tests {
     }
 }
 // ---- STRIASNAPSHOTEDLAUTOSAVE (LEDGER SR10090): the autosave carries the kept versions; recover installs them (named tail block) ----
-// The autosave text (`doc_text`) is `edl::write_kept` over the timeline as saved and the store's versions RAW (the live
-// model, like the autosave's own timeline: no `seq_rated` / `seq_doc_rel`, which only `save` applies). `recover` (and
+// The autosave text (`doc_text`) is `edl::write_kept` over the timeline as saved and the store's versions as `save` writes
+// them (STRIASEQAUTOSAVE SR10161: `snapshot_doc`, `seq_rated` / `seq_doc_rel` per version; no longer raw). `recover` (and
 // `recover 1`), after its one commit succeeded, reads the same file's `* UNA SNAPSHOT` lines through the one installer the
 // open uses: `edl::parse_kept`, then `EditorState::keep_snapshots` (the parent's keep rule, re-keyed by reel, no commit).
 // The store is MERGED: a same name is replaced by the autosave's, every other version stays, so a version dropped in the
@@ -24215,5 +24206,58 @@ impl Face {
 }
 
 // ---- STRIABINLOSTRANGEMOVE (LEDGER SR10110): a move on a lost sequence row asks no repaint (named tail block) ----
-// No fn of its own: SR9025's `Face::bin_move` narrows its `changed` by SR10019's `Face::bin_lost_row`, the same ask SR10030's
-// `bin_range_paint` guard makes, so a range move on a lost row (whose bar never paints) stores its x and returns false.
+// No fn of its own: SR9025's `Face::bin_move` narrows its `changed` by `Face::bin_bar` (SR10150), the one bar rule SR10030's
+// `bin_range_paint` asks, so a range move on a lost row (whose bar never paints) stores its x and returns false.
+// ---- STRIAPROXYSAVEFRAME (LEDGER SR10142): a saved frame reads the original, never the proxy (named tail block) ----
+// SR882's rule: only the preview decodes a source's attached proxy (`RenderSink::proxy`), so an export reads the original.
+// A saved frame (`frame`, `nle frame`: SR830's "export frame") is an export: `save_frame` asks `preview_as` with the proxy
+// off, while `preview` and the paint's `preview_in` ask with it on. ONE projection (`preview_as`), ONE render-a-tick body
+// (`frame_in`, the `OneFrame` sink carrying the flag): the bytes without a proxy attached are the same either way.
+
+/// STRIAPROXYSAVEFRAME (SR10142): the frame tick `t` shows over the timeline's video projection (the playing view, its one
+/// copy), an attached proxy decoding when `proxy` (the preview) and never otherwise (a saved frame).
+pub fn preview_as(tl: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<Option<Still>, RenderError> {
+    let video = video_of(&tl.playing()); // STRIAPERFMORE (SR974): the one video projection the still depends on (file tail); STRIACLIPOFFMORE (SR9219): the preview's one copy is the playing view (timeline_core `Timeline::playing`)
+    frame_in(&video, sources, t, proxy) // STRIACLIPONKERNEL (SR9264): the one render-a-tick body
+}
+
+/// STRIAPROXYSAVEFRAME (SR10142): the render-a-tick body (moved from `preview_in`): `video` holds only video tracks; `None`
+/// when it has no track or nothing sizes a frame there. `proxy` is the sink's answer to `RenderSink::proxy`.
+fn frame_in(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<Option<Still>, RenderError> {
+    if video.tracks.is_empty() {
+        return Ok(None);
+    }
+    let mut sink = OneFrame(None, proxy);
+    match render(video, t..t + 1, sources, &mut sink) {
+        Ok(_) => Ok(sink.0),
+        Err(RenderError::NoSize) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+// ---- STRIABINRANGEMINMOVE (LEDGER SR10150): a range move repaints only when its bar changes (named tail block) ----
+// SR9025's range-min rule and SR10019's lost rule, lifted from SR10030's `bin_range_paint` guard into ONE fn, `Face::bin_bar`,
+// which the painter and `Face::bin_move` both ask: a move under `view::BIN_RANGE_MIN` (or on a lost row) paints no bar, so it
+// returns false. Owed NLE-BIN-RANGE-CLAMP-MOVE: a bar move past the strip ends (clamped by `paint_bin_range`) still returns true.
+
+impl Face {
+    /// The range bar grab `g` paints: (row, x0, x) for a row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (not lost, `Face::bin_lost_row`); None otherwise.
+    fn bin_bar(&self, g: Option<BinGrab>) -> Option<(usize, i64, i64)> {
+        match g {
+            Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => Some((row, x0, x)),
+            _ => None,
+        }
+    }
+}
+
+// ---- STRIASEQAUTOSAVE (LEDGER SR10161): the autosave is save's text, sequence reels and versions included (named tail block) ----
+// No fn of its own. `doc_text` writes what `save` writes: the timeline as saved (`doc_timeline`) through nle.rs
+// `Sources::seq_rated` (each open sequence reel's rate, pattern and frame size) and `seq_doc_rel` (a pattern or media path
+// under the document's folder written relative to it), the kept versions through `snapshot_doc`; `save` writes
+// `doc_text`'s bytes, so the two cannot disagree. The path handed to `seq_doc_rel` is the DOCUMENT's (`doc_path`), and the
+// autosave sits beside it (`autosave_path`: same folder), so a relative pattern names the same files when `recover` reads
+// it back: the model keeps the text, as an open does, and every later reader (the next open's `seq_doc_resolve`,
+// `seq_reopen` on undo / redo, `media_doc_paths`) joins it onto that same folder. Before, a reel imported in the lost
+// session (`seq`) recovered with no pattern and the next save dropped it. `autosave.written` still holds the live
+// timeline (pending / tick compare unchanged). Owed: NLE-SEQ-AUTOSAVE-OPEN (`recover` opens no sequence reel the face's
+// Sources lack: no picture for it until the document is saved and reopened).

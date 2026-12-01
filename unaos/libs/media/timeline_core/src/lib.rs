@@ -435,7 +435,7 @@ pub enum EditError {
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     /// STRIAPANAUTOMATION (SR9050): a clip's pan points are full ([`PAN_KEYS_MAX`]), or there is no point to clear.
     PanKey,
-    NoPoint, // STRIAPOINTNAVALL (SR9150): no point of any kind that way (point_nav)
+    NoPoint, // STRIAPOINTNAVALL (SR9150): no point of any kind that way (point_nav; `pip prev|next` since SR10152)
     /// STRIACLIPSWAP (SR9204): no clip beside the selected run on its track, a transition or audio fade on its edges, or a selection that is not one run on one track.
     Swap,
     /// STRIATRACKLOCK (SR9200): the edit would change a clip, transition or audio crossfade on a locked track.
@@ -2128,18 +2128,27 @@ mod striamarkers_tests {
 // B shrinks (or the reverse) and the track's length and every other clip stay. It is the two ripple trims composed, with
 // no arithmetic of its own: `ripple_trim_out(A, src_out + d)` grows A and carries B, the cut's transition and everything
 // later on the track by +d; `ripple_trim_in(B, src_in + d)` shrinks B at its kept (moved) start and carries everything
-// past B's end back by -d. Each op fits the cut's transition to its room (`fit_trimmed`, NLE3ETRIMGROW's `fit_want`), as
+// past B's end back by -d (1x; at any rate or reversed, A's head and B's tail through `cut_halves`, STRIAROLLRATE SR10131). Each op fits the cut's transition to its room (`fit_trimmed`, NLE3ETRIMGROW's `fit_want`), as
 // `slide` does on its two cuts, so a roll and its roll-back give the original Timeline. The plain trims cannot compose
 // it (an `Overlap` or a gap between them, and `retarget_transitions` refuses a cut whose source edges moved). Refused by
-// the two ops' names (`OutOfSource`, `Empty`, `Negative`, `Handle`), and `NoClip` when no clip is butted at A's end.
+// the two ops' names (`OutOfSource`, `Empty`, `Negative`, `Handle`), and `NoClip` when no clip is butted at A's end; `OffGrid` when a rated side cannot land exactly (STRIAROLLRATE SR10131).
 impl Timeline {
     /// STRIAROLLEDIT: roll the cut at the out edge of clip `idx` of `track` by `d` ticks: A's `src_out` and the butted
-    /// next clip's `at` and `src_in` all move by `d`; nothing else on the timeline moves.
+    /// next clip's `at` and `src_in` all move by `d` at 1x (STRIAROLLRATE SR10131: the cut moves `d` timeline ticks, each side's source edge through `cut_halves`); nothing else on the timeline moves.
     pub fn roll(&self, track: usize, idx: usize, d: i64) -> Result<Timeline, EditError> {
         let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
         let a = *t.clips.get(idx).ok_or(EditError::NoClip)?;
         let b = *t.clips.get(idx + 1).filter(|b| b.at == a.end()).ok_or(EditError::NoClip)?;
-        self.ripple_trim_out(track, idx, a.src_out.saturating_add(d))?.ripple_trim_in(track, idx + 1, b.src_in.saturating_add(d))
+        if d == 0 { // STRIAROLLRATE (SR10131): today's identity (a head re-cut at d 0 would round an inexactly laid rated A's src_out)
+            return self.ripple_trim(track, idx, a);
+        }
+        let cut = a.end().saturating_add(d); // STRIAROLLRATE (SR10131): the moved cut, in timeline ticks
+        let now_a = cut_halves(&a, cut).0; // STRIAROLLRATE (SR10131): A's head at the moved cut, any rate, either direction
+        let now_b = cut_halves(&b, cut).1; // STRIAROLLRATE (SR10131): B's tail from the moved cut (its `at` is the cut)
+        if (!now_a.is_empty() && now_a.end() != cut) || (!now_b.is_empty() && now_b.end() != b.end()) { // STRIAROLLRATE (SR10131): a rated side that cannot land exactly (slide's word); an empty side is `validate`'s `Empty`
+            return Err(EditError::OffGrid);
+        }
+        self.ripple_trim(track, idx, now_a)?.ripple_trim(track, idx + 1, now_b) // STRIAROLLRATE (SR10131): SR851's two ripple steps through the one body (1x: the same two clips as `src_out + d` / `src_in + d`)
     }
 }
 
@@ -6102,7 +6111,7 @@ impl Timeline {
     }
 
     /// STRIACLIPSWAP: true when a transition (video track) or an audio fade (audio track) pins runs `lo..mid` / `mid..hi`.
-    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end, not a from-black on the span head / to-black on its tail (SR9983) or a black fade of the gap between the runs (SR10104) (inner cuts ride through
+    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end, not a from-black on the span head / to-black on its tail (SR9983), a plain one on an outer edge (SR10162) or a black fade of the gap between the runs (SR10104) (inner cuts ride through
     /// `retarget_transitions`); on audio a fade on the edge heads `lo` / `mid` / `hi`, any fade to silence, or a DERIVED
     /// crossfade on an inner head (its video partner does not move; an explicit `audio_xfades` one rides).
     fn swap_pinned(&self, track: usize, lo: usize, mid: usize, hi: usize) -> bool {
@@ -6343,7 +6352,7 @@ impl Timeline {
 // `lift_many` + Overwrite `place`s run on a BARE copy (no transitions, no explicit audio crossfades), then
 // `retarget_transitions` moves every transition of the original to where its cut now is by source edges, so a cut INSIDE
 // a run rides with it; `place`'s `validate` and the final `validate` are the one gate. A transition or fade on a run's
-// edges is refused by name (`swap_pinned`, `EditError::Swap`) unless a carry below takes it (SR9246, SR9265, SR9983, SR10104). A derived audio
+// edges is refused by name (`swap_pinned`, `EditError::Swap`) unless a carry below takes it (SR9246, SR9265, SR9983, SR10104, SR10162). A derived audio
 // crossfade on another track paired to a moved inner video transition is not followed (as `move_pair`): owed
 // NLE-CLIP-SWAP-AUDIOPAIR: the swap words refuse it, `EditError::SwapFade` (STRIACLIPSWAPAUDIOPAIR SR9873, file tail).
 impl Timeline {
@@ -6526,7 +6535,7 @@ impl Timeline {
 // swap (its two clips no longer butt), so it is taken out of the retarget's `before` and set on the NEW cut between the
 // two runs (the gap there is 0 and stays 0) with its kind, length, ease and ask kept. The model's handle check
 // (`validate_transitions`) runs against the new outgoing / incoming clips; a refusal is named `EditError::Swap`.
-// A plain transition on the outer run edges stays refused (`swap_pinned`); a from / to-black there is carried by STRIACLIPSWAPEDGEOUTER (SR9983). The cut's derived audio crossfade on another track
+// A transition on the outer run edges, plain or from / to-black, is carried by STRIACLIPSWAPEDGEOUTER (SR9983; plain STRIACLIPSWAPEDGEPLAIN SR10162). The cut's derived audio crossfade on another track
 // is not followed (the swap words refuse it, STRIACLIPSWAPAUDIOPAIR SR9873); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
 impl Timeline {
     /// STRIACLIPSWAPKEYS: the tick of the cut between clips `mid - 1` and `mid` of a VIDEO `track` when they butt.
@@ -6910,7 +6919,7 @@ impl Timeline {
             .enumerate()
             .filter(|(_, tr)| !tr.locked).flat_map(|(k, tr)| tr.transitions.iter().filter(|x| inner(x.at, x.dur)).map(move |x| (k, x.at))) // STRIAEXTRACTMARKSLOCKS (SR9827): a locked track keeps its joins (file tail)
             .collect();
-        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur) && !self.tracks.get(x.track).is_some_and(|t| t.locked)).map(|x| (x.track, x.at)).collect(); // STRIAEXTRACTMARKSLOCKS (SR9827): and its crossfades (file tail)
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur) && !self.xfade_locked(x)).map(|x| (x.track, x.at)).collect(); // STRIAEXTRACTMARKSLOCKS (SR9827): and its crossfades (file tail); STRIAEXTRACTXFADELOCKS (SR10151): the predicate read from `xfade_locked` (file tail)
         let mut tl = self.clone();
         for (k, at) in video {
             tl = tl.remove_transition(k, at)?;
@@ -7088,12 +7097,13 @@ impl Timeline {
 // the same sources (equal runs of one source): `crossfade_of` pairs by tick and source, so the audio swap would be pinned
 // by the very transition that rides with it (and swapping audio first is pinned by the ORIGINAL pairing in every case).
 // So an AUDIO participant's run op (`swap_runs`, or `reverse_run` for STRIACLIPREVERSESYNC SR9898) runs on a probe of the working value with the participating video tracks'
-// non-black transitions strictly inside the span hidden; they are put back after (the audio swap moves no video clip) and
-// `validate` is the gate on the restored value, where the derived crossfade pairs again on the new cut. A derived pairing
-// with a NON-participating video track, an explicit record, a fade to / from silence and every outer-edge pin still pin.
+// transitions that ride hidden (`sync_rides`: a plain one strictly inside the span, a black one on the span, STRIACLIPSYNCEDGESAMEREEL SR10163); they are put back after (the audio swap moves no video clip) and
+// `validate` is the gate on the restored value, where the derived crossfade and fade from / to silence pair again on the new clips. A derived pairing
+// with a NON-participating video track (a fade to / from silence under its black too), an explicit record and every outer-edge pin still pin.
 impl Timeline {
     /// STRIASWAPSYNCKEYS: `op` (participant `k`'s run op; STRIACLIPREVERSESYNC SR9898) on the sync op's working value `self`; `orig` is the op's input,
-    /// `track` / `lo..hi` its selected run, `partners` the op's other participating tracks (STRIACLIPSWAPLINKS SR10076: the mirrors or the link partners) (see the block).
+    /// `track` / `lo..hi` its selected run, `partners` the op's other participating tracks (STRIACLIPSWAPLINKS SR10076: the mirrors or the link partners) (see the block);
+    /// the participating video's riding records ([`sync_rides`], STRIACLIPSYNCEDGESAMEREEL SR10163) are hidden while `op` runs.
     #[allow(clippy::too_many_arguments)]
     fn run_carried(&self, orig: &Timeline, partners: &[(usize, usize)], track: usize, lo: usize, hi: usize, k: usize, op: impl FnOnce(&Timeline) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
         if self.tracks.get(k).is_none_or(|t| t.kind != Kind::Audio) {
@@ -7112,7 +7122,7 @@ impl Timeline {
             .collect();
         let mut probe = self.clone();
         for &v in &vids {
-            probe.tracks[v].transitions.retain(|x| x.from_black || x.to_black || x.at <= s || x.at >= e);
+            probe.tracks[v].transitions.retain(|x| !sync_rides(x, s, e)); // STRIACLIPSYNCEDGESAMEREEL (SR10163): the rule moved to `sync_rides`, a black record on the span hidden too (file tail)
         }
         let mut tl = op(&probe)?;
         for &v in &vids {
@@ -7586,7 +7596,7 @@ impl Timeline {
 // It does not go through `lift_many`: `retarget_transitions` refuses there when a transition's cut disappears, which on a
 // cleared track is every cut. A derived audio crossfade a cleared video transition implied ends with it, as
 // `remove_transition` already does. `validate` stays the one gate. Owed: NLE-TRACK-CLEAR-LOCK (no track lock on this
-// cut), NLE-TRACK-CLEAR-LINK (no clip link on this cut).
+// cut), NLE-TRACK-CLEAR-LINK (BUILT by SR10138: a removed clip's partner left alone is unlinked, file tail `unlink_lone`).
 impl Timeline {
     /// STRIATRACKCLEAR: `track` with no clips, no transitions and no audio crossfade records; `EditError::NoTrack` past the end.
     pub fn clear_track(&self, track: usize) -> Result<Timeline, EditError> {
@@ -7610,11 +7620,13 @@ impl Timeline {
         let tr = tl.tracks.get_mut(track).ok_or(EditError::NoTrack)?;
         let goes = |c: &Clip| lo <= c.at && c.end() <= hi;
         let gone: Vec<Clip> = tr.clips.iter().copied().filter(|c| goes(c)).collect();
+        let groups: Vec<u32> = gone.iter().map(|c| c.group).collect(); // STRIATRACKCLEARLINK (SR10138): the link groups the removed clips held (file tail)
         let hit = |at: i64| gone.iter().any(|c| c.at == at || c.end() == at);
         tr.transitions.retain(|x| !hit(x.at));
         tr.clips.retain(|c| !goes(c));
         tl.audio_xfades.retain(|x| x.track != track || !hit(x.at));
         tl.validate()?;
+        let tl = tl.unlink_lone(&groups)?; // STRIATRACKCLEARLINK (SR10138): a partner left alone in its group unlinked (file tail)
         Ok(tl)
     }
 }
@@ -8168,17 +8180,18 @@ mod striagainenvrate_tests {
 // follow the old clip by its source edge, so the transition is taken out of the retarget's `before` (SR9246's
 // `swap_retarget` runs on that copy) and set back on its tick; the model's handle check (`validate_transitions`: the new
 // incoming's length, the new outgoing's handle) runs on the track, a refusal named `EditError::Swap`. A plain transition on
-// an outer edge stays refused (`swap_pinned`); a black one of the gap between the runs moves with its gap (STRIACLIPSWAPEDGEGAP SR10104).
+// an outer edge, butted to a clip outside the runs, is carried the same way (STRIACLIPSWAPEDGEPLAIN SR10162); a black one of the gap between the runs moves with its gap (STRIACLIPSWAPEDGEGAP SR10104).
 impl Timeline {
     /// STRIACLIPSWAPEDGEOUTER: true when `x` on VIDEO `track` is a from-black on clip `lo`'s head or a to-black on clip `hi - 1`'s tail,
-    /// or a black fade of the gap between runs `lo..mid` / `mid..hi` (STRIACLIPSWAPEDGEGAP SR10104).
+    /// or a black fade of the gap between runs `lo..mid` / `mid..hi` (STRIACLIPSWAPEDGEGAP SR10104). It takes PLAIN transitions too, despite its name: a plain one on clip `lo`'s head or clip `hi - 1`'s tail (STRIACLIPSWAPEDGEPLAIN SR10162; the rename is owed NLE-CLIP-SWAP-OUTER-NAME).
     fn swap_outer_black(&self, track: usize, lo: usize, mid: usize, hi: usize, x: &Transition) -> bool {
         let Some(t) = self.tracks.get(track) else { return false };
         let (Some(h), Some(e)) = (t.clips.get(lo), hi.checked_sub(1).and_then(|i| t.clips.get(i))) else { return false };
-        t.kind == Kind::Video && ((x.from_black && x.at == h.at) || (x.to_black && x.at == e.end()) || self.swap_gap(track, mid).is_some_and(|(s, g)| gap_black(x, s, g)))
+        let plain = !x.from_black && !x.to_black && (x.at == h.at || x.at == e.end()); // STRIACLIPSWAPEDGEPLAIN (SR10162): a plain transition on an outer edge, butted to a clip outside the runs
+        t.kind == Kind::Video && (plain || (x.from_black && x.at == h.at) || (x.to_black && x.at == e.end()) || self.swap_gap(track, mid).is_some_and(|(s, g)| gap_black(x, s, g)))
     }
 
-    /// STRIACLIPSWAPEDGEOUTER: `swap_runs`' retarget of `tl` from `self`, keeping the outer black transitions on their ticks (see the block);
+    /// STRIACLIPSWAPEDGEOUTER: `swap_runs`' retarget of `tl` from `self`, keeping the outer transitions on their ticks (see the block);
     /// a gap's black fade on the new gap's edge (STRIACLIPSWAPEDGEGAP SR10104).
     fn swap_retarget_outer(&self, tl: &mut Timeline, track: usize, lo: usize, mid: usize, hi: usize) -> Result<(), EditError> {
         let outer: Vec<Transition> = self.tracks[track].transitions.iter().filter(|x| self.swap_outer_black(track, lo, mid, hi, x)).copied().collect();
@@ -9428,20 +9441,20 @@ impl Timeline {
 // kept in `want`), the explicit audio crossfade shrunk to `a - at`. A from-black ON the out mark is kept (its incoming
 // stays); `extract_range` still refuses it `Transition` when a kept clip ends at the in mark (owed
 // NLE-EXTRACT-MARKS-XFADE-BLACK). `validate` stays the one gate.
-// Fold note: sibling SR9827 (exec-rmbp-striaextractmarkslocks) skips locked tracks in `drop_inner_decor` and in the split
-// loop; at the fold this fn's two collects and its two trims take the same `!locked` filter.
+// SR9827 skips locked tracks in `drop_inner_decor` and in the split loop; this fn's two collects and its two trims take
+// the same filter (STRIAEXTRACTXFADELOCKS SR10151): a locked track's joins are neither dropped nor trimmed.
 impl Timeline {
     /// STRIAEXTRACTXFADETRIM: `self` without the joins on a mark of `a..b`, the joins reaching across `a` trimmed to end there.
     fn fit_edge_decor(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
         let gone = |at: i64, from_black: bool| (a <= at && at < b) || (at == b && !from_black);
         let across = |at: i64, dur: i64| at < a && a < at.saturating_add(dur);
         let mut video: Vec<(usize, i64)> = Vec::new();
-        for (k, tr) in self.tracks.iter().enumerate() {
+        for (k, tr) in self.tracks.iter().enumerate().filter(|(_, tr)| !tr.locked) { // STRIAEXTRACTXFADELOCKS (SR10151): a locked track keeps its joins (file tail)
             for x in tr.transitions.iter().filter(|x| gone(x.at, x.from_black)) {
                 video.push((k, x.at));
             }
         }
-        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| a <= x.at && x.at <= b).map(|x| (x.track, x.at)).collect();
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| a <= x.at && x.at <= b && !self.xfade_locked(x)).map(|x| (x.track, x.at)).collect(); // STRIAEXTRACTXFADELOCKS (SR10151): and its crossfades (file tail)
         let mut tl = self.clone();
         for (k, at) in video {
             tl = tl.remove_transition(k, at)?;
@@ -9449,13 +9462,13 @@ impl Timeline {
         for (k, at) in audio {
             tl = tl.remove_audio_xfade(k, at)?;
         }
-        for tr in &mut tl.tracks {
+        for tr in tl.tracks.iter_mut().filter(|tr| !tr.locked) { // STRIAEXTRACTXFADELOCKS (SR10151): a locked track's join is not trimmed (file tail)
             for x in tr.transitions.iter_mut().filter(|x| across(x.at, x.dur)) {
                 let rooms = [(x.at, Some(a - x.at))];
                 fit_want(x, &rooms);
             }
         }
-        for x in tl.audio_xfades.iter_mut().filter(|x| across(x.at, x.dur)) {
+        for x in tl.audio_xfades.iter_mut().filter(|x| across(x.at, x.dur) && !self.xfade_locked(x)) { // STRIAEXTRACTXFADELOCKS (SR10151): nor its crossfade (file tail)
             x.dur = a - x.at;
         }
         tl.validate()?;
@@ -9467,8 +9480,8 @@ impl Timeline {
 // NLE-EXTRACT-MARKS-XFADE-NOTE. `range_decor_counts(a, b)` runs the range lift's own two decor steps (`drop_inner_decor`,
 // then the parent's `fit_edge_decor`) on `self` and compares by (track, cut tick): a video transition or explicit audio
 // crossfade of `self` with no join at the same place in the result was dropped; one still there with another `dur` was
-// trimmed. No rule is copied: the count is what those fns do (a locked track's edge join included while
-// `fit_edge_decor` has no `!locked` filter, owed NLE-EXTRACT-MARKS-XFADE-LOCKS). A paired (derived) audio crossfade has no
+// trimmed. No rule is copied: the count is what those fns do (both leave a locked track's joins as they are, the edge
+// ones since STRIAEXTRACTXFADELOCKS SR10151, so those are never counted). A paired (derived) audio crossfade has no
 // record and is not counted. `extract_range` runs the same steps through `lift_range`, so the count is the extract's too.
 // `range_decor_line` is the ONE text both counts make (`None` when both are 0); the host face puts it on its note.
 impl Timeline {
@@ -9508,6 +9521,21 @@ impl Timeline {
             return None;
         }
         Some(parts.join(", "))
+    }
+}
+
+// ---- STRIAEXTRACTXFADELOCKS (LEDGER SR10151): a locked track's joins left whole by the range lift (named tail block) ----
+// NLE-EXTRACT-MARKS-XFADE-LOCKS. SR9827's rule (a locked track keeps its joins) now holds at the edges too: SR9869's
+// `fit_edge_decor` skips a locked track in its two collects and its two trims, as `drop_inner_decor` does, so a lift over
+// a locked track's edge join keeps it whole and the other tracks' lift commits (before, the join was dropped or trimmed
+// and the commit's lock guard refused the whole word `Locked`). [`Timeline::xfade_locked`] is the ONE spelling of "this
+// explicit audio crossfade sits on a locked track", read by both decor fns. SR10092's `range_decor_counts` runs the two
+// fns and needs no edit. A paired (derived) audio crossfade has no record and still follows its unlocked video
+// transition onto a locked audio track (owed NLE-EXTRACT-MARKS-LOCK-DERIVED).
+impl Timeline {
+    /// STRIAEXTRACTXFADELOCKS: the explicit audio crossfade `x` sits on a locked track (a missing track is not locked).
+    fn xfade_locked(&self, x: &AudioXfade) -> bool {
+        self.tracks.get(x.track).is_some_and(|t| t.locked)
     }
 }
 
@@ -10250,7 +10278,7 @@ impl Timeline {
 // NLE-CLIP-REVERSE-SYNC. `sync_compose` is the swap sync form's compose MOVED out of `swap_runs_sync` (SR9279) to take the
 // participant's run op: every track whose clips mirror `lo..hi` of `track` (`swap_mirrors`, a run test) plus the track,
 // VIDEO first, on ONE working value, each through `run_carried` (SR9297's probe: an audio participant's op runs with the
-// participating video's inner non-black transitions hidden); the selected track's refusal as its bare op names it, a
+// participating video's riding transitions hidden, `sync_rides` SR10163); the selected track's refusal as its bare op names it, a
 // mirror's as `EditError::Swap`. `reverse_run_sync` is `reverse_run` composed that way: the mirroring audio run reverses
 // with its picture, its derived crossfades pair again on the mirrored cuts, and `reverse_pinned`'s inner DERIVED pin does
 // not fire inside the probe (the same mechanism that lifts the swap's). A track that does not mirror is left alone; the
@@ -10545,4 +10573,52 @@ mod striawitnessjsonescface_tests {
         assert!(j.contains(r#""unused":["A\u0001"]"#), "{j}");
         assert!(!j.bytes().any(|b| b < 0x20), "{j}");
     }
+}
+// ---- STRIATRACKCLEARLINK (LEDGER SR10138): a removed clip's partner left alone unlinked (named tail block) ----
+// NLE-TRACK-CLEAR-LINK. `clear_track_span` (and so every track-clear and track-cut word) removes clips from one track; a
+// link group (SR863 `Clip::group`) one of them held may then have ONE member left, on another track or outside the span:
+// a group nobody else holds (its chain mark, ", linked" and `* UNA GROUP` line stayed, and `link_av` skipped it).
+// `unlink_lone` gives that lone member group 0 through THE group setter [`Timeline::set_group`], in the same value, so the
+// same commit and one undo step. Two or more survivors stay linked to each other (seat's reading of the rows). A lone
+// member on a locked track keeps its group (the lock guard compares `group`; multi-track ops skip a locked track, SR9820,
+// SR9827): owed NLE-TRACK-CLEAR-LINK-LOCKED. Groups no removed clip held are not touched.
+impl Timeline {
+    /// STRIATRACKCLEARLINK: each clip that is now the ONLY member of a nonzero group in `groups`, on an unlocked track,
+    /// unlinked (group 0); the timeline as it is when there is none.
+    fn unlink_lone(&self, groups: &[u32]) -> Result<Timeline, EditError> {
+        let mut lone: Vec<(usize, usize)> = Vec::new();
+        for &g in groups.iter().filter(|&&g| g != 0) {
+            let held: Vec<(usize, usize)> = self.tracks.iter().enumerate().flat_map(|(k, tr)| tr.clips.iter().enumerate().filter(move |(_, c)| c.group == g).map(move |(i, _)| (k, i))).collect();
+            if held.len() == 1 && !self.tracks[held[0].0].locked {
+                lone.push(held[0]);
+            }
+        }
+        if lone.is_empty() {
+            return Ok(self.clone());
+        }
+        self.set_group(&lone, 0)
+    }
+}
+
+// ---- STRIACLIPSYNCEDGESAMEREEL (LEDGER SR10163): a black record on the span rides in the sync probe (named tail block) ----
+// NLE-CLIP-RUN-SYNC-EDGE-SAMEREEL. The sync words (`swap_runs_sync`, `reverse_run_sync`, `swap_runs_linked`) move the
+// video first, and every record on the span rides with that op: a plain one inside it, a from-black on a span clip's head
+// or a to-black on a span clip's tail (the outer edges SR9983 / SR9844, the swap's gap SR10104, the inner ones retargeted
+// or flipped). SR9297's probe (`run_carried`) kept every black record, so an audio participant's fade from / to silence
+// still paired by reel (`black_pair`) with the black over the video clip now there; when the span's two edge clips share a
+// reel the audio run was pinned (`Swap`), while two reels let it carry. The probe now hides the riding black records too;
+// `validate` on the restored value stays the gate, where the derived fade pairs again on the audio clip now at that edge.
+// A to-black at the span start or a from-black at its end belongs to a clip outside the run: it does not ride, it stays.
+
+/// STRIACLIPSYNCEDGESAMEREEL: true when video record `x` rides with a run op on span `s..e`, so SR9297's audio probe hides
+/// it: a from-black on `s..e` (its incoming a span clip), a to-black on `s + 1..=e` (its outgoing a span clip), a plain
+/// one strictly inside.
+fn sync_rides(x: &Transition, s: i64, e: i64) -> bool {
+    if x.from_black {
+        return s <= x.at && x.at < e;
+    }
+    if x.to_black {
+        return s < x.at && x.at <= e;
+    }
+    s < x.at && x.at < e
 }
