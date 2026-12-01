@@ -14824,6 +14824,8 @@ impl EditorState {
 
 #[cfg(test)]
 mod striatrackoplockpicks_tests {
+    extern crate std;
+    use std::{println, vec};
     use super::*;
     use crate::{Clip, Kind};
 
@@ -14878,6 +14880,8 @@ impl EditorState {
 
 #[cfg(test)]
 mod striatrackopmap_tests {
+    extern crate std;
+    use std::{println, vec};
     use super::*;
     use crate::{Clip, Kind};
 
