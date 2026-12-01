@@ -19250,13 +19250,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, want, 4), want);
     }
 
-    /// AETHERFONTFACECONSTRUCTOR (SR1225): a source that is no font and an http font no @font-face prefetched (owed
-    /// AETHER-FONTFACE-NET-SOURCE) both reject with NetworkError and end "error".
+    /// AETHERFONTFACECONSTRUCTOR (SR1225): a source that is no font and an http font no @font-face prefetched (fetched since
+    /// SR1235: a locally refused url rejects once the request fails) both reject with NetworkError and end "error".
     #[test]
     fn fontface_ctor_load_bad_url() {
-        let mut e = live_loop_engine("", "", "var a = new FontFace('KatBad', 'url(data:,garbage)'); var b = new FontFace('KatNet', 'url(https://fonts.example.invalid/x.woff)'); Promise.all([a, b].map(function (f) { return f.load().then(function () { return 'resolved'; }, function (x) { return x.name + '/' + f.status; }); })).then(function (r) { L(r.join('+')); })");
+        let mut e = live_loop_engine("", "", "var a = new FontFace('KatBad', 'url(data:,garbage)'); var b = new FontFace('KatNet', 'url(http://127.0.0.1:1/x.woff)'); Promise.all([a, b].map(function (f) { return f.load().then(function () { return 'resolved'; }, function (x) { return x.name + '/' + f.status; }); })).then(function (r) { L(r.join('+')); })");
         let want = "NetworkError/error+NetworkError/error";
-        assert_eq!(live_loop_frames(&mut e, want, 4), want);
+        assert_eq!(live_loop_frames(&mut e, want, 300), want);
     }
 
     /// AETHERFONTFACECONSTRUCTOR (SR1225): text that could close the composed rule is refused: a family carrying a quote and
@@ -20308,6 +20308,100 @@ hello!</pre>
              [r1, r2, r3, t.sheet, document.styleSheets.length].join('|')",
         );
         assert_eq!(got, "|true|||0");
+    }
+
+    // ---- AETHERFONTFACENETSOURCE (LEDGER SR1235): a script FontFace's http(s) source fetched off-thread, settled at the tick (named tail block) ----
+
+    /// AETHERFONTFACENETSOURCE (SR1235): a 127.0.0.1 server, one thread per connection: `/missing.otf` is a 404, `/garbage.otf`
+    /// 2 KB that is no font, anything else SR1218's Loma.otf fixture; `/shared.otf` hits are counted. None where the font is
+    /// not installed.
+    fn fontface_net_server() -> Option<(u16, std::sync::Arc<std::sync::atomic::AtomicUsize>)> {
+        use std::io::{BufRead, Write};
+        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        let shared = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits = shared.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (otf, hits) = (otf.clone(), hits.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    if first.contains("/shared.otf") {
+                        hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    let body: Vec<u8> = if first.contains("/garbage.otf") { b"not a font, ".repeat(171) } else { otf };
+                    if first.contains("/missing.otf") {
+                        let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    } else {
+                        let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: font/otf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+                        let _ = c.write_all(&body);
+                    }
+                });
+            }
+        });
+        Some((port, shared))
+    }
+
+    /// AETHERFONTFACENETSOURCE (SR1235): a page at the server's origin, `L(x)` logging into `<html data-log>`, rendered once.
+    fn fontface_net_engine(port: u16, body: &str) -> crate::AetherEngine {
+        let base = format!("http://127.0.0.1:{port}/page");
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script></head><body style=\"margin:0\">{body}</body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&base, Vec::new());
+        e.load_html_styled(&base, &html, &[], true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERFONTFACENETSOURCE (SR1235): `new FontFace(f, "url(/f.otf)")` added and loaded by a page script reads "loading"
+    /// until the tick settles its fetch, then `load()` resolves with the face, "loaded"; `document.fonts.ready` resolves only
+    /// after it; a span in that family re-measures (the swap). Armed: before SR1235 the load ended `err:NetworkError` (no
+    /// bytes for a url no @font-face prefetched) and `ready` resolved at the first cascade.
+    #[test]
+    fn fontface_net_source_loads_after_frames() {
+        let Some((port, _)) = fontface_net_server() else { return };
+        let body = "<span id=\"t\" style=\"font: 40px KatNet, monospace\">abcdefgh</span><script>var f = new FontFace('KatNet', 'url(/f.otf)'); document.fonts.add(f); L(f.status); f.load().then(function (x) { L('ok:' + f.status + ':' + (x === f)); }, function (e) { L('err:' + e.name); }); L(f.status); document.fonts.ready.then(function () { L('ready:' + f.status); });</script>";
+        let mut e = fontface_net_engine(port, body);
+        e.js_engine.as_mut().unwrap().eval_string("window.w0 = document.getElementById('t').getBoundingClientRect().width; ''").unwrap();
+        assert_eq!(live_loop_log(&e), "unloaded,loading", "nothing settles before a tick");
+        let want = "unloaded,loading,ok:loaded:true,ready:loaded";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+        live_loop_frames(&mut e, "-", 3);
+        e.js_engine.as_mut().unwrap().eval_string("L('swap:' + (document.getElementById('t').getBoundingClientRect().width !== w0)); ''").unwrap();
+        assert_eq!(live_loop_log(&e), format!("{want},swap:true"), "the text re-measures in the loaded face");
+    }
+
+    /// AETHERFONTFACENETSOURCE (SR1235): a 404 and a body that is no font both reject `load()` with NetworkError (the spec's
+    /// one load-failure error), status "error".
+    #[test]
+    fn fontface_net_source_404_and_garbage_reject() {
+        let Some((port, _)) = fontface_net_server() else { return };
+        let mut e = fontface_net_engine(port, "");
+        e.js_engine.as_mut().unwrap().eval_string("var a = new FontFace('KatMiss', 'url(/missing.otf)'), b = new FontFace('KatBad', 'url(/garbage.otf)'), out = {}, n = 0; var done = function (k, v) { out[k] = v; if (++n === 2) { L(out.a + '+' + out.b + ':' + a.status + b.status); } }; a.load().then(function () { done('a', 'ok'); }, function (x) { done('a', x.name); }); b.load().then(function () { done('b', 'ok'); }, function (x) { done('b', x.name); }); ''").unwrap();
+        let want = "NetworkError+NetworkError:errorerror";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+    }
+
+    /// AETHERFONTFACENETSOURCE (SR1235): two FontFaces of one url while it is in flight share ONE request and both load; a
+    /// third after it settled loads from the byte store with no second request.
+    #[test]
+    fn fontface_net_source_one_request_per_url() {
+        let Some((port, hits)) = fontface_net_server() else { return };
+        let mut e = fontface_net_engine(port, "");
+        e.js_engine.as_mut().unwrap().eval_string("var s1 = new FontFace('KatS1', 'url(/shared.otf)'), s2 = new FontFace('KatS2', 'url(/shared.otf)'), k = 0; var one = function () { if (++k === 2) { L('both:' + s1.status + s2.status); } }; s1.load().then(one); s2.load().then(one); ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "both:loadedloaded", 500), "both:loadedloaded");
+        e.js_engine.as_mut().unwrap().eval_string("var s3 = new FontFace('KatS3', 'url(/shared.otf)'); s3.load().then(function () { L('third:' + s3.status); }); ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "both:loadedloaded,third:loaded", 50), "both:loadedloaded,third:loaded");
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "one request per url");
     }
 }
 

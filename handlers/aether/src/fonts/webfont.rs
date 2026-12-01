@@ -645,7 +645,7 @@ pub fn script_faces(op: &str, css: &[String]) -> usize {
             n
         }
         "reset" => {
-            SCRIPT_SHEETS.with(|s| s.borrow_mut().clear());
+            net_forget(); SCRIPT_SHEETS.with(|s| s.borrow_mut().clear()); // AETHERFONTFACENETSOURCE (SR1235): a new document forgets the last one's font fetches (a late result is discarded)
             let n = SCRIPT_N.with(|c| c.replace(0));
             if n > 0 {
                 FACES.with(|f| {
@@ -659,4 +659,97 @@ pub fn script_faces(op: &str, css: &[String]) -> usize {
         }
         _ => SCRIPT_N.with(|c| c.get()),
     }
+}
+
+// ---- AETHERFONTFACENETSOURCE (LEDGER SR1235): a script FontFace's http(s) source fetched off the engine thread on the sync roads' client, settled at the tick into the one byte store (named tail block) ----
+
+/// AETHERFONTFACENETSOURCE (SR1235): font urls script faces asked of the network, keyed by the asking engine thread (the
+/// image road's shape, `images::request_lazy`): true = in flight (one request per url), false = failed for this document.
+static NET_ASKED: Mutex<Option<HashMap<(std::thread::ThreadId, String), bool>>> = Mutex::new(None);
+/// AETHERFONTFACENETSOURCE (SR1235): settled fetches (thread, document epoch, url, body), drained by [`take_net_settled`].
+#[allow(clippy::type_complexity)]
+static NET_DONE: Mutex<Vec<(std::thread::ThreadId, u64, String, Result<Vec<u8>, String>)>> = Mutex::new(Vec::new());
+thread_local! {
+    /// AETHERFONTFACENETSOURCE (SR1235): this engine thread's document epoch ([`net_forget`] bumps it): a fetch the last
+    /// document started that settles later is discarded, never stored or woken into the new one.
+    static NET_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+/// AETHERFONTFACENETSOURCE (SR1235): the idle limit on each socket read / write, the whole-exchange deadline, the body cap
+/// (the loader's 10 MB): a slow, silent or oversized answer is a failure (NetworkError), never a truncated store.
+const NET_IDLE_S: u64 = 15;
+const NET_DEADLINE_S: u64 = 60;
+const NET_BODY_MAX: usize = 10 * 1024 * 1024;
+
+/// AETHERFONTFACENETSOURCE (SR1235): asks the network for the first http(s) source of the one composed rule `css` (the
+/// loader's own [`font_urls`]) that has not failed: 0 when it is stored (or there is none left), 1 while it is in flight.
+pub fn net_fetch(css: &str) -> usize {
+    let (me, epoch) = (std::thread::current().id(), NET_EPOCH.with(|e| e.get()));
+    for u in font_urls(css, &crate::images::page_base()) {
+        if reg().lock().is_ok_and(|r| r.bytes.contains_key(&u) || r.loaded.contains_key(&u)) { return 0; }
+        let mut asked = NET_ASKED.lock().unwrap();
+        let asked = asked.get_or_insert_with(Default::default);
+        match asked.get(&(me, u.clone())) { Some(true) => return 1, Some(false) => continue, None => {} }
+        let Some(url) = crate::security::subresource_url(&u, "font") else { asked.insert((me, u), false); continue };
+        asked.insert((me, u.clone()), true);
+        let key = u.clone();
+        let spawned = std::thread::Builder::new().name("aether-font-net".into()).spawn(move || {
+            use std::io::Read;
+            let body = (|| -> Result<Vec<u8>, String> {
+                let t0 = std::time::Instant::now();
+                let client = crate::net::blocking_client_builder().timeout(std::time::Duration::from_secs(NET_IDLE_S)).build().map_err(|e| e.to_string())?;
+                let mut resp = client.get(&url).header("Priority", crate::net::Priority::Font.header()).send().map_err(|e| e.to_string())?;
+                let status = resp.status().as_u16();
+                if !(200..300).contains(&status) { return Err(format!("HTTP {status}")); }
+                let (mut body, mut buf) = (Vec::new(), vec![0u8; 64 * 1024]);
+                loop {
+                    let n = resp.read(&mut buf).map_err(|e| e.to_string())?;
+                    if n == 0 { return Ok(body); }
+                    body.extend_from_slice(&buf[..n]);
+                    if body.len() > NET_BODY_MAX { return Err("body exceeds 10 MB".into()); }
+                    if t0.elapsed().as_secs() >= NET_DEADLINE_S { return Err(format!("no whole body in {NET_DEADLINE_S} s")); }
+                }
+            })();
+            NET_DONE.lock().unwrap().push((me, epoch, key, body));
+        });
+        if spawned.is_err() { NET_DONE.lock().unwrap().push((me, epoch, u, Err("no fetch thread".into()))); }
+        return 1;
+    }
+    0
+}
+
+/// AETHERFONTFACENETSOURCE (SR1235): this engine thread has a script font fetch in flight (`document.fonts.ready` waits).
+pub fn net_pending() -> bool {
+    let me = std::thread::current().id();
+    NET_ASKED.lock().unwrap().as_ref().is_some_and(|a| a.iter().any(|((t, _), f)| *t == me && *f))
+}
+
+/// AETHERFONTFACENETSOURCE (SR1235): the engine tick's drain: this thread's settled fetches of THIS document go into the one
+/// byte store ([`store_bytes`], read by `url_sfnt`) or are marked failed; the prelude's wake fn then re-probes each face.
+pub fn take_net_settled() {
+    let (me, epoch) = (std::thread::current().id(), NET_EPOCH.with(|e| e.get()));
+    let mine: Vec<_> = {
+        let mut d = NET_DONE.lock().unwrap();
+        let (m, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *d).into_iter().partition(|x| x.0 == me);
+        *d = rest;
+        m
+    };
+    let mut any = false;
+    for (_, _, url, body) in mine.into_iter().filter(|x| x.1 == epoch) {
+        any = true;
+        let ok = match body {
+            Ok(b) => { store_bytes(&url, b); true }
+            Err(e) => { crate::ledger::record_css(&format!("font-net-fetch-failed:{}: {e}", &url[..url.len().min(48)])); false }
+        };
+        if let Some(a) = NET_ASKED.lock().unwrap().as_mut() { if ok { a.remove(&(me, url)); } else { a.insert((me, url), false); } }
+    }
+    if any { crate::js::window::fontface_net_settled(net_pending()); }
+}
+
+/// AETHERFONTFACENETSOURCE (SR1235): a new document (the prelude's "reset"): this thread's asks, failures and unsettled
+/// results are dropped and the epoch moves, so a fetch still in flight is discarded when it lands.
+pub fn net_forget() {
+    let me = std::thread::current().id();
+    NET_EPOCH.with(|e| e.set(e.get() + 1));
+    if let Some(a) = NET_ASKED.lock().unwrap().as_mut() { a.retain(|(t, _), _| *t != me); }
+    NET_DONE.lock().unwrap().retain(|x| x.0 != me);
 }
