@@ -1986,9 +1986,9 @@ fn prepass<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, fonts: &F) -> P
             let mut st = st.clone();
             let wa = replaced_auto_width::<H>(tree, id, &st); // AETHERIMGAUTOWIDTHASPECT (SR1234): the block builder's 100% placeholder is an auto width too
             let ha = st.size.height == Dimension::auto();
-            if img_pin_style::<H>(tree, id, &mut st, (w, h, ratio)) { let _ = tree.taffy.set_style(id, st); } else if wa {
-                st.size.width = Dimension::length(w);
-                if ha {
+            if img_pin_style::<H>(tree, id, &mut st, (w, h, ratio)) { let _ = tree.taffy.set_style(id, st); } else if wa { let (pw, ph) = media_flex_pin::<H>(tree, id, &st, ha); // AETHERMEDIAFLEXCROSSSTRETCH (SR1248): a flex-stretched canvas / video / iframe leaves its stretched axis to taffy
+                st.size.width = if pw { Dimension::length(w) } else { Dimension::auto() };
+                if ph {
                     st.size.height = Dimension::length(h);
                 }
                 let _ = tree.taffy.set_style(id, st);
@@ -4358,7 +4358,7 @@ fn img_pin_style<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &mut Styl
     if st.size.height == Dimension::auto() && attr("height") && tree.paint_map.get(&id).and_then(|p| p.has_height) != Some(false) { // AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an author `height:auto` overrides the hint
         st.size.height = Dimension::length(h);
     }
-    if wa && ((attr("width") && tree.paint_map.get(&id).and_then(|p| p.has_width) != Some(false)) || (st.size.height == Dimension::auto() && !img_flex_stretched::<H>(tree, id, st))) { // AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an author `width:auto` overrides the hint; a stretched column-flex item keeps its auto width
+    if wa && ((attr("width") && tree.paint_map.get(&id).and_then(|p| p.has_width) != Some(false)) || (st.size.height == Dimension::auto() && replaced_flex_stretched::<H>(tree, id, st).is_none())) { // AETHERIMGATTRHINTHEIGHTAUTO (SR1239): an author `width:auto` overrides the hint; a stretched column-flex item keeps its auto width
         st.size.width = Dimension::length(w);
     } else if wa && st.aspect_ratio.is_none() {
         st.size.width = Dimension::auto();
@@ -4369,17 +4369,41 @@ fn img_pin_style<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &mut Styl
 
 // ---- AETHERIMGATTRHINTHEIGHTAUTO (LEDGER SR1239): a stretched column-flex img keeps its auto width (named tail block) ----
 
-/// AETHERIMGATTRHINTHEIGHTAUTO (SR1239): `id` is an item of a real (author) column flex container that stretches it on the
-/// cross axis: align-self (else the container's align-items) `stretch` or `normal` (css-align-3 §6.1) and neither inline
-/// margin auto (css-flexbox-1 §9.4 step 11). [`img_pin_style`] then leaves its width auto, so taffy hands the measure the
-/// stretched width and the media arm derives the height from the ratio (§9.8, §9.2 step 3B).
-fn img_flex_stretched<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &Style) -> bool {
-    let Some(parent) = tree.taffy.parent(id) else { return false };
-    let Ok(ps) = tree.taffy.style(parent) else { return false };
+/// AETHERIMGATTRHINTHEIGHTAUTO (SR1239), generalised by AETHERMEDIAFLEXCROSSSTRETCH (SR1248): the axis on which a real (author)
+/// flex container stretches its replaced item `id`: align-self (else the container's align-items) `stretch` or `normal`
+/// (css-align-3 §6.1) and neither cross margin auto (css-flexbox-1 §9.4 step 11); Horizontal in a column container, Vertical
+/// in a single-line row container with a definite (length) height. [`img_pin_style`] and the media pin ([`media_flex_pin`])
+/// then leave that axis auto, so taffy hands the measure the stretched size and the media arm derives the other side from the
+/// ratio (§9.8, §9.2 step 3B).
+fn replaced_flex_stretched<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &Style) -> Option<taffy::geometry::AbsoluteAxis> {
+    let parent = tree.taffy.parent(id)?;
+    let ps = tree.taffy.style(parent).ok()?;
     let align = st.align_self.unwrap_or(ps.align_items);
-    tree.paint_map.get(&parent).and_then(|p| p.flex_container) == Some(true)
-        && matches!(ps.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse)
+    let col = matches!(ps.flex_direction, FlexDirection::Column | FlexDirection::ColumnReverse);
+    let (m0, m1) = if col { (st.margin.left, st.margin.right) } else { (st.margin.top, st.margin.bottom) };
+    (tree.paint_map.get(&parent).and_then(|p| p.flex_container) == Some(true)
+        && (col || (ps.flex_wrap == taffy::style::FlexWrap::NoWrap && ps.size.height.into_raw().tag() == taffy::style::CompactLength::LENGTH_TAG))
         && (align == taffy::style::AlignItems::STRETCH || align == taffy::style::AlignItems::NORMAL)
-        && st.margin.left != LengthPercentageAuto::auto()
-        && st.margin.right != LengthPercentageAuto::auto()
+        && m0 != LengthPercentageAuto::auto()
+        && m1 != LengthPercentageAuto::auto())
+    .then_some(if col { taffy::geometry::AbsoluteAxis::Horizontal } else { taffy::geometry::AbsoluteAxis::Vertical })
+}
+
+// ---- AETHERMEDIAFLEXCROSSSTRETCH (LEDGER SR1248): a flex-stretched canvas / video / iframe leaves its stretched axis to taffy (named tail block) ----
+
+/// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): which sides the media pin fixes, (width, height), for a non-img replaced box with an
+/// auto width: `(true, ha)` as before unless [`replaced_flex_stretched`] names an axis for a canvas, video or iframe with no
+/// presentational width / height attribute on that axis (a canvas's attributes are its bitmap size, never a hint, HTML
+/// §4.12.5): then that axis stays auto; canvas and video leave the other side to the media arm's ratio, an iframe (no natural
+/// ratio, css-sizing-4 §5) and an attribute hint on the other side keep it (css-flexbox-1 §9.4 step 11).
+fn media_flex_pin<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &Style, ha: bool) -> (bool, bool) {
+    let Some(node) = tree.node_map.get(&id) else { return (true, ha) };
+    let tag = node.tag();
+    let (kind, iframe) = (matches!(tag.as_deref(), Some("canvas" | "video" | "iframe")), tag.as_deref() == Some("iframe"));
+    let hint = |n: &str| tag.as_deref() != Some("canvas") && node.attr(n).and_then(|v| v.trim().parse::<f32>().ok()).is_some();
+    match replaced_flex_stretched::<H>(tree, id, st) {
+        Some(taffy::geometry::AbsoluteAxis::Horizontal) if kind && !hint("width") => (false, ha && (iframe || hint("height"))),
+        Some(taffy::geometry::AbsoluteAxis::Vertical) if kind && ha && !hint("height") => (iframe || hint("width"), false),
+        _ => (true, ha),
+    }
 }
