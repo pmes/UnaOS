@@ -14908,7 +14908,7 @@ impl Face {
 // `add_doc_sequence`). A refusal leaves the reel lost and rides `last_error` as `<undo|redo>: <reel>: <why>`; the undo
 // stands either way. While an export or a background job holds the sources nothing reopens then (named); the follow is kept (`seq_owed`) and runs when the export ends or at the next acting input (SR9936).
 impl Face {
-    /// STRIASEQRELINKUNDO (SR9196): the `undo` / `redo` words (taken as `Some(true)`); `None` for any other word.
+    /// STRIASEQRELINKUNDO (SR9196): the `undo` / `redo` words (taken as `Some(true)`); `None` for any other word. Unreached for a bare `undo` / `redo` since fold3 r6: `undo_count_word`, earlier on `Face::verb`'s line, takes them and calls `seq_follow` itself.
     fn sequndo_verb(&mut self, v: &str) -> Option<bool> {
         if v != "undo" && v != "redo" {
             return None;
@@ -16407,7 +16407,7 @@ impl Face {
 // NLE-UNDO-STATUS. A bare `undo` / `redo` (button, typed word or key) whose stack is empty is refused by name on the
 // message row (`undo: nothing to undo` / `redo: nothing to redo`, SR934's text) and nothing moves; otherwise it runs
 // timeline_core's ONE dispatch and the face note reads `<word>: <n> back, <m> forward` (the two stacks' depths after the
-// step). `undo <n>` / `redo <n>` are not taken here.
+// step). `undo <n>` / `redo <n>` are not taken here. A bare `undo` / `redo` that stepped then runs SR9196's `seq_follow` (fold3 r6).
 
 impl Face {
     /// STRIAUNDOCOUNT: a bare undo / redo word, refused by name on an empty stack, else its depths on the note; `None`
@@ -16422,12 +16422,14 @@ impl Face {
             self.last_error = Some(format!("{word}: nothing to {}", &word[..4])); // STRIAUNDOALL (SR9330): the stack's name (`undo-all: nothing to undo`)
             return Some(true);
         }
+        let before = self.state.timeline.sources.clone(); // fold3 r6 (SR9311 x SR9196): the reels before the swap, for SR9196's follow
         if let Some(Err(e)) = self.state.verb(word) {
             self.last_error = Some(format!("{word}: {e}"));
             return Some(true);
         }
         self.last_error = None;
         self.note = Some(format!("{word}: {}", self.depths_text())); // STRIAUNDOSTATUSJUMP (SR9934): the depth words from ONE fn (file tail)
+        if word == "undo" || word == "redo" { self.seq_follow(&before, word); } // fold3 r6 (SR9311 x SR9196): STRIASEQRELINKUNDO's follow after the one step; its refusal rides `last_error`, the note keeps the depths
         Some(true)
     }
 }
