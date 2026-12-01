@@ -13511,3 +13511,34 @@ fn striasourceusedrate_rated_and_reversed_ranges() {
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     println!("striasourceusedrate: 2x 0..20 -> 2 clips, reversed 30..40 -> 2 clips, 0.5x 20..30 -> alone");
 }
+// ---- STRIAUNDOHISTTRACKGAINUNITY (LEDGER SR10157): the unity channel form names its amount and its track (named tail block) ----
+
+/// `track-gain <ch>` reads the bare word's name (`track-gain 0.0`), then the channel's track label, through SR10099's one
+/// guard arm; a channel naming no track, a lowercase channel, a number or a valued form stays the bare word. Written, not
+/// run; the history line hand-worked.
+#[test]
+fn striaundohisttrackgainunity_unity_names_track() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    let names = [
+        ("track-gain A1", "track-gain 0.0 A1"),
+        ("track-gain A", "track-gain 0.0 A1"),
+        ("track-gain V", "track-gain 0.0 V1"),
+        ("track-gain A2", "track-gain A2"),
+        ("track-gain a1", "track-gain a1"),
+        ("track-gain -3", "track-gain -3"),
+        ("track-gain A1 -3", "track-gain A1 -3"),
+        ("track-gain", "track-gain 0.0"),
+        ("track-gain- A1", "track-gain step -1.0 dB A1"),
+    ];
+    for (v, want) in names {
+        assert_eq!(st.entry_word(v).as_deref(), Some(want), "{v}");
+    }
+    assert!("track-gain 0.0 A9".len() <= WORD_MAX, "the name reads whole");
+    assert_eq!(st.verb("track-gain- A1"), Some(Ok(())));
+    assert_eq!(st.verb("track-gain A1"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[1].gain_cdb, st.timeline.tracks[0].gain_cdb, st.undo_depth()), (0, 0, 2));
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 track-gain 0.0 A1 | 1 track-gain step -1.0 dB A1");
+}

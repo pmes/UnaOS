@@ -35237,3 +35237,20 @@ fn striatcntsc24new_from_media_ntsc() {
     assert_eq!(plain.tb, timeline_core::Timebase { num: 1, den: 25 }, "an exact 24 fps reel keeps 1/25");
     println!("striatcntsc24new: 23.976 reel at fps 25 -> 1001/24000, clip 0..24, * UNA NTSC, reads back; 24 fps reel -> 1/25");
 }
+// ---- STRIAUNDOHISTTRACKGAINUNITY (LEDGER SR10157): the unity channel form names its amount and its track in the history (named tail block) ----
+
+/// With V1's clip selected the face's `track-gain- A1` then `track-gain A1` arm their names through the one name store:
+/// the history line reads `track-gain 0.0 A1` for the unity step, not the bare word. Written, not run; hand-worked.
+#[test]
+fn striaundohisttrackgainunity_face_history() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("track-gain- A1"));
+    assert!(face.verb("track-gain A1"));
+    assert_eq!(face.state.undo_depth(), 2, "two steps");
+    assert!(face.verb("history"));
+    let line = face.note.take();
+    assert_eq!(line.as_deref(), Some("history: 2 track-gain 0.0 A1 | 1 track-gain step -1.0 dB A1"));
+    println!("striaundohisttrackgainunity: {line:?}");
+}
