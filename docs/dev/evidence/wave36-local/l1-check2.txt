@@ -1,0 +1,129 @@
+L1-CHECK2 (LEDGER SR10078) — one whole `./arroyo check` on the seat line seat-l1-stria at 85691471a
+===================================================================================================
+
+What ran (local seat, branch exec-l1-check2 = 85691471a, a fresh worktree; tree clean before and after):
+
+  cd unaos && ./arroyo check            start 2026-12-01T09:29:11Z, end 2026-12-01T10:48:07Z, rc=1
+                                        (93814 lines, ran to its final line; nothing hand-built first)
+  then, each alone, after the check had ended (from the worktree root):
+  unaos/scripts/test-roots.sh "$PWD"    rc=1   (GATE-TESTROOTS)
+  unaos/scripts/fc2-check.sh            rc=1   (GATE-FC2)
+  unaos/scripts/lba32-check.sh          rc=1   (GATE-LBA32)
+  bash unaos/scripts/ledger-check.sh    rc=1   (GATE-LEDGER, GATE-BRANCH)
+
+No QEMU run, no metal, no merge, no code edit (no kernel leg was red, so the ladder_arm /
+ladder_register exception did not apply).
+
+
+1. Final line and rc
+--------------------
+
+  ❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+  check rc=1
+
+The final line names only the class arroyo returns on first. In `check` the gates step
+(arroyo:9628-9631) returns before GATE-TESTROOTS (:9657), GATE-FC2 (:9677), GATE-LBA32 (:9701),
+the userspace/kernel rc tests (:9708-9715) and GATE-LEDGER (:9726); the log ends at the gates
+line, so those four gates did not run inside the check. The red in-check gates GATE-HOSTTESTS,
+GATE-FAMILY and GATE-ROOTS set flags that are only tested after GATE-LEDGER, so they are red in
+the log but are not what the final line names.
+
+
+2. Kernel cfg legs — 98 listed, 98 rc=0, 0 red
+-----------------------------------------------
+
+`⚡ Syntax Check: kernel cfg-gated coverage (98 legs)...`; 98 leg lines `· <leg> (slot N) ... rc=0`.
+Printed in this order, each once:
+  ✅ knob→leg coverage OK
+  ✅ knob→builder wiring OK
+  ✅ knob-parity OK
+  ✅ window-parity: USER_WINDOW_BYTES=67108864 (una-abi = kernel-derived = arroyo = builder)
+  ✅ kernel cfg coverage OK (98 legs)
+No leg names `ladder_arm` or `ladder_register` in an error: the GATE-FAMILY rename merged at
+3e38f3db3 compiles on all 98 legs.
+
+
+3. Other compile legs — all green
+---------------------------------
+
+  EL0 user blob    built by the check itself ("target/user_blob.bin absent — building it once"), 51 bytes, OK
+  x86_64 OK, aarch64 OK, bootloader OK (both UEFI targets + feature leg)
+  userspace x86_64 OK (15 crates), userspace aarch64 OK (11 crates)
+  builder (host) OK, user-linux-hello (host) OK
+  user-abiprobe: its USER_CHECK_MATRIX row (arroyo:6409) ran INSIDE the whole check, in the
+  userspace x86_64 step: `✅ user-abiprobe (x86_64)`, cargo check finished in 8.28 s. It is
+  the 15th x86_64 crate (the 34e79c7e5 run had 14).
+
+
+4. Gates
+--------
+
+  GATE-HOSTTESTS   RED: "❌ a root-workspace host test suite FAILED".
+                   audio_track: `test result: FAILED. 3 passed; 2 failed` — both
+                   flac_in_mp4_and_matroska_is_exact and mp3_in_mp4_with_the_lame_edit_equals_the_file_decode
+                   panicked at libs/gneiss_pal/tests/audio_track.rs:65:13: "sfx.flac: download from
+                   https://raw.githubusercontent.com/chromium/chromium/main/media/test/data/sfx.flac failed,
+                   curl exit Some(22)" (same for sfx.mp3); curl printed "The requested URL returned error: 429".
+                   The host had network; the server answered HTTP 429 (rate limit). The fresh worktree had
+                   no cached vectors. Per SR10074 only curl exit 6/7 skip, so exit 22 fails, as designed.
+                   Side effect, read from the log: the root-workspace `cargo test` has no --no-fail-fast,
+                   so after gneiss_pal failed no test binary of helm, ibus, lux, matrix, midden, pca9685,
+                   principia, pulse, quartzite, tabula, unafs, vein or vertex ran (test binaries that ran:
+                   aule, bandy, comscan, edit_core, elessar, euclase, foreman, gneiss_pal). Kernel workspace
+                   (net, rast, una-abi) green; mbench self-test 55/55 green.
+  GATE-FAMILY      RED, three rows: +current (current pi_current), +release (pi_release release),
+                   +sample (sample sample_x86). `ladder_arm` is gone from the diff.
+  GATE-ROOTS       RED, names one binary: crates/user-linux-rust (NAMED BY NO LEG).
+                   crates/user-abiprobe is now named (check_user_arch).
+  VERBALIAS        green: dispatcher=15241 groups=9 guards=2 violations=0 -> PASS
+  others in check  green: shell syntax, braces, midden_core, foreman agreement, append position,
+                   fixture reachability, spec roots.
+  GATES: 25 run 23 green -> FAIL
+                   status rc=1: three capture logs NOT PINNED,
+                     docs/dev/evidence/rmbp-0915/flight39/f39-boot1.log (and f39-boot2.log, f39-boot3.log)
+                   deps rc=1: "deps-audit --check (policy any): 90 crates, 24 failing" (first: anyhow
+                     lock 1.0.104 < 1.0.105 in 17 crates)
+                   the other 23 rc=0.
+  Not run by the check (return at gates, read from arroyo:9628-9631 and the log's last line):
+                   GATE-TESTROOTS, GATE-FC2, GATE-LBA32, GATE-LEDGER. Run alone below.
+
+
+5. Against the 34e79c7e5 run (l1-recheck.txt)
+---------------------------------------------
+
+  red -> green   all 11 cfg legs (arm-desk-noel0, arm-tegra-supstate-el0-desk, arm-virt-apps-min,
+                 arm-virt-apps-nosd, x86-all-nowitness, x86-mix-2, x86-mix-3, x86-mix-4, x86-mix-6,
+                 x86-mix-8, x86-mix-9); the knob→leg / builder / knob-parity / window-parity steps
+                 now run and print OK; VERBALIAS; GATE-ROOTS no longer names user-abiprobe;
+                 GATE-FAMILY no longer lists ladder_arm.
+  still red      status, deps (host gates); GATE-FAMILY (current, release, sample); GATE-ROOTS
+                 (user-linux-rust); GATE-HOSTTESTS on audio_track.
+  newly red      none as a new class. GATE-HOSTTESTS' audio_track red has a new cause: then the shared
+                 temp-file race (one test failed with the other vector's sha256); now both vector
+                 downloads failed with curl exit 22 (HTTP 429) on an empty cache, and the test fails
+                 instead of skipping. The file is changed by `git log --oneline 34e79c7e5..HEAD --
+                 libs/gneiss_pal/tests/audio_track.rs`: 7ab1ccdd7 and 19ebdb2f3 (SR10074). Whether this
+                 host gate should depend on a third-party server's rate limit is a question for SR10074.
+
+
+6. Gates the check never reaches, each run alone
+------------------------------------------------
+
+  GATE-TESTROOTS   rc=1: census suites=464 gated=84 declared=0 registered=10 orphan=370; first named
+                   orphan aether-shell::unit.
+  GATE-FC2         rc=1: declarations=370 findings=10 registered=2; first finding lib.rs:344
+                   `pub mod aether` declared wider than every path that reaches it.
+  GATE-LBA32       rc=1: 5 findings, first drivers/nvme.rs:317 io_cmd() `let nlb = (bytes >> c.lba_shift) as u32;`
+                   (also nvme.rs:328, :329, and two on drivers/xhci/mod.rs:300 inside a folded const line).
+  ledger-check.sh  rc=1 (strict=off: HEAD not in main): GATE-LEDGER RED 1378 findings across 5 files,
+                   2341 rows (same count as at 34e79c7e5); GATE-BRANCH RED 3148 findings
+                   (refs=2391 reached=569 unreached=1822 registered=297 owed=19; 2951 at 34e79c7e5, the
+                   new findings are executor refs created since); FIRMWARE PASS.
+
+
+Not run: any QEMU leg (`test`, `test-arm`, `kernel8-test`, `twoboot`), `foldleg`, any esp image,
+the tegra-polarity check, the strict check, blueprint-check alone (its gate row ran inside
+`./arroyo gates`, rc=0), a second audio_track run with the vectors cached, and the 13 root-workspace
+host suites that cargo skipped after the gneiss_pal failure.
+Logs (scratch, not in git): exec/scratch/l1-check2/check.log, check-plain.log, testroots.log,
+fc2.log, lba32.log, ledger.log.
