@@ -21032,6 +21032,114 @@ hello!</pre>
         assert_eq!(crate::css::tree_order_fallbacks(), 0);
     }
 
+    // ---- AETHERSHEETTREEORDER (LEDGER SR1247): one author-sheet list in document tree order (named tail block) ----
+
+    /// AETHERSHEETTREEORDER (SR1247): `#id`'s getComputedStyle backgroundColor.
+    fn sto_cs(e: &mut crate::AetherEngine, id: &str) -> String {
+        js_page_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).backgroundColor"))
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): `#t` and `#u`'s painted pixels.
+    fn sto_px(e: &crate::AetherEngine) -> ((u8, u8, u8), (u8, u8, u8)) {
+        (imgalt_px(e, 5, 5), imgalt_px(e, 5, 45))
+    }
+
+    const STO_BLUE: (u8, u8, u8) = (0, 0, 255);
+
+    /// AETHERSHEETTREEORDER (SR1247): style (`#t` red) / link (green) / style (`#u` blue): the link beats the first style, the second
+    /// style beats the link (armed: every style sheet preceded the link, `#u` green).
+    #[test]
+    fn sheet_tree_order_style_link_style() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<style>#t { background-color: rgb(255, 0, 0) }</style><link rel=\"stylesheet\" href=\"/green.css\"><style>#u { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE));
+        assert_eq!((sto_cs(&mut e, "t"), sto_cs(&mut e, "u")), ("rgb(0, 128, 0)".to_string(), "rgb(0, 0, 255)".to_string()), "getComputedStyle reads the same order");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): a script-inserted link between two styles takes its tree place (armed: `#u` green).
+    #[test]
+    fn sheet_tree_order_script_link_between_styles() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "<style>#t { background-color: rgb(255, 0, 0) }</style><style id=\"s2\">#u { background-color: rgb(0, 0, 255) }</style>", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.insertBefore(mk('/green.css', 'a'), document.getElementById('s2'))"));
+        assert_eq!(live_loop_frames(&mut e, "a", 500), "a");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE));
+        assert_eq!(sto_cs(&mut e, "u"), "rgb(0, 0, 255)");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): a DOM move that swaps a style and a link re-cascades in the new order, both ways (armed: the
+    /// link won throughout).
+    #[test]
+    fn sheet_tree_order_dom_move_recascades() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<link id=\"k\" rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), STO_BLUE);
+        sis_eval(&mut e, "document.head.insertBefore(document.getElementById('s'), document.getElementById('k'))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (PLL_GREEN, "rgb(0, 128, 0)".to_string()), "the style moved before the link");
+        sis_eval(&mut e, "document.head.appendChild(document.getElementById('s'))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (STO_BLUE, "rgb(0, 0, 255)".to_string()), "moved back after it");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): the stale window: a style's text rewritten (same length, then another length) and read by
+    /// getComputedStyle in the same task (the collector re-records), then frames: paint and getComputedStyle keep tree order, with no
+    /// fallback to the appended order.
+    #[test]
+    fn sheet_tree_order_style_rewrite_same_task() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
+        live_loop_frames(&mut e, "-", 3);
+        for (text, want, px) in [("#t { background-color: rgb(0, 0, 254) }", "rgb(0, 0, 254)", (0, 0, 254)), ("#t { background-color: rgb(10, 20, 200) } #x { color: red }", "rgb(10, 20, 200)", (10, 20, 200))] {
+            let same = js_page_eval(&mut e, &format!("document.getElementById('s').textContent = '{text}'; getComputedStyle(document.getElementById('t')).backgroundColor"));
+            assert_eq!(same, want, "getComputedStyle in the same task");
+            live_loop_frames(&mut e, "-", 3);
+            assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (px, want.to_string()), "after the frame");
+        }
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): `sheet.disabled` on a style between two links (SR1243's overlay drops it inside the collector):
+    /// the recorded ids are the final list's, so the links keep their order; re-enabled, the style is back in its place.
+    #[test]
+    fn sheet_tree_order_disabled_style_between_links() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) } #u { background-color: rgb(255, 0, 0) }</style><link rel=\"stylesheet\" href=\"/blue.css\">", &[("/green.css", Some(SIS_GREEN)), ("/blue.css", Some(PLL_BLUE_U))]);
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (STO_BLUE, STO_BLUE), "the style beats the first link, the second link beats the style");
+        sis_eval(&mut e, "document.getElementById('s').sheet.disabled = true");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE), "disabled: the links keep their order");
+        assert_eq!(sto_cs(&mut e, "u"), "rgb(0, 0, 255)");
+        sis_eval(&mut e, "document.getElementById('s').sheet.disabled = false");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(sto_px(&e), (STO_BLUE, STO_BLUE), "re-enabled in its place");
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
+    /// AETHERSHEETTREEORDER (SR1247): the composed list every reader shares: a positional sheet (no element) stays right after the
+    /// last style-element sheet; a page whose styles all precede its links composes as before ([styles, positional, links]).
+    #[test]
+    fn sheet_tree_order_composed_list() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let (a, b, x) = ("#t { background-color: rgb(255, 0, 0) }", "#u { background-color: rgb(0, 0, 255) }", "#v { color: rgb(1, 2, 3) }");
+        let mut e = script_inserted_stylesheet_engine(port, &format!("<style>{a}</style><style id=\"s2\">{b}</style>"), &[x.to_string()]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; window.k = mk('/green.css', 'a'); document.head.insertBefore(k, document.getElementById('s2'))"));
+        assert_eq!(live_loop_frames(&mut e, "a", 500), "a");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(crate::css::with_page_links(e.document.as_ref(), &e.stylesheets).to_vec(), vec![a, SIS_GREEN, b, x]);
+        sis_eval(&mut e, "document.head.appendChild(k)");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(crate::css::with_page_links(e.document.as_ref(), &e.stylesheets).to_vec(), vec![a, b, x, SIS_GREEN]);
+        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    }
+
     // ---- AETHERTRANSITIONDISPLAYNONERUN (LEDGER SR1245): no transition on a hidden or just-shown element, and `transitionrun` (named tail block) ----
 
     /// AETHERTRANSITIONDISPLAYNONERUN (SR1245): a live-loop page logging `run|start|end|cancel:<property>` for the four transition
@@ -21333,114 +21441,515 @@ hello!</pre>
         assert!(stylesheet_import_wait(&mut e, 500, |_| crate::fonts::webfont::faces_json().contains("KatImp")), "the imported face registers");
     }
 
-    // ---- AETHERSHEETTREEORDER (LEDGER SR1247): one author-sheet list in document tree order (named tail block) ----
+    // ---- AETHERIMGENVIRONMENTCHANGE (LEDGER SR1246): a zoom or resize after load re-selects through the image road (named tail block) ----
 
-    /// AETHERSHEETTREEORDER (SR1247): `#id`'s getComputedStyle backgroundColor.
-    fn sto_cs(e: &mut crate::AetherEngine, id: &str) -> String {
-        js_page_eval(e, &format!("getComputedStyle(document.getElementById('{id}')).backgroundColor"))
+    type ImgEnvHits = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): a local server: each `(path, w, h, rgb)` is a PNG of that size and colour, any other
+    /// path a 404; answers the port and the hit count per path.
+    fn img_env_server(files: &[(&str, u32, u32, [u8; 3])]) -> (u16, ImgEnvHits) {
+        use std::io::{BufRead, Write};
+        let files: std::collections::HashMap<String, Vec<u8>> = files
+            .iter()
+            .map(|(p, w, h, c)| {
+                let mut out = std::io::Cursor::new(Vec::new());
+                image::RgbaImage::from_pixel(*w, *h, image::Rgba([c[0], c[1], c[2], 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+                (p.to_string(), out.into_inner())
+            })
+            .collect();
+        let files = std::sync::Arc::new(files);
+        let hits: ImgEnvHits = Default::default();
+        let counted = hits.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (files, counted) = (files.clone(), counted.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut first = String::new();
+                    let _ = rd.read_line(&mut first);
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+                    *counted.lock().unwrap().entry(path.clone()).or_insert(0) += 1;
+                    match files.get(&path) {
+                        Some(b) => {
+                            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
+                            let _ = c.write_all(b);
+                        }
+                        None => {
+                            let _ = c.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                        }
+                    }
+                });
+            }
+        });
+        (port, hits)
     }
 
-    /// AETHERSHEETTREEORDER (SR1247): `#t` and `#u`'s painted pixels.
-    fn sto_px(e: &crate::AetherEngine) -> ((u8, u8, u8), (u8, u8, u8)) {
-        (imgalt_px(e, 5, 5), imgalt_px(e, 5, 45))
+    fn img_env_hits(hits: &ImgEnvHits, path: &str) -> usize {
+        hits.lock().unwrap().get(path).copied().unwrap_or(0)
     }
 
-    const STO_BLUE: (u8, u8, u8) = (0, 0, 255);
-
-    /// AETHERSHEETTREEORDER (SR1247): style (`#t` red) / link (green) / style (`#u` blue): the link beats the first style, the second
-    /// style beats the link (armed: every style sheet preceded the link, `#u` green).
-    #[test]
-    fn sheet_tree_order_style_link_style() {
-        let (port, _) = script_inserted_stylesheet_server();
-        let mut e = parser_link_live_engine(port, "<style>#t { background-color: rgb(255, 0, 0) }</style><link rel=\"stylesheet\" href=\"/green.css\"><style>#u { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
-        live_loop_frames(&mut e, "-", 3);
-        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE));
-        assert_eq!((sto_cs(&mut e, "t"), sto_cs(&mut e, "u")), ("rgb(0, 128, 0)".to_string(), "rgb(0, 0, 255)".to_string()), "getComputedStyle reads the same order");
-        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): `body` served from `port` on an 800x600 device at zoom `zoom` (set before the load);
+    /// every img logs `id:<currentSrc file>` on `load` and `id:error` on `error`.
+    fn img_env_engine(port: u16, zoom: u32, body: &str) -> crate::AetherEngine {
+        let mut e = crate::AetherEngine::new();
+        e.set_device_size(800, 600);
+        e.set_zoom_pct(zoom);
+        img_env_load(&mut e, port, body);
+        e
     }
 
-    /// AETHERSHEETTREEORDER (SR1247): a script-inserted link between two styles takes its tree place (armed: `#u` green).
-    #[test]
-    fn sheet_tree_order_script_link_between_styles() {
-        let (port, _) = script_inserted_stylesheet_server();
-        let mut e = script_inserted_stylesheet_engine(port, "<style>#t { background-color: rgb(255, 0, 0) }</style><style id=\"s2\">#u { background-color: rgb(0, 0, 255) }</style>", &[]);
-        sis_eval(&mut e, &format!("{SIS_LINK}; document.head.insertBefore(mk('/green.css', 'a'), document.getElementById('s2'))"));
-        assert_eq!(live_loop_frames(&mut e, "a", 500), "a");
-        live_loop_frames(&mut e, "-", 3);
-        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE));
-        assert_eq!(sto_cs(&mut e, "u"), "rgb(0, 0, 255)");
-        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    fn img_env_load(e: &mut crate::AetherEngine, port: u16, body: &str) {
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script></head><body style=\"margin:0\">{body}<script>document.querySelectorAll('img').forEach(function (i) {{ i.addEventListener('load', function () {{ L(i.id + ':' + i.currentSrc.split('/').pop()); }}); i.addEventListener('error', function () {{ L(i.id + ':error'); }}); }});</script></body></html>");
+        let url = format!("http://127.0.0.1:{port}/page");
+        crate::images::set_page(&url, Vec::new());
+        e.load_html_styled(&url, &html, &[], true);
+        e.render_frame();
     }
 
-    /// AETHERSHEETTREEORDER (SR1247): a DOM move that swaps a style and a link re-cascades in the new order, both ways (armed: the
-    /// link won throughout).
-    #[test]
-    fn sheet_tree_order_dom_move_recascades() {
-        let (port, _) = script_inserted_stylesheet_server();
-        let mut e = parser_link_live_engine(port, "<link id=\"k\" rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
-        live_loop_frames(&mut e, "-", 3);
-        assert_eq!(imgalt_px(&e, 5, 5), STO_BLUE);
-        sis_eval(&mut e, "document.head.insertBefore(document.getElementById('s'), document.getElementById('k'))");
-        live_loop_frames(&mut e, "-", 3);
-        assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (PLL_GREEN, "rgb(0, 128, 0)".to_string()), "the style moved before the link");
-        sis_eval(&mut e, "document.head.appendChild(document.getElementById('s'))");
-        live_loop_frames(&mut e, "-", 3);
-        assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (STO_BLUE, "rgb(0, 0, 255)".to_string()), "moved back after it");
-        assert_eq!(crate::css::tree_order_fallbacks(), 0);
-    }
-
-    /// AETHERSHEETTREEORDER (SR1247): the stale window: a style's text rewritten (same length, then another length) and read by
-    /// getComputedStyle in the same task (the collector re-records), then frames: paint and getComputedStyle keep tree order, with no
-    /// fallback to the appended order.
-    #[test]
-    fn sheet_tree_order_style_rewrite_same_task() {
-        let (port, _) = script_inserted_stylesheet_server();
-        let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) }</style>", &[("/green.css", Some(SIS_GREEN))]);
-        live_loop_frames(&mut e, "-", 3);
-        for (text, want, px) in [("#t { background-color: rgb(0, 0, 254) }", "rgb(0, 0, 254)", (0, 0, 254)), ("#t { background-color: rgb(10, 20, 200) } #x { color: red }", "rgb(10, 20, 200)", (10, 20, 200))] {
-            let same = js_page_eval(&mut e, &format!("document.getElementById('s').textContent = '{text}'; getComputedStyle(document.getElementById('t')).backgroundColor"));
-            assert_eq!(same, want, "getComputedStyle in the same task");
-            live_loop_frames(&mut e, "-", 3);
-            assert_eq!((imgalt_px(&e, 5, 5), sto_cs(&mut e, "t")), (px, want.to_string()), "after the frame");
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): shell frames (`tick` + `render_frame`, 4 ms apart), `each` after every frame, until
+    /// the log reads `want` or `max` frames; answers the log.
+    fn img_env_frames(e: &mut crate::AetherEngine, want: &str, max: usize, mut each: impl FnMut(&crate::AetherEngine)) -> String {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            each(e);
+            if live_loop_log(e) == want {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
         }
-        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+        live_loop_log(e)
     }
 
-    /// AETHERSHEETTREEORDER (SR1247): `sheet.disabled` on a style between two links (SR1243's overlay drops it inside the collector):
-    /// the recorded ids are the final list's, so the links keep their order; re-enabled, the style is back in its place.
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): the painted rgb at CSS (`x`, `y`).
+    fn img_env_px(e: &crate::AetherEngine, x: usize, y: usize) -> (u8, u8, u8) {
+        let i = (y * e.width as usize + x) * 4;
+        (e.surface()[i + 2], e.surface()[i + 1], e.surface()[i])
+    }
+
+    fn img_env_eval(e: &mut crate::AetherEngine, js: &str) -> String {
+        e.js_engine.as_mut().unwrap().eval_string(js).unwrap().to_string()
+    }
+
+    const IMG_ENV_RED: (u8, u8, u8) = (255, 0, 0);
+    const IMG_ENV_GREEN: (u8, u8, u8) = (0, 255, 0);
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): zoom 100 -> 200 on `a 1x (40x20 red), b 2x (80x40 green)`: b is fetched once, every
+    /// frame paints a or b (never the background or a broken box), then currentSrc is b, the box stays 40x20 CSS px, one
+    /// `load` follows the swap and the upgrade record is gone (armed on the SR1242 tree: /b.png never asked, currentSrc a).
     #[test]
-    fn sheet_tree_order_disabled_style_between_links() {
-        let (port, _) = script_inserted_stylesheet_server();
-        let mut e = parser_link_live_engine(port, "<link rel=\"stylesheet\" href=\"/green.css\"><style id=\"s\">#t { background-color: rgb(0, 0, 255) } #u { background-color: rgb(255, 0, 0) }</style><link rel=\"stylesheet\" href=\"/blue.css\">", &[("/green.css", Some(SIS_GREEN)), ("/blue.css", Some(PLL_BLUE_U))]);
-        live_loop_frames(&mut e, "-", 3);
-        assert_eq!(sto_px(&e), (STO_BLUE, STO_BLUE), "the style beats the first link, the second link beats the style");
-        sis_eval(&mut e, "document.getElementById('s').sheet.disabled = true");
-        live_loop_frames(&mut e, "-", 3);
-        assert_eq!(sto_px(&e), (PLL_GREEN, STO_BLUE), "disabled: the links keep their order");
-        assert_eq!(sto_cs(&mut e, "u"), "rgb(0, 0, 255)");
-        sis_eval(&mut e, "document.getElementById('s').sheet.disabled = false");
-        live_loop_frames(&mut e, "-", 3);
-        assert_eq!(sto_px(&e), (STO_BLUE, STO_BLUE), "re-enabled in its place");
-        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    fn img_environment_change_zoom_upgrades_2x() {
+        let (port, hits) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0]), ("/b.png", 80, 40, [0, 255, 0])]);
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, http://127.0.0.1:{port}/b.png 2x\">"));
+        assert_eq!(img_env_frames(&mut e, "x:a.png", 500, |_| {}), "x:a.png");
+        assert_eq!(img_env_px(&e, 5, 5), IMG_ENV_RED);
+        e.set_zoom_pct(200);
+        let mut seen = Vec::new();
+        assert_eq!(img_env_frames(&mut e, "x:a.png,x:b.png", 500, |e| seen.push(img_env_px(e, 5, 5))), "x:a.png,x:b.png");
+        assert!(seen.iter().all(|p| *p == IMG_ENV_RED || *p == IMG_ENV_GREEN), "every frame paints a or b: {seen:?}");
+        img_env_frames(&mut e, "-", 3, |_| {});
+        assert_eq!(img_env_px(&e, 5, 5), IMG_ENV_GREEN, "the 2x paints after the swap");
+        assert_eq!(img_env_eval(&mut e, "var i = document.getElementById('x'), r = i.getBoundingClientRect(); i.currentSrc.split('/').pop() + ':' + r.width + 'x' + r.height"), "b.png:40x20");
+        assert_eq!((img_env_hits(&hits, "/a.png"), img_env_hits(&hits, "/b.png")), (1, 1));
+        assert_eq!(crate::images::env_upgrades(), 0, "a stored upgrade leaves the record");
     }
 
-    /// AETHERSHEETTREEORDER (SR1247): the composed list every reader shares: a positional sheet (no element) stays right after the
-    /// last style-element sheet; a page whose styles all precede its links composes as before ([styles, positional, links]).
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): `s 400w, m 800w, l 1600w` sizes=100vw: 800 -> 1600 upgrades m to l once.
     #[test]
-    fn sheet_tree_order_composed_list() {
-        let (port, _) = script_inserted_stylesheet_server();
-        let (a, b, x) = ("#t { background-color: rgb(255, 0, 0) }", "#u { background-color: rgb(0, 0, 255) }", "#v { color: rgb(1, 2, 3) }");
-        let mut e = script_inserted_stylesheet_engine(port, &format!("<style>{a}</style><style id=\"s2\">{b}</style>"), &[x.to_string()]);
-        sis_eval(&mut e, &format!("{SIS_LINK}; window.k = mk('/green.css', 'a'); document.head.insertBefore(k, document.getElementById('s2'))"));
-        assert_eq!(live_loop_frames(&mut e, "a", 500), "a");
-        live_loop_frames(&mut e, "-", 3);
-        assert_eq!(crate::css::with_page_links(e.document.as_ref(), &e.stylesheets).to_vec(), vec![a, SIS_GREEN, b, x]);
-        sis_eval(&mut e, "document.head.appendChild(k)");
-        live_loop_frames(&mut e, "-", 3);
-        assert_eq!(crate::css::with_page_links(e.document.as_ref(), &e.stylesheets).to_vec(), vec![a, b, x, SIS_GREEN]);
-        assert_eq!(crate::css::tree_order_fallbacks(), 0);
+    fn img_environment_change_resize_w_upgrades() {
+        let (port, hits) = img_env_server(&[("/s.png", 40, 20, [255, 0, 0]), ("/m.png", 80, 40, [255, 0, 0]), ("/l.png", 160, 80, [0, 255, 0])]);
+        let u = |f: &str| format!("http://127.0.0.1:{port}/{f}");
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"w\" srcset=\"{} 400w, {} 800w, {} 1600w\" sizes=\"100vw\">", u("s.png"), u("m.png"), u("l.png")));
+        assert_eq!(img_env_frames(&mut e, "w:m.png", 500, |_| {}), "w:m.png");
+        e.set_device_size(1600, 600);
+        let mut seen = Vec::new();
+        assert_eq!(img_env_frames(&mut e, "w:m.png,w:l.png", 500, |e| seen.push(img_env_px(e, 5, 5))), "w:m.png,w:l.png");
+        assert!(seen.iter().all(|p| *p == IMG_ENV_RED || *p == IMG_ENV_GREEN), "every frame paints m or l: {seen:?}");
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('w').currentSrc.split('/').pop()"), "l.png");
+        assert_eq!((img_env_hits(&hits, "/s.png"), img_env_hits(&hits, "/m.png"), img_env_hits(&hits, "/l.png")), (0, 1, 1));
     }
 
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): art direction switches BOTH ways: `<source media="(min-width: 1000px)">` l over the
+    /// img's s: 800 -> 1600 fetches l (s painting meanwhile), 1600 -> 800 shows the stored s at once with no request.
+    #[test]
+    fn img_environment_change_picture_media_both_ways() {
+        let (port, hits) = img_env_server(&[("/s.png", 40, 20, [255, 0, 0]), ("/l.png", 40, 20, [0, 255, 0])]);
+        let mut e = img_env_engine(port, 100, &format!("<picture><source media=\"(min-width: 1000px)\" srcset=\"http://127.0.0.1:{port}/l.png\"><img id=\"p\" src=\"http://127.0.0.1:{port}/s.png\"></picture>"));
+        assert_eq!(img_env_frames(&mut e, "p:s.png", 500, |_| {}), "p:s.png");
+        e.set_device_size(1600, 600);
+        let mut seen = Vec::new();
+        assert_eq!(img_env_frames(&mut e, "p:s.png,p:l.png", 500, |e| seen.push(img_env_px(e, 5, 5))), "p:s.png,p:l.png");
+        assert!(seen.iter().all(|p| *p == IMG_ENV_RED || *p == IMG_ENV_GREEN), "every frame paints s or l: {seen:?}");
+        e.set_device_size(800, 600);
+        img_env_frames(&mut e, "-", 30, |e| assert_eq!(img_env_px(e, 5, 5), IMG_ENV_RED, "the narrow art shows at once"));
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('p').currentSrc.split('/').pop()"), "s.png");
+        assert_eq!((img_env_hits(&hits, "/s.png"), img_env_hits(&hits, "/l.png")), (1, 1));
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): loaded at zoom 200 (b, 2x), zoom 100 keeps b: no request for a, no `load`, and a
+    /// plain selection read after the pass is the kept answer (the raw switch is cleared).
+    #[test]
+    fn img_environment_change_zoom_down_keeps_2x() {
+        let (port, hits) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0]), ("/b.png", 80, 40, [0, 255, 0])]);
+        let b = format!("http://127.0.0.1:{port}/b.png");
+        let mut e = img_env_engine(port, 200, &format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, {b} 2x\">"));
+        assert_eq!(img_env_frames(&mut e, "x:b.png", 500, |_| {}), "x:b.png");
+        let passes = crate::js::html::img_environment_passes();
+        e.set_zoom_pct(100);
+        assert_eq!(crate::js::html::img_environment_passes(), passes + 1, "the zoom ran one scan");
+        assert_eq!(crate::images::img_source_density(&dom_by_id(&e, "x"), crate::images::SELECTION_VIEWPORT), Some((b.clone(), 2.0)), "the kept answer after the pass");
+        img_env_frames(&mut e, "-", 30, |e| assert_eq!(img_env_px(e, 5, 5), IMG_ENV_GREEN));
+        assert_eq!(live_loop_log(&e), "x:b.png", "no load for a kept candidate");
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('x').currentSrc.split('/').pop()"), "b.png");
+        assert_eq!(img_env_hits(&hits, "/a.png"), 0, "a lower zoom never downgrades");
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): 60 frames with no environment change run no scan; a Resize to the same size scans at
+    /// most once (the first since load) and never again; a NEW document at the same environment gets its first scan.
+    #[test]
+    fn img_environment_change_no_change_no_pass() {
+        let (port, _) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0]), ("/b.png", 80, 40, [0, 255, 0])]);
+        let body = format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, http://127.0.0.1:{port}/b.png 2x\">");
+        let mut e = img_env_engine(port, 100, &body);
+        assert_eq!(img_env_frames(&mut e, "x:a.png", 500, |_| {}), "x:a.png");
+        let p0 = crate::js::html::img_environment_passes();
+        img_env_frames(&mut e, "-", 60, |_| {});
+        assert_eq!(crate::js::html::img_environment_passes(), p0, "no per-frame scan");
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        let p1 = crate::js::html::img_environment_passes();
+        assert!(p1 <= p0 + 1);
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        assert_eq!(crate::js::html::img_environment_passes(), p1, "the stamp: same document, same environment");
+        img_env_load(&mut e, port, &body);
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        assert_eq!(crate::js::html::img_environment_passes(), p1 + 1, "a new document scans");
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        assert_eq!(crate::js::html::img_environment_passes(), p1 + 1);
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): plain `src` imgs are never asked again by a zoom or a resize.
+    #[test]
+    fn img_environment_change_plain_src_no_requests() {
+        let (port, hits) = img_env_server(&[("/q.png", 40, 20, [255, 0, 0]), ("/r.png", 40, 20, [0, 255, 0])]);
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"q\" src=\"http://127.0.0.1:{port}/q.png\"><img id=\"r\" src=\"http://127.0.0.1:{port}/r.png\">"));
+        let loaded = img_env_frames(&mut e, "q:q.png,r:r.png", 500, |_| {});
+        assert!(loaded == "q:q.png,r:r.png" || loaded == "r:r.png,q:q.png", "both load (two fetches settle in either order): {loaded}");
+        e.set_zoom_pct(200);
+        e.set_device_size(1600, 1200);
+        img_env_frames(&mut e, "-", 30, |_| {});
+        assert_eq!(live_loop_log(&e), loaded, "no load after the environment change");
+        assert_eq!((img_env_hits(&hits, "/q.png"), img_env_hits(&hits, "/r.png")), (1, 1));
+    }
+
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): an upgrade whose fetch fails (404) keeps painting a, fires no `error`, and currentSrc
+    /// stays a; its record stays (the bound: one per url).
+    #[test]
+    fn img_environment_change_failed_upgrade_keeps_shown() {
+        let (port, hits) = img_env_server(&[("/a.png", 40, 20, [255, 0, 0])]);
+        let b = format!("http://127.0.0.1:{port}/b.png");
+        let mut e = img_env_engine(port, 100, &format!("<img id=\"x\" srcset=\"http://127.0.0.1:{port}/a.png 1x, {b} 2x\">"));
+        assert_eq!(img_env_frames(&mut e, "x:a.png", 500, |_| {}), "x:a.png");
+        e.set_zoom_pct(200);
+        for _ in 0..500 {
+            e.tick();
+            e.render_frame();
+            assert_eq!(img_env_px(&e, 5, 5), IMG_ENV_RED, "a keeps painting");
+            if crate::images::failed(&b) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        assert!(crate::images::failed(&b), "the 2x fetch settled failed");
+        img_env_frames(&mut e, "-", 10, |e| assert_eq!(img_env_px(e, 5, 5), IMG_ENV_RED));
+        assert_eq!(live_loop_log(&e), "x:a.png", "no error event");
+        assert_eq!(img_env_eval(&mut e, "document.getElementById('x').currentSrc.split('/').pop()"), "a.png");
+        assert_eq!((img_env_hits(&hits, "/b.png"), crate::images::env_upgrades()), (1, 1));
+    }
+
+    // ---- AETHERMEDIAFLEXCROSSSTRETCH (LEDGER SR1248): a flex-stretched canvas / video / iframe leaves its stretched axis to taffy (named tail block) ----
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): `items` in a 400x200 flex container with `css` (e.g. `flex-direction:column`).
+    fn media_flex_cross_stretch_box(css: &str, items: &str, ids: &[&str]) -> String {
+        img_autowidth_box(&format!("<div style=\"display:flex;width:400px;height:200px;{css}\">{items}</div>"), ids)
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): a column flex container stretches a canvas and a video to its 400 width and they
+    /// take the height from their 2:1 ratio, 400x200; an iframe (no natural ratio) stretches its width and keeps its 150
+    /// height (css-flexbox-1 §9.4 step 11, §9.2 3B; css-sizing-4 §5; armed: 300x150 each, the media pin).
+    #[test]
+    fn media_flex_cross_stretch_column() {
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<canvas id=\"cv\" width=\"300\" height=\"150\"></canvas>", &["cv"]), "cv:400x200");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<video id=\"vd\"></video>", &["vd"]), "vd:400x200");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<iframe id=\"fr\"></iframe>", &["fr"]), "fr:400x150");
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248), AETHER-IMG-FLEX-ROW-STRETCH: a row flex container with a definite 200 height
+    /// stretches an img 6x4 to 300x200 (armed: 6x200, the pinned width), a canvas and a video to 400x200 (armed: 300x150);
+    /// an iframe stretches its height and keeps its 300 width, 300x200 (armed: 300x150).
+    #[test]
+    fn media_flex_cross_stretch_row_definite_height() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(media_flex_cross_stretch_box("", &format!("<img id=\"im\" src=\"{b}\">"), &["im"]), "im:300x200");
+        assert_eq!(media_flex_cross_stretch_box("", "<canvas id=\"cv\"></canvas>", &["cv"]), "cv:400x200");
+        assert_eq!(media_flex_cross_stretch_box("", "<video id=\"vd\"></video>", &["vd"]), "vd:400x200");
+        assert_eq!(media_flex_cross_stretch_box("", "<iframe id=\"fr\"></iframe>", &["fr"]), "fr:300x200");
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): an author size wins: a column video `height=100` is 400x100 (armed: 200x100), a row
+    /// video `width=100` is 100x200 (armed: 100x50); controls unchanged: a column iframe `width=200` 200x150, a column canvas
+    /// `width:100px` 100x50.
+    #[test]
+    fn media_flex_cross_stretch_author_size_wins() {
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<video id=\"vh\" height=\"100\"></video>", &["vh"]), "vh:400x100");
+        assert_eq!(media_flex_cross_stretch_box("", "<video id=\"vw\" width=\"100\"></video>", &["vw"]), "vw:100x200");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<iframe id=\"fw\" width=\"200\"></iframe>", &["fw"]), "fw:200x150");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<canvas id=\"cw\" style=\"width:100px\"></canvas>", &["cw"]), "cw:100x50");
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): CSS `aspect-ratio:1` on a stretched column canvas wins over its 2:1 bitmap, 400x400
+    /// (container with no height; armed: 300x150); a `max-width:200px` clamps the stretched width and the ratio follows, 200x100
+    /// (armed: 300x150).
+    #[test]
+    fn media_flex_cross_stretch_ratio_and_clamp() {
+        assert_eq!(img_autowidth_box("<div style=\"display:flex;flex-direction:column;width:400px\"><canvas id=\"ar\" style=\"aspect-ratio:1\"></canvas></div>", &["ar"]), "ar:400x400");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<canvas id=\"mx\" style=\"max-width:200px\"></canvas>", &["mx"]), "mx:200x100");
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): controls that never stretch, before and after: `align-items:flex-start` (column and
+    /// row), `align-self:center`, an auto cross margin.
+    #[test]
+    fn media_flex_cross_stretch_non_stretch_unchanged() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column;align-items:flex-start", "<canvas id=\"a\"></canvas><iframe id=\"f\"></iframe><video id=\"v\"></video>", &["a", "f", "v"]), "a:300x150;f:300x150;v:300x150");
+        assert_eq!(media_flex_cross_stretch_box("align-items:flex-start", &format!("<img id=\"i\" src=\"{b}\"><canvas id=\"c\"></canvas>"), &["i", "c"]), "i:6x4;c:300x150");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<canvas id=\"s\" style=\"align-self:center\"></canvas><canvas id=\"m\" style=\"margin-left:auto\"></canvas>", &["s", "m"]), "s:300x150;m:300x150");
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): a row container with an AUTO height (the equal-height row: the line is as tall as
+    /// the tallest sibling) lays out exactly as before (the predicate answers None there, so the pin is today's): a 6x4 img
+    /// beside a 50px-tall div is 6x50 (width pinned, height stretched to the line), a canvas 300x150, a bare img 6x4 (SR1239's rw).
+    #[test]
+    fn media_flex_cross_stretch_row_auto_height_unchanged() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_autowidth_box(&format!("<div style=\"display:flex;width:400px\"><img id=\"i\" src=\"{b}\"><div style=\"width:10px;height:50px\"></div></div><div style=\"display:flex;width:400px\"><canvas id=\"c\"></canvas></div><div style=\"display:flex;width:400px\"><img id=\"r\" src=\"{b}\"></div>"), &["i", "c", "r"]),
+            "i:6x50;c:300x150;r:6x4"
+        );
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): grid items are measured, not built (owed AETHER-MEDIA-GRID-STRETCH): a canvas in a
+    /// 400px grid keeps its own 300x150, before and after.
+    #[test]
+    fn media_flex_cross_stretch_grid_unchanged() {
+        assert_eq!(img_autowidth_box("<div style=\"display:grid;width:400px\"><canvas id=\"g\"></canvas></div>", &["g"]), "g:300x150");
+    }
+
+    // ---- AETHERFONTFACECSSINSERTEDNET (LEDGER SR1249): an @font-face http(s) source the parser-time sheets never named, fetched once through SR1235's road, the page swaps (named tail block) ----
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the `#t` span's laid-out width as the page script reads it.
+    const CIN_W: &str = "String(document.getElementById('t').getBoundingClientRect().width)";
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the shell's frames until `#t` re-measures away from `w0` (up to `max`): true when it did.
+    fn css_inserted_net_swapped(e: &mut crate::AetherEngine, w0: &str, max: usize) -> bool {
+        for _ in 0..max {
+            e.tick();
+            e.render_frame();
+            if js_page_eval(e, CIN_W) != w0 {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        false
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): `script` (run after load) brings a sheet whose @font-face names `/shared.otf` for
+    /// `fam`; the span in `fam` swaps from the fallback, `document.fonts` lists the face loaded, and 60 more frames (each one
+    /// cascading through the width read) leave exactly ONE request. Armed: no request, no swap (the cascade ledgered the url
+    /// unavailable, since it could not tell it from a loader failure).
+    fn css_inserted_net_case(script: &str, fam: &str) {
+        let Some((port, hits)) = fontface_net_server() else { return };
+        let mut e = fontface_net_engine(port, &format!("<span id=\"t\" style=\"font: 40px {fam}, monospace\">abcdefgh</span>"));
+        let w0 = js_page_eval(&mut e, CIN_W);
+        js_page_eval(&mut e, &format!("{}; ''", script.replace("PORT", &port.to_string())));
+        assert!(css_inserted_net_swapped(&mut e, &w0, 500), "the span swaps to the fetched face");
+        live_loop_frames(&mut e, "-", 60);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "one request across every cascade");
+        let listed = js_page_eval(&mut e, "Array.from(document.fonts).map(function (f) { return f.family + '/' + f.status; }).join()");
+        assert!(listed.contains(&format!("{fam}/loaded")), "document.fonts lists the face: {listed}");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): a `<style>` a script inserts after load.
+    #[test]
+    fn fontface_css_inserted_net_style_swaps() {
+        css_inserted_net_case("var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatCss; src: url(/shared.otf) }'; document.head.appendChild(st)", "KatCss");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): a `<link rel=stylesheet>` a script inserts (SR1238's road; a data: sheet, read locally).
+    #[test]
+    fn fontface_css_inserted_net_link_sheet() {
+        css_inserted_net_case("var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'data:text/css,' + encodeURIComponent('@font-face { font-family: KatLink; src: url(http://127.0.0.1:PORT/shared.otf) }'); document.head.appendChild(l)", "KatLink");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): CSSOM `insertRule('@font-face{...}')` on a style element's sheet (SR1243).
+    #[test]
+    fn fontface_css_inserted_net_insert_rule() {
+        css_inserted_net_case("var s = document.createElement('style'); document.head.appendChild(s); s.sheet.insertRule('@font-face { font-family: KatRule; src: url(/shared.otf) }', 0)", "KatRule");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): a 404 (`/missing.otf?/shared.otf`: the server 404s it and counts it) is asked ONCE
+    /// across 60 frames and forced relayouts; the span keeps its fallback width.
+    #[test]
+    fn fontface_css_inserted_net_404_once() {
+        let Some((port, hits)) = fontface_net_server() else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatMiss, monospace\">abcdefgh</span>");
+        let w0 = js_page_eval(&mut e, CIN_W);
+        js_page_eval(&mut e, "var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatMiss; src: url(/missing.otf?/shared.otf) }'; document.head.appendChild(st); ''");
+        for _ in 0..6 {
+            live_loop_frames(&mut e, "-", 10);
+            js_page_eval(&mut e, "document.body.appendChild(document.createElement('i')); ''");
+        }
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "one request, the failure remembered");
+        assert_eq!(js_page_eval(&mut e, CIN_W), w0, "the fallback stays");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the seat's offline condition: a page loaded with NO loader (`load_html`,
+    /// `load_html_styled` with an external sheet) whose PARSER-TIME sheets name an http font makes ZERO requests (those urls
+    /// are the loader's: asked, stored or failed), and an engine-less cascade (a thread with no document) never fetches.
+    #[test]
+    fn fontface_css_inserted_net_parser_time_zero() {
+        let Some((port, hits)) = fontface_net_server() else { return };
+        let base = format!("http://127.0.0.1:{port}/page");
+        let rule = format!("@font-face {{ font-family: KatKnown; src: url(http://127.0.0.1:{port}/shared.otf) }}");
+        let html = format!("<!doctype html><html id=\"h\"><head><style>{rule}</style></head><body><span id=\"t\" style=\"font: 40px KatKnown, monospace\">abc</span></body></html>");
+        let mut a = crate::AetherEngine::new();
+        a.handle_event(crate::api::events::Event::Resize(400, 300));
+        a.load_html(&base, &html, true);
+        a.render_frame();
+        live_loop_frames(&mut a, "-", 60);
+        drop(a);
+        let mut b = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatKnown, monospace\">abc</span>");
+        let plain = "<!doctype html><html id=\"h\"><body><span id=\"t\" style=\"font: 40px KatKnown, monospace\">abc</span></body></html>";
+        b.load_html_styled(&base, plain, std::slice::from_ref(&rule), true);
+        b.render_frame();
+        live_loop_frames(&mut b, "-", 60);
+        let sheet = css_core::stylesheet::parse_stylesheet(&rule);
+        std::thread::spawn(move || crate::fonts::webfont::apply_rules(std::slice::from_ref(&sheet), "http://127.0.0.1/")).join().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0, "no loader-less page and no engine-less cascade fetches");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): a url whose bytes the loader prefetched (`store_bytes`): a script-inserted sheet
+    /// naming it registers at once with ZERO requests.
+    #[test]
+    fn fontface_css_inserted_net_prefetched_zero() {
+        let Some((port, hits)) = fontface_net_server() else { return };
+        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        crate::fonts::webfont::store_bytes(&format!("http://127.0.0.1:{port}/shared.otf"), otf);
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatPre, monospace\">abcdefgh</span>");
+        let w0 = js_page_eval(&mut e, CIN_W);
+        js_page_eval(&mut e, "var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatPre; src: url(/shared.otf) }'; document.head.appendChild(st); ''");
+        assert!(css_inserted_net_swapped(&mut e, &w0, 5), "registered from the byte store");
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0, "no request for a prefetched font");
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): a parse-time script inserts the sheet (after the loader's discovery): `document.fonts.ready`
+    /// holds while the fetch flies and its handler sees the swapped width and the face loaded.
+    #[test]
+    fn fontface_css_inserted_net_ready_after_swap() {
+        let Some((port, _)) = fontface_net_server() else { return };
+        let body = "<span id=\"t\" style=\"font: 40px KatReady, monospace\">abcdefgh</span><script>var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatReady; src: url(/shared.otf) }'; document.head.appendChild(st); window.w0 = document.getElementById('t').getBoundingClientRect().width; document.fonts.ready.then(function (s) { L('ready:' + (document.getElementById('t').getBoundingClientRect().width !== w0) + ':' + Array.from(s).map(function (f) { return f.family + '/' + f.status; }).join()); });</script>";
+        let mut e = fontface_net_engine(port, body);
+        let want = "ready:true:KatReady/loaded";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the seat's burst bound: ten faces a script declares at once (no lazy loading) never
+    /// put more than 6 requests in flight (a 127.0.0.1 server holding each answer 150 ms, counting the concurrent peak), and all
+    /// ten arrive (each settle relayouts, the next cascade asks the next).
+    #[test]
+    fn fontface_css_inserted_net_burst_capped() {
+        use std::io::{BufRead, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let gauge = std::sync::Arc::new((AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)));
+        let g = gauge.clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let (otf, g) = (otf.clone(), g.clone());
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let mut line = String::new();
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        line.clear();
+                    }
+                    let now = g.0.fetch_add(1, SeqCst) + 1;
+                    g.1.fetch_max(now, SeqCst);
+                    g.2.fetch_add(1, SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    g.0.fetch_sub(1, SeqCst);
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: font/otf\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", otf.len()).as_bytes());
+                    let _ = c.write_all(&otf);
+                });
+            }
+        });
+        let mut e = fontface_net_engine(port, "");
+        js_page_eval(&mut e, "var st = document.createElement('style'), r = ''; for (var i = 0; i < 10; i++) { r += '@font-face { font-family: KatBurst' + i + '; src: url(/c' + i + '.otf) } '; } st.textContent = r; document.head.appendChild(st); ''");
+        let mut n = String::new();
+        for _ in 0..1500 {
+            e.tick();
+            e.render_frame();
+            n = js_page_eval(&mut e, "String(document.fonts.size)");
+            if n == "10" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        assert_eq!(n, "10", "all ten faces arrive");
+        assert_eq!(gauge.2.load(SeqCst), 10, "one request per face");
+        assert!(gauge.1.load(SeqCst) <= 6, "never more than 6 in flight: peak {}", gauge.1.load(SeqCst));
+    }
+
+    /// AETHERFONTFACECSSINSERTEDNET (SR1249): the seat's idle condition: with NO other activity (no script read, no event, no
+    /// mutation after the insert) the painted box of the span (`box_of`, read from Rust, so nothing re-cascades) takes the
+    /// fetched face within two frames of the tick whose drain settled the fetch (the settle's `touch` is the only wake).
+    #[test]
+    fn fontface_css_inserted_net_idle_swap_paints() {
+        let Some((port, _)) = fontface_net_server() else { return };
+        let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"display: inline-block; font: 40px KatIdle, monospace\">abcdefgh</span>");
+        let width = |e: &crate::AetherEngine| e.box_of(&dom_by_id(e, "t")).map(|b| b.2).unwrap_or(-1.0);
+        let w0 = width(&e);
+        js_page_eval(&mut e, "var st = document.createElement('style'); st.textContent = '@font-face { font-family: KatIdle; src: url(/shared.otf) }'; document.head.appendChild(st); ''");
+        let mut settled_at = None;
+        for i in 0..600 {
+            let flying = crate::fonts::webfont::net_pending();
+            e.tick();
+            e.render_frame();
+            if settled_at.is_none() && flying && !crate::fonts::webfont::net_pending() {
+                settled_at = Some(i);
+            }
+            if let Some(s) = settled_at {
+                if width(&e) != w0 {
+                    assert!(i - s <= 2, "painted {} frames after the settle", i - s);
+                    return;
+                }
+                assert!(i - s <= 2, "no swap within two frames of the settle");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        panic!("the fetch never settled ({settled_at:?})");
+    }
     // ---- AETHERLINKSHEET (LEDGER SR1254): a link's own CSSStyleSheet over its applied text, origin-clean, in document.styleSheets (named tail block) ----
 
     /// AETHERLINKSHEET (SR1254): `t(f)`: 'ok' or the thrown error's name.
