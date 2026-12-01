@@ -3413,9 +3413,9 @@ impl Face {
 impl Face {
     /// STRIACLIPPICKREEL: the 1-based place on track `t` (of `n >= 1` clips) of the next clip of the reel named in `v`, and (STRIACLIPPICKREELCOUNT SR9643) its note tail `, <k> of <n> of <name>` (STRIACLIPPICKREELENDS SR9657: or the previous / first / last, by `pick`; STRIACLIPPICKREELNTH SR9669: or the k-th).
     fn clip_pick_reel(&self, v: &str, t: usize, n: usize, label: &str, pick: ReelPick) -> Result<(usize, String), String> {
-        let name = v.trim_ascii().strip_prefix("clip-pick").and_then(|r| r.trim_ascii_start().strip_prefix(pick.word())).map_or("", |r| r.trim_ascii()); let (pick, name) = pick.read(name)?; let name = if name.is_empty() && matches!(pick, ReelPick::Nth(k) if k != 0) { self.reel_of_selection(t).ok_or_else(|| "clip-pick: reel-nth <k> needs a name or a selection of one reel".to_string())? } else { name }; // STRIACLIPPICKREELNTH (SR9669): reel-nth reads its number before the name (file tail); STRIACLIPPICKREELNTHSEL (SR9704): no name reads the selection's reel (file tail)
+        let name = v.trim_ascii().strip_prefix("clip-pick").and_then(|r| r.trim_ascii_start().strip_prefix(pick.word())).map_or("", |r| r.trim_ascii()); let (pick, name) = pick.read(name)?; let name = if name.is_empty() && !matches!(pick, ReelPick::Nth(0)) { self.reel_of_selection(t).ok_or_else(|| format!("clip-pick: {} needs a name or a selection of one reel", if matches!(pick, ReelPick::Nth(_)) { "reel-nth <k>" } else { pick.word() }))? } else { name }; // STRIACLIPPICKREELNTH (SR9669): reel-nth reads its number before the name (file tail); STRIACLIPPICKREELNTHSEL (SR9704): no name reads the selection's reel (file tail); STRIACLIPPICKREELSEL (SR9714): every reel form (file tail)
         if name.is_empty() {
-            return Err(format!("clip-pick: {} needs {}", pick.word(), if matches!(pick, ReelPick::Nth(_)) { "a number, then a name or a selection of one reel" } else { "a name" })); // STRIACLIPPICKREELNTH (SR9669): reel-nth needs both (file tail); STRIACLIPPICKREELNTHSEL (SR9704): the name or the selection (file tail)
+            return Err(format!("clip-pick: {} needs {}", pick.word(), if matches!(pick, ReelPick::Nth(_)) { "a number, then a name or a selection of one reel" } else { "a name or a selection of one reel" })); // STRIACLIPPICKREELNTH (SR9669): reel-nth needs both (file tail); STRIACLIPPICKREELNTHSEL (SR9704): the name or the selection (file tail); STRIACLIPPICKREELSEL (SR9714): every form (file tail)
         }
         let tl = &self.state.timeline;
         let clips = &tl.tracks[t].clips;
@@ -3560,3 +3560,13 @@ impl ReelPick {
         !ds.is_empty() && ds.bytes().all(|b| b.is_ascii_digit())
     }
 }
+
+// ---- STRIACLIPPICKREELSEL (LEDGER SR9714): every nameless reel form reads the selection's reel (named tail block) ----
+// No new fn: the parent's name-cut line in `Face::clip_pick_reel` takes the name from `reel_of_selection` for EVERY reel
+// form given no name (only a reel-nth with no number refuses before it): the one reel of the selected clips on the listed
+// track (a linked mate on another track is not counted). `reel` then steps to the next clip of that reel after the
+// PRIMARY selected clip and `reel-prev` to the one before it (a set of several clips of one reel steps from the primary,
+// the last one picked or added); `reel-first` / `reel-last` walk from the track's ends and refuse `already on` when the
+// primary is that end. Nothing selected on that track, or clips of two reels, refuses `clip-pick: <w> needs a name or a
+// selection of one reel`, selection kept. Named forms are byte-identical. A view word, no commit. Owed NLE-CLIP-PICK-KEY,
+// NLE-CLIP-PICK-KERNEL (the parent's).

@@ -1268,3 +1268,21 @@ mod striaclippickreelnthsel_tests {
         assert!(f.note.as_deref().is_some_and(|n| n.ends_with(", 2 of 2 of A")), "{:?}", f.note);
     }
 }
+
+// ---- STRIACLIPPICKREELSEL (LEDGER SR9714): `clip-pick:reel` reads the selection's reel (named tail block) ----
+#[cfg(test)]
+mod striaclippickreelsel_tests {
+    use super::*;
+
+    /// `--do clip-pick:1,clip-pick:reel` picks V1's first clip (reel A), then A's next clip, noted `, 2 of 2 of A` (the
+    /// existing two-part `clip-pick:<arg>` arm carries the bare form).
+    #[test]
+    fn striaclippickreelsel_do_reel_sel() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-pick:1,clip-pick:reel");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 2)), 0, false), "a view word");
+        assert!(f.note.as_deref().is_some_and(|n| n.ends_with(", 2 of 2 of A")), "{:?}", f.note);
+    }
+}
