@@ -19666,6 +19666,129 @@ hello!</pre>
         assert_eq!(painted, before, "no document: the bare paint of the same tree writes the resident record");
         assert!(crate::render::paint_index_docs().is_empty(), "nothing parked");
     }
+
+    // ---- AETHERSTYLEELEMENTSCRIPTINSERTED (LEDGER SR1240): a style element a script inserts, rewrites, moves or removes reaches paint (named tail block) ----
+
+    const SESI_BODY: &str = "<div id=\"t\" style=\"height:50px\"></div>";
+    const SESI_RED: (u8, u8, u8) = (255, 0, 0);
+    const SESI_BLUE: (u8, u8, u8) = (0, 0, 255);
+    const SESI_WHITE: (u8, u8, u8) = (255, 255, 255);
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): runs `js`, then 5 shell frames (`tick` + `render_frame`); answers `#t`'s painted
+    /// pixel (10, 10) as rgb and its getComputedStyle backgroundColor.
+    fn sesi(e: &mut crate::AetherEngine, js: &str) -> ((u8, u8, u8), String) {
+        e.js_engine.as_mut().unwrap().eval_string(&format!("{js}; ''")).unwrap();
+        for _ in 0..5 {
+            e.tick();
+            e.render_frame();
+        }
+        let i = (10 * 400 + 10) * 4;
+        let p = (e.surface()[i + 2], e.surface()[i + 1], e.surface()[i]);
+        let cs = e.js_engine.as_mut().unwrap().eval_string("getComputedStyle(document.getElementById('t')).backgroundColor").unwrap();
+        (p, cs.to_string())
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a `<style>` appended after load paints, and the pixels agree with
+    /// getComputedStyle (armed: the pixel stayed white while getComputedStyle read red).
+    #[test]
+    fn style_element_script_inserted_appended_paints() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let (p, cs) = sesi(&mut e, "var s = document.createElement('style'); s.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s)");
+        assert_eq!(p, SESI_RED, "the appended sheet paints");
+        assert_eq!(cs, "rgb(255, 0, 0)", "getComputedStyle agrees with the pixels");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): rewriting a style element's textContent, then its text node's data, repaints.
+    #[test]
+    fn style_element_script_inserted_text_rewrite_repaints() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, "window.s1 = document.createElement('style'); s1.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s1)").0, SESI_RED);
+        assert_eq!(sesi(&mut e, "s1.textContent = '#t{background-color:rgb(0, 0, 255)}'"), (SESI_BLUE, "rgb(0, 0, 255)".to_string()), "textContent rewrite");
+        assert_eq!(sesi(&mut e, "s1.firstChild.data = '#t{background-color:rgb(255, 0, 0)}'"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "Text.data edit");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): removing the style element restores the unstyled paint.
+    #[test]
+    fn style_element_script_inserted_removal_restores() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, "window.s1 = document.createElement('style'); s1.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s1)").0, SESI_RED);
+        let (p, cs) = sesi(&mut e, "s1.remove()");
+        assert_eq!(p, SESI_WHITE, "the removed sheet no longer paints");
+        assert_ne!(cs, "rgb(255, 0, 0)");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): tree order decides: a style appended after another wins; one inserted BEFORE an
+    /// existing one loses to it; moving the first after the second makes it win.
+    #[test]
+    fn style_element_script_inserted_tree_order() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let mk = "window.mk = function (c) { var s = document.createElement('style'); s.textContent = '#t{background-color:' + c + '}'; return s; }";
+        assert_eq!(sesi(&mut e, &format!("{mk}; window.a = mk('rgb(255, 0, 0)'); document.head.appendChild(a); window.b = mk('rgb(0, 0, 255)'); document.head.appendChild(b)")).0, SESI_BLUE, "the later sheet wins");
+        assert_eq!(sesi(&mut e, "document.head.insertBefore(mk('rgb(0, 255, 0)'), a)"), (SESI_BLUE, "rgb(0, 0, 255)".to_string()), "a sheet inserted before loses");
+        assert_eq!(sesi(&mut e, "document.head.appendChild(a)"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "moving a style re-orders it");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a `media` that does not match does not paint (getComputedStyle agrees); setting
+    /// it to `screen` paints; a non-CSS `type` never applies.
+    #[test]
+    fn style_element_script_inserted_media_and_type() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let (p, cs) = sesi(&mut e, "window.s1 = document.createElement('style'); s1.setAttribute('media', 'print'); s1.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s1)");
+        assert_eq!(p, SESI_WHITE, "media=print does not paint on screen");
+        assert_ne!(cs, "rgb(255, 0, 0)", "getComputedStyle agrees");
+        assert_eq!(sesi(&mut e, "s1.setAttribute('media', 'screen')").0, SESI_RED, "media=screen paints");
+        assert_eq!(sesi(&mut e, "var x = document.createElement('style'); x.setAttribute('type', 'text/x-other'); x.textContent = '#t{background-color:rgb(0, 0, 255)}'; document.head.appendChild(x)").0, SESI_RED, "a non-CSS type does not apply");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a style inside a subtree stops applying when the subtree is removed.
+    #[test]
+    fn style_element_script_inserted_removed_subtree_stops() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        assert_eq!(sesi(&mut e, "window.w = document.createElement('div'); var s = document.createElement('style'); s.textContent = '#t{background-color:rgb(255, 0, 0)}'; w.appendChild(s); document.body.appendChild(w)").0, SESI_RED);
+        assert_eq!(sesi(&mut e, "w.remove()").0, SESI_WHITE, "the subtree's style left with it");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a page whose script never touches a style element re-collects nothing: 30 frames
+    /// idle, then 30 frames each writing an attribute and appending a 200-node subtree (relayout runs, the hook scans the added
+    /// subtree once), 0 re-collects; one style mutation, exactly 1.
+    #[test]
+    fn style_element_script_inserted_no_recollect_without_style_mutation() {
+        let mut e = live_loop_engine("", SESI_BODY, "");
+        let base = crate::js::cssom::style_recollects();
+        for _ in 0..30 {
+            e.tick();
+            e.render_frame();
+        }
+        for i in 0..30 {
+            e.js_engine.as_mut().unwrap().eval_string(&format!("document.getElementById('t').setAttribute('data-k', '{i}'); var d = document.createElement('div'); for (var j = 0; j < 200; j++) {{ d.appendChild(document.createElement('span')); }} document.body.appendChild(d); ''")).unwrap();
+            e.tick();
+            e.render_frame();
+        }
+        assert_eq!(crate::js::cssom::style_recollects() - base, 0, "no style mutation, no re-collect");
+        assert_eq!(sesi(&mut e, "var s = document.createElement('style'); s.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s)").0, SESI_RED);
+        assert_eq!(crate::js::cssom::style_recollects() - base, 1, "one style mutation, one re-collect");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): parse-time pages paint as before: a plain `<style>` and one a parse-time script
+    /// appended both paint, with no re-collect over 5 idle frames.
+    #[test]
+    fn style_element_script_inserted_parser_time_unchanged() {
+        let mut a = live_loop_engine("<style>#t{background-color:rgb(255, 0, 0)}</style>", SESI_BODY, "");
+        let base = crate::js::cssom::style_recollects();
+        assert_eq!(sesi(&mut a, "0"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "a parse-time style");
+        let mut b = live_loop_engine("<script>var s = document.createElement('style'); s.textContent = '#t{background-color:rgb(255, 0, 0)}'; document.head.appendChild(s);</script>", SESI_BODY, "");
+        assert_eq!(sesi(&mut b, "0").0, SESI_RED, "a style a parse-time script wrote");
+        assert_eq!(crate::js::cssom::style_recollects() - base, 0, "no re-collect on a page that did not mutate after load");
+    }
+
+    /// AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): an SVG `<style>` paints as the load path always applied it, now through the one
+    /// collector, and keeps painting across a re-collect; getComputedStyle now reads it too.
+    #[test]
+    fn style_element_script_inserted_svg_style() {
+        let mut e = live_loop_engine("", "<div id=\"t\" style=\"height:50px\"></div><svg width=\"1\" height=\"1\"><style>#t{background-color:rgb(255, 0, 0)}</style></svg>", "");
+        assert_eq!(sesi(&mut e, "0"), (SESI_RED, "rgb(255, 0, 0)".to_string()), "the SVG style paints and getComputedStyle agrees");
+        assert_eq!(sesi(&mut e, "var s = document.createElement('style'); s.textContent = '#x{color:red}'; document.head.appendChild(s)").0, SESI_RED, "a re-collect keeps the SVG style");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
