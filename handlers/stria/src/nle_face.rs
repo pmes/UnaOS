@@ -11623,7 +11623,7 @@ mod striapacetail_tests {
 // while open it takes `BrowserText` (appended), `BackSpace`, `Return` / `KP_Enter` (closes, fires the trimmed line through
 // `Face::verb`; a word the face does not take is `last_error`) and `Escape` (closes); every other key is taken and ignored.
 // It shows on the message row (`message_text`) as `<text>_`, labels on only, so every labels-off golden is byte-identical.
-// Owed: NLE-TC-ENTRY-FADE / -MARKER / -NUDGE, NLE-TC-ENTRY-SRCRATE, NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
+// Owed: NLE-TC-ENTRY-FADE / -MARKER / -NUDGE, NLE-TC-ENTRY-SRCRATE (BUILT by SR9991: `src_rate_amount` in `tc_amount_verb`), NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
 
 /// STRIAGOTOMORE (SR9097): the tick `goto <a>` names: a signed `a` is relative to the playhead `ph`, else absolute.
 fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
@@ -11648,7 +11648,7 @@ impl Face {
             return None;
         }
         match timeline_core::edl::tc_delta(x, &self.state.timeline) {
-            Ok(d) => Some(self.verb(&format!("{word} {d}"))),
+            Ok(d) => Some(self.verb(&format!("{word} {}", self.src_rate_amount(&w, d)))), // STRIATCENTRYSRCRATE (SR9991): slip / rtrim amounts as the selected clip's source ticks (file tail)
             Err(m) => {
                 self.last_error = Some(format!("{}: {m}{}", w[0], usage_tail(w[0]))); // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
                 Some(true)
@@ -20110,5 +20110,25 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIATCENTRYSRCRATE (LEDGER SR9991): slip / rtrim timecode amounts through the selected clip's rate (named tail block) ----
+// SR9097's `tc_amount_verb` reads a typed timecode as TIMELINE ticks and rewrote it to `slip <d>` / `rtrim in|out <d>`,
+// whose `d` is SOURCE ticks, so on a re-rated clip the edit moved another span than typed. Its `Ok(d)` arm now passes `d`
+// through `src_rate_amount`: `slip` and `rtrim` go through timeline_core's `EditorState::tc_src_delta` (the slip scaled
+// at the clip's rate, an edge through the existing `edge_delta`), every other word (`slide`, and the siblings' fade /
+// nudge / marker-move arms) keeps `d`. At 1x nothing changes; a plain integer amount never reaches here (source ticks).
+// FOLD NOTE: the SR9097 tail's "Owed:" comment line is edited in place by SR9902 (STRIATCENTRYNUDGE), SR9915
+// (STRIATCENTRYMARKER) and this arc: the fold keeps the union of the three edits on that one line. SR9904 (fade) and
+// SR9915 edit `tc_amount_verb`'s doc line and add arms; SR9904 edits the `match` line; none touches the `Ok(d)` line.
+impl Face {
+    /// STRIATCENTRYSRCRATE (SR9991): the integer a timecode amount `d` (timeline ticks) becomes for the word `w`:
+    /// the selected clip's source ticks for `slip` / `rtrim in|out`, `d` for any other word.
+    fn src_rate_amount(&self, w: &[&str], d: i64) -> i64 {
+        match w {
+            ["slip", _] => self.state.tc_src_delta(None, d),
+            ["rtrim", e, _] => self.state.tc_src_delta(Some(if *e == timeline_core::editor::EDGE_IN { Edge::In } else { Edge::Out }), d),
+            _ => d,
+        }
     }
 }
