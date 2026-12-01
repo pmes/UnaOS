@@ -402,6 +402,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+Home", "playhead-snap first"),
     ("Ctrl+Shift+End", "playhead-snap last"),
     ("Alt+Shift+I", "playhead-snap where"), // STRIAPLAYHEADSNAPWHEREKEY (SR9766): GTK's Alt+Shift+I says where the nearest target is through the one verb (file tail)
+    ("Alt+Shift+O", "playhead-snap list"), // STRIAPLAYHEADSNAPLISTKEY (SR9769): GTK's Alt+Shift+O words the snap targets around the playhead through the one verb (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2630,6 +2631,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("playhead-snap first", "snap the playhead to the first clip edge, marker or mark"),
     ("playhead-snap last", "snap the playhead to the last clip edge, marker or mark"),
     ("playhead-snap where", "say where the nearest clip edge, marker or mark is"), // STRIAPLAYHEADSNAPWHEREKEY (SR9766)
+    ("playhead-snap list", "list the clip edges, markers and marks around the playhead"), // STRIAPLAYHEADSNAPLISTKEY (SR9769)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3505,4 +3507,12 @@ impl Face {
 // `Face::verb`, so the chord gets the typed word's note (`playhead-snap where: <tc> (<names>), <tc> earlier|later`) or
 // its refusal under `playhead-snap where:` from `Face::playhead_snap_where`; nothing moves, no undo step. It has a HELP
 // phrase. `Ctrl+Alt+Shift+I` (a sibling's `marker-clips`) is a different spelling. AppKit sends no such chord (owed
+// NLE-PLAYHEAD-SNAP-KEYS-APPKIT); the kernel Player's EDIT_KEYS is untouched (owed NLE-PLAYHEAD-SNAP-KERNEL). No new fn here.
+
+// ---- STRIAPLAYHEADSNAPLISTKEY (LEDGER SR9769): the playhead-snap list chord (named tail block) ----
+// GTK's `Alt+Shift+O` (O for overview; a BrowserKey name, never text, so the text key `O` `mark out` is a different name)
+// is a KEYS row whose action is the chain's look `playhead-snap list`. The chain's dispatch term (THE parser
+// `playhead_snap_ends_parts`) already sends it to `Face::verb`, so the chord gets the typed word's note from
+// `EditorState::playhead_snap_list_ends_text` (`playhead-snap list: earlier <tc> <names>, ...; later ...[; on <names>]`);
+// it never refuses, nothing moves, no undo step. It has a HELP phrase. AppKit sends no such chord (owed
 // NLE-PLAYHEAD-SNAP-KEYS-APPKIT); the kernel Player's EDIT_KEYS is untouched (owed NLE-PLAYHEAD-SNAP-KERNEL). No new fn here.

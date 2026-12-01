@@ -4872,3 +4872,37 @@ fn striaplayheadsnapwherekey_chord_says_where() {
     assert_eq!(row.1, p);
     println!("striaplayheadsnapwherekey: Alt+Shift+I at 13 -> where 10 (3 earlier), playhead kept; at 10 refused; help rows={}", rows.len());
 }
+
+// ---- STRIAPLAYHEADSNAPLISTKEY (LEDGER SR9769): the playhead-snap list chord on the face (named tail block) ----
+
+/// STRIAPLAYHEADSNAPLISTKEY M3: on the synth fixture (edges 0 / 10 / 20 / 25 / 35, marker `M2` at 25) GTK's `Alt+Shift+O`
+/// words the targets around the playhead without moving (the typed word's note); sent as text it is not taken; on a
+/// target the note names it; no undo step, no edit; its help row has its phrase.
+#[test]
+fn striaplayheadsnaplistkey_chord_lists() {
+    let (tl, src) = synth_fixture();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    f.state.timeline = f.state.timeline.mark(25, "M2").unwrap();
+    let (d, dirty) = (f.state.undo_depth(), f.dirty());
+    f.state.seek(23);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+O".into())));
+    assert_eq!(f.last_error.take(), None);
+    assert_eq!(f.note.take().as_deref(), Some("playhead-snap list: earlier 00:00:00:20 clip edge, 00:00:00:10 clip edge, 00:00:00:00 clip edge; later 00:00:01:00 clip edge, marker M2, 00:00:01:10 clip edge"));
+    assert_eq!(f.state.playhead, 23, "list does not move the playhead");
+    assert!(!f.on(&bandy::SMessage::BrowserText("Alt+Shift+O".into())), "a chord is a key name, not text");
+    assert_eq!(f.note.take(), None);
+    f.state.seek(25);
+    assert!(f.on(&bandy::SMessage::BrowserKey("Alt+Shift+O".into())));
+    assert_eq!(f.last_error.take(), None);
+    let n = f.note.take().expect("a list note");
+    assert!(n.starts_with("playhead-snap list: earlier 00:00:00:20 clip edge") && n.ends_with("; on clip edge, marker M2"), "{n}");
+    assert_eq!(f.state.playhead, 25, "the playhead kept");
+    assert_eq!((f.state.undo_depth(), f.dirty()), (d, dirty), "a view key: no undo step, no edit");
+    assert!(KEYS.contains(&("Alt+Shift+O", "playhead-snap list")));
+    let p = help_phrase("playhead-snap list");
+    assert!(!p.is_empty() && p != "playhead-snap list", "a phrase, not the word");
+    let rows = help_rows();
+    let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == "Alt+Shift+O")).expect("a help row");
+    assert_eq!(row.1, p);
+    println!("striaplayheadsnaplistkey: Alt+Shift+O at 23 -> list 20, 10, 0 earlier; 25, 35 later; at 25 on clip edge, marker M2; playhead kept; help rows={}", rows.len());
+}
