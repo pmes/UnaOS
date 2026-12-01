@@ -3309,7 +3309,7 @@ impl Face {
         let n = tl.tracks[t].clips.len();
         let label = clip_info_track(tl, t);
         let count = format!("{n} clip{} on {label}", if n == 1 { "" } else { "s" });
-        let range = if n == 1 { "1, first, last, next, prev, here, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, reel-nth <k> <name>, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, reel-nth <k> <name>, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail); STRIACLIPPICKREEL (SR9592): and reel <name> (file tail); STRIACLIPPICKREELPREV (SR9630): and reel-prev <name> (file tail); STRIACLIPPICKREELENDS (SR9657): and reel-first / reel-last <name> (file tail); STRIACLIPPICKREELNTH (SR9669): and reel-nth <k> <name> (file tail)
+        let range = if n == 1 { "1, first, last, next, prev, here, longest, shortest, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, reel-nth <k> <name>, up or down".to_string() } else { format!("1 to {n}, first, last, next, prev, here, longest, shortest, reel <name>, reel-prev <name>, reel-first <name>, reel-last <name>, reel-nth <k> <name>, up or down") }; // STRIACLIPPICKLAST (SR9526): every range refusal names first and last (file tail); STRIACLIPPICKSTEP (SR9541): and next and prev (file tail); STRIACLIPPICKROW (SR9555): and up and down (file tail); STRIACLIPPICKHERE (SR9572): and here (file tail); STRIACLIPPICKREEL (SR9592): and reel <name> (file tail); STRIACLIPPICKREELPREV (SR9630): and reel-prev <name> (file tail); STRIACLIPPICKREELENDS (SR9657): and reel-first / reel-last <name> (file tail); STRIACLIPPICKREELNTH (SR9669): and reel-nth <k> <name> (file tail); STRIACLIPPICKLONGEST (SR9772): and longest / shortest (file tail)
         let mut reel_tail = String::new(); let pick = match arg.as_slice() { // STRIACLIPPICKREELCOUNT (SR9643): the reel forms' `, <k> of <n> of <name>` note tail (file tail)
             _ if n == 0 => Err(format!("clip-pick: no clip on {label} (0 clips)")), [w @ ("reel" | "reel-prev" | "reel-first" | "reel-last" | "reel-nth"), ..] => self.clip_pick_reel(v, t, n, &label, ReelPick::of(w)).map(|(k, tail)| { reel_tail = tail; k - 1 }), // STRIACLIPPICKREEL (SR9592): the next clip of the named reel on the listed track (file tail); STRIACLIPPICKREELPREV (SR9630): reel-prev the previous one (file tail); STRIACLIPPICKREELCOUNT (SR9643): the count tail kept for the note (file tail); STRIACLIPPICKREELENDS (SR9657): reel-first / reel-last through the same arm (file tail); STRIACLIPPICKREELNTH (SR9669): and reel-nth (file tail)
             [] => Err(format!("clip-pick: needs a clip number, {range} ({count})")),
@@ -3357,6 +3357,7 @@ impl Face {
     fn clip_pick_number(&self, w: &str, t: usize, n: usize, label: &str) -> Result<usize, Option<String>> {
         let at = self.state.selection.filter(|&(st, c)| st == t && c < n).map(|(_, c)| c);
         match (w, at) { ("here", _) => self.clip_pick_here(t, label), // STRIACLIPPICKHERE (SR9572): the playhead's clip on the listed track (file tail)
+            ("longest" | "shortest", _) => self.clip_pick_extreme(t, w == "longest").map(|i| i + 1).ok_or(None), // STRIACLIPPICKLONGEST (SR9772): the longest / shortest clip by Clip::len, a tie the earliest (file tail)
             ("first", _) | ("next", None) => Ok(1),
             ("last", _) | ("prev", None) => Ok(n),
             ("next", Some(c)) if c + 1 < n => Ok(c + 2),
@@ -3634,3 +3635,27 @@ fn clip_pick_key(act: &str) -> bool {
 // a different form (not the listed track's one clip with the clip-pick note), and the two chords do not collide.
 // Owed NLE-CLIP-PICK-KEY-MAC, NLE-CLIP-PICK-KERNEL; NLE-CLIP-PICK-KEY-MORE narrowed to `clip-pick <n>`, up, down,
 // reel-nth and the named reel forms.
+
+// ---- STRIACLIPPICKLONGEST (LEDGER SR9772): `clip-pick longest` / `clip-pick shortest` (named tail block) ----
+// The parent's number fn `Face::clip_pick_number` hands the two words here (one arm line beside `here`): on the listed
+// track (the ONE rule, `Face::clip_list_track`) the clip with the greatest / least length by `Clip::len`, found by ONE
+// walk; a tie picks the EARLIEST such clip (time order). Its 1-based place then runs the parent's range check, select
+// road (`EditorState::select`) and note (`clip_info_note`, which already words the length) unchanged. An empty track
+// refuses first by the parent's `no clip on <label> (0 clips)`; already on that clip, the word picks it again without
+// refusing (as `first` / `last` do). A view word, no commit, no undo step. Fold note: the near word `select-longest`
+// (VERBS, STRIASELECTLONGEST on its own branch) selects EVERY clip of the extreme length across the tracks; it is a
+// different form, and no fn is shared on this cut. Owed NLE-CLIP-PICK-EXTREME-KEY, NLE-CLIP-PICK-KERNEL.
+impl Face {
+    /// STRIACLIPPICKLONGEST: the 0-based index of the longest (`longest`) / shortest clip on track `t`, the earliest on a
+    /// tie; `None` for no such track or no clip.
+    fn clip_pick_extreme(&self, t: usize, longest: bool) -> Option<usize> {
+        let clips = &self.state.timeline.tracks.get(t)?.clips;
+        let mut best: Option<usize> = None;
+        for (i, c) in clips.iter().enumerate() {
+            if best.map_or(true, |b| if longest { c.len() > clips[b].len() } else { c.len() < clips[b].len() }) {
+                best = Some(i);
+            }
+        }
+        best
+    }
+}
