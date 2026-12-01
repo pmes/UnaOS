@@ -17461,6 +17461,13 @@ fn striakstackpaint_one_step_serves_note_and_badges() {
     face.state.playhead = 12;
     assert_eq!(face.stack_note().as_deref(), Some("stack: 3 layers"), "outside a paint: its own schedule");
     let l = face.layout_for(Role::Whole).with_message(true);
+    for _ in 0..16 {
+        face.paint_role(Role::Whole); // SR10224: a paint decodes at most THUMBS_PER_PAINT filmstrip tiles (SR839 / SR949), so the repaint check starts once every tile is decoded
+        if !face.thumbs_pending() {
+            break;
+        }
+    }
+    assert!(!face.thumbs_pending(), "the filmstrip tiles are all decoded");
     let px = face.paint_role(Role::Whole);
     let i = (((l.row_y(1) + 3) as usize) * l.w as usize + (l.x_of(12) + 2) as usize) * 4;
     assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], STACK_BADGE, "the badge from the paint's one step");
