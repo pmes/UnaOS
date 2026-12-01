@@ -13185,3 +13185,45 @@ fn striaclipswapedgegap_word_one_undo_step() {
     assert_eq!(st.timeline, g);
     println!("striaclipswapedgegap: swap-next over a gap's to-black, one undo step");
 }
+// ---- STRIASELECTFWDLOCK (LEDGER SR10119): the forward-select words skip a locked or muted track (named tail block) ----
+
+/// SR9216's fixture (V1 A@0, A@10, A@20; V2 B[0,10)@5, B[10,20)@20), hand-worked: a locked or muted track gives no pick
+/// to `select-fwd` / `select-back` / `select-track`; a primary there leaves no pick, refused `EditError::Select` with the
+/// selection kept; no undo step.
+#[test]
+fn striaselectfwdlock_locked_or_muted_track_gives_no_pick() {
+    let mut st = striaselectfwd_state();
+    let d0 = st.undo_depth();
+    st.timeline.tracks[1].locked = true;
+    st.seek(10);
+    assert_eq!(st.verb("select-fwd"), Some(Ok(())), "every track but the locked V2");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 1), (0, 2)], Some((0, 1))));
+    st.timeline.tracks[1].locked = false;
+    st.timeline.tracks[0].muted = true;
+    st.deselect();
+    st.seek(20);
+    assert_eq!(st.verb("select-back"), Some(Ok(())), "the muted V1 skipped: B@5 ends at 15");
+    assert_eq!((st.set.clone(), st.selection), (vec![(1, 0)], Some((1, 0))));
+    assert_eq!(st.verb("select-track"), Some(Ok(())), "V2 is neither locked nor muted");
+    assert_eq!(st.set, vec![(1, 0), (1, 1)]);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("select-track"), Some(Err(EditError::Select)), "the primary's track is muted");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    st.seek(0);
+    assert_eq!(st.verb("select-fwd"), Some(Err(EditError::Select)), "the primary's track is muted");
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    assert_eq!(st.undo_depth(), d0, "a view word: no commit");
+    println!("striaselectfwdlock: locked V2 / muted V1 give no pick; a primary there -> {}", EditError::Select);
+}
+
+/// A track out of the active set only because another is solo is not muted: it still gives picks (the `Track::muted`
+/// field is the rule, not `Timeline::active_tracks`). Hand-worked: all five clips start at or after 0.
+#[test]
+fn striaselectfwdlock_solo_elsewhere_is_not_muted() {
+    let mut st = striaselectfwd_state();
+    st.timeline.tracks[1].solo = true;
+    st.seek(0);
+    assert_eq!(st.verb("select-fwd"), Some(Ok(())));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)]);
+    println!("striaselectfwdlock: a solo elsewhere skips nothing");
+}

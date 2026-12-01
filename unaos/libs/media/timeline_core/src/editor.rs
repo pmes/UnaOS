@@ -7640,6 +7640,7 @@ mod striaclipdup_tests {
 // false)` (as `select_all` does), so the primary is its first pick. A view word: no `commit`, no undo step, the timeline
 // (and so the document's dirty reading) untouched. Nothing matching is refused by name (`EditError::Select`) before
 // the selection is touched. A word with an extra argument is not one of these words (`None`).
+// A locked or muted track (`Track::locked` / `Track::muted`) is skipped: its clips are no pick, so a primary there leaves no pick and the word is refused `EditError::Select` (STRIASELECTFWDLOCK SR10119).
 impl EditorState {
     /// STRIASELECTFWD: `select-fwd` / `select-back` / `select-track`; `None` for any other word.
     pub fn select_fwd_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -7652,7 +7653,7 @@ impl EditorState {
             Err(e) => Err(e),
         })
     }
-    /// STRIASELECTFWD: the `(track, clip index)` picks of a select word, in track then clip order.
+    /// STRIASELECTFWD: the `(track, clip index)` picks of a select word, in track then clip order (the three words: a locked or muted track skipped).
     fn select_picks(&self, v: &str) -> Option<Result<Vec<(usize, usize)>, EditError>> {
         let ph = self.playhead; if let Some(r) = self.select_more_picks(v) { return Some(r); } // STRIASELECTMORE (SR9231): `select-invert` / `select-under` / `select-same` pick here too (file tail)
         let take: fn(&Clip, i64) -> bool = match v {
@@ -7668,6 +7669,9 @@ impl EditorState {
         let mut picks = Vec::new();
         for (t, tr) in self.timeline.tracks.iter().enumerate() {
             if only.is_some_and(|o| o != t) {
+                continue;
+            }
+            if tr.locked || tr.muted { // STRIASELECTFWDLOCK (SR10119): a locked or muted track gives no pick (NLE-SELECT-FWD-LOCK)
                 continue;
             }
             for (i, c) in tr.clips.iter().enumerate() {
