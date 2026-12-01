@@ -12747,7 +12747,7 @@ impl Face {
     /// The face's `in` / `out` while a source is loaded: timeline_core's `mark in` / `mark out` (the loaded source's mark
     /// at the source playhead); a refusal is `last_error` `"<word>: <error>"`. `None` with nothing loaded.
     fn source_in_out(&mut self, v: &str) -> Option<bool> {
-        self.state.source.as_ref()?; if self.source_mark_toggle(v) { return Some(true); } // STRIASOURCEMARKS (SR9145): the same tick again clears that source mark (file tail)
+        self.state.source.as_ref()?; // STRIASOURCEMARKS (SR9145): the same tick again clears that source mark; STRIAMARKWORDTOGGLE (SR9807): through the editor's own mark word (timeline_core editor.rs tail)
         let w = if v == "in" { "mark in" } else { "mark out" };
         if let Some(Err(e)) = self.state.verb(w) {
             self.last_error = Some(format!("{v}: {e}"));
@@ -13134,22 +13134,13 @@ mod striasourcescrubmore_tests {
 }
 // ---- STRIASOURCEMARKS (LEDGER SR9145): the face's in / out toggle the source marks; a load starts its play memory fresh (named tail block) ----
 // With a source loaded the face's `in` / `out` ([`Face::source_in_out`]) pressed again at the source tick its mark already
-// sits on clear that source mark, as they toggle the timeline's marks unloaded ([`Face::source_mark_toggle`]; session
+// sits on clear that source mark, as they toggle the timeline's marks unloaded (the editor's `mark in` / `mark out`, SR9807; session
 // state: no commit, no undo step, no dirty). Every successful load on the face's two load roads (a `source` word through
 // [`Face::verb`], the bin's Shift release [`Face::bin_load`]) starts the source playhead's play memory fresh
 // ([`Face::forget_source_play`]), so a reload of the same reel at the tick last shown plays that tick (no skip, meters
 // reset). A refused load and `unload` keep the memory. The kernel Player never loads a source: unchanged.
 
 impl Face {
-    /// The face's `in` / `out` while a source is loaded, at the source tick that edge's mark already sits on: that mark
-    /// cleared, true. False otherwise (nothing loaded, or the mark elsewhere: the set road).
-    fn source_mark_toggle(&mut self, v: &str) -> bool {
-        let Some(m) = self.state.source.as_mut() else { return false };
-        let at = m.at;
-        let Some(marks) = timeline_core::editor::mark_toggle(m.marks, if v == "in" { Edge::In } else { Edge::Out }, at) else { return false }; // STRIAMARKKEYSTOGGLE (SR9163): the one mark toggle rule (editor.rs tail)
-        self.state.keep_source_marks(marks); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (timeline_core editor.rs tail)
-        true
-    }
     /// The source playhead's play memory forgotten: the next source play starts fresh (its reel stamped by `swap_reel`).
     fn forget_source_play(&mut self) {
         self.play.source_mem = PlayMemory::default();
@@ -13467,8 +13458,8 @@ impl Face {
 // ---- STRIAMARKKEYSTOGGLE (LEDGER SR9163): keys I / O go through the one mark toggle (named tail block) ----
 // The keys `I` / `O` try timeline_core's `EditorState::mark_toggle_word` before the editor's set road, so pressed again at
 // the tick their mark sits on they clear it: the timeline's (one commit) or, with a source loaded, the source's (session
-// state). The face's `in` / `out` toggles ([`Face::mark_verb`], [`Face::source_mark_toggle`]) read the same pure
-// `timeline_core::editor::mark_toggle`. The editor's `mark in` / `mark out` words still set (owed NLE-MARK-WORD-TOGGLE).
+// state). The face's `in` / `out` toggles ([`Face::mark_verb`], and through the editor's word [`Face::source_in_out`]) read the same pure
+// `timeline_core::editor::mark_toggle`. The editor's `mark in` / `mark out` words toggle through it too (STRIAMARKWORDTOGGLE SR9807).
 
 #[cfg(test)]
 mod striamarkkeystoggle_tests {
@@ -20110,5 +20101,48 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIAMARKWORDTOGGLE (LEDGER SR9807): the typed mark words toggle through the editor's one toggle (named tail block) ----
+// NLE-MARK-WORD-TOGGLE. The typed / `--do` words `mark in` / `mark out` fall through [`Face::verb`] to timeline_core's
+// `EditorState::verb`, whose mark words now try `mark_toggle_word` first, so they clear a mark at its tick as the keys do.
+// [`Face::source_in_out`] keeps no toggle of its own: its `mark in` / `mark out` call toggles the loaded source's mark.
+
+#[cfg(test)]
+mod striamarkwordtoggle_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// The typed `mark in` again at its tick clears the timeline's in mark; a refused out keeps its text.
+    #[test]
+    fn striamarkwordtoggle_typed_words_toggle_the_timeline_mark() {
+        let mut f = plain();
+        f.state.seek(5);
+        assert!(f.verb("mark in"));
+        assert_eq!(f.marks(), (Some(5), None));
+        assert!(f.verb("mark in"));
+        assert_eq!((f.marks(), f.state.undo_depth(), f.last_error.take()), ((None, None), 2, None), "mark in again at 5 clears in");
+        assert!(f.verb("mark in"));
+        f.state.seek(2);
+        assert!(f.verb("mark out"));
+        assert_eq!(f.last_error.take().as_deref(), Some("mark out: the in mark is not before the out mark"));
+        assert_eq!(f.marks(), (Some(5), None));
+    }
+
+    /// With B loaded the face's `in` again at the source tick clears B's in mark through the editor's word; no commit.
+    #[test]
+    fn striamarkwordtoggle_face_in_toggles_the_source_mark() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next"));
+        assert!(f.verb("in"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)));
+        assert!(f.verb("in"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "in again at 1 clears B's in");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
     }
 }

@@ -562,7 +562,7 @@ impl EditorState {
     }
     /// The `mark` words of [`EditorState::verb`].
     fn marks_verb(&mut self, v: &str) -> Result<(), EditError> {
-        if let Some(r) = self.source_marks_verb(v) { return r; } let (ph, (a, b)) = (self.playhead, self.timeline.marks); // STRIASOURCEMEMORY (SR9129): with a source loaded the mark words mark the source (file tail)
+        if let Some(r) = self.mark_toggle_word(v) { return r; } if let Some(r) = self.source_marks_verb(v) { return r; } let (ph, (a, b)) = (self.playhead, self.timeline.marks); // STRIASOURCEMEMORY (SR9129): with a source loaded the mark words mark the source (file tail); STRIAMARKWORDTOGGLE (SR9807): at its mark the word clears it through the one toggle (file tail)
         match mark_words(v) {
             Some(Some(Edge::In)) => self.set_marks((Some(ph), b)),
             Some(Some(Edge::Out)) => self.set_marks((a, Some(ph))),
@@ -6729,7 +6729,7 @@ fn pan_side_words(v: &str) -> Option<i8> {
 // A mark word at the tick its mark already sits on clears that mark; anywhere else it sets it ([`mark_toggle`]). The host
 // face's `in` / `out` toggles (timeline and loaded source) call it, and its keys `I` / `O` try
 // [`EditorState::mark_toggle_word`] before THE verb dispatch's set road. The `mark in` / `mark out` words of
-// [`EditorState::verb`] still set (owed NLE-MARK-WORD-TOGGLE); the kernel Player binds no mark word.
+// [`EditorState::verb`] toggle through it too (STRIAMARKWORDTOGGLE SR9807); the kernel Player binds no mark word.
 
 /// The mark toggle rule: `Some(marks)` with `edge`'s mark cleared when it sits at `at` (the word clears); `None` when the
 /// word sets it (the caller's set road, with its in-before-out refusal).
@@ -13483,5 +13483,67 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIAMARKWORDTOGGLE (LEDGER SR9807): the mark words toggle through THE verb dispatch (named tail block) ----
+// NLE-MARK-WORD-TOGGLE. `marks_verb` tries SR9163's [`EditorState::mark_toggle_word`] first, so `mark in` / `mark out`
+// through [`EditorState::verb`] at the tick their mark sits on clear it, as the keys and the face's `in` / `out` do: the
+// timeline's in ONE commit named by the word, the loaded source's as session state (no commit, no dirty). Anywhere else the
+// set road is unchanged; `mark clear` and `mark <name>` are untouched. No new fn: one call on the existing line.
+
+#[cfg(test)]
+mod striamarkwordtoggle_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        EditorState::new(tl)
+    }
+
+    /// Unloaded, `mark in` / `mark out` again at their mark clear it in one named commit; elsewhere they set, refusals stay.
+    #[test]
+    fn striamarkwordtoggle_words_toggle_the_timeline_marks() {
+        let mut st = state();
+        st.seek(5);
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((None, None), 2), "mark in again at 5 clears in");
+        assert_eq!(st.history(1), alloc::vec![(2, Some("mark in"))]);
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        st.seek(9);
+        assert_eq!(st.verb("mark out"), Some(Ok(())));
+        assert_eq!(st.verb("mark out"), Some(Ok(())));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), None), 5), "mark out again at 9 clears out");
+        assert!(st.undo());
+        assert_eq!(st.timeline.marks, (Some(5), Some(9)), "undo puts the out mark back");
+        st.seek(2);
+        assert_eq!(st.verb("mark out"), Some(Err(EditError::Marks)), "out before in is still refused");
+        assert_eq!(st.timeline.marks, (Some(5), Some(9)));
+        assert_eq!(st.verb("mark clear"), Some(Ok(())));
+        assert_eq!(st.timeline.marks, (None, None));
+        assert_eq!(st.verb("mark sideways"), Some(Ok(())), "a marker named sideways");
+        assert_eq!(st.timeline.marks, (None, None));
+    }
+
+    /// With B loaded, `mark in` again at the source tick clears B's mark; the timeline's marks and undo stay.
+    #[test]
+    fn striamarkwordtoggle_words_toggle_the_loaded_source_marks() {
+        let mut st = state();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        assert_eq!(st.source_seek(3), Ok(()));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(3), None)));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, None)), "mark in again at 3 clears B's in");
+        assert_eq!(st.source_seek(6), Ok(()));
+        assert_eq!(st.verb("mark out"), Some(Ok(())));
+        assert_eq!(st.verb("mark out"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, None)), "mark out again at 6 clears B's out");
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((None, None), 0));
     }
 }
