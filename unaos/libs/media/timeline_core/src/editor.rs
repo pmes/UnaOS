@@ -13033,9 +13033,9 @@ impl EditorState {
 // An auto-named marker carries a name of the exact form `M<digits>` (the form THE naming rule `Timeline::marker_name`
 // makes; `M0` / `M07` count). `marker-renumber` renames them `M1`, `M2`, .. in tick order, hand-named markers left alone,
 // every rename on ONE working value and ONE `commit`. No hand-named marker can carry an `M<n>` name (any such name is
-// auto-named by the form), so no number needs skipping and there is no skip filter. The cut has no marker rename op, so
-// `marker_renamed` is the delete op + the mark op (it refuses a taken tick) + the two style ops restoring colour and length;
-// owed NLE-MARKER-RENUMBER-RENAMEOP swaps its body to SR895's `Timeline::rename_marker` once both are folded. Refused by
+// auto-named by the form), so no number needs skipping and there is no skip filter. `marker_renamed` is SR895's rename op
+// `Timeline::rename_marker` (NLE-MARKER-RENUMBER-RENAMEOP, SR9944): the name only, tick, colour and length kept; the plan
+// lists only names that change, so the op's same-name `None` never fires here. Refused by
 // name: no marker, or no name to change, `EditError::Marker` with no commit (the host face words them). The kernel Player
 // binds no key to this word.
 
@@ -13050,17 +13050,9 @@ pub fn marker_renumber_word(v: &str) -> bool {
 }
 
 /// STRIAMARKERRENUMBER (SR9494): the timeline with the marker at `at` renamed `name`, its tick, colour and length kept;
-/// `None` when no marker stands there.
+/// `None` when no marker stands there or it already carries `name` (THE rename op, SR895; SR9944).
 fn marker_renamed(tl: &Timeline, at: i64, name: &str) -> Option<Timeline> {
-    let m = tl.marker_at(at)?.clone();
-    let mut t = tl.unmark(at)?.mark(at, name).ok()?;
-    if m.colour != 0 {
-        t = t.colour_marker(at, m.colour)?;
-    }
-    if m.len != 0 {
-        t = t.range_marker(at, m.len)?;
-    }
-    Some(t)
+    tl.rename_marker(at, name)
 }
 
 impl EditorState {
@@ -13483,5 +13475,56 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+
+// ---- STRIAMARKERRENUMBERRENAME (LEDGER SR9944): marker_renamed is the rename op (named tail block) ----
+// NLE-MARKER-RENUMBER-RENAMEOP. SR9494's `marker_renamed` now calls SR895's `Timeline::rename_marker` (its body was the
+// delete op + the mark op + the two style ops). The one case the two bodies differ is renaming a marker to the name it
+// already carries (the old body: Some, unchanged; the op: None); `marker_renumber_plan` lists only names that change,
+// so it cannot arise. These tests pin both facts. Written, not run.
+#[cfg(test)]
+mod striamarkerrenumberrename_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+        EditorState::new(tl)
+    }
+
+    /// SR9944 M3: `marker_renamed` is the rename op: name only, colour and length kept; None on an empty tick and on
+    /// the same name.
+    #[test]
+    fn striamarkerrenumberrename_renamed_is_the_rename_op() {
+        let tl = Timeline::new(25).mark(4, "M9").unwrap().colour_marker(4, 2).unwrap().range_marker(4, 6).unwrap();
+        let r = marker_renamed(&tl, 4, "M1").expect("the marker at 4");
+        assert_eq!(Some(r.clone()), tl.rename_marker(4, "M1"));
+        let m = r.marker_at(4).unwrap();
+        assert_eq!((m.at, m.name.as_str(), m.colour, m.len), (4, "M1", 2, 6));
+        assert_eq!(r.markers.len(), 1);
+        assert!(marker_renamed(&tl, 5, "M1").is_none(), "no marker at 5");
+        assert!(marker_renamed(&tl, 4, "M9").is_none(), "the same name is the op's None");
+    }
+
+    /// SR9944 M3: the plan never holds a same-name entry (so the op's None never fires), and a renumber keeps every
+    /// marker's colour and length in one undo step.
+    #[test]
+    fn striamarkerrenumberrename_renumber_keeps_every_style() {
+        let mut s = st();
+        let tl = s.timeline.mark(2, "M1").unwrap().mark(8, "M5").unwrap().mark(14, "M7").unwrap();
+        s.timeline = tl.colour_marker(8, 1).unwrap().range_marker(8, 3).unwrap().colour_marker(14, 3).unwrap().range_marker(14, 4).unwrap();
+        let plan = s.marker_renumber_plan();
+        assert_eq!(plan.len(), 2);
+        for (at, name) in &plan {
+            assert_ne!(&s.timeline.marker_at(*at).unwrap().name, name, "the plan lists only names that change");
+        }
+        assert_eq!(s.verb("marker-renumber"), Some(Ok(())));
+        let got: Vec<(i64, &str, u8, i64)> = s.timeline.markers.iter().map(|m| (m.at, m.name.as_str(), m.colour, m.len)).collect();
+        assert_eq!(got, alloc::vec![(2, "M1", 0, 0), (8, "M2", 1, 3), (14, "M3", 3, 4)]);
+        assert_eq!(s.undo_depth(), 1);
     }
 }
