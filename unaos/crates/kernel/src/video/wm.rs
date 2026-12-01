@@ -31078,7 +31078,7 @@ pub mod focussteal {
     /// `spawn_focus_arm`'s fold: record the arming with its cause. The spawner is the caller's slot when
     /// the spawn runs on a ring-3 process's CR3 (`SYS_SPAWN_PATH`); a kernel spawn has none.
     pub fn note_arm(owner: u64) { // FOCUSARM64 (SR180): both desktops — `arch::memory::current_slot` is pub on both arches (aarch64: the xwin.rs fn, re-exported by arch/aarch64/memory.rs; `slot + 1` IS the ASID there), and both arch seams arm through `spawn_focus_arm`
-        let s = crate::arch::memory::current_slot().map(|s| s as u64 + 1).unwrap_or(0);
+        #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))] let s = crate::arch::memory::current_slot().map(|s| s as u64 + 1).unwrap_or(0); #[cfg(not(any(target_arch = "x86_64", feature = "aarch64_el0")))] let s = 0u64; // SR9707: `current_slot` rides `aarch64_el0` on aarch64; without EL0 every spawn is a kernel spawn (no slot)
         note_arm_by(owner, if s == owner { 0 } else { s });
     }
 
