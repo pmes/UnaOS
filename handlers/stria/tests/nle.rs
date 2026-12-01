@@ -28908,3 +28908,81 @@ fn striaseqholeslift_all_bad_same_text_and_record() {
     assert_eq!(src.summary_in(&tl, s).as_deref(), Some("seq 7..=9 4x4 holes hold skipped 7,8,9"), "the same record");
     println!("striaseqholeslift: every file undecodable under hold -> {e}, twice, skipped 7,8,9");
 }
+
+// ---- STRIASEQRELINKDOCREL (LEDGER SR9942): `seq` / `seq-relink` read a relative pattern against the document's folder (named tail block) ----
+// On a face with a document, a relative pattern given to `seq` or `seq-relink` is joined onto the document's folder by
+// the loaders' one join (`seq_doc_join`, which `seq_doc_resolve` delegates to); a refusal names the absolute pattern read.
+// Written, not run here.
+
+/// Frames 7, 8, 9 (4x4) written under `<dir>/frames/frame_%04d.png`.
+fn striaseqrelinkdocrel_frames(dir: &std::path::Path) {
+    std::fs::create_dir_all(dir.join("frames")).unwrap();
+    for (n, c) in [(7u64, [200u8, 10, 10]), (8, [10, 200, 10]), (9, [10, 10, 200])] {
+        let png = gneiss_pal::dsp::image::encode_rgba(4, 4, &striaimportimagesequence_px(4, 4, c)).unwrap();
+        std::fs::write(dir.join(format!("frames/frame_{n:04}.png")), png).unwrap();
+    }
+}
+
+#[test]
+fn striaseqrelinkdocrel_relative_reads_the_doc_folder() {
+    let (mut face, path, _) = striaseqrelink_lost_face("docrel-rel");
+    striaseqrelinkdocrel_frames(path.parent().unwrap());
+    assert!(face.verb("seq-relink SEQ frames/frame_%04d.png"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.reel_line().as_deref(), Some("SEQ: seq 7..=9 4x4"), "opened under the document's folder");
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some("frames/frame_%04d.png"), "stored relative to it");
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+
+    let (mut face, path, _) = striaseqrelink_lost_face("docrel-rate");
+    striaseqrelinkdocrel_frames(path.parent().unwrap());
+    assert!(face.verb("seq-relink SEQ frames/frame_%04d.png@25"));
+    assert_eq!(face.last_error, None, "the `@R` rides the joined pattern");
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some("frames/frame_%04d.png"));
+
+    let d = common::fresh_dir("striaseqrelinkdocrel", "seq-word");
+    striaseqrelinkdocrel_frames(&d);
+    let path = d.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false).with_doc(Some(path.as_path()));
+    assert!(face.verb("seq SHOT frames/frame_%04d.png"));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.reel_line().as_deref(), Some("SHOT: seq 7..=9 4x4"), "the `seq` word reads the same folder");
+    face.save().unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("* UNA SEQPATH SHOT \"frames/frame_%04d.png\" 4x4\n"), "saved relative: {text}");
+    println!("striaseqrelinkdocrel: seq-relink / seq <rel> on a face with a document open <docdir>/<rel>, stored <rel>");
+}
+
+#[test]
+fn striaseqrelinkdocrel_lost_relative_names_the_doc_path() {
+    let (mut face, path, gone) = striaseqrelink_lost_face("docrel-lost");
+    let dir = path.parent().unwrap().display().to_string();
+    assert!(face.verb("seq-relink SEQ nowhere/f_%04d.png"));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.starts_with(&format!("seq-relink: SEQ: demux: image sequence {dir}/nowhere/f_%04d.png: ")), "{e}");
+    assert_eq!(face.state.timeline.sources[0].seq_path.as_deref(), Some(gone.as_str()), "the model unchanged");
+    assert_eq!(face.state.undo_depth(), 0);
+
+    let (mut face, path, _) = striaseqrelink_lost_face("docrel-lost-seq");
+    let dir = path.parent().unwrap().display().to_string();
+    assert!(face.verb("seq NONE nowhere/zz_%04d.png"));
+    let e = face.last_error.take().unwrap_or_default();
+    assert!(e.starts_with(&format!("seq: NONE: demux: image sequence {dir}/nowhere/zz_%04d.png: ")), "{e}");
+    assert_eq!(face.state.undo_depth(), 0);
+    println!("striaseqrelinkdocrel: a missing relative pattern is refused naming <docdir>/<rel>");
+}
+
+#[test]
+fn striaseqrelinkdocrel_join_rule() {
+    let doc = std::path::Path::new("/proj/a.edl");
+    assert_eq!(stria::nle::seq_doc_join("/abs/f_%04d.png", doc), "/abs/f_%04d.png", "absolute: unchanged");
+    assert_eq!(stria::nle::seq_doc_join("frames/f_%04d.png@12", doc), "/proj/frames/f_%04d.png@12", "relative: joined");
+    assert_eq!(stria::nle::seq_doc_join("f_%04d.png", std::path::Path::new("/a.edl")), "/f_%04d.png", "a document at the root");
+    let (mut tl, _) = striaimportimagesequence_tl(3);
+    tl.sources[0].seq_path = Some(String::from("frames/f_%04d.png"));
+    assert_eq!(stria::nle::seq_doc_resolve(&tl.sources[0], doc).seq_path.as_deref(), Some("/proj/frames/f_%04d.png"), "the loaders' resolve agrees");
+    tl.sources[0].seq_path = Some(String::from("/abs/f_%04d.png"));
+    assert_eq!(stria::nle::seq_doc_resolve(&tl.sources[0], doc).seq_path.as_deref(), Some("/abs/f_%04d.png"));
+}
