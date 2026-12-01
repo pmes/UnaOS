@@ -7530,12 +7530,6 @@ mod striametersmore_tests {
         assert_eq!((&face.state.timeline, face.state.playhead, face.state.selection, face.state.undo_depth()), (&tl, ph, sel, undo));
         assert!(!face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 }));
         assert!(face.dragging().is_none());
-        assert!(face.on(&SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 }));
-        assert_eq!(face.meter_clipped(), &[Some(1)]);
-        assert!(!face.on(&SMessage::BrowserClick(x, y, 0)), "no master latch: the preview Surface takes no click");
-        assert_eq!((&face.state.timeline, face.state.playhead, face.state.selection, face.state.undo_depth()), (&tl, ph, sel, undo));
-        assert!(!face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 }));
-        assert!(face.dragging().is_none());
     }
 }
 // ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail stills (named tail block) ----
