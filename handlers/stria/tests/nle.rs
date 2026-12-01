@@ -4581,3 +4581,37 @@ fn striatrackpicknote_face_note() {
     assert_eq!((face.state.timeline == tl0, face.state.undo_depth(), face.dirty()), (true, 0, false), "view words");
     println!("striatrackpicknote: notes track-pick: A1 / none / V1 / none; refusal generic; empty-lane click no note");
 }
+
+// ---- STRIATRACKPICKSTEP (LEDGER SR9671): track-pick next / prev / video / audio on the face (named tail block) ----
+
+/// `track-pick next` / `prev` step the pick through V1, A1 in track order and note the label (SR9653's note fn); past
+/// either end the generic arm writes the refusal under the whole word, the pick and the note kept; `video` / `audio` set
+/// the first track of the kind; view words.
+#[test]
+fn striatrackpickstep_face() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("track-pick next"));
+    assert_eq!((face.state.track_pick, face.note.as_deref(), face.last_error.clone()), (Some(0), Some("track-pick: V1"), None));
+    assert!(face.verb("track-pick next"));
+    assert_eq!((face.state.track_pick, face.note.as_deref()), (Some(1), Some("track-pick: A1")));
+    assert!(face.verb("track-pick next"));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-pick next: already on the last track"));
+    assert_eq!((face.state.track_pick, face.note.as_deref()), (Some(1), Some("track-pick: A1")), "a refusal keeps the pick and the note");
+    assert!(face.verb("track-pick prev"));
+    assert_eq!((face.state.track_pick, face.note.as_deref()), (Some(0), Some("track-pick: V1")));
+    assert!(face.verb("track-pick prev"));
+    assert_eq!(face.last_error.take().as_deref(), Some("track-pick prev: already on the first track"));
+    assert_eq!(face.state.track_pick, Some(0));
+    assert!(face.verb("track-pick"));
+    assert!(face.verb("track-pick prev"));
+    assert_eq!((face.state.track_pick, face.note.as_deref()), (Some(1), Some("track-pick: A1")), "prev from none: the last track");
+    assert!(face.verb("track-pick video"));
+    assert_eq!((face.state.track_pick, face.note.as_deref()), (Some(0), Some("track-pick: V1")));
+    assert!(face.verb("track-pick audio"));
+    assert_eq!((face.state.track_pick, face.note.as_deref(), face.last_error.clone()), (Some(1), Some("track-pick: A1"), None));
+    assert_eq!((face.state.timeline == tl0, face.state.undo_depth(), face.dirty()), (true, 0, false), "view words");
+    println!("striatrackpickstep: next V1 / A1 / refuses last; prev V1 / refuses first; prev from none A1; video V1; audio A1");
+}

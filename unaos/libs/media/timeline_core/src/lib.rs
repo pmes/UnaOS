@@ -384,6 +384,7 @@ pub enum EditError {
     Opacity,
     /// STRIAOPACITYKEYS (SR9048): no selected video clip under the playhead, a clip already at the most opacity points, or no point to clear there.
     OpacityKey,
+    TrackEnd(bool), // STRIATRACKPICKSTEP (SR9671): track-pick next / prev past the last / first track (true: last)
 }
 
 impl core::fmt::Display for EditError {
@@ -406,6 +407,7 @@ impl core::fmt::Display for EditError {
             EditError::Marks => "the in mark is not before the out mark",
             EditError::Opacity => "opacity is a percent 0..=100, and video only",
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys",
+            EditError::TrackEnd(last) => if *last { "already on the last track" } else { "already on the first track" }, // STRIATRACKPICKSTEP (SR9671)
         })
     }
 }

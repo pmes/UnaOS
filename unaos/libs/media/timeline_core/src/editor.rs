@@ -1714,7 +1714,7 @@ mod striacopyheretrack_tests {
 impl EditorState {
     /// The `track-pick [<label>]` words of [`EditorState::verb`]; `None` for any other word.
     fn track_pick_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        let w: Vec<&str> = v.split_ascii_whitespace().collect();
+        if let Some(r) = self.track_pick_step_verb(v) { return Some(r); } let w: Vec<&str> = v.split_ascii_whitespace().collect(); // STRIATRACKPICKSTEP (SR9671): next / prev / video / audio before the label reader (file tail)
         Some(match w.as_slice() {
             ["track-pick"] => {
                 self.track_pick = None;
@@ -1825,5 +1825,109 @@ mod striatrackpick_tests {
         let px = |buf: &[u8], x: usize| buf[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
         assert_eq!(px(&some, 2), crate::view::SELECT.to_vec(), "the mark at the lane's left edge (x 0 is the playhead)");
         assert_eq!(px(&some, 10), px(&none, 10), "nothing else on the lane");
+    }
+}
+
+// ---- STRIATRACKPICKSTEP (LEDGER SR9671): track-pick next / prev / video / audio (named tail block) ----
+// NLE-TRACK-PICK-STEP. `track-pick next` / `prev` step the face's track pick through the tracks in track order (the
+// index order of `tl.tracks`): from no pick `next` picks the first track and `prev` the last; past either end it refuses
+// `EditError::TrackEnd(true)` (`already on the last track`) / `TrackEnd(false)` (`already on the first track`), the pick
+// kept; with no tracks `NoTrack`. `track-pick video` / `audio` SET the pick (no toggle) to the first track of that kind,
+// `NoTrack` when there is none. Read by `track_pick_verb` before its label reader (`track_labelled` reads only V<n> /
+// A<n>, so it could never take these words). View state: no undo step, not dirty. Owed: NLE-TRACK-PICK-STEP-KEYS.
+
+impl EditorState {
+    /// The `track-pick next|prev|video|audio` words of [`EditorState::track_pick_verb`]; `None` for any other word.
+    fn track_pick_step_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
+        let w: Vec<&str> = v.split_ascii_whitespace().collect();
+        let n = self.timeline.tracks.len();
+        let to = match w.as_slice() {
+            ["track-pick", "next"] => match self.track_pick {
+                _ if n == 0 => Err(EditError::NoTrack),
+                None => Ok(0),
+                Some(t) if t + 1 < n => Ok(t + 1),
+                Some(_) => Err(EditError::TrackEnd(true)),
+            },
+            ["track-pick", "prev"] => match self.track_pick {
+                _ if n == 0 => Err(EditError::NoTrack),
+                None => Ok(n - 1),
+                Some(t) if t > 0 => Ok(t - 1),
+                Some(_) => Err(EditError::TrackEnd(false)),
+            },
+            ["track-pick", k @ ("video" | "audio")] => {
+                let kind = if *k == "video" { crate::Kind::Video } else { crate::Kind::Audio };
+                self.timeline.tracks.iter().position(|tr| tr.kind == kind).ok_or(EditError::NoTrack)
+            }
+            _ => return None,
+        };
+        Some(to.map(|t| self.track_pick = Some(t)))
+    }
+}
+
+#[cfg(test)]
+mod striatrackpickstep_tests {
+    use super::*;
+    use crate::Kind;
+
+    /// V1 (0): A 13..23 at 0; V2 (1): empty; A1 (2): as V1.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 23, 0)];
+        tl.tracks[2].clips = tl.tracks[0].clips.clone();
+        EditorState::new(tl)
+    }
+
+    #[test]
+    fn striatrackpickstep_next_prev_step_and_refuse_at_the_ends() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        for want in [0, 1, 2] {
+            assert_eq!(st.verb("track-pick next"), Some(Ok(())));
+            assert_eq!(st.track_pick, Some(want), "next from none picks the first track, then steps");
+        }
+        assert_eq!(st.verb("track-pick next"), Some(Err(EditError::TrackEnd(true))));
+        assert_eq!(st.track_pick, Some(2), "a refusal keeps the pick");
+        for want in [1, 0] {
+            assert_eq!(st.verb("track-pick prev"), Some(Ok(())));
+            assert_eq!(st.track_pick, Some(want));
+        }
+        assert_eq!(st.verb("track-pick prev"), Some(Err(EditError::TrackEnd(false))));
+        assert_eq!(st.track_pick, Some(0), "a refusal keeps the pick");
+        assert_eq!(st.verb("track-pick"), Some(Ok(())));
+        assert_eq!(st.verb("track-pick prev"), Some(Ok(())));
+        assert_eq!(st.track_pick, Some(2), "prev from none picks the last track");
+        assert_eq!(alloc::format!("{}", EditError::TrackEnd(true)), "already on the last track");
+        assert_eq!(alloc::format!("{}", EditError::TrackEnd(false)), "already on the first track");
+        assert_eq!(st.verb("track-pick next now"), None);
+        assert_eq!((st.timeline == tl0, st.undo_depth(), st.redo_depth()), (true, 0, 0), "view state: no undo step");
+    }
+
+    #[test]
+    fn striatrackpickstep_kind_words_set_the_first_track_of_the_kind() {
+        let mut st = state();
+        assert_eq!(st.verb("track-pick audio"), Some(Ok(())));
+        assert_eq!(st.track_pick, Some(2));
+        assert_eq!(st.verb("track-pick video"), Some(Ok(())));
+        assert_eq!(st.track_pick, Some(0));
+        assert_eq!(st.verb("track-pick video"), Some(Ok(())));
+        assert_eq!(st.track_pick, Some(0), "set, not toggled");
+        assert_eq!(st.verb("track-pick V2"), Some(Ok(())));
+        assert_eq!(st.track_pick, Some(1), "labels still read");
+        st.timeline.tracks.truncate(2);
+        assert_eq!(st.verb("track-pick audio"), Some(Err(EditError::NoTrack)));
+        assert_eq!(st.track_pick, Some(1), "a refusal keeps the pick");
+    }
+
+    #[test]
+    fn striatrackpickstep_no_tracks_refuses_no_such_track() {
+        let mut st = EditorState::new(Timeline::new(25));
+        for w in ["track-pick next", "track-pick prev", "track-pick video", "track-pick audio"] {
+            assert_eq!(st.verb(w), Some(Err(EditError::NoTrack)), "{w}");
+            assert_eq!(st.track_pick, None);
+        }
     }
 }
