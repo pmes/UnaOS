@@ -1150,22 +1150,28 @@ fn image_inputs(page: &Page) {
 
 // ---- AETHERJUSTIFYELF (LEDGER SR9682): the kernel-side witness of text-align: justify (named tail block) ----
 
-/// AETHERJUSTIFYELF (SR9682): the twin of SR1057 / SR1156 on this ring. Justification is placement, done once by
-/// layout_core's `justify_line` (the free space over the line's word gaps, `free / n` each, the last line start); the
-/// pieces come out as `Frag::Text` at their stretched `x`, and paint.rs draws every fragment at its own `x` — no glyph is
-/// placed here from advances, so no rule is copied. This lays out ONE fixed two-line justified paragraph through the
-/// same `Page::open` + `layout_core::layout` road the page takes and reads the fragments back: line 1's last glyph right
-/// edge against the content box right edge, and every word's start against the share derived from the widths alone
-/// (`share = (box - natural) / gaps`, a word piece keeps its trailing space): layout_core snaps each fragment's x to a
-/// whole px, so word k must sit at an integral x within 0.5 px of `natural_k + k * share`, the right edge within 0.5 px
-/// of the box, and the gaps (`x[k+1] - (x[k] + w[k])`) spread by at most the 1 px the snapping allows; line 2 (the last
-/// line) must start at 0 with no stretch. Wire: `:: AETHER: justify -> PASS|FAIL lines=<n> right=<px> box=<px> gaps=<n>
-/// gap=<px> spread=<px> last_gaps=<n> last_max=<px> each=<px>,<px>,.. ::` (px to 0.01; `each` is line 1's gaps in order).
+/// AETHERJUSTIFYELF (SR9682): the twin of SR1057 / SR1156 on this ring, read off the PAINTED pixels. Justification is
+/// placement, done once by layout_core's `justify_line`; paint.rs draws every `Frag::Text` at its own `x` and, since
+/// AETHERJUSTIFYDECO, spans its underline and its marks over the stretched gap to the next piece (`justify_span`). One
+/// page of three 200px / 16px justified two-line paragraphs of the same text (`#j` plain, `#u` inside `<u>`, `#f` with a
+/// find match "bbbb cc" marked through the chrome's own road: `text_boxes`, `ui::Flat`, `Flat::find`, `Flat::marks`) is
+/// laid out and painted with the calls `lay` and the main loop make (`paint::inks`, `paint::canvas_bg`,
+/// `paint::Canvas::new`, `paint::paint` at scroll 0), and line 1 of each is read back: [`justify_paint`]. The layout
+/// clause stays as the second line, on `#j`: line 1's last glyph right edge within 0.51 px of the content box right
+/// edge, word k at an integral x (layout_core snaps every fragment's x, inline.rs) within 0.51 px of
+/// `natural_k + k * share` (`share = (box - natural) / gaps`, a word piece keeps its trailing space), line 2 (the last
+/// line) starting within 0.05 px of 0 with every gap at most 0.05 px. `spread` (largest minus smallest line-1 gap) is
+/// printed, not checked: those bounds hold it under 2.04 px (each gap is the difference of two snapped starts, each
+/// within 0.51 px of its share). Wire: `:: AETHER: justify -> PASS|FAIL [reason=<r>,..] lines=<n> right=<px>
+/// box=<px> gaps=<n> gap=<px> spread=<px> last_gaps=<n> last_max=<px> each=<px>,<px>,.. ::` (px to 0.01; `each` is
+/// line 1's gaps in order; every failing clause is named).
 fn justify_witness(fonts: &mut txt::Fonts) {
-    const HTML: &str = "<!doctype html><body style=\"margin:0\"><p id=\"j\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p>";
-    let page = Page::open(HTML, String::from("justify-witness"), 640, 480);
-    let tree = layout_core::layout(&style::Doc(page.doc), &page.sty, fonts, (640.0, 480.0));
-    let hit = tree.inline.iter().find(|(id, _)| tree.node_map.get(id).and_then(|n| layout_core::DomNode::attr(n, "id")).as_deref() == Some("j"));
+    const HTML: &str = "<!doctype html><body style=\"margin:0\"><p id=\"j\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p><p id=\"u\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\"><u>aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</u></p><p id=\"f\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p>";
+    const W: i32 = 240;
+    const H: i32 = 160;
+    let page = Page::open(HTML, String::from("justify-witness"), W, H);
+    let tree = layout_core::layout(&style::Doc(page.doc), &page.sty, fonts, (W as f32, H as f32));
+    let ifc = |want: &str| tree.inline.iter().find(|(id, _)| tree.node_map.get(id).and_then(|n| layout_core::DomNode::attr(n, "id")).as_deref() == Some(want));
     let px = |l: &mut Line, v: f32| {
         let c = (v * 100.0 + if v < 0.0 { -0.5 } else { 0.5 }) as i64;
         if c < 0 {
@@ -1178,8 +1184,9 @@ fn justify_witness(fonts: &mut txt::Fonts) {
         }
         l.dec(c % 100);
     };
-    let Some((id, il)) = hit else {
+    let Some((id, il)) = ifc(JUSTIFY_P) else {
         Line::new(b":: AETHER: justify -> FAIL reason=no-ifc ::").wire(); // whole literals: the spec FORBID finds its text in the artifact
+        justify_paint(&tree, fonts, W, H, 0, 0.0);
         drop(tree);
         page.free();
         return;
@@ -1218,23 +1225,24 @@ fn justify_witness(fonts: &mut txt::Fonts) {
     let g2 = stretch(&two);
     let last_max = g2.iter().fold(0.0f32, |a, &g| a.max(g.abs()));
     let start2 = two.first().map(|f| f.0).unwrap_or(-1.0);
-    let why: Option<&[u8]> = if lines != 2 {
-        Some(b"lines")
-    } else if g1.is_empty() || share <= 0.0 {
-        Some(b"no-stretch")
-    } else if (right - bx).abs() > 0.51 {
-        Some(b"ragged")
-    } else if off_rule {
-        Some(b"off-rule")
-    } else if start2.abs() > 0.05 || last_max > 0.05 {
-        Some(b"last-line")
-    } else {
-        None
-    };
-    let mut l = Line::new(if why.is_none() { b":: AETHER: justify -> PASS" as &[u8] } else { b":: AETHER: justify -> FAIL" });
-    if let Some(w) = why {
-        l.put(b" reason=").put(w);
+    let mut why: Vec<&[u8]> = Vec::new();
+    if lines != 2 {
+        why.push(b"lines");
     }
+    if g1.is_empty() || share <= 0.0 {
+        why.push(b"no-stretch");
+    }
+    if (right - bx).abs() > 0.51 {
+        why.push(b"ragged");
+    }
+    if off_rule {
+        why.push(b"off-rule");
+    }
+    if start2.abs() > 0.05 || last_max > 0.05 {
+        why.push(b"last-line");
+    }
+    let mut l = Line::new(if why.is_empty() { b":: AETHER: justify -> PASS" as &[u8] } else { b":: AETHER: justify -> FAIL" });
+    reasons(&mut l, &why);
     l.put(b" lines=").dec(lines as i64).put(b" right=");
     px(&mut l, right);
     l.put(b" box=");
@@ -1253,6 +1261,131 @@ fn justify_witness(fonts: &mut txt::Fonts) {
         px(&mut l, *g);
     }
     l.put(b" ::").wire();
+    justify_paint(&tree, fonts, W, H, one.len(), bx);
     drop(tree);
     page.free();
+}
+
+/// AETHERJUSTIFYELF (SR9682): the `id` of the witness's plain paragraph, read by both clauses.
+const JUSTIFY_P: &str = "j";
+
+/// AETHERJUSTIFYELF (SR9682): ` reason=a,b` for a FAIL line (nothing for a PASS).
+fn reasons(l: &mut Line, why: &[&[u8]]) {
+    for (k, w) in why.iter().enumerate() {
+        l.put(if k == 0 { b" reason=" as &[u8] } else { b"," });
+        l.put(w);
+    }
+}
+
+/// AETHERJUSTIFYELF (SR9682): the paint clause of [`justify_witness`]. The witness tree is painted into a `w` x `h`
+/// canvas exactly as the window paints a page, then line 1 of each paragraph is read (its band from `text_boxes`, which
+/// is canvas space at scroll 0; a column is ink when any pixel of the band differs from the canvas colour):
+/// - `runs`: `#j`'s ink columns, split wherever 4 or more blank columns run (DejaVu Sans 16px: letters of this text
+///   leave at most 2, a word space at least 5), must number `want` (line 1's word fragments). FAIL `runs`.
+/// - `ink_r`: `#j`'s rightmost ink column must lie in [box_r - 3, box_r + 1], `box_r` the content box's right edge
+///   column (a glyph's right bearing is under 1.5 px, the snap 0.5, the floor 1; unjustified it ends near 185 of 200).
+///   FAIL `ragged-ink`.
+/// - `ul`: `#u`'s underline row (the band row with the most ink columns) must have no canvas-colour column between its
+///   first and last ink column. FAIL `ul-hole`.
+/// - `find`: on `#f`'s band top row (the mark fill's first row, above every glyph) the columns between the first and the
+///   last `find_bg` column must all be `find_bg`, from the "bbbb" fragment's x to at least the "cc" fragment's x. FAIL
+///   `find-hole`; no match or no mark there: FAIL `no-find`.
+/// Wire: `:: AETHER: justify-paint -> PASS|FAIL [reason=<r>,..] runs=<got>/<want> ink_r=<col> box_r=<col>
+/// ul_holes=<n> ul=<col>..<col> find_holes=<n> find=<col>..<col> ::`.
+fn justify_paint(tree: &style::Tree, fonts: &txt::Fonts, w: i32, h: i32, want: usize, bx: f32) {
+    let ifc_of = |want: &str| tree.inline.iter().find(|(id, _)| tree.node_map.get(id).and_then(|n| layout_core::DomNode::attr(n, "id")).as_deref() == Some(want)).map(|(id, _)| *id);
+    let (Some(jid), Some(uid), Some(fid)) = (ifc_of(JUSTIFY_P), ifc_of("u"), ifc_of("f")) else {
+        Line::new(b":: AETHER: justify-paint -> FAIL reason=no-ifc ::").wire();
+        return;
+    };
+    let inks = paint::inks(tree);
+    let bg = paint::canvas_bg(tree);
+    let boxes = layout_core::hit::text_boxes(tree);
+    let flat = ui::Flat::build(tree, &boxes);
+    let mut marks = NodeMap::new();
+    let hit = flat.find("bbbb cc").into_iter().find(|&(a, _)| flat.box_at(a).and_then(|i| boxes.get(i)).is_some_and(|b| b.ifc == fid));
+    if let Some((a, b)) = hit {
+        flat.marks(&boxes, a, b, paint::MarkKind::Find, &mut marks);
+    }
+    let mut cv = paint::Canvas::new(w, h);
+    paint::paint(&mut cv, tree, 0.0, bg, fonts, &inks, &marks);
+    // Line 1 of an IFC: its band rows [y0, y1) and its boxes in x order.
+    let line1 = |id| {
+        let mine: Vec<&TextBox> = boxes.iter().filter(|b| b.ifc == id).collect();
+        let top = mine.iter().fold(f32::MAX, |a, b| a.min(b.top));
+        let mut v: Vec<&TextBox> = mine.into_iter().filter(|b| (b.top - top).abs() < 0.5).collect();
+        v.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(core::cmp::Ordering::Equal));
+        let (y0, y1) = v.first().map(|b| (font_core::fmath::floor(b.top) as i32, font_core::fmath::ceil(b.bottom) as i32)).unwrap_or((0, 0));
+        (y0.max(0), y1.min(h), v)
+    };
+    let at = |x: i32, y: i32| cv.px[(y * w + x) as usize];
+    let ink_col = |x: i32, y0: i32, y1: i32| (y0..y1).any(|y| at(x, y) != bg);
+    // runs and the right edge, #j
+    let (jy0, jy1, jboxes) = line1(jid);
+    let mut runs = 0usize;
+    let mut blank = i32::MAX;
+    let mut ink_r = -1i32;
+    for x in 0..w {
+        if ink_col(x, jy0, jy1) {
+            if blank >= 4 {
+                runs += 1;
+            }
+            blank = 0;
+            ink_r = x;
+        } else if blank != i32::MAX {
+            blank += 1;
+        }
+    }
+    let frag_x = |id: layout_core::taffy::NodeId, b: &TextBox| match tree.inline.get(&id).and_then(|il| il.frags.get(b.frag)) {
+        Some(layout_core::inline::Frag::Text { x, .. }) => *x,
+        _ => 0.0,
+    };
+    let left = jboxes.first().map(|b| b.x - frag_x(jid, b)).unwrap_or(0.0);
+    let box_r = font_core::fmath::floor(left + bx) as i32;
+    // the underline row, #u
+    let (uy0, uy1, _) = line1(uid);
+    let mut urow = (-1i32, 0usize);
+    for y in uy0..uy1 {
+        let n = (0..w).filter(|&x| at(x, y) != bg).count();
+        if n > urow.1 {
+            urow = (y, n);
+        }
+    }
+    let (mut ul0, mut ul1, mut ul_holes) = (-1i32, -1i32, 0usize);
+    if urow.0 >= 0 {
+        ul0 = (0..w).find(|&x| at(x, urow.0) != bg).unwrap_or(-1);
+        ul1 = (0..w).rev().find(|&x| at(x, urow.0) != bg).unwrap_or(-1);
+        if ul0 >= 0 {
+            ul_holes = (ul0..=ul1).filter(|&x| at(x, urow.0) == bg).count();
+        }
+    }
+    // the find highlight, #f
+    let (fy0, _, fboxes) = line1(fid);
+    let fbg = theme::cur().find_bg;
+    let f0 = (0..w).find(|&x| at(x, fy0) == fbg).unwrap_or(-1);
+    let f1 = (0..w).rev().find(|&x| at(x, fy0) == fbg).unwrap_or(-1);
+    let find_holes = if f0 >= 0 { (f0..=f1).filter(|&x| at(x, fy0) != fbg).count() } else { 0 };
+    let word_x = |k: usize| fboxes.get(k).map(|b| font_core::fmath::floor(b.x) as i32).unwrap_or(-1);
+    let mut why: Vec<&[u8]> = Vec::new();
+    if runs != want || want == 0 {
+        why.push(b"runs");
+    }
+    if ink_r < box_r - 3 || ink_r > box_r + 1 {
+        why.push(b"ragged-ink");
+    }
+    if urow.0 < 0 || ul0 < 0 || ul_holes > 0 {
+        why.push(b"ul-hole");
+    }
+    if hit.is_none() || f0 < 0 {
+        why.push(b"no-find");
+    } else if find_holes > 0 || f0 > word_x(1) || f1 < word_x(2) {
+        why.push(b"find-hole");
+    }
+    let mut l = Line::new(if why.is_empty() { b":: AETHER: justify-paint -> PASS" as &[u8] } else { b":: AETHER: justify-paint -> FAIL" });
+    reasons(&mut l, &why);
+    l.put(b" runs=").dec(runs as i64).put(b"/").dec(want as i64);
+    l.put(b" ink_r=").dec(ink_r as i64).put(b" box_r=").dec(box_r as i64);
+    l.put(b" ul_holes=").dec(ul_holes as i64).put(b" ul=").dec(ul0 as i64).put(b"..").dec(ul1 as i64);
+    l.put(b" find_holes=").dec(find_holes as i64).put(b" find=").dec(f0 as i64).put(b"..").dec(f1 as i64);
+    l.put(b" ::").wire();
 }

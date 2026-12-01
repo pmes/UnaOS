@@ -397,10 +397,12 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
                         continue;
                     }
                     let tink = cx.inks.get(node).copied().unwrap_or(ink);
+                    let span = justify_span(il, fi, *node, *fx, *baseline, *width);
                     let mut white: Option<(f32, &str)> = None;
                     for m in marks.into_iter().flatten().filter(|m| m.frag == fi && m.e > m.s && m.e <= s.len()) {
                         let caret = |b: usize| if b == 0 { 0.0 } else { cx.fonts.0.borrow_mut().measure(&s[..b], tink.sel, tink.size) };
-                        let (x0, x1) = (ox + fx + caret(m.s), ox + fx + caret(m.e));
+                        let x1 = if m.e == s.len() { ox + fx + span } else { ox + fx + caret(m.e) };
+                        let (x0, x1) = (ox + fx + caret(m.s), x1);
                         let (top, lh) = layout_core::hit::line_of(il, *baseline).map(|(_, t, h)| (t, h)).unwrap_or((baseline - tink.size, tink.size * 1.25));
                         let th = crate::theme::cur();
                         let c = match m.kind {
@@ -413,7 +415,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
                             white = Some((x0, &s[m.s..m.e]));
                         }
                     }
-                    text(cv, cx, &tink, ox + fx, base, s, *width);
+                    text(cv, cx, &tink, ox + fx, base, s, span);
                     if let Some((x0, part)) = white {
                         let wink = Ink { color: crate::theme::cur().sel_ink, underline: false, ..tink };
                         text(cv, cx, &wink, x0, base, part, 0.0);
@@ -706,5 +708,21 @@ fn image_alt_lines(cv: &mut Canvas, cx: &Cx, id: NodeId, ink: &Ink, alt: &str, b
                 cv.blend(gx, gy, color, cov);
             }
         });
+    }
+}
+
+// ---- AETHERJUSTIFYDECO (LEDGER SR9682): a justified fragment's decoration and marks span its stretched gap (named tail block) ----
+
+/// AETHERJUSTIFYDECO (SR9682): the width text fragment `fi` of `il` (`node`, at `x` on `baseline`, natural `width`)
+/// occupies up to the next fragment on its line. layout_core's `justify_line` splits one node's line chunk into word
+/// (or, inter-character, cluster) pieces and moves every piece after a gap by the gap's share, so the stretch lands
+/// between this fragment's natural end and the next piece of the SAME node on the SAME line: Chromium adds it to the
+/// space's (or the character's) advance, so the run's underline and its selection / find rect cover it. Any other
+/// neighbour (another node: its Open's margin-left sits in that gap too, inline.rs; a new line; a box or an atomic)
+/// leaves the natural width (AETHER-JUSTIFY-DECO-XNODE owed: the cross-node stretch needs layout_core to carry it).
+fn justify_span(il: &layout_core::inline::InlineLayout, fi: usize, node: NodeId, x: f32, baseline: f32, width: f32) -> f32 {
+    match il.frags.get(fi + 1) {
+        Some(layout_core::inline::Frag::Text { node: n, x: nx, baseline: nb, .. }) if *n == node && (*nb - baseline).abs() < 0.01 && *nx > x + width => *nx - x,
+        _ => width,
     }
 }
