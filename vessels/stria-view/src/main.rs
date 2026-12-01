@@ -4489,7 +4489,7 @@ const WAIT_TICKS: u32 = 3000;
 
 /// `wait` / `wait:<kind>` (`kind` one of `nle_face::BUSY_KINDS`; bare `wait`: any of them): drive the face clock
 /// ([`Face::clock_tick`], `serve`'s body, one frame of the timeline's rate apart) until `Face::busy(kind)` is false, a
-/// repaint after each tick that asks for one; each tick's `last_error` (a failure, refusal or cancel) goes to `errors`, a progress or success line is the face note and only the last one stands for `"note"` (STRIAFACENOTEWITNESSPROGRESS SR10055). Still busy after
+/// repaint after each tick that asks for one; each tick's `last_error` (a failure, refusal or cancel) goes to `errors`, a progress or success line is the face note and only the last one stands for `"note"` (STRIAFACENOTEWITNESSPROGRESS SR10055), except an export's finished line, which still rides `last_error` and so `errors` (STRIAEXPORTDURATIONWIT SR10148). Still busy after
 /// the bound: the named error `<tok>: still running after <n> ticks`. Any other token is `None`
 /// (`wait:x` stays a bad token). Playback and a hover dwell are not waited on.
 /// STRIAWITNESSWAITMORE (SR9237): `wait:<kind>:<ticks>` sets the bound (`<ticks>` ASCII digits, a u32 of at least 1;
@@ -10239,5 +10239,54 @@ mod striaspliteverytcwitness_tests {
         let after: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
         assert_eq!(after, before);
         assert_eq!(face.state.undo_depth(), depth);
+    }
+}
+
+// ---- STRIAEXPORTDURATIONWIT (LEDGER SR10148): a scripted export's finished line on the witness names its wall time (named tail block) ----
+// SR775 owed NLE5D-EXPORT-MESSAGE-DURATION-WITNESS: every stria-view export test paused at frame 3 and cancelled, so no
+// test held that the finished line, with its ` in <t>`, reaches the witness. The line rides `last_error` (not the note),
+// so `wait:export` lists it under `errors`. No JSON key, no code change.
+#[cfg(test)]
+mod striaexportdurationwit_tests {
+    use super::*;
+
+    /// The test's folder beside the test binary, removed on every exit road (a failed assert included).
+    struct Gone(std::path::PathBuf);
+
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// `export <dir> png` on the synth fixture, then `wait:export`: the face clock runs the export to its end and the one
+    /// error is `export: 35 frames, <bytes> bytes, png + wav in <t> (...) -> <dir>`, t a `nle_face::wall_words` reading at
+    /// or under the wall this test measured around it (bounded, not predicted); the `"export"` object is gone.
+    #[test]
+    fn striaexportdurationwit_wait_export_line_names_its_time() {
+        let exe = std::env::current_exe().expect("the test binary");
+        let dir = exe.parent().expect("its directory").join("striaexportdurationwit-witness");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _gone = Gone(dir.clone());
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let t0 = std::time::Instant::now();
+        assert!(face.verb(&format!("export {} png", dir.display())));
+        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        let errors = drive(&mut face, "wait:export");
+        let outer = t0.elapsed();
+        assert!(!face.busy("export"), "{errors:?}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let line = &errors[0];
+        assert!(line.starts_with("export: 35 frames, "), "{line}");
+        let tail = format!(" -> {}", dir.display());
+        let head = line.strip_suffix(&tail).unwrap_or_else(|| panic!("no dir tail in {line}"));
+        let (_, timed) = head.rsplit_once(" bytes, png + wav in ").unwrap_or_else(|| panic!("no wall time in {line}"));
+        let t = timed.split(" (").next().unwrap_or(timed);
+        let shown: Vec<String> = (0..=outer.as_millis() as u64 / 100).map(|k| nle_face::wall_words(std::time::Duration::from_millis(k * 100))).collect();
+        assert!(shown.iter().any(|w| w == t), "{t:?} is no wall_words reading at or under {outer:?}: {line}");
+        assert!(json_str(&errors.join("; ")).contains(&format!(" png + wav in {t}")), "{errors:?}");
+        assert_eq!(export_json(&face), "");
+        println!("striaexportdurationwit witness: {line}");
     }
 }
