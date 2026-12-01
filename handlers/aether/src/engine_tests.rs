@@ -21974,11 +21974,11 @@ hello!</pre>
         }
     }
 
-    /// AETHERSHEETURLBASE (SR1252): the seat's measure (not built here): a background image that first applies AFTER load through
-    /// (a) `el.style.backgroundImage` by script, (b) a class toggled onto an element whose rule's image no shell prefetch saw, (c)
-    /// a script-inserted `<style>` rule is never requested and never paints: no road fetches it (owed AETHER-CSS-IMAGE-LATE-FETCH).
+    /// AETHERSHEETURLBASE (SR1252): a background image that first applies AFTER load through (a) `el.style.backgroundImage` by
+    /// script, (b) a class toggled onto an element whose rule's image no shell prefetch saw, (c) a script-inserted `<style>` rule
+    /// is requested once and paints (AETHERCSSIMAGELATEFETCH SR1257: the painter's miss asks the lazy image road; armed: 0/false).
     #[test]
-    fn sheet_url_base_late_image_known_defect() {
+    fn sheet_url_base_late_image() {
         let (port, hits) = script_inserted_stylesheet_server();
         let mut got = Vec::new();
         for (tag, head, js) in [
@@ -21987,11 +21987,151 @@ hello!</pre>
             ("c", String::new(), "var s = document.createElement('style'); s.textContent = '#t { background-image: url(/ub/late/c.svg) }'; document.head.appendChild(s)".to_string()),
         ] {
             let mut e = script_inserted_stylesheet_engine(port, &head, &[]);
+            crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new()); // AETHERCSSIMAGELATEFETCH (SR1257): the page base the shell road sets (`load_page`)
             sis_eval(&mut e, &js);
             let painted = stylesheet_import_wait(&mut e, 150, |e| imgalt_px(e, 5, 5) == SI_GREEN);
             got.push(format!("{tag}:{}/{painted}", sis_hits(&hits, &format!("/ub/late/{tag}.svg"))));
         }
-        assert_eq!(got.join(","), "a:0/false,b:0/false,c:0/false");
+        assert_eq!(got.join(","), "a:1/true,b:1/true,c:1/true");
+    }
+
+    // ---- AETHERCSSIMAGELATEFETCH (LEDGER SR1257): a background / mask image the painter misses is asked once of the lazy image road (named tail block) ----
+
+    /// AETHERCSSIMAGELATEFETCH (SR1257): SR1238's page with the image store's page base set, as the shell road (`load_page`) sets it
+    /// (`load_html_styled` leaves it empty, so a relative url() would resolve to no http url).
+    fn css_image_late_fetch_engine(port: u16, head: &str, external: &[String]) -> crate::AetherEngine {
+        let e = script_inserted_stylesheet_engine(port, head, external);
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e
+    }
+
+    /// AETHERCSSIMAGELATEFETCH (SR1257): the inline-style forms and a CSSOM `insertRule` each ask their image once and paint it
+    /// (armed: nobody fetched it).
+    #[test]
+    fn css_image_late_fetch_inline_forms() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut got = Vec::new();
+        for (path, head, js) in [
+            ("/ub/late/a.svg", "", "document.getElementById('t').style.background = 'url(/ub/late/a.svg)'"),
+            ("/ub/late/b.svg", "", "document.getElementById('t').setAttribute('style', 'height:40px;background-image:url(/ub/late/b.svg)')"),
+            ("/ub/late/c.svg", "", "document.getElementById('t').style.cssText = 'height:40px;background-image:url(/ub/late/c.svg)'"),
+            ("/ub/s1/bg.svg", "<style id=\"s\"></style>", "document.getElementById('s').sheet.insertRule('#t { background-image: url(/ub/s1/bg.svg) }', 0)"),
+        ] {
+            let mut e = css_image_late_fetch_engine(port, head, &[]);
+            sis_eval(&mut e, js);
+            let painted = stylesheet_import_wait(&mut e, 300, |e| imgalt_px(e, 5, 5) == SI_GREEN);
+            got.push(format!("{path}:{}/{painted}", sis_hits(&hits, path)));
+        }
+        assert_eq!(got.join(","), "/ub/late/a.svg:1/true,/ub/late/b.svg:1/true,/ub/late/c.svg:1/true,/ub/s1/bg.svg:1/true");
+    }
+
+    /// AETHERCSSIMAGELATEFETCH (SR1257): a script `mask-image` over a green fill: the fill is held while the mask flies, then
+    /// paints through it, one request (armed: the mask box compared unchanged after the settle and never repainted).
+    #[test]
+    fn css_image_late_fetch_mask() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "", &[]);
+        sis_eval(&mut e, "document.getElementById('t').setAttribute('style', 'height:40px;background-color:rgb(0, 128, 0);mask-image:url(/ub/late/a.svg)')");
+        e.tick();
+        e.render_frame();
+        assert_ne!(imgalt_px(&e, 2, 2), SI_GREEN, "an unresolved mask holds the fill");
+        assert!(stylesheet_import_wait(&mut e, 300, |e| imgalt_px(e, 2, 2) == SI_GREEN), "the arrived mask lets the fill through");
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg"), 1);
+    }
+
+    /// AETHERCSSIMAGELATEFETCH (SR1257): a `:hover` rule's image is asked on hover only, once, and paints.
+    #[test]
+    fn css_image_late_fetch_hover() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "<style>#t:hover { background-image: url(/ub/late/a.svg) }</style>", &[]);
+        stylesheet_import_wait(&mut e, 30, |_| false);
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg"), 0, "not hovered: not asked");
+        e.handle_event(crate::api::events::Event::MouseMove(5.0, 5.0));
+        assert!(stylesheet_import_wait(&mut e, 300, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the hover image paints");
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg"), 1);
+    }
+
+    /// AETHERCSSIMAGELATEFETCH (SR1257): a display:none element's background is not asked; shown, it is asked once and paints.
+    #[test]
+    fn css_image_late_fetch_display_none() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "<style>#t { display: none; background-image: url(/ub/late/a.svg) } #t.on { display: block }</style>", &[]);
+        stylesheet_import_wait(&mut e, 30, |_| false);
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg"), 0, "display:none: not asked");
+        sis_eval(&mut e, "document.getElementById('t').className = 'on'");
+        assert!(stylesheet_import_wait(&mut e, 300, |e| imgalt_px(e, 5, 5) == SI_GREEN), "shown, it paints");
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg"), 1);
+    }
+
+    /// AETHERCSSIMAGELATEFETCH (SR1257): a 404 background is asked once and remembered failed (SR1228): never asked again.
+    #[test]
+    fn css_image_late_fetch_404_once() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "", &[]);
+        let abs = format!("http://127.0.0.1:{port}/late404.svg");
+        sis_eval(&mut e, "document.getElementById('t').style.backgroundImage = 'url(/late404.svg)'");
+        assert!(stylesheet_import_wait(&mut e, 300, |_| crate::images::failed(&abs)), "the 404 settles failed");
+        stylesheet_import_wait(&mut e, 60, |_| false);
+        assert_eq!(sis_hits(&hits, "/late404.svg"), 1, "asked once");
+    }
+
+    /// AETHERCSSIMAGELATEFETCH (SR1257): a class removed before its image arrives: the fetch stores the image, nothing paints it,
+    /// and the url is not asked again while the restyle drops it.
+    #[test]
+    fn css_image_late_fetch_class_removed() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "<style>.on { background-image: url(/ub/late/a.svg) }</style>", &[]);
+        let abs = format!("http://127.0.0.1:{port}/ub/late/a.svg");
+        sis_eval(&mut e, "document.getElementById('t').className = 'on'");
+        e.tick();
+        e.render_frame();
+        sis_eval(&mut e, "document.getElementById('t').className = ''");
+        assert!(stylesheet_import_wait(&mut e, 300, |_| crate::images::has(&abs)), "the fetch completes and stores");
+        stylesheet_import_wait(&mut e, 10, |_| false);
+        assert_ne!(imgalt_px(&e, 5, 5), SI_GREEN, "the dropped image paints nowhere");
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg"), 1, "asked once");
+    }
+
+    /// AETHERCSSIMAGELATEFETCH (SR1257): once a late image painted, 60 idle frames ask nothing; a shell-loaded page whose images
+    /// the shell prefetched makes no engine request in 60 frames.
+    #[tokio::test]
+    async fn css_image_late_fetch_idle_and_prefetched() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "", &[]);
+        sis_eval(&mut e, "document.getElementById('t').style.backgroundImage = 'url(/ub/late/a.svg)'");
+        assert!(stylesheet_import_wait(&mut e, 300, |e| imgalt_px(e, 5, 5) == SI_GREEN));
+        let n = pll_total(&hits);
+        stylesheet_import_wait(&mut e, 60, |_| false);
+        assert_eq!(pll_total(&hits), n, "60 idle frames: zero asks");
+        let (port2, hits2) = script_inserted_stylesheet_server();
+        let mut s = sheet_url_base_shell(port2, "/ub/p/one.html").await;
+        let before = pll_total(&hits2);
+        stylesheet_import_wait(&mut s, 60, |_| false);
+        assert_eq!((imgalt_px(&s, 5, 5), imgalt_px(&s, 5, 45)), (SI_GREEN, SI_BLUE));
+        assert_eq!(pll_total(&hits2), before, "the shell's page: zero engine requests");
+    }
+
+    /// AETHERCSSIMAGELATEFETCH (SR1257): two elements on one url: both paint, one request (the in-flight set).
+    #[test]
+    fn css_image_late_fetch_same_url() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "<style>.x { background-image: url(/ub/late/a.svg) }</style>", &[]);
+        sis_eval(&mut e, "document.getElementById('t').className = 'x'; document.getElementById('u').className = 'x'");
+        assert!(stylesheet_import_wait(&mut e, 300, |e| imgalt_px(e, 5, 5) == SI_GREEN && imgalt_px(e, 5, 45) == SI_GREEN), "both paint");
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg"), 1);
+    }
+
+    /// AETHERCSSIMAGELATEFETCH (SR1257): the production rule outside the test guard: a non-loopback http(s) url WOULD be asked
+    /// (only decided here, no request made); under the guard only loopback is; non-http schemes never are.
+    #[test]
+    fn css_image_late_fetch_production_rule() {
+        let ask = crate::render::css_image_should_ask;
+        assert!(ask("https://img.example.com/hero.png", false), "production: a non-loopback https url is asked");
+        assert!(ask("http://img.example.com/hero.png", false));
+        assert!(!ask("https://img.example.com/hero.png", true), "the test guard holds a non-loopback host");
+        assert!(ask("http://127.0.0.1:9/x.svg", true));
+        assert!(!ask("data:image/png;base64,AA==", false));
+        assert!(!ask("file:///x.png", false));
     }
 }
 
