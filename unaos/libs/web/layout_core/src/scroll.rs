@@ -747,7 +747,7 @@ pub fn sticky_scroller<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> Option<Node
 /// scroller's scrollable overflow minus its end padding (Chromium / WebKit), so a direct-child header stays stuck
 /// through the whole scroll. [`sticky_stuck`] reads it as is; the painter translates it into its walk space.
 pub fn sticky_scrollport<H: Host>(tree: &LayoutTree<H>, id: NodeId, vs: (f32, f32), viewport: (f32, f32)) -> (f32, f32, f32, f32, f32, f32, f32, f32) {
-    let parent = tree.taffy.parent(id).and_then(|q| Some((q, box_origin(tree, q, vs)?, tree.taffy.layout(q).ok()?)));
+    let parent = sticky_cb_box(tree, id).and_then(|q| Some((q, box_origin(tree, q, vs)?, tree.taffy.layout(q).ok()?)));
     let (cb_l, cb_t, mut cb_r, mut cb_b) = match parent {
         Some((q, (px, py), ql)) => {
             let (shx, shy) = content_shift(tree, q);
@@ -879,4 +879,27 @@ pub fn box_origin_painted<H: Host>(tree: &LayoutTree<H>, id: NodeId, vs: (f32, f
     let (x, y) = box_origin(tree, id, vs)?;
     let (dx, dy) = sticky_shift(tree, id, vs, viewport);
     Some((x + dx, y + dy))
+}
+
+// ---- AETHERTABLECELLFACTS (LEDGER SR1294): the sticky containing block of a table cell or row (named tail block) ----
+
+/// AETHERTABLECELLFACTS (SR1294): the box whose content box bounds a `position: sticky` box's hold in
+/// [`sticky_scrollport`]: its parent, except that a box whose parent is a table row or row group (`tr`, `thead`, `tbody`,
+/// `tfoot`: a cell, a row) takes its nearest `table` ancestor (CSS 2.2 §17.4: the table is a cell's and a row's
+/// containing block). Without it a sticky `th` was bounded by its own `tr`, exactly as tall as the cell, and never moved.
+fn sticky_cb_box<H: Host>(tree: &LayoutTree<H>, id: NodeId) -> Option<NodeId> {
+    use crate::DomNode;
+    let tag_of = |n: NodeId| tree.node_map.get(&n).and_then(|d| d.tag()).map(|t| t.to_ascii_lowercase());
+    let parent = tree.taffy.parent(id)?;
+    if !matches!(tag_of(parent).as_deref(), Some("tr" | "thead" | "tbody" | "tfoot")) {
+        return Some(parent);
+    }
+    let mut cur = Some(parent);
+    while let Some(a) = cur {
+        if tag_of(a).as_deref() == Some("table") {
+            return Some(a);
+        }
+        cur = tree.taffy.parent(a);
+    }
+    Some(parent)
 }

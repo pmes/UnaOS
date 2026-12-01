@@ -1592,7 +1592,7 @@ fn min_content_width<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, id: taffy
     if kids.is_empty() {
         // A leaf: replaced/control boxes keep their width; empty boxes are 0
         // unless the author sized them.
-        return if tree.paint_map.get(&id).and_then(|p| p.has_width) == Some(true)
+        return if (tree.paint_map.get(&id).and_then(|p| p.has_width) == Some(true) && !tree.node_map.get(&id).and_then(|n| n.tag()).is_some_and(|t| matches!(t.as_str(), "td" | "th")))
             || tree
                 .node_map
                 .get(&id)
@@ -1611,7 +1611,7 @@ fn min_content_width<H: Host, F: Fonts + ?Sized>(tree: &LayoutTree<H>, id: taffy
             min_content_width(tree, k, text, fonts) + m
         })
         .fold(0.0f32, f32::max);
-    if tree.paint_map.get(&id).and_then(|p| p.has_width) == Some(true) {
+    if tree.paint_map.get(&id).and_then(|p| p.has_width) == Some(true) && !tree.node_map.get(&id).and_then(|n| n.tag()).is_some_and(|t| matches!(t.as_str(), "td" | "th")) { // AETHERTABLECELLFACTS (SR1294): a cell's own width is a column constraint, not min-content
         return l.size.width.max(inner + edges);
     }
     inner + edges
@@ -2245,7 +2245,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
     }
     // AETHERSTYLE3 (SR103): the block multicol containers fragment their settled content into the columns
     // and take the tallest column's height (one more pass places what follows them).
-    let mut mc_heights: Vec<(taffy::NodeId, Dimension)> = Vec::new();
+    let valigned = if has_tables { table::valign_cells(tree) } else { Vec::new() }; if !valigned.is_empty() { run_pass(tree); } let mut mc_heights: Vec<(taffy::NodeId, Dimension)> = Vec::new(); // AETHERTABLECELLFACTS (SR1294): cell vertical-align once the rows settle (one more pass only when a cell moved)
     for &(id, n, w, gap) in &mc_geom {
         let cols = crate::multicol::balance_blocks(tree, id, n, w, gap);
         tree.multicol.insert(id, cols);
@@ -2296,7 +2296,7 @@ fn passes<H: Host, F: Fonts + ?Sized>(tree: &mut LayoutTree<H>, prep: Prep, font
             let _ = tree.taffy.set_style(id, st);
         }
     }
-    for (id, d) in saved_min {
+    table::unvalign_cells(tree, valigned); for (id, d) in saved_min {
         if let Ok(st) = tree.taffy.style(id) {
             let mut st = st.clone();
             st.min_size.height = d;
