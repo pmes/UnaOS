@@ -28839,3 +28839,23 @@ fn striaclipswapaudiopair_face_message() {
     assert_eq!(face.state.timeline.tracks[0].clips, face.state.timeline.tracks[1].clips, "both tracks swapped");
     println!("striaclipswapaudiopair: swap-prev -> {}; swap-prev sync swaps V1 and A1", EditError::SwapFade);
 }
+// ---- STRIACLIPREVERSEAUDIOPAIR (LEDGER SR9885): the face's reverse-order refuses parting an implied audio fade (named tail block) ----
+
+/// The fixture (V1 and A1 hold the same clips) with a dissolve 3 on V1's cut at 10: `reverse-order` on V1's run of three
+/// would mirror the dissolve to 25 and leave A1's derived crossfade at 10 behind, so the message row names `SwapFade`
+/// and the timeline is kept with no undo step.
+#[test]
+fn striaclipreverseaudiopair_face_message() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::EditError;
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    assert!(tl.crossfade_at(1, 1).is_some(), "A1's cut at 10 pairs with the dissolve");
+    assert!(tl.reverse_run(0, 0, 3).is_ok(), "the model op alone would mirror");
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert!(face.verb("reverse-order"));
+    assert_eq!(face.last_error.take(), Some(format!("reverse-order: {}", EditError::SwapFade)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striaclipreverseaudiopair: reverse-order -> {}", EditError::SwapFade);
+}

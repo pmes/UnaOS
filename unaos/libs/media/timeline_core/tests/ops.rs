@@ -9260,3 +9260,69 @@ fn striaclipswapaudiopair_unmirrored_sync_refuses_unpaired_passes() {
     assert!(text.contains("swap-next sync") && text.contains("swap-prev sync"), "{text}");
     println!("striaclipswapaudiopair: unmirrored sync refused, unpaired bare swap carried to 6");
 }
+// ---- STRIACLIPREVERSEAUDIOPAIR (LEDGER SR9885): reverse-order keeps the implied fades of the audio tracks it does not move (named tail block) ----
+
+/// V1 = A[0,10)@0 | B[20,30)@10 | A[40,45)@33 under a dissolve 5 at 10, A1 = A[0,10)@0 | B[20,30)@10 (its cut at 10
+/// pairs with the dissolve): the model op mirrors the dissolve to 28 and parts A1's derived crossfade (a direct caller),
+/// `swap_keeps_fades` names it `SwapFade`, the `reverse-order` word is refused with no undo step and the timeline and the
+/// selection kept; with the transition removed the word reverses the run in one undo step.
+#[test]
+fn striaclipreverseaudiopair_word_refuses_parting() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert!(g.crossfade_at(1, 1).is_some(), "A1's cut at 10 pairs with the dissolve");
+    let r = g.reverse_run(0, 0, 3).unwrap();
+    assert_eq!(r.tracks[0].transitions[0].at, 28, "the dissolve mirrors");
+    assert_eq!(r.crossfade_at(1, 1), None, "the model op parts the fade");
+    assert_eq!(g.swap_keeps_fades(&r), Err(EditError::SwapFade));
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    let (set, sel) = (st.set.clone(), st.selection);
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::SwapFade)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &g), "refused: no undo step, the timeline kept");
+    assert_eq!((st.set.clone(), st.selection), (set, sel), "the selection kept");
+    let plain = g.remove_transition(0, 10).unwrap();
+    let mut st = EditorState::new(plain.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline), (1, &plain.reverse_run(0, 0, 3).unwrap()));
+    println!("striaclipreverseaudiopair: reverse-order -> {}; without the transition it reverses", EditError::SwapFade);
+}
+
+/// The one `SwapFade` text names both words: the swap sync forms and, for `reverse-order` (no sync form), the remove /
+/// put back words; a V1 run with a dissolve and A1 empty still reverses (no audio fade to keep).
+#[test]
+fn striaclipreverseaudiopair_text_names_both() {
+    use timeline_core::editor::EditorState;
+    let text = EditError::SwapFade.to_string();
+    for w in ["swap-next sync", "swap-prev sync", "reverse-order", "transition-none", "transition-all"] {
+        assert!(text.contains(w), "{w} in {text}");
+    }
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].at, 28, "no paired audio: the dissolve mirrors");
+    println!("striaclipreverseaudiopair: the text names both words; unpaired run mirrored");
+}
+
+/// On a locked V1 the `reverse-order` word is refused `Locked` (the commit's lock guard, now returned): the timeline and
+/// the selection are kept and no undo step is pushed.
+#[test]
+fn striaclipreverseaudiopair_locked_track_refuses() {
+    use timeline_core::editor::EditorState;
+    let (mut g, _, _) = swapmore_three();
+    g.tracks[0].locked = true;
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    let (set, sel) = (st.set.clone(), st.selection);
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::Locked)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &g), "no undo step, the timeline kept");
+    assert_eq!((st.set.clone(), st.selection), (set, sel), "the selection kept");
+    println!("striaclipreverseaudiopair: locked V1 -> {}", EditError::Locked);
+}

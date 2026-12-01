@@ -498,7 +498,7 @@ pub enum EditError {
     SameFades, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs fades` found no other clip with the primary selected clip's fades
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
-    SwapFade, // STRIACLIPSWAPAUDIOPAIR (SR9873): a swap word would change an implied audio fade on a track it does not move
+    SwapFade, // STRIACLIPSWAPAUDIOPAIR (SR9873): a swap or reverse-order word (STRIACLIPREVERSEAUDIOPAIR SR9885) would change an implied audio fade on a track it does not move
 }
 
 impl core::fmt::Display for EditError {
@@ -573,7 +573,7 @@ impl core::fmt::Display for EditError {
             EditError::SameFades => "no other clip matches the primary clip's fades", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
-            EditError::SwapFade => "the swap would change an audio fade a video transition implies on a track it does not move (swap-next sync / swap-prev sync carry a mirroring audio track)",
+            EditError::SwapFade => "the edit would change an audio fade a video transition implies on a track it does not move (swap-next sync / swap-prev sync carry a mirroring audio track; reverse-order has no sync form: remove the transition with transition-none, reverse-order, then put it back with transition-all)", // STRIACLIPREVERSEAUDIOPAIR (SR9885): one text for both words
         })
     }
 }
@@ -6621,8 +6621,8 @@ impl Timeline {
 // run mirror by tick (`S + E - at`, fields kept). A butted pair mirrors to a butted pair, so `validate` (the mirrored
 // cut's handle) is the one gate and any refusal there refuses the word whole as `EditError::Swap`. Refused by name
 // (`reverse_pinned`, `Swap`): a transition or fade on the run edges, an inner black transition, an inner DERIVED audio
-// crossfade (owed NLE-CLIP-REVERSE-EDGE / NLE-CLIP-REVERSE-AUDIOPAIR). A derived audio crossfade on another track paired
-// to a mirrored inner video transition is not followed (as `swap_runs`): owed NLE-CLIP-REVERSE-AUDIOPAIR.
+// crossfade (owed NLE-CLIP-REVERSE-EDGE / NLE-CLIP-REVERSE-SYNC). A derived audio crossfade on another track paired
+// to a mirrored inner video transition is not followed by the op (as `swap_runs`); the word refuses it `SwapFade` (STRIACLIPREVERSEAUDIOPAIR SR9885).
 impl Timeline {
     /// STRIAREVERSEORDER: clips `lo..hi` of `track` reverse their order inside the span they fill (see the block).
     pub fn reverse_run(&self, track: usize, lo: usize, hi: usize) -> Result<Timeline, EditError> {
@@ -8082,11 +8082,11 @@ impl Timeline {
     }
 }
 // ---- STRIACLIPSWAPAUDIOPAIR (LEDGER SR9873): a swap keeps the implied fades of the audio tracks it does not move (named tail block) ----
-// NLE-CLIP-SWAP-AUDIOPAIR. A run op (the swap words; owed for reverse-order as NLE-CLIP-REVERSE-AUDIOPAIR) never changes an
+// NLE-CLIP-SWAP-AUDIOPAIR. A run op (the swap words and reverse-order, STRIACLIPREVERSEAUDIOPAIR SR9885) never changes an
 // implied audio fade (`audio_crossfade`, `crossfade_at`, `fade_to_silence`) on an audio track whose clips it does not move:
 // SR922's `same_implied_fades` is the one walk, refused by name `EditError::SwapFade`. An audio track the op moved is
 // judged by the op's own pin (`swap_pinned`, `Swap`) and its carry, so its clips are cleared in both values before the
-// walk (derivation reads only video tracks and the asked audio track's own clips). The editor's swap word road asks it
+// walk (derivation reads only video tracks and the asked audio track's own clips). The editor's swap and reverse-order word roads ask it
 // once before `commit`; the model op `swap_runs` does not (the sync form composes it video first, so a direct caller
 // still parts the fade, SR9265 test (d)). The follow is `swap-next sync` / `swap-prev sync`.
 impl Timeline {

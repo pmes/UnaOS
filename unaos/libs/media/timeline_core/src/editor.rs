@@ -8836,14 +8836,15 @@ impl EditorState {
 // ---- STRIAREVERSEORDER (LEDGER SR9260): the selected run reverses its order through the one commit (named tail block) ----
 // `reverse-order` mirrors the selected run inside its span (`Timeline::reverse_run`), ONE `commit`; the set keeps its
 // indices and the primary follows its clip. Refused by name: nothing selected `EditError::NoClip`; fewer than two clips,
-// a set that is not one run on one track, a pinned edge or a mirrored cut without its handle `EditError::Swap`.
+// a set that is not one run on one track, a pinned edge or a mirrored cut without its handle `EditError::Swap`; an implied audio fade on a track it does not move `EditError::SwapFade`, a locked track `EditError::Locked` (STRIACLIPREVERSEAUDIOPAIR SR9885).
 impl EditorState {
     /// STRIAREVERSEORDER: the selected run (at least two clips, one track, consecutive) reverses its order.
     pub fn reverse_order_selected(&mut self) -> Result<(), EditError> {
         let (t, i) = self.selection.ok_or(EditError::NoClip)?;
         let (lo, hi) = self.selected_run().ok_or(EditError::Swap)?;
         let tl = self.timeline.reverse_run(t, lo, hi + 1)?;
-        self.commit(tl);
+        self.timeline.swap_keeps_fades(&tl)?; // STRIACLIPREVERSEAUDIOPAIR (SR9885): an implied audio fade on a track the word does not move is refused `SwapFade`, before the commit (lib.rs STRIACLIPSWAPAUDIOPAIR tail)
+        self.commit(tl)?; // STRIACLIPREVERSEAUDIOPAIR (SR9885): the lock guard's refusal is returned, the selection kept
         self.selection = Some((t, if (lo..=hi).contains(&i) { lo + hi - i } else { i }));
         Ok(())
     }
