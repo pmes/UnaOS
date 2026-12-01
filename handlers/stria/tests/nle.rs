@@ -28816,3 +28816,27 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIASHIFTCLICKSNAPMOVE (LEDGER SR9962): a still click at zoom 4 stays a click, Shift or plain (named tail block) ----
+
+/// synth_fixture with A1 emptied, zoom 4, the playhead at 24 (V1's third clip starts at 25, 4 px off): a Shift press and
+/// release on that clip at one point adds it to the set and moves nothing; a plain press and release there selects it and
+/// moves nothing (before SR9962 both snapped the clip onto the playhead).
+#[test]
+fn striashiftclicksnapmove_face_still_click_at_zoom_four() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].clips.clear();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.zoom = 4;
+    face.state.seek(24);
+    let (x, y) = face.layout().point(0, 30);
+    face.on(&nle3eslipdrag_btn(true, x, y, bandy::MOD_SHIFT));
+    face.on(&nle3eslipdrag_btn(false, x, y, bandy::MOD_SHIFT));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "Shift still click");
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 2)), vec![(0, 2)]));
+    face.state.deselect();
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "plain still click");
+    assert_eq!(face.state.selection, Some((0, 2)));
+    println!("striashiftclicksnapmove face: zoom 4, playhead 24 -> a still Shift / plain click on 25..35 moves nothing");
+}

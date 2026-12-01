@@ -797,7 +797,7 @@ pub fn snap_to(l: &Layout, targets: &[i64], x: f64) -> Option<i64> {
 
 impl Drag {
     /// Snap the delta: each moving edge sits at pixel `x_of(edge) + (x - origin.x)` (a scrub's is the pointer); the
-    /// nearest (edge, target) pair within [`SNAP_PX`] sets `delta = target - edge` and the guide. A marquee never snaps.
+    /// nearest (edge, target) pair within [`SNAP_PX`] sets `delta = target - edge` and the guide. A marquee never snaps. A move still on its press tick never snaps (SR9962).
     fn snap_delta(&mut self, st: &EditorState, x: f64) {
         let l = self.layout;
         let dx = x - self.origin.0;
@@ -817,6 +817,7 @@ impl Drag {
                 { slide_ex = self.trim_exclude(); (vec![if self.kind == DragKind::TrimIn { c.at } else { c.end() }], &slide_ex, true) } // STRIAROLLMORE (SR954): a roll also excludes the butted next clip
             }
             DragKind::Move => {
+                if self.layout.tick_at(x) == self.origin_tick { return; } // STRIASHIFTCLICKSNAPMOVE (SR9962): a press still on its tick is a click, never snapped into a move (only this snap is skipped; `update` still follows the row)
                 let set: &[(usize, usize)] = if st.set.len() > 1 { &st.set } else { &one };
                 let edges = set
                     .iter()
@@ -10944,5 +10945,85 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+// ---- STRIASHIFTCLICKSNAPMOVE (LEDGER SR9962): a still press on a clip body is never snapped into a move (named tail block) ----
+// At zoom 4 or below a clip edge one tick from a snap target (the playhead, another clip's edge, tick 0, a mark) lies
+// within `SNAP_PX`, so `Drag::update` at the release point snapped a still press's delta off 0 and the click committed a
+// move: a Shift-click never removed its point or toggled its set, a plain click moved the clip. `snap_delta`'s Move arm
+// now skips the snap while the pointer is on its press tick (one line in place); the row follow in `update` is unchanged.
+
+#[cfg(test)]
+mod striashiftclicksnapmove_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, OpacityKeys, Timeline};
+
+    /// V1: A 0..5 at 2 (2..7), B 0..10 at 11 (11..21); zoom 4 (4 px a tick); the tracks band of a 320x56 canvas.
+    fn st(playhead: i64) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 5, 2), Clip::new(a, 0, 10, 11)];
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(playhead);
+        s
+    }
+
+    /// M3: a Shift press on B (A selected) released at the press point, B's in edge 4 px off the playhead at 12: delta 0,
+    /// no guide, not moved, the set {A, B}; a plain press on A, its out edge 4 px off the playhead at 8: the same; a plain
+    /// press on B dragged 4 px (raw 1 tick) with the playhead at 13 still snaps (delta 2, the guide at 13).
+    #[test]
+    fn striashiftclicksnapmove_still_press_keeps_delta_zero() {
+        let mut s = st(12);
+        s.select(0, 0).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        assert_eq!((l.zoom, l.t0), (4, 0));
+        let y = l.row_y(0) as f64 + ROW_H as f64 / 2.0;
+        let xb = l.x_of(15) as f64 + 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xb, y, true, false, false).unwrap();
+        assert_eq!((d.kind, d.track, d.idx, d.additive), (DragKind::Move, 0, 1, true));
+        d.update(&s, xb, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "Shift still press");
+        assert_eq!(s.set, alloc::vec![(0, 0), (0, 1)]);
+        let mut s = st(8);
+        let xa = l.x_of(4) as f64 + 1.0;
+        let mut d = Drag::begin_with(&mut s, l, xa, y, false, false, false).unwrap();
+        assert_eq!((d.kind, d.idx), (DragKind::Move, 0));
+        d.update(&s, xa, y);
+        assert_eq!((d.delta, d.guide, d.moved()), (0, None, false), "plain still press");
+        let mut s = st(13);
+        let mut d = Drag::begin_with(&mut s, l, xb, y, false, false, false).unwrap();
+        d.update(&s, xb + 4.0, y);
+        assert_eq!(l.tick_at(xb + 4.0) - d.origin_tick, 1, "the raw delta");
+        assert_eq!((d.delta, d.guide), (2, Some(13)), "a crossed tick snaps");
+        assert_eq!(d.finish(&mut s), Ok(()));
+        assert_eq!(s.timeline.tracks[0].clips[1].at, 13);
+        std::println!("striashiftclicksnapmove: still Shift / plain press delta 0; +1 tick snaps to the playhead 13");
+    }
+
+    /// M3: video A 0..20 at 2 keyed (4, 20 %) (16, 80 %), B 0..10 at 30 selected, zoom 4, playhead 23 (A's out edge 22 is
+    /// 4 px off): a Shift press on A's point 4 (tick 6) released at the press point is not moved and is its removal.
+    #[test]
+    fn striashiftclicksnapmove_removal_at_zoom_four() {
+        let k = OpacityKeys::NONE.with(4, 20).unwrap().with(16, 80).unwrap();
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 2).with_opacity_keys(k), Clip::new(a, 0, 10, 30)];
+        let mut s = EditorState::new(tl);
+        s.zoom = 4;
+        s.seek(23);
+        s.select(0, 1).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &s);
+        let (y0, y1) = (l.row_y(0), l.row_y(0) + ROW_H as i64);
+        let (x, y) = (l.x_of(6) as f64 + 0.5, key_y(y0, y1, 20) as f64 + 0.5);
+        let mut d = Drag::begin_with(&mut s, l, x, y, true, false, false).unwrap();
+        d.update(&s, x, y);
+        assert_eq!((d.delta, d.moved()), (0, false));
+        assert_eq!((s.selection, s.set.clone()), (Some((0, 0)), alloc::vec![(0, 0), (0, 1)]));
+        let (keys, t) = d.opacity_key_removal(&s).unwrap();
+        assert_eq!((keys.iter().collect::<alloc::vec::Vec<_>>(), t), (alloc::vec![(16, 80)], 4));
     }
 }
