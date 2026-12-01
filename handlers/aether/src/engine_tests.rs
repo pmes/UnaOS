@@ -22904,14 +22904,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "st:200", 5), "st:200");
     }
 
-    /// (12) KNOWN DEFECT: `element.scrollTo(0, 50)` on an overflow:auto box, `scrollTop` read at once. Chromium: `el:50`.
-    /// Today: `el:0` (it reads 50 only after a frame). Cause: `scroll_to` / `scroll_pos_set` (handlers/aether/src/js/cssom.rs:1435-1440)
-    /// queue `layout::request_element_scroll` and `scroll_pos_get` reads the last frame's offset; the page root reads
-    /// back at once since SR1177, an element box does not. Owed AETHER-ELEMENT-SCROLL-SYNC.
+    /// (12) `element.scrollTo(0, 50)` on an overflow:auto box, `scrollTop` read at once. Chromium: `el:50`. Was SR1256's
+    /// known defect (`el:0`: `scroll_pos_get` read the last frame's offset); AETHERAUDITJSSMALLFIXES (SR1263) reads the
+    /// queued request back through `element_scroll_now` (js/cssom.rs).
     #[test]
-    fn audit_js_element_scroll_to_known_defect() {
+    fn audit_js_element_scroll_to() {
         let mut e = audit_js_page("", "<div id=\"sc\" style=\"height:100px;overflow:auto\"><div style=\"height:400px\"></div></div>", "var s = document.getElementById('sc'); s.scrollTo(0, 50); L('el:' + s.scrollTop)");
-        assert_eq!(live_loop_frames(&mut e, "el:0", 5), "el:0");
+        assert_eq!(live_loop_frames(&mut e, "el:50", 5), "el:50");
     }
 
     /// (13) `new FormData(form)`: text, hidden, a checked checkbox (the unchecked one omitted), the selected option.
@@ -22929,15 +22928,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "submit:null:true", 20), "submit:null:true");
     }
 
-    /// (13) KNOWN DEFECT: constraint validation. Chromium: `inv,cv:false:true:true,pm:true,ok:true:true:true`. Today:
-    /// `inv,cv:false:true:false,pm:true,ok:true:true:false`: checkValidity, the `invalid` event and `validity` are right,
-    /// but `:invalid` / `:valid` never match. Cause: css_core's `html_state` (unaos/libs/web/css_core/src/matching.rs:131)
-    /// has no validity state and answers `_ => false`; dom/select.rs:288 hands every state but hover / focus / top layer
-    /// to it. Owed AETHER-CSS-VALIDITY-PSEUDO.
+    /// (13) constraint validation. Chromium: `inv,cv:false:true:true,pm:true,ok:true:true:true`. Was SR1256's known defect
+    /// (`:invalid` / `:valid` never matched: css_core's `html_state` answers them false); AETHERAUDITJSSMALLFIXES (SR1263):
+    /// dom/select.rs answers them from js/controls.rs `selector_validity`, the computation checkValidity reads.
     #[test]
-    fn audit_js_constraint_validation_known_defect() {
+    fn audit_js_constraint_validation() {
         let mut e = audit_js_page("", "<input id=\"r\" required><input id=\"p\" pattern=\"[0-9]+\" value=\"ab\">", "var r = document.getElementById('r'), p = document.getElementById('p'); r.addEventListener('invalid', function () { L('inv'); }); var ok = r.checkValidity(); L('cv:' + ok + ':' + r.validity.valueMissing + ':' + r.matches(':invalid')); L('pm:' + p.validity.patternMismatch); r.value = 'x'; p.value = '12'; L('ok:' + r.checkValidity() + ':' + p.checkValidity() + ':' + r.matches(':valid'))");
-        let want = "inv,cv:false:true:false,pm:true,ok:true:true:false";
+        let want = "inv,cv:false:true:true,pm:true,ok:true:true:true";
         assert_eq!(live_loop_frames(&mut e, want, 5), want);
     }
 
@@ -23107,30 +23104,27 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "as:1,slotchange:1,slotchange:2", 20), "as:1,slotchange:1,slotchange:2");
     }
 
-    /// (21) KNOWN DEFECT: shadow styles: `:host` sizes the host box (120px); a shadow `p` rule colours the shadow
-    /// paragraph and not a light-DOM one. Chromium: `(120, "rgb(0, 0, 0)|rgb(255, 0, 0)")`. Today: `(400, "rgb(0, 0, 0)|")`:
-    /// the light p is untouched (encapsulation holds) but the shadow tree is neither styled nor laid out. Cause: the
-    /// cascade and layout walk the light tree only (handlers/aether/src/dom/shadow.rs:4); `flat_children` (shadow.rs:511)
-    /// has no caller outside shadow.rs. Owed AETHER-SHADOW-RENDER.
+    /// (21) shadow styles: `:host` sizes the host box (120px); a shadow `p` rule colours the shadow paragraph and not a
+    /// light-DOM one. Chromium: `(120, "rgb(0, 0, 0)|rgb(255, 0, 0)")`. AETHERSHADOWRENDER (SR1262) flipped SR1256's known
+    /// defect: the box tree walks the flat tree and a shadow tree's `<style>` is scoped to it.
     #[test]
-    fn audit_js_shadow_style_encapsulation_host_known_defect() {
+    fn audit_js_shadow_style_encapsulation_host() {
         let mut e = audit_js_page("", "<div id=\"hs2\"></div><p id=\"lp\">light</p>", "var r2 = document.getElementById('hs2').attachShadow({ mode: 'open' }); r2.innerHTML = '<style>:host { display: block; width: 120px; } p { color: rgb(255, 0, 0); }</style><p id=\"sp\">shadow</p>'");
         live_loop_frames(&mut e, "never", 3);
         let w = e.box_of(&dom_by_id(&e, "hs2")).map(|b| b.2).unwrap_or(-1.0);
         let colours = audit_js_probe(&mut e, "getComputedStyle(document.getElementById('lp')).color + '|' + getComputedStyle(r2.querySelector('#sp')).color");
-        assert_eq!((w, colours.as_str()), (400.0, "rgb(0, 0, 0)|"));
+        assert_eq!((w, colours.as_str()), (120.0, "rgb(0, 0, 0)|rgb(255, 0, 0)"));
     }
 
-    /// (21) KNOWN DEFECT: a pointer click on a button inside an open shadow root is retargeted to the host at document;
-    /// composedPath()[0] is the button. Chromium: `rt:hs3:BUTTON`. Today: `rt::BODY`: the shadow button has no box (same
-    /// cause as `audit_js_shadow_style_encapsulation_host_known_defect`, dom/shadow.rs:4/:511), so the click hits body.
-    /// Retargeting itself is pinned by `audit_js_shadow_event_retargeting_script_click`. Owed AETHER-SHADOW-RENDER.
+    /// (21) a pointer click on a button inside an open shadow root is retargeted to the host at document;
+    /// composedPath()[0] is the button. Chromium: `rt:hs3:BUTTON`. AETHERSHADOWRENDER (SR1262) flipped SR1256's known
+    /// defect: the shadow button has a box, the hit is the button and the click takes the script-click path.
     #[test]
-    fn audit_js_shadow_event_retargeting_known_defect() {
+    fn audit_js_shadow_event_retargeting() {
         let mut e = audit_js_page("", "<div id=\"hs3\" style=\"display:inline-block\"></div>", "var r3 = document.getElementById('hs3').attachShadow({ mode: 'open' }); r3.innerHTML = '<button style=\"width:80px;height:30px\">b</button>'; document.addEventListener('click', function (e) { L('rt:' + e.target.id + ':' + e.composedPath()[0].tagName); })");
         live_loop_frames(&mut e, "never", 3);
         click_id(&mut e, "hs3");
-        assert_eq!(live_loop_frames(&mut e, "rt::BODY", 10), "rt::BODY");
+        assert_eq!(live_loop_frames(&mut e, "rt:hs3:BUTTON", 10), "rt:hs3:BUTTON");
     }
 
     /// (21) a script `click()` on a button inside an open shadow root is retargeted to the host at document;
@@ -23211,16 +23205,14 @@ hello!</pre>
         assert_eq!(got, "true|true|1|1|measure|function");
     }
 
-    /// (25) KNOWN DEFECT: matchMedia('(min-width: 600px)') is false at 400 wide; resizing to 800 fires `change` with
-    /// matches true. Chromium: `mm:false,change:true`. Today: `mm:false,throw:TypeError: Illegal invocation`: `matches` is
-    /// right, but a MediaQueryList is not an EventTarget (`addEventListener` refuses it) and its legacy `addListener`
-    /// ledgers `MediaQueryList-change-never-fires`. Cause: `match_media` / `mql_listener` (handlers/aether/src/js/window.rs:678,
-    /// :716). Owed AETHER-MQL-CHANGE-EVENT.
+    /// (25) matchMedia('(min-width: 600px)') is false at 400 wide; resizing to 800 fires `change` with matches true.
+    /// Chromium: `mm:false,change:true`. Was SR1256's known defect (a MediaQueryList was no EventTarget);
+    /// AETHERAUDITJSSMALLFIXES (SR1263): a platform EventTarget, `change` queued by `media_environment_changed` (js/window.rs).
     #[test]
-    fn audit_js_match_media_change_known_defect() {
+    fn audit_js_match_media_change() {
         let mut e = audit_js_page("", "", "var mq = matchMedia('(min-width: 600px)'); L('mm:' + mq.matches); mq.addEventListener('change', function (e) { L('change:' + e.matches); })");
         e.handle_event(crate::api::events::Event::Resize(800, 300));
-        let want = "mm:false,throw:TypeError: Illegal invocation";
+        let want = "mm:false,change:true";
         assert_eq!(live_loop_frames(&mut e, want, 30), want);
     }
 
@@ -23308,15 +23300,14 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "err:true,unh:r", 60), "err:true,unh:r");
     }
 
-    /// (32) KNOWN DEFECT: document.cookie round trip; navigator.userAgent / language / languages / onLine. Chromium:
-    /// `true|true|true|true|true`. Today: `true|false|true|true|true`: the user agent is "UnaOS Aether/0.1.0", with no
-    /// leading `Mozilla/5.0` token that UA sniffers test for. Cause: `USER_AGENT` (handlers/aether/src/js/window.rs:1029).
-    /// Owed AETHER-UA-MOZILLA-TOKEN.
+    /// (32) document.cookie round trip; navigator.userAgent / language / languages / onLine. Chromium:
+    /// `true|true|true|true|true`. Was SR1256's known defect (no leading `Mozilla/5.0` token); AETHERAUDITJSSMALLFIXES
+    /// (SR1263): `USER_AGENT` (js/window.rs) has Chrome's shape, the engine's token last.
     #[test]
-    fn audit_js_cookie_navigator_basics_known_defect() {
+    fn audit_js_cookie_navigator_basics() {
         let mut e = audit_js_page("", "", "");
         let got = audit_js_probe(&mut e, "(document.cookie = 'auditjs=1; path=/', [document.cookie.indexOf('auditjs=1') >= 0, navigator.userAgent.indexOf('Mozilla/5.0') == 0, /^en/.test(navigator.language), navigator.languages.length > 0, navigator.onLine].join('|'))");
-        assert_eq!(got, "true|false|true|true|true");
+        assert_eq!(got, "true|true|true|true|true");
     }
 
     /// (33) Element.animate returns an Animation whose `finished` resolves with it, playState finished.
@@ -23431,15 +23422,14 @@ hello!</pre>
         assert_eq!(got, "U:S:STRONG:EM:SPAN:I|true:true");
     }
 
-    /// (43, added) KNOWN DEFECT: `hidden = true` lays out to offsetHeight 0; innerText omits display:none content.
-    /// Chromium: `0|tH|t`. Today: `0|tH|tH`. Cause: `inner_text_of` (handlers/aether/src/js/html.rs:498) approximates
-    /// innerText from markup (tags and the `hidden` attribute), not from the computed style, so an inline
-    /// `display:none` child is kept. Owed AETHER-INNERTEXT-RENDERED.
+    /// (43, added) `hidden = true` lays out to offsetHeight 0; innerText omits display:none content. Chromium: `0|tH|t`.
+    /// Was SR1256's known defect (`inner_text_of` read markup only); AETHERAUDITJSSMALLFIXES (SR1263): the walk skips a
+    /// display:none subtree through the computed style.
     #[test]
-    fn audit_js_hidden_inner_text_known_defect() {
+    fn audit_js_hidden_inner_text() {
         let mut e = audit_js_page("", "<div id=\"d\">t<span style=\"display:none\">H</span></div><p id=\"q\">z</p>", "");
         let got = audit_js_probe(&mut e, "(function () { var q = document.getElementById('q'); q.hidden = true; var d = document.getElementById('d'); return q.offsetHeight + '|' + d.textContent + '|' + d.innerText; })()");
-        assert_eq!(got, "0|tH|tH");
+        assert_eq!(got, "0|tH|t");
     }
 
     /// (44, added) modern syntax: ?. ??, private fields and `#x in`, static blocks, at, hasOwn, replaceAll, defaults,
@@ -23874,14 +23864,12 @@ hello!</pre>
         e
     }
 
-    /// SR1255 (7a) KNOWN DEFECT: `object-fit: contain`, a red square in 200x100. Browser: the side bars empty (white at x 10).
-    /// Today: red (stretched to fill). Cause: the `<img>` painter blits the decoded image over the whole box
-    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
-    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// SR1255 (7a), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `object-fit: contain`, a red square in 200x100: the side
+    /// bars are empty (white at x 10), as in the browser (the img painter fits through `paint_img_object_fit`).
     #[test]
-    fn audit_css_object_fit_contain_known_defect() {
+    fn audit_css_object_fit_contain() {
         let e = audit_css_fit_engine("object-fit:contain");
-        assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "today: stretched (browser: white)");
+        assert_eq!(imgalt_px(&e, 10, 50), (255, 255, 255), "browser: white");
     }
 
     /// SR1255 (7b): `object-fit: cover` fills the box.
@@ -23891,15 +23879,13 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0), "browser: the image reaches the side");
     }
 
-    /// SR1255 (7c) KNOWN DEFECT: `object-fit: contain; object-position: left`. Browser: red at x 10, white at x 190. Today: red at
-    /// both (stretched). Cause: the `<img>` painter blits the decoded image over the whole box
-    /// (handlers/aether/src/render/mod.rs:2825, `bw`/`bh` = the box) and never reads `object-fit` / `object-position`, which
-    /// only the media painter applies (`media::object_fit_rect`, render/mod.rs:1603). Owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// SR1255 (7c), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `object-fit: contain; object-position: left`: red at
+    /// x 10, white at x 190, as in the browser.
     #[test]
-    fn audit_css_object_position_known_defect() {
+    fn audit_css_object_position() {
         let e = audit_css_fit_engine("object-fit:contain;object-position:left");
         assert_eq!(imgalt_px(&e, 10, 50), (255, 0, 0));
-        assert_eq!(imgalt_px(&e, 190, 50), (255, 0, 0), "today: stretched (browser: white)");
+        assert_eq!(imgalt_px(&e, 190, 50), (255, 255, 255), "browser: white");
     }
 
     /// SR1255 (8): `aspect-ratio: 16/9` with a width gives the height.
@@ -24293,19 +24279,17 @@ hello!</pre>
         assert!(r.2 > 200 && r.0 < 60, "right {r:?}");
     }
 
-    /// SR1255 (24b) KNOWN DEFECT: `linear-gradient(green, green) 0 0 / 50% 100% no-repeat, blue`. Browser: green on the left half,
-    /// blue on the right. Today: green on both. Cause: a gradient layer is painted over the whole box
-    /// (`effects::paint_gradient(g, box_sx, box_sy, bw, bh, ..)`, handlers/aether/src/render/mod.rs:2747) without its layer's
-    /// `background-size` / `-position` / `-repeat`, which only the url-image layer resolves (`resolve_bg_geometry`, :2754).
-    /// Owed AETHER-PAINT-GRADIENT-LAYER-GEOMETRY.
+    /// SR1255 (24b), flipped by AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): `linear-gradient(green, green) 0 0 / 50% 100%
+    /// no-repeat, blue`: green on the left half, blue on the right, as in the browser (the gradient layer goes through
+    /// `resolve_bg_geometry` in `paint_gradient_layer`).
     #[test]
-    fn audit_css_multiple_backgrounds_known_defect() {
+    fn audit_css_multiple_backgrounds() {
         let e = audit_css_engine(
             "#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 50% 100% no-repeat, rgb(0, 0, 255) }",
             r#"<div id="g"></div>"#,
         );
         assert_eq!(imgalt_px(&e, 50, 10), (0, 255, 0), "the top layer");
-        assert_eq!(imgalt_px(&e, 150, 10), (0, 255, 0), "today: the layer fills the box (browser: blue)");
+        assert_eq!(imgalt_px(&e, 150, 10), (0, 0, 255), "browser: blue");
     }
 
     /// SR1255 (24c): `background-size: cover` stretches a small image over the whole box.
@@ -31732,11 +31716,11 @@ hello!</pre>
         assert!(audit_gfx_near(&got, &[(255, 0, 0), (0, 0, 255)], 10), "{got:?}");
     }
 
-    /// (53) KNOWN DEFECT: an svg image with object-fit: contain in a wide box keeps its ratio, centred. Chromium 158: [[255,0,0],[255,255,255]]. Today: [[255,0,0],[255,0,0]]. Cause: the `<img>` blit (handlers/aether/src/render/mod.rs:2814-2840) samples the bitmap over the whole layout box; object-fit is applied only to media (`paint_media`, :1603). Reused owed AETHER-PAINT-IMG-OBJECT-FIT.
+    /// (53) an svg image with object-fit: contain in a wide box keeps its ratio, centred. Chromium 158: [[255,0,0],[255,255,255]].
     #[test]
-    fn audit_gfx_svgimg_object_fit_contain_known_defect() {
+    fn audit_gfx_svgimg_object_fit_contain() {
         let got = audit_gfx_px(r##""##, r##"<img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%2210%22%20height%3D%2210%22%3E%3Crect%20width%3D%2210%22%20height%3D%2210%22%20fill%3D%22red%22%2F%3E%3C%2Fsvg%3E" style="display:block;width:200px;height:100px;object-fit:contain">"##, r##""##, &[(100, 50), (20, 50)]);
-        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 0, 0)], 8), "today {got:?}");
+        assert!(audit_gfx_near(&got, &[(255, 0, 0), (255, 255, 255)], 8), "{got:?}");
     }
 
     /// (53) an svg image with preserveAspectRatio none stretches into a CSS box. Chromium 158: [[255,0,0],[255,255,255]].
@@ -31811,6 +31795,464 @@ hello!</pre>
     #[test]
     fn audit_gfx_svg_dom_event_listener() {
         assert_eq!(audit_gfx_js(r##"<svg width="200" height="100"><rect id="r"/></svg>"##, r##"var r = document.getElementById('r'), n = 0; r.addEventListener('ping', function () { n++; }); r.dispatchEvent(new Event('ping')); return n;"##), r##"1"##);
+    }
+
+    // ---- AETHERIMGOBJECTFITGRADIENTGEOM (LEDGER SR1265): img object-fit / object-position; gradient layer size / position / repeat (named tail block) ----
+
+    /// SR1265: a 200x100 svg, the left half red, the right half blue.
+    const FIT_WIDE_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'><rect width='100' height='100' fill='red'/><rect x='100' width='100' height='100' fill='blue'/></svg>";
+    /// SR1265: a 40x40 green svg.
+    const FIT_SMALL_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><rect width='40' height='40' fill='lime'/></svg>";
+    /// SR1265: a 400x400 red svg.
+    const FIT_BIG_SVG: &str = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='400' height='400'><rect width='400' height='400' fill='red'/></svg>";
+    const FIT_W: (u8, u8, u8) = (255, 255, 255);
+    const FIT_R: (u8, u8, u8) = (255, 0, 0);
+    const FIT_G: (u8, u8, u8) = (0, 255, 0);
+    const FIT_B: (u8, u8, u8) = (0, 0, 255);
+
+    /// SR1265: an img `src` with inline `style` (display:block) at the page origin, ticked and painted.
+    fn img_fit_engine(style: &str, src: &str) -> crate::AetherEngine {
+        let mut e = audit_css_engine("", &format!(r#"<img id="i" style="display:block;{style}" src="{src}">"#));
+        e.tick();
+        e.render_frame();
+        e
+    }
+
+    /// SR1265: `contain` letterboxes a red square in 200x100: image pixels exactly x 50..150, the bars the backdrop.
+    #[test]
+    fn img_object_fit_contain_letterboxes() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain", AUDIT_CSS_RED_SVG);
+        let row: Vec<_> = [49, 50, 149, 150].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(row, vec![FIT_W, FIT_R, FIT_R, FIT_W]);
+    }
+
+    /// SR1265: `cover` scales a 200x100 red|blue image into 100x100 keeping its aspect (200x100, centred): only the centre band
+    /// shows (x 0..50 red, 50..100 blue); nothing paints outside the box.
+    #[test]
+    fn img_object_fit_cover_crops_keeps_aspect() {
+        let e = img_fit_engine("width:100px;height:100px;object-fit:cover", FIT_WIDE_SVG);
+        let got: Vec<_> = [(0, 50), (49, 50), (50, 50), (99, 99), (100, 50), (50, 100)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_R, FIT_B, FIT_B, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `none` paints a 40x40 image at its natural size, centred in 200x100 (x 80..120, y 30..70).
+    #[test]
+    fn img_object_fit_none_natural_centred() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:none", FIT_SMALL_SVG);
+        let got: Vec<_> = [(80, 30), (119, 69), (79, 50), (120, 50), (100, 29), (100, 70)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `scale-down`: a 400x400 image shrinks as `contain` (100x100 at x 50); a 40x40 one stays natural (as `none`).
+    #[test]
+    fn img_object_fit_scale_down_both() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:scale-down", FIT_BIG_SVG);
+        let got: Vec<_> = [49, 50, 149, 150].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_R, FIT_R, FIT_W], "large: contain");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:scale-down", FIT_SMALL_SVG);
+        let got: Vec<_> = [79, 80, 119, 120].iter().map(|&x| imgalt_px(&e, x, 50)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_G, FIT_G, FIT_W], "small: natural");
+    }
+
+    /// SR1265: `object-position` `0 0` / `100% 100%` (percentages of the free space) and `10px 20px` (lengths, which the media
+    /// parser ignores: the img road goes through `resolve_bg_geometry`).
+    #[test]
+    fn img_object_position_corners_and_lengths() {
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain;object-position:0 0", AUDIT_CSS_RED_SVG);
+        assert_eq!((imgalt_px(&e, 99, 50), imgalt_px(&e, 100, 50)), (FIT_R, FIT_W), "0 0");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:contain;object-position:100% 100%", AUDIT_CSS_RED_SVG);
+        assert_eq!((imgalt_px(&e, 99, 50), imgalt_px(&e, 100, 50)), (FIT_W, FIT_R), "100% 100%");
+        let e = img_fit_engine("width:200px;height:100px;object-fit:none;object-position:10px 20px", FIT_SMALL_SVG);
+        let got: Vec<_> = [(10, 20), (49, 59), (9, 30), (50, 30), (30, 19), (30, 60)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W, FIT_W, FIT_W], "10px 20px");
+    }
+
+    /// SR1265: a fitted image sits in the CONTENT box: 180x80 content inside 10px padding, `contain` -> 80x80 at x 60..140,
+    /// y 10..90; the padding stays the backdrop.
+    #[test]
+    fn img_object_fit_content_box() {
+        let e = img_fit_engine("width:180px;height:80px;padding:10px;object-fit:contain", AUDIT_CSS_RED_SVG);
+        let got: Vec<_> = [(60, 10), (139, 89), (59, 50), (140, 50), (100, 9), (100, 90)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_R, FIT_W, FIT_W, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: a `cover` img inside a rounded `overflow: hidden` box keeps the rounded clip (the corner stays the backdrop).
+    #[test]
+    fn img_object_fit_radius_clip() {
+        let mut e = audit_css_engine(
+            "",
+            &format!(r#"<div style="width:200px;height:100px;overflow:hidden;border-radius:50px"><img style="display:block;width:200px;height:100px;object-fit:cover" src="{AUDIT_CSS_RED_SVG}"></div>"#),
+        );
+        e.tick();
+        e.render_frame();
+        assert_eq!((imgalt_px(&e, 1, 1), imgalt_px(&e, 100, 50)), (FIT_W, FIT_R));
+    }
+
+    /// SR1265: `fill` is today's blit, byte-identical to no `object-fit`, and still over the BORDER box (the padding is
+    /// painted: browsers paint `fill` in the content box; owed AETHER-IMG-FILL-CONTENT-BOX).
+    #[test]
+    fn img_object_fit_fill_identical() {
+        let a = img_fit_engine("width:180px;height:80px;padding:10px;object-fit:fill", FIT_WIDE_SVG);
+        let b = img_fit_engine("width:180px;height:80px;padding:10px", FIT_WIDE_SVG);
+        assert!(a.surface()[..] == b.surface()[..], "fill == unset");
+        assert_eq!((imgalt_px(&a, 2, 2), imgalt_px(&a, 197, 97)), (FIT_R, FIT_B), "today: the padding is painted");
+    }
+
+    /// SR1265: `0 100% / 100% 2px no-repeat` is an underline: rows 18..20 of a 200x20 box red, row 17 the backdrop.
+    #[test]
+    fn gradient_layer_geom_underline() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) no-repeat 0 100% / 100% 2px }", r#"<div id="g"></div>"#);
+        let got: Vec<_> = [(100, 17), (100, 18), (199, 19), (200, 19), (0, 0)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_W, FIT_R, FIT_R, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: `background-size: 20px 20px` tiles a hard-stop gradient: period 20 on both axes, red 0..10 blue 10..20.
+    #[test]
+    fn gradient_layer_geom_stripes_tile() {
+        let e = audit_css_engine(
+            "#g { width: 200px; height: 40px; background-image: linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%); background-size: 20px 20px }",
+            r#"<div id="g"></div>"#,
+        );
+        for x in 0..200 {
+            let want = if x % 20 < 10 { FIT_R } else { FIT_B };
+            assert_eq!((imgalt_px(&e, x, 5), imgalt_px(&e, x, 25)), (want, want), "x {x}");
+        }
+    }
+
+    /// SR1265: a single-value `background-size: 50%` on a gradient (no natural ratio) is `50% 100%`: the left half, full height.
+    #[test]
+    fn gradient_layer_geom_single_value_size() {
+        let e = audit_css_engine("#g { width: 200px; height: 20px; background: linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) no-repeat; background-size: 50% }", r#"<div id="g"></div>"#);
+        let got: Vec<_> = [(50, 0), (99, 19), (100, 10), (150, 10)].iter().map(|&(x, y)| imgalt_px(&e, x, y)).collect();
+        assert_eq!(got, vec![FIT_G, FIT_G, FIT_W, FIT_W]);
+    }
+
+    /// SR1265: two sized gradient layers over a url layer stack in order (first on top).
+    #[test]
+    fn gradient_layer_geom_layers_stack() {
+        let blue = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='blue'/></svg>";
+        let mut e = audit_css_engine(
+            &format!(r#"#g {{ width: 200px; height: 20px; background: linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) 0 0 / 50px 100% no-repeat, linear-gradient(rgb(0, 255, 0), rgb(0, 255, 0)) 0 0 / 100px 100% no-repeat, url("{blue}") 0 0 / 150px 100% no-repeat }}"#),
+            r#"<div id="g"></div>"#,
+        );
+        e.tick();
+        e.render_frame();
+        let got: Vec<_> = [25, 75, 125, 175].iter().map(|&x| imgalt_px(&e, x, 10)).collect();
+        assert_eq!(got, vec![FIT_R, FIT_G, FIT_B, FIT_W]);
+    }
+
+    /// SR1265: a gradient with every default is today's one call: the frame equals an explicit `0 0 / auto repeat`.
+    #[test]
+    fn gradient_layer_geom_default_identical() {
+        let g = "linear-gradient(to right, rgb(255, 0, 0), rgb(0, 0, 255))";
+        let a = audit_css_engine(&format!("#g {{ width: 203px; height: 21px; background: {g} }}"), r#"<div id="g"></div>"#);
+        let b = audit_css_engine(&format!("#g {{ width: 203px; height: 21px; background: {g} 0 0 / auto repeat }}"), r#"<div id="g"></div>"#);
+        assert!(a.surface()[..] == b.surface()[..]);
+    }
+
+    /// SR1265 (the seat's condition): a 4px dot-grid over an 800x600 box rasterises ONE tile per paint (the buffer road, not
+    /// 30000 per-tile calls) and keeps the period.
+    #[test]
+    fn gradient_layer_geom_small_tiles_one_raster() {
+        crate::render::gradient_layer_rasters(true);
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(800, 600));
+        e.load_html(
+            "file:///grid.html",
+            "<!doctype html><html><body style=\"margin:0\"><div style=\"width:800px;height:600px;background-image:linear-gradient(to right, rgb(255, 0, 0) 50%, rgb(0, 0, 255) 50%);background-size:4px 4px\"></div></body></html>",
+            true,
+        );
+        e.render_frame();
+        let calls = crate::render::gradient_layer_rasters(false);
+        assert!((1..=4).contains(&calls), "rasters per load+frame: {calls}");
+        for &(x, y) in &[(0, 0), (1, 300), (2, 7), (3, 599), (797, 1), (798, 598)] {
+            let want = if x % 4 < 2 { FIT_R } else { FIT_B };
+            assert_eq!(imgalt_px(&e, x, y), want, "({x}, {y})");
+        }
+    }
+    // ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): five everyday behaviours SR1256 pinned as known defects (named tail block) ----
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): a MediaQueryList fires ONE `change` (a MediaQueryListEvent with `matches` / `media`)
+    /// per flip, both ways, to `addEventListener`, `onchange` and the legacy `addListener`; a resize that flips nothing,
+    /// a removed listener and a list that never flips stay silent.
+    #[test]
+    fn audit_small_mql_change_flips_once_each_way() {
+        use crate::api::events::Event::Resize;
+        let mut e = audit_js_page("", "", "var mq = matchMedia('(min-width: 600px)'); mq.addEventListener('change', function (e) { L('c:' + e.matches + ':' + e.media + ':' + (e instanceof MediaQueryListEvent)); }); mq.onchange = function (e) { L('on:' + e.matches); }; window.g = function (e) { L('legacy:' + e.matches); }; mq.addListener(g); var gone = function () { L('gone'); }; mq.addEventListener('change', gone); mq.removeEventListener('change', gone); matchMedia('(min-width: 100px)').addEventListener('change', function () { L('never'); }); window.mq = mq");
+        e.handle_event(Resize(800, 300));
+        let a = "c:true:(min-width: 600px):true,on:true,legacy:true";
+        assert_eq!(live_loop_frames(&mut e, a, 30), a);
+        e.handle_event(Resize(900, 300));
+        assert_eq!(live_loop_frames(&mut e, "never", 10), a, "a resize that flips nothing fires nothing");
+        js_page_eval(&mut e, "mq.removeListener(g); ''");
+        e.handle_event(Resize(400, 300));
+        let b = format!("{a},c:false:(min-width: 600px):true,on:false");
+        assert_eq!(live_loop_frames(&mut e, &b, 30), b);
+        e.handle_event(Resize(500, 300));
+        assert_eq!(live_loop_frames(&mut e, "never", 10), b, "no flip at 500");
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): the pixel of `#id`'s box centre.
+    fn audit_small_px(e: &crate::AetherEngine, id: &str) -> (u8, u8, u8) {
+        let (x, y, w, h) = e.box_of(&dom_by_id(e, id)).expect("box");
+        imgalt_px(e, (x + w / 2.0) as usize, (y + h / 2.0) as usize)
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): a required empty input paints its `:invalid` rule, and after a typed character its
+    /// `:valid` rule (typing restyles: js/mod.rs `set_control_value` takes the script value road); `:placeholder-shown`
+    /// paints until the user types.
+    #[test]
+    fn audit_small_validity_paints_and_flips_on_typing() {
+        let head = "<style>input { display: block; height: 20px } input:invalid + #t { background: #f00 } input:valid + #t { background: #0f0 } input:placeholder-shown + #t + #u { background: #00f }</style>";
+        let mut e = audit_js_page(head, "<input id=\"r\" required placeholder=\"p\"><div id=\"t\" style=\"height:20px\"></div><div id=\"u\" style=\"height:20px\"></div>", "");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((audit_small_px(&e, "t"), audit_small_px(&e, "u")), ((255, 0, 0), (0, 0, 255)), "empty: :invalid and :placeholder-shown");
+        click_id(&mut e, "r");
+        e.handle_event(crate::api::events::Event::Text("7".into()));
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!((audit_small_px(&e, "t"), audit_small_px(&e, "u")), ((0, 255, 0), (255, 255, 255)), "typed: :valid, no placeholder shown");
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): pattern mismatch, `form:invalid` / `fieldset:invalid` while a control is invalid,
+    /// `:in-range` / `:out-of-range`, a barred control matching neither; and the VM-free pattern road: a `v`-flag-only
+    /// pattern (set subtraction) constrains, an invalid pattern imposes nothing (`validity.patternMismatch` and the
+    /// selector agree).
+    #[test]
+    fn audit_small_validity_selectors_one_computation() {
+        let body = "<form id=\"f\"><fieldset id=\"fs\"><input id=\"p\" pattern=\"[0-9]+\" value=\"ab\"></fieldset><input id=\"n\" type=\"number\" min=\"1\" max=\"5\" value=\"9\"><input id=\"ro\" required readonly><input id=\"v\"><input id=\"bad\" pattern=\"([\" value=\"x\"></form>";
+        let mut e = audit_js_page("", body, "");
+        let got = audit_js_probe(&mut e, r#"(function () { var $ = function (i) { return document.getElementById(i); }; var m = function (i, q) { return $(i).matches(q) ? 1 : 0; }; var a = [m('p', ':invalid'), m('f', ':invalid'), m('fs', ':invalid'), m('n', ':out-of-range'), m('n', ':in-range'), m('ro', ':valid') + m('ro', ':invalid')]; $('p').value = '12'; $('n').value = '3'; a.push(m('p', ':valid'), m('f', ':valid'), m('fs', ':valid'), m('n', ':in-range')); $('v').setAttribute('pattern', '[\\p{L}--[a-z]]+'); $('v').value = 'AB'; a.push(m('v', ':valid'), $('v').validity.patternMismatch); $('v').value = 'ab'; a.push(m('v', ':invalid'), $('v').validity.patternMismatch); a.push(m('bad', ':valid'), $('bad').validity.patternMismatch, $('bad').checkValidity()); return a.join(''); })()"#);
+        assert_eq!(got, "1111001111" .to_string() + "1false1true1falsetrue");
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): restyle scope (condition of the seat's MEASURE): typing into a page whose sheets use
+    /// no validity state restyles SCOPED (one per keystroke, never whole); a sheet that uses `:invalid` cascades whole.
+    #[test]
+    fn audit_small_validity_restyle_scope() {
+        crate::perf::set_scoped(true);
+        for (css, scoped, whole) in [("p { color: red }", 2, 0), ("input:invalid { color: red }", 0, 2)] {
+            let mut e = damage_rects_engine(&format!("<style>{css}</style><input id=\"i\" required><p>x</p>"));
+            e.tick();
+            e.render_frame();
+            click_id(&mut e, "i");
+            e.tick();
+            e.render_frame();
+            crate::perf::reset();
+            for k in ["a", "b"] {
+                e.handle_event(crate::api::events::Event::Text(k.into()));
+            }
+            let c = crate::perf::counters();
+            assert_eq!((c.scoped_restyles, c.whole_restyles), (scoped, whole), "{css}: {c:?}");
+        }
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): navigator.userAgent has Chrome's shape with the engine's token last; appVersion /
+    /// platform / vendor agree with it; `userAgentData` is undefined.
+    #[test]
+    fn audit_small_user_agent_shape() {
+        let mut e = audit_js_page("", "", "");
+        let got = audit_js_probe(&mut e, r#"[/^Mozilla\/5\.0 \(X11; Linux x86_64\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/\d+\.0\.0\.0 Safari\/537\.36 UnaOS-Aether\/0\.1\.0$/.test(navigator.userAgent), navigator.appVersion === navigator.userAgent.slice(8), navigator.platform, navigator.vendor, navigator.product, navigator.appName, typeof navigator.userAgentData].join('|')"#);
+        assert_eq!(got, "true|true|Linux x86_64|Google Inc.|Gecko|Netscape|undefined");
+        assert_eq!(js_page_eval(&mut e, "navigator.userAgent"), crate::js::window::USER_AGENT);
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): a 127.0.0.1:0 server answering every request with the request's User-Agent header
+    /// value as text/plain (CORS open); detached threads.
+    fn audit_small_ua_echo_server() -> u16 {
+        use std::io::{BufRead, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                std::thread::spawn(move || {
+                    let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                    let (mut line, mut ua) = (String::new(), String::new());
+                    while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                        if let Some((k, v)) = line.split_once(':') {
+                            if k.trim().eq_ignore_ascii_case("user-agent") {
+                                ua = v.trim().to_string();
+                            }
+                        }
+                        line.clear();
+                    }
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ua}", ua.len()).as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): the User-Agent header a page fetch sends IS navigator.userAgent (one const).
+    #[test]
+    fn audit_small_user_agent_header_equals_script() {
+        let port = audit_small_ua_echo_server();
+        let mut e = fontface_net_engine(port, "");
+        js_page_eval(&mut e, "fetch('/ua').then(function (r) { return r.text(); }).then(function (t) { L('same:' + (t === navigator.userAgent)); }, function (x) { L('rej:' + x); }); ''");
+        assert_eq!(live_loop_frames(&mut e, "same:true", 250), "same:true");
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): innerText skips a display:none subtree, script / style contents and visibility:hidden
+    /// text, keeps visible text and a `<br>` newline; a display:none element's own innerText keeps its descendant text.
+    #[test]
+    fn audit_small_inner_text_rendered() {
+        let body = "<div id=\"d\">a<span style=\"display:none\">H</span><script>var zz = 1</script><style>.q { color: red }</style><span style=\"visibility:hidden\">V</span>b<br>c</div><div id=\"n\" style=\"display:none\">x<span>y</span></div>";
+        let mut e = audit_js_page("", body, "");
+        let got = audit_js_probe(&mut e, "JSON.stringify([document.getElementById('d').innerText, document.getElementById('n').innerText, document.getElementById('d').textContent.indexOf('H') >= 0])");
+        assert_eq!(got, "[\"ab\\nc\",\"xy\",true]");
+    }
+
+    /// AETHERAUDITJSSMALLFIXES (SR1263): an element scroller reads the requested position in the same task (scrollTop =,
+    /// scrollBy accumulating, scrollTo clamped to the 300px range); the `scroll` event still fires once, on the frame.
+    #[test]
+    fn audit_small_element_scroll_reads_request() {
+        let mut e = audit_js_page("", "<div id=\"sc\" style=\"height:100px;overflow:auto\"><div style=\"height:400px\"></div></div>", "var s = document.getElementById('sc'); s.addEventListener('scroll', function () { L('ev:' + s.scrollTop); }); s.scrollTop = 30; L('a:' + s.scrollTop); s.scrollBy(0, 20); L('b:' + s.scrollTop); s.scrollTo(0, 9999); L('c:' + s.scrollTop)");
+        assert_eq!(live_loop_log(&e), "a:30,b:50,c:300", "read back in the same task, clamped");
+        assert_eq!(live_loop_frames(&mut e, "a:30,b:50,c:300,ev:300", 30), "a:30,b:50,c:300,ev:300");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "a:30,b:50,c:300,ev:300", "one scroll event");
+    }
+
+    // ---- AETHERSHADOWRENDER (LEDGER SR1262): shadow trees rendered, styled and hit through the flat tree (named tail block) ----
+
+    /// AETHERSHADOWRENDER (SR1262): SR1256's 400x300 live page with `setup` run, three frames laid out.
+    fn shadow_render_page(head: &str, body: &str, setup: &str) -> crate::AetherEngine {
+        let mut e = audit_js_page(head, body, setup);
+        live_loop_frames(&mut e, "never", 3);
+        e
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): the element `#id` of the shadow tree of the light host `#host`.
+    fn shadow_render_in(e: &crate::AetherEngine, host: &str, id: &str) -> crate::dom::NodeRef {
+        let root = dom_by_id(e, host).shadow_root().expect("shadow root");
+        root.descendants().find(|n| n.as_element().is_some_and(|el| el.attributes.borrow().get("id") == Some(id))).unwrap_or_else(|| panic!("{host}/#{id}"))
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a shadow root's content has a box and paints, open and closed alike.
+    #[test]
+    fn shadow_render_host_content_paints() {
+        for mode in ["open", "closed"] {
+            let setup = format!("window.r = document.getElementById('sh').attachShadow({{ mode: '{mode}' }}); r.innerHTML = '<div id=\"g\" style=\"width:50px;height:40px;background:rgb(0,128,0)\"></div>'");
+            let e = shadow_render_page("", "<div id=\"sh\"></div>", &setup);
+            let g = e.document.as_ref().unwrap().descendants().find(|n| n.shadow_root().is_some()).and_then(|h| h.shadow_root()).and_then(|r| r.descendants().find(|n| n.is_element())).expect("shadow div");
+            assert_eq!(e.box_of(&g), Some((0.0, 0.0, 50.0, 40.0)), "{mode}");
+            assert_eq!(imgalt_px(&e, 10, 10), (0, 128, 0), "{mode}");
+        }
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a host's light child that no slot takes has no box and paints nothing.
+    #[test]
+    fn shadow_render_unslotted_light_child_has_no_box() {
+        let e = shadow_render_page("", "<div id=\"sh\"><p id=\"lc\" style=\"margin:0;height:30px;background:rgb(255,0,0)\">x</p></div>", "var r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<div style=\"height:20px\"></div>'");
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")), None);
+        assert_eq!(imgalt_px(&e, 5, 25), (255, 255, 255));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a bare `attachShadow` on a laid-out host re-renders (js/shadow.rs touches): its light child
+    /// leaves the box tree.
+    #[test]
+    fn shadow_render_bare_attach_relayouts() {
+        let mut e = shadow_render_page("", "<div id=\"sh\"><p id=\"lc\" style=\"margin:0;height:30px;background:rgb(255,0,0)\">x</p></div>", "");
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 0, 0), "painted before the attach");
+        js_page_eval(&mut e, "document.getElementById('sh').attachShadow({ mode: 'open' }); ''");
+        live_loop_frames(&mut e, "never", 3);
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")), None);
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 255, 255));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): slotted light children lay out at their slots in SHADOW-tree order (named before default
+    /// here though the light order is the reverse), and a slot nothing is assigned to shows its fallback.
+    #[test]
+    fn shadow_render_slots_place_light_children() {
+        let body = "<div id=\"sh\"><span id=\"d\" style=\"display:block;height:10px;background:rgb(255,0,0)\"></span><span id=\"a\" slot=\"a\" style=\"display:block;height:10px;background:rgb(0,0,255)\"></span></div>";
+        let setup = "var r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<div style=\"height:10px\"></div><slot name=\"a\"></slot><div style=\"height:10px\"></div><slot></slot><slot name=\"z\"><i id=\"fb\" style=\"display:block;height:10px;background:rgb(0,128,0)\"></i></slot>'";
+        let e = shadow_render_page("", body, setup);
+        let y = |n: &crate::dom::NodeRef| e.box_of(n).map(|b| b.1);
+        assert_eq!((y(&dom_by_id(&e, "a")), y(&dom_by_id(&e, "d")), y(&shadow_render_in(&e, "sh", "fb"))), (Some(10.0), Some(30.0), Some(40.0)));
+        assert_eq!((imgalt_px(&e, 5, 15), imgalt_px(&e, 5, 35), imgalt_px(&e, 5, 45)), ((0, 0, 255), (255, 0, 0), (0, 128, 0)));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a manual `slot.assign()` re-renders (js/shadow.rs touches): the light child gets its box.
+    #[test]
+    fn shadow_render_manual_assign_relayouts() {
+        let mut e = shadow_render_page("", "<div id=\"sh\"><p id=\"lc\" style=\"margin:0;height:20px;background:rgb(0,0,255)\">x</p></div>", "window.r = document.getElementById('sh').attachShadow({ mode: 'open', slotAssignment: 'manual' }); r.innerHTML = '<slot></slot>'");
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")), None, "manual: nothing assigned yet");
+        js_page_eval(&mut e, "r.querySelector('slot').assign(document.getElementById('lc')); ''");
+        live_loop_frames(&mut e, "never", 3);
+        assert_eq!(e.box_of(&dom_by_id(&e, "lc")).map(|b| b.3), Some(20.0));
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 0, 255));
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): scoping: a document `p` rule and a document `::before` do not reach inside; `:host(.k)`
+    /// matches only a host with the class and beats `:host`; an outer `.o` rule beats the inner `:host(.k)` on the host at
+    /// equal importance though its specificity is lower (the cascade's context).
+    #[test]
+    fn shadow_render_style_scoped_and_host() {
+        let head = "<style>p { color: rgb(0, 0, 255); } .x::before { content: 'LEAK'; } .o { width: 50px; }</style>";
+        let body = "<div id=\"h1\" class=\"k\"></div><div id=\"h2\"></div><div id=\"h3\" class=\"k o\"></div>";
+        let setup = "['h1', 'h2', 'h3'].forEach(function (id) { var r = document.getElementById(id).attachShadow({ mode: 'open' }); r.innerHTML = '<style>:host { display: block; width: 200px; } :host(.k) { width: 100px; } .x { display: block; }</style><p id=\"sp\">s</p><span class=\"x\" id=\"sx\"></span>'; window['r_' + id] = r; })";
+        let mut e = shadow_render_page(head, body, setup);
+        let w = |e: &crate::AetherEngine, id: &str| e.box_of(&dom_by_id(e, id)).map(|b| b.2);
+        assert_eq!((w(&e, "h1"), w(&e, "h2"), w(&e, "h3")), (Some(100.0), Some(200.0), Some(50.0)));
+        assert_eq!(e.box_of(&shadow_render_in(&e, "h1", "sx")).map(|b| b.3), Some(0.0), "no document ::before inside (an empty block)");
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(r_h1.querySelector('#sp')).color"), "rgb(0, 0, 0)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): `::slotted(span)` styles a slotted light span (getComputedStyle reports it), not a shadow span.
+    #[test]
+    fn shadow_render_slotted_rule() {
+        let setup = "window.r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<style>::slotted(span) { color: rgb(255, 0, 0); } span { color: rgb(0, 128, 0); }</style><slot></slot><span id=\"ss\">s</span>'";
+        let mut e = shadow_render_page("", "<div id=\"sh\"><span id=\"ls\">l</span></div>", setup);
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(document.getElementById('ls')).color + '|' + getComputedStyle(r.querySelector('#ss')).color"), "rgb(255, 0, 0)|rgb(0, 128, 0)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a custom property set on the host's ancestor reaches a shadow rule's var() (pixel), and an
+    /// inherited colour flows through the host into the shadow tree.
+    #[test]
+    fn shadow_render_custom_property_and_inheritance() {
+        let setup = "window.r = document.getElementById('sh').attachShadow({ mode: 'open' }); r.innerHTML = '<style>p { margin: 0; height: 10px; background: var(--c); }</style><p></p><b id=\"sb\">y</b>'";
+        let mut e = shadow_render_page("", "<div style=\"--c: rgb(255, 0, 0); color: rgb(0, 0, 255)\"><div id=\"sh\"></div></div>", setup);
+        assert_eq!(imgalt_px(&e, 5, 5), (255, 0, 0));
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(r.querySelector('#sb')).color"), "rgb(0, 0, 255)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a pointer click on a SLOTTED light button targets that button (it is in the light tree).
+    #[test]
+    fn shadow_render_click_slotted_light_button() {
+        let setup = "document.getElementById('sh').attachShadow({ mode: 'open' }).innerHTML = '<div style=\"height:20px\"></div><slot></slot>'; document.addEventListener('click', function (e) { L('t:' + e.target.id); })";
+        let mut e = shadow_render_page("", "<div id=\"sh\"><button id=\"lb\" style=\"width:80px;height:30px\">b</button></div>", setup);
+        assert_eq!(e.box_of(&dom_by_id(&e, "lb")).map(|b| b.1), Some(20.0));
+        click_id(&mut e, "lb");
+        assert_eq!(live_loop_frames(&mut e, "t:lb", 10), "t:lb");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a host inside a shadow tree: each tree paints and keeps its own styles.
+    #[test]
+    fn shadow_render_nested_roots() {
+        let setup = "window.r = document.getElementById('o').attachShadow({ mode: 'open' }); r.innerHTML = '<style>p { color: rgb(255, 0, 0); }</style><p id=\"op\">o</p><div id=\"in\"></div>'; window.ir = r.querySelector('#in').attachShadow({ mode: 'open' }); ir.innerHTML = '<style>p { color: rgb(0, 128, 0); }</style><p id=\"ip\" style=\"height:12px\">i</p>'";
+        let mut e = shadow_render_page("", "<div id=\"o\"></div>", setup);
+        let inner = shadow_render_in(&e, "o", "in").shadow_root().and_then(|r| r.descendants().find(|n| n.is_element() && n.local_name().as_deref() == Some("p"))).expect("inner p");
+        assert_eq!(e.box_of(&inner).map(|b| b.3), Some(12.0));
+        assert_eq!(audit_js_probe(&mut e, "getComputedStyle(r.querySelector('#op')).color + '|' + getComputedStyle(ir.querySelector('#ip')).color"), "rgb(255, 0, 0)|rgb(0, 128, 0)");
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): a page with no shadow root makes ZERO flat-tree walks across load, a script relayout and
+    /// frames, and paints the same pixels before and after a shadow page ran on the same thread.
+    #[test]
+    fn shadow_render_no_shadow_page_untouched() {
+        let body = "<div style=\"width:60px;height:20px;background:rgb(0,0,255)\"></div><p id=\"t\">text</p>";
+        let w0 = crate::layout::flat_walks();
+        let mut a = shadow_render_page("", body, "document.getElementById('t').textContent = 'changed'");
+        live_loop_frames(&mut a, "never", 3);
+        assert_eq!(crate::layout::flat_walks(), w0, "no flat walk on a page without shadow roots");
+        let before = a.surface().to_vec();
+        let s = shadow_render_page("", "<div id=\"sh\"></div>", "document.getElementById('sh').attachShadow({ mode: 'open' }).innerHTML = '<p>s</p>'");
+        assert!(crate::layout::flat_walks() > w0, "the shadow page walks the flat tree");
+        let w1 = crate::layout::flat_walks();
+        let mut b = shadow_render_page("", body, "document.getElementById('t').textContent = 'changed'");
+        live_loop_frames(&mut b, "never", 3);
+        assert_eq!(crate::layout::flat_walks(), w1);
+        assert!(b.surface() == before.as_slice(), "identical pixels");
+        drop(s);
     }
 }
 

@@ -448,7 +448,7 @@ impl layout_core::DomNode for NodeRef {
     }
     fn control_value(&self) -> Option<String> { dir_auto_control_value(self) } // AETHERDIRAUTOINPUTVALUE (SR1199)
     fn children(&self) -> Vec<NodeRef> {
-        NodeRef::children(self).collect()
+        box_children(self) // AETHERSHADOWRENDER (SR1262): the flat tree (tail block)
     }
     fn parent(&self) -> Option<NodeRef> {
         NodeRef::parent(self)
@@ -661,4 +661,55 @@ pub(crate) fn take_page_scroll() -> Option<(f64, f64)> {
 /// thumb drag held in [`SCROLL_DRAG`] — its scroll has not ended, so the engine's flush owes it no `scrollend` yet.
 pub(crate) fn scroll_in_progress(el: usize) -> bool {
     SCROLL_DRAG.with(|d| d.get()).is_some_and(|(_, n, ..)| n.0 == el) || SMOOTH.with(|s| s.borrow().keys().any(|k| k.1.0 == el)) // SR1190's (document, element) keys, composed at the fold
+}
+
+// ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): the queued script scroll of an element, for the same-task read-back (named tail block) ----
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): the page document's scrolls of `el` queued since the last frame, folded as the frame
+/// will apply them (the last value per axis, the last behaviour); None when none is queued. `scrollTop` / `scrollLeft`
+/// read it back in the same task (js/cssom.rs `element_scroll_now`); the queue itself is untouched.
+pub fn pending_element_scroll(el: html_core::NodeId) -> Option<(Option<f32>, Option<f32>, ScrollBehavior)> {
+    let d = crate::js::page(|p| p.doc.as_ref().and_then(doc_key))?;
+    SCROLL_REQUESTS.with(|r| {
+        r.borrow().iter().filter(|q| q.0 == d && q.1 == el).fold(None, |acc: Option<(Option<f32>, Option<f32>, ScrollBehavior)>, q| {
+            let (x, y) = acc.map(|a| (a.0, a.1)).unwrap_or((None, None));
+            Some((q.2.or(x), q.3.or(y), q.4))
+        })
+    })
+}
+
+// ---- AETHERSHADOWRENDER (LEDGER SR1262): the box tree walks the flat tree (named tail block) ----
+
+thread_local! {
+    /// AETHERSHADOWRENDER (SR1262): the flat-tree child walks [`box_children`] made on this thread (a document with no shadow
+    /// root never makes one).
+    static FLAT_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERSHADOWRENDER (SR1262): the flat-tree child walks made on this thread (tests).
+#[allow(dead_code)]
+pub(crate) fn flat_walks() -> u64 {
+    FLAT_WALKS.with(|c| c.get())
+}
+
+/// AETHERSHADOWRENDER (SR1262): the children layout_core builds boxes from (CSS Scoping §2.2 the flat tree): a document with no
+/// shadow root keeps its light children (one `shadow::any` lookup); else `shadow::flat_children` (a host's shadow root's
+/// children, a slot's assigned nodes or fallback) with each shadow-tree `<slot>` spliced into its own flat children: the UA
+/// `slot { display: contents }` (layout_core has no `contents`, so a slot generates no box). A host's unassigned light
+/// children get no box.
+fn box_children(n: &NodeRef) -> Vec<NodeRef> {
+    use crate::dom::shadow;
+    if !n.with_doc(|d, _| shadow::any(d)) {
+        return NodeRef::children(n).collect();
+    }
+    FLAT_WALKS.with(|c| c.set(c.get() + 1));
+    let mut out = Vec::new();
+    for c in n.flat_children() {
+        if c.with_doc(|d, id| shadow::is_slot(d, id) && shadow::is_shadow_root(d, shadow::root(d, id))) {
+            out.extend(box_children(&c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }

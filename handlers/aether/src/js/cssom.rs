@@ -1428,7 +1428,7 @@ fn offset_parent_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 /// AETHERSTYLE3B (SR115): `scrollTop` / `scrollLeft` read the element's scroll offset of the last frame.
 fn scroll_pos_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
-    let (x, y) = if is_page_root(el) { page(|p| (p.scroll.0 as f32, p.scroll.1 as f32)) } else { crate::layout::element_scroll_offset(NodeId(el)) }; // AETHERWINDOWSCROLLAPPLY (SR1177): the root reads the viewport
+    let (x, y) = if is_page_root(el) { page(|p| (p.scroll.0 as f32, p.scroll.1 as f32)) } else { element_scroll_now(el) }; // AETHERWINDOWSCROLLAPPLY (SR1177): the root reads the viewport; AETHERAUDITJSSMALLFIXES (SR1263): an element reads its queued request
     Ok(num(if callee_str(vm, ctx) == "scrollTop" { y } else { x } as f64))
 }
 
@@ -1471,7 +1471,7 @@ fn scroll_to(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         y = Some(vm.to_number(&arg(vm, ctx, 1))? as f32);
     }
     if is_page_root(el) { page_scroll_to(x.map(f64::from), y.map(f64::from), by); return Ok(Value::Undefined); } if by { // AETHERWINDOWSCROLLAPPLY (SR1177): the root scrolls the viewport
-        let (cx, cy) = crate::layout::element_scroll_offset(NodeId(el));
+        let (cx, cy) = element_scroll_now(el); // AETHERAUDITJSSMALLFIXES (SR1263): two scrollBy in one task add up
         x = x.map(|d| cx + d);
         y = y.map(|d| cy + d);
     }
@@ -3866,13 +3866,7 @@ thread_local! {
 /// or `all` (as stylesheets.rs `sheetText` wraps a constructed sheet); AETHERDEBT SR93: a `<style>` CSP refuses
 /// (style-src-elem, nonce / hash) is left out, checked after the arena borrow ends.
 pub(crate) fn style_element_sheets(root: &crate::dom::NodeRef) -> Vec<String> {
-    let styles: Vec<(usize, String, Option<String>)> = root.with_doc(|d, r| {
-        d.descendants(r)
-            .filter_map(|i| d.element(i).filter(|e| e.local == "style").map(|e| (i, e)))
-            .filter(|(_, e)| e.attr("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css")))
-            .map(|(i, _)| { let (t, m) = style_source(d, i); (i.0, t, m) }) // AETHERDOCUMENTSTYLESHEETS (SR1243): one source of (text, media) (tail block)
-            .collect()
-    });
+    let styles: Vec<(usize, String, Option<String>)> = root.with_doc(style_elements_under); // AETHERSHADOWRENDER (SR1262): the element walk, shared with the shadow collector (tail block)
     crate::css::note_style_order(root, styles // AETHERSHEETTREEORDER (SR1247): the FINAL list's element ids (after the overlay) recorded for the tree-order merge
         .into_iter()
         .filter(|(el, text, _)| crate::security::style_element_allowed(*el, text))
@@ -4038,4 +4032,50 @@ pub(crate) fn style_om_overlay(root: &crate::dom::NodeRef) -> impl FnMut((usize,
 #[cfg(test)]
 pub(crate) fn style_om_rules() -> u64 {
     STYLE_OM_RULES.with(|c| c.get())
+}
+
+// ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): an element scroller reads back the position a script asked for in the same task (named tail block) ----
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): `el`'s scroll offset as script sees it: a queued instant request (`scrollTop =`, `scrollTo`,
+/// `scrollBy`) clamped and snapped by the frame's own `scroll_target` over the last layout, as browsers answer after a
+/// forced layout; with no request, or a smooth one, the frame's offset (mid-flight, the animated value). The apply, the
+/// paint and the `scroll` event stay on the frame.
+fn element_scroll_now(el: usize) -> (f32, f32) {
+    let cur = crate::layout::element_scroll_offset(NodeId(el));
+    let Some((x, y, b)) = crate::layout::pending_element_scroll(NodeId(el)) else { return cur };
+    with_layout(|f| {
+        let Some(tid) = f.tree.node_map.iter().find(|(_, n)| n.id() == NodeId(el) && n.is_element()).map(|(t, _)| *t) else { return cur };
+        let smooth = match b {
+            crate::layout::ScrollBehavior::Smooth => true,
+            crate::layout::ScrollBehavior::Instant => false,
+            crate::layout::ScrollBehavior::Auto => layout_core::scroll::smooth_behavior(&f.tree, tid),
+        };
+        if smooth { cur } else { layout_core::scroll::scroll_target(&f.tree, tid, x.unwrap_or(cur.0), y.unwrap_or(cur.1)) }
+    })
+}
+
+// ---- AETHERSHADOWRENDER (LEDGER SR1262): a shadow root's style elements (named tail block) ----
+
+/// AETHERSHADOWRENDER (SR1262): the `style` elements (type absent, empty or text/css) under `r` in tree order, each with its
+/// (text, media) — [`style_element_sheets`]' walk (moved here verbatim), which [`shadow_style_sheets`] shares.
+fn style_elements_under(d: &html_core::Document, r: NodeId) -> Vec<(usize, String, Option<String>)> {
+    d.descendants(r)
+        .filter_map(|i| d.element(i).filter(|e| e.local == "style").map(|e| (i, e)))
+        .filter(|(_, e)| e.attr("type").is_none_or(|t| t.is_empty() || t.eq_ignore_ascii_case("text/css")))
+        .map(|(i, _)| { let (t, m) = style_source(d, i); (i.0, t, m) }) // AETHERDOCUMENTSTYLESHEETS (SR1243): one source of (text, media) (tail block)
+        .collect()
+}
+
+/// AETHERSHADOWRENDER (SR1262): the sheets of shadow root `root`'s `style` elements in tree order (CSS Scoping §3: they apply
+/// to that shadow tree only), through the document collector's walk and CSP gate; the document's tree-order record is not
+/// touched and no CSSOM overlay applies (owed AETHER-SHADOW-STYLESHEETS).
+pub(crate) fn shadow_style_sheets(d: &html_core::Document, root: NodeId) -> Vec<String> {
+    style_elements_under(d, root)
+        .into_iter()
+        .filter(|(el, text, _)| crate::security::style_element_allowed(*el, text))
+        .map(|(_, text, media)| match media {
+            Some(m) => format!("@media {m} {{\n{text}\n}}"),
+            None => text,
+        })
+        .collect()
 }
