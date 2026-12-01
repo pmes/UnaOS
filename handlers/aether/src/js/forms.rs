@@ -211,11 +211,8 @@ fn raw_entries(form: usize, submitter: Option<usize>) -> Vec<(String, Raw)> {
             (_, "submit") => out.push((name.clone(), Raw::Text(attr_value(field, "value").unwrap_or_else(|| "Submit".into())))),
             _ => out.push((name.clone(), Raw::Text(controls::value_of(field)))),
         }
-        if tag == "textarea" || matches!(ty, "text" | "search") {
-            if let Some(dn) = attr_value(field, "dirname").filter(|d| !d.is_empty()) {
-                // The element's directionality: Aether lays text out LTR.
-                out.push((dn, Raw::Text("ltr".into())));
-            }
+        if let Some((dn, dir)) = page(|p| p.doc.clone()).and_then(|d| core::dirname_entry(&tag, ty, attr_value(field, "dirname"), &d.node_at(NodeId(field)))) {
+            out.push((dn, Raw::Text(dir.into()))); // AETHERDIRNAMESUBMIT (SR1226): the doc leaves page() before the resolver reads the live value through it
         }
     }
     out
