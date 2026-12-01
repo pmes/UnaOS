@@ -36,3 +36,11 @@ FORBID :: AETHERPDF: .* -> (FAIL|SKIP) ::
 # --- SR109 restated: the drive's verdict (M3 + the chrome) -------------------------------------------------------
 REQUIRE :: AETHERAPP: image=/apps/AETHER\.ELF window=elf .* tab=1 url=1 back=1 find=[1-9]\d* -> PASS ::
 FORBID :: AETHERAPP: .* -> (FAIL|SKIP) ::
+
+# --- AETHERJUSTIFYELF (LEDGER SR9682): text-align: justify on this ring (the kernel-side twin of SR1057 / SR1156) -----
+# user-aether main.rs `justify_witness` lays out one fixed two-line justified paragraph (200px, 16px) through the page's
+# own road and reads layout_core's fragments: PASS only when line 1's last glyph right edge is within 0.5 px of the
+# content box right edge, word k sits at an integral x within 0.5 px of natural_k + k * (box - natural) / gaps (layout_core
+# snaps each fragment's x to a whole px, inline.rs), and line 2 starts at 0 unstretched. `each=` lists line 1's gaps.
+REQUIRE :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+FORBID :: AETHER: justify -> FAIL

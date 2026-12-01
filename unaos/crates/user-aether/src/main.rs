@@ -831,7 +831,7 @@ pub extern "C" fn _start() -> ! {
     let mut page = Page::open(&html, String::from_utf8_lossy(path).into_owned(), app.w, app.h); image_inputs(&page); // AETHERIMAGEINPUTELF (SR683)
     drop(html);
     let mut fonts = txt::Fonts(RefCell::new(txt));
-    lay(&mut page, &mut fonts, app.w, app.h);
+    lay(&mut page, &mut fonts, app.w, app.h); justify_witness(&mut fonts); // AETHERJUSTIFYELF (SR9682): the justified-paragraph witness, once
     app.hist.push_document(&page.path);
     chrome::start(&mut app, &page); // SR109: the person's files, the first tab's title
     let mut cv = paint::Canvas::new(app.w, app.h);
@@ -1146,4 +1146,113 @@ fn image_inputs(page: &Page) {
     if n > 0 {
         Line::new(b":: AETHER: images -> n=").dec(n).put(b" decoded=").dec(ok).put(b" fail=").dec(n - ok).put(b" ::").wire();
     }
+}
+
+// ---- AETHERJUSTIFYELF (LEDGER SR9682): the kernel-side witness of text-align: justify (named tail block) ----
+
+/// AETHERJUSTIFYELF (SR9682): the twin of SR1057 / SR1156 on this ring. Justification is placement, done once by
+/// layout_core's `justify_line` (the free space over the line's word gaps, `free / n` each, the last line start); the
+/// pieces come out as `Frag::Text` at their stretched `x`, and paint.rs draws every fragment at its own `x` — no glyph is
+/// placed here from advances, so no rule is copied. This lays out ONE fixed two-line justified paragraph through the
+/// same `Page::open` + `layout_core::layout` road the page takes and reads the fragments back: line 1's last glyph right
+/// edge against the content box right edge, and every word's start against the share derived from the widths alone
+/// (`share = (box - natural) / gaps`, a word piece keeps its trailing space): layout_core snaps each fragment's x to a
+/// whole px, so word k must sit at an integral x within 0.5 px of `natural_k + k * share`, the right edge within 0.5 px
+/// of the box, and the gaps (`x[k+1] - (x[k] + w[k])`) spread by at most the 1 px the snapping allows; line 2 (the last
+/// line) must start at 0 with no stretch. Wire: `:: AETHER: justify -> PASS|FAIL lines=<n> right=<px> box=<px> gaps=<n>
+/// gap=<px> spread=<px> last_gaps=<n> last_max=<px> each=<px>,<px>,.. ::` (px to 0.01; `each` is line 1's gaps in order).
+fn justify_witness(fonts: &mut txt::Fonts) {
+    const HTML: &str = "<!doctype html><body style=\"margin:0\"><p id=\"j\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p>";
+    let page = Page::open(HTML, String::from("justify-witness"), 640, 480);
+    let tree = layout_core::layout(&style::Doc(page.doc), &page.sty, fonts, (640.0, 480.0));
+    let hit = tree.inline.iter().find(|(id, _)| tree.node_map.get(id).and_then(|n| layout_core::DomNode::attr(n, "id")).as_deref() == Some("j"));
+    let px = |l: &mut Line, v: f32| {
+        let c = (v * 100.0 + if v < 0.0 { -0.5 } else { 0.5 }) as i64;
+        if c < 0 {
+            l.put(b"-");
+        }
+        let c = c.unsigned_abs() as i64;
+        l.dec(c / 100).put(b".");
+        if c % 100 < 10 {
+            l.put(b"0");
+        }
+        l.dec(c % 100);
+    };
+    let Some((id, il)) = hit else {
+        Line::new(b":: AETHER: justify -> FAIL reason=no-ifc ::").wire(); // whole literals: the spec FORBID finds its text in the artifact
+        drop(tree);
+        page.free();
+        return;
+    };
+    let bx = tree.taffy.layout(*id).map(|b| b.size.width - b.padding.left - b.padding.right - b.border.left - b.border.right).unwrap_or(0.0);
+    // Text fragments per line box, in x order.
+    let line_frags = |base: f32| {
+        let mut v: Vec<(f32, f32)> = il.frags.iter().filter_map(|f| match f {
+            layout_core::inline::Frag::Text { x, baseline, width, text, .. } if (*baseline - base).abs() < 0.01 && !text.is_empty() => Some((*x, *width)),
+            _ => None,
+        }).collect();
+        v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
+        v
+    };
+    let stretch = |v: &[(f32, f32)]| v.windows(2).map(|w| w[1].0 - (w[0].0 + w[0].1)).collect::<Vec<f32>>();
+    let lines = il.lines.len();
+    let (one, two) = match (il.lines.first(), il.lines.get(1)) {
+        (Some(a), Some(b)) => (line_frags(a.2), line_frags(b.2)),
+        _ => (Vec::new(), Vec::new()),
+    };
+    let right = one.last().map(|f| f.0 + f.1).unwrap_or(0.0);
+    let g1 = stretch(&one);
+    let natural: f32 = one.iter().map(|f| f.1).sum();
+    let share = if g1.is_empty() { 0.0 } else { (bx - natural) / g1.len() as f32 };
+    let (gmin, gmax) = g1.iter().fold((f32::MAX, f32::MIN), |(a, b), &g| (a.min(g), b.max(g)));
+    // layout_core snaps every text fragment's x to a whole px (inline.rs `(dx + x).round()`), so word k starts at
+    // round(natural_k + k * share): an integral x within half a px of it. A line laid out unjustified (k * share
+    // missing, share > 0.5 here) is off by more than that from the second word on.
+    let mut nat = 0.0f32;
+    let mut off_rule = false;
+    for (k, f) in one.iter().enumerate() {
+        let want = nat + k as f32 * share;
+        off_rule |= (f.0 - want).abs() > 0.51 || (f.0 - font_core::fmath::round(f.0)).abs() > 0.001;
+        nat += f.1;
+    }
+    let g2 = stretch(&two);
+    let last_max = g2.iter().fold(0.0f32, |a, &g| a.max(g.abs()));
+    let start2 = two.first().map(|f| f.0).unwrap_or(-1.0);
+    let why: Option<&[u8]> = if lines != 2 {
+        Some(b"lines")
+    } else if g1.is_empty() || share <= 0.0 {
+        Some(b"no-stretch")
+    } else if (right - bx).abs() > 0.51 {
+        Some(b"ragged")
+    } else if off_rule {
+        Some(b"off-rule")
+    } else if start2.abs() > 0.05 || last_max > 0.05 {
+        Some(b"last-line")
+    } else {
+        None
+    };
+    let mut l = Line::new(if why.is_none() { b":: AETHER: justify -> PASS" as &[u8] } else { b":: AETHER: justify -> FAIL" });
+    if let Some(w) = why {
+        l.put(b" reason=").put(w);
+    }
+    l.put(b" lines=").dec(lines as i64).put(b" right=");
+    px(&mut l, right);
+    l.put(b" box=");
+    px(&mut l, bx);
+    l.put(b" gaps=").dec(g1.len() as i64).put(b" gap=");
+    px(&mut l, share);
+    l.put(b" spread=");
+    px(&mut l, if g1.is_empty() { 0.0 } else { gmax - gmin });
+    l.put(b" last_gaps=").dec(g2.len() as i64).put(b" last_max=");
+    px(&mut l, last_max);
+    l.put(b" each=");
+    for (k, g) in g1.iter().enumerate() {
+        if k > 0 {
+            l.put(b",");
+        }
+        px(&mut l, *g);
+    }
+    l.put(b" ::").wire();
+    drop(tree);
+    page.free();
 }
