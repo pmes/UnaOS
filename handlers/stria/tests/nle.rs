@@ -35608,3 +35608,109 @@ fn striaseqautosave_imported_reel_survives_recover() {
     assert_eq!(src.add_doc_sequence(&r), Some(true), "the saved document opens the reel with no --src");
     println!("striaseqautosave: seq SHOT <pat>@12 -> autosave SEQPATH; recover + save -> the same bytes; reopen opens SHOT");
 }
+
+// ---- FOLD3 ROUND EIGHT (LEDGER SR10077): what three roads do today, read by a run, no code change (named tail block) ----
+// Three questions the seat and the audit could not settle by reading. Each test pins what the code does at the round
+// eight merge; none is a ruling. (1) `marks_decor_word` builds its note from `self.note.take()`, and `Face::verb` clears
+// no note before a word, so a second lift-marks word with no message between finds the first note standing.
+// (2) `nle::played_src` (SR10136) against the spans the mix reads when one reversed rated clip is cut into several
+// `schedule::audio_runs` runs by another track's cut: each run reads `reverse_lo` (or `src_t`) for `len x rate` ticks.
+// (3) `recover`'s "the autosave matches the timeline" refusal compares the parsed autosave with the live model; after
+// SR10161 the autosave is save's text (a sequence reel carries `SEQPATH`), while the live model keeps `seq_path` None.
+
+/// Two `lift-marks` words in a row through `Face::verb`, no input message between: the first on striaextractxfadenote's
+/// fixture at 12..15, then the marks set to 10..15 on the lifted timeline (no word) and `lift-marks` again.
+#[test]
+fn fold3r8_marks_decor_note_two_words_in_a_row() {
+    let mut face = striaextractxfadenote_face(12, 15);
+    assert!(face.verb("lift-marks"));
+    let first = face.note.clone();
+    let e1 = face.last_error.take();
+    face.state.timeline = face.state.timeline.set_marks((Some(10), Some(15))).unwrap();
+    let counts = face.state.timeline.range_decor_counts(10, 15);
+    assert!(face.verb("lift-marks"));
+    let second = face.note.clone();
+    let e2 = face.last_error.take();
+    assert_eq!((first.as_deref(), e1), (Some("lift-marks: 2 joins trimmed to the in mark"), None));
+    assert_eq!(counts, Ok((2, 0)));
+    // Today (r8 run): the second note carries the first as its prefix, then its own line.
+    assert_eq!((second.as_deref(), e2), (Some("lift-marks: 2 joins trimmed to the in mark, 2 joins dropped"), None));
+    assert_eq!(face.state.undo_depth(), 2);
+    println!("fold3r8 FINDING marks_decor: first {first:?}; second {second:?}");
+}
+
+/// A reversed 2x clip A 10..30 at 0 (len 10) on A1, cut into runs by A2's cuts at 3 and 7: the source span each run
+/// reads against `played_src`.
+#[test]
+fn fold3r8_played_src_reversed_rated_split_runs() {
+    use timeline_core::schedule::audio_runs;
+    struct Gop;
+    impl timeline_core::SourceIndex for Gop {
+        fn duration(&self, _: SourceId) -> Option<i64> {
+            Some(100)
+        }
+        fn keyframe_ns(&self, _: SourceId, _: Kind, t_ns: i64) -> Option<i64> {
+            Some(t_ns)
+        }
+    }
+    for (rate, rev) in [(0x2_0000u32, true), (0x1_8000, true), (0x2_0000, false), (0x1_8000, false)] {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 100);
+        let b = tl.add_source("B", 100);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Audio);
+        let c = Clip::new(a, 10, 30, 0).at_rate(rate).reversed(rev);
+        tl.tracks[0].clips = vec![c];
+        tl.tracks[1].clips = vec![Clip::new(b, 0, 3, 0), Clip::new(b, 50, 54, 3), Clip::new(b, 80, 83, 7)];
+        tl.validate().unwrap();
+        let c = tl.tracks[0].clips[0];
+        let runs = audio_runs(&tl, 0..c.end(), &Gop).unwrap();
+        let mut spans: Vec<(i64, i64, i64)> = Vec::new(); // (out_t, lo in Q16 ticks, end in Q16 ticks)
+        for r in &runs {
+            for (li, l) in r.layers.iter().enumerate().filter(|(_, l)| l.track == 0) {
+                let q = r.layer_rate(&tl, li) as i64;
+                let lo = r.reverse_lo(&tl, li).unwrap_or(l.src_t);
+                spans.push((r.out_t, lo << 16, (lo << 16) + r.len * q));
+            }
+        }
+        let lo = spans.iter().map(|s| s.1).min().unwrap();
+        let hi = spans.iter().map(|s| s.2).max().unwrap();
+        let mut sorted: Vec<(i64, i64)> = spans.iter().map(|s| (s.1, s.2)).collect();
+        sorted.sort();
+        let gaps: Vec<(i64, i64)> = sorted.windows(2).filter(|w| w[1].0 > w[0].1).map(|w| (w[0].1, w[1].0)).collect();
+        let union = (lo >> 16)..((hi + 0xFFFF) >> 16);
+        assert_eq!(union, stria::nle::played_src(&c), "rate {rate:#x} rev {rev}: the runs' union at tick grain");
+        // Today (r8 run): forward 1.5x leaves a half-tick hole between the runs at 7 and 10 (24.5..25, Q16 1605632..1638400);
+        // the other three cases read without a hole.
+        assert_eq!(gaps.is_empty(), !(rate == 0x1_8000 && !rev), "rate {rate:#x} rev {rev}: {gaps:?}");
+        println!("fold3r8 FINDING played_src rate {rate:#x} rev {rev}: runs {} spans(Q16) {spans:?} union {union:?} gaps {gaps:?} played_src {:?}", runs.len(), stria::nle::played_src(&c));
+    }
+}
+
+/// A sequence reel imported in this session (`seq SHOT <pat>@12`), the autosave written by the tick, then `recover` on
+/// the same face with no word between.
+#[test]
+fn fold3r8_recover_same_session_sequence_reel() {
+    let (face, tl, pat) = striaseqimport_face("fold3r8recover");
+    let doc = common::fresh_dir("fold3r8recover", "doc").join("seq.edl");
+    std::fs::write(&doc, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(doc.as_path()));
+    assert!(face.verb(&format!("seq SHOT {pat}@12")));
+    assert_eq!(face.last_error, None);
+    for _ in 0..stria::nle_face::AUTOSAVE_SECS * 25 {
+        let _ = face.autosave_tick();
+    }
+    assert!(stria::nle_face::autosave_path(&doc).exists());
+    let depth = face.state.undo_depth();
+    let before = face.state.timeline.clone();
+    let r = face.verb("recover");
+    // Today (r8 run): no "the autosave matches the timeline" refusal: the parsed autosave carries the pattern
+    // (`seq_path` Some) and the live reel does not, so `recover` commits a step that writes the pattern into the model.
+    assert!(r);
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.undo_depth(), depth + 1);
+    assert_ne!(face.state.timeline, before);
+    assert_eq!(before.source_by_reel("SHOT").unwrap().seq_path, None);
+    assert!(face.state.timeline.source_by_reel("SHOT").unwrap().seq_path.is_some());
+    println!("fold3r8 FINDING recover: verb {r}; last_error {:?}; note {:?}; undo {depth} -> {}; timeline changed {}", face.last_error, face.note, face.state.undo_depth(), face.state.timeline != before);
+}
