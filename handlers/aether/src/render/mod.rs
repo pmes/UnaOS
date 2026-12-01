@@ -26,7 +26,7 @@ struct Inherited {
     white_space: u8,
     word_break: u8,
     overflow_wrap: u8,
-    letter_spacing: f32, caret_color: Option<(u8, u8, u8, u8)>,
+    letter_spacing: f32, caret_color: Option<(u8, u8, u8, u8)>, accent_color: Option<(u8, u8, u8)>, // SR1268: accent-color (None = auto)
     line_through: bool, overline: bool,
     /// vertical-align super/sub: paint-time baseline shift in px.
     shift_y: f32,
@@ -491,7 +491,7 @@ fn root_inherited() -> Inherited {
         white_space: 0,
         word_break: 0,
         overflow_wrap: 0,
-        letter_spacing: 0.0, caret_color: None,
+        letter_spacing: 0.0, caret_color: None, accent_color: None,
         line_through: false, overline: false,
         shift_y: 0.0,
         list_style: 1, list_image: None,
@@ -1016,7 +1016,7 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
         .unwrap_or_else(|| layout_core::css::white_space_halves(Some(spec), layout_core::paint::or_tag(Some(spec), layout_core::paint::INHERIT_WHITE_SPACE, inherited.white_space, |w| crate::layout::default_white_space(tag, w))));
     if let Some(v) = spec.word_break { inherited.word_break = v; }
     if let Some(v) = spec.overflow_wrap { inherited.overflow_wrap = v; }
-    if let Some(v) = spec.letter_spacing { inherited.letter_spacing = v; } caret_inherit(inherited, spec);
+    if let Some(v) = spec.letter_spacing { inherited.letter_spacing = v; } caret_inherit(inherited, spec); if let Some(c) = spec.accent_color { inherited.accent_color = c; } // SR1268: accent-color rides Inherited
     inherited.line_through = spec
         .line_through
         .unwrap_or_else(|| crate::layout::default_line_through(tag, false)) || inherited.line_through; inherited.overline = spec.overline.unwrap_or(false) || inherited.overline;
@@ -1078,7 +1078,7 @@ pub(crate) fn is_stacking_context(layout: &LayoutTree, id: NodeId) -> bool {
     if matches!(kind, 3 | 4) || (kind != 0 && z.is_some()) {
         return true;
     }
-    if p.opacity.is_some_and(|o| o < 1.0) {
+    if p.opacity.is_some_and(|o| o < 1.0) || p.isolate == Some(true) { // SR1268: css-compositing-1 §3.4 isolation: isolate
         return true;
     }
     // css-transforms-1 §3 / css-masking-1 §5: a transform or a clip-path other than none.
@@ -1311,7 +1311,7 @@ fn paint_marker(
 /// with a white tick, or a #0075ff ring around a #0075ff dot.
 #[allow(clippy::too_many_arguments)]
 fn paint_checkable(
-    x: f32, y: f32, w: f32, h: f32, radio: bool, checked: bool,
+    x: f32, y: f32, w: f32, h: f32, radio: bool, checked: bool, accent: Option<(u8, u8, u8)>,
     surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
 ) {
     let mut blend_at = |px: u32, py: u32, c: (u8, u8, u8), a: f32| {
@@ -1324,7 +1324,7 @@ fn paint_checkable(
             blend_px(surface, width, px, py, c, (a * 255.0).round() as u8);
         }
     };
-    let blue = (0, 117, 255);
+    let blue = accent.unwrap_or((0, 117, 255)); // SR1268: accent-color, else Chromium's #0075ff
     let grey = (118, 118, 118);
     let r = if radio { [w.min(h) / 2.0; 4] } else { [2.0; 4] };
     let frame = |c| [Some((1.0, c, 0u8, 1.0)); 4];
@@ -2980,7 +2980,7 @@ fn frame_walk(
                     // checkedness and the `checked` attribute stays the default (HTML §4.10.5.1.15).
                     let checked = crate::forms::checkedness(dom_node);
                     let radio = kind == Some(crate::layout::Control::Radio);
-                    paint_checkable(box_sx, box_sy, bw, bh, radio, checked, surface, width, height, damage_rects, clip);
+                    paint_checkable(box_sx, box_sy, bw, bh, radio, checked, inherited.accent_color, surface, width, height, damage_rects, clip);
                 }
                 if kind == Some(crate::layout::Control::Select) {
                     // The drop-down arrow: Chromium's menulist chevron, pixel for pixel (its ink

@@ -24003,13 +24003,12 @@ hello!</pre>
         assert_eq!(audit_css_stack_px("opacity:0.99"), (0, 255, 0));
     }
 
-    /// SR1255 (13b) KNOWN DEFECT: `isolation: isolate` on the parent. Browser: green (a stacking context, so its z-index 100 child
-    /// stays under the z-index 1 sibling). Today: red. Cause: unparsed: `isolation` reaches the `apply_declaration` catch-all
-    /// (unaos/libs/web/layout_core/src/css.rs:1813-1815), so the stacking test (handlers/aether/src/render/mod.rs:1071) never
-    /// sees it. Owed AETHER-CSS-ISOLATION.
+    /// SR1255 (13b), flipped by AETHERCSSCOLORMIXOKLCH (SR1268): `isolation: isolate` on the parent is a stacking context
+    /// (css-compositing-1 §3.4; `is_stacking_context` reads `PaintStyle::isolate`), so its z-index 100 child stays under the
+    /// z-index 1 sibling: green, as the browser.
     #[test]
-    fn audit_css_stacking_isolation_known_defect() {
-        assert_eq!(audit_css_stack_px("isolation:isolate"), (255, 0, 0), "today: no stacking context (browser: green)");
+    fn audit_css_stacking_isolation() {
+        assert_eq!(audit_css_stack_px("isolation:isolate"), (0, 255, 0), "a stacking context (browser: green)");
     }
 
     /// SR1255 (13c): a `transform` makes a stacking context.
@@ -24668,22 +24667,20 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "t", "color"), "rgb(0, 128, 0)");
     }
 
-    /// SR1255 (37b) KNOWN DEFECT: `background-color: color-mix(in srgb, red 50%, blue)`. Browser: (128, 0, 128). Today: white
-    /// (the declaration is dropped). Cause: unparsed: `parse_color` has no `color-mix` arm (unaos/libs/web/css_core/src/color.rs:297
-    /// `_ => None`). Owed AETHER-CSS-COLOR-MIX.
+    /// SR1255 (37b), flipped by AETHERCSSCOLORMIXOKLCH (SR1268): `background-color: color-mix(in srgb, red 50%, blue)` paints
+    /// (128, 0, 128), as the browser (css_core `color_mix`, reached through `parse_color`'s function arm).
     #[test]
-    fn audit_css_colour_mix_known_defect() {
+    fn audit_css_colour_mix() {
         let e = audit_css_engine("#m { width: 50px; height: 50px; background-color: color-mix(in srgb, rgb(255, 0, 0) 50%, rgb(0, 0, 255)) }", r#"<div id="m"></div>"#);
-        assert_eq!(imgalt_px(&e, 25, 25), (255, 255, 255), "today: dropped (browser: (128, 0, 128))");
+        assert_eq!(imgalt_px(&e, 25, 25), (128, 0, 128), "browser: (128, 0, 128)");
     }
 
-    /// SR1255 (37c) KNOWN DEFECT: `background-color: oklch(0.628 0.2577 29.23)`. Browser: sRGB red. Today: white (dropped).
-    /// Cause: unparsed: `parse_color` has no `oklch` / `oklab` / `lab` / `lch` arm (unaos/libs/web/css_core/src/color.rs:297
-    /// `_ => None`). Owed AETHER-CSS-OKLCH.
+    /// SR1255 (37c), flipped by AETHERCSSCOLORMIXOKLCH (SR1268): `background-color: oklch(0.628 0.2577 29.23)` paints sRGB red,
+    /// as the browser (css_core `function_ext`).
     #[test]
-    fn audit_css_colour_oklch_known_defect() {
+    fn audit_css_colour_oklch() {
         let e = audit_css_engine("#m { width: 50px; height: 50px; background-color: oklch(0.628 0.2577 29.23) }", r#"<div id="m"></div>"#);
-        assert_eq!(imgalt_px(&e, 25, 25), (255, 255, 255), "today: dropped (browser: red)");
+        assert_eq!(imgalt_px(&e, 25, 25), (255, 0, 0), "browser: red");
     }
 
     /// SR1255 (37d): `border-color: currentColor` takes `color`.
@@ -24693,14 +24690,13 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "c", "border-top-color"), "rgb(0, 128, 0)");
     }
 
-    /// SR1255 (37e) KNOWN DEFECT: a checked checkbox with `accent-color: rgb(255, 0, 0)`. Browser: a red check box. Today: no red
-    /// pixel. Cause: unparsed: `accent-color` reaches the `apply_declaration` catch-all
-    /// (unaos/libs/web/layout_core/src/css.rs:1813-1815). Owed AETHER-FORMS-ACCENT-COLOR.
+    /// SR1255 (37e), flipped by AETHERCSSCOLORMIXOKLCH (SR1268): a checked checkbox with `accent-color: rgb(255, 0, 0)` fills
+    /// red, as the browser (`paint_checkable` takes the Inherited accent in place of #0075ff).
     #[test]
-    fn audit_css_accent_color_known_defect() {
+    fn audit_css_accent_color() {
         let mut e = audit_css_engine("", r#"<input type="checkbox" id="k" checked style="accent-color:rgb(255,0,0);width:30px;height:30px;margin:0">"#);
         e.render_frame();
-        assert_eq!(audit_css_count(&mut e, "k", |p| p.0 > 200 && p.1 < 60 && p.2 < 60), 0, "today: not red (browser: red)");
+        assert!(audit_css_count(&mut e, "k", |p| p.0 > 200 && p.1 < 60 && p.2 < 60) > 50, "browser: a red check box");
     }
 
     /// SR1255 (38a): `outline-offset: 5px` draws the outline 5px outside the border edge.
@@ -34239,6 +34235,99 @@ hello!</pre>
     #[test]
     fn audit_layout_rtl_float_inline_start() {
         assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #f { float: inline-start; width: 50px; height: 10px }"#, r#"<div id="d"><div id="f"></div></div>"#, "f"), "350,0,50,10");
+    }
+
+    // ---- AETHERCSSCOLORMIXOKLCH (LEDGER SR1268): CSS Color 4 / 5 functions, accent-color and isolation through the engine ----
+
+    fn css_color_fn_near(p: (u8, u8, u8), want: (u8, u8, u8), tol: i32) -> bool {
+        (p.0 as i32 - want.0 as i32).abs() <= tol && (p.1 as i32 - want.1 as i32).abs() <= tol && (p.2 as i32 - want.2 as i32).abs() <= tol
+    }
+
+    /// SR1268: a custom property holding `oklch()` used in the `background` shorthand paints sRGB red.
+    #[test]
+    fn css_color_fn_custom_property_background() {
+        let e = audit_css_engine("#m { --c: oklch(0.628 0.2577 29.23); width: 50px; height: 50px; background: var(--c) }", r#"<div id="m"></div>"#);
+        assert!(css_color_fn_near(imgalt_px(&e, 25, 25), (255, 0, 0), 1), "got {:?}", imgalt_px(&e, 25, 25));
+    }
+
+    /// SR1268: `color-mix()` over a custom property holding `oklch()` (nested function input).
+    #[test]
+    fn css_color_fn_mix_of_custom_property() {
+        let e = audit_css_engine("#m { --a: oklch(0.628 0.2577 29.23); width: 50px; height: 50px; background-color: color-mix(in srgb, var(--a), rgb(0, 0, 255)) }", r#"<div id="m"></div>"#);
+        assert!(css_color_fn_near(imgalt_px(&e, 25, 25), (128, 0, 128), 1), "got {:?}", imgalt_px(&e, 25, 25));
+    }
+
+    /// SR1268: gradient stops in `oklch()` and `color(srgb ...)` (a hard stop at 50%).
+    #[test]
+    fn css_color_fn_gradient_stops() {
+        let e = audit_css_engine(
+            "#m { width: 100px; height: 50px; background: linear-gradient(to right, oklch(0.628 0.2577 29.23) 50%, color(srgb 0 0 1) 50%) }",
+            r#"<div id="m"></div>"#,
+        );
+        assert!(css_color_fn_near(imgalt_px(&e, 20, 25), (255, 0, 0), 2), "left half: got {:?}", imgalt_px(&e, 20, 25));
+        assert!(css_color_fn_near(imgalt_px(&e, 80, 25), (0, 0, 255), 2), "right half: got {:?}", imgalt_px(&e, 80, 25));
+    }
+
+    /// SR1268: `@supports (color: oklch(0 0 0))` answers true by construction (the declaration parses); a bad oklch() and an
+    /// unknown name do not; accent-color and isolation are supported names.
+    #[test]
+    fn css_color_fn_supports() {
+        let e = audit_css_engine(
+            ".b { width: 20px; height: 20px; background: rgb(255, 0, 0) } \
+             @supports (color: oklch(0 0 0)) { #s { background: rgb(0, 255, 0) } } \
+             @supports (color: oklch(bogus)) { #s { background: rgb(0, 0, 255) } } \
+             @supports (accent-color: red) and (isolation: isolate) { #t { background: rgb(0, 255, 0) } }",
+            r#"<div class="b" id="s"></div><div class="b" id="t"></div>"#,
+        );
+        assert_eq!(imgalt_px(&e, 10, 10), (0, 255, 0), "@supports (color: oklch(0 0 0)) true, the bogus one false");
+        assert_eq!(imgalt_px(&e, 10, 30), (0, 255, 0), "@supports (accent-color: red) and (isolation: isolate) true");
+    }
+
+    /// SR1268: `color: lab()` computes to rgb (CSS Color 4 §9's example: rgb(125, 35, 41)); serialized rgb() (Chromium keeps
+    /// lab(): AETHER-CSSOM-COLOR-SPACE-SERIALIZE owed).
+    #[test]
+    fn css_color_fn_lab_computed() {
+        let mut e = audit_css_engine("#t { color: lab(29.2345% 39.3825 20.0664) }", r#"<div id="t">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "t", "color"), "rgb(125, 35, 41)");
+    }
+
+    /// SR1268: `color-mix(in oklch, red, blue)` paints the WPT computed value oklch(0.539985 0.285449 326.643) clipped to sRGB:
+    /// (186, 0, 194) ±2.
+    #[test]
+    fn css_color_fn_mix_oklch_paints() {
+        let e = audit_css_engine("#m { width: 50px; height: 50px; background-color: color-mix(in oklch, red, blue) }", r#"<div id="m"></div>"#);
+        assert!(css_color_fn_near(imgalt_px(&e, 25, 25), (186, 0, 194), 2), "got {:?}", imgalt_px(&e, 25, 25));
+    }
+
+    /// SR1268: accent-color is inherited: a parent's red colours the checked box.
+    #[test]
+    fn css_color_fn_accent_inherited() {
+        let mut e = audit_css_engine("", r#"<div style="accent-color:rgb(255,0,0)"><input type="checkbox" id="k" checked style="width:30px;height:30px;margin:0"></div>"#);
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "k", |p| p.0 > 200 && p.1 < 60 && p.2 < 60) > 50, "the inherited accent fills the box");
+    }
+
+    /// SR1268: a checked radio's ring and dot take accent-color.
+    #[test]
+    fn css_color_fn_accent_radio() {
+        let mut e = audit_css_engine("", r#"<input type="radio" id="k" checked style="accent-color:rgb(255,0,0);width:30px;height:30px;margin:0">"#);
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "k", |p| p.0 > 200 && p.1 < 60 && p.2 < 60) > 20, "the dot is red");
+    }
+
+    /// SR1268: `accent-color: auto` keeps Chromium's #0075ff fill (and no red).
+    #[test]
+    fn css_color_fn_accent_auto() {
+        let mut e = audit_css_engine("", r#"<div style="accent-color:rgb(255,0,0)"><input type="checkbox" id="k" checked style="accent-color:auto;width:30px;height:30px;margin:0"></div>"#);
+        e.render_frame();
+        assert!(audit_css_count(&mut e, "k", |p| p.0 < 30 && p.1 > 95 && p.1 < 140 && p.2 > 230) > 50, "the #0075ff fill");
+        assert_eq!(audit_css_count(&mut e, "k", |p| p.0 > 200 && p.1 < 60 && p.2 < 60), 0, "auto overrides the parent's red");
+    }
+
+    /// SR1268: `isolation: auto` makes no stacking context: the z-index 100 child paints above the z-index 1 sibling.
+    #[test]
+    fn css_color_fn_isolation_auto() {
+        assert_eq!(audit_css_stack_px("isolation:auto"), (255, 0, 0));
     }
 }
 
