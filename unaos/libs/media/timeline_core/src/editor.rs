@@ -7791,9 +7791,9 @@ mod striaentryusage_tests {
 // (`EditError::NoSource`), no clip uses that frame (`EditError::NoClip`); a refusal changes nothing.
 
 /// The first timeline tick clip `c` shows source tick `k` at: THE inverse of [`clip_src_tick`], its pair: `Clip::key_at`
-/// kept inside the clip (STRIAMATCHRATE SR10007).
+/// kept inside the clip: `Clip::key_shown` (STRIAMATCHRATE SR10007, NLE-MATCH-BACK-ONE SR10126).
 fn clip_tick_at(c: Clip, k: i64) -> i64 {
-    c.key_at(k).min((c.end() - 1).max(c.at)) // STRIAMATCHRATE (SR10007): the one inverse, kept inside the clip (file tail)
+    c.key_shown(k) // NLE-MATCH-BACK-ONE (SR10126): THE shown rule `Clip::key_shown` (SR10024), not a second clamp (file tail)
 }
 
 impl EditorState {
@@ -16053,3 +16053,7 @@ mod striaclipduptoblackover_tests {
         assert!(!dup_tail_over(0, x, &one(0, Clip::new(a, 0, 10, 15)), Some(crate::Mode::InsertAll)));
     }
 }
+// ---- STRIAMATCHBACKONE (LEDGER SR10126): match-back lands by the one shown rule (named tail block) ----
+// NLE-MATCH-BACK-ONE: [`clip_tick_at`] is `Clip::key_shown` (SR10024's fold line NLE-POINT-SHOWN-FOLD for the match
+// pair): `key_at` kept inside the clip is written once, in lib.rs, so `match-back` lands where a point on the same
+// source tick is shown. Values unchanged.
