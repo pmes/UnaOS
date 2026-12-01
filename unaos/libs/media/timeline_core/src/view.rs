@@ -11040,3 +11040,64 @@ mod striacropdraghandles_tests {
         assert_eq!(at(&out, 96, 20), &CROP_BADGE, "the cropped rect's left side");
     }
 }
+// ---- STRIACROPHOVERCURSOR (LEDGER SR9971): the crop grab's pointer cursor (named tail block) ----
+// NLE-CROP-HOVER-CURSOR: the cursor a crop drag (live, or the press rule's at the pointer: [`CropDrag::begin`]) asks for, as
+// the css-ui-4 keyword bandy's `BrowserCursorChanged` carries (the same shape as [`XformDrag::cursor`]): a left / right
+// edge `ew-resize`, a top / bottom edge `ns-resize`, the top-left / bottom-right corner `nwse-resize`, the top-right /
+// bottom-left corner `nesw-resize`, a cropped rect's inside (SR9032's move, sides 15) `move`.
+
+impl CropDrag {
+    /// STRIACROPHOVERCURSOR (SR9971): the pointer cursor keyword for this crop drag's grab.
+    pub fn cursor(&self) -> &'static str {
+        match self.sides {
+            1 | 4 => "ew-resize",
+            2 | 8 => "ns-resize",
+            3 | 12 => "nwse-resize",
+            6 | 9 => "nesw-resize",
+            15 => "move",
+            _ => "default",
+        }
+    }
+}
+
+#[cfg(test)]
+mod striacrophovercursor_tests {
+    use super::*;
+    use crate::{Clip, Crop, Timeline};
+
+    /// SR960's fixture: V1 A 0..20 selected, playhead 5; the band 320 x 90 over a 160 x 90 still: `q` 160 x 90 at (80, 0).
+    fn fixture() -> (EditorState, Layout) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let mut st = EditorState::new(tl);
+        st.select(0, 0).unwrap();
+        st.playhead = 5;
+        let l = Layout::of_role(Role::Preview, 320, 90, &st);
+        (st, l)
+    }
+
+    #[test]
+    fn striacrophovercursor_edges_and_corners() {
+        let (st, l) = fixture();
+        let at = |x: f64, y: f64| CropDrag::hover(&st, l, 160, 90, x, y).map(|d| (d.sides, d.cursor()));
+        assert_eq!(at(80.0, 45.0), Some((1, "ew-resize")), "the left edge");
+        assert_eq!(at(239.0, 45.0), Some((4, "ew-resize")), "the right edge");
+        assert_eq!(at(160.0, 0.0), Some((2, "ns-resize")), "the top edge");
+        assert_eq!(at(160.0, 89.0), Some((8, "ns-resize")), "the bottom edge");
+        assert_eq!(at(80.0, 0.0), Some((3, "nwse-resize")), "the top-left corner");
+        assert_eq!(at(238.0, 88.0), Some((12, "nwse-resize")), "the bottom-right corner");
+        assert_eq!(at(239.0, 0.0), Some((6, "nesw-resize")), "the top-right corner");
+        assert_eq!(at(80.0, 89.0), Some((9, "nesw-resize")), "the bottom-left corner");
+        assert_eq!(at(160.0, 45.0), None, "the uncropped picture's middle grabs nothing");
+    }
+
+    #[test]
+    fn striacrophovercursor_cropped_inside_moves() {
+        let (mut st, l) = fixture();
+        st.timeline = st.timeline.set_crop(0, 0, Crop { l: 100, t: 100, r: 100, b: 100 }).unwrap();
+        let d = CropDrag::hover(&st, l, 160, 90, 160.0, 45.0).expect("inside the crop rect: a move");
+        assert_eq!((d.sides, d.cursor()), (15, "move"));
+    }
+}

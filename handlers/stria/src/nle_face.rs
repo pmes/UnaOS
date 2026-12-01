@@ -13282,7 +13282,7 @@ impl Face {
 // ---- STRIAXFORMALIGNMORE (LEDGER SR9148): the placement drag's pointer cursor on the bus (named tail block) ----
 // NLE-XFORM-HOVER-CURSOR on the face: the bus already carries `SMessage::BrowserCursorChanged` (a css-ui-4 keyword), and the
 // Surface widget on both backends applies it (quartzite image_view: GTK `set_cursor_from_name`, AppKit `set_page_cursor`).
-// [`Face::cursor_changed`] reads the cursor at the pointer the hover already keeps: a live placement drag's grab, else the
+// [`Face::cursor_changed`] reads the cursor at the pointer the hover already keeps (a crop grab first: STRIACROPHOVERCURSOR, file tail): a live placement drag's grab, else the
 // press rule (`view::XformDrag::begin`) at `xform_at` (the split preview Surface's) or `pointer` (one Surface), named by
 // `view::XformDrag::cursor`; anything else (the help, the tracks Surface, no still, no placed selected clip) is `default`.
 // `serve` fires it after each message only when it changed. Nothing is painted. Owed: NLE-XFORM-HOVER-LEAVE,
@@ -13295,6 +13295,7 @@ impl Face {
         if let Some(d) = self.drag { return d.cursor(); } if let Some(d) = self.xform_drag { // STRIABANDCURSORS (SR9167): a live band drag names its own grab (file tail)
             return d.cursor();
         }
+        if let Some(d) = self.crop_drag { return d.cursor(); } // STRIACROPHOVERCURSOR (SR9971): a live crop drag names its grab (file tail)
         if self.help {
             return "default";
         }
@@ -13306,6 +13307,7 @@ impl Face {
         };
         let (Some((x, y)), Some(s)) = (at, self.still.as_ref()) else { return self.band_cursor(role) }; // STRIABANDCURSORS (SR9167): off the preview, the band's press rule (file tail)
         let l = self.layout_for(role).with_message(self.labels.is_some());
+        if let Some(d) = self.crop_hover(&self.state, l, role) { return d.cursor(); } // STRIACROPHOVERCURSOR (SR9971): the press order: a crop grab before the placement's (file tail)
         view::XformDrag::begin(&self.state, l, s.width, s.height, x, y).map_or_else(|| self.band_cursor(role), |d| d.cursor()) // STRIABANDCURSORS (SR9167): off the placed rect, the band's press rule (file tail)
     }
     /// STRIAXFORMALIGNMORE (SR9148): the `BrowserCursorChanged` to fire when the cursor keyword changed since the last one
@@ -20150,3 +20152,12 @@ impl Face {
         (self.xform_preview_corner(), self.crop_hover_sides(Role::Preview))
     }
 }
+// ---- STRIACROPHOVERCURSOR (LEDGER SR9971): the crop grab's cursor on the bus (named tail block) ----
+// NLE-CROP-HOVER-CURSOR on the face: [`Face::xform_cursor_now`] names the crop grab in the press order `Face::on` runs
+// (`crop_drag_on` before `xform_drag_on`): a live crop drag names its own grab, and before the placement's press rule the
+// crop drag a press at the pointer would begin ([`Face::crop_hover`], SR9984's `view::CropDrag::begin` at `pointer` /
+// `xform_at`) is named by `view::CropDrag::cursor` (an edge `ew-resize` / `ns-resize`, a corner its diagonal, a cropped
+// rect's inside `move`). `cursor_changed` and `serve` fire it unchanged. Nothing is painted, edited or dirtied. A placed
+// clip's handle within the crop grab of the picture's edge names the crop's cursor, because the press there crops
+// (NLE-CROP-XFORM-ORDER is Peter's question: if the placement goes first, this order moves with it). The kernel Player
+// has no crop drag and fires no cursor.
