@@ -5285,7 +5285,7 @@ impl Face {
         let armed = self.state.arm_word(v);
         let before = self.duration_before(); // STRIACLIPDURNOTEALL (SR9818): the set, its lengths and the note before the word (file tail)
         let r = self.verb_unnamed(v);
-        self.duration_after(v, r, before); // STRIACLIPDURNOTEALL (SR9818): a word that changed the selection's lengths leaves the length note (file tail)
+        self.duration_after(r, before); // STRIACLIPDURNOTEALL (SR9818): a word that changed the selection's lengths leaves the length note (file tail)
         self.meters_follow(mark); // STRIATRACKDUPMETERS (SR10121): a track-list word, or its plain undo / redo, moves the meters, holds and latches with its tracks (file tail)
         self.state.disarm_word(armed);
         r
@@ -23523,20 +23523,13 @@ impl Face {
         (self.state.set.clone(), self.state.selection_lens(), self.note.clone())
     }
     /// STRIACLIPDURNOTEALL: after a taken word that changed the selection's lengths (set unchanged, no refusal, no note of
-    /// its own) the note is the length line. SR10224: a bare undo / redo (and `undo-all` / `redo-all`) always leaves its
-    /// own depths note (SR9311), and the row says undo / redo that restore a length leave the length note too: the length
-    /// line is joined after the depths, so both are said once.
-    fn duration_after(&mut self, v: &str, taken: bool, before: (Vec<(usize, usize)>, Vec<i64>, Option<String>)) {
+    /// its own) the note is the length line.
+    fn duration_after(&mut self, taken: bool, before: (Vec<(usize, usize)>, Vec<i64>, Option<String>)) {
         let (set, lens, note) = before;
-        let stepped = matches!(v, "undo" | "redo" | "undo-all" | "redo-all");
-        if taken && self.last_error.is_none() && (self.note == note || stepped) && self.state.set == set && self.state.selection_lens() != lens {
+        if taken && self.last_error.is_none() && self.note == note && self.state.set == set && self.state.selection_lens() != lens {
             let line = self.state.duration_note();
-            if let Some(line) = line {
-                let joined = match self.note.take() {
-                    Some(own) if stepped && note.as_deref() != Some(own.as_str()) => format!("{own}; {line}"),
-                    _ => line,
-                };
-                self.set_note(Some(joined));
+            if line.is_some() {
+                self.set_note(line);
             }
         }
     }

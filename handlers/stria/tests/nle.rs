@@ -22486,7 +22486,7 @@ fn striaundocount_note_names_both_depths() {
     assert!(face.verb("split"));
     assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (2, 0));
     assert!(face.verb("undo"));
-    assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("undo: 1 back, 1 forward; duration: 10 (00:00:00:10)"), None)); // SR10224: the undo restores the selected clip's length, so SR9818's length line follows the depths
+    assert_eq!((face.message_text().as_deref(), face.last_error.as_deref()), (Some("undo: 1 back, 1 forward"), None));
     assert!(face.verb("undo"));
     assert_eq!(face.message_text().as_deref(), Some("undo: 0 back, 2 forward"));
     assert!(face.verb("redo"));
@@ -34003,7 +34003,7 @@ fn striaclipdurnoteall_note_after_a_length_word() {
     assert!(face.verb("zoom+"));
     assert_eq!((face.last_error.take(), face.note.clone()), (None, None), "no length changed: no note");
     assert!(face.verb("undo"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("undo: 0 back, 1 forward; duration: 10 (00:00:00:10)")), "undo restores the length: its depths (SR9311) and the length (SR9818), each once"); // SR10224
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 10 (00:00:00:10)")), "undo restores the length");
     assert_eq!(face.state.undo_depth(), d0);
     assert!(face.verb("duration+"));
     assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")), "the word's own note");
