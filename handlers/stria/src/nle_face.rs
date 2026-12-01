@@ -603,7 +603,7 @@ impl Face {
             self.state.seek(d.origin_tick + d.delta);
             return true;
         }
-        let land = self.gain_env_land(&d); let oland = d.finish_note(&self.state, &timeline_core::view::note_ticks); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| { if let Some(n) = oland { self.note = Some(n); } }).inspect(|_| self.drag_move_note(&d)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAMOVENOTEDRAG (SR9443) / STRIADRAGNOTE (SR9466): the drag's own note after SR9170's (DRAG-NOTES-TWO); STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail); STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; STRIADRAGNOTETC SR9190: plain ticks until the `tc` unit folds; file tail)
+        let land = self.gain_env_land(&d); let oland = d.finish_note(&self.state, &|t: i64| self.note_tick(t)); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| { if let Some(n) = oland { self.note = Some(n); } }).inspect(|_| self.drag_move_note(&d)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAMOVENOTEDRAG (SR9443) / STRIADRAGNOTE (SR9466): the drag's own note after SR9170's (DRAG-NOTES-TWO); STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail); STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; STRIADRAGNOTETC SR9190: the one formatter; STRIADRAGNOTESTCHOST SR9969: the face's tc unit; file tail)
             self.last_error = Some(timeline_core::editor::drag_refusal_note(&e)); // STRIAKBANDDRAGREFUSAL (SR9171): timeline_core's drag_refusal_note, the text the kernel Player's band shows too
         }
         true
@@ -20110,5 +20110,20 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIADRAGNOTESTCHOST (LEDGER SR9969): the drag note's tick in the face's tc unit (named tail block) ----
+// NLE-DRAG-NOTES-TC-HOST. `Face::release` hands `Drag::finish_note` (SR9170 / SR9190's ONE tick formatter) this fn: with
+// the face's `tc` unit set a note's tick reads in it through `view::tc_readout`, THE readout text (the fps rule and SR964's
+// NTSC base), so the note and the readout say one time; with the unit off it is `note_ticks`, byte for byte as before. No
+// word of any note changes.
+
+impl Face {
+    /// STRIADRAGNOTESTCHOST: tick `t` as a drag note spells it: the face's tc unit, plain ticks with the unit off.
+    fn note_tick(&self, t: i64) -> String {
+        match self.tc {
+            Some(u) => view::tc_readout(&self.state.timeline, t, u),
+            None => timeline_core::view::note_ticks(t),
+        }
     }
 }
