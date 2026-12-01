@@ -1235,6 +1235,8 @@ impl<K> AnimEvent<K> {
 pub struct TimedEvent<K> {
     pub event: AnimEvent<K>,
     pub elapsed: f64,
+    /// AETHERWAAPICANCELEVENTORDER (SR1224): the scheduled event time (timeline ms, finite): when it happened on the timeline, not when a frame saw it (Web Animations 1 §4.4.18.2 sorts by it).
+    pub at: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -1480,8 +1482,8 @@ fn effect_progress(s: &AnimationSpec, phase: u8, it_progress: f64, iteration: i6
     Some(if reversed { 1.0 - it_progress } else { it_progress } as f32)
 }
 
-fn ev<K>(events: &mut Vec<TimedEvent<K>>, event: AnimEvent<K>, elapsed_ms: f64) {
-    events.push(TimedEvent { event, elapsed: elapsed_ms.max(0.0) / 1000.0 });
+fn ev<K>(events: &mut Vec<TimedEvent<K>>, event: AnimEvent<K>, elapsed_ms: f64, at: f64) {
+    events.push(TimedEvent { event, elapsed: elapsed_ms.max(0.0) / 1000.0, at });
 }
 
 impl<K: Clone + PartialEq> Timeline<K> {
@@ -1537,7 +1539,7 @@ impl<K: Clone + PartialEq> Timeline<K> {
             if let Some(i) = running {
                 let t = self.transitions.remove(i);
                 let el = Self::transition_elapsed(&t, now);
-                ev(&mut self.events, AnimEvent::TransitionCancel(t.key, t.prop), el);
+                ev(&mut self.events, AnimEvent::TransitionCancel(t.key, t.prop), el, now);
             }
             return false;
         };
@@ -1549,7 +1551,7 @@ impl<K: Clone + PartialEq> Timeline<K> {
             if let Some(i) = running {
                 let t = self.transitions.remove(i);
                 let el = Self::transition_elapsed(&t, now);
-                ev(&mut self.events, AnimEvent::TransitionCancel(t.key, t.prop), el);
+                ev(&mut self.events, AnimEvent::TransitionCancel(t.key, t.prop), el, now);
             }
             return false;
         }
@@ -1646,7 +1648,7 @@ impl<K: Clone + PartialEq> Timeline<K> {
             i += 1;
             if !k && a.started && !a.ended && !a.idle {
                 let active = (a.local(now) - a.spec.delay as f64).clamp(0.0, (a.spec.duration * a.spec.iterations) as f64);
-                cancelled.push(TimedEvent { event: AnimEvent::AnimationCancel(a.key.clone(), a.spec.name.clone()), elapsed: active / 1000.0 });
+                cancelled.push(TimedEvent { event: AnimEvent::AnimationCancel(a.key.clone(), a.spec.name.clone()), elapsed: active / 1000.0, at: now });
             }
             k
         });
@@ -1721,15 +1723,15 @@ impl<K: Clone + PartialEq> Timeline<K> {
                 if phase >= 1 && !a.started {
                     a.started = true;
                     let el = (-(s.delay as f64)).max(0.0).min(active);
-                    ev(&mut self.events, AnimEvent::AnimationStart(a.key.clone(), s.name.clone()), el);
+                    ev(&mut self.events, AnimEvent::AnimationStart(a.key.clone(), s.name.clone()), el, sched(a.start, a.rate, a.paused_at.is_some(), s.delay as f64 + el, now));
                 }
                 if phase == 1 && iteration > a.iteration {
                     a.iteration = iteration;
-                    ev(&mut self.events, AnimEvent::AnimationIteration(a.key.clone(), s.name.clone()), iteration as f64 * dur);
+                    ev(&mut self.events, AnimEvent::AnimationIteration(a.key.clone(), s.name.clone()), iteration as f64 * dur, sched(a.start, a.rate, a.paused_at.is_some(), s.delay as f64 + iteration as f64 * dur, now));
                 }
                 if phase == 2 && !a.ended {
                     a.ended = true;
-                    ev(&mut self.events, AnimEvent::AnimationEnd(a.key.clone(), s.name.clone()), active);
+                    ev(&mut self.events, AnimEvent::AnimationEnd(a.key.clone(), s.name.clone()), active, sched(a.start, a.rate, a.paused_at.is_some(), s.delay as f64 + active, now));
                 }
             }
             let Some(p) = effect_progress(s, phase, it_progress, iteration) else { continue };
@@ -1765,11 +1767,11 @@ impl<K: Clone + PartialEq> Timeline<K> {
             if local >= t.delay && !t.started {
                 t.started = true;
                 let el = (-t.delay).max(0.0).min(t.duration);
-                ev(&mut self.events, AnimEvent::TransitionStart(t.key.clone(), t.prop.clone()), el);
+                ev(&mut self.events, AnimEvent::TransitionStart(t.key.clone(), t.prop.clone()), el, sched(t.start, 1.0, false, t.delay + el, now));
             }
             if local >= t.delay + t.duration {
                 done.push(i);
-                ev(&mut self.events, AnimEvent::TransitionEnd(t.key.clone(), t.prop.clone()), t.duration);
+                ev(&mut self.events, AnimEvent::TransitionEnd(t.key.clone(), t.prop.clone()), t.duration, sched(t.start, 1.0, false, t.delay + t.duration, now));
                 continue;
             }
             let v = transition_value(&t.prop, t, tnow);
@@ -1996,7 +1998,7 @@ impl<K: Clone + PartialEq> Timeline<K> {
         if let Some(i) = self.transitions.iter().position(|t| t.id == id) {
             let t = self.transitions.remove(i);
             let el = Self::transition_elapsed(&t, now);
-            ev(&mut self.events, AnimEvent::TransitionCancel(t.key, t.prop), el);
+            ev(&mut self.events, AnimEvent::TransitionCancel(t.key, t.prop), el, now);
             return true;
         }
         let Some(a) = self.animations.iter_mut().find(|a| a.id == id) else { return false };
@@ -2005,7 +2007,7 @@ impl<K: Clone + PartialEq> Timeline<K> {
             let e = AnimEvent::AnimationCancel(a.key.clone(), a.spec.name.clone());
             a.idle = true;
             a.pending = false;
-            ev(&mut self.events, e, active);
+            ev(&mut self.events, e, active, now);
             return true;
         }
         a.idle = true;
@@ -2192,4 +2194,14 @@ fn keyframe_value<H: Host>(set: &KeyframeSet, prop: &str, p: f32, easing: &Easin
     let eased = a.1.as_ref().unwrap_or(easing).apply(local, false);
     let (va, vb) = (parse_value::<H>(prop, &a.2, cx), parse_value::<H>(prop, &b.2, cx));
     Some(interpolate(prop, &va, &vb, eased))
+}
+
+// ---- AETHERWAAPICANCELEVENTORDER (LEDGER SR1224): an event's scheduled timeline time (named tail block) ----
+
+/// AETHERWAAPICANCELEVENTORDER (SR1224): the timeline time at which an animation anchored at `start` (local time 0) and
+/// playing at `rate` reaches local time `local`, never after `now`; held (paused), a zero rate or a non-finite answer
+/// (an infinite duration) is `now`.
+fn sched(start: f64, rate: f64, paused: bool, local: f64, now: f64) -> f64 {
+    let t = start + local / rate;
+    if paused || rate == 0.0 || !t.is_finite() { now } else { t.min(now) }
 }
