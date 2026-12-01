@@ -7754,8 +7754,7 @@ mod striakeyfor_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         drive(&mut face, "key-for:marker-clips");
         assert_eq!(face.note.as_deref(), Some("key-for marker-clips: Ctrl+Alt+Shift+I"));
-        drive(&mut face, "key-for");
-        assert_eq!(face.last_error.take().as_deref(), Some("key-for: name a word (key-for <word>)"));
+        assert_eq!(drive(&mut face, "key-for"), ["key-for: name a word (key-for <word>)"]); // SR9837 round seven (d1): `drive_on` takes `last_error` into its returned errors after every token, so the refusal is read there (was `face.last_error.take()` after the drive)
         assert!(!face.dirty());
         println!("striakeyfor witness: key-for:marker-clips -> {:?}", face.note);
     }
@@ -8408,8 +8407,7 @@ mod striakeyof_tests {
         assert_eq!(face.note.as_deref(), Some("key-of Ctrl+Alt+Shift+I: marker-clips (drop a marker at every clip start)"));
         drive(&mut face, "key-of:Space");
         assert_eq!(face.note.as_deref(), Some("key-of Space: play (play / pause)"));
-        drive(&mut face, "key-of");
-        assert_eq!(face.last_error.take().as_deref(), Some("key-of: name a key (key-of <key name>)"));
+        assert_eq!(drive(&mut face, "key-of"), ["key-of: name a key (key-of <key name>)"]); // SR9837 round seven (d1): `drive_on` takes `last_error` into its returned errors after every token, so the refusal is read there (was `face.last_error.take()` after the drive)
         assert!(!face.dirty());
         println!("striakeyof witness: key-of:Space -> {:?}", face.note);
     }
