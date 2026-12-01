@@ -3709,7 +3709,7 @@ fn striaexportframe_face_verb_writes_and_names_it() {
     assert!(e.starts_with("frame: /nonexistent-striaexportframe/x.png: "), "{e}");
     assert!(!std::path::Path::new("/nonexistent-striaexportframe/x.png").exists());
     assert_eq!(face.frame_saved(), None, "a refused frame clears the saved path");
-    assert!(face.verb("frames"), "not the frame word");
+    assert!(!face.verb("frames"), "not the frame word");
     let (tl, src) = synth_fixture();
     let mut bare = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     assert!(bare.verb("frame"));
@@ -3926,7 +3926,7 @@ fn striatitleclip_dissolve_onto_a_title_mixes() {
     alone.tracks[0].clips = vec![Clip::new(SourceId(0), 0, 20, 0)];
     let mut a = StriaTitleFrames::default();
     render(&alone, 12..13, &src, &mut a).unwrap();
-    assert!(mid != title, "the mid frame is refused theby title alonename");
+    assert!(mid != title, "the mid frame is not the title alone");
     assert!(*mid != a.0[0].3, "the mid frame is not reel A alone");
     println!("striatitleclip: dissolve A -> T1 at 10 for 4: mid frame differs from both ends");
 }
