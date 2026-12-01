@@ -2259,8 +2259,9 @@ impl Face {
         if !VIDEO_NAMES.contains(&fmt) {
             return Err(format!("unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
         }
+        self.striaaacratecapface_check(&range, audio)?; // STRIAAACRATECAPFACE (SR9871): an aac word above the mix's own cap is refused before any dir or thread (file tail)
         self.range_check(&range)?; std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let span = range.clone().unwrap_or(0..self.state.timeline.end_playing()); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); let span_used = span.clone(); // STRIAPROXYWORKERSCAN (SR9132): the span the clause's reels are read over; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn; STRIACLIPOFFMORE (SR9219): the whole span ends at the programme's end
+        let span = self.striaaacratecapface_span(&range); let (done, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(crate::nle_export::export_total(&self.state.timeline, &span))), Arc::new(AtomicBool::new(false))); let span_used = span.clone(); // STRIAPROXYWORKERSCAN (SR9132): the span the clause's reels are read over; NLE5DEXPORTMESSAGEETATOTAL (SR820): the range resolved once, the total seeded before the spawn; STRIACLIPOFFMORE (SR9219): the whole span ends at the programme's end
         let (d, t, c) = (Arc::clone(&done), Arc::clone(&total), Arc::clone(&cancel));
         let video = fmt.to_string(); let (tl, sources, path, fmt, span) = (self.state.timeline.clone(), Arc::clone(&self.sources), dir.to_path_buf(), fmt.to_string(), span);
         let handle = std::thread::Builder::new()
@@ -4631,6 +4632,7 @@ impl Face {
             return Err(format!("unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
         }
         self.range_check(&range)?;
+        self.striaaacratecapface_check(&range, audio)?; // STRIAAACRATECAPFACE (SR9871): an aac word above the mix's own cap is refused before it queues (file tail)
         self.export_queue.push_back(ExportRequest { dir: dir.to_path_buf(), fmt: fmt.to_string(), range, audio, opts, timeline: self.state.timeline.clone(), marker: None }); // STRIAEXPORTQUEUESKIP (SR914): the queued snapshot
         self.last_error = Some(format!("export: queued ({} waiting)", self.export_queue.len()));
         Ok(())
@@ -20132,4 +20134,27 @@ fn striaaacratecap_ceiling(args: &mut Vec<&str>) -> Option<String> {
     let e = format!("aac rate \"{k}\": above the AAC-LC ceiling of {c} kb/s (2 channels at {rate} Hz); the words are {}", export_usage());
     args.pop();
     Some(e)
+}
+
+// ---- STRIAAACRATECAPFACE (LEDGER SR9871): the mix's own AAC cap, refused before any job (named tail block) ----
+impl Face {
+    /// The span an export of `range` reads: the marked range, else the whole programme (`0..end_playing`). ONE rule:
+    /// [`Face::start_export`]'s span and [`Face::striaaacratecapface_check`] both call it.
+    fn striaaacratecapface_span(&self, range: &Option<std::ops::Range<i64>>) -> std::ops::Range<i64> {
+        range.clone().unwrap_or(0..self.state.timeline.end_playing())
+    }
+    /// Every export road's check before any dir, thread or queue entry ([`Face::start_export`], the queued branch of
+    /// [`Face::export_or_queue`]): an `aac:<k>` above the cap of the mix the render would give the span
+    /// ([`crate::nle::mix_format`], render's own format walk) is refused by the sink's own error
+    /// ([`crate::nle_export::striaaacratecap_check`], `aac: aac:<k> is above the AAC-LC cap of <c> kb/s for <n> channel(s)
+    /// at <rate> Hz (6144 bits a channel a frame)`). Any other audio word, a span with no audio (no mix format: the job
+    /// runs as before), or a walk error (the job names the render error as before): `Ok`.
+    fn striaaacratecapface_check(&self, range: &Option<std::ops::Range<i64>>, audio: AudioOut) -> Result<(), String> {
+        if !matches!(audio, AudioOut::Aac(_)) {
+            return Ok(());
+        }
+        let span = self.striaaacratecapface_span(range);
+        let Ok(Some((rate, ch))) = crate::nle::mix_format(&self.state.timeline, span, &self.sources) else { return Ok(()) };
+        crate::nle_export::striaaacratecap_check(audio, rate, ch).map_err(|e| e.to_string())
+    }
 }

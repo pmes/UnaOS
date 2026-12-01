@@ -28845,26 +28845,32 @@ fn striaaacratecap_face_ceiling_refused_by_name() {
             assert!(!face.exporting() && !root.exists(), "{v}: a refused rate makes nothing");
         }
     }
-    // at the ceiling the face starts the job; the mono 48 kHz mix's own cap (281 kb/s) ends it at its first audio step
+    // at the ceiling the mono 48 kHz mix's own cap (281 kb/s) refuses it at the face too (STRIAAACRATECAPFACE SR9871): no job
     assert!(face.verb(&format!("export {} png aac:1138", root.display())));
-    assert!(face.last_error.is_none(), "{:?}", face.last_error);
-    assert!(face.wait_export());
     let line = face.last_error.take().expect("the message line");
     assert_eq!(line, "export: aac: aac:1138 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert!(!face.exporting() && !root.exists(), "the mix's cap makes nothing");
     let _ = std::fs::remove_dir_all(&root);
     println!("striaaacratecap: aac:1139 / aac:5000 refused before any job; aac:1138 -> {line}");
 }
 
 #[test]
 fn striaaacratecap_export_above_mix_cap_ends_at_first_audio() {
+    use stria::nle_export::{AudioOut, Container, PngSequence, export_as_with};
+    // the sink's backstop: the face refuses this before any job (STRIAAACRATECAPFACE SR9871), so the export door is driven directly
     let dir = nlefaceexport_dir("aacratecap-mix");
     let (tl, src) = synth_fixture();
-    let mut face = nlefaceexport_face(tl, src);
-    assert!(face.verb(&format!("export {} png aac:282", dir.display())));
-    assert!(face.last_error.is_none(), "{:?}", face.last_error);
-    assert!(face.wait_export());
-    let line = face.last_error.take().expect("the message line");
-    assert_eq!(line, "export: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut frames = 0u64;
+    let e = export_as_with(&tl, 0..tl.end(), &src, &dir, Box::new(PngSequence), AudioOut::Aac(282), Container::Mp4, &mut |n, _| {
+        frames = n;
+        Ok(())
+    })
+    .err()
+    .expect("the cap ends the export");
+    let line = e.to_string();
+    assert_eq!(line, "aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert!(frames < 35, "ended at the first audio step, not after the whole encode ({frames} frames)");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaaacratecap: {line}");
 }
@@ -28881,4 +28887,70 @@ fn striaaacratecap_export_at_cap_runs() {
     assert!(line.starts_with("export: 35 frames, ") && line.contains(" + aac:281") && !line.contains("AAC-LC cap"), "{line}");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaaacratecap: {line}");
+}
+
+// ---- STRIAAACRATECAPFACE (LEDGER SR9871): the mix's own AAC cap, refused by the face before any job (named tail block) ----
+
+/// `nle::mix_format` is render's own format walk: the synth mix (mono at SYNTH_RATE) as render reports it, the project
+/// rate overriding, and no format for a range with no audio reel (the gap 20..25).
+#[test]
+fn striaaacratecapface_mix_format_is_renders() {
+    use stria::nle::mix_format;
+    let (tl, mut src) = synth_fixture();
+    let mut sink = Pcm::default();
+    let r = render(&tl, 0..tl.end(), &src, &mut sink).unwrap();
+    assert_eq!(mix_format(&tl, 0..tl.end(), &src).unwrap(), Some((r.rate, r.channels)));
+    assert_eq!(mix_format(&tl, 0..tl.end(), &src).unwrap(), Some((SYNTH_RATE, 1)));
+    assert_eq!(mix_format(&tl, 20..25, &src).unwrap(), None, "a gap holds no audio reel");
+    src.set_audio_rate(44_100);
+    assert_eq!(mix_format(&tl, 0..tl.end(), &src).unwrap(), Some((44_100, 1)), "the project rate overrides");
+    println!("striaaacratecapface: mix format ({SYNTH_RATE}, 1), 44100 with the project rate, none over a gap");
+}
+
+/// `export <dir> [png] aac:282` over the mono 48 kHz mix is refused at the face by the sink's own text: no job, no dir;
+/// `aac:281` (at the cap) starts the job.
+#[test]
+fn striaaacratecapface_face_refuses_mix_cap_before_job() {
+    let dir = nlefaceexport_dir("aacratecapface-face");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for v in [format!("export {} png aac:282", dir.display()), format!("export {} aac:282", dir.display())] {
+        assert!(face.verb(&v));
+        let line = face.last_error.take().expect("the refusal");
+        assert_eq!(line, "export: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)", "{v}");
+        assert!(!face.exporting() && !dir.exists(), "{v}: a refused rate makes nothing");
+    }
+    assert!(face.verb(&format!("export {} png aac:281", dir.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.exporting());
+    assert!(face.wait_export());
+    let _ = face.last_error.take();
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecapface: aac:282 refused before any job; aac:281 runs");
+}
+
+/// The queue and the marker road ride the same check: behind a running job `export <d2> png aac:282` queues nothing,
+/// and `export marker <dir> png aac:282` over M1 (12..20) is refused under the word's own prefix with no png written.
+#[test]
+fn striaaacratecapface_queue_and_markers_refused() {
+    let (a, b) = (nlefaceexport_dir("aacratecapface-running"), nlefaceexport_dir("aacratecapface-queued"));
+    let mut face = striaexportqueue_paused(&a);
+    assert!(face.verb(&format!("export {} png aac:282", b.display())));
+    let line = face.last_error.take().expect("the refusal");
+    assert_eq!(line, "export: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert_eq!(face.export_queued(), 0, "a refused request queues nothing");
+    assert!(!b.exists());
+    assert!(face.cancel_export());
+    assert!(face.wait_export());
+    let _ = face.last_error.take();
+    let dir = striaexportrange_dir("aacratecapface");
+    let mut f = striaexportrange_face("M2");
+    f.state.seek(12);
+    assert!(f.verb(&format!("export marker {} png aac:282", dir.display())));
+    let line = f.last_error.take().expect("the refusal");
+    assert_eq!(line, "export marker: aac: aac:282 is above the AAC-LC cap of 281 kb/s for 1 channel at 48000 Hz (6144 bits a channel a frame)");
+    assert!(!f.exporting() && f.export_queued() == 0 && striaexportrange_pngs(&dir.join("M1")) == 0);
+    let _ = std::fs::remove_dir_all(&a);
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striaaacratecapface: queued and marker roads refused by name, nothing queued");
 }

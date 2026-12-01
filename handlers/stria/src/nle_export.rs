@@ -1174,7 +1174,7 @@ pub fn aac_ceiling() -> (u32, u32) {
 
 /// The sink's check at each audio step: `aac:<k>` above the mix's cap ([`aac_max_bitrate`]) is [`ExportError::AacCap`];
 /// every other audio word, and a mix the encoder refuses on its own (rate, channels), passes.
-fn striaaacratecap_check(audio: AudioOut, rate: u32, ch: u16) -> Result<(), ExportError> {
+pub(crate) fn striaaacratecap_check(audio: AudioOut, rate: u32, ch: u16) -> Result<(), ExportError> {
     let AudioOut::Aac(kbps) = audio else { return Ok(()) };
     match aac_max_bitrate(rate, ch) {
         Some(cap) if kbps as u64 * 1000 > cap as u64 => Err(ExportError::AacCap { kbps, cap_kbps: cap / 1000, rate, channels: ch }),
