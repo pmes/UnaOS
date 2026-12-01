@@ -5007,9 +5007,9 @@ fn striamarkerfindcolour_refusals() {
     let (depth, dirty, ph, sel) = (f.state.undo_depth(), f.dirty(), f.state.playhead, f.state.selection);
     let tl = f.state.timeline.clone();
     for (v, want) in [
-        ("marker-find-colour", "marker-find-colour: usage: marker-find-colour <colour> <text>"),
-        ("marker-find-colour   ", "marker-find-colour: usage: marker-find-colour <colour> <text>"),
-        ("marker-find-colour red", "marker-find-colour: usage: marker-find-colour <colour> <text>"),
+        ("marker-find-colour", "marker-find-colour: usage: marker-find-colour <colour>|next <text>"), // STRIAMARKERFINDCYCLE (SR9699): the usage line names `next`
+        ("marker-find-colour   ", "marker-find-colour: usage: marker-find-colour <colour>|next <text>"), // STRIAMARKERFINDCYCLE (SR9699): the usage line names `next`
+        ("marker-find-colour red", "marker-find-colour: usage: marker-find-colour <colour>|next <text>"), // STRIAMARKERFINDCYCLE (SR9699): the usage line names `next`
         ("marker-find-colour mauve scene", "marker-find-colour: no colour mauve (orange, red, yellow, green, cyan, blue, purple, pink)"),
         ("marker-find-colour red nothing", "marker-find-colour red nothing: no marker holds 'nothing'"),
         ("marker-find-colour red late", "marker-find-colour red late: no marker holds 'late'"),
@@ -5023,4 +5023,61 @@ fn striamarkerfindcolour_refusals() {
         assert_eq!(f.state.timeline, tl, "{v}");
     }
     println!("striamarkerfindcolour: refusals worded, nothing committed");
+}
+
+// ---- STRIAMARKERFINDCYCLE (LEDGER SR9699): marker-find-colour next <text> steps every hit to its next colour (named tail block) ----
+
+/// `marker-find-colour next <text>` steps every hit (inside the jump limit: a marker past the end is untouched) from its
+/// OWN colour to the next (pink wraps to orange) in ONE undo step, the playhead and the selection kept; undo restores
+/// every colour at once; `next` and the text ignore ASCII case.
+#[test]
+fn striamarkerfindcycle_steps_hits() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap().mark(15, "Other").unwrap();
+    f.state.timeline = f.state.timeline.colour_marker(20, 7).unwrap();
+    f.state.seek(13);
+    let (depth, sel) = (f.state.undo_depth(), f.state.selection);
+    let colours = |f: &Face| f.state.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>();
+    assert_eq!(colours(&f), vec![0, 0, 7, 0]);
+    assert!(f.verb("marker-find-colour next scene"));
+    assert_eq!(f.last_error.as_deref(), None);
+    assert_eq!(f.note.as_deref(), Some("marker-find-colour next scene: 2 markers to the next colour"));
+    assert_eq!(colours(&f), vec![1, 0, 0, 0], "A orange to red, B pink wraps to orange, Other and the late marker kept");
+    assert_eq!((f.state.undo_depth(), f.state.playhead, f.state.selection), (depth + 1, 13, sel));
+    assert!(f.dirty(), "a colour step dirties the document");
+    let (_, _) = (f.note.take(), f.last_error.take());
+    assert!(f.verb("  marker-find-colour   NEXT   scene a  "));
+    assert_eq!(f.last_error.as_deref(), None);
+    assert_eq!(f.note.as_deref(), Some("marker-find-colour next scene a: 1 marker to the next colour"));
+    assert_eq!(colours(&f), vec![2, 0, 0, 0]);
+    assert_eq!((f.state.undo_depth(), f.state.playhead), (depth + 2, 13));
+    assert!(f.verb("undo"));
+    assert!(f.verb("undo"));
+    assert_eq!(colours(&f), vec![0, 0, 7, 0], "each step is one undo step restoring every hit");
+    println!("striamarkerfindcycle: every hit stepped to its next colour in one undo step");
+}
+
+/// The `next` form's refusals are on `last_error` with no note and nothing moved or committed: no text is the usage line
+/// (naming the `next` form), no hit (a marker past the end is not a hit) is `no marker holds`.
+#[test]
+fn striamarkerfindcycle_refusals() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap();
+    f.state.seek(5);
+    let (depth, dirty, ph, sel) = (f.state.undo_depth(), f.dirty(), f.state.playhead, f.state.selection);
+    let tl = f.state.timeline.clone();
+    for (v, want) in [
+        ("marker-find-colour next", "marker-find-colour: usage: marker-find-colour <colour>|next <text>"),
+        ("marker-find-colour next   ", "marker-find-colour: usage: marker-find-colour <colour>|next <text>"),
+        ("marker-find-colour next nothing", "marker-find-colour next nothing: no marker holds 'nothing'"),
+        ("marker-find-colour next late", "marker-find-colour next late: no marker holds 'late'"),
+    ] {
+        let (_, _) = (f.note.take(), f.last_error.take());
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.as_deref(), Some(want), "{v}");
+        assert_eq!(f.note.as_deref(), None, "{v}");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.playhead, f.state.selection), (depth, dirty, ph, sel), "{v}");
+        assert_eq!(f.state.timeline, tl, "{v}");
+    }
+    println!("striamarkerfindcycle: refusals worded, nothing committed");
 }

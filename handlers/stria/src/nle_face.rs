@@ -3792,10 +3792,10 @@ impl Face {
         let rest = rest.trim_start();
         let (x, text) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(c, t)| (c, t.trim()));
         if x.is_empty() || text.is_empty() {
-            self.last_error = Some(format!("{word}: usage: {word} <colour> <text>"));
+            self.last_error = Some(format!("{word}: usage: {word} <colour>|next <text>")); // STRIAMARKERFINDCYCLE (SR9699): the usage line names the `next` form (file tail)
             return Some(true);
         }
-        let Some(c) = timeline_core::marker_colour(x) else {
+        if x.eq_ignore_ascii_case("next") { return self.marker_find_cycle_verb(text); } let Some(c) = timeline_core::marker_colour(x) else { // STRIAMARKERFINDCYCLE (SR9699): `next` steps every hit to its next colour (file tail)
             self.last_error = Some(format!("{word}: no colour {x} ({})", timeline_core::MARKER_COLOURS.join(", ")));
             return Some(true);
         };
@@ -3808,6 +3808,32 @@ impl Face {
         match self.state.colour_markers(&hits, c) {
             Ok(k) => self.note = Some(format!("{word} {x} {text}: {k} {} to colour {name}", if k == 1 { "marker" } else { "markers" })),
             Err(_) => self.last_error = Some(format!("{word} {x} {text}: already colour {name}")),
+        }
+        Some(true)
+    }
+}
+
+// ---- STRIAMARKERFINDCYCLE (LEDGER SR9699): marker-find-colour next <text> steps every hit to its next colour (named tail block) ----
+// `marker-find-colour next <text>`: `next` is read where SR9683's word reads the colour name (ASCII case ignored, as the
+// names are; THE parser `timeline_core::marker_colour` walks only the eight `MARKER_COLOURS`, so no colour is named
+// `next`). The hits are SR9633's ONE list `marker_find_hits` (THE walk); each steps from ITS OWN colour by THE cycle rule
+// (timeline_core's `next_marker_colour`, the `marker colour` word's) in ONE commit through `EditorState::colour_markers_pick`
+// with `MarkerPick::Next` (THE fold; one undo step, dirty). The playhead and the selection do not move. The note:
+// `marker-find-colour next <text>: <k> marker(s) to the next colour`. Refusals on `last_error`, nothing committed:
+// `no marker holds '<text>'`, and the fold's own `EditError` text (unreachable while every hit is a marker).
+
+impl Face {
+    /// STRIAMARKERFINDCYCLE (SR9699): the `marker-find-colour next <text>` form (`text` trimmed, non-empty).
+    fn marker_find_cycle_verb(&mut self, text: &str) -> Option<bool> {
+        let word = "marker-find-colour next";
+        let hits = self.marker_find_hits(&text.to_ascii_lowercase());
+        if hits.is_empty() {
+            self.last_error = Some(format!("{word} {text}: no marker holds '{text}'"));
+            return Some(true);
+        }
+        match self.state.colour_markers_pick(&hits, timeline_core::editor::MarkerPick::Next) {
+            Ok(k) => self.note = Some(format!("{word} {text}: {k} {} to the next colour", if k == 1 { "marker" } else { "markers" })),
+            Err(e) => self.last_error = Some(format!("{word} {text}: {e}")),
         }
         Some(true)
     }

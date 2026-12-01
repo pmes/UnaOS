@@ -1391,3 +1391,30 @@ mod striamarkerfindcolour_tests {
         println!("striamarkerfindcolour witness: {}", face.message_text().unwrap_or_default());
     }
 }
+
+// ---- STRIAMARKERFINDCYCLE (LEDGER SR9699): `marker-find-colour:next:<text>` rides the find token arm (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerfindcycle_tests {
+    use super::*;
+
+    /// STRIAMARKERFINDCYCLE M3: `marker-find-colour:next:Scene:A` is the face's `marker-find-colour next Scene A` (THE
+    /// find token arm, no new line); driven, every match steps to its next colour in one undo step, the playhead kept,
+    /// and the message row is the count note.
+    #[test]
+    fn striamarkerfindcycle_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-find-colour:next:Scene:A").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-find-colour next Scene A"));
+        face.state.timeline = face.state.timeline.mark(5, "Scene A").unwrap().mark(12, "Other").unwrap().mark(20, "scene B").unwrap();
+        face.state.timeline = face.state.timeline.colour_marker(20, 7).unwrap();
+        let (depth, ph) = (face.state.undo_depth(), face.state.playhead);
+        let errors = drive(&mut face, "marker-find-colour:next:scene");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>(), vec![1, 0, 0]);
+        assert_eq!(face.state.playhead, ph);
+        assert_eq!(face.message_text().as_deref(), Some("marker-find-colour next scene: 2 markers to the next colour"));
+        assert_eq!(face.state.undo_depth(), depth + 1);
+        println!("striamarkerfindcycle witness: {}", face.message_text().unwrap_or_default());
+    }
+}

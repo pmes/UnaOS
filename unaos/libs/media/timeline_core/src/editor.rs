@@ -903,7 +903,7 @@ impl EditorState {
     /// Refused: no marker there, or it already has the colour (`EditError::Marker`).
     pub fn colour_marker(&mut self, colour: Option<u8>) -> Result<(), EditError> {
         let m = self.timeline.marker_at(self.playhead).ok_or(EditError::Marker)?;
-        let c = colour.unwrap_or(((usize::from(m.colour) + 1) % crate::MARKER_COLOURS.len()) as u8);
+        let c = colour.unwrap_or(next_marker_colour(m.colour)); // STRIAMARKERFINDCYCLE (SR9699): THE cycle rule, lifted to a named fn (file tail)
         let tl = self.timeline.colour_marker(self.playhead, c).ok_or(EditError::Marker)?;
         self.commit(tl);
         Ok(())
@@ -1534,21 +1534,7 @@ impl EditorState {
     /// STRIAMARKERFINDCOLOUR (SR9683): the markers at `ats` coloured `colour` in ONE commit; `Ok(k)` the markers changed.
     /// Refused (`EditError::Marker`, nothing committed): a colour outside [`crate::MARKER_COLOURS`], or nothing to change.
     pub fn colour_markers(&mut self, ats: &[i64], colour: u8) -> Result<usize, EditError> {
-        if usize::from(colour) >= crate::MARKER_COLOURS.len() {
-            return Err(EditError::Marker);
-        }
-        let (mut tl, mut k) = (self.timeline.clone(), 0usize);
-        for &at in ats {
-            if let Some(t) = tl.colour_marker(at, colour) {
-                tl = t;
-                k += 1;
-            }
-        }
-        if k == 0 {
-            return Err(EditError::Marker);
-        }
-        self.commit(tl);
-        Ok(k)
+        self.colour_markers_pick(ats, MarkerPick::Set(colour)) // STRIAMARKERFINDCYCLE (SR9699): the fold lives in `colour_markers_pick` (file tail)
     }
 }
 
@@ -1574,5 +1560,87 @@ mod striamarkerfindcolour_tests {
         assert_eq!(st.undo_depth(), 1);
         assert!(st.undo());
         assert_eq!(st.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>(), alloc::vec![1, 0, 0]);
+    }
+}
+
+// ---- STRIAMARKERFINDCYCLE (LEDGER SR9699): a per-marker colour choice for the find colour fold (named tail block) ----
+// THE marker colour cycle rule (`next_marker_colour`: the next of `MARKER_COLOURS`, pink wrapping to orange) is the ONE
+// rule the `marker colour` word (`EditorState::colour_marker`) and the find colour fold both call. `colour_markers_pick`
+// is THE fold (SR9683's `colour_markers` is its one-line delegate with `MarkerPick::Set`): each tick's marker takes the
+// picked colour (`Set(c)`, or `Next`: the next colour after ITS OWN) on ONE working value through lib.rs's ONE pure
+// `Timeline::colour_marker`; a tick with no marker, or a marker already that colour, is skipped and not counted; at least
+// one change is ONE commit (one undo step, dirty); none (or a `Set` colour off the table) is `EditError::Marker` with no
+// commit. The playhead does not move.
+
+/// STRIAMARKERFINDCYCLE (SR9699): THE marker colour cycle rule: the colour after `c` in [`crate::MARKER_COLOURS`], wrapping.
+pub fn next_marker_colour(c: u8) -> u8 {
+    ((usize::from(c) + 1) % crate::MARKER_COLOURS.len()) as u8
+}
+
+/// STRIAMARKERFINDCYCLE (SR9699): the colour each marker of [`EditorState::colour_markers_pick`] takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerPick {
+    /// Every marker takes this colour (an index into [`crate::MARKER_COLOURS`]).
+    Set(u8),
+    /// Every marker steps to the next colour after its own ([`next_marker_colour`]).
+    Next,
+}
+
+impl EditorState {
+    /// STRIAMARKERFINDCYCLE (SR9699): the markers at `ats` coloured by `pick` in ONE commit; `Ok(k)` the markers changed.
+    /// Refused (`EditError::Marker`, nothing committed): a `Set` colour outside [`crate::MARKER_COLOURS`], or nothing to change.
+    pub fn colour_markers_pick(&mut self, ats: &[i64], pick: MarkerPick) -> Result<usize, EditError> {
+        if let MarkerPick::Set(c) = pick {
+            if usize::from(c) >= crate::MARKER_COLOURS.len() {
+                return Err(EditError::Marker);
+            }
+        }
+        let (mut tl, mut k) = (self.timeline.clone(), 0usize);
+        for &at in ats {
+            let colour = match pick {
+                MarkerPick::Set(c) => c,
+                MarkerPick::Next => match tl.marker_at(at) {
+                    Some(m) => next_marker_colour(m.colour),
+                    None => continue,
+                },
+            };
+            if let Some(t) = tl.colour_marker(at, colour) {
+                tl = t;
+                k += 1;
+            }
+        }
+        if k == 0 {
+            return Err(EditError::Marker);
+        }
+        self.commit(tl);
+        Ok(k)
+    }
+}
+
+#[cfg(test)]
+mod striamarkerfindcycle_tests {
+    use super::*;
+
+    /// STRIAMARKERFINDCYCLE M3: `Next` steps every listed marker from its own colour (pink wraps to orange) in one undo
+    /// step, a tick with no marker skipped, the playhead kept; nothing to step commits nothing; undo restores every
+    /// colour at once; the `marker colour` word and the fold share THE rule.
+    #[test]
+    fn striamarkerfindcycle_colour_markers_next() {
+        assert_eq!((next_marker_colour(0), next_marker_colour(1), next_marker_colour(7)), (1, 2, 0));
+        let tl = Timeline::new(25).mark(5, "A").unwrap().mark(12, "B").unwrap().mark(20, "C").unwrap();
+        let mut st = EditorState::new(tl.colour_marker(12, 1).unwrap().colour_marker(20, 7).unwrap());
+        st.seek(3);
+        let ph = st.playhead;
+        assert_eq!(st.colour_markers_pick(&[], MarkerPick::Next), Err(EditError::Marker), "nothing listed");
+        assert_eq!(st.colour_markers_pick(&[7], MarkerPick::Next), Err(EditError::Marker), "no marker there");
+        assert_eq!(st.undo_depth(), 0);
+        assert_eq!(st.colour_markers_pick(&[5, 12, 20, 7], MarkerPick::Next), Ok(3));
+        assert_eq!(st.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>(), alloc::vec![1, 2, 0]);
+        assert_eq!((st.undo_depth(), st.playhead), (1, ph));
+        assert!(st.undo());
+        assert_eq!(st.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>(), alloc::vec![0, 1, 7]);
+        st.seek(20);
+        assert_eq!(st.colour_marker(None), Ok(()));
+        assert_eq!(st.timeline.marker_at(20).map(|m| m.colour), Some(0), "the word cycles by THE same rule");
     }
 }
