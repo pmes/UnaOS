@@ -185,7 +185,7 @@ fn token(face: &Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
-        [w @ ("kind" | "ease" | "marker-move" | "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next" | "marker-find-first" | "marker-find-last" | "marker-find-nth" | "marker-find-marks" | "marker-find-colour"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) || (matches!(*w, "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next" | "marker-find-first" | "marker-find-last" | "marker-find-nth" | "marker-find-marks" | "marker-find-colour") && !arg.is_empty()) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(if matches!(*w, "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next" | "marker-find-first" | "marker-find-last" | "marker-find-nth" | "marker-find-marks" | "marker-find-colour") { " " } else { ":" })) }, // STRIAMARKERFINDCOLOUR (SR9683): `marker-find-colour:red:Scene:A` is `marker-find-colour red Scene A` (as the find words ride it); STRIAMARKERFINDMARKS (SR9662): `marker-find-marks:Scene:A` is `marker-find-marks Scene A` (as the find words ride it); STRIAMARKERFINDNTH (SR9633): `marker-find-nth:2:Scene:A` is `marker-find-nth 2 Scene A` (as the find words ride it); STRIAMARKERFINDENDS (SR9606): `marker-find-first:Scene:A` is `marker-find-first Scene A`, `marker-find-last` the same (as marker-find-next rides it); STRIAMARKERFINDNEXT (SR9573): `marker-find-next:Scene:A` is `marker-find-next Scene A` (as marker-find rides it); STRIAMARKERFIND (SR9557): `marker-find:Scene:A` is `marker-find Scene A` (as marker-pick rides it); STRIAMARKERPICKNAME (SR9540): `marker-pick:Scene:A` is `marker-pick Scene A` (the parts joined by a space; a name holding `:` or `,` cannot ride a token); STRIAMARKERPICK (SR9511): `marker-pick:2`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
+        [w @ ("kind" | "ease" | "marker-move" | "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next" | "marker-find-first" | "marker-find-last" | "marker-find-nth" | "marker-find-marks" | "marker-find-colour" | "marker-find-delete"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) || (matches!(*w, "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next" | "marker-find-first" | "marker-find-last" | "marker-find-nth" | "marker-find-marks" | "marker-find-colour" | "marker-find-delete") && !arg.is_empty()) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(if matches!(*w, "marker-pick" | "marker-find" | "marker-find-prev" | "marker-find-next" | "marker-find-first" | "marker-find-last" | "marker-find-nth" | "marker-find-marks" | "marker-find-colour" | "marker-find-delete") { " " } else { ":" })) }, // STRIAMARKERFINDDELETE (SR9701): `marker-find-delete:Scene:A` is `marker-find-delete Scene A` (as the find words ride it); STRIAMARKERFINDCOLOUR (SR9683): `marker-find-colour:red:Scene:A` is `marker-find-colour red Scene A` (as the find words ride it); STRIAMARKERFINDMARKS (SR9662): `marker-find-marks:Scene:A` is `marker-find-marks Scene A` (as the find words ride it); STRIAMARKERFINDNTH (SR9633): `marker-find-nth:2:Scene:A` is `marker-find-nth 2 Scene A` (as the find words ride it); STRIAMARKERFINDENDS (SR9606): `marker-find-first:Scene:A` is `marker-find-first Scene A`, `marker-find-last` the same (as marker-find-next rides it); STRIAMARKERFINDNEXT (SR9573): `marker-find-next:Scene:A` is `marker-find-next Scene A` (as marker-find rides it); STRIAMARKERFIND (SR9557): `marker-find:Scene:A` is `marker-find Scene A` (as marker-pick rides it); STRIAMARKERPICKNAME (SR9540): `marker-pick:Scene:A` is `marker-pick Scene A` (the parts joined by a space; a name holding `:` or `,` cannot ride a token); STRIAMARKERPICK (SR9511): `marker-pick:2`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIAMARKERMOVE (SR9385): `marker-move:20`; NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`
         ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button
         _ => return None,
     };
@@ -533,6 +533,7 @@ fn transport() -> TetraNode {
         TetraNode::Button { id: "marker-find-nth".into(), label: "Find Nth Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-find-nth 1 M".into() } }, // STRIAMARKERFINDNTH (SR9633): the playhead to the first marker whose name holds `M` by its place (a view word; a literal)
         TetraNode::Button { id: "marker-find-marks".into(), label: "Find Marks".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-find-marks M".into() } }, // STRIAMARKERFINDMARKS (SR9662): the in / out marks from the first to the last marker whose name holds `M` (one undo step; a literal `M`, as the find buttons send)
         TetraNode::Button { id: "marker-find-colour".into(), label: "Find Colour".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-find-colour red M".into() } }, // STRIAMARKERFINDCOLOUR (SR9683): every marker whose name holds `M` coloured red (one undo step; a literal `M`, as the find buttons send)
+        TetraNode::Button { id: "marker-find-delete".into(), label: "Find Delete".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-find-delete".into() } }, // STRIAMARKERFINDDELETE (SR9701): the BARE word: shows the usage line and deletes nothing (the row carries one button per VERBS word; a delete takes its text from the typed word or the token)
         button("help", "?"), // NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`)
     ])
 }
@@ -1389,5 +1390,43 @@ mod striamarkerfindcolour_tests {
         assert_eq!(face.message_text().as_deref(), Some("marker-find-colour red scene: 2 markers to colour red"));
         assert_eq!(face.state.undo_depth(), depth + 1);
         println!("striamarkerfindcolour witness: {}", face.message_text().unwrap_or_default());
+    }
+}
+
+// ---- STRIAMARKERFINDDELETE (LEDGER SR9701): the Find Delete button (the bare word) and the `marker-find-delete:<text>` token (named tail block) ----
+
+#[cfg(test)]
+mod striamarkerfinddelete_tests {
+    use super::*;
+
+    /// STRIAMARKERFINDDELETE M3: the row carries `marker-find-delete` (Find Delete) before the help button and it sends the
+    /// BARE word (the usage line, nothing deleted); `marker-find-delete:Scene:A` is the face's `marker-find-delete Scene A`;
+    /// driven, every match goes in one undo step, the playhead kept, and the message row is the count note.
+    #[test]
+    fn striamarkerfinddelete_button_and_token() {
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let help = pos("help").expect("a help button");
+        let fd = pos("marker-find-delete").expect("a marker-find-delete button");
+        assert!(fd < help);
+        assert!(matches!(&row[fd], TetraNode::Button { id, label, .. } if id == "marker-find-delete" && label == "Find Delete"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(matches!(token(&face, "marker-find-delete:Scene:A").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-find-delete Scene A"));
+        assert!(matches!(token(&face, "marker-find-delete").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-find-delete"));
+        face.state.timeline = face.state.timeline.mark(5, "Scene A").unwrap().mark(12, "Other").unwrap().mark(20, "scene B").unwrap();
+        let (depth, ph) = (face.state.undo_depth(), face.state.playhead);
+        assert!(face.verb("marker-find-delete"), "the button's bare word is taken");
+        assert_eq!(face.last_error.as_deref(), Some("marker-find-delete: usage: marker-find-delete <text>"));
+        assert_eq!((face.state.undo_depth(), face.state.timeline.markers.len()), (depth, 3), "the button deletes nothing");
+        face.last_error = None;
+        let errors = drive(&mut face, "marker-find-delete:scene");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), vec![12]);
+        assert_eq!(face.state.playhead, ph);
+        assert_eq!(face.message_text().as_deref(), Some("marker-find-delete scene: 2 markers deleted"));
+        assert_eq!(face.state.undo_depth(), depth + 1);
+        println!("striamarkerfinddelete witness: {}", face.message_text().unwrap_or_default());
     }
 }

@@ -5024,3 +5024,58 @@ fn striamarkerfindcolour_refusals() {
     }
     println!("striamarkerfindcolour: refusals worded, nothing committed");
 }
+
+// ---- STRIAMARKERFINDDELETE (LEDGER SR9701): marker-find-delete <text> removes every marker whose name holds the text (named tail block) ----
+
+/// `marker-find-delete` sits before `help`; `marker-find-delete <text>` removes every hit (inside the jump limit: a marker
+/// past the end is kept) in ONE undo step, the playhead, the selection and the marks kept; the text ignores ASCII case
+/// and keeps inner spaces; one undo brings every removed marker back.
+#[test]
+fn striamarkerfinddelete_deletes_hits() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    assert!(VERBS.iter().position(|v| *v == "marker-find-delete").is_some_and(|i| i < help), "marker-find-delete before help");
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap().mark(15, "Other").unwrap();
+    f.state.seek(13);
+    let (depth, sel, marks) = (f.state.undo_depth(), f.state.selection, f.marks());
+    let ticks = |f: &Face| f.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>();
+    assert!(f.verb("  marker-find-delete   SCENE b  "));
+    assert_eq!(f.last_error.as_deref(), None);
+    assert_eq!(f.note.as_deref(), Some("marker-find-delete SCENE b: 1 marker deleted"));
+    assert_eq!(ticks(&f), vec![5, 15, 50]);
+    let (_, _) = (f.note.take(), f.last_error.take());
+    assert!(f.verb("marker-find-delete e"));
+    assert_eq!(f.last_error.as_deref(), None);
+    assert_eq!(f.note.as_deref(), Some("marker-find-delete e: 2 markers deleted"), "Scene A and Other; the late marker is past the end");
+    assert_eq!(ticks(&f), vec![50]);
+    assert_eq!((f.state.undo_depth(), f.state.playhead, f.state.selection, f.marks()), (depth + 2, 13, sel, marks));
+    assert!(f.dirty(), "a delete dirties the document");
+    assert!(f.verb("undo"));
+    assert_eq!(ticks(&f), vec![5, 15, 50], "one undo step brings both back");
+    println!("striamarkerfinddelete: every hit removed in one undo step");
+}
+
+/// Every refusal is on `last_error` with no note and nothing moved or committed: the usage line (the bare word the Find
+/// Delete button sends, spaces only) and no hit (a marker past the end is not a hit).
+#[test]
+fn striamarkerfinddelete_refusals() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap();
+    f.state.seek(5);
+    let (depth, dirty, ph, sel) = (f.state.undo_depth(), f.dirty(), f.state.playhead, f.state.selection);
+    let tl = f.state.timeline.clone();
+    for (v, want) in [
+        ("marker-find-delete", "marker-find-delete: usage: marker-find-delete <text>"),
+        ("marker-find-delete   ", "marker-find-delete: usage: marker-find-delete <text>"),
+        ("marker-find-delete nothing", "marker-find-delete nothing: no marker holds 'nothing'"),
+        ("marker-find-delete late", "marker-find-delete late: no marker holds 'late'"),
+    ] {
+        let (_, _) = (f.note.take(), f.last_error.take());
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.as_deref(), Some(want), "{v}");
+        assert_eq!(f.note.as_deref(), None, "{v}");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.playhead, f.state.selection), (depth, dirty, ph, sel), "{v}");
+        assert_eq!(f.state.timeline, tl, "{v}");
+    }
+    println!("striamarkerfinddelete: refusals worded, nothing committed");
+}

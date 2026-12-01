@@ -1576,3 +1576,52 @@ mod striamarkerfindcolour_tests {
         assert_eq!(st.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>(), alloc::vec![1, 0, 0]);
     }
 }
+
+// ---- STRIAMARKERFINDDELETE (LEDGER SR9701): the markers at a list of ticks removed in ONE commit (named tail block) ----
+// The `unmark` word's editor fn (`EditorState::unmark`) removes the marker under the playhead and commits by itself; its
+// pure part is lib.rs's ONE `Timeline::unmark`. `delete_markers` folds that pure fn over a list of ticks (the host face's
+// find hits) on ONE working value, as SR9683's `colour_markers` folds `Timeline::colour_marker`: a tick with no marker is
+// skipped and not counted; at least one removal is ONE commit (one undo step, dirty); none is `EditError::Marker` with no
+// commit. The playhead does not move.
+
+impl EditorState {
+    /// STRIAMARKERFINDDELETE (SR9701): the markers at `ats` removed in ONE commit; `Ok(k)` the markers removed.
+    /// Refused (`EditError::Marker`, nothing committed): no marker stands at any listed tick.
+    pub fn delete_markers(&mut self, ats: &[i64]) -> Result<usize, EditError> {
+        let (mut tl, mut k) = (self.timeline.clone(), 0usize);
+        for &at in ats {
+            if let Some(t) = tl.unmark(at) {
+                tl = t;
+                k += 1;
+            }
+        }
+        if k == 0 {
+            return Err(EditError::Marker);
+        }
+        self.commit(tl);
+        Ok(k)
+    }
+}
+
+#[cfg(test)]
+mod striamarkerfinddelete_tests {
+    use super::*;
+
+    /// STRIAMARKERFINDDELETE M3: the listed markers go in one undo step, a tick with no marker not counted, the playhead
+    /// kept; nothing listed or no marker at any listed tick commits nothing; undo brings every marker back at once.
+    #[test]
+    fn striamarkerfinddelete_delete_markers_one_commit() {
+        let tl = Timeline::new(25).mark(5, "A").unwrap().mark(12, "B").unwrap().mark(20, "C").unwrap();
+        let mut st = EditorState::new(tl);
+        st.seek(3);
+        let ph = st.playhead;
+        assert_eq!(st.delete_markers(&[5, 20, 7]), Ok(2));
+        assert_eq!(st.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), alloc::vec![12]);
+        assert_eq!((st.undo_depth(), st.playhead), (1, ph));
+        assert_eq!(st.delete_markers(&[]), Err(EditError::Marker), "nothing listed");
+        assert_eq!(st.delete_markers(&[7, 5]), Err(EditError::Marker), "no marker there");
+        assert_eq!(st.undo_depth(), 1);
+        assert!(st.undo());
+        assert_eq!(st.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), alloc::vec![5, 12, 20]);
+    }
+}
