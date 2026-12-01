@@ -28929,3 +28929,75 @@ fn striagaptrackslink_face() {
     assert_eq!(face.state.timeline, tl0, "untouched");
     println!("striagaptrackslink: face gap-close-tracks refused, A1 clip 3 named");
 }
+
+// ---- STRIABINSORTPERSIST (LEDGER SR9868): the bin's order kept in Principia's stria.binsort (named tail block) ----
+
+/// STRIABINSORTPERSIST: SR9214's face, opened with a stored row and a sink that records every row it is handed.
+fn striabinsortpersist_face(stored: Option<&str>) -> (Face, Timeline, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let (face, tl) = striabinsort_face();
+    let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = kept.clone();
+    (face.with_binsort(stored, move |row: &str| sink.lock().unwrap().push(row.to_string())), tl, kept)
+}
+
+#[test]
+fn striabinsortpersist_stored_row_opens_the_view() {
+    let (face, tl, kept) = striabinsortpersist_face(Some("dur desc"));
+    assert_eq!((face.bin_view().sort, face.bin_view().desc), (timeline_core::view::BinSort::Dur, true));
+    assert_eq!(striabinsort_reels(&face), ["A", "B", "C"], "longest first, the tie A, B in document order, C last");
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(kept.lock().unwrap().is_empty(), "the open never calls the sink");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false), "a view, not an edit");
+    println!("striabinsortpersist: stored dur desc -> A B C, sink silent at the open");
+}
+
+#[test]
+fn striabinsortpersist_each_change_is_kept_once() {
+    let (mut face, tl, kept) = striabinsortpersist_face(None);
+    assert!(kept.lock().unwrap().is_empty(), "the open never calls the sink");
+    assert!(face.verb("bin-sort name"));
+    assert!(face.verb("bin-sort name"), "a repeat toggles the direction (SR9240)");
+    assert!(face.verb("bin-filter b"));
+    assert!(face.verb("bin-sort size"));
+    assert!(face.last_error.take().is_some(), "an unknown order is refused by name");
+    assert!(face.verb("bin-sort"), "the bare cycle: name desc -> dur ascending");
+    assert_eq!(kept.lock().unwrap().clone(), ["name", "name desc", "dur"], "a filter and a refusal write nothing");
+    assert_eq!(face.bin_top(), 1, "one shown row leaves a slot: the header shows");
+    assert!(striabinsort_click(&mut face, 0), "the header slot is bare `bin-sort`");
+    assert_eq!(kept.lock().unwrap().clone(), ["name", "name desc", "dur", "kind"], "the header click is kept too");
+    assert!(face.verb("bin-sort kind"));
+    assert_eq!(kept.lock().unwrap().len(), 5, "kind again toggles to kind desc");
+    assert_eq!(kept.lock().unwrap()[4], "kind desc");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.dirty()), (&tl, 0, false), "no undo step, not dirty");
+    println!("striabinsortpersist: kept rows {:?}", kept.lock().unwrap());
+}
+
+#[test]
+fn striabinsortpersist_bad_row_keeps_document_order() {
+    let (face, _, kept) = striabinsortpersist_face(Some("size"));
+    assert!(face.bin_view().is_default(), "a row no order names keeps document order");
+    let forms = timeline_core::view::BinSort::NAMES.join("|");
+    assert_eq!(face.last_error.as_deref(), Some(format!("bin-sort: stored stria.binsort size unknown ({forms} [desc])").as_str()));
+    assert!(kept.lock().unwrap().is_empty(), "the open never calls the sink");
+    for stored in [None, Some(""), Some("  ")] {
+        let (face, _, kept) = striabinsortpersist_face(stored);
+        assert!(face.bin_view().is_default(), "{stored:?}");
+        assert!(face.last_error.is_none(), "{stored:?}: {:?}", face.last_error);
+        assert!(kept.lock().unwrap().is_empty());
+    }
+    println!("striabinsortpersist: stored size -> document order, refused naming {forms}");
+}
+
+#[test]
+fn striabinsortpersist_row_round_trips() {
+    use timeline_core::view::{BinSort, BinView};
+    for name in BinSort::NAMES {
+        for desc in [false, true] {
+            let bv = BinView { sort: BinSort::named(name).unwrap(), desc, ..BinView::default() };
+            let row = stria::nle_face::binsort_row(&bv);
+            assert_eq!(row, if desc { format!("{name} desc") } else { name.to_string() });
+            assert_eq!(BinView::default().sort_word(&row), Some((bv.sort, desc)), "{row}");
+        }
+    }
+    println!("striabinsortpersist: 4 orders x 2 directions round-trip");
+}
