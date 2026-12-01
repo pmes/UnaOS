@@ -30706,7 +30706,7 @@ fn striaclipswapsyncbutton_face_button_words() {
 #[test]
 fn striaexportpresetedlcolon_open_names_unreachable_presets() {
     let (tl0, src) = synth_fixture();
-    let p = |name: &str| timeline_core::ExportPreset { name: name.to_string(), dir: "/out".to_string(), fmt: "png".to_string(), audio: "wav".to_string(), range: timeline_core::PresetRange::Whole };
+    let p = |name: &str| timeline_core::ExportPreset { name: name.to_string(), dir: "/out".to_string(), fmt: "png".to_string(), audio: "wav".to_string(), range: timeline_core::PresetRange::Whole, knob: None }; // fold3 round three: SR9917 added the knob field
     let tl0 = tl0.put_export_preset(p("a:b")).unwrap().put_export_preset(p("ok")).unwrap().put_export_preset(p("x,y")).unwrap();
     let path = common::fresh_dir("striaexportpresetedlcolon", "open").join("cut.edl");
     std::fs::write(&path, edl::write(&tl0, "cut").unwrap()).unwrap();
