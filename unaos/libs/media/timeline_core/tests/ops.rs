@@ -13078,3 +13078,24 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
 }
+
+// ---- STRIAEXTRACTXFADENOTE (LEDGER SR10092): how many joins a range lift drops and trims (named tail block) ----
+
+/// striaextractxfadetrim_wide() (V1 = A1 = A[0,10)@0 B[20,30)@10, Dissolve V1 at 10 dur 4, explicit audio crossfade A1 at
+/// 10 dur 4). Hand-worked: over 12..15 both windows (10..14) reach across the in mark, so both are trimmed: (0, 2); over
+/// 10..15 both cuts sit ON the in mark, so both go: (2, 0); the undecorated timeline has none: (0, 0). The line names each.
+#[test]
+fn striaextractxfadenote_counts() {
+    let x = striaextractxfadetrim_wide();
+    let before = x.clone();
+    assert_eq!(x.range_decor_counts(12, 15), Ok((0, 2)));
+    assert_eq!(x.range_decor_counts(10, 15), Ok((2, 0)));
+    assert_eq!(x, before, "the count changes nothing");
+    let (plain, _) = striaextractkeys_decorated();
+    assert_eq!(plain.range_decor_counts(12, 15), Ok((0, 0)));
+    assert_eq!(Timeline::range_decor_line(0, 2).as_deref(), Some("2 joins trimmed to the in mark"));
+    assert_eq!(Timeline::range_decor_line(2, 0).as_deref(), Some("2 joins dropped"));
+    assert_eq!(Timeline::range_decor_line(1, 1).as_deref(), Some("1 join dropped, 1 join trimmed to the in mark"));
+    assert_eq!(Timeline::range_decor_line(0, 0), None);
+    println!("striaextractxfadenote: 12..15 -> {:?}, 10..15 -> {:?}", x.range_decor_counts(12, 15), x.range_decor_counts(10, 15));
+}
