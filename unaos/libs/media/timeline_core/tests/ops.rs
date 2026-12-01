@@ -9520,3 +9520,195 @@ fn striaalignleadahead_butt_rider_ahead() {
     assert_eq!((st.undo_depth(), st.selection), (1, Some((1, 2))));
     assert_eq!(st.set, vec![(0, 0), (1, 0), (1, 1), (1, 2)]);
 }
+
+// ---- STRIACLIPSWAPAUDIOPAIR (LEDGER SR9873): a swap keeps the implied fades of the audio tracks it does not move (named tail block) ----
+
+/// SR9265 (d)'s ground (V1 = A1 = A[0,10)@0 | B[20,26)@10 under a dissolve 5 at 10): the model op still parts the
+/// derived crossfade (a direct caller), `swap_keeps_fades` names it `SwapFade`, the bare `swap-next` word is refused with
+/// no undo step and the timeline kept, and `swap-next sync` carries A1 so the crossfade is back at 6 in one undo step.
+#[test]
+fn striaclipswapaudiopair_bare_video_swap_refuses_parting() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 26, 10)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let v = g.swap_clips(0, 0).unwrap();
+    assert_eq!(v.crossfade_at(1, 1), None, "the model op parts the fade (SR9265 (d))");
+    assert_eq!(g.swap_keeps_fades(&v), Err(EditError::SwapFade));
+    assert_eq!(g.swap_keeps_fades(&g), Ok(()));
+    let mut st = EditorState::new(g.clone());
+    st.select(0, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("swap-next"), Some(Err(EditError::SwapFade)));
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &g), "refused: no undo step, the timeline kept");
+    assert_eq!(st.verb("swap-next sync"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.timeline.crossfade_at(1, 1), Some(Crossfade { at: 6, dur: 5, curve: Curve::Linear, partner: Partner::Clip }));
+    println!("striaclipswapaudiopair: swap-next -> {}; swap-next sync carries the crossfade to 6", EditError::SwapFade);
+}
+
+/// An A1 that pairs with V1's dissolve but does not mirror it (A[0,10)@0 | B[20,30)@10): the sync word moves no audio,
+/// so it is refused `SwapFade` too; with A1 empty the bare word carries the dissolve to 6; the text names both sync words.
+#[test]
+fn striaclipswapaudiopair_unmirrored_sync_refuses_unpaired_passes() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 26, 10)];
+    let plain = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert!(g.crossfade_at(1, 1).is_some(), "A1's cut pairs with the dissolve");
+    let mut st = EditorState::new(g.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("swap-next sync"), Some(Err(EditError::SwapFade)), "no mirror: the sync word moves no audio");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &g));
+    let mut st = EditorState::new(plain.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("swap-next"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].at, 6, "no paired audio: the dissolve is carried");
+    let text = EditError::SwapFade.to_string();
+    assert!(text.contains("swap-next sync") && text.contains("swap-prev sync"), "{text}");
+    println!("striaclipswapaudiopair: unmirrored sync refused, unpaired bare swap carried to 6");
+}
+// ---- STRIACLIPREVERSEAUDIOPAIR (LEDGER SR9885): reverse-order keeps the implied fades of the audio tracks it does not move (named tail block) ----
+
+/// V1 = A[0,10)@0 | B[20,30)@10 | A[40,45)@33 under a dissolve 5 at 10, A1 = A[0,10)@0 | B[20,30)@10 (its cut at 10
+/// pairs with the dissolve): the model op mirrors the dissolve to 28 and parts A1's derived crossfade (a direct caller),
+/// `swap_keeps_fades` names it `SwapFade`, the `reverse-order` word is refused with no undo step and the timeline and the
+/// selection kept; with the transition removed the word reverses the run in one undo step.
+#[test]
+fn striaclipreverseaudiopair_word_refuses_parting() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert!(g.crossfade_at(1, 1).is_some(), "A1's cut at 10 pairs with the dissolve");
+    let r = g.reverse_run(0, 0, 3).unwrap();
+    assert_eq!(r.tracks[0].transitions[0].at, 28, "the dissolve mirrors");
+    assert_eq!(r.crossfade_at(1, 1), None, "the model op parts the fade");
+    assert_eq!(g.swap_keeps_fades(&r), Err(EditError::SwapFade));
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    let (set, sel) = (st.set.clone(), st.selection);
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::SwapFade)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &g), "refused: no undo step, the timeline kept");
+    assert_eq!((st.set.clone(), st.selection), (set, sel), "the selection kept");
+    let plain = g.remove_transition(0, 10).unwrap();
+    let mut st = EditorState::new(plain.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline), (1, &plain.reverse_run(0, 0, 3).unwrap()));
+    println!("striaclipreverseaudiopair: reverse-order -> {}; without the transition it reverses", EditError::SwapFade);
+}
+
+/// The one `SwapFade` text names the three sync forms (STRIACLIPREVERSESYNC SR9898: `reverse-order sync`); a V1 run with a
+/// dissolve and A1 empty still reverses (no audio fade to keep).
+#[test]
+fn striaclipreverseaudiopair_text_names_both() {
+    use timeline_core::editor::EditorState;
+    let text = EditError::SwapFade.to_string();
+    for w in ["swap-next sync", "swap-prev sync", "reverse-order sync"] { // STRIACLIPREVERSESYNC (SR9898): the one text names three sync forms
+        assert!(text.contains(w), "{w} in {text}");
+    }
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].transitions[0].at, 28, "no paired audio: the dissolve mirrors");
+    println!("striaclipreverseaudiopair: the text names both words; unpaired run mirrored");
+}
+
+/// On a locked V1 the `reverse-order` word is refused `Locked` (the commit's lock guard, now returned): the timeline and
+/// the selection are kept and no undo step is pushed.
+#[test]
+fn striaclipreverseaudiopair_locked_track_refuses() {
+    use timeline_core::editor::EditorState;
+    let (mut g, _, _) = swapmore_three();
+    g.tracks[0].locked = true;
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    let (set, sel) = (st.set.clone(), st.selection);
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::Locked)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &g), "no undo step, the timeline kept");
+    assert_eq!((st.set.clone(), st.selection), (set, sel), "the selection kept");
+    println!("striaclipreverseaudiopair: locked V1 -> {}", EditError::Locked);
+}
+// ---- STRIACLIPREVERSESYNC (LEDGER SR9898): reverse-order sync reverses the mirroring tracks in one op (named tail block) ----
+
+/// V1 = A1 = A[0,10)@0 | B[20,30)@10 | A[40,45)@33 with a dissolve 5 on V1's cut at 10.
+fn striaclipreversesync_ground() -> (Timeline, SourceId, SourceId) {
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    (g, a, b)
+}
+
+/// The sync reverse is the video reverse then the audio reverse in one op: V1 == A1 == A[40,45)@0 | B@18 | A[0,10)@28, the
+/// dissolve at 28 and A1's derived crossfade on the mirrored cut at 28; from A1 the same value; no fade parted
+/// (`swap_keeps_fades` Ok); the word `reverse-order sync` is ONE undo step with the primary following its clip, while the
+/// bare `reverse-order` stays refused `SwapFade`.
+#[test]
+fn striaclipreversesync_mirrors_in_one_op() {
+    use timeline_core::editor::EditorState;
+    let (g, a, b) = striaclipreversesync_ground();
+    let s = g.reverse_run_sync(0, 0, 3).unwrap();
+    assert_eq!(s, g.reverse_run(0, 0, 3).unwrap().reverse_run(1, 0, 3).unwrap(), "video first, then audio");
+    let want = vec![Clip::new(a, 40, 45, 0), Clip::new(b, 20, 30, 18), Clip::new(a, 0, 10, 28)];
+    assert_eq!((&s.tracks[0].clips, &s.tracks[1].clips), (&want, &want));
+    assert_eq!(s.tracks[0].transitions.iter().map(|x| x.at).collect::<Vec<_>>(), vec![28]);
+    assert_eq!(s.crossfade_at(1, 2).map(|x| x.at), Some(28), "the derived crossfade follows its dissolve");
+    assert_eq!(g.reverse_run_sync(1, 0, 3).unwrap(), s, "from the audio track: the same value");
+    assert_eq!(g.swap_keeps_fades(&s), Ok(()));
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order"), Some(Err(EditError::SwapFade)), "the bare word parts the fade");
+    assert_eq!(st.undo_depth(), 0);
+    assert_eq!(st.verb("reverse-order sync"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), &st.timeline, st.selection), (1, &s, Some((0, 2))));
+    assert_eq!(st.verb("reverse-order sync"), Some(Ok(())));
+    assert_eq!(st.timeline, g, "and back");
+    println!("striaclipreversesync: V1 and A1 reversed in one op, crossfade at 28");
+}
+
+/// The audio run's own inner DERIVED crossfade (A1's cut at 10, paired with V1's dissolve) pins the bare reverse of A1
+/// (`Swap`); the sync form from A1 moves the picture first and judges the audio on SR9297's probe, so the pin lifts and the
+/// value is the one from V1.
+#[test]
+fn striaclipreversesync_lifts_inner_pin() {
+    let (g, _, _) = striaclipreversesync_ground();
+    assert!(g.crossfade_at(1, 1).is_some(), "A1's inner cut at 10 pairs with the dissolve");
+    assert_eq!(g.reverse_run(1, 0, 3), Err(EditError::Swap), "the bare audio reverse: the derived crossfade pins");
+    assert_eq!(g.reverse_run_sync(1, 0, 3), g.reverse_run_sync(0, 0, 3), "the sync form lifts the pin");
+    assert!(g.reverse_run_sync(1, 0, 3).is_ok());
+    println!("striaclipreversesync: the inner derived pin lifts in sync");
+}
+
+/// An A1 that pairs with V1's dissolve but does not mirror the run (A[0,10)@0 | B[20,30)@10): the sync word moves no audio,
+/// so it is refused `SwapFade` with no undo step; a partial A1 with nothing paired is left alone; bad indices are the bare
+/// op's refusals.
+#[test]
+fn striaclipreversesync_unmirrored_and_partial() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 33)];
+    let mut p = tl.clone();
+    p.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    assert_eq!(p.reverse_run_sync(0, 0, 3), p.reverse_run(0, 0, 3), "a partial mirror is left alone");
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10)];
+    let g = tl.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    assert!(g.crossfade_at(1, 1).is_some(), "A1's cut pairs with the dissolve");
+    let mut st = EditorState::new(g.clone());
+    st.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert_eq!(st.verb("reverse-order sync"), Some(Err(EditError::SwapFade)), "no mirror: the sync word moves no audio");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &g));
+    assert_eq!(g.reverse_run_sync(5, 0, 2), Err(EditError::NoTrack));
+    assert_eq!(g.reverse_run_sync(0, 0, 1), Err(EditError::Swap), "one clip");
+    assert_eq!(g.reverse_run_sync(0, 0, 4), Err(EditError::Swap), "past the track");
+    println!("striaclipreversesync: unmirrored sync refused, partial mirror alone");
+}
