@@ -30,7 +30,8 @@
 //! `render` writes `<stem>.rgba` (every output frame, `w*h*4` bytes each, in order) and `<stem>.f32`
 //! (interleaved little-endian f32 PCM), then one JSON line: frames, size,
 //! PCM frames, rate, channels, seeks, run-up frames and the FNV-1a 64 of the RGBA stream. `--fps` is the frame rate when
-//! the EDL carries no `* UNA FPS` line (default 25). `--make-src` writes `stria::nle::synth_source` (utp1 + PCM16).
+//! the EDL carries no `* UNA FPS` line, and of a media file in the `<edl>` place unless its video runs at 29.97 / 59.94
+//! (that file's NTSC base wins, STRIATCNTSCNEW SR9992) (default 25). `--make-src` writes `stria::nle::synth_source` (utp1 + PCM16).
 //! `export` (NLE5, SR204) drives `stria::nle_export::export` into `<dir>` (created): `%06d.png` per frame or
 //! `video.rgba` + `video.json`, and `audio.wav` or `audio.mp4`; one JSON line: codec, frames, files, bytes, the RGBA
 //! fnv (`render`'s) and PCM frames. `--video h264` (NLE5B, SR206) writes `movie.mp4` (H.264 + PCM16) under
