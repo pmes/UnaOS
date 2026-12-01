@@ -21456,15 +21456,7 @@ mod striaseqfacedialog_tests {
 // wrapping. No run, or no document: the line is SR9961's, byte for byte. A view word still: nothing is committed.
 // While a run is offered the open entry line wins the message row; the run's place, the counts and the press-again cycle
 // show on the dim entry hint after it (NLE-SEQ-FACE-DIALOG-SCAN-COUNT, BUILT by STRIASEQFACEDIALOGSCANCOUNT SR10032).
-// The folder reader `dir_names` repeats add_sequence's three steps (owed NLE-SEQ-DIR-NAMES-LIFT). No lock: face-thread fields.
-
-/// STRIASEQFACEDIALOGSCAN (SR10014): the entry names directly in `dir`, in the order `read_dir` gives them. It repeats
-/// `nle::Sources::add_sequence`'s three steps (`read_dir`, `flatten`, `into_string`): an unreadable folder gives an empty
-/// list, an entry that cannot be read is skipped, and a name that is not UTF-8 is skipped.
-fn dir_names(dir: &std::path::Path) -> Vec<String> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    rd.flatten().filter_map(|e| e.file_name().into_string().ok()).collect()
-}
+// The folder reader is nle's `dir_names`, the walk add_sequence reads too (NLE-SEQ-DIR-NAMES-LIFT, BUILT by STRIASEQDIRNAMES SR10171). No lock: face-thread fields.
 
 /// STRIASEQFACEDIALOGSCAN (SR10014): a run's pattern as the `seq` word reads it: `<stem>%0<width>d<suffix>`, `%d` at width 0.
 fn seq_run_pattern(stem: &str, width: usize, suffix: &str) -> String {
@@ -21479,7 +21471,7 @@ impl Face {
     /// STRIASEQFACEDIALOGSCAN (SR10014): the pattern the Seq File press offers for `dir`: the run after the one the open
     /// entry line holds as `seq <reel> <dir>/<pattern>` (wrapping), else the first run; `None` when `dir` holds no run. With the run's index, the run count and the run's file count (STRIASEQFACEDIALOGSCANCOUNT SR10032).
     fn seq_scan_offer(&self, dir: &std::path::Path, reel: &str) -> Option<(String, usize, usize, u64)> {
-        let names = dir_names(dir);
+        let names: Vec<String> = crate::nle::dir_names(dir).map(|n| n.collect()).unwrap_or_default(); // STRIASEQDIRNAMES (SR10171): nle's one walk; an unreadable folder offers nothing
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let pats: Vec<(String, u64)> = timeline_core::seq::dir_runs(&refs).iter().map(|r| (seq_run_pattern(&r.0, r.1, &r.2), r.3)).collect(); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): each pattern with its file count
         if pats.is_empty() {

@@ -1423,10 +1423,9 @@ impl Sources {
             Some(k) => (&prefix[..=k], &prefix[k + 1..]),
             None => ("", prefix),
         };
-        let entries = std::fs::read_dir(if dir.is_empty() { "." } else { dir }).map_err(|e| refuse(format!("{e}")))?;
+        let names = dir_names(std::path::Path::new(if dir.is_empty() { "." } else { dir })).map_err(|e| refuse(format!("{e}")))?; // STRIASEQDIRNAMES (SR10171): the one folder walk, the face's too (file tail)
         let (mut first, mut last) = (u64::MAX, 0u64); let mut found = 0u64; // STRIASEQFACE (SR9088): the files that match (file tail)
-        for e in entries.flatten() {
-            let Ok(name) = e.file_name().into_string() else { continue };
+        for name in names {
             let Some(n) = timeline_core::seq::number(stem, width, suffix, &name) else { continue }; (first, last) = (first.min(n), last.max(n)); found += 1; // STRIAKSEQ (SR9065): the name rule is timeline_core's, the Player's too; STRIASEQFACE (SR9088)
         }
         if first == u64::MAX {
@@ -3267,4 +3266,49 @@ pub fn played_src(c: &timeline_core::Clip) -> std::ops::Range<i64> {
 pub fn played_ns(tb: Timebase, c: &timeline_core::Clip) -> std::ops::Range<i64> {
     let s = played_src(c);
     tb.to_ns(s.start)..tb.to_ns(s.end)
+}
+// ---- STRIASEQDIRNAMES (LEDGER SR10171): the ONE folder walk the sequence import and the Seq File offer share (named tail block) ----
+// [`Sources::add_sequence`] and the face's Seq File offer (`nle_face` `seq_scan_offer`) list a folder through this ONE walk,
+// so the offer cannot name a run the import will not read by a different name filter. An unreadable folder is the
+// caller's: add_sequence refuses with the io text, the face offers nothing. Owed NLE-SEQ-DIR-NAMES-LIFT, BUILT here.
+
+/// STRIASEQDIRNAMES (SR10171): the entry names directly in `dir`, in the order `read_dir` gives them; an entry that
+/// cannot be read is skipped, a name that is not UTF-8 is skipped; `Err` when the folder cannot be read.
+pub(crate) fn dir_names(dir: &std::path::Path) -> std::io::Result<impl Iterator<Item = String>> {
+    let rd = std::fs::read_dir(dir)?;
+    Ok(rd.flatten().filter_map(|e| e.file_name().into_string().ok()))
+}
+
+#[cfg(test)]
+mod striaseqdirnames_tests {
+    use super::*;
+
+    /// The crate's own src folder (read, nothing written): the walk holds nle.rs and nle_face.rs and, as a sorted set,
+    /// equals a direct `read_dir` walk of the same folder.
+    #[test]
+    fn striaseqdirnames_lists_the_folder() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut got: Vec<String> = dir_names(&src).unwrap().collect();
+        got.sort();
+        let mut want: Vec<String> = std::fs::read_dir(&src).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+        want.sort();
+        assert_eq!(got, want);
+        assert!(got.iter().any(|n| n == "nle.rs"), "{got:?}");
+        assert!(got.iter().any(|n| n == "nle_face.rs"), "{got:?}");
+    }
+
+    /// A missing folder: the walk is `Err`, and add_sequence refuses with the io text of the same read_dir on the same
+    /// path string, as before the lift (by reading; nothing is written).
+    #[test]
+    fn striaseqdirnames_unreadable_folder() {
+        let dir = format!("{}/no-such-folder-striaseqdirnames/", env!("CARGO_MANIFEST_DIR"));
+        assert!(dir_names(std::path::Path::new(&dir)).is_err());
+        let io = std::fs::read_dir(&dir).unwrap_err().to_string();
+        let mut tl = Timeline::new(25);
+        let s = tl.add_source("SEQ", 4);
+        let mut src = Sources::new(&tl);
+        let p = format!("{dir}frame_%04d.png");
+        let e = src.add_sequence(s, &p).unwrap_err().to_string();
+        assert_eq!(e, format!("demux: image sequence {p}: {io}"));
+    }
 }
