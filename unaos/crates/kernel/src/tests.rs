@@ -7194,9 +7194,9 @@ fn textscale_selftest() {
 
 /// PREFSRELOAD's session-gen read counter: fs::users is declared only under `login`
 /// (fs/mod.rs tail); the knob-off twin reads 0 so the tenant-input row is byte-identical.
-#[cfg(feature = "login")]
+#[cfg(all(feature = "witness", feature = "login"))] // L2: `fs::users::session_gen_reads` is `witness`-gated, and the one caller (`settingsmap_switch_leg`) is too
 fn session_gen_reads_now() -> u32 { crate::fs::users::session_gen_reads() }
-#[cfg(not(feature = "login"))]
+#[cfg(all(feature = "witness", not(feature = "login")))]
 fn session_gen_reads_now() -> u32 { 0 }
 
 // ══════════════ PORTRESET (rmbp-ledger B837, BP-power-7) — `tests usbsuspend`'s reset leg — TAIL-APPENDED ══════════════
