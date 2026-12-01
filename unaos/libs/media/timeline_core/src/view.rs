@@ -322,6 +322,7 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
         }
     }
     paint_markers(&mut c, l, tl, &mut labels); // The tracks and their clips.
+    let mut lb = alloc::string::String::new(); // STRIAPERFLABELSTRINGCLIP (SR9916): one clip label buffer (file tail)
     for (row, track) in tl.tracks.iter().enumerate().skip(l.row0) { // STRIATRACKHEIGHTSCROLL (SR9356): rows above the first shown row are not painted
         let y0 = l.row_y(row);
         let y1 = y0 + l.row_h as i64; if !l.band_on(y0, y1) { continue; } // STRIAPERFCANVASFILL (SR919): an off-canvas row paints and shapes nothing
@@ -335,8 +336,10 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Audio) { paint_peaks(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, tl.tb, p); } // STRIAWAVEFORM (SR827): the clip's peaks over its body (file tail)
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Video) { paint_strip(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, p); } // STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left (file tail) // STRIAOPACITYFACE (SR898): the body at its opacity (file tail) pan_tick(&mut c, track.kind, clip, x0, x1, y0); // STRIAPANFACE (SR897): the audio clip's pan tick, nothing at centre (file tail) paint_crop_badge(&mut c, clip.crop, x0, x1, y0); // STRIACROPFACE (SR900): a cropped clip's badge (file tail); STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left; STRIATHUMBNAILSMORE (SR949): a wide body's filmstrip and tail (file tail)
             if let (Some((lx, by, lclip)), Some(text), Some(src)) = (l.label_baseline(tl, row, x0, x1, labels.as_mut().and_then(|t| t.width(LABEL_FIT_PROBE))), labels.as_mut(), tl.source(clip.src)) { // STRIATRACKHEIGHTFIT (SR9332): a label a widget rises into takes the columns it leaves; STRIATRACKHEIGHTMORE (SR9308): the label's place reads the row, dropped where a widget rises into it (file tail)
-                let label = if src.size_policy == crate::SizePolicy::Letterbox { alloc::string::String::from(clip.shown(&src.reel)) } else { alloc::format!("{} {}", clip.shown(&src.reel), src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token; STRIACLIPNAME (SR9221): a named clip shows its name in place of the reel (timeline_core lib.rs tail)
+                let mut label = core::mem::take(&mut lb); // NLESIZEPOLICYUI (SR402): the reel's policy as a token; STRIACLIPNAME (SR9221): a named clip shows its name in place of the reel (timeline_core lib.rs tail); STRIAPERFLABELSTRINGCLIP (SR9916): the label written into the one buffer by `clip_label_in` (file tail)
+                clip_label_in(&mut label, clip, src); // STRIAPERFLABELSTRINGCLIP (SR9916): the reel (or name) and a non-letterbox policy token (file tail)
                 let shown = fit_name(&**text, clip.shown(&src.reel), leave_label(off_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.off), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), (x1 - 1 - (x0 + 4)) as f32); text.text(&mut c, &shown, lx, by, lclip); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail); STRIACLIPOFFMORE (SR9219): an off clip's label says `off` (file tail); STRIACLIPNAMESET (SR9251): a named clip's label that does not fit ends in an ellipsis (file tail); STRIALABELELIDE (SR9271): every label fitted, tokens kept whole (file tail)
+                lb = shown; // STRIAPERFLABELSTRINGCLIP (SR9916): the label's String back into the buffer (file tail)
             }
             paint_gain_fades(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip); // STRIACLIPGAINFACE (SR838): the gain line and fade ramps over the body (file tail)
         }
@@ -11170,5 +11173,95 @@ mod striabinheaderhint_tests {
         let got = paint_bin(&tl(), 200, 100, Order::Rgba, Some(&mut rec as &mut dyn Text), None, Some(&BinView::default()));
         assert_eq!(got, want);
         assert_eq!(rec.0, plain.0, "the same labels as no view");
+    }
+}
+// ---- STRIAPERFLABELSTRINGCLIP (LEDGER SR9916): the clip label written into one buffer (named tail block) ----
+// `paint_in` keeps ONE String for every clip label of a paint: [`clip_label_in`] writes the label's start into it, the
+// by-value chain (`opacity_label`, `off_label`, `leave_label`, `fit_name`) runs unchanged and hands back the same String
+// in the default case, and the painter puts that String back into the buffer after the `Text` hook. The hook receives the
+// same strings as before, so every golden and the kernel band paint the same bytes (read, not run).
+
+/// STRIAPERFLABELSTRINGCLIP: `out` cleared and set to `clip`'s label start: the shown reel (or the clip's name), with
+/// ` <policy>` after it when `src`'s size policy is not [`crate::SizePolicy::Letterbox`].
+pub fn clip_label_in<'a>(out: &'a mut alloc::string::String, clip: &crate::Clip, src: &crate::Source) -> &'a str {
+    out.clear();
+    out.push_str(clip.shown(&src.reel));
+    if src.size_policy != crate::SizePolicy::Letterbox {
+        out.push(' ');
+        out.push_str(src.size_policy.name());
+    }
+    out.as_str()
+}
+
+#[cfg(test)]
+mod striaperflabelstringclip_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, ClipName, SizePolicy, Timeline};
+
+    /// Every string `paint_in` hands the hook; no width (labels are not fitted).
+    struct Rec(Vec<alloc::string::String>);
+    impl Text for Rec {
+        fn text(&mut self, _: &mut Canvas, s: &str, _: f32, _: f32, _: (i32, i32)) {
+            self.0.push(alloc::string::String::from(s));
+        }
+    }
+
+    /// V1: A[0,10)@0 letterbox, B[0,10)@10 fill, A[0,10)@20 at 40%, A[0,10)@30 off.
+    fn striaperflabelstringclip_state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.sources[1].size_policy = SizePolicy::Fill;
+        tl.add_track(Kind::Video);
+        let mut faint = Clip::new(a, 0, 10, 20);
+        faint.opacity = 40;
+        let mut off = Clip::new(a, 0, 10, 30);
+        off.off = true;
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10), faint, off];
+        EditorState::new(tl)
+    }
+
+    /// The label start is the reel, the reel and a non-letterbox policy, or the clip's name; a dirty buffer is cleared.
+    #[test]
+    fn striaperflabelstringclip_label_text() {
+        let st = striaperflabelstringclip_state();
+        let tl = &st.timeline;
+        let (a, b) = (&tl.sources[0], &tl.sources[1]);
+        let mut out = alloc::string::String::from("stale text");
+        assert_eq!(clip_label_in(&mut out, &tl.tracks[0].clips[0], a), "A");
+        assert_eq!(out, "A");
+        assert_eq!(clip_label_in(&mut out, &tl.tracks[0].clips[1], b), "B fill");
+        let named = tl.tracks[0].clips[0].with_name(ClipName::new("N").unwrap());
+        assert_eq!(clip_label_in(&mut out, &named, a), "N");
+        assert_eq!(clip_label_in(&mut out, &named, b), "N fill");
+    }
+
+    /// A buffer with room keeps its allocation, and the default chain hands the same String back.
+    #[test]
+    fn striaperflabelstringclip_buffer_kept() {
+        let st = striaperflabelstringclip_state();
+        let tl = &st.timeline;
+        let mut out = alloc::string::String::with_capacity(64);
+        let p = out.as_ptr();
+        clip_label_in(&mut out, &tl.tracks[0].clips[1], &tl.sources[1]);
+        assert_eq!(out.as_ptr(), p);
+        let back = leave_label(off_label(opacity_label(out, crate::OPAQUE), false), Some(crate::Ease::Linear));
+        assert_eq!(back.as_ptr(), p);
+        assert_eq!(back, "B fill");
+    }
+
+    /// The hook receives the strings the old chain gave, in clip order, and two paints give the same bytes.
+    #[test]
+    fn striaperflabelstringclip_paint_strings() {
+        let st = striaperflabelstringclip_state();
+        let l = Layout::of(640, 200, &st);
+        let mut rec = Rec(Vec::new());
+        let first = paint_in(&st, l, Order::Rgba, Some(&mut rec), None, None);
+        let got: Vec<&str> = rec.0.iter().map(|s| s.as_str()).filter(|s| s.starts_with('A') || s.starts_with('B')).collect();
+        assert_eq!(got, ["A", "B fill", "A 40%", "A off"]);
+        let mut again = Rec(Vec::new());
+        assert_eq!(paint_in(&st, l, Order::Rgba, Some(&mut again), None, None), first);
+        assert_eq!(again.0, rec.0);
     }
 }
