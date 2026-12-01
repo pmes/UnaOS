@@ -20068,6 +20068,8 @@ impl Face {
 // `source-select <name>: <n> clips selected` (`1 clip selected`). Refusals keep the selection: the bare word is the usage
 // line, an unknown name `source-select: no source named <name>`, a source no clip plays `source-select: <name> is unused`.
 // Not `used` / `used all`: those start from the selected clip and keep it as the primary; this starts from a name.
+// STRIASOURCESELECTBINID (SR10137): everything after the name lookup is `source_select_pick`, shared with the bin's
+// Ctrl / Cmd release, which passes its row's own SourceId (so a duplicated reel's later row selects its own clips).
 impl Face {
     /// STRIASOURCESELECT: the `source-select` word; `None` for any other word.
     fn source_select_word(&mut self, v: &str) -> Option<bool> {
@@ -20085,10 +20087,17 @@ impl Face {
             self.last_error = Some(format!("source-select: no source named {name}"));
             return Some(true);
         };
+        Some(self.source_select_pick(id, name))
+    }
+    /// STRIASOURCESELECTBINID (SR10137): THE pick by id: every clip of source `id` selected (not additive), the note
+    /// naming `name`; `source-select: <name> is unused` when no clip plays it, the selection kept. The word passes the id
+    /// `source_by_reel` found; the bin's Ctrl / Cmd release passes its row's own id.
+    fn source_select_pick(&mut self, id: timeline_core::SourceId, name: &str) -> bool {
+        let tl = &self.state.timeline;
         let first = tl.tracks.iter().enumerate().find_map(|(t, tr)| tr.clips.iter().position(|c| c.src == id).map(|i| (t, i)));
         let Some((t, i)) = first else {
             self.last_error = Some(format!("source-select: {name} is unused"));
-            return Some(true);
+            return true;
         };
         let picks = tl.uses_of(t, i, true);
         let n = picks.len();
@@ -20098,7 +20107,7 @@ impl Face {
             1 => format!("source-select {name}: 1 clip selected"),
             _ => format!("source-select {name}: {n} clips selected"),
         });
-        Some(true)
+        true
     }
 }
 
@@ -22390,14 +22399,14 @@ pub fn action_of_in<S: AsRef<str>>(keys: &[(S, &'static str)], name: &str) -> Op
 // NLE-SOURCE-SELECT-BIN (SR9510's owed "a click on a bin entry"). A plain release on a bin row inserts its reel (SR885 /
 // SR9025) and a Shift release loads it (SR9045), so the select act rides Control or Super (Mac Cmd) on the release, the
 // pair `Drag::begin_with` reads; Shift wins (Shift+Ctrl stays the load). The row (`view::bin_hit_from`, the stored
-// source order: SR9214's shown order is not threaded there) sends `source-select <reel>` through `Face::verb`, so SR9510's
-// `source_select_word` does the lookup, the select-set road, the note and the refusals. That word takes the first source
-// of a name, so a row its reel cannot name (a later duplicate, an empty or edge-spaced reel) is refused by
-// `bin_select_refusal` before the word, the selection kept. A view act: no undo step, not dirty. A live range drag is
-// dropped, not laid.
+// source order: SR9214's shown order is not threaded there) hands its own SourceId to SR9510's `source_select_pick`
+// (STRIASOURCESELECTBINID, SR10137), the pick the `source-select` word makes after its name lookup: the select-set road,
+// the note and the unused refusal. No name is looked up, so a duplicated reel's later row selects its own clips, and a
+// row with an empty or edge-spaced reel selects too, its note naming the reel as stored (`source-select : 1 clip
+// selected` for an empty one). A view act: no undo step, not dirty. A live range drag is dropped, not laid.
 impl Face {
     /// A Ctrl / Cmd release on the bin at `(x, y)`: every clip of that row's source selected through the `source-select`
-    /// word; false under the last row.
+    /// pick, by the row's id; false under the last row.
     fn bin_select(&mut self, x: f64, y: f64) -> bool {
         let Some(s) = self.split else { return false };
         let Some(b) = s.bin else { return false };
@@ -22405,18 +22414,9 @@ impl Face {
         let tl = &self.state.timeline;
         let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y) else { return false };
         let Some(src) = tl.sources.get(i) else { return false };
-        let reel = src.reel.clone();
-        if reel.is_empty() || reel.trim() != reel || tl.source_by_reel(&reel).map(|s| s.id) != Some(src.id) {
-            self.last_error = Some(bin_select_refusal(i + 1, &reel));
-            return true;
-        }
-        self.verb(&format!("source-select {reel}"))
+        let (id, reel) = (src.id, src.reel.clone());
+        self.source_select_pick(id, &reel)
     }
-}
-
-/// STRIASOURCESELECTBIN (SR9903): THE refusal for bin row `n` (from 1) whose reel the `source-select` word cannot name.
-fn bin_select_refusal(n: usize, reel: &str) -> String {
-    format!("source-select: bin row {n}: reel '{reel}' does not name this source (the word takes the first source of a name)")
 }
 // ---- STRIATRACKINFOHOVERBTN (LEDGER SR9950): the Track ? button's word reads no pointer (named tail block) ----
 // NLE-TRACK-INFO-HOVER-BUTTON: a button press is `SMessage::Input` with no Surface (bandy's `SMessage::surface` is `None`),

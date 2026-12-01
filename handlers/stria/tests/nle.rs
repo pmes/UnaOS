@@ -31239,8 +31239,8 @@ fn striakeyforhelp_key_words_read_the_help_table() {
 /// four clips (primary (0,0)) with the `source-select` note, no undo step, no dirt, the playhead, the marks and the
 /// timeline untouched; a Super (Cmd) release on row 1 selects B's two; row 2 (C) refuses `C is unused`, the set kept; a
 /// Shift+Ctrl release is still the load (the set kept, no undo step); a release under the last row is false; on a fresh
-/// face a plain release still inserts (one undo step). With two sources reeled `A` the second row refuses by the bin's
-/// text, the selection kept. Written, not run.
+/// face a plain release still inserts (one undo step). With two sources reeled `A` the second row selects its own clip
+/// (SR10137: the row's id, not its name; the bin refusal is retired). Written, not run.
 #[test]
 fn striasourceselectbin_ctrl_release_selects_the_rows_source() {
     use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
@@ -31279,9 +31279,9 @@ fn striasourceselectbin_ctrl_release_selects_the_rows_source() {
     let mut face = Face::new(EditorState::new(tl1.clone()), Sources::new(&tl1), (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
     face.state.select(0, 0).unwrap();
     assert!(up(&mut face, 1, bandy::MOD_CONTROL));
-    assert_eq!(face.last_error.take().as_deref(), Some("source-select: bin row 2: reel 'A' does not name this source (the word takes the first source of a name)"));
-    assert_eq!((face.state.selection, face.state.undo_depth(), &face.state.timeline), (Some((0, 0)), 0, &tl1), "the selection kept");
-    println!("striasourceselectbin: Ctrl row A 4 clips, Cmd row B 2, C unused, Shift+Ctrl loads, plain inserts, second A refused");
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select A: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.undo_depth(), &face.state.timeline), (Some((0, 1)), vec![(0, 1)], 0, &tl1), "SR10137: the row's own source");
+    println!("striasourceselectbin: Ctrl row A 4 clips, Cmd row B 2, C unused, Shift+Ctrl loads, plain inserts, second A selects its own clip");
 }
 // ---- STRIATITLESTYLEHOVER (LEDGER SR9910): a title clip's idle line names its style (named tail block) ----
 
@@ -34966,4 +34966,42 @@ fn striarecentmediapath_open_recent_reads_the_document() {
     assert_eq!(face.note.as_deref(), Some("open-recent: three.edl opened, 1 clip"));
     assert_eq!(face.watch_reels(), vec!["A".to_string()], "A watched at the document's file");
     println!("striarecentmediapath: open-recent 2 -> {}", face.note.as_deref().unwrap_or_default());
+}
+// ---- STRIASOURCESELECTBINID (LEDGER SR10137): each row of a duplicated reel selects its own source's clips (named tail block) ----
+
+/// Three sources A (a0), A (a1), B; V1 holds a0 @0..10, a1 @10..20, a0 @20..30, A1 holds a1 @0..10; the bin on Surface 2.
+/// Hand-worked: a Ctrl release on row 0 selects a0's clips (0,0) (0,2), primary (0,0), note `source-select A: 2 clips
+/// selected`; on row 1 a1's clips (0,1) (1,0), primary (0,1), the same note text; the typed `source-select A` still takes
+/// the first source of the name, a0; row 2 (B, no clip) refuses `source-select: B is unused`, the set kept. No undo step,
+/// not dirty, the timeline unchanged. Written, not run.
+#[test]
+fn striasourceselectbinid_each_duplicate_row_selects_its_own_clips() {
+    use stria::nle_face::{EditorState, Face, PixelOrder};
+    let up = |face: &mut Face, row: usize| {
+        let (x, y) = timeline_core::view::bin_point(row);
+        face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods: bandy::MOD_CONTROL, surface: 2 })
+    };
+    let mut tl = Timeline::new(25);
+    let a0 = tl.add_source("A", 30);
+    let a1 = tl.add_source("A", 30);
+    tl.add_source("B", 30);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a0, 0, 10, 0), Clip::new(a1, 0, 10, 10), Clip::new(a0, 10, 20, 20)];
+    tl.tracks[1].clips = vec![Clip::new(a1, 0, 10, 0)];
+    let mut face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    assert!(up(&mut face, 0));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select A: 2 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2)]), "row 0: a0");
+    assert!(up(&mut face, 1));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select A: 2 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 0)]), "row 1: a1, its own clips");
+    assert!(face.verb("source-select A"));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select A: 2 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2)]), "the word: the first source of the name");
+    assert!(up(&mut face, 2));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-select: B is unused"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 2)]), "the set kept");
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl));
+    println!("striasourceselectbinid: row 0 a0 2 clips, row 1 a1 2 clips, the word a0, B unused");
 }
