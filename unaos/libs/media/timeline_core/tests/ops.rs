@@ -12986,3 +12986,77 @@ fn striaspliterrorword_display_words() {
     assert_eq!(st.verb("split-every 0"), Some(Err(EditError::SplitEvery)));
     println!("striaspliterrorword: {count}");
 }
+// ---- STRIATRIMMARKSRATE (LEDGER SR10082): trim-marks keeps the frames that played between the marks at any rate (named tail block) ----
+
+/// V1 on source A (60) holding the one clip `c`.
+fn striatrimmarksrate_tl(c: Clip) -> (Timeline, SourceId) {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 60);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip { src: a, ..c }];
+    (tl, a)
+}
+
+/// Hand-worked (not run): a forward 2x A[0,20)@0 with marks 3..7 keeps A[6,14)@3 (it kept [3,17)@1 before SR10082); a
+/// reversed 1x A[0,10)@0 with marks 3..8 keeps A[2,7)@3 (it kept [3,10)@0); a reversed 2x A[0,20)@0 with marks 3..7
+/// keeps A[6,14)@3; a 0.5x A[0,10)@0 with marks 2..8 (on its grid) keeps A[1,4)@2. Every tick between the marks shows
+/// the same source tick before and after (`src_at`). A 0.5x mark at 3 (inside the held frame 1) is refused `OffGrid`,
+/// timeline unchanged, by `trim-marks` and `crop-marks` alike (the seat's holding choice, NLE-TRIM-MARKS-OFFGRID owed).
+#[test]
+fn striatrimmarksrate_rated_and_reversed_keep_the_marked_frames() {
+    use timeline_core::editor::EditorState;
+    let rev = |c: Clip| Clip { reverse: true, ..c };
+    let cases = [
+        (Clip::new(SourceId(0), 0, 20, 0).at_rate(0x2_0000), (3, 7), Clip::new(SourceId(0), 6, 14, 3).at_rate(0x2_0000)),
+        (rev(Clip::new(SourceId(0), 0, 10, 0)), (3, 8), rev(Clip::new(SourceId(0), 2, 7, 3))),
+        (rev(Clip::new(SourceId(0), 0, 20, 0).at_rate(0x2_0000)), (3, 7), rev(Clip::new(SourceId(0), 6, 14, 3).at_rate(0x2_0000))),
+        (Clip::new(SourceId(0), 0, 10, 0).at_rate(0x8000), (2, 8), Clip::new(SourceId(0), 1, 4, 2).at_rate(0x8000)),
+    ];
+    for (c, (m0, m1), want) in cases {
+        let (tl, a) = striatrimmarksrate_tl(c);
+        let before = tl.tracks[0].clips[0];
+        let cut = tl.set_marks((Some(m0), Some(m1))).unwrap().trim_to_marks(&[]).unwrap();
+        let after = cut.tracks[0].clips[0];
+        assert_eq!(after, Clip { src: a, ..want }, "{c:?} marks {m0}..{m1}");
+        assert_eq!((after.at, after.end()), (m0, m1), "the clip fills the marks");
+        for t in m0..m1 {
+            assert_eq!(after.src_at(t), before.src_at(t), "tick {t} shows the frame it showed before");
+        }
+    }
+    let (tl, _) = striatrimmarksrate_tl(Clip::new(SourceId(0), 0, 10, 0).at_rate(0x8000));
+    let off = tl.set_marks((Some(3), Some(9))).unwrap();
+    assert_eq!(off.trim_to_marks(&[]), Err(EditError::OffGrid), "the in mark at 3 splits the held frame 1");
+    assert_eq!(off.crop_to_marks(), Err(EditError::OffGrid), "crop-marks inherits the refusal");
+    let mut st = EditorState::new(off.clone());
+    assert_eq!(st.verb("trim-marks"), Some(Err(EditError::OffGrid)));
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &off), "a refusal changes nothing");
+    println!("striatrimmarksrate: 2x marks 3..7 -> A[6,14)@3; reversed marks 3..8 -> A[2,7)@3; 0.5x mark at 3 -> {}", EditError::OffGrid);
+}
+// ---- STRIATRACKDUPSTATE2 (LEDGER SR10079, re-cut of SR9896): the copied track unlinked, its state carried (named tail block) ----
+
+/// base() with A1 holding V1's two clips, each V1 clip linked to its A1 twin, and V1 muted, soloed, at -6 dB and locked:
+/// `dup_track(0)` carries the four flags onto the copy and clears the copy's link groups, the originals keeping theirs;
+/// `unlink_track` past the end is `NoTrack` and on an empty track returns the timeline as it was.
+#[test]
+fn striatrackdupstate_copy_unlinked_state_carried() {
+    let (mut tl, _, _) = base();
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let mut tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap().set_group(&[(0, 1), (1, 1)], 2).unwrap();
+    tl.tracks[0].muted = true;
+    tl.tracks[0].solo = true;
+    tl.tracks[0].gain_cdb = -600;
+    tl.tracks[0].locked = true;
+    let d = tl.dup_track(0).unwrap();
+    let flags = |t: &timeline_core::Track| (t.muted, t.solo, t.gain_cdb, t.locked);
+    assert_eq!(flags(&d.tracks[1]), (true, true, -600, true), "the clone carries mute, solo, gain and lock");
+    assert_eq!(d.tracks[1].clips.iter().map(|c| c.group).collect::<Vec<_>>(), vec![0, 0], "the copy joins no link group");
+    assert_eq!(d.tracks[0].clips.iter().map(|c| c.group).collect::<Vec<_>>(), vec![1, 2], "the original keeps its groups");
+    assert_eq!(d.tracks[2].clips.iter().map(|c| c.group).collect::<Vec<_>>(), vec![1, 2], "A1 keeps its groups");
+    assert_eq!(d.mates(0, 0), vec![(0, 0), (2, 0)], "the original's group is V1 and A1, not the copy");
+    assert_eq!(d.mates(1, 0), vec![(1, 0)]);
+    assert_eq!(d.tracks[1].clips.iter().map(|c| timeline_core::Clip { group: 1, ..*c }).collect::<Vec<_>>()[0], d.tracks[0].clips[0], "every other clip field carried");
+    assert_eq!(tl.unlink_track(9), Err(EditError::NoTrack));
+    let (empty, _, _) = base();
+    assert_eq!(empty.unlink_track(1).unwrap(), empty, "an empty track: nothing to clear");
+    println!("striatrackdupstate: V1 copied unlinked, mute / solo / gain / lock carried");
+}

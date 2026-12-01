@@ -21995,23 +21995,24 @@ impl Face {
 // A face's document was fixed at `Face::new` (SR884's NLE-RECENT-OPEN). `open-recent <n>` (1-based, in the order
 // `--do recent` prints Principia's `stria.recent`; entry 1 is the window's own document) opens that file IN this face: the
 // EDL read and parsed once (`edl::parse`), its reels found by THE reel walk stria-view's `load` calls too
-// ([`add_doc_reels`]: this session's reel paths by reel name, else the document's `* UNA SEQPATH`), then a FRESH face built
+// ([`add_doc_reels`]: this session's reel paths by reel name, then the document's `* UNA MEDIAPATH`, else its `* UNA SEQPATH`), then a FRESH face built
 // through `Face::new` and its own builders (`with_doc`, `with_reel_paths`, `with_audio`, `serve_threads`) takes the person's
 // session state across ([`Face::carry_session`]) and replaces this one. Everything the document owns (undo, marks, caches,
 // peaks, autosave, watch) starts as a launch on that file would. No undo step; the face is clean after.
 // Refused by name, the face untouched, in this order: no recent document; the usage (bare, not a number, out of range);
 // the document already open; unsaved changes; background work running (each of BUSY_KINDS: its result would be lost);
 // the file's read / parse error; another timebase (serve's clock is fixed at launch); a reel this session has no path for
-// and the document carries no sequence pattern for (an EDL names no movie file). What the face cannot reach is owed: the
+// and the document carries no media path nor sequence pattern for (an EDL names no movie file). What the face cannot reach is owed: the
 // window title stays the launch file's (NLE-RECENT-OPEN-TITLE); the store is not rewritten by an in-session open, so the
 // face's refolded list and Principia's row can differ until the next launch (NLE-RECENT-OPEN-REMEMBER).
 
 /// STRIARECENTOPEN (SR9816): THE reel walk (lifted from stria-view's `load`): each non-title source of `tl` added to
-/// `sources` from `paths` by reel name (a `%0Nd` path a PNG sequence, else the file's bytes), else from the document's
+/// `sources` from `paths` by reel name, then the document's `* UNA MEDIAPATH` files (nle.rs `media_doc_paths`, read against `doc`'s folder; a `paths` entry wins; a `%0Nd` path a PNG sequence, else the file's bytes), else from the document's
 /// `* UNA SEQPATH` (read against `doc`'s folder; a failure there is `Sources::seq_lost`'s named refusal, the document
 /// still loads), else refused: `no --src for reel <reel>`; a read or decode error is `<path>: <error>`. `peak`: `Some(dir)`
 /// notes each file and the per-user peak dir for the opt-in peak cache.
 pub fn add_doc_reels(sources: &mut Sources, tl: &Timeline, doc: &std::path::Path, paths: &[(String, std::path::PathBuf)], peak: Option<Option<std::path::PathBuf>>) -> Result<(), String> {
+    let paths: Vec<(String, std::path::PathBuf)> = paths.iter().cloned().chain(crate::nle::media_doc_paths(tl, doc).into_iter().map(|(r, p)| (r, p.into()))).collect(); // STRIARECENTMEDIAPATH (SR10081): the document's `* UNA MEDIAPATH` files after `paths`, so `load` and `open-recent` read them alike (nle.rs `media_doc_paths`)
     for s in tl.sources.iter().filter(|s| s.title.is_none()) {
         let Some((_, path)) = paths.iter().find(|(r, _)| *r == s.reel) else {
             if sources.add_doc_sequence(&crate::nle::seq_doc_resolve(s, doc)).is_some() {
@@ -22119,7 +22120,7 @@ impl Face {
         *self = fresh;
     }
     /// STRIARECENTOPEN (SR9816): THE person-level state a document open keeps (the surfaces, the keys, the view's tools and
-    /// toggles, the readout, the entry line's history, the picked export preset, the recent list). A NEW field that belongs
+    /// toggles, the readout, the entry line's history, the picked export preset, the recent list, the bin order's store sink, the preset table). A NEW field that belongs
     /// to the person, not the document, must be added HERE (and to `striarecentopen_carry_session_keeps_every_field`);
     /// a field left out starts fresh with the opened document.
     fn carry_session(&mut self, old: &mut Face) {
@@ -22129,6 +22130,7 @@ impl Face {
         self.keys = std::mem::take(&mut old.keys);
         self.headers = old.headers;
         self.bin_view = std::mem::take(&mut old.bin_view);
+        self.binsort_sink = old.binsort_sink.take(); // STRIARECENTCARRYSINKS (SR10080): the bin order's store sink (SR9868) follows the order it writes
         self.snap_off = old.snap_off;
         self.roll_tool = old.roll_tool;
         self.ripple_all = old.ripple_all;
@@ -22137,6 +22139,7 @@ impl Face {
         self.tc = old.tc;
         self.entry_ed = std::mem::take(&mut old.entry_ed);
         self.export_preset = old.export_preset;
+        self.presets = old.presets; // STRIARECENTCARRYSINKS (SR10080): the operator's preset table (SR9891) the carried pick may name
         self.recent = std::mem::take(&mut old.recent);
     }
 }
@@ -22151,6 +22154,10 @@ mod striarecentopen_tests {
         let (tl, src) = synth_fixture();
         let one = std::path::PathBuf::from("striarecentopen-no-such-dir/one.edl"); // never read or written: reopen is handed the timeline
         let mut f = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(&one)).with_recent(vec!["/a.edl".into(), "/b.edl".into()]);
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = kept.clone();
+        f = f.with_binsort(None, move |row: &str| sink.lock().unwrap().push(row.to_string()));
+        f = f.with_export_presets("tiny: h264 + aac:48 crf=40 scale=1/4");
         f.surface = Some(7);
         f.split = Some(Split { preview: 3, tracks: 7, preview_canvas: (320, 90), bin: None });
         f.keymap = Keymap(vec![("q".to_string(), Some("play"))]);
@@ -22182,6 +22189,12 @@ mod striarecentopen_tests {
         assert_eq!(f.recent()[0], two.to_string_lossy(), "the list refolded, the opened document first");
         assert_eq!(f.recent()[1..], ["/a.edl".to_string(), "/b.edl".to_string()]);
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "the document's state starts fresh");
+        assert!(kept.lock().unwrap().is_empty(), "the open never calls the carried sink");
+        assert!(f.verb("bin-sort name"));
+        assert_eq!(kept.lock().unwrap().clone(), ["name"], "a sort change after the open is still kept (SR9868's sink carried)");
+        assert_eq!(f.preset_table().iter().map(|p| p.name).collect::<Vec<_>>(), ["web", "archive", "proxy", "tiny"], "the operator's rows carried (SR9891)");
+        assert!(f.verb("preset tiny"));
+        assert_eq!(f.export_preset().map(|p| p.name), Some("tiny"), "THE lookup over the carried table");
     }
 }
 

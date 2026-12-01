@@ -6584,13 +6584,14 @@ impl Timeline {
 // ---- STRIATRIMMARKS (LEDGER SR9256): every picked clip trimmed to the export marks (named tail block) ----
 // NLE-TRIM-MARKS. A picked clip strictly spanning the in mark gets its in edge moved to it (`Timeline::trim_in`), one
 // strictly spanning the out mark its out edge (`Timeline::trim_out`); a clip wholly inside or wholly outside the marks is
-// untouched. The trims run on ONE working value, so any op's refusal refuses the whole edit by its own name. 1x on this
-// cut (source offset == timeline offset, as the editor's `mark-in`); owed NLE-TRIM-MARKS-RATE at the speed chain's fold.
+// untouched. The trims run on ONE working value, so any op's refusal refuses the whole edit by its own name. STRIATRIMMARKSRATE
+// (SR10082): each mark cuts through `cut_halves` (any rate, either direction; a reversed clip trims the other source edge), and a
+// mark off a rated clip's frame grid is refused `OffGrid` through `cut_clean` (a holding choice, NLE-TRIM-MARKS-OFFGRID owed).
 
 impl Timeline {
     /// The timeline with every clip of `picks` (none: every clip of every track) trimmed to the export marks.
-    /// Refused: neither mark set (`EditError::NoMarks`); no edge moved (`EditError::NoClip`); a bad pick or any trim
-    /// op's own error.
+    /// Refused: neither mark set (`EditError::NoMarks`); no edge moved (`EditError::NoClip`); a mark off a rated clip's
+    /// frame grid (`EditError::OffGrid`, SR10082); a bad pick or any trim op's own error.
     pub fn trim_to_marks(&self, picks: &[(usize, usize)]) -> Result<Timeline, EditError> {
         let (a, b) = self.marks;
         if a.is_none() && b.is_none() {
@@ -6603,12 +6604,16 @@ impl Timeline {
         for &(t, i) in picks {
             let c = *tl.tracks.get(t).ok_or(EditError::NoTrack)?.clips.get(i).ok_or(EditError::NoClip)?;
             if let Some(a) = a.filter(|&a| c.at < a && a < c.end()) {
-                tl = tl.trim_in(t, i, c.src_in + (a - c.at))?;
+                if !cut_clean(&tl.tracks[t], a) { return Err(EditError::OffGrid); } // STRIATRIMMARKSRATE (SR10082): off grid refused, a holding choice (NLE-TRIM-MARKS-OFFGRID owed)
+                let w = cut_halves(&c, a).1; // STRIATRIMMARKSRATE (SR10082): THE cut's tail from the in mark, either direction, any rate
+                tl = if c.reverse { tl.trim_out(t, i, w.src_out)? } else { tl.trim_in(t, i, w.src_in)? }; // STRIATRIMMARKSRATE (SR10082): the source edge the clip's START shows
                 moved = true;
             }
             let c = tl.tracks[t].clips[i];
             if let Some(b) = b.filter(|&b| c.at < b && b < c.end()) {
-                tl = tl.trim_out(t, i, c.src_out - (c.end() - b))?;
+                if !cut_clean(&tl.tracks[t], b) { return Err(EditError::OffGrid); } // STRIATRIMMARKSRATE (SR10082): off grid refused, a holding choice
+                let h = cut_halves(&c, b).0; // STRIATRIMMARKSRATE (SR10082): THE cut's head to the out mark
+                tl = if c.reverse { tl.trim_in(t, i, h.src_in)? } else { tl.trim_out(t, i, h.src_out)? }; // STRIATRIMMARKSRATE (SR10082): the source edge the clip's END shows
                 moved = true;
             }
         }
@@ -7547,7 +7552,7 @@ impl Timeline {
 }
 // ---- STRIATRACKDUP (LEDGER SR9320): the track copy (named tail block) ----
 // `Timeline::dup_track(i)` is ONE pure op like every edit: a clone of track `i` (its kind, clips and transitions: the
-// whole `Track` the model holds; no link exists on this cut, so none is carried) inserted at `i + 1`. The explicit audio
+// whole `Track` the model holds: mute, solo, gain and lock carried; its clips' link groups cleared by the STRIATRACKDUPSTATE2 tail, SR10079, re-cut of SR9896) inserted at `i + 1`. The explicit audio
 // crossfades are keyed by track index: every record past `i` moves up one and each record of `i` is copied to `i + 1`.
 // Refused by name: past the last track `EditError::NoTrack`; a kind already at [`TRACKS_PER_KIND`] (the EDL writer's
 // V9 / A9 limit) `EditError::TrackDup`.
@@ -7570,6 +7575,7 @@ impl Timeline {
         }
         tl.audio_xfades.extend(copies);
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
+        let tl = tl.unlink_track(track + 1)?;
         tl.validate()?;
         Ok(tl)
     }
@@ -10395,5 +10401,21 @@ impl EditError {
             EditError::SplitEvery => EditError::SplitCount,
             e => e,
         }
+    }
+}
+// ---- STRIATRACKDUPSTATE2 (LEDGER SR10079, re-cut of SR9896): the copied track unlinked (named tail block) ----
+// NLE-TRACK-DUP-STATE. `dup_track`'s clone carries the whole `Track` (mute, solo, gain, lock), and its clips their
+// `Clip::group`: left so, each copy would JOIN the original's link group (`mates` walks every track). `unlink_track` clears
+// every clip of one track to group 0 through THE group setter, [`Timeline::set_group`]; a track with no clips is returned
+// as it is (`set_group` refuses empty picks). No stored track name exists on this cut (the label is positional).
+impl Timeline {
+    /// STRIATRACKDUPSTATE: every clip of `track` unlinked (group 0); `EditError::NoTrack` past the end.
+    pub fn unlink_track(&self, track: usize) -> Result<Timeline, EditError> {
+        let n = self.tracks.get(track).ok_or(EditError::NoTrack)?.clips.len();
+        if n == 0 {
+            return Ok(self.clone());
+        }
+        let picks: Vec<(usize, usize)> = (0..n).map(|i| (track, i)).collect();
+        self.set_group(&picks, 0)
     }
 }
