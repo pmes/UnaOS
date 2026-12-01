@@ -21330,6 +21330,105 @@ hello!</pre>
         let mut e = script_inserted_stylesheet_engine(port, "<style>@import url(/imp/font.css); body { font-family: KatImp }</style>", &[]);
         assert!(stylesheet_import_wait(&mut e, 500, |_| crate::fonts::webfont::faces_json().contains("KatImp")), "the imported face registers");
     }
+
+    // ---- AETHERLOADWAITSSTYLESHEETS (LEDGER SR1250): the window's load waits for blocking stylesheets and their @imports; a link's load waits for its imports (named tail block) ----
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): `bg()` = `#t`'s computed background; the window's `load` logs `wl:` + it.
+    const LWS_HEAD: &str = "<script>window.bg = function () { return getComputedStyle(document.getElementById('t')).backgroundColor; }; addEventListener('load', function () { L('wl:' + bg()); });</script>";
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a slow stylesheet link a parse-time script inserted holds the window's `load` until it
+    /// settled: its `load` first, then the window's, styled (armed: the window's load fired first, unstyled).
+    #[test]
+    fn load_waits_stylesheets_script_link_before_load() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<script>{SIS_LINK}; document.head.appendChild(mk('/slow-red.css', 'll'))</script>");
+        let mut e = script_inserted_stylesheet_engine(port, &head, &[]);
+        assert_eq!(live_loop_log(&e), "", "nothing before the sheet settles");
+        assert_eq!(live_loop_frames(&mut e, "ll,wl:rgb(255, 0, 0)", 500), "ll,wl:rgb(255, 0, 0)");
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a parser link's `load` fires before the window's (armed: "wl:...,ll").
+    #[test]
+    fn load_waits_stylesheets_parser_link_before_window() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<link rel=\"stylesheet\" href=\"/green.css\" onload=\"L('ll')\" onerror=\"L('el')\">");
+        let mut e = parser_link_live_engine(port, &head, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "ll,wl:rgb(0, 128, 0)", 100), "ll,wl:rgb(0, 128, 0)");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), "ll,wl:rgb(0, 128, 0)", "once each");
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a link whose sheet @imports a slow sheet fires `load` only after the import applied, and
+    /// the window's `load` after it (armed: the link's load fired at its own settle, unstyled).
+    #[test]
+    fn load_waits_stylesheets_link_waits_import() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<link rel=\"stylesheet\" href=\"/green.css\" onload=\"L('ll:' + bg())\" onerror=\"L('el')\">");
+        let mut e = parser_link_live_engine(port, &head, &[("/green.css", Some("@import url(/slow-red.css);"))]);
+        let want = "ll:rgb(255, 0, 0),wl:rgb(255, 0, 0)";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+        assert_eq!(sis_hits(&hits, "/slow-red.css"), 1, "the import is asked once");
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a failed import does not fail its link: `load` (never `error`), then the window's.
+    #[test]
+    fn load_waits_stylesheets_failed_import_still_loads() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<link rel=\"stylesheet\" href=\"/green.css\" onload=\"L('ll:' + bg())\" onerror=\"L('el')\">");
+        let mut e = parser_link_live_engine(port, &head, &[("/green.css", Some("@import url(/missing.css); #t { background-color: rgb(0, 128, 0) }"))]);
+        let want = "ll:rgb(0, 128, 0),wl:rgb(0, 128, 0)";
+        assert_eq!(live_loop_frames(&mut e, want, 500), want);
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a `media=print` link in flight and a `disabled` link never hold the window's `load` (it
+    /// fires inside the load, before any tick); the print link's own `load` follows, the disabled one is never fetched.
+    #[test]
+    fn load_waits_stylesheets_print_disabled_do_not_block() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<script>{SIS_LINK}; var p = mk('/slow-red.css', 'pl'); p.setAttribute('media', 'print'); document.head.appendChild(p); var d = mk('/green.css', 'dl'); d.setAttribute('disabled', ''); document.head.appendChild(d);</script>");
+        let mut e = script_inserted_stylesheet_engine(port, &head, &[]);
+        let first = live_loop_log(&e);
+        assert!(first.starts_with("wl:") && first.matches("wl:").count() == 1 && !first.contains("pl") && !first.contains("dl"), "the window's load fired inside the load: {first}");
+        let want = format!("{first},pl");
+        assert_eq!(live_loop_frames(&mut e, &want, 500), want);
+        assert_eq!((sis_hits(&hits, "/slow-red.css"), sis_hits(&hits, "/green.css")), (1, 0));
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a page with no stylesheet fires the window's `load` inside the load, once, as on trunk.
+    #[test]
+    fn load_waits_stylesheets_no_stylesheet_unchanged() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, LWS_HEAD, &[]);
+        let first = live_loop_log(&e);
+        assert!(first.starts_with("wl:") && first.matches("wl:").count() == 1, "fired inside the load: {first}");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), first, "once");
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): the shell's parser links are taken by the load's seed even when none pairs with an
+    /// element (they stay positional), so the seed arm never holds the window's `load` past the first tick.
+    #[test]
+    fn load_waits_stylesheets_unpaired_shell_links_release() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, LWS_HEAD, &[("/green.css", Some(SIS_GREEN))]);
+        assert!(stylesheet_import_wait(&mut e, 20, |e| live_loop_log(e).starts_with("wl:")), "the window's load fired: {}", live_loop_log(&e));
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e).matches("wl:").count(), 1, "once: {}", live_loop_log(&e));
+    }
+
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): a link removed while its load is held for a slow import never fires and never holds the
+    /// window's `load`, which fires once the import settled.
+    #[test]
+    fn load_waits_stylesheets_removed_while_held() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = format!("{LWS_HEAD}<link id=\"k\" rel=\"stylesheet\" href=\"/green.css\" onload=\"L('ll')\" onerror=\"L('el')\">");
+        let mut e = parser_link_live_engine(port, &head, &[("/green.css", Some("@import url(/slow-red.css);"))]);
+        sis_eval(&mut e, "document.getElementById('k').remove()");
+        assert!(stylesheet_import_wait(&mut e, 500, |e| live_loop_log(e).starts_with("wl:")), "the window's load fired: {}", live_loop_log(&e));
+        live_loop_frames(&mut e, "-", 100);
+        let log = live_loop_log(&e);
+        assert!(!log.contains("ll") && !log.contains("el") && log.matches("wl:").count() == 1, "no link event: {log}");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
