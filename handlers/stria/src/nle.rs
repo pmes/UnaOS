@@ -2674,10 +2674,11 @@ pub fn seq_doc_rel_path(p: &str, doc: &std::path::Path) -> String {
     }
 }
 
-/// STRIASEQRELINK: `tl` with every source's `seq_path` through [`seq_doc_rel_path`] (what the face's save writes, after
+/// STRIASEQRELINK: `tl` with every source's `seq_path` (and STRIAWATCHRELINKSAVE: `media_path`) through [`seq_doc_rel_path`] (what the face's save writes, after
 /// [`Sources::seq_rated`]); lost reels too.
 pub fn seq_doc_rel(mut tl: Timeline, doc: &std::path::Path) -> Timeline {
     for s in tl.sources.iter_mut() {
+        s.media_path = s.media_path.take().map(|p| seq_doc_rel_path(&p, doc)); // STRIAWATCHRELINKSAVE (SR9931): a relinked movie reel's file by the same rule (file tail)
         if let Some(p) = s.seq_path.take() {
             s.seq_path = Some(seq_doc_rel_path(&p, doc));
         }
@@ -2947,4 +2948,19 @@ pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
         Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
         _ => String::from(p),
     }
+}
+// ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): a relinked movie reel's file read back from the document (named tail block) ----
+// The face's `relink` keeps a movie reel's new file on the document (timeline_core `Source::media_path`, `* UNA MEDIAPATH`);
+// the save writes it through STRIASEQRELINK's ONE path rule ([`seq_doc_rel`]: relative when under the document's folder,
+// else absolute) and the loaders read it back here against that folder ([`seq_doc_dir`]), stria-view's `load` as a
+// `--src` it was not given and the face's watch as a reel path.
+
+/// STRIAWATCHRELINKSAVE: each source of `tl` with a document file, as (reel, path): a relative path joined onto the
+/// document `doc`'s folder, an absolute one as written.
+pub fn media_doc_paths(tl: &Timeline, doc: &std::path::Path) -> Vec<(String, String)> {
+    tl.sources.iter().filter_map(|s| {
+        let p = s.media_path.as_deref()?;
+        let abs = if p.starts_with('/') { String::from(p) } else { format!("{}/{p}", seq_doc_dir(doc)) };
+        Some((s.reel.clone(), abs))
+    }).collect()
 }

@@ -204,6 +204,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
                     tl.add_source(w[0], d);
                 }
             }
+            mediapath_comment(l, line, &mut tl)?; // STRIAWATCHRELINKSAVE (SR9931): `* UNA MEDIAPATH` (file tail)
             title_comment(l, line, &mut tl)?; titlestyle_comment(l, line, &mut tl)?; seqrate_comment(l, line, &mut tl)?; seqholes_comment(l, line, &mut tl)?; seqpath_comment(l, line, &mut tl)?; sourcemon_comment(l, line, &mut tl)?; srcmark_comment(l, line, &mut srcmarks)?; mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") { // STRIASOURCEMARKSDOC (SR9180): `* UNA SRCMARK` (file tail); STRIASOURCEKEPT (SR9206): `* UNA SOURCEMON` (file tail)
                 sizes.push(size_comment(r, line)?);
             }
@@ -396,6 +397,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
             s.push_str(&format!("* UNA SIZE {} {}\n", src.reel, src.size_policy.name())); // NLESIZEPOLICY (SR394)
         }
         s.push_str(&title_line(src)); s.push_str(&titlestyle_line(src)); s.push_str(&seqrate_line(src)); s.push_str(&seqholes_line(src)); s.push_str(&seqpath_line(src)); // STRIATITLECLIP (SR828): a title source's `* UNA TITLE` line, right after its SOURCE (file tail); STRIAFREEZETHREE (SR9029): its `* UNA TITLESTYLE` line after it (file tail); STRIASEQRATEEDL (SR9053): a sequence reel's `* UNA SEQRATE` line after its TITLE line; STRIASEQHOLES (SR9137): a sequence reel's `* UNA SEQHOLES` line after its SEQRATE line; STRIASEQPATH (SR9144): a sequence reel's `* UNA SEQPATH` line after SEQRATE (file tail)
+        s.push_str(&mediapath_line(src)); // STRIAWATCHRELINKSAVE (SR9931): a relinked movie reel's `* UNA MEDIAPATH` line after its SEQPATH line (file tail)
     }
     s.push_str(&mark_line(tl)); s.push_str(&srcmark_lines(tl)); s.push_str(&marker_lines(tl, fps)); s.push_str(&marker_style_lines(tl, fps)); s.push_str(&export_lines(tl)); s.push_str(&sourcemon_line(tl)); s.push('\n'); s.insert_str(s.len() - 1, &tracks_line(tl)); s.insert_str(s.len() - 1, &lock_lines(tl)); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail); STRIASOURCEMARKSDOC (SR9180): then each marked reel's `* UNA SRCMARK` (file tail); STRIAEXPORTPRESET (SR9198): one `* UNA EXPORT` line per preset after the marker lines (file tail); STRIASOURCEKEPT (SR9206): then the `* UNA SOURCEMON` line (file tail); STRIATRACKLOCK (SR9200): the locked tracks' `* UNA LOCK` lines before the header's blank line (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "MUTE", |t| t.muted)); // STRIATRACKMUTESOLO (SR837): the muted tracks' `* UNA MUTE` lines, before the header's blank line (file tail)
@@ -2103,7 +2105,7 @@ fn seqpath_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlErr
     let Some(r) = l.strip_prefix("* UNA SEQPATH ") else { return Ok(()) };
     let (reel, q) = r.split_once(' ').ok_or(EdlError::Syntax { line })?;
     let (pattern, size) = seqpath_words(q.trim()).ok_or(EdlError::Syntax { line })?; // STRIASEQRELINKUNDO (SR9196): the quoted pattern and an optional `WxH` (file tail)
-    let src = tl.sources.iter_mut().find(|s| s.reel == reel).filter(|s| s.seq_path.is_none() && s.title.is_none()).ok_or(EdlError::Syntax { line })?;
+    let src = tl.sources.iter_mut().find(|s| s.reel == reel).filter(|s| s.seq_path.is_none() && s.title.is_none() && s.media_path.is_none()).ok_or(EdlError::Syntax { line })?;
     src.seq_path = Some(pattern); src.seq_size = size; // STRIASEQRELINKUNDO (SR9196): the frame size the line carries, `None` without one
     Ok(())
 }
@@ -2563,3 +2565,89 @@ fn name_line(c: &Clip) -> String {
 // transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
 
 // fold: `kind_code` is STRIAHISTORYNAMES' (SR9106, same body), kept ONCE and made pub for this block.
+// ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): the * UNA MEDIAPATH line (named tail block) ----
+// `* UNA MEDIAPATH <reel> "<path>"` is a movie reel's file after the host face's `relink` ([`crate::Source::media_path`],
+// quoted by [`quote`]), written right after that reel's SOURCE (SIZE, TITLE, SEQRATE, SEQHOLES, SEQPATH) lines and only
+// when set, so an EDL with no relinked reel writes as before; the host opens the reel from it when no `--src` names it (a
+// relative path against the EDL's folder). A build without this block skips the line as an unknown `*` comment. A reel no
+// SOURCE line above it declared, a second MEDIAPATH for one reel, a titled reel, a sequence reel (SEQPATH) or a path that
+// is not one quoted non-empty word is a syntax error.
+
+/// STRIAWATCHRELINKSAVE: a `* UNA MEDIAPATH` line applied to its (already declared) source; any other line is left alone.
+fn mediapath_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA MEDIAPATH ") else { return Ok(()) };
+    let (reel, q) = r.split_once(' ').ok_or(EdlError::Syntax { line })?;
+    let path = unquote(q.trim()).filter(|p| !p.is_empty()).ok_or(EdlError::Syntax { line })?;
+    let src = tl.sources.iter_mut().find(|s| s.reel == reel).filter(|s| s.media_path.is_none() && s.seq_path.is_none() && s.title.is_none()).ok_or(EdlError::Syntax { line })?;
+    src.media_path = Some(path);
+    Ok(())
+}
+
+/// STRIAWATCHRELINKSAVE: a source's `* UNA MEDIAPATH` line (empty when unset).
+fn mediapath_line(src: &crate::Source) -> String {
+    match &src.media_path {
+        Some(p) => format!("* UNA MEDIAPATH {} {}\n", src.reel, quote(p)),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod striawatchrelinksave_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    /// A (a movie reel) and B on V1.
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+        tl
+    }
+
+    /// No path: the text carries no MEDIAPATH line. A's path (a space and a `"` in it) writes ONE line right after A's
+    /// SOURCE line and reads back to the same timeline.
+    #[test]
+    fn striawatchrelinksave_mediapath_round_trip() {
+        let plain = tl();
+        assert!(!write(&plain, "t").unwrap().contains("MEDIAPATH"));
+        let mut moved = tl();
+        moved.sources[0].media_path = Some(String::from("/media/new dir/A \"take 2\".mp4"));
+        let text = write(&moved, "t").unwrap();
+        assert_eq!(text.matches("* UNA MEDIAPATH ").count(), 1);
+        assert!(text.contains("* UNA MEDIAPATH A \"/media/new dir/A \\\"take 2\\\".mp4\"\n"), "{text}");
+        assert_eq!(parse(&text, 25).unwrap(), moved);
+        moved.sources[1].media_path = Some(String::from("B.mov"));
+        assert_eq!(parse(&write(&moved, "t").unwrap(), 25).unwrap(), moved, "a relative path is the document's text");
+    }
+
+    /// Refused as syntax: an undeclared reel, a second line for one reel, an unquoted or empty path, a titled reel, a
+    /// sequence reel, and a SEQPATH after a MEDIAPATH.
+    #[test]
+    fn striawatchrelinksave_mediapath_refusals() {
+        let mut moved = tl();
+        moved.sources[0].media_path = Some(String::from("/m/A.mp4"));
+        let text = write(&moved, "t").unwrap();
+        let line = "* UNA MEDIAPATH A \"/m/A.mp4\"\n";
+        let n = text.lines().position(|l| l == line.trim_end()).unwrap() + 1;
+        let with = |extra: &str| text.replacen(line, &format!("{line}{extra}"), 1);
+        assert_eq!(parse(&with("* UNA MEDIAPATH A \"/m/B.mp4\"\n"), 25), Err(EdlError::Syntax { line: n + 1 }), "a second line");
+        assert_eq!(parse(&with("* UNA MEDIAPATH Z \"/m/Z.mp4\"\n"), 25), Err(EdlError::Syntax { line: n + 1 }), "no such reel");
+        assert_eq!(parse(&with("* UNA MEDIAPATH B /m/B.mp4\n"), 25), Err(EdlError::Syntax { line: n + 1 }), "unquoted");
+        assert_eq!(parse(&with("* UNA MEDIAPATH B \"\"\n"), 25), Err(EdlError::Syntax { line: n + 1 }), "empty");
+        assert_eq!(parse(&with("* UNA SEQPATH A \"/m/a_%04d.png\"\n"), 25), Err(EdlError::Syntax { line: n + 1 }), "SEQPATH on a MEDIAPATH reel");
+        let mut seq = tl();
+        seq.sources[1].seq_path = Some(String::from("/m/b_%04d.png"));
+        let st = write(&seq, "t").unwrap();
+        let sl = "* UNA SEQPATH B \"/m/b_%04d.png\"\n";
+        let sn = st.lines().position(|l| l == sl.trim_end()).unwrap() + 1;
+        assert_eq!(parse(&st.replacen(sl, &format!("{sl}* UNA MEDIAPATH B \"/m/B.mp4\"\n"), 1), 25), Err(EdlError::Syntax { line: sn + 1 }), "a sequence reel");
+        let mut titled = tl();
+        titled.sources[1].title = Some(String::from("Hello"));
+        let tt = write(&titled, "t").unwrap();
+        let tn = tt.lines().position(|l| l.starts_with("* UNA TITLE B ")).unwrap() + 1;
+        let tline = tt.lines().nth(tn - 1).unwrap();
+        assert_eq!(parse(&tt.replacen(&format!("{tline}\n"), &format!("{tline}\n* UNA MEDIAPATH B \"/m/B.mp4\"\n"), 1), 25), Err(EdlError::Syntax { line: tn + 1 }), "a titled reel");
+    }
+}

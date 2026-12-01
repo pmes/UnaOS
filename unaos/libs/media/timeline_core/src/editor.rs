@@ -6972,6 +6972,7 @@ impl EditorState {
         for s in self.timeline.sources.iter_mut() {
             if let Some(f) = from.source(s.id) {
                 s.marks = f.marks;
+                s.media_path = f.media_path.clone(); // STRIAWATCHRELINKSAVE (SR9931): a relinked reel's file is no undo step either (file tail)
             }
         }
     }
@@ -13483,5 +13484,58 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): a relinked movie reel's file on the document (named tail block) ----
+// The host face's `relink` reopens a movie reel from another file and keeps that file on the document
+// ([`crate::Source::media_path`], `edl`'s `* UNA MEDIAPATH`) through [`EditorState::keep_media_path`]: SR9180's road, no
+// commit and no undo step (the session shows the new file whatever the undo stack holds), the face reads dirty, and
+// undo / redo carry it across their snapshot swaps (`carry_source_marks`).
+
+impl EditorState {
+    /// Source `src`'s file set to `path` on the document, with no undo step. Refused by name: no such source
+    /// `EditError::NoSource`; a title or an image-sequence reel `EditError::Kind` (neither is a movie file).
+    pub fn keep_media_path(&mut self, src: crate::SourceId, path: alloc::string::String) -> Result<(), EditError> {
+        let s = self.timeline.sources.iter_mut().find(|s| s.id == src).ok_or(EditError::NoSource)?;
+        if s.title.is_some() || s.seq_path.is_some() {
+            return Err(EditError::Kind);
+        }
+        s.media_path = Some(path);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striawatchrelinksave_tests {
+    use super::*;
+    use crate::{Kind, SourceId};
+
+    /// A's file kept with no undo step; an edit, its undo and its redo keep it; a title or sequence reel and an unknown
+    /// source are refused with the timeline untouched.
+    #[test]
+    fn striawatchrelinksave_keep_media_path_no_undo_step_survives_undo() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl.sources[1].seq_path = Some(alloc::string::String::from("/m/b_%04d.png"));
+        let mut st = EditorState::new(tl);
+        st.seek(5);
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.keep_media_path(a, "/m/A2.mp4".into()), Ok(()));
+        assert_eq!(st.undo_depth(), 1, "no undo step");
+        let want = Some(alloc::string::String::from("/m/A2.mp4"));
+        assert_eq!(st.timeline.source(a).map(|s| s.media_path.clone()), Some(want.clone()));
+        assert!(st.undo());
+        assert_eq!(st.timeline.marks, (None, None), "the mark undone");
+        assert_eq!(st.timeline.source(a).map(|s| s.media_path.clone()), Some(want.clone()), "the file kept across undo");
+        assert!(st.redo());
+        assert_eq!(st.timeline.source(a).map(|s| s.media_path.clone()), Some(want), "and across redo");
+        let before = st.timeline.clone();
+        assert_eq!(st.keep_media_path(b, "/m/B.mp4".into()), Err(EditError::Kind), "a sequence reel");
+        assert_eq!(st.keep_media_path(SourceId(9), "/m/Z.mp4".into()), Err(EditError::NoSource));
+        assert_eq!(st.timeline, before);
     }
 }

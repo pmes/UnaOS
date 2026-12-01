@@ -18583,7 +18583,7 @@ fn striawatchrelink_refused_reopen_is_lost() {
 }
 
 /// `relink A <copy>` after A's file vanished reloads A from the copy through the watch's road (its note, one generation,
-/// the reel found), with no undo step and the document clean; refusals by name: usage, an unknown reel, bytes that do not
+/// the reel found), with no undo step and the document dirty with A's new file (STRIAWATCHRELINKSAVE); refusals by name: usage, an unknown reel, bytes that do not
 /// open, a duration off the open reel's.
 #[test]
 fn striawatchrelink_relink_through_the_watch_road() {
@@ -18617,8 +18617,10 @@ fn striawatchrelink_relink_through_the_watch_road() {
     assert!(face.watch_lost().is_empty(), "the relinked reel is found");
     assert_eq!(face.watch_reels(), vec!["A".to_string(), "B".to_string()]);
     assert_eq!(face.state.undo_depth(), undo, "a relink pushes no undo step");
-    assert_eq!(face.state.timeline.sources, tl.sources, "the document's sources are untouched");
-    assert!(!face.dirty());
+    let mut want = tl.sources.clone();
+    want[0].media_path = Some(copy.display().to_string());
+    assert_eq!(face.state.timeline.sources, want, "STRIAWATCHRELINKSAVE (SR9931): A's new file on the document, the rest untouched");
+    assert!(face.dirty(), "STRIAWATCHRELINKSAVE (SR9931): the relinked file rides the document");
     face.on(&striaproxythree_input("zoom-"));
     assert!(face.last_error.is_none(), "the new path is watched: nothing lost, nothing reloaded");
     let _ = std::fs::remove_dir_all(&dir);
@@ -28815,4 +28817,42 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
+}
+// ---- STRIAWATCHRELINKSAVE (LEDGER SR9931): a relinked reel's file rides the document (named tail block) ----
+
+/// A face on a document beside A and B: `relink A <moved copy under the folder>` and `relink B <copy outside it>` leave no
+/// undo step and a dirty document; `save` writes A's MEDIAPATH relative and B's absolute, reads clean, and the saved text
+/// reads back to the same files through nle.rs `media_doc_paths`. Written, not run.
+#[test]
+fn striawatchrelinksave_relink_saves_and_reopens() {
+    let (dir, pa, pb, face, tl) = striaproxyoff_face("relink-save");
+    let doc = dir.join("cut.edl");
+    let mut face = face.with_doc(Some(doc.as_path()));
+    std::fs::create_dir_all(dir.join("moved")).unwrap();
+    let a2 = dir.join("moved").join("A-moved.mp4");
+    std::fs::copy(&pa, &a2).unwrap();
+    let out = common::scratch_dir("striawatchrelinksave", "outside");
+    std::fs::create_dir_all(&out).unwrap();
+    let b2 = out.join("B-elsewhere.mp4");
+    std::fs::copy(&pb, &b2).unwrap();
+    let undo = face.state.undo_depth();
+    assert!(!face.dirty());
+    assert!(face.verb(&format!("relink A {}", a2.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.verb(&format!("relink B {}", b2.display())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.undo_depth(), undo, "a relink pushes no undo step");
+    assert!(face.dirty(), "the relinked files ride the document");
+    assert_eq!(face.state.timeline.sources[0].media_path, Some(a2.display().to_string()));
+    face.save().unwrap();
+    assert!(!face.dirty(), "saved");
+    let text = std::fs::read_to_string(&doc).unwrap();
+    assert!(text.contains("* UNA MEDIAPATH A \"moved/A-moved.mp4\"\n"), "under the folder: relative\n{text}");
+    assert!(text.contains(&format!("* UNA MEDIAPATH B \"{}\"\n", b2.display())), "outside it: absolute\n{text}");
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!(back.tracks, tl.tracks, "the cut itself unchanged");
+    assert_eq!(stria::nle::media_doc_paths(&back, &doc), vec![("A".to_string(), a2.display().to_string()), ("B".to_string(), b2.display().to_string())]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&out);
+    println!("striawatchrelinksave: A -> moved/A-moved.mp4 (relative), B -> {} (absolute), no undo step", b2.display());
 }
