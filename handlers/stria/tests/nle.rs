@@ -28895,3 +28895,54 @@ fn striakeyforhelp_key_words_read_the_help_table() {
     assert!(f.help_rows_shown().iter().any(|r| r.0 == "F6" && r.1 == help_phrase("key-for")), "the F6 row reads the phrase");
     println!("striakeyforhelp: key-for / key-of / words read the face's key table");
 }
+
+// ---- STRIASOURCESELECTBIN (LEDGER SR9903): a Ctrl / Cmd release on a bin row selects every clip of its source (named tail block) ----
+
+/// On the synthetic cut with the bin on Surface 2 (rows A, B and an added unused C): a Ctrl release on row 0 selects A's
+/// four clips (primary (0,0)) with the `source-select` note, no undo step, no dirt, the playhead, the marks and the
+/// timeline untouched; a Super (Cmd) release on row 1 selects B's two; row 2 (C) refuses `C is unused`, the set kept; a
+/// Shift+Ctrl release is still the load (the set kept, no undo step); a release under the last row is false; on a fresh
+/// face a plain release still inserts (one undo step). With two sources reeled `A` the second row refuses by the bin's
+/// text, the selection kept. Written, not run.
+#[test]
+fn striasourceselectbin_ctrl_release_selects_the_rows_source() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let up = |face: &mut Face, row: usize, mods: u8| {
+        let (x, y) = timeline_core::view::bin_point(row);
+        face.on(&bandy::SMessage::BrowserButton { down: false, x, y, mods, surface: 2 })
+    };
+    let (mut tl0, src) = synth_fixture();
+    tl0.add_source("C", 50);
+    tl0.marks = (Some(5), Some(40));
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.seek(12);
+    assert!(up(&mut face, 0, bandy::MOD_CONTROL));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select A: 4 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone(), face.state.playhead), (Some((0, 0)), vec![(0, 0), (0, 2), (1, 0), (1, 2)], 12));
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
+    assert!(up(&mut face, 1, bandy::MOD_SUPER));
+    assert_eq!((face.last_error.take(), face.note.take().as_deref()), (None, Some("source-select B: 2 clips selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]));
+    assert!(up(&mut face, 2, bandy::MOD_CONTROL));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-select: C is unused"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1), (1, 1)]), "the set kept");
+    up(&mut face, 0, bandy::MOD_SHIFT | bandy::MOD_CONTROL);
+    assert_eq!((face.note.take(), face.state.set.clone(), face.state.undo_depth()), (None, vec![(0, 1), (1, 1)], 0), "Shift wins: the load");
+    assert!(!up(&mut face, 3, bandy::MOD_CONTROL), "under the last row");
+    assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (0, false, &tl0));
+    let (tl, src) = synth_fixture();
+    let mut plain = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    assert!(up(&mut plain, 1, 0));
+    assert_eq!(plain.state.undo_depth(), 1, "a plain release still inserts");
+    let mut tl1 = Timeline::new(25);
+    let a0 = tl1.add_source("A", 30);
+    let a1 = tl1.add_source("A", 30);
+    tl1.add_track(Kind::Video);
+    tl1.tracks[0].clips = vec![Clip::new(a0, 0, 10, 0), Clip::new(a1, 0, 10, 10)];
+    let mut face = Face::new(EditorState::new(tl1.clone()), Sources::new(&tl1), (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.select(0, 0).unwrap();
+    assert!(up(&mut face, 1, bandy::MOD_CONTROL));
+    assert_eq!(face.last_error.take().as_deref(), Some("source-select: bin row 2: reel 'A' does not name this source (the word takes the first source of a name)"));
+    assert_eq!((face.state.selection, face.state.undo_depth(), &face.state.timeline), (Some((0, 0)), 0, &tl1), "the selection kept");
+    println!("striasourceselectbin: Ctrl row A 4 clips, Cmd row B 2, C unused, Shift+Ctrl loads, plain inserts, second A refused");
+}
