@@ -6087,7 +6087,7 @@ impl Timeline {
     }
 
     /// STRIACLIPSWAP: true when a transition (video track) or an audio fade (audio track) pins runs `lo..mid` / `mid..hi`.
-    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end (inner cuts ride through
+    /// STRIACLIPSWAPMORE (SR9220): run edges only: a video transition AT a run's start or end, not a from-black on the span head / to-black on its tail (SR9983) (inner cuts ride through
     /// `retarget_transitions`); on audio a fade on the edge heads `lo` / `mid` / `hi`, any fade to silence, or a DERIVED
     /// crossfade on an inner head (its video partner does not move; an explicit `audio_xfades` one rides).
     fn swap_pinned(&self, track: usize, lo: usize, mid: usize, hi: usize) -> bool {
@@ -6095,7 +6095,7 @@ impl Timeline {
         let (Some(e0), Some(e1), Some(l0), Some(l1)) = (t.clips.get(lo), t.clips.get(mid - 1), t.clips.get(mid), t.clips.get(hi - 1)) else { return false };
         let edges = [e0.at, e1.end(), l0.at, l1.end()];
         match t.kind {
-            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail)
+            Kind::Video => t.transitions.iter().any(|x| edges.contains(&x.at) && Some(x.at) != self.swap_mid_cut(track, mid) && !self.swap_outer_black(track, lo, hi, x)), // STRIACLIPSWAPKEYS (SR9246): the butted run-neighbour cut is carried, not a pin (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): a from / to-black on the outer run edges is carried, not a pin (file tail)
             Kind::Audio => {
                 [lo, mid, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some() && !(ci == mid && self.swap_mid_xfade(track, mid).is_some())) // STRIACLIPSWAPAUDIO (SR9265): an explicit record on the butted run-neighbour cut is carried, not a pin (file tail)
                     || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
@@ -6359,7 +6359,7 @@ impl Timeline {
             let d = if lo + i < mid { de } else { dl };
             tl = tl.place(track, Clip { at: c.at + d, ..*c }, Mode::Overwrite)?;
         }
-        self.swap_retarget(&mut tl, track, lo, mid, hi)?; // STRIACLIPSWAPKEYS (SR9246): the retarget, carrying the run-neighbour cut's transition (file tail)
+        self.swap_retarget_outer(&mut tl, track, lo, mid, hi)?; // STRIACLIPSWAPKEYS (SR9246): the retarget, carrying the run-neighbour cut's transition (file tail); STRIACLIPSWAPEDGEOUTER (SR9983): the outer black transitions kept on the span's edges (file tail)
         tl.validate()?;
         Ok(tl)
     }
@@ -6518,7 +6518,7 @@ impl Timeline {
 // swap (its two clips no longer butt), so it is taken out of the retarget's `before` and set on the NEW cut between the
 // two runs (the gap there is 0 and stays 0) with its kind, length, ease and ask kept. The model's handle check
 // (`validate_transitions`) runs against the new outgoing / incoming clips; a refusal is named `EditError::Swap`.
-// A transition on the outer run edges stays refused (`swap_pinned`). The cut's derived audio crossfade on another track
+// A plain transition on the outer run edges stays refused (`swap_pinned`); a from / to-black there is carried by STRIACLIPSWAPEDGEOUTER (SR9983). The cut's derived audio crossfade on another track
 // is not followed (owed NLE-CLIP-SWAP-AUDIOPAIR); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
 impl Timeline {
     /// STRIACLIPSWAPKEYS: the tick of the cut between clips `mid - 1` and `mid` of a VIDEO `track` when they butt.
@@ -8077,5 +8077,37 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIACLIPSWAPEDGEOUTER (LEDGER SR9983): a from / to-black on the outer run edges is carried (named tail block) ----
+// NLE-CLIP-SWAP-EDGE-OUTER. `swap_runs` keeps the span (the later run starts where the earlier did, the earlier ends where
+// the later did), so neither OUTER edge tick moves. A transition FROM black on the span's head (clip `lo`) or TO black on
+// its tail (clip `hi - 1`) of a video track stays on that tick with its kind, length, ease and ask kept: after the swap
+// the fade from / to black is on a different clip than before (the clip now at that edge). `retarget_transitions` would
+// follow the old clip by its source edge, so the transition is taken out of the retarget's `before` (SR9246's
+// `swap_retarget` runs on that copy) and set back on its tick; the model's handle check (`validate_transitions`: the new
+// incoming's length, the new outgoing's handle) runs on the track, a refusal named `EditError::Swap`. A plain transition on
+// an outer edge and a black one across a gap between the runs stay refused (`swap_pinned`).
+impl Timeline {
+    /// STRIACLIPSWAPEDGEOUTER: true when `x` on VIDEO `track` is a from-black on clip `lo`'s head or a to-black on clip `hi - 1`'s tail.
+    fn swap_outer_black(&self, track: usize, lo: usize, hi: usize, x: &Transition) -> bool {
+        let Some(t) = self.tracks.get(track) else { return false };
+        let (Some(h), Some(e)) = (t.clips.get(lo), hi.checked_sub(1).and_then(|i| t.clips.get(i))) else { return false };
+        t.kind == Kind::Video && ((x.from_black && x.at == h.at) || (x.to_black && x.at == e.end()))
+    }
+
+    /// STRIACLIPSWAPEDGEOUTER: `swap_runs`' retarget of `tl` from `self`, keeping the outer black transitions on their ticks (see the block).
+    fn swap_retarget_outer(&self, tl: &mut Timeline, track: usize, lo: usize, mid: usize, hi: usize) -> Result<(), EditError> {
+        let outer: Vec<Transition> = self.tracks[track].transitions.iter().filter(|x| self.swap_outer_black(track, lo, hi, x)).copied().collect();
+        if outer.is_empty() {
+            return self.swap_retarget(tl, track, lo, mid, hi);
+        }
+        let mut before = self.clone();
+        before.tracks[track].transitions.retain(|y| !outer.contains(y));
+        before.swap_retarget(tl, track, lo, mid, hi)?;
+        let tr = &mut tl.tracks[track].transitions;
+        tr.extend(outer);
+        tr.sort_by_key(|y| y.at);
+        tl.validate_transitions(&tl.tracks[track]).map_err(|_| EditError::Swap)
     }
 }
