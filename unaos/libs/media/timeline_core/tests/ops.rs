@@ -2135,12 +2135,12 @@ fn striatrackorderkeys_tl(d1: i64, d2: i64) -> Timeline {
     tl
 }
 
-/// Rule: the implied crossfade takes the FIRST video track's transition, so swapping two video tracks whose transitions on
+/// Rule: the implied crossfade takes the TOPMOST video track's transition, so swapping two video tracks whose transitions on
 /// the paired cut differ is refused by name (`EditError::Crossfade`), both ways; equal transitions swap.
 #[test]
 fn striatrackorderkeys_swap_that_retimes_a_crossfade_is_refused() {
     let tl = striatrackorderkeys_tl(2, 4);
-    assert_eq!(tl.audio_crossfade(2, 1).map(|x| x.dur), Some(2));
+    assert_eq!(tl.audio_crossfade(2, 1).map(|x| x.dur), Some(4)); // STRIAXFADEPAIRTOP (SR9977): V2 (the top) pairs, not V1
     let before = tl.clone();
     assert_eq!(tl.swap_track(1, true), Err(EditError::Crossfade));
     assert_eq!(tl.swap_track(0, false), Err(EditError::Crossfade));
@@ -5120,7 +5120,7 @@ fn striaclipswapmore_block_moves_past_neighbour() {
 }
 
 /// Butted A|B with a dissolve on their cut swap past C: the transition rides with the block (kind, dur, ease kept); a
-/// transition on the block's head or on the block-neighbour cut is still the refusal.
+/// from-black on the block's head stays on the span's head (STRIACLIPSWAPEDGEOUTER SR9983) and one on the block-neighbour cut is carried.
 #[test]
 fn striaclipswapmore_inner_transition_rides() {
     let (tl, a, b) = base();
@@ -5133,7 +5133,7 @@ fn striaclipswapmore_inner_transition_rides() {
     assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 28, ..x0 }], "the inner cut's transition rides");
     assert_eq!(s.swap_runs(0, 0, 1, 3).unwrap(), g, "and rides back");
     let head = g.add_transition_from_black(0, 0, timeline_core::TransitionKind::Dissolve, 5).unwrap();
-    assert_eq!(head.swap_runs(0, 0, 2, 3), Err(EditError::Swap), "a transition on the block's head");
+    assert_eq!(head.swap_runs(0, 0, 2, 3).map(|s| s.tracks[0].transitions.iter().map(|x| x.at).collect::<Vec<_>>()), Ok(vec![0, 28]), "STRIACLIPSWAPEDGEOUTER (SR9983): a from-black on the block's head stays on the span's head, now on C");
     let mut n = tl.clone();
     n.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
     let n = n.add_transition(0, 20, timeline_core::TransitionKind::Dissolve, 5).unwrap();
@@ -5662,7 +5662,7 @@ fn striaclipswapkeys_run_neighbour_cut_moves_to_the_new_cut() {
     println!("striaclipswapkeys: run next 20 -> 5, run prev 10 -> 15");
 }
 
-/// Refusals named `Swap`: the new outgoing has no handle (B ends at its source's end), a to-black on the outer tail,
+/// Refusals named `Swap`: the new outgoing has no handle (B ends at its source's end; a to-black on the outer tail is carried, SR9983),
 /// and a from-black on a non-butted neighbour head (a 1-tick gap: no carry path).
 #[test]
 fn striaclipswapkeys_refusals() {
@@ -5672,12 +5672,12 @@ fn striaclipswapkeys_refusals() {
     let h = g.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 5).unwrap();
     assert_eq!(h.swap_clips(0, 0), Err(EditError::Swap), "B as the outgoing has no handle past 60");
     let t = tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 5).unwrap();
-    assert_eq!(t.swap_clips(0, 0), Err(EditError::Swap), "a to-black on the outer tail");
+    assert_eq!(t.swap_clips(0, 0).map(|s| s.tracks[0].transitions[0].at), Ok(20), "STRIACLIPSWAPEDGEOUTER (SR9983): a to-black on the outer tail stays on 20, now on A");
     let mut q = tl.clone();
     q.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 11)];
     let f = q.add_transition_from_black(0, 11, timeline_core::TransitionKind::Dissolve, 5).unwrap();
     assert_eq!(f.swap_clips(0, 0), Err(EditError::Swap), "a from-black on a gapped neighbour head");
-    println!("striaclipswapkeys: handle, to-black tail, gapped from-black refused");
+    println!("striaclipswapkeys: handle, gapped from-black refused; to-black tail carried");
 }
 // ---- STRIASTATSMORE (LEDGER SR9252): THE JSON writer of the facts (named tail block) ----
 
@@ -9330,4 +9330,588 @@ fn striagradeslider_set_moves_each_by_the_delta() {
     assert_eq!((b(&st, 0), b(&st, 1), st.undo_depth()), (250, 550, 2));
     assert_eq!(st.verb("undo"), Some(Ok(())));
     assert_eq!(st.timeline, held);
+}
+
+// ---- STRIALINKRATE (LEDGER SR9866): a link mate of another rate or direction trims by the primary's timeline ticks (named tail block) ----
+
+/// SR863's linked pair with A1's first clip replaced by `mate` (V1's first clip: reel A 0..10 at 0, 1x).
+fn strialinkrate_linked(mate: Clip) -> Timeline {
+    let mut tl = striacliplink_base();
+    tl.tracks[1].clips[0] = mate;
+    tl.validate().unwrap();
+    tl.set_group(&[(0, 0), (1, 0)], 1).unwrap()
+}
+
+/// A 0.5x mate (5 source ticks over 10 timeline ticks): `trim out -2` on the 1x primary moves the mate's out by one source
+/// tick, so both ends land on tick 8; ONE undo step restores both.
+#[test]
+fn strialinkrate_half_speed_mate_keeps_the_edge() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip::new(a, 0, 5, 0).at_rate(0x8000));
+    assert_eq!(tl.tracks[1].clips[0].len(), 10);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.trim(Edge::Out, -2).unwrap();
+    assert_eq!(st.timeline, tl.trim_out(0, 0, 8).unwrap().trim_out(1, 0, 4).unwrap());
+    assert_eq!((st.timeline.tracks[0].clips[0].end(), st.timeline.tracks[1].clips[0].end()), (8, 8), "the pair's ends together");
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+}
+
+/// A step the 0.5x mate cannot lay exactly (9 ticks would need 4.5 source ticks) refuses the whole trim by name: nothing
+/// committed, the primary untouched too.
+#[test]
+fn strialinkrate_step_the_mate_cannot_land_is_refused() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip::new(a, 0, 5, 0).at_rate(0x8000));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.trim(Edge::Out, -1), Err(EditError::LinkRate));
+    assert_eq!(st.verb("{"), Some(Err(EditError::LinkRate)), "the `{` word rides the same trim");
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "nothing committed");
+    assert_eq!(EditError::LinkRate.to_string(), "a linked clip at another speed cannot move its edge by that many ticks (trim or slip by a step it can land)");
+}
+
+/// A 2x mate (20 source ticks over 10): `]` moves both starts to tick 1 (the mate's in by two source ticks, its end kept at
+/// 10); `rtrim out -2` then ends both at 8 and ripples each track's next clip to 8.
+#[test]
+fn strialinkrate_double_speed_mate_trims_and_ripples() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip::new(a, 0, 20, 0).at_rate(0x2_0000));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("]"), Some(Ok(())));
+    let m = st.timeline.tracks[1].clips[0];
+    assert_eq!((m.src_in, m.at, m.end()), (2, 1, 10), "the mate's in moved by its own two source ticks");
+    assert_eq!(st.timeline.tracks[0].clips[0].at, 1);
+    assert_eq!(st.verb("rtrim out -2"), Some(Ok(())));
+    let (v, m) = (st.timeline.tracks[0].clips[0], st.timeline.tracks[1].clips[0]);
+    assert_eq!((v.end(), m.end(), m.src_out), (8, 8, 16), "both ends at 8, the mate's out four source ticks in");
+    assert_eq!((st.timeline.tracks[0].clips[1].at, st.timeline.tracks[1].clips[1].at), (8, 8), "both tracks rippled");
+    assert_eq!(st.undo_depth(), 2, "one step per trim");
+}
+
+/// A reversed 1x mate (a behaviour change: SR910 handed it the primary's source edge): `trim out -2` moves the mate's
+/// TIMELINE out edge, which is its source in edge, so both ends land on 8.
+#[test]
+fn strialinkrate_reversed_mate_trims_its_timeline_edge() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip { reverse: true, ..Clip::new(a, 0, 10, 0) });
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.trim(Edge::Out, -2).unwrap();
+    let m = st.timeline.tracks[1].clips[0];
+    assert_eq!((m.src_in, m.src_out, m.at, m.end()), (2, 10, 0, 8), "the reversed mate's src_in moved, its start kept");
+    assert_eq!(st.timeline, tl.trim_out(0, 0, 8).unwrap().trim_in(1, 0, 2).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+}
+
+// ---- STRIALINKRATESLIP (LEDGER SR10016): a link mate of another rate or direction slips by the primary's timeline span (named tail block) ----
+
+/// A 2x mate (20 source ticks over 10): `slip 2` on the 1x primary slips the mate by four source ticks, the same two
+/// timeline ticks of picture; ONE undo step restores both (hand-worked numbers).
+#[test]
+fn strialinkrateslip_double_speed_mate_slips_the_same_span() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip::new(a, 0, 20, 0).at_rate(0x2_0000));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("slip 2"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.slip(0, 0, 2).unwrap().slip(1, 0, 4).unwrap());
+    let m = st.timeline.tracks[1].clips[0];
+    assert_eq!((m.src_in, m.src_out, m.at, m.end()), (4, 24, 0, 10), "the mate slipped by its own four source ticks");
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+}
+
+/// A 0.5x mate (5 source ticks over 10): `slip 1` would need half a source tick, refused whole by the parent's `LinkRate`
+/// (nothing committed, the primary untouched too); `slip 2` slips the mate by one (hand-worked numbers).
+#[test]
+fn strialinkrateslip_span_the_mate_cannot_land_is_refused() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip::new(a, 0, 5, 0).at_rate(0x8000));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("slip 1"), Some(Err(EditError::LinkRate)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0), "nothing committed");
+    assert_eq!(st.verb("slip 2"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.slip(0, 0, 2).unwrap().slip(1, 0, 1).unwrap());
+    assert_eq!(st.undo_depth(), 1);
+}
+
+/// A reversed 1x mate (a behaviour change: SR910 slipped it the primary's source way, so its picture moved the opposite
+/// timeline way): `slip 2` slips it by -2, so both pictures move two ticks earlier (hand-worked numbers: the primary's
+/// source 2 and the mate's source 12 both move from tick 2 to tick 0).
+#[test]
+fn strialinkrateslip_reversed_mate_slips_the_other_source_way() {
+    let a = striacliplink_base().tracks[0].clips[0].src;
+    let tl = strialinkrate_linked(Clip { reverse: true, ..Clip::new(a, 5, 15, 0) });
+    assert_eq!((tl.tracks[0].clips[0].src_at(2), tl.tracks[1].clips[0].src_at(2)), (2, 12));
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("slip 2"), Some(Ok(())));
+    assert_eq!(st.timeline, tl.slip(0, 0, 2).unwrap().slip(1, 0, -2).unwrap());
+    assert_eq!((st.timeline.tracks[0].clips[0].src_at(0), st.timeline.tracks[1].clips[0].src_at(0)), (2, 12), "both pictures moved together");
+    assert_eq!(st.undo_depth(), 1);
+}
+
+// ---- STRIASPEEDRIPPLELINKED (LEDGER SR9975): rspeed carries the link mates (named tail block) ----
+
+/// STRIASPEEDRIPPLELINKED: on `striacliplink_linked` (V1 A 0..10 @0 + B @10, A1 A 0..10 @0 + B @10, the first clips
+/// group 1) `rspeed 0.5` re-rates and ripples BOTH tracks in ONE undo step; on the unlinked base A1 stays; a mate already
+/// at 2x would change length by another amount and refuses the whole word (`SpeedLink`), nothing committed.
+#[test]
+fn striaspeedripplelinked_rspeed_carries_the_mate() {
+    let ln = striacliplink_linked();
+    let (a, b) = (ln.tracks[0].clips[0].src, ln.tracks[0].clips[1].src);
+    let mut st = EditorState::new(ln.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("rspeed 0.5"), Some(Ok(())));
+    let want = vec![Clip { group: 1, ..Clip::new(a, 0, 10, 0).at_rate(0x8000) }, Clip::new(b, 20, 30, 20)];
+    assert_eq!(st.timeline.tracks[0].clips, want, "V1 re-rated and rippled");
+    assert_eq!(st.timeline.tracks[1].clips, want, "A1, the link mate, re-rated and rippled the same");
+    assert_eq!(st.undo_depth(), 1, "one undo step");
+    assert!(st.undo());
+    assert_eq!(st.timeline, ln, "undo restores both tracks");
+    let base = striacliplink_base();
+    let mut st = EditorState::new(base.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("rspeed 0.5"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[1], base.tracks[1], "no link mate: A1 stays");
+    let mut odd = ln.clone();
+    odd.tracks[1].clips[0] = odd.tracks[1].clips[0].at_rate(0x2_0000);
+    let mut st = EditorState::new(odd.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("rspeed 0.5"), Some(Err(EditError::SpeedLink)));
+    assert_eq!((&st.timeline, st.undo_depth()), (&odd, 0), "a refusal commits nothing");
+    assert_eq!(EditError::SpeedLink.to_string(), "a link mate would change length by another amount at that speed");
+    println!("striaspeedripplelinked: rspeed 0.5 moves V1 and A1 B to 20; a 2x mate -> {}", EditError::SpeedLink);
+}
+// ---- STRIASPEEDLINKED (LEDGER SR9997): plain speed carries the link mates (named tail block) ----
+
+/// STRIASPEEDLINKED: on `striacliplink_linked` (V1 and A1 each A 0..10 @0 + B @10, the first clips group 1) `set_speed`
+/// 2x re-rates BOTH first clips (0..5, hand-worked) with no ripple, B staying @10 on both, in ONE undo step; on the
+/// unlinked base A1 stays; 0.5x runs the primary into B (`Overlap`); a mate already at 2x would change length by 0, not
+/// the primary's -5 (hand-worked), and refuses the whole word (`SpeedLink`), nothing committed.
+#[test]
+fn striaspeedlinked_speed_carries_the_mate() {
+    let ln = striacliplink_linked();
+    let a = ln.tracks[0].clips[0].src;
+    let mut st = EditorState::new(ln.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set_speed(0x2_0000), Ok(()));
+    let want = Clip { group: 1, ..Clip::new(a, 0, 10, 0).at_rate(0x2_0000) };
+    for k in 0..2 {
+        assert_eq!(st.timeline.tracks[k].clips[0], want, "track {k}: the first clip re-rated");
+        assert_eq!((st.timeline.tracks[k].clips[0].at, st.timeline.tracks[k].clips[0].end()), (0, 5), "track {k}");
+        assert_eq!(st.timeline.tracks[k].clips[1], ln.tracks[k].clips[1], "track {k}: no ripple, B stays");
+    }
+    assert_eq!(st.undo_depth(), 1, "one undo step");
+    assert!(st.undo());
+    assert_eq!(st.timeline, ln, "undo restores both tracks");
+    assert_eq!(st.set_speed(0x8000), Err(EditError::Overlap), "0.5x runs A into B at 10");
+    assert_eq!((&st.timeline, st.undo_depth()), (&ln, 0), "a refusal commits nothing");
+    let base = striacliplink_base();
+    let mut st = EditorState::new(base.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set_speed(0x2_0000), Ok(()));
+    assert_eq!(st.timeline.tracks[1], base.tracks[1], "no link mate: A1 stays");
+    let mut odd = ln.clone();
+    odd.tracks[1].clips[0] = odd.tracks[1].clips[0].at_rate(0x2_0000);
+    let mut st = EditorState::new(odd.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set_speed(0x2_0000), Err(EditError::SpeedLink));
+    assert_eq!((&st.timeline, st.undo_depth()), (&odd, 0), "a refusal commits nothing");
+    println!("striaspeedlinked: speed 2x re-rates V1 and A1 to 0..5, B stays @10; a 2x mate -> {}", EditError::SpeedLink);
+}
+
+// ---- STRIACLIPSWAPEDGEOUTER (LEDGER SR9983): a from / to-black on the outer run edges is carried (named tail block) ----
+
+/// base() (A[0,10)@0 | B[20,30)@10) with an eased from-black 5 on A's head: the swap leaves it on tick 0, now on B, with
+/// its kind, length and ease; swapping back is the original.
+#[test]
+fn striaclipswapedgeouter_from_black_head_stays_on_the_span_head() {
+    let (tl, a, b) = base();
+    let mut g = tl.add_transition_from_black(0, 0, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    g.tracks[0].transitions[0].ease = timeline_core::Ease::In;
+    g.validate().unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let s = g.swap_clips(0, 0).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 30, 0), Clip::new(a, 0, 10, 10)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 0, ..x0 }], "the fade from black is on B now");
+    assert_eq!(s.swap_clips(0, 0).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapedgeouter: from-black 5 (ease in) kept at 0 on B");
+}
+
+/// base() with a to-black 5 on B's tail at 20: the swap leaves it on tick 20, now on A (handle 90); swapping back is the
+/// original (B's handle 30).
+#[test]
+fn striaclipswapedgeouter_to_black_tail_stays_on_the_span_tail() {
+    let (tl, a, b) = base();
+    let g = tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let s = g.swap_clips(0, 0).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 30, 0), Clip::new(a, 0, 10, 10)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 20, ..x0 }], "the fade to black is on A now");
+    assert_eq!(s.swap_clips(0, 0).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapedgeouter: to-black 5 kept at 20 on A");
+}
+
+/// Refusals named `Swap`: the new head clip is shorter than the from-black, the new tail clip has no handle for the
+/// to-black, a PLAIN dissolve on the outer tail butted to a clip outside the runs, and a to-black on the earlier run's
+/// tail across a gap between the runs (owed NLE-CLIP-SWAP-EDGE-PLAIN / NLE-CLIP-SWAP-EDGE-GAP).
+#[test]
+fn striaclipswapedgeouter_refusals() {
+    use timeline_core::TransitionKind::Dissolve;
+    let (tl, a, b) = base();
+    let mut s = tl.clone();
+    s.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 40, 45, 10)];
+    let s = s.add_transition_from_black(0, 0, Dissolve, 8).unwrap();
+    assert_eq!(s.swap_clips(0, 0), Err(EditError::Swap), "the 5-tick clip cannot take a from-black of 8");
+    let mut h = tl.clone();
+    h.tracks[0].clips = vec![Clip::new(b, 50, 60, 0), Clip::new(a, 0, 10, 10)];
+    let h = h.add_transition_to_black(0, 20, Dissolve, 5).unwrap();
+    assert_eq!(h.swap_clips(0, 0), Err(EditError::Swap), "B as the new tail has no handle past 60");
+    let mut p = tl.clone();
+    p.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
+    let p = p.add_transition(0, 20, Dissolve, 2).unwrap();
+    assert_eq!(p.swap_clips(0, 0), Err(EditError::Swap), "a plain dissolve on the outer tail");
+    let mut q = tl.clone();
+    q.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 12)];
+    let q = q.add_transition_to_black(0, 10, Dissolve, 2).unwrap();
+    assert_eq!(q.swap_clips(0, 0), Err(EditError::Swap), "a to-black across the gap between the runs");
+    println!("striaclipswapedgeouter: short head, no handle, plain outer, gapped to-black refused");
+}
+
+/// A1 mirrors V1 (A[0,10)@0 | B[20,30)@10) under a from-black 5 on V1's head, so A1's A fades in from silence: the bare
+/// audio swap stays pinned; the sync swap carries the from-black onto V1's B and A1's fade from silence follows onto B.
+#[test]
+fn striaclipswapedgeouter_sync_audio_fade_follows() {
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (mut tl, a, b) = base();
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition_from_black(0, 0, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let fade = Some(Crossfade { at: 0, dur: 5, curve: Curve::Linear, partner: Partner::Silence });
+    assert_eq!(g.crossfade_at(1, 0), fade);
+    assert_eq!(g.swap_clips(1, 0), Err(EditError::Swap), "the bare audio swap: the fade from silence pins");
+    let s = g.swap_runs_sync(0, 0, 1, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 30, 0), Clip::new(a, 0, 10, 10)]);
+    assert_eq!(s.tracks[1].clips, s.tracks[0].clips, "A1 swapped with V1");
+    assert_eq!(s.tracks[0].transitions[0].at, 0);
+    assert_eq!(s.crossfade_at(1, 0), fade, "the fade from silence is on A1's B now");
+    println!("striaclipswapedgeouter: sync carries from-black and its audio fade onto B");
+}
+
+/// `swap-next` over the from-black is ONE undo step; `undo` gives the original back.
+#[test]
+fn striaclipswapedgeouter_word_one_undo_step() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let g = tl.add_transition_from_black(0, 0, timeline_core::TransitionKind::Dissolve, 5).unwrap();
+    let mut st = EditorState::new(g.clone());
+    st.select(0, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("swap-next"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.timeline, g.swap_clips(0, 0).unwrap());
+    assert!(st.undo());
+    assert_eq!(st.timeline, g);
+    println!("striaclipswapedgeouter: swap-next over a from-black, one undo step");
+}
+
+// ---- STRIAXFADEPAIRTOP (LEDGER SR9977): the implied fade pairs with the topmost video track (named tail block) ----
+
+/// Rule: V1 (dissolve 2) and V2 (dissolve 4) both pair A1's cut at 10; the implied crossfade takes V2's, the top one
+/// `schedule::top` shows; with V2's dissolve gone, V1's pairs.
+#[test]
+fn striaxfadepairtop_crossfade_takes_the_top_video_track() {
+    let tl = striatrackorderkeys_tl(2, 4);
+    assert_eq!(tl.audio_crossfade(2, 1).map(|x| x.dur), Some(4));
+    let x = tl.crossfade_at(2, 1).expect("an implied crossfade");
+    assert_eq!((x.at, x.dur, x.curve, x.partner), (10, 4, timeline_core::Curve::Linear, timeline_core::Partner::Clip));
+    let low = tl.remove_transition(1, 10).unwrap();
+    assert_eq!(low.audio_crossfade(2, 1).map(|x| x.dur), Some(2));
+    assert_eq!(low.crossfade_at(2, 1).map(|x| x.dur), Some(2));
+}
+
+/// Rule: V1, V2, A1 each A[0, 10)@0; V1 fades from / to black over 2, V2 over 4: the audio's fade from and to silence
+/// take V2's (the top) length.
+#[test]
+fn striaxfadepairtop_black_fades_take_the_top_video_track() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    for kind in [Kind::Video, Kind::Video, Kind::Audio] {
+        let t = tl.add_track(kind);
+        tl.tracks[t].clips = vec![Clip::new(a, 0, 10, 0)];
+    }
+    let dissolve = timeline_core::TransitionKind::Dissolve;
+    for (v, d) in [(0, 2), (1, 4)] {
+        tl = tl.add_transition_from_black(v, 0, dissolve, d).unwrap();
+        tl = tl.add_transition_to_black(v, 10, dissolve, d).unwrap();
+    }
+    let x = tl.crossfade_at(2, 0).expect("a fade from silence");
+    assert_eq!((x.at, x.dur, x.partner), (0, 4, timeline_core::Partner::Silence));
+    let y = tl.fade_to_silence(2, 0).expect("a fade to silence");
+    assert_eq!((y.at, y.dur, y.partner), (10, 4, timeline_core::Partner::Silence));
+}
+
+// ---- STRIAOPACITYRATEFOLD (LEDGER SR9972): the opacity points' clock at the clip's rate and direction (named tail block) ----
+
+/// B = source 1's 0..10 at tick 10 with points (0, 0 %) and (9, 90 %), at `rate_q16`, reversed when `rev`, on V1 alone.
+fn striaopacityratefold_b(rate_q16: u32, rev: bool) -> Timeline {
+    use timeline_core::OpacityKeys;
+    let (mut tl, _, b) = base();
+    let k = OpacityKeys::NONE.with(0, 0).unwrap().with(9, 90).unwrap();
+    tl.tracks[0].clips = vec![Clip::new(b, 0, 10, 10).with_opacity_keys(k).at_rate(rate_q16).reversed(rev)];
+    tl.validate().unwrap();
+    tl
+}
+
+/// The hand-worked numbers of SR9175's row: `key_tick` is `src_at`, `key_at` the first tick that shows a source tick, at
+/// 2x, 0.5x, reversed 1x and reversed 2x; a point set at the playhead is stored on the source tick shown there and paints
+/// at `key_at` of it (written, not run).
+#[test]
+fn striaopacityratefold_key_pair_rated_and_reversed() {
+    let tl = striaopacityratefold_b(0x2_0000, false);
+    let c = tl.tracks[0].clips[0];
+    assert_eq!((c.at, c.end()), (10, 15), "2x: five ticks");
+    assert_eq!((c.key_at(3), c.key_tick(12), c.key_at(4), c.opacity_at(12)), (12, 4, 12, 40), "2x");
+    let c = tl.set_opacity_key(&[(0, 0)], 13, Some(50)).unwrap().tracks[0].clips[0];
+    assert!(c.opacity_keys.iter().any(|p| p == (6, 50)), "2x: playhead 13 shows source 6");
+    assert_eq!(c.key_at(6), 13, "2x: the point paints under the playhead");
+
+    let tl = striaopacityratefold_b(0x8000, false);
+    let c = tl.set_opacity_key(&[(0, 0)], 17, Some(50)).unwrap().tracks[0].clips[0];
+    assert!(c.opacity_keys.iter().any(|p| p == (3, 50)), "0.5x: playhead 17 shows source 3");
+    assert_eq!((c.key_at(3), c.opacity_at(16)), (16, c.opacity_at(17)), "0.5x: the first tick that shows source 3");
+
+    let tl = striaopacityratefold_b(0x1_0000, true);
+    let c = tl.tracks[0].clips[0];
+    for t in c.at..c.end() {
+        assert_eq!(c.key_tick(t), 19 - t, "reversed 1x: tick {t}");
+    }
+    let c = tl.set_opacity_key(&[(0, 0)], 12, None).unwrap().tracks[0].clips[0];
+    assert!(c.opacity_keys.iter().any(|p| p == (7, 70)), "reversed 1x: playhead 12 shows source 7 at 70 %");
+    assert_eq!((c.key_at(7), c.opacity_at(12)), (12, 70), "reversed 1x");
+
+    let tl = striaopacityratefold_b(0x2_0000, true);
+    let c = tl.tracks[0].clips[0];
+    assert_eq!((c.key_at(4), c.src_at(13), c.src_at(12)), (13, 3, 5), "reversed 2x: the first tick at or below source 4");
+
+    for (rate, rev) in [(0x2_0000, false), (0x8000, false), (0x1_0000, true), (0x2_0000, true), (0x4_0000, false)] {
+        let c = striaopacityratefold_b(rate, rev).tracks[0].clips[0];
+        for t in c.at..c.end() {
+            let back = c.key_at(c.key_tick(t));
+            assert!(back <= t && c.key_tick(back) == c.key_tick(t), "rate {rate:#x} rev {rev}: tick {t} -> {back}");
+        }
+    }
+    println!("striaopacityratefold: key_tick / key_at follow the rate and the direction (hand-worked numbers)");
+}
+
+/// At 1x forward the pair stays the identity shift (V1's B[20,30)@10, SR9175's own numbers; written, not run).
+#[test]
+fn striaopacityratefold_one_x_unchanged() {
+    let (tl, _, _) = base();
+    let c = tl.tracks[0].clips[1];
+    for t in c.at..c.end() {
+        assert_eq!((c.key_tick(t), c.key_at(c.src_in + (t - c.at))), (c.src_in + (t - c.at), t), "tick {t}");
+    }
+}
+// ---- STRIAGAINENVRATE (LEDGER SR10009): the `env` words at the source tick played (named tail block) ----
+
+/// Hand-worked: an audio clip on source 1's 0..10 at tick 10. At 2x, `env -6` at playhead 13 stores the point on source 6
+/// (the tick plays 6); reversed 1x, at playhead 12 on source 7. `key_at` of each point is the playhead (written, not run).
+#[test]
+fn striagainenvrate_env_word_at_the_source_tick_played() {
+    use timeline_core::editor::EditorState;
+    for (rate, rev, ph, s) in [(0x2_0000u32, false, 13i64, 6i64), (0x1_0000, true, 12, 7)] {
+        let (mut tl, _, b) = base();
+        tl.tracks[1].clips = vec![Clip::new(b, 0, 10, 10).at_rate(rate).reversed(rev)];
+        tl.validate().unwrap();
+        let mut st = EditorState::new(tl);
+        st.select(1, 0).unwrap();
+        st.seek(ph);
+        assert_eq!(st.verb("env -6"), Some(Ok(())), "rate {rate:#x} reversed {rev}");
+        let c = st.selected().unwrap();
+        assert_eq!((c.gain_env.points(), st.undo_depth()), (&[(s, -600)][..], 1), "rate {rate:#x} reversed {rev}");
+        assert_eq!(c.key_at(s), ph, "the point sits under the playhead");
+    }
+}
+// ---- STRIAXKEYSRATE (LEDGER SR10018): the placement points' clock at the clip's rate and direction (named tail block) ----
+
+/// B = source 1's 0..20 at tick 10 with placement points (0, the whole frame) and (10, `Xform::PIP`), at `rate_q16`,
+/// reversed when `rev`, on V1 alone.
+fn striaxkeysrate_b(rate_q16: u32, rev: bool) -> Timeline {
+    use timeline_core::{XKeys, Xform};
+    let (mut tl, _, b) = base();
+    let mut c = Clip::new(b, 0, 20, 10).at_rate(rate_q16).reversed(rev);
+    c.xkeys = XKeys::NONE.with(0, Xform::NONE).unwrap().with(10, Xform::PIP).unwrap();
+    tl.tracks[0].clips = vec![c];
+    tl.validate().unwrap();
+    tl
+}
+
+/// 2x: tick 15 shows source 10, so the picture sits on the source-10 point; the source-10 mark paints at 15 (before:
+/// drawn halfway, x 362 y 362 scale 625, and the mark at 20, past the clip). Hand-worked; written, not run.
+#[test]
+fn striaxkeysrate_rated_shows_and_marks() {
+    use timeline_core::Xform;
+    let tl = striaxkeysrate_b(0x2_0000, false);
+    let c = tl.tracks[0].clips[0];
+    assert_eq!((c.at, c.end()), (10, 20), "2x: ten ticks");
+    assert_eq!(c.xform_at(15), Xform::PIP, "2x: tick 15 shows source 10");
+    assert_eq!(c.xform_at(12), Xform { x: 290, y: 290, s: 700 }, "2x: tick 12 shows source 4");
+    assert_eq!(c.xform_at(19), Xform::PIP, "2x: the last tick shows source 18, past the last point");
+    assert_eq!(c.point_ticks().collect::<Vec<_>>(), vec![10, 15], "2x: both points marked");
+    assert_eq!(tl.xform_at(0, 15), Xform::PIP, "the one lookup the render and the Player read");
+    println!("striaxkeysrate: 2x placement on the frame shown (hand-worked)");
+}
+
+/// Reversed 1x: tick 10 shows source 19 (held at PIP) and tick 29 shows source 0 (the whole frame); the marks paint at
+/// 29 and 19, descending (before: the move ran against the footage, marks at 10 and 20). Hand-worked; written, not run.
+#[test]
+fn striaxkeysrate_reversed_shows_and_marks() {
+    use timeline_core::Xform;
+    let tl = striaxkeysrate_b(0x1_0000, true);
+    let c = tl.tracks[0].clips[0];
+    assert_eq!((c.at, c.end()), (10, 30));
+    assert_eq!((c.xform_at(10), c.xform_at(29)), (Xform::PIP, Xform::NONE), "reversed: the move follows the footage");
+    assert_eq!(c.point_ticks().collect::<Vec<_>>(), vec![29, 19], "reversed: the points' order, descending ticks");
+    assert_eq!(c.xform_at(19), Xform::PIP, "reversed: tick 19 shows source 10");
+    println!("striaxkeysrate: reversed placement on the frame shown (hand-worked)");
+}
+
+/// The `pip` words set, remove and seek through the same pair: a point set at the playhead is stored on the source tick
+/// shown there and marks under the playhead. Hand-worked; written, not run.
+#[test]
+fn striaxkeysrate_words() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::Xform;
+    let mut st = EditorState::new(striaxkeysrate_b(0x2_0000, false));
+    st.select(0, 0).unwrap();
+    st.seek(13);
+    assert_eq!(st.verb("pip key"), Some(Ok(())));
+    let c = st.selected().unwrap();
+    assert_eq!(c.xkeys.get(6), Some(Xform { x: 435, y: 435, s: 550 }), "2x: playhead 13 shows source 6");
+    assert_eq!(c.key_at(6), 13, "2x: the mark under the playhead");
+    assert_eq!(st.verb("pip unkey"), Some(Ok(())));
+    assert_eq!(st.selected().map(|c| (c.xkeys.len(), c.xkeys.get(6))), Some((2, None)), "2x: unkey removes the shown point");
+    st.seek(10);
+    assert_eq!(st.verb("pip next"), Some(Ok(())));
+    assert_eq!(st.playhead, 15, "2x: the source-10 point's tick");
+
+    let mut st = EditorState::new(striaxkeysrate_b(0x1_0000, true));
+    st.select(0, 0).unwrap();
+    st.seek(12);
+    assert_eq!(st.verb("pip key"), Some(Ok(())));
+    assert_eq!(st.selected().and_then(|c| c.xkeys.get(17)), Some(Xform::PIP), "reversed: playhead 12 shows source 17");
+    st.seek(29);
+    assert_eq!(st.verb("pip prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 19, "reversed: the source-10 point's tick");
+    println!("striaxkeysrate: pip key / unkey / next / prev on the shown source tick (hand-worked)");
+}
+
+/// At 1x forward the placement lookup and the point ticks are the old identity shift (V1's B[20,30)@10, SR9069's
+/// points 22, 27, 35; written, not run).
+#[test]
+fn striaxkeysrate_one_x_unchanged() {
+    use timeline_core::{XKeys, Xform};
+    let (tl, _, _) = base();
+    let k = XKeys::NONE.with(22, Xform::PIP).unwrap().with(27, Xform::NONE).unwrap().with(35, Xform::PIP).unwrap();
+    let c = tl.set_xkeys(0, 1, k).unwrap().tracks[0].clips[1];
+    for s in [22, 27, 35] {
+        assert_eq!(c.point_tick(s), c.at + (s - c.src_in), "source {s}");
+    }
+    for t in c.at..c.end() {
+        assert_eq!(c.xform_at(t), k.at(c.src_tick(t)).unwrap(), "tick {t}");
+    }
+    assert_eq!(c.point_ticks().collect::<Vec<_>>(), vec![12, 17]);
+}
+
+// ---- STRIATOPTAILREVERSE (LEDGER SR10010): top / tail / extend move the timeline edge they name on a reversed clip (named tail block) ----
+
+/// The STRIATOPTAIL fixture with clip `idx` of V1 reversed (and played at `rate_q16`).
+fn striatoptailreverse_state(idx: usize, rate_q16: u32) -> timeline_core::editor::EditorState {
+    let mut st = striatoptail_state(false);
+    let c = st.timeline.tracks[0].clips[idx];
+    st.timeline.tracks[0].clips[idx] = c.at_rate(rate_q16).reversed(true);
+    timeline_core::editor::EditorState::new(st.timeline)
+}
+
+/// Reversed B[0,10)@10 selected, playhead 13 (shows 6): `top` keeps the part AFTER the playhead (`trim_out` at 7: B[0,7)@13,
+/// still 6 at 13), `tail` the part before (`trim_in` at 7: B[7,10)@10), the ripples close the gap; one undo step each.
+#[test]
+fn striatoptailreverse_top_tail() {
+    let tl0 = striatoptailreverse_state(1, 0x1_0000).timeline;
+    assert_eq!(tl0.tracks[0].clips[1].src_at(13), 6);
+    let want = [
+        ("top", tl0.trim_out(0, 1, 7).unwrap()),
+        ("tail", tl0.trim_in(0, 1, 7).unwrap()),
+        ("top-ripple", tl0.ripple_trim_out(0, 1, 7).unwrap()),
+        ("tail-ripple", tl0.ripple_trim_in(0, 1, 7).unwrap()),
+    ];
+    for (w, tl) in want {
+        let mut st = striatoptailreverse_state(1, 0x1_0000);
+        st.select(0, 1).unwrap();
+        st.seek(13);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, tl, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, 13, Some((0, 1))), "{w}");
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "{w}: one undo step");
+    }
+    let c = |w: &str, i: usize| {
+        let mut st = striatoptailreverse_state(1, 0x1_0000);
+        st.select(0, 1).unwrap();
+        st.seek(13);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        st.timeline.tracks[0].clips[i]
+    };
+    assert_eq!((c("top", 1).src_in, c("top", 1).src_out, c("top", 1).at, c("top", 1).src_at(13)), (0, 7, 13, 6));
+    assert_eq!((c("tail", 1).src_in, c("tail", 1).src_out, c("tail", 1).at, c("tail", 1).end()), (7, 10, 10, 13));
+    assert_eq!((c("top-ripple", 1).at, c("top-ripple", 1).src_at(10), c("top-ripple", 2).at), (10, 6, 22));
+    assert_eq!((c("tail-ripple", 1).end(), c("tail-ripple", 2).at), (13, 18));
+    println!("striatoptailreverse: reversed B at 13 -> top B[0,7)@13, tail B[7,10)@10, top-ripple A2@22, tail-ripple A2@18");
+}
+
+/// Reversed A[23,33)@25 selected: `extend-in` at 22 is `trim_out` at 36 (A[23,36)@22, 35 at 22; before: refused), and
+/// `extend-out` at 40 is `trim_in` at 18 (A[18,33)@25, 18 at 39, the old ticks keep their frames).
+#[test]
+fn striatoptailreverse_extend() {
+    let tl0 = striatoptailreverse_state(2, 0x1_0000).timeline;
+    for (w, ph, want) in [("extend-in", 22, tl0.trim_out(0, 2, 36).unwrap()), ("extend-out", 40, tl0.trim_in(0, 2, 18).unwrap())] {
+        let mut st = striatoptailreverse_state(2, 0x1_0000);
+        st.select(0, 2).unwrap();
+        st.seek(ph);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+        assert_eq!((st.undo_depth(), st.playhead, st.selection), (1, ph, Some((0, 2))), "{w}");
+    }
+    let a = tl0.trim_out(0, 2, 36).unwrap().tracks[0].clips[2];
+    assert_eq!((a.at, a.end(), a.src_at(22), a.src_at(25)), (22, 35, 35, 32));
+    let b = tl0.trim_in(0, 2, 18).unwrap().tracks[0].clips[2];
+    assert_eq!((b.at, b.end(), b.src_at(34), b.src_at(39)), (25, 40, 23, 18));
+    println!("striatoptailreverse: reversed A2 -> extend-in at 22 A[23,36)@22, extend-out at 40 A[18,33)@25");
+}
+
+/// Reversed B at 2x (B[0,10)@10 spans 10..15), playhead 12 (shows 5): `top` is `trim_out` at 6 (starts at 12, still 5 there),
+/// `tail` is `trim_in` at 6 (10..12, 11 still shows 7).
+#[test]
+fn striatoptailreverse_rated() {
+    let tl0 = striatoptailreverse_state(1, 0x2_0000).timeline;
+    assert_eq!((tl0.tracks[0].clips[1].end(), tl0.tracks[0].clips[1].src_at(12)), (15, 5));
+    for (w, want) in [("top", tl0.trim_out(0, 1, 6).unwrap()), ("tail", tl0.trim_in(0, 1, 6).unwrap())] {
+        let mut st = striatoptailreverse_state(1, 0x2_0000);
+        st.select(0, 1).unwrap();
+        st.seek(12);
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+        assert_eq!(st.timeline, want, "{w}");
+    }
+    let top = tl0.trim_out(0, 1, 6).unwrap().tracks[0].clips[1];
+    assert_eq!((top.at, top.end(), top.src_at(12)), (12, 15, 5));
+    let tail = tl0.trim_in(0, 1, 6).unwrap().tracks[0].clips[1];
+    assert_eq!((tail.at, tail.end(), tail.src_at(11)), (10, 12, 7));
+    println!("striatoptailreverse: reversed 2x B at 12 -> top B[0,6)@12, tail B[6,10)@10");
 }

@@ -700,6 +700,8 @@ fn transport() -> TetraNode {
         TetraNode::Button { id: "marker-pick".into(), label: "Pick Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-pick 1".into() } }, // STRIAMARKERPICK (SR9511): the playhead to the first marker, the marker-info note (a view word; a literal: the helper would make the id `marker-pick 1`)
         button("select-video", "Select Video"), // STRIASELECTKIND (SR9505): every clip on the video tracks
         button("select-audio", "Select Audio"), // STRIASELECTKIND (SR9505): every clip on the audio tracks
+        button("swap-prev-sync", "Swap < Sync"), // STRIACLIPSWAPSYNCBUTTON (SR9968): the selection and its mirrored tracks swapped with the clip before it (THE VERBS word `swap-prev-sync`, read as `swap-prev sync`)
+        button("swap-next-sync", "Swap > Sync"), // STRIACLIPSWAPSYNCBUTTON (SR9968): the selection and its mirrored tracks swapped with the clip after it (THE VERBS word `swap-next-sync`, read as `swap-next sync`)
         button("title-ink-edit", "Ink Field"), // STRIATITLEINKFIELD (SR9976): the entry line opens holding `title-style ink=<the selected title's RRGGBB>`; Return restyles it in one undo step
         button("title-size-edit", "Size Field"), // STRIATITLESIZEFIELD (SR9940): the entry line opens holding `title-style size=<n> align=<a>` (the selected title's); Return restyles it in one undo step
         button("seq-edit", "Seq File"), // STRIASEQFACEDIALOG (SR9961): the entry line opens holding `seq <first free SEQn> <the document's folder>/`; Return fires the unchanged `seq`
@@ -9494,5 +9496,38 @@ mod striawitnesswaitwatch_tests {
         assert!(errors.contains(&format!("wait:export:{fps}: still running after {fps} ticks")), "{errors:?}");
         assert!(f.cancel_export());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// ---- STRIACLIPSWAPSYNCBUTTON (LEDGER SR9968): the Swap < Sync / Swap > Sync buttons (named tail block) ----
+#[cfg(test)]
+mod striaclipswapsyncbutton_tests {
+    use super::*;
+
+    /// The two sync swap buttons sit right after `Select Audio`, each firing its own VERBS word (the row still one button
+    /// per VERBS word plus the help field, `help` still last); `--do at:12:0,swap-next-sync` on the fixture (V1 and A1 hold
+    /// the same clips) swaps the clicked B past the A after it on BOTH tracks with no error, as `swap-next:sync` does.
+    #[test]
+    fn striaclipswapsyncbutton_row_buttons() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        assert_eq!(row.len(), nle_face::VERBS.len() + 1);
+        let ids: Vec<&str> = row.iter().filter_map(|b| if let TetraNode::Button { id, .. } = b { Some(id.as_str()) } else { None }).collect();
+        assert!(ids.windows(3).any(|w| w == ["select-audio", "swap-prev-sync", "swap-next-sync"]), "after Select Audio");
+        assert_eq!(ids.last(), Some(&"help"));
+        for (want, want_label) in [("swap-prev-sync", "Swap < Sync"), ("swap-next-sync", "Swap > Sync")] {
+            assert!(nle_face::VERBS.contains(&want), "{want} is a VERBS word");
+            let b = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == want)).expect("the button");
+            let TetraNode::Button { label, action: SMessage::Input { target, text }, .. } = b else { panic!("not an Input button") };
+            assert_eq!((label.as_str(), target.as_str(), text.as_str()), (want_label, SURFACE, want));
+        }
+        let (tl, src) = nle_face::synth_fixture();
+        let b = tl.tracks[0].clips[1].src;
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,swap-next-sync");
+        assert!(errors.is_empty(), "{errors:?}");
+        let tracks = &face.state.timeline.tracks;
+        assert_eq!(tracks[0].clips, tracks[1].clips, "the audio mirror swapped with the video");
+        assert_eq!((tracks[0].clips[2].src, tracks[0].clips[2].at), (b, 25));
+        println!("striaclipswapsyncbutton: swap-next-sync moved B to 25 on V1 and A1");
     }
 }
