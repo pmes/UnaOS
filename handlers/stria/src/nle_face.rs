@@ -3366,15 +3366,15 @@ impl Face {
         if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
             return None;
         }
-        let Some(((((filter, order, time, find, count), rev), slen), short)) = source_list_args(rest.trim()).zip(source_list_reverse_of(rest.trim())).zip(source_list_len_of(rest.trim())).zip(source_list_short_of(rest.trim())) else {
-            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, by-len, reverse, time, len, short, count or find", rest.trim()));
+        let Some((((((filter, order, time, find, count), rev), slen), short), head)) = source_list_args(rest.trim()).zip(source_list_reverse_of(rest.trim())).zip(source_list_len_of(rest.trim())).zip(source_list_short_of(rest.trim(), source_list_is_short)).zip(source_list_short_of(rest.trim(), source_list_is_head)) else {
+            self.last_error = Some(format!("source-list: '{}' is not used, unused, by-clips, by-name, by-time, by-len, reverse, time, len, short, head, count or find", rest.trim()));
             return Some(true);
         };
         if self.source_list_find_refused(find) { return Some(true); } self.last_error = None;
-        let counts = source_list_sorted(source_list_short_kept(self.source_clip_counts(filter, find), short, &self.state.timeline), order, rev, &self.state.timeline); if count { self.note = Some(source_list_head_short(source_list_head_len(source_list_head_reversed(self.source_list_count_note(&counts, filter, order, time, find), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short)); return Some(true); }
+        let counts = source_list_sorted(source_list_short_kept(source_list_short_kept(self.source_clip_counts(filter, find), short, &self.state.timeline, false), head, &self.state.timeline, true), order, rev, &self.state.timeline); if count { self.note = Some(source_list_head_short(source_list_head_len(source_list_head_reversed(self.source_list_count_note(&counts, filter, order, time, find), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short, head)); return Some(true); }
         let n = counts.len();
         if n == 0 {
-            self.note = Some(source_list_head_short(source_list_head_len(source_list_head_reversed(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short));
+            self.note = Some(source_list_head_short(source_list_head_len(source_list_head_reversed(format!("{}: no source", source_list_head_find(filter, 0, order, time, find)), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short, head));
             return Some(true);
         }
         let mut list = counts
@@ -3390,7 +3390,7 @@ impl Face {
         if n > 6 {
             list.push_str(&format!(" ..; {n} sources"));
         }
-        self.note = Some(source_list_head_short(source_list_head_len(source_list_head_reversed(format!("{}: {list}", source_list_head_find(filter, n, order, time, find)), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short));
+        self.note = Some(source_list_head_short(source_list_head_len(source_list_head_reversed(format!("{}: {list}", source_list_head_find(filter, n, order, time, find)), filter, order, rev), filter, order, rev, time, slen), filter, order, rev, time, slen, short, head));
         Some(true)
     }
     /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order (STRIASOURCELISTUSED: `filter` Some(true) keeps the played, Some(false) the unplayed).
@@ -3441,7 +3441,7 @@ fn source_list_args(arg: &str) -> Option<(Option<bool>, SourceOrder, bool, Optio
     if sorts > 1 {
         return None;
     }
-    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none() && !source_list_is_time(w) && !source_list_is_count(w) && !source_list_is_reverse(w) && !source_list_is_len(w) && !source_list_is_short(w)).collect::<Vec<_>>().join(" ");
+    let rest = words.iter().copied().filter(|w| source_list_order(w).is_none() && !source_list_is_time(w) && !source_list_is_count(w) && !source_list_is_reverse(w) && !source_list_is_len(w) && !source_list_is_short(w) && !source_list_is_head(w)).collect::<Vec<_>>().join(" ");
     Some((source_list_filter(&rest)?, words.iter().find_map(|w| source_list_order(w)).unwrap_or(SourceOrder::Bin), source_list_time(&words)?, find, source_list_count(&words)?))
 }
 
@@ -3809,37 +3809,63 @@ fn source_list_is_short(w: &str) -> bool {
     w == "short"
 }
 
-/// STRIASOURCELISTOVER: whether the argument asks for only the short sources (`Some(false)` none, `Some(true)` one); a
-/// second `short` refuses; words after `find` are its text (the same cut as `source_list_args`, `source_list_find_cut`).
-fn source_list_short_of(arg: &str) -> Option<bool> {
-    match source_list_find_cut(arg).0.split_whitespace().filter(|w| source_list_is_short(w)).count() {
+/// STRIASOURCELISTOVER: whether the argument carries the flag token `is` reads, `short` or `head` (`Some(false)` none, `Some(true)` one); a
+/// second of that token refuses; words after `find` are its text (the same cut as `source_list_args`, `source_list_find_cut`).
+fn source_list_short_of(arg: &str, is: fn(&str) -> bool) -> Option<bool> {
+    match source_list_find_cut(arg).0.split_whitespace().filter(|w| is(w)).count() {
         0 => Some(false),
         1 => Some(true),
         _ => None,
     }
 }
 
-/// STRIASOURCELISTOVER: the walk's (reel, count, len) list kept to the short sources when `short`: the reel's source
-/// (first of that reel) has a duration above 0 and some clip of it ends its source window exactly at that duration.
-fn source_list_short_kept(mut v: Vec<(String, usize, i64)>, short: bool, tl: &Timeline) -> Vec<(String, usize, i64)> {
+/// STRIASOURCELISTOVER: the walk's (reel, count, len) list kept, when `short` (the flag asked), to the sources read at one end (`start`: head, else short): the reel's source
+/// (first of that reel) has a duration above 0 and some clip of it ends its source window exactly at that duration (head: starts it at 0).
+fn source_list_short_kept(mut v: Vec<(String, usize, i64)>, short: bool, tl: &Timeline, start: bool) -> Vec<(String, usize, i64)> {
     if short {
-        v.retain(|(r, _, _)| tl.source_by_reel(r).is_some_and(|s| s.duration > 0 && tl.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| c.src == s.id).map(|c| c.src_out).max() == Some(s.duration)));
+        v.retain(|(r, _, _)| tl.source_by_reel(r).is_some_and(|s| s.duration > 0 && source_list_reads_end(tl, s.id, s.duration, start)));
     }
     v
 }
 
-/// STRIASOURCELISTOVER: a whole `source-list` note with ` short` after ` len` (or after ` time` / ` reverse` / the order
-/// when those are absent) when `short`. It relies on the prefix invariant: every note the word writes begins with
+/// STRIASOURCELISTOVER: a whole `source-list` note with ` short` then ` head` after ` len` (or after ` time` / ` reverse` / the order
+/// when those are absent) when `short` / `head`. It relies on the prefix invariant: every note the word writes begins with
 /// `source_list_head_by(filter, 0, order)` (the form, no `:`), then ` reverse`, ` time` and ` len` (the earlier wrappers),
 /// and `count` / `find` / `: <n> sources` come after; a note that does not begin with that prefix passes through
-/// unchanged (never a panic). Fold swap: thread `rev`, `slen` and `short` through the head chain instead.
-fn source_list_head_short(note: String, filter: Option<bool>, order: SourceOrder, rev: bool, time: bool, slen: bool, short: bool) -> String {
-    if !short {
+/// unchanged (never a panic). Fold swap: thread `rev`, `slen`, `short` and `head` through the head chain instead.
+#[allow(clippy::too_many_arguments)] // STRIASOURCELISTHEAD (SR9774): `head` is the eighth
+fn source_list_head_short(note: String, filter: Option<bool>, order: SourceOrder, rev: bool, time: bool, slen: bool, short: bool, head: bool) -> String {
+    if !short && !head {
         return note;
     }
     let p = format!("{}{}{}{}", source_list_head_by(filter, 0, order), if rev { " reverse" } else { "" }, if time { " time" } else { "" }, if slen { " len" } else { "" });
     match note.strip_prefix(p.as_str()) {
-        Some(rest) => format!("{p} short{rest}"),
+        Some(rest) => format!("{p}{}{}{rest}", if short { " short" } else { "" }, if head { " head" } else { "" }),
         None => note,
     }
+}
+
+// ---- STRIASOURCELISTHEAD (LEDGER SR9774): `source-list ... head`, the sources some clip reads from the very start (named tail block) ----
+// `head` is `short`'s twin: one more flag token of the `source-list` argument (at most one, anywhere before `find`; after
+// `find` it is text), read by the parent's ONE flag reader (`source_list_short_of`, given the token's is-fn) zipped on the
+// word's one call line. It keeps only the sources whose media has NO handle left BEFORE the edit: the smallest `src_in`
+// over the clips that play the source is 0 (`Timeline::validate` refuses `src_in < 0`, so 0 is the floor and the exact
+// test). An unused source (no clip) and a 0-length source are never head. The narrowing is the parent's ONE kept fn
+// (`source_list_short_kept`), told which end: the word calls it twice, end then start, so `short head` together keeps the
+// sources read at BOTH ends (an AND). The head wrapper (`source_list_head_short`) names both in the fixed order `short
+// head` after `len` (head order: filter, order, reverse, time, len, short, head, count, find); with `count` the totals
+// count the narrowed list. Fold note: SR829's clip speed changes the HIGH edge of a clip's source window (the end test);
+// the low edge `src_in` is the first frame read forward, so the start test holds while SR829 keeps `src_in` the window's
+// low edge (a reversed clip, SR9067, reads that frame last but still reads it). A view word: no undo step, not dirty.
+
+/// STRIASOURCELISTHEAD: whether a `source-list` argument word is the `head` token.
+fn source_list_is_head(w: &str) -> bool {
+    w == "head"
+}
+
+/// STRIASOURCELISTHEAD: whether some clip of source `id` reads it to one end: `start` the smallest `src_in` is 0, else the
+/// largest `src_out` equals `dur` (the parent's end test, moved here unchanged); `false` for a source no clip plays.
+fn source_list_reads_end(tl: &Timeline, id: timeline_core::SourceId, dur: i64, start: bool) -> bool {
+    let clips = tl.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| c.src == id);
+    if start { clips.map(|c| c.src_in).min() == Some(0) } else { clips.map(|c| c.src_out).max() == Some(dur) }
 }
