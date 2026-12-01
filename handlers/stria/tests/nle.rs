@@ -28836,3 +28836,48 @@ fn striathumbsbgcancel_visible_heads_never_cancel() {
     assert_eq!(second, want, "the settled face paints the synchronous face's frame");
     println!("striathumbsbgcancel: cancelled=0 decodes={} second==sync", face.thumb_decodes());
 }
+// ---- STRIATHUMBSBGWAKE (LEDGER SR9928): the clock repaints for the decode worker only when a result lands (named tail block) ----
+
+/// A served face's clock tick drains the decode worker itself: driven until the worker empties with no paint between, some
+/// tick asks a repaint and the three heads are held, the worker's head the preview road's `src_in` frame.
+#[test]
+fn striathumbsbgwake_tick_lands_heads_without_a_paint() {
+    let (tl, src) = synth_fixture();
+    let expect = striathumbnails_expected(&tl, &src, SourceId(0), 13);
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.decode_off_thread();
+    let _ = face.paint();
+    assert!(face.busy("thumbs"), "jobs out after the first paint");
+    let mut repaints = 0u32;
+    for _ in 0..4000 {
+        if !face.busy("thumbs") {
+            break;
+        }
+        if face.clock_tick() {
+            repaints += 1;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!face.busy("thumbs"), "the tick drained the worker");
+    assert!(repaints >= 1, "a tick that landed a result asked a repaint");
+    assert_eq!(face.thumb_decodes(), 3, "the worker's three heads landed on the clock");
+    assert_eq!(face.thumb(SourceId(0), 13), Some(&expect));
+    println!("striathumbsbgwake: drained on the clock, repaints={repaints} decodes={}", face.thumb_decodes());
+}
+
+/// With no job out and nothing left unasked, the clock tick asks no repaint, served or not.
+#[test]
+fn striathumbsbgwake_quiet_tick_asks_no_repaint() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.decode_off_thread();
+    let _ = face.paint();
+    face.bg_settle();
+    let _ = face.paint();
+    assert!(!face.thumbs_pending());
+    assert!(!face.clock_tick(), "a served face with no job out repaints nothing");
+    let (tl2, src2) = synth_fixture();
+    let mut sync = Face::new(EditorState::new(tl2), src2, (320, 160), PixelOrder::Rgba, false);
+    let _ = sync.paint();
+    assert!(!sync.clock_tick(), "an unserved face after its paint repaints nothing");
+}

@@ -8582,11 +8582,11 @@ impl Face {
 // * DECODE: the worker runs THE SAME roads: `thumb_for` on a scratch `Thumbs` (no worker: synchronous) and `scan_peaks`.
 // * TAKE: `WavePeaks::drain_bg`, at `wave_fill`'s start (every paint), moves each finished job into the face's maps (a head
 //   through `Thumbs::insert`, overwriting its placeholder; `decodes` / `scans` counted as they land).
-// * WAKE: `thumbs_pending` is also true while a job is out, so `serve`'s existing clock repaints until the results land.
+// * WAKE: `thumbs_pending` is also true while a job is out, so `serve`'s existing clock runs until the results land (STRIATHUMBSBGWAKE SR9928: it repaints only on a tick that lands one).
 // * LOST: a worker gone (its channel disconnected) is dropped and its in-flight keys are removed, so the face's own thread asks
 //   again. A face not served (the witness, every test) never starts a worker and stays synchronous (its frames unchanged).
-// No lock but SR9935's cancel set: the maps stay the face thread's; the results move by channel. Owed: NLE-THUMBNAILS-BG-WAKE (a repaint per clock
-// tick while a job is out, not only on arrival), NLE-THUMBNAILS-BG-CANCEL BUILT by SR9935 (a queued head the view no longer shows is skipped; file tail); owed NLE-THUMBNAILS-BG-CANCEL-RUNNING (a head decoding, or a
+// No lock but SR9935's cancel set: the maps stay the face thread's; the results move by channel. NLE-THUMBNAILS-BG-WAKE BUILT by SR9928 (file tail).
+// NLE-THUMBNAILS-BG-CANCEL BUILT by SR9935 (a queued head the view no longer shows is skipped; file tail); owed NLE-THUMBNAILS-BG-CANCEL-RUNNING (a head decoding, or a
 // dropped face's running job, finishes).
 
 /// STRIATHUMBNAILSNEXT (SR997): one job for the decode worker.
@@ -15213,7 +15213,7 @@ impl Face {
     /// STRIAWITNESSWAIT (SR9222): one tick of the face clock (`serve`'s body): playback / hover, the export, the loudness
     /// measure, the normalize scan and its progress, the proxy job, the thumbnails; true when the face should repaint.
     pub fn clock_tick(&mut self) -> bool {
-        self.tick() | self.export_tick() | self.loudness_tick() | self.normalize_tick() | self.normalize_progress() | self.proxy_tick() | self.thumbs_pending() | self.slip_tick() | self.autosave_tick() // fold: the clock's sibling ticks (the old serve body)
+        self.tick() | self.export_tick() | self.loudness_tick() | self.normalize_tick() | self.normalize_progress() | self.proxy_tick() | self.thumbs_tick() | self.slip_tick() | self.autosave_tick() // fold: the clock's sibling ticks (the old serve body); STRIATHUMBSBGWAKE (SR9928): the decode worker repaints only on a tick that lands a result (file tail)
     }
 }
 // ---- STRIATRANSITIONALL (LEDGER SR9217): a refused `transition-all` names its first refused cut (named tail block) ----
@@ -20251,5 +20251,37 @@ mod striathumbsbgcancel_tests {
         assert!(!p.thumbs.map.contains_key(&a), "the skipped head's placeholder is gone: a view back asks again");
         assert!(p.thumbs.map.contains_key(&b), "the shown head's placeholder stays");
         println!("striathumbsbgcancel: gone={{a}}, out 2->1, dropped 1");
+    }
+}
+// ---- STRIATHUMBSBGWAKE (LEDGER SR9928): the clock repaints for the decode worker only when a result lands (named tail block) ----
+// SR997's served face held `serve`'s clock while a decode job was out and `clock_tick` reported `thumbs_pending`, so the whole
+// canvas repainted on every tick until the worker emptied, finished results or not. RULES:
+// * DRAIN: the clock tick runs SR997's ONE drain, `WavePeaks::drain_bg(false, ..)`, as the paint does (`wave_fill`).
+// * REPAINT: the tick asks a repaint only when that drain moved the out count (a result landed, a stale one was dropped with its
+//   placeholder, or the worker was lost and its placeholders removed) or the last paint's bound left wanted heads unasked
+//   (`Thumbs.pending`). The clock guard is unchanged: while a job is out the clock still ticks, polling, without painting.
+// * ORDER: the tick and the paint both run on the face thread and `serve`'s select runs one arm at a time, so a tick's drain is
+//   wholly before or after a paint's ask-and-drain; each result is received from the channel once and decrements `out` once,
+//   and a landed head is in the map (through `Thumbs::insert`) before the paint that reads it.
+// An unserved face (no worker) reports exactly the old `thumbs_pending()`. No lock, thread, timer or field.
+
+impl WavePeaks {
+    /// STRIATHUMBSBGWAKE (SR9928): drain the worker's finished jobs without blocking; true when the out count moved.
+    fn drain_landed(&mut self, reloaded: &[(timeline_core::SourceId, u64)]) -> bool {
+        let before = self.thumbs.bg.as_ref().map(|b| b.out);
+        if before.unwrap_or(0) == 0 {
+            return false;
+        }
+        self.drain_bg(false, reloaded);
+        self.thumbs.bg.as_ref().map(|b| b.out) != before
+    }
+}
+
+impl Face {
+    /// STRIATHUMBSBGWAKE (SR9928): the clock's thumbnail tick: true when a worker result landed on this tick or the last
+    /// paint left wanted heads unasked (an unserved face: exactly [`Face::thumbs_pending`]).
+    pub fn thumbs_tick(&mut self) -> bool {
+        let landed = self.peaks.drain_landed(&self.reloaded);
+        landed || self.peaks.thumbs.pending
     }
 }
