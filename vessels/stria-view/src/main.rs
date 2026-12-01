@@ -4409,7 +4409,7 @@ mod striaexportpresetdir_tests {
     use super::*;
 
     fn preset(name: &str, dir: &str, range: timeline_core::PresetRange) -> timeline_core::ExportPreset {
-        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range }
+        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range, knob: None }
     }
 
     /// STRIAEXPORTPRESETDIR M3: no `"presets"` on a fresh face; two presets (a relative directory, a marker range) listed
@@ -4830,7 +4830,7 @@ mod striaexportpresetwitness_tests {
     use super::*;
 
     fn preset(name: &str, dir: &str) -> timeline_core::ExportPreset {
-        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range: timeline_core::PresetRange::Whole }
+        timeline_core::ExportPreset { name: name.to_string(), dir: dir.to_string(), fmt: "png".to_string(), audio: "aac:96".to_string(), range: timeline_core::PresetRange::Whole, knob: None }
     }
 
     /// STRIAEXPORTPRESETWITNESS M3: `export-preset-save:<name>` / `export-preset-drop:<name>` carry the name to the face's

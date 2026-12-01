@@ -5961,7 +5961,7 @@ impl Timeline {
 // A preset is one export request under a name (`Timeline::export_presets`, in save order, names unique): the directory,
 // the video and audio words (kept as words: the face's tables judge them when the preset runs) and where its range came
 // from. Edited only by the pure ops below through the editor's ONE commit (undo / redo / dirty for free) and kept in the
-// EDL as `* UNA EXPORT` (edl.rs tail). The Player reads none of it.
+// EDL as `* UNA EXPORT` (edl.rs tail), the knob preset's word as `* UNA EXPORTKNOB` (STRIAEXPORTPRESETOPTS SR9917). The Player reads none of it.
 
 /// STRIAEXPORTPRESET (SR9198): where a preset's range comes from when it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5982,6 +5982,7 @@ pub struct ExportPreset {
     pub fmt: String,
     pub audio: String,
     pub range: PresetRange,
+    pub knob: Option<String>, // STRIAEXPORTPRESETOPTS (SR9917): the knob preset's word (`export_presets::PRESETS`) the saved export ran with; edl keeps it as `* UNA EXPORTKNOB` (edl.rs tail)
 }
 
 impl Timeline {
@@ -6014,7 +6015,7 @@ mod striaexportpreset_tests {
     use super::*;
 
     fn p(name: &str, fmt: &str) -> ExportPreset {
-        ExportPreset { name: String::from(name), dir: String::from("/out"), fmt: String::from(fmt), audio: String::from("wav"), range: PresetRange::Whole }
+        ExportPreset { name: String::from(name), dir: String::from("/out"), fmt: String::from(fmt), audio: String::from("wav"), range: PresetRange::Whole, knob: None }
     }
 
     /// STRIAEXPORTPRESET M3: put appends in save order, replaces a same-named preset in place, refuses an identical one.

@@ -28865,8 +28865,8 @@ fn striaexportagainopts_queued_preset_replays_its_settings() {
     println!("striaexportagainopts: queued proxy replayed, {} bytes", bytes.len());
 }
 
-/// A document preset keeps no encoder settings: saving after a preset export says so; after a default export the note
-/// stays as it was.
+/// A document preset keeps a knob preset's settings as its word (STRIAEXPORTPRESETOPTS SR9917): saving after a preset export
+/// notes plainly; after a default export the note stays as it was.
 #[test]
 fn striaexportagainopts_preset_save_says_settings_not_kept() {
     let (a, c) = (nlefaceexport_dir("againopts-save-proxy"), nlefaceexport_dir("againopts-save-png"));
@@ -28876,7 +28876,7 @@ fn striaexportagainopts_preset_save_says_settings_not_kept() {
     assert_eq!(f.wait_exports(), 1);
     let _ = f.last_error.take();
     assert!(f.verb("export-preset save P"));
-    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("export-preset: saved P (encoder settings not kept: a run uses the defaults)")));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("export-preset: saved P"))); // STRIAEXPORTPRESETOPTS (SR9917): the proxy word is kept, so no suffix
     assert!(f.verb(&format!("export --all {} png", c.display())));
     assert_eq!(f.wait_exports(), 1);
     let _ = f.last_error.take();
@@ -28885,4 +28885,77 @@ fn striaexportagainopts_preset_save_says_settings_not_kept() {
     let _ = std::fs::remove_dir_all(&a);
     let _ = std::fs::remove_dir_all(&c);
     println!("striaexportagainopts: proxy save noted, png save plain");
+}
+
+// ---- STRIAEXPORTPRESETOPTS (LEDGER SR9917): a document preset keeps the knob preset's word (named tail block) ----
+
+/// A `--preset proxy` export saved as a preset keeps the word `proxy` and the document writes its `* UNA EXPORTKNOB` line;
+/// a png export saved beside it keeps none and writes no knob line.
+#[test]
+fn striaexportpresetopts_save_keeps_the_knob() {
+    let (a, c) = (nlefaceexport_dir("presetopts-save-proxy"), nlefaceexport_dir("presetopts-save-png"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save P"));
+    assert_eq!((f.last_error.take(), f.note.take().as_deref()), (None, Some("export-preset: saved P")));
+    assert_eq!(f.state.timeline.export_preset("P").and_then(|p| p.knob.as_deref()), Some("proxy"));
+    assert!(f.verb(&format!("export --all {} png", c.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    assert!(f.verb("export-preset save Q"));
+    assert_eq!(f.state.timeline.export_preset("Q").map(|p| p.knob.clone()), Some(None));
+    let text = edl::write(&f.state.timeline, "T").unwrap();
+    assert!(text.contains(&format!("* UNA EXPORT \"P\" h264 aac:64 all \"{}\"\n* UNA EXPORTKNOB \"P\" proxy\n* UNA EXPORT \"Q\" png wav all \"{}\"\n", a.display(), c.display())), "{text}");
+    assert_eq!(text.matches("EXPORTKNOB").count(), 1);
+    let _ = std::fs::remove_dir_all(&a);
+    let _ = std::fs::remove_dir_all(&c);
+    println!("striaexportpresetopts: P keeps proxy, Q keeps none");
+}
+
+/// `export-preset run` of a preset that kept `proxy` renders with the proxy settings: byte-equal to the export it was saved
+/// from (the encoder is deterministic: striaexportpresetsnext_face_proxy_is_the_scaled_table_encoder).
+#[test]
+fn striaexportpresetopts_run_replays_the_knob() {
+    let a = nlefaceexport_dir("presetopts-run");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let _ = f.last_error.take();
+    let bytes = std::fs::read(a.join("movie.mp4")).unwrap();
+    assert!(f.verb("export-preset save P"));
+    let _ = std::fs::remove_dir_all(&a);
+    assert!(f.verb("export-preset run P"));
+    assert_eq!(f.wait_exports(), 1);
+    let line = f.last_error.take().expect("the run's line");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + aac:64 in "), "{line}");
+    assert_eq!(std::fs::read(a.join("movie.mp4")).unwrap(), bytes, "the run is the proxy preset's encoder, not the defaults");
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportpresetopts: ran \"{line}\"");
+}
+
+/// The kept word survives the document: written, parsed into a fresh face, and run, the preset renders byte-equal.
+#[test]
+fn striaexportpresetopts_reopened_document_runs_the_knob() {
+    let a = nlefaceexport_dir("presetopts-reopen");
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb(&format!("export --all {} --preset proxy", a.display())));
+    assert_eq!(f.wait_exports(), 1);
+    let bytes = std::fs::read(a.join("movie.mp4")).unwrap();
+    assert!(f.verb("export-preset save P"));
+    let text = edl::write(&f.state.timeline, "T").unwrap();
+    let back = edl::parse(&text, 25).unwrap();
+    assert_eq!(back, f.state.timeline);
+    let _ = std::fs::remove_dir_all(&a);
+    let (_, src2) = synth_fixture();
+    let mut g = nlefaceexport_face(back, src2);
+    assert!(g.verb("export-preset run P"));
+    assert_eq!(g.wait_exports(), 1);
+    assert_eq!(std::fs::read(a.join("movie.mp4")).unwrap(), bytes, "the reopened preset runs at its kept word's settings");
+    let _ = std::fs::remove_dir_all(&a);
+    println!("striaexportpresetopts: reopened run, {} bytes", bytes.len());
 }

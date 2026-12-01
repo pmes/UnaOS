@@ -14102,7 +14102,7 @@ pub struct ExportAgain {
     fmt: String,
     range: AgainRange,
     audio: AudioOut,
-    opts: (H264Opts, u8), // STRIAEXPORTAGAINOPTS (SR9908): the H.264 options and scale the job ran with (a preset run: the defaults) (file tail)
+    opts: (H264Opts, u8), // STRIAEXPORTAGAINOPTS (SR9908): the H.264 options and scale the job ran with (a preset run: its knob word's, else the defaults, STRIAEXPORTPRESETOPTS SR9917) (file tail)
 }
 
 impl Face {
@@ -14173,7 +14173,7 @@ impl Face {
 
 // ---- STRIAEXPORTPRESET (LEDGER SR9198): named export presets kept in the document (named tail block) ----
 // `export-preset save <name>` stores SR9183's last ended export request (`Face.last_export`: directory, format word, audio
-// word (not its encoder settings: SR9908's save note says so), and whether it took the whole timeline, the marks, or a named marker) as a timeline_core `ExportPreset` on the
+// word (its encoder settings only as the knob preset's word they match: STRIAEXPORTPRESETOPTS SR9917), and whether it took the whole timeline, the marks, or a named marker) as a timeline_core `ExportPreset` on the
 // document (`Timeline.export_presets`, `* UNA EXPORT` in the EDL) through `EditorState::save_export_preset`: ONE commit (a
 // same-named preset replaced in place; an identical one refused). `export-preset drop <name>` removes one (ONE commit).
 // `export-preset run <name>` turns the preset back into an `ExportAgain` and replays it through `replay_export`, THE replay
@@ -14242,7 +14242,7 @@ impl Face {
             }
             AgainRange::Marker(m) => timeline_core::PresetRange::Marker(m.clone()),
         };
-        let p = timeline_core::ExportPreset { name: name.to_string(), dir: crate::nle::preset_store_dir(std::path::Path::new(dir), self.doc_path.as_deref()), fmt: a.fmt.clone(), audio: crate::nle_export::audio_word(&a.audio), range }; // STRIAEXPORTPRESETDIR (SR9218): the directory made absolute, then relative to the document's folder when under it (nle.rs tail)
+        let p = timeline_core::ExportPreset { name: name.to_string(), dir: crate::nle::preset_store_dir(std::path::Path::new(dir), self.doc_path.as_deref()), fmt: a.fmt.clone(), audio: crate::nle_export::audio_word(&a.audio), range, knob: knob_word(&a.opts).map(String::from) }; // STRIAEXPORTPRESETOPTS (SR9917): the knob preset's word the settings match (file tail); STRIAEXPORTPRESETDIR (SR9218): the directory made absolute, then relative to the document's folder when under it (nle.rs tail)
         if self.state.save_export_preset(p) {
             self.note = Some(format!("export-preset: saved {name}{}", opts_not_kept(&a.opts))); // STRIAEXPORTAGAINOPTS (SR9908): a non-default export says its settings are not kept (file tail)
         } else {
@@ -14265,7 +14265,7 @@ impl Face {
             timeline_core::PresetRange::Marks(a, b) => AgainRange::Marks(a..b),
             timeline_core::PresetRange::Marker(m) => AgainRange::Marker(m),
         };
-        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio, opts: (H264Opts::default(), 1) }); // STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
+        self.replay_export(&word, ExportAgain { dir: std::path::PathBuf::from(crate::nle::preset_doc_resolve(&p.dir, self.doc_path.as_deref())), fmt: p.fmt, range, audio, opts: knob_opts(p.knob.as_deref()) }); // STRIAEXPORTPRESETOPTS (SR9917): the kept knob word's settings through the one lookup (file tail); STRIAEXPORTPRESETDIR (SR9218): a relative directory read against the document's folder (nle.rs tail)
     }
 }
 
@@ -20121,18 +20121,41 @@ impl Face {
 // export thread takes them; `finish_export` -> `remember_export` copies them into `Face.last_export`, and `replay_export`
 // (THE replay `export-again` and `export-preset run` call) passes them back to `export_or_queue`. So `export-again` after
 // an `export --preset <p>` (or a picked preset) renders with that preset's settings where it rendered at the defaults.
-// A document preset (`timeline_core::ExportPreset`, `* UNA EXPORT`) has no place for encoder settings: `run_preset`
-// replays at the defaults and `save_preset`'s note says so when the last export ran with other settings.
-// Owed: NLE-EXPORT-PRESET-OPTS (the `* UNA EXPORT` line carrying the preset word or the H.264 options and scale).
+// A document preset (`timeline_core::ExportPreset`) keeps the settings only as the knob preset's word they match
+// (`* UNA EXPORTKNOB`, STRIAEXPORTPRESETOPTS SR9917): `run_preset` replays that word's settings, else the defaults, and
+// `save_preset`'s note says so when the last export ran with settings no knob preset names.
 
 /// STRIAEXPORTAGAINOPTS (SR9908): the save note's suffix when the saved export ran with non-default encoder settings.
 const PRESET_OPTS_NOT_KEPT: &str = " (encoder settings not kept: a run uses the defaults)";
 
-/// STRIAEXPORTAGAINOPTS (SR9908): [`PRESET_OPTS_NOT_KEPT`] for settings other than the face's defaults, else "".
+/// STRIAEXPORTAGAINOPTS (SR9908): [`PRESET_OPTS_NOT_KEPT`] for settings that are neither the face's defaults nor a knob preset's (STRIAEXPORTPRESETOPTS SR9917), else "".
 fn opts_not_kept(o: &(H264Opts, u8)) -> &'static str {
-    if *o == (H264Opts::default(), 1) {
+    if *o == (H264Opts::default(), 1) || knob_word(o).is_some() { // STRIAEXPORTPRESETOPTS (SR9917): a knob preset's settings are kept as its word (file tail)
         ""
     } else {
         PRESET_OPTS_NOT_KEPT
     }
+}
+
+// ---- STRIAEXPORTPRESETOPTS (LEDGER SR9917): a document preset keeps the knob preset's word (named tail block) ----
+// `export-preset save` stores the knob preset's word (`ExportPreset::knob`, `* UNA EXPORTKNOB` in the EDL) recovered from
+// the last export's kept `(H264Opts, scale)` through THE table: the first `PRESETS` row whose settings are exactly that pair
+// (none for the face's defaults, which `archive`'s pair equals). `export-preset run` looks the word back up through THE one
+// lookup `preset_named` and replays its settings. Exact while every non-default pair the face can hold is a table row
+// (`export --preset` and the picked preset are its only sources): an export with settings no row names (an operator row of
+// SR9891's) keeps no word and `PRESET_OPTS_NOT_KEPT` still says so. Face thread only, no lock.
+// Owed: NLE-EXPORT-PRESET-OPTS-USER (a word from the operator's own rows: the core parser judges only `PRESETS`).
+
+/// STRIAEXPORTPRESETOPTS (SR9917): the knob preset's word whose settings are exactly `o`; None for the defaults or a pair
+/// no row of the table sets.
+fn knob_word(o: &(H264Opts, u8)) -> Option<&'static str> {
+    if *o == (H264Opts::default(), 1) {
+        return None;
+    }
+    crate::nle_export::PRESETS.iter().find(|p| (p.opts(), p.scale) == *o).map(|p| p.name)
+}
+
+/// STRIAEXPORTPRESETOPTS (SR9917): the settings a kept knob word names through THE one lookup; the defaults for none.
+fn knob_opts(w: Option<&str>) -> (H264Opts, u8) {
+    w.and_then(crate::nle_export::preset_named).map(|p| (p.opts(), p.scale)).unwrap_or((H264Opts::default(), 1))
 }
