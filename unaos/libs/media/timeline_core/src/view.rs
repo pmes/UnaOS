@@ -5474,7 +5474,7 @@ mod striawaveformstereo_tests {
         assert_eq!((up, down), ((y1 - y0) / 2, 0), "L fills the upper half, R silent");
         let rfull = paint(stereo(0, 255));
         assert_eq!((inked(&rfull, &l, 160, y0, ym), inked(&rfull, &l, 160, ym, y1)), (0, (y1 - y0) / 2), "R fills the lower half");
-        let both = paint(stereo(255, 255));
+        let both = paint(stereo(255, 128)); // SR9837 round seven (d1): was stereo(255, 255), whose two full half-body lanes are byte-equal to the full folded bar; R at half scale keeps the folded table's max (255) and makes the two envelopes visible
         assert_ne!(both, paint(table(alloc::vec![255; 200])), "a stereo table paints two envelopes, not the folded bar");
         let ramp: Vec<u8> = (0..200u32).map(|i| (i * 37 % 256) as u8).collect();
         let mut fin = table(ramp.clone());
