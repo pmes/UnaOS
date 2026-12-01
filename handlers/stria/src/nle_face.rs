@@ -12596,7 +12596,7 @@ mod striaentrymore_tests {
 // export-list read it too (NLE-EXPORT-RANGE-QUEUE-NAME-ROW). export-list numbers its entries `#<k>`; `export-up [<n>]` /
 // `export-down [<n>]` swap waiting entry n (export-list's numbers; bare: the last entry up, entry 1 down) with its
 // neighbour and show the renumbered list. View words: no commit, no undo step, no dirty document; the running job is
-// untouched. Face thread only, no lock. Owed: NLE-EXPORT-QUEUE-REORDER-KEY, NLE-EXPORT-QUEUE-REORDER-WITNESS.
+// untouched. Face thread only, no lock. Owed: NLE-EXPORT-QUEUE-REORDER-KEY, NLE-EXPORT-QUEUE-REORDER-WITNESS (BUILT by SR9922).
 
 /// STRIAEXPORTNAMES (SR9124): a finish line named by its marker: `export: <marker>: <rest>`; unchanged with no marker.
 fn marker_line(line: String, marker: Option<&str>) -> String {
@@ -13265,7 +13265,7 @@ impl Face {
 // success, `export: nothing waiting` once empty). The running job is untouched. A view word: no commit, no undo step, no
 // dirty document. KEYS `Alt+bracketleft` / `Alt+bracketright` (GTK's names; AppKit sends no Alt chords) fire the bare
 // `export-up` / `export-down` through `Face::key`'s VERBS road; HELP phrases name them. Face thread only, no lock.
-// Owed: NLE-EXPORT-QUEUE-DROP-KEY, NLE-EXPORT-QUEUE-CHORDS-APPKIT, NLE-EXPORT-QUEUE-REORDER-WITNESS.
+// Owed: NLE-EXPORT-QUEUE-DROP-KEY, NLE-EXPORT-QUEUE-CHORDS-APPKIT, NLE-EXPORT-QUEUE-REORDER-WITNESS (BUILT by SR9922).
 
 impl Face {
     /// Remove waiting entry `n` (1-based, export-list's numbers). Refused by name: `no entry <n> (<len> waiting)`.
@@ -13566,7 +13566,7 @@ impl Face {
 // Both are VERBS words, so `Face::key` hands them to `Face::verb`: no new fn, no second drop or clear, no commit, no undo
 // step, no dirty document. Two HELP tuples on SR9142's HELP line phrase them (they move to timeline_core `editor::HELP`
 // with SR9128 at the fold). AppKit sends no Alt chords. Face thread only, no lock.
-// Owed: NLE-EXPORT-QUEUE-CHORDS-APPKIT (carried), NLE-EXPORT-QUEUE-REORDER-WITNESS (carried).
+// Owed: NLE-EXPORT-QUEUE-CHORDS-APPKIT (carried), NLE-EXPORT-QUEUE-REORDER-WITNESS (BUILT by SR9922).
 
 // ---- STRIASOURCESCRUBORDER (LEDGER SR9162): one tagged scrub retry record, the newest step wins (named tail block) ----
 // SR988's `PlayAudio::scrub_retry` is the ONE record of a refused scrub step, tagged with the playhead it belongs to
@@ -20110,5 +20110,18 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIAEXPORTQUEUEREORDER (LEDGER SR9922): the waiting entries in order (named tail block) ----
+// NLE-EXPORT-QUEUE-REORDER-WITNESS. [`Face::export_queue_entries`] names every waiting export entry front first (the
+// order `start_queued` starts them and the numbers export-list / export-up / export-down / export-drop use), each as
+// (`entry_name`, the format word): the one name rule, so a marker entry reads its real name. export-list's line (capped at
+// `EXPORT_LIST_SHOWN`) is untouched; stria-view's `"queue"` field reads this accessor. Read-only: no commit, no undo step,
+// no dirty document. Face thread only, no lock.
+
+impl Face {
+    /// STRIAEXPORTQUEUEREORDER (SR9922): every waiting export entry, front first, as (its name, its format word).
+    pub fn export_queue_entries(&self) -> Vec<(String, String)> {
+        self.export_queue.iter().map(|r| (entry_name(&r.dir, r.marker.as_deref()), r.fmt.clone())).collect()
     }
 }
