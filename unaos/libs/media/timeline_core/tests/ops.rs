@@ -9418,3 +9418,63 @@ fn striacommitresult_heal_locked_keeps_the_set() {
     assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1)]), "refused: the set kept");
 }
+
+/// `track-clear` with A selected empties V1 and drops the selection (unlocked: V1 empty, one step, nothing selected); with
+/// V1 locked: the refusal, nothing moved, A still selected.
+#[test]
+fn striacommitresult_trackclear_locked_keeps_the_selection() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let mut open = EditorState::new(tl.clone());
+    open.select(0, 0).unwrap();
+    assert_eq!(open.verb("track-clear"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.timeline.tracks[0].clips.len(), open.undo_depth(), open.selection), (0, 1, None));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("track-clear"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "refused: the selection kept");
+}
+
+/// `track-cut-marks` with marks 0..10 and A selected removes A and closes the span (unlocked: B alone at 0, one step,
+/// nothing selected); with V1 locked: the refusal, nothing moved, A still selected.
+#[test]
+fn striacommitresult_trackcutmarks_locked_keeps_the_selection() {
+    use timeline_core::editor::EditorState;
+    let (tl, _, _) = base();
+    let tl = tl.set_marks((Some(0), Some(10))).unwrap();
+    let mut open = EditorState::new(tl.clone());
+    open.select(0, 0).unwrap();
+    assert_eq!(open.verb("track-cut-marks"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.timeline.tracks[0].clips.len(), open.timeline.tracks[0].clips[0].at, open.undo_depth(), open.selection), (1, 0, 1, None));
+    let locked = tl.set_track_lock(0, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("track-cut-marks"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0)]), "refused: the selection kept");
+}
+
+/// `track-dup` with A (V1) the primary and A1's clip in the set copies V1 right after it, and the A1 pick moves up one
+/// with its track (unlocked: three tracks, one step, the set (0,0) (2,0)); with A1 locked the copy would shift A1:
+/// the refusal, nothing moved, the set still (0,0) (1,0) (round nine moved it up before the commit).
+#[test]
+fn striacommitresult_trackdup_locked_keeps_the_set() {
+    use timeline_core::editor::EditorState;
+    let (mut tl, a, _) = base();
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.validate().unwrap();
+    let mut open = EditorState::new(tl.clone());
+    open.select(1, 0).unwrap();
+    open.select_add(0, 0).unwrap();
+    assert_eq!(open.verb("track-dup"), Some(Ok(())), "unlocked: the word edits");
+    assert_eq!((open.timeline.tracks.len(), open.undo_depth(), open.selection, open.set.clone()), (3, 1, Some((0, 0)), vec![(0, 0), (2, 0)]));
+    let locked = tl.set_track_lock(1, true).unwrap();
+    let mut st = EditorState::new(locked.clone());
+    st.select(1, 0).unwrap();
+    st.select_add(0, 0).unwrap();
+    assert_eq!(st.verb("track-dup"), Some(Err(EditError::Locked)), "locked: the refusal is returned");
+    assert_eq!((&st.timeline, st.undo_depth()), (&locked, 0), "refused: nothing moved");
+    assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]), "refused: the set kept");
+}

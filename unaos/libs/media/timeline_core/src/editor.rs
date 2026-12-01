@@ -9997,7 +9997,7 @@ impl EditorState {
         }
         let primary = self.selection;
         let keep: Vec<(usize, usize)> = self.set.iter().copied().filter(|&(t, _)| landed.iter().all(|&(u, _)| u != t)).collect();
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
         self.set = keep;
         for &(t, a) in &landed {
             if let Some(i) = self.timeline.clip_at(t, a) {
@@ -10075,7 +10075,7 @@ impl EditorState {
         }
         let tl = self.timeline.reset_attrs(&self.set, f)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
         }
         Ok(())
     }
@@ -10578,6 +10578,7 @@ impl EditorState {
     pub fn dup_track(&mut self) -> Result<(), EditError> {
         let (track, _) = self.selection.ok_or(EditError::TrackDup)?;
         let tl = self.timeline.dup_track(track)?;
+        self.timeline.lock_guard(&tl)?; // SR9837 round ten: the lock asked before the picks move (commit's own guard)
         let up = |p: (usize, usize)| if p.0 > track { (p.0 + 1, p.1) } else { p };
         self.selection = self.selection.map(up);
         self.set = self.set.iter().map(|&p| up(p)).collect();
@@ -10630,7 +10631,7 @@ impl EditorState {
         };
         let tl = self.timeline.clear_track_span(track, lo, hi)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
             self.deselect();
         }
         Ok(())
@@ -10838,7 +10839,7 @@ impl EditorState {
         if to > self.timeline.end().max(0) {
             return Err(EditError::Marker);
         }
-        self.commit(tl);
+        self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
         self.seek(to);
         Ok(())
     }
@@ -11317,7 +11318,7 @@ impl EditorState {
         let v = self.attrs.filter(|_| !self.set.is_empty()).ok_or(EditError::Attrs)?;
         let tl = self.timeline.paste_attrs(&self.set, &v, f)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
         }
         Ok(())
     }
@@ -11804,7 +11805,7 @@ impl EditorState {
         };
         let tl = op(&self.timeline, track)?;
         if tl != self.timeline {
-            self.commit(tl);
+            self.commit(tl)?; // SR9837 round ten: the lock refusal is returned, not dropped
             self.deselect();
         }
         Ok(())
