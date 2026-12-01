@@ -7533,7 +7533,7 @@ mod striaxformhover_tests {
 // (0) a track's painted gain badge (STRIATRACKGAINDRAG SR9987, `Drag::begin_track_gain`), (1) a transition widget's edge ([`Drag::begin_transition_edge`], `nosnap`), (2) a press elsewhere on a widget selects that
 // transition ([`Grab::Pick`], no drag), and a press off every widget clears the transition selection, (3) with no `shift` /
 // `slip` and no pan point under the press (SR9973), the selected audio clip's envelope ([`Drag::begin_gain_env`]); `None`: the caller's `begin_with` decides. It calls
-// the three existing fns and copies none of their rules.
+// the existing fns through its pure half [`Drag::hit_grab`] (SR10093, which the hover's `press_at` reads too) and copies none of their rules.
 
 /// STRIAKGAINENV (SR9111): what a press took before `begin_with`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -7548,18 +7548,20 @@ impl Drag {
     /// STRIAKGAINENV (SR9111): the press's begins in the host's order, before `begin_with` (see the block comment); the
     /// arguments are `begin_with`'s.
     pub fn begin_grab(st: &mut EditorState, l: Layout, x: f64, y: f64, shift: bool, nosnap: bool, slip: bool) -> Option<Grab> {
-        if let Some(d) = Drag::begin_track_gain(st, l, x, y, shift, slip) { return Some(Grab::Drag(d)); } // STRIATRACKGAINDRAG (SR9987): a track's gain badge first (file tail)
-        if let Some(d) = Drag::begin_transition_edge(st, l, x, y, nosnap) {
-            return Some(Grab::Drag(d));
+        let hit = Drag::hit_grab(st, l, x, y, shift, nosnap, slip); // STRIAPANAUTOPTSHARECURSOR (SR10093): the list's pure half (file tail); the writes below
+        if let Some(Ok(d)) = hit {
+            if d.kind == DragKind::TrackGain {
+                return Some(Grab::Drag(d));
+            }
+            if matches!(d.kind, DragKind::TransitionIn | DragKind::TransitionOut) {
+                return Some(st.select_transition(d.track, d.idx).map_or_else(|e| Grab::Pick(Err(e)), |()| Grab::Drag(d)));
+            }
         }
-        if let Some((t, i)) = l.transition_at(&st.timeline, x, y) {
+        if let Some(Err((t, i))) = hit {
             return Some(Grab::Pick(st.select_transition(t, i)));
         }
         st.transition = None;
-        if shift || slip {
-            return None;
-        }
-        Drag::begin_gain_env(st, l, x, y).map(Grab::Drag)
+        hit.and_then(Result::ok).map(Grab::Drag)
     }
 }
 
@@ -9028,23 +9030,20 @@ mod striakdragnotes_tests {
 }
 // ---- STRIABANDCURSORS (LEDGER SR9167): the band press rule's cursor (named tail block) ----
 // The cursor a press on the ruler / tracks band would grab: [`Drag::press_at`] runs the face's press order (a transition
-// widget's edge zone, its middle a click, else [`Drag::hit_with`] with no modifier) on the real state through the pure halves (SR9191), because the press
+// widget's edge zone, its middle a click, a gain badge and the envelope: [`Drag::begin_grab`]'s list through [`Drag::hit_grab`], SR10093; else [`Drag::hit_with`] with no modifier) on the real state through the pure halves (SR9191), because the press
 // rule selects the clip under a body press; [`Drag::cursor`] names the grab as the css-ui-4 keyword bandy's
 // `BrowserCursorChanged` carries. Owed: NLE-BAND-CURSOR-MODS (a hover has no modifier bits: no slip / slide shown before the
 // press), NLE-BAND-CURSOR-ROLL BUILT by SR9980 (the roll tool's cursor, file tail); NLE-BAND-CURSOR-COST BUILT by SR9191 (no scratch clone per read).
 
 impl Drag {
     /// STRIABANDCURSORS (SR9167): the drag a modifier-less press at `(x, y)` would begin, `st` untouched: the transition
-    /// edge drag, `None` on a widget's middle (a click), else [`Drag::hit_with`]; the pure halves read `st` (SR9191: no scratch clone)
+    /// edge drag, `None` on a widget's middle (a click), a gain badge / the envelope ([`Drag::hit_grab`], SR10093), else [`Drag::hit_with`]; the pure halves read `st` (SR9191: no scratch clone)
     /// (one set of zones: the press fns' own).
     pub fn press_at(st: &EditorState, l: Layout, x: f64, y: f64) -> Option<Drag> {
-        if let Some(d) = Drag::hit_transition_edge(st, l, x, y, false) {
-            return Some(d);
+        match Drag::hit_grab(st, l, x, y, false, false, false) { // STRIAPANAUTOPTSHARECURSOR (SR10093): begin_grab's one list (file tail)
+            Some(hit) => hit.ok(),
+            None => Drag::hit_with(st, l, x, y, false, false, false),
         }
-        if l.transition_at(&st.timeline, x, y).is_some() {
-            return None;
-        }
-        Drag::hit_with(st, l, x, y, false, false, false)
     }
     /// STRIABANDCURSORS (SR9167): the pointer cursor keyword for this drag's grab.
     pub fn cursor(&self) -> &'static str {
@@ -13455,5 +13454,32 @@ mod striaundohistrippledrag_tests {
         let w = Drag { delta: -1000, ..d }.word().unwrap();
         assert_eq!(w, "drag ripple-all out -1000");
         assert!(w.len() <= WORD_MAX, "{} > {WORD_MAX}", w.len());
+    }
+}
+// ---- STRIAPANAUTOPTSHARECURSOR (LEDGER SR10093): begin_grab's list, pure, read by the hover (named tail block) ----
+// NLE-PAN-AUTO-PTSHARE-CURSOR: [`Drag::press_at`] (so [`Drag::cursor_at`] and the host's band cursor) walked only the
+// transition edge and the widget before `hit_with`, so over a track gain badge or the selected audio clip's envelope / gain
+// line the hover named a move while the press grabbed TrackGain / GainEnv. [`Drag::hit_grab`] is [`Drag::begin_grab`]'s
+// ordered list with `st` untouched (SR9191's split): `begin_grab` calls it and makes only the writes, `press_at` calls it.
+// Those grabs show [`Drag::cursor`]'s existing `default` (owed NLE-PAN-AUTO-PTSHARE-CURSOR-WORD).
+
+impl Drag {
+    /// STRIAPANAUTOPTSHARECURSOR (SR10093): `begin_grab`'s ordered list, `st` untouched: `Ok` the drag it begins (a track
+    /// gain badge, a transition edge, the selected audio clip's envelope / gain line), `Err((track, idx))` the transition
+    /// widget a press picks, `None` for the caller's `hit_with`.
+    pub fn hit_grab(st: &EditorState, l: Layout, x: f64, y: f64, shift: bool, nosnap: bool, slip: bool) -> Option<Result<Drag, (usize, usize)>> {
+        if let Some(d) = Drag::begin_track_gain(st, l, x, y, shift, slip) {
+            return Some(Ok(d));
+        }
+        if let Some(d) = Drag::hit_transition_edge(st, l, x, y, nosnap) {
+            return Some(Ok(d));
+        }
+        if let Some(ti) = l.transition_at(&st.timeline, x, y) {
+            return Some(Err(ti));
+        }
+        if shift || slip {
+            return None;
+        }
+        Drag::begin_gain_env(st, l, x, y).map(Ok)
     }
 }
