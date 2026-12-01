@@ -20,7 +20,7 @@
 //!   GTK; the surface's `BrowserClick` / `BrowserResize` and the buttons' verbs come in, `SurfaceBlit`s go out.
 //! * [`Drag`] + [`KEYS`] (NLE2B, LEDGER SR208): the gestures. A `BrowserButton` press on a drawn trim handle or a clip
 //!   body begins a drag, `BrowserMouseMove` updates it (a preview timeline is painted, nothing committed), the release
-//!   commits ONE `trim` / `move_selected`, Esc cancels; the wheel zooms about the pointer's tick; J/K/L shuttle on the
+//!   commits ONE `trim` / `move_selected`, Esc cancels; the wheel zooms about the pointer's tick (over the header column it scrolls the track rows); J/K/L shuttle on the
 //!   serve clock, I/O trim at the playhead, and the other keys map onto the transport verbs.
 //! * NLE2c (LEDGER SR217): the selection is a SET (`EditorState::set`, `selection` its primary): a shift-press adds, a
 //!   marquee from an empty track spot selects what it crosses ([`Layout::crossing`]), `BrowserSelectAll` takes all; delete
@@ -624,7 +624,7 @@ impl Face {
         }
         if changed { self.drag_live(); } changed // STRIADRAGLIVE (SR9491): a drag that changed on this move words what its release would do (file tail)
     }
-    /// The wheel: one zoom step per [`WHEEL_STEP`] (up zooms in), about the pointer.
+    /// The wheel: one zoom step per [`WHEEL_STEP`] (up zooms in), about the pointer; over the header column's rows it steps the first shown row.
     fn scroll(&mut self, dy: f64) -> bool {
         self.wheel += dy;
         let steps = (self.wheel / WHEEL_STEP).trunc();
@@ -632,6 +632,7 @@ impl Face {
             return false;
         }
         self.wheel -= steps * WHEEL_STEP;
+        if let Some(r) = self.rows_wheel(steps as i64) { return r; } // STRIATRACKHEIGHTWHEEL (SR9920): over the header column's rows the wheel steps the first shown row (file tail)
         let x = self.pointer.map(|p| p.0).unwrap_or(0.0);
         self.zoom_at(-(steps as i32), x)
     }
@@ -3483,11 +3484,13 @@ impl Thumbs {
             let Some((src, tick)) = want else { break };
             if done >= THUMBS_PER_PAINT || (done > 0 && t0.elapsed() > Duration::from_millis(THUMB_BUDGET_MS)) {
                 self.pending = true;
+                self.end_paint(tl, &l); // STRIATHUMBSBGCANCEL (SR9935): a served face marks the visible keys and cancels the rest (file tail)
                 return;
             }
             let _ = self.thumb_for(tl, sources, src, tick);
             done += 1;
         }
+        self.end_paint(tl, &l); // STRIATHUMBSBGCANCEL (SR9935): a served face marks the visible keys and cancels the rest (file tail)
     }
     /// The head of `src` at `src_in`: cached, else decoded once (see the block's RULES).
     fn thumb_for(&mut self, tl: &Timeline, sources: &Sources, src: timeline_core::SourceId, src_in: i64) -> Option<&Still> {
@@ -7537,7 +7540,7 @@ mod striametersmore_tests {
 // ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail stills (named tail block) ----
 // STRIAKTHUMBS (SR9019): SR949's `Thumbs::fill_strip` rule (a wide body's filmstrip and tail tiles after every head, a body
 // starting left of the canvas asking its head first) is timeline_core view.rs `thumb_want`'s second pass; `Thumbs::fill`
-// loops over it. Owed: NLE-THUMBNAILS-STRIP-CACHE, NLE-THUMBNAILS-RATE (STRIACLIPSPEED SR829's `src_at` in `head_tiles`).
+// loops over it. Owed: NLE-THUMBNAILS-STRIP-CACHE; NLE-THUMBNAILS-RATE BUILT by SR9952 (SR829's `src_at` in `head_tiles`).
 // ---- STRIAROLLMORE (LEDGER SR954): the roll tool — a face mode that turns the trim-handle drag into a roll (named tail block) ----
 // Every gesture on the selected clip's edge zone is taken (none = trim, Alt = no snap, Ctrl / Cmd = slide, Shift = ripple,
 // Shift + Ctrl / Cmd = slip), so the roll drag is a TOOL: `roll-tool` (a VERBS word, the `r` key, stria-view's Roll tool
@@ -8579,12 +8582,12 @@ impl Face {
 // * DECODE: the worker runs THE SAME roads: `thumb_for` on a scratch `Thumbs` (no worker: synchronous) and `scan_peaks`.
 // * TAKE: `WavePeaks::drain_bg`, at `wave_fill`'s start (every paint), moves each finished job into the face's maps (a head
 //   through `Thumbs::insert`, overwriting its placeholder; `decodes` / `scans` counted as they land).
-// * WAKE: `thumbs_pending` is also true while a job is out, so `serve`'s existing clock repaints until the results land.
+// * WAKE: `thumbs_pending` is also true while a job is out, so `serve`'s existing clock runs until the results land (STRIATHUMBSBGWAKE SR9928: it repaints only on a tick that lands one).
 // * LOST: a worker gone (its channel disconnected) is dropped and its in-flight keys are removed, so the face's own thread asks
 //   again. A face not served (the witness, every test) never starts a worker and stays synchronous (its frames unchanged).
-// No lock: the maps stay the face thread's; the results move by channel. Owed: NLE-THUMBNAILS-BG-WAKE (a repaint per clock
-// tick while a job is out, not only on arrival), NLE-THUMBNAILS-BG-CANCEL (a queued job for a key scrolled away still runs; a
-// dropped face's running job finishes).
+// No lock but SR9935's cancel set: the maps stay the face thread's; the results move by channel. NLE-THUMBNAILS-BG-WAKE BUILT by SR9928 (file tail).
+// NLE-THUMBNAILS-BG-CANCEL BUILT by SR9935 (a queued head the view no longer shows is skipped; file tail); owed NLE-THUMBNAILS-BG-CANCEL-RUNNING (a head decoding, or a
+// dropped face's running job, finishes).
 
 /// STRIATHUMBNAILSNEXT (SR997): one job for the decode worker.
 enum BgJob {
@@ -8598,6 +8601,7 @@ enum BgJob {
 enum BgDone {
     Head((timeline_core::SourceId, i64), Option<Still>, u32, u64), // STRIAPROXYWATCH (SR9079): + the job's generation
     Scan(timeline_core::SourceId, Option<view::Peaks>, u64), // STRIAPROXYWATCH (SR9079): + the job's generation
+    Dropped((timeline_core::SourceId, i64)), // STRIATHUMBSBGCANCEL (SR9935): a queued head the view no longer showed, answered without its decode (file tail)
 }
 
 /// STRIATHUMBNAILSNEXT (SR997): the decode worker's channel ends and the jobs in flight.
@@ -8608,6 +8612,8 @@ struct Bg {
     heads: Vec<(timeline_core::SourceId, i64)>,
     scans: Vec<timeline_core::SourceId>,
     lease: Option<(Arc<Sources>, u64)>, // STRIAPROXYWATCH (SR9079): the face's parked clone and generation, taken at a paint, released by a reload
+    gone: Arc<std::sync::Mutex<std::collections::BTreeSet<(timeline_core::SourceId, i64)>>>, // STRIATHUMBSBGCANCEL (SR9935): the in-flight heads the last served paint did not show (file tail)
+    dropped: u32, // STRIATHUMBSBGCANCEL (SR9935): the heads answered `Dropped` so far (file tail)
 }
 
 impl Bg {
@@ -8615,8 +8621,19 @@ impl Bg {
     fn start() -> Option<Bg> { // STRIAPROXYWATCH (SR9079): no lifelong clone: each job carries its own
         let (tx, jobs) = std::sync::mpsc::channel::<BgJob>();
         let (done, rx) = std::sync::mpsc::channel::<BgDone>();
+        let gone = Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new())); // STRIATHUMBSBGCANCEL (SR9935): the cancel set (file tail)
+        let worker_gone = gone.clone(); // STRIATHUMBSBGCANCEL (SR9935): the worker's handle on it
         let spawned = std::thread::Builder::new().name("nle-face-decode".into()).spawn(move || {
             for job in jobs {
+                let job = match bg_skip(job, &worker_gone) { // STRIATHUMBSBGCANCEL (SR9935): a head the view no longer shows is answered without its decode (file tail)
+                    Ok(j) => j,
+                    Err(d) => {
+                        if done.send(d).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                };
                 let d = match job {
                     BgJob::Head(tl, src, src_in, sources, sgen) => {
                         let mut t = Thumbs::default();
@@ -8642,7 +8659,7 @@ impl Bg {
             }
         });
         match spawned {
-            Ok(_) => Some(Bg { tx, rx, out: 0, heads: Vec::new(), scans: Vec::new(), lease: None }),
+            Ok(_) => Some(Bg { tx, rx, out: 0, heads: Vec::new(), scans: Vec::new(), lease: None, gone, dropped: 0 }), // STRIATHUMBSBGCANCEL (SR9935): + the cancel set and its count
             Err(e) => {
                 log::warn!("[nle-face] decode worker: {e} (decoding on the face's thread)");
                 None
@@ -8724,6 +8741,7 @@ impl WavePeaks {
                     self.map.insert(id, p);
                     self.scans += 1;
                 }
+                Ok(BgDone::Dropped(k)) => self.bg_dropped(k), // STRIATHUMBSBGCANCEL (SR9935): a skipped head's placeholder removed (file tail)
             }
         }
     }
@@ -15195,7 +15213,7 @@ impl Face {
     /// STRIAWITNESSWAIT (SR9222): one tick of the face clock (`serve`'s body): playback / hover, the export, the loudness
     /// measure, the normalize scan and its progress, the proxy job, the thumbnails; true when the face should repaint.
     pub fn clock_tick(&mut self) -> bool {
-        self.tick() | self.export_tick() | self.loudness_tick() | self.normalize_tick() | self.normalize_progress() | self.proxy_tick() | self.thumbs_pending() | self.slip_tick() | self.autosave_tick() // fold: the clock's sibling ticks (the old serve body)
+        self.tick() | self.export_tick() | self.loudness_tick() | self.normalize_tick() | self.normalize_progress() | self.proxy_tick() | self.thumbs_tick() | self.slip_tick() | self.autosave_tick() // fold: the clock's sibling ticks (the old serve body); STRIATHUMBSBGWAKE (SR9928): the decode worker repaints only on a tick that lands a result (file tail)
     }
 }
 // ---- STRIATRANSITIONALL (LEDGER SR9217): a refused `transition-all` names its first refused cut (named tail block) ----
@@ -20136,5 +20154,245 @@ impl Face {
             Some(u) => view::tc_readout(&self.state.timeline, t, u),
             None => timeline_core::view::note_ticks(t),
         }
+    }
+}
+// ---- STRIATHUMBSBGCANCEL (LEDGER SR9935): a queued head the view no longer shows is not decoded (named tail block) ----
+// SR997's worker decoded every queued job in order, so a head asked by one paint and scrolled off by the next still ran its
+// decode ahead of the heads the view now shows. RULES:
+// * MARK: a served face's `fill` ends (both its exits) in `Thumbs::end_paint`: ONE `view::thumb_want` call whose `have` records
+//   every key it tests and answers each as asked, so the one want rule walks the whole visible set; the keys go into SR9044's
+//   `wanted` (the `want` marking SR9019's fold lost, restored on a served face only; an unserved face stays as it was).
+// * CANCEL: `bg_cancel` sets `Bg.gone` to the in-flight heads not in THIS paint's `wanted` (a key one paint off the view is
+//   skipped, and asked again if it comes back).
+// * SKIP: the worker reads `gone` before each head decode (`bg_skip`); a gone head is dropped with its sources clone before the
+//   send and answered `BgDone::Dropped`. Scans never cancel (`peaks_want` wants every audio clip's source, scrolled or not).
+// * LAND: `WavePeaks::bg_dropped` counts it off `out` and removes its placeholder, so the paint that drains it (the drain runs
+//   before `fill`) asks again if the key is shown.
+// LOCK `Bg.gone` (one std Mutex): WRITTEN by the face thread once per served paint (`bg_cancel`, replaced wholesale);
+// READ by the worker once per head job, before its decode (`bg_skip`);
+// never held across a decode, a send or another lock. A poisoned lock panics neither side: both take the inner value.
+// Owed: NLE-THUMBNAILS-BG-CANCEL-RUNNING (a head already decoding, or a dropped face's running job, finishes).
+
+impl Thumbs {
+    /// STRIATHUMBSBGCANCEL (SR9935): a served paint ends: every visible key into `wanted` through the one want rule, then the
+    /// in-flight heads outside it cancelled. No worker: nothing.
+    fn end_paint(&mut self, tl: &Timeline, l: &Layout) {
+        if self.bg.is_none() {
+            return;
+        }
+        let seen = std::cell::RefCell::new(std::collections::BTreeSet::new());
+        let _ = view::thumb_want(tl, l, &|s, t| {
+            seen.borrow_mut().insert((s, t));
+            Some(self.map.get(&(s, t)).and_then(|e| e.1.as_ref().map(|st| st.width as i64)))
+        });
+        self.wanted.extend(seen.into_inner());
+        self.bg_cancel();
+    }
+    /// STRIATHUMBSBGCANCEL (SR9935): the cancel set becomes the in-flight heads this paint did not want.
+    fn bg_cancel(&self) {
+        let Some(bg) = self.bg.as_ref() else { return };
+        let gone: std::collections::BTreeSet<(timeline_core::SourceId, i64)> = bg.heads.iter().filter(|k| !self.wanted.contains(k)).copied().collect();
+        *bg.gone.lock().unwrap_or_else(|e| e.into_inner()) = gone;
+    }
+}
+
+/// STRIATHUMBSBGCANCEL (SR9935): the worker's check before a decode: a head in `gone` is dropped (its sources clone with it)
+/// and answered `Dropped`; any other job is handed back unchanged.
+fn bg_skip(job: BgJob, gone: &std::sync::Mutex<std::collections::BTreeSet<(timeline_core::SourceId, i64)>>) -> Result<BgJob, BgDone> {
+    let key = match &job {
+        BgJob::Head(_, src, src_in, _, _) => Some((*src, *src_in)),
+        BgJob::Scan(..) => None,
+    };
+    let Some(key) = key else { return Ok(job) };
+    let is_gone = gone.lock().unwrap_or_else(|e| e.into_inner()).contains(&key);
+    if !is_gone {
+        return Ok(job);
+    }
+    drop(job);
+    Err(BgDone::Dropped(key))
+}
+
+impl WavePeaks {
+    /// STRIATHUMBSBGCANCEL (SR9935): a skipped head landed: off `out` and `heads`, counted, its placeholder removed.
+    fn bg_dropped(&mut self, k: (timeline_core::SourceId, i64)) {
+        if let Some(bg) = self.thumbs.bg.as_mut() {
+            bg.out = bg.out.saturating_sub(1);
+            bg.heads.retain(|h| *h != k);
+            bg.dropped += 1;
+        }
+        if self.thumbs.map.get(&k).is_some_and(|e| e.1.is_none()) {
+            self.thumbs.map.remove(&k);
+        }
+    }
+}
+
+impl Face {
+    /// STRIATHUMBSBGCANCEL (SR9935): the queued heads the worker skipped because the view no longer showed them.
+    pub fn bg_cancelled(&self) -> u32 {
+        self.peaks.thumbs.bg.as_ref().map_or(0, |b| b.dropped)
+    }
+}
+
+#[cfg(test)]
+mod striathumbsbgcancel_tests {
+    use super::*;
+
+    fn gone_of(keys: &[(timeline_core::SourceId, i64)]) -> std::sync::Mutex<std::collections::BTreeSet<(timeline_core::SourceId, i64)>> {
+        std::sync::Mutex::new(keys.iter().copied().collect())
+    }
+
+    #[test]
+    fn striathumbsbgcancel_skip_answers_a_gone_head_only() {
+        let id = timeline_core::SourceId(0);
+        let tl = Timeline::new(25);
+        let sources = Arc::new(Sources::new(&tl));
+        let gone = gone_of(&[(id, 5)]);
+        match bg_skip(BgJob::Head(tl.clone(), id, 5, sources.clone(), 0), &gone) {
+            Err(BgDone::Dropped(k)) => assert_eq!(k, (id, 5)),
+            _ => panic!("a gone head is answered Dropped"),
+        }
+        assert!(matches!(bg_skip(BgJob::Head(tl.clone(), id, 6, sources.clone(), 0), &gone), Ok(BgJob::Head(_, _, 6, _, _))), "a shown head decodes");
+        assert!(matches!(bg_skip(BgJob::Scan(id, sources.clone(), 0), &gone), Ok(BgJob::Scan(..))), "a scan never cancels");
+        assert_eq!(Arc::strong_count(&sources), 1, "every job's sources clone was dropped");
+        println!("striathumbsbgcancel: gone head dropped, shown head and scan handed back");
+    }
+
+    #[test]
+    fn striathumbsbgcancel_unshown_in_flight_heads_cancel_and_land() {
+        let id = timeline_core::SourceId(0);
+        let (a, b) = ((id, 1), (id, 2));
+        let (tx, _jobs) = std::sync::mpsc::channel::<BgJob>();
+        let (done, rx) = std::sync::mpsc::channel::<BgDone>();
+        let gone = Arc::new(gone_of(&[]));
+        let mut p = WavePeaks::default();
+        p.thumbs.bg = Some(Bg { tx, rx, out: 2, heads: vec![a, b], scans: Vec::new(), lease: None, gone: gone.clone(), dropped: 0 });
+        p.thumbs.insert(a, None);
+        p.thumbs.insert(b, None);
+        p.thumbs.wanted.insert(b);
+        p.thumbs.bg_cancel();
+        assert_eq!(*gone.lock().unwrap(), [a].into_iter().collect::<std::collections::BTreeSet<_>>(), "only the unshown in-flight head is gone");
+        done.send(BgDone::Dropped(a)).unwrap();
+        p.drain_bg(false, &[]);
+        let bg = p.thumbs.bg.as_ref().unwrap();
+        assert_eq!((bg.out, bg.dropped, bg.heads.clone()), (1, 1, vec![b]), "the skip counted off out and heads");
+        assert!(!p.thumbs.map.contains_key(&a), "the skipped head's placeholder is gone: a view back asks again");
+        assert!(p.thumbs.map.contains_key(&b), "the shown head's placeholder stays");
+        println!("striathumbsbgcancel: gone={{a}}, out 2->1, dropped 1");
+    }
+}
+// ---- STRIATHUMBSBGWAKE (LEDGER SR9928): the clock repaints for the decode worker only when a result lands (named tail block) ----
+// SR997's served face held `serve`'s clock while a decode job was out and `clock_tick` reported `thumbs_pending`, so the whole
+// canvas repainted on every tick until the worker emptied, finished results or not. RULES:
+// * DRAIN: the clock tick runs SR997's ONE drain, `WavePeaks::drain_bg(false, ..)`, as the paint does (`wave_fill`).
+// * REPAINT: the tick asks a repaint only when that drain moved the out count (a result landed, a stale one was dropped with its
+//   placeholder, or the worker was lost and its placeholders removed) or the last paint's bound left wanted heads unasked
+//   (`Thumbs.pending`). The clock guard is unchanged: while a job is out the clock still ticks, polling, without painting.
+// * ORDER: the tick and the paint both run on the face thread and `serve`'s select runs one arm at a time, so a tick's drain is
+//   wholly before or after a paint's ask-and-drain; each result is received from the channel once and decrements `out` once,
+//   and a landed head is in the map (through `Thumbs::insert`) before the paint that reads it.
+// An unserved face (no worker) reports exactly the old `thumbs_pending()`. No lock, thread, timer or field.
+
+impl WavePeaks {
+    /// STRIATHUMBSBGWAKE (SR9928): drain the worker's finished jobs without blocking; true when the out count moved.
+    fn drain_landed(&mut self, reloaded: &[(timeline_core::SourceId, u64)]) -> bool {
+        let before = self.thumbs.bg.as_ref().map(|b| b.out);
+        if before.unwrap_or(0) == 0 {
+            return false;
+        }
+        self.drain_bg(false, reloaded);
+        self.thumbs.bg.as_ref().map(|b| b.out) != before
+    }
+}
+
+impl Face {
+    /// STRIATHUMBSBGWAKE (SR9928): the clock's thumbnail tick: true when a worker result landed on this tick or the last
+    /// paint left wanted heads unasked (an unserved face: exactly [`Face::thumbs_pending`]).
+    pub fn thumbs_tick(&mut self) -> bool {
+        let landed = self.peaks.drain_landed(&self.reloaded);
+        landed || self.peaks.thumbs.pending
+    }
+}
+// ---- STRIATRACKHEIGHTWHEEL (LEDGER SR9920): the wheel over the header column scrolls the track rows (named tail block) ----
+// The wheel message carries no modifier bits, so the form is by place: while the header column shows, the wheel over a
+// track header (timeline_core view's `Layout::header_at`, the one header hit) steps `Face.row0` one row per `WHEEL_STEP`
+// notch (down = later rows) through the parent's `view::row0_step` and its own `rows-up` / `rows-down` words. At either end
+// it is taken and swallowed silently (SR939's bin wheel precedent): no zoom, no message. Everywhere else the wheel zooms as
+// before. View state only: no `EditorState::verb`, no commit, not dirty.
+
+impl Face {
+    /// STRIATRACKHEIGHTWHEEL: `notches` wheel notches (positive = down) over the header column's rows step the first shown
+    /// row (true: it moved); `None` when the pointer is not over a track header, so the wheel zooms.
+    fn rows_wheel(&mut self, notches: i64) -> Option<bool> {
+        let (x, y) = self.pointer?;
+        self.layout().header_at(x, y)?;
+        let word = if notches > 0 { "rows-down" } else { "rows-up" };
+        let r0 = self.row0();
+        for _ in 0..notches.unsigned_abs() {
+            match view::row0_step(&self.layout(), word) {
+                Some(Ok(r)) => self.row0 = r,
+                _ => break,
+            }
+        }
+        Some(self.row0() != r0)
+    }
+}
+
+#[cfg(test)]
+mod striatrackheightwheel_tests {
+    use super::*;
+
+    /// A 320x100 face at 64 px rows with the header column: one row shows, so the band scrolls.
+    fn scrolling_face() -> Face {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
+        assert!(f.verb("rows+"));
+        assert!(f.verb("headers"));
+        assert_eq!(f.layout().row0_max(), 1);
+        f
+    }
+
+    fn wheel(dy: f64) -> SMessage {
+        SMessage::BrowserScroll(0.0, dy, 0)
+    }
+
+    /// Over a header a notch down shows row 1 and a second is swallowed at the end (no zoom, no message); half a notch is
+    /// no step; a notch up shows row 0 again; the zoom never moves; no undo step, not dirty.
+    #[test]
+    fn striatrackheightwheel_header_wheel_steps_rows() {
+        let mut f = scrolling_face();
+        let z = f.state.scale();
+        let y = f.layout().tracks_y as f64 + 2.0;
+        f.on(&SMessage::BrowserMouseMove(4.0, y, 0));
+        assert!(f.on(&wheel(WHEEL_STEP)));
+        assert_eq!((f.row0(), f.state.scale()), (1, z));
+        assert!(!f.on(&wheel(WHEEL_STEP)), "the last row is in view: swallowed");
+        assert_eq!((f.row0(), f.state.scale(), f.last_error.clone()), (1, z, None));
+        assert!(!f.on(&wheel(-WHEEL_STEP / 2.0)), "half a notch is no step");
+        assert!(f.on(&wheel(-WHEEL_STEP / 2.0)));
+        assert_eq!((f.row0(), f.state.scale()), (0, z));
+        assert!(!f.on(&wheel(-WHEEL_STEP)), "the first row is at the top: swallowed");
+        assert_eq!((f.row0(), f.state.scale(), f.last_error.clone()), (0, z, None));
+        assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
+        println!("striatrackheightwheel: header wheel down -> row0 1, both ends swallowed, zoom {z:?} kept");
+    }
+
+    /// Right of the column, over the ruler's corner, and with the column off, the wheel zooms and the first row stays.
+    #[test]
+    fn striatrackheightwheel_elsewhere_still_zooms() {
+        let mut f = scrolling_face();
+        let l = f.layout();
+        for (x, y) in [(l.left as f64 + 40.0, l.tracks_y as f64 + 2.0), (4.0, l.ruler_y as f64 + 2.0)] {
+            let z = f.state.scale();
+            f.on(&SMessage::BrowserMouseMove(x, y, 0));
+            assert!(f.on(&wheel(-WHEEL_STEP)), "zoom in at ({x}, {y})");
+            assert_ne!(f.state.scale(), z);
+            assert_eq!(f.row0(), 0);
+        }
+        assert!(f.verb("headers"));
+        let z = f.state.scale();
+        f.on(&SMessage::BrowserMouseMove(4.0, l.tracks_y as f64 + 2.0, 0));
+        assert!(f.on(&wheel(WHEEL_STEP)), "no column: the wheel zooms out");
+        assert_ne!(f.state.scale(), z);
+        assert_eq!(f.row0(), 0);
     }
 }

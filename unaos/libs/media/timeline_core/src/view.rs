@@ -315,13 +315,14 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
         if ruler_second(tl, t, fps) { // STRIATCTHREE (SR9030): a drop-frame base marks where the label's second changes (file tail)
             c.rect(x, ry + RULER_H as i64 / 2, x + 1, ty, TICK);
             if let Some(text) = labels.as_mut().filter(|_| l.zoom as i64 * fps >= 60 * l.squeeze.max(1) as i64) {
-                text.text(&mut c, &ruler_tc(tl, t, fps), x as f32 + 2.0, ry as f32 + 9.0, (x as i32, w as i32)); // STRIATCTHREE (SR9030): drop-frame labels on a drop-frame base (file tail)
+                if let Some(s) = ruler_fit(&**text, ruler_tc(tl, t, fps), w as f32 - (x as f32 + 2.0)) { text.text(&mut c, &s, x as f32 + 2.0, ry as f32 + 9.0, (x as i32, w as i32)); } // STRIATCTHREE (SR9030): drop-frame labels on a drop-frame base (file tail); STRIARULERLABELFIT (SR9945): painted only when it fits whole before the canvas edge (file tail)
             }
         } else if l.zoom >= 4 {
             c.rect(x, ty - 3, x + 1, ty, TICK);
         }
     }
     paint_markers(&mut c, l, tl, &mut labels); // The tracks and their clips.
+    let mut lb = alloc::string::String::new(); // STRIAPERFLABELSTRINGCLIP (SR9916): one clip label buffer (file tail)
     for (row, track) in tl.tracks.iter().enumerate().skip(l.row0) { // STRIATRACKHEIGHTSCROLL (SR9356): rows above the first shown row are not painted
         let y0 = l.row_y(row);
         let y1 = y0 + l.row_h as i64; if !l.band_on(y0, y1) { continue; } // STRIAPERFCANVASFILL (SR919): an off-canvas row paints and shapes nothing
@@ -335,20 +336,22 @@ pub fn paint_in(st: &EditorState, l: Layout, order: Order, mut labels: Option<&m
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Audio) { paint_peaks(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, tl.tb, p); } // STRIAWAVEFORM (SR827): the clip's peaks over its body (file tail)
             if let Some(p) = peaks.filter(|_| track.kind == Kind::Video) { paint_strip(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip, p); } // STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left (file tail) // STRIAOPACITYFACE (SR898): the body at its opacity (file tail) pan_tick(&mut c, track.kind, clip, x0, x1, y0); // STRIAPANFACE (SR897): the audio clip's pan tick, nothing at centre (file tail) paint_crop_badge(&mut c, clip.crop, x0, x1, y0); // STRIACROPFACE (SR900): a cropped clip's badge (file tail); STRIATHUMBNAILS (SR839): the clip's src_in frame at its body's left; STRIATHUMBNAILSMORE (SR949): a wide body's filmstrip and tail (file tail)
             if let (Some((lx, by, lclip)), Some(text), Some(src)) = (l.label_baseline(tl, row, x0, x1, labels.as_mut().and_then(|t| t.width(LABEL_FIT_PROBE))), labels.as_mut(), tl.source(clip.src)) { // STRIATRACKHEIGHTFIT (SR9332): a label a widget rises into takes the columns it leaves; STRIATRACKHEIGHTMORE (SR9308): the label's place reads the row, dropped where a widget rises into it (file tail)
-                let label = if src.size_policy == crate::SizePolicy::Letterbox { alloc::string::String::from(clip.shown(&src.reel)) } else { alloc::format!("{} {}", clip.shown(&src.reel), src.size_policy.name()) }; // NLESIZEPOLICYUI (SR402): the reel's policy as a token; STRIACLIPNAME (SR9221): a named clip shows its name in place of the reel (timeline_core lib.rs tail)
+                let mut label = core::mem::take(&mut lb); // NLESIZEPOLICYUI (SR402): the reel's policy as a token; STRIACLIPNAME (SR9221): a named clip shows its name in place of the reel (timeline_core lib.rs tail); STRIAPERFLABELSTRINGCLIP (SR9916): the label written into the one buffer by `clip_label_in` (file tail)
+                clip_label_in(&mut label, clip, src); // STRIAPERFLABELSTRINGCLIP (SR9916): the reel (or name) and a non-letterbox policy token (file tail)
                 let shown = fit_name(&**text, clip.shown(&src.reel), leave_label(off_label(opacity_label(label, clip.opacity_at(st.playhead)), clip.off), clip.opacity_keys.leave_at(clip.key_tick(st.playhead))), (x1 - 1 - (x0 + 4)) as f32); text.text(&mut c, &shown, lx, by, lclip); // STRIAOPACITYEASEFACE (SR9212): a leave that is not linear under the playhead joins the label; STRIAOPACITYKEYSFACE (SR9085): a keyed clip's label reads its curve at the playhead; STRIAOPACITYMORE (SR958): the label names a non-opaque clip's percent (file tail); STRIACLIPOFFMORE (SR9219): an off clip's label says `off` (file tail); STRIACLIPNAMESET (SR9251): a named clip's label that does not fit ends in an ellipsis (file tail); STRIALABELELIDE (SR9271): every label fitted, tokens kept whole (file tail)
+                lb = shown; // STRIAPERFLABELSTRINGCLIP (SR9916): the label's String back into the buffer (file tail)
             }
             paint_gain_fades(&mut c, &l, (x0 + 1, y0 + 2, x1 - 1, y1 - 2), clip); // STRIACLIPGAINFACE (SR838): the gain line and fade ramps over the body (file tail)
         }
     }
     paint_track_flags(&mut c, l, tl); paint_track_gains(&mut c, l, tl); paint_gain_env(&mut c, &l, st); // STRIAGAINENVELOPE (SR9047): the selected audio clip's gain envelope (file tail); STRIATRACKMUTESOLO (SR837): the inactive rows dimmed, the M / S badges (file tail); STRIATRACKGAINSTEP (SR901): the track gain readout badge (file tail)
     paint_through_marks(&mut c, l, tl); // STRIATHROUGHMARK (SR9299): each through edit's dashed tick when the layout asks (file tail); The selection (NLE2c: every clip of the set outlined), and the primary's two trim handles.
-    for &(row, i) in st.set.iter().filter(|s| s.0 >= l.row0) { // STRIATRACKHEIGHTSCROLL (SR9356): no frame for a row above the band
+    for &(row, i) in st.set.iter().filter(|s| s.0 >= l.row0 && l.marks_on(s.0)) { // STRIATRACKHEIGHTSCROLL (SR9356): no frame for a row above the band; STRIAPERFROLECULLMARKS (SR9933): none for a row wholly off the canvas (file tail)
         if let Some(clip) = tl.tracks.get(row).and_then(|tr| tr.clips.get(i)) {
             c.frame(l.x_of(clip.at), l.row_y(row), l.x_of(clip.end()), l.row_y(row) + l.row_h as i64, SELECT); paint_opacity_keys(&mut c, l, clip, l.row_y(row), l.row_y(row) + l.row_h as i64); // STRIAOPACITYDRAGPT (SR9113): every selected keyed clip's curve (file tail)
         }
     }
-    if let (Some((row, _)), Some(clip)) = (st.selection.filter(|s| s.0 >= l.row0), st.selected()) { // STRIATRACKHEIGHTSCROLL (SR9356): no handles for a row above the band
+    if let (Some((row, _)), Some(clip)) = (st.selection.filter(|s| s.0 >= l.row0 && l.marks_on(s.0)), st.selected()) { // STRIATRACKHEIGHTSCROLL (SR9356): no handles for a row above the band; STRIAPERFROLECULLMARKS (SR9933): none for a row wholly off the canvas (file tail)
         let (x0, x1) = (l.x_of(clip.at), l.x_of(clip.end()));
         let (y0, y1) = (l.row_y(row), l.row_y(row) + l.row_h as i64);
         c.frame(x0, y0, x1, y1, SELECT);
@@ -438,7 +441,7 @@ pub fn transition_mid(x: &Transition) -> i64 {
 /// Every transition's widget: the bracket (outlined white when selected), its kind glyph and, from black, a black
 /// marker on its outgoing (left) edge; NLE3cBLACK: to black, one on its incoming (right) edge.
 fn paint_transitions(c: &mut Canvas, l: Layout, st: &EditorState) {
-    for (row, tr) in st.timeline.tracks.iter().enumerate().take(l.rows).skip(l.row0) { // STRIATRACKHEIGHTSCROLL (SR9356): no widget above the band
+    for (row, tr) in st.timeline.tracks.iter().enumerate().take(l.rows).skip(l.row0).filter(|(row, _)| l.marks_on(*row)) { // STRIATRACKHEIGHTSCROLL (SR9356): no widget above the band; STRIAPERFROLECULLMARKS (SR9933): none for a row wholly off the canvas (file tail)
         for (i, x) in tr.transitions.iter().enumerate() {
             let (x0, y0, x1, y1) = l.transition_rect(row, x);
             if x1 <= 0 || x0 >= l.w as i64 {
@@ -3102,12 +3105,12 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
 // colour bar. A narrower body is SR839's head exactly. [`paint_strip`] blits every tile through SR839's unchanged
 // [`paint_head`] (Fill, the crop, the off-canvas refusal per tile) via the same `thumb(src, src_tick)` hook; a tile whose
 // still is not decoded yet keeps the bar. No hook or no head still: nothing (every golden and the kernel band unchanged).
-// Owed: NLE-THUMBNAILS-RATE (with STRIACLIPSPEED SR829 the middle tick becomes `clip.src_at(clip.at + k * sw / zoom)`, the
+// NLE-THUMBNAILS-RATE BUILT by STRIATHUMBSRATE SR9952 (a middle tick is SR829's `src_at` of the tile's left tick, the
 // one line in `head_tiles`), NLE-THUMBNAILS-STRIP-CACHE (more visible tiles than the face's THUMB_CACHE re-decode each paint).
 
 /// THE tile rule: the stills `(x, w, src_tick)` of a video clip body `x0..x1` whose head still is `sw` px wide at `zoom` px
 /// per tick. `sw <= 0` or an empty body: none. A body narrower than `2 * sw`: the head alone, `(x0, min(sw, bw), src_in)`.
-/// Otherwise the head `(x0, sw, src_in)`, middles `(x0 + k * sw, sw, src_in + min(k * sw / zoom, len - 1))` for k = 1.. while
+/// Otherwise the head `(x0, sw, src_in)`, middles `(x0 + k * sw, sw, src_at(at + min(k * sw / zoom, len - 1)))` for k = 1.. while
 /// the tile ends at or before the tail's left, and the tail `(x1 - sw, sw, src_out - 1)`.
 pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> Vec<(i64, i64, i64)> {
     let bw = x1 - x0;
@@ -3121,7 +3124,7 @@ pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> V
     let mut tiles = vec![(x0, sw, clip.src_in)];
     let mut k = 1i64;
     while x0 + (k + 1) * sw <= x1 - sw {
-        tiles.push((x0 + k * sw, sw, clip.src_in + (k * sw / z).min(last)));
+        tiles.push((x0 + k * sw, sw, crate::Clip { reverse: false, ..*clip }.src_at(clip.at + (k * sw / z).min(last)))); // STRIATHUMBSRATE (SR9952): the source tick under the tile's left column at the clip's rate, forward arm (file tail)
         k += 1;
     }
     tiles.push((x1 - sw, sw, clip.src_out - 1));
@@ -4935,7 +4938,7 @@ impl Layout {
         if self.left == 0 || x < 0.0 || x >= self.left as f64 || y < self.tracks_y as f64 || y >= self.h as f64 {
             return None;
         }
-        let row = ((y - self.tracks_y as f64) / self.row_h as f64) as usize;
+        let row = self.row0 + ((y - self.tracks_y as f64) / self.row_h as f64) as usize; // STRIATRACKHEIGHTWHEEL (SR9920): the first shown row is under tracks_y, as in `hit` (file tail)
         (row < self.rows).then_some(row)
     }
 }
@@ -9620,6 +9623,7 @@ pub fn bin_shown_at(tl: &Timeline, h: u32, bv: Option<&BinView>, facts: Option<&
 pub fn bin_header_paint(c: &mut Canvas, w: u32, bv: Option<&BinView>, labels: Option<&mut dyn Text>, lx: i64) {
     if let (Some(text), Some(s)) = (labels, bv.and_then(BinView::header)) {
         text.text(c, &s, lx as f32, 13.0, (lx as i32, w as i32));
+        bin_header_hint(c, w, bv, text, lx, &s); // STRIABINHEADERHINT (SR9947): the click's affordance, right-aligned (file tail)
     }
 }
 
@@ -10956,5 +10960,457 @@ impl Drag {
         let (_, s1, p1) = self.pan_point_target(st)?;
         let c = st.timeline.tracks.get(self.track)?.clips.get(self.idx)?;
         Some(alloc::format!("{} keys {} at {}", crate::editor::pan_line(p1), c.pan_keys.n, fmt(c.at + (s1 - c.src_in))))
+    }
+}
+
+// ---- STRIATHUMBSRATE (LEDGER SR9952): filmstrip ticks through the clip's rate (named tail block) ----
+// RULES. A filmstrip middle in [`head_tiles`] shows the source frame under the tile's left column at the clip's speed:
+// `src_at(at + min(k * sw / zoom, len - 1))` (STRIACLIPSPEED SR829's map; `len` is already the rated length, so the tick is
+// always below `src_out`). At 1x `src_at(at + d)` is `src_in + d`, so every 1x tile, golden and existing assert is unchanged.
+// A reversed clip takes the FORWARD arm (`reverse: false`): its strip stays in source order, as its head (`src_in`) and tail
+// (`src_out - 1`) are, now at its rate. The head and tail keys are unchanged. `head_tiles` is read by `paint_strip` and
+// `thumb_want`, so the painter, Stria's fill and the kernel Player's fill move together, with no edit outside this line.
+// Owed: NLE-THUMBNAILS-REVERSE (a reversed strip in played order: the head key moves off `src_in`), NLE-THUMBNAILS-RATE-TAIL
+// (above 1x the clip's last tick can show a frame below `src_out - 1`: 10 source ticks at 2x play source 8 last, the tail
+// tile shows 9, a frame the clip never plays).
+
+#[cfg(test)]
+mod striathumbsrate_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Kind, SourceId, Timeline};
+
+    #[test]
+    fn striathumbsrate_double_speed_strip_spans_the_whole_source() {
+        let c = Clip::new(SourceId(0), 5, 55, 0).at_rate(0x2_0000);
+        assert_eq!(c.len(), 25);
+        assert_eq!(head_tiles(17, 215, 48, 8, &c), alloc::vec![(17, 48, 5), (65, 48, 17), (113, 48, 29), (167, 48, 54)], "middles every 6 ticks show source every 12");
+        let r = Clip { reverse: true, ..c };
+        assert_eq!(head_tiles(17, 215, 48, 8, &r), head_tiles(17, 215, 48, 8, &c), "a reversed clip's strip keeps source order");
+    }
+
+    #[test]
+    fn striathumbsrate_half_speed_strip_runs_at_half_rate() {
+        let c = Clip::new(SourceId(0), 5, 55, 0).at_rate(0x8000);
+        assert_eq!(c.len(), 100);
+        let mut want = alloc::vec![(17, 48, 5)];
+        for k in 1..=6 {
+            want.push((17 + 48 * k, 48, 5 + 3 * k));
+        }
+        want.push((367, 48, 54));
+        assert_eq!(head_tiles(17, 415, 48, 8, &c), want, "middles every 6 ticks show source every 3");
+        // a hold (STRIAKFREEZE: one source tick over 50 timeline ticks): every tile shows the held frame
+        let h = Clip::new(SourceId(0), 7, 8, 0).at_rate(crate::hold_rate(50));
+        assert_eq!(h.len(), 50);
+        assert!(head_tiles(1, 399, 48, 8, &h).iter().all(|t| t.2 == 7), "a hold's strip is its one frame");
+    }
+
+    #[test]
+    fn striathumbsrate_one_x_unchanged_and_want_names_rated_keys() {
+        let c = Clip::new(SourceId(0), 5, 55, 0);
+        let tiles = head_tiles(17, 415, 48, 8, &c);
+        for (k, t) in tiles.iter().enumerate().skip(1).take(tiles.len() - 2) {
+            assert_eq!(t.2, c.src_in + (k as i64 * 48 / 8).min(c.len() - 1), "1x: the old middle rule");
+        }
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 60);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(SourceId(0), 0, 50, 0).at_rate(0x2_0000)];
+        let st = EditorState::new(tl);
+        let l = Layout::of(480, 200, &st);
+        assert_eq!(l.zoom, 8, "the default zoom this test's ticks are written for");
+        let held = core::cell::RefCell::new(alloc::collections::BTreeMap::new());
+        let mut order = Vec::new();
+        while let Some(k) = { let h = held.borrow(); thumb_want(&st.timeline, &l, &|s, t| h.get(&(s, t)).copied()) } {
+            assert!(order.len() < 50, "the want rule must run dry");
+            order.push(k);
+            held.borrow_mut().insert(k, Some(48i64));
+        }
+        assert_eq!(order, alloc::vec![(SourceId(0), 0), (SourceId(0), 12), (SourceId(0), 24), (SourceId(0), 49)], "the head, the rated middles, the tail");
+        std::println!("striathumbsrate: 2x keys {order:?}");
+    }
+}
+// ---- STRIATRACKHEIGHTWHEEL (LEDGER SR9920): the header hit on a scrolled band names the track (named tail block) ----
+// [`Layout::header_at`] counted rows from `tracks_y` without SR9356's first-row offset, so on a scrolled band a press on the
+// first shown header named row 0 (the shown index), not the track painted there. It now adds `row0` back as `hit` does;
+// at offset 0 (every face default, `Layout::of`, the kernel band) the number is the old one. The Stria face's wheel over the
+// header column reads it as its place test (handlers/stria nle_face.rs `Face::rows_wheel`).
+
+#[cfg(test)]
+mod striatrackheightwheel_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    fn two_tracks() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(crate::Kind::Video);
+        tl.add_track(crate::Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        EditorState::new(tl)
+    }
+
+    /// Tracks 320x56 at 64 px with the header column shows one row: at offset 0 the first shown header is track 0; at
+    /// offset 1 the same pixel names track 1, the track `hit` finds right of the column.
+    #[test]
+    fn striatrackheightwheel_header_at_reads_row0() {
+        let st = two_tracks();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_headers(true, &st).with_rows(Role::Tracks, 64);
+        assert_eq!((l.left, l.row0_max()), (HEADER_W, 1));
+        let y = l.tracks_y as f64 + 2.0;
+        assert_eq!(l.header_at(5.0, y), Some(0));
+        let s = l.with_row0(1);
+        assert_eq!(s.header_at(5.0, y), Some(1), "the first shown header is track 1");
+        assert_eq!(s.hit(&st.timeline, s.x_of(4) as f64 + 0.5, y), Hit::Clip(1, 0, 4));
+        assert_eq!(s.header_at(5.0, 4.0), None, "the ruler's corner is no header");
+        std::println!("striatrackheightwheel: header_at at row0 1 -> {:?}", s.header_at(5.0, y));
+    }
+}
+// ---- STRIABINHEADERHINT (LEDGER SR9947): the bin header names its click (named tail block) ----
+// NLE-BIN-HEADER-HINT (SR9269's owed "the painted header names no click affordance"). [`bin_header_paint`] (SR9214), THE
+// header painter, ends the shown header with a right-aligned [`bin_header_hint_text`]: `click: <next order>`, the order a
+// click on the header (bare `bin-sort`, [`BinSort::next`] ascending) then shows. It paints only through a hook that
+// answers [`Text::width`] for both texts and only when the hint clears the header by two pads; a hook with no width (the
+// recorders) or a bin with no room paints exactly as before (a long filter leaves no room and the hint drops). No header
+// (the default view, no free slot) paints nothing new. The kernel Player paints no bin.
+
+/// STRIABINHEADERHINT: the hint's head; the next order's word follows it.
+pub const BIN_HEADER_HINT: &str = "click: ";
+
+/// STRIABINHEADERHINT: the hint under `bv`: [`BIN_HEADER_HINT`] and the order a header click (bare `bin-sort`) moves to.
+pub fn bin_header_hint_text(bv: &BinView) -> alloc::string::String {
+    alloc::format!("{}{}", BIN_HEADER_HINT, bv.sort.next().name())
+}
+
+/// STRIABINHEADERHINT: the hint right-aligned on the header's slot (baseline 13), when `text` measures both the shown
+/// `header` (painted at `lx`) and the hint and the hint clears the header by `2 * BIN_PAD`; else nothing.
+fn bin_header_hint(c: &mut Canvas, w: u32, bv: Option<&BinView>, text: &mut dyn Text, lx: i64, header: &str) {
+    let Some(v) = bv else { return };
+    let hint = bin_header_hint_text(v);
+    let (Some(hw), Some(nw)) = (text.width(header), text.width(&hint)) else { return };
+    let x = w as f32 - BIN_PAD as f32 - nw;
+    if lx as f32 + hw + 2.0 * BIN_PAD as f32 > x {
+        return;
+    }
+    text.text(c, &hint, x, 13.0, (x as i32, w as i32));
+}
+
+#[cfg(test)]
+mod striabinheaderhint_tests {
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Every label the painter draws with its x; measures `per` px a char (none at `None`).
+    struct Rec(Vec<(alloc::string::String, f32)>, Option<f32>);
+
+    impl Text for Rec {
+        fn text(&mut self, _c: &mut Canvas, s: &str, x: f32, _baseline: f32, _clip: (i32, i32)) {
+            self.0.push((alloc::string::String::from(s), x));
+        }
+        fn width(&self, s: &str) -> Option<f32> {
+            self.1.map(|per| per * s.chars().count() as f32)
+        }
+    }
+
+    /// Four sources, two on tracks, at 25 fps.
+    fn tl() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let c = tl.add_source("C", 50);
+        let a = tl.add_source("a", 10);
+        tl.add_source("B", 30);
+        tl.add_source("SHOT", 20);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(c, 0, 10, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl
+    }
+
+    fn view(sort: BinSort, filter: &str, desc: bool) -> BinView {
+        BinView { sort, filter: alloc::string::String::from(filter), desc }
+    }
+
+    fn labels(w: u32, per: Option<f32>, bv: &BinView) -> Vec<(alloc::string::String, f32)> {
+        let mut rec = Rec(Vec::new(), per);
+        paint_bin(&tl(), w, 100, Order::Rgba, Some(&mut rec as &mut dyn Text), None, Some(bv));
+        rec.0
+    }
+
+    #[test]
+    fn striabinheaderhint_hint_names_the_next_order() {
+        let got = labels(200, Some(6.0), &view(BinSort::Dur, "", false));
+        assert_eq!(got[0].0, "sort: dur");
+        assert_eq!(got[1], (alloc::string::String::from("click: kind"), 200.0 - BIN_PAD as f32 - 6.0 * 11.0));
+        assert_eq!(got.len(), 6, "the header, its hint, four rows");
+        assert_eq!(bin_header_hint_text(&view(BinSort::Doc, "", true)), "click: name");
+        assert_eq!(bin_header_hint_text(&view(BinSort::Doc, "c", false)), "click: name");
+        assert_eq!(bin_header_hint_text(&view(BinSort::Kind, "", false)), "click: doc");
+    }
+
+    #[test]
+    fn striabinheaderhint_hint_is_what_the_click_does() {
+        // A header click runs bare `bin-sort` (the face's `bin_header_click`): `sort.next()`, ascending.
+        for s in [BinSort::Doc, BinSort::Name, BinSort::Dur, BinSort::Kind] {
+            let before = view(s, "x", true);
+            let hint = bin_header_hint_text(&before);
+            let after = view(before.sort.next(), "x", false);
+            assert_eq!(hint.strip_prefix(BIN_HEADER_HINT), Some(after.sort.name()), "the order the hint named is the order the click shows");
+        }
+    }
+
+    #[test]
+    fn striabinheaderhint_no_width_no_hint() {
+        let got = labels(200, None, &view(BinSort::Dur, "", false));
+        assert_eq!(got[0].0, "sort: dur");
+        assert_eq!(got.len(), 5, "the header and four rows, as SR9240's");
+        assert!(got.iter().all(|(s, _)| !s.starts_with(BIN_HEADER_HINT)));
+    }
+
+    #[test]
+    fn striabinheaderhint_no_room_no_hint() {
+        let got = labels(90, Some(6.0), &view(BinSort::Dur, "", false));
+        assert_eq!(got[0].0, "sort: dur");
+        assert_eq!(got.len(), 5, "no room: the header only, then the rows");
+        let long = labels(200, Some(6.0), &view(BinSort::Dur, "a long filter text", false));
+        assert!(long.iter().all(|(s, _)| !s.starts_with(BIN_HEADER_HINT)), "a long filter leaves no room");
+    }
+
+    #[test]
+    fn striabinheaderhint_default_view_paints_nothing_new() {
+        let mut plain = Rec(Vec::new(), Some(6.0));
+        let want = paint_bin(&tl(), 200, 100, Order::Rgba, Some(&mut plain as &mut dyn Text), None, None);
+        let mut rec = Rec(Vec::new(), Some(6.0));
+        let got = paint_bin(&tl(), 200, 100, Order::Rgba, Some(&mut rec as &mut dyn Text), None, Some(&BinView::default()));
+        assert_eq!(got, want);
+        assert_eq!(rec.0, plain.0, "the same labels as no view");
+    }
+}
+// ---- STRIAPERFLABELSTRINGCLIP (LEDGER SR9916): the clip label written into one buffer (named tail block) ----
+// `paint_in` keeps ONE String for every clip label of a paint: [`clip_label_in`] writes the label's start into it, the
+// by-value chain (`opacity_label`, `off_label`, `leave_label`, `fit_name`) runs unchanged and hands back the same String
+// in the default case, and the painter puts that String back into the buffer after the `Text` hook. The hook receives the
+// same strings as before, so every golden and the kernel band paint the same bytes (read, not run).
+
+/// STRIAPERFLABELSTRINGCLIP: `out` cleared and set to `clip`'s label start: the shown reel (or the clip's name), with
+/// ` <policy>` after it when `src`'s size policy is not [`crate::SizePolicy::Letterbox`].
+pub fn clip_label_in<'a>(out: &'a mut alloc::string::String, clip: &crate::Clip, src: &crate::Source) -> &'a str {
+    out.clear();
+    out.push_str(clip.shown(&src.reel));
+    if src.size_policy != crate::SizePolicy::Letterbox {
+        out.push(' ');
+        out.push_str(src.size_policy.name());
+    }
+    out.as_str()
+}
+
+#[cfg(test)]
+mod striaperflabelstringclip_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, ClipName, SizePolicy, Timeline};
+
+    /// Every string `paint_in` hands the hook; no width (labels are not fitted).
+    struct Rec(Vec<alloc::string::String>);
+    impl Text for Rec {
+        fn text(&mut self, _: &mut Canvas, s: &str, _: f32, _: f32, _: (i32, i32)) {
+            self.0.push(alloc::string::String::from(s));
+        }
+    }
+
+    /// V1: A[0,10)@0 letterbox, B[0,10)@10 fill, A[0,10)@20 at 40%, A[0,10)@30 off.
+    fn striaperflabelstringclip_state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.sources[1].size_policy = SizePolicy::Fill;
+        tl.add_track(Kind::Video);
+        let mut faint = Clip::new(a, 0, 10, 20);
+        faint.opacity = 40;
+        let mut off = Clip::new(a, 0, 10, 30);
+        off.off = true;
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10), faint, off];
+        EditorState::new(tl)
+    }
+
+    /// The label start is the reel, the reel and a non-letterbox policy, or the clip's name; a dirty buffer is cleared.
+    #[test]
+    fn striaperflabelstringclip_label_text() {
+        let st = striaperflabelstringclip_state();
+        let tl = &st.timeline;
+        let (a, b) = (&tl.sources[0], &tl.sources[1]);
+        let mut out = alloc::string::String::from("stale text");
+        assert_eq!(clip_label_in(&mut out, &tl.tracks[0].clips[0], a), "A");
+        assert_eq!(out, "A");
+        assert_eq!(clip_label_in(&mut out, &tl.tracks[0].clips[1], b), "B fill");
+        let named = tl.tracks[0].clips[0].with_name(ClipName::new("N").unwrap());
+        assert_eq!(clip_label_in(&mut out, &named, a), "N");
+        assert_eq!(clip_label_in(&mut out, &named, b), "N fill");
+    }
+
+    /// A buffer with room keeps its allocation, and the default chain hands the same String back.
+    #[test]
+    fn striaperflabelstringclip_buffer_kept() {
+        let st = striaperflabelstringclip_state();
+        let tl = &st.timeline;
+        let mut out = alloc::string::String::with_capacity(64);
+        let p = out.as_ptr();
+        clip_label_in(&mut out, &tl.tracks[0].clips[1], &tl.sources[1]);
+        assert_eq!(out.as_ptr(), p);
+        let back = leave_label(off_label(opacity_label(out, crate::OPAQUE), false), Some(crate::Ease::Linear));
+        assert_eq!(back.as_ptr(), p);
+        assert_eq!(back, "B fill");
+    }
+
+    /// The hook receives the strings the old chain gave, in clip order, and two paints give the same bytes.
+    #[test]
+    fn striaperflabelstringclip_paint_strings() {
+        let st = striaperflabelstringclip_state();
+        let l = Layout::of(640, 200, &st);
+        let mut rec = Rec(Vec::new());
+        let first = paint_in(&st, l, Order::Rgba, Some(&mut rec), None, None);
+        let got: Vec<&str> = rec.0.iter().map(|s| s.as_str()).filter(|s| s.starts_with('A') || s.starts_with('B')).collect();
+        assert_eq!(got, ["A", "B fill", "A 40%", "A off"]);
+        let mut again = Rec(Vec::new());
+        assert_eq!(paint_in(&st, l, Order::Rgba, Some(&mut again), None, None), first);
+        assert_eq!(again.0, rec.0);
+    }
+}
+// ---- STRIAPERFROLECULLMARKS (LEDGER SR9933): the off-canvas row's selection, handles and transitions cull (named tail block) ----
+// NLE-PERF-ROLE-CULL-MARKS (owed by SR919): SR919's row loop skips the bodies and labels of a row wholly off the canvas
+// (`Layout::band_on`); the set's frames, the primary's frame, handles, pan and opacity curves, and the transition widgets
+// of such a row still ran rects that clamp to nothing. [`Layout::marks_on`] skips them through the same `band_on`, on the
+// row's band widened by [`MARK_REACH`]. Byte identity by reading, not by a run: every rect these paints draw for a row
+// lies within the reach of its band, so a skipped rect clamped to empty in `Canvas::rect` before. Rows never sit above
+// the canvas (`row_y` >= `tracks_y` for row >= row0), so an off row is one below `h`. The kernel Player's band takes it
+// through the shared `paint_in`. no_std + alloc only.
+
+/// STRIAPERFROLECULLMARKS: the most a row's selection / handle / pan / opacity / transition ink reaches past its band
+/// (px), traced by hand: frame and handles inside the row; the transition rect starts `row_h - 12` below the row top (11 px
+/// above it at `row_h` 1); the pan curve and its crosses at most 8 px past either edge and the opacity marks 4 above / 5
+/// below, both only when `row_h` < 12.
+pub const MARK_REACH: i64 = 12;
+
+impl Layout {
+    /// STRIAPERFROLECULLMARKS: whether row `row`'s band widened by [`MARK_REACH`] reaches any row of the canvas.
+    pub fn marks_on(&self, row: usize) -> bool {
+        let y0 = self.row_y(row);
+        self.band_on(y0 - MARK_REACH, y0 + self.row_h as i64 + MARK_REACH)
+    }
+}
+
+#[cfg(test)]
+mod striaperfrolecullmarks_tests {
+    use super::*;
+    use crate::{Clip, Timeline, TransitionKind};
+
+    /// `tracks` video tracks, each A (0..20) and B (20..40) with a 4-tick dissolve on the cut at 20.
+    fn state(tracks: usize) -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 100);
+        let b = tl.add_source("B", 100);
+        for row in 0..tracks {
+            tl.add_track(Kind::Video);
+            tl.tracks[row].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 20, 40, 20)];
+        }
+        for row in 0..tracks {
+            tl = tl.add_transition(row, 20, TransitionKind::Dissolve, 4).unwrap();
+        }
+        EditorState::new(tl)
+    }
+
+    fn paint(st: &EditorState, l: Layout) -> Vec<u8> {
+        paint_in(st, l, Order::Rgba, None, None, None)
+    }
+
+    #[test]
+    fn striaperfrolecullmarks_marks_on_is_the_band_with_its_reach() {
+        let st = state(3);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        assert_eq!((0..3).map(|r| l.marks_on(r)).collect::<Vec<_>>(), alloc::vec![true, true, false], "row 1 reaches from 44, row 2 from 84");
+        for r in 0..3 {
+            let y0 = l.row_y(r);
+            assert_eq!(l.marks_on(r), l.band_on(y0 - 12, y0 + l.row_h as i64 + 12), "row {r}");
+        }
+    }
+
+    #[test]
+    fn striaperfrolecullmarks_short_canvas_is_the_tall_ones_top() {
+        let mut st = state(3);
+        st.select_transition(2, 0).unwrap();
+        st.select(1, 0).unwrap();
+        st.select_add(2, 1).unwrap();
+        let short = paint(&st, Layout::of_role(Role::Tracks, 320, 56, &st));
+        let tall = paint(&st, Layout::of_role(Role::Tracks, 320, 200, &st));
+        assert_eq!(short[..], tall[..320 * 56 * 4], "the short canvas is the tall one's first 56 rows");
+    }
+
+    #[test]
+    fn striaperfrolecullmarks_thin_rows_keep_the_rising_widget() {
+        let mut st = state(12);
+        st.select(7, 1).unwrap();
+        let short = Layout::of_role(Role::Tracks, 320, 40, &st).with_rows(Role::Tracks, 4);
+        let tall = Layout::of_role(Role::Tracks, 320, 200, &st).with_rows(Role::Tracks, 4);
+        assert_eq!(short.row_y(6), 40, "row 6 starts at the short canvas's foot");
+        assert!(short.marks_on(6) && !short.marks_on(9), "row 6's widget rises to 32; row 9's starts at 44");
+        assert_eq!(paint(&st, short)[..], paint(&st, tall)[..320 * 40 * 4], "the reach keeps row 6's rising widget painted");
+    }
+}
+// ---- STRIARULERLABELFIT (LEDGER SR9945): a ruler timecode painted only when it fits whole before the canvas edge (named tail block) ----
+// [`paint_in`]'s ruler measured each timecode by nothing: its clip rect cut a label near the canvas's right edge mid-glyph.
+// A timecode cut short reads as another time, so the rule is whole or none: [`ruler_fit`] keeps the label when the hook
+// answers no width (the recorders) or it fits the room from its x to the canvas edge, and drops it otherwise. The face's
+// shaper and the kernel Player's `ViewLabels` both answer the width, so both rulers follow through this one painter.
+
+/// STRIARULERLABELFIT: the ruler label `s` when the hook answers no width or `s` fits `room` px, else none (not painted).
+fn ruler_fit(t: &dyn Text, s: alloc::string::String, room: f32) -> Option<alloc::string::String> {
+    match t.width(&s) {
+        Some(sw) if sw > room => None,
+        _ => Some(s),
+    }
+}
+
+#[cfg(test)]
+mod striarulerlabelfit_tests {
+    use super::*;
+
+    /// Every ruler label `paint_in` draws; measures 7 px a char when `.1`, else answers no width.
+    struct Rec(Vec<alloc::string::String>, bool);
+    impl Text for Rec {
+        fn text(&mut self, _: &mut Canvas, s: &str, _: f32, _: f32, _: (i32, i32)) {
+            self.0.push(alloc::string::String::from(s));
+        }
+        fn width(&self, s: &str) -> Option<f32> {
+            self.1.then(|| 7.0 * s.chars().count() as f32)
+        }
+    }
+
+    /// The ruler labels on a `w` x 120 canvas (one video track, 25 fps, zoom 8: a label at x 0 and x 200).
+    fn ruler(w: u32, measures: bool) -> Vec<alloc::string::String> {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let st = EditorState::new(tl);
+        let mut rec = Rec(Vec::new(), measures);
+        paint_in(&st, Layout::of(w, 120, &st), Order::Rgba, Some(&mut rec), None, None);
+        rec.0.into_iter().filter(|s| s.contains(':')).collect()
+    }
+
+    /// At 260 px the label at x 200 (58 px of room, 77 px wide) is not painted; the one at 0 is whole.
+    #[test]
+    fn striarulerlabelfit_edge_label_not_painted() {
+        assert_eq!(ruler(260, true), ["00:00:00:00"]);
+    }
+
+    /// A hook that answers no width paints both labels as before.
+    #[test]
+    fn striarulerlabelfit_no_width_as_before() {
+        assert_eq!(ruler(260, false), ["00:00:00:00", "00:00:01:00"]);
+    }
+
+    /// At 320 px (118 px of room at x 200) both labels fit whole.
+    #[test]
+    fn striarulerlabelfit_fits_whole() {
+        assert_eq!(ruler(320, true), ["00:00:00:00", "00:00:01:00"]);
     }
 }
