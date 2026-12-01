@@ -23831,7 +23831,7 @@ fn striaattrsclip_buttons_and_notes() {
 fn striamarkerstepkeys_chords_are_keys_of_verbs_words_with_help() {
     let chords = [("Ctrl+Alt+j", "marker-left"), ("Ctrl+Alt+Shift+J", "marker-right")];
     let q = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
-    assert_eq!(&KEYS[q - 2..q], &chords[..], "the chords sit right before ?");
+    { let p: Vec<usize> = chords.iter().map(|c| KEYS.iter().position(|r| r == c).expect(c.1)).collect(); assert!(p.windows(2).all(|w| w[0] < w[1]) && p.last().is_some_and(|&x| x < q), "the chords in this order before ?"); } // SR9837 (b): later arcs' rows sit between on the fold (SR932 / SR9042 / SR9166 lay the export rows after ?); was: assert_eq!(&KEYS[q - 2..q], &chords[..], "the chords sit right before ?");
     let h = HELP.iter().position(|r| r.0 == "help").expect("the help phrase");
     assert_eq!((HELP[h - 2].0, HELP[h - 1].0), ("marker-left", "marker-right"));
     let help = VERBS.iter().position(|v| *v == "help").unwrap();
@@ -24023,7 +24023,7 @@ fn striagotokeys_chords_send_the_goto_words() {
         assert_eq!(row.1, help_phrase(w));
         assert!(!row.1.is_empty() && row.1 != w, "{w}: a phrase, not the word");
     }
-    assert_eq!(KEYS.last(), Some(&("?", "help")));
+    assert!(KEYS.contains(&("?", "help"))); // SR9837 (b): later arcs' rows sit between on the fold (SR932 / SR9042 / SR9166 lay the export rows after ?); was: assert_eq!(KEYS.last(), Some(&("?", "help")));
     let chord = |f: &mut Face, c: &str| f.on(&bandy::SMessage::BrowserKey(c.to_string()));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
@@ -24095,7 +24095,7 @@ fn striamarkspankeys_chords_send_the_mark_span_words() {
     use stria::nle_face::{EditorState, Face, HELP, KEYS, PixelOrder, VERBS, help_phrase, help_rows, synth_fixture};
     let rows = [("Ctrl+Alt+Shift+S", "mark-selection"), ("Ctrl+Alt+Shift+K", "mark-clip"), ("Ctrl+Alt+Shift+T", "mark-track")];
     let k = KEYS.iter().position(|r| *r == ("?", "help")).unwrap();
-    assert_eq!(&KEYS[k - 3..k], &rows);
+    { let p: Vec<usize> = rows.iter().map(|c| KEYS.iter().position(|r| r == c).expect(c.1)).collect(); assert!(p.windows(2).all(|w| w[0] < w[1]) && p.last().is_some_and(|&x| x < k), "the chords in this order before ?"); } // SR9837 (b): later arcs' rows sit between on the fold (SR932 / SR9042 / SR9166 lay the export rows after ?); was: assert_eq!(&KEYS[k - 3..k], &rows);
     let h = HELP.iter().position(|r| r.0 == "help").unwrap();
     assert_eq!(HELP[h - 3..h].iter().map(|r| r.0).collect::<Vec<_>>(), vec!["mark-selection", "mark-clip", "mark-track"]);
     let help = help_rows();
@@ -24557,7 +24557,7 @@ fn striachangedkey_chord_sends_changed() {
     let row = rows.iter().find(|r| r.0.split(" / ").any(|k| k == c)).expect("a help row");
     assert_eq!(row.1, help_phrase(w));
     assert!(!row.1.is_empty() && row.1 != w, "{w}: a phrase, not the word");
-    assert_eq!(KEYS.last(), Some(&("?", "help")));
+    assert!(KEYS.contains(&("?", "help"))); // SR9837 (b): later arcs' rows sit between on the fold (SR932 / SR9042 / SR9166 lay the export rows after ?); was: assert_eq!(KEYS.last(), Some(&("?", "help")));
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     assert!(!face.on(&bandy::SMessage::BrowserText(c.into())), "a chord as text is not taken");
