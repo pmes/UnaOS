@@ -13078,3 +13078,127 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
 }
+// ---- STRIACOPYPASTETRANS (LEDGER SR10147): paste carries the joins between copied neighbours (named tail block) ----
+
+/// SR854's pair: V1 and A1 each A 13..23 at 0, B 0..10 at 10 (sources 50 ticks).
+fn striacopypastetrans_pair() -> timeline_core::editor::EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10)];
+    }
+    timeline_core::editor::EditorState::new(tl)
+}
+
+/// The pair with a Dissolve of 2, ease In, on V1's cut at 10, both V1 clips selected.
+fn striacopypastetrans_dissolved() -> timeline_core::editor::EditorState {
+    let mut st = striacopypastetrans_pair();
+    st.timeline = st.timeline.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 2).unwrap();
+    st.timeline.tracks[0].transitions[0].ease = timeline_core::Ease::In;
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    st
+}
+
+fn striacopypastetrans_cuts(st: &timeline_core::editor::EditorState) -> Vec<i64> {
+    st.timeline.tracks[0].transitions.iter().map(|x| x.at).collect()
+}
+
+/// Hand-worked: copy A@0 and B@10, seek 40, paste: A@40, B@50, and the dissolve laid again on the pasted cut at 50
+/// (kind, dur 2, ease In carried); ONE undo step, and undo gives the copy-time timeline back.
+#[test]
+fn striacopypastetrans_paste_carries_the_transition() {
+    let mut st = striacopypastetrans_dissolved();
+    let tl0 = st.timeline.clone();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(40);
+    assert_eq!(st.verb("paste"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 10, 40, 50]);
+    assert_eq!(striacopypastetrans_cuts(&st), vec![10, 50]);
+    let x = st.timeline.tracks[0].transitions[1];
+    assert_eq!((x.kind, x.dur, x.ease, x.from_black, x.to_black), (timeline_core::TransitionKind::Dissolve, 2, timeline_core::Ease::In, false, false));
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl0);
+    println!("striacopypastetrans: paste at 40 lays the dissolve again at 50, one step, undo restores");
+}
+
+/// Hand-worked: an equal-power crossfade of 3 on A1's cut at 10; copy A1's pair, seek 40, paste: (1, 50, 3, EqualPower)
+/// beside the original (1, 10, 3, EqualPower).
+#[test]
+fn striacopypastetrans_paste_carries_the_audio_xfade() {
+    let mut st = striacopypastetrans_pair();
+    st.timeline = st.timeline.add_audio_xfade(1, 10, 3, timeline_core::Curve::EqualPower).unwrap();
+    st.select(1, 0).unwrap();
+    st.select_add(1, 1).unwrap();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(40);
+    assert_eq!(st.verb("paste"), Some(Ok(())));
+    let got: Vec<(usize, i64, i64, timeline_core::Curve)> = st.timeline.audio_xfades.iter().map(|x| (x.track, x.at, x.dur, x.curve)).collect();
+    assert_eq!(got, vec![(1, 10, 3, timeline_core::Curve::EqualPower), (1, 50, 3, timeline_core::Curve::EqualPower)]);
+    println!("striacopypastetrans: paste at 40 lays the crossfade again at 50");
+}
+
+/// Hand-worked: `paste-insert` at 40 (nothing at or after 40 to push) and, after undo, `paste-over` at 40 (nothing to
+/// carve) each land A@40, B@50 with the dissolve at 50 beside the original at 10.
+#[test]
+fn striacopypastetrans_paste_insert_and_over_carry() {
+    let mut st = striacopypastetrans_dissolved();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(40);
+    assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+    assert_eq!(striacopypastetrans_cuts(&st), vec![10, 50]);
+    assert!(st.undo());
+    assert_eq!(striacopypastetrans_cuts(&st), vec![10]);
+    st.seek(40);
+    assert_eq!(st.verb("paste-over"), Some(Ok(())));
+    assert_eq!(striacopypastetrans_cuts(&st), vec![10, 50]);
+    println!("striacopypastetrans: paste-insert and paste-over at 40 lay the dissolve at 50");
+}
+
+/// Hand-worked: only B selected (the dissolve sits on its head, the set's outer edge): copy, seek 40, paste lands B@40
+/// with a hard cut; the transitions stay [10].
+#[test]
+fn striacopypastetrans_outer_edge_not_carried() {
+    let mut st = striacopypastetrans_dissolved();
+    st.select(0, 1).unwrap();
+    assert_eq!(st.set, vec![(0, 1)]);
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(40);
+    assert_eq!(st.verb("paste"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 10, 40]);
+    assert_eq!(striacopypastetrans_cuts(&st), vec![10]);
+    println!("striacopypastetrans: a join on the outer edge is not carried");
+}
+
+/// Hand-worked: the joins are the copy-time snapshot: copy the pair, take the dissolve off the cut at 10, paste at 40:
+/// the pasted cut at 50 still gets it, the cut at 10 has none.
+#[test]
+fn striacopypastetrans_joins_are_the_copy_time_snapshot() {
+    let mut st = striacopypastetrans_dissolved();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.timeline = st.timeline.remove_transition(0, 10).unwrap();
+    st.seek(40);
+    assert_eq!(st.verb("paste"), Some(Ok(())));
+    assert_eq!(striacopypastetrans_cuts(&st), vec![50]);
+    println!("striacopypastetrans: a join removed after the copy is still laid on the paste");
+}
+
+/// Hand-worked: copy the pair, then select A alone and copy again: the new clipboard holds no join, so paste at 40
+/// lands A@40 alone and the transitions stay [10].
+#[test]
+fn striacopypastetrans_a_new_copy_drops_old_joins() {
+    let mut st = striacopypastetrans_dissolved();
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set, vec![(0, 0)]);
+    assert_eq!(st.verb("copy"), Some(Ok(())));
+    st.seek(40);
+    assert_eq!(st.verb("paste"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 10, 40]);
+    assert_eq!(striacopypastetrans_cuts(&st), vec![10]);
+    println!("striacopypastetrans: a new copy drops the old joins");
+}

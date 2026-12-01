@@ -48,6 +48,7 @@ pub struct EditorState {
     /// NLE3d (SR302): the selected transition, `(track, index into tracks[track].transitions)`; the face's widget.
     pub transition: Option<(usize, usize)>, edits: u64, // STRIACLIPOFFKERNEL (SR9245): the settled edits (file tail `edits`)
     pub clipboard: Vec<(usize, crate::Kind, Clip)>, clip_from: Vec<(usize, Option<usize>)>, // STRIACOPYPASTE (SR854): the copied clips as (track, its kind, clip), replaced whole by `copy` / `cut` (file tail); STRIACLIPBOARDSTALETRACK (SR9831): `clip_from` each entry's (recorded track, that track now) (file tail)
+    clip_joins: Vec<(usize, usize, Option<Transition>, Option<crate::AudioXfade>)>, // STRIACOPYPASTETRANS (SR10147): the joins between copied neighbours as (outgoing entry, incoming entry, the cut's transition, its explicit audio crossfade), recorded by `copy`, cleared by `clip_from_reset`, laid by `paste_as` (file tail)
     commits: usize, // STRIAAUTOSAVECAP (SR913): every timeline change (commit, undo, redo), monotonic past UNDO_MAX; read by `commits()` (file tail)
     track_maps: (Vec<Option<TrackMap>>, Vec<Option<TrackMap>>), // STRIATRACKSMORE (SR955): the undo / redo entries' track maps, in lock-step with `undo` / `redo` (file tail)
     pub target: Option<usize>, // STRIAINSERTMARKSKEYSNEXT (SR985): the insert words' target track, session state like `selection` (file tail)
@@ -58,7 +59,7 @@ pub struct EditorState {
 
 impl EditorState {
     pub fn new(timeline: Timeline) -> EditorState {
-        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None, snapshots: Vec::new(), edits: 0, attrs: None, magnets: Vec::new(), clip_from: Vec::new() } // STRIASOURCEVIEWER (SR9045): no source loaded; STRIASNAPMAGNETAUDIO (SR9989): no onsets; STRIACLIPBOARDSTALETRACK (SR9831): no clipboard tracks followed
+        EditorState { timeline, selection: None, set: Vec::new(), playhead: 0, zoom: ZOOM_DEFAULT, squeeze: 1, undo: Vec::new(), redo: Vec::new(), transition: None, clipboard: Vec::new(), hist: UndoNames::default(), commits: 0, track_maps: (Vec::new(), Vec::new()), target: None, source: None, snapshots: Vec::new(), edits: 0, attrs: None, magnets: Vec::new(), clip_from: Vec::new(), clip_joins: Vec::new() } // STRIASOURCEVIEWER (SR9045): no source loaded; STRIASNAPMAGNETAUDIO (SR9989): no onsets; STRIACLIPBOARDSTALETRACK (SR9831): no clipboard tracks followed; STRIACOPYPASTETRANS (SR10147): no joins recorded
     }
     /// Open a CMX 3600 EDL (`fps` when it carries no `* UNA FPS` line).
     pub fn open(text: &str, fps: u32) -> Result<EditorState, edl::EdlError> {
@@ -1309,6 +1310,7 @@ impl EditorState {
     /// The selected clips onto the clipboard (no edit).
     pub fn copy_selected(&mut self) -> Result<(), EditError> {
         self.clipboard = self.copied()?; self.clip_from_reset(); // STRIACLIPBOARDSTALETRACK (SR9831): the copied tracks followed from here (file tail)
+        self.clip_joins = self.set_joins(&self.set); // STRIACOPYPASTETRANS (SR10147): the joins between the copied neighbours, after the reset cleared the old ones (file tail)
         Ok(())
     }
     /// The selected clips onto the clipboard, then lifted (`lift_selected`, ONE commit); the clipboard changes only
@@ -1327,6 +1329,7 @@ impl EditorState {
         let base = self.selection.map_or(t0, |p| p.0);
         let items: Vec<(usize, crate::Kind, Clip)> = self.clipboard.iter().zip(&now).map(|(&(_, k, c), &t)| (t - t0 + base, k, Clip { at: c.at - a0 + self.playhead, ..c })).collect(); // STRIACLIPBOARDSTALEPASTE (SR9846): each item's track read from `now` (file tail)
         let tl = self.timeline.paste_as(&items, mode)?;
+        let tl = self.paste_joins(tl, &items)?; // STRIACOPYPASTETRANS (SR10147): the recorded joins laid on the pasted cuts before the one commit (file tail)
         self.commit_landed(tl, &items.iter().map(|&(t, _, c)| (t, c.at)).collect::<Vec<_>>(), Some((items[0].0, items[0].2.at)), false)?; // STRIARESELECTMORE (SR9839): the one rebuild over the pasted items (file tail)
         let end = items.iter().map(|e| e.2.end()).max().unwrap_or(self.playhead);
         self.seek(end);
@@ -8245,21 +8248,13 @@ impl EditorState {
     /// The pasted value `tl` with each join between two copied neighbours of `picks` (indices into `self.timeline`, the
     /// value before the paste) laid again on the copies' cut, `delta` later.
     fn dup_joins(&self, mut tl: Timeline, picks: &[(usize, usize)], delta: i64, re: (usize, usize)) -> Result<Timeline, EditError> { // STRIACOPYHERETRACK (SR9340): `re` the copies' track rebase (file tail)
-        for &(t, i) in picks {
-            if !picks.contains(&(t, i + 1)) {
-                continue;
+        for (ko, _, x, a) in self.set_joins(picks) { // STRIACOPYPASTETRANS (SR10147): the join rule read through the one reader `set_joins` (same picks order, same put order) (file tail)
+            let t = picks[ko].0;
+            if let Some(x) = x {
+                tl = tl.put_transition(dup_lane(t, re), Transition { at: x.at + delta, ..x })?;
             }
-            let Some(tr) = self.timeline.tracks.get(t) else { continue };
-            let (Some(o), Some(n)) = (tr.clips.get(i), tr.clips.get(i + 1)) else { continue };
-            if o.end() != n.at {
-                continue;
-            }
-            let cut = n.at;
-            if let Some(x) = tr.transitions.iter().find(|x| x.at == cut && !x.from_black && !x.to_black) {
-                tl = tl.put_transition(dup_lane(t, re), Transition { at: cut + delta, ..*x })?;
-            }
-            if let Some(x) = self.timeline.audio_xfades.iter().find(|x| x.track == t && x.at == cut) {
-                tl = tl.add_audio_xfade(dup_lane(t, re), cut + delta, x.dur, x.curve)?;
+            if let Some(a) = a {
+                tl = tl.add_audio_xfade(dup_lane(t, re), a.at + delta, a.dur, a.curve)?;
             }
         }
         self.dup_edges(tl, picks, delta, re) // STRIACLIPDUPKERNEL (SR9250): the run's from / to black edges ride along (file tail)
@@ -14976,6 +14971,7 @@ impl EditorState {
     /// STRIACLIPBOARDSTALETRACK: start following the clipboard's recorded tracks (each where it was copied from).
     fn clip_from_reset(&mut self) {
         self.clip_from = self.clipboard.iter().map(|e| (e.0, Some(e.0))).collect();
+        self.clip_joins.clear(); // STRIACOPYPASTETRANS (SR10147): a clipboard write holds no join until `copy` records them (file tail)
     }
     /// STRIACLIPBOARDSTALETRACK: the track clipboard entry `i` came from as the timeline stands now (`None`: that track
     /// was removed, or no entry `i`). When the followed list is out of step with the clipboard (another length, or a
@@ -15846,5 +15842,57 @@ mod striamarkerrenumberrename_tests {
         let got: Vec<(i64, &str, u8, i64)> = s.timeline.markers.iter().map(|m| (m.at, m.name.as_str(), m.colour, m.len)).collect();
         assert_eq!(got, alloc::vec![(2, "M1", 0, 0), (8, "M2", 1, 3), (14, "M3", 3, 4)]);
         assert_eq!(s.undo_depth(), 1);
+    }
+}
+
+// ---- STRIACOPYPASTETRANS (LEDGER SR10147): copy records the joins between copied neighbours, paste lays them (named tail block) ----
+// NLE-COPYPASTE-TRANSITIONS. SR854's clipboard held the clips only, so a pasted pair that had a transition or an explicit
+// audio crossfade on its cut landed with a hard cut. SR9230's join rule (a transition, not from or to black, or an explicit
+// audio crossfade, on the cut BETWEEN two butted set neighbours) is ONE reader, `set_joins`, which `dup_joins` and `copy`
+// both read. `copy` records the joins beside the clipboard (`clip_joins`, the copy-time snapshot like the clips:
+// session state, never in the Timeline, undo, the EDL or the dirty state; cleared by `clip_from_reset`, which every
+// clipboard writer calls after its write). `paste_as` lays each one on the pasted pair's cut through the model's own ops
+// (`put_transition`, `add_audio_xfade`) before its ONE commit. A copied butted pair always lands butted again (one delta,
+// one track offset); a recorded join whose pair is missing or not butted refuses the whole paste `EditError::Transition`
+// (dup's rule for a join the model refuses), which no copy then paste road reaches. `cut` records none: a joined pair
+// cannot be lifted (`EditError::Transition`). A join on the set's outer edge is not recorded.
+impl EditorState {
+    /// STRIACOPYPASTETRANS: each join between two butted neighbours of `picks` (indices into `self.timeline`) as
+    /// `(outgoing pick, incoming pick, the cut's transition, its explicit audio crossfade)`, in `picks` order.
+    fn set_joins(&self, picks: &[(usize, usize)]) -> Vec<(usize, usize, Option<Transition>, Option<crate::AudioXfade>)> {
+        let mut out = Vec::new();
+        for (ko, &(t, i)) in picks.iter().enumerate() {
+            let Some(ki) = picks.iter().position(|&p| p == (t, i + 1)) else { continue };
+            let Some(tr) = self.timeline.tracks.get(t) else { continue };
+            let (Some(o), Some(n)) = (tr.clips.get(i), tr.clips.get(i + 1)) else { continue };
+            if o.end() != n.at {
+                continue;
+            }
+            let cut = n.at;
+            let x = tr.transitions.iter().find(|x| x.at == cut && !x.from_black && !x.to_black).copied();
+            let a = self.timeline.audio_xfades.iter().find(|x| x.track == t && x.at == cut).copied();
+            if x.is_some() || a.is_some() {
+                out.push((ko, ki, x, a));
+            }
+        }
+        out
+    }
+    /// STRIACOPYPASTETRANS: the pasted value `tl` with each recorded join laid on its pasted pair's cut (`items` in
+    /// clipboard order). A pair missing from `items` or not landed butted on one track: `EditError::Transition`.
+    fn paste_joins(&self, tl: Timeline, items: &[(usize, crate::Kind, Clip)]) -> Result<Timeline, EditError> {
+        let mut tl = tl;
+        for &(ko, ki, x, a) in &self.clip_joins {
+            let (Some(o), Some(n)) = (items.get(ko), items.get(ki)) else { return Err(EditError::Transition) };
+            if o.0 != n.0 || o.2.end() != n.2.at {
+                return Err(EditError::Transition);
+            }
+            if let Some(x) = x {
+                tl = tl.put_transition(n.0, Transition { at: n.2.at, ..x })?;
+            }
+            if let Some(a) = a {
+                tl = tl.add_audio_xfade(n.0, n.2.at, a.dur, a.curve)?;
+            }
+        }
+        Ok(tl)
     }
 }
