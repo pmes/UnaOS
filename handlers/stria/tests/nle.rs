@@ -4525,3 +4525,35 @@ fn striacliplistkey_alt_shift_p_lists_here() {
     assert_eq!(face.note, None, "not applied while the help shows");
     println!("striacliplistkey: Alt+Shift+P -> clip-list here");
 }
+
+// ---- STRIACLIPLISTMARKSKEY (LEDGER SR9784): Alt+Shift+numbersign keys clip-list marks (named tail block) ----
+
+#[test]
+fn striacliplistmarkskey_chord_lists_marks() {
+    let help_at = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
+    let at = KEYS.iter().position(|r| *r == ("Alt+Shift+numbersign", "clip-list marks")).expect("the Alt+Shift+numbersign row");
+    assert!(at < help_at, "Alt+Shift+numbersign before ?");
+    assert!(!VERBS.contains(&"clip-list marks"), "a form of clip-list, no VERBS word");
+    let row = help_rows().into_iter().find(|(_, p)| *p == help_phrase("clip-list marks")).expect("a help row");
+    assert!(row.0.split(" / ").any(|k| k == "Alt+Shift+numbersign"), "Alt+Shift+numbersign not in {:?}", row.0);
+    assert_ne!(help_phrase("clip-list marks"), "clip-list marks", "its own phrase");
+    assert_ne!(help_phrase("clip-list marks"), help_phrase("clip-list here"), "not the here phrase");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.timeline.marks = (None, None);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+numbersign".into())));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("clip-list marks: set both marks first"), None), "no marks");
+    face.state.timeline.marks = (Some(10), Some(35));
+    let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+numbersign".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list marks: 4 clips: V1: B 00:00:00:10, A 00:00:01:00; A1: B 00:00:00:10, A 00:00:01:00")), "the clips wholly inside 10..35 on every track");
+    assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view key");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+P".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list here: 2 clips: V1: [A 00:00:00:00]; A1: [A 00:00:00:00]")), "the here key unchanged");
+    face.note = None;
+    assert!(face.verb("help") && face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+numbersign".into())));
+    assert!(!face.help_shown(), "the chord only dismisses the help");
+    assert_eq!(face.note, None, "not applied while the help shows");
+    println!("striacliplistmarkskey: Alt+Shift+numbersign -> clip-list marks");
+}
