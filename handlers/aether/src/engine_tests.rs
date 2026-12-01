@@ -21137,6 +21137,142 @@ hello!</pre>
         animation_display_none_subtree_eval(&mut e, "t.classList.remove('on')");
         assert_eq!(live_loop_frames(&mut e, "-", 40), "run:opacity,cancel:opacity");
     }
+
+    // ---- AETHERWAAPIFINISHSYNC (LEDGER SR1251): `finished` follows Web Animations 1 §4.4.12 update-finished-state in the call (named tail block) ----
+
+    const WAAPI_FINISH_SYNC_DIV: &str = "<div id=\"t\" style=\"height:10px\"></div>";
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): a `duration_ms` script animation `a` on #t (`t`), then `js`, in the setup task.
+    fn waapi_finish_sync_engine(duration_ms: u32, js: &str) -> crate::AetherEngine {
+        live_loop_engine("", WAAPI_FINISH_SYNC_DIV, &format!("var t = document.getElementById('t'); var a = t.animate([{{ opacity: 0 }}, {{ opacity: 1 }}], {{ duration: {duration_ms} }}); {js}"))
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): §4.4.15: `finish()` resolves `finished` inside the call: its reaction runs before a
+    /// microtask queued after it, in the same task (armed: `m`, and `f` a frame later); the `finish` event follows at a
+    /// frame, after the reaction, once.
+    #[test]
+    fn waapi_finish_sync_resolves_in_same_task() {
+        let mut e = waapi_finish_sync_engine(10000, "a.onfinish = function () { L('fin'); }; a.finish(); a.finished.then(function () { L('f'); }); Promise.resolve().then(function () { L('m'); })");
+        assert_eq!(live_loop_log(&e), "f,m", "resolved in the call, reactions in promise-job order at the task's checkpoint");
+        assert_eq!(live_loop_frames(&mut e, "f,m,fin", 20), "f,m,fin");
+        assert_eq!(live_loop_frames(&mut e, "-", 5), "f,m,fin", "the event once");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): `currentTime = end` (did seek, async notify) resolves at the task's checkpoint (armed: `s`).
+    #[test]
+    fn waapi_finish_sync_seek_to_end_resolves() {
+        let e = waapi_finish_sync_engine(10000, "a.currentTime = 10000; a.finished.then(function () { L('f'); }); L('s')");
+        assert_eq!(live_loop_log(&e), "s,f");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): seeking a finished animation back makes `finished` a NEW pending promise (armed:
+    /// `new:false`); the old one stays resolved, the new one does not resolve while it runs.
+    #[test]
+    fn waapi_finish_sync_seek_back_replaces_promise() {
+        let mut e = waapi_finish_sync_engine(10000, "a.finish(); var p = a.finished; a.currentTime = 0; L('new:' + (a.finished !== p)); a.finished.then(function () { L('bad'); }); p.then(function () { L('old'); })");
+        assert_eq!(live_loop_log(&e), "new:true,old");
+        assert_eq!(live_loop_frames(&mut e, "-", 5), "new:true,old", "the new promise stays pending");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): the seat's condition: seek back then forward in ONE task resolves the NEW promise,
+    /// once (the queued notify steps resolve the promise current when they were queued, never a stale one).
+    #[test]
+    fn waapi_finish_sync_seek_back_forward_one_task() {
+        let e = waapi_finish_sync_engine(10000, "a.finish(); var p = a.finished; a.currentTime = 0; var q = a.finished; a.currentTime = 10000; window.n = 0; q.then(function () { n++; L('q' + n); }); L('ne:' + (p !== q) + ':' + (a.finished === q))");
+        assert_eq!(live_loop_log(&e), "ne:true:true,q1");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): `reverse()` at the end and `playbackRate = -1` at the end leave finished: each makes a
+    /// new `finished` (armed: `pr:false`).
+    #[test]
+    fn waapi_finish_sync_reverse_and_rate_flip_replace_promise() {
+        let e = waapi_finish_sync_engine(
+            10000,
+            "var b = t.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 10000 }); a.finish(); var p = a.finished; a.reverse(); L('rv:' + (a.finished !== p) + ':' + a.playState); \
+             b.finish(); var q = b.finished; b.playbackRate = -1; L('pr:' + (b.finished !== q) + ':' + b.playState)",
+        );
+        assert_eq!(live_loop_log(&e), "rv:true:running,pr:true:running");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): `finish()` on a paused animation runs it to its end and resolves in the same task (armed: `s`).
+    #[test]
+    fn waapi_finish_sync_paused_finish() {
+        let e = waapi_finish_sync_engine(10000, "a.pause(); a.finish(); a.finished.then(function () { L('f:' + a.playState); }); L('s')");
+        assert_eq!(live_loop_log(&e), "s,f:finished");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): §4.4.14: cancelling a FINISHED animation still replaces `finished` with a new pending
+    /// promise (the reject of the resolved one is a no-op; armed: `new:false`); the `cancel` event follows at a frame.
+    #[test]
+    fn waapi_finish_sync_cancel_after_finish() {
+        let mut e = waapi_finish_sync_engine(
+            10000,
+            "a.oncancel = function () { L('c'); }; a.finish(); var p = a.finished; p.then(function () { L('old'); }); a.cancel(); L('new:' + (a.finished !== p)); \
+             a.finished.then(function () { L('bad'); }, function () { L('rej'); })",
+        );
+        assert_eq!(live_loop_log(&e), "new:true,old");
+        assert_eq!(live_loop_frames(&mut e, "new:true,old,c", 20), "new:true,old,c");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): skip-all: three animations forced to finish, `Promise.all` of their `finished` resolves in
+    /// the same task (armed: `s`).
+    #[test]
+    fn waapi_finish_sync_promise_all_three() {
+        let e = waapi_finish_sync_engine(
+            10000,
+            "t.animate([{ opacity: 1 }, { opacity: 0 }], 5000); t.animate([{ opacity: 0.5 }, { opacity: 1 }], 7000); var as = t.getAnimations(); \
+             as.forEach(function (x) { x.finish(); }); Promise.all(as.map(function (x) { return x.finished; })).then(function () { L('all' + as.length); }); L('s')",
+        );
+        assert_eq!(live_loop_log(&e), "s,all3");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): the granted layout_core re-arm: a finished animation flipped to `playbackRate = -1` runs
+    /// back to 0 and finishes AGAIN: a second `finish` event and its new promise resolve (armed: `set_rate` kept
+    /// `finish_reported`, so neither came).
+    #[test]
+    fn waapi_finish_sync_refinish_after_rate_flip() {
+        let mut e = waapi_finish_sync_engine(30, "a.onfinish = function () { L('fin'); }; a.finished.then(function () { L('p1'); })");
+        assert_eq!(live_loop_frames(&mut e, "p1,fin", 120), "p1,fin");
+        animation_display_none_subtree_eval(&mut e, "var p = a.finished; a.playbackRate = -1; L('n:' + (a.finished !== p)); a.finished.then(function () { L('p2'); })");
+        assert_eq!(live_loop_frames(&mut e, "p1,fin,n:true,p2,fin", 200), "p1,fin,n:true,p2,fin");
+        assert_eq!(live_loop_frames(&mut e, "-", 5), "p1,fin,n:true,p2,fin", "once each");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): paused outranks finished at the sample: pausing a finished animation fires nothing while
+    /// paused (armed with the pause re-arm alone: a second `fin` while paused); `play()` restarts it and exactly one more
+    /// `finish` comes when it reaches its end.
+    #[test]
+    fn waapi_finish_sync_pause_at_end_then_play() {
+        let mut e = waapi_finish_sync_engine(30, "a.onfinish = function () { L('fin'); }; a.finished.then(function () { L('p1'); })");
+        assert_eq!(live_loop_frames(&mut e, "p1,fin", 120), "p1,fin");
+        animation_display_none_subtree_eval(&mut e, "a.pause(); L('ps:' + a.playState)");
+        assert_eq!(live_loop_frames(&mut e, "-", 15), "p1,fin,ps:paused", "nothing while paused");
+        animation_display_none_subtree_eval(&mut e, "a.play()");
+        assert_eq!(live_loop_frames(&mut e, "p1,fin,ps:paused,fin", 120), "p1,fin,ps:paused,fin");
+        assert_eq!(live_loop_frames(&mut e, "-", 10), "p1,fin,ps:paused,fin", "exactly one");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): a rate change that keeps a finished animation finished (1 -> 2 at the end) does not
+    /// re-arm the report: no second `finish` (armed with an unconditional reset: `p1,fin,fin`).
+    #[test]
+    fn waapi_finish_sync_rate_up_at_end_no_second_finish() {
+        let mut e = waapi_finish_sync_engine(30, "a.onfinish = function () { L('fin'); }; a.finished.then(function () { L('p1'); })");
+        assert_eq!(live_loop_frames(&mut e, "p1,fin", 120), "p1,fin");
+        animation_display_none_subtree_eval(&mut e, "a.playbackRate = 2");
+        assert_eq!(live_loop_frames(&mut e, "-", 15), "p1,fin");
+    }
+
+    /// AETHERWAAPIFINISHSYNC (SR1251): pin (the CSS path reads its phase, not the script `fin`): a CSS animation held by
+    /// `animation-play-state: paused` fires no `animationend` while paused (120 ms over a 60 ms animation) and one when it
+    /// runs again.
+    #[test]
+    fn waapi_finish_sync_css_paused_no_end_until_resumed() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 60ms linear } #t.p { animation-play-state: paused }", "<div id=\"t\" class=\"p\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 30), "start:k", "start, no end while paused");
+        animation_display_none_subtree_eval(&mut e, "t.classList.remove('p')");
+        assert_eq!(live_loop_frames(&mut e, "start:k,end:k", 120), "start:k,end:k");
+        assert_eq!(live_loop_frames(&mut e, "-", 10), "start:k,end:k", "one end");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
