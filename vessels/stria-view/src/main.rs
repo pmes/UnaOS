@@ -3712,7 +3712,7 @@ mod striasourcedrag_tests {
         let errors = drive_on(&mut face, &script, Some((s.tracks, s.preview)), &mut presses);
         assert!(errors.is_empty(), "{errors:?}");
         let b = Clip::new(SourceId(1), 1, 3, 15);
-        assert_eq!(face.state.timeline, tl0.place(0, b, Mode::Overwrite).unwrap().place(1, b, Mode::Overwrite).unwrap());
+        assert_eq!(face.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, b, Mode::Overwrite).unwrap().place(1, b, Mode::Overwrite).unwrap()); // SR9837 (b): STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
         assert_eq!(face.state.undo_depth(), 1);
         println!("striasourcedrag witness: --split --bin --do binload:1,src-next,src-in,src-next,src-next,src-out,aux:alt:press:20:10,aux:move:{x}:{y},aux:release -> B 1..3 at 15 on V1 + A1, undo 1");
     }

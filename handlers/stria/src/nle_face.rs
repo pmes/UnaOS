@@ -14375,7 +14375,7 @@ mod striasourcescrubsnap_tests {
         assert_eq!((at(&f), f.src_snap.guide), (Some(49), None), "past the strip: clamped, no snap");
         assert!(f.on(&btn(false, 400.0, 2.0, 0)));
         assert_eq!(f.src_scrub, None);
-        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, true)); // SR9837 (b): STRIASOURCEMARKSDOC (SR9180): the reel's marks are the document's
     }
 
     /// Alt at the press turns the snap off for the whole scrub; the next plain press snaps again.

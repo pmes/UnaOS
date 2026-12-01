@@ -7398,7 +7398,7 @@ mod striamatchframe_tests {
         assert_eq!(st.verb("source B"), Some(Ok(())));
         assert_eq!(st.verb("match"), Some(Ok(())));
         let m = st.source.clone().unwrap();
-        assert_eq!((m.at, m.marks, m.matched), (2, (Some(0), Some(10)), Some(2)));
+        assert_eq!((m.at, m.marks, m.matched), (2, (Some(7), Some(10)), Some(2))); // SR9837 (b): SR9201's row: "at the fold with sibling SR9180 striasourcemarksdoc, no marks yet reads the reel's kept marks on the document" (B kept 7..10)
         assert_eq!(st.verb("match B"), None, "an argument is not the word");
     }
 }
