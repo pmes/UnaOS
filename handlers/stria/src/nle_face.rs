@@ -3480,7 +3480,7 @@ impl Face {
 impl Face {
     /// The `marker-split-here` word through the one dispatch, with its note or refusal; `None` for any other word.
     fn marker_split_here_verb(&mut self, v: &str) -> Option<bool> {
-        if timeline_core::editor::marker_split_marks_word(v) { return Some(self.marker_split_marks_verb(v)); } if let Some(l) = timeline_core::editor::marker_split_every_word(v) { return Some(self.marker_split_every_verb(v, l)); } if let Some(Some(n)) = timeline_core::editor::marker_split_here_word(v) { return Some(self.marker_split_even_verb(v, n)); } if timeline_core::editor::marker_split_here_word(v).is_none() { // STRIAMARKERSPLITMARKS (SR9651): `marker-split-here marks`, first (file tail); STRIAMARKERSPLITLEN (SR9629): `marker-split-here every <len>` (file tail); STRIAMARKERSPLITEVEN (SR9603): `marker-split-here <n>` (file tail)
+        if let Some(all) = timeline_core::editor::marker_split_marks_word(v) { return Some(if all { self.marker_split_marks_all_verb(v) } else { self.marker_split_marks_verb(v) }); } if let Some(l) = timeline_core::editor::marker_split_every_word(v) { return Some(self.marker_split_every_verb(v, l)); } if let Some(Some(n)) = timeline_core::editor::marker_split_here_word(v) { return Some(self.marker_split_even_verb(v, n)); } if timeline_core::editor::marker_split_here_word(v).is_none() { // STRIAMARKERSPLITMARKS (SR9651): `marker-split-here marks`, first (file tail); STRIAMARKERSPLITMARKSALL (SR9670): `marks all` (file tail); STRIAMARKERSPLITLEN (SR9629): `marker-split-here every <len>` (file tail); STRIAMARKERSPLITEVEN (SR9603): `marker-split-here <n>` (file tail)
             return None;
         }
         let covering = self.state.marker_covering();
@@ -3641,6 +3641,33 @@ impl Face {
             (Err(EditError::Marker), Some(_)) if taken.is_some() => self.last_error = Some(format!("marker-split-here marks: a marker already sits at {}", self.marker_tc(taken.unwrap_or_default()))),
             (Err(e), _) => self.last_error = Some(format!("marker-split-here marks: {e}")),
             (Ok(()), None) => {}
+        }
+        true
+    }
+}
+
+// ---- STRIAMARKERSPLITMARKSALL (LEDGER SR9670): the marker-split-here marks all word's note and refusals (named tail block) ----
+// `marker-split-here marks all` is the `EditorState::verb` word routed first through the widened
+// `editor::marker_split_marks_word` (ONE commit through `EditorState::marker_split_marks_all`); the face reads THE
+// selection `editor::marker_split_marks_all_cuts` before it to word the result: a success is the face `note`
+// (`marker-split-here marks all: <k> marker[s] into <n> parts`; n is always 2 or more), a refusal is `last_error`
+// (`no mark inside a range marker`, `a marker already sits at <tc>` (the first cut tick, in marker order, on a marker
+// already there or on an earlier marker's cut), `<e>`).
+
+impl Face {
+    /// The `marker-split-here marks all` word through the one dispatch, with its note or refusal.
+    fn marker_split_marks_all_verb(&mut self, v: &str) -> bool {
+        let cuts = timeline_core::editor::marker_split_marks_all_cuts(&self.state.timeline);
+        let ticks: Vec<i64> = cuts.iter().flat_map(|(_, t)| t.iter().copied()).collect();
+        let taken = ticks.iter().enumerate().find(|&(i, &t)| self.state.timeline.marker_at(t).is_some() || ticks[..i].contains(&t)).map(|(_, &t)| t);
+        match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
+            Ok(()) => {
+                let k = cuts.len();
+                self.note = Some(format!("marker-split-here marks all: {k} marker{} into {} parts", if k == 1 { "" } else { "s" }, ticks.len() + k));
+            }
+            Err(EditError::Marker) if cuts.is_empty() => self.last_error = Some(String::from("marker-split-here marks all: no mark inside a range marker")),
+            Err(EditError::Marker) if taken.is_some() => self.last_error = Some(format!("marker-split-here marks all: a marker already sits at {}", self.marker_tc(taken.unwrap_or_default()))),
+            Err(e) => self.last_error = Some(format!("marker-split-here marks all: {e}")),
         }
         true
     }

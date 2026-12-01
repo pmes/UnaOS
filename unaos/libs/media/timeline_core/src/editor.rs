@@ -2140,7 +2140,7 @@ impl EditorState {
     }
     /// STRIAMARKERSPLITHERE (SR9568): the word of [`EditorState::verb`]; `None` for any other word.
     fn marker_split_here_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
-        if marker_split_marks_word(v) { return Some(self.marker_split_marks()); } if let Some(l) = marker_split_every_word(v) { return Some(l.map_or(Err(EditError::Marker), |l| self.marker_split_every(l))); } if marker_split_here_word(v).is_none() { // STRIAMARKERSPLITMARKS (SR9651): `marker-split-here marks`, first (file tail); STRIAMARKERSPLITLEN (SR9629): `marker-split-here every <len>` (file tail); STRIAMARKERSPLITEVEN (SR9603): the Option word
+        if let Some(all) = marker_split_marks_word(v) { return Some(if all { self.marker_split_marks_all() } else { self.marker_split_marks() }); } if let Some(l) = marker_split_every_word(v) { return Some(l.map_or(Err(EditError::Marker), |l| self.marker_split_every(l))); } if marker_split_here_word(v).is_none() { // STRIAMARKERSPLITMARKS (SR9651): `marker-split-here marks`, first (file tail); STRIAMARKERSPLITMARKSALL (SR9670): `marks all` (file tail); STRIAMARKERSPLITLEN (SR9629): `marker-split-here every <len>` (file tail); STRIAMARKERSPLITEVEN (SR9603): the Option word
             return None;
         }
         Some(match marker_split_here_word(v)? { None => self.marker_split_here(None), Some(Ok(n)) => self.marker_split_here(Some(n)), Some(Err(_)) => Err(EditError::Marker) }) // STRIAMARKERSPLITEVEN (SR9603): the count, a non-number refused
@@ -2530,11 +2530,11 @@ mod striamarkersplitlen_tests {
 // and colour, each later part auto-named and coloured as the walk does, ONE `commit`. Refused `EditError::Marker`,
 // nothing committed: no cover, no mark strictly inside, a marker already on a cut tick.
 
-/// STRIAMARKERSPLITMARKS (SR9651): `marker-split-here marks` (trimmed, any whitespace between); false for any other
-/// word or form.
-pub fn marker_split_marks_word(v: &str) -> bool {
+/// STRIAMARKERSPLITMARKS (SR9651): `marker-split-here marks` (trimmed, any whitespace between); STRIAMARKERSPLITMARKSALL
+/// (SR9670): `Some(false)` for `marks`, `Some(true)` for `marks all`, `None` for any other word or form.
+pub fn marker_split_marks_word(v: &str) -> Option<bool> { // STRIAMARKERSPLITMARKSALL (SR9670): the all flag
     let mut w = v.split_ascii_whitespace();
-    matches!((w.next(), w.next(), w.next()), (Some("marker-split-here"), Some("marks"), None))
+    match (w.next(), w.next(), w.next(), w.next()) { (Some("marker-split-here"), Some("marks"), None, _) => Some(false), (Some("marker-split-here"), Some("marks"), Some("all"), None) => Some(true), _ => None } // STRIAMARKERSPLITMARKSALL (SR9670): `marks all` (file tail)
 }
 
 /// STRIAMARKERSPLITMARKS (SR9651): THE cut ticks of marker `m` at the marks: each set mark strictly inside `m`
@@ -2635,13 +2635,117 @@ mod striamarkersplitmarks_tests {
         assert_eq!(s2.verb("marker-split-here marks"), Some(Err(EditError::Marker)), "Q sits on the cut tick");
         assert_eq!(s2.undo_depth(), depth2);
         assert_eq!(s.undo_depth(), depth, "no refusal commits");
-        assert!(marker_split_marks_word(" marker-split-here marks "));
-        assert!(!marker_split_marks_word("marker-split-here marks x"));
-        assert!(!marker_split_marks_word("marker-split-here marksx"));
-        assert!(!marker_split_marks_word("marker-split-heremarks"));
-        assert!(!marker_split_marks_word("marker-split-here"));
+        assert_eq!(marker_split_marks_word(" marker-split-here marks "), Some(false)); // STRIAMARKERSPLITMARKSALL (SR9670): the Option word
+        assert!(marker_split_marks_word("marker-split-here marks x").is_none());
+        assert!(marker_split_marks_word("marker-split-here marksx").is_none());
+        assert!(marker_split_marks_word("marker-split-heremarks").is_none());
+        assert!(marker_split_marks_word("marker-split-here").is_none());
         assert_eq!(marker_split_mark_ticks(&s.timeline.markers[1], (Some(14), Some(9))), alloc::vec![9, 14]);
         assert_eq!(marker_split_mark_ticks(&s.timeline.markers[1], (Some(9), Some(9))), alloc::vec![9]);
         assert!(matches!(marker_split_here_word("marker-split-here marks"), Some(Some(Err(_)))), "the count word still reads it as a bad count");
+    }
+}
+
+// ---- STRIAMARKERSPLITMARKSALL (LEDGER SR9670): marker-split-here marks all cuts every range marker at the marks inside it (named tail block) ----
+// `marker-split-here marks all` cuts EVERY range marker that has an in / out mark strictly inside it (THE selection
+// [`marker_split_marks_all_cuts`], read by the face too; the playhead is not read), each at SR9651's cut ticks (THE rule
+// `marker_split_mark_ticks`) through SR9603's ONE walk `marker_split_even`, folded in marker order (ascending `at`) over
+// ONE working value: each part is named by `Timeline::marker_name` on that value, which already holds every earlier
+// part, so the new names run M1, M2, ... across all markers and none repeats. ONE `commit`. All-or-nothing: refused
+// `EditError::Marker`, nothing committed, when no range marker has a mark inside, or any cut tick is taken (by a
+// marker already there, or by the part an earlier, overlapping marker's cut just placed).
+
+/// STRIAMARKERSPLITMARKSALL (SR9670): THE range markers of `tl` with a mark strictly inside, in marker order, each with
+/// its cut ticks (`marker_split_mark_ticks`); empty when none (the editor and the face both read it).
+pub fn marker_split_marks_all_cuts(tl: &Timeline) -> Vec<(crate::Marker, Vec<i64>)> {
+    tl.markers.iter().filter(|m| m.len > 0).map(|m| (m.clone(), marker_split_mark_ticks(m, tl.marks))).filter(|(_, t)| !t.is_empty()).collect()
+}
+
+impl EditorState {
+    /// STRIAMARKERSPLITMARKSALL (SR9670): every range marker cut at the marks strictly inside it (ONE commit, all or
+    /// nothing). Refused `EditError::Marker`: no range marker has a mark inside, or a cut tick is taken.
+    pub fn marker_split_marks_all(&mut self) -> Result<(), EditError> {
+        let cuts = marker_split_marks_all_cuts(&self.timeline);
+        if cuts.is_empty() {
+            return Err(EditError::Marker);
+        }
+        let tl = cuts.iter().try_fold(self.timeline.clone(), |tl, (m, t)| marker_split_even(&tl, m, t.iter().copied()))?;
+        self.commit(tl);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod striamarkersplitmarksall_tests {
+    use super::*;
+    use crate::{Kind, Timeline};
+
+    fn cells(s: &EditorState) -> Vec<(i64, i64, alloc::string::String, u8)> {
+        s.timeline.markers.iter().map(|m| (m.at, m.len, m.name.clone(), m.colour)).collect()
+    }
+
+    fn cell(at: i64, len: i64, name: &str, colour: u8) -> (i64, i64, alloc::string::String, u8) {
+        (at, len, alloc::string::String::from(name), colour)
+    }
+
+    /// A point marker A at 0, B 5..17 colour 3, D 18..28 colour 1, the marks set.
+    fn fixture(marks: (Option<i64>, Option<i64>)) -> EditorState {
+        let mut tl = Timeline::new(25);
+        tl.add_track(Kind::Video);
+        let mut tl = tl.mark(0, "A").unwrap().mark(5, "B").unwrap().range_marker(5, 12).unwrap().colour_marker(5, 3).unwrap().mark(18, "D").unwrap().range_marker(18, 10).unwrap().colour_marker(18, 1).unwrap();
+        tl.marks = marks;
+        EditorState::new(tl)
+    }
+
+    /// STRIAMARKERSPLITMARKSALL M3: marks 9 / 23 with the playhead at 40 (outside every marker): B 5+4, M1 9+8, D 18+5,
+    /// M2 23+5, colours kept, ONE undo step, undo restores; marks 9 / 14 cut only B (D has no mark inside); the plain
+    /// `marks` form still cuts only the covering marker.
+    #[test]
+    fn striamarkersplitmarksall_splits_every_marker() {
+        let mut s = fixture((Some(9), Some(23)));
+        s.playhead = 40;
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(s.verb("marker-split-here marks all"), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![cell(0, 0, "A", 0), cell(5, 4, "B", 3), cell(9, 8, "M1", 3), cell(18, 5, "D", 1), cell(23, 5, "M2", 1)]);
+        assert_eq!(s.undo_depth(), depth + 1);
+        assert!(s.undo());
+        assert_eq!(s.timeline, tl0);
+        let mut s = fixture((Some(9), Some(14)));
+        assert_eq!(s.verb(" marker-split-here  marks   all "), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![cell(0, 0, "A", 0), cell(5, 4, "B", 3), cell(9, 5, "M1", 3), cell(14, 3, "M2", 3), cell(18, 10, "D", 1)]);
+        let mut s = fixture((Some(9), Some(23)));
+        s.playhead = 20;
+        assert_eq!(s.verb("marker-split-here marks"), Some(Ok(())));
+        assert_eq!(cells(&s), alloc::vec![cell(0, 0, "A", 0), cell(5, 12, "B", 3), cell(18, 5, "D", 1), cell(23, 5, "M1", 1)]);
+    }
+
+    /// STRIAMARKERSPLITMARKSALL M3: no range marker with a mark inside, a taken tick on the SECOND marker (the first
+    /// stays uncut), and two overlapping markers sharing a mark tick all refuse `Marker` and commit nothing; the word
+    /// parses its form only.
+    #[test]
+    fn striamarkersplitmarksall_refusals() {
+        for marks in [(None, None), (Some(1), Some(30)), (Some(5), Some(18))] {
+            let mut s = fixture(marks);
+            let depth = s.undo_depth();
+            assert_eq!(s.verb("marker-split-here marks all"), Some(Err(EditError::Marker)), "{marks:?}");
+            assert_eq!(s.undo_depth(), depth);
+        }
+        let mut s = fixture((Some(9), Some(23)));
+        s.timeline = s.timeline.mark(23, "Q").unwrap();
+        let tl0 = s.timeline.clone();
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_split_marks_all(), Err(EditError::Marker), "Q sits on D's cut tick");
+        assert_eq!((s.undo_depth(), &s.timeline), (depth, &tl0), "B is not cut either");
+        let mut s = fixture((Some(10), None));
+        s.timeline = s.timeline.mark(8, "O").unwrap().range_marker(8, 6).unwrap();
+        let depth = s.undo_depth();
+        assert_eq!(s.marker_split_marks_all(), Err(EditError::Marker), "B and O share cut tick 10");
+        assert_eq!(s.undo_depth(), depth);
+        assert_eq!(marker_split_marks_word("marker-split-here marks all"), Some(true));
+        assert_eq!(marker_split_marks_word(" marker-split-here  marks  all "), Some(true));
+        assert!(marker_split_marks_word("marker-split-here marks all x").is_none());
+        assert!(marker_split_marks_word("marker-split-here marks allx").is_none());
+        assert_eq!(marker_split_marks_all_cuts(&fixture((Some(9), Some(23))).timeline).iter().map(|(m, t)| (m.at, t.clone())).collect::<Vec<_>>(), alloc::vec![(5, alloc::vec![9]), (18, alloc::vec![23])]);
     }
 }
