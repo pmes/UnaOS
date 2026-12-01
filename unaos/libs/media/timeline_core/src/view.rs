@@ -5260,14 +5260,14 @@ mod striaxformthree_tests {
 
 /// STRIAWAVEFORMSTEREO (SR9051): the per-channel tables of a multi-channel `interleaved` (empty for mono), each through
 /// THE ONE [`peaks_of`] (`channels` 1, so its own `chans` is empty). STRIAWAVEMULTI (SR9071): one lane per channel up to
-/// [`WAVE_LANES`]; past the cap the LAST lane folds the remaining channels (per frame the sample of largest |x|, the
+/// [`WAVE_LANES_MAX`] (STRIAWAVEFORMLANEROOM SR9993); past the cap the LAST lane folds the remaining channels (per frame the sample of largest |x|, the
 /// value `peaks_of`'s max |x| folds). Two channels: [L, R], as before.
 fn sides_of(rate: u32, channels: u16, interleaved: &[f32], per_sec: u32) -> Vec<Peaks> {
     let ch = channels as usize;
     if ch < 2 {
         return Vec::new();
     }
-    let lanes = ch.min(WAVE_LANES);
+    let lanes = ch.min(WAVE_LANES_MAX); // STRIAWAVEFORMLANEROOM (SR9993): up to ten lanes kept, the painter shows what the body has room for (file tail)
     let frames = interleaved.len() / ch;
     let mut cols: Vec<Vec<f32>> = (0..lanes).map(|_| Vec::with_capacity(frames)).collect();
     for f in interleaved.chunks_exact(ch) {
@@ -5368,12 +5368,12 @@ impl PeakSource for Side<'_> {
 
 /// STRIAWAVEFORMSTEREO (SR9051): a stereo table's two envelopes: `body` split at `y0 + (y1 - y0) / 2`, L painted by THE
 /// ONE [`paint_peaks`] in the upper half, R in the lower half. STRIAWAVEMULTI (SR9071): `n` lanes, lane `i` in
-/// `y0 + h * i / n .. y0 + h * (i + 1) / n` (`h` the body height; `n` 2 is the split above, byte-identical).
+/// `y0 + h * i / n .. y0 + h * (i + 1) / n` (`h` the body height; `n` 2 is the split above, byte-identical). STRIAWAVEFORMLANEROOM (SR9993): `n` is [`lanes_shown`]; lanes past the room overlay the last strip (their max: the fold).
 fn paint_sides(c: &mut Canvas, l: &Layout, body: (i64, i64, i64, i64), clip: &crate::Clip, tb: crate::Timebase, src: &dyn PeakSource, p: &Peaks) {
     let (x0, y0, x1, y1) = body;
-    let (h, n) = (y1 - y0, p.chans.len() as i64);
+    let (h, n) = (y1 - y0, lanes_shown(p.chans.len(), y1 - y0) as i64); // STRIAWAVEFORMLANEROOM (SR9993): as many lanes as the body has room for (file tail)
     for (i, lane) in p.chans.iter().enumerate() {
-        let i = i as i64;
+        let i = (i as i64).min(n - 1); // STRIAWAVEFORMLANEROOM (SR9993): a lane past the room paints in the last strip (file tail)
         paint_peaks(c, l, (x0, y0 + h * i / n, x1, y0 + h * (i + 1) / n), clip, tb, &Side(src, lane));
     }
 }
@@ -6319,9 +6319,9 @@ mod striaxformhandles_tests {
 // A source of more than two channels keeps one table per channel in `Peaks.chans` (STRIAWAVEFORMSTEREO's [`sides_of`],
 // generalised) up to [`WAVE_LANES`], the rest folded into the last lane; [`paint_sides`] paints lane `i` in the `i`-th
 // strip of the body. The cap is the room: `ROW_H` 40 leaves a 36 px body, six lanes of 6 px (half-height 3 px), which is
-// 5.1 exactly. Owed: NLE-WAVEFORM-LANE-ROOM (a seventh channel and on fold into the sixth lane).
+// 5.1 exactly. NLE-WAVEFORM-LANE-ROOM BUILT by SR9993 (a taller row shows up to ten lanes; file tail).
 
-/// STRIAWAVEMULTI (SR9071): the most envelopes one audio clip body shows (36 px body / 6 px per lane).
+/// STRIAWAVEMULTI (SR9071): the envelopes the default audio clip body shows (36 px body / 6 px per lane); a taller row shows more ([`lanes_shown`]).
 pub const WAVE_LANES: usize = 6;
 
 #[cfg(test)]
@@ -6372,16 +6372,17 @@ mod striawavemulti_tests {
     fn striawavemulti_six_lanes_and_fold() {
         let ch8: Vec<f32> = (0..4_800 * 8).map(|i| 0.1 * ((i % 8) + 1) as f32).collect();
         let p = peaks_of(48_000, 8, &ch8, PEAKS_PER_SEC);
-        assert_eq!(p.chans.len(), WAVE_LANES, "eight channels show six lanes");
+        assert_eq!(p.chans.len(), 8, "eight channels keep eight lanes");
         let want = |v: f32| (v * 255.0 + 0.5) as u8;
         for k in 0..5 {
             assert!(p.chans[k].buckets.iter().all(|&b| b == want(0.1 * (k + 1) as f32)), "lane {k} is channel {k}");
         }
-        assert!(p.chans[5].buckets.iter().all(|&b| b == want(0.1 * 8.0)), "the last lane folds channels 5..8 by max |x|");
+        assert!(p.chans[5].buckets.iter().all(|&b| b == want(0.1 * 6.0)), "lane 5 is channel 5 (no fold below ten)");
+        assert!(p.chans[7].buckets.iter().all(|&b| b == want(0.1 * 8.0)), "lane 7 is channel 7");
         assert!(p.buckets.iter().all(|&b| b == want(0.1 * 8.0)), "the folded table unchanged");
         assert!(p.chans.iter().all(|c| c.chans.is_empty() && c.buckets.len() == p.buckets.len()));
         let neg: Vec<f32> = (0..4_800 * 8).map(|i| if i % 8 == 7 { -0.9 } else { 0.1 }).collect();
-        assert!(peaks_of(48_000, 8, &neg, PEAKS_PER_SEC).chans[5].buckets.iter().all(|&b| b == want(0.9)), "a negative sample folds by |x|");
+        assert!(peaks_of(48_000, 8, &neg, PEAKS_PER_SEC).chans[7].buckets.iter().all(|&b| b == want(0.9)), "a negative sample reads by |x|");
         let ch6: Vec<f32> = alloc::vec![0.5; 4_800 * 6];
         assert_eq!(peaks_of(48_000, 6, &ch6, PEAKS_PER_SEC).chans.len(), 6);
         let ch3: Vec<f32> = alloc::vec![0.5; 4_800 * 3];
@@ -10944,5 +10945,117 @@ mod striascrollfollowhit_tests {
         let s = l.with_row0(1);
         let (x, y) = (s.x_of(0) as f64 + 1.0, s.row_y(1) as f64 + 10.0);
         assert_eq!(Drag::begin(&mut st, s, x, y).map(|d| d.kind), Some(DragKind::TrimIn));
+    }
+}
+
+// ---- STRIAWAVEFORMLANEROOM (LEDGER SR9993): a taller row shows more lanes (named tail block) ----
+// SR9071 owed NLE-WAVEFORM-LANE-ROOM: a seventh channel and on folded into the sixth lane whatever the row's height, while
+// SR9290's ladder ([`ROW_LADDER`]) has a 64 px row (a 60 px body). [`sides_of`] now keeps up to [`WAVE_LANES_MAX`] lanes
+// (the tallest ladder body at [`WAVE_LANE_PX`] per lane: 10; past ten the tenth folds the rest, the same fold), and
+// [`paint_sides`] shows [`lanes_shown`] of them: never fewer than [`WAVE_LANES`] (the default 36 px and the small 20 px
+// bodies paint as before), more as the body grows. A lane past the room paints in the last strip; [`paint_peaks`]'s column
+// is one centred bar whose height rises with the bucket max, so the lanes overlaid there ink the bar of their max, which is
+// what the folded lane painted (read from the painter: the default and small rows stay byte-identical). The kernel
+// Player calls the same [`peaks_of`], so a source of more than six channels keeps up to ten lane tables there too and its
+// 36 px band paints six. Owed: NLE-WAVEFORM-LANE-ROOM-MAX (an eleventh channel and on fold into the tenth lane),
+// NLE-WAVEFORM-LANE-BYTES ([`peaks_bytes`] and the kernel's held size count no lane table past stereo).
+
+/// STRIAWAVEFORMLANEROOM (SR9993): the least height one lane's envelope takes (px; half-height 3 px: a bar and a midline).
+pub const WAVE_LANE_PX: i64 = 6;
+/// STRIAWAVEFORMLANEROOM (SR9993): the most lanes [`sides_of`] keeps: the tallest [`ROW_LADDER`] body (row less 4 px) at
+/// [`WAVE_LANE_PX`] per lane (64 px row: 60 / 6 = 10).
+pub const WAVE_LANES_MAX: usize = ((ROW_LADDER[ROW_LADDER.len() - 1] as i64 - 4) / WAVE_LANE_PX) as usize;
+
+/// STRIAWAVEFORMLANEROOM (SR9993): how many of `chans` lane tables a body `h` px tall shows: as many as fit at
+/// [`WAVE_LANE_PX`], never fewer than [`WAVE_LANES`] (SR9071's picture on the default and small rows), never more than held.
+pub fn lanes_shown(chans: usize, h: i64) -> usize {
+    let room = (h.max(0) / WAVE_LANE_PX) as usize;
+    chans.min(room.max(WAVE_LANES))
+}
+
+#[cfg(test)]
+mod striawaveformlaneroom_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Kind, SourceId, Timeline};
+
+    struct Fixed(Peaks);
+    impl PeakSource for Fixed {
+        fn peaks(&self, _src: SourceId) -> Option<&Peaks> {
+            Some(&self.0)
+        }
+        fn gain_q16(&self, _cdb: i32) -> i64 {
+            65536
+        }
+    }
+
+    fn table(buckets: Vec<u8>) -> Peaks {
+        Peaks { per_sec: PEAKS_PER_SEC, buckets, chans: Vec::new(), lod: Vec::new() }
+    }
+
+    fn lanes(v: &[u8]) -> Peaks {
+        Peaks { chans: v.iter().map(|&b| table(alloc::vec![b; 200])).collect(), ..table(alloc::vec![v.iter().copied().max().unwrap_or(0); 200]) }
+    }
+
+    fn one_clip(clip: Clip) -> EditorState {
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 50);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![clip];
+        EditorState::new(tl)
+    }
+
+    /// The inked pixels of column `x` in rows `ya..yb` (STRIAWAVEFORMSTEREO's reading).
+    fn inked(buf: &[u8], l: &Layout, x: i64, ya: i64, yb: i64) -> i64 {
+        let b = clip_colour(0, Kind::Audio);
+        let ink = [b[0] + WAVE_LIFT, b[1] + WAVE_LIFT, b[2] + WAVE_LIFT, 255];
+        (ya..yb)
+            .filter(|&y| {
+                let i = (y as usize * l.w as usize + x as usize) * 4;
+                buf[i..i + 4] == ink
+            })
+            .count() as i64
+    }
+
+    #[test]
+    fn striawaveformlaneroom_tall_row_shows_every_lane() {
+        let st = one_clip(Clip::new(SourceId(0), 0, 50, 0));
+        let base = Layout::of(320, 240, &st);
+        let tall = base.with_rows(Role::Whole, 64);
+        let (y0, y1) = (tall.row_y(0) + 2, tall.row_y(0) + tall.row_h as i64 - 2);
+        let h = y1 - y0;
+        assert_eq!(h, 60, "the tall row's body");
+        let eight = lanes(&[0, 0, 0, 0, 0, 0, 0, 255]);
+        let buf = paint_in(&st, tall, Order::Rgba, None, None, Some(&Fixed(eight.clone())));
+        let s7 = y0 + h * 7 / 8;
+        let inside = inked(&buf, &tall, 160, s7, y1);
+        assert!(inside > 0, "lane 7 inks its own strip on the tall row");
+        assert_eq!(inked(&buf, &tall, 160, y0, s7), 0, "nothing above lane 7's strip");
+        // the default row: lane 7 overlays the sixth strip, the picture of SR9071's folded lane 5
+        let folded = lanes(&[0, 0, 0, 0, 0, 255]);
+        let a = paint_in(&st, base, Order::Rgba, None, None, Some(&Fixed(eight)));
+        let b = paint_in(&st, base, Order::Rgba, None, None, Some(&Fixed(folded)));
+        assert_eq!(a, b, "default row: eight lanes paint as six with the rest folded into the sixth");
+        std::println!("striawaveformlaneroom: tall body={h} lane 7 strip {s7}..{y1} inked={inside}");
+    }
+
+    #[test]
+    fn striawaveformlaneroom_ten_lanes_and_room() {
+        assert_eq!(WAVE_LANES_MAX, 10);
+        let ch12: Vec<f32> = (0..4_800 * 12).map(|i| 0.05 * ((i % 12) + 1) as f32).collect();
+        let p = peaks_of(48_000, 12, &ch12, PEAKS_PER_SEC);
+        let want = |v: f32| (v * 255.0 + 0.5) as u8;
+        assert_eq!(p.chans.len(), WAVE_LANES_MAX, "twelve channels keep ten lanes");
+        assert!(p.chans[8].buckets.iter().all(|&b| b == want(0.05 * 9.0)), "lane 8 is channel 8");
+        assert!(p.chans[9].buckets.iter().all(|&b| b == want(0.05 * 12.0)), "the tenth lane folds channels 9..12 by max |x|");
+        let ch8: Vec<f32> = alloc::vec![0.5; 4_800 * 8];
+        assert_eq!(peaks_of(48_000, 8, &ch8, PEAKS_PER_SEC).chans.len(), 8);
+        assert_eq!(lanes_shown(8, 36), 6, "default body: six lanes");
+        assert_eq!(lanes_shown(8, 20), 6, "small body: six lanes, as SR9071 paints");
+        assert_eq!(lanes_shown(8, 60), 8, "tall body: every lane");
+        assert_eq!(lanes_shown(10, 60), 10);
+        assert_eq!(lanes_shown(2, 60), 2);
+        assert_eq!(lanes_shown(1, 60), 1);
+        std::println!("striawaveformlaneroom: 12 ch -> {} lanes, lane 9 = {}", p.chans.len(), p.chans[9].buckets[0]);
     }
 }
