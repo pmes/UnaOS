@@ -2443,7 +2443,7 @@ impl Seq {
         if !hold {
             return n;
         }
-        (self.first..=n).rev().chain(n.saturating_add(1)..=self.last).find(|&m| self.usable(m)).unwrap_or(n) // STRIASEQHOLESMORE (SR9159): down, then up, over usable files (file tail)
+        timeline_core::seq::hold_pick(n, self.first, self.last, true, |m| self.usable(m)) // STRIASEQHOLESLIFT (SR9875): THE walk is timeline_core's, the Player's too (file tail); STRIASEQHOLESMORE (SR9159): down, then up, over usable files (file tail)
     }
 }
 
@@ -2524,7 +2524,7 @@ type SeqSkipped = std::sync::Mutex<Vec<(u64, SeqStamp)>>;
 /// STRIASEQHOLESMORE: at most this many skipped files recorded per sequence reel.
 const SEQ_SKIPPED: usize = 16;
 /// STRIASEQHOLESMORE: at most this many unreadable files one frame pick walks past before it refuses.
-const SEQ_HOLD_TRIES: usize = 8;
+#[allow(dead_code)] const SEQ_HOLD_TRIES: usize = timeline_core::seq::HOLD_TRIES; // STRIASEQHOLESLIFT (SR9875): the bound is timeline_core's, the Player's too (`seq::hold_next` applies it; the name stays for the docs and the fold)
 
 /// STRIASEQHOLESMORE: the file number sequence reel `q` (source `src`) shows at source tick `src_t`: the tick at the reel's
 /// effective rate, [`RenderError::Short`] past the last file, then [`Seq::present`] under the model's hole policy. THE pick
@@ -2543,7 +2543,7 @@ fn seq_frame_hold(tl: &Timeline, sources: &Sources, run: &mut Option<Vid>, src: 
     let mut tries = 0;
     loop {
         match seq_frame(tl, sources, run, src, src_t) {
-            Err(e @ (RenderError::Decode(_) | RenderError::Demux(_))) if tries < SEQ_HOLD_TRIES => {
+            Err(e @ (RenderError::Decode(_) | RenderError::Demux(_))) if seq_hold_more(tl, sources, q, src, src_t, tries) => { // STRIASEQHOLESLIFT (SR9875): timeline_core's `seq::hold_next` decides the next try, bound `SEQ_HOLD_TRIES` (file tail)
                 let n = seq_file(tl, sources, q, src, src_t)?;
                 if !q.skip(src, n, &e) {
                     return Err(e);
@@ -2562,8 +2562,7 @@ impl Seq {
         if std::fs::metadata(&p).is_err() {
             return false;
         }
-        let st = seq_stamp(&p);
-        !self.skipped.lock().is_ok_and(|g| g.contains(&(m, st)))
+        !self.skipped_at(m) // STRIASEQHOLESLIFT (SR9875): the one recorded test (file tail)
     }
     /// STRIASEQHOLESMORE: record file number `n` (reel `src`) as skipped at its current stamp after failure `e`; `true` when newly
     /// recorded (logged once), `false` when it already was (no progress).
@@ -2946,5 +2945,34 @@ pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
     match doc {
         Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
         _ => String::from(p),
+    }
+}
+// ---- STRIASEQHOLESLIFT (LEDGER SR9875): the hold walk and its bound are timeline_core's (named tail block) ----
+// NLE-SEQ-HOLES-LIFT. [`Seq::present`] walks by timeline_core's `seq::hold_pick`, [`SEQ_HOLD_TRIES`] is `seq::HOLD_TRIES`,
+// and [`seq_frame_hold`] retries a failed pick only while `seq::hold_next` names a next file ([`seq_hold_more`]): the same
+// rule the kernel Player's `seq_hold_pick` loops on. The decision is the old guard's (`tries < SEQ_HOLD_TRIES`) plus the old
+// no-progress refusal (`Seq::skip` false: the pick is the fallback own file, already recorded), taken one step earlier,
+// before the record: the same refusal text, the same skipped record, the same log lines.
+// Fold note (SR9858 striaseqholesupfail, owed NLE-SEQ-HOLES-LIFT-UPFAIL): once both fold, the all-UNDECODABLE reel is refused
+// by this guard (the recorded fallback is the core's bad pick) before `Seq::hold_step`, so it loses SR9858's
+// `; hold: no usable file in <first>..=<last>` tail; the one line that restores it is the fall-through arm of
+// `seq_frame_hold`'s match: `r => return r.map_err(|e| if tries < SEQ_HOLD_TRIES { q.upfail(e) } else { e }),`.
+// Kernel: no line (the Player already calls `seq::hold_next`).
+
+/// STRIASEQHOLESLIFT (LEDGER SR9875): after a read or decode failure with `tries` failures already recorded, `true` when
+/// timeline_core's `seq::hold_next` names a next file for sequence reel `q` (source `src`) at source tick `src_t`: within
+/// [`SEQ_HOLD_TRIES`] and the pick over usable files is not a recorded one. `false` (refuse the failure): past the bound,
+/// nothing usable left, or no own file.
+fn seq_hold_more(tl: &Timeline, sources: &Sources, q: &Seq, src: SourceId, src_t: i64, tries: usize) -> bool {
+    let Some(own) = q.own_file(src_t, sources.seq_rate_in(tl, src)) else { return false };
+    timeline_core::seq::hold_next(own, q.first, q.last, true, tries + 1, |m| q.usable(m), |m| q.skipped_at(m)).is_some()
+}
+
+impl Seq {
+    /// STRIASEQHOLESLIFT (LEDGER SR9875): file number `m` is recorded skipped at its current stamp. The record's own lock, held
+    /// for the lookup only.
+    fn skipped_at(&self, m: u64) -> bool {
+        let st = seq_stamp(&self.path(m));
+        self.skipped.lock().is_ok_and(|g| g.contains(&(m, st)))
     }
 }
