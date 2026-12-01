@@ -28816,3 +28816,62 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIATITLEINKFIELD (LEDGER SR9976): the Ink Field button restyles the selected title's ink through the entry line (named tail block) ----
+
+/// synth_fixture: `title Hello` at 12 (selected). `title-ink-edit` opens `title-style ink=FFFFFF `; seven BackSpaces (the
+/// trailing space and the six digits), typing `FF0000` and Return make T1's ink FF0000 with its size and alignment kept, in
+/// one undo step; reopened it holds `ink=FF0000` and refired unchanged is no step; one undo restores FFFFFF; a bad hex is the
+/// existing style refusal with no step.
+#[test]
+fn striatitleinkfield_ink_through_the_entry() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::TitleStyle;
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    let style = |f: &Face| f.state.timeline.source_by_reel("T1").map(|s| s.title_style);
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT));
+    let d = face.state.undo_depth();
+    assert!(face.verb("title-ink-edit"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.entry(), face.state.undo_depth()), (Some("title-style ink=FFFFFF "), d), "the press commits nothing");
+    for _ in 0..7 {
+        assert!(face.on(&SMessage::BrowserKey("BackSpace".into())));
+    }
+    assert!(face.on(&SMessage::BrowserText("FF0000".into())));
+    assert_eq!(face.entry(), Some("title-style ink=FF0000"));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let red = TitleStyle { ink: [0xFF, 0x00, 0x00], ..TitleStyle::DEFAULT };
+    assert_eq!((face.entry(), style(&face), face.state.undo_depth()), (None, Some(red), d + 1), "size and align kept, one step");
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.entry(), Some("title-style ink=FF0000 "));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(red), d + 1), "an unchanged ink, no step");
+    assert!(face.verb("title-style ink=GG0000"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("title-style ink=GG0000: no such title style")));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(red), d + 1), "a bad hex, no step");
+    assert!(face.state.undo());
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT), "one undo restores the old ink");
+    println!("striatitleinkfield: title-ink-edit -> FF0000 -> Return = ink FF0000, one undo step; unchanged no step; GG0000 refused");
+}
+
+/// Nothing selected, and a media clip selected (V1 clip 0): `title-ink-edit` is the one refusal on the message row; the
+/// entry stays closed and nothing commits.
+#[test]
+fn striatitleinkfield_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, TITLE_INK_EDIT_REFUSAL, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+    assert_eq!(face.entry(), None);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+    assert_eq!((face.entry(), &face.state.timeline, face.state.undo_depth()), (None, &tl, 0));
+    println!("striatitleinkfield: no selection / a media clip -> {TITLE_INK_EDIT_REFUSAL}");
+}
