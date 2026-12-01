@@ -13457,3 +13457,20 @@ mod striaundohistrippledrag_tests {
         assert!(w.len() <= WORD_MAX, "{} > {WORD_MAX}", w.len());
     }
 }
+
+// ---- STRIATRACKDUPMETERS (LEDGER SR10121): the hold and the latches follow a track-list edit (named tail block) ----
+// `MeterHold` keys its holds and latches by `MeterLevel::track` (a track index; `None` the master). After a track-list
+// edit or its undo / redo the face hands the edit's SR955 `TrackMap` here (Stria's `Face::verb` tail), so a hold or a
+// latch stays on its own track's row and a removed track's goes. Orders kept.
+impl MeterHold {
+    /// STRIATRACKDUPMETERS: every track key of `held` and `clipped` through `f` (`None`: that hold / latch goes); the
+    /// master's (`None` key) kept.
+    pub fn retrack(&mut self, f: impl Fn(usize) -> Option<usize>) {
+        let key = |k: Option<usize>| match k {
+            None => Some(None),
+            Some(t) => f(t).map(Some),
+        };
+        self.held = core::mem::take(&mut self.held).into_iter().filter_map(|(k, db, n)| key(k).map(|k| (k, db, n))).collect();
+        self.clipped = core::mem::take(&mut self.clipped).into_iter().filter_map(|k| key(k)).collect();
+    }
+}

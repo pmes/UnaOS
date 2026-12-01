@@ -3227,3 +3227,17 @@ pub fn mix_format(tl: &Timeline, range: std::ops::Range<i64>, sources: &Sources)
     let steps = schedule(tl, range, &SeqRated(sources, tl)).map_err(RenderError::Schedule)?;
     format_walk(tl, &steps, sources, &mut RenderReport::default())
 }
+
+// ---- STRIATRACKDUPMETERS (LEDGER SR10121): the meters follow a track-list edit (named tail block) ----
+// `MixMeters.tracks` is keyed by track index and reset only at a seek / restart (`feed`), so after a track-list edit while
+// playing a meter stayed on its old index (painted in another track's row) and its track restarted from silence. The face
+// hands the edit's SR955 `TrackMap` here (`Face::verb`, nle_face.rs tail): every key goes through it, the master and the
+// feed's end stay, so the next tick continues each meter's window on its own track.
+impl MixMeters {
+    /// STRIATRACKDUPMETERS: every track meter's key through `f` (`None`: that meter goes), kept sorted by key.
+    pub fn retrack(&mut self, f: impl Fn(usize) -> Option<usize>) {
+        let moved: Vec<(usize, Meter)> = std::mem::take(&mut self.tracks).into_iter().filter_map(|(t, m)| f(t).map(|t| (t, m))).collect();
+        self.tracks = moved;
+        self.tracks.sort_by_key(|(t, _)| *t);
+    }
+}

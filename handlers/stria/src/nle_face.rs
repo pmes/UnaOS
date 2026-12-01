@@ -5273,10 +5273,12 @@ impl Face {
             self.history_note(timeline_core::editor::HISTORY_N); // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone (file tail)
             return true;
         }
+        let mark = (self.state.commits(), self.state.undo_depth()); // STRIATRACKDUPMETERS (SR10121): the step count and undo depth before the word (file tail)
         let armed = self.state.arm_word(v);
         let before = self.duration_before(); // STRIACLIPDURNOTEALL (SR9818): the set, its lengths and the note before the word (file tail)
         let r = self.verb_unnamed(v);
         self.duration_after(r, before); // STRIACLIPDURNOTEALL (SR9818): a word that changed the selection's lengths leaves the length note (file tail)
+        self.meters_follow(mark); // STRIATRACKDUPMETERS (SR10121): a track-list word, or its plain undo / redo, moves the meters, holds and latches with its tracks (file tail)
         self.state.disarm_word(armed);
         r
     }
@@ -24072,4 +24074,72 @@ pub fn paint_loop_band(px: Vec<u8>, l: Layout, order: PixelOrder, span: Option<(
     let y1 = l.tracks_y as i64 - EXPORT_BAND_H as i64 - 1;
     c.rect(l.x_of(from), y1 - LOOP_BAND_H as i64, l.x_of(to) + 1, y1, view::GUIDE);
     c.px
+}
+
+// ---- STRIATRACKDUPMETERS (LEDGER SR10121): the meters follow a track-list word through its track map (named tail block) ----
+// NLE-TRACK-DUP-METERS: the meters (`MixMeters`), their holds and latches (`MeterHold`) are keyed by track index and reset
+// only at a seek / restart, so `track-dup` (or `track+` / `track-` / `track-up` / `track-down`, or a plain `undo` / `redo` of
+// one) while playing left a reading on its old index: painted in another track's row, its own track restarted from silence.
+// `Face::verb` takes `(commits(), undo_depth())` before the word; after it, timeline_core's `EditorState::track_step` names
+// the ONE step's SR955 `TrackMap` and its direction (no field: read from the undo / redo maps), and both remap through
+// it. A word that made no step, a plain edit, or more than one step (`undo-jump`) moves nothing. The header drag (a click
+// road, not `Face::verb`) is not here: NLE-TRACK-DUP-METERS-DRAG owed.
+impl Face {
+    /// STRIATRACKDUPMETERS: the meters, holds and latches through the track map of the one step since `mark`.
+    fn meters_follow(&mut self, mark: (usize, usize)) {
+        let Some((m, fwd)) = self.state.track_step(mark.0, mark.1) else {
+            return;
+        };
+        let f = move |t: usize| if fwd { m.fwd(t) } else { m.inv(t) };
+        self.meters.retrack(f);
+        self.meter_hold.retrack(f);
+    }
+}
+#[cfg(test)]
+mod striatrackdupmeters_tests {
+    use super::*;
+    /// The meter keys of the face, in order.
+    fn keys(face: &Face) -> Vec<Option<usize>> {
+        face.meters().levels().iter().map(|l| l.track).collect()
+    }
+    /// synth_fixture (V1 = 0, A1 = 1), V1's first clip selected, playing one tick: A1's meter is key 1. `track-dup` puts
+    /// the copy V1' at 1 (`TrackMap::Insert(1)`: fwd(1) = 2, hand-worked), so A1's meter is key 2 with the SAME reading
+    /// and the hold moved with it (no key 1 left to paint in V1''s row); `undo` brings it back to key 1 (inv(2) = 1).
+    #[test]
+    fn striatrackdupmeters_meters_follow_dup_and_undo() {
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let _ = face.state.select(0, 0);
+        face.verb("play");
+        assert!(face.tick());
+        face.meter_hold_tick();
+        assert_eq!(keys(&face), vec![Some(1), None]);
+        let a1 = face.meters().levels()[0];
+        assert!(face.verb("track-dup"));
+        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert_eq!(face.state.timeline.tracks.len(), 3);
+        assert_eq!(keys(&face), vec![Some(2), None], "A1's meter follows A1 to index 2");
+        let moved = face.meters().levels()[0];
+        assert_eq!((moved.peak_db, moved.rms_db), (a1.peak_db, a1.rms_db), "the same meter, not one from silence");
+        assert!(face.meter_hold.held().iter().all(|h| h.0 != Some(1)), "no hold left on V1''s row");
+        assert!(face.meter_hold.held().iter().any(|h| h.0 == Some(2)), "A1's hold moved with it");
+        assert!(face.verb("undo"));
+        assert_eq!(face.state.timeline.tracks.len(), 2);
+        assert_eq!(keys(&face), vec![Some(1), None], "undo takes A1's meter back to index 1");
+        assert!(face.meter_hold.held().iter().all(|h| h.0 != Some(2)), "no hold past the last track");
+        println!("striatrackdupmeters: A1's meter 1 -> 2 at track-dup, 2 -> 1 at undo, reading and hold kept");
+    }
+    /// A plain edit (`split`) while playing moves no meter key.
+    #[test]
+    fn striatrackdupmeters_plain_edit_moves_nothing() {
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.verb("play");
+        assert!(face.tick());
+        let before = keys(&face);
+        let _ = face.state.select(0, 1);
+        face.state.seek(15);
+        face.verb("split");
+        assert_eq!(keys(&face), before);
+    }
 }
