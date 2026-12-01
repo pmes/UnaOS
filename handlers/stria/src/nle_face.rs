@@ -5248,11 +5248,13 @@ impl Face {
         }
         let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let tl = timeline_core::edl::parse(&text, self.state.timeline.fps().unwrap_or(25)).map_err(|e| format!("{}: {e}", path.display()))?;
+        let before = self.state.timeline.sources.clone(); // STRIASEQAUTOSAVEOPEN (SR10177): the reels before the recover, for SR9196's follow (file tail)
         if !self.state.restore_result(tl.clone()).map_err(|e| recover_refusal(&self.state.timeline, &tl, e))? { // STRIARESTORELOCK (SR9836): the lock refusal named, the autosave kept (file tail)
             return Err("the autosave matches the timeline".into());
         }
         self.autosave = Autosave { written: (generation == 0).then(|| self.state.timeline.clone()), depth: self.state.commits(), ticks: 0 };
         self.view_state_recovered(); // STRIAVIEWSTATEAUTOSAVE (SR9927): the recovered through-marks flag and source monitor applied to the face (file tail)
+        self.seq_follow(&before, "recover"); // STRIASEQAUTOSAVEOPEN (SR10177): a recovered sequence reel opened through the one follow, `Sources::seq_reopen`; its refusal replaces a monitor refusal, a snapshot refusal yields to it (file tail)
         self.install_snapshots(&text, &path); // STRIASNAPSHOTEDLAUTOSAVE (SR10090): the autosave's kept versions merged into the store, no commit (file tail)
         Ok(())
     }
@@ -14930,10 +14932,10 @@ impl Face {
         self.seq_follow(&before, v);
         Some(true)
     }
-    /// STRIASEQRELINKUNDO: reopen every untitled reel in both `before` and the model whose `seq_path` changed; refusals
+    /// STRIASEQRELINKUNDO: reopen every untitled reel in both `before` and the model whose `seq_path` changed, and (STRIASEQAUTOSAVEOPEN SR10177) every untitled reel new since `before` that names a pattern and is not open as a sequence; refusals
     /// joined `; ` on `last_error` as `<v>: <reel>: <why>`.
     fn seq_follow(&mut self, before: &[timeline_core::Source], v: &str) {
-        let moved: Vec<timeline_core::Source> = self.state.timeline.sources.iter().filter(|s| s.title.is_none() && before.iter().any(|b| b.id == s.id && b.seq_path != s.seq_path)).cloned().collect();
+        let moved: Vec<timeline_core::Source> = self.state.timeline.sources.iter().filter(|s| s.title.is_none() && (before.iter().any(|b| b.id == s.id && b.seq_path != s.seq_path) || (s.seq_path.is_some() && !self.sources.is_seq(s.id) && before.iter().all(|b| b.id != s.id)))).cloned().collect(); // STRIASEQAUTOSAVEOPEN (SR10177): or a reel new since `before` that names a pattern the Sources do not hold open (file tail)
         if moved.is_empty() {
             return;
         }
@@ -24260,5 +24262,17 @@ impl Face {
 // it back: the model keeps the text, as an open does, and every later reader (the next open's `seq_doc_resolve`,
 // `seq_reopen` on undo / redo, `media_doc_paths`) joins it onto that same folder. Before, a reel imported in the lost
 // session (`seq`) recovered with no pattern and the next save dropped it. `autosave.written` still holds the live
-// timeline (pending / tick compare unchanged). Owed: NLE-SEQ-AUTOSAVE-OPEN (`recover` opens no sequence reel the face's
-// Sources lack: no picture for it until the document is saved and reopened).
+// timeline (pending / tick compare unchanged). NLE-SEQ-AUTOSAVE-OPEN BUILT by SR10177 (`recover` runs SR9196's
+// `seq_follow`, which opens a recovered sequence reel the face's Sources lack: file tail).
+
+// ---- STRIASEQAUTOSAVEOPEN (LEDGER SR10177): recover opens a recovered sequence reel (named tail block) ----
+// No fn of its own. `recover_from` keeps the model's reels before its one commit and then runs SR9196's `seq_follow`
+// (word `recover`), the one reopen road: `Sources::seq_reopen` -> `add_doc_sequence` -> `add_sequence`, the opener the
+// `seq` word uses, the pattern read against the document's folder (SR10161's base). `seq_follow`'s filter now also takes
+// an untitled reel absent from `before` that names a pattern and is not open as a sequence, for every caller: an undo or
+// redo that brings back such a reel (undo of `purge-unused` over a reel lost at open) tries its pattern again and names a
+// refusal `undo: <reel>: <why>`. A refusal on recover reads `recover: <reel>: <why>` and the recover stands; it replaces a
+// source-monitor refusal (`view_state_recovered` runs first) and a snapshot refusal yields to it (`install_snapshots`
+// writes only when none stands). Busy Sources owe the follow (SR9936). A same-session recover reopens a reel already open
+// at that pattern, once per recover. The lock guard (SR9836) is untouched; a refused recover follows nothing.
+// Owed: NLE-SEQ-SNAPSHOT-RESTORE-OPEN (`snapshot-restore` of a version holding a sequence reel the Sources lack opens nothing).

@@ -35714,3 +35714,50 @@ fn fold3r8_recover_same_session_sequence_reel() {
     assert!(face.state.timeline.source_by_reel("SHOT").unwrap().seq_path.is_some());
     println!("fold3r8 FINDING recover: verb {r}; last_error {:?}; note {:?}; undo {depth} -> {}; timeline changed {}", face.last_error, face.note, face.state.undo_depth(), face.state.timeline != before);
 }
+
+// ---- STRIASEQAUTOSAVEOPEN (LEDGER SR10177): recover opens a recovered sequence reel the Sources lack (named tail block) ----
+// `recover` runs SR9196's `seq_follow`, whose filter also takes a reel new since the recover that names a pattern and is
+// not open, so a new face recovering `seq SHOT <pat>@12` shows the reel at once. Written, not run; numbers hand-worked.
+
+/// The parent's case up to the autosave: (the doc, the pattern, the autosave text, a NEW face on the document).
+fn striaseqautosaveopen_crashed(name: &str) -> (std::path::PathBuf, String, String, Face) {
+    let (face, tl, pat) = striaseqimport_face(name);
+    let doc = common::fresh_dir("striaseqautosaveopen", name).join("seq.edl");
+    std::fs::write(&doc, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(doc.as_path()));
+    assert!(face.verb(&format!("seq SHOT {pat}@12")));
+    assert_eq!(face.last_error, None);
+    for _ in 0..AUTOSAVE_SECS * 25 {
+        let _ = face.autosave_tick();
+    }
+    let text = std::fs::read_to_string(autosave_path(&doc)).expect("tick 1500 (60 s at 25 fps) writes");
+    let g = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    (doc, pat, text, g)
+}
+
+#[test]
+fn striaseqautosaveopen_recover_opens_the_reel() {
+    let (_doc, pat, text, mut g) = striaseqautosaveopen_crashed("open");
+    assert!(text.contains(&format!("* UNA SEQPATH SHOT \"{pat}\" 4x4\n")), "{text}");
+    assert!(g.verb("recover"));
+    assert_eq!(g.last_error, None);
+    assert_eq!(g.state.undo_depth(), 1, "one undo step; the follow commits nothing");
+    let c = g.state.timeline.tracks[0].clips[0];
+    // Hand-worked: 3 files 7..=9 at 4x4, the model's rate 12 (striaseqimport_rate_rides_the_pattern's line).
+    assert_eq!(g.clip_reel_line(c).as_deref(), Some("SHOT: seq 7..=9 4x4 @12"), "the reel is open after recover, no save and reopen");
+    println!("striaseqautosaveopen: new face, recover -> `SHOT: seq 7..=9 4x4 @12`");
+}
+
+#[test]
+fn striaseqautosaveopen_lost_files_named() {
+    let (_doc, pat, _text, mut g) = striaseqautosaveopen_crashed("lost");
+    let dir = pat.strip_suffix("/frame_%04d.png").unwrap().to_string();
+    for n in 7..=9 {
+        std::fs::remove_file(format!("{dir}/frame_{n:04}.png")).unwrap();
+    }
+    assert!(g.verb("recover"));
+    assert_eq!(g.last_error, Some(format!("recover: SHOT: demux: image sequence {pat}: no file matches")), "the refused open named; the recover stands");
+    assert_eq!(g.state.undo_depth(), 1);
+    assert!(g.state.timeline.source_by_reel("SHOT").is_some_and(|s| s.seq_path.as_deref() == Some(pat.as_str())));
+    println!("striaseqautosaveopen: files gone -> recover stands, `recover: SHOT: demux: image sequence <pat>: no file matches`");
+}
