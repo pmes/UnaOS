@@ -25094,7 +25094,7 @@ fn strialinknote_face_notes() {
     assert_eq!(face.message_text().as_deref(), Some("select-linked: nothing linked to the selection to add"), "the error wins");
     assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "byte-identical refusal");
     assert!(face.verb("unlink"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 2 clips selected, 0 linked")));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 2 clips selected, 2 unlinked")));
     assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+q".into())));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("select-linked: nothing linked to the selection to add"), None), "a taken input clears the stale note");
     assert_eq!(face.state.undo_depth(), 2, "link, unlink: the selection words add no step");
@@ -29336,4 +29336,291 @@ fn strialinkautoinsert_bin_av_reel_lays_a_linked_pair() {
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl0, "one undo removes the clips and the link");
     println!("strialinkautoinsert: bin click on unused AV reel C at 15 -> V1 + A1 laid, group 1 on both, undo restores");
+}
+
+// ---- STRIACLIPDURSTEPRIPPLE (LEDGER SR9878): the ripple form of the duration steps on the face (named tail block) ----
+
+/// With B[0,10)@10 selected, `duration+ ripple` through the face's duration word is one commit: the note names 11 and A
+/// at 25 follows to 26; `duration- ripple` puts it back; `duration+ x` is refused by name on the message row, unchanged.
+#[test]
+fn striaclipdurstepripple_face_ripple_step() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("duration+ ripple"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")));
+    assert_eq!(face.state.undo_depth(), d0 + 1, "one commit");
+    assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+    assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+    assert!(face.verb("duration- ripple"));
+    assert_eq!(face.state.timeline, tl0, "back");
+    let before = face.state.timeline.clone();
+    assert!(face.verb("duration+ x"));
+    assert_eq!(face.last_error.take(), Some(format!("duration+: {}", EditError::DurationStep)));
+    assert_eq!(face.state.timeline, before, "refused, unchanged");
+    println!("striaclipdurstepripple: face duration+ ripple -> A at 26");
+}
+// ---- STRIACLIPDURSTEPRIPPLEBUTTONS (LEDGER SR9897): the ripple step buttons' words on the face (named tail block) ----
+
+/// `duration-ripple` / `duration+ripple` are VERBS words side by side before `help` (still last); with B[0,10)@10 selected
+/// `duration+ripple` is `duration+ ripple`: one commit, the note names 11 and A at 25 follows to 26; `duration-ripple` puts
+/// it back; with nothing selected the word is refused by name on the message row, unchanged.
+#[test]
+fn striaclipdurstepripplebuttons_face_button_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let i = VERBS.iter().position(|v| *v == "duration-ripple").expect("duration-ripple in VERBS");
+    assert_eq!(VERBS[i + 1], "duration+ripple");
+    assert!(VERBS.iter().position(|v| *v == "help").is_some_and(|h| i + 1 < h), "before help");
+    assert_eq!(VERBS.last(), Some(&"help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("duration+ripple"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")));
+    assert_eq!(face.state.undo_depth(), d0 + 1, "one commit");
+    assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+    assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+    assert!(face.verb("duration-ripple"));
+    assert_eq!(face.state.timeline, tl0, "back");
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("duration+ripple"));
+    assert_eq!(face.last_error.take(), Some(format!("duration+: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl0, "refused, unchanged");
+    println!("striaclipdurstepripplebuttons: face duration+ripple -> A at 26");
+}
+
+// ---- STRIAFREEZEMIX (LEDGER SR9852): a freeze inside a transition's mix is refused on the face's message row (named tail block) ----
+
+/// synth_fixture (V1 A[13,23)@0 | B@10 | A@25) with a 4-tick dissolve on the cut at 10: `freeze` at 12 (inside the mix)
+/// leaves "freeze: the picture at the playhead is a transition's mix, ..." in `last_error`, the timeline and the undo
+/// stack untouched; `freeze` on the cut tick 10 lays the hold as before.
+#[test]
+fn striafreezemix_face_refuses_inside_a_transition() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::TransitionKind;
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    let _ = face.verb("freeze");
+    assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("freeze: ") && e.contains("transition's mix")), "{:?}", face.last_error);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0), "a refusal leaves the timeline and the undo stack");
+    face.last_error = None;
+    face.state.seek(10);
+    assert!(face.verb("freeze"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.state.timeline.tracks[0].clips[1].at, face.state.timeline.tracks[0].transitions[0].at), (10, 10), "the cut tick holds; the dissolve leads into the hold");
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striafreezemix: freeze at 12 inside a 4-tick dissolve -> refused by name; at 10 -> the hold");
+}
+
+// ---- STRIAFREEZELOOK (LEDGER SR9862): the hold keeps the frozen clip's look on the face's preview (named tail block) ----
+
+/// synth_fixture (V1 A[13,23)@0 | B@10 | A@25) with V1's first clip cropped to its left half: `freeze` at 5 lays a hold whose
+/// preview (`nle_face::preview`, THE frame road) on ticks 5 / 30 / 54 is the cropped picture tick 5 showed before the freeze,
+/// not the uncropped one; one undo step.
+#[test]
+fn striafreezelook_face_holds_the_cropped_picture() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, preview, synth_fixture};
+    use timeline_core::Crop;
+    let (tl, src) = synth_fixture();
+    let (_, frames) = synth_fixture();
+    let whole = preview(&tl, &frames, 5).unwrap().expect("a frame at 5");
+    let tl = tl.set_crop(0, 0, Crop { l: 0, t: 0, r: 500, b: 0 }).unwrap();
+    let cropped = preview(&tl, &frames, 5).unwrap().expect("a cropped frame at 5");
+    assert_ne!(cropped, whole, "the crop shows");
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    assert!(face.verb("freeze"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let fr = face.state.timeline.clone();
+    assert_eq!(fr.tracks[0].clips[1].crop, Crop { l: 0, t: 0, r: 500, b: 0 }, "the hold keeps the crop");
+    for t in [5, 30, 54] {
+        let got = preview(&fr, &frames, t).unwrap().expect("a hold frame");
+        assert_eq!(got, cropped, "tick {t} shows the cropped frozen frame");
+        assert_ne!(got, whole, "tick {t} is not the uncropped frame");
+    }
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striafreezelook: freeze at 5 on a left-half crop -> the hold previews cropped on 5 / 30 / 54; one undo");
+}
+
+// ---- STRIACLIPDURNOTEALL (LEDGER SR9818): the length note after every word that changes the selection's clips (named tail block) ----
+
+/// With synth_fixture's B[0,10)@10 selected: `{` (a trim word with no note of its own) leaves the length note
+/// `duration: 9 (00:00:00:09)` and one undo step; a word that changes no length leaves no note; `undo` restores the length
+/// and the note names 10; a duration word keeps its own note; nothing selected, `{` is refused and no note is written.
+#[test]
+fn striaclipdurnoteall_note_after_a_length_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("{"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 9 (00:00:00:09)")));
+    assert_eq!(face.message_text().as_deref(), Some("duration: 9 (00:00:00:09)"));
+    assert_eq!(face.state.undo_depth(), d0 + 1, "the word's own commit, no second step");
+    face.note = None;
+    assert!(face.verb("zoom+"));
+    assert_eq!((face.last_error.take(), face.note.clone()), (None, None), "no length changed: no note");
+    assert!(face.verb("undo"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 10 (00:00:00:10)")), "undo restores the length");
+    assert_eq!(face.state.undo_depth(), d0);
+    assert!(face.verb("duration+"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")), "the word's own note");
+    face.state.deselect();
+    face.note = None;
+    assert!(face.verb("{"));
+    assert!(face.last_error.take().is_some(), "nothing selected: a refusal");
+    assert_eq!(face.note, None, "a refusal writes no note");
+    println!("striaclipdurnoteall: {{ -> duration: 9; zoom+ -> none; undo -> duration: 10");
+}
+
+// ---- STRIAALIGNLINKED (LEDGER SR9832): an opened file's linked V1 / A1 pair rides one align delta on the face (named tail block) ----
+
+/// The road a person takes: an opened media file's V1 picture and A1 sound are one link group; with the sound cut ten
+/// ticks shorter, `align-here` then `align-end-here` move BOTH clips by the picture's delta (before: the sound's end went to
+/// the playhead on its own), one undo step per word, no message.
+#[test]
+fn striaalignlinked_face_pair_rides() {
+    let (mut tl, src) = Sources::from_media("AX", &synth_source(0, 50, 25), 25).unwrap().unwrap();
+    assert_eq!((tl.tracks[0].clips[0].group, tl.tracks[1].clips[0].group), (1, 1), "the picture and its sound share one group");
+    tl.tracks[1].clips[0].src_out -= 10;
+    tl.validate().unwrap();
+    let (lv, la) = (tl.tracks[0].clips[0].len(), tl.tracks[1].clips[0].len());
+    assert_eq!((tl.tracks[0].clips[0].at, tl.tracks[1].clips[0].at, la), (0, 0, lv - 10));
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    assert_eq!(face.state.set, vec![(0, 0), (1, 0)], "selecting the picture takes its sound");
+    face.state.seek(20);
+    assert!(face.verb("align-here"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline.tracks[0].clips[0].at, face.state.timeline.tracks[1].clips[0].at, face.state.undo_depth()), (20, 20, 1));
+    face.state.seek(lv + 10);
+    assert!(face.verb("align-end-here"));
+    assert_eq!(face.last_error.take(), None);
+    let ats = (face.state.timeline.tracks[0].clips[0].at, face.state.timeline.tracks[1].clips[0].at);
+    assert_eq!((ats, face.state.undo_depth()), ((10, 10), 2), "the picture ends at the playhead, the sound rides -10");
+    println!("striaalignlinked: linked pair at {ats:?} after align-end-here");
+}
+
+// ---- STRIACLIPSWAPAUDIOPAIR (LEDGER SR9873): the face's swap word refuses parting an implied audio fade (named tail block) ----
+
+/// The fixture (V1 and A1 hold the same clips) with a dissolve 3 on V1's cut at 10: the bare `swap-prev` on the selected
+/// B[0,10)@10 would carry the dissolve and leave A1's derived crossfade behind, so the message row names `SwapFade` and the
+/// timeline is kept with no undo step; `swap-prev sync` swaps both tracks with no error, one undo step.
+#[test]
+fn striaclipswapaudiopair_face_message() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::EditError;
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    assert!(tl.crossfade_at(1, 1).is_some(), "A1's cut at 10 pairs with the dissolve");
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("swap-prev"));
+    assert_eq!(face.last_error.take(), Some(format!("swap-prev: {}", EditError::SwapFade)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(face.verb("swap-prev sync"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), 1);
+    assert_eq!(face.state.timeline.tracks[0].clips, face.state.timeline.tracks[1].clips, "both tracks swapped");
+    println!("striaclipswapaudiopair: swap-prev -> {}; swap-prev sync swaps V1 and A1", EditError::SwapFade);
+}
+// ---- STRIACLIPREVERSEAUDIOPAIR (LEDGER SR9885): the face's reverse-order refuses parting an implied audio fade (named tail block) ----
+
+/// The fixture (V1 and A1 hold the same clips) with a dissolve 3 on V1's cut at 10: `reverse-order` on V1's run of three
+/// would mirror the dissolve to 25 and leave A1's derived crossfade at 10 behind, so the message row names `SwapFade`
+/// and the timeline is kept with no undo step.
+#[test]
+fn striaclipreverseaudiopair_face_message() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::EditError;
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    assert!(tl.crossfade_at(1, 1).is_some(), "A1's cut at 10 pairs with the dissolve");
+    assert!(tl.reverse_run(0, 0, 3).is_ok(), "the model op alone would mirror");
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert!(face.verb("reverse-order"));
+    assert_eq!(face.last_error.take(), Some(format!("reverse-order: {}", EditError::SwapFade)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striaclipreverseaudiopair: reverse-order -> {}", EditError::SwapFade);
+}
+// ---- STRIACLIPREVERSESYNC (LEDGER SR9898): the face's reverse-order sync reverses V1 and A1 in one undo step (named tail block) ----
+
+/// The fixture (V1 and A1 hold the same clips) with a dissolve 3 on V1's cut at 10: `reverse-order sync` on V1's run of
+/// three reverses both tracks through the one dispatch, no error, one undo step; `undo` puts the timeline back.
+#[test]
+fn striaclipreversesync_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert!(face.verb("reverse-order sync"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, tl.reverse_run_sync(0, 0, 3).unwrap());
+    assert_eq!(face.state.timeline.tracks[0].clips, face.state.timeline.tracks[1].clips, "both tracks reversed");
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaclipreversesync: reverse-order sync reversed V1 and A1");
+}
+
+// ---- STRIASELECTHEREKINDALONE (LEDGER SR9828): the face's `select-here video|audio alone` words and notes (named tail block) ----
+#[test]
+fn striaselectherekindalone_face_word() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips[1].group = 1;
+    tl.tracks[1].clips[1].group = 1;
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.seek(12);
+    assert!(face.verb("select-here video"));
+    assert_eq!(face.note.as_deref(), Some("select-here video: 2 clips selected"), "the bare kind form brings the mate");
+    assert!(face.verb("select-here video alone"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here video alone: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "V1 only");
+    assert!(face.verb("select-here audio alone"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here audio alone: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "A1 only");
+    face.state.seek(22);
+    assert!(face.verb("select-here video alone"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here video alone: no video clip under the playhead"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the selection kept");
+    assert!(face.verb("select-here up alone"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not video or audio (select-here video alone | select-here audio alone)"));
+    assert!(face.verb("select-here alone"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here alone: name a kind (select-here video alone | select-here audio alone)"));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
+    println!("striaselectherekindalone: set {:?}", face.state.set);
+}
+
+// ---- STRIALINKNOTECOUNTUNLINK (LEDGER SR9884): the unlink note names how many clips it unlinked (named tail block) ----
+
+/// `unlink` of a linked pair notes `unlink: 2 clips selected, 2 unlinked` (the count read before the unlink); an
+/// `unlink` with nothing linked keeps today's note `unlink: 1 clip selected, 0 linked` and adds no step; nothing
+/// selected stays the refusal `unlink: no such clip`, no note.
+#[test]
+fn strialinknotecountunlink_face_unlink_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("unlink"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("unlink: no such clip"), None), "a refusal stays the error, no note");
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("unlink"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 1 clip selected, 0 linked")), "a no-op keeps today's note");
+    assert_eq!(face.state.undo_depth(), 0, "nothing linked: no step");
+    face.state.select(0, 2).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("link"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("link: 2 clips selected, 2 linked")), "link keeps its note");
+    assert!(face.verb("unlink"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 2 clips selected, 2 unlinked")));
+    assert_eq!(face.state.undo_depth(), 2, "link, unlink");
+    println!("strialinknotecountunlink: refused, no-op 0 linked, pair 2 unlinked");
 }

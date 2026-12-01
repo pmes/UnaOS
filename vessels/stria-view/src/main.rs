@@ -201,8 +201,10 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         }
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
+        ["select-here", k, "alone"] => SMessage::Input { target: SURFACE.into(), text: format!("select-here {k} alone") }, // STRIASELECTHEREKINDALONE (SR9828): `select-here:video:alone` (the arg arm takes one arg only)
         [v @ ("top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out" | "extend-in-ripple" | "extend-out-ripple")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAEXTENDRIPPLE (SR9249): and the ripple extend words; STRIATOPTAILKEYS (SR9232): and the extend words; STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
         [w @ ("kind" | "ease" | "clip-pick" | "transition-pick" | "select-here" | "marker-every" | "key-for" | "words" | "key-of" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "fill-gaps" | "fill-gaps-before" | "doc-info" | "gaps" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats" | "fade-both" | "snapshot" | "snapshot-restore" | "snapshot-drop" | "split-every" | "split-count" | "swap-next" | "swap-prev" | "move-here" | "duration" | "play-around" | "replace" | "select-short" | "select-gaps-short" | "used" | "copy-here" | "track-clear" | "track-clear-after" | "track-clear-before" | "clips-to" | "attrs-paste" | "marker-move" | "track-clear-marks" | "play-around" | "track-cut-marks" | "fill-gap" | "fill-gap-before" | "select-same-attrs" | "source-select" | "marker-pick"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, [w @ ("export-preset-run" | "export-preset-save" | "export-preset-drop"), name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset {} {name}", &w["export-preset-".len()..]) }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`; STRIAFADEBOTH (SR9233): `fade-both:2`; STRIAEXPORTPRESETWITNESS (SR9234): `export-preset-save:<name>` / `export-preset-drop:<name>` through the same face words; STRIASNAPSHOTFACE (SR9258): `snapshot:a`, `snapshot-restore:a`, `snapshot-drop:a`; STRIASPLITEVERY (SR9259): `split-every:4` (ticks); STRIASPLITCOUNT (SR9277): `split-count:3`; STRIACLIPSWAPSYNC (SR9279): `swap-next:sync` / `swap-prev:sync`; STRIAMOVETOPLAYHEAD (SR9287): `move-here:end`; STRIACLIPDURATION (SR9286): `duration:15`; STRIAPLAYAROUNDMORE (SR9294): `play-around:3`; STRIAREPLACELINKED (SR9298): `replace:all`; STRIASELECTSHORT (SR9296): `select-short:5`, `select-gaps-short:5` (ticks: `:` splits tokens); STRIASOURCEUSED (SR9316): `used:all`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIATRACKCLEAR (SR9321): `track-clear:1` (a row); STRIATRACKCLEARSIDE (SR9359): `track-clear-after:1`, `track-clear-before:1` (a row); STRIACLIPSTOTRACK (SR9381): `clips-to:V2`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAMARKERMOVE (SR9385): `marker-move:20`; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks:1` (a row); STRIAPLAYAROUNDLEN (SR9395): `play-around:5`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIATRACKCUTMARKS (SR9407): `track-cut-marks:1` (a row); STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; STRIADOCINFOPATH (SR9475): `doc-info:path`; STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps:partial`; STRIASELECTHEREKIND (SR9496): `select-here:video`; STRIAFILLGAPPARTIAL (SR9498): `fill-gap:partial`; STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs:gain`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIASOURCESELECT (SR9510): `source-select:B`; STRIAMARKERPICK (SR9511): `marker-pick:2`
+        [w @ ("duration-" | "duration+"), "ripple"] => SMessage::Input { target: SURFACE.into(), text: format!("{w} ripple") }, // STRIACLIPDURSTEPRIPPLE (SR9878): `duration+:ripple` / `duration-:ripple`
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator); STRIAGAPCLOSE (SR857): `gap:5`; STRIATRACKADDREMOVE (SR856): `track+:audio`, `track-:V2`
         ["track-gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {db}") }, // STRIATRACKGAIN (SR864): `track-gain:-6`
         ["crop", l, t, r, b] => SMessage::Input { target: SURFACE.into(), text: format!("crop {l} {t} {r} {b}") }, // STRIACROP (SR867): `crop:250:0:250:0`, the selected clip's crop
@@ -625,6 +627,7 @@ fn transport() -> TetraNode {
         button("transition-prev", "Trans <"), button("transition-next", "Trans >"), // STRIASELECTTRANSITIONS (SR9291): step the transition selection in (tick, track) order, the playhead at its cut
         button("match-attrs", "Match Attrs"), // STRIAMATCHATTRS (SR9295): the primary clip's gain / fades / opacity onto the other selected clips (THE `match-attrs` verb)
         button("duration-", "Dur -"), button("duration+", "Dur +"), // STRIADURATIONFACE (SR9302): every selected clip one frame shorter / longer (THE `duration-` / `duration+` verbs)
+        button("duration-ripple", "Dur - Ripple"), button("duration+ripple", "Dur + Ripple"), // STRIACLIPDURSTEPRIPPLEBUTTONS (SR9897): the same steps with ripple, what follows on each clip's track moves with it (THE VERBS words `duration-ripple` / `duration+ripple`, read as `duration- ripple` / `duration+ ripple`)
         button("align-start", "Align Start"), button("align-end", "Align End"), // STRIAALIGNCLIPS (SR9306): the selection aligned to the primary clip's start / end
         button("play-marks", "Play Marks"), // STRIAPLAYMARKS (SR9313): the marked range once, stopping at the out mark (THE `play-marks` verb)
         button("gap-prev", "Gap <"), button("gap-next", "Gap >"), button("gap-select", "Gap Sel"), button("gap-close", "Close Gap"), button("gap-close-all", "Close Gaps"), button("gap-close-tracks", "Close All Gaps"), button("gap-close-sync", "Close Sync Gaps"), button("gaps", "Gaps ?"), // STRIAGAPSNOTE (SR9416): the gaps note, read-only (THE `gaps` verb); STRIAGAPCLOSETRACKS (SR9351): every gap on every track (THE `gap-close-tracks` verb); STRIAGAPCLOSEALL (SR9329): every gap of the track (THE `gap-close-all` verb); STRIAGAPWORDSKEYS (SR9307): the gap words (THE `gap-prev` / `gap-next` / `gap-select` / `gap-close` verbs)
@@ -8569,5 +8572,81 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+
+// ---- STRIACLIPDURSTEPRIPPLE (LEDGER SR9878): `--do duration+:ripple` (named tail block) ----
+#[cfg(test)]
+mod striaclipdurstepripple_tests {
+    use super::*;
+
+    /// `--do at:12:0,duration+:ripple` grows the clicked B[0,10)@10 one tick and A[23,33)@25 follows to 26, no error;
+    /// `duration-:ripple` puts A back at 25.
+    #[test]
+    fn striaclipdurstepripple_do_step_ripple() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,duration+:ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+        let errors = drive(&mut face, "duration-:ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 25);
+        println!("striaclipdurstepripple: duration+:ripple then duration-:ripple -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIACLIPDURSTEPRIPPLEBUTTONS (LEDGER SR9897): the Dur - Ripple / Dur + Ripple buttons (named tail block) ----
+#[cfg(test)]
+mod striaclipdurstepripplebuttons_tests {
+    use super::*;
+
+    /// The two ripple step buttons sit right after the plain step buttons, each firing its own VERBS word (the row still
+    /// one button per VERBS word plus the help field, `help` still last); `--do at:12:0,duration+ripple` grows the clicked
+    /// B[0,10)@10 one tick and A[23,33)@25 follows to 26, no error; `duration-ripple` puts A back at 25.
+    #[test]
+    fn striaclipdurstepripplebuttons_row_buttons() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        assert_eq!(row.len(), nle_face::VERBS.len() + 1);
+        let ids: Vec<&str> = row.iter().filter_map(|b| if let TetraNode::Button { id, .. } = b { Some(id.as_str()) } else { None }).collect();
+        assert!(ids.windows(4).any(|w| w == ["duration-", "duration+", "duration-ripple", "duration+ripple"]), "beside the step buttons");
+        assert_eq!(ids.last(), Some(&"help"));
+        for (want, want_label) in [("duration-ripple", "Dur - Ripple"), ("duration+ripple", "Dur + Ripple")] {
+            assert!(nle_face::VERBS.contains(&want), "{want} is a VERBS word");
+            let b = row.iter().find(|b| matches!(b, TetraNode::Button { id, .. } if id == want)).expect("the button");
+            let TetraNode::Button { label, action: SMessage::Input { target, text }, .. } = b else { panic!("not an Input button") };
+            assert_eq!((label.as_str(), target.as_str(), text.as_str()), (want_label, SURFACE, want));
+        }
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut face, "at:12:0,duration+ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+        let errors = drive(&mut face, "duration-ripple");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(face.state.timeline.tracks[0].clips[2].at, 25);
+        println!("striaclipdurstepripplebuttons: duration+ripple then duration-ripple -> {:?}", face.message_text());
+    }
+}
+
+// ---- STRIASELECTHEREKINDALONE (LEDGER SR9828): `select-here:video|audio:alone` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striaselectherekindalone_tests {
+    use super::*;
+
+    /// `--do select-here:audio:alone` names no error, adds no undo step and selects only the A1 clip under the playhead;
+    /// `select-here:up:alone` words the refusal with both forms.
+    #[test]
+    fn striaselectherekindalone_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "select-here:audio:alone");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("select-here audio alone: 1 clip selected"));
+        assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
+        assert_eq!(drive(&mut f, "select-here:up:alone"), vec![String::from("select-here: 'up' is not video or audio (select-here video alone | select-here audio alone)")]);
     }
 }
