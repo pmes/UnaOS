@@ -588,6 +588,17 @@ const PRELUDE: &str = r#"
         var i = info(a);
         a.dispatchEvent(new AnimationPlaybackEvent(type, { currentTime: i ? i.currentTime : null, timelineTime: timeline ? timeline.currentTime : null }));
     };
+    // ---- AETHERWAAPIFINISHSYNC (LEDGER SR1251): Web Animations 1 §4.4.12 update an animation's finished state, the ONE path (named block) ----
+    // finished-ness is the native timeline's play state; didSeek is the spec's flag (the timeline holds the time, so it selects nothing here);
+    // syncNotify resolves `finished` in the call, else a microtask runs the finish notification steps for the promise current now
+    var updateFinishedState = function (a, didSeek, syncNotify) {
+        var st = state(a), fin = function () { var i = info(a); return !!i && i.state === 'finished'; };
+        if (fin() && !st.done) {
+            if (syncNotify) { st.done = true; st.resolve(a); return; }
+            var p = st.finished;
+            Promise.resolve().then(function () { if (st.finished === p && !st.done && fin()) { st.done = true; st.resolve(a); } });
+        } else if (!fin() && st.done) { fresh(st, a); }
+    };
     class Animation extends EventTarget {
         constructor(effect, tl) {
             super();
@@ -612,16 +623,16 @@ const PRELUDE: &str = r#"
         set currentTime(v) {
             if (v === null) { return; }
             var id = ensure(this, true);
-            if (id) { call('seek', null, { id: id, t: Number(v) }); }
+            if (id) { call('seek', null, { id: id, t: Number(v) }); updateFinishedState(this, true, false); }
         }
         get startTime() { var i = info(this); return i ? i.startTime : null; }
         set startTime(v) {
             if (v === null) { return; }
             var id = ensure(this, true);
-            if (id) { call('start', null, { id: id, t: Number(v) }); }
+            if (id) { call('start', null, { id: id, t: Number(v) }); updateFinishedState(this, true, false); }
         }
         get playbackRate() { var i = info(this); return i ? i.rate : 1; }
-        set playbackRate(v) { var id = ensure(this, true); if (id) { call('rate', null, { id: id, rate: Number(v) }); } }
+        set playbackRate(v) { var id = ensure(this, true); if (id) { call('rate', null, { id: id, rate: Number(v) }); updateFinishedState(this, false, false); } }
         updatePlaybackRate(v) { this.playbackRate = v; }
         get ready() { var st = state(this); if (!st.readyP) { st.readyP = Promise.resolve(this); } return st.readyP; }
         get finished() { return state(this).finished; }
@@ -633,13 +644,12 @@ const PRELUDE: &str = r#"
         set onremove(f) { state(this).handlers.remove = f; }
         play() {
             var st = state(this);
-            if (st.done) { fresh(st, this); }
             var id = st.id;
             if (!id) { ensure(this, false); return; }
             if (call('play', null, { id: id }) !== true) {
                 throw new DOMException("Failed to execute 'play' on 'Animation': Cannot play reversed Animation with infinite target effect end.", 'InvalidStateError');
             }
-            if (!st.readyRes) { arm(st); }
+            if (!st.readyRes) { arm(st); } updateFinishedState(this, false, false);
         }
         pause() {
             var id = ensure(this, true);
@@ -647,13 +657,14 @@ const PRELUDE: &str = r#"
                 throw new DOMException("Failed to execute 'pause' on 'Animation': Cannot pause, Animation has infinite target effect end.", 'InvalidStateError');
             }
             var pst = state(this);
-            if (id && !pst.readyRes) { arm(pst); }
+            if (id && !pst.readyRes) { arm(pst); } if (id) { updateFinishedState(this, false, false); }
         }
         finish() {
             var id = ensure(this, true);
             if (!id || call('finish', null, { id: id }) !== true) {
                 throw new DOMException("Failed to execute 'finish' on 'Animation': Cannot finish Animation with a playbackRate of 0 or an infinite target effect end.", 'InvalidStateError');
             }
+            updateFinishedState(this, true, true); // AETHERWAAPIFINISHSYNC (SR1251): §4.4.15: `finished` resolves inside the call; the `finish` event stays queued for the frame
         }
         cancel() {
             var st = state(this);
@@ -669,12 +680,12 @@ const PRELUDE: &str = r#"
                 if (!st.done) {
                     st.reject(new DOMException('The user aborted a request.', 'AbortError'));
                     fresh(st, this); // AETHERWAAPICANCELEVENTORDER (SR1224): §4.4.14: a new pending finished promise
-                }
+                } else { fresh(st, this); } // AETHERWAAPIFINISHSYNC (SR1251): §4.4.14 replaces a resolved finished promise too
             }
         }
         reverse() {
             var id = ensure(this, true);
-            if (id) { var st = state(this); if (st.done) { fresh(st, this); } call('reverse', null, { id: id }); }
+            if (id) { call('reverse', null, { id: id }); updateFinishedState(this, false, false); }
         }
         persist() {}
         commitStyles() {
@@ -723,7 +734,7 @@ const PRELUDE: &str = r#"
             var a = OBJS.get(id);
             if (!a) { return; }
             var st = state(a);
-            if (!ev && !st.done) { st.done = true; st.resolve(a); }
+            if (!ev) { updateFinishedState(a, false, false); } // AETHERWAAPIFINISHSYNC (SR1251): the frame's update-animations step, through the ONE path
             if (ev) { dispatchPlayback(a, ev === true ? 'finish' : ev); } // AETHERWAAPICANCELEVENTORDER (SR1224): `finish` / `cancel` from the sorted frame list
         });
     });
