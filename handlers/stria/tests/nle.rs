@@ -28816,3 +28816,26 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIACLIPSWAPAUDIOPAIR (LEDGER SR9873): the face's swap word refuses parting an implied audio fade (named tail block) ----
+
+/// The fixture (V1 and A1 hold the same clips) with a dissolve 3 on V1's cut at 10: the bare `swap-prev` on the selected
+/// B[0,10)@10 would carry the dissolve and leave A1's derived crossfade behind, so the message row names `SwapFade` and the
+/// timeline is kept with no undo step; `swap-prev sync` swaps both tracks with no error, one undo step.
+#[test]
+fn striaclipswapaudiopair_face_message() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::EditError;
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    assert!(tl.crossfade_at(1, 1).is_some(), "A1's cut at 10 pairs with the dissolve");
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("swap-prev"));
+    assert_eq!(face.last_error.take(), Some(format!("swap-prev: {}", EditError::SwapFade)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(face.verb("swap-prev sync"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), 1);
+    assert_eq!(face.state.timeline.tracks[0].clips, face.state.timeline.tracks[1].clips, "both tracks swapped");
+    println!("striaclipswapaudiopair: swap-prev -> {}; swap-prev sync swaps V1 and A1", EditError::SwapFade);
+}

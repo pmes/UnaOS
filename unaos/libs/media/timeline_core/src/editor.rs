@@ -7125,6 +7125,7 @@ impl EditorState {
         let (lo, hi) = self.selected_run().ok_or(EditError::Swap)?; // STRIACLIPSWAPMORE (SR9220): the set as one run (file tail)
         let (a, m, b) = if next { (lo, hi + 1, hi + 2) } else { (lo.checked_sub(1).ok_or(EditError::Swap)?, lo, hi + 1) };
         let tl = self.swap_runs_picked(sync, t, a, m, b)?; // STRIACLIPSWAPSYNC (SR9279): `swap_runs`, or `swap_runs_sync` for the sync words (file tail)
+        self.timeline.swap_keeps_fades(&tl)?; // STRIACLIPSWAPAUDIOPAIR (SR9873): an implied audio fade on a track the swap does not move is refused `SwapFade`, before the commit (lib.rs file tail)
         self.commit(tl)?;
         let to = |k: usize| if next { k + 1 } else { k - 1 };
         let picks: Vec<(usize, usize)> = (lo..=hi).map(|k| (t, to(k))).collect();

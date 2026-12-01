@@ -498,6 +498,7 @@ pub enum EditError {
     SameFades, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs fades` found no other clip with the primary selected clip's fades
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
+    SwapFade, // STRIACLIPSWAPAUDIOPAIR (SR9873): a swap word would change an implied audio fade on a track it does not move
 }
 
 impl core::fmt::Display for EditError {
@@ -531,7 +532,7 @@ impl core::fmt::Display for EditError {
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys, an ease linear|hold|in|out|inout", EditError::SameTrack => "the selection is already on that track", // STRIACLIPSTOTRACK (SR9381)
             EditError::PanKey => "pan points full, or no pan point there",
             EditError::NoPoint => "no point that way",
-            EditError::Swap => "no clip beside it to swap with, a transition or fade on its edges, or a selection that is not one run on one track",
+            EditError::Swap => "no clip beside it to swap with, a transition or fade on its edges or an implied audio fade inside it, or a selection that is not one run on one track",
             EditError::Locked => "the track is locked",
             EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
             EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
@@ -572,6 +573,7 @@ impl core::fmt::Display for EditError {
             EditError::SameFades => "no other clip matches the primary clip's fades", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
+            EditError::SwapFade => "the swap would change an audio fade a video transition implies on a track it does not move (swap-next sync / swap-prev sync carry a mirroring audio track)",
         })
     }
 }
@@ -6337,7 +6339,7 @@ impl Timeline {
 // a run rides with it; `place`'s `validate` and the final `validate` are the one gate. A transition or fade on a run's
 // edges is refused by name (`swap_pinned`, `EditError::Swap`; carrying it is owed NLE-CLIP-SWAP-EDGE). A derived audio
 // crossfade on another track paired to a moved inner video transition is not followed (as `move_pair`): owed
-// NLE-CLIP-SWAP-AUDIOPAIR.
+// NLE-CLIP-SWAP-AUDIOPAIR: the swap words refuse it, `EditError::SwapFade` (STRIACLIPSWAPAUDIOPAIR SR9873, file tail).
 impl Timeline {
     /// STRIACLIPSWAPMORE: clips `lo..mid` and `mid..hi` of `track` trade order inside the span they fill (see the block).
     pub fn swap_runs(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Timeline, EditError> {
@@ -6519,7 +6521,7 @@ impl Timeline {
 // two runs (the gap there is 0 and stays 0) with its kind, length, ease and ask kept. The model's handle check
 // (`validate_transitions`) runs against the new outgoing / incoming clips; a refusal is named `EditError::Swap`.
 // A transition on the outer run edges stays refused (`swap_pinned`). The cut's derived audio crossfade on another track
-// is not followed (owed NLE-CLIP-SWAP-AUDIOPAIR); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
+// is not followed (the swap words refuse it, STRIACLIPSWAPAUDIOPAIR SR9873); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
 impl Timeline {
     /// STRIACLIPSWAPKEYS: the tick of the cut between clips `mid - 1` and `mid` of a VIDEO `track` when they butt.
     fn swap_mid_cut(&self, track: usize, mid: usize) -> Option<i64> {
@@ -8077,5 +8079,27 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIACLIPSWAPAUDIOPAIR (LEDGER SR9873): a swap keeps the implied fades of the audio tracks it does not move (named tail block) ----
+// NLE-CLIP-SWAP-AUDIOPAIR. A run op (the swap words; owed for reverse-order as NLE-CLIP-REVERSE-AUDIOPAIR) never changes an
+// implied audio fade (`audio_crossfade`, `crossfade_at`, `fade_to_silence`) on an audio track whose clips it does not move:
+// SR922's `same_implied_fades` is the one walk, refused by name `EditError::SwapFade`. An audio track the op moved is
+// judged by the op's own pin (`swap_pinned`, `Swap`) and its carry, so its clips are cleared in both values before the
+// walk (derivation reads only video tracks and the asked audio track's own clips). The editor's swap word road asks it
+// once before `commit`; the model op `swap_runs` does not (the sync form composes it video first, so a direct caller
+// still parts the fade, SR9265 test (d)). The follow is `swap-next sync` / `swap-prev sync`.
+impl Timeline {
+    /// STRIACLIPSWAPAUDIOPAIR: `Ok` when every audio track whose clips `after` leaves as they are keeps every implied
+    /// fade it has in `self`; `EditError::SwapFade` when one is lost, changed or gained (see the block).
+    pub fn swap_keeps_fades(&self, after: &Timeline) -> Result<(), EditError> {
+        let (mut a, mut b) = (self.clone(), after.clone());
+        for k in 0..a.tracks.len().min(b.tracks.len()) {
+            if a.tracks[k].kind == Kind::Audio && a.tracks[k].clips != b.tracks[k].clips {
+                a.tracks[k].clips.clear();
+                b.tracks[k].clips.clear();
+            }
+        }
+        a.same_implied_fades(&b, 0, 0).map_err(|_| EditError::SwapFade)
     }
 }
