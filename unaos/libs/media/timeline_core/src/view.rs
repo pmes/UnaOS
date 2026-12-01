@@ -9854,7 +9854,7 @@ pub fn off_colour(c: [u8; 4], row: [u8; 4], off: bool) -> [u8; 4] {
     if off { opacity_colour(c, row, OFF_SHADE) } else { c }
 }
 // ---- STRIATRACKLOCK (LEDGER SR9200): the padlock mark on a locked row (named tail block) ----
-// Every locked row shows a small grey box at its RIGHT edge (the left edge is the mute / solo badges'; there is no header
+// Every locked row from the first shown row (`row0`) shows a small grey box at its RIGHT edge (the left edge is the mute / solo badges'; there is no header
 // column) with a 7x7 padlock in FIELD. No track locked: nothing is touched (every golden unchanged).
 
 /// The lock mark's colour (grey).
@@ -9869,7 +9869,7 @@ fn paint_track_locks(c: &mut Canvas, l: Layout, tl: &Timeline) {
         return;
     }
     let x = l.w as i64 - LOCK_BOX - 2;
-    for (row, _) in tl.tracks.iter().enumerate().take(l.rows).filter(|(_, t)| t.locked) {
+    for (row, _) in tl.tracks.iter().enumerate().take(l.rows).skip(l.row0).filter(|(_, t)| t.locked) { // STRIATRACKLOCKROW0PAINT (SR10156): no padlock for a row above the band, as the painter's rows (file tail)
         let y = l.row_y(row) + 2;
         c.rect(x, y, x + LOCK_BOX, y + LOCK_BOX, LOCK);
         for (dy, bits) in LOCK_GLYPH.iter().enumerate() {
@@ -13578,5 +13578,50 @@ impl MeterHold {
         };
         self.held = core::mem::take(&mut self.held).into_iter().filter_map(|(k, db, n)| key(k).map(|k| (k, db, n))).collect();
         self.clipped = core::mem::take(&mut self.clipped).into_iter().filter_map(|k| key(k)).collect();
+    }
+}
+// ---- STRIATRACKLOCKROW0PAINT (LEDGER SR10156): no padlock above the band (named tail block) ----
+// NLE-TRACK-LOCK-ROW0-PAINT. `paint_track_locks` painted every locked row by `row_y`, so at the 24 px row with the band
+// scrolled (`row0` > 0) a hidden locked row's padlock box clipped into the ruler's right end. Its loop now takes the
+// painter's own row guard `.skip(l.row0)`; at row0 0 and with no locked track the bytes are the old ones.
+
+#[cfg(test)]
+mod striatracklockrow0paint_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Tracks 320x56 at 24 px, three Video rows, rows 0 and 1 locked, scrolled to row0 1: ruler_y 0, tracks_y 16, hidden
+    /// row 0 at y -8, lock x 307. Hand-worked: on the base row 0's box covered x 307..318, y 0..5 of the ruler (LOCK, with
+    /// FIELD glyph pixels); now x 307..318, y 0..8 is all RULER (ticks at y >= 8, playhead at x 0, no labels, no markers).
+    /// Row 1's box (307, 18) is LOCK, its shackle (311, 20) FIELD; at row0 0, (307, 18) is row 0's box and (307, 2) RULER.
+    #[test]
+    fn striatracklockrow0paint_ruler_is_plain_when_scrolled() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for _ in 0..3 {
+            let t = tl.add_track(crate::Kind::Video);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        }
+        let tl = tl.set_track_lock(0, true).unwrap().set_track_lock(1, true).unwrap();
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_rows(Role::Tracks, 24);
+        assert_eq!((l.ruler_y, l.tracks_y, l.row_h, l.row0_max()), (0, RULER_H, 24, 2));
+        let s = l.with_row0(1);
+        assert_eq!((s.row0, s.row_y(0), s.row_y(1)), (1, -8, 16));
+        let px = |p: &[u8], x: usize, y: usize| p[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
+        let put = |c: [u8; 4]| Canvas::new(1, 1, Order::Rgba).put(c).to_vec();
+        let b = paint_in(&st, s, Order::Rgba, None, None, None);
+        for y in 0..8usize {
+            for x in 307..318usize {
+                assert_eq!(px(&b, x, y), put(RULER), "ruler ({x}, {y}) at row0 1");
+            }
+        }
+        assert_eq!(px(&b, 307, 18), put(LOCK), "row 1's padlock box");
+        assert_eq!(px(&b, 311, 20), put(FIELD), "row 1's shackle");
+        let a0 = paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(px(&a0, 307, 18), put(LOCK), "row 0's padlock box at row0 0");
+        assert_eq!(px(&a0, 307, 2), put(RULER), "ruler at row0 0");
+        std::println!("striatracklockrow0paint: row0 1 -> the ruler's right end stays plain");
     }
 }
