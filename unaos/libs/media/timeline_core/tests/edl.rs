@@ -111,7 +111,7 @@ fn refusals_are_named() {
     assert_eq!(edl::write(&tl, "X"), Err(EdlError::Reel));
     let mut tl = Timeline::new(25);
     tl.tb.num = 1001;
-    tl.tb.den = 30000;
+    tl.tb.den = 24001; // STRIATCNTSC24EDL (SR9966): 30000/1001 (SR9030) and 24000/1001 (SR9966) now write; 1001/24001 names no nominal
     assert_eq!(edl::write(&tl, "X"), Err(EdlError::Fps));
 }
 
@@ -605,8 +605,8 @@ fn striatcthree_drop_refusals() {
     assert_eq!(edl::parse("FCM: DROP FRAME\n* UNA FPS 24\n", 30), Err(EdlError::DropFrame { line: 1 }));
     assert_eq!(edl::parse(&format!("FCM: NON-DROP FRAME\n{ev}\n"), 30), Err(EdlError::DropFrame { line: 2 }));
     let mut tl = Timeline::new(24);
-    tl.tb = timeline_core::Timebase { num: 1001, den: 24000 };
-    assert_eq!(edl::write(&tl, "X"), Err(EdlError::Fps), "23.976 has no drop-frame (NLE-TC-NTSC24-EDL owed)");
+    tl.tb = timeline_core::Timebase { num: 1001, den: 24001 }; // STRIATCNTSC24EDL (SR9966): 24000/1001 now writes (striatcntsc24edl_round_trips)
+    assert_eq!(edl::write(&tl, "X"), Err(EdlError::Fps), "a base off 1001/(k*1000) has no nominal");
 }
 
 /// `drop_tick` inverts `drop_number` at 30 and 60 (and `timecode_drop` is built on it); other nominals are the identity.
@@ -1287,4 +1287,49 @@ fn striatcntscnew_media_tb() {
     assert_eq!(edl::ntsc_media_tb(33_366_667, 1), None, "one frame");
     assert_eq!(edl::ntsc_media_tb(0, 0), None, "no frames");
     println!("striatcntscnew: 29.97 -> 1001/30000, 59.94 -> 1001/60000; 30 / 60 / 25 / 24 / 23.976 / 1 / 0 frames -> None");
+}
+
+// ---- STRIATCNTSC24EDL (LEDGER SR9966): the `* UNA NTSC` line (named tail block) ----
+
+/// A 24000/1001 timeline writes NON-DROP at its nominal 24 with `* UNA NTSC` after `* UNA FPS` and `:` labels (a clip past
+/// the first minute), and reads back equal; 48000/1001 writes `* UNA FPS 48` and the line.
+#[test]
+fn striatcntsc24edl_round_trips() {
+    let mut tl = Timeline::new(24);
+    tl.tb = timeline_core::Timebase { num: 1001, den: 24000 };
+    let a = tl.add_source("A", 4000);
+    let v = tl.add_track(Kind::Video);
+    tl.tracks[v].clips.push(Clip::new(a, 100, 2000, 0));
+    let text = edl::write(&tl, "NTSC").expect("a 23.976 timeline writes");
+    assert!(text.contains("\nFCM: NON-DROP FRAME\n* UNA FPS 24\n* UNA NTSC\n"), "{text}");
+    assert!(text.contains("* UNA SOURCE A 00:02:46:16\n"), "{text}");
+    assert!(text.contains("A        V     C        00:00:04:04 00:01:23:08 00:00:00:00 00:01:19:04\n"), "{text}");
+    assert_eq!(text.matches("UNA NTSC").count(), 1, "{text}");
+    assert_eq!(edl::parse(&text, 25), Ok(tl));
+    let mut tl48 = Timeline::new(48);
+    tl48.tb = timeline_core::Timebase { num: 1001, den: 48000 };
+    let text48 = edl::write(&tl48, "N48").expect("a 47.952 timeline writes");
+    assert!(text48.contains("\n* UNA FPS 48\n* UNA NTSC\n"), "{text48}");
+    assert_eq!(edl::parse(&text48, 25).map(|t| t.tb), Ok(tl48.tb));
+    println!("striatcntsc24edl: 24000/1001 and 48000/1001 write `* UNA NTSC` and read back");
+}
+
+/// `* UNA NTSC` reads at any rate (FPS 30 under NON-DROP is 30000/1001 and writes back drop-frame, same ticks); with
+/// anything after the word it is a syntax error naming its line; without it the base is 1/n; 1/n and drop-frame texts
+/// carry no `* UNA NTSC` line.
+#[test]
+fn striatcntsc24edl_reads_and_refuses() {
+    let ntsc30 = timeline_core::Timebase { num: 1001, den: 30000 };
+    let ndf = "FCM: NON-DROP FRAME\n* UNA FPS 30\n* UNA NTSC\n\n001  A        V     C        00:00:00:00 00:01:00:00 00:00:00:00 00:01:00:00\n";
+    let tl = edl::parse(ndf, 25).expect("a non-drop 29.97 text reads");
+    assert_eq!((tl.tb, tl.tracks[0].clips[0].src_out), (ntsc30, 1800));
+    let back = edl::write(&tl, "X").expect("writes");
+    assert!(back.contains("\nFCM: DROP FRAME\n") && !back.contains("UNA NTSC"), "{back}");
+    assert_eq!(edl::parse(&back, 25).map(|t| t.tracks[0].clips[0].src_out), Ok(1800));
+    assert_eq!(edl::parse("FCM: NON-DROP FRAME\n* UNA FPS 24\n* UNA NTSC 2\n", 25), Err(EdlError::Syntax { line: 3 }));
+    assert_eq!(edl::parse("* UNA FPS 24\n", 25).map(|t| t.tb), Ok(timeline_core::Timebase { num: 1, den: 24 }));
+    assert!(!edl::write(&cut(), "X").expect("1/25 writes").contains("UNA NTSC"));
+    let mut df = Timeline::new(30);
+    df.tb = ntsc30;
+    assert!(!edl::write(&df, "X").expect("30000/1001 writes").contains("UNA NTSC"));
 }
