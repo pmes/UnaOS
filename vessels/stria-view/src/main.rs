@@ -509,10 +509,11 @@ fn transition_json(face: &Face) -> String {
         timeline_core::TransitionKind::Dissolve => "D".to_string(),
         timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
     };
+    let kind = json_str(&kind); // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
     let still = face.transition_still().map(|s| format!("\"{}x{}\"", s.width, s.height)).unwrap_or_else(|| "null".into());
     format!(
         "{{\"track\":{t},\"idx\":{i},\"at\":{},\"dur\":{},\"kind\":\"{kind}\",\"ease\":\"{}\",\"from_black\":{},\"still\":{still}}}",
-        x.at, x.dur, x.ease.name(), x.from_black
+        x.at, x.dur, json_str(x.ease.name()), x.from_black // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
     )
 }
 
@@ -798,7 +799,7 @@ fn play_audio(c: &Cli, engine: &mut Option<Box<dyn std::any::Any>>, face: Face) 
 // ---- NLEFACEEXPORT (LEDGER SR694): the witness's export reading (named tail block) ----
 /// The witness's `"export"` field, only while an export runs (`Face::export_progress`); the default line is unchanged.
 fn export_json(face: &Face) -> String {
-    face.export_progress().map(|(d, t)| format!(",\"export\":{{\"done\":{d},\"total\":{t},\"audio\":\"{}\"{}}}", face.export_audio().unwrap_or_default(), face.export_eta().map(|e| format!(",\"eta_secs\":{}", nle_face::eta_secs(e))).unwrap_or_default() + &face.export_stall().map(|s| format!(",\"stalled_secs\":{}", nle_face::eta_secs(s))).unwrap_or_default())).unwrap_or_default() // NLE5DEXPORTMESSAGEAUDIO (SR756): the running job's audio word; NLE5DEXPORTMESSAGEETA (SR796): eta_secs while known; NLE5DEXPORTMESSAGEETASTALLWITNESS (SR825): stalled_secs while stalled
+    face.export_progress().map(|(d, t)| format!(",\"export\":{{\"done\":{d},\"total\":{t},\"audio\":\"{}\"{}}}", json_str(&face.export_audio().unwrap_or_default()), face.export_eta().map(|e| format!(",\"eta_secs\":{}", nle_face::eta_secs(e))).unwrap_or_default() + &face.export_stall().map(|s| format!(",\"stalled_secs\":{}", nle_face::eta_secs(s))).unwrap_or_default())).unwrap_or_default() // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail); NLE5DEXPORTMESSAGEAUDIO (SR756): the running job's audio word; NLE5DEXPORTMESSAGEETA (SR796): eta_secs while known; NLE5DEXPORTMESSAGEETASTALLWITNESS (SR825): stalled_secs while stalled
 }
 
 // ---- NLE5DEXPORTRANGE (LEDGER SR717): the witness's marked range (named tail block) ----
@@ -1248,7 +1249,7 @@ mod striatransitionlength_tests {
 // ---- STRIATIMECODEDISPLAY (LEDGER SR872): the TC button and the witness's `"tc"` reading (named tail block) ----
 /// The witness's `"tc"` field: the playhead readout's unit while it is on (`Face::tc_unit`); the default line is unchanged.
 fn tc_json(face: &Face) -> String {
-    face.tc_unit().map(|u| format!(",\"tc\":\"{}\"", u.word())).unwrap_or_default()
+    face.tc_unit().map(|u| format!(",\"tc\":\"{}\"", json_str(u.word()))).unwrap_or_default() // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -4240,7 +4241,7 @@ fn scan_json(face: &Face) -> String {
         let list: Vec<String> = reels.iter().map(|r| format!("\"{}\"", json_str(r))).collect(); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
         format!("true,\"stale_reels\":[{}]", list.join(","))
     };
-    format!(",\"scan\":{{\"kind\":\"{kind}\",\"stale\":{stale}}}")
+    format!(",\"scan\":{{\"kind\":\"{}\",\"stale\":{stale}}}", json_str(kind)) // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -5734,10 +5735,10 @@ fn transitions_json(t: &timeline_core::Track) -> String {
         .transitions
         .iter()
         .map(|x| {
-            let kind = transition_kind_word(x.kind); // STRIAWITNESSKIND (SR9315): the one kind word (file tail)
+            let kind = json_str(&transition_kind_word(x.kind)); // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail); STRIAWITNESSKIND (SR9315): the one kind word (file tail)
             let mut o = format!("{{\"at\":{},\"kind\":\"{kind}\",\"dur\":{}{}", x.at, x.dur, want_json(x)); // STRIAWITNESSKIND (SR9315): a fit's ask (file tail)
             if x.ease != timeline_core::Ease::Linear {
-                o.push_str(&format!(",\"ease\":\"{}\"", x.ease.name()));
+                o.push_str(&format!(",\"ease\":\"{}\"", json_str(x.ease.name()))); // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
             }
             if x.from_black {
                 o.push_str(",\"from_black\":true");
@@ -5761,7 +5762,7 @@ fn xfades_marks_json(face: &Face) -> String {
             .iter()
             .map(|x| {
                 let curve = if x.curve == timeline_core::Curve::EqualPower { "equal" } else { "linear" };
-                format!("{{\"track\":{},\"at\":{},\"dur\":{},\"curve\":\"{curve}\"}}", x.track, x.at, x.dur)
+                format!("{{\"track\":{},\"at\":{},\"dur\":{},\"curve\":\"{}\"}}", x.track, x.at, x.dur, json_str(curve)) // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
             })
             .collect();
         o.push_str(&format!(",\"xfades\":[{}]", xs.join(",")));
@@ -8569,5 +8570,42 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+
+// ---- STRIAWITNESSJSONESCAPEVOCAB (LEDGER SR9978): the fixed-vocabulary fields through the one escape fn (named tail block) ----
+// SR9283 owed NLE-WITNESS-JSON-ESCAPE-VOCAB: the transition kind word and ease (`transition_json`, `transitions_json`),
+// the export's audio word (`export_json`), the scan kind (`scan_json`), and, at the seat's ruling, the `"tc"` unit word
+// (`tc_json`) and the crossfade `"curve"` (`xfades_marks_json`) now go through SR9234's one `json_str` (one line each).
+// Every value these fields take today is a plain ASCII word, so the witness line is unchanged; the arc closes the rule
+// that every string the line prints is escaped one way. Owed: NLE-WITNESS-JSON-ESCAPE-VOCAB-REST (the bin row
+// `"kind"` in `bin_json`, on SR9974's line).
+#[cfg(test)]
+mod striawitnessjsonescapevocab_tests {
+    use super::*;
+    use timeline_core::{Ease, TransitionKind, WipeDir};
+
+    /// Every word the six fields can print escapes to itself, so the witness line stays byte-identical.
+    #[test]
+    fn striawitnessjsonescapevocab_words_plain() {
+        let mut words: Vec<String> = Ease::ALL.iter().map(|e| e.name().to_string()).collect();
+        words.push(transition_kind_word(TransitionKind::Dissolve));
+        words.push(transition_kind_word(TransitionKind::Wipe(WipeDir::LeftToRight)));
+        words.extend(stria::nle_export::AUDIO_NAMES.iter().map(|w| w.to_string()));
+        words.extend(nle_face::TcUnit::ALL.iter().map(|u| u.word().to_string()));
+        words.extend([timeline_core::Curve::Linear, timeline_core::Curve::EqualPower].iter().map(|c| c.word().to_string()));
+        words.extend(["normalize", "loudness", "aac:192"].iter().map(|w| w.to_string()));
+        for w in &words {
+            assert_eq!(&json_str(w), w);
+        }
+    }
+
+    /// An eased wipe's join prints its kind word and ease as before, now through the escape fn.
+    #[test]
+    fn striawitnessjsonescapevocab_join() {
+        let (tl, _src) = nle_face::synth_fixture();
+        let mut tl = tl.add_transition(0, 10, TransitionKind::Wipe(WipeDir::LeftToRight), 4).expect("wipe");
+        tl.tracks[0].transitions[0].ease = Ease::In;
+        assert_eq!(transitions_json(&tl.tracks[0]), r#","transitions":[{"at":10,"kind":"W001","dur":4,"ease":"in"}]"#);
     }
 }
