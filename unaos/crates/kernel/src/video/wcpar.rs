@@ -75,7 +75,7 @@ static J_OPEN: AtomicU64 = AtomicU64::new(0);
 /// worker is writing right now, IRQs masked (0 = none). `close` waits for its generation to leave.
 static IN_ROW: [AtomicU64; MAX_W + 1] = [const { AtomicU64::new(0) }; MAX_W + 1];
 /// WCPAR2 — `tests wcpar`'s go-red: the next WORKER band spins this many us before its first row.
-static STALL_US: AtomicU64 = AtomicU64::new(0);
+#[cfg(feature = "witness")] static STALL_US: AtomicU64 = AtomicU64::new(0); // L2: the stall is the witness fixture's (`tests wcpar`); its timer, `video::wcg`, is `witness`-gated
 
 // Witness accumulators (drained by `emit`).
 static W_JOBS: AtomicU64 = AtomicU64::new(0);
@@ -102,7 +102,7 @@ fn run_band(i: usize, generation: u64, slot: Option<usize>) -> Option<u64> {
     let (rows, br) = (J_ROWS.load(Relaxed), J_BAND_ROWS.load(Relaxed));
     let (y0, y1) = (i * br, ((i + 1) * br).min(rows));
     if slot.is_some() {
-        stall_if_armed();
+        #[cfg(feature = "witness")] stall_if_armed();
     }
     for y in y0..y1 {
         // SAFETY: `fb`/`src` outlive the open job (the presenter's `close` waits out every fenced row
@@ -140,7 +140,7 @@ fn row_fenced(slot: usize, generation: u64, row: impl FnOnce()) -> bool {
 
 /// WCPAR2 — the fixture's injected stall (job open, IRQs on): consumed by the first worker band after
 /// `inject_stall_once`.
-fn stall_if_armed() {
+#[cfg(feature = "witness")] fn stall_if_armed() {
     let us = STALL_US.swap(0, AcqRel);
     if us == 0 {
         return;
@@ -152,7 +152,7 @@ fn stall_if_armed() {
 }
 
 /// `tests wcpar`: make the next worker band miss the deadline by `us` (0 disarms).
-pub fn inject_stall_once(us: u64) {
+#[cfg(feature = "witness")] pub fn inject_stall_once(us: u64) {
     STALL_US.store(us, Release);
 }
 

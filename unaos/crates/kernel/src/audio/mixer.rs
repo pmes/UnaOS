@@ -921,7 +921,7 @@ fn bt_hw_volume() -> bool {
 
 /// MIXERPUMP: the master level moved — hand it to its carrier now (atomics only; any context).
 pub fn level_changed() {
-    let _ = master(OUT_KIND.load(Ordering::Acquire)); #[cfg(feature = "uac")] usb_level(); // IDLEUSBLEVEL (rmbp-ledger B808): the USB device takes the level held or not (file tail). LINE-NEUTRAL append, before this comment.
+    let _ = master(OUT_KIND.load(Ordering::Acquire)); #[cfg(all(feature = "uac", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] usb_level(); // IDLEUSBLEVEL (rmbp-ledger B808): the USB device takes the level held or not (file tail). LINE-NEUTRAL append, before this comment.
 }
 
 // ── IDLEUSBLEVEL (rmbp-ledger B808) — TAIL-APPENDED: a level change reaches the USB device held or not ───────────────
@@ -932,7 +932,7 @@ pub fn level_changed() {
 // Unconditional on `OUT_KIND`: while USB is held it repeats `master`'s identical store. Atomics only (§3's lock order).
 
 /// IDLEUSBLEVEL: hand the master level to the USB device's Feature Unit, whatever the mixer's output (atomics only).
-#[cfg(feature = "uac")]
+#[cfg(all(feature = "uac", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] // L2: the level is `video::status`'s; its cfg
 fn usb_level() {
     let (lv, muted) = crate::video::status::volume();
     let _ = usb_hw_volume(lv, muted);

@@ -399,10 +399,10 @@ fn s9_dhcp() {
         }
         match crate::smolnet::lease_ip() {
             Some(ip) => {
-                let (gw, dns) = crate::smolnet::route_view();
+                let rv: Option<([u8; 4], [u8; 4])>; #[cfg(feature = "wifi10")] { rv = Some(crate::smolnet::route_view()); } #[cfg(not(feature = "wifi10"))] { rv = None; } // L2: `smolnet::route_view` rides `wifi10`; without it the route is not read
                 serial_println!(
                     ":: wifijoin: s9 dhcp=bound ip={} gw={} dns={} lease={} waited={}ms -> PASS ::",
-                    ip4(ip), ip4(gw), ip4(dns), crate::smolnet::lease_secs().map_or(alloc::string::String::from("unread"), |s| alloc::format!("{}", s)), waited
+                    ip4(ip), rv.map_or(alloc::string::String::from("unread"), |r| ip4(r.0)), rv.map_or(alloc::string::String::from("unread"), |r| ip4(r.1)), crate::smolnet::lease_secs().map_or(alloc::string::String::from("unread"), |s| alloc::format!("{}", s)), waited
                 );
             }
             None => serial_println!(":: wifijoin: s9 dhcp=none ip=- gw=- dns=- lease=- waited={}ms -> SILENT ::", waited),
