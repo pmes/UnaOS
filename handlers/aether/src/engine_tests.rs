@@ -30529,6 +30529,1577 @@ hello!</pre>
         assert!(b.surface() == before.as_slice(), "identical pixels");
         drop(s);
     }
+
+    // ---- AETHERAUDITLAYOUTSHAPES (LEDGER SR1289): box-placement patterns probed against Chromium 158 (named tail block) ----
+    // Every `Chromium 158` value below was MEASURED (not recalled) in the container's headless Chromium 158.0.8127.36 on the
+    // same page string (400x200, deviceScaleFactor 1, `setContent`), with every non-loopback host refused and the request log
+    // asserted empty of them; pixels sampled from a screenshot. One fact per test; each test builds its own engine.
+
+    /// AETHERAUDITLAYOUTSHAPES (SR1289): SR1264's `layout_grid_rects` of the space-separated `ids` as "x,y,w,h x,y,w,h", the
+    /// oracle's print (`getBoundingClientRect` rounded; `+ 0.0` folds a rounded -0 to 0).
+    fn audit_layout_rects(css: &str, body: &str, ids: &str) -> String {
+        let ids: Vec<&str> = ids.split(' ').collect();
+        layout_grid_rects(css, body, &ids).iter().map(|r| format!("{},{},{},{}", r.0 + 0.0, r.1 + 0.0, r.2 + 0.0, r.3 + 0.0)).collect::<Vec<_>>().join(" ")
+    }
+
+    /// AETHERAUDITLAYOUTSHAPES (SR1289): `expr` (SR1256's `audit_js_probe`) on an `audit_css_engine` page.
+    fn audit_layout_probe(css: &str, body: &str, expr: &str) -> String {
+        let mut e = audit_css_engine(css, body);
+        audit_js_probe(&mut e, expr)
+    }
+
+    /// AETHERAUDITLAYOUTSHAPES (SR1289): `setup` run on an `audit_css_engine` page, then the shell's frames (`tick` +
+    /// `render_frame`, 2 ms apart) until `expr` reads the same on three frames after at least ten, bounded by 300 frames and
+    /// 10 s of wall clock (an image decode may finish off the frame count); answers `expr` as it stands.
+    fn audit_layout_framed(css: &str, body: &str, setup: &str, expr: &str) -> String {
+        let mut e = audit_css_engine(css, body);
+        js_page_eval(&mut e, &format!("try {{ {setup} }} catch (x) {{}}; ''"));
+        let t0 = std::time::Instant::now();
+        let (mut last, mut same) = (String::new(), 0);
+        for i in 0..300 {
+            e.tick();
+            e.render_frame();
+            let v = audit_js_probe(&mut e, expr);
+            same = if v == last { same + 1 } else { 0 };
+            last = v;
+            if (i >= 10 && same >= 3) || t0.elapsed() > std::time::Duration::from_secs(10) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        last
+    }
+
+    // -- BLOCK FLOW --
+
+    /// Adjacent sibling margins 30 and 20 collapse to 30. Chromium 158: `0,0,400,10 0,40,400,10`.
+    #[test]
+    fn audit_layout_collapse_siblings() {
+        assert_eq!(audit_layout_rects(r#"#a { margin-bottom: 30px; height: 10px } #b { margin-top: 20px; height: 10px }"#, r#"<div id="a"></div><div id="b"></div>"#, "a b"), "0,0,400,10 0,40,400,10");
+    }
+
+    /// A 30px bottom margin and a -10px top margin collapse to 20. Chromium 158: `0,30,400,10`.
+    #[test]
+    fn audit_layout_collapse_pos_neg() {
+        assert_eq!(audit_layout_rects(r#"#a { margin-bottom: 30px; height: 10px } #b { margin-top: -10px; height: 10px }"#, r#"<div id="a"></div><div id="b"></div>"#, "b"), "0,30,400,10");
+    }
+
+    /// Two negative margins (-10, -20) collapse to the most negative, -20. Chromium 158: `0,-10,400,10`.
+    #[test]
+    fn audit_layout_collapse_neg_neg() {
+        assert_eq!(audit_layout_rects(r#"#a { margin-bottom: -10px; height: 10px } #b { margin-top: -20px; height: 10px }"#, r#"<div id="a"></div><div id="b"></div>"#, "b"), "0,-10,400,10");
+    }
+
+    /// A first child's 30px top margin collapses through its parent's 10px one: both at y 30. Chromium 158: `0,30,400,10
+    /// 0,30,400,10`.
+    #[test]
+    fn audit_layout_collapse_parent_first_child() {
+        assert_eq!(audit_layout_rects(r#"#p { margin-top: 10px } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,30,400,10 0,30,400,10");
+    }
+
+    /// A last child's 30px bottom margin collapses with its parent's 10px one: the parent is 10 tall, the next block at 40.
+    /// Chromium 158: `0,0,400,10 0,40,400,10`.
+    #[test]
+    fn audit_layout_collapse_parent_last_child() {
+        assert_eq!(audit_layout_rects(r#"#p { margin-bottom: 10px } #c { margin-bottom: 30px; height: 10px } #n { height: 10px }"#, r#"<div id="p"><div id="c"></div></div><div id="n"></div>"#, "p n"), "0,0,400,10 0,40,400,10");
+    }
+
+    /// An empty block's own 20px top and bottom margins collapse through it: the next block at 30. Chromium 158: `0,30,400,10`.
+    #[test]
+    fn audit_layout_collapse_empty_block() {
+        assert_eq!(audit_layout_rects(r#"#a { height: 10px } #e { margin: 20px 0 } #b { height: 10px }"#, r#"<div id="a"></div><div id="e"></div><div id="b"></div>"#, "b"), "0,30,400,10");
+    }
+
+    /// A parent's 1px top padding keeps its child's 30px margin inside. Chromium 158: `0,0,400,41 0,31,400,10`.
+    #[test]
+    fn audit_layout_collapse_prevented_padding() {
+        assert_eq!(audit_layout_rects(r#"#p { padding-top: 1px } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,41 0,31,400,10");
+    }
+
+    /// A parent's 1px top border keeps its child's 30px margin inside. Chromium 158: `0,0,400,41 0,31,400,10`.
+    #[test]
+    fn audit_layout_collapse_prevented_border() {
+        assert_eq!(audit_layout_rects(r#"#p { border-top: 1px solid rgb(0, 0, 0) } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,41 0,31,400,10");
+    }
+
+    /// An `overflow: hidden` parent keeps its child's 30px margin inside. Chromium 158: `0,0,400,40 0,30,400,10`.
+    #[test]
+    fn audit_layout_collapse_prevented_overflow() {
+        assert_eq!(audit_layout_rects(r#"#p { overflow: hidden } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,40 0,30,400,10");
+    }
+
+    /// KNOWN DEFECT: A `display: flow-root` parent keeps its child's 30px margin inside. Chromium 158: `0,0,400,40 0,30,400,10`.
+    /// Today: `0,30,400,10 0,30,400,10`. Cause: `display: flow-root` maps to the plain block box
+    /// (unaos/libs/web/layout_core/src/css.rs:3081-3086 display arm) and establishes no block formatting context. Owed
+    /// AETHER-LAYOUT-FLOW-ROOT-BFC.
+    #[test]
+    fn audit_layout_collapse_prevented_flow_root_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #c { margin-top: 30px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,30,400,10 0,30,400,10", "today (Chromium 158: 0,0,400,40 0,30,400,10)");
+    }
+
+    /// A column flex container keeps its item's 20px top margin inside. Chromium 158: `0,0,400,30 0,20,400,10`.
+    #[test]
+    fn audit_layout_collapse_prevented_flex_container() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flex; flex-direction: column } #c { margin-top: 20px; height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,30 0,20,400,10");
+    }
+
+    /// Two column flex items' 20px margins add (40), never collapse. Chromium 158: `0,50,400,10`.
+    #[test]
+    fn audit_layout_collapse_flex_items_siblings() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flex; flex-direction: column } #a { margin-bottom: 20px; height: 10px } #b { margin-top: 20px; height: 10px }"#, r#"<div id="p"><div id="a"></div><div id="b"></div></div>"#, "b"), "0,50,400,10");
+    }
+
+    /// An inline-block keeps its child's 20px top margin inside. Chromium 158: `0,0,100,30 0,20,100,10`.
+    #[test]
+    fn audit_layout_collapse_prevented_inline_block() {
+        assert_eq!(audit_layout_rects(r#"#p { display: inline-block; width: 100px; vertical-align: top } #c { margin-top: 20px; height: 10px }"#, r#"<div><div id="p"><div id="c"></div></div></div>"#, "p c"), "0,0,100,30 0,20,100,10");
+    }
+
+    /// KNOWN DEFECT: A float's 20px top margin never collapses with its parent: the parent stays 0 tall at y 0. Chromium 158:
+    /// `0,0,400,0 0,20,50,10`. Today: `0,20,400,0 0,20,50,10`. Cause: there is no float layout: the "float approximation"
+    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
+    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
+    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    #[test]
+    fn audit_layout_collapse_prevented_float_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#p { } #f { float: left; margin-top: 20px; width: 50px; height: 10px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p f"), "0,20,400,0 0,20,50,10", "today (Chromium 158: 0,0,400,0 0,20,50,10)");
+    }
+
+    /// `width: 100px; margin: 0 auto` centres the block. Chromium 158: `150,0,100,10`.
+    #[test]
+    fn audit_layout_margin_auto_centre() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; margin: 0 auto; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "150,0,100,10");
+    }
+
+    /// The container idiom `max-width: 200px; margin: 0 auto` centres a 200px column. Chromium 158: `100,0,200,10`.
+    #[test]
+    fn audit_layout_max_width_auto_centre() {
+        assert_eq!(audit_layout_rects(r#"#a { max-width: 200px; margin: 0 auto; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "100,0,200,10");
+    }
+
+    /// `max-width: 600px; margin: 0 auto` in the 400px viewport fills it. Chromium 158: `0,0,400,10`.
+    #[test]
+    fn audit_layout_max_width_wider_than_parent() {
+        assert_eq!(audit_layout_rects(r#"#a { max-width: 600px; margin: 0 auto; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,10");
+    }
+
+    /// The 16:9 box `padding-top: 56.25%` in 320px is 180 tall (percent padding resolves against the width). Chromium 158:
+    /// `0,0,320,180`.
+    #[test]
+    fn audit_layout_padding_ratio_hack() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 320px } #a { padding-top: 56.25% }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,320,180");
+    }
+
+    /// A 10% top margin in a 200px-wide, 50px-tall flow-root is 20 (the width, not the height). Chromium 158: `0,20,200,10`.
+    #[test]
+    fn audit_layout_pct_margin_top_vs_width() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px; height: 50px; display: flow-root } #a { margin-top: 10%; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,20,200,10");
+    }
+
+    /// A 10% left padding on a 50px box in 200px adds 20. Chromium 158: `0,0,70,10`.
+    #[test]
+    fn audit_layout_pct_padding_left() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { padding-left: 10%; width: 50px; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,70,10");
+    }
+
+    /// KNOWN DEFECT: `width: 100%` plus 10px side padding in 200px is 220 wide (content-box). Chromium 158: `0,0,220,10`. Today:
+    /// `0,0,200,10`. Cause: an author `width: 100%` is indistinguishable from the builder's 100% placeholder: `blockwidth::walk`
+    /// turns every child whose width equals `Dimension::percent(1.0)` into `auto` + stretch
+    /// (unaos/libs/web/layout_core/src/blockwidth.rs:37), so the padding no longer adds to it. Owed
+    /// AETHER-LAYOUT-AUTHOR-WIDTH-100.
+    #[test]
+    fn audit_layout_width_100_padding_overflows_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { width: 100%; padding: 0 10px; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,200,10", "today (Chromium 158: 0,0,220,10)");
+    }
+
+    /// `width: auto` plus 10px side padding in 200px fills exactly 200. Chromium 158: `0,0,200,10`.
+    #[test]
+    fn audit_layout_width_auto_padding_fits() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { padding: 0 10px; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,200,10");
+    }
+
+    /// `box-sizing: border-box; width: 50%` with 20px padding and 5px border in 200px is 100 wide. Chromium 158: `0,0,100,30`.
+    #[test]
+    fn audit_layout_border_box_pct_width() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px } #a { box-sizing: border-box; width: 50%; padding: 0 20px; border: 5px solid rgb(0, 0, 0); height: 30px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,100,30");
+    }
+
+    /// `min-width: 200px` beats `max-width: 150px` and `width: 100px`. Chromium 158: `0,0,200,10`.
+    #[test]
+    fn audit_layout_min_width_beats_max_width() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; min-width: 200px; max-width: 150px; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "0,0,200,10");
+    }
+
+    /// `max-width: 50%` in 300px caps at 150. Chromium 158: `0,0,150,10`.
+    #[test]
+    fn audit_layout_max_width_pct() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 300px } #a { max-width: 50%; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,150,10");
+    }
+
+    /// `min-width: 50%` in 300px lifts a 10px width to 150. Chromium 158: `0,0,150,10`.
+    #[test]
+    fn audit_layout_min_width_pct() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 300px } #a { width: 10px; min-width: 50%; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,150,10");
+    }
+
+    /// `max-height: 40px` caps `height: 100px`. Chromium 158: `0,0,400,40`.
+    #[test]
+    fn audit_layout_max_height_caps() {
+        assert_eq!(audit_layout_rects(r#"#a { height: 100px; max-height: 40px }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,40");
+    }
+
+    /// `min-height: 60px` beats `max-height: 40px`. Chromium 158: `0,0,400,60`.
+    #[test]
+    fn audit_layout_min_height_beats_max_height() {
+        assert_eq!(audit_layout_rects(r#"#a { height: 10px; min-height: 60px; max-height: 40px }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,60");
+    }
+
+    /// `min-height: 50%` in an auto-height parent resolves to 0. Chromium 158: `0,0,400,0`.
+    #[test]
+    fn audit_layout_min_height_pct_auto_parent() {
+        assert_eq!(audit_layout_rects(r#"#a { min-height: 50% }"#, r#"<div id="w"><div id="a"></div><div style="height:40px"></div></div>"#, "a"), "0,0,400,0");
+    }
+
+    /// `min-height: 50%` in a 100px-tall parent is 50. Chromium 158: `0,0,400,50`.
+    #[test]
+    fn audit_layout_min_height_pct_definite_parent() {
+        assert_eq!(audit_layout_rects(r#"#w { height: 100px } #a { min-height: 50% }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,400,50");
+    }
+
+    /// `max-height: 50%` in an auto-height parent is none: the 80px height stays. Chromium 158: `0,0,400,80`.
+    #[test]
+    fn audit_layout_max_height_pct_auto_parent() {
+        assert_eq!(audit_layout_rects(r#"#a { height: 80px; max-height: 50% }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,400,80");
+    }
+
+    /// `height: 100%` in an auto-height parent computes to auto (0 for an empty box). Chromium 158: `0,0,400,0`.
+    #[test]
+    fn audit_layout_height_100_auto_parent() {
+        assert_eq!(audit_layout_rects(r#"#a { height: 100% }"#, r#"<div id="w"><div id="a"></div><div style="height:30px"></div></div>"#, "a"), "0,0,400,0");
+    }
+
+    /// `height: 100%` in an 80px-tall parent is 80. Chromium 158: `0,0,400,80`.
+    #[test]
+    fn audit_layout_height_100_definite_parent() {
+        assert_eq!(audit_layout_rects(r#"#w { height: 80px } #a { height: 100% }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "0,0,400,80");
+    }
+
+    /// KNOWN DEFECT: The `html, body { height: 100% }` idiom gives a `height: 100%` child the viewport height. Chromium 158:
+    /// `0,0,400,200`. Today: `0,0,400,0`. Cause: the root's `height: 100%` chain does not reach the body: the percentage resolves
+    /// against an indefinite height; not traced further (the html box's size in unaos/libs/web/layout_core/src/tree.rs `layout`).
+    /// Owed AETHER-LAYOUT-HTML-BODY-PCT-HEIGHT.
+    #[test]
+    fn audit_layout_html_body_height_100_known_defect() {
+        assert_eq!(audit_layout_rects(r#"html, body { height: 100% } #a { height: 100% }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,0", "today (Chromium 158: 0,0,400,200)");
+    }
+
+    /// A `min-height: 100vh` body leaves a `height: 100%` child at auto (0): min-height is not a definite height. Chromium 158:
+    /// `0,0,400,0`.
+    #[test]
+    fn audit_layout_body_min_height_vh_child_100() {
+        assert_eq!(audit_layout_rects(r#"body { min-height: 100vh } #a { height: 100% }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,0");
+    }
+
+    /// A `height: 100vh` body gives a `height: 100%` child 200. Chromium 158: `0,0,400,200`.
+    #[test]
+    fn audit_layout_body_100vh_child_100() {
+        assert_eq!(audit_layout_rects(r#"body { height: 100vh } #a { height: 100% }"#, r#"<div id="a"></div>"#, "a"), "0,0,400,200");
+    }
+
+    /// A parent of only a float is 0 tall. Chromium 158: `0,0,400,0`.
+    #[test]
+    fn audit_layout_float_parent_collapses() {
+        assert_eq!(audit_layout_rects(r#"#f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,0");
+    }
+
+    /// KNOWN DEFECT: A `display: flow-root` parent grows to its 40px float. Chromium 158: `0,0,400,40`. Today: `0,0,400,0`.
+    /// Cause: `display: flow-root` maps to the plain block box (unaos/libs/web/layout_core/src/css.rs:3081-3086 display arm) and
+    /// establishes no block formatting context. Owed AETHER-LAYOUT-FLOW-ROOT-BFC.
+    #[test]
+    fn audit_layout_flow_root_contains_float_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flow-root } #f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,0", "today (Chromium 158: 0,0,400,40)");
+    }
+
+    /// An `overflow: hidden` parent grows to its 40px float. Chromium 158: `0,0,400,40`.
+    #[test]
+    fn audit_layout_overflow_hidden_contains_float() {
+        assert_eq!(audit_layout_rects(r#"#p { overflow: hidden } #f { float: left; width: 50px; height: 40px }"#, r#"<div id="p"><div id="f"></div></div>"#, "p"), "0,0,400,40");
+    }
+
+    /// KNOWN DEFECT: The media object: an `overflow: hidden` body beside a 50px left float starts at x 50 and is 350 wide.
+    /// Chromium 158: `50,0,350,20`. Today: `0,50,400,20`. Cause: there is no float layout: the "float approximation"
+    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
+    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
+    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    #[test]
+    fn audit_layout_media_object_bfc_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 50,0,350,20)");
+    }
+
+    /// KNOWN DEFECT: The media object with a 10px float margin-right: the body starts at x 60. Chromium 158: `60,0,340,20`.
+    /// Today: `0,50,400,20`. Cause: there is no float layout: the "float approximation"
+    /// (unaos/libs/web/layout_core/src/css.rs:1100-1142 `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it
+    /// takes block space (the next block starts under it, its margins act as an in-flow box's) and no block formatting context
+    /// narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    #[test]
+    fn audit_layout_media_object_float_margin_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px; margin-right: 10px } #t { overflow: hidden; height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 60,0,340,20)");
+    }
+
+    /// KNOWN DEFECT: A plain block beside a float still spans the full 400 under it. Chromium 158: `0,0,400,20`. Today:
+    /// `0,50,400,20`. Cause: there is no float layout: the "float approximation" (unaos/libs/web/layout_core/src/css.rs:1100-1142
+    /// `float` arm) keeps a float IN FLOW, content-sized and edge-aligned, so it takes block space (the next block starts under
+    /// it, its margins act as an in-flow box's) and no block formatting context narrows beside it. Owed AETHER-LAYOUT-FLOAT-FLOW.
+    #[test]
+    fn audit_layout_block_beside_float_no_bfc_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#m { float: left; width: 50px; height: 50px } #t { height: 20px }"#, r#"<div id="m"></div><div id="t"></div>"#, "t"), "0,50,400,20", "today (Chromium 158: 0,0,400,20)");
+    }
+
+    /// A right float of 60 sits at x 340 beside a left float. Chromium 158: `0,0,50,20 340,0,60,20`.
+    #[test]
+    fn audit_layout_float_right_and_left() {
+        assert_eq!(audit_layout_rects(r#"#l { float: left; width: 50px; height: 20px } #r { float: right; width: 60px; height: 20px }"#, r#"<div id="l"></div><div id="r"></div>"#, "l r"), "0,0,50,20 340,0,60,20");
+    }
+
+    /// A 40x20 SVG image with no size is 40x20. Chromium 158: `0,0,40,20`.
+    #[test]
+    fn audit_layout_img_natural_size() {
+        assert_eq!(audit_layout_framed(r#""#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,40,20");
+    }
+
+    /// A 40x20 image at `width: 80px` keeps its ratio: 80x40. Chromium 158: `0,0,80,40`.
+    #[test]
+    fn audit_layout_img_width_only() {
+        assert_eq!(audit_layout_framed(r#"#i { width: 80px }"#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,80,40");
+    }
+
+    /// KNOWN DEFECT: A 40x20 image at `height: 10px` keeps its ratio: 20x10. Chromium 158: `0,0,20,10`. Today: `0,0,400,10`.
+    /// Cause: a block-level replaced element with `width: auto` gets the block stretch (the builder's 100% placeholder,
+    /// unaos/libs/web/layout_core/src/blockwidth.rs), not the width its ratio gives from the height (CSS 2.2 §10.3.4 / §10.3.2);
+    /// not traced further. Owed AETHER-LAYOUT-REPLACED-BLOCK-AUTO-WIDTH.
+    #[test]
+    fn audit_layout_img_height_only_known_defect() {
+        assert_eq!(audit_layout_framed(r#"#i { height: 10px; display: block }"#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,400,10", "today (Chromium 158: 0,0,20,10)");
+    }
+
+    /// A 40x20 image at 30x30 is 30x30. Chromium 158: `0,0,30,30`.
+    #[test]
+    fn audit_layout_img_both_distorts() {
+        assert_eq!(audit_layout_framed(r#"#i { width: 30px; height: 30px }"#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,30,30");
+    }
+
+    /// A 40x20 image with only `width="80"` is 80x40. Chromium 158: `0,0,80,40`.
+    #[test]
+    fn audit_layout_img_width_attr_only() {
+        assert_eq!(audit_layout_framed(r#""#, r#"<div><img id="i" width="80" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,80,40");
+    }
+
+    /// A 40x20 image at `width: 100%; height: auto` in 100px is 100x50. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_layout_img_width_100_height_auto() {
+        assert_eq!(audit_layout_framed(r#"#w { width: 100px } #i { width: 100%; height: auto; display: block }"#, r#"<div id="w"><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,100,50");
+    }
+
+    /// `aspect-ratio: 1 / 1; width: 60px` on a 40x20 image is 60x60. Chromium 158: `0,0,60,60`.
+    #[test]
+    fn audit_layout_img_aspect_ratio_overrides() {
+        assert_eq!(audit_layout_framed(r#"#i { width: 60px; aspect-ratio: 1 / 1 }"#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,60,60");
+    }
+
+    /// KNOWN DEFECT: `aspect-ratio: auto 1 / 1; width: 60px` on a 40x20 image uses the natural ratio: 60x30. Chromium 158:
+    /// `0,0,60,30`. Today: `0,0,60,60`. Cause: `parse_aspect_ratio` drops the `auto` keyword and keeps the ratio
+    /// (unaos/libs/web/layout_core/src/css.rs:1918-1921), so `auto 1 / 1` on a replaced element overrides its natural 2:1 ratio.
+    /// Owed AETHER-CSS-ASPECT-RATIO-AUTO-KEYWORD.
+    #[test]
+    fn audit_layout_img_aspect_ratio_auto_keyword_known_defect() {
+        assert_eq!(audit_layout_framed(r#"#i { width: 60px; aspect-ratio: auto 1 / 1 }"#, r#"<div><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,60,60", "today (Chromium 158: 0,0,60,30)");
+    }
+
+    /// An 800x400 block image with `max-width: 100%` in 100px is 100x50. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_layout_img_display_block_max_width() {
+        assert_eq!(audit_layout_framed(r#"#w { width: 100px } #i { display: block; max-width: 100% }"#, r#"<div id="w"><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='800' height='400'><rect width='800' height='400' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,100,50");
+    }
+
+    /// `width: 100px; aspect-ratio: 2 / 1` is 50 tall. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_layout_aspect_ratio_block() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; aspect-ratio: 2 / 1 }"#, r#"<div id="a"></div>"#, "a"), "0,0,100,50");
+    }
+
+    /// KNOWN DEFECT: `aspect-ratio: 4 / 1` on a 100px box holding a 60px child grows to 60 (min-height: auto). Chromium 158:
+    /// `0,0,100,60`. Today: `0,0,100,25`. Cause: the ratio is handed to taffy as `Style::aspect_ratio`
+    /// (unaos/libs/web/layout_core/src/css.rs:875-882), which neither applies css-sizing-4's automatic content-based minimum (the
+    /// box does not grow to its content) nor keeps a definite width when a min-height is transferred through the ratio; not
+    /// traced further. Owed AETHER-LAYOUT-ASPECT-RATIO-MIN-SIZE.
+    #[test]
+    fn audit_layout_aspect_ratio_content_grows_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; aspect-ratio: 4 / 1 }"#, r#"<div id="a"><div style="height:60px"></div></div>"#, "a"), "0,0,100,25", "today (Chromium 158: 0,0,100,60)");
+    }
+
+    /// `aspect-ratio: 4 / 1; min-height: 0` on a 100px box holding a 60px child stays 25. Chromium 158: `0,0,100,25`.
+    #[test]
+    fn audit_layout_aspect_ratio_min_height_zero_overflows() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; aspect-ratio: 4 / 1; min-height: 0 }"#, r#"<div id="a"><div style="height:60px"></div></div>"#, "a"), "0,0,100,25");
+    }
+
+    /// KNOWN DEFECT: `aspect-ratio: 4 / 1; min-height: 40px` on a 100px box is 40 tall. Chromium 158: `0,0,100,40`. Today:
+    /// `0,0,160,40`. Cause: the ratio is handed to taffy as `Style::aspect_ratio`
+    /// (unaos/libs/web/layout_core/src/css.rs:875-882), which neither applies css-sizing-4's automatic content-based minimum (the
+    /// box does not grow to its content) nor keeps a definite width when a min-height is transferred through the ratio; not
+    /// traced further. Owed AETHER-LAYOUT-ASPECT-RATIO-MIN-SIZE.
+    #[test]
+    fn audit_layout_aspect_ratio_min_height_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#a { width: 100px; aspect-ratio: 4 / 1; min-height: 40px }"#, r#"<div id="a"></div>"#, "a"), "0,0,160,40", "today (Chromium 158: 0,0,100,40)");
+    }
+
+    /// A span's 30px vertical margins move nothing: the next block stays at the 20px line's end. Chromium 158: `0,20,400,10`.
+    #[test]
+    fn audit_layout_inline_vertical_margins_ignored() {
+        assert_eq!(audit_layout_rects(r#"#l { line-height: 20px } #s { margin: 30px 0 } #b { height: 10px }"#, r#"<div id="l"><span id="s">x</span></div><div id="b"></div>"#, "b"), "0,20,400,10");
+    }
+
+    /// A span's 30px left margin moves it 30 right. Chromium 158: `30`.
+    #[test]
+    fn audit_layout_inline_horizontal_margin() {
+        assert_eq!(audit_layout_probe(r#"#s { margin-left: 30px }"#, r#"<div><span id="s">x</span></div>"#, r#"Math.round(document.getElementById('s').getBoundingClientRect().left)"#), "30");
+    }
+
+    /// A 50x30 inline-block with a 10px margin in a 20px line sits at (10, 10). Chromium 158: `10,10,50,30`.
+    #[test]
+    fn audit_layout_inline_block_box() {
+        assert_eq!(audit_layout_rects(r#"#l { line-height: 20px } #ib { display: inline-block; width: 50px; height: 30px; margin: 10px }"#, r#"<div id="l"><div id="ib"></div></div>"#, "ib"), "10,10,50,30");
+    }
+
+    /// Two 100px inline-blocks with no whitespace sit side by side. Chromium 158: `0,0,100,20 100,0,100,20`.
+    #[test]
+    fn audit_layout_inline_blocks_side_by_side() {
+        assert_eq!(audit_layout_rects(r#".ib { display: inline-block; width: 100px; height: 20px; vertical-align: top }"#, r#"<div><div class="ib" id="a"></div><div class="ib" id="b"></div></div>"#, "a b"), "0,0,100,20 100,0,100,20");
+    }
+
+    // -- POSITIONING --
+
+    /// `position: relative; top: 10px; left: 20px` shifts the box by (20, 10). Chromium 158: `20,10,50,10`.
+    #[test]
+    fn audit_layout_rel_top_left() {
+        assert_eq!(audit_layout_rects(r#"#a { position: relative; top: 10px; left: 20px; width: 50px; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "20,10,50,10");
+    }
+
+    /// `top: 10px; bottom: 30px` on a relative box: top wins. Chromium 158: `0,10,50,10`.
+    #[test]
+    fn audit_layout_rel_top_beats_bottom() {
+        assert_eq!(audit_layout_rects(r#"#a { position: relative; top: 10px; bottom: 30px; width: 50px; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "0,10,50,10");
+    }
+
+    /// `left: 10px; right: 30px` on a relative box (ltr): left wins. Chromium 158: `10,0,50,10`.
+    #[test]
+    fn audit_layout_rel_left_beats_right() {
+        assert_eq!(audit_layout_rects(r#"#a { position: relative; left: 10px; right: 30px; width: 50px; height: 10px }"#, r#"<div id="a"></div>"#, "a"), "10,0,50,10");
+    }
+
+    /// `bottom: 10px; right: 20px` alone shift the box up 10, left 20. Chromium 158: `10,20,50,10`.
+    #[test]
+    fn audit_layout_rel_bottom_right_only() {
+        assert_eq!(audit_layout_rects(r#"#a { position: relative; bottom: 10px; right: 20px; width: 50px; height: 10px; margin: 30px }"#, r#"<div id="a"></div>"#, "a"), "10,20,50,10");
+    }
+
+    /// `left: 10%; top: 10%` in a 200x100 parent shift (20, 10). Chromium 158: `20,10,200,10`.
+    #[test]
+    fn audit_layout_rel_pct_offsets() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 200px; height: 100px } #a { position: relative; left: 10%; top: 10%; height: 10px }"#, r#"<div id="w"><div id="a"></div></div>"#, "a"), "20,10,200,10");
+    }
+
+    /// KNOWN DEFECT: `top: 50%` on a relative box in an auto-height parent is auto (no shift). Chromium 158: `0,0,400,10`. Today:
+    /// `0,55,400,10`. Cause: the percentage inset reaches taffy as a percentage (unaos/libs/web/layout_core/src/css.rs:836-845
+    /// `top` arm), which resolves it against the parent's laid-out height (110) instead of computing `auto` for an auto-height
+    /// containing block; not traced further. Owed AETHER-LAYOUT-REL-PCT-INSET-AUTO-HEIGHT.
+    #[test]
+    fn audit_layout_rel_pct_top_auto_parent_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#a { position: relative; top: 50%; height: 10px }"#, r#"<div id="w"><div id="a"></div><div style="height:100px"></div></div>"#, "a"), "0,55,400,10", "today (Chromium 158: 0,0,400,10)");
+    }
+
+    /// An absolute `top: 0; left: 0` box sits at its positioned parent's padding-box corner (inside a 5px border, at 15, 15).
+    /// Chromium 158: `15,15,10,10`.
+    #[test]
+    fn audit_layout_abs_cb_padding_box() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative; margin: 10px; padding: 20px; border: 5px solid rgb(0, 0, 0); width: 100px; height: 50px } #a { position: absolute; top: 0; left: 0; width: 10px; height: 10px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "15,15,10,10");
+    }
+
+    /// An absolute `width: 50%` resolves against the parent's padding box (100 + 2x20 = 140, so 70). Chromium 158: `0,0,70,10`.
+    #[test]
+    fn audit_layout_abs_pct_of_padding_box() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative; padding: 20px; width: 100px; height: 50px } #a { position: absolute; top: 0; left: 0; width: 50%; height: 10px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "0,0,70,10");
+    }
+
+    /// An absolute box skips a static parent and sits in the positioned grandparent. Chromium 158: `190,120,10,10`.
+    #[test]
+    fn audit_layout_abs_nearest_positioned_ancestor() {
+        assert_eq!(audit_layout_rects(r#"#g { position: relative; width: 200px; height: 100px } #s { margin: 30px; height: 40px } #a { position: absolute; bottom: 0; right: 0; width: 10px; height: 10px }"#, r#"<div id="g"><div id="s"><div id="a"></div></div></div>"#, "a"), "190,120,10,10");
+    }
+
+    /// An absolute `bottom: 0` box with no positioned ancestor sits at the initial containing block's bottom (the viewport, y
+    /// 190). Chromium 158: `0,190,10,10`.
+    #[test]
+    fn audit_layout_abs_no_positioned_ancestor() {
+        assert_eq!(audit_layout_rects(r#"#a { position: absolute; bottom: 0; left: 0; width: 10px; height: 10px }"#, r#"<div id="a"></div><div style="height:1000px"></div>"#, "a"), "0,190,10,10");
+    }
+
+    /// An absolute box with no offsets stays at its static place (after a 30px block). Chromium 158: `0,30,10,10`.
+    #[test]
+    fn audit_layout_abs_static_position_block() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative } #a { position: absolute; width: 10px; height: 10px }"#, r#"<div id="p"><div style="height:30px"></div><div id="a"></div></div>"#, "a"), "0,30,10,10");
+    }
+
+    /// KNOWN DEFECT: An absolute box with no offsets takes no space: the next block starts at its static y. Chromium 158:
+    /// `0,30,400,10`. Today: `0,80,400,10`. Cause: `apply_specs` keeps an absolutely positioned box with no inset IN FLOW (taffy
+    /// `Relative`) to give it its static position (unaos/libs/web/layout_core/src/tree.rs:1675-1677), so the box also takes its
+    /// 50px of flow space. Owed AETHER-LAYOUT-ABS-STATIC-TAKES-SPACE.
+    #[test]
+    fn audit_layout_abs_static_position_no_space_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 50px } #b { height: 10px }"#, r#"<div style="height:30px"></div><div id="a"></div><div id="b"></div>"#, "b"), "0,80,400,10", "today (Chromium 158: 0,30,400,10)");
+    }
+
+    /// An absolute child of a `justify-content: center; align-items: center` flex is centred by them (90, 15). Chromium 158:
+    /// `90,15,20,20`.
+    #[test]
+    fn audit_layout_abs_static_position_flex_center() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; justify-content: center; align-items: center; position: relative; width: 200px; height: 50px } #a { position: absolute; width: 20px; height: 20px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "90,15,20,20");
+    }
+
+    /// An absolute child of a `justify-content: flex-end` flex is placed at the end (180, 0). Chromium 158: `180,0,20,20`.
+    #[test]
+    fn audit_layout_abs_static_position_flex_end() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; justify-content: flex-end; position: relative; width: 200px; height: 100px } #a { position: absolute; width: 20px; height: 20px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "180,0,20,20");
+    }
+
+    /// An absolute `right: 10px; top: 5px` box in a 200px parent sits at x 140. Chromium 158: `140,5,50,10`.
+    #[test]
+    fn audit_layout_abs_right_offset() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative; width: 200px; height: 50px } #a { position: absolute; right: 10px; top: 5px; width: 50px; height: 10px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "140,5,50,10");
+    }
+
+    /// The modal: `position: fixed; inset: 0; margin: auto` with 200x100 centres in the viewport. Chromium 158: `100,50,200,100`.
+    #[test]
+    fn audit_layout_modal_fixed_inset_auto() {
+        assert_eq!(audit_layout_rects(r#"#m { position: fixed; inset: 0; margin: auto; width: 200px; height: 100px }"#, r#"<div id="m"></div>"#, "m"), "100,50,200,100");
+    }
+
+    /// An absolute 100x50 box with all four offsets 0 and `margin: auto` centres in a 300x150 parent. Chromium 158:
+    /// `100,50,100,50`.
+    #[test]
+    fn audit_layout_abs_centre_margin_auto() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative; width: 300px; height: 150px } #a { position: absolute; top: 0; right: 0; bottom: 0; left: 0; margin: auto; width: 100px; height: 50px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "100,50,100,50");
+    }
+
+    /// An absolute box with `top: 10px; bottom: 20px` in a 100px parent is 70 tall. Chromium 158: `0,10,10,70`.
+    #[test]
+    fn audit_layout_abs_top_bottom_height() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative; height: 100px } #a { position: absolute; top: 10px; bottom: 20px; width: 10px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "0,10,10,70");
+    }
+
+    /// An absolute `top: 50%` in a positioned auto-height parent (100 tall by content) is 50. Chromium 158: `0,50,10,10`.
+    #[test]
+    fn audit_layout_abs_pct_top_auto_parent() {
+        assert_eq!(audit_layout_rects(r#"#p { position: relative } #a { position: absolute; top: 50%; width: 10px; height: 10px }"#, r#"<div id="p"><div style="height:100px"></div><div id="a"></div></div>"#, "a"), "0,50,10,10");
+    }
+
+    /// KNOWN DEFECT: An absolute `top: 0; left: 0` child of a `position: relative` span sits at the span's corner. Chromium 158:
+    /// `0,0,50`. Today: `-50,-1,50`. Cause: a `position: relative` inline is not a containing block: the absolute child resolves
+    /// against the block containing the line (an inline box is no taffy node in unaos/libs/web/layout_core/src/inline.rs); not
+    /// traced further. Owed AETHER-LAYOUT-ABS-INLINE-CB.
+    #[test]
+    fn audit_layout_abs_in_relative_inline_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { position: relative; margin-left: 50px } #a { position: absolute; left: 0; top: 0; width: 10px; height: 10px }"#, r#"<div style="line-height:20px"><span id="s">xx<i id="a"></i></span></div>"#, r#"(function(){var a=document.getElementById('a').getBoundingClientRect(),s=document.getElementById('s').getBoundingClientRect();return Math.round(a.left-s.left)+','+Math.round(a.top-s.top)+','+Math.round(s.left)})()"#), "-50,-1,50", "today (Chromium 158: 0,0,50)");
+    }
+
+    /// Two overlapping positioned siblings: the first one's `z-index: 2` paints above the second's 1 (red at 25, 25). Chromium
+    /// 158: `255,0,0`.
+    #[test]
+    fn audit_layout_zindex_sibling_order() {
+        let e = audit_css_engine(r#".b { position: absolute; top: 0; left: 0; width: 50px; height: 50px } #r { background: rgb(255, 0, 0); z-index: 2 } #g { background: rgb(0, 255, 0); z-index: 1 }"#, r#"<div id="r" class="b"></div><div id="g" class="b"></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (255, 0, 0), "(25, 25)");
+    }
+
+    /// Two overlapping positioned siblings with no z-index: the later paints on top (green at 25, 25). Chromium 158: `0,255,0`.
+    #[test]
+    fn audit_layout_zindex_later_sibling_wins() {
+        let e = audit_css_engine(r#".b { position: absolute; top: 0; left: 0; width: 50px; height: 50px } #r { background: rgb(255, 0, 0) } #g { background: rgb(0, 255, 0) }"#, r#"<div id="r" class="b"></div><div id="g" class="b"></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (0, 255, 0), "(25, 25)");
+    }
+
+    /// A `z-index: -1` absolute child paints behind its non-stacking parent's green background (green at 25, 25). Chromium 158:
+    /// `0,255,0`.
+    #[test]
+    fn audit_layout_zindex_negative_behind_parent() {
+        let e = audit_css_engine(r#"#p { background: rgb(0, 255, 0); height: 60px } #c { position: absolute; top: 0; left: 0; width: 50px; height: 50px; background: rgb(255, 0, 0); z-index: -1 }"#, r#"<div id="p"><div id="c"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (0, 255, 0), "(25, 25)");
+    }
+
+    /// A `z-index: -1` child of a `position: relative; z-index: 0` parent paints above the parent's background (red at 25, 25).
+    /// Chromium 158: `255,0,0`.
+    #[test]
+    fn audit_layout_zindex_negative_in_stacking_parent() {
+        let e = audit_css_engine(r#"#p { position: relative; z-index: 0; background: rgb(0, 255, 0); height: 60px } #c { position: absolute; top: 0; left: 0; width: 50px; height: 50px; background: rgb(255, 0, 0); z-index: -1 }"#, r#"<div id="p"><div id="c"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (255, 0, 0), "(25, 25)");
+    }
+
+    /// A positioned box paints above a later float without z-index (red at 25, 25). Chromium 158: `255,0,0`.
+    #[test]
+    fn audit_layout_zindex_positioned_above_float() {
+        let e = audit_css_engine(r#"#r { position: relative; width: 50px; height: 50px; background: rgb(255, 0, 0) } #g { float: left; margin-top: -50px; width: 50px; height: 50px; background: rgb(0, 255, 0) }"#, r#"<div id="r"></div><div id="g"></div>"#);
+        assert_eq!(imgalt_px(&e, 25, 25), (255, 0, 0), "(25, 25)");
+    }
+
+    /// `filter` on the parent makes a stacking context: its z-index 100 child stays under the z-index 1 sibling (SR1255's
+    /// `audit_css_stack_px` page; green). Chromium 158: `0,255,0`.
+    #[test]
+    fn audit_layout_stacking_filter() {
+        assert_eq!(audit_css_stack_px(r#"filter:blur(0px)"#), (0, 255, 0));
+    }
+
+    /// KNOWN DEFECT: `will-change: transform` on the parent makes a stacking context: its z-index 100 child stays under the
+    /// z-index 1 sibling (SR1255's `audit_css_stack_px` page; green). Chromium 158: `0,255,0`. Today: `255, 0, 0`. Cause:
+    /// `will-change` is discarded as a hint (unaos/libs/web/layout_core/src/css.rs:925); css-will-change-1 §2 requires a stacking
+    /// context for a property that would make one. Owed AETHER-CSS-WILL-CHANGE-STACKING.
+    #[test]
+    fn audit_layout_stacking_will_change_known_defect() {
+        assert_eq!(audit_css_stack_px(r#"will-change:transform"#), (255, 0, 0), "today (Chromium 158: green)");
+    }
+
+    /// `position: relative; z-index: 0` on the parent makes a stacking context: its z-index 100 child stays under the z-index 1
+    /// sibling (SR1255's `audit_css_stack_px` page; green). Chromium 158: `0,255,0`.
+    #[test]
+    fn audit_layout_stacking_zindex() {
+        assert_eq!(audit_css_stack_px(r#"z-index:0"#), (0, 255, 0));
+    }
+
+    /// KNOWN DEFECT: `mix-blend-mode: multiply` on the parent makes a stacking context: its z-index 100 child stays under the
+    /// z-index 1 sibling (SR1255's `audit_css_stack_px` page; green). Chromium 158: `0,255,0`. Today: `255, 0, 0`. Cause:
+    /// layout_core has no `mix-blend-mode` arm (it is only in the CSSOM list, handlers/aether/src/js/cssom.rs:56), so it neither
+    /// blends nor makes a stacking context. Owed AETHER-CSS-MIX-BLEND-MODE.
+    #[test]
+    fn audit_layout_stacking_mix_blend_known_defect() {
+        assert_eq!(audit_css_stack_px(r#"mix-blend-mode:multiply"#), (255, 0, 0), "today (Chromium 158: green)");
+    }
+
+    /// `contain: paint` on the parent makes a stacking context: its z-index 100 child stays under the z-index 1 sibling (SR1255's
+    /// `audit_css_stack_px` page; green). Chromium 158: `0,255,0`.
+    #[test]
+    fn audit_layout_stacking_contain_paint() {
+        assert_eq!(audit_css_stack_px(r#"contain:paint"#), (0, 255, 0));
+    }
+
+    /// A `position: fixed; bottom: 0; right: 0` 50x20 box sits at the viewport corner (350, 180). Chromium 158: `350,180,50,20`.
+    #[test]
+    fn audit_layout_fixed_bottom_right() {
+        assert_eq!(audit_layout_rects(r#"#f { position: fixed; bottom: 0; right: 0; width: 50px; height: 20px }"#, r#"<div id="f"></div>"#, "f"), "350,180,50,20");
+    }
+
+    /// After `scrollTo(0, 300)` a fixed `top: 0` box still reads top 0 and a block at y 400 reads 100. Chromium 158: `0,0,50,20
+    /// 0,100,10,10`.
+    #[test]
+    fn audit_layout_fixed_after_window_scroll() {
+        assert_eq!(audit_layout_framed(r#"#f { position: fixed; top: 0; left: 0; width: 50px; height: 20px } #b { position: absolute; top: 400px; height: 10px; width: 10px }"#, r#"<div id="f"></div><div id="b"></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 300)"#, r#"['f', 'b'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,50,20 0,100,10,10");
+    }
+
+    /// A `position: sticky; top: 0` header 50 down, after `scrollTo(0, 100)`, reads top 0. Chromium 158: `0,0,100,20`.
+    #[test]
+    fn audit_layout_sticky_top_viewport() {
+        assert_eq!(audit_layout_framed(r#"#h { position: sticky; top: 0; height: 20px; width: 100px }"#, r#"<div style="height:50px"></div><div id="h"></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 100)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,100,20");
+    }
+
+    /// A `position: sticky; top: 10px` header after `scrollTo(0, 100)` reads top 10. Chromium 158: `0,10,100,20`.
+    #[test]
+    fn audit_layout_sticky_top_offset_viewport() {
+        assert_eq!(audit_layout_framed(r#"#h { position: sticky; top: 10px; height: 20px; width: 100px }"#, r#"<div style="height:50px"></div><div id="h"></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 100)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,10,100,20");
+    }
+
+    /// A sticky header in a 150px section, after `scrollTo(0, 200)`, is carried off with the section's end (top -70). Chromium
+    /// 158: `0,-70,100,20`.
+    #[test]
+    fn audit_layout_sticky_stops_at_parent_end() {
+        assert_eq!(audit_layout_framed(r#"#s { height: 150px } #h { position: sticky; top: 0; height: 20px; width: 100px }"#, r#"<div id="s"><div id="h"></div></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 200)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,-70,100,20");
+    }
+
+    /// A sticky `top: 0` header 50 down, after `scrollTo(0, 20)`, is still in flow (top 30). Chromium 158: `0,30,100,20`.
+    #[test]
+    fn audit_layout_sticky_before_threshold() {
+        assert_eq!(audit_layout_framed(r#"#h { position: sticky; top: 0; height: 20px; width: 100px }"#, r#"<div style="height:50px"></div><div id="h"></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 20)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,30,100,20");
+    }
+
+    /// KNOWN DEFECT: A `position: sticky; top: 0` table header cell, after `scrollTo(0, 100)`, reads top 0. Chromium 158:
+    /// `0,0,100,30`. Today: `0,-50,100,30`. Cause: a sticky table header cell scrolls away with its row; the sticky hold does not
+    /// reach a cell laid by the table pass (unaos/libs/web/layout_core/src/table.rs) — not traced further. Owed
+    /// AETHER-STICKY-TABLE-CELL.
+    #[test]
+    fn audit_layout_sticky_thead_th_known_defect() {
+        assert_eq!(audit_layout_framed(r#"table { border-collapse: separate; border-spacing: 0 } th, td { padding: 0; height: 30px; width: 100px } th { position: sticky; top: 0 }"#, r#"<div style="height:50px"></div><table><thead><tr><th id="h">h</th></tr></thead><tbody><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr><tr><td>r</td></tr></tbody></table>"#, r#"window.scrollTo(0, 100)"#, r#"['h'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,-50,100,30", "today (Chromium 158: 0,0,100,30)");
+    }
+
+    /// A sticky `top: 0` header inside an `overflow: hidden` wrapper does not stick to the viewport after `scrollTo(0, 100)` (its
+    /// scroller is the wrapper): top -50. Chromium 158: `-50`.
+    #[test]
+    fn audit_layout_sticky_in_overflow_hidden_ancestor() {
+        assert_eq!(audit_layout_framed(r#"#o { overflow: hidden } #h { position: sticky; top: 0; height: 20px; width: 100px }"#, r#"<div style="height:50px"></div><div id="o"><div id="h"></div><div style="height:500px"></div></div><div style="height:1000px"></div>"#, r#"window.scrollTo(0, 100)"#, r#"Math.round(document.getElementById('h').getBoundingClientRect().top)"#), "-50");
+    }
+
+    // -- FLEX --
+
+    /// Three `flex: 1` items in 300px, the middle holding 80px content, are 100 each. Chromium 158: `0,0,100,10 100,0,100,10
+    /// 200,0,100,10`.
+    #[test]
+    fn audit_layout_flex1_equal_columns() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; width: 300px } #f > div { flex: 1; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"><div style="width:80px"></div></div><div id="c"></div></div>"#, "a b c"), "0,0,100,10 100,0,100,10 200,0,100,10");
+    }
+
+    /// Three `flex: 1` items in 300px, the middle holding a 200px box: min-width auto keeps it 200, the others 50. Chromium 158:
+    /// `0,0,50,10 50,0,200,10 250,0,50,10`.
+    #[test]
+    fn audit_layout_flex1_min_width_auto_overflow() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; width: 300px } #f > div { flex: 1; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"><div style="width:200px"></div></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,200,10 250,0,50,10");
+    }
+
+    /// The same with `min-width: 0` on the items: 100 each. Chromium 158: `0,0,100,10 100,0,100,10 200,0,100,10`.
+    #[test]
+    fn audit_layout_flex1_min_width_zero_fix() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; width: 300px } #f > div { flex: 1; min-width: 0; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"><div style="width:200px"></div></div><div id="c"></div></div>"#, "a b c"), "0,0,100,10 100,0,100,10 200,0,100,10");
+    }
+
+    /// `flex-basis: 100px` beats `width: 200px` on a non-growing item. Chromium 158: `0,0,100,10`.
+    #[test]
+    fn audit_layout_flex_basis_beats_width() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #a { flex: 0 0 100px; width: 200px; height: 10px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,100,10");
+    }
+
+    /// `flex: 1 1 auto` items of 50 and 150 in 400 share the 200 free: 150 and 250. Chromium 158: `0,0,150,10 150,0,250,10`.
+    #[test]
+    fn audit_layout_flex_basis_auto_grow() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { flex: 1 1 auto; height: 10px } #a { width: 50px } #b { width: 150px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,150,10 150,0,250,10");
+    }
+
+    /// `flex: 1 1 0` items of 50 and 150 in 400 are 200 each. Chromium 158: `0,0,200,10 200,0,200,10`.
+    #[test]
+    fn audit_layout_flex_basis_zero_grow() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { flex: 1 1 0; height: 10px } #a { width: 50px } #b { width: 150px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,200,10 200,0,200,10");
+    }
+
+    /// `flex-grow` 1 and 3 on zero bases split 400 as 100 and 300. Chromium 158: `0,0,100,10 100,0,300,10`.
+    #[test]
+    fn audit_layout_flex_grow_ratio() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { flex-basis: 0; height: 10px } #a { flex-grow: 1 } #b { flex-grow: 3 }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,100,10 100,0,300,10");
+    }
+
+    /// Bases 300 and 100 in 200 shrink by base size: 150 and 50. Chromium 158: `0,0,150,10 150,0,50,10`.
+    #[test]
+    fn audit_layout_flex_shrink_weighted() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; width: 200px } #f > div { height: 10px } #a { flex: 0 1 300px } #b { flex: 0 1 100px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,150,10 150,0,50,10");
+    }
+
+    /// Bases 200 and 200 in 300 with shrink 1 and 3: 175 and 125. Chromium 158: `0,0,175,10 175,0,125,10`.
+    #[test]
+    fn audit_layout_flex_shrink_factor() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; width: 300px } #f > div { height: 10px } #a { flex: 0 1 200px } #b { flex: 0 3 200px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,175,10 175,0,125,10");
+    }
+
+    /// Two `flex: none` 300px items in 400 overflow (the second at x 300). Chromium 158: `0,0,300,10 300,0,300,10`.
+    #[test]
+    fn audit_layout_flex_none_overflows() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { flex: none; width: 300px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,300,10 300,0,300,10");
+    }
+
+    /// Two 300px items with the default `flex: 0 1 auto` in 400 shrink to 200 each. Chromium 158: `0,0,200,10 200,0,200,10`.
+    #[test]
+    fn audit_layout_flex_default_shrinks() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 300px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,200,10 200,0,200,10");
+    }
+
+    /// `align-content: flex-start` on a 100px wrap of 150x20 items packs the lines at the top. Chromium 158: `0,0,150,20
+    /// 0,20,150,20`.
+    #[test]
+    fn audit_layout_align_content_flex_start() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; height: 100px; align-content: flex-start; align-items: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,0,150,20 0,20,150,20");
+    }
+
+    /// `align-content: center` on a 100px wrap of 150x20 items centres the two lines. Chromium 158: `0,30,150,20 0,50,150,20`.
+    #[test]
+    fn audit_layout_align_content_center() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; height: 100px; align-content: center; align-items: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,30,150,20 0,50,150,20");
+    }
+
+    /// `align-content: space-between` on a 100px wrap of 150x20 items pushes the lines to the edges. Chromium 158: `0,0,150,20
+    /// 0,80,150,20`.
+    #[test]
+    fn audit_layout_align_content_space_between() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; height: 100px; align-content: space-between; align-items: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,0,150,20 0,80,150,20");
+    }
+
+    /// `align-content: flex-end` on a 100px wrap of 150x20 items packs the lines at the bottom. Chromium 158: `0,60,150,20
+    /// 0,80,150,20`.
+    #[test]
+    fn audit_layout_align_content_flex_end() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; height: 100px; align-content: flex-end; align-items: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,60,150,20 0,80,150,20");
+    }
+
+    /// `align-content: stretch` on a 100px wrap of 150x20 items splits the free space between the lines (items at their line
+    /// start). Chromium 158: `0,0,150,20 0,50,150,20`.
+    #[test]
+    fn audit_layout_align_content_stretch() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; height: 100px; align-content: stretch; align-items: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,0,150,20 0,50,150,20");
+    }
+
+    /// A `flex: 1; min-height: 0; overflow: auto` child of a 100px column under a 20px header is 80 tall at y 20. Chromium 158:
+    /// `0,20,400,80`.
+    #[test]
+    fn audit_layout_flex_column_flex1_scroller() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: column; height: 100px } #h { height: 20px; flex: none } #m { flex: 1; min-height: 0; overflow: auto }"#, r#"<div id="f"><div id="h"></div><div id="m"><div style="height:300px"></div></div></div>"#, "m"), "0,20,400,80");
+    }
+
+    /// A `flex: 1; overflow: auto` child (min-height auto resolves to 0 for a scroll container) of a 100px column is 80 tall.
+    /// Chromium 158: `0,20,400,80`.
+    #[test]
+    fn audit_layout_flex_column_overflow_auto_min_height() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: column; height: 100px } #h { height: 20px; flex: none } #m { flex: 1; overflow: auto }"#, r#"<div id="f"><div id="h"></div><div id="m"><div style="height:300px"></div></div></div>"#, "m"), "0,20,400,80");
+    }
+
+    /// `margin-left: auto` on the last of three 50px items pushes it to x 350. Chromium 158: `0,0,50,10 50,0,50,10 350,0,50,10`.
+    #[test]
+    fn audit_layout_margin_left_auto_push() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #c { margin-left: auto }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 350,0,50,10");
+    }
+
+    /// `margin-left: auto` on the middle item pushes it and the next right (300, 350). Chromium 158: `300,0,50,10 350,0,50,10`.
+    #[test]
+    fn audit_layout_margin_left_auto_middle() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #b { margin-left: auto }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "b c"), "300,0,50,10 350,0,50,10");
+    }
+
+    /// `margin-top: auto` on an item in a 100px flex row pushes it to the bottom (y 80). Chromium 158: `0,80,50,20`.
+    #[test]
+    fn audit_layout_margin_auto_cross_axis() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { margin-top: auto; width: 50px; height: 20px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,80,50,20");
+    }
+
+    /// `align-self: flex-end` overrides `align-items: flex-start` (y 80 in 100). Chromium 158: `0,0,50,20 50,80,50,20`.
+    #[test]
+    fn audit_layout_align_self_flex_end() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; align-items: flex-start; height: 100px } #f > div { width: 50px; height: 20px } #b { align-self: flex-end }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,50,20 50,80,50,20");
+    }
+
+    /// `align-self: center` centres a 20px item in a 100px row (y 40). Chromium 158: `0,40,50,20`.
+    #[test]
+    fn audit_layout_align_self_center() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { align-self: center; width: 50px; height: 20px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,40,50,20");
+    }
+
+    /// An item with no height stretches to the 100px row. Chromium 158: `0,0,50,100`.
+    #[test]
+    fn audit_layout_align_items_stretch_default() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { width: 50px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,50,100");
+    }
+
+    /// A stretched item with `max-height: 30px` stops at 30. Chromium 158: `0,0,50,30`.
+    #[test]
+    fn audit_layout_align_stretch_max_height() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { width: 50px; max-height: 30px }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,50,30");
+    }
+
+    /// KNOWN DEFECT: `order: 2` on the first of three moves it last (x 100). Chromium 158: `100,0,50,10 0,0,50,10 50,0,50,10`.
+    /// Today: `0,0,50,10 50,0,50,10 100,0,50,10`. Cause: layout_core has no `order` arm (only the CSSOM default,
+    /// handlers/aether/src/js/cssom.rs:1102); items keep source order. Owed AETHER-FLEX-ORDER.
+    #[test]
+    fn audit_layout_order_moves_last_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #a { order: 2 }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 100,0,50,10", "today (Chromium 158: 100,0,50,10 0,0,50,10 50,0,50,10)");
+    }
+
+    /// KNOWN DEFECT: `order: -1` on the last of three moves it first. Chromium 158: `50,0,50,10 100,0,50,10 0,0,50,10`. Today:
+    /// `0,0,50,10 50,0,50,10 100,0,50,10`. Cause: layout_core has no `order` arm (only the CSSOM default,
+    /// handlers/aether/src/js/cssom.rs:1102); items keep source order. Owed AETHER-FLEX-ORDER.
+    #[test]
+    fn audit_layout_order_negative_first_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #f > div { width: 50px; height: 10px } #c { order: -1 }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 100,0,50,10", "today (Chromium 158: 50,0,50,10 100,0,50,10 0,0,50,10)");
+    }
+
+    /// With `align-items: baseline`, items with no text align their bottom edges (synthesized baselines): a 20px item at y 20
+    /// beside a 40px one. Chromium 158: `0,0,50,40 50,20,50,20`.
+    #[test]
+    fn audit_layout_align_baseline_synthesized() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; align-items: baseline } #a { width: 50px; height: 40px } #b { width: 50px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,50,40 50,20,50,20");
+    }
+
+    /// With `align-items: baseline`, a 16px text item sits lower than a 32px one by the ascent difference (font-dependent;
+    /// asserted with a tolerance). Chromium 158: `14`.
+    #[test]
+    fn audit_layout_align_baseline_text_sizes() {
+        let d: i64 = audit_layout_probe(r#"#f { display: flex; align-items: baseline; line-height: 1 } #a { font-size: 32px } #b { font-size: 16px }"#, r#"<div id="f"><div id="a">X</div><div id="b">X</div></div>"#, r#"Math.round(document.getElementById('b').getBoundingClientRect().top - document.getElementById('a').getBoundingClientRect().top)"#).parse().unwrap();
+        assert!((d - 14).abs() <= 3, "{d} vs Chromium's 14 (font-dependent, +-3)");
+    }
+
+    /// `flex-direction: row-reverse` places three 50px items from the right (a at 350, c at 250). Chromium 158: `350,0,50,10
+    /// 300,0,50,10 250,0,50,10`.
+    #[test]
+    fn audit_layout_row_reverse_order() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: row-reverse } #f > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "350,0,50,10 300,0,50,10 250,0,50,10");
+    }
+
+    /// `flex-direction: column-reverse` in a 100px column places a at the bottom (y 80). Chromium 158: `0,80,400,20 0,60,400,20
+    /// 0,40,400,20`.
+    #[test]
+    fn audit_layout_column_reverse_order() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: column-reverse; height: 100px } #f > div { height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,80,400,20 0,60,400,20 0,40,400,20");
+    }
+
+    /// KNOWN DEFECT: `row-reverse; justify-content: flex-end` packs the items at the left (c at 0). Chromium 158: `100,0,50,10
+    /// 0,0,50,10`. Today: `350,0,50,10 250,0,50,10`. Cause: `justify-content: flex-end` is stored as taffy's physical `END`
+    /// (unaos/libs/web/layout_core/src/css.rs:1165), not `FLEX_END`, so under `row-reverse` it packs at the right instead of the
+    /// main-end (left). Owed AETHER-FLEX-REVERSE-FLEX-END.
+    #[test]
+    fn audit_layout_row_reverse_justify_end_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: row-reverse; justify-content: flex-end } #f > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "350,0,50,10 250,0,50,10", "today (Chromium 158: 100,0,50,10 0,0,50,10)");
+    }
+
+    /// `flex-wrap: wrap-reverse` puts the first line at the bottom of a 100px box. Chromium 158: `0,80,150,20 0,60,150,20`.
+    #[test]
+    fn audit_layout_wrap_reverse() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap-reverse; height: 100px; align-content: flex-start } #f > div { width: 150px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,80,150,20 0,60,150,20");
+    }
+
+    /// A `height: 50%` child of a stretched item (no own height) in a 100px row is 50 (a stretched size is definite). Chromium
+    /// 158: `0,0,50,50`.
+    #[test]
+    fn audit_layout_pct_height_in_stretched_item() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #i { width: 50px } #c { height: 50% }"#, r#"<div id="f"><div id="i"><div id="c"></div></div></div>"#, "c"), "0,0,50,50");
+    }
+
+    /// A `height: 100%` child of a `flex: 1` item in a 100px column under a 20px header is 80. Chromium 158: `0,20,400,80`.
+    #[test]
+    fn audit_layout_pct_height_in_column_flex1_item() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-direction: column; height: 100px } #h { height: 20px; flex: none } #i { flex: 1 } #c { height: 100% }"#, r#"<div id="f"><div id="h"></div><div id="i"><div id="c"></div></div></div>"#, "c"), "0,20,400,80");
+    }
+
+    /// `gap: 10px 20px` on a 250px wrap of 100x20 items: b at 120, c on the next line at y 30. Chromium 158: `120,0,100,20
+    /// 0,30,100,20`.
+    #[test]
+    fn audit_layout_flex_gap_wrap_three() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; flex-wrap: wrap; gap: 10px 20px; width: 250px } #f > div { width: 100px; height: 20px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "b c"), "120,0,100,20 0,30,100,20");
+    }
+
+    /// `gap: 20px` with three `flex: 1` items in 400: 120 each. Chromium 158: `0,0,120,10 140,0,120,10 280,0,120,10`.
+    #[test]
+    fn audit_layout_flex_gap_grow() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; gap: 20px } #f > div { flex: 1; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,120,10 140,0,120,10 280,0,120,10");
+    }
+
+    /// A 100px `aspect-ratio: 2 / 1` item under `align-items: flex-start` is 50 tall. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_layout_aspect_ratio_flex_item_start() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; align-items: flex-start; height: 100px } #a { width: 100px; aspect-ratio: 2 / 1 }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,100,50");
+    }
+
+    /// A 100px `aspect-ratio: 2 / 1` item under the default stretch in a 100px row. Chromium 158: `0,0,100,100`.
+    #[test]
+    fn audit_layout_aspect_ratio_flex_item_stretch() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; height: 100px } #a { width: 100px; aspect-ratio: 2 / 1 }"#, r#"<div id="f"><div id="a"></div></div>"#, "a"), "0,0,100,100");
+    }
+
+    /// A 40x20 image item in a 30px flex row keeps its 40 width (min-width: auto). Chromium 158: `0,0,40,20`.
+    #[test]
+    fn audit_layout_img_flex_item_min_width_auto() {
+        assert_eq!(audit_layout_framed(r#"#f { display: flex; width: 30px; align-items: flex-start }"#, r#"<div id="f"><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,40,20");
+    }
+
+    /// A 40x20 image item in a 100px flex row stretches to 100 tall. Chromium 158: `0,0,200,100`.
+    #[test]
+    fn audit_layout_img_flex_item_stretch_distorts() {
+        assert_eq!(audit_layout_framed(r#"#f { display: flex; height: 100px }"#, r#"<div id="f"><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,200,100");
+    }
+
+    /// A 40x20 image item under `align-items: flex-start` keeps 40x20. Chromium 158: `0,0,40,20`.
+    #[test]
+    fn audit_layout_img_flex_item_flex_start() {
+        assert_eq!(audit_layout_framed(r#"#f { display: flex; height: 100px; align-items: flex-start }"#, r#"<div id="f"><img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'><rect width='40' height='20' fill='blue'/></svg>"></div>"#, r#""#, r#"['i'].map(function (i) { var b = document.getElementById(i).getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(function (v) { return Math.round(v); }).join(','); }).join(' ')"#), "0,0,40,20");
+    }
+
+    /// A nested flex holding two `flex: none` 80px boxes keeps 160 inside a 100px flex row (min-width: auto). Chromium 158:
+    /// `0,0,160,10`.
+    #[test]
+    fn audit_layout_nested_flex_min_content() {
+        assert_eq!(audit_layout_rects(r#"#o { display: flex; width: 100px } #n { display: flex } #n > div { flex: none; width: 80px; height: 10px }"#, r#"<div id="o"><div id="n"><div></div><div></div></div></div>"#, "n"), "0,0,160,10");
+    }
+
+    /// An `inline-flex` with two 50px items is 100 wide. Chromium 158: `0,0,100,20`.
+    #[test]
+    fn audit_layout_inline_flex_shrink_to_fit() {
+        assert_eq!(audit_layout_rects(r#"#f { display: inline-flex } #f > div { width: 50px; height: 20px }"#, r#"<div><div id="f"><div id="a"></div><div id="b"></div></div></div>"#, "f"), "0,0,100,20");
+    }
+
+    /// `justify-content: space-evenly` puts three 40px items at 70, 180, 290. Chromium 158: `70,0,40,10 180,0,40,10 290,0,40,10`.
+    #[test]
+    fn audit_layout_flex_justify_space_evenly() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; justify-content: space-evenly } #f > div { width: 40px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "70,0,40,10 180,0,40,10 290,0,40,10");
+    }
+
+    /// `justify-content: space-around` puts two 100px items at 50 and 250. Chromium 158: `50,0,100,10 250,0,100,10`.
+    #[test]
+    fn audit_layout_flex_justify_space_around() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; justify-content: space-around } #f > div { width: 100px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div></div>"#, "a b"), "50,0,100,10 250,0,100,10");
+    }
+
+    /// The sidebar layout: a 100px `flex: none` aside and a `flex: 1` main in 400 (main at 100, 300 wide). Chromium 158:
+    /// `0,0,100,50 100,0,300,20`.
+    #[test]
+    fn audit_layout_holy_grail_sidebar() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex } #s { flex: 0 0 100px; height: 50px } #m { flex: 1; height: 20px }"#, r#"<div id="f"><div id="s"></div><div id="m"></div></div>"#, "s m"), "0,0,100,50 100,0,300,20");
+    }
+
+    /// The holy grail: header, a 80 / 1fr / 60 middle row and a footer in a 200px column (main 80..340, footer at 180). Chromium
+    /// 158: `80,20,260,160 340,20,60,160 0,180,400,20`.
+    #[test]
+    fn audit_layout_holy_grail_three_columns() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flex; flex-direction: column; height: 200px } #hd, #ft { height: 20px; flex: none } #mid { flex: 1; display: flex } #l { flex: 0 0 80px } #mn { flex: 1 } #r { flex: 0 0 60px }"#, r#"<div id="p"><div id="hd"></div><div id="mid"><div id="l"></div><div id="mn"></div><div id="r"></div></div><div id="ft"></div></div>"#, "mn r ft"), "80,20,260,160 340,20,60,160 0,180,400,20");
+    }
+
+    /// The sticky footer: a `min-height: 100vh` column with a `flex: 1` main puts the 20px footer at the viewport bottom.
+    /// Chromium 158: `0,180,400,20`.
+    #[test]
+    fn audit_layout_sticky_footer_flex() {
+        assert_eq!(audit_layout_rects(r#"#p { display: flex; flex-direction: column; min-height: 100vh } #m { flex: 1 } #ft { height: 20px }"#, r#"<div id="p"><div id="m"></div><div id="ft"></div></div>"#, "ft"), "0,180,400,20");
+    }
+
+    // -- GRID --
+
+    /// `repeat(auto-fit, minmax(100px, 1fr))` at 250px: two 125px tracks (c wraps). Chromium 158: `125,0,125,20 0,20,125,20`.
+    #[test]
+    fn audit_layout_grid_auto_fit_250() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); width: 250px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#, "b c"), "125,0,125,20 0,20,125,20");
+    }
+
+    /// `repeat(auto-fit, minmax(100px, 1fr))` at 320px: three 106.67px tracks. Chromium 158: `107,0,107,20 213,0,107,20` (the
+    /// engine rounds one track 1px narrower: asserted within 1px).
+    #[test]
+    fn audit_layout_grid_auto_fit_320() {
+        let got = audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); width: 320px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#, "b c");
+        let near = got.split([' ', ',']).count() == 8 && got.split([' ', ',']).zip("107,0,107,20 213,0,107,20".split([' ', ','])).all(|(a, b)| (a.parse::<f64>().unwrap() - b.parse::<f64>().unwrap()).abs() <= 1.0);
+        assert!(near, "{got} vs Chromium's 107,0,107,20 213,0,107,20 (sub-pixel track rounding, +-1)");
+    }
+
+    /// `repeat(auto-fit, minmax(100px, 1fr))` at 90px: one 100px track overflowing the 90px grid. Chromium 158: `0,20,100,20
+    /// 0,40,100,20`.
+    #[test]
+    fn audit_layout_grid_auto_fit_90() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); width: 90px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#, "b c"), "0,20,100,20 0,40,100,20");
+    }
+
+    /// `1fr 1fr` in 200px with a 150px box in the first item: the auto minimum gives 150 and 50. Chromium 158: `0,0,150,10
+    /// 150,0,50,10`.
+    #[test]
+    fn audit_layout_grid_fr_min_content_overflow() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 1fr 1fr; width: 200px } #g > div { height: 10px }"#, r#"<div id="g"><div id="a"><div style="width:150px"></div></div><div id="b"></div></div>"#, "a b"), "0,0,150,10 150,0,50,10");
+    }
+
+    /// `minmax(0, 1fr)` twice with the same 150px box: 100 and 100. Chromium 158: `0,0,100,10 100,0,100,10`.
+    #[test]
+    fn audit_layout_grid_minmax_zero_fr() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); width: 200px } #g > div { height: 10px }"#, r#"<div id="g"><div id="a"><div style="width:150px"></div></div><div id="b"></div></div>"#, "a b"), "0,0,100,10 100,0,100,10");
+    }
+
+    /// `grid-auto-flow: dense` back-fills: c (span 1) moves up beside the span-2 a (200, 0). Chromium 158: `200,0,100,20`.
+    #[test]
+    fn audit_layout_grid_auto_flow_dense() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(3, 100px); grid-auto-flow: dense; grid-auto-rows: 20px } #a, #b { grid-column: span 2 }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "c"), "200,0,100,20");
+    }
+
+    /// The default sparse flow leaves the hole: c lands after b (200, 20). Chromium 158: `200,20,100,20`.
+    #[test]
+    fn audit_layout_grid_auto_flow_sparse() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(3, 100px); grid-auto-rows: 20px } #a, #b { grid-column: span 2 }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "c"), "200,20,100,20");
+    }
+
+    /// An item placed at `grid-column: 4` on a 2-track grid gets an implicit auto column. Chromium 158: `250,0,50,20`.
+    #[test]
+    fn audit_layout_grid_implicit_columns() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px 100px; grid-auto-columns: 50px } #g div { height: 20px } #c { grid-column: 4; grid-row: 1 }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "c"), "250,0,50,20");
+    }
+
+    /// `justify-self: end` on a 50px item in a 200px track puts it at x 150. Chromium 158: `150,0,50,20`.
+    #[test]
+    fn audit_layout_grid_justify_self_end() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 200px } #a { justify-self: end; width: 50px; height: 20px }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "150,0,50,20");
+    }
+
+    /// `align-self: center` on a 20px item in a 100px row puts it at y 40. Chromium 158: `0,40,50,20`.
+    #[test]
+    fn audit_layout_grid_align_self_center() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-rows: 100px } #a { align-self: center; width: 50px; height: 20px }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "0,40,50,20");
+    }
+
+    /// An item with no width stretches across its 150px track. Chromium 158: `0,0,150,20`.
+    #[test]
+    fn audit_layout_grid_justify_self_stretch_default() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 150px 100px } #a { height: 20px }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "0,0,150,20");
+    }
+
+    /// `place-content: center` puts a 2x100 by 50 grid in the middle of 400x200 (a at 100, 75). Chromium 158: `100,75,100,50
+    /// 200,75,100,50`.
+    #[test]
+    fn audit_layout_grid_place_content_center() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px 100px; grid-template-rows: 50px; height: 200px; place-content: center }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "100,75,100,50 200,75,100,50");
+    }
+
+    /// `justify-content: space-between` puts two 100px tracks at 0 and 300. Chromium 158: `0,0,100,20 300,0,100,20`.
+    #[test]
+    fn audit_layout_grid_justify_content_space_between() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px 100px; justify-content: space-between } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,100,20 300,0,100,20");
+    }
+
+    /// `grid-template-columns: 25% 75%` in 400: b at 100, 300 wide. Chromium 158: `0,0,100,20 100,0,300,20`.
+    #[test]
+    fn audit_layout_grid_pct_tracks() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 25% 75% } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,100,20 100,0,300,20");
+    }
+
+    /// `column-gap: 10%` in 400 between 100px tracks: b at 140. Chromium 158: `140,0,100,20`.
+    #[test]
+    fn audit_layout_grid_pct_gap() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px 100px; column-gap: 10% } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "b"), "140,0,100,20");
+    }
+
+    /// An absolute child with `grid-column: 2; grid-row: 2; inset: 0` fills that area (100, 50, 200, 50). Chromium 158:
+    /// `100,50,300,50`.
+    #[test]
+    fn audit_layout_grid_abs_child_in_area() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; position: relative; grid-template-columns: 100px 200px; grid-template-rows: 50px 50px } #a { position: absolute; grid-column: 2; grid-row: 2; inset: 0 }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "100,50,300,50");
+    }
+
+    /// An absolute child with no grid placement and `inset: 0` fills the grid's padding box. Chromium 158: `0,0,400,100`.
+    #[test]
+    fn audit_layout_grid_abs_child_no_placement() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; position: relative; grid-template-columns: 100px 200px; grid-template-rows: 50px 50px } #a { position: absolute; inset: 0 }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "0,0,400,100");
+    }
+
+    /// KNOWN DEFECT: A `grid-template-columns: subgrid` item spanning 1 / -1 lays its children on the parent's 50 / 100 / 150
+    /// tracks. Chromium 158: `50,0,100,20 150,0,150,20`. Today: `0,20,300,20 0,40,300,20`. Cause: `subgrid` is no track
+    /// `grid_tracks` accepts (unaos/libs/web/layout_core/src/css.rs:5643), so the declaration is refused and the item is a block
+    /// whose children stack. Owed AETHER-GRID-SUBGRID.
+    #[test]
+    fn audit_layout_grid_subgrid_columns_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 50px 100px 150px } #s { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid } #s div { height: 20px }"#, r#"<div id="g"><div id="s"><div id="x"></div><div id="y"></div><div id="z"></div></div></div>"#, "y z"), "0,20,300,20 0,40,300,20", "today (Chromium 158: 50,0,100,20 150,0,150,20)");
+    }
+
+    /// An `aspect-ratio: 2 / 1` item in a 100px track with `align-items: start` is 50 tall. Chromium 158: `0,0,100,50`.
+    #[test]
+    fn audit_layout_grid_aspect_ratio_item() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px; align-items: start } #a { aspect-ratio: 2 / 1 }"#, r#"<div id="g"><div id="a"></div></div>"#, "a"), "0,0,100,50");
+    }
+
+    /// KNOWN DEFECT: Named lines `[a] 100px [b] 200px [c]` with `grid-column: b / c`: x 100, 200 wide. Chromium 158:
+    /// `100,0,200,20`. Today: `350,0,50,20`. Cause: `grid_tokens` leaves the `[line names]` groups out and `grid_tracks` stores
+    /// empty `line_names` (unaos/libs/web/layout_core/src/css.rs:5643-5660), so `grid-column: b / c` names no line and the item
+    /// lands in an implicit track. Owed AETHER-GRID-NAMED-LINES.
+    #[test]
+    fn audit_layout_grid_named_lines_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: [a] 100px [b] 200px [c] } #i { grid-column: b / c; height: 20px }"#, r#"<div id="g"><div id="i"></div></div>"#, "i"), "350,0,50,20", "today (Chromium 158: 100,0,200,20)");
+    }
+
+    /// KNOWN DEFECT: The `grid-template` shorthand with areas `"h h" 30px "s m" 50px / 100px 1fr`: m at (100, 30, 300, 50).
+    /// Chromium 158: `100,30,300,50`. Today: `200,0,200,0`. Cause: the `grid-template` arm refuses a row list holding area
+    /// strings (unaos/libs/web/layout_core/src/css.rs:5584, the `!r.contains(['"', '\''])` filter). Owed
+    /// AETHER-GRID-TEMPLATE-AREAS-SHORTHAND.
+    #[test]
+    fn audit_layout_grid_template_with_areas_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template: "h h" 30px "s m" 50px / 100px 1fr } #m { grid-area: m } #h { grid-area: h }"#, r#"<div id="g"><div id="m"></div><div id="h"></div></div>"#, "m"), "200,0,200,0", "today (Chromium 158: 100,30,300,50)");
+    }
+
+    /// The card grid: `repeat(3, 1fr)` with `gap: 16px` in 400: cards of 122.67 at 0 / 138.67 / 277.33, the fourth on row 2.
+    /// Chromium 158: `139,0,123,40 277,0,123,40 0,56,123,40` (the engine rounds one track 1px narrower: asserted within 1px).
+    #[test]
+    fn audit_layout_grid_card_grid() {
+        let got = audit_layout_rects(r#"#g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px } #g div { height: 40px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></div>"#, "b c d");
+        let near = got.split([' ', ',']).count() == 12 && got.split([' ', ',']).zip("139,0,123,40 277,0,123,40 0,56,123,40".split([' ', ','])).all(|(a, b)| (a.parse::<f64>().unwrap() - b.parse::<f64>().unwrap()).abs() <= 1.0);
+        assert!(near, "{got} vs Chromium's 139,0,123,40 277,0,123,40 0,56,123,40 (sub-pixel track rounding, +-1)");
+    }
+
+    /// A row grows to its tallest item: b (60) sets row 1, c starts at 60. Chromium 158: `0,0,100,20 0,60,100,0`.
+    #[test]
+    fn audit_layout_grid_span_row_auto_height() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; grid-template-columns: 100px 100px } #a { height: 20px } #b { height: 60px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a c"), "0,0,100,20 0,60,100,0");
+    }
+
+    // -- OVERFLOW AND SCROLL --
+
+    /// An `overflow: auto` 200x100 box with short content has no scrollbar: clientWidth 200. Chromium 158: `200`.
+    #[test]
+    fn audit_layout_scrollbar_absent_when_fits() {
+        assert_eq!(audit_layout_probe(r#"#s { width: 200px; height: 100px; overflow: auto }"#, r#"<div id="s"><div style="height:50px"></div></div>"#, r#"document.getElementById('s').clientWidth"#), "200");
+    }
+
+    /// KNOWN DEFECT: An `overflow: auto` 200x100 box with 300px content shows a classic scrollbar: clientWidth is 200 minus
+    /// Chromium's headless scrollbar width. Chromium 158 (classic scrollbars, Playwright's default `--hide-scrollbars` removed):
+    /// `185,185`; with hidden scrollbars `200,200`. Today: `200,200`. Cause: the engine reserves no scrollbar width: every scroll
+    /// container is handed to taffy with `scrollbar_width = 0.0` (unaos/libs/web/layout_core/src/css.rs:400); only
+    /// `scrollbar-gutter: stable` sets one, `scroll::SCROLLBAR` 10 px (unaos/libs/web/layout_core/src/scroll.rs:32, Chromium's
+    /// classic bar is 15), and clientWidth does not reflect even that. Owed AETHER-LAYOUT-SCROLLBAR-WIDTH.
+    #[test]
+    fn audit_layout_scrollbar_width_when_needed_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { width: 200px; height: 100px; overflow: auto }"#, r#"<div id="s"><div id="c" style="height:300px"></div></div>"#, r#"document.getElementById('s').clientWidth + ',' + Math.round(document.getElementById('c').getBoundingClientRect().width)"#), "200,200", "today (Chromium 158: 185,185)");
+    }
+
+    /// KNOWN DEFECT: An `overflow: scroll` box with short content still reserves the scrollbar. Chromium 158 (classic scrollbars,
+    /// Playwright's default `--hide-scrollbars` removed): `185`; with hidden scrollbars `200`. Today: `200`. Cause: the engine
+    /// reserves no scrollbar width: every scroll container is handed to taffy with `scrollbar_width = 0.0`
+    /// (unaos/libs/web/layout_core/src/css.rs:400); only `scrollbar-gutter: stable` sets one, `scroll::SCROLLBAR` 10 px
+    /// (unaos/libs/web/layout_core/src/scroll.rs:32, Chromium's classic bar is 15), and clientWidth does not reflect even that.
+    /// Owed AETHER-LAYOUT-SCROLLBAR-WIDTH.
+    #[test]
+    fn audit_layout_overflow_scroll_always_scrollbar_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { width: 200px; height: 100px; overflow: scroll }"#, r#"<div id="s"></div>"#, r#"document.getElementById('s').clientWidth"#), "200", "today (Chromium 158: 185)");
+    }
+
+    /// KNOWN DEFECT: `scrollbar-gutter: stable` on an `overflow: auto` box with short content reserves the gutter. Chromium 158:
+    /// `185`. Today: `200`. Cause: the engine reserves no scrollbar width: every scroll container is handed to taffy with
+    /// `scrollbar_width = 0.0` (unaos/libs/web/layout_core/src/css.rs:400); only `scrollbar-gutter: stable` sets one,
+    /// `scroll::SCROLLBAR` 10 px (unaos/libs/web/layout_core/src/scroll.rs:32, Chromium's classic bar is 15), and clientWidth
+    /// does not reflect even that. Owed AETHER-LAYOUT-SCROLLBAR-WIDTH.
+    #[test]
+    fn audit_layout_scrollbar_gutter_stable_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { width: 200px; height: 100px; overflow: auto; scrollbar-gutter: stable }"#, r#"<div id="s"></div>"#, r#"document.getElementById('s').clientWidth"#), "200", "today (Chromium 158: 185)");
+    }
+
+    /// KNOWN DEFECT: `overflow-x: hidden` with `overflow-y: visible` computes overflow-y to auto. Chromium 158: `auto`. Today:
+    /// `visible`. Cause: the computed value echoes the specified `overflow-y`: css-overflow-3 §3's pair rule (a `visible` axis
+    /// beside a non-visible one computes to `auto`) is not applied in handlers/aether/src/js/cssom.rs's computed reader; not
+    /// traced further. Owed AETHER-CSSOM-OVERFLOW-COMPUTED-PAIR.
+    #[test]
+    fn audit_layout_overflow_x_hidden_y_auto_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { overflow-x: hidden; overflow-y: visible }"#, r#"<div id="s"></div>"#, r#"getComputedStyle(document.getElementById('s')).overflowY"#), "visible", "today (Chromium 158: auto)");
+    }
+
+    /// KNOWN DEFECT: `overflow: clip` is no scroll container: a `scrollTop = 50` write reads back 0. Chromium 158: `0`. Today:
+    /// `50`. Cause: the `scrollTop` setter queues a scroll on any element (handlers/aether/src/js/cssom.rs:1436-1441
+    /// `scroll_pos_set` → `layout::request_element_scroll`), never asking whether the box is a scroll container; `clip` is not
+    /// one. Owed AETHER-CSS-OVERFLOW-CLIP-SCROLL.
+    #[test]
+    fn audit_layout_overflow_clip_no_scroll_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { height: 100px; overflow: clip }"#, r#"<div id="s"><div style="height:300px"></div></div>"#, r#"(function(){var s=document.getElementById('s');s.scrollTop=50;return s.scrollTop})()"#), "50", "today (Chromium 158: 0)");
+    }
+
+    /// `overflow: hidden` is a scroll container: a `scrollTop = 50` write reads back 50. Chromium 158: `50`.
+    #[test]
+    fn audit_layout_overflow_hidden_programmatic_scroll() {
+        assert_eq!(audit_layout_probe(r#"#s { height: 100px; overflow: hidden }"#, r#"<div id="s"><div style="height:300px"></div></div>"#, r#"(function(){var s=document.getElementById('s');s.scrollTop=50;return s.scrollTop})()"#), "50");
+    }
+
+    /// `overflow: clip` computes to clip. Chromium 158: `clip`.
+    #[test]
+    fn audit_layout_overflow_clip_computed() {
+        assert_eq!(audit_layout_probe(r#"#s { overflow: clip }"#, r#"<div id="s"></div>"#, r#"getComputedStyle(document.getElementById('s')).overflow"#), "clip");
+    }
+
+    /// KNOWN DEFECT: `overscroll-behavior: contain` is accepted and computes to `contain`. Chromium 158: `contain`. Today:
+    /// `undefined`. Cause: `overscroll-behavior` and its longhands are not in the CSSOM's property list
+    /// (handlers/aether/src/js/cssom.rs:56-67), so `overscrollBehaviorY` is no property of the declaration. Owed
+    /// AETHER-CSSOM-OVERSCROLL-BEHAVIOR.
+    #[test]
+    fn audit_layout_overscroll_behavior_accepted_known_defect() {
+        assert_eq!(audit_layout_probe(r#"#s { overscroll-behavior: contain }"#, r#"<div id="s"></div>"#, r#"getComputedStyle(document.getElementById('s')).overscrollBehaviorY"#), "undefined", "today (Chromium 158: contain)");
+    }
+
+    /// `scroll-margin-top: 20px` on a target at y 500: `scrollIntoView()` scrolls the window to 480. Chromium 158: `480`.
+    #[test]
+    fn audit_layout_scroll_margin_into_view() {
+        assert_eq!(audit_layout_framed(r#"#t { scroll-margin-top: 20px; height: 20px }"#, r#"<div style="height:500px"></div><div id="t"></div><div style="height:1000px"></div>"#, r#"document.getElementById('t').scrollIntoView()"#, r#"Math.round(scrollY)"#), "480");
+    }
+
+    /// `html { scroll-padding-top: 30px }`: `scrollIntoView()` on a target at y 500 scrolls to 470. Chromium 158: `470`.
+    #[test]
+    fn audit_layout_scroll_padding_into_view() {
+        assert_eq!(audit_layout_framed(r#"html { scroll-padding-top: 30px } #t { height: 20px }"#, r#"<div style="height:500px"></div><div id="t"></div><div style="height:1000px"></div>"#, r#"document.getElementById('t').scrollIntoView()"#, r#"Math.round(scrollY)"#), "470");
+    }
+
+    /// `scrollIntoView({ block: 'nearest' })` on a target at 250 in a 100px scroller scrolls it to 170. Chromium 158: `170`.
+    #[test]
+    fn audit_layout_scroll_into_view_inner_nearest() {
+        assert_eq!(audit_layout_framed(r#"#s { height: 100px; overflow: auto } #t { height: 20px }"#, r#"<div id="s"><div style="height:250px"></div><div id="t"></div><div style="height:500px"></div></div>"#, r#"document.getElementById('t').scrollIntoView({ block: 'nearest' })"#, r#"document.getElementById('s').scrollTop"#), "170");
+    }
+
+    /// `scrollIntoView({ block: 'end' })` on a target at 250 in a 100px scroller scrolls it to 170. Chromium 158: `170`.
+    #[test]
+    fn audit_layout_scroll_into_view_inner_end() {
+        assert_eq!(audit_layout_framed(r#"#s { height: 100px; overflow: auto } #t { height: 20px }"#, r#"<div id="s"><div style="height:250px"></div><div id="t"></div><div style="height:500px"></div></div>"#, r#"document.getElementById('t').scrollIntoView({ block: 'end' })"#, r#"document.getElementById('s').scrollTop"#), "170");
+    }
+
+    /// `scrollIntoView({ block: 'center' })` on a target at 250 in a 100px scroller scrolls it to 210. Chromium 158: `210`.
+    #[test]
+    fn audit_layout_scroll_into_view_inner_center() {
+        assert_eq!(audit_layout_framed(r#"#s { height: 100px; overflow: auto } #t { height: 20px }"#, r#"<div id="s"><div style="height:250px"></div><div id="t"></div><div style="height:500px"></div></div>"#, r#"document.getElementById('t').scrollIntoView({ block: 'center' })"#, r#"document.getElementById('s').scrollTop"#), "210");
+    }
+
+    /// `scrollTo(0, 999)` on a 100px scroller over 300px content clamps to 200. Chromium 158: `200`.
+    #[test]
+    fn audit_layout_element_scroll_to_clamps() {
+        assert_eq!(audit_layout_probe(r#"#s { height: 100px; overflow: auto }"#, r#"<div id="s"><div style="height:300px"></div></div>"#, r#"(function(){var s=document.getElementById('s');s.scrollTo(0,999);return s.scrollTop})()"#), "200");
+    }
+
+    /// A `scrollTop = -50` write clamps to 0. Chromium 158: `0`.
+    #[test]
+    fn audit_layout_element_scroll_top_negative_clamps() {
+        assert_eq!(audit_layout_probe(r#"#s { height: 100px; overflow: auto }"#, r#"<div id="s"><div style="height:300px"></div></div>"#, r#"(function(){var s=document.getElementById('s');s.scrollTop=-50;return s.scrollTop})()"#), "0");
+    }
+
+    /// `window.scrollTo(0, 99999)` on a 1000px page in a 200px viewport clamps scrollY to 800. Chromium 158: `800`.
+    #[test]
+    fn audit_layout_window_scroll_to_clamps() {
+        assert_eq!(audit_layout_probe(r#""#, r#"<div style="height:1000px"></div>"#, r#"(function(){window.scrollTo(0,99999);return Math.round(scrollY)})()"#), "800");
+    }
+
+    /// `document.scrollingElement` is the html element in standards mode. Chromium 158: `HTML`.
+    #[test]
+    fn audit_layout_scrolling_element_is_html() {
+        assert_eq!(audit_layout_probe(r#""#, r#""#, r#"document.scrollingElement.nodeName"#), "HTML");
+    }
+
+    /// `window.scrollTo(0, 120)` reads back from `document.documentElement.scrollTop`. Chromium 158: `120`.
+    #[test]
+    fn audit_layout_window_scroll_moves_html_scroll_top() {
+        assert_eq!(audit_layout_probe(r#""#, r#"<div style="height:1000px"></div>"#, r#"(function(){window.scrollTo(0,120);return document.documentElement.scrollTop})()"#), "120");
+    }
+
+    /// `contain: size` with no explicit size lays out as empty: 0 tall despite a 50px child. Chromium 158: `0,0,400,0`.
+    #[test]
+    fn audit_layout_contain_size_zero() {
+        assert_eq!(audit_layout_rects(r#"#c { contain: size }"#, r#"<div id="c"><div style="height:50px"></div></div>"#, "c"), "0,0,400,0");
+    }
+
+    /// KNOWN DEFECT: `contain: layout` makes the containing block of an absolute child: it sits at the box's y 50. Chromium 158:
+    /// `0,50,10,10`. Today: `0,0,10,10`. Cause: the `contain` arm knows size / inline-size / strict / content / paint only
+    /// (unaos/libs/web/layout_core/src/css.rs:959-970); `layout` containment makes no containing block. Owed
+    /// AETHER-CSS-CONTAIN-LAYOUT.
+    #[test]
+    fn audit_layout_contain_layout_abs_cb_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#c { contain: layout; margin-top: 50px; height: 20px } #a { position: absolute; top: 0; left: 0; width: 10px; height: 10px }"#, r#"<div id="c"><div id="a"></div></div>"#, "a"), "0,0,10,10", "today (Chromium 158: 0,50,10,10)");
+    }
+
+    /// `contain: paint` clips a child overflowing a 40px box (white at 10, 60; green inside at 10, 20). Chromium 158: `0,255,0
+    /// 255,255,255`.
+    #[test]
+    fn audit_layout_contain_paint_clips() {
+        let e = audit_css_engine(r#"#c { contain: paint; height: 40px; width: 100px } #k { height: 100px; background: rgb(0, 255, 0) }"#, r#"<div id="c"><div id="k"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 10, 20), (0, 255, 0), "(10, 20)");
+        assert_eq!(imgalt_px(&e, 10, 60), (255, 255, 255), "(10, 60)");
+    }
+
+    /// `content-visibility: auto` on an on-screen block keeps its 40px content height. Chromium 158: `0,0,400,40 0,40,400,10`.
+    #[test]
+    fn audit_layout_content_visibility_auto_onscreen() {
+        assert_eq!(audit_layout_rects(r#"#c { content-visibility: auto }"#, r#"<div id="c"><div style="height:40px"></div></div><div id="n" style="height:10px"></div>"#, "c n"), "0,0,400,40 0,40,400,10");
+    }
+
+    // -- TABLES --
+
+    /// An auto table sizes columns from content: 50 and 150 boxes (+1px padding, 2px spacing) give cells of 52 and 152. Chromium
+    /// 158: `2,2,52,12 56,2,152,12`.
+    #[test]
+    fn audit_layout_table_auto_widths_from_content() {
+        assert_eq!(audit_layout_rects(r#"td { padding: 1px }"#, r#"<table><tr><td id="a"><div style="width:50px;height:10px"></div></td><td id="b"><div style="width:150px;height:10px"></div></td></tr></table>"#, "a b"), "2,2,52,12 56,2,152,12");
+    }
+
+    /// A `width: 300px` table with content of 50 and 150 widens both columns in proportion. Chromium 158: `0,0,75,10
+    /// 75,0,225,10`.
+    #[test]
+    fn audit_layout_table_auto_extra_distributed() {
+        assert_eq!(audit_layout_rects(r#"table { width: 300px; border-spacing: 0 } td { padding: 0 }"#, r#"<table><tr><td id="a"><div style="width:50px;height:10px"></div></td><td id="b"><div style="width:150px;height:10px"></div></td></tr></table>"#, "a b"), "0,0,75,10 75,0,225,10");
+    }
+
+    /// KNOWN DEFECT: A 400px table with a 25% cell, a 100px cell and an auto cell. Chromium 158: `0,0,100,10 100,0,100,10
+    /// 200,0,200,10`. Today: `0,0,200,10 200,0,200,10 400,0,0,10`. Cause: the auto layout splits the room in proportion to each
+    /// column's pass-one max-content width (unaos/libs/web/layout_core/src/table.rs:226-240); a cell's specified px or % width is
+    /// no column constraint. Owed AETHER-TABLE-SPECIFIED-COLUMN-WIDTHS.
+    #[test]
+    fn audit_layout_table_pct_and_px_columns_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { width: 400px; border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><tr><td id="a" style="width:25%"></td><td id="b" style="width:100px"></td><td id="c"></td></tr></table>"#, "a b c"), "0,0,200,10 200,0,200,10 400,0,0,10", "today (Chromium 158: 0,0,100,10 100,0,100,10 200,0,200,10)");
+    }
+
+    /// `table-layout: fixed`: the first row's 100px cell sets the column; the second row's 250px is ignored. Chromium 158:
+    /// `0,0,100,10 100,0,200,10`.
+    #[test]
+    fn audit_layout_table_fixed_first_row_wins() {
+        assert_eq!(audit_layout_rects(r#"table { table-layout: fixed; width: 300px; border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><tr><td id="a" style="width:100px"></td><td id="b"></td></tr><tr><td style="width:250px"></td><td></td></tr></table>"#, "a b"), "0,0,100,10 100,0,200,10");
+    }
+
+    /// KNOWN DEFECT: A `width: 100%` table in 100px holding a 200px box grows to 200+. Chromium 158: `0,0,200,10`. Today:
+    /// `0,0,100,10`. Cause: the min-content floor (`target.max(total_min + gaps)`,
+    /// unaos/libs/web/layout_core/src/table.rs:233-235) does not see the cell's 200px block: the host's `min_content` answers
+    /// less for it; not traced further. Owed AETHER-TABLE-MIN-CONTENT-BLOCK.
+    #[test]
+    fn audit_layout_table_100pct_narrow_overflows_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#w { width: 100px } table { width: 100%; border-spacing: 0 } td { padding: 0 }"#, r#"<div id="w"><table id="t"><tr><td><div style="width:200px;height:10px"></div></td></tr></table></div>"#, "t"), "0,0,100,10", "today (Chromium 158: 0,0,200,10)");
+    }
+
+    /// `border-spacing: 10px` around 50px cells: the second cell at x 70. Chromium 158: `10,10,50,20 70,10,50,20 0,0,130,40`.
+    #[test]
+    fn audit_layout_table_border_spacing() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 10px } td { padding: 0; width: 50px; height: 20px }"#, r#"<table id="t"><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b t"), "10,10,50,20 70,10,50,20 0,0,130,40");
+    }
+
+    /// A caption sits above the rows by default. Chromium 158: `0,0,100,30 0,30,100,20`.
+    #[test]
+    fn audit_layout_table_caption_top() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 20px; width: 100px } caption { height: 30px }"#, r#"<table><caption id="c">c</caption><tr><td id="a"></td></tr></table>"#, "c a"), "0,0,100,30 0,30,100,20");
+    }
+
+    /// `caption-side: bottom` puts the caption under the rows. Chromium 158: `0,20,100,30 0,0,100,20`.
+    #[test]
+    fn audit_layout_table_caption_bottom() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 20px; width: 100px } caption { height: 30px; caption-side: bottom }"#, r#"<table><caption id="c">c</caption><tr><td id="a"></td></tr></table>"#, "c a"), "0,20,100,30 0,0,100,20");
+    }
+
+    /// KNOWN DEFECT: The `display: table-cell; vertical-align: middle` idiom centres a 20px box in a 100px table (y 40). Chromium
+    /// 158: `0,0,200,100 0,40,200,20`. Today: `0,0,200,20 0,0,200,20`. Cause: the table pass runs on `<table>` elements only
+    /// (`tables`, unaos/libs/web/layout_core/src/table.rs:39, keyed on the tag); `display: table` / `table-cell` on divs map to
+    /// plain block boxes (unaos/libs/web/layout_core/src/css.rs:3081-3086), so the cell does not fill the table's height and
+    /// `vertical-align` does nothing. Owed AETHER-CSS-DISPLAY-TABLE-DIVS.
+    #[test]
+    fn audit_layout_display_table_cell_centring_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#t { display: table; height: 100px; width: 200px } #c { display: table-cell; vertical-align: middle } #x { height: 20px }"#, r#"<div id="t"><div id="c"><div id="x"></div></div></div>"#, "c x"), "0,0,200,20 0,0,200,20", "today (Chromium 158: 0,0,200,100 0,40,200,20)");
+    }
+
+    /// KNOWN DEFECT: A 20px box in a `vertical-align: middle` 100px cell sits at y 40. Chromium 158: `0,40,50,20`. Today:
+    /// `0,0,50,20`. Cause: nothing maps a cell's `vertical-align` (the UA's `middle` or an author's) to the cell's content
+    /// placement in the table pass (unaos/libs/web/layout_core/src/table.rs `layout_table` sizes cells only); the content stays
+    /// at the cell's top. Owed AETHER-TABLE-CELL-VERTICAL-ALIGN.
+    #[test]
+    fn audit_layout_td_vertical_align_middle_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 100px; vertical-align: middle } #x { height: 20px; width: 50px }"#, r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,0,50,20", "today (Chromium 158: 0,40,50,20)");
+    }
+
+    /// KNOWN DEFECT: A table cell centres its content by default (`vertical-align: middle` from the UA sheet). Chromium 158:
+    /// `0,40,50,20`. Today: `0,0,50,20`. Cause: nothing maps a cell's `vertical-align` (the UA's `middle` or an author's) to the
+    /// cell's content placement in the table pass (unaos/libs/web/layout_core/src/table.rs `layout_table` sizes cells only); the
+    /// content stays at the cell's top. Owed AETHER-TABLE-CELL-VERTICAL-ALIGN.
+    #[test]
+    fn audit_layout_td_vertical_align_default_middle_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 100px } #x { height: 20px; width: 50px }"#, r#"<table><tr><td><div id="x"></div></td></tr></table>"#, "x"), "0,0,50,20", "today (Chromium 158: 0,40,50,20)");
+    }
+
+    /// KNOWN DEFECT: `<col style="width:120px">` sets the first column (an auto table). Chromium 158: `0,0,120,10 120,0,60,10`.
+    /// Today: `0,0,0,10 0,0,0,10`. Cause: the grid builder reads only the `td` / `th` children of rows
+    /// (unaos/libs/web/layout_core/src/table.rs:154); `<col>` widths are never read. Owed AETHER-TABLE-COLGROUP.
+    #[test]
+    fn audit_layout_table_colgroup_widths_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; height: 10px }"#, r#"<table><colgroup><col style="width:120px"><col style="width:60px"></colgroup><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b"), "0,0,0,10 0,0,0,10", "today (Chromium 158: 0,0,120,10 120,0,60,10)");
+    }
+
+    /// A 300px table in a 200px `overflow-x: auto` wrapper keeps its width; the wrapper stays 200 wide. Chromium 158: `200,300`.
+    #[test]
+    fn audit_layout_table_in_overflow_x_wrapper() {
+        assert_eq!(audit_layout_probe(r#"#w { width: 200px; overflow-x: auto } table { border-spacing: 0 } td { padding: 0 }"#, r#"<div id="w"><table id="t"><tr><td><div style="width:300px;height:10px"></div></td></tr></table></div>"#, r#"Math.round(document.getElementById('w').getBoundingClientRect().width) + ',' + Math.round(document.getElementById('t').getBoundingClientRect().width)"#), "200,300");
+    }
+
+    /// KNOWN DEFECT: A row is as tall as its tallest cell (60), the next row starts at 60. Chromium 158: `0,0,50,60 0,60,50,10`.
+    /// Today: `0,0,50,20 0,60,50,10`. Cause: cells get `align_self: STRETCH` (unaos/libs/web/layout_core/src/table.rs:357), but
+    /// flex stretch skips a definite cross size, so a `height: 20px` cell stays 20 in its 60px row. Owed
+    /// AETHER-TABLE-CELL-ROW-HEIGHT.
+    #[test]
+    fn audit_layout_table_row_height_tallest_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { border-spacing: 0 } td { padding: 0; width: 50px }"#, r#"<table><tr><td id="a" style="height:20px"></td><td style="height:60px"></td></tr><tr><td id="b" style="height:10px"></td><td></td></tr></table>"#, "a b"), "0,0,50,20 0,60,50,10", "today (Chromium 158: 0,0,50,60 0,60,50,10)");
+    }
+
+    // -- MULTI-COLUMN AND WRITING --
+
+    /// `column-count: 2; column-gap: 20px; column-rule: 4px solid red` in 400 over eight 10px blocks paints the rule centred in
+    /// the gap (red at 200, 10; white at 190, 10). Chromium 158: `255,0,0 255,255,255`.
+    #[test]
+    fn audit_layout_multicol_rule_paint() {
+        let e = audit_css_engine(r#"#m { column-count: 2; column-gap: 20px; column-rule: 4px solid rgb(255, 0, 0); height: 50px }"#, r#"<div id="m"><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 200, 10), (255, 0, 0), "(200, 10)");
+        assert_eq!(imgalt_px(&e, 190, 10), (255, 255, 255), "(190, 10)");
+    }
+
+    /// `column-span: all` on a green heading in a 2-column box spans the full width (green at 390, 5). Chromium 158: `0,255,0
+    /// 0,255,0`.
+    #[test]
+    fn audit_layout_multicol_span_all_paint() {
+        let e = audit_css_engine(r#"#m { column-count: 2; column-gap: 20px } #h { column-span: all; height: 10px; background: rgb(0, 255, 0) }"#, r#"<div id="m"><div id="h"></div><div style="height:40px"></div></div>"#);
+        assert_eq!(imgalt_px(&e, 390, 5), (0, 255, 0), "(390, 5)");
+        assert_eq!(imgalt_px(&e, 10, 5), (0, 255, 0), "(10, 5)");
+    }
+
+    /// KNOWN DEFECT: `direction: rtl` on a flex row places the first 50px item at the right (350). Chromium 158: `350,0,50,10
+    /// 300,0,50,10 250,0,50,10`. Today: `0,0,50,10 50,0,50,10 100,0,50,10`. Cause: `direction` only sets `PaintStyle::rtl`
+    /// (unaos/libs/web/layout_core/src/css.rs:1317-1321); the flex rows, grid tracks and table rows are laid by taffy, which has
+    /// no inline direction, so nothing flips. Owed AETHER-LAYOUT-RTL-FLIP.
+    #[test]
+    fn audit_layout_rtl_flex_order_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#f { display: flex; direction: rtl } #f > div { width: 50px; height: 10px }"#, r#"<div id="f"><div id="a"></div><div id="b"></div><div id="c"></div></div>"#, "a b c"), "0,0,50,10 50,0,50,10 100,0,50,10", "today (Chromium 158: 350,0,50,10 300,0,50,10 250,0,50,10)");
+    }
+
+    /// KNOWN DEFECT: `direction: rtl` on a 100 / 100 grid places a at x 300. Chromium 158: `300,0,100,20 200,0,100,20`. Today:
+    /// `0,0,100,20 100,0,100,20`. Cause: `direction` only sets `PaintStyle::rtl`
+    /// (unaos/libs/web/layout_core/src/css.rs:1317-1321); the flex rows, grid tracks and table rows are laid by taffy, which has
+    /// no inline direction, so nothing flips. Owed AETHER-LAYOUT-RTL-FLIP.
+    #[test]
+    fn audit_layout_rtl_grid_columns_known_defect() {
+        assert_eq!(audit_layout_rects(r#"#g { display: grid; direction: rtl; grid-template-columns: 100px 100px } #g div { height: 20px }"#, r#"<div id="g"><div id="a"></div><div id="b"></div></div>"#, "a b"), "0,0,100,20 100,0,100,20", "today (Chromium 158: 300,0,100,20 200,0,100,20)");
+    }
+
+    /// KNOWN DEFECT: `direction: rtl` on a table places the first cell on the right. Chromium 158: `100,0,100,10 0,0,100,10`.
+    /// Today: `0,0,100,10 100,0,100,10`. Cause: `direction` only sets `PaintStyle::rtl`
+    /// (unaos/libs/web/layout_core/src/css.rs:1317-1321); the flex rows, grid tracks and table rows are laid by taffy, which has
+    /// no inline direction, so nothing flips. Owed AETHER-LAYOUT-RTL-FLIP.
+    #[test]
+    fn audit_layout_rtl_table_columns_known_defect() {
+        assert_eq!(audit_layout_rects(r#"table { direction: rtl; border-spacing: 0; width: 200px } td { padding: 0; width: 100px; height: 10px }"#, r#"<table><tr><td id="a"></td><td id="b"></td></tr></table>"#, "a b"), "0,0,100,10 100,0,100,10", "today (Chromium 158: 100,0,100,10 0,0,100,10)");
+    }
+
+    /// `direction: rtl` with the default `text-align: start` puts a 50px inline-block at the right (350). Chromium 158:
+    /// `350,0,50,10`.
+    #[test]
+    fn audit_layout_rtl_text_align_start() {
+        assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #ib { display: inline-block; width: 50px; height: 10px; vertical-align: top }"#, r#"<div id="d"><div id="ib"></div></div>"#, "ib"), "350,0,50,10");
+    }
+
+    /// An rtl 100px block with no margins sits at the right edge (over-constrained margins resolve the left one). Chromium 158:
+    /// `300,0,100,10`.
+    #[test]
+    fn audit_layout_rtl_block_width_auto_margin() {
+        assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #a { width: 100px; height: 10px }"#, r#"<div id="d"><div id="a"></div></div>"#, "a"), "300,0,100,10");
+    }
+
+    /// `margin-inline-start: 20px` on a 100px rtl block is a right margin: x 280. Chromium 158: `280,0,100,10`.
+    #[test]
+    fn audit_layout_rtl_margin_inline_start() {
+        assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #a { width: 100px; height: 10px; margin-inline-start: 20px }"#, r#"<div id="d"><div id="a"></div></div>"#, "a"), "280,0,100,10");
+    }
+
+    /// `inset-inline-start: 10px` on an absolute 50px box in an rtl parent is `right: 10px`: x 340. Chromium 158: `340,0,50,10`.
+    #[test]
+    fn audit_layout_rtl_inset_inline_start() {
+        assert_eq!(audit_layout_rects(r#"#p { direction: rtl; position: relative; height: 50px } #a { position: absolute; inset-inline-start: 10px; top: 0; width: 50px; height: 10px }"#, r#"<div id="p"><div id="a"></div></div>"#, "a"), "340,0,50,10");
+    }
+
+    /// `border-inline-end: 10px solid` under rtl is a left border: the child starts at x 10. Chromium 158: `10,0,390,10`.
+    #[test]
+    fn audit_layout_rtl_border_inline_end() {
+        assert_eq!(audit_layout_rects(r#"#p { direction: rtl; border-inline-end: 10px solid rgb(0, 0, 0) } #c { height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "c"), "10,0,390,10");
+    }
+
+    /// `padding-inline: 10px 30px` under rtl: start (right) 10, end (left) 30: the child spans 30..390. Chromium 158:
+    /// `30,0,360,10`.
+    #[test]
+    fn audit_layout_rtl_padding_inline() {
+        assert_eq!(audit_layout_rects(r#"#p { direction: rtl; padding-inline: 10px 30px } #c { height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "c"), "30,0,360,10");
+    }
+
+    /// `padding-block: 10px 20px` puts the child at y 10 and the box 40 tall. Chromium 158: `0,0,400,40 0,10,400,10`.
+    #[test]
+    fn audit_layout_padding_block_logical() {
+        assert_eq!(audit_layout_rects(r#"#p { padding-block: 10px 20px } #c { height: 10px }"#, r#"<div id="p"><div id="c"></div></div>"#, "p c"), "0,0,400,40 0,10,400,10");
+    }
+
+    /// `float: inline-start` under rtl floats right: x 350. Chromium 158: `350,0,50,10`.
+    #[test]
+    fn audit_layout_rtl_float_inline_start() {
+        assert_eq!(audit_layout_rects(r#"#d { direction: rtl } #f { float: inline-start; width: 50px; height: 10px }"#, r#"<div id="d"><div id="f"></div></div>"#, "f"), "350,0,50,10");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
