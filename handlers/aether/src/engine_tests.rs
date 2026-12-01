@@ -27083,6 +27083,1693 @@ hello!</pre>
         let mut e = audit_js_page("", r#"<input id="a"><input id="b" disabled>"#, "");
         assert_eq!(audit_js_probe(&mut e, "document.getElementById('a').matches(':enabled') + ',' + document.getElementById('b').matches(':enabled')"), "true,false");
     }
+
+    // ---- AETHERAUDITTEXTPATTERNS (LEDGER SR1273): everyday text / typography / inline-layout patterns probed against Chromium's answers (named tail block) ----
+    //
+    // Fonts the ranges assume (the host's Chromium-Linux generic table, text_host `LINUX_GENERICS`): sans-serif = Arial ->
+    // Liberation Sans (16px: space 4.45, `a` 8.9, `0` 8.9, x-height 8.3, ascent 14.5, normal line height about 18),
+    // serif = Liberation Serif, monospace -> DejaVu Sans Mono (0.602em), system-ui -> fontconfig `sans` (Inter here).
+
+    /// AETHERAUDITTEXTPATTERNS (SR1273): `#id`'s getBoundingClientRect (l, t, w, h) on a fresh `audit_css_engine` page.
+    fn audit_text_rect(css: &str, body: &str, id: &str) -> (f64, f64, f64, f64) {
+        let mut e = audit_css_engine(css, body);
+        imgalt_rect(&mut e, id)
+    }
+
+    /// AETHERAUDITTEXTPATTERNS (SR1273): the leftmost and rightmost columns of `x0..x1` holding dark ink in rows `y0..y1`.
+    fn audit_text_ink_x(e: &crate::AetherEngine, x0: usize, x1: usize, y0: usize, y1: usize) -> Option<(usize, usize)> {
+        let cols: Vec<usize> = (x0..x1).filter(|&x| imgalt_ink(e, x, x + 1, y0, y1) > 0).collect();
+        Some((*cols.first()?, *cols.last()?))
+    }
+
+    // (1) white-space: normal
+
+    /// (1) `white-space: normal` collapses a run of spaces: "a     b" is as wide as "a b".
+    #[test]
+    fn audit_text_ws_normal_collapses_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5 && b > 10.0, "browser: equal widths ({a} vs {b})");
+    }
+
+    /// (1) a source newline under `normal` is a space: "a\nb" stays on one 20px line.
+    #[test]
+    fn audit_text_ws_normal_newline_is_space() {
+        let r = audit_text_rect("", "<div id=\"d\" style=\"line-height:20px\">a\nb</div>", "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    /// (1) a long sentence wraps in a 100px box under `normal` (several 20px lines).
+    #[test]
+    fn audit_text_ws_normal_wraps() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: three or more lines ({})", r.3);
+    }
+
+    // (2) nowrap
+
+    /// (2) `white-space: nowrap` keeps the sentence on one line in a 100px box.
+    #[test]
+    fn audit_text_ws_nowrap_one_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;white-space:nowrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    /// (2) KNOWN DEFECT: `scrollWidth` of a 100px nowrap box holding a ~300px line. Browser: about 300. Today: 100.
+    /// Cause: handlers/aether/src/js/cssom.rs:1351 answers `scrollWidth` as the border box minus borders (`w - bl -
+    /// br`), never the overflow extent. Owed AETHER-CSSOM-SCROLL-WIDTH-OVERFLOW.
+    #[test]
+    fn audit_text_ws_nowrap_scroll_width_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="width:100px;overflow:hidden;white-space:nowrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#);
+        let sw = js_num(&mut e, "document.getElementById('d').scrollWidth");
+        assert_eq!(sw.round(), 100.0, "today: the client width (browser: about 300)");
+    }
+
+    // (3) pre
+
+    /// (3) `white-space: pre` keeps the four extra spaces: 4 x 4.45 = 17.8px wider than "a b" (Liberation Sans).
+    #[test]
+    fn audit_text_ws_pre_keeps_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space:pre">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let d = imgalt_rect(&mut e, "a").2 - imgalt_rect(&mut e, "b").2;
+        assert!((16.0..19.6).contains(&d), "browser: 17.8 wider ({d})");
+    }
+
+    /// (3) a newline under `pre` breaks the line: two 20px lines.
+    #[test]
+    fn audit_text_ws_pre_newline_breaks() {
+        let r = audit_text_rect("", "<div id=\"d\" style=\"white-space:pre;line-height:20px\">a\nb</div>", "d");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    // (4) pre-wrap
+
+    /// (4) `pre-wrap` wraps a long sentence in a 100px box.
+    #[test]
+    fn audit_text_ws_pre_wrap_wraps() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;white-space:pre-wrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: several lines ({})", r.3);
+    }
+
+    /// (4) `pre-wrap` keeps the spaces (17.8 wider than "a b").
+    #[test]
+    fn audit_text_ws_pre_wrap_keeps_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space:pre-wrap">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let d = imgalt_rect(&mut e, "a").2 - imgalt_rect(&mut e, "b").2;
+        assert!((16.0..19.6).contains(&d), "browser: 17.8 wider ({d})");
+    }
+
+    // (5) pre-line
+
+    /// (5) `pre-line` keeps a newline: "a     b\nc" is two lines.
+    #[test]
+    fn audit_text_ws_pre_line_keeps_newline() {
+        let r = audit_text_rect("", "<div id=\"d\" style=\"white-space:pre-line;line-height:20px\">a     b\nc</div>", "d");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    /// (5) `pre-line` collapses spaces: "a     b" as wide as "a b".
+    #[test]
+    fn audit_text_ws_pre_line_collapses_spaces() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space:pre-line">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    // (6) break-spaces / (7) trailing-space hang
+
+    /// (6) `break-spaces`: 30 trailing spaces after "ab" in a 60px box wrap onto further lines (Chrome: 3 or more lines).
+    #[test]
+    fn audit_text_ws_break_spaces_wraps_spaces() {
+        let body = format!("<div id=\"d\" style=\"width:60px;white-space:break-spaces;line-height:20px\">ab{}</div>", " ".repeat(30));
+        let r = audit_text_rect("", &body, "d");
+        assert!(r.3 >= 40.0, "browser: the spaces wrap ({})", r.3);
+    }
+
+    /// (7) KNOWN DEFECT: `pre-wrap` with 30 trailing spaces after "ab" in 60px. Browser: one line (preserved trailing
+    /// spaces hang, css-text-3 §4.1.3). Today: 60 (three lines). Cause: handlers/aether/src/fonts/lines.rs:150-158
+    /// places every space run through `place_word` as content, so trailing spaces wrap like `break-spaces`. Owed
+    /// AETHER-TEXT-PRE-WRAP-HANG.
+    #[test]
+    fn audit_text_ws_pre_wrap_trailing_spaces_hang_known_defect() {
+        let body = format!("<div id=\"d\" style=\"width:60px;white-space:pre-wrap;line-height:20px\">ab{}</div>", " ".repeat(30));
+        let r = audit_text_rect("", &body, "d");
+        assert_eq!(r.3.round(), 60.0, "today: the spaces wrap (browser: 20)");
+    }
+
+    // (8) tabs and tab-size
+
+    /// (8) a tab at the line start under `pre` advances to 8 spaces: "\tb" as wide as "        b".
+    #[test]
+    fn audit_text_tab_default_eight_spaces() {
+        let mut e = audit_css_engine("", "<div><span id=\"a\" style=\"white-space:pre\">\tb</span></div><div><span id=\"b\" style=\"white-space:pre\">        b</span></div>");
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.6, "browser: equal, 44.5 ({a} vs {b})");
+    }
+
+    /// (8) KNOWN DEFECT: `tab-size: 2` on "\tb". Browser: 26.7 wide. Today: 44.5 (the 8-space stop). Cause:
+    /// handlers/aether/src/fonts/lines.rs:139 expands a tab to fixed 8-column stops and layout_core has no `tab-size`
+    /// arm (only js/cssom.rs / js/typed_om.rs name it). Owed AETHER-TEXT-TAB-SIZE.
+    #[test]
+    fn audit_text_tab_size_two_known_defect() {
+        let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:2\">\tb</span>", "a");
+        assert!((r.2 - 44.5).abs() < 1.0, "today: 8 spaces + b ({}; browser: 26.7)", r.2);
+    }
+
+    /// (8) KNOWN DEFECT: `tab-size: 0` on "\tb". Browser: 8.9 wide. Today: 44.5 (the 8-space stop). Cause:
+    /// handlers/aether/src/fonts/lines.rs:139 expands a tab to fixed 8-column stops and layout_core has no `tab-size`
+    /// arm (only js/cssom.rs / js/typed_om.rs name it). Owed AETHER-TEXT-TAB-SIZE.
+    #[test]
+    fn audit_text_tab_size_zero_known_defect() {
+        let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:0\">\tb</span>", "a");
+        assert!((r.2 - 44.5).abs() < 1.0, "today: 8 spaces + b ({}; browser: 8.9)", r.2);
+    }
+
+    // (9) overflow-wrap
+
+    /// (9) by default a 178px word in a 50px box is not broken: one line (it overflows).
+    #[test]
+    fn audit_text_overflow_wrap_default_overflows() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one overflowing line");
+    }
+
+    /// (9) `overflow-wrap: break-word` breaks the word inside the box: 4 lines (178 / 50).
+    #[test]
+    fn audit_text_overflow_wrap_break_word() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;overflow-wrap:break-word">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: four lines ({})", r.3);
+    }
+
+    /// (9) `overflow-wrap: anywhere` breaks the word too.
+    #[test]
+    fn audit_text_overflow_wrap_anywhere() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;overflow-wrap:anywhere">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: four lines ({})", r.3);
+    }
+
+    /// (9) KNOWN DEFECT: a float with `overflow-wrap: anywhere` in a zero-width box. Browser: one glyph wide
+    /// (anywhere's opportunities count toward min-content). Today: 89 (the whole word). Cause:
+    /// unaos/libs/web/layout_core/src/tree.rs:1587 `min_content_width` measures the run at width 0 through
+    /// `measure_text_run`, which never takes anywhere's opportunities (not traced further). Owed AETHER-OVERFLOW-WRAP-
+    /// ANYWHERE-MIN.
+    #[test]
+    fn audit_text_overflow_wrap_anywhere_min_content_known_defect() {
+        let r = audit_text_rect("", r#"<div style="width:0"><div id="f" style="float:left;overflow-wrap:anywhere">aaaaaaaaaa</div></div>"#, "f");
+        assert!(r.2 > 80.0, "today: the whole word ({}; browser: under 12)", r.2);
+    }
+
+    /// (9) `break-word` does not shrink the min-content: the float keeps the whole word (89px).
+    #[test]
+    fn audit_text_overflow_wrap_break_word_min_content_keeps_word() {
+        let r = audit_text_rect("", r#"<div style="width:0"><div id="f" style="float:left;overflow-wrap:break-word">aaaaaaaaaa</div></div>"#, "f");
+        assert!(r.2 > 80.0, "browser: the whole word, 89 ({})", r.2);
+    }
+
+    // (10) word-break
+
+    /// (10) KNOWN DEFECT: "aaaa <span>bbbbbbbbbbbbbbbbbbbb</span>" in 100px. Browser: the long word moves to line 2
+    /// (top about 20). Today: it stays on line 1 (top 1) and overflows. Cause: a text run that follows an item ending
+    /// in a collapsible space starts `glued` (handlers/aether/src/fonts/lines.rs:115, `glued: prior && !mode.lead`), so
+    /// there is no break opportunity before it. Owed AETHER-LINE-BREAK-AFTER-ITEM-SPACE.
+    #[test]
+    fn audit_text_word_break_normal_moves_word_known_defect() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px">aaaa <span id="w">bbbbbbbbbbbbbbbbbbbb</span></div>"#, "w");
+        assert!(r.1 < 5.0, "today: on line 1 ({}; browser: about 20)", r.1);
+    }
+
+    /// (10) `word-break: break-all` fills line 1: the long word starts after "aaaa " on line 1.
+    #[test]
+    fn audit_text_word_break_break_all_fills_line() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px;word-break:break-all">aaaa <span id="w">bbbbbbbbbbbbbbbbbbbb</span></div>"#, "w");
+        assert!(r.1 < 5.0, "browser: starts on line 1 ({})", r.1);
+    }
+
+    /// (10) `word-break: keep-all` keeps a CJK run together: one line in a 50px box.
+    #[test]
+    fn audit_text_word_break_keep_all_cjk() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;word-break:keep-all">中文中文中文中文</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    /// (10) the legacy `word-break: break-word` breaks a long word like `overflow-wrap: anywhere`.
+    #[test]
+    fn audit_text_word_break_break_word_legacy() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;word-break:break-word">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: four lines ({})", r.3);
+    }
+
+    // (11) long URL
+
+    /// (11) a long URL overflows a 100px box by default (its unbreakable tail is ~380px).
+    #[test]
+    fn audit_text_long_url_overflows() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px"><span id="u">https://example.com/averyveryverylongpathsegmentwithoutanybreaks</span></div>"#, "u");
+        assert!(r.2 > 100.0, "browser: wider than the box ({})", r.2);
+    }
+
+    /// (11) with `overflow-wrap: anywhere` every line of the URL fits the box.
+    #[test]
+    fn audit_text_long_url_breaks_anywhere() {
+        let r = audit_text_rect("", r#"<div style="width:100px;line-height:20px;overflow-wrap:anywhere"><span id="u">https://example.com/averyveryverylongpathsegmentwithoutanybreaks</span></div>"#, "u");
+        assert!(r.2 <= 100.5 && r.3 > 40.0, "browser: fits, several lines ({} x {})", r.2, r.3);
+    }
+
+    // (12) <wbr> / (13) soft hyphen / (14) hyphens
+
+    /// (12) KNOWN DEFECT: "aaaaaa<wbr>bbbbbb" in 60px. Browser: two lines. Today: one (20). Cause: `wbr` is an ordinary
+    /// empty inline (unaos/libs/web/layout_core/src/tree.rs:168) that adds no break opportunity, and the run after it
+    /// starts glued (handlers/aether/src/fonts/lines.rs:115). Owed AETHER-TEXT-WBR.
+    #[test]
+    fn audit_text_wbr_breaks_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:60px;line-height:20px">aaaaaa<wbr>bbbbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "today: one line (browser: 40)");
+    }
+
+    /// (13) an unbroken soft hyphen is invisible: "aaa&shy;bbb" as wide as "aaabbb".
+    #[test]
+    fn audit_text_shy_invisible_unbroken() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">aaa&shy;bbb</span></div><div><span id="b">aaabbb</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (13) KNOWN DEFECT: a line broken at a soft hyphen. Browser: a hyphen glyph ends line 1 (ink to x 55+). Today: no
+    /// hyphen (ink ends at 52, the last a). Cause: handlers/aether/src/fonts/lines.rs:182 `soft_pieces` breaks at
+    /// U+00AD (font_core's UAX #14 opportunities) but nothing inserts the hyphen into the broken line (not traced
+    /// further). Owed AETHER-TEXT-SOFT-HYPHEN.
+    #[test]
+    fn audit_text_shy_break_shows_hyphen_known_defect() {
+        let e = audit_css_engine("", r#"<div id="d" style="width:60px;line-height:20px">aaaaaa&shy;bbbbbb</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 120, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r <= 53), "today: no hyphen ({ink:?})");
+    }
+
+    /// (14) KNOWN DEFECT: `hyphens: none` over "aaaaaa&shy;bbbbbb" in 60px. Browser: one line (soft hyphens are no
+    /// opportunity). Today: two (40). Cause: layout_core has no `hyphens` arm (unaos/libs/web/layout_core/src/css.rs
+    /// `apply_declaration` :427), so handlers/aether/src/fonts/lines.rs:182 `soft_pieces` keeps the U+00AD opportunity
+    /// whatever the value. Owed AETHER-CSS-HYPHENS.
+    #[test]
+    fn audit_text_hyphens_none_no_break_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:60px;line-height:20px;hyphens:none">aaaaaa&shy;bbbbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 40.0, "today: breaks at the soft hyphen (browser: 20)");
+    }
+
+    /// (14) KNOWN DEFECT: `hyphens: auto`, `lang=en`, "a internationalization" in 80px. Browser: "a inter-" on line 1
+    /// (Chrome with its hyphenation dictionary; unsure whether every Linux build ships it). Today: "a" alone (ink ends
+    /// at 8). Cause: no `hyphens` arm in layout_core and no hyphenation dictionary
+    /// (unaos/libs/web/layout_core/src/css.rs `apply_declaration` :427). Owed AETHER-CSS-HYPHENS.
+    #[test]
+    fn audit_text_hyphens_auto_known_defect() {
+        let e = audit_css_engine("", r#"<div id="d" lang="en" style="width:80px;line-height:20px;hyphens:auto">a internationalization</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 200, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r < 20), "today: no hyphenation ({ink:?})");
+    }
+
+    // (15) nbsp / (16) CJK / (17) punctuation / line-break
+
+    /// (15) KNOWN DEFECT: "aaaa&nbsp;bbbb" in 40px. Browser: one line (U+00A0 is no break opportunity). Today: two
+    /// (40). Cause: handlers/aether/src/fonts/lines.rs:120 splits collapsible text with `split_whitespace`, whose
+    /// Unicode White_Space set includes U+00A0. Owed AETHER-TEXT-NBSP-BREAK.
+    #[test]
+    fn audit_text_nbsp_no_break_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:40px;line-height:20px">aaaa&nbsp;bbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 40.0, "today: breaks at the nbsp (browser: 20)");
+    }
+
+    /// (15) the same with an ordinary space breaks: two lines.
+    #[test]
+    fn audit_text_space_breaks() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:40px;line-height:20px">aaaa bbbb</div>"#, "d");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    /// (16) CJK ideographs break between characters: eight 16px ideographs in 50px take 3 or more lines.
+    #[test]
+    fn audit_text_cjk_breaks_between_ideographs() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px">中文中文中文中文</div>"#, "d");
+        assert!(r.3 >= 60.0, "browser: wraps ({})", r.3);
+    }
+
+    /// (17) no break before a closing period: "bb aaaa." in 60px ("bb aaaa" fits, the period would not) moves
+    /// "aaaa." whole to line 2, so line 1 holds only "bb" (ink ends before x 25). Span-free: a span here meets
+    /// `audit_text_word_break_normal_moves_word_known_defect`'s cause instead.
+    #[test]
+    fn audit_text_no_break_before_period() {
+        let e = audit_css_engine("", r#"<div style="width:60px;line-height:20px">bb aaaa.</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 120, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r < 25), "browser: the word and its period on line 2 ({ink:?})");
+    }
+
+    /// (17) KNOWN DEFECT: `line-break: anywhere` on a 178px word in 50px. Browser: four lines. Today: one (20). Cause:
+    /// layout_core has no `line-break` arm (unaos/libs/web/layout_core/src/css.rs `apply_declaration` :427; only
+    /// js/typed_om.rs names it). Owed AETHER-CSS-LINE-BREAK.
+    #[test]
+    fn audit_text_line_break_anywhere_known_defect() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px;line-break:anywhere">aaaaaaaaaaaaaaaaaaaa</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "today: one line (browser: 80)");
+    }
+
+    // (18) text-align
+
+    /// (18) the initial alignment is left: ink starts at x < 3.
+    #[test]
+    fn audit_text_align_left() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "browser: at the left ({ink:?})");
+    }
+
+    /// (18) `text-align: right`: ink ends at the right edge (>= 394).
+    #[test]
+    fn audit_text_align_right() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-align:right">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, r)| r >= 394 && l > 350), "browser: at the right ({ink:?})");
+    }
+
+    /// (18) `text-align: center`: the ink's middle is at x 200 +- 4.
+    #[test]
+    fn audit_text_align_center() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-align:center">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, r)| (196..=204).contains(&((l + r) / 2))), "browser: centred ({ink:?})");
+    }
+
+    // (19) justify / text-align-last
+
+    /// (19) `justify`: a non-last line fills the 200px width (ink to >= 195).
+    #[test]
+    fn audit_text_justify_fills_line() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align:justify">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 195), "browser: line 1 justified ({ink:?})");
+    }
+
+    /// (19) `justify` leaves the last line start-aligned (four words end near 156).
+    #[test]
+    fn audit_text_justify_last_line_start() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align:justify">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 20, 40);
+        assert!(ink.is_some_and(|(_, r)| r < 165), "browser: not justified ({ink:?})");
+    }
+
+    /// (19) `text-align-last: justify` justifies a single (last) line.
+    #[test]
+    fn audit_text_align_last_justify() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align:justify;text-align-last:justify">aa aa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 195), "browser: justified ({ink:?})");
+    }
+
+    /// (19) `text-align-last: center` centres the last line in 200px.
+    #[test]
+    fn audit_text_align_last_center() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-align-last:center">aa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(l, r)| (96..=104).contains(&((l + r) / 2))), "browser: centred ({ink:?})");
+    }
+
+    // (20) start / end with direction
+
+    /// (20) `direction: rtl` with the initial `start`: right-aligned.
+    #[test]
+    fn audit_text_align_start_rtl() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;direction:rtl">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (20) `text-align: end` in LTR is right.
+    #[test]
+    fn audit_text_align_end_ltr() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-align:end">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (20) `text-align: end` in RTL is left.
+    #[test]
+    fn audit_text_align_end_rtl() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;direction:rtl;text-align:end">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 6), "browser: at the left ({ink:?})");
+    }
+
+    // (21) text-indent
+
+    /// (21) KNOWN DEFECT: `text-indent: 40px`. Browser: line 1 ink from x 40. Today: from 1. Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the image-replacement hide (<=
+    /// -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    #[test]
+    fn audit_text_indent_first_line_known_defect() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-indent:40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "today: not indented ({ink:?})");
+    }
+
+    /// (21) the indent is the first line's only: line 2 starts at x < 3.
+    #[test]
+    fn audit_text_indent_not_second_line() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;text-indent:40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 260, 20, 40);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "browser: line 2 not indented ({ink:?})");
+    }
+
+    /// (21) KNOWN DEFECT: a hanging indent (`padding-left: 40px; text-indent: -40px`). Browser: line 1 at x < 3, line 2
+    /// at 40. Today: both at 41. Cause: unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the
+    /// image-replacement hide (<= -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    #[test]
+    fn audit_text_indent_hanging_known_defect() {
+        let e = audit_css_engine("", r#"<div style="width:200px;line-height:20px;padding-left:40px;text-indent:-40px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#);
+        let a = audit_text_ink_x(&e, 0, 300, 0, 20);
+        assert!(a.is_some_and(|(l, _)| (39..=43).contains(&l)), "today: line 1 at the padding edge ({a:?})");
+    }
+
+    /// (21) KNOWN DEFECT: `text-indent: 10%` of 400px. Browser: ink from 40. Today: from 1. Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:1150-1155 reads `text-indent` only as the image-replacement hide (<=
+    /// -999px sets `text_hidden`); no indent reaches the line. Owed AETHER-TEXT-INDENT.
+    #[test]
+    fn audit_text_indent_percent_known_defect() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px;text-indent:10%">abc</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "today: not indented ({ink:?})");
+    }
+
+    // (22) letter-spacing / (23) word-spacing
+
+    /// (22) `letter-spacing: 5px` adds 5px after each of four characters: +20 exactly.
+    #[test]
+    fn audit_text_letter_spacing_adds() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abcd</span></div><div><span id="b" style="letter-spacing:5px">abcd</span></div>"#);
+        let d = imgalt_rect(&mut e, "b").2 - imgalt_rect(&mut e, "a").2;
+        assert!((d - 20.0).abs() < 0.6, "browser: +20 ({d})");
+    }
+
+    /// (22) a negative `letter-spacing: -1px` narrows by 4.
+    #[test]
+    fn audit_text_letter_spacing_negative() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abcd</span></div><div><span id="b" style="letter-spacing:-1px">abcd</span></div>"#);
+        let d = imgalt_rect(&mut e, "b").2 - imgalt_rect(&mut e, "a").2;
+        assert!((d + 4.0).abs() < 0.6, "browser: -4 ({d})");
+    }
+
+    /// (23) `word-spacing: 10px` adds 10px per space: "a b c" +20.
+    #[test]
+    fn audit_text_word_spacing_adds() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">a b c</span></div><div><span id="b" style="word-spacing:10px">a b c</span></div>"#);
+        let d = imgalt_rect(&mut e, "b").2 - imgalt_rect(&mut e, "a").2;
+        assert!((d - 20.0).abs() < 0.6, "browser: +20 ({d})");
+    }
+
+    // (24) text-transform
+
+    /// (24) `text-transform: uppercase` leaves the DOM text alone: textContent "abc".
+    #[test]
+    fn audit_text_transform_dom_unchanged() {
+        let mut e = audit_css_engine("", r#"<span id="t" style="text-transform:uppercase">abc</span>"#);
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').textContent"), "abc");
+    }
+
+    /// (24) uppercase widens "abc" (ABC is about 33 vs 26).
+    #[test]
+    fn audit_text_transform_uppercase_widens() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abc</span></div><div><span id="b" style="text-transform:uppercase">abc</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(b > a + 4.0, "browser: wider ({a} vs {b})");
+    }
+
+    /// (24) `capitalize`: "hello world" as wide as "Hello World".
+    #[test]
+    fn audit_text_transform_capitalize() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="text-transform:capitalize">hello world</span></div><div><span id="b">Hello World</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (24) `lowercase`: "ABC" as wide as "abc".
+    #[test]
+    fn audit_text_transform_lowercase() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="text-transform:lowercase">ABC</span></div><div><span id="b">abc</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (24) the computed `text-transform` reads back "uppercase".
+    #[test]
+    fn audit_text_transform_computed() {
+        let mut e = audit_css_engine("#t { text-transform: uppercase }", r#"<span id="t">abc</span>"#);
+        assert_eq!(audit_css_cs(&mut e, "t", "text-transform"), "uppercase");
+    }
+
+    /// (24) KNOWN DEFECT: `innerText` of an uppercase-transformed "abc". Browser: "ABC" (the rendered text). Today:
+    /// "abc". Cause: handlers/aether/src/js/html.rs:498 `inner_text_of` walks the DOM text and never applies the
+    /// computed `text-transform` (not the hidden-text part, SR1263). Owed AETHER-INNERTEXT-TRANSFORM.
+    #[test]
+    fn audit_text_transform_inner_text_known_defect() {
+        let mut e = audit_css_engine("", r#"<span id="t" style="text-transform:uppercase">abc</span>"#);
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').innerText"), "abc", "today: untransformed (browser: ABC)");
+    }
+
+    // (25) small-caps
+
+    /// (25) `font-variant: small-caps` paints synthesized small capitals: narrower than "ABC", not the plain width.
+    #[test]
+    fn audit_text_small_caps_paints() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">abc</span></div><div><span id="b" style="font-variant:small-caps">abc</span></div><div><span id="c">ABC</span></div>"#);
+        let (a, b, c) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2, imgalt_rect(&mut e, "c").2);
+        assert!(b < c - 3.0 && (b - a).abs() > 0.5, "browser: small capitals ({a} / {b} / {c})");
+    }
+
+    // (26) text-decoration
+
+    /// (26) `underline` (red): every red row is in the lower half of the 20px text's box.
+    #[test]
+    fn audit_text_decoration_underline_band() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span>"#);
+        let h = imgalt_rect(&mut e, "u").3;
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.5), "browser: under the text ({rows:?}, h {h})");
+    }
+
+    /// (26) `line-through`: the red rows are in the middle band (0.3 .. 0.7 of the box).
+    #[test]
+    fn audit_text_decoration_line_through_band() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:line-through rgb(255,0,0)">mmmm</span>"#);
+        let h = imgalt_rect(&mut e, "u").3;
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.3 && (r as f64) < h * 0.7), "browser: through the middle ({rows:?}, h {h})");
+    }
+
+    /// (26) `overline`: the red rows are in the top 0.3 of the box.
+    #[test]
+    fn audit_text_decoration_overline_band() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:overline rgb(255,0,0)">mmmm</span>"#);
+        let h = imgalt_rect(&mut e, "u").3;
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "browser: over the text ({rows:?}, h {h})");
+    }
+
+    /// (26) the longhands `text-decoration-line` + `text-decoration-color: blue` paint a blue underline.
+    #[test]
+    fn audit_text_decoration_color_longhand() {
+        let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration-line:underline;text-decoration-color:rgb(0,0,255)">mmmm</span>"#);
+        let rows = deco_per_line_rows(&mut e, "u", |p| p.2 > 200 && p.0 < 80 && p.1 < 80).0;
+        assert!(!rows.is_empty(), "browser: a blue underline");
+    }
+
+    /// (26) `text-decoration-thickness: 4px` paints at least 4 rows and 2 more than the auto thickness.
+    #[test]
+    fn audit_text_decoration_thickness() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline rgb(255,0,0);text-decoration-thickness:4px">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        assert!(b >= 4 && b >= a + 2, "browser: thicker ({a} vs {b} rows)");
+    }
+
+    /// (26) `text-underline-offset: 8px` moves the underline down (its first row more than 2px below the auto one).
+    #[test]
+    fn audit_text_decoration_underline_offset() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline rgb(255,0,0);text-underline-offset:8px">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!a.is_empty() && !b.is_empty() && b[0] > a[0] + 2, "browser: lower ({a:?} vs {b:?})");
+    }
+
+    /// (26) a `wavy` underline spans more rows than a solid one (the wave's amplitude).
+    #[test]
+    fn audit_text_decoration_wavy() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline wavy rgb(255,0,0)">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0.len();
+        assert!(b > a, "browser: a wave ({a} vs {b} rows)");
+    }
+
+    /// (26) a `dotted` underline paints some, but fewer, red pixels than a solid one.
+    #[test]
+    fn audit_text_decoration_dotted() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline dotted rgb(255,0,0)">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        assert!(b > 0 && b < a, "browser: dots ({a} vs {b} px)");
+    }
+
+    /// (26) a `dashed` underline paints some, but fewer, red pixels than a solid one.
+    #[test]
+    fn audit_text_decoration_dashed() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-size:20px;text-decoration:underline rgb(255,0,0)">mmmm</span></div><div><span id="b" style="font-size:20px;text-decoration:underline dashed rgb(255,0,0)">mmmm</span></div>"#);
+        let a = deco_per_line_rows(&mut e, "a", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        let b = deco_per_line_rows(&mut e, "b", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        assert!(b > 0 && b < a, "browser: dashes ({a} vs {b} px)");
+    }
+
+    /// (26) an ancestor's underline propagates under an inline child's text.
+    #[test]
+    fn audit_text_decoration_propagates_inline() {
+        let mut e = audit_css_engine("", r#"<span style="font-size:20px;text-decoration:underline rgb(255,0,0)">aa <b id="c">mmmm</b></span>"#);
+        let rows = deco_per_line_rows(&mut e, "c", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
+        assert!(!rows.is_empty(), "browser: underlined");
+    }
+
+    /// (26) an ancestor's underline does not propagate into an inline-block child: no red under it.
+    #[test]
+    fn audit_text_decoration_not_into_inline_block() {
+        let mut e = audit_css_engine("", r#"<span style="font-size:20px;text-decoration:underline rgb(255,0,0)">aa <span id="c" style="display:inline-block">mmmm</span></span>"#);
+        let n = deco_per_line_rows(&mut e, "c", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).1;
+        assert_eq!(n, 0, "browser: no underline under the inline-block");
+    }
+
+    /// (26) `text-decoration: none` on a link removes the UA underline (no full-width blue row), which a plain link has.
+    #[test]
+    fn audit_text_decoration_none_on_link() {
+        fn underlined(e: &mut crate::AetherEngine, id: &str) -> bool {
+            let (l, t, w, h) = imgalt_rect(e, id);
+            let e: &crate::AetherEngine = e;
+            (t.max(0.0) as usize..((t + h) as usize + 8).min(199)).any(|y| {
+                (l.max(0.0) as usize..((l + w) as usize).min(399)).filter(|&x| { let p = imgalt_px(e, x, y); p.2 > 150 && p.0 < 100 && p.1 < 100 }).count() as f64 >= 0.8 * w
+            })
+        }
+        let mut e = audit_css_engine("", r##"<div><a id="a" href="#x" style="font-size:20px">mmmm</a></div><div><a id="b" href="#x" style="font-size:20px;text-decoration:none">mmmm</a></div>"##);
+        assert_eq!((underlined(&mut e, "a"), underlined(&mut e, "b")), (true, false), "browser: the plain link underlined, the none link not");
+    }
+
+    // (27) text-shadow
+
+    /// (27) `text-shadow: 6px 0 0 red` paints red ink 6px right of the glyph's ink (5..7).
+    #[test]
+    fn audit_text_shadow_offset() {
+        let mut e = audit_css_engine("", r#"<span id="s" style="font-size:40px;text-shadow:6px 0 0 rgb(255,0,0)">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "s");
+        let (x0, x1, y0, y1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399), t.max(0.0) as usize, ((t + h) as usize).min(199));
+        let first = |f: &dyn Fn((u8, u8, u8)) -> bool| (x0..x1).find(|&x| (y0..y1).any(|y| f(imgalt_px(&e, x, y))));
+        let (dark, red) = (first(&|p| p.0 < 128 && p.1 < 128 && p.2 < 128), first(&|p| p.0 > 200 && p.1 < 80 && p.2 < 80));
+        assert!(matches!((dark, red), (Some(d), Some(r)) if (5..=7).contains(&(r as i64 - d as i64))), "browser: shadow 6px right ({dark:?} / {red:?})");
+    }
+
+    // (28) line-height
+
+    /// (28) a unitless `line-height: 2` inherits as a factor: a 32px child's line is 64px.
+    #[test]
+    fn audit_text_line_height_unitless_inherits_factor() {
+        let r = audit_text_rect("", r#"<div style="line-height:2"><div id="c" style="font-size:32px">x</div></div>"#, "c");
+        assert_eq!(r.3.round(), 64.0, "browser: 64");
+    }
+
+    /// (28) a length `line-height: 30px` makes a 30px line.
+    #[test]
+    fn audit_text_line_height_length() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:30px">x</div>"#, "d");
+        assert_eq!(r.3.round(), 30.0, "browser: 30");
+    }
+
+    /// (28) a percentage inherits the computed px: 200% of 10px is 20px, kept by a 32px child.
+    #[test]
+    fn audit_text_line_height_percent_inherits_computed() {
+        let r = audit_text_rect("", r#"<div style="font-size:10px;line-height:200%"><div id="c" style="font-size:32px">x</div></div>"#, "c");
+        assert_eq!(r.3.round(), 20.0, "browser: 20");
+    }
+
+    /// (28) `line-height: normal` for 16px Liberation Sans is about 18px (17 .. 19.5).
+    #[test]
+    fn audit_text_line_height_normal() {
+        let r = audit_text_rect("", r#"<div id="d">x</div>"#, "d");
+        assert!((17.0..19.5).contains(&r.3), "browser: about 18 ({})", r.3);
+    }
+
+    /// (28) the computed `line-height: normal` reads back "normal".
+    #[test]
+    fn audit_text_line_height_normal_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "line-height"), "normal");
+    }
+
+    /// (28) the computed unitless `line-height: 2` at 16px reads back "32px".
+    #[test]
+    fn audit_text_line_height_unitless_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:2">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "line-height"), "32px");
+    }
+
+    // (29) half-leading / (30) tall inline
+
+    /// (29) half-leading: in a 40px line the capitals' ink is centred (its middle row 17 .. 23).
+    #[test]
+    fn audit_text_half_leading_centres() {
+        let e = audit_css_engine("", r#"<div style="line-height:40px">MMMM</div>"#);
+        let rows: Vec<usize> = (0..40).filter(|&y| imgalt_ink(&e, 0, 100, y, y + 1) > 0).collect();
+        let mid = rows.first().zip(rows.last()).map(|(a, b)| (a + b) / 2);
+        assert!(mid.is_some_and(|m| (17..=23).contains(&m)), "browser: centred ({rows:?})");
+    }
+
+    /// (30) a 32px span inside 16px text grows the line box (over 30px).
+    #[test]
+    fn audit_text_tall_span_grows_line() {
+        let r = audit_text_rect("", r#"<div id="d">aa <span style="font-size:32px">BB</span></div>"#, "d");
+        assert!(r.3 > 30.0, "browser: about 37 ({})", r.3);
+    }
+
+    /// (30) a 50px inline-block on the baseline grows a 20px line to 50 + the strut's descent (52 .. 57).
+    #[test]
+    fn audit_text_tall_inline_block_grows_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:20px">aa <span style="display:inline-block;width:10px;height:50px"></span></div>"#, "d");
+        assert!((52.0..57.0).contains(&r.3), "browser: about 54 ({})", r.3);
+    }
+
+    // (31) vertical-align
+
+    /// (31) two 10x10 inline-blocks in a 40px line: `#r` on the baseline, `#v` at `VALIGN`.
+    const AUDIT_TEXT_VALIGN: &str = r#"<div style="line-height:40px"><span id="r" style="display:inline-block;width:10px;height:10px"></span>x<span id="v" style="display:inline-block;width:10px;height:10px;vertical-align:VALIGN"></span></div>"#;
+
+    /// (31) `vertical-align: top` puts the box at the line box's top (0).
+    #[test]
+    fn audit_text_valign_top() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "top"));
+        let v = imgalt_rect(&mut e, "v").1;
+        assert!(v.abs() < 0.6, "browser: 0 ({v})");
+    }
+
+    /// (31) `vertical-align: bottom` puts the box's bottom at the line's bottom (top 30).
+    #[test]
+    fn audit_text_valign_bottom() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "bottom"));
+        let v = imgalt_rect(&mut e, "v").1;
+        assert!((v - 30.0).abs() < 0.6, "browser: 30 ({v})");
+    }
+
+    /// (31) `middle` centres the box on baseline + half the x-height: about 0.85 below the baseline box's top (-0.5 .. 2.5).
+    #[test]
+    fn audit_text_valign_middle() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "middle"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((-0.5..2.5).contains(&d), "browser: about +0.85 ({d})");
+    }
+
+    /// (31) `vertical-align: 10px` raises the box exactly 10px.
+    #[test]
+    fn audit_text_valign_length() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "10px"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((d + 10.0).abs() < 0.6, "browser: -10 ({d})");
+    }
+
+    /// (31) `vertical-align: -5px` lowers it exactly 5px.
+    #[test]
+    fn audit_text_valign_negative_length() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "-5px"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((d - 5.0).abs() < 0.6, "browser: +5 ({d})");
+    }
+
+    /// (31) `vertical-align: 50%` raises by half the 40px line-height: 20px.
+    #[test]
+    fn audit_text_valign_percent() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "50%"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((d + 20.0).abs() < 0.6, "browser: -20 ({d})");
+    }
+
+    /// (31) `sub` lowers the box (Chrome: font-size / 5 + 1, about 4.2).
+    #[test]
+    fn audit_text_valign_sub() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "sub"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((2.0..7.0).contains(&d), "browser: about +4 ({d})");
+    }
+
+    /// (31) `super` raises the box (Chrome: font-size / 3 + 1, about 6.3).
+    #[test]
+    fn audit_text_valign_super() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "super"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((-10.0..-3.0).contains(&d), "browser: about -6 ({d})");
+    }
+
+    /// (31) `text-top` aligns the box with the parent's ascent (about 4.5 above the baseline box: -6 .. -3).
+    #[test]
+    fn audit_text_valign_text_top() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_VALIGN.replace("VALIGN", "text-top"));
+        let d = imgalt_rect(&mut e, "v").1 - imgalt_rect(&mut e, "r").1;
+        assert!((-6.0..-3.0).contains(&d), "browser: about -4.5 ({d})");
+    }
+
+    // (32) strut / font-size: 0
+
+    /// (32) an empty line box from a lone `<br>` has the strut's 30px line height.
+    #[test]
+    fn audit_text_strut_br_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:30px"><br></div>"#, "d");
+        assert_eq!(r.3.round(), 30.0, "browser: 30");
+    }
+
+    /// (32) an empty inline makes no line box: the block is 0 tall.
+    #[test]
+    fn audit_text_strut_empty_inline_no_line() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:30px"><span></span></div>"#, "d");
+        assert_eq!(r.3.round(), 0.0, "browser: 0");
+    }
+
+    /// (32) the space between two inline-blocks is a 4.45px gap (b at 23.5 .. 25).
+    #[test]
+    fn audit_text_inline_block_space_gap() {
+        let r = audit_text_rect("", r#"<div><span style="display:inline-block;width:20px;height:10px"></span> <span id="b" style="display:inline-block;width:20px;height:10px"></span></div>"#, "b");
+        assert!((23.5..25.0).contains(&r.0), "browser: 24.45 ({})", r.0);
+    }
+
+    /// (32) `font-size: 0` on the parent removes that gap: b at 20.
+    #[test]
+    fn audit_text_font_size_zero_collapses_gap() {
+        let r = audit_text_rect("", r#"<div style="font-size:0"><span style="display:inline-block;width:20px;height:10px"></span> <span id="b" style="display:inline-block;width:20px;height:10px"></span></div>"#, "b");
+        assert!((r.0 - 20.0).abs() < 0.5, "browser: 20 ({})", r.0);
+    }
+
+    // (33) font shorthand
+
+    /// (33) `font: italic bold 20px/30px serif` sets style, weight, size and line-height.
+    #[test]
+    fn audit_text_font_shorthand_longhands() {
+        let mut e = audit_css_engine("#d { font: italic bold 20px/30px serif }", r#"<div id="d">x</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var s = getComputedStyle(document.getElementById('d')); return [s.fontStyle, s.fontWeight, s.fontSize, s.lineHeight].join('|'); })()");
+        assert_eq!(got, "italic|700|20px|30px");
+    }
+
+    /// (33) the shorthand's family reads back "serif".
+    #[test]
+    fn audit_text_font_shorthand_family() {
+        let mut e = audit_css_engine("#d { font: italic bold 20px/30px serif }", r#"<div id="d">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-family"), "serif");
+    }
+
+    /// (33) the shorthand resets `line-height` to normal when it names none.
+    #[test]
+    fn audit_text_font_shorthand_resets_line_height() {
+        let mut e = audit_css_engine("#d { line-height: 50px; font: 20px sans-serif }", r#"<div id="d">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "line-height"), "normal");
+    }
+
+    /// (33) a system keyword `font: caption` is accepted: it overrides an earlier `font-size: 40px` (Chrome: the
+    /// system UI size, never 40px).
+    #[test]
+    fn audit_text_font_system_keyword() {
+        let mut e = audit_css_engine("#d { font-size: 40px; font: caption }", r#"<div id="d">x</div>"#);
+        let fs = audit_css_cs(&mut e, "d", "font-size");
+        assert!(fs != "40px" && !fs.is_empty(), "browser: the system size ({fs})");
+    }
+
+    // (34) font-family
+
+    /// (34) an unknown first family falls through to the next (monospace): "iii" as wide as "MMM".
+    #[test]
+    fn audit_text_font_family_fallback_order() {
+        let mut e = audit_css_engine("", r#"<div style="font-family:NoSuchFontXyz, monospace"><span id="a">iii</span><br><span id="b">MMM</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5 && a > 20.0, "browser: monospace ({a} vs {b})");
+    }
+
+    /// (34) `monospace` (DejaVu Sans Mono, 0.602em): ten M's are 90 .. 105 wide.
+    #[test]
+    fn audit_text_font_family_monospace_advance() {
+        let r = audit_text_rect("", r#"<span id="a" style="font-family:monospace">MMMMMMMMMM</span>"#, "a");
+        assert!((90.0..105.0).contains(&r.2), "browser: about 96 ({})", r.2);
+    }
+
+    /// (34) `serif` and `sans-serif` measure differently.
+    #[test]
+    fn audit_text_font_family_serif_differs() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-family:serif">Hello world</span></div><div><span id="b" style="font-family:sans-serif">Hello world</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() > 1.0, "browser: different ({a} vs {b})");
+    }
+
+    /// (34) `system-ui` resolves to the desktop face (fontconfig `sans`, Inter here), not Arial's metrics.
+    #[test]
+    fn audit_text_font_family_system_ui() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-family:system-ui">Hello world</span></div><div><span id="b" style="font-family:sans-serif">Hello world</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(a > 20.0 && (a - b).abs() > 0.5, "browser: a different face ({a} vs {b})");
+    }
+
+    // (35) font-weight
+
+    /// (35) `font-weight: 700` (Liberation Sans Bold) widens "Hello world" by more than 2px.
+    #[test]
+    fn audit_text_font_weight_bold_wider() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">Hello world</span></div><div><span id="b" style="font-weight:700">Hello world</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(b > a + 2.0, "browser: wider ({a} vs {b})");
+    }
+
+    /// (35) `bolder` from 400 computes to 700; `lighter` from 700 to 400; `bolder` from 700 to 900 (css-fonts-4 table).
+    #[test]
+    fn audit_text_font_weight_relative() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font-weight:bolder">x</span></div><div style="font-weight:700"><span id="b" style="font-weight:lighter">x</span><span id="c" style="font-weight:bolder">x</span></div>"#);
+        let got = [audit_css_cs(&mut e, "a", "font-weight"), audit_css_cs(&mut e, "b", "font-weight"), audit_css_cs(&mut e, "c", "font-weight")].join("|");
+        assert_eq!(got, "700|400|900");
+    }
+
+    /// (35) a numeric `font-weight: 550` reads back "550".
+    #[test]
+    fn audit_text_font_weight_numeric_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-weight:550">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-weight"), "550");
+    }
+
+    // (36) synthetic bold / italic, oblique
+
+    /// (36) synthetic bold: IPAGothic has no bold face, yet bold paints at least 10% more ink.
+    #[test]
+    fn audit_text_synthetic_bold() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="font:20px IPAGothic">MMMM</span></div><div><span id="b" style="font:bold 20px IPAGothic">MMMM</span></div>"#);
+        let dark = |p: (u8, u8, u8)| p.0 < 128 && p.1 < 128 && p.2 < 128;
+        let (a, b) = (audit_css_count(&mut e, "a", dark), audit_css_count(&mut e, "b", dark));
+        assert!(a > 0 && b as f64 > a as f64 * 1.1, "browser: emboldened ({a} vs {b} px)");
+    }
+
+    /// (36) an upright "l" has no slant (pin of the measuring road).
+    #[test]
+    fn audit_text_upright_no_slant() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font-size:60px">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s.abs() <= 1), "browser: upright ({s:?})");
+    }
+
+    /// (36) `font-style: italic` slants the "l" (top ink more than 3px right of the bottom).
+    #[test]
+    fn audit_text_italic_slants() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font-size:60px;font-style:italic">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s > 3), "browser: slanted ({s:?})");
+    }
+
+    /// (36) `font-style: oblique` slants too.
+    #[test]
+    fn audit_text_oblique_slants() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font-size:60px;font-style:oblique">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s > 3), "browser: slanted ({s:?})");
+    }
+
+    /// (36) synthetic italic: IPAGothic has no italic face, yet italic slants its "l".
+    #[test]
+    fn audit_text_synthetic_italic() {
+        let mut e = audit_css_engine("", r#"<span id="a" style="font:italic 60px IPAGothic">l</span>"#);
+        let (l, t, w, h) = imgalt_rect(&mut e, "a");
+        let (x0, x1) = (l.max(0.0) as usize, ((l + w) as usize + 10).min(399));
+        let top = audit_text_ink_x(&e, x0, x1, (t + h * 0.25) as usize, (t + h * 0.3) as usize);
+        let bot = audit_text_ink_x(&e, x0, x1, (t + h * 0.7) as usize, (t + h * 0.75) as usize);
+        let s = top.zip(bot).map(|(a, b)| a.0 as i64 - b.0 as i64);
+        assert!(s.is_some_and(|s| s > 3), "browser: slanted ({s:?})");
+    }
+
+    // (37) font-stretch / (38) font-size
+
+    /// (37) KNOWN DEFECT: computed `font-stretch: condensed`. Browser: "75%" (Chrome serializes the percentage). Today:
+    /// "condensed". Cause: unaos/libs/web/layout_core/src/css.rs:1301-1303 stores the stretch, but getComputedStyle
+    /// answers the declared keyword (not traced further into js/cssom.rs). Owed AETHER-CSSOM-FONT-STRETCH-PERCENT.
+    #[test]
+    fn audit_text_font_stretch_computed_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-stretch:condensed">x</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-stretch"), "condensed", "today: the keyword (browser: 75%)");
+    }
+
+    /// (38) the absolute keywords: medium 16, small 13, x-large 24, xx-small 9.
+    #[test]
+    fn audit_text_font_size_keywords() {
+        let mut e = audit_css_engine("", r#"<div id="a" style="font-size:medium">x</div><div id="b" style="font-size:small">x</div><div id="c" style="font-size:x-large">x</div><div id="d" style="font-size:xx-small">x</div>"#);
+        let got = ["a", "b", "c", "d"].iter().map(|i| audit_css_cs(&mut e, i, "font-size")).collect::<Vec<_>>().join("|");
+        assert_eq!(got, "16px|13px|24px|9px");
+    }
+
+    /// (38) `larger` / `smaller` from 16px are 19.2 / 13.33 (the 1.2 ratio).
+    #[test]
+    fn audit_text_font_size_larger_smaller() {
+        let mut e = audit_css_engine("", r#"<div id="a" style="font-size:larger">x</div><div id="b" style="font-size:smaller">x</div>"#);
+        let got = audit_js_probe(&mut e, "['a', 'b'].map(function (i) { return Math.round(parseFloat(getComputedStyle(document.getElementById(i)).fontSize) * 100) / 100; }).join('|')");
+        assert_eq!(got, "19.2|13.33");
+    }
+
+    /// (38) `2rem` = 32px, `1.5em` of a 20px parent = 30px, `150%` of it = 30px.
+    #[test]
+    fn audit_text_font_size_rem_em_percent() {
+        let mut e = audit_css_engine("", r#"<div style="font-size:20px"><span id="a" style="font-size:2rem">x</span><span id="b" style="font-size:1.5em">x</span><span id="c" style="font-size:150%">x</span></div>"#);
+        let got = ["a", "b", "c"].iter().map(|i| audit_css_cs(&mut e, i, "font-size")).collect::<Vec<_>>().join("|");
+        assert_eq!(got, "32px|30px|30px");
+    }
+
+    // (39) font-kerning / font-feature-settings / font-variant-numeric
+
+    /// (39) `font-variant-numeric: tabular-nums`: "234" as wide as "000" (Liberation's digits share one advance; "111"
+    /// is avoided because the face kerns the 1-1 pair, in Chrome too).
+    #[test]
+    fn audit_text_tabular_nums_equal_widths() {
+        let mut e = audit_css_engine("", r#"<div style="font-variant-numeric:tabular-nums"><span id="a">234</span><br><span id="b">000</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "browser: equal ({a} vs {b})");
+    }
+
+    /// (39) the computed `font-variant-numeric` reads back "tabular-nums".
+    #[test]
+    fn audit_text_font_variant_numeric_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-variant-numeric:tabular-nums">1</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-variant-numeric"), "tabular-nums");
+    }
+
+    /// (39) KNOWN DEFECT: `font-kerning: none` on "AVAVAVAV". Browser: about 8px wider than the kerned default
+    /// (Liberation Sans A-V about -1.2px; unsure of the exact pair value). Today: equal (77 vs 77, both kerned). Cause:
+    /// handlers/aether/src/fonts/shape.rs:64 shapes with `kerning: true` always and layout_core has no `font-kerning`
+    /// arm. Owed AETHER-FONT-KERNING.
+    #[test]
+    fn audit_text_font_kerning_none_wider_known_defect() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">AVAVAVAV</span></div><div><span id="b" style="font-kerning:none">AVAVAVAV</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "today: kerned both ways ({a} vs {b})");
+    }
+
+    /// (39) the computed `font-kerning` reads back "none".
+    #[test]
+    fn audit_text_font_kerning_computed() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="font-kerning:none">1</div>"#);
+        assert_eq!(audit_css_cs(&mut e, "d", "font-kerning"), "none");
+    }
+
+    /// (39) KNOWN DEFECT: `CSS.supports('font-feature-settings', '"tnum"')`. Browser: true. Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `font-feature-settings` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-FONT-FEATURE-SETTINGS.
+    #[test]
+    fn audit_text_font_feature_settings_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('font-feature-settings', '\"tnum\"')"), "false", "today: unsupported (browser: true)");
+    }
+
+    // (40) font-size-adjust
+
+    /// (40) KNOWN DEFECT: `CSS.supports('font-size-adjust', '0.5')`. Browser: true (Chrome 127+). Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `font-size-adjust` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-FONT-SIZE-ADJUST.
+    #[test]
+    fn audit_text_font_size_adjust_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('font-size-adjust', '0.5')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (40) KNOWN DEFECT: `font-size-adjust: 1` on "xxxx". Browser: about 1.93x as wide (x-height made 16px). Today:
+    /// equal (32 vs 32). Cause: handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `font-
+    /// size-adjust` is not a property Aether parses (`property_supported` / `declaration_parses`); the declaration is
+    /// dropped. Owed AETHER-FONT-SIZE-ADJUST.
+    #[test]
+    fn audit_text_font_size_adjust_scales_known_defect() {
+        let mut e = audit_css_engine("", r#"<div><span id="a">xxxx</span></div><div><span id="b" style="font-size-adjust:1">xxxx</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!((a - b).abs() < 0.5, "today: unscaled ({a} vs {b})");
+    }
+
+    // (41) direction / unicode-bidi
+
+    /// (41) a `dir=rtl` Hebrew paragraph right-aligns.
+    #[test]
+    fn audit_text_rtl_paragraph_right() {
+        let e = audit_css_engine("", r#"<p dir="rtl" style="margin:0;line-height:20px">שלום</p>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (41) KNOWN DEFECT: two Hebrew words in separate spans in an LTR paragraph. Browser: the first word right of the
+    /// second (the RTL run reorders). Today: left of it (0 vs 31). Cause: layout_core places a line's items in logical
+    /// order: the only bidi-aware inline step is the plaintext paragraph direction
+    /// (unaos/libs/web/layout_core/src/inline.rs:362 and :1386); there is no UAX #9 L2 reordering across inline boxes
+    /// (not traced further). Owed AETHER-BIDI-REORDER-INLINES.
+    #[test]
+    fn audit_text_bidi_rtl_run_in_ltr_known_defect() {
+        let mut e = audit_css_engine("", r#"<div dir="ltr"><span id="a">אבג</span> <span id="b">דהו</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "today: logical order ({a} vs {b})");
+    }
+
+    /// (41) two Latin words in an RTL paragraph keep their LTR order: the first word is left of the second.
+    #[test]
+    fn audit_text_bidi_ltr_run_in_rtl() {
+        let mut e = audit_css_engine("", r#"<div dir="rtl"><span id="a">abc</span> <span id="b">def</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "browser: LTR order ({a} vs {b})");
+    }
+
+    /// (41) `dir=auto` picks RTL for Hebrew: right-aligned.
+    #[test]
+    fn audit_text_dir_auto_hebrew() {
+        let e = audit_css_engine("", r#"<div dir="auto" style="line-height:20px">שלום</div>"#);
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 394), "browser: at the right ({ink:?})");
+    }
+
+    /// (41) KNOWN DEFECT: `<bdo dir=rtl>` over two spans "a" "b". Browser: "b" left of "a". Today: "a" left (0 vs 9).
+    /// Cause: layout_core places a line's items in logical order: the only bidi-aware inline step is the plaintext
+    /// paragraph direction (unaos/libs/web/layout_core/src/inline.rs:362 and :1386); there is no UAX #9 L2 reordering
+    /// across inline boxes (not traced further). Owed AETHER-BIDI-REORDER-INLINES.
+    #[test]
+    fn audit_text_bdo_reverses_known_defect() {
+        let mut e = audit_css_engine("", r#"<bdo dir="rtl"><span id="a">a</span><span id="b">b</span></bdo>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "today: not reversed ({a} vs {b})");
+    }
+
+    /// (41) a number in an RTL paragraph keeps its LTR digit order: "12" left of "34".
+    #[test]
+    fn audit_text_rtl_numbers_ltr() {
+        let mut e = audit_css_engine("", r#"<div dir="rtl"><span id="a">12</span><span id="b">34</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").0, imgalt_rect(&mut e, "b").0);
+        assert!(a < b, "browser: LTR digits ({a} vs {b})");
+    }
+
+    // (42) inline boxes across a line break
+
+    const AUDIT_TEXT_SPLIT: &str = r#"<div style="width:100px;line-height:30px">aaaa <span id="s" style="border-left:4px solid rgb(255,0,0);border-right:4px solid rgb(255,0,0)STYLE">bbbb cccc dddd</span></div>"#;
+
+    /// (42) a span split by a line break has two client rects.
+    #[test]
+    fn audit_text_inline_split_two_rects() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ""));
+        assert_eq!(js_num(&mut e, "document.getElementById('s').getClientRects().length"), 2.0, "browser: two fragments");
+    }
+
+    /// (42) `box-decoration-break: slice` (initial): the first fragment carries the left border.
+    #[test]
+    fn audit_text_inline_slice_first_has_left_border() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ""));
+        let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[0].{m}"));
+        let (x, t, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "height"));
+        let p = imgalt_px(&e, (x + 1.0).max(0.0) as usize, (t + h / 2.0).max(0.0) as usize);
+        assert!(p.0 > 200 && p.1 < 80 && p.2 < 80, "browser: red ({p:?})");
+    }
+
+    /// (42) slice: the second fragment has no left border.
+    #[test]
+    fn audit_text_inline_slice_second_no_left_border() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ""));
+        let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[1].{m}"));
+        let (x, t, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "height"));
+        let p = imgalt_px(&e, (x + 1.0).max(0.0) as usize, (t + h / 2.0).max(0.0) as usize);
+        assert!(!(p.0 > 200 && p.1 < 80 && p.2 < 80), "browser: not red ({p:?})");
+    }
+
+    /// (42) KNOWN DEFECT: `box-decoration-break: clone` on a split span. Browser: the second fragment gets its own red
+    /// left border. Today: no border there (the first glyph's black ink). Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:1071-1073 stores `deco_clone`, but its only reader is
+    /// unaos/libs/web/layout_core/src/multicol.rs:467; inline fragments never read it. Owed AETHER-INLINE-DECO-CLONE.
+    #[test]
+    fn audit_text_inline_clone_second_left_border_known_defect() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ";box-decoration-break:clone;-webkit-box-decoration-break:clone"));
+        let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[1].{m}"));
+        let (x, t, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "height"));
+        let p = imgalt_px(&e, (x + 1.0).max(0.0) as usize, (t + h / 2.0).max(0.0) as usize);
+        assert!(!(p.0 > 200 && p.1 < 80 && p.2 < 80), "today: not red ({p:?})");
+    }
+
+    /// (42) a split span's background paints under each fragment (green in both rects).
+    #[test]
+    fn audit_text_inline_background_per_fragment() {
+        let mut e = audit_css_engine("", &AUDIT_TEXT_SPLIT.replace("STYLE", ";background:rgb(0,255,0)"));
+        let mut counts = Vec::new();
+        for k in 0..2 {
+            let f = |e: &mut crate::AetherEngine, m: &str| js_num(e, &format!("document.getElementById('s').getClientRects()[{k}].{m}"));
+            let (l, t, w, h) = (f(&mut e, "left"), f(&mut e, "top"), f(&mut e, "width"), f(&mut e, "height"));
+            let e2: &crate::AetherEngine = &e;
+            let n = (t.max(0.0) as usize..((t + h) as usize).min(199))
+                .flat_map(|y| (l.max(0.0) as usize..((l + w) as usize).min(399)).map(move |x| (x, y)))
+                .filter(|&(x, y)| { let p = imgalt_px(e2, x, y); p.1 > 200 && p.0 < 80 && p.2 < 80 })
+                .count();
+            counts.push(n);
+        }
+        assert!(counts.iter().all(|&n| n > 20), "browser: green in both fragments ({counts:?})");
+    }
+
+    /// (42) an inline's vertical margin and padding do not move the line: still one 20px line.
+    #[test]
+    fn audit_text_inline_vertical_margin_no_effect() {
+        let r = audit_text_rect("", r#"<div id="d" style="line-height:20px">aa <span style="margin:30px 0;padding:30px 0">bb</span> cc</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: 20");
+    }
+
+    // (43) inline-block baselines
+
+    /// (43) an inline-block's baseline is its LAST line box: the outside "x" sits on the second 20px line.
+    #[test]
+    fn audit_text_inline_block_last_line_baseline() {
+        let e = audit_css_engine("", r#"<div style="line-height:20px">x<span style="display:inline-block;width:30px">a<br>b</span></div>"#);
+        let (top, bot) = (imgalt_ink(&e, 0, 8, 0, 20), imgalt_ink(&e, 0, 8, 20, 40));
+        assert!(top == 0 && bot > 0, "browser: x on line 2 ({top} / {bot} px)");
+    }
+
+    /// (43) an empty inline-block's baseline is its bottom margin edge: the block's bottom - (box bottom + 5) is the
+    /// strut's part below the baseline (3 .. 6).
+    #[test]
+    fn audit_text_inline_block_empty_baseline() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">x<span id="ib" style="display:inline-block;width:20px;height:30px;margin-bottom:5px"></span></div>"#);
+        let (d, ib) = (imgalt_rect(&mut e, "d"), imgalt_rect(&mut e, "ib"));
+        let below = d.1 + d.3 - (ib.1 + ib.3 + 5.0);
+        assert!((3.0..6.0).contains(&below), "browser: about 4.2 ({below})");
+    }
+
+    /// (43) an `overflow: hidden` inline-block with text also has its baseline at the bottom margin edge.
+    #[test]
+    fn audit_text_inline_block_overflow_hidden_baseline() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">x<span id="ib" style="display:inline-block;overflow:hidden;width:40px;height:30px">a</span></div>"#);
+        let (d, ib) = (imgalt_rect(&mut e, "d"), imgalt_rect(&mut e, "ib"));
+        let below = d.1 + d.3 - (ib.1 + ib.3);
+        assert!((3.0..6.0).contains(&below), "browser: about 4.2 ({below})");
+    }
+
+    // (44) ::first-line / ::first-letter / initial-letter
+
+    const AUDIT_TEXT_PARA: &str = r#"<div id="p" style="width:200px;line-height:20px">aaaa aaaa aaaa aaaa aaaa aaaa aaaa aaaa</div>"#;
+
+    /// (44) KNOWN DEFECT: `::first-line { color: red }`. Browser: a red first line. Today: no red. Cause: rules on this
+    /// pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled.
+    /// Owed AETHER-CSS-FIRST-LINE.
+    #[test]
+    fn audit_text_first_line_color_known_defect() {
+        let e = audit_css_engine("#p::first-line { color: rgb(255, 0, 0) }", AUDIT_TEXT_PARA);
+        let n = (0..20).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert_eq!(n, 0, "today: not red (browser: red line 1)");
+    }
+
+    /// (44) `::first-line` leaves line 2 in the element's colour (black ink, no red).
+    #[test]
+    fn audit_text_first_line_only_first() {
+        let e = audit_css_engine("#p::first-line { color: rgb(255, 0, 0) }", AUDIT_TEXT_PARA);
+        let red = (20..40).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert!(red == 0 && imgalt_ink(&e, 0, 200, 20, 40) > 0, "browser: line 2 black ({red} red px)");
+    }
+
+    /// (44) KNOWN DEFECT: `::first-line { font-size: 32px }`. Browser: a taller first line (paragraph over 50px).
+    /// Today: 40 (two 20px lines). Cause: rules on this pseudo-element are only ledgered
+    /// (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LINE.
+    #[test]
+    fn audit_text_first_line_font_size_known_defect() {
+        let mut e = audit_css_engine("#p::first-line { font-size: 32px; line-height: normal }", AUDIT_TEXT_PARA);
+        assert_eq!(imgalt_rect(&mut e, "p").3.round(), 40.0, "today: unchanged (browser: over 50)");
+    }
+
+    /// (44) KNOWN DEFECT: `::first-letter { font-size: 48px }`. Browser: the line about 55px. Today: 18. Cause: rules
+    /// on this pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never
+    /// styled. Owed AETHER-CSS-FIRST-LETTER.
+    #[test]
+    fn audit_text_first_letter_size_known_defect() {
+        let r = audit_text_rect("#p::first-letter { font-size: 48px }", r#"<div id="p">Hello</div>"#, "p");
+        assert!(r.3 < 20.0, "today: unchanged ({}; browser: about 55)", r.3);
+    }
+
+    /// (44) KNOWN DEFECT: `::first-letter { color: red }`. Browser: a red H. Today: no red. Cause: rules on this
+    /// pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in `ledger_rules`) and never styled.
+    /// Owed AETHER-CSS-FIRST-LETTER.
+    #[test]
+    fn audit_text_first_letter_color_known_defect() {
+        let e = audit_css_engine("#p::first-letter { color: rgb(255, 0, 0) }", r#"<div id="p" style="font-size:30px;line-height:40px">Hello</div>"#);
+        let n = (0..40).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert_eq!(n, 0, "today: not red (browser: a red H)");
+    }
+
+    /// (44) KNOWN DEFECT: a floated 48px `::first-letter` drop cap. Browser: line 2 starts right of the cap (x > 20).
+    /// Today: at x 1. Cause: rules on this pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in
+    /// `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LETTER.
+    #[test]
+    fn audit_text_first_letter_drop_cap_known_defect() {
+        let e = audit_css_engine("#p::first-letter { float: left; font-size: 48px; line-height: 1 }", AUDIT_TEXT_PARA);
+        let ink = audit_text_ink_x(&e, 0, 260, 23, 37);
+        assert!(ink.is_some_and(|(l, _)| l < 3), "today: no drop cap ({ink:?})");
+    }
+
+    /// (44) KNOWN DEFECT: `CSS.supports('initial-letter', '2')`. Browser: true (Chrome 110+). Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `initial-letter` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-CSS-INITIAL-LETTER.
+    #[test]
+    fn audit_text_initial_letter_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('initial-letter', '2')"), "false", "today: unsupported (browser: true)");
+    }
+
+    // (45) lists
+
+    /// (45) a `disc` marker paints ink left of the li (outside, in its 40px padding).
+    #[test]
+    fn audit_text_list_disc_marker() {
+        let e = audit_css_engine("", r#"<ul style="margin:0;padding-left:40px;line-height:20px"><li>x</li></ul>"#);
+        assert!(imgalt_ink(&e, 0, 39, 0, 20) > 0, "browser: a disc");
+    }
+
+    /// (45) `list-style-type: none` paints no marker.
+    #[test]
+    fn audit_text_list_none_marker() {
+        let e = audit_css_engine("", r#"<ul style="margin:0;padding-left:40px;line-height:20px;list-style-type:none"><li>x</li></ul>"#);
+        assert_eq!(imgalt_ink(&e, 0, 39, 0, 20), 0, "browser: no marker");
+    }
+
+    /// (45) `<ol start=100>`: the marker "100." reaches 8+px further left than "1.".
+    #[test]
+    fn audit_text_list_ol_start() {
+        let e = audit_css_engine("", r#"<ol style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol><ol start="100" style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 20, 40).map_or(9999, |v| v.0));
+        assert!(b + 8 < a && a < 9999, "browser: wider marker ({a} vs {b})");
+    }
+
+    /// (45) `upper-roman` item 8 ("VIII.") reaches 10+px further left than decimal "8.".
+    #[test]
+    fn audit_text_list_upper_roman() {
+        let e = audit_css_engine("", r#"<ol start="8" style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol><ol start="8" style="margin:0;padding-left:60px;line-height:20px;list-style-type:upper-roman"><li>x</li></ol>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 20, 40).map_or(9999, |v| v.0));
+        assert!(b + 10 < a && a < 9999, "browser: roman wider ({a} vs {b})");
+    }
+
+    /// (45) the computed `list-style-type: lower-alpha` reads back "lower-alpha".
+    #[test]
+    fn audit_text_list_lower_alpha_computed() {
+        let mut e = audit_css_engine("", r#"<ol id="o" style="list-style-type:lower-alpha"><li>x</li></ol>"#);
+        assert_eq!(audit_css_cs(&mut e, "o", "list-style-type"), "lower-alpha");
+    }
+
+    /// (45) an outside marker leaves the li's text at the content edge (x 40).
+    #[test]
+    fn audit_text_list_outside_text_at_edge() {
+        let r = audit_text_rect("", r#"<ul style="margin:0;padding-left:40px"><li><span id="t">x</span></li></ul>"#, "t");
+        assert!((r.0 - 40.0).abs() < 0.6, "browser: 40 ({})", r.0);
+    }
+
+    /// (45) KNOWN DEFECT: `list-style-position: inside`. Browser: the text starts after the in-box marker (x > 50).
+    /// Today: at 40 (the marker stays outside). Cause: layout_core has no `list-style-position` arm (only js/cssom.rs /
+    /// js/typed_om.rs name it). Owed AETHER-LIST-STYLE-POSITION (SR1258's word).
+    #[test]
+    fn audit_text_list_inside_moves_text_known_defect() {
+        let r = audit_text_rect("", r#"<ul style="margin:0;padding-left:40px;list-style-position:inside"><li><span id="t">x</span></li></ul>"#, "t");
+        assert!((r.0 - 40.0).abs() < 0.6, "today: 40 ({}; browser: past 50)", r.0);
+    }
+
+    /// (45) `<ol reversed>` of ten items: the first marker ("10.") reaches 5+px further left than the last ("1.").
+    #[test]
+    fn audit_text_list_reversed() {
+        let items = "<li>x</li>".repeat(10);
+        let e = audit_css_engine("", &format!(r#"<ol reversed style="margin:0;padding-left:60px;line-height:20px">{items}</ol>"#));
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 180, 200).map_or(9999, |v| v.0));
+        assert!(a + 5 < b && b < 9999, "browser: 10 first ({a} vs {b})");
+    }
+
+    /// (45) `<li value=100>`: its marker reaches 8+px further left than a plain first item's.
+    #[test]
+    fn audit_text_list_li_value() {
+        let e = audit_css_engine("", r#"<ol style="margin:0;padding-left:60px;line-height:20px"><li>x</li></ol><ol style="margin:0;padding-left:60px;line-height:20px"><li value="100">x</li></ol>"#);
+        let (a, b) = (audit_text_ink_x(&e, 0, 59, 0, 20).map_or(9999, |v| v.0), audit_text_ink_x(&e, 0, 59, 20, 40).map_or(9999, |v| v.0));
+        assert!(b + 8 < a && a < 9999, "browser: wider marker ({a} vs {b})");
+    }
+
+    /// (45) nested `counters(item, ".")`: the inner "1.1 " prefix is 11 .. 16px wider than the outer "1 ".
+    #[test]
+    fn audit_text_list_nested_counters() {
+        let mut e = audit_css_engine(
+            "ol { counter-reset: item; list-style: none; margin: 0; padding: 0 } li::before { content: counters(item, \".\") \" \"; counter-increment: item }",
+            r#"<ol><li><span id="o">x</span><ol><li><span id="i">x</span></li></ol></li></ol>"#,
+        );
+        let d = imgalt_rect(&mut e, "i").0 - imgalt_rect(&mut e, "o").0;
+        assert!((11.0..16.0).contains(&d), "browser: about 13.35 ({d})");
+    }
+
+    /// (45) `li::marker { color: red }` paints a red marker.
+    #[test]
+    fn audit_text_list_marker_color() {
+        let e = audit_css_engine("li::marker { color: rgb(255, 0, 0) }", r#"<ul style="margin:0;padding-left:40px;line-height:20px"><li>x</li></ul>"#);
+        let n = (0..20).flat_map(|y| (0..39).map(move |x| (x, y))).filter(|&(x, y)| { let p = imgalt_px(&e, x, y); p.0 > 200 && p.1 < 80 && p.2 < 80 }).count();
+        assert!(n > 0, "browser: red marker");
+    }
+
+    /// (45) `li::marker { content: "MMMM" }` paints the string as the marker (ink from x < 60 in a 100px padding).
+    #[test]
+    fn audit_text_list_marker_content() {
+        let e = audit_css_engine("li::marker { content: \"MMMM\" }", r#"<ul style="margin:0;padding-left:100px;line-height:20px"><li>x</li></ul>"#);
+        let l = audit_text_ink_x(&e, 0, 99, 0, 20).map_or(9999, |v| v.0);
+        assert!(l < 60, "browser: the string ({l})");
+    }
+
+    // (46) quotes
+
+    /// (46) `<q>` paints its quotes: wider than its text by more than 5px.
+    #[test]
+    fn audit_text_q_quotes_paint() {
+        let mut e = audit_css_engine("", r#"<div><span id="a"><q>x</q></span></div><div><span id="b">x</span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(a > b + 5.0, "browser: quoted ({a} vs {b})");
+    }
+
+    /// (46) a custom `quotes: "<<" ">>"` is used by open-quote / close-quote: over 15px wider than the default quotes.
+    #[test]
+    fn audit_text_custom_quotes() {
+        let mut e = audit_css_engine("#a q { quotes: \"<<\" \">>\" }", r#"<div><span id="a"><q>x</q></span></div><div><span id="b"><q>x</q></span></div>"#);
+        let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
+        assert!(a > b + 15.0, "browser: the custom marks ({a} vs {b})");
+    }
+
+    // (47) accepted values: text-wrap, text-rendering, font smoothing, caret-color, white-space longhands
+
+    /// (47) KNOWN DEFECT: `text-wrap: balance`, eleven 35.6px words in 300px. Browser: 6 / 5, line 1 ending before x
+    /// 260. Today: greedy, line 1 to 275. Cause: unaos/libs/web/layout_core/src/css.rs:4469-4470 records `balance` as
+    /// `text-wrap-style:` and drops it. Owed AETHER-CSS-TEXT-WRAP-STYLE.
+    #[test]
+    fn audit_text_wrap_balance_known_defect() {
+        let words = vec!["aaaa"; 11].join(" ");
+        let e = audit_css_engine("", &format!(r#"<div style="width:300px;line-height:20px;text-wrap:balance">{words}</div>"#));
+        let ink = audit_text_ink_x(&e, 0, 400, 0, 20);
+        assert!(ink.is_some_and(|(_, r)| r >= 265), "today: greedy ({ink:?})");
+    }
+
+    /// (47) KNOWN DEFECT: `CSS.supports('text-wrap', 'pretty')`. Browser: true (Chrome 117+). Today: false. Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:4469-4470 records `pretty` as `text-wrap-style:` and drops it, so the
+    /// @supports oracle (handlers/aether/src/css/mod.rs:1919-1922) answers false. Owed AETHER-CSS-TEXT-WRAP-STYLE.
+    #[test]
+    fn audit_text_wrap_pretty_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('text-wrap', 'pretty')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (47) KNOWN DEFECT: `CSS.supports('text-rendering', 'optimizeLegibility')`. Browser: true. Today: false. Cause:
+    /// handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported` answers false: `text-rendering` is not a
+    /// property Aether parses (`property_supported` / `declaration_parses`). Owed AETHER-CSS-TEXT-RENDERING-HINTS.
+    #[test]
+    fn audit_text_rendering_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('text-rendering', 'optimizeLegibility')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (47) KNOWN DEFECT: `CSS.supports('-webkit-font-smoothing', 'antialiased')`. Browser: true (fairly sure Blink
+    /// parses it everywhere). Today: false. Cause: handlers/aether/src/css/mod.rs:1919-1922 `declaration_supported`
+    /// answers false: `-webkit-font-smoothing` is not a property Aether parses (`property_supported` /
+    /// `declaration_parses`). Owed AETHER-CSS-TEXT-RENDERING-HINTS.
+    #[test]
+    fn audit_text_font_smoothing_supported_known_defect() {
+        let mut e = audit_css_engine("", "");
+        assert_eq!(audit_js_probe(&mut e, "CSS.supports('-webkit-font-smoothing', 'antialiased')"), "false", "today: unsupported (browser: true)");
+    }
+
+    /// (47) the computed `caret-color` reads back "rgb(255, 0, 0)".
+    #[test]
+    fn audit_text_caret_color_computed() {
+        let mut e = audit_css_engine("", r#"<input id="i" style="caret-color:rgb(255,0,0)">"#);
+        assert_eq!(audit_css_cs(&mut e, "i", "caret-color"), "rgb(255, 0, 0)");
+    }
+
+    /// (47) the longhand `white-space-collapse: preserve` keeps spaces (17.8 wider than "a b").
+    #[test]
+    fn audit_text_white_space_collapse_preserve() {
+        let mut e = audit_css_engine("", r#"<div><span id="a" style="white-space-collapse:preserve">a     b</span></div><div><span id="b">a b</span></div>"#);
+        let d = imgalt_rect(&mut e, "a").2 - imgalt_rect(&mut e, "b").2;
+        assert!((16.0..19.6).contains(&d), "browser: 17.8 wider ({d})");
+    }
+
+    /// (47) the longhand `text-wrap-mode: nowrap` keeps one line.
+    #[test]
+    fn audit_text_wrap_mode_nowrap() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:100px;line-height:20px;text-wrap-mode:nowrap">the quick brown fox jumps over the lazy dog</div>"#, "d");
+        assert_eq!(r.3.round(), 20.0, "browser: one line");
+    }
+
+    // (48) <br> and clear; <pre> in flex
+
+    /// (48) `<br clear="all">` moves the next line below a 50px float.
+    #[test]
+    fn audit_text_br_clear_attribute() {
+        let r = audit_text_rect("", r#"<div style="float:left;width:50px;height:50px"></div>aa<br clear="all"><span id="s">bb</span>"#, "s");
+        assert!(r.1 >= 49.5, "browser: below the float ({})", r.1);
+    }
+
+    /// (48) `<br style="clear: both">` does the same.
+    #[test]
+    fn audit_text_br_clear_style() {
+        let r = audit_text_rect("", r#"<div style="float:left;width:50px;height:50px"></div>aa<br style="clear:both"><span id="s">bb</span>"#, "s");
+        assert!(r.1 >= 49.5, "browser: below the float ({})", r.1);
+    }
+
+    /// (48) a `<pre>` flex item keeps its newline: two 20px lines.
+    #[test]
+    fn audit_text_pre_in_flex() {
+        let r = audit_text_rect("", "<div style=\"display:flex\"><pre id=\"p\" style=\"margin:0;line-height:20px\">a\nb</pre></div>", "p");
+        assert_eq!(r.3.round(), 40.0, "browser: two lines");
+    }
+
+    // (49) intrinsic widths
+
+    /// (49) KNOWN DEFECT: a float in a zero-width box. Browser: its min-content, the longest word (53). Today: 107, its
+    /// max-content. Cause: the shrink-to-fit road excludes floats
+    /// (unaos/libs/web/layout_core/src/blockwidth.rs:211-219); the float's width comes from taffy's fit and answers
+    /// max-content (not traced further). Owed AETHER-LAYOUT-FLOAT-SHRINK-MIN.
+    #[test]
+    fn audit_text_min_content_longest_word_float_known_defect() {
+        let mut e = audit_css_engine("", r#"<div><span id="w">aaaaaa</span></div><div style="width:0"><div id="f" style="float:left">aa aaaaaa aaa</div></div>"#);
+        let (w, f) = (imgalt_rect(&mut e, "w").2, imgalt_rect(&mut e, "f").2);
+        assert!(f > w + 40.0, "today: max-content ({w} vs {f})");
+    }
+
+    /// (49) `width: min-content` is the longest word.
+    #[test]
+    fn audit_text_min_content_keyword() {
+        let mut e = audit_css_engine("", r#"<div><span id="w">aaaaaa</span></div><div id="f" style="width:min-content">aa aaaaaa aaa</div>"#);
+        let (w, f) = (imgalt_rect(&mut e, "w").2, imgalt_rect(&mut e, "f").2);
+        assert!((w - f).abs() < 1.0, "browser: equal ({w} vs {f})");
+    }
+
+    /// (49) `width: max-content` is the unbroken line.
+    #[test]
+    fn audit_text_max_content_keyword() {
+        let mut e = audit_css_engine("", r#"<div><span id="w">aa aaaaaa aaa</span></div><div id="f" style="width:max-content">aa aaaaaa aaa</div>"#);
+        let (w, f) = (imgalt_rect(&mut e, "w").2, imgalt_rect(&mut e, "f").2);
+        assert!((w - f).abs() < 1.0, "browser: equal ({w} vs {f})");
+    }
+
+    // (50) ch / ex / lh units
+
+    /// (50) `10ch` is ten advances of "0": 89 (88 .. 90).
+    #[test]
+    fn audit_text_unit_ch() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:10ch;height:1px"></div>"#, "d");
+        assert!((88.0..90.0).contains(&r.2), "browser: 89 ({})", r.2);
+    }
+
+    /// (50) `10ex` is ten x-heights: about 83 (75 .. 92).
+    #[test]
+    fn audit_text_unit_ex() {
+        let r = audit_text_rect("", r#"<div id="d" style="width:10ex;height:1px"></div>"#, "d");
+        assert!((75.0..92.0).contains(&r.2), "browser: about 83 ({})", r.2);
+    }
+
+    /// (50) KNOWN DEFECT: `height: 2lh` under `line-height: 25px`. Browser: 50. Today: 0 (dropped). Cause:
+    /// unaos/libs/web/layout_core/src/css.rs:2703-2711 `font_unit_px` has no `lh` / `rlh` arm. Owed AETHER-CSS-LH-UNIT.
+    #[test]
+    fn audit_text_unit_lh_known_defect() {
+        let r = audit_text_rect("", r#"<div style="line-height:25px"><div id="d" style="height:2lh"></div></div>"#, "d");
+        assert_eq!(r.3.round(), 0.0, "today: dropped (browser: 50)");
+    }
+
+    // (51) DOM text geometry, selection, innerText
+
+    const AUDIT_TEXT_TWO_LINES: &str = r#"<div id="d" style="width:100px;line-height:20px">aaaa bbbb cccc dddd</div>"#;
+
+    /// (51) KNOWN DEFECT: `Range.getClientRects()` over a text node on two lines. Browser: 2. Today: throws (not a
+    /// function). Cause: handlers/aether/src/js/range.rs registers no `getClientRects` / `getBoundingClientRect` on
+    /// Range.prototype (its ops, :951-975). Owed AETHER-RANGE-CLIENT-RECTS.
+    #[test]
+    fn audit_text_range_client_rects_known_defect() {
+        let mut e = audit_css_engine("", AUDIT_TEXT_TWO_LINES);
+        let got = audit_js_probe(&mut e, "(function () { var r = document.createRange(); r.selectNodeContents(document.getElementById('d').firstChild); return r.getClientRects().length; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 2)");
+    }
+
+    /// (51) KNOWN DEFECT: `Range.getBoundingClientRect()` over the same text. Browser: height about 38.4. Today:
+    /// throws. Cause: handlers/aether/src/js/range.rs registers no `getClientRects` / `getBoundingClientRect` on
+    /// Range.prototype (its ops, :951-975). Owed AETHER-RANGE-CLIENT-RECTS.
+    #[test]
+    fn audit_text_range_bounding_rect_known_defect() {
+        let mut e = audit_css_engine("", AUDIT_TEXT_TWO_LINES);
+        let got = audit_js_probe(&mut e, "(function () { var r = document.createRange(); r.selectNodeContents(document.getElementById('d').firstChild); return r.getBoundingClientRect().height; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: about 38.4)");
+    }
+
+    /// (51) KNOWN DEFECT: `document.caretPositionFromPoint(10, 10)` over "aaaa". Browser: "3:1" (the text node, offset
+    /// 1; Chrome 128+). Today: throws. Cause: no `caretPositionFromPoint` anywhere in handlers/aether/src/js/ (grep).
+    /// Owed AETHER-CARET-FROM-POINT.
+    #[test]
+    fn audit_text_caret_position_from_point_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var p = document.caretPositionFromPoint(10, 10); return p.offsetNode.nodeType + ':' + p.offset; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 3:1)");
+    }
+
+    /// (51) KNOWN DEFECT: `document.caretRangeFromPoint(10, 10)`. Browser: "3:1". Today: throws. Cause: no
+    /// `caretRangeFromPoint` anywhere in handlers/aether/src/js/ (grep). Owed AETHER-CARET-FROM-POINT.
+    #[test]
+    fn audit_text_caret_range_from_point_known_defect() {
+        let mut e = audit_css_engine("", r#"<div id="d" style="line-height:20px">aaaa</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var r = document.caretRangeFromPoint(10, 10); return r.startContainer.nodeType + ':' + r.startOffset; })()");
+        assert_eq!(got, "throw:TypeError: undefined is not a function", "today: absent (browser: 3:1)");
+    }
+
+    /// (51) `Selection.toString()` across two blocks puts a newline between them: "one\ntwo".
+    #[test]
+    fn audit_text_selection_to_string_blocks() {
+        let mut e = audit_css_engine("", r#"<div id="a">one</div><div id="b">two</div>"#);
+        let got = audit_js_probe(&mut e, "(function () { var s = getSelection(); s.setBaseAndExtent(document.getElementById('a').firstChild, 0, document.getElementById('b').firstChild, 3); return JSON.stringify(s.toString()); })()");
+        assert_eq!(got, r#""one\ntwo""#);
+    }
+
+    /// (51) `innerText` breaks between blocks: "one\ntwo".
+    #[test]
+    fn audit_text_inner_text_blocks() {
+        let mut e = audit_css_engine("", r#"<div id="w"><div>one</div><div>two</div></div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').innerText)"), r#""one\ntwo""#);
+    }
+
+    /// (51) `innerText` turns `<br>` into a newline: "a\nb".
+    #[test]
+    fn audit_text_inner_text_br() {
+        let mut e = audit_css_engine("", r#"<p id="p">a<br>b</p>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('p').innerText)"), r#""a\nb""#);
+    }
+
+    /// (51) `innerText` puts two required line breaks between paragraphs: "a\n\nb".
+    #[test]
+    fn audit_text_inner_text_paragraphs() {
+        let mut e = audit_css_engine("", r#"<div id="w"><p>a</p><p>b</p></div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').innerText)"), r#""a\n\nb""#);
+    }
+
+    /// (51) `textContent` keeps the source whitespace "  a   b  ".
+    #[test]
+    fn audit_text_text_content_keeps_whitespace() {
+        let mut e = audit_css_engine("", r#"<div id="w">  a   b  </div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').textContent)"), r#""  a   b  ""#);
+    }
+
+    /// (51) `innerText` collapses it as rendered: "a b".
+    #[test]
+    fn audit_text_inner_text_collapses_whitespace() {
+        let mut e = audit_css_engine("", r#"<div id="w">  a   b  </div>"#);
+        assert_eq!(audit_js_probe(&mut e, "JSON.stringify(document.getElementById('w').innerText)"), r#""a b""#);
+    }
+
+    /// (51) KNOWN DEFECT: `offsetWidth` of an inline wrapped over two lines. Browser: its fragments' bounding width
+    /// (about 75.6). Today: 36, the first fragment's. Cause: handlers/aether/src/js/cssom.rs:1325 takes the box metrics
+    /// from the first fragment (`offset_held_first`) and :1349 answers its width. Owed AETHER-CSSOM-OFFSET-INLINE-
+    /// BOUNDS.
+    #[test]
+    fn audit_text_offset_width_wrapped_inline_known_defect() {
+        let mut e = audit_css_engine("", r#"<div style="width:100px;line-height:20px">aaaa <span id="s">bbbb cccc dddd</span></div>"#);
+        let w = js_num(&mut e, "document.getElementById('s').offsetWidth");
+        assert!((30.0..40.0).contains(&w), "today: the first fragment ({w}; browser: about 75.6)");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
