@@ -4825,20 +4825,10 @@ mod striawitnesswaitmore_tests {
 // ---- STRIAEXPORTPRESETWITNESS (LEDGER SR9234): the witness's one JSON string escape (named tail block) ----
 /// A string's body for a JSON string literal: `\` as `\\`, `"` as `\"`, newline / return / tab as `\n` `\r` `\t`, any
 /// other control character as `\u00XX`, everything else as is. The `"presets"` and `"markers"` fields route through it.
+/// STRIAWITNESSJSONESCFACE (SR10088): the rule lives in timeline_core (`timeline_core::json_str`, shared with
+/// `Timeline::info_json` and `nle marks`); this fn delegates to it.
 fn json_str(s: &str) -> String {
-    let mut o = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => o.push_str("\\\\"),
-            '"' => o.push_str("\\\""),
-            '\n' => o.push_str("\\n"),
-            '\r' => o.push_str("\\r"),
-            '\t' => o.push_str("\\t"),
-            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
-            c => o.push(c),
-        }
-    }
-    o
+    timeline_core::json_str(s)
 }
 
 #[cfg(test)]
@@ -10239,5 +10229,26 @@ mod striaspliteverytcwitness_tests {
         let after: Vec<(i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect();
         assert_eq!(after, before);
         assert_eq!(face.state.undo_depth(), depth);
+    }
+}
+// ---- STRIAWITNESSJSONESCFACE (LEDGER SR10088): the witness's "stats" escaped by the one rule (named tail block) ----
+// `json_str` above delegates to `timeline_core::json_str`, which `Timeline::info_json` (the `"stats"` field) now calls too.
+
+#[cfg(test)]
+mod striawitnessjsonescface_tests {
+    use super::*;
+
+    /// A reel holding U+0001 prints `Z\u0001` inside the witness's `"stats"` (hand-worked), and the delegate gives the
+    /// core's bytes.
+    #[test]
+    fn striawitnessjsonescface_stats_control() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.timeline.add_source("Z\u{1}", 10);
+        let j = stats_json(&face);
+        assert!(j.contains(r#"{"reel":"Z\u0001","clips":0}"#) && j.contains(r#""Z\u0001"]"#), "{j}");
+        assert!(!j.bytes().any(|b| b < 0x20), "{j}");
+        assert_eq!(json_str("a\\b\"c\n\u{1}"), timeline_core::json_str("a\\b\"c\n\u{1}"));
+        println!("striawitnessjsonescface witness: {j}");
     }
 }
