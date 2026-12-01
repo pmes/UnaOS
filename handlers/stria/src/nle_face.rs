@@ -388,6 +388,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Shift+greater", "slide+10"),
     ("Meta+Shift+greater", "slide+10"),
     ("Ctrl+Alt+q", "select-linked"), ("Ctrl+Alt+Shift+Q", "alone"), // STRIALINKSELECTKEY (SR9372): GTK's Ctrl+Alt chords fire the link chain's selection words through the VERBS road (no Meta twin: owed NLE-SELECT-LINKED-KEY-MAC)
+    ("Alt+Shift+P", "clip-list here"), // STRIACLIPLISTKEY (SR9780): GTK's Alt+Shift+p lists the clips under the playhead through the clip-list word (no Meta twin: owed NLE-CLIP-LIST-HERE-KEY-MAC)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -497,7 +498,7 @@ impl Face {
         }
         let Some(&(_, act)) = KEYS.iter().find(|(name, _)| *name == k) else { return false };
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
-        if VERBS.contains(&act) || slipslide_word(act).is_some() { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road
+        if VERBS.contains(&act) || slipslide_word(act).is_some() || act == "clip-list here" { // NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIACLIPLISTKEY (SR9780): the clip-list here key rides the same road
             return self.verb(act);
         }
         let r = match act {
@@ -2605,6 +2606,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("slide-10", "slide the clip 10 frames earlier"),
     ("slide+10", "slide the clip 10 frames later"),
     ("select-linked", "add the selection's linked clips"), ("alone", "select the clip alone, not its group"), // STRIALINKSELECTKEY (SR9372)
+    ("clip-list here", "list the clips under the playhead"), // STRIACLIPLISTKEY (SR9780)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -3608,3 +3610,11 @@ fn clip_list_total(tl: &Timeline, sum: i64, long: bool, cut: bool, whole: i64) -
 // already in hand at the `n` line; no second walk of the timeline. `in all` is byte-identical when nothing is left out;
 // the tail fn `clip_list_total` keeps its `cut` bool (a zero-length clip left out keeps whole equal to shown). A view
 // word: no commit.
+
+// ---- STRIACLIPLISTKEY (LEDGER SR9780): Alt+Shift+P keys clip-list here (named tail block) ----
+// The KEYS row `("Alt+Shift+P", "clip-list here")` (GTK spells Alt+Shift+p as `BrowserKey("Alt+Shift+P")`, no text) reaches
+// THE word dispatch `Face::verb` through ONE exact term on `Face::key`'s VERBS line (`clip-list here` is a form of the
+// VERBS word `clip-list`, not a word of its own), so the note is the parser's own here form through THE all walk
+// `Face::clip_list_all`: `clip-list here: 2 clips: V1: [A 00:00:00:00]; A1: [A 00:00:00:00]`, `clip-list here: no clip`
+// over a gap. While the help shows the chord only dismisses it. A view word: no commit, undo, dirty. HELP phrases it.
+// Owed: NLE-CLIP-LIST-MARKS-KEY (a chord for `clip-list marks`), NLE-CLIP-LIST-HERE-KEY-MAC (AppKit sends no Alt chord).

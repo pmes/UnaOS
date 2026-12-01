@@ -4497,3 +4497,31 @@ fn striacliplistlongtotalall_forms() {
     assert!(face.note.as_deref().is_some_and(|n| n.ends_with(" ..; 6 clips")), "the bare word without long unchanged, {:?}", face.note);
     println!("striacliplistlongtotalall: {:?}", face.note);
 }
+
+// ---- STRIACLIPLISTKEY (LEDGER SR9780): Alt+Shift+P keys clip-list here (named tail block) ----
+
+#[test]
+fn striacliplistkey_alt_shift_p_lists_here() {
+    let help_at = KEYS.iter().position(|r| *r == ("?", "help")).expect("the ? row");
+    let at = KEYS.iter().position(|r| *r == ("Alt+Shift+P", "clip-list here")).expect("the Alt+Shift+P row");
+    assert!(at < help_at, "Alt+Shift+P before ?");
+    assert!(!VERBS.contains(&"clip-list here"), "a form of clip-list, no VERBS word");
+    let row = help_rows().into_iter().find(|(_, p)| *p == help_phrase("clip-list here")).expect("a help row");
+    assert!(row.0.split(" / ").any(|k| k == "Alt+Shift+P"), "Alt+Shift+P not in {:?}", row.0);
+    assert_ne!(help_phrase("clip-list here"), "clip-list here", "its own phrase");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let (tl, set, marks, depth, dirty, ph) = (face.state.timeline.clone(), face.state.set.clone(), face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead);
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+P".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list here: 2 clips: V1: [A 00:00:00:00]; A1: [A 00:00:00:00]")), "the clips under the playhead on every track");
+    assert_eq!((&face.state.timeline, &face.state.set, face.state.selection, face.state.timeline.marks, face.state.undo_depth(), face.dirty(), face.state.playhead), (&tl, &set, None, marks, depth, dirty, ph), "a view key");
+    face.state.playhead = 22;
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+P".into())));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("clip-list here: no clip")), "the gap 20..25");
+    assert!(!face.on(&bandy::SMessage::BrowserText("P".into())), "a bare P is no chord");
+    assert!(face.verb("help") && face.help_shown());
+    assert!(face.on(&bandy::SMessage::BrowserKey("Alt+Shift+P".into())));
+    assert!(!face.help_shown(), "the chord only dismisses the help");
+    assert_eq!(face.note, None, "not applied while the help shows");
+    println!("striacliplistkey: Alt+Shift+P -> clip-list here");
+}
