@@ -35046,3 +35046,19 @@ fn striaextractxfadenote_face_note() {
     assert!(face.state.timeline.tracks[0].transitions.is_empty());
     println!("striaextractxfadenote: lift-marks 12..15 -> 2 joins trimmed, 10..15 -> 2 joins dropped");
 }
+// ---- STRIAUNDOHISTTRACKGAINCH (LEDGER SR10099): the channel track gain step names its track in the history (named tail block) ----
+
+/// With V1's clip selected the face's `track-gain- A1` arms its name through the one name store: the history line reads
+/// `track-gain step -1.0 dB A1`, not the bare word. Written, not run; hand-worked.
+#[test]
+fn striaundohisttrackgainch_face_history() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("track-gain- A1"));
+    assert_eq!(face.state.undo_depth(), 1, "one step");
+    assert!(face.verb("history"));
+    let line = face.note.take();
+    assert_eq!(line.as_deref(), Some("history: 1 track-gain step -1.0 dB A1"));
+    println!("striaundohisttrackgainch: {line:?}");
+}
