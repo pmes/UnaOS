@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- AETHERELFPANELSCROLL (LEDGER SR9729): `tests aether`'s panel drive (kernel aether.rs `panel_drive`). A 200px
+     overflow:auto panel, no padding or border, whose content is 260px (max offset 60): a red block (0..20), the page's
+     only link (20..40), a spacer, a blue block at exactly 100..120, a spacer; below it a tall tail so the page scrolls.
+     The colours are pure #ff0000 / #0000ff: the program's wheel line counts them on the canvas. -->
+<html><head><title>panel</title></head>
+<body style="margin:0">
+<div style="height:150px">Above the panel.</div>
+<div style="height:200px; overflow:auto">
+<div style="height:20px; background:#ff0000"></div>
+<div style="height:20px"><a href="keys.html">panel link</a></div>
+<div style="height:60px"></div>
+<div style="height:20px; background:#0000ff"></div>
+<div style="height:140px"></div>
+</div>
+<div style="height:2000px">Below the panel.</div>
+</body></html>

@@ -1,0 +1,43 @@
+# L3c SR9729 — UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 at exec-l3-sticky (work tree on 6dd74a67a), rc=1
+# sidecar (serial.log.run):
+#   mode=full
+#   completion_at=-
+#   grace=20
+#   wall=359.7
+#   cap=300
+#   spec=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/scripts/specs/x86-test.spec
+#   sha=6dd74a67-dc0d494
+#   label=test
+#   completion=complete
+#   complete_line=9296
+#   artifact=/home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/target/x86_64_esp
+#   log_bytes=950802
+#   log_sha256=e919290e8168bc1e0d3d8e2dcfcaa6a0fc9fe80fb6491c2d995f49ffa3d13f54
+# serial.log 9642 lines; awk lines for AETHER/AETHERAPP/AETHERPANEL/wheel and the /apps census:
+:: AETHERAPP: reason=AETHER.ELF-not-on-the-volume ::
+:: AETHERAPP: image=/apps/AETHER.ELF window=bad painted=0 lines=0 hover=0 nav=0 select=0 tab=0 url=0 back=0 find=0 -> SKIP ::
+[quarry] open census cwd=/apps entries=21 dirs=0 files=21 truncated=false names: ABIPROBE.ELF*(12720) AETHER.ELF*(3953408) ANIM3.GIF(219) ANIM3.PNG(852) ANIM3.WEBP(182) BIG.ELF*(16816) DIAG.ELF*(308360) HOLOCRON.ELF*(111144) LUMEN.ELF*(876776) MICRING3.ELF*(12720) MIDDEN.ELF*(628160) NET.ELF*(271216
+:: AETHERAPP: reason=AETHER.ELF-not-on-the-volume ::
+:: AETHERAPP: image=/apps/AETHER.ELF window=bad painted=0 lines=0 hover=0 nav=0 select=0 tab=0 url=0 back=0 find=0 -> SKIP ::
+[quarry] open census cwd=/apps entries=21 dirs=0 files=21 truncated=false names: ABIPROBE.ELF*(12720) AETHER.ELF*(3953408) ANIM3.GIF(219) ANIM3.PNG(852) ANIM3.WEBP(182) BIG.ELF*(16816) DIAG.ELF*(308360) HOLOCRON.ELF*(111144) LUMEN.ELF*(876776) MICRING3.ELF*(12720) MIDDEN.ELF*(628160) NET.ELF*(271216
+[quarry] open census cwd=/apps entries=21 dirs=0 files=21 truncated=false names: ABIPROBE.ELF*(12720) AETHER.ELF*(3953408) ANIM3.GIF(219) ANIM3.PNG(852) ANIM3.WEBP(182) BIG.ELF*(16816) DIAG.ELF*(308360) HOLOCRON.ELF*(111144) LUMEN.ELF*(876776) MICRING3.ELF*(12720) MIDDEN.ELF*(628160) NET.ELF*(271216
+[quarry] open census cwd=/apps entries=21 dirs=0 files=21 truncated=false names: ABIPROBE.ELF*(12720) AETHER.ELF*(3953408) ANIM3.GIF(219) ANIM3.PNG(852) ANIM3.WEBP(182) BIG.ELF*(16816) DIAG.ELF*(308360) HOLOCRON.ELF*(111144) LUMEN.ELF*(876776) MICRING3.ELF*(12720) MIDDEN.ELF*(628160) NET.ELF*(271216
+:: AETHER: theme mode=light accent=crispy bus=0 ::
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=611 start_ms=792 heap_kib=4443 ::
+# AETHERPANEL lines: 0  wheel lines: 0
+# arroyo verdict tail:
+  ✖ serial.log:2690: [wc-d] verify win=3 surf=560x480 band=none scale=1x at (291,173) panel=1280x800 checked=268800 bad_cache=1518 bad_ram=1518 ram_indep=no moved=0 sprite_px=0 nonzero=268800 occluded=0 occ=0/0 cksum=0x376aae1138fa8de5 first=(291,173) got=0xbcbec2 want=0xffffff fills=247->247 fact=0/0 desk=27->28 dact=0/0 -> FAIL
+  ✖ serial.log:2779: [wc-d] verify win=3 surf=853x168 band=none scale=1x at (0,556) panel=1280x800 checked=143304 bad_cache=1187 bad_ram=1187 ram_indep=no moved=0 sprite_px=0 nonzero=143304 occluded=0 occ=0/0 cksum=0xf9fbe1cfa9212325 first=(0,556) got=0xbcbec2 want=0x100e16 fills=260->260 fact=0/0 desk=31->31 dact=0/0 -> FAIL
+  ✖ … and 78 more matching line(s)
+❌ x86_64 test FAILED — the serial log carries fault text (lines above). Log at /home/pmes/src/github.com/pmes/exec/l3-sticky/unaos/target/serial.log
+# run 1 without UNAOS_QUARRY: kernel did not compile (rc=101):
+error[E0433]: cannot find `live` in `quarry`
+   --> crates/kernel/src/tests.rs:192:1759
+    |
+192 | ...egister("quarryhover", crate::video::quarry::live::hover_selftest); /* QUARRYHOVER (B647): Quarry's hover on the service pass an...
+--
+error[E0433]: cannot find `live` in `quarry`
+   --> crates/kernel/src/video/a11y.rs:199:42
+    |

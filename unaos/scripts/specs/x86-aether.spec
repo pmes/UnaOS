@@ -36,3 +36,8 @@ FORBID :: AETHERPDF: .* -> (FAIL|SKIP) ::
 # --- SR109 restated: the drive's verdict (M3 + the chrome) -------------------------------------------------------
 REQUIRE :: AETHERAPP: image=/apps/AETHER\.ELF window=elf .* tab=1 url=1 back=1 find=[1-9]\d* -> PASS ::
 FORBID :: AETHERAPP: .* -> (FAIL|SKIP) ::
+
+# --- AETHERELFPANELSCROLL (LEDGER SR9729): a wheel over an overflow panel scrolls the panel, then the page ---------
+REQUIRE :: AETHER: wheel -> PASS panel=60 page=0 ink=
+REQUIRE :: AETHERPANEL: w1=.* -> PASS ::
+FORBID :: AETHERPANEL: .* -> (FAIL|SKIP) ::

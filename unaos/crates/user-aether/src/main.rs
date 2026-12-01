@@ -990,7 +990,8 @@ pub extern "C" fn _start() -> ! {
                 },
                 INPUT_EV_WHEEL => {
                     let n = p as u8 as i8 as f32; // positive = toward the top (Lumen's sense)
-                    app.scroll_to(app.scroll - n * 3.0 * STEP, &page);
+                    let rest = wheel_panels(&mut app, &mut page, -n * 3.0 * STEP); // AETHERELFPANELSCROLL (SR9729): the panel under the pointer first
+                    app.scroll_to(app.scroll + rest, &page);
                 }
                 INPUT_EV_WIN_RESIZE => {
                     let w = (((p >> 16) & 0xffff) as i32).clamp(64, MAX_W);
@@ -1041,6 +1042,7 @@ pub extern "C" fn _start() -> ! {
                 reported = true;
                 report(path, src.is_some(), &page, &cv, now_ms().saturating_sub(t_parse), now_ms().saturating_sub(t0));
             }
+            wheel_wire(&app, &page, &cv); // AETHERELFPANELSCROLL (SR9729)
             overlay(&app, &page, &mut cv, &fonts);
             chrome::blit(&app, &cv, &fonts); // SR109: the chrome on top, the page under it
             app.dirty = false;
@@ -1146,4 +1148,54 @@ fn image_inputs(page: &Page) {
     if n > 0 {
         Line::new(b":: AETHER: images -> n=").dec(n).put(b" decoded=").dec(ok).put(b" fail=").dec(n - ok).put(b" ::").wire();
     }
+}
+
+// ---- AETHERELFPANELSCROLL (LEDGER SR9729): a wheel over an overflow panel scrolls that panel first (named tail block) ----
+
+/// AETHERELFPANELSCROLL (SR9729): a wheel line is owed by the next repaint.
+static WHEEL_WIRE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// AETHERELFPANELSCROLL (SR9729): the host's `Event::Scroll` road (handlers/aether lib.rs) on this ring. The wheel's
+/// vertical delta `dy` (px, + = down) goes to the user-scrollable boxes under the pointer, innermost first
+/// (`layout_core::scroll::scrollers_at` at the pointer's document point, the viewport scroll as `vs`), through the shared
+/// `scroll::scroll_by` (its `set_offset` is the one clamp; what a panel at its end cannot take chains outward); the
+/// remainder is returned for the page. A panel that moved re-walks the hit boxes (`hit::text_boxes` bakes
+/// `content_shift`; the walk's order does not depend on the offset, so `Flat` and `box_link`, keyed by box index, stay
+/// valid; Flat's separators keep the offset-0 geometry) and repaints. Every wheel owes one `wheel_wire` line.
+fn wheel_panels(app: &mut App, page: &mut Page, dy: f32) -> f32 {
+    WHEEL_WIRE.store(true, core::sync::atomic::Ordering::Relaxed);
+    app.dirty = true;
+    let Some(tree) = page.tree.as_mut().filter(|_| page.pdf.is_none()) else { return dy };
+    let chain = layout_core::scroll::scrollers_at(tree, app.ptr.0 as f32, app.ptr.1 as f32 + app.scroll, (0.0, app.scroll));
+    if chain.is_empty() {
+        return dy;
+    }
+    let (_, ry) = layout_core::scroll::scroll_by(tree, &chain, 0.0, dy);
+    if ry != dy {
+        page.boxes = layout_core::hit::text_boxes(tree);
+    }
+    ry
+}
+
+/// AETHERELFPANELSCROLL (SR9729): after the repaint a wheel owed, `:: AETHER: wheel -> PASS panel=<offset y of the innermost
+/// scroller under the pointer, -1 none> page=<page scroll> ink=<first canvas row of pure blue #0000ff in the pointer's
+/// column, -1 none> ptop=<that scroller's padding-box top on the canvas> leak=<pure red #ff0000 px above ptop> ::` — what
+/// `tests aether`'s panel drive (kernel aether.rs) reads against crates/user-aether/doc/panel.html.
+fn wheel_wire(app: &App, page: &Page, cv: &paint::Canvas) {
+    if !WHEEL_WIRE.swap(false, core::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    let vs = (0.0, app.scroll);
+    let s = page.tree.as_ref().and_then(|t| layout_core::scroll::scrollers_at(t, app.ptr.0 as f32, app.ptr.1 as f32 + app.scroll, vs).first().map(|&s| (t, s)));
+    let panel = s.map_or(-1, |(t, s)| layout_core::scroll::offset(t, s).1 as i64);
+    let ptop = s
+        .and_then(|(t, s)| Some(layout_core::scroll::box_origin(t, s, vs)?.1 + t.taffy.layout(s).ok()?.border.top - app.scroll))
+        .map_or(-1, |v| v as i64);
+    let x = app.ptr.0.clamp(0, cv.w - 1);
+    let ink = (0..cv.h).find(|&y| cv.px[(y * cv.w + x) as usize] == 0x0000FF).map_or(-1, |y| y as i64);
+    let above = (ptop.clamp(0, cv.h as i64) * cv.w as i64) as usize;
+    let leak = cv.px[..above].iter().filter(|&&p| p == 0xFF0000).count() as i64;
+    let mut l = Line::new(b":: AETHER: wheel -> PASS panel=");
+    l.dec(panel).put(b" page=").dec(app.scroll as i64).put(b" ink=").dec(ink).put(b" ptop=").dec(ptop).put(b" leak=").dec(leak).put(b" ::");
+    l.wire();
 }
