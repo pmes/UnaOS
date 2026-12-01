@@ -410,7 +410,7 @@ pub enum EditError {
     /// NLE4: a gain outside `GAIN_MIN_CDB..=GAIN_MAX_CDB`.
     Gain,
     /// EDITMAP (SR223): an edit-list segment at a rate <= 0 (a rate-0 dwell hold, or reverse); STRIACLIPSPEED (SR829): a clip
-    /// at rate 0, an M2 speed <= 0, or an op that would cut a rated clip off its frame grid; STRIASPEEDREVERSE (SR9067): an op a reversed clip does not support (an outgoing handle; STRIAREVERSEEDIT (SR9094) lifted the cut, the trim and the slide's follow;its is carried since STRIAREVERSERATE SR9152).
+    /// at rate 0, or an M2 speed <= 0 (an op that would cut a rated clip off its frame grid is `OffGrid` since STRIARATEOFFGRIDTEXT SR9848); STRIASPEEDREVERSE (SR9067): an op a reversed clip does not support (an outgoing handle; STRIAREVERSEEDIT (SR9094) lifted the cut, the trim and the slide's follow;its is carried since STRIAREVERSERATE SR9152).
     Rate,
     /// NLESIZEPOLICYUI (SR402): the editor's `size` verb named no [`SizePolicy`] word (or the wrong number of words).
     Policy,
@@ -504,6 +504,11 @@ pub enum EditError {
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
     Pitch, // STRIASPEEDPITCHPRESERVE (SR9921): a kept pitch on a reversed clip or one outside 0.25x..4x
+    OffGrid, // STRIARATEOFFGRIDTEXT (SR9848): a cut, follow or fill that would split a source frame of a speed-changed clip
+    FreezeBase, // STRIAFREEZETBTEXT (SR9864): a freeze / freeze-all on a timeline whose time base is not 1/fps (no whole-frame hold)
+    DurationStep, // STRIACLIPDURSTEPRIPPLE (SR9878): a word after `duration-` / `duration+` that is not `ripple`
+    HoldMix, // STRIAFREEZEMIX (SR9852): a freeze with the playhead inside a transition's mix (or under a transition to black), which a one-clip hold cannot show
+    SwapFade, // STRIACLIPSWAPAUDIOPAIR (SR9873): a swap or reverse-order word (STRIACLIPREVERSEAUDIOPAIR SR9885) would change an implied audio fade on a track it does not move
 }
 
 impl core::fmt::Display for EditError {
@@ -537,7 +542,7 @@ impl core::fmt::Display for EditError {
             EditError::OpacityKey => "no opacity key here: a selected video clip under the playhead, at most 8 keys, an ease linear|hold|in|out|inout", EditError::SameTrack => "the selection is already on that track", // STRIACLIPSTOTRACK (SR9381)
             EditError::PanKey => "pan points full, or no pan point there",
             EditError::NoPoint => "no point that way",
-            EditError::Swap => "no clip beside it to swap with, a transition or fade on its edges, or a selection that is not one run on one track",
+            EditError::Swap => "no clip beside it to swap with, a transition or fade on its edges or an implied audio fade inside it, or a selection that is not one run on one track",
             EditError::Locked => "the track is locked",
             EditError::Label => "no such label (none, orange, red, yellow, green, cyan, blue, purple, pink, or 0..=8)", // STRIACLIPLABEL (SR9203)
             EditError::Select => "no clip to select there (from the playhead on the track, or every track)",
@@ -580,6 +585,11 @@ impl core::fmt::Display for EditError {
             EditError::SameOpacity => "no other clip matches the primary clip's opacity", // STRIASELECTSAMEFAMILY (SR9503)
             EditError::OneTrack => "every selected clip is on one track",
             EditError::Pitch => "pitch is kept only on a forward clip at 0.25x..4x (the stretch's range)", // STRIASPEEDPITCHPRESERVE (SR9921)
+            EditError::OffGrid => "the cut would split a source frame of a speed-changed clip; move it by a frame or change the speed", // STRIARATEOFFGRIDTEXT (SR9848)
+            EditError::FreezeBase => "a freeze needs a whole-frame time base (1/fps), and this timeline's is not one", // STRIAFREEZETBTEXT (SR9864)
+            EditError::DurationStep => "a duration step is duration- or duration+, alone or with ripple", // STRIACLIPDURSTEPRIPPLE (SR9878)
+            EditError::HoldMix => "the picture at the playhead is a transition's mix, which a freeze cannot hold (freeze on the transition's cut or past its end)", // STRIAFREEZEMIX (SR9852)
+            EditError::SwapFade => "the edit would change an audio fade a video transition implies on a track it does not move (swap-next sync / swap-prev sync / reverse-order sync carry a mirroring audio track)", // STRIACLIPREVERSEAUDIOPAIR (SR9885); STRIACLIPREVERSESYNC (SR9898): one text names the three sync forms
         })
     }
 }
@@ -787,16 +797,17 @@ impl Timeline {
         let t = tl.tracks.get_mut(track).ok_or(EditError::NoTrack)?;
         match mode {
             Mode::Insert | Mode::InsertAll => {
-                if !cut_clean(t, clip.at) { return Err(EditError::Rate); } split_at(t, clip.at); // STRIACLIPSPEED (SR829): a rated clip cuts on its frame grid (file tail)
+                if !cut_clean(t, clip.at) { return Err(EditError::OffGrid); } split_at(t, clip.at); // STRIACLIPSPEED (SR829): a rated clip cuts on its frame grid (file tail)
                 for c in t.clips.iter_mut().filter(|c| c.at >= clip.at) {
                     c.at += clip.len();
                 }
             }
-            Mode::Overwrite => { if !cut_clean(t, clip.at) || !cut_clean(t, clip.end()) { return Err(EditError::Rate); } carve(t, clip.at, clip.end()) } // STRIACLIPSPEED (SR829)
+            Mode::Overwrite => { if !cut_clean(t, clip.at) || !cut_clean(t, clip.end()) { return Err(EditError::OffGrid); } carve(t, clip.at, clip.end()) } // STRIACLIPSPEED (SR829)
         }
         t.clips.push(clip);
         sort(t);
-        if mode == Mode::InsertAll { tl.ripple_others(track, clip.at, clip.len()); } tl.retarget_transitions(self)?; tl.validate()?;
+        if mode == Mode::InsertAll { tl.ripple_others(track, clip.at, clip.len())?; } tl.retarget_transitions(self)?; tl.validate()?; // STRIAINSERTALLRATEDROOM (SR9841): the walk refuses an off-grid cut (file tail)
+        if mode == Mode::InsertAll { tl = tl.ripple_markers(clip.at, clip.len()); } // STRIAINSERTALLMARKERS (SR9822): the markers ride the all-track insert (file tail)
         Ok(tl)
     }
 
@@ -807,7 +818,7 @@ impl Timeline {
         if !tr.clips.iter().any(|c| c.at < t && t < c.end()) {
             return Err(EditError::NoClip);
         }
-        if !cut_clean(tr, t) { return Err(EditError::Rate); } split_at(tr, t); // STRIACLIPSPEED (SR829): off the frame grid refused by name
+        if !cut_clean(tr, t) { return Err(EditError::OffGrid); } split_at(tr, t); // STRIACLIPSPEED (SR829): off the frame grid refused by name
         tl.validate()?;
         Ok(tl)
     }
@@ -1630,7 +1641,7 @@ impl Timeline {
     pub fn slide(&self, track: usize, idx: usize, delta: i64) -> Result<Timeline, EditError> {
         let mut tl = self.clone();
         let c = *clip_mut(&mut tl, track, idx)?;
-        if slide_follows_rated(&tl.tracks[track], idx, delta) { return Err(EditError::Rate); } let (cut_in, cut_out) = (c.at, c.end()); // STRIACLIPSPEED (SR829): a rated butted neighbour cannot follow tick for tick (file tail); STRIACLIPSPEEDMORE (SR951): only one that cannot land exactly
+        if slide_follows_rated(&tl.tracks[track], idx, delta) { return Err(EditError::OffGrid); } let (cut_in, cut_out) = (c.at, c.end()); // STRIACLIPSPEED (SR829): a rated butted neighbour cannot follow tick for tick (file tail); STRIACLIPSPEEDMORE (SR951): only one that cannot land exactly
         let tr = &mut tl.tracks[track];
         if let Some(p) = idx.checked_sub(1).and_then(|i| tr.clips.get_mut(i)).filter(|p| p.end() == cut_in) {
             if p.reverse { p.src_in = cut_halves(p, cut_in.saturating_add(delta)).0.src_in; } else { p.src_out = follow_src(*p, cut_in, p.src_out, delta); } // STRIAREVERSEEDIT (SR9094): a reversed p's end shows src_in (file tail); STRIACLIPSPEEDMORE (SR951): through src_at at a rate (1x: src_out + delta) (file tail)
@@ -1817,7 +1828,7 @@ mod striatrackmutesolo_tests {
 // identity, so a 1x timeline is unchanged everywhere. A rate-0 clip (refused `Rate` by `validate`) measures as 1x. A
 // transition's outgoing handle iscontinues `src_at` `src_at`the clip's rateend() (STRIACLIPSPEEDTHREE`Clip::handle_at`, SR9031STRIAREVERSERATE SR9152). The ops that cut a rated clip (`split`,
 // `place` Insert / Overwrite) cut it only ON ITS FRAME GRID (both halves keep every tick and frame: `cut_clean`), else
-// `Rate` by name. `slide` refuses a rated butted neighbour (`Rate`: it cannot follow tick for tick). `set_rate` is
+// `OffGrid` by name (SR9848). `slide` refuses a rated butted neighbour (`OffGrid`: it cannot follow tick for tick). `set_rate` is
 // `trim_out`'s shape: `at` and the source window stay, the out edge moves, nothing ripples. `validate` stays the one gate.
 
 /// STRIACLIPSPEED: the rate a length is measured at (0, refused by `validate`, measures as 1x).
@@ -1958,10 +1969,10 @@ mod striaclipspeed_tests {
         slow.add_track(Kind::Video);
         slow.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0).at_rate(0x8000)];
         assert!(slow.split(0, 4).is_ok(), "a 0.5x clip cuts on a frame boundary");
-        assert_eq!(slow.split(0, 3), Err(EditError::Rate), "mid-hold");
-        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Insert), Err(EditError::Rate));
-        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Overwrite), Err(EditError::Rate));
-        std::println!("striaclipspeed: 2x split at 2 keeps frames 0,2 | 4,6,8; 0.5x split at 3 -> {}", EditError::Rate);
+        assert_eq!(slow.split(0, 3), Err(EditError::OffGrid), "mid-hold"); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
+        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Insert), Err(EditError::OffGrid)); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
+        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Overwrite), Err(EditError::OffGrid)); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
+        std::println!("striaclipspeed: 2x split at 2 keeps frames 0,2 | 4,6,8; 0.5x split at 3 -> {}", EditError::OffGrid);
     }
 
     #[test]
@@ -2729,16 +2740,17 @@ impl Timeline {
     /// STRIAFREEZEFRAME: hold the frame shown at tick `t` for `ticks` ticks: on the topmost video track with a clip covering
     /// `t` (`schedule::top`, what the preview shows), that clip's source tick `f = src_at(t)` laid as `f..f+1` at
     /// [`hold_rate`] by `place` (`Mode::Insert`) at `t`. Returns the new timeline and the track. Refused by name: `ticks < 1`
-    /// `Empty`; no video clip covers `t` `NoClip`; a rated clip under `t` off its frame grid `Rate` (`place`'s own); any
+    /// `Empty`; no video clip covers `t` `NoClip`; a rated clip under `t` off its frame grid `OffGrid` (`place`'s own; SR9848); any
     /// transition / `validate` refusal is `place`'s. Only that track ripples (other tracks stay: NLE-FREEZE-SYNC owed).
     pub fn freeze(&self, t: i64, ticks: i64) -> Result<(Timeline, usize), EditError> {
         if ticks < 1 {
             return Err(EditError::Empty);
         }
+        if self.freeze_mix(t).is_some() { return Err(EditError::HoldMix); } // STRIAFREEZEMIX (SR9852): inside a transition's mix, or under a transition to black, refused by name (file tail)
         let (track, ci) = crate::schedule::top(self, Kind::Video, t).ok_or(EditError::NoClip)?;
         let c = self.tracks[track].clips[ci];
         let f = c.src_at(t);
-        let hold = Clip::new(c.src, f, f + 1, t).at_rate(hold_rate(ticks)); if hold.len() != ticks { return Err(EditError::Hold); } // STRIAFREEZELEN (SR916): an inexact hold refused by name
+        let hold = c.held(f, t).at_rate(hold_rate(ticks)); if hold.len() != ticks { return Err(EditError::Hold); } // STRIAFREEZELEN (SR916): an inexact hold refused by name; STRIAFREEZELOOK (SR9862): the frozen clip's value, timing replaced (file tail)
         Ok((self.place(track, hold, Mode::Insert)?, track))
     }
 }
@@ -2811,7 +2823,7 @@ mod striafreezeframe_tests {
         assert_eq!(audio.freeze(7, 50), Err(EditError::NoClip), "an audio clip is not a picture");
         let mut slow = tl.clone();
         slow.tracks[0].clips[0] = Clip::new(SourceId(0), 0, 10, 0).at_rate(0x8000);
-        assert_eq!(slow.freeze(3, 50), Err(EditError::Rate), "mid-hold of a 0.5x clip");
+        assert_eq!(slow.freeze(3, 50), Err(EditError::OffGrid), "mid-hold of a 0.5x clip"); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
         assert!(slow.freeze(2, 50).is_ok(), "on the 0.5x clip's frame grid");
     }
 
@@ -3092,7 +3104,7 @@ impl Timeline {
 // lay exactly: `len(hold) == ticks` holds for 511 counts in 1..=65536 (every n <= 256, n(n-1) <= 0x1_0000 being sufficient, not
 // necessary: 258, 512, 65536 are exact, 257 and 500 are not). `freeze_all` is `freeze` and then, on EVERY other track, the same
 // gap opened at the playhead (`ripple_gap`: `place` Insert's room-making without the clip), in ONE value: a refusal on any track
-// (`Rate` off a rated clip's grid, `Transition` for a transition or audio crossfade on a cut at the playhead) refuses the whole
+// (`OffGrid` off a rated clip's grid (SR9848), `Transition` for a transition or audio crossfade on a cut at the playhead) refuses the whole
 // op. The export marks at or after the playhead move with `freeze_all` (STRIAFREEZEMARKS SR931); plain `freeze` leaves them.
 impl Timeline {
     /// STRIAFREEZELEN: [`Timeline::freeze`] at tick `t` for `ticks` ticks, and every other track rippled by `ticks` at `t` (the
@@ -3103,17 +3115,17 @@ impl Timeline {
         for k in (0..tl.tracks.len()).filter(|&k| k != track) {
             tl = tl.ripple_gap(k, t, ticks)?;
         }
-        Ok((tl.ripple_marks(t, ticks)?, track)) // STRIAFREEZEMARKS (SR931): the export marks at or after the hold ride the ripple
+        Ok((tl.ripple_marks(t, ticks)?.ripple_markers(t, ticks), track)) // STRIAFREEZEMARKS (SR931): the export marks at or after the hold ride the ripple; STRIAFREEZEMARKERS (SR9808): the markers ride too (file tail)
     }
 
     /// STRIAFREEZELEN: open a gap of `len` ticks at tick `at` on `track`: the clip strictly spanning `at` is split there (a
-    /// rated clip off its frame grid `Rate`), every clip from `at` on moves later by `len`, the track's transitions and audio
+    /// rated clip off its frame grid `OffGrid`, SR9848), every clip from `at` on moves later by `len`, the track's transitions and audio
     /// crossfades follow (`retarget_transitions`; one on a cut at `at` is gone: `Transition`); `validate` is the gate.
     fn ripple_gap(&self, track: usize, at: i64, len: i64) -> Result<Timeline, EditError> {
         let mut tl = self.clone();
         let t = tl.tracks.get_mut(track).ok_or(EditError::NoTrack)?;
         if !cut_clean(t, at) {
-            return Err(EditError::Rate);
+            return Err(EditError::OffGrid);
         }
         split_at(t, at);
         for c in t.clips.iter_mut().filter(|c| c.at >= at) {
@@ -3180,7 +3192,7 @@ mod striafreezelen_tests {
     fn striafreezelen_all_or_nothing() {
         let mut slow = fixture();
         slow.tracks[1].clips[0] = Clip::new(SourceId(0), 0, 10, 0).at_rate(0x8000);
-        assert_eq!(slow.freeze_all(3, 50), Err(EditError::Rate), "A1's 0.5x clip is off its grid at 3");
+        assert_eq!(slow.freeze_all(3, 50), Err(EditError::OffGrid), "A1's 0.5x clip is off its grid at 3"); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
         assert!(slow.freeze(3, 50).is_ok(), "the hold's own track alone is fine");
         let mut xf = Timeline::new(25);
         let a = xf.add_source("A", 50);
@@ -3206,7 +3218,7 @@ mod striafreezelen_tests {
         assert_eq!(freeze_words("freeze 00:00:01:30", Some(25)), Some(Err(EditError::Hold)), "frames past the rate");
         assert_eq!(freeze_words("freeze x", Some(25)), Some(Err(EditError::Hold)));
         assert_eq!(freeze_words("freeze 1 2", Some(25)), Some(Err(EditError::Hold)));
-        assert_eq!(freeze_words("freeze", None), Some(Err(EditError::Rate)));
+        assert_eq!(freeze_words("freeze", None), Some(Err(EditError::FreezeBase))); // STRIAFREEZETBTEXT (SR9864): was Rate
         assert_eq!(freeze_words("freezer", Some(25)), None);
         assert_eq!(freeze_words("split", Some(25)), None);
     }
@@ -3261,8 +3273,8 @@ impl Timeline {
     /// STRIAFREEZEMARKS: the timeline with each set mark `m >= at` moved to `m + by` (marks before `at` stay), through
     /// [`Timeline::set_marks`].
     fn ripple_marks(&self, at: i64, by: i64) -> Result<Timeline, EditError> {
-        let mv = |m: Option<i64>| m.map(|x| if x >= at { x + by } else { x });
-        self.set_marks((mv(self.marks.0), mv(self.marks.1)))
+        let mv = |m: Option<i64>| m.map(|x| if by < 0 { left_tick(x, at, by) } else if x >= at { x + by } else { x }); // STRIARIPPLEALLMARKS (SR9838): a left shift maps through the markers' `left_tick` (file tail)
+        self.set_marks(collapse_out((mv(self.marks.0), mv(self.marks.1)))) // STRIARIPPLEALLMARKS (SR9838): a range collapsed by a left shift keeps its in mark and clears its out mark (file tail)
     }
 }
 
@@ -3391,7 +3403,7 @@ impl Timeline {
 // ---- STRIACLIPSPEEDMORE (LEDGER SR951): a rated clip edits like a 1x clip — slide follows through src_at, the rippling speed change (named tail block) ----
 // `slide` makes its butted neighbours follow through ONE `follow_src`: at 1x the old `saturating_add` (so every 1x slide is
 // unchanged), at a rate the source point THE `Clip::src_at` of the PRE-move clip gives at the moved edge; the parent's
-// `slide_follows_rated` now refuses (`Rate`) only a rated neighbour that cannot land exactly there (a 0.5x hold's half
+// `slide_follows_rated` now refuses (`OffGrid` since SR9848) only a rated neighbour that cannot land exactly there (a 0.5x hold's half
 // frame). `ripple_set_rate` is the existing ripple body (`ripple_trim`) on the re-rated clip: later clips, transitions and
 // explicit audio crossfades of its track at or past its old end shift by the length change (NLE-SPEED-RIPPLE), where
 // `set_rate` refuses `Overlap`. The drag's timeline delta is converted in `EditorState::trim_by_ticks` (editor.rs tail).
@@ -3448,11 +3460,11 @@ mod striaclipspeedmore_tests {
             assert_eq!(r.tracks[0].clips[2].src_at(t), n.src_at(t), "N tick {t}");
         }
         let slow = tl(alloc::vec![a(0, 10, 0).at_rate(0x8000), a(20, 30, 20)]);
-        assert_eq!(slow.slide(0, 1, 1), Err(EditError::Rate), "a 0.5x neighbour cannot end on a held half frame");
+        assert_eq!(slow.slide(0, 1, 1), Err(EditError::OffGrid), "a 0.5x neighbour cannot end on a held half frame"); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
         assert_eq!(slow.slide(0, 1, 2).map(|s| s.tracks[0].clips.clone()), Ok(alloc::vec![a(0, 11, 0).at_rate(0x8000), a(20, 30, 22)]));
         let one = tl(alloc::vec![a(0, 10, 0), a(20, 30, 10)]);
         assert_eq!(one.slide(0, 1, -1).map(|s| s.tracks[0].clips.clone()), Ok(alloc::vec![a(0, 9, 0), a(20, 30, 9)]), "1x unchanged");
-        std::println!("striaclipspeedmore: slide +1 over 2x neighbours lands at 6 / 16; a 0.5x neighbour +1 -> {}", EditError::Rate);
+        std::println!("striaclipspeedmore: slide +1 over 2x neighbours lands at 6 / 16; a 0.5x neighbour +1 -> {}", EditError::OffGrid);
     }
 
     #[test]
@@ -3569,6 +3581,7 @@ impl Timeline {
             }
         }
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
+        tl = tl.ripple_markers(edge, d).ripple_marks(edge, d)?; // STRIARIPPLEALLMARKERS (SR9823): the markers ride the signed shift; two on one tick refused by the validate below (file tail); STRIARIPPLEALLMARKS (SR9838): the export marks ride the same map (file tail)
         tl.validate()?;
         Ok(tl)
     }
@@ -3737,16 +3750,17 @@ mod striatrackgainkeysnext_tests {
 
 impl Timeline {
     /// Split at `at` and move every clip from `at` on later by `len`, on every track but `track`.
-    fn ripple_others(&mut self, track: usize, at: i64, len: i64) {
+    fn ripple_others(&mut self, track: usize, at: i64, len: i64) -> Result<(), EditError> { // STRIAINSERTALLRATEDROOM (SR9841): refused off a rated clip's frame grid (file tail)
         for (k, t) in self.tracks.iter_mut().enumerate() {
             if k == track {
                 continue;
             }
+            if !cut_clean(t, at) { return Err(EditError::Rate); } // STRIAINSERTALLRATEDROOM (SR9841): the Insert arm's own check, THE one cut_clean
             split_at(t, at);
             for c in t.clips.iter_mut().filter(|c| c.at >= at) {
                 c.at += len;
             }
-        }
+        } Ok(()) // STRIAINSERTALLRATEDROOM (SR9841)
     }
 }
 
@@ -5102,7 +5116,7 @@ mod striachaptersmp4_tests {
 // the LAST source tick and `end() - 1` a tick >= `src_in` (`len` is the ceiling). `len` is unchanged. The schedule needs no
 // arm: its continuity (`src_at(t + 1)`) holds on a descending clip, so a reversed clip seeks once and its run continues
 // backwards (the host's `vid_back` / `take_reversed` serve that). What a reversed clip does not support yet is refused
-// `Rate` by name (NLE-REVERSE-EDIT / NLE-REVERSE-HANDLE owed): a cut through it (`cut_clean`: `split`, `place`), a
+// `Rate` by name (since SR9094 / SR9152 lifted; an off-grid cut or follow is `OffGrid` since SR9848) (NLE-REVERSE-EDIT / NLE-REVERSE-HANDLE owed): a cut through it (`cut_clean`: `split`, `place`), a
 // slide's butted follow (`slide_follows_rated`), and the editor's trims (`EditorState::trim` / `ripple_trim`). Its outgoing
 // handle runs below `src_in` at its rate (`Clip::handle_at`: STRIAREVERSEHANDLE SR9130 at 1x, STRIAREVERSERATE SR9152 at
 // any rate), so no handle is refused for being reversed.
@@ -5338,7 +5352,7 @@ mod striachaptersmkv_tests {
 // `trim_out` the start, as before; reversed, the anchors flip, so every untouched tick keeps its frame. `moved_cut` keys a
 // cut on the source tick it sees (`head_edge` / `tail_edge`). The editor names the TIMELINE edge on a reversed selection
 // (editor.rs tail `timeline_edge`). Still refused by name: a reversed OUTGOING of a handle (`validate_reverse`,
-// NLE-REVERSE-HANDLE owed), a cut or follow off a rated clip's frame grid (`Rate`).
+// NLE-REVERSE-HANDLE owed), a cut or follow off a rated clip's frame grid (`OffGrid` since SR9848).
 
 /// STRIAREVERSEEDIT: clip `c` cut at timeline tick `at` (head keeps `at`, the tail starts at `at`), either direction; `at`
 /// may lie past an edge (a slide's follow). `k = floor((at - c.at) * rate)` source ticks go to the head: forward the head
@@ -5408,7 +5422,7 @@ mod striareverseedit_tests {
         assert_eq!(s2.tracks[0].clips, alloc::vec![r(22, 30, 0).at_rate(0x2_0000), r(10, 22, 4).at_rate(0x2_0000)]);
         assert_eq!(shown(&s2, 0, 10), shown(&two, 0, 10));
         let odd = tl(alloc::vec![r(0, 9, 0).at_rate(0x1_8000)]);
-        assert_eq!(odd.split(0, 1), Err(EditError::Rate), "off a 1.5x frame grid stays refused by name");
+        assert_eq!(odd.split(0, 1), Err(EditError::OffGrid), "off a 1.5x frame grid stays refused by name"); // STRIARATEOFFGRIDTEXT (SR9848): was Rate
         let ow = tl(alloc::vec![r(10, 20, 0), a(30, 40, 10)]).place(0, a(40, 42, 4), Mode::Overwrite).unwrap();
         assert_eq!(ow.tracks[0].clips, alloc::vec![r(16, 20, 0), a(40, 42, 4), r(10, 14, 6), a(30, 40, 10)]);
         assert_eq!(shown(&ow, 6, 10), shown(&tl(alloc::vec![r(10, 20, 0)]), 6, 10), "the carved tail keeps its frames");
@@ -6101,7 +6115,7 @@ impl Timeline {
 
 // ---- STRIARAZORALL (LEDGER SR9205): one cut across several tracks (named tail block) ----
 impl Timeline {
-    /// STRIARAZORALL: [`Timeline::split`] at `t` on each of `tracks` (sorted, deduped) as ONE edit, on the running value.
+    /// STRIARAZORALL: [`Timeline::split_linked`] at `t` on each of `tracks` (sorted, deduped; one a linked split already cut skipped) as ONE edit, on the running value.
     /// None named -> `NoClip`; any refusal (a named track with no clip strictly spanning `t`, or a cut `validate`
     /// refuses, e.g. inside a transition's span) refuses the whole set.
     pub fn split_many(&self, tracks: &[usize], t: i64) -> Result<Timeline, EditError> {
@@ -6113,7 +6127,7 @@ impl Timeline {
         ks.dedup();
         let mut tl = self.clone();
         for k in ks {
-            tl = tl.split(k, t)?;
+            if tl.spanning(k, t).is_some() || self.spanning(k, t).is_none() { tl = tl.split_linked(k, t)?; } // STRIASPLITALLLINK (SR9879): the linked split (tails share a fresh group); a track an earlier linked split already cut is skipped, a track with no clip spanning `t` in `self` still refuses as before
         }
         Ok(tl)
     }
@@ -6149,7 +6163,7 @@ impl Timeline {
 // `Track::locked` is a plain field of the Timeline value (undo, `dirty`, save follow; the EDL keeps it as `* UNA LOCK`).
 // No op checks it: the editor's ONE `commit` (editor.rs) calls [`Timeline::lock_guard`] with the value before and after
 // every edit, so an op of either face, a drag or the kernel Player's keys that would change a locked track's clips,
-// transitions or audio crossfades is refused WHOLE by `EditError::Locked` (a multi-track op skips nothing). The toggle
+// transitions or audio crossfades is refused WHOLE by `EditError::Locked` (a multi-track op skips nothing; the razor words skip a locked track, SR9820). The toggle
 // changes only the flag and passes. Playback, the schedule, the render and export never read it.
 impl Timeline {
     /// The timeline with track `track`'s lock set to `on` (`EditError::NoTrack` for no such track).
@@ -6160,14 +6174,7 @@ impl Timeline {
     }
     /// `Ok` when every track locked in `self` keeps its kind, clips, transitions and audio crossfades in `after`.
     pub fn lock_guard(&self, after: &Timeline) -> Result<(), EditError> {
-        for (i, t) in self.tracks.iter().enumerate().filter(|(_, t)| t.locked) {
-            let same = after.tracks.get(i).is_some_and(|u| u.kind == t.kind && u.clips == t.clips && u.transitions == t.transitions);
-            let xf = |tl: &Timeline| tl.audio_xfades.iter().filter(|x| x.track == i).copied().collect::<Vec<AudioXfade>>();
-            if !same || xf(self) != xf(after) {
-                return Err(EditError::Locked);
-            }
-        }
-        Ok(())
+        self.lock_guard_by(after, &|t| Some(t)) // STRIALOCKGUARDINDEX (SR9835): the one walk, pairing tracks by the identity map (file tail)
     }
 }
 
@@ -6297,7 +6304,7 @@ impl Timeline {
         }
         let (mut tl, mut cut) = (self.clone(), false);
         for t in [a, b].into_iter().flatten() {
-            let ks: Vec<usize> = (0..tl.tracks.len()).filter(|&k| tl.spanning(k, t).is_some()).collect();
+            let ks: Vec<usize> = (0..tl.tracks.len()).filter(|&k| !tl.tracks[k].locked && tl.spanning(k, t).is_some()).collect(); // STRIARAZORALLLOCK (SR9820): a locked track is skipped (editor.rs tail)
             if !ks.is_empty() {
                 tl = tl.split_many(&ks, t)?;
                 cut = true;
@@ -6329,7 +6336,7 @@ impl Timeline {
 // a run rides with it; `place`'s `validate` and the final `validate` are the one gate. A transition or fade on a run's
 // edges is refused by name (`swap_pinned`, `EditError::Swap`; carrying it is owed NLE-CLIP-SWAP-EDGE). A derived audio
 // crossfade on another track paired to a moved inner video transition is not followed (as `move_pair`): owed
-// NLE-CLIP-SWAP-AUDIOPAIR.
+// NLE-CLIP-SWAP-AUDIOPAIR: the swap words refuse it, `EditError::SwapFade` (STRIACLIPSWAPAUDIOPAIR SR9873, file tail).
 impl Timeline {
     /// STRIACLIPSWAPMORE: clips `lo..mid` and `mid..hi` of `track` trade order inside the span they fill (see the block).
     pub fn swap_runs(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Timeline, EditError> {
@@ -6486,7 +6493,7 @@ impl Timeline {
     pub fn locked_line(&self) -> String {
         let names: Vec<String> = (0..self.tracks.len())
             .filter(|&t| self.tracks[t].locked)
-            .map(|t| alloc::format!("{}{}", if self.tracks[t].kind == Kind::Video { "V" } else { "A" }, self.track_number(t).unwrap_or(1)))
+            .map(|t| self.track_tag(t)) // STRIAEXTRACTMARKSLOCKS (SR9827): the tag format moved into `track_tag` (file tail)
             .collect();
         if names.is_empty() { String::from("track-lock: no track locked") } else { alloc::format!("track-lock: {} locked", names.join(" ")) }
     }
@@ -6511,7 +6518,7 @@ impl Timeline {
 // two runs (the gap there is 0 and stays 0) with its kind, length, ease and ask kept. The model's handle check
 // (`validate_transitions`) runs against the new outgoing / incoming clips; a refusal is named `EditError::Swap`.
 // A transition on the outer run edges stays refused (`swap_pinned`). The cut's derived audio crossfade on another track
-// is not followed (owed NLE-CLIP-SWAP-AUDIOPAIR); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
+// is not followed (the swap words refuse it, STRIACLIPSWAPAUDIOPAIR SR9873); an explicit audio crossfade there is carried by STRIACLIPSWAPAUDIO (SR9265).
 impl Timeline {
     /// STRIACLIPSWAPKEYS: the tick of the cut between clips `mid - 1` and `mid` of a VIDEO `track` when they butt.
     fn swap_mid_cut(&self, track: usize, mid: usize) -> Option<i64> {
@@ -6609,10 +6616,11 @@ impl Timeline {
 // a BARE copy (no transitions, no explicit audio crossfades), then `retarget_transitions` for every record OUTSIDE the
 // run (the source-edge matcher cannot find an inner cut: its two clips trade sides), and the records strictly INSIDE the
 // run mirror by tick (`S + E - at`, fields kept). A butted pair mirrors to a butted pair, so `validate` (the mirrored
-// cut's handle) is the one gate and any refusal there refuses the word whole as `EditError::Swap`. Refused by name
-// (`reverse_pinned`, `Swap`): a transition or fade on the run edges, an inner black transition, an inner DERIVED audio
-// crossfade (owed NLE-CLIP-REVERSE-EDGE / NLE-CLIP-REVERSE-AUDIOPAIR). A derived audio crossfade on another track paired
-// to a mirrored inner video transition is not followed (as `swap_runs`): owed NLE-CLIP-REVERSE-AUDIOPAIR.
+// cut's handle) is the one gate and any refusal there refuses the word whole as `EditError::Swap`. STRIACLIPREVERSEEDGE
+// (SR9844): records ON the run edges stay on their tick and an inner black one flips (see that block). Refused by name
+// (`reverse_pinned`, `Swap`): an audio DERIVED fade on an edge head, any fade to silence in the run, an inner DERIVED
+// audio crossfade (`reverse_run_sync` lifts the derived one, STRIACLIPREVERSESYNC SR9898). A derived audio fade on another track paired to a mirrored or kept
+// video record is not followed (as `swap_runs`); the word refuses it `SwapFade` (STRIACLIPREVERSEAUDIOPAIR SR9885); `reverse-order sync` carries a mirroring audio track (SR9898).
 impl Timeline {
     /// STRIAREVERSEORDER: clips `lo..hi` of `track` reverse their order inside the span they fill (see the block).
     pub fn reverse_run(&self, track: usize, lo: usize, hi: usize) -> Result<Timeline, EditError> {
@@ -6622,7 +6630,7 @@ impl Timeline {
             return Err(EditError::Swap);
         }
         let (s, e) = (t.clips[lo].at, t.clips[hi - 1].end());
-        let inner = |at: i64| s < at && at < e;
+        let inner = |at: i64| s <= at && at <= e; // STRIACLIPREVERSEEDGE (SR9844): the closed span, so the edge records leave `before` too (file tail)
         let mut before = self.clone();
         before.tracks[track].transitions.retain(|x| !inner(x.at));
         before.audio_xfades.retain(|x| !(x.track == track && inner(x.at)));
@@ -6637,25 +6645,25 @@ impl Timeline {
             tl = tl.place(track, Clip { at: s + e - c.end(), ..*c }, Mode::Overwrite)?;
         }
         tl.retarget_transitions(&before)?;
-        tl.tracks[track].transitions.extend(t.transitions.iter().filter(|x| inner(x.at)).map(|x| Transition { at: s + e - x.at, ..*x }));
+        tl.tracks[track].transitions.extend(t.transitions.iter().filter(|x| inner(x.at)).map(|x| x.reversed_in(s, e))); // STRIACLIPREVERSEEDGE (SR9844): an edge record kept, an inner black one flipped (file tail)
         tl.tracks[track].transitions.sort_by_key(|x| x.at);
-        tl.audio_xfades.extend(self.audio_xfades.iter().filter(|x| x.track == track && inner(x.at)).map(|x| AudioXfade { at: s + e - x.at, ..*x }));
+        tl.audio_xfades.extend(self.audio_xfades.iter().filter(|x| x.track == track && inner(x.at)).map(|x| AudioXfade { at: reverse_tick(s, e, x.at), ..*x })); // STRIACLIPREVERSEEDGE (SR9844): an explicit edge xfade kept on its tick (file tail)
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
         tl.validate().map_err(|_| EditError::Swap)?;
         Ok(tl)
     }
 
-    /// STRIAREVERSEORDER: true when run `lo..hi` of `track` cannot mirror: video, a transition AT the run's start or end
-    /// or a from / to black one inside it; audio, a fade on the edge heads `lo` / `hi`, any fade to silence in the run,
-    /// or a DERIVED crossfade on an inner head (its video partner does not move; an explicit one mirrors).
+    /// STRIAREVERSEORDER: true when run `lo..hi` of `track` cannot mirror: video, never (STRIACLIPREVERSEEDGE SR9844: an
+    /// edge record stays on its tick, an inner black one flips, `validate` the gate); audio, a DERIVED fade on the edge
+    /// heads `lo` / `hi`, any fade to silence in the run, or a DERIVED crossfade on an inner head (its video partner does
+    /// not move; an explicit one mirrors, an explicit edge one stays).
     fn reverse_pinned(&self, track: usize, lo: usize, hi: usize) -> bool {
         let Some(t) = self.tracks.get(track) else { return false };
-        let (Some(first), Some(last)) = (t.clips.get(lo), t.clips.get(hi - 1)) else { return false };
-        let (s, e) = (first.at, last.end());
+        let (Some(_), Some(_)) = (t.clips.get(lo), t.clips.get(hi - 1)) else { return false };
         match t.kind {
-            Kind::Video => t.transitions.iter().any(|x| x.at == s || x.at == e || (s < x.at && x.at < e && (x.from_black || x.to_black))),
+            Kind::Video => false, // STRIACLIPREVERSEEDGE (SR9844): no video record pins the run (file tail)
             Kind::Audio => {
-                [lo, hi].iter().any(|&ci| self.crossfade_at(track, ci).is_some())
+                [lo, hi].iter().any(|&ci| self.reverse_derived(track, ci)) // STRIACLIPREVERSEEDGE (SR9844): an explicit edge xfade no longer pins (file tail)
                     || (lo..hi).any(|ci| self.fade_to_silence(track, ci).is_some())
                     || (lo + 1..hi).any(|ci| {
                         self.crossfade_at(track, ci).is_some() && !self.audio_xfades.iter().any(|x| x.track == track && x.at == t.clips[ci].at)
@@ -6771,8 +6779,8 @@ impl Timeline {
         if a < 0 || a >= b {
             return Err(EditError::Range);
         }
-        let mut tl = self.drop_inner_decor(a, b)?; // STRIAEXTRACTKEYS (SR9280): the transitions and audio crossfades wholly inside a..b go with the material (file tail)
-        for k in 0..tl.tracks.len() {
+        let mut tl = self.drop_inner_decor(a, b)?.fit_edge_decor(a, b)?; // STRIAEXTRACTKEYS (SR9280): the transitions and audio crossfades wholly inside a..b go with the material (file tail); STRIAEXTRACTXFADETRIM (SR9869): a join on a mark or reaching across one dropped / trimmed to fit (file tail)
+        for k in (0..tl.tracks.len()).filter(|&k| !self.tracks[k].locked) { // STRIAEXTRACTMARKSLOCKS (SR9827): a locked track is skipped (file tail)
             for t in [a, b] {
                 if tl.tracks[k].clips.iter().any(|c| c.at < t && t < c.end()) {
                     tl = tl.split(k, t)?;
@@ -6783,7 +6791,7 @@ impl Timeline {
             .tracks
             .iter()
             .enumerate()
-            .flat_map(|(k, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= a && c.end() <= b).map(move |(i, _)| (k, i)))
+            .filter(|(_, tr)| !tr.locked).flat_map(|(k, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= a && c.end() <= b).map(move |(i, _)| (k, i))) // STRIAEXTRACTMARKSLOCKS (SR9827): nothing on a locked track is lifted (file tail)
             .collect();
         if picks.is_empty() {
             return Err(EditError::Range);
@@ -6794,7 +6802,7 @@ impl Timeline {
     /// STRIAEXTRACTMARKS: [`Timeline::lift_range`], then every clip at or after `b` on every track moves earlier by `b - a`
     /// (the gap closed on all tracks at once, so they stay in sync), its transitions and audio crossfades with it.
     pub fn extract_range(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
-        let lifted = self.lift_range(a, b)?;
+        let lifted = self.lift_range(a, b)?.ride_markers(a, b)?; // STRIAEXTRACTMARKERS (SR9824): the markers ride the extracted range through SR9812's one map (file tail)
         let later: Vec<(usize, usize)> = lifted
             .tracks
             .iter()
@@ -6818,7 +6826,7 @@ impl Timeline {
 // ---- STRIACLIPHEAL (LEDGER SR9261): the inverse of split, one through edit healed (named tail block) ----
 // `Timeline::heal(track, idx)` joins clip `idx` and clip `idx + 1` of one track back into one clip when the cut between them
 // is a THROUGH EDIT, what `split` leaves: they butt (`b.at == a.end()`), the second continues the first in the source
-// (`b.src_in == a.src_out`), no fade sits at the join (`a.fade_out == 0`, `b.fade_in == 0`), and every other field is equal
+// (`healed`: THE cut of the joined clip at the join gives both back, either direction, any rate; STRIACLIPHEALRATE SR9851), no fade sits at the join (`a.fade_out == 0`, `b.fade_in == 0`), and every other field is equal
 // (ONE expression: `b` with `a`'s five positional fields IS `a`, so a field a sibling adds must match too). A cut carrying
 // a video transition (any kind) or an audio crossfade (`Timeline::crossfade_at`, explicit or implied) is refused. Refused by
 // name: `EditError::NoTrack`, `EditError::NoClip` (no clip `idx + 1`), `EditError::Heal`. No other edge moves: `validate`
@@ -6834,7 +6842,7 @@ impl Timeline {
         if !self.through(track, idx) { return Err(EditError::Heal); } // STRIACLIPHEALMORE (SR9281): the one through-edit test (file tail)
         let mut tl = self.clone();
         let t = &mut tl.tracks[track];
-        t.clips[idx] = Clip { src_out: b.src_out, fade_out: b.fade_out, ..a };
+        t.clips[idx] = Clip { fade_out: b.fade_out, ..healed(&a, &b).ok_or(EditError::Heal)? }; // STRIACLIPHEALRATE (SR9851): either direction, any rate (file tail)
         t.clips.remove(idx + 1);
         tl.validate()?;
         Ok(tl)
@@ -6886,9 +6894,9 @@ impl Timeline {
             .tracks
             .iter()
             .enumerate()
-            .flat_map(|(k, tr)| tr.transitions.iter().filter(|x| inner(x.at, x.dur)).map(move |x| (k, x.at)))
+            .filter(|(_, tr)| !tr.locked).flat_map(|(k, tr)| tr.transitions.iter().filter(|x| inner(x.at, x.dur)).map(move |x| (k, x.at))) // STRIAEXTRACTMARKSLOCKS (SR9827): a locked track keeps its joins (file tail)
             .collect();
-        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur)).map(|x| (x.track, x.at)).collect();
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur) && !self.tracks.get(x.track).is_some_and(|t| t.locked)).map(|x| (x.track, x.at)).collect(); // STRIAEXTRACTMARKSLOCKS (SR9827): and its crossfades (file tail)
         let mut tl = self.clone();
         for (k, at) in video {
             tl = tl.remove_transition(k, at)?;
@@ -6906,7 +6914,7 @@ impl Timeline {
 // every VIDEO track first, then every AUDIO track (a derived audio crossfade pins its audio swap until its video partner
 // has moved, then pairs again on the new cut), so the derived crossfade follows its carried transition in one op. Any
 // refusal refuses the whole op: the selected track's error as the bare op names it, a mirror's as `EditError::Swap`.
-// Clip links (SR863) picking the partners instead of tick mirroring: owed NLE-CLIP-SWAP-LINKS.
+// Clip links (SR863) picking the partners instead of tick mirroring: `swap_runs_linked`, STRIACLIPSWAPLINKS (SR9833, re-cut SR10076, file tail).
 impl Timeline {
     /// STRIACLIPSWAPSYNC: `(track, klo)` of every OTHER track whose clips `klo..klo + (hi - lo)` mirror `lo..hi` of `track`.
     fn swap_mirrors(&self, track: usize, lo: usize, hi: usize) -> Vec<(usize, usize)> {
@@ -6925,26 +6933,24 @@ impl Timeline {
 
     /// STRIACLIPSWAPSYNC: [`Timeline::swap_runs`] on `track` and on every track that mirrors it, video first (see the block).
     pub fn swap_runs_sync(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Timeline, EditError> {
+        self.swap_runs_sync_by(track, lo, mid, hi, false)
+    }
+
+    /// STRIACLIPSWAPLINKS (SR9833, re-cut SR10076): the sync swap; `linked` picks the partners by clip link ([`Timeline::swap_runs_linked`]).
+    fn swap_runs_sync_by(&self, track: usize, lo: usize, mid: usize, hi: usize, linked: bool) -> Result<Timeline, EditError> {
         let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
         if !(lo < mid && mid < hi) || hi > t.clips.len() {
             return self.swap_runs(track, lo, mid, hi);
         }
-        let mut order = self.swap_mirrors(track, lo, hi);
-        order.push((track, lo));
-        order.sort_by_key(|&(k, _)| (self.tracks[k].kind == Kind::Audio, k));
-        let mut tl = self.clone();
-        for (k, klo) in order {
-            let r = tl.swap_runs_carried(self, track, lo, hi, k, klo, klo + (mid - lo), klo + (hi - lo)); // STRIASWAPSYNCKEYS (SR9297): an audio swap judged without the transitions riding in this op (file tail)
-            tl = if k == track { r? } else { r.map_err(|_| EditError::Swap)? };
-        }
-        Ok(tl)
+        let partners = if linked { self.swap_links(track, lo, mid, hi)? } else { self.swap_mirrors(track, lo, hi) }; // STRIACLIPSWAPLINKS (SR9833, re-cut SR10076): the partners by clip link (file tail)
+        self.sync_compose_by(partners, track, lo, hi, |p, k, klo| p.swap_runs(k, klo, klo + (mid - lo), klo + (hi - lo))) // STRIACLIPREVERSESYNC (SR9898): the order and the loop moved to `sync_compose`, which reverse-order sync shares; STRIACLIPSWAPLINKS (SR10076): now `sync_compose_by`, given the partner list (file tail)
     }
 }
 
 // ---- STRIACLIPHEALMORE (LEDGER SR9281): the one through-edit test (named tail block) ----
 // `Timeline::through(track, idx)` is THE fn that decides whether the cut between clip `idx` and clip `idx + 1` of `track` is a
 // through edit a heal joins (lifted from SR9261's `heal`, which now calls it): they butt (`b.at == a.end()`), the second
-// continues the first in the source (`b.src_in == a.src_out`), no fade sits at the join, every other field is equal (`b`
+// continues the first in the source (`healed`: THE cut of the joined clip at the join gives both back, either direction, any rate; STRIACLIPHEALRATE SR9851), no fade sits at the join, every other field is equal (`b`
 // with `a`'s five positional fields IS `a`), and the cut carries no video transition and no audio crossfade
 // (`Timeline::crossfade_at`). False for no such track or no clip `idx + 1`. Pure: the editor's bare `heal` and its
 // `through` view word walk it.
@@ -6955,7 +6961,7 @@ impl Timeline {
         let (Some(&a), Some(&b)) = (tr.clips.get(idx), tr.clips.get(idx.saturating_add(1))) else { return false };
         let cut = a.end();
         let rest = Clip { src_in: a.src_in, src_out: a.src_out, at: a.at, fade_in: a.fade_in, fade_out: a.fade_out, ..b } == a;
-        let through = b.at == cut && b.src_in == a.src_out && a.fade_out == 0 && b.fade_in == 0 && rest;
+        let through = b.at == cut && healed(&a, &b).is_some() && a.fade_out == 0 && b.fade_in == 0 && rest; // STRIACLIPHEALRATE (SR9851): either direction, any rate (file tail)
         let carried = tr.transitions.iter().any(|x| x.at == cut) || self.crossfade_at(track, idx + 1).is_some();
         through && !carried
     }
@@ -6965,7 +6971,7 @@ impl Timeline {
 // `ripple` `ripple_trim_out`, so what follows on its track moves) on ONE running value. Neither op reorders clips, so the
 // picks stay valid across the fold. A neighbour in the way (`Overlap`), a source with no more (`OutOfSource`), fades
 // longer than the new length (`Fade`) or a transition the trim breaks (`Transition` / `Handle`) refuses the whole set by
-// the op's own named error; a length under 1 is `EditError::Duration`. 1x only on this cut (NLE-CLIP-DURATION-RATE).
+// the op's own named error; a length under 1 is `EditError::Duration`. A rated or reversed clip: STRIACLIPDURATIONRATE (SR9850).
 impl Timeline {
     /// STRIACLIPDURATION: every clip in `picks` (`(track, index)`) `len` ticks long by its out edge, as ONE edit.
     pub fn set_duration(&self, picks: &[(usize, usize)], len: i64, ripple: bool) -> Result<Timeline, EditError> {
@@ -6978,6 +6984,7 @@ impl Timeline {
         let mut tl = self.clone();
         for (track, idx) in sorted {
             let c = *tl.tracks.get(track).ok_or(EditError::NoTrack)?.clips.get(idx).ok_or(EditError::NoClip)?;
+            if c.rate_q16 != 0x1_0000 || c.reverse { tl = rated_duration(&tl, track, idx, c, len, ripple)?; continue; } // STRIACLIPDURATIONRATE (SR9850): a rated or reversed clip by its timeline out edge (file tail)
             let out = c.src_in + len;
             tl = if ripple { tl.ripple_trim_out(track, idx, out)? } else { tl.trim_out(track, idx, out)? };
         }
@@ -7066,24 +7073,24 @@ impl Timeline {
 // Inside `swap_runs_sync` a carried video transition can land on a tick where a not-yet-swapped audio mirror has a cut of
 // the same sources (equal runs of one source): `crossfade_of` pairs by tick and source, so the audio swap would be pinned
 // by the very transition that rides with it (and swapping audio first is pinned by the ORIGINAL pairing in every case).
-// So an AUDIO participant's `swap_runs` runs on a probe of the working value with the participating video tracks'
+// So an AUDIO participant's run op (`swap_runs`, or `reverse_run` for STRIACLIPREVERSESYNC SR9898) runs on a probe of the working value with the participating video tracks'
 // non-black transitions strictly inside the span hidden; they are put back after (the audio swap moves no video clip) and
 // `validate` is the gate on the restored value, where the derived crossfade pairs again on the new cut. A derived pairing
 // with a NON-participating video track, an explicit record, a fade to / from silence and every outer-edge pin still pin.
 impl Timeline {
-    /// STRIASWAPSYNCKEYS: `swap_runs(k, klo, kmid, khi)` on the sync op's working value `self`; `orig` is the op's input,
-    /// `track` / `lo..hi` its selected run (see the block).
+    /// STRIASWAPSYNCKEYS: `op` (participant `k`'s run op; STRIACLIPREVERSESYNC SR9898) on the sync op's working value `self`; `orig` is the op's input,
+    /// `track` / `lo..hi` its selected run, `partners` the op's other participating tracks (STRIACLIPSWAPLINKS SR10076: the mirrors or the link partners) (see the block).
     #[allow(clippy::too_many_arguments)]
-    fn swap_runs_carried(&self, orig: &Timeline, track: usize, lo: usize, hi: usize, k: usize, klo: usize, kmid: usize, khi: usize) -> Result<Timeline, EditError> {
+    fn run_carried(&self, orig: &Timeline, partners: &[(usize, usize)], track: usize, lo: usize, hi: usize, k: usize, op: impl FnOnce(&Timeline) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
         if self.tracks.get(k).is_none_or(|t| t.kind != Kind::Audio) {
-            return self.swap_runs(k, klo, kmid, khi);
+            return op(self);
         }
         let Some(run) = orig.tracks.get(track).and_then(|t| t.clips.get(lo..hi)).filter(|r| !r.is_empty()) else {
-            return self.swap_runs(k, klo, kmid, khi);
+            return op(self);
         };
         let (s, e) = (run[0].at, run[run.len() - 1].end());
-        let vids: Vec<usize> = orig
-            .swap_mirrors(track, lo, hi)
+        let vids: Vec<usize> = partners
+            .to_vec()
             .into_iter()
             .map(|(v, _)| v)
             .chain([track])
@@ -7093,7 +7100,7 @@ impl Timeline {
         for &v in &vids {
             probe.tracks[v].transitions.retain(|x| x.from_black || x.to_black || x.at <= s || x.at >= e);
         }
-        let mut tl = probe.swap_runs(k, klo, kmid, khi)?;
+        let mut tl = op(&probe)?;
         for &v in &vids {
             tl.tracks[v].transitions = self.tracks[v].transitions.clone();
         }
@@ -7923,7 +7930,7 @@ impl Timeline {
         let mut tl = self.clone();
         for &(a, b) in spans.iter().rev() {
             let picks: Vec<(usize, usize)> = tl.tracks.iter().enumerate().flat_map(|(t, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= b).map(move |(i, _)| (t, i))).collect();
-            tl = tl.move_riding(&picks, a - b)?;
+            tl = tl.move_riding(&picks, a - b)?.ride_markers(a, b)?; // STRIAGAPSYNCMARKERS (SR9812): the markers ride the same span (file tail)
         }
         self.pairs_kept(&tl)?;
         Ok(tl)
@@ -8062,7 +8069,7 @@ impl Track {
 // top down, then audio from A1, ONE `Timeline::clip_at` per track; the picks `(track, clip)` in that order. Its callers:
 // editor.rs `EditorState::select_here` (SR9461) and the host face's `playhead_info_line` (SR9438). The schedule's own
 // `top` (and the kernel Player's `shown_clip`) pick only the top video clip and walk audio from the top: owed
-// NLE-CLIPS-AT-TOP.
+// NLE-CLIPS-AT-TOP, built by SR9830: schedule.rs `top` skips off clips; this listing keeps its order.
 impl Timeline {
     /// STRIACLIPSATWALK: every clip showing tick `t`, video tracks from the top down then audio from A1.
     pub fn clips_at(&self, t: i64) -> Vec<(usize, usize)> {
@@ -8419,4 +8426,1686 @@ pub fn aac_kbps_word(k: &str) -> Option<u32> {
         return None;
     }
     k.parse::<u32>().ok().filter(|&n| n > 0)
+}
+
+// ---- STRIALOCKGUARDINDEX (LEDGER SR9835): the lock guard pairs tracks through the edit's track map (named tail block) ----
+// A track's only identity is its index (`Track` carries no id), and the explicit audio crossfades are keyed by it too. An
+// edit that inserts, removes or swaps a track moves every later index, so the guard pairs each locked track of `self`
+// with track `to(i)` of `after` (the editor's SR955 `TrackMap::fwd`; the identity for every other edit). `None`: the
+// edit removed a locked track, refused `EditError::Locked`. Else the paired track keeps its kind, clips and transitions,
+// and its crossfades equal the locked track's with the track key set aside. Before this, the guard read index `i` on both
+// sides: an untouched locked track was refused after an insert or removal above it, and removing a locked track passed
+// when an identical neighbour slid into its index.
+impl Timeline {
+    /// `Ok` when every track locked in `self` keeps its kind, clips, transitions and audio crossfades as track `to(i)` of
+    /// `after`; a locked track `to` maps to `None` (removed) is `EditError::Locked`.
+    pub fn lock_guard_by(&self, after: &Timeline, to: &dyn Fn(usize) -> Option<usize>) -> Result<(), EditError> {
+        let xf = |tl: &Timeline, k: usize| tl.audio_xfades.iter().filter(|x| x.track == k).map(|x| AudioXfade { track: 0, ..*x }).collect::<Vec<AudioXfade>>();
+        for (i, t) in self.tracks.iter().enumerate().filter(|(_, t)| t.locked) {
+            let j = to(i).ok_or(EditError::Locked)?;
+            let same = after.tracks.get(j).is_some_and(|u| u.kind == t.kind && u.clips == t.clips && u.transitions == t.transitions);
+            if !same || xf(self, i) != xf(after, j) {
+                return Err(EditError::Locked);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod strialockguardindex_tests {
+    use super::*;
+    use crate::editor::TrackMap;
+
+    /// V1 + A1, A[13,23)@0, B[0,10)@10, A[23,33)@25 on both (SR9200's fixture), A1 locked.
+    fn two_locked_a1() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        tl.set_track_lock(1, true).unwrap()
+    }
+
+    /// M3: an untouched locked A1 passes every track-list op above or beside it with that op's map (the old index walk
+    /// refused each); the identity map gives the old verdicts.
+    #[test]
+    fn strialockguardindex_moved_locked_track_passes() {
+        let l = two_locked_a1();
+        let dup = l.dup_track(0).unwrap();
+        assert_eq!(l.lock_guard(&dup), Err(EditError::Locked), "by index: A1 reads V1's copy");
+        assert_eq!(l.lock_guard_by(&dup, &|t| TrackMap::Insert(1).fwd(t)), Ok(()));
+        let ins = l.insert_track(Kind::Video).unwrap();
+        assert_eq!(l.lock_guard_by(&ins, &|t| TrackMap::Insert(1).fwd(t)), Ok(()));
+        let rem = l.remove_track(0).unwrap();
+        assert_eq!(l.lock_guard(&rem), Err(EditError::Locked), "by index: no track 1 after");
+        assert_eq!(l.lock_guard_by(&rem, &|t| TrackMap::Remove(0).fwd(t)), Ok(()));
+        let three = l.insert_track(Kind::Audio).unwrap();
+        assert_eq!(three.tracks.len(), 3);
+        let sw = three.swap_track(1, false).unwrap();
+        assert_eq!(three.lock_guard_by(&sw, &|t| TrackMap::Swap(1, 2).fwd(t)), Ok(()), "a locked track swapped intact");
+        assert_eq!(l.lock_guard_by(&l.trim_in(1, 1, 2).unwrap(), &|t| Some(t)), l.lock_guard(&l.trim_in(1, 1, 2).unwrap()));
+        assert_eq!(l.lock_guard_by(&l.trim_in(0, 1, 2).unwrap(), &|t| Some(t)), Ok(()));
+    }
+
+    /// M3: a real change of the locked track after an insert above it still refuses; removing a locked track refuses,
+    /// also when an identical unlocked neighbour slides into its index (the old walk passed that).
+    #[test]
+    fn strialockguardindex_change_or_removal_refuses() {
+        let l = two_locked_a1();
+        let ins = l.insert_track(Kind::Video).unwrap().trim_in(2, 1, 2).unwrap();
+        assert_eq!(l.lock_guard_by(&ins, &|t| TrackMap::Insert(1).fwd(t)), Err(EditError::Locked));
+        assert_eq!(l.lock_guard_by(&l.remove_track(1).unwrap(), &|t| TrackMap::Remove(1).fwd(t)), Err(EditError::Locked));
+        let twins = l.set_track_lock(1, false).unwrap().dup_track(1).unwrap().set_track_lock(1, true).unwrap();
+        assert!(twins.tracks[1].locked && !twins.tracks[2].locked && twins.tracks[1].clips == twins.tracks[2].clips);
+        let gone = twins.remove_track(1).unwrap();
+        assert_eq!(twins.lock_guard(&gone), Ok(()), "by index: the identical A2 slid into A1's index");
+        assert_eq!(twins.lock_guard_by(&gone, &|t| TrackMap::Remove(1).fwd(t)), Err(EditError::Locked));
+    }
+}
+// ---- STRIALOCKGUARDREPLACE (LEDGER SR9855): the lock guard pairs tracks by channel when the edit carries no track map (named tail block) ----
+// NLE-LOCK-GUARD-REPLACE. A whole-timeline replace (`snapshot-restore`, the host face's `recover`) commits a value whose
+// track list may differ from the current one, with no `TrackMap`: its tracks are not derived from the current ones by a
+// known op. The one identity the document gives a track is its channel, kind and ordinal among the tracks of its kind
+// (`V1`, `A2`; edl.rs `track_of`, `* UNA LOCK <ch>`), so a commit with no map pairs each locked track with the track of
+// the same channel in the value (`channel_to`); the content rule of `lock_guard_by` is unchanged. Before this the guard
+// paired by index: with A1 locked after `track+ video` (A1 at index 2), restoring a two-track snapshot was refused though
+// A1 was unchanged, and a snapshot whose A2 held A1's clips passed while A1's own clips were replaced. When the kind
+// sequence is unchanged (every commit but a whole replace) the channel pairing IS the identity, so every other verdict
+// stays. `lock_guard` (the identity) is unchanged. FOLD NOTE: SR9836's `recover_refusal` probe calls `lock_guard`; at
+// the fold it calls `lock_guard_replace`, one line, so the tracks it names are the commit's verdict (its text unchanged).
+impl Timeline {
+    /// STRIALOCKGUARDREPLACE: the index in `after` of the track with track `t`'s channel (its kind, and its number among
+    /// the tracks of that kind); `None` for no track `t`, or no such channel in `after`.
+    pub fn channel_to(&self, after: &Timeline, t: usize) -> Option<usize> {
+        let kind = self.tracks.get(t)?.kind;
+        let n = self.track_number(t)?;
+        (0..after.tracks.len()).filter(|&j| after.tracks[j].kind == kind).nth(n - 1)
+    }
+    /// STRIALOCKGUARDREPLACE: [`Timeline::lock_guard_by`] pairing each locked track by its channel (the guard of a
+    /// commit with no track map).
+    pub fn lock_guard_replace(&self, after: &Timeline) -> Result<(), EditError> {
+        self.lock_guard_by(after, &|t| self.channel_to(after, t))
+    }
+}
+
+#[cfg(test)]
+mod strialockguardreplace_tests {
+    use super::*;
+
+    /// V1 + A1 + A2: X = A[13,23)@0, B[0,10)@10 on V1 and A1, Z = B[5,15)@0 on A2.
+    fn three() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10)];
+        }
+        tl.tracks[2].clips = alloc::vec![Clip::new(b, 5, 15, 0)];
+        tl
+    }
+
+    /// M3: a track pairs with the track of its kind at its number, wherever its index; no such channel is `None`.
+    #[test]
+    fn strialockguardreplace_channel_pairs_by_kind_ordinal() {
+        let l = three();
+        let ins = l.insert_track(Kind::Video).unwrap();
+        assert_eq!((0..3).map(|t| l.channel_to(&ins, t)).collect::<Vec<_>>(), alloc::vec![Some(0), Some(2), Some(3)], "V1 V2 A1 A2");
+        assert_eq!(l.channel_to(&ins, 3), None, "no track 3 in self");
+        let short = l.remove_track(2).unwrap();
+        assert_eq!((l.channel_to(&short, 1), l.channel_to(&short, 2)), (Some(1), None), "V1 A1: no A2 in the value");
+    }
+
+    /// M3 (the seat's pin): a plain commit with an unchanged kind sequence pairs every track with itself, so each verdict
+    /// equals the index guard's, on the three-track fixture with A1 locked.
+    #[test]
+    fn strialockguardreplace_unchanged_kinds_pair_by_identity() {
+        let l = three().set_track_lock(1, true).unwrap();
+        let edits = [l.trim_in(0, 1, 2).unwrap(), l.trim_in(1, 1, 2).unwrap(), l.trim_in(2, 0, 7).unwrap()];
+        for after in &edits {
+            assert_eq!((0..3).map(|t| l.channel_to(after, t)).collect::<Vec<_>>(), (0..3).map(Some).collect::<Vec<_>>());
+            assert_eq!(l.lock_guard_replace(after), l.lock_guard(after));
+        }
+        assert_eq!(l.lock_guard_replace(&edits[1]), Err(EditError::Locked), "A1 trimmed");
+        assert_eq!((l.lock_guard_replace(&edits[0]), l.lock_guard_replace(&edits[2])), (Ok(()), Ok(())));
+    }
+
+    /// M3: the two faults. A1 locked, then a video track inserted (A1 at index 2): the value before the insert passes by
+    /// channel (refused by index); a value whose A2 holds A1's clips and whose A1 holds others is refused by channel
+    /// (passed by index); a locked A2 the value lacks is refused.
+    #[test]
+    fn strialockguardreplace_replace_kats() {
+        let two = three().remove_track(2).unwrap().set_track_lock(1, true).unwrap();
+        let cur = two.insert_track(Kind::Video).unwrap();
+        assert!(cur.tracks[2].locked && cur.tracks[2].clips == two.tracks[1].clips);
+        assert_eq!(cur.lock_guard(&two), Err(EditError::Locked), "by index: no track 2 in the value");
+        assert_eq!(cur.lock_guard_replace(&two), Ok(()), "by channel: A1 unchanged");
+        let mut swapped = three();
+        swapped.tracks.swap(1, 2);
+        assert_eq!(swapped.tracks[2].clips, cur.tracks[2].clips, "the value's A2 holds A1's clips");
+        assert_eq!(cur.lock_guard(&swapped), Ok(()), "by index: track 2 reads the value's A2");
+        assert_eq!(cur.lock_guard_replace(&swapped), Err(EditError::Locked), "by channel: A1's clips replaced");
+        let a2 = three().set_track_lock(2, true).unwrap();
+        assert_eq!(a2.lock_guard_replace(&three().remove_track(2).unwrap()), Err(EditError::Locked), "A2 gone");
+    }
+}
+
+// ---- STRIAFREEZEMARKERS (LEDGER SR9808): the markers ride freeze_all's ripple (named tail block) ----
+// `freeze_all` moves EVERY track by the hold's length at the playhead, so the timeline's markers ride with the export
+// marks (SR931 `ripple_marks`) in the same value, hence the hold's one commit and one undo step. For a hold of `by`
+// ticks at tick `at`: a marker (point or range) at or after `at` moves whole by `by`; a range marker spanning `at`
+// (`m.at < at < m.at + m.len`) keeps its start and grows by `by` (the hold lies inside it); every other marker stays,
+// including a range ending exactly at `at`. A range covers the half-open ticks `[at, at + len)`, so one ending at the
+// playhead holds none of the moved picture and stays. SR931's export OUT mark at the playhead differs (it moves): SR931
+// pinned ONE rule `m >= at` for both edges of the export range, so a mark is a tick, not a span; a range marker is a
+// span of its own whose ticks all lie before the hold. Order and one
+// marker per tick hold by construction (every moved marker lands at or after `at + by`, past every unmoved start), so
+// the shift cannot fail. Plain `freeze` and `title`'s Insert leave the markers.
+// Owed: NLE-INSERT-ALL-MARKERS (`ripple_others`, `Mode::InsertAll`), NLE-EXTRACT-MARKERS (`extract_range`),
+// NLE-RIPPLE-ALL-MARKERS (`ripple_all_in` / `ripple_all_out`).
+impl Timeline {
+    /// STRIAFREEZEMARKERS (SR9808): the timeline with each marker at or after `at` moved by `by`, and each range marker
+    /// spanning `at` grown by `by` (`by >= 1`; a `by < 0` maps the removed span [at + by, at) by STRIARIPPLEALLMARKERS, file tail).
+    fn ripple_markers(&self, at: i64, by: i64) -> Timeline {
+        let mut tl = self.clone();
+        for m in tl.markers.iter_mut() {
+            if by < 0 { // STRIARIPPLEALLMARKERS (SR9823): a left shift maps start and end through `left_tick` (file tail)
+                let e = left_tick(m.at + m.len, at, by);
+                m.at = left_tick(m.at, at, by);
+                m.len = e - m.at;
+            } else if m.at >= at {
+                m.at += by;
+            } else if at < m.at + m.len {
+                m.len += by;
+            }
+        }
+        tl
+    }
+}
+
+#[cfg(test)]
+mod striafreezemarkers_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), with the markers `ms` as (at, len, colour).
+    fn fixture(ms: &[(i64, i64, u8)]) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        for (i, &(at, len, colour)) in ms.iter().enumerate() {
+            tl = tl.mark(at, &alloc::format!("M{}", i + 1)).unwrap();
+            let j = tl.markers.iter().position(|m| m.at == at).unwrap();
+            tl.markers[j].len = len;
+            tl.markers[j].colour = colour;
+        }
+        tl
+    }
+
+    fn ticks(tl: &Timeline) -> Vec<(i64, i64, &str, u8)> {
+        tl.markers.iter().map(|m| (m.at, m.len, m.name.as_str(), m.colour)).collect()
+    }
+
+    #[test]
+    fn striafreezemarkers_all_moves_markers_at_or_after() {
+        let tl = fixture(&[(2, 0, 0), (3, 4, 1), (5, 10, 2), (7, 0, 3), (12, 3, 1), (30, 0, 0)]);
+        let (fr, _) = tl.freeze_all(7, 50).unwrap();
+        assert_eq!(
+            ticks(&fr),
+            alloc::vec![
+                (2, 0, "M1", 0),   // a point before the playhead stays
+                (3, 4, "M2", 1),   // a range ending exactly at the playhead stays
+                (5, 60, "M3", 2),  // a range spanning the playhead grows by the hold
+                (57, 0, "M4", 3),  // a point exactly at the playhead moves
+                (62, 3, "M5", 1),  // a range after the playhead moves whole
+                (80, 0, "M6", 0),  // a point after moves
+            ]
+        );
+        assert_eq!(fr.validate(), Ok(()));
+        let starts = fixture(&[(7, 6, 2)]).freeze_all(7, 50).unwrap().0;
+        assert_eq!(ticks(&starts), alloc::vec![(57, 6, "M1", 2)], "a range starting at the playhead moves whole");
+        let none = fixture(&[]).freeze_all(7, 50).unwrap().0;
+        assert!(none.markers.is_empty(), "no markers: nothing to ride");
+        std::println!("striafreezemarkers: freeze-all at 7 by 50 moves every marker >= 7, grows the range spanning 7");
+    }
+
+    #[test]
+    fn striafreezemarkers_plain_freeze_leaves_markers() {
+        let tl = fixture(&[(2, 0, 0), (5, 10, 0), (12, 0, 0)]);
+        let (fr, _) = tl.freeze(7, 50).unwrap();
+        assert_eq!(fr.markers, tl.markers, "one track moved: the markers stay");
+        assert_eq!(fr.end(), tl.end() + 50);
+    }
+
+    #[test]
+    fn striafreezemarkers_one_undo_step() {
+        let tl = fixture(&[(2, 0, 0), (12, 0, 0)]).set_marks((Some(2), Some(35))).unwrap();
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.seek(7);
+        assert_eq!(st.verb("freeze-all 1"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the hold, the marks and the markers: one step");
+        assert_eq!(st.timeline.marks, (Some(2), Some(60)));
+        assert_eq!(st.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), alloc::vec![2, 37]);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips, marks and markers together");
+    }
+}
+
+// ---- STRIARIPPLEALLMARKERS (LEDGER SR9823): the markers ride the all-track ripple trims (named tail block) ----
+// NLE-RIPPLE-ALL-MARKERS. `ripple_all` (the one body of `ripple_all_in` / `ripple_all_out`, the `rtrim-all` words and the
+// ripple-all Shift-drag) moves every track's material at or after the twin's old end `edge` by the signed length change
+// `d`, so SR9808's `ripple_markers(edge, d)` now runs on the same working value (the trim's ONE commit: one undo step
+// restores clips and markers together). A lengthen (`d >= 1`) is SR9808's rule unchanged: a marker at or after `edge`
+// moves whole, a range spanning `edge` grows, a range ending at `edge` stays. A shorten (`d < 0`) removes the span
+// [edge + d, edge) and maps each marker's start and its end (`at + len`) through `left_tick`: a tick at or after `edge`
+// moves earlier by `-d`, a tick inside (edge + d, edge) lands on the span's start `edge + d`, a tick at or before
+// `edge + d` stays. The map is monotone, so a range keeps a length >= 0 and a range wholly inside the span becomes a point
+// at the span's start. Two markers landing on one tick refuse the WHOLE trim by `ripple_all`'s one final `validate`
+// (`validate_markers`, `EditError::Marker`), never a silent drop. This is the same map as sibling SR9812's `ride_tick`
+// (`left_tick(t, at, by) == ride_tick(t, at + by, at)`). Every freeze passes `by >= 1`, so freeze results do not change.
+// The ripple-all drag's preview (view.rs) calls the same op, so its markers ride in the preview too and a colliding drag
+// previews as a refusal like any other `Err`. The one-track `ripple_trim` (`rtrim`) leaves the markers: a marker is
+// timeline-wide, and one track moving does not move the whole picture at that tick (as plain `freeze` leaves them).
+// Fold note: sibling SR9822 (NLE-INSERT-ALL-MARKERS, cut from the same parent) may edit the same `ripple_markers`.
+// Owed: NLE-RIPPLE-ALL-MARKS (the export marks do not ride `ripple_all`).
+
+/// STRIARIPPLEALLMARKERS: tick `t` after a left shift by `by` (< 0) at `at`, which removes the span [at + by, at).
+fn left_tick(t: i64, at: i64, by: i64) -> i64 {
+    if t >= at {
+        t + by
+    } else if t > at + by {
+        at + by
+    } else {
+        t
+    }
+}
+
+#[cfg(test)]
+mod striarippleallmarkers_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), with the markers `ms` as (at, len); clip 0 on each track is
+    /// the other's twin, so `ripple_all_*(0, 0, ..)` has edge 20.
+    fn fixture(ms: &[(i64, i64)]) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        for (i, &(at, len)) in ms.iter().enumerate() {
+            tl = tl.mark(at, &alloc::format!("M{}", i + 1)).unwrap();
+            let j = tl.markers.iter().position(|m| m.at == at).unwrap();
+            tl.markers[j].len = len;
+        }
+        tl
+    }
+
+    fn spans(tl: &Timeline) -> Vec<(i64, i64)> {
+        tl.markers.iter().map(|m| (m.at, m.len)).collect()
+    }
+
+    #[test]
+    fn striarippleallmarkers_lengthen_moves_and_grows() {
+        let tl = fixture(&[(2, 0), (15, 10), (16, 4), (20, 0), (31, 0)]);
+        let r = tl.ripple_all_out(0, 0, 25).unwrap();
+        assert_eq!(
+            spans(&r),
+            alloc::vec![
+                (2, 0),  // before the edge: stays
+                (15, 15), // a range spanning the edge grows by 5
+                (16, 4), // a range ending at the edge stays
+                (25, 0), // a point at the edge moves
+                (36, 0), // a point after moves
+            ]
+        );
+        assert_eq!(r.tracks[1].clips[1].at, 35, "A1's later clip moves with the markers");
+        assert_eq!(r.validate(), Ok(()));
+        std::println!("striarippleallmarkers: rtrim-all out +5 at edge 20 moves markers >= 20, grows the range spanning 20");
+    }
+
+    #[test]
+    fn striarippleallmarkers_shorten_maps_into_the_span_start() {
+        let tl = fixture(&[(2, 0), (10, 8), (16, 0), (25, 3)]);
+        let want = alloc::vec![(2, 0), (10, 4), (14, 0), (19, 3)];
+        let out = tl.ripple_all_out(0, 0, 14).unwrap();
+        assert_eq!(spans(&out), want, "span [14, 20) removed: inside lands on 14, after moves -6, ends mapped too");
+        assert_eq!(out.validate(), Ok(()));
+        let inn = tl.ripple_all_in(0, 0, 6).unwrap();
+        assert_eq!(spans(&inn), want, "the in trim shortens by the same 6 at the same edge");
+        let inside = fixture(&[(15, 3)]).ripple_all_out(0, 0, 14).unwrap();
+        assert_eq!(spans(&inside), alloc::vec![(14, 0)], "a range wholly inside becomes a point at the span's start");
+        std::println!("striarippleallmarkers: rtrim-all out -6 maps 2,10+8,16,25+3 -> 2,10+4,14,19+3");
+    }
+
+    #[test]
+    fn striarippleallmarkers_collision_refuses_the_whole_trim() {
+        let tl = fixture(&[(14, 0), (16, 0)]);
+        assert_eq!(tl.ripple_all_out(0, 0, 14), Err(EditError::Marker), "16 would land on 14: the whole trim refuses");
+        assert_eq!(tl.ripple_all_in(0, 0, 6), Err(EditError::Marker));
+        let bare = fixture(&[]).ripple_all_out(0, 0, 14).unwrap();
+        assert!(bare.markers.is_empty(), "no markers: nothing rides");
+        assert_eq!(bare.tracks[0].clips[1].at, 24);
+        std::println!("striarippleallmarkers: markers 14 and 16, rtrim-all out -6 -> {}", EditError::Marker);
+    }
+
+    #[test]
+    fn striarippleallmarkers_one_undo_step() {
+        let tl = fixture(&[(2, 0), (25, 0)]);
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the clips and the markers: one step");
+        assert_eq!(spans(&st.timeline), alloc::vec![(2, 0), (19, 0)]);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips and markers together");
+        let clash = fixture(&[(14, 0), (16, 0)]);
+        let mut st = crate::editor::EditorState::new(clash.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Err(EditError::Marker)));
+        assert_eq!((&st.timeline, st.undo_depth()), (&clash, 0), "a refusal pushes nothing");
+    }
+}
+
+// ---- STRIARIPPLEALLMARKS (LEDGER SR9838): the export marks ride the all-track ripple trims (named tail block) ----
+// NLE-RIPPLE-ALL-MARKS. `ripple_all` (the one body of `ripple_all_in` / `ripple_all_out`, the `rtrim-all` words and the
+// ripple-all Shift-drag) now runs SR931's `ripple_marks(edge, d)` on the same working value as SR9823's markers, inside
+// the trim's ONE commit: one undo step restores clips, markers and export marks together. `ripple_marks` is signed now.
+// A lengthen (`d >= 1`, and every freeze) keeps SR931's rule unchanged: a set mark at or after `edge` moves by `d`, so an
+// out mark AT the old end moves with the lengthen. That differs from a range MARKER, whose range ending at `edge` stays
+// (SR9808's rule); the export marks keep their own one map rather than gain a second. A shorten (`d < 0`) removes the span
+// [edge + d, edge) and maps each set mark through SR9823's `left_tick`, the markers' own map: at or after `edge` moves
+// earlier by `-d`, inside the span lands on its start, at or before the start stays. The map is monotone, so in <= out
+// holds; when both land on one tick the range no longer bounds anything, and `collapse_out` keeps the in mark and clears
+// the out mark: editor.rs `marks_edit`'s rule for `extract-marks`. `set_marks` stays the one gate; it never sees a
+// negative mark (`edge + d` is the trimmed clip's new end, >= 0). Freeze passes `by >= 1`: its marks do not change.
+// The ripple-all drag's preview (view.rs) calls the same op, so the export marks ride in the preview too.
+// The one-track `ripple_trim` (`rtrim`) leaves the export marks, as it leaves the markers: the marks are timeline-wide,
+// and one track moving does not move the whole picture at that tick; nothing is owed for it.
+
+/// STRIARIPPLEALLMARKS: marks `m` with a collapsed range (in == out) turned into the in mark alone; any other `m` as is.
+fn collapse_out(m: (Option<i64>, Option<i64>)) -> (Option<i64>, Option<i64>) {
+    match m {
+        (Some(a), Some(b)) if a == b => (Some(a), None),
+        _ => m,
+    }
+}
+
+#[cfg(test)]
+mod striarippleallmarks_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), export marks `m`; clip 0 on each track is the other's twin,
+    /// so `ripple_all_*(0, 0, ..)` has edge 20.
+    fn fixture(m: (Option<i64>, Option<i64>)) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        tl.set_marks(m).unwrap()
+    }
+
+    #[test]
+    fn striarippleallmarks_shorten_maps_marks() {
+        let cases = [
+            ((Some(2), Some(35)), (Some(2), Some(29)), "in before stays, out after moves -6"),
+            ((Some(10), Some(18)), (Some(10), Some(14)), "an out mark inside the span lands on its start"),
+            ((Some(16), Some(25)), (Some(14), Some(19)), "an in mark inside lands on the start, out after moves"),
+            ((Some(20), Some(35)), (Some(14), Some(29)), "a mark at the old end moves"),
+            ((Some(2), Some(14)), (Some(2), Some(14)), "a mark at the span's start stays"),
+            ((None, Some(16)), (None, Some(14)), "one mark set, inside"),
+            ((Some(25), None), (Some(19), None), "one mark set, after"),
+            ((None, None), (None, None), "no marks"),
+        ];
+        for (m, want, why) in cases {
+            let tl = fixture(m);
+            assert_eq!(tl.ripple_all_out(0, 0, 14).unwrap().marks, want, "out: {why}");
+            assert_eq!(tl.ripple_all_in(0, 0, 6).unwrap().marks, want, "in: {why}");
+        }
+        std::println!("striarippleallmarks: rtrim-all -6 at edge 20 maps the export marks through left_tick");
+    }
+
+    #[test]
+    fn striarippleallmarks_collapse_clears_out() {
+        for m in [(Some(15), Some(18)), (Some(14), Some(17))] {
+            let r = fixture(m).ripple_all_out(0, 0, 14).unwrap();
+            assert_eq!(r.marks, (Some(14), None), "{m:?}: both land on 14, the in mark stays, the out mark clears");
+            assert_eq!(r.validate(), Ok(()));
+        }
+        std::println!("striarippleallmarks: marks 15..18 and 14..17, rtrim-all -6 at edge 20 -> in 14, out cleared");
+    }
+
+    #[test]
+    fn striarippleallmarks_lengthen_is_sr931s_rule() {
+        let cases = [
+            ((Some(2), Some(20)), (Some(2), Some(25)), "an out mark at the old end moves with the lengthen"),
+            ((Some(2), Some(19)), (Some(2), Some(19)), "both before stay"),
+            ((Some(20), Some(35)), (Some(25), Some(40)), "both at or after move"),
+        ];
+        for (m, want, why) in cases {
+            assert_eq!(fixture(m).ripple_all_out(0, 0, 25).unwrap().marks, want, "{why}");
+        }
+    }
+
+    #[test]
+    fn striarippleallmarks_freeze_unchanged() {
+        assert_eq!(fixture((Some(2), Some(35))).freeze_all(7, 50).unwrap().0.marks, (Some(2), Some(85)));
+        assert_eq!(fixture((Some(2), Some(7))).freeze_all(7, 50).unwrap().0.marks, (Some(2), Some(57)));
+    }
+
+    #[test]
+    fn striarippleallmarks_one_undo_step() {
+        let tl = fixture((Some(2), Some(35))).mark(25, "M1").unwrap();
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the clips, the markers and the marks: one step");
+        assert_eq!(st.timeline.marks, (Some(2), Some(29)));
+        assert_eq!(st.timeline.markers[0].at, 19);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips, markers and marks together");
+        let clash = fixture((Some(2), Some(35))).mark(14, "M1").unwrap().mark(16, "M2").unwrap();
+        let mut st = crate::editor::EditorState::new(clash.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Err(EditError::Marker)));
+        assert_eq!((&st.timeline, st.undo_depth()), (&clash, 0), "a refusal moves neither the marks nor the undo depth");
+    }
+}
+
+// ---- STRIAGAPSYNCMARKERS (LEDGER SR9812): the markers ride the closed common spans (named tail block) ----
+// NLE-GAP-CLOSE-SYNC-MARKERS. When `close_common_gaps` closes a span [a, b) on every track, the markers ride it on the
+// same working value (so the close's ONE commit carries them: one undo restores clips and markers together). THE tick map
+// `ride_tick`: a tick at or after `b` moves earlier by `b - a`, a tick inside (a, b) lands on `a`, a tick at or before `a`
+// stays. A marker maps its start and its end (`at + len`) through it, so a range marker whose end is inside the span ends
+// at `a`, and a range marker wholly inside the span lands on `a` with length 0: a point marker from then on. The map is
+// monotone, so tick order holds; two markers landing on one tick refuse the WHOLE close by `validate_markers`
+// (`EditError::Marker`), never a silent drop or merge. [`Timeline::common_gaps_markers`] replays the same map before the
+// close for the face: how many markers it moves (moved = the tick or the length changed), or the first two that would
+// share a tick. Fold note: sibling SR9808's `ripple_markers(at, by)` (an insert) may share this one tick map at the fold.
+
+/// STRIAGAPSYNCMARKERS: tick `t` after the span [a, b) closes.
+fn ride_tick(t: i64, a: i64, b: i64) -> i64 {
+    if t >= b {
+        t - (b - a)
+    } else if t > a {
+        a
+    } else {
+        t
+    }
+}
+
+/// STRIAGAPSYNCMARKERS: every marker of `ms` after the span [a, b) closes (start and end through [`ride_tick`]).
+fn ride_marks(ms: &[Marker], a: i64, b: i64) -> Vec<Marker> {
+    ms.iter()
+        .map(|m| {
+            let at = ride_tick(m.at, a, b);
+            Marker { at, len: ride_tick(m.at + m.len, a, b) - at, ..m.clone() }
+        })
+        .collect()
+}
+
+impl Timeline {
+    /// STRIAGAPSYNCMARKERS: this timeline with its markers ridden over the closed span [a, b); two markers on one tick
+    /// `Marker`.
+    fn ride_markers(mut self, a: i64, b: i64) -> Result<Timeline, EditError> {
+        self.markers = ride_marks(&self.markers, a, b);
+        self.validate_markers()?;
+        Ok(self)
+    }
+
+    /// STRIAGAPSYNCMARKERS: what [`Timeline::close_common_gaps`] does to the markers, read before the close: `Ok(k)` the
+    /// count of markers whose tick or length changes, or `Err((first, second, tick))` the first two markers (as they stand
+    /// now) that would share `tick`, which refuses the close.
+    pub fn common_gaps_markers(&self) -> Result<usize, (Marker, Marker, i64)> {
+        self.spans_markers(&self.common_gaps()) // STRIAEXTRACTMARKERS (SR9824): the walk lifted into `spans_markers` (file tail)
+    }
+}
+// ---- STRIAEXTRACTMARKERS (LEDGER SR9824): extract-marks rides the markers over the extracted range (named tail block) ----
+// NLE-EXTRACT-MARKERS. `extract_range(a, b)` closes `a..b` on every track; its first line now rides the markers through
+// SR9812's `ride_markers(a, b)` on the lifted value (so the early return with no clip after `b` carries them too, and the
+// editor's ONE `marks_edit` commit restores clips, export marks and markers together on one undo). A marker at or after
+// `b` moves earlier by `b - a`, one inside lands on `a`, a range wholly inside becomes a point; two on one tick refuse
+// the whole extract as `EditError::Marker`. The export marks stay as the editor sets them, `(Some(a), None)`.
+// `lift_range` (no close) leaves the markers where they are: they still point at the same picture. The parent's
+// replay walk lives here as `spans_markers` over any span list (`common_gaps_markers` is its one-line delegate), so the
+// face reads extract's count and clash by `spans_markers(&[(a, b)])`. Open question (not built, no row asks it): a
+// one-track close such as `track-cut-marks` moves one track only; should timeline-wide markers ride, refuse or stay?
+impl Timeline {
+    /// STRIAEXTRACTMARKERS: what closing `spans` (ascending, disjoint) does to the markers, read before the close: `Ok(k)`
+    /// the count whose tick or length changes, or `Err((first, second, tick))` the first two markers (as they stand now)
+    /// that would share `tick`.
+    pub fn spans_markers(&self, spans: &[(i64, i64)]) -> Result<usize, (Marker, Marker, i64)> {
+        let mut ms = self.markers.clone();
+        for &(a, b) in spans.iter().rev() {
+            ms = ride_marks(&ms, a, b);
+            if let Some(i) = ms.windows(2).position(|w| w[0].at == w[1].at) {
+                return Err((self.markers[i].clone(), self.markers[i + 1].clone(), ms[i].at));
+            }
+        }
+        Ok(self.markers.iter().zip(&ms).filter(|(m, n)| (m.at, m.len) != (n.at, n.len)).count())
+    }
+}
+
+// ---- STRIAINSERTALLRATEDROOM (LEDGER SR9841): an all-track insert refused off a rated clip's frame grid (named tail block) ----
+// `ripple_others` (SR985's walk) split the clip spanning `at` on every OTHER track with no `cut_clean`, so a rated clip there
+// could be cut off its frame grid: a 0.5x A[0,10)@0 cut at 3 gave a head A[0,1) ending at 2 (a one-tick hole before the room)
+// and a tail one tick long, every later frame of that track one tick late. The single-track Insert arm refuses that cut
+// `EditError::Rate` by name; the walk now makes THE same check (`cut_clean`) on its own line above its split and returns
+// the refusal, so `place` (on its clone) refuses the WHOLE insert before anything changes. A 1x / reversed-1x track always
+// cuts clean, so every unrated result is unchanged. The text `rate is not a positive speed` reads false for an off-grid cut
+// (owed NLE-RATE-OFFGRID-TEXT, SR9845's, for every `cut_clean` site); the face names the refusing track
+// (editor.rs `insert_all_refusal_note`).
+
+#[cfg(test)]
+mod striainsertallratedroom_tests {
+    extern crate std;
+    use super::*;
+
+    /// Fixture R: V1 = B[0,10)@20; A1 = A[0,10)@0 at `rate` (0.5x: 20 ticks, covering 0..20); A and B are 50 long.
+    fn fixture(rate: u32) -> (Timeline, SourceId, SourceId) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(b, 0, 10, 20)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0).at_rate(rate)];
+        (tl, a, b)
+    }
+
+    /// B[0,5) at 3 on V1 in InsertAll: A1's 0.5x clip would cut off its grid at 3, so the whole insert is `Rate`, the same
+    /// error the single-track Insert on A1 gives.
+    #[test]
+    fn striainsertallratedroom_place_refuses_off_grid() {
+        let (tl, _, b) = fixture(0x8000);
+        assert_eq!(tl.place(0, Clip::new(b, 0, 5, 3), Mode::InsertAll), Err(EditError::Rate));
+        assert_eq!(tl.place(1, Clip::new(b, 0, 5, 3), Mode::Insert), Err(EditError::Rate), "the Insert arm's own refusal");
+        std::println!("striainsertallratedroom: InsertAll at 3 over a 0.5x A1 clip -> {}", EditError::Rate);
+    }
+
+    /// At 4 the 0.5x clip cuts on its grid (head A[0,2) ends at 4, tail ends at 20): laid, A1 split and moved by 5.
+    #[test]
+    fn striainsertallratedroom_on_grid_lays() {
+        let (tl, a, b) = fixture(0x8000);
+        let got = tl.place(0, Clip::new(b, 0, 5, 4), Mode::InsertAll).unwrap();
+        assert_eq!(got.tracks[0].clips, alloc::vec![Clip::new(b, 0, 5, 4), Clip::new(b, 0, 10, 25)]);
+        assert_eq!(got.tracks[1].clips, alloc::vec![Clip::new(a, 0, 2, 0).at_rate(0x8000), Clip::new(a, 2, 10, 9).at_rate(0x8000)]);
+    }
+
+    /// The unrated pin: A1 at 1x is split at 3 and moved by 5, exactly as before.
+    #[test]
+    fn striainsertallratedroom_unrated_pin() {
+        let (tl, a, b) = fixture(0x1_0000);
+        let got = tl.place(0, Clip::new(b, 0, 5, 3), Mode::InsertAll).unwrap();
+        assert_eq!(got.tracks[0].clips, alloc::vec![Clip::new(b, 0, 5, 3), Clip::new(b, 0, 10, 25)]);
+        assert_eq!(got.tracks[1].clips, alloc::vec![Clip::new(a, 0, 3, 0), Clip::new(a, 3, 10, 8)]);
+    }
+}
+
+// ---- STRIAINSERTALLMARKERS (LEDGER SR9822): the markers ride the all-track insert (named tail block) ----
+// `Mode::InsertAll` makes the same room on EVERY track (`place`'s Insert arm on the target track, SR985's `ripple_others`
+// on the rest), so the timeline's markers ride SR9808's `ripple_markers(clip.at, clip.len())` on the one line below
+// place's InsertAll line, in place's value, hence the insert's one commit and one undo step: a marker at or after the
+// insert point moves whole, a range marker spanning it grows, a range ending at it stays. The ride is infallible, so it
+// follows place's `retarget_transitions` / `validate` (neither reads a marker). Every road reaching InsertAll lands on
+// `place`: `insert-all` (selected clip, reel range, loaded source) and `insert-marked-all`. The kernel Player sends no
+// InsertAll word. A single-track Insert leaves the markers (they are timeline-wide; the other tracks did not move).
+// The export marks are NOT ridden: SR905 keeps `insert-marked-all`'s marks on the laid record range (editor.rs
+// `striainsertmarkskeysnext_marked_and_reel_shapes` "marks kept"), and a ride would move them past it: a ruling for Peter.
+// Owed: NLE-INSERT-SYNC-MARKS (that ruling), NLE-PASTE-INSERT-SYNC-MARKERS (SR9610's `paste_insert_sync`, unfolded),
+// NLE-INSERT-ALL-AV (`insert-all` of a loaded AV source calls `place(.., InsertAll)` once per track, so every track
+// ripples twice; the markers ride twice with it, pinned below).
+// Fold note: sibling SR9823 gives `ripple_markers` a signed `by` on another branch; this call passes `clip.len() >= 1`.
+
+#[cfg(test)]
+mod striainsertallmarkers_tests {
+    extern crate std;
+    use super::*;
+    use crate::editor::EditorState;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), with the markers `ms` as (at, len, colour).
+    fn fixture(ms: &[(i64, i64, u8)]) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        for (i, &(at, len, colour)) in ms.iter().enumerate() {
+            tl = tl.mark(at, &alloc::format!("M{}", i + 1)).unwrap();
+            let j = tl.markers.iter().position(|m| m.at == at).unwrap();
+            tl.markers[j].len = len;
+            tl.markers[j].colour = colour;
+        }
+        tl
+    }
+
+    fn ticks(tl: &Timeline) -> Vec<(i64, i64, &str, u8)> {
+        tl.markers.iter().map(|m| (m.at, m.len, m.name.as_str(), m.colour)).collect()
+    }
+
+    fn ats(tl: &Timeline) -> Vec<i64> {
+        tl.markers.iter().map(|m| m.at).collect()
+    }
+
+    #[test]
+    fn striainsertallmarkers_place_moves_markers_at_or_after() {
+        let tl = fixture(&[(2, 0, 0), (3, 4, 1), (5, 10, 2), (7, 0, 3), (12, 3, 1), (30, 0, 0)]).set_marks((Some(2), Some(35))).unwrap();
+        let ins = tl.place(0, Clip::new(SourceId(1), 0, 10, 7), Mode::InsertAll).unwrap();
+        assert_eq!(
+            ticks(&ins),
+            alloc::vec![
+                (2, 0, "M1", 0),   // a point before the insert point stays
+                (3, 4, "M2", 1),   // a range ending exactly at the insert point stays
+                (5, 20, "M3", 2),  // a range spanning the insert point grows by the clip's length
+                (17, 0, "M4", 3),  // a point exactly at the insert point moves
+                (22, 3, "M5", 1),  // a range after moves whole
+                (40, 0, "M6", 0),  // a point after moves
+            ]
+        );
+        assert_eq!(ins.marks, (Some(2), Some(35)), "the export marks are not ridden (NLE-INSERT-SYNC-MARKS owed)");
+        assert_eq!(ins.validate(), Ok(()));
+        std::println!("striainsertallmarkers: insert-all of 10 at 7 moves every marker >= 7, grows the range spanning 7");
+    }
+
+    #[test]
+    fn striainsertallmarkers_single_track_insert_leaves_markers() {
+        let tl = fixture(&[(2, 0, 0), (5, 10, 0), (12, 0, 0)]);
+        let ins = tl.place(0, Clip::new(SourceId(1), 0, 10, 7), Mode::Insert).unwrap();
+        assert_eq!(ins.markers, tl.markers, "one track moved: the markers stay");
+        assert_eq!(ins.end(), tl.end() + 10);
+    }
+
+    #[test]
+    fn striainsertallmarkers_one_undo_step() {
+        let tl = fixture(&[(2, 0, 0), (12, 0, 0)]);
+        let mut st = EditorState::new(tl.clone());
+        st.select(0, 1).unwrap();
+        st.seek(7);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the insert and the markers: one step");
+        assert_eq!(ats(&st.timeline), alloc::vec![2, 22]);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips and markers together");
+        let tm = fixture(&[(2, 0, 0), (12, 0, 0)]).set_marks((Some(5), Some(9))).unwrap();
+        let mut sm = EditorState::new(tm);
+        sm.select(0, 1).unwrap();
+        assert_eq!(sm.verb("insert-marked-all"), Some(Ok(())));
+        assert_eq!(ats(&sm.timeline), alloc::vec![2, 16], "B 0..4 into 5..9: the marker at 12 rides by 4");
+        assert_eq!(sm.timeline.marks, (Some(5), Some(9)), "marks kept (SR905)");
+    }
+
+    /// NLE-INSERT-ALL-AV (owed): `insert-all` of a loaded AV source (B, whole reel 0..50, on V1 and A1) at 7 calls
+    /// `place(.., InsertAll)` once per track, so every track ripples TWICE (by 100, not 50). The markers ride twice WITH
+    /// that double ripple, so they still sit on their frames. This assert follows the double ripple and must change with
+    /// it: the NLE-INSERT-ALL-AV fix flips it to 62 / 80.
+    #[test]
+    fn striainsertallmarkers_av_source_double_ride_follows_the_double_ripple() {
+        let tl = fixture(&[(2, 0, 0), (12, 0, 0), (30, 0, 0)]);
+        let mut st = EditorState::new(tl);
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        st.seek(7);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1);
+        let b_on_a1 = st.timeline.tracks[1].clips.iter().find(|c| c.src == SourceId(1) && c.src_in == 0 && c.src_out == 10).map(|c| c.at);
+        assert_eq!(b_on_a1, Some(80), "A1's B@30 moved once by 50 (SR9826: the room made once)");
+        assert_eq!(ats(&st.timeline), alloc::vec![2, 62, 80], "the markers ride once with it (NLE-INSERT-ALL-AV BUILT by SR9826)");
+    }
+}
+
+// ---- STRIAEXTRACTMARKSLOCKS (LEDGER SR9827): a locked track skipped by the range lift, one track tag (named tail block) ----
+// NLE-EXTRACT-MARKS-LOCKS. `lift_range` leaves a locked track out of its inner-join drop, its splits and its picks, so a
+// lift over the marks removes the material of every unlocked track and the locked ones keep theirs (a lift moves nothing
+// outside the range, so sync holds). `extract_range` is unchanged: the editor refuses an extract that would change a
+// locked track before it runs (editor.rs tail), since a skipped track would fall out of sync by the range length.
+// [`Timeline::track_tag`] is the ONE `V1` / `A2` spelling (moved out of [`Timeline::locked_line`]).
+// Fold note: sibling SR9824 (exec-rmbp-striaextractmarkers) edits `extract_range`'s `let lifted` line in place; this
+// block leaves that line alone.
+impl Timeline {
+    /// STRIAEXTRACTMARKSLOCKS: track `t` by its kind and number, `V1` / `A2`.
+    pub fn track_tag(&self, t: usize) -> String {
+        alloc::format!("{}{}", if self.tracks.get(t).is_some_and(|x| x.kind == Kind::Video) { "V" } else { "A" }, self.track_number(t).unwrap_or(1))
+    }
+}
+
+// ---- STRIAEXTRACTXFADETRIM (LEDGER SR9869): a join on or across a range mark dropped or trimmed to fit (named tail block) ----
+// NLE-EXTRACT-MARKS-XFADE-TRIM. After `drop_inner_decor`, `lift_range` hands every join touching a mark tick to
+// `fit_edge_decor` before its splits. A video transition whose window starts inside the range (`a <= at < b`) or whose
+// outgoing clip is lifted (`at == b`, not from black) has one side of its cut lifted, so nothing is left to join: it is
+// dropped through the model's `remove_transition`; an explicit audio crossfade with `a <= at <= b` the same way through
+// `remove_audio_xfade`. A join whose cut lies before the in mark and whose window reaches across it keeps both clips (the
+// incoming keeps its head `at..a`): it is trimmed to end at the in mark, the video transition through `fit_want` (the ask
+// kept in `want`), the explicit audio crossfade shrunk to `a - at`. A from-black ON the out mark is kept (its incoming
+// stays); `extract_range` still refuses it `Transition` when a kept clip ends at the in mark (owed
+// NLE-EXTRACT-MARKS-XFADE-BLACK). `validate` stays the one gate.
+// Fold note: sibling SR9827 (exec-rmbp-striaextractmarkslocks) skips locked tracks in `drop_inner_decor` and in the split
+// loop; at the fold this fn's two collects and its two trims take the same `!locked` filter.
+impl Timeline {
+    /// STRIAEXTRACTXFADETRIM: `self` without the joins on a mark of `a..b`, the joins reaching across `a` trimmed to end there.
+    fn fit_edge_decor(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
+        let gone = |at: i64, from_black: bool| (a <= at && at < b) || (at == b && !from_black);
+        let across = |at: i64, dur: i64| at < a && a < at.saturating_add(dur);
+        let mut video: Vec<(usize, i64)> = Vec::new();
+        for (k, tr) in self.tracks.iter().enumerate() {
+            for x in tr.transitions.iter().filter(|x| gone(x.at, x.from_black)) {
+                video.push((k, x.at));
+            }
+        }
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| a <= x.at && x.at <= b).map(|x| (x.track, x.at)).collect();
+        let mut tl = self.clone();
+        for (k, at) in video {
+            tl = tl.remove_transition(k, at)?;
+        }
+        for (k, at) in audio {
+            tl = tl.remove_audio_xfade(k, at)?;
+        }
+        for tr in &mut tl.tracks {
+            for x in tr.transitions.iter_mut().filter(|x| across(x.at, x.dur)) {
+                let rooms = [(x.at, Some(a - x.at))];
+                fit_want(x, &rooms);
+            }
+        }
+        for x in tl.audio_xfades.iter_mut().filter(|x| across(x.at, x.dur)) {
+            x.dur = a - x.at;
+        }
+        tl.validate()?;
+        Ok(tl)
+    }
+}
+
+// ---- STRIALINKAUTOINSERT (LEDGER SR9811): the pair one lay laid, linked (named tail block) ----
+// `EditorState::place_tracks_at_playhead` (SR976) is THE road that lays one source range on several tracks in one act
+// (`insert` / `overwrite` of a loaded source, the source drop, the bin's unused AV reel). `link_laid` gives the copy it
+// laid on the first video track and the copy on the first audio track of that act ONE fresh group (SR911's rule: same
+// tick, same length; here the same clip) through SR863's `set_group` + `next_group`, inside the lay's own commit. It
+// touches no other clip: a pair the user parted with `unlink` stays parted, and an EDL-loaded pair is not linked here
+// (that is `link_av`). The copy is found by `*c == clip`: after `place` no OTHER clip on that track starts at `clip.at`
+// (Insert shifts every clip at or after it, the split tail included, by `clip.len()`; Overwrite carves `at..end`), so
+// the match is the laid copy. `set_group` cannot fail here: both picks are indices just found, and `validate` (which
+// reads no group) passed in `place`; the unlinked fallback is unreachable and kept only to stay total.
+impl Timeline {
+    /// STRIALINKAUTOINSERT: the clip `clip` just laid on the first video and the first audio track of `tracks` given ONE
+    /// fresh group; unchanged when `tracks` lacks either kind or either copy is not found.
+    pub fn link_laid(&self, tracks: &[usize], clip: Clip) -> Timeline {
+        let first = |k: Kind| tracks.iter().copied().find(|&t| self.tracks.get(t).is_some_and(|tr| tr.kind == k));
+        let at = |t: usize| self.tracks[t].clips.iter().position(|c| *c == clip);
+        let (Some(v), Some(a)) = (first(Kind::Video), first(Kind::Audio)) else { return self.clone() };
+        let (Some(i), Some(j)) = (at(v), at(a)) else { return self.clone() };
+        self.set_group(&[(v, i), (a, j)], self.next_group()).unwrap_or_else(|_| self.clone())
+    }
+}
+
+// ---- STRIARATEOFFGRIDTEXT (LEDGER SR9848): an off-grid cut is refused OffGrid, a bad rate Rate (named tail block) ----
+// `EditError::Rate` reads "rate is not a positive speed (a dwell or reverse)", true for a rate-0 clip (`validate`), a
+// dwell edit (`from_edits`) and an EDL `M2` speed of 0 or two signs, false for a cut, follow or fill that would split a
+// source frame of a speed-changed clip: `place` Insert / Overwrite (and `freeze`), `split`, `slide`'s follow,
+// `ripple_gap` (`freeze_all`) and editor.rs `fill_src_delta`. Those six sites keep their exact checks (`cut_clean`,
+// `slide_follows_rated`, `rated_len`) and name `OffGrid`, whose ONE Display line both faces show through `refusal_note`.
+
+#[cfg(test)]
+mod striarateoffgridtext_tests {
+    extern crate std;
+    use super::*;
+
+    const OFF: &str = "the cut would split a source frame of a speed-changed clip; move it by a frame or change the speed";
+
+    /// The new text, the old one unchanged, and the row both faces show (`<word>: <text>`).
+    #[test]
+    fn striarateoffgridtext_texts() {
+        assert_eq!(alloc::format!("{}", EditError::OffGrid), OFF);
+        assert_eq!(alloc::format!("{}", EditError::Rate), "rate is not a positive speed (a dwell or reverse)");
+        assert_eq!(crate::editor::refusal_note("split", &EditError::OffGrid), alloc::format!("split: {OFF}"));
+        std::println!("striarateoffgridtext: {}", crate::editor::refusal_note("split", &EditError::OffGrid));
+    }
+
+    /// V1 = A[0,10)@0 at 0.5x (len 20, frames on even ticks) butted to A[20,30)@20: every off-grid site refuses
+    /// `OffGrid`, the same op on the grid is laid, and a rate-0 clip stays `Rate`.
+    #[test]
+    fn striarateoffgridtext_sites_sort() {
+        let mut slow = Timeline::new(25);
+        let a = slow.add_source("A", 50);
+        slow.add_track(Kind::Video);
+        slow.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0).at_rate(0x8000), Clip::new(a, 20, 30, 20)];
+        assert_eq!(slow.validate(), Ok(()));
+        assert_eq!(slow.split(0, 3), Err(EditError::OffGrid), "split mid-hold");
+        assert!(slow.split(0, 4).is_ok(), "split on the grid");
+        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Insert), Err(EditError::OffGrid), "insert mid-hold");
+        assert!(slow.place(0, Clip::new(a, 0, 2, 4), Mode::Insert).is_ok(), "insert on the grid");
+        assert_eq!(slow.place(0, Clip::new(a, 0, 2, 3), Mode::Overwrite), Err(EditError::OffGrid), "overwrite mid-hold");
+        assert!(slow.place(0, Clip::new(a, 0, 2, 4), Mode::Overwrite).is_ok(), "overwrite on the grid");
+        assert_eq!(slow.slide(0, 1, 1), Err(EditError::OffGrid), "the 0.5x neighbour cannot end on a held half frame");
+        assert!(slow.slide(0, 1, 2).is_ok(), "a whole source frame");
+        assert_eq!(slow.freeze(3, 50).map(|r| r.1), Err(EditError::OffGrid), "freeze mid-hold");
+        assert_eq!(slow.freeze_all(3, 50).map(|r| r.1), Err(EditError::OffGrid), "freeze-all mid-hold");
+        assert_eq!(slow.set_rate(0, 0, 0), Err(EditError::Rate), "rate 0 is a bad rate");
+        let mut dwell = slow.clone();
+        dwell.tracks[0].clips[1].rate_q16 = 0;
+        assert_eq!(dwell.validate(), Err(EditError::Rate), "a rate-0 clip is a bad rate");
+        std::println!("striarateoffgridtext: 0.5x split / insert / overwrite / slide / freeze / freeze-all off grid -> {}; rate 0 -> {}", EditError::OffGrid, EditError::Rate);
+    }
+}
+
+// ---- STRIAFREEZETBTEXT (LEDGER SR9864): a freeze on a non-1/fps time base reads its own text (named tail block) ----
+// editor.rs `freeze_words` refuses `freeze` / `freeze-all` [<len>] when `Timeline::fps` is `None` (a time base that is
+// not `1/n`, e.g. 1001/30000): no whole-frame hold length exists there. It returned `Rate`, whose text names a clip
+// speed; it now names `FreezeBase`, whose ONE Display line both faces show through editor.rs `refusal_note`.
+// FOLD NOTE: STRIAFREEZEMIX (SR9852, exec-rmbp-striafreezemix) adds `HoldMix` at the same enum tail and Display tail,
+// after `OffGrid`: keep both lines (union), `FreezeBase` and `HoldMix` in fold order.
+
+#[cfg(test)]
+mod striafreezetbtext_tests {
+    extern crate std;
+    use super::*;
+
+    const BASE: &str = "a freeze needs a whole-frame time base (1/fps), and this timeline's is not one";
+
+    /// The new text, Rate's unchanged, and the row both faces show (`freeze: <text>`).
+    #[test]
+    fn striafreezetbtext_text() {
+        assert_eq!(alloc::format!("{}", EditError::FreezeBase), BASE);
+        assert_eq!(alloc::format!("{}", EditError::Rate), "rate is not a positive speed (a dwell or reverse)");
+        assert_eq!(crate::editor::refusal_note("freeze", &EditError::FreezeBase), alloc::format!("freeze: {BASE}"));
+        std::println!("striafreezetbtext: freeze on 1001/30000 -> {}", EditError::FreezeBase);
+    }
+
+    /// Every freeze form on a 1001/30000 timeline is refused `FreezeBase` and leaves the timeline as it was; 1/25 reads on.
+    #[test]
+    fn striafreezetbtext_words() {
+        let mut st = crate::editor::EditorState::new(Timeline::new(25));
+        st.timeline.tb = Timebase { num: 1001, den: 30000 };
+        assert_eq!(st.timeline.fps(), None);
+        let before = st.timeline.clone();
+        for w in ["freeze", "freeze-all", "freeze 1.5", "freeze-all 00:00:01:05"] {
+            assert_eq!(st.verb(w), Some(Err(EditError::FreezeBase)), "{w}");
+            assert_eq!(st.timeline, before, "{w}: the timeline is unchanged");
+        }
+        assert_eq!(crate::editor::freeze_words("freeze", None), Some(Err(EditError::FreezeBase)));
+        assert_eq!(crate::editor::freeze_words("freeze", Some(25)), Some(Ok((50, false))));
+        assert_eq!(crate::editor::freeze_words("freezer", None), None, "not the word");
+    }
+}
+
+// ---- STRIACLIPDURATIONRATE (LEDGER SR9850): a rated or reversed clip set by its timeline out edge (named tail block) ----
+// SR9286's `set_duration` took the asked length as SOURCE ticks (`src_in + len`): a fast clip came out short, a slow one
+// long, and on a reversed clip (SR9067) `trim_out` moves the START (`trimmed_at` anchors on the source edge the start
+// shows), so the clip grew the wrong side even at 1x. A rated or reversed pick now takes `rated_span`: the source span
+// whose timeline length (THE `Clip::len` road, `rated_len`) is the asked one, the largest such, `scale_q16(len)`. A slow
+// clip has no span for some lengths (0.5x: an odd one), off its frame grid, refused `EditError::Rate` as `cut_clean`
+// refuses an off-grid cut (its Display text reads false here: NLE-RATE-OFFGRID-TEXT). The span is laid on the source edge
+// the timeline END shows: forward `src_out` through `trim_out` / `ripple_trim_out`, reversed `src_in` through `trim_in` /
+// `ripple_trim_in` (both keep `at` on a reversed clip). The 1x forward path is SR9286's, unchanged.
+// Fold note (NLE-RATED-SPAN-ONE): SR9845's `fill_src_delta` (editor.rs, exec-rmbp-striafillgaprate) words the same span
+// (`scale_q16(want)`, `rated_len(n) != want` refused `Rate`); at the fold its two lines become
+// `let n = crate::rated_span(&c, want)?;`, one conversion for fill and duration.
+
+/// STRIACLIPDURATIONRATE: the source span whose timeline length at `c`'s rate is exactly `want`; `Rate` when none.
+pub(crate) fn rated_span(c: &Clip, want: i64) -> Result<i64, EditError> {
+    let n = scale_q16(want, eff_rate(c.rate_q16));
+    if rated_len(n, c.rate_q16) != want {
+        return Err(EditError::OffGrid);
+    }
+    Ok(n)
+}
+
+/// STRIACLIPDURATIONRATE: clip `idx` of `track` (its value `c`, rated or reversed) `len` timeline ticks long by its
+/// timeline out edge (`ripple`: the rest of its track follows), through the trim op of the source edge that edge shows.
+fn rated_duration(tl: &Timeline, track: usize, idx: usize, c: Clip, len: i64, ripple: bool) -> Result<Timeline, EditError> {
+    let n = rated_span(&c, len)?;
+    match (c.reverse, ripple) {
+        (false, false) => tl.trim_out(track, idx, c.src_in + n),
+        (false, true) => tl.ripple_trim_out(track, idx, c.src_in + n),
+        (true, false) => tl.trim_in(track, idx, c.src_out - n),
+        (true, true) => tl.ripple_trim_in(track, idx, c.src_out - n),
+    }
+}
+// ---- STRIACLIPDURATIONSTEPRATE (LEDGER SR9854): the next reachable length of a duration step (named tail block) ----
+// SR9302's `duration-` / `duration+` asked `len() + d`, one timeline tick, but a slow clip reaches only the lengths on its
+// frame grid (0.5x: even ones), so the parent's `rated_span` refused the step `Rate` every time. The derivation (nothing
+// was run): write L(n) = `rated_len(n, r)`. At r >= 1x, L(n+1) - L(n) is 0 or 1, so every length is reachable and
+// `rated_span(len + d)` is exact: the step stays `len() + d`, one tick, as SR9302 had it (1x, fast, reversed 1x). At r < 1x,
+// 0x10000 / r > 1, so L is STRICTLY increasing in n: every reachable length is L(m) for exactly one m, the smallest above
+// L(n0) is L(n0 + 1) and the largest below is L(n0 - 1) (n0 the clip's source span). And `rated_span(L(m))` is m: from
+// want = ceil(m * 0x10000 / r), m <= want * r / 0x10000 < m + r / 0x10000 < m + 1, so the floor is m and the step is never
+// refused `Rate`. So the slow step is `rated_len(n0 + d, r)`: a closed form, no search (one evaluation). Read with
+// |d| > 1 it steps |d| source frames, not |d| ticks (the words send only -1 / +1). Below one source frame (n0 + d <= 0)
+// `rated_len` returns the span as it is, and `set_duration`'s own `len < 1` refuses it `EditError::Duration`. A reversed
+// clip's length goes through the same `set_duration` -> `rated_duration`, so it steps on the side the parent picks.
+
+/// STRIACLIPDURATIONSTEPRATE: the length a duration step of `d` asks of `c`: `len() + d` at 1x and faster, else the
+/// length of its source span plus `d` frames (the next reachable length in that direction).
+pub(crate) fn step_len(c: &Clip, d: i64) -> i64 {
+    let r = eff_rate(c.rate_q16);
+    if r >= 0x1_0000 {
+        return c.len() + d;
+    }
+    rated_len(c.src_out - c.src_in + d, r)
+}
+
+#[cfg(test)]
+mod striaclipdurationsteprate_tests {
+    use super::*;
+
+    /// The derivation, numerically: over spans 1..200 at 0.25x..2x, a step up (and a step down that leaves 1 or more)
+    /// has a source span (`rated_span` Ok); at 1x and faster it moves exactly one tick; at a slow rate it moves and no
+    /// reachable length lies strictly between the old and the new.
+    #[test]
+    fn striaclipdurationsteprate_step_len_derivation() {
+        for rate in [0x4000u32, 0x6666, 0x8000, 0xC000, 0x1_0000, 0x1_8000, 0x2_0000] {
+            for span in 1..=200i64 {
+                let c = Clip::new(SourceId(0), 0, span, 0).at_rate(rate);
+                let old = c.len();
+                let (up, down) = (step_len(&c, 1), step_len(&c, -1));
+                assert!(rated_span(&c, up).is_ok(), "rate {rate:#x} span {span}: up {up}");
+                if down >= 1 {
+                    assert!(rated_span(&c, down).is_ok(), "rate {rate:#x} span {span}: down {down}");
+                }
+                if rate >= 0x1_0000 {
+                    assert_eq!((up, down), (old + 1, old - 1), "rate {rate:#x} span {span}: one tick");
+                    continue;
+                }
+                assert!(down < old && old < up, "rate {rate:#x} span {span}: {down} < {old} < {up}");
+                for m in 1..=span + 2 {
+                    let l = rated_len(m, rate);
+                    assert!(!(old < l && l < up), "rate {rate:#x} span {span}: {l} between {old} and {up}");
+                    assert!(!(down < l && l < old), "rate {rate:#x} span {span}: {l} between {down} and {old}");
+                }
+            }
+        }
+    }
+}
+
+// ---- STRIAFREEZEMIX (LEDGER SR9852): a freeze inside a transition's mix refused by name (named tail block) ----
+// A transition on cut `at` mixes ticks `at..at + dur` (the incoming over the outgoing's handle, the weight moving with the
+// tick). A hold is ONE clip's frame, and the model holds no constant-weight mix (NLE-FREEZE-MIX-HOLD owed), so
+// `Timeline::freeze` refuses by name (`EditError::HoldMix`) where the picture at the playhead is a mix that the hold would
+// replace: strictly inside a plain or from-black transition on the winning clip's head (there `place` used to refuse with
+// the false `Handle` text), and under a transition to black above the clip winner (the schedule's own `black_over`: there
+// `top` skipped the black and the hold took a lower track's picture, or said `NoClip`). On the cut tick itself the hold
+// becomes the transition's incoming and that tick's picture is kept, so it is not refused; neither is any tick past the mix.
+impl Timeline {
+    /// STRIAFREEZEMIX: the transition whose mix the picture shows at tick `t` and a hold could not keep: a transition to
+    /// black over the video winner (`schedule::black_over`), else a plain / from-black transition on the winning clip's
+    /// head with `at < t < at + dur`. `None`: a freeze at `t` holds what the preview shows (or refuses for another reason).
+    pub fn freeze_mix(&self, t: i64) -> Option<Transition> {
+        let win = crate::schedule::top(self, Kind::Video, t);
+        if let Some((_, x)) = crate::schedule::black_over(self, t, win.map(|(k, _)| k)) {
+            return Some(x);
+        }
+        let (k, ci) = win?;
+        let c = self.tracks[k].clips[ci];
+        self.tracks[k].transitions.iter().copied().find(|x| !x.to_black && x.at == c.at && x.at < t && t < x.at + x.dur)
+    }
+}
+
+#[cfg(test)]
+mod striafreezemix_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1: A[0,20)@0 | B[0,20)@20, a 6-tick dissolve on the cut at 20 (mix ticks 20..26).
+    fn fixture() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 20, 20)];
+        tl.add_transition(0, 20, TransitionKind::Dissolve, 6).unwrap()
+    }
+
+    #[test]
+    fn striafreezemix_inside_the_mix_refused() {
+        let tl = fixture();
+        for t in 21..=25 {
+            assert_eq!(tl.freeze(t, 50), Err(EditError::HoldMix), "tick {t} shows the mix");
+            assert_eq!(tl.freeze_mix(t), Some(tl.tracks[0].transitions[0]), "tick {t}");
+        }
+        assert_eq!(tl.freeze_all(23, 50), Err(EditError::HoldMix), "freeze-all rides freeze's refusal");
+        assert_eq!((tl.freeze_mix(20), tl.freeze_mix(26), tl.freeze_mix(10)), (None, None, None));
+        assert!(std::format!("{}", EditError::HoldMix).contains("transition's mix"));
+        std::println!("striafreezemix: freeze at 21..=25 inside a 6-tick dissolve at 20 -> HoldMix");
+    }
+
+    #[test]
+    fn striafreezemix_cut_tick_and_past_the_mix() {
+        let tl = fixture();
+        let (on_cut, track) = tl.freeze(20, 50).unwrap();
+        let h = on_cut.tracks[0].clips[1];
+        assert_eq!((track, h.src, h.src_in, h.at, h.len()), (0, SourceId(1), 0, 20, 50), "the hold is the incoming at the cut");
+        assert_eq!(on_cut.tracks[0].transitions[0].at, 20, "the transition stays on the cut: it dissolves into the hold");
+        let (past, _) = tl.freeze(26, 50).unwrap();
+        assert_eq!((past.tracks[0].clips[1].at, past.tracks[0].clips[1].len(), past.tracks[0].clips[2].at), (20, 6, 26), "the head keeps the whole transition");
+    }
+
+    #[test]
+    fn striafreezemix_from_black_and_to_black() {
+        let mut fb = Timeline::new(25);
+        let b = fb.add_source("B", 50);
+        fb.add_track(Kind::Video);
+        fb.tracks[0].clips = alloc::vec![Clip::new(b, 0, 20, 20)];
+        let fb = fb.add_transition_from_black(0, 20, TransitionKind::Dissolve, 6).unwrap();
+        assert_eq!(fb.freeze(22, 50), Err(EditError::HoldMix), "inside a fade from black");
+
+        let mut tb = Timeline::new(25);
+        let a = tb.add_source("A", 50);
+        tb.add_track(Kind::Video);
+        tb.add_track(Kind::Video);
+        tb.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+        tb.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        let tb = tb.add_transition_to_black(1, 20, TransitionKind::Dissolve, 6).unwrap();
+        assert_eq!(tb.freeze_mix(22).map(|x| (x.at, x.to_black)), Some((20, true)), "V2's fade to black wins over V1's clip");
+        assert_eq!(tb.freeze(22, 50), Err(EditError::HoldMix), "once V1's frame, a picture the preview does not show");
+        assert!(tb.freeze(26, 50).is_ok(), "past the fade V1 shows, and holds");
+        let mut alone = tb.clone();
+        alone.tracks.remove(0);
+        assert_eq!(alone.freeze(22, 50), Err(EditError::HoldMix), "once NoClip: the black is the transition's");
+    }
+
+    #[test]
+    fn striafreezemix_refusal_pushes_no_undo_step() {
+        let tl = fixture();
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.seek(23);
+        assert_eq!(st.verb("freeze"), Some(Err(EditError::HoldMix)));
+        assert_eq!(st.verb("freeze-all"), Some(Err(EditError::HoldMix)));
+        assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "a refusal leaves the state");
+        st.seek(20);
+        assert_eq!(st.verb("freeze"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the cut tick holds in one commit");
+    }
+}
+// ---- STRIAFREEZELOOK (LEDGER SR9862): the hold is the frozen clip's value, timing replaced (named tail block) ----
+// NLE-FREEZE-LOOK. `Timeline::freeze` once built its hold with `Clip::new`, which carries only the source and the frame, so
+// a freeze on a cropped, graded, placed or half-opaque clip held the uncropped, ungraded, whole-frame, opaque picture: not
+// what the preview showed. The hold is now [`Clip::held`]: the frozen clip's VALUE by struct update, its timing replaced
+// (source window = the one frame `f..f+1`, `at` = the playhead; the caller's `at_rate(hold_rate(n))` sets the rate). The
+// key clock (`key_tick` / `src_tick` / `pan_at`: `src_in + (t - at)`) is relative to the clip's own start, so copied keys
+// would ANIMATE across a hold: keyed opacity and placement collapse to their value at the frozen tick through THE one
+// evaluators (`Clip::opacity_at`, `Clip::xform_at`) and their keys are cleared. Reset: the fades (they belong to the clip's
+// head / tail, which `split_at`'s two halves keep), the sound keys `gain_env` / `pan_keys` (clock-bound; never heard on a
+// video track), `reverse` (a one-tick span shows `f` either way), `off` (a hold is shown) and `group` (a hold is a new clip
+// the person made, never a third link member on one track; the split halves keep their group as before). Kept: `src`,
+// `crop`, `grade`, `gain_cdb`, `pan_cq8`, `label`, `name`. A default-look clip gives the hold `Clip::new` gave, field by field.
+// The kernel Player reads a hold's look only through timeline_core (`grade_at`, `schedule::step_opacity`, `place_step`, its
+// crop road): no vplay.rs edit.
+
+impl Clip {
+    // A NEW `Clip` FIELD MUST BE SORTED HERE (kept by `..*self`, collapsed, or reset) and in `striafreezelook_every_field_sorted`.
+    /// STRIAFREEZELOOK: this clip held on source tick `f` from timeline tick `t` (the caller sets the hold rate): its picture
+    /// state kept, keyed opacity / placement collapsed to their value at `t`, the head / tail and clock-bound fields reset.
+    pub fn held(&self, f: i64, t: i64) -> Clip {
+        Clip { src_in: f, src_out: f + 1, at: t, opacity: self.opacity_at(t), opacity_keys: OpacityKeys::NONE, xform: self.xform_at(t), xkeys: XKeys::NONE, fade_in: 0, fade_out: 0, gain_env: GainEnv::EMPTY, pan_keys: PanKeys::EMPTY, reverse: false, off: false, group: 0, ..*self }
+    }
+}
+
+#[cfg(test)]
+mod striafreezelook_tests {
+    extern crate std;
+    use super::*;
+
+    const HALF_LEFT: Crop = Crop { l: 0, t: 0, r: 500, b: 0 };
+    const WARM: Grade = Grade { brightness: 100, contrast: -50, saturation: 200 };
+    const CORNER: Xform = Xform { x: 100, y: 100, s: 500 };
+
+    /// V1: A[0,20)@0 (cropped to its left half, opacity 50, graded, placed, labelled, named, grouped) and B[0,10)@30; A1: A[0,20)@0.
+    fn fixture() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        let looked = Clip { crop: HALF_LEFT, opacity: 50, grade: WARM, xform: CORNER, label: 3, name: ClipName::new("take").unwrap(), group: 7, ..Clip::new(a, 0, 20, 0) };
+        tl.tracks[0].clips = alloc::vec![looked, Clip::new(b, 0, 10, 30)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        tl
+    }
+
+    #[test]
+    fn striafreezelook_hold_keeps_the_look() {
+        let tl = fixture();
+        let (fr, track) = tl.freeze(7, 50).unwrap();
+        assert_eq!(track, 0);
+        let h = fr.tracks[0].clips[1];
+        assert_eq!((h.src_in, h.src_out, h.at, h.rate_q16, h.len()), (7, 8, 7, 1311, 50), "the timing is the hold's");
+        assert_eq!(h.crop, HALF_LEFT, "the crop is kept: the left half, as the preview showed");
+        assert_eq!(h.opacity, 50, "the opacity is kept");
+        assert_eq!(h.grade, WARM, "the grade is kept");
+        assert_eq!(h.xform, CORNER, "the placement is kept");
+        assert_eq!(h.label, 3, "the label is kept");
+        assert_eq!(h.name.as_str(), "take", "the name is kept");
+        assert_eq!(h.group, 0, "a hold is a new clip: no link group");
+        assert_eq!((fr.tracks[0].clips[0].group, fr.tracks[0].clips[2].group), (7, 7), "the split halves keep their group");
+        assert!((7..57).all(|t| h.src_at(t) == 7 && h.opacity_at(t) == 50 && h.xform_at(t) == CORNER), "a still picture");
+        std::println!("striafreezelook: freeze at 7 on a cropped / 50 % / graded / placed clip -> the hold keeps all four");
+    }
+
+    #[test]
+    fn striafreezelook_keys_collapse_to_the_frozen_tick() {
+        let mut tl = fixture();
+        let c = &mut tl.tracks[0].clips[0];
+        c.opacity_keys = OpacityKeys::NONE.with(0, 0).unwrap().with(20, 100).unwrap();
+        c.xkeys = XKeys::NONE.with(0, Xform::NONE).unwrap().with(20, CORNER).unwrap();
+        let frozen = tl.tracks[0].clips[0];
+        let (fr, _) = tl.freeze(7, 50).unwrap();
+        let h = fr.tracks[0].clips[1];
+        assert_eq!(h.opacity, frozen.opacity_at(7), "the keyed opacity at the frozen tick");
+        assert_ne!(h.opacity, OPAQUE, "the keys moved the opacity at 7");
+        assert_eq!(h.xform, frozen.xform_at(7), "the keyed placement at the frozen tick");
+        assert_ne!(h.xform, Xform::NONE, "the keys moved the placement at 7");
+        assert_eq!((h.opacity_keys, h.xkeys), (OpacityKeys::NONE, XKeys::NONE), "the keys are cleared");
+        assert!((7..57).all(|t| h.opacity_at(t) == h.opacity && h.xform_at(t) == h.xform), "the hold does not animate");
+        std::println!("striafreezelook: keyed opacity {} and placement {:?} at 7 held constant", h.opacity, h.xform);
+    }
+
+    #[test]
+    fn striafreezelook_every_field_sorted() {
+        // A full literal: a new `Clip` field fails to compile here until it is sorted below and in `Clip::held`.
+        let c = Clip {
+            src: SourceId(1),
+            src_in: 4,
+            src_out: 24,
+            at: 10,
+            gain_cdb: -300,
+            fade_in: 2,
+            fade_out: 3,
+            rate_q16: 0x2_0000,
+            crop: HALF_LEFT,
+            opacity: 50,
+            group: 7,
+            grade: WARM,
+            pan_cq8: -40,
+            xform: CORNER,
+            xkeys: XKeys::NONE.with(4, Xform::PIP).unwrap(),
+            opacity_keys: OpacityKeys::NONE.with(4, 30).unwrap(),
+            pan_keys: PanKeys::EMPTY.with(4, 60).unwrap(),
+            gain_env: GainEnv::EMPTY.with(4, -600).unwrap(),
+            reverse: true,
+            off: true,
+            label: 3,
+            name: ClipName::new("take").unwrap(),
+        };
+        let t = 12;
+        let f = c.src_at(t);
+        let h = c.held(f, t).at_rate(hold_rate(50));
+        // identity: kept.
+        assert_eq!(h.src, c.src);
+        assert_eq!(h.label, c.label);
+        assert_eq!(h.name, c.name);
+        // timing: replaced.
+        assert_eq!((h.src_in, h.src_out, h.at, h.rate_q16), (f, f + 1, t, hold_rate(50)));
+        assert!(!h.reverse, "reset: a one-tick span shows f either way");
+        // picture: kept, or collapsed to the value at `t` with the keys cleared.
+        assert_eq!(h.crop, c.crop);
+        assert_eq!(h.grade, c.grade);
+        assert_eq!((h.opacity, h.opacity_keys), (c.opacity_at(t), OpacityKeys::NONE));
+        assert_eq!(h.opacity, 30, "the one point's percent");
+        assert_eq!((h.xform, h.xkeys), (c.xform_at(t), XKeys::NONE));
+        assert_eq!(h.xform, Xform::PIP, "the one point's placement");
+        // sound: the statics kept, the head / tail and the clock-bound keys reset.
+        assert_eq!((h.gain_cdb, h.pan_cq8), (c.gain_cdb, c.pan_cq8));
+        assert_eq!((h.fade_in, h.fade_out), (0, 0));
+        assert_eq!(h.gain_env, GainEnv::EMPTY);
+        assert_eq!(h.pan_keys, PanKeys::EMPTY);
+        // switches: reset.
+        assert!(!h.off, "a hold is shown");
+        assert_eq!(h.group, 0, "a hold is a new clip: no link group");
+        std::println!("striafreezelook: every Clip field sorted (kept / replaced / collapsed / reset)");
+    }
+
+    #[test]
+    fn striafreezelook_default_look_unchanged() {
+        let mut tl = fixture();
+        let a = tl.tracks[0].clips[0].src;
+        tl.tracks[0].clips[0] = Clip::new(a, 0, 20, 0);
+        let (fr, _) = tl.freeze(7, 50).unwrap();
+        assert_eq!(fr.tracks[0].clips[1], Clip::new(a, 7, 8, 7).at_rate(hold_rate(50)), "a default-look clip holds as before");
+    }
+
+    #[test]
+    fn striafreezelook_freeze_all_keeps_the_look() {
+        let tl = fixture();
+        let (fr, track) = tl.freeze_all(7, 50).unwrap();
+        let h = fr.tracks[track].clips[1];
+        assert_eq!((h.crop, h.opacity, h.grade, h.xform, h.group), (HALF_LEFT, 50, WARM, CORNER, 0));
+        assert_eq!(fr.tracks[1].clips[1].at, 57, "A1 takes the gap");
+    }
+
+    #[test]
+    fn striafreezelook_edl_round_trip() {
+        let mut tl = fixture();
+        tl.tracks.remove(1);
+        let (fr, _) = tl.freeze(7, 50).unwrap();
+        let s = crate::edl::write(&fr, "LOOK").unwrap();
+        assert_eq!(s.matches("M2 ").count(), 1, "{s}");
+        let back = crate::edl::parse(&s, 25).unwrap();
+        assert_eq!(back, fr, "{s}");
+        assert_eq!(crate::edl::write(&back, "LOOK").unwrap(), s, "write(parse(write)) byte-identical");
+    }
+
+    #[test]
+    fn striafreezelook_one_undo_step() {
+        let tl = fixture();
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.seek(7);
+        assert_eq!(st.verb("freeze"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.timeline.tracks[0].clips[1].crop, HALF_LEFT);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores the whole timeline");
+    }
+}
+
+// ---- STRIACLIPHEALRATE (LEDGER SR9851): the joined clip at any rate and direction, the exact inverse of the cut (named tail block) ----
+// NLE-CLIP-HEAL-RATE. `split` admits a cut of a rated or reversed clip only where THE cut `cut_halves` gives clean halves
+// (`cut_clean`), so a heal joins two clips only where that same cut of the joined clip at the join gives both back: a
+// reversed pair continues at `b.src_out == a.src_in` (its head holds the high source ticks), a forward one at
+// `b.src_in == a.src_out`, and the joined clip ends where `b` ends with `b`'s source ticks unshifted. A rated pair whose
+// joined `len()` misses the halves' sum under the rate rounding, or whose tail's ticks would shift, is refused `Heal`; so is
+// a reversed pair laid forward-continuing (it healed into wrong frames before). At 1x forward this is the old test.
+
+/// STRIACLIPHEALRATE: `a` and `b` joined into one clip when `b` continues `a` in `a`'s direction (forward
+/// `b.src_in == a.src_out`, reversed `b.src_out == a.src_in`) and THE cut `cut_halves` of the joined clip at `a.end()`
+/// gives back exactly `a`'s window ending at `a.end()` and `b`'s window from `b.at` to `b.end()`; else None.
+fn healed(a: &Clip, b: &Clip) -> Option<Clip> {
+    let j = if a.reverse { Clip { src_in: b.src_in, ..*a } } else { Clip { src_out: b.src_out, ..*a } };
+    let on = if a.reverse { b.src_out == a.src_in } else { b.src_in == a.src_out };
+    let (h, w) = cut_halves(&j, a.end());
+    (on && h.end() == a.end()
+        && j.end() == b.end()
+        && (h.src_in, h.src_out) == (a.src_in, a.src_out)
+        && (w.src_in, w.src_out, w.at) == (b.src_in, b.src_out, b.at))
+        .then_some(j)
+}
+
+// ---- STRIAALIGNLINKED (LEDGER SR9832): linked mates ride their leader's align delta (named tail block) ----
+// NLE-ALIGN-LINKED. The align words and `butt` (editor.rs `align`, `align_here`, `align_end_here`, `butt`) gave every
+// set member its OWN anchor, so a linked pair (`Clip::group`, `Timeline::mates`) of unequal lengths came apart. Every other
+// move on this line carries mates by ONE shared delta (`move_many`, the linked slide; the linked trim by one source delta),
+// so here each link group IN THE SET has one LEADER: the primary for its own group, else the group's first pick in
+// `(track, idx)` order. Leaders and every group-0 pick go to the op unchanged; each other set member of a group is a RIDER
+// moved by its leader's delta (landing minus original `at`) through THE per-pick walk `align_each`, one rider per call.
+// Only set members ride: a mate narrowed out of the set (`alone`, `select-video`) stays where it is, as for every set op.
+// `stay` (align-start / align-end): a group with a pick on the primary's track stays whole (delta 0), as that pick is
+// left out of the align. A leader with no landing (butt's pick alone on its track) gives its riders delta 0.
+// THE ZIP: a leader's landing is found by pairing each track's leaders in idx order with that track's landings in `at`
+// order. The orders agree for each op: `align_to`, `align_here` and `align_end_here` go through `align_each`, which
+// refuses two picks on one track, so a track holds at most one leader and one landing (`align_to` lands nothing on the
+// primary's track: those leaders get no delta, and their groups stay anyway); `butt` lands every pick of a busy track
+// and never reorders a track (an unselected clip between two picks is refused, each later pick meets the running end of
+// the one before), so its landings on a track sorted by `at` are its leaders in idx order (the primary's landing comes
+// first in its list, which the sort undoes). Riders move leftward ones in ascending `at`, then rightward ones in
+// descending `at`, each found by `clip_at` on its unmoved tick (unique: the value has no overlap), so no rider meets
+// another's old place unless two riders cross (owed NLE-ALIGN-LINKED-CROSS). A rider that does not move is landed only
+// when its track has other landings, so `align_land` keeps it in the set. Every pick riding with no leader to move is
+// the unchanged value (no step). Group 0 everywhere: every pick leads and the op sees the same picks.
+impl Timeline {
+    /// STRIAALIGNLINKED: `op` (an align op) run on the leaders of `picks`, then each rider moved by its leader's delta;
+    /// returns the value and the op's landings followed by the riders'.
+    pub fn align_ride(&self, picks: &[(usize, usize)], primary: Option<(usize, usize)>, stay: bool, op: impl Fn(&Timeline, &[(usize, usize)]) -> Result<(Timeline, Vec<(usize, i64)>), EditError>) -> Result<(Timeline, Vec<(usize, i64)>), EditError> {
+        let mut picks = picks.to_vec();
+        picks.sort_unstable();
+        picks.dedup();
+        let group = |p: (usize, usize)| self.tracks.get(p.0).and_then(|t| t.clips.get(p.1)).map_or(0, |c| c.group);
+        let on_stay = |p: (usize, usize)| stay && primary.is_some_and(|pr| pr.0 == p.0);
+        let held: Vec<u32> = picks.iter().copied().filter(|&p| on_stay(p)).map(|p| group(p)).filter(|&g| g != 0).collect();
+        let mut lead_of: Vec<(u32, (usize, usize))> = Vec::new();
+        if let Some(pr) = primary.filter(|&p| picks.contains(&p) && group(p) != 0) {
+            lead_of.push((group(pr), pr));
+        }
+        let mut leaders: Vec<(usize, usize)> = Vec::new();
+        let mut riders: Vec<((usize, usize), Option<(usize, usize)>)> = Vec::new();
+        for &p in &picks {
+            let g = group(p);
+            if g == 0 || on_stay(p) {
+                leaders.push(p);
+            } else if held.contains(&g) {
+                riders.push((p, None));
+            } else {
+                match lead_of.iter().find(|l| l.0 == g) {
+                    Some(&(_, l)) if l == p => leaders.push(p),
+                    Some(&(_, l)) => riders.push((p, Some(l))),
+                    None => {
+                        lead_of.push((g, p));
+                        leaders.push(p);
+                    }
+                }
+            }
+        }
+        if !riders.is_empty() && leaders.iter().all(|&p| on_stay(p)) {
+            return Ok((self.clone(), Vec::new()));
+        }
+        let (mut tl, mut landed, pre) = self.align_lead(&leaders, &riders, &op)?; // STRIAALIGNLEADCROSS (SR9872): on the op's Overlap, retried once with every rider parked (lib.rs tail)
+        let mut delta: Vec<((usize, usize), i64)> = Vec::new();
+        for t in 0..self.tracks.len() {
+            let mut ats: Vec<i64> = landed.iter().filter(|l| l.0 == t).map(|l| l.1).collect();
+            ats.sort_unstable();
+            for (&l, at) in leaders.iter().filter(|l| l.0 == t).zip(ats) {
+                if let Some(c) = self.tracks[t].clips.get(l.1) {
+                    delta.push((l, at - c.at));
+                }
+            }
+        }
+        let mut moves: Vec<(usize, i64, i64)> = Vec::new();
+        for &(r, l) in &riders {
+            let c = *self.tracks.get(r.0).ok_or(EditError::NoTrack)?.clips.get(r.1).ok_or(EditError::NoClip)?;
+            let d = l.and_then(|l| delta.iter().find(|x| x.0 == l)).map_or(0, |x| x.1);
+            moves.push((r.0, c.at, d));
+        }
+        moves.sort_by_key(|&(t, at, d)| if d < 0 { (0u8, at, t) } else { (1u8, -at, t) });
+        tl.align_unpark(&mut moves, pre)?; // STRIAALIGNLEADCROSS (SR9872): a retried word's riders back from the retry's park (lib.rs tail)
+        let mut still: Vec<(usize, i64)> = Vec::new();
+        let park = tl.align_park(&moves)?; // STRIAALIGNLINKEDCROSS (SR9863): the moving riders parked past the value first (lib.rs tail)
+        for (t, at, d) in moves {
+            if d == 0 {
+                still.push((t, at));
+                continue;
+            }
+            let i = tl.clip_at(t, at + park).ok_or(EditError::NoClip)?; // STRIAALIGNLINKEDCROSS (SR9863): found at its park (lib.rs tail)
+            tl = tl.align_each(alloc::vec![(t, i)], |_| at + d)?.0;
+            landed.push((t, at + d));
+        }
+        for (t, at) in still {
+            if landed.iter().any(|l| l.0 == t) {
+                landed.push((t, at));
+            }
+        }
+        Ok((tl, landed))
+    }
+}
+// ---- STRIAALIGNLINKEDCROSS (LEDGER SR9863): moving riders parked past the value, then landed (named tail block) ----
+// NLE-ALIGN-LINKED-CROSS. `align_ride` laid its riders one at a time, so each landing was validated against the OTHER
+// riders' old places: two riders on one track that must pass each other (A1 [0, 10) +20 and [20, 30) -20) were refused
+// `Overlap` although the end state is legal. No op moves several clips to their OWN targets under one validate
+// (`move_many` / `move_riding` take one delta; `place` carves), so every moving rider (delta != 0) first leaves for a PARK
+// in ONE `move_riding` transaction by one delta `P`, then the parent's walk lands each at `at + delta` (`align_each`).
+// THE BOUND: `P` is the largest of the value's `end()` and every mover's landing end `at + delta + len`, so each parked
+// clip starts at `at + P >= P` (`at >= 0`), past every clip of the value and every landing; the parked clips are one
+// track's disjoint clips shifted by one delta, so they stay disjoint. Every value on the way is the fixed clips, a subset
+// of the landings and parked clips that touch nothing, so a landing is refused (`Overlap`, `Negative`) exactly when the
+// END state is. Overflow: every sum is `checked_add`, and a parked end `end() + P <= 2 * max end` fits i64 for any value
+// whose clips end below `i64::MAX / 2` ticks; past that the park is skipped (`P = 0`) and the parent's walk runs as before.
+// A join on a rider's cut is refused `Transition` by the park's `retarget_transitions`, as the walk's `move_clip` refused
+// it, so whenever the walk succeeded the value is the same; a word with two faults may now name the other one. `self` is
+// replaced only on success: a refusal leaves the caller's timeline (the editor commits nothing). No mover: `P = 0`, no edit.
+impl Timeline {
+    /// STRIAALIGNLINKEDCROSS: park every mover of `moves` (`(track, at, delta)`, delta != 0, found by `clip_at(track, at)`)
+    /// by one delta past the value and every landing; returns that delta (0: nothing parked).
+    fn align_park(&mut self, moves: &[(usize, i64, i64)]) -> Result<i64, EditError> {
+        let mut picks: Vec<(usize, usize)> = Vec::new();
+        let mut bound = Some(self.end());
+        for &(t, at, d) in moves.iter().filter(|m| m.2 != 0) {
+            let i = self.clip_at(t, at).ok_or(EditError::NoClip)?;
+            let len = self.tracks[t].clips[i].len();
+            bound = bound.zip(at.checked_add(d).and_then(|x| x.checked_add(len))).map(|(b, x)| b.max(x));
+            picks.push((t, i));
+        }
+        let Some(p) = bound.filter(|_| !picks.is_empty()) else { return Ok(0) };
+        if picks.iter().any(|&(t, i)| self.tracks[t].clips[i].end().checked_add(p).is_none()) {
+            return Ok(0);
+        }
+        *self = self.move_riding(&picks, p)?;
+        Ok(p)
+    }
+}
+
+// ---- STRIAALIGNLEADCROSS (LEDGER SR9872): a leader into a rider's old spot, the op retried with the riders parked (named tail block) ----
+// NLE-ALIGN-LINKED-LEADCROSS. `align_ride` runs the leaders' op FIRST with every rider in its old place, so a LEADER that
+// must land where a rider of another group still sits on its track was refused `Overlap` although the end state is legal
+// (align-start to V2 [20, 30) with V1 [0, 10) linked to A1 [20, 30) and an A1 pick at [50, 60)). The op still runs first,
+// as before; ONLY on its `Overlap` is it retried once on a value in which every rider (moving or not) is parked past the
+// value in ONE `move_riding` by `align_lead_park` (twice the value's end, the ONE park distance and its overflow check:
+// a parked end is at most three times the end), the leaders found there by position (`clip_at` on each one's original
+// `at`: leaders never park). The ops read the riders only through indices: a leader behind a rider on its track (found by
+// position), a rider BETWEEN two leaders on its track (`butt`'s between-picks rule) and a rider AHEAD of the primary on
+// its track (`butt` finds its captured `sel` by position, SR9886; `align_to`'s primary track holds no rider under `stay`);
+// for a rider between the retry is not tried and the op's `Overlap` stands (owed NLE-ALIGN-LINKED-LEADCROSS-BETWEEN). Every retry
+// failure returns that first `Overlap`, so a word that succeeded or was refused before this block is byte-identical
+// (no retry, distance 0). After a retry the parent's zip runs on the original value as before; `align_unpark` then sends
+// every rider that does not move back by the distance in ONE `move_riding` (a leader on its spot: a true end-state
+// collision, `Overlap`) and rewrites every mover's `(track, at, delta)` to `(track, at + pre, delta - pre)`, so the
+// parent's `align_park` finds it at its park and the parent's walk lands it at its original `at + delta`.
+impl Timeline {
+    /// STRIAALIGNLEADCROSS: the retry's park distance, twice the value's end; `None` when nothing parks or a parked end
+    /// (at most three times the end) would not fit i64.
+    fn align_lead_park(&self) -> Option<i64> {
+        let e = self.end();
+        e.checked_mul(3).and(e.checked_mul(2)).filter(|&p| p > 0)
+    }
+    /// STRIAALIGNLEADCROSS: `op` on the leaders; on its `Overlap` retried once with every rider parked by
+    /// [`Timeline::align_lead_park`]; returns the op's value and landings and the park distance (0: no retry).
+    fn align_lead(&self, leaders: &[(usize, usize)], riders: &[((usize, usize), Option<(usize, usize)>)], op: &impl Fn(&Timeline, &[(usize, usize)]) -> Result<(Timeline, Vec<(usize, i64)>), EditError>) -> Result<(Timeline, Vec<(usize, i64)>, i64), EditError> {
+        match op(self, leaders) {
+            Ok((tl, landed)) => return Ok((tl, landed, 0)),
+            Err(EditError::Overlap) => {}
+            Err(e) => return Err(e),
+        }
+        let parked: Vec<(usize, usize)> = riders.iter().map(|r| r.0).collect();
+        let between = |&(t, i): &(usize, usize)| leaders.iter().any(|l| l.0 == t && l.1 < i) && leaders.iter().any(|l| l.0 == t && l.1 > i);
+        if parked.is_empty() || parked.iter().any(|r| between(r)) { // STRIAALIGNLEADAHEAD (SR9886): a rider ahead of the primary no longer blocks the retry (lib.rs tail)
+            return Err(EditError::Overlap);
+        }
+        let Some(p) = self.align_lead_park() else { return Err(EditError::Overlap) };
+        let Ok(tl) = self.move_riding(&parked, p) else { return Err(EditError::Overlap) };
+        let mut found: Vec<(usize, usize)> = Vec::with_capacity(leaders.len());
+        for &(t, i) in leaders {
+            let at = self.tracks.get(t).and_then(|tr| tr.clips.get(i)).ok_or(EditError::Overlap)?.at;
+            found.push((t, tl.clip_at(t, at).ok_or(EditError::Overlap)?));
+        }
+        let (tl, landed) = op(&tl, &found).map_err(|_| EditError::Overlap)?;
+        Ok((tl, landed, p))
+    }
+    /// STRIAALIGNLEADCROSS: after a retry parked by `pre`, every rider of `moves` that does not move goes back by `pre`
+    /// in one `move_riding`, every mover's tuple is rewritten to its park; `pre` 0: nothing.
+    fn align_unpark(&mut self, moves: &mut [(usize, i64, i64)], pre: i64) -> Result<(), EditError> {
+        if pre == 0 {
+            return Ok(());
+        }
+        let mut back: Vec<(usize, usize)> = Vec::new();
+        for m in moves.iter_mut() {
+            if m.2 == 0 {
+                back.push((m.0, self.clip_at(m.0, m.1 + pre).ok_or(EditError::NoClip)?));
+            } else {
+                m.1 += pre;
+                m.2 -= pre;
+            }
+        }
+        if !back.is_empty() {
+            *self = self.move_riding(&back, -pre)?;
+        }
+        Ok(())
+    }
+}
+// ---- STRIAALIGNLEADAHEAD (LEDGER SR9886): a rider ahead of the primary, the retry taken (named tail block) ----
+// NLE-ALIGN-LINKED-LEADCROSS-AHEAD. SR9872's retry was refused when a rider sat ahead of the primary on its track, since a
+// park renumbers that track. Of the four ops only `butt` reads a captured index on a track that can hold a parked rider
+// (`align_here` / `align_end_here` read none; `align_to`'s primary track holds no rider under `stay`); `butt`'s closure
+// (editor.rs `EditorState::butt`) now finds `sel` by position on the value it is handed, so that guard is gone and
+// align-here / align-end-here retry. No code in this block. A word the guard refused `Overlap` may now land (a legal end
+// state) or name the walk's fault (e.g. `Negative`). The argument that a retried landing never meets a parked rider:
+// a retry helps only when the op's first `Overlap` met a rider R (`R.end <= end`); `align_to` and `butt` land below the
+// end; align-here lands every leader at `ph < R.end`, align-end-here ends every leader at `ph < R.end + len`, each length
+// at most the end, so every landing ends below twice the end, where a parked rider starts. Owed
+// NLE-ALIGN-LINKED-LEADCROSS-BETWEEN: a rider between two leaders cannot be landed without reordering `butt`'s track.
+// ---- STRIACLIPSWAPAUDIOPAIR (LEDGER SR9873): a swap keeps the implied fades of the audio tracks it does not move (named tail block) ----
+// NLE-CLIP-SWAP-AUDIOPAIR. A run op (the swap words and reverse-order, STRIACLIPREVERSEAUDIOPAIR SR9885) never changes an
+// implied audio fade (`audio_crossfade`, `crossfade_at`, `fade_to_silence`) on an audio track whose clips it does not move:
+// SR922's `same_implied_fades` is the one walk, refused by name `EditError::SwapFade`. An audio track the op moved is
+// judged by the op's own pin (`swap_pinned`, `Swap`) and its carry, so its clips are cleared in both values before the
+// walk (derivation reads only video tracks and the asked audio track's own clips). The editor's swap and reverse-order word roads ask it
+// once before `commit`; the model op `swap_runs` does not (the sync form composes it video first, so a direct caller
+// still parts the fade, SR9265 test (d)). The follow is `swap-next sync` / `swap-prev sync` / `reverse-order sync` (STRIACLIPREVERSESYNC SR9898).
+impl Timeline {
+    /// STRIACLIPSWAPAUDIOPAIR: `Ok` when every audio track whose clips `after` leaves as they are keeps every implied
+    /// fade it has in `self`; `EditError::SwapFade` when one is lost, changed or gained (see the block).
+    pub fn swap_keeps_fades(&self, after: &Timeline) -> Result<(), EditError> {
+        let (mut a, mut b) = (self.clone(), after.clone());
+        for k in 0..a.tracks.len().min(b.tracks.len()) {
+            if a.tracks[k].kind == Kind::Audio && a.tracks[k].clips != b.tracks[k].clips {
+                a.tracks[k].clips.clear();
+                b.tracks[k].clips.clear();
+            }
+        }
+        a.same_implied_fades(&b, 0, 0).map_err(|_| EditError::SwapFade)
+    }
+}
+// ---- STRIACLIPREVERSESYNC (LEDGER SR9898): the sync compose both run ops share, and the sync reverse (named tail block) ----
+// NLE-CLIP-REVERSE-SYNC. `sync_compose` is the swap sync form's compose MOVED out of `swap_runs_sync` (SR9279) to take the
+// participant's run op: every track whose clips mirror `lo..hi` of `track` (`swap_mirrors`, a run test) plus the track,
+// VIDEO first, on ONE working value, each through `run_carried` (SR9297's probe: an audio participant's op runs with the
+// participating video's inner non-black transitions hidden); the selected track's refusal as its bare op names it, a
+// mirror's as `EditError::Swap`. `reverse_run_sync` is `reverse_run` composed that way: the mirroring audio run reverses
+// with its picture, its derived crossfades pair again on the mirrored cuts, and `reverse_pinned`'s inner DERIVED pin does
+// not fire inside the probe (the same mechanism that lifts the swap's). A track that does not mirror is left alone; the
+// editor's word then asks `swap_keeps_fades` (`SwapFade`) as the bare form does.
+impl Timeline {
+    /// STRIACLIPREVERSESYNC: `op(probe, k, klo)` on `track` and on every track that mirrors run `lo..hi`, video first.
+    fn sync_compose(&self, track: usize, lo: usize, hi: usize, op: impl Fn(&Timeline, usize, usize) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
+        self.sync_compose_by(self.swap_mirrors(track, lo, hi), track, lo, hi, op) // STRIACLIPSWAPLINKS (SR10076, re-cut of SR9833): the partners are the mirrors; the loop moved to `sync_compose_by`
+    }
+
+    /// STRIACLIPSWAPLINKS (SR10076): [`Timeline::sync_compose`]'s loop over the given partner tracks `(k, klo)` plus `track`, video first;
+    /// `partners` is the mirrors, or the link partners of [`Timeline::swap_runs_linked`].
+    fn sync_compose_by(&self, partners: Vec<(usize, usize)>, track: usize, lo: usize, hi: usize, op: impl Fn(&Timeline, usize, usize) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
+        let mut order = partners.clone();
+        order.push((track, lo));
+        order.sort_by_key(|&(k, _)| (self.tracks[k].kind == Kind::Audio, k));
+        let mut tl = self.clone();
+        for (k, klo) in order {
+            let r = tl.run_carried(self, &partners, track, lo, hi, k, |p| op(p, k, klo)); // STRIASWAPSYNCKEYS (SR9297): an audio participant judged without the transitions riding in this op
+            tl = if k == track { r? } else { r.map_err(|_| EditError::Swap)? };
+        }
+        Ok(tl)
+    }
+
+    /// STRIACLIPREVERSESYNC: [`Timeline::reverse_run`] on `track` and on every track that mirrors run `lo..hi`, video first
+    /// (see the block); bad indices are the bare op's refusal.
+    pub fn reverse_run_sync(&self, track: usize, lo: usize, hi: usize) -> Result<Timeline, EditError> {
+        let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        if hi < lo + 2 || hi > t.clips.len() {
+            return self.reverse_run(track, lo, hi);
+        }
+        self.sync_compose(track, lo, hi, |p, k, klo| p.reverse_run(k, klo, klo + (hi - lo)))
+    }
+}
+
+// ---- STRIACLIPREVERSEEDGE (LEDGER SR9844): edge and black records through the run mirror (named tail block) ----
+// NLE-CLIP-REVERSE-EDGE. `Timeline::reverse_run` mirrors clips `lo..hi` inside the span `s..e`; the edit points AT `s`
+// and `e` do not move (the span is kept: the old last clip now starts at `s`, the old first clip now ends at `e`), so a
+// record ON an edge (a transition, a from-black at `s`, a to-black at `e`, an explicit audio xfade) stays on its tick
+// over the new clip. A record strictly inside mirrors by tick (`s + e - at`); an inner black one travels with its gap,
+// which the mirror puts on the clip's other side, so a from-black turns to-black and a to-black from-black (kind, dur,
+// ease, want ride; a wipe keeps its direction). `validate` stays the one gate (the new incoming's length, the new
+// outgoing's handle, nothing starting inside a to-black), any refusal `EditError::Swap`. NOT built: the other reading,
+// where an edge record travels with its clip (a from-black head becoming a to-black tail). Still refused by name
+// (`reverse_pinned`): an audio DERIVED fade on an edge head (`reverse_derived`), a fade to silence, an inner derived
+// crossfade (owed NLE-CLIP-REVERSE-AUDIOPAIR). Not followed, a silent loss (owed NLE-CLIP-REVERSE-AUDIOPAIR): on a V1
+// run A,B with a from-black on A at `s` over an A1 clip of A's reel at `s`, the A1 fade from silence vanishes after
+// `reverse-order` on V1 (the from-black now heads B, and `black_pair` pairs by the reel).
+
+/// STRIACLIPREVERSEEDGE: where a record at tick `at` lands under the mirror of span `s..e`: strictly inside, `s + e - at`;
+/// on an edge (or outside), `at`.
+fn reverse_tick(s: i64, e: i64, at: i64) -> i64 {
+    if s < at && at < e { s + e - at } else { at }
+}
+
+impl Transition {
+    /// STRIACLIPREVERSEEDGE: this record under the mirror of span `s..e`: an edge one kept, an inner one mirrored by
+    /// tick with `from_black` / `to_black` swapped (a plain one has neither, so only its tick moves).
+    fn reversed_in(self, s: i64, e: i64) -> Transition {
+        if s < self.at && self.at < e {
+            Transition { at: s + e - self.at, from_black: self.to_black, to_black: self.from_black, ..self }
+        } else {
+            self
+        }
+    }
+}
+
+impl Timeline {
+    /// STRIACLIPREVERSEEDGE: true when the head of clip `ci` of `track` carries a DERIVED fade (a crossfade paired to a
+    /// video transition, a fade from silence under a from-black), not an explicit [`AudioXfade`] on its tick.
+    fn reverse_derived(&self, track: usize, ci: usize) -> bool {
+        self.crossfade_at(track, ci).is_some_and(|x| !self.audio_xfades.iter().any(|a| a.track == track && a.at == x.at))
+    }
+}
+// ---- STRIACLIPSWAPLINKS (LEDGER SR9833, re-cut SR10076): the swap partners picked by clip links (named tail block) ----
+// `swap_runs_linked` is `swap_runs_sync`'s compose (`swap_runs_sync_by` into `sync_compose_by`, SR9898's one loop: video
+// first, one working value, each participant through `run_carried`, the audio probe of SR9297) with the partner list
+// picked by `Clip::group` (SR863) instead of tick mirroring: a track holding a link mate of E = `lo..mid`
+// or L = `mid..hi` swaps its mates of E (Ek) past its mates of L (Lk); a track holding none is left alone, a tick mirror
+// with no link included. The rule is STRICT, so every mate keeps its tick offset to its partner and no mate is left
+// behind; anything else refuses the whole op `EditError::Swap`: one group in both E and L, a member of their groups on
+// `track` outside `lo..hi`, and on another track Ek or Lk not consecutive, one of them empty while the other is not, Lk
+// not starting right after Ek, a clip count other than E's / L's, or a move other than the selected track's (`de` / `dl`
+// of `swap_runs`). With no linked clip in `lo..hi` it is the bare `swap_runs`. The list `swap_links` returns is also the
+// probe's participant list (`run_carried`'s `partners`), so no second partner walk is needed.
+impl Timeline {
+    /// STRIACLIPSWAPLINKS: [`Timeline::swap_runs`] on `track` and on every track holding a link mate of the runs, video
+    /// first, as ONE op (see the block).
+    pub fn swap_runs_linked(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Timeline, EditError> {
+        self.swap_runs_sync_by(track, lo, mid, hi, true)
+    }
+
+    /// STRIACLIPSWAPLINKS: `(k, klo)` of every OTHER track whose link mates of `lo..mid` / `mid..hi` of `track` swap with
+    /// them, `klo` the first mate of E there; refused `EditError::Swap` by the block's strict rule.
+    fn swap_links(&self, track: usize, lo: usize, mid: usize, hi: usize) -> Result<Vec<(usize, usize)>, EditError> {
+        let t = self.tracks.get(track).ok_or(EditError::NoTrack)?;
+        if !(lo < mid && mid < hi) || hi > t.clips.len() {
+            return Err(EditError::Swap);
+        }
+        let groups = |r: &[Clip]| -> Vec<u32> {
+            let mut g: Vec<u32> = r.iter().map(|c| c.group).filter(|&g| g != 0).collect();
+            g.sort_unstable();
+            g.dedup();
+            g
+        };
+        let (ge, gl) = (groups(&t.clips[lo..mid]), groups(&t.clips[mid..hi]));
+        if ge.iter().any(|g| gl.contains(g)) {
+            return Err(EditError::Swap);
+        }
+        let member = |c: &Clip| c.group != 0 && (ge.contains(&c.group) || gl.contains(&c.group));
+        if t.clips.iter().enumerate().any(|(i, c)| !(lo..hi).contains(&i) && member(c)) {
+            return Err(EditError::Swap);
+        }
+        let de = t.clips[hi - 1].end() - t.clips[mid - 1].end();
+        let dl = t.clips[lo].at - t.clips[mid].at;
+        let run = |v: &[usize]| v.windows(2).all(|w| w[1] == w[0] + 1);
+        let mut out = Vec::new();
+        for (k, tr) in self.tracks.iter().enumerate().filter(|&(k, _)| k != track) {
+            let ek: Vec<usize> = (0..tr.clips.len()).filter(|&i| ge.contains(&tr.clips[i].group)).collect();
+            let lk: Vec<usize> = (0..tr.clips.len()).filter(|&i| gl.contains(&tr.clips[i].group)).collect();
+            if ek.is_empty() && lk.is_empty() {
+                continue;
+            }
+            let (Some(&klo), Some(&kmid)) = (ek.first(), lk.first()) else { return Err(EditError::Swap) };
+            if !run(&ek[..]) || !run(&lk[..]) || ek.len() != mid - lo || lk.len() != hi - mid || kmid != klo + ek.len() {
+                return Err(EditError::Swap);
+            }
+            let (c, khi) = (&tr.clips, kmid + lk.len());
+            if c[khi - 1].end() - c[kmid - 1].end() != de || c[klo].at - c[kmid].at != dl {
+                return Err(EditError::Swap);
+            }
+            out.push((k, klo));
+        }
+        Ok(out)
+    }
 }

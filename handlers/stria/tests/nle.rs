@@ -25096,7 +25096,7 @@ fn strialinknote_face_notes() {
     assert_eq!(face.message_text().as_deref(), Some("select-linked: nothing linked to the selection to add"), "the error wins");
     assert_eq!(face.last_error.take().as_deref(), Some("select-linked: nothing linked to the selection to add"), "byte-identical refusal");
     assert!(face.verb("unlink"));
-    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 2 clips selected, 0 linked")));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 2 clips selected, 2 unlinked")));
     assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+q".into())));
     assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("select-linked: nothing linked to the selection to add"), None), "a taken input clears the stale note");
     assert_eq!(face.state.undo_depth(), 2, "link, unlink: the selection words add no step");
@@ -31388,4 +31388,836 @@ fn striaexportloneaudio_export_marker_lone_audio() {
     assert!(dir.join("movie.mp4").exists() && !root.join("aac:96").exists());
     let _ = std::fs::remove_dir_all(&root);
     println!("striaexportloneaudio: export marker aac:96 -> {line}");
+}
+
+// ---- STRIARESTORELOCK (LEDGER SR9836): recover over a locked track is refused by name, the autosave kept (named tail block) ----
+
+/// `recover` over a locked track whose content the autosave changes is refused `recover: <labels> is|are locked; unlock
+/// it|them first`, naming only the tracks the guard refuses; the timeline, the undo depth, the face's autosave state and
+/// the autosave file (byte for byte) stay; unlocked, the same recover applies the same bytes in one undo step.
+#[test]
+fn striarestorelock_recover_over_a_locked_track_keeps_the_autosave() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, autosave_path, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let doc = common::fresh_dir("striarestorelock", "recover").join("cut.edl");
+    let auto = autosave_path(&doc);
+    std::fs::write(&doc, edl::write(&tl0, "cut").unwrap()).unwrap();
+    let a1 = edl::write(&tl0.split(1, 15).unwrap(), "cut").unwrap();
+    std::fs::write(&auto, &a1).unwrap();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
+    face.last_error = None;
+    assert!(face.verb("track-lock A"));
+    assert_eq!(face.last_error.take(), None);
+    let held = |f: &Face| (f.state.timeline.clone(), f.state.undo_depth(), f.autosaved().cloned());
+    let before = held(&face);
+    assert!(face.verb("recover"));
+    assert_eq!(face.last_error.take().as_deref(), Some("recover: A1 is locked; unlock it first"));
+    assert_eq!(held(&face), before, "a refused recover changes nothing and keeps the autosave state");
+    assert_eq!(std::fs::read_to_string(&auto).unwrap(), a1, "the autosave survives the refusal byte for byte");
+
+    assert!(face.verb("track-lock V"));
+    assert_eq!(face.last_error.take(), None);
+    assert!(face.verb("recover"));
+    assert_eq!(face.last_error.take().as_deref(), Some("recover: A1 is locked; unlock it first"), "V1 is locked but unchanged: not named");
+
+    let both = edl::write(&tl0.split(0, 15).unwrap().split(1, 15).unwrap(), "cut").unwrap();
+    std::fs::write(&auto, &both).unwrap();
+    let before = held(&face);
+    assert!(face.verb("recover"));
+    assert_eq!(face.last_error.take().as_deref(), Some("recover: V1, A1 are locked; unlock them first"));
+    assert_eq!(held(&face), before);
+    assert_eq!(std::fs::read_to_string(&auto).unwrap(), both, "kept byte for byte");
+
+    assert!(face.verb("track-lock A") && face.verb("track-lock V"));
+    assert_eq!(face.last_error.take(), None);
+    let depth = face.state.undo_depth();
+    assert!(face.verb("recover"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(edl::write(&face.state.timeline, "cut").unwrap(), both, "the recover refused before applies the same bytes");
+    assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
+    assert!(auto.exists(), "the file stays until save");
+    println!("striarestorelock: locked recover refused by name (A1; V1, A1), autosave kept, unlocked recover applies the same bytes");
+}
+// ---- STRIACLIPBOARDSTALETRACK (LEDGER SR9831): clipboard-info names each copied track as it stands now (named tail block) ----
+
+/// After `track+` / `track-` / `track-down` / `track-dup`, `clipboard-info` names the track each copied clip came from
+/// where it is NOW, and `?` once it was removed (the old index would name the track that slid into it).
+#[test]
+fn striaclipboardstaletrack_face_note_follows_tracks() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("track+ video"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 2 clips from V1 and A1, 00:00:01:10"), "A1 moved to index 2, still A1");
+
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("track+ video"));
+    assert!(face.verb("track+ audio"));
+    face.state.select(2, 0).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from A1, 00:00:00:10"));
+    assert!(face.verb("track- A"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from ?, 00:00:00:10"), "index 2 now holds the empty A1: the copied one is gone");
+    assert!(face.verb("undo"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from ?, 00:00:00:10"), "gone stays gone after undo");
+
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("track+ video"));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("track-down"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from V2, 00:00:00:10"), "V1 swapped down");
+
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("copy"));
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("track-dup"));
+    assert!(face.verb("clipboard-info"));
+    assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from A1, 00:00:00:10"), "the dup lands at 1, A1 at 2");
+    let before = (face.state.timeline.clone(), face.state.undo_depth(), face.dirty());
+    assert!(face.verb("clipboard-info"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.dirty()), before, "a view word");
+    println!("striaclipboardstaletrack: V1 and A1 after track+, ? after track-, V2 after track-down, A1 after track-dup");
+}
+// ---- STRIACLIPBOARDSTALEPASTE (LEDGER SR9846): paste lays each copied clip by its track as it stands now (named tail block) ----
+
+/// Copy B off V1 and A1, `track+ video` (A1 moves to index 2): `paste` lays the audio copy on A1, no refusal. After
+/// `track- A` every paste form is refused on the message line by the count text, nothing laid, the clipboard intact.
+#[test]
+fn striaclipboardstalepaste_face_paste_follows_and_refuses() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 1).unwrap();
+    face.state.select_add(1, 1).unwrap();
+    assert!(face.verb("copy"));
+    assert!(face.verb("track+ video"));
+    face.state.deselect();
+    face.state.seek(35);
+    assert!(face.verb("paste"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline.tracks[0].clips[3], face.state.timeline.tracks[2].clips[3]), (Clip::new(SourceId(1), 0, 10, 35), Clip::new(SourceId(1), 0, 10, 35)));
+    assert!(face.state.timeline.tracks[1].clips.is_empty(), "V2 untouched");
+    assert!(face.verb("track- A"));
+    let (tl1, depth, clip1) = (face.state.timeline.clone(), face.state.undo_depth(), face.state.clipboard.clone());
+    face.state.deselect();
+    face.state.seek(45);
+    for w in ["paste", "paste-insert", "paste-over"] {
+        assert!(face.verb(w));
+        assert_eq!(face.last_error.take(), Some(format!("{w}: 1 copied clip came from a track that was removed")), "{w}");
+    }
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), &face.state.clipboard), (&tl1, depth, &clip1), "nothing laid, the clipboard intact");
+    println!("striaclipboardstalepaste: paste after track+ video lands on A1; after track- A -> paste: 1 copied clip came from a track that was removed");
+}
+// ---- STRIASPLITALLLINK (LEDGER SR9879): split-all on the face cuts a linked pair into two linked pairs (named tail block) ----
+
+/// On the synth fixture with its V1 / A1 pairs linked (`link_av`, as every opened document is), `split-all` at 12 cuts
+/// B on both tracks: the note counts 2 clips, the two tails share one group, fresh and not the heads' group.
+#[test]
+fn striasplitalllink_face_split_all_linked() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.link_av()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("split-all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-all: 2 clips split")));
+    let (v, a) = (&face.state.timeline.tracks[0].clips, &face.state.timeline.tracks[1].clips);
+    assert_eq!((v.len(), a.len()), (4, 4));
+    assert_eq!(v[2].group, a[2].group, "the tails share one group");
+    assert_ne!(v[2].group, 0);
+    assert_ne!(v[2].group, v[1].group, "a fresh group, not the heads'");
+    assert_eq!(v[1].group, a[1].group, "the heads keep theirs");
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striasplitalllink: split-all at 12 on the linked fixture -> heads group {}, tails group {}", v[1].group, v[2].group);
+}
+// ---- STRIASPLITSELLINKSET (LEDGER SR9892): split-sel after alone counts the linked mate it cut (named tail block) ----
+
+/// On the linked synth fixture, V1's B selected `alone` at 12: `split-sel` cuts B on V1 and its A1 mate, the note counts
+/// 2 clips, both tails are the set, one undo step.
+#[test]
+fn striasplitsellinkset_face_split_sel_alone_counts_two() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.link_av()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert_eq!(face.state.select(0, 1), Ok(()));
+    assert!(face.verb("alone"));
+    assert_eq!(face.state.set.len(), 1);
+    assert!(face.verb("split-sel"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-sel: 2 clips split")));
+    assert_eq!((face.state.timeline.tracks[0].clips.len(), face.state.timeline.tracks[1].clips.len()), (4, 4));
+    assert_eq!(face.state.set.clone(), vec![(0, 2), (1, 2)]);
+    assert_eq!(face.state.selection, Some((0, 2)));
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striasplitsellinkset: alone + split-sel at 12 on the linked fixture -> 'split-sel: 2 clips split'");
+}
+// ---- STRIARAZORALLLOCK (LEDGER SR9820): the razor words' skipped locked tracks on the face note (named tail block) ----
+
+/// synth_fixture (V1 and A1 alike) at 12: A1 locked -> `split-all: 1 clip split, 1 locked track skipped`; both locked ->
+/// the message `split-all: 2 locked tracks under the playhead, nothing else to cut`, nothing changed; marks set and both
+/// locked -> `split-marks: 2 locked tracks under the in or out mark, nothing else to cut`; unlocked, the parent's note.
+#[test]
+fn striarazoralllock_face_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let one = tl.set_track_lock(1, true).unwrap();
+    let mut face = Face::new(EditorState::new(one), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("split-all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-all: 1 clip split, 1 locked track skipped")));
+
+    let (tl, src) = synth_fixture();
+    let both = tl.set_track_lock(0, true).unwrap().set_track_lock(1, true).unwrap();
+    let mut face = Face::new(EditorState::new(both.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("split-all"));
+    assert_eq!(face.last_error.take().as_deref(), Some("split-all: 2 locked tracks under the playhead, nothing else to cut"));
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (0, &both));
+
+    let (tl, src) = synth_fixture();
+    let marked = tl.set_marks((Some(12), Some(28))).unwrap().set_track_lock(0, true).unwrap().set_track_lock(1, true).unwrap();
+    let mut face = Face::new(EditorState::new(marked), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("split-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("split-marks: 2 locked tracks under the in or out mark, nothing else to cut"));
+
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("split-all"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-all: 2 clips split")), "unlocked: the parent's note");
+    println!("striarazoralllock: A1 locked -> split-all: 1 clip split, 1 locked track skipped");
+}
+
+// ---- STRIAFREEZEMARKERS (LEDGER SR9808): the markers ride freeze-all's hold (named tail block) ----
+
+/// synth_fixture (25 fps) with markers at 2 and 20: `freeze-all 1` at tick 5 moves the marker at 20 by the 25-tick hold
+/// (2 stays); one undo restores 2 and 20; plain `freeze 1` leaves the markers.
+#[test]
+fn striafreezemarkers_face_markers_follow() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(2, "A").unwrap().mark(20, "B").unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let ats = |f: &Face| f.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<i64>>();
+    face.state.seek(5);
+    assert!(face.verb("freeze-all 1"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(ats(&face), vec![2, 45], "the marker after the playhead rides the hold");
+    assert_eq!(face.state.undo_depth(), 1, "the hold and the markers: one step");
+    assert!(face.state.undo());
+    assert_eq!(ats(&face), vec![2, 20], "one undo restores the markers");
+    assert!(face.verb("freeze 1"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(ats(&face), vec![2, 20], "plain freeze leaves the markers");
+    println!("striafreezemarkers: markers 2, 20; freeze-all 1 at 5 -> 2, 45; undo -> 2, 20; freeze 1 -> 2, 20");
+}
+
+// ---- STRIARIPPLEALLMARKERS (LEDGER SR9823): the markers ride the all-track ripple trims (named tail block) ----
+
+/// `striarippletrim_face(0)`'s timeline with point markers at `ats`, V1 clip 0 (ends at 10) selected.
+fn striarippleallmarkers_face(ats: &[i64]) -> (Face, Timeline) {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips[2] = Clip::new(SourceId(0), 38, 48, 20);
+    for (i, &at) in ats.iter().enumerate() {
+        tl = tl.mark(at, &format!("M{}", i + 1)).unwrap();
+    }
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    (face, tl)
+}
+
+/// Rule: markers at 2, 8 and 20; `rtrim-all out -3` removes [7, 10): 2 stays, 8 lands on 7, 20 moves to 17; ONE undo
+/// step restores 2, 8, 20.
+#[test]
+fn striarippleallmarkers_face_markers_ride() {
+    let (mut face, tl) = striarippleallmarkers_face(&[2, 8, 20]);
+    let ats = |f: &Face| f.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<i64>>();
+    assert!(face.verb("rtrim-all out -3"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(ats(&face), vec![2, 7, 17]);
+    assert_eq!(face.state.undo_depth(), 1, "the clips and the markers: one step");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striarippleallmarkers: markers 2, 8, 20; rtrim-all out -3 -> 2, 7, 17; undo -> 2, 8, 20");
+}
+
+/// Rule: markers at 7 and 8; `rtrim-all out -3` would land both on 7, so the whole trim is refused by name on the
+/// message row; the timeline and undo depth do not move.
+#[test]
+fn striarippleallmarkers_face_collision_reads_on_the_message_row() {
+    let (mut face, tl) = striarippleallmarkers_face(&[7, 8]);
+    assert!(face.verb("rtrim-all out -3"));
+    assert_eq!(face.last_error.take(), Some(format!("rtrim-all out -3: {}", EditError::Marker)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striarippleallmarkers: markers 7, 8; rtrim-all out -3 -> {}", EditError::Marker);
+}
+
+// ---- STRIARIPPLEALLMARKS (LEDGER SR9838): the export marks ride the all-track ripple trims (named tail block) ----
+
+/// `striarippleallmarkers_face`'s timeline (V1 clip 0 ends at 10, selected) with export marks `m` and no markers.
+fn striarippleallmarks_face(m: (Option<i64>, Option<i64>)) -> (Face, Timeline) {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips[2] = Clip::new(SourceId(0), 38, 48, 20);
+    let tl = tl.set_marks(m).unwrap();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    (face, tl)
+}
+
+/// Rule: marks 2..20; `rtrim-all out -3` removes [7, 10): in 2 stays, out 20 moves to 17; ONE undo step restores 2..20.
+/// Marks 8..9 both land on 7: the in mark stays at 7 and the out mark clears (extract-marks' rule).
+#[test]
+fn striarippleallmarks_face_marks_ride() {
+    let (mut face, tl) = striarippleallmarks_face((Some(2), Some(20)));
+    assert!(face.verb("rtrim-all out -3"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.timeline.marks, (Some(2), Some(17)));
+    assert_eq!(face.state.undo_depth(), 1, "the clips and the marks: one step");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    let (mut face, _) = striarippleallmarks_face((Some(8), Some(9)));
+    assert!(face.verb("rtrim-all out -3"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.timeline.marks, (Some(7), None), "a collapsed range keeps its in mark");
+    println!("striarippleallmarks: marks 2..20; rtrim-all out -3 -> 2..17; undo -> 2..20; marks 8..9 -> in 7, out cleared");
+}
+
+// ---- STRIAGAPSYNCMARKERS (LEDGER SR9812): gap-close-sync's note counts the markers it moves (named tail block) ----
+
+/// The synth fixture (V1 and A1 each empty 20..25, fps 25) with `marks` set.
+fn striagapsyncmarkers_face(marks: &[(i64, &str)]) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.markers = marks.iter().map(|&(at, name)| timeline_core::Marker { at, name: name.into(), colour: 0, len: 0 }).collect();
+    Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false)
+}
+
+/// One marker past the span: `gap-close-sync: 1 span closed, 5 ticks, 1 marker moved` (22 lands on 20); two (22, 30):
+/// `, 2 markers moved` (20, 25); one `undo` puts clips and markers back together.
+#[test]
+fn striagapsyncmarkers_face_note() {
+    let mut face = striagapsyncmarkers_face(&[(22, "M1")]);
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+    assert_eq!(face.note.as_deref(), Some("gap-close-sync: 1 span closed, 5 ticks, 1 marker moved"));
+    assert_eq!(face.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), vec![20]);
+    let mut face = striagapsyncmarkers_face(&[(22, "M1"), (30, "M2")]);
+    let before = face.state.timeline.clone();
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!(face.note.as_deref(), Some("gap-close-sync: 1 span closed, 5 ticks, 2 markers moved"));
+    assert_eq!(face.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), vec![20, 25]);
+    assert!(face.verb("undo"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&before, 0));
+    let mut face = striagapsyncmarkers_face(&[(5, "M1")]);
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!(face.note.as_deref(), Some("gap-close-sync: 1 span closed, 5 ticks"), "a marker before the span: none moved");
+    println!("striagapsyncmarkers: face note 1 marker moved / 2 markers moved; undo restores; none moved byte-identical");
+}
+
+/// A@20 (the span's start) and B@25 (its end) would share 20: refused by name, nothing commits, no note; an unnamed marker
+/// reads by its own timecode.
+#[test]
+fn striagapsyncmarkers_face_clash() {
+    let mut face = striagapsyncmarkers_face(&[(20, "A"), (25, "B")]);
+    let before = face.state.timeline.clone();
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gap-close-sync: markers A and B would share 00:00:00:20"));
+    assert_eq!((face.note.as_deref(), &face.state.timeline, face.state.undo_depth()), (None, &before, 0));
+    let mut face = striagapsyncmarkers_face(&[(20, "A"), (25, "")]);
+    assert!(face.verb("gap-close-sync"));
+    assert_eq!(face.last_error.take().as_deref(), Some("gap-close-sync: markers A and 00:00:01:00 would share 00:00:00:20"));
+    println!("striagapsyncmarkers: A@20 B@25 -> refused, an unnamed marker by its timecode");
+}
+
+// ---- STRIAEXTRACTMARKERS (LEDGER SR9824): extract-marks' note counts the markers it moves (named tail block) ----
+
+/// The synth fixture (25 fps) with export marks 5..15 and `marks` set.
+fn striaextractmarkers_face(marks: &[(i64, &str)]) -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.markers = marks.iter().map(|&(at, name)| timeline_core::Marker { at, name: name.into(), colour: 0, len: 0 }).collect();
+    let tl0 = tl0.set_marks((Some(5), Some(15))).unwrap();
+    Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false)
+}
+
+/// M1@10 (inside) lands on 5, M2@30 (after) rides to 20: `extract-marks: 00:00:00:10 closed, 2 markers moved`; one
+/// `undo` puts clips, marks and markers back together; one marker after: `, 1 marker moved`.
+#[test]
+fn striaextractmarkers_face_note() {
+    let mut face = striaextractmarkers_face(&[(10, "M1"), (30, "M2")]);
+    let before = face.state.timeline.clone();
+    assert!(face.verb("extract-marks"));
+    assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+    assert_eq!(face.note.as_deref(), Some("extract-marks: 00:00:00:10 closed, 2 markers moved"));
+    assert_eq!(face.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), vec![5, 20]);
+    assert_eq!(face.state.timeline.marks, (Some(5), None));
+    assert!(face.verb("undo"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&before, 0));
+    let mut face = striaextractmarkers_face(&[(30, "M1")]);
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.note.as_deref(), Some("extract-marks: 00:00:00:10 closed, 1 marker moved"));
+    println!("striaextractmarkers: face note 2 markers moved / 1 marker moved; undo restores");
+}
+
+/// A@5 (the in mark) and B@10 (inside) would share 5: refused by name, nothing commits, no note.
+#[test]
+fn striaextractmarkers_face_clash() {
+    let mut face = striaextractmarkers_face(&[(5, "A"), (10, "B")]);
+    let before = face.state.timeline.clone();
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("extract-marks: markers A and B would share 00:00:00:05"));
+    assert_eq!((face.note.as_deref(), &face.state.timeline, face.state.undo_depth()), (None, &before, 0));
+    println!("striaextractmarkers: A@5 B@10 -> refused as sharing 00:00:00:05");
+}
+
+/// No marker moved (none, or one before the range): no note, as before this arc.
+#[test]
+fn striaextractmarkers_face_no_marker() {
+    for marks in [&[][..], &[(2, "M1")][..]] {
+        let mut face = striaextractmarkers_face(marks);
+        assert!(face.verb("extract-marks"));
+        assert_eq!((face.last_error.take(), face.note.as_deref(), face.state.undo_depth()), (None, None, 1));
+    }
+}
+
+// ---- STRIAINSERTALLAV (LEDGER SR9826): a loaded AV source's insert-all on the face (named tail block) ----
+
+/// B loaded on V1 + A1, `insert-all` at 15 (inside B[0,10)@10 on both tracks): both laid clips at 15, B's tail and the A
+/// after it moved by 50 once on both tracks, V1's laid clip selected, the playhead at 65, one undo restores.
+#[test]
+fn striainsertallav_face_av_insert_all_lays_at_the_playhead() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    assert_eq!(face.state.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+    face.state.seek(15);
+    assert!(face.verb("insert-all"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let (a, b) = (SourceId(0), SourceId(1));
+    let want = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 5, 10), Clip { group: 1, ..Clip::new(b, 0, 50, 15) }, Clip::new(b, 5, 10, 65), Clip::new(a, 23, 33, 75)]; // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
+    assert_eq!(face.state.timeline.tracks[0].clips, want, "V1");
+    assert_eq!(face.state.timeline.tracks[1].clips, want, "A1, in sync with V1");
+    assert_eq!((face.state.selection, face.state.playhead), (Some((0, 2)), 65));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl, "one undo");
+    println!("striainsertallav: B 0..50 at 15 on V1 and A1, the rest moved by 50 once");
+}
+// ---- STRIAINSERTALLRATEDROOM (LEDGER SR9841): an off-grid all-track insert refused on the face, the track named (named tail block) ----
+
+/// A1 holds B[0,10)@10 at 0.5x (covering 10..30); V1's B selected, `insert-all` at 13 would cut A1's clip off its frame grid
+/// (head ending at 12): refused whole, the message names A1, nothing changes, no undo step.
+#[test]
+fn striainsertallratedroom_face_names_the_track() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[1].clips = vec![Clip::new(SourceId(1), 0, 10, 10).at_rate(0x8000)];
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    face.state.seek(13);
+    assert!(face.verb("insert-all"));
+    assert_eq!(face.last_error.as_deref(), Some("insert-all: A1: rate is not a positive speed (a dwell or reverse)"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striainsertallratedroom: {}", face.last_error.as_deref().unwrap_or(""));
+}
+
+// ---- STRIAINSERTALLMARKERS (LEDGER SR9822): the markers ride the all-track insert (named tail block) ----
+
+/// synth_fixture (25 fps) with markers at 2 and 20: `insert-all` of B 0..10 at 15 moves the marker at 20 by 10 (2 stays);
+/// one undo restores 2 and 20; a single-track `insert` leaves the markers.
+#[test]
+fn striainsertallmarkers_face_markers_follow() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.mark(2, "A").unwrap().mark(20, "B").unwrap();
+    let mut face = nlefaceexport_face(tl, src);
+    let ats = |f: &Face| f.state.timeline.markers.iter().map(|m| m.at).collect::<Vec<i64>>();
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("insert-all"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(ats(&face), vec![2, 30], "the marker after the insert point rides the insert");
+    assert_eq!(face.state.undo_depth(), 1, "the insert and the markers: one step");
+    assert!(face.state.undo());
+    assert_eq!(ats(&face), vec![2, 20], "one undo restores the markers");
+    face.state.select(0, 1).unwrap();
+    face.state.seek(15);
+    assert!(face.verb("insert"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(ats(&face), vec![2, 20], "a single-track insert leaves the markers");
+    println!("striainsertallmarkers: markers 2, 20; insert-all of 10 at 15 -> 2, 30; undo -> 2, 20; insert -> 2, 20");
+}
+
+// ---- STRIAEXTRACTMARKSLOCKS (LEDGER SR9827): the range words' locked tracks on the face (named tail block) ----
+
+/// On the fixture marked 5..15 with A1 locked: `lift-marks` is taken and notes `lift-marks: 1 locked track skipped (A1)`;
+/// `extract-marks` is refused naming A1 with nothing changed; with V1 locked too, `lift-marks` names both and lifts nothing.
+#[test]
+fn striaextractmarkslocks_face_notes() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let marked = tl0.set_track_lock(1, true).unwrap().set_marks((Some(5), Some(15))).unwrap();
+    let mut face = Face::new(EditorState::new(marked.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.take().as_deref(), Some("lift-marks: 1 locked track skipped (A1)"));
+    assert_eq!(face.state.timeline.tracks[1].clips, marked.tracks[1].clips);
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(marked.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("extract-marks: A1 locked; extract closes the gap on every track, unlock it or use lift-marks"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&marked, 0));
+    let both = marked.set_track_lock(0, true).unwrap();
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(both.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("lift-marks: 2 locked tracks between the marks (V1 A1), nothing else to lift"));
+    assert!(face.verb("extract-marks"));
+    assert_eq!(face.last_error.take().as_deref(), Some("extract-marks: V1 A1 locked; extract closes the gap on every track, unlock them or use lift-marks"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&both, 0));
+    println!("striaextractmarkslocks: face notes name the locked tracks");
+}
+
+// ---- STRIALINKAUTOINSERT (LEDGER SR9811): the bin's unused AV reel lays a linked pair (named tail block) ----
+// A click on an unused bin reel holding video and audio lays it on V1 and A1 in ONE commit (SR976's `bin_unused` through
+// `EditorState::place_tracks_at_playhead`); the two laid clips share ONE fresh group (`Timeline::link_laid`), so the
+// selection takes both and one undo removes clips and link together. Written, not run here.
+
+#[test]
+fn strialinkautoinsert_bin_av_reel_lays_a_linked_pair() {
+    let (mut tl, mut src) = synth_fixture();
+    let c = tl.add_source("C", 50);
+    src.add(c, synth_source(2000, 50, 25)).expect("synthetic source opens");
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.deselect();
+    face.state.seek(15);
+    let tl0 = face.state.timeline.clone();
+    let (x, y) = timeline_core::view::bin_point(2);
+    assert!(face.on(&bandy::SMessage::BrowserClick(x, y, 2)));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let laid = Clip::new(c, 0, 50, 15);
+    let v = face.state.timeline.tracks[0].clips.iter().find(|k| k.src == c).copied();
+    let a = face.state.timeline.tracks[1].clips.iter().find(|k| k.src == c).copied();
+    assert_eq!((v, a), (Some(Clip { group: 1, ..laid }), Some(Clip { group: 1, ..laid })), "one fresh group for the pair");
+    assert_eq!(face.state.set.len(), 2, "the selection takes both clips");
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo removes the clips and the link");
+    println!("strialinkautoinsert: bin click on unused AV reel C at 15 -> V1 + A1 laid, group 1 on both, undo restores");
+}
+
+// ---- STRIACLIPDURSTEPRIPPLE (LEDGER SR9878): the ripple form of the duration steps on the face (named tail block) ----
+
+/// With B[0,10)@10 selected, `duration+ ripple` through the face's duration word is one commit: the note names 11 and A
+/// at 25 follows to 26; `duration- ripple` puts it back; `duration+ x` is refused by name on the message row, unchanged.
+#[test]
+fn striaclipdurstepripple_face_ripple_step() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("duration+ ripple"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")));
+    assert_eq!(face.state.undo_depth(), d0 + 1, "one commit");
+    assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+    assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+    assert!(face.verb("duration- ripple"));
+    assert_eq!(face.state.timeline, tl0, "back");
+    let before = face.state.timeline.clone();
+    assert!(face.verb("duration+ x"));
+    assert_eq!(face.last_error.take(), Some(format!("duration+: {}", EditError::DurationStep)));
+    assert_eq!(face.state.timeline, before, "refused, unchanged");
+    println!("striaclipdurstepripple: face duration+ ripple -> A at 26");
+}
+// ---- STRIACLIPDURSTEPRIPPLEBUTTONS (LEDGER SR9897): the ripple step buttons' words on the face (named tail block) ----
+
+/// `duration-ripple` / `duration+ripple` are VERBS words side by side before `help` (still last); with B[0,10)@10 selected
+/// `duration+ripple` is `duration+ ripple`: one commit, the note names 11 and A at 25 follows to 26; `duration-ripple` puts
+/// it back; with nothing selected the word is refused by name on the message row, unchanged.
+#[test]
+fn striaclipdurstepripplebuttons_face_button_words() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, VERBS, synth_fixture};
+    let i = VERBS.iter().position(|v| *v == "duration-ripple").expect("duration-ripple in VERBS");
+    assert_eq!(VERBS[i + 1], "duration+ripple");
+    assert!(VERBS.iter().position(|v| *v == "help").is_some_and(|h| i + 1 < h), "before help");
+    assert_eq!(VERBS.last(), Some(&"help"));
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("duration+ripple"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")));
+    assert_eq!(face.state.undo_depth(), d0 + 1, "one commit");
+    assert_eq!(face.state.selected().map(|c| (c.src_out, c.end())), Some((11, 22)));
+    assert_eq!(face.state.timeline.tracks[0].clips[2].at, 26, "the ripple moves A");
+    assert!(face.verb("duration-ripple"));
+    assert_eq!(face.state.timeline, tl0, "back");
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("duration+ripple"));
+    assert_eq!(face.last_error.take(), Some(format!("duration+: {}", timeline_core::EditError::NoClip)));
+    assert_eq!(face.state.timeline, tl0, "refused, unchanged");
+    println!("striaclipdurstepripplebuttons: face duration+ripple -> A at 26");
+}
+
+// ---- STRIAFREEZEMIX (LEDGER SR9852): a freeze inside a transition's mix is refused on the face's message row (named tail block) ----
+
+/// synth_fixture (V1 A[13,23)@0 | B@10 | A@25) with a 4-tick dissolve on the cut at 10: `freeze` at 12 (inside the mix)
+/// leaves "freeze: the picture at the playhead is a transition's mix, ..." in `last_error`, the timeline and the undo
+/// stack untouched; `freeze` on the cut tick 10 lays the hold as before.
+#[test]
+fn striafreezemix_face_refuses_inside_a_transition() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::TransitionKind;
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    let _ = face.verb("freeze");
+    assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("freeze: ") && e.contains("transition's mix")), "{:?}", face.last_error);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0), "a refusal leaves the timeline and the undo stack");
+    face.last_error = None;
+    face.state.seek(10);
+    assert!(face.verb("freeze"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.state.timeline.tracks[0].clips[1].at, face.state.timeline.tracks[0].transitions[0].at), (10, 10), "the cut tick holds; the dissolve leads into the hold");
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striafreezemix: freeze at 12 inside a 4-tick dissolve -> refused by name; at 10 -> the hold");
+}
+
+// ---- STRIAFREEZELOOK (LEDGER SR9862): the hold keeps the frozen clip's look on the face's preview (named tail block) ----
+
+/// synth_fixture (V1 A[13,23)@0 | B@10 | A@25) with V1's first clip cropped to its left half: `freeze` at 5 lays a hold whose
+/// preview (`nle_face::preview`, THE frame road) on ticks 5 / 30 / 54 is the cropped picture tick 5 showed before the freeze,
+/// not the uncropped one; one undo step.
+#[test]
+fn striafreezelook_face_holds_the_cropped_picture() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, preview, synth_fixture};
+    use timeline_core::Crop;
+    let (tl, src) = synth_fixture();
+    let (_, frames) = synth_fixture();
+    let whole = preview(&tl, &frames, 5).unwrap().expect("a frame at 5");
+    let tl = tl.set_crop(0, 0, Crop { l: 0, t: 0, r: 500, b: 0 }).unwrap();
+    let cropped = preview(&tl, &frames, 5).unwrap().expect("a cropped frame at 5");
+    assert_ne!(cropped, whole, "the crop shows");
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    assert!(face.verb("freeze"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let fr = face.state.timeline.clone();
+    assert_eq!(fr.tracks[0].clips[1].crop, Crop { l: 0, t: 0, r: 500, b: 0 }, "the hold keeps the crop");
+    for t in [5, 30, 54] {
+        let got = preview(&fr, &frames, t).unwrap().expect("a hold frame");
+        assert_eq!(got, cropped, "tick {t} shows the cropped frozen frame");
+        assert_ne!(got, whole, "tick {t} is not the uncropped frame");
+    }
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striafreezelook: freeze at 5 on a left-half crop -> the hold previews cropped on 5 / 30 / 54; one undo");
+}
+
+// ---- STRIACLIPDURNOTEALL (LEDGER SR9818): the length note after every word that changes the selection's clips (named tail block) ----
+
+/// With synth_fixture's B[0,10)@10 selected: `{` (a trim word with no note of its own) leaves the length note
+/// `duration: 9 (00:00:00:09)` and one undo step; a word that changes no length leaves no note; `undo` restores the length
+/// and the note names 10; a duration word keeps its own note; nothing selected, `{` is refused and no note is written.
+#[test]
+fn striaclipdurnoteall_note_after_a_length_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    let d0 = face.state.undo_depth();
+    assert!(face.verb("{"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 9 (00:00:00:09)")));
+    assert_eq!(face.message_text().as_deref(), Some("duration: 9 (00:00:00:09)"));
+    assert_eq!(face.state.undo_depth(), d0 + 1, "the word's own commit, no second step");
+    face.note = None;
+    assert!(face.verb("zoom+"));
+    assert_eq!((face.last_error.take(), face.note.clone()), (None, None), "no length changed: no note");
+    assert!(face.verb("undo"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 10 (00:00:00:10)")), "undo restores the length");
+    assert_eq!(face.state.undo_depth(), d0);
+    assert!(face.verb("duration+"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("duration: 11 (00:00:00:11)")), "the word's own note");
+    face.state.deselect();
+    face.note = None;
+    assert!(face.verb("{"));
+    assert!(face.last_error.take().is_some(), "nothing selected: a refusal");
+    assert_eq!(face.note, None, "a refusal writes no note");
+    println!("striaclipdurnoteall: {{ -> duration: 9; zoom+ -> none; undo -> duration: 10");
+}
+
+// ---- STRIAALIGNLINKED (LEDGER SR9832): an opened file's linked V1 / A1 pair rides one align delta on the face (named tail block) ----
+
+/// The road a person takes: an opened media file's V1 picture and A1 sound are one link group; with the sound cut ten
+/// ticks shorter, `align-here` then `align-end-here` move BOTH clips by the picture's delta (before: the sound's end went to
+/// the playhead on its own), one undo step per word, no message.
+#[test]
+fn striaalignlinked_face_pair_rides() {
+    let (mut tl, src) = Sources::from_media("AX", &synth_source(0, 50, 25), 25).unwrap().unwrap();
+    assert_eq!((tl.tracks[0].clips[0].group, tl.tracks[1].clips[0].group), (1, 1), "the picture and its sound share one group");
+    tl.tracks[1].clips[0].src_out -= 10;
+    tl.validate().unwrap();
+    let (lv, la) = (tl.tracks[0].clips[0].len(), tl.tracks[1].clips[0].len());
+    assert_eq!((tl.tracks[0].clips[0].at, tl.tracks[1].clips[0].at, la), (0, 0, lv - 10));
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 0).unwrap();
+    assert_eq!(face.state.set, vec![(0, 0), (1, 0)], "selecting the picture takes its sound");
+    face.state.seek(20);
+    assert!(face.verb("align-here"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!((face.state.timeline.tracks[0].clips[0].at, face.state.timeline.tracks[1].clips[0].at, face.state.undo_depth()), (20, 20, 1));
+    face.state.seek(lv + 10);
+    assert!(face.verb("align-end-here"));
+    assert_eq!(face.last_error.take(), None);
+    let ats = (face.state.timeline.tracks[0].clips[0].at, face.state.timeline.tracks[1].clips[0].at);
+    assert_eq!((ats, face.state.undo_depth()), ((10, 10), 2), "the picture ends at the playhead, the sound rides -10");
+    println!("striaalignlinked: linked pair at {ats:?} after align-end-here");
+}
+
+// ---- STRIACLIPSWAPAUDIOPAIR (LEDGER SR9873): the face's swap word refuses parting an implied audio fade (named tail block) ----
+
+/// The fixture (V1 and A1 hold the same clips) with a dissolve 3 on V1's cut at 10: the bare `swap-prev` on the selected
+/// B[0,10)@10 would carry the dissolve and leave A1's derived crossfade behind, so the message row names `SwapFade` and the
+/// timeline is kept with no undo step; `swap-prev sync` swaps both tracks with no error, one undo step.
+#[test]
+fn striaclipswapaudiopair_face_message() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::EditError;
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    assert!(tl.crossfade_at(1, 1).is_some(), "A1's cut at 10 pairs with the dissolve");
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert!(face.verb("swap-prev"));
+    assert_eq!(face.last_error.take(), Some(format!("swap-prev: {}", EditError::SwapFade)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(face.verb("swap-prev sync"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.undo_depth(), 1);
+    assert_eq!(face.state.timeline.tracks[0].clips, face.state.timeline.tracks[1].clips, "both tracks swapped");
+    println!("striaclipswapaudiopair: swap-prev -> {}; swap-prev sync swaps V1 and A1", EditError::SwapFade);
+}
+// ---- STRIACLIPREVERSEAUDIOPAIR (LEDGER SR9885): the face's reverse-order refuses parting an implied audio fade (named tail block) ----
+
+/// The fixture (V1 and A1 hold the same clips) with a dissolve 3 on V1's cut at 10: `reverse-order` on V1's run of three
+/// would mirror the dissolve to 25 and leave A1's derived crossfade at 10 behind, so the message row names `SwapFade`
+/// and the timeline is kept with no undo step.
+#[test]
+fn striaclipreverseaudiopair_face_message() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::EditError;
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    assert!(tl.crossfade_at(1, 1).is_some(), "A1's cut at 10 pairs with the dissolve");
+    assert!(tl.reverse_run(0, 0, 3).is_ok(), "the model op alone would mirror");
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert!(face.verb("reverse-order"));
+    assert_eq!(face.last_error.take(), Some(format!("reverse-order: {}", EditError::SwapFade)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striaclipreverseaudiopair: reverse-order -> {}", EditError::SwapFade);
+}
+// ---- STRIACLIPREVERSESYNC (LEDGER SR9898): the face's reverse-order sync reverses V1 and A1 in one undo step (named tail block) ----
+
+/// The fixture (V1 and A1 hold the same clips) with a dissolve 3 on V1's cut at 10: `reverse-order sync` on V1's run of
+/// three reverses both tracks through the one dispatch, no error, one undo step; `undo` puts the timeline back.
+#[test]
+fn striaclipreversesync_face_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select_many(&[(0, 0), (0, 1), (0, 2)], false);
+    assert!(face.verb("reverse-order sync"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.state.timeline, tl.reverse_run_sync(0, 0, 3).unwrap());
+    assert_eq!(face.state.timeline.tracks[0].clips, face.state.timeline.tracks[1].clips, "both tracks reversed");
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striaclipreversesync: reverse-order sync reversed V1 and A1");
+}
+
+// ---- STRIASELECTHEREKINDALONE (LEDGER SR9828): the face's `select-here video|audio alone` words and notes (named tail block) ----
+#[test]
+fn striaselectherekindalone_face_word() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips[1].group = 1;
+    tl.tracks[1].clips[1].group = 1;
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.seek(12);
+    assert!(face.verb("select-here video"));
+    assert_eq!(face.note.as_deref(), Some("select-here video: 2 clips selected"), "the bare kind form brings the mate");
+    assert!(face.verb("select-here video alone"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here video alone: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "V1 only");
+    assert!(face.verb("select-here audio alone"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("select-here audio alone: 1 clip selected")));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "A1 only");
+    face.state.seek(22);
+    assert!(face.verb("select-here video alone"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here video alone: no video clip under the playhead"));
+    assert_eq!((face.state.selection, face.state.set.clone()), (Some((1, 1)), vec![(1, 1)]), "the selection kept");
+    assert!(face.verb("select-here up alone"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here: 'up' is not video or audio (select-here video alone | select-here audio alone)"));
+    assert!(face.verb("select-here alone"));
+    assert_eq!(face.last_error.take().as_deref(), Some("select-here alone: name a kind (select-here video alone | select-here audio alone)"));
+    assert_eq!((face.state.playhead, face.state.undo_depth(), face.dirty()), (22, 0, false), "a view word: no step, not dirty");
+    println!("striaselectherekindalone: set {:?}", face.state.set);
+}
+
+// ---- STRIALINKNOTECOUNTUNLINK (LEDGER SR9884): the unlink note names how many clips it unlinked (named tail block) ----
+
+/// `unlink` of a linked pair notes `unlink: 2 clips selected, 2 unlinked` (the count read before the unlink); an
+/// `unlink` with nothing linked keeps today's note `unlink: 1 clip selected, 0 linked` and adds no step; nothing
+/// selected stays the refusal `unlink: no such clip`, no note.
+#[test]
+fn strialinknotecountunlink_face_unlink_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("unlink"));
+    assert_eq!((face.last_error.take().as_deref(), face.note.as_deref()), (Some("unlink: no such clip"), None), "a refusal stays the error, no note");
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("unlink"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 1 clip selected, 0 linked")), "a no-op keeps today's note");
+    assert_eq!(face.state.undo_depth(), 0, "nothing linked: no step");
+    face.state.select(0, 2).unwrap();
+    face.state.select_add(1, 2).unwrap();
+    assert!(face.verb("link"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("link: 2 clips selected, 2 linked")), "link keeps its note");
+    assert!(face.verb("unlink"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("unlink: 2 clips selected, 2 unlinked")));
+    assert_eq!(face.state.undo_depth(), 2, "link, unlink");
+    println!("strialinknotecountunlink: refused, no-op 0 linked, pair 2 unlinked");
+}
+// ---- STRIACLIPSWAPLINKS (LEDGER SR9833, re-cut SR10076): the bare swap word carries the link mates (named tail block) ----
+
+/// On the fixture with its V1 / A1 pairs linked (`link_av`), selecting B[0,10)@10 takes its A1 mate, and the BARE
+/// `swap-next` swaps it past A[23,33)@25 on both tracks: no error, one undo step, the mates keep one group each.
+#[test]
+fn striaclipswaplinks_face_word_swaps_linked_pair() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl0 = tl0.link_av();
+    let (a, b) = (tl0.tracks[0].clips[0].src, tl0.tracks[0].clips[1].src);
+    let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 1).unwrap();
+    assert_eq!(face.state.set, vec![(0, 1), (1, 1)], "the link mate comes with the pick");
+    assert!(face.verb("swap-next"));
+    assert_eq!(face.last_error.take(), None);
+    let want = vec![Clip::new(a, 13, 23, 0), Clip::new(a, 23, 33, 10), Clip::new(b, 0, 10, 25)];
+    let bare = |k: usize| -> Vec<Clip> { face.state.timeline.tracks[k].clips.iter().map(|c| Clip { group: 0, ..*c }).collect() };
+    assert_eq!((bare(0), bare(1)), (want.clone(), want));
+    let (v, au) = (&face.state.timeline.tracks[0].clips, &face.state.timeline.tracks[1].clips);
+    assert!(v.iter().zip(au.iter()).all(|(x, y)| x.group != 0 && x.group == y.group), "each mate keeps its partner");
+    assert_eq!((face.state.selection, face.state.undo_depth()), (Some((0, 2)), 1));
+    println!("striaclipswaplinks: bare swap-next moved the linked B to 25 on V1 and A1");
 }

@@ -1575,3 +1575,376 @@ fn striamovetrackshop_delta_frees_the_spot() {
     }
     println!("striamovetrackshop: V1 -> V2 +60 past the taken 0..50, one step; +10 Overlap, B alone Transition, -70 Negative");
 }
+
+// ---- STRIAMOVERESELECTONE (LEDGER SR9819): `move_set` rebuilds the set through the one `commit_moved` (named tail block) ----
+
+/// `nudge+` on V1's three clips and A1's two (`move_set` through `commit_moved`) keeps all five picks on their moved
+/// clips and the primary on its own clip, ONE undo step; the clips sit one tick later.
+#[test]
+fn striamovereselectone_nudge_keeps_every_pick() {
+    use timeline_core::editor::EditorState;
+    let all = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)];
+    let mut st = EditorState::new(striamovesetcarry_av());
+    st.select_many(&all, false);
+    let primary = st.selection;
+    assert!(primary.is_some());
+    assert_eq!(st.verb("nudge+"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![1, 21, 41]);
+    assert_eq!(st.timeline.tracks[1].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![61, 81]);
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (1, all.to_vec(), primary));
+    println!("striamovereselectone: nudge+ keeps 5 picks and the primary, one step");
+}
+
+/// A locked track refuses all three roads through `commit_moved` by `Locked` (a behaviour change: `clips-up` and the
+/// cross-row set drag were a silent `Ok` no-op): `nudge+` with V1 locked, `clips-up` and `move_set_rows(0, 2, 0)` with
+/// V2 locked; each leaves the timeline, the undo depth, the primary and the set unchanged.
+#[test]
+fn striamovereselectone_locked_track_refuses_by_name() {
+    use timeline_core::editor::EditorState;
+    let three = [(0, 0), (0, 1), (0, 2)];
+    for lock in [0usize, 2] {
+        let mut tl = striamovetracks_av();
+        tl.tracks[lock].locked = true;
+        let mut st = EditorState::new(tl.clone());
+        st.select_many(&three, false);
+        let (sel, set) = (st.selection, st.set.clone());
+        let got = if lock == 0 { vec![st.verb("nudge+")] } else { vec![st.verb("clips-up"), Some(st.move_set_rows(0, 2, 0))] };
+        for r in got {
+            assert_eq!(r, Some(Err(EditError::Locked)), "lock {lock}");
+            assert_eq!((&st.timeline, st.undo_depth(), st.selection, st.set.clone()), (&tl, 0, sel, set.clone()), "lock {lock}");
+        }
+    }
+    println!("striamovereselectone: nudge+ (V1 locked), clips-up and move_set_rows (V2 locked) refused Locked, nothing changed");
+}
+
+// ---- STRIACOMMITRESULT (LEDGER SR9825): every fixed commit site returns the lock refusal (named tail block) ----
+
+/// V1 0 and A1 1 alike at 25 fps: A[10,30)@0 and A[30,50)@20 (a through edit at 20), a gap 40..60, B[20,40)@60.
+fn striacommitresult_tl() -> Timeline {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 100);
+    assert_eq!((tl.add_track(Kind::Video), tl.add_track(Kind::Audio)), (0, 1));
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 10, 30, 0), Clip::new(a, 30, 50, 20), Clip::new(b, 20, 40, 60)];
+    }
+    tl.validate().unwrap();
+    tl
+}
+
+/// One word per editor.rs fn whose dropped `commit` Result SR9825 returns (28 rows, each with its setup; `track-dup` passes the lock since SR9835). Every row runs
+/// twice from the same setup: unlocked the word is `Ok` and changes the timeline (so a row that never reaches `commit`
+/// fails here); with EVERY track locked it is `Locked`, and the timeline, the undo depth, the primary and the set are
+/// unchanged (a behaviour change: each was a silent `Ok` that changed nothing).
+#[test]
+fn striacommitresult_locked_track_refuses_every_word() {
+    use timeline_core::editor::EditorState;
+    fn ok(s: &mut EditorState, w: &str) {
+        assert_eq!(s.verb(w), Some(Ok(())), "setup {w}");
+    }
+    fn marks(s: &mut EditorState, a: i64, b: i64) {
+        s.set_marks((Some(a), Some(b))).unwrap();
+    }
+    fn look(s: &mut EditorState) {
+        s.timeline.tracks[0].clips[0] = s.timeline.tracks[0].clips[0].with_opacity(60);
+    }
+    fn src_b(s: &mut EditorState) {
+        s.select(0, 0).unwrap();
+        ok(s, "source B");
+        s.source_seek(20).unwrap();
+    }
+    let rows: [(&str, fn(&mut EditorState)); 28] = [
+        ("transition-all 4", |s| { s.select(0, 0).unwrap(); s.select_add(0, 1).unwrap(); }),
+        ("transition-none", |s| { s.select(0, 0).unwrap(); s.select_add(0, 1).unwrap(); ok(s, "transition-all 4"); }),
+        ("extend-in", |s| { s.select(0, 2).unwrap(); s.seek(50); }),
+        ("clip-name Intro", |s| s.select(0, 0).unwrap()),
+        ("snapshot-restore keep", |s| { ok(s, "snapshot keep"); s.select(0, 2).unwrap(); ok(s, "delete"); }),
+        ("trim-marks", |s| { marks(s, 5, 70); s.select(0, 0).unwrap(); }),
+        ("reverse-order", |s| { s.select(0, 0).unwrap(); s.select_add(0, 1).unwrap(); }),
+        ("lift-marks", |s| marks(s, 5, 15)),
+        ("heal", |s| { s.select(0, 0).unwrap(); s.select_add(0, 1).unwrap(); }),
+        ("replace", src_b),
+        ("split-every 5", |s| s.select(0, 0).unwrap()),
+        ("crop-marks", |s| marks(s, 5, 70)),
+        ("heal", |s| s.deselect()),
+        ("duration 10", |s| s.select(0, 2).unwrap()),
+        ("gap-close", |s| { s.select(0, 0).unwrap(); s.seek(50); }),
+        ("replace all", src_b),
+        ("match-attrs", |s| { look(s); s.select(0, 1).unwrap(); s.select_add(0, 0).unwrap(); }),
+        ("duration+", |s| s.select(0, 2).unwrap()),
+        ("align-here", |s| { s.select(0, 2).unwrap(); s.seek(45); }),
+        ("reset-attrs", |s| { look(s); s.select(0, 0).unwrap(); }),
+        ("gap-close-all", |s| s.select(0, 0).unwrap()),
+        ("track-clear", |s| s.select(0, 0).unwrap()),
+        ("gap-close-tracks", |s| s.deselect()),
+        ("fill-gap", |s| s.select(0, 1).unwrap()),
+        ("attrs-paste", |s| { look(s); s.select(0, 0).unwrap(); ok(s, "attrs-copy"); s.select(0, 1).unwrap(); }),
+        ("gap-close-sync", |s| s.deselect()),
+        ("track-cut-marks", |s| { marks(s, 20, 40); s.select(0, 0).unwrap(); }),
+        ("fill-gaps", |s| s.select(0, 1).unwrap()),
+    ];
+    for (word, setup) in rows {
+        let mut st = EditorState::new(striacommitresult_tl());
+        setup(&mut st);
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.verb(word), Some(Ok(())), "unlocked {word}");
+        assert_ne!(st.timeline, tl0, "unlocked {word} changes the timeline");
+        let mut st = EditorState::new(striacommitresult_tl());
+        setup(&mut st);
+        for tr in st.timeline.tracks.iter_mut() {
+            tr.locked = true;
+        }
+        let before = (st.timeline.clone(), st.undo_depth(), st.selection, st.set.clone());
+        assert_eq!(st.verb(word), Some(Err(EditError::Locked)), "locked {word}");
+        assert_eq!((st.timeline.clone(), st.undo_depth(), st.selection, st.set.clone()), before, "locked {word} changes nothing");
+    }
+    println!("striacommitresult: 28 words Ok unlocked, Locked with every track locked, nothing changed");
+}
+// ---- STRIALOCKGUARDINDEX (LEDGER SR9835): the track-list words over a locked track (named tail block) ----
+
+/// With A1 locked on V1 + A1, `track-dup` on a V1 clip, `track+ video` and `track- V` each commit one undo step and A1's
+/// clips arrive intact at its new index; with EVERY track locked `track-dup` passes too (SR9825's row, moved here); a
+/// locked V2 moves with `track-up`.
+#[test]
+fn strialockguardindex_track_words_pass_a_locked_track() {
+    use timeline_core::editor::EditorState;
+    let a1 = striacommitresult_tl().tracks[1].clips.clone();
+    let locked = || {
+        let mut st = EditorState::new(striacommitresult_tl());
+        assert_eq!(st.verb("track-lock A"), Some(Ok(())));
+        st
+    };
+    let mut st = locked();
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("track-dup"), Some(Ok(())), "the copy goes after V1, A1 untouched");
+    assert_eq!((st.timeline.tracks.len(), st.timeline.tracks[2].locked, &st.timeline.tracks[2].clips), (3, true, &a1));
+    let mut st = locked();
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.timeline.tracks[2].locked, &st.timeline.tracks[2].clips), (2, true, &a1));
+    let mut st = locked();
+    assert_eq!(st.verb("track- V"), Some(Ok(())), "removing V1 leaves A1 at index 0");
+    assert_eq!((st.timeline.tracks.len(), st.timeline.tracks[0].locked, &st.timeline.tracks[0].clips), (1, true, &a1));
+    let mut st = EditorState::new(striacommitresult_tl());
+    st.select(0, 0).unwrap();
+    for tr in st.timeline.tracks.iter_mut() {
+        tr.locked = true;
+    }
+    assert_eq!(st.verb("track-dup"), Some(Ok(())), "every track locked: the copy changes none of them");
+    let mut st = EditorState::new(striacommitresult_tl());
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    st.timeline.tracks[1].clips = st.timeline.tracks[0].clips.clone();
+    st.timeline.tracks[0].clips.clear();
+    assert_eq!(st.verb("track-lock V2"), Some(Ok(())));
+    let v2 = st.timeline.tracks[1].clips.clone();
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("track-up"), Some(Ok(())), "a locked V2 swapped intact");
+    assert_eq!((st.timeline.tracks[0].locked, &st.timeline.tracks[0].clips), (true, &v2));
+    println!("strialockguardindex: track-dup / track+ / track- / track-up pass a locked track that only moves");
+}
+
+/// A1 locked and an identical unlocked A2 (`track-dup` before the lock): `track- A` removes A1 and is refused `Locked`,
+/// timeline and undo depth unchanged (before SR9835 the index walk read A2 in A1's slot and the delete passed); `track- A2`
+/// passes.
+#[test]
+fn strialockguardindex_removing_a_locked_track_refuses() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(striacommitresult_tl());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("track-dup"), Some(Ok(())));
+    assert_eq!(st.verb("track-lock A"), Some(Ok(())));
+    assert!(st.timeline.tracks[1].locked && !st.timeline.tracks[2].locked);
+    let before = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("track- A"), Some(Err(EditError::Locked)));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), before, "refused: nothing moved");
+    assert_eq!(st.verb("track- A2"), Some(Ok(())), "the unlocked twin goes");
+    assert!(st.timeline.tracks[1].locked && st.timeline.tracks.len() == 2);
+    println!("strialockguardindex: removing a locked track refuses even with an identical neighbour");
+}
+// ---- STRIATRACKOPLOCKPICKS (LEDGER SR9847): a refused track removal keeps the picks (named tail block) ----
+
+/// V1 + A1 + A2 (A2 a `track-dup` of A1 taken before the lock), A1 locked, a clip of A2 selected and the target on A2:
+/// `track- A` is refused `Locked` and the timeline, the undo depth, the selection, the set, the transition and the target
+/// are all as before (before SR9847 the selection had moved down onto A1's clip and the target was gone); bare `track-` on
+/// an A1 clip is refused the same; `track- A2` then passes with today's result (its picks dropped with it).
+#[test]
+fn striatrackoplockpicks_track_remove_refusal_keeps_the_picks() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(striacommitresult_tl());
+    st.select(1, 0).unwrap();
+    assert_eq!(st.verb("track-dup"), Some(Ok(())));
+    assert_eq!(st.verb("track-lock A"), Some(Ok(())));
+    st.select(2, 1).unwrap();
+    st.target = Some(2);
+    let picks = |st: &EditorState| (st.timeline.clone(), st.undo_depth(), st.selection, st.set.clone(), st.transition, st.target);
+    let before = picks(&st);
+    assert_eq!(st.verb("track- A"), Some(Err(EditError::Locked)));
+    assert_eq!(picks(&st), before, "refused: the picks stay on A2");
+    st.select(1, 0).unwrap();
+    let before = picks(&st);
+    assert_eq!(st.verb("track-"), Some(Err(EditError::Locked)));
+    assert_eq!(picks(&st), before, "bare track- on the locked A1: nothing moved");
+    st.select(2, 1).unwrap();
+    assert_eq!(st.verb("track- A2"), Some(Ok(())), "the unlocked twin goes");
+    assert_eq!((st.selection, st.target, st.timeline.tracks.len()), (None, None, 2));
+    println!("striatrackoplockpicks: a refused track- keeps the selection, the set and the target");
+}
+// ---- STRIALOCKGUARDREPLACE (LEDGER SR9855): a whole replace pairs each locked track by its channel (named tail block) ----
+
+/// V1 + A1 with A1 locked, a snapshot, then `track+ video` (A1 now at index 2): `snapshot-restore` of the two-track value
+/// passes in one undo step (refused `Locked` by the index walk), A1 locked at index 1 with its clips. A snapshot of V1 +
+/// A1 + A2 whose A2 holds A1's clips and whose A1 lost its first clip, restored over V1 + V2 + A1 with A1 locked, is
+/// refused `Locked` with nothing changed (the index walk read the snapshot's A2 and passed it).
+#[test]
+fn strialockguardreplace_snapshot_restore_pairs_by_channel() {
+    use timeline_core::editor::EditorState;
+    let a1 = striacommitresult_tl().tracks[1].clips.clone();
+    let mut st = EditorState::new(striacommitresult_tl());
+    for w in ["track-lock A", "snapshot s", "track+ video"] {
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+    }
+    assert_eq!((st.timeline.tracks.len(), st.timeline.tracks[2].locked), (3, true), "A1 at index 2");
+    let depth = st.undo_depth();
+    assert_eq!(st.verb("snapshot-restore s"), Some(Ok(())), "A1 unchanged in the snapshot");
+    assert_eq!((st.timeline.tracks.len(), st.timeline.tracks[1].locked, &st.timeline.tracks[1].clips), (2, true, &a1));
+    assert_eq!(st.undo_depth(), depth + 1, "one undo step");
+
+    let mut kept = striacommitresult_tl();
+    let twin = kept.tracks[1].clone();
+    kept.tracks.push(twin);
+    kept.tracks[1].clips.remove(0);
+    assert_eq!(&kept.tracks[2].clips, &a1, "the snapshot's A2 holds A1's clips");
+    let mut st = EditorState::new(kept);
+    assert_eq!(st.verb("snapshot s"), Some(Ok(())));
+    st.timeline = striacommitresult_tl();
+    for w in ["track+ video", "track-lock A"] {
+        assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+    }
+    assert!(st.timeline.tracks[2].locked && st.timeline.tracks[2].clips == a1);
+    let before = (st.timeline.clone(), st.undo_depth());
+    assert_eq!(st.verb("snapshot-restore s"), Some(Err(EditError::Locked)), "A1's clips would be replaced");
+    assert_eq!((st.timeline.clone(), st.undo_depth()), before, "refused: nothing changed");
+    println!("strialockguardreplace: snapshot-restore pairs locked A1 by channel (passes after track+, refuses a replaced A1)");
+}
+
+/// `restore` (the face's `recover` road) of the two-track value after `track+ video` with A1 locked: true, the value is
+/// the timeline, A1 still locked at index 1.
+#[test]
+fn strialockguardreplace_restore_pairs_by_channel() {
+    use timeline_core::editor::EditorState;
+    let mut st = EditorState::new(striacommitresult_tl());
+    assert_eq!(st.verb("track-lock A"), Some(Ok(())));
+    let two = st.timeline.clone();
+    assert_eq!(st.verb("track+ video"), Some(Ok(())));
+    let depth = st.undo_depth();
+    assert!(st.restore(two.clone()));
+    assert_eq!((&st.timeline, st.timeline.tracks[1].locked, st.undo_depth()), (&two, true, depth + 1));
+    println!("strialockguardreplace: restore after track+ video passes the unchanged locked A1");
+}
+// ---- STRIARESTORELOCK (LEDGER SR9836): restore returns commit's lock refusal (named tail block) ----
+
+/// `restore_result` is `Ok(false)` for the same timeline, `Err(Locked)` (nothing changed, nothing pushed) when the new
+/// timeline changes a locked track, `Ok(true)` (one undo step) when it changes only unlocked tracks; the bool `restore`
+/// is false on the refusal too.
+#[test]
+fn striarestorelock_restore_result_refuses_a_locked_track() {
+    use timeline_core::editor::EditorState;
+    let tl0 = striacommitresult_tl();
+    let mut st = EditorState::new(tl0.clone());
+    assert_eq!(st.restore_result(tl0.clone()), Ok(false), "the same timeline");
+    assert!(!st.restore(tl0.clone()));
+    st.timeline.tracks[1].locked = true;
+    let locked = st.timeline.clone();
+    let a1 = tl0.split(1, 15).unwrap();
+    assert_eq!(st.restore_result(a1.clone()), Err(EditError::Locked), "A1 is locked and the restore changes it");
+    assert!(!st.restore(a1.clone()), "the bool delegate is false on the refusal (was true)");
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (locked.clone(), 0), "a refusal changes nothing and pushes nothing");
+    let v1 = locked.split(0, 15).unwrap();
+    assert_eq!(st.restore_result(v1.clone()), Ok(true), "only V1 changes: the lock does not refuse it");
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (v1, 1), "one undo step");
+    st.timeline.tracks[1].locked = false;
+    assert_eq!(st.restore_result(a1.clone()), Ok(true), "unlocked, the same restore runs");
+    assert_eq!(st.timeline, a1);
+    println!("striarestorelock: same Ok(false), locked A1 Err(Locked), V1-only Ok(true), unlocked Ok(true)");
+}
+// ---- STRIARESELECTMORE (LEDGER SR9839): paste, dup, heal and move_set_track rebuild through the one commit_landed (named tail block) ----
+
+/// `paste-insert` of two clipboard items given on ONE tick (the longer one first): the second laid pushes the first, so
+/// both landings find the clip at index 0; the set keeps that pick twice (no dedup, as before), the primary is the first
+/// item's landing, ONE undo step.
+#[test]
+fn striareselectmore_paste_two_on_one_clip_stays_twice() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    let mut st = EditorState::new(tl);
+    st.clipboard = vec![(0, Kind::Video, Clip::new(a, 0, 10, 0)), (0, Kind::Video, Clip::new(a, 20, 25, 0))];
+    assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.len(), 2);
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (1, vec![(0, 0), (0, 0)], Some((0, 0))));
+    println!("striareselectmore: paste-insert of 2 items on one tick keeps the pick twice, primary (0, 0), one step");
+}
+
+/// `dup` of V1's two clips with the primary the SECOND (B): the copies land at 20 and 30, the set is the two copies and
+/// the primary is B's copy, not the set's first; ONE undo step.
+#[test]
+fn striareselectmore_dup_primary_not_first_follows_its_copy() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0), (0, 1)], Some((0, 1))));
+    assert_eq!(st.verb("dup"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 10, 20, 30]);
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (1, vec![(0, 2), (0, 3)], Some((0, 3))));
+    println!("striareselectmore: dup with the primary second keeps its copy primary (0, 3), set of 2, one step");
+}
+
+/// `heal` of a selected three-clip through-edit chain with the primary on the RIGHT half: one clip remains, the three
+/// old ticks all fall in it, so the set is that one clip (deduped) and the primary moves onto it; ONE undo step.
+#[test]
+fn striareselectmore_heal_primary_on_the_right_half() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10), Clip::new(a, 20, 30, 20)];
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    st.select_add(0, 2).unwrap();
+    assert_eq!(st.selection, Some((0, 2)));
+    assert_eq!(st.verb("heal"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips, vec![Clip::new(a, 0, 30, 0)]);
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (1, vec![(0, 0)], Some((0, 0))));
+    println!("striareselectmore: heal of 3 with the primary right leaves 1 clip, set [(0, 0)], primary on it, one step");
+}
+
+/// `move_set_track(2, 5)` of V1's linked clip with its A1 mate taken out of the set: V1's clip lands on V2 at 5, the
+/// mate stays on A1, and the set grows by that unmoved mate (the link mates `select_many` added, as before); the primary
+/// is the moved clip; ONE undo step.
+#[test]
+fn striareselectmore_move_set_track_adds_the_unmoved_mate() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip { group: 1, ..Clip::new(a, 0, 10, 0) }];
+    tl.tracks[1].clips = vec![Clip { group: 1, ..Clip::new(a, 0, 10, 0) }];
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    assert!(st.select_remove(1, 0));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    assert_eq!(st.move_set_track(2, 5), Ok(()));
+    assert!(st.timeline.tracks[0].clips.is_empty());
+    assert_eq!((st.timeline.tracks[1].clips[0].at, st.timeline.tracks[2].clips[0].at), (0, 5));
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (1, vec![(1, 0), (2, 0)], Some((2, 0))));
+    println!("striareselectmore: move_set_track V1 -> V2 +5 adds the unmoved A1 mate, primary (2, 0), one step");
+}
