@@ -1393,10 +1393,10 @@ mod striatrackgain_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:1,track-gain:-6");
-        assert_eq!(errors, vec!["track-gain: A1 -6.0 dB".to_string()], "STRIATRACKGAINSTEP (SR901): the success line");
+        assert_eq!((errors, face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -6.0 dB")), "STRIATRACKGAINMSG (SR9880): the success line is the note");
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.timeline.tracks[0].gain_cdb, face.state.undo_depth()), (-600, 0, 1));
         assert!(face.state.timeline.tracks[1].clips.iter().all(|c| c.gain_cdb == 0));
-        assert_eq!(drive(&mut face, "track-gain"), vec!["track-gain: A1 0.0 dB".to_string()]); // STRIATRACKGAINSTEP (SR901): the success line
+        assert_eq!((drive(&mut face, "track-gain"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB"))); // STRIATRACKGAINSTEP (SR901): the success line
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (0, 2));
         let (tl, src) = nle_face::synth_fixture();
         let mut none = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -2193,9 +2193,9 @@ mod striatrackgainstep_tests {
         assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!(drive(&mut face, "at:12:1,track-gain-"), vec!["track-gain: A1 -1.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "at:12:1,track-gain-"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -1.0 dB")));
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-100, 1));
-        assert_eq!(drive(&mut face, "track-gain+"), vec!["track-gain: A1 0.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "track-gain+"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB")));
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (0, 2));
         println!("striatrackgainstep witness: track-gain- -> A1 -1.0 dB; track-gain+ -> 0.0 dB");
     }
@@ -2342,7 +2342,7 @@ mod striatrackgainkeys_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut face, "at:12:1,key:v"), vec!["gain -1.0 dB".to_string()]);
-        assert_eq!(drive(&mut face, "key::"), vec!["track-gain: A1 -1.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "key::"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -1.0 dB")));
         assert!(drive(&mut face, "key:Q").is_empty());
         assert_eq!((face.state.timeline.tracks[1].muted, face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (true, -100, 3));
         println!("striatrackgainkeys witness: key:v -> gain -1.0 dB; key:: -> A1 -1.0 dB; key:Q mutes A1");
@@ -3302,10 +3302,10 @@ mod striatrackgainthree_tests {
     fn striatrackgainthree_witness_track_gain_channel() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!(drive(&mut face, "track-gain:A1:-6"), vec!["track-gain: A1 -6.0 dB".to_string()]);
-        assert_eq!(drive(&mut face, "track-gain+:A1"), vec!["track-gain: A1 -5.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "track-gain:A1:-6"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -6.0 dB")));
+        assert_eq!((drive(&mut face, "track-gain+:A1"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -5.0 dB")));
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth(), face.state.selection), (-500, 2, None));
-        assert_eq!(drive(&mut face, "track-gain:A1"), vec!["track-gain: A1 0.0 dB".to_string()]);
+        assert_eq!((drive(&mut face, "track-gain:A1"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB")));
         assert_eq!(drive(&mut face, "track-gain:A9:-6"), vec![format!("track-gain A9 -6: {}", timeline_core::EditError::NoTrack)]);
         assert_eq!(face.state.undo_depth(), 3);
         println!("striatrackgainthree witness: track-gain:A1:-6 -> A1 -6.0 dB, +1 step, unity; A9 -> {}", timeline_core::EditError::NoTrack);
@@ -8569,5 +8569,24 @@ mod striaselectkind_tests {
         let errors = drive(&mut f, "select-audio");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
+    }
+}
+
+// ---- STRIATRACKGAINMSG (LEDGER SR9880): the track gain success line on the witness's note (named tail block) ----
+#[cfg(test)]
+mod striatrackgainmsg_tests {
+    use super::*;
+
+    /// M3: `track-gain:A1:-6` lists no error and the witness line carries `"note":"track-gain: A1 -6.0 dB"`; a refusal is
+    /// listed under errors, and its input clears the note (`laid_clear`), so the field goes.
+    #[test]
+    fn striatrackgainmsg_witness_note_json() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "track-gain:A1:-6").is_empty());
+        assert_eq!(note_json(&face), r#","note":"track-gain: A1 -6.0 dB""#);
+        assert_eq!(drive(&mut face, "track-gain:A9:-6"), vec![format!("track-gain A9 -6: {}", timeline_core::EditError::NoTrack)]);
+        assert_eq!(note_json(&face), "");
+        println!("striatrackgainmsg witness: track-gain:A1:-6 -> note track-gain: A1 -6.0 dB, no errors");
     }
 }

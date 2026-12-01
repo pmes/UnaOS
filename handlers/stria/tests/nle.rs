@@ -5458,7 +5458,7 @@ fn striatrackgain_face_word_and_refusal() {
     assert_eq!(face.state.timeline, tl);
     face.state.select(1, 0).unwrap();
     assert!(face.verb("track-gain -6"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-gain: A1 -6.0 dB")); // STRIATRACKGAINSTEP (SR901): the success line
+    assert_eq!(face.note.take().as_deref(), Some("track-gain: A1 -6.0 dB")); // STRIATRACKGAINSTEP (SR901): the success line
     assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-600, 1));
     let text = edl::write(&face.state.timeline, "T").unwrap();
     assert!(text.contains("* UNA TGAIN A -600\n"), "{text}");
@@ -7929,10 +7929,10 @@ fn striatrackgainstep_face_steps_and_line() {
     assert_eq!(face.last_error.take(), Some(format!("track-gain-: {}", EditError::NoTrack)));
     face.state.select(1, 0).unwrap();
     assert!(face.verb("track-gain-"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-gain: A1 -1.0 dB"));
+    assert_eq!(face.note.take().as_deref(), Some("track-gain: A1 -1.0 dB"));
     assert!(face.verb("track-gain+"));
     assert!(face.verb("track-gain+"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-gain: A1 +1.0 dB"));
+    assert_eq!(face.note.take().as_deref(), Some("track-gain: A1 +1.0 dB"));
     assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (100, 3));
     assert!(face.verb("track-gain+ 2"));
     assert_eq!(face.last_error.take(), Some(format!("track-gain+ 2: {}", EditError::Gain)));
@@ -8934,9 +8934,9 @@ fn striatrackgainkeys_keys_drive_the_audio_words() {
     assert!(nle5drangekeys_press(&mut face, "V"));
     assert_eq!((face.last_error.take().as_deref(), face.state.selected().unwrap().gain_cdb, face.state.undo_depth()), (Some("gain 0.0 dB"), 0, 2));
     assert!(nle5drangekeys_press(&mut face, ":"));
-    assert_eq!((face.last_error.take().as_deref(), face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (Some("track-gain: A1 -1.0 dB"), -100, 3));
+    assert_eq!((face.note.take().as_deref(), face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (Some("track-gain: A1 -1.0 dB"), -100, 3));
     assert!(nle5drangekeys_press(&mut face, "\""));
-    assert_eq!((face.last_error.take().as_deref(), face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (Some("track-gain: A1 0.0 dB"), 0, 4));
+    assert_eq!((face.note.take().as_deref(), face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (Some("track-gain: A1 0.0 dB"), 0, 4));
     assert!(nle5drangekeys_press(&mut face, "Q"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     assert_eq!((face.state.timeline.tracks[1].muted, face.state.timeline.tracks[0].muted, face.state.undo_depth()), (true, false, 5));
@@ -12421,10 +12421,10 @@ fn striatrackgainthree_face_track_gain_channel() {
     let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 0).unwrap();
     assert!(face.verb("track-gain A1 -6"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-gain: A1 -6.0 dB"));
+    assert_eq!(face.note.take().as_deref(), Some("track-gain: A1 -6.0 dB"));
     assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.timeline.tracks[0].gain_cdb, face.state.undo_depth()), (-600, 0, 1));
     assert!(face.verb("track-gain- A1"));
-    assert_eq!(face.last_error.take().as_deref(), Some("track-gain: A1 -7.0 dB"));
+    assert_eq!(face.note.take().as_deref(), Some("track-gain: A1 -7.0 dB"));
     assert!(face.verb("track-gain A2 -6"));
     assert_eq!(face.last_error.take(), Some(format!("track-gain A2 -6: {}", timeline_core::EditError::NoTrack)));
     println!("striatrackgainthree face: track-gain A1 -6 with V1 selected -> track-gain: A1 -6.0 dB");
@@ -28815,4 +28815,25 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
+}
+
+// ---- STRIATRACKGAINMSG (LEDGER SR9880): the track gain success line on the face note (named tail block) ----
+
+/// M3: a stale refusal then `track-gain A1 -6`: `last_error` cleared, the note and the message row read the line (one undo
+/// step); a refusal after it sets `last_error` and keeps the note.
+#[test]
+fn striatrackgainmsg_track_gain_line_on_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("track-gain A2 -6"));
+    assert_eq!(face.last_error.clone(), Some(format!("track-gain A2 -6: {}", EditError::NoTrack)));
+    assert_eq!(face.note, None);
+    assert!(face.verb("track-gain A1 -6"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some("track-gain: A1 -6.0 dB")));
+    assert_eq!(face.message_text().as_deref(), Some("track-gain: A1 -6.0 dB"));
+    assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-600, 1));
+    assert!(face.verb("track-gain A1 x"));
+    assert_eq!(face.last_error.clone(), Some(format!("track-gain A1 x: {}", EditError::Gain)));
+    assert_eq!(face.note.as_deref(), Some("track-gain: A1 -6.0 dB"));
+    println!("striatrackgainmsg: track-gain A1 -6 -> note track-gain: A1 -6.0 dB, no error line");
 }

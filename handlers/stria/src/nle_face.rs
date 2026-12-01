@@ -5769,7 +5769,7 @@ impl Face {
 
 // ---- STRIATRACKGAINSTEP (LEDGER SR901): the track gain words' message line (named tail block) ----
 // `track-gain [<dB>]` / `track-gain-` / `track-gain+` ride timeline_core's ONE verb dispatch (SR864's
-// `set_selected_track_gain`); the face puts the outcome on its message line like SR838's gain words: `track-gain: A2
+// `set_selected_track_gain`); the face puts the outcome on its message row (the face note since SR9880; a refusal on `last_error`): `track-gain: A2
 // -6.0 dB` (the selected clip's track, [`db_words`]) after an edit, `<the word as typed>: <EditError>` for a refusal.
 impl Face {
     /// The track gain words; `None` for any other word.
@@ -5777,8 +5777,7 @@ impl Face {
         v.split_ascii_whitespace().next().filter(|w| matches!(*w, "track-gain" | "track-gain-" | "track-gain+"))?;
         match self.state.verb(v) {
             Some(Ok(())) => {
-                let tl = &self.state.timeline;
-                self.last_error = self.gain_track(v).and_then(|t| tl.tracks.get(t).map(|tr| format!("track-gain: {} {}", track_word(tl, t), db_words(tr.gain_cdb)))); // STRIATRACKGAINTHREE (SR9024): the named track, else the selection's (file tail)
+                self.track_gain_note(v); // STRIATRACKGAINMSG (SR9880): the success line is the face note (file tail)
             }
             Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
             None => return None,
@@ -20110,5 +20109,18 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIATRACKGAINMSG (LEDGER SR9880): the track gain success line on the face note (named tail block) ----
+// SR901's track gain words put `track-gain: A1 -6.0 dB` (the track `gain_track` names, `track_word`, `db_words`) on the
+// face note through SR9243's one writer `set_note`, as SR9024's mute / solo do; `last_error` is cleared so the note shows
+// (`message_text` reads `last_error` first). A refusal stays `<the word as typed>: <EditError>` on `last_error`.
+impl Face {
+    /// STRIATRACKGAINMSG (SR9880): the success line of a track gain word `v`, on the note.
+    fn track_gain_note(&mut self, v: &str) {
+        let tl = &self.state.timeline;
+        let line = self.gain_track(v).and_then(|t| tl.tracks.get(t).map(|tr| format!("track-gain: {} {}", track_word(tl, t), db_words(tr.gain_cdb))));
+        self.last_error = None;
+        self.set_note(line);
     }
 }
