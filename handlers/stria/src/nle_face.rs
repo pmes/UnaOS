@@ -249,6 +249,7 @@ impl Face {
     }
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
+        self.drop_stale_grab(msg); // STRIATRACKORDERDRAGSTALE (SR10022): any press, whichever road takes it, drops a stale header hold (file tail)
         if let Some(r) = self.xform_split_pointer(msg) { return r; } if let Some(r) = self.bin_input(msg) { return r; } if let Some(r) = self.preview_meter_input(msg) { return r; } if let Some(r) = self.crop_drag_on(msg) { return r; } if let Some(r) = self.xform_drag_on(msg) { return r; } if let Some(r) = self.preview_history_input(msg) { return r; } if let Some(r) = self.source_scrub_input(msg) { return r; } if let Some(r) = self.source_ruler_input(msg) { return r; } if let Some(r) = self.source_drag_input(msg) { return r; } if !self.takes(msg) { return false; } self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); self.note = None; if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } if let Some(r) = self.clipboard_key(msg) { return r; } if let Some(r) = self.help_type_input(msg) { return r; } if let Some(r) = self.history_pick(msg) { return r; } if let Some(r) = self.entry_input(msg) { return r; } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail)
         let primary = (self.state.selection, self.state.transition); let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail); STRIASCROLLFOLLOWMORE (SR9404): and the selected transition
             SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
@@ -657,6 +658,7 @@ impl Face {
             return false;
         }
         let Some(act) = self.bound(k) else { return false }; // STRIAKEYBOARDMAP (SR886): the face's key overlay first, then KEYS (file tail)
+        self.help_cancel_grab(act); // STRIATRACKORDERDRAGSTALE (SR10022): Escape dismissing the help drops a held header too (file tail)
         if self.help { self.help = false; return true; } if act == "help" { return self.verb(act); } if let Some(r) = self.entry_open(act) { return r; } // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
         if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey") || toptail_key(act) || swap_sync_key(act) { // STRIACROPMORE (SR960): the crop chords' SR900 step words; NLE3ESLIPSTEP (SR752): the 10-frame words are keys, not VERBS: the same road; STRIAKXFORMKEYS (LEDGER SR9073): the key words through the face's one verb road; STRIATOPTAILKEYS (SR9232): the top / tail / extend words, the same road; STRIASWAPSYNCKEYS (SR9297): the sync swap words (file tail)
             return self.verb(act);
@@ -20161,11 +20163,35 @@ impl Face {
 // cancel a running export; a second Escape does. Nothing is committed and no message is written; the release that follows
 // is the click it always was. `Face::press` clears a stale hold on its first lines, before any early return. Owed:
 // NLE-TRACK-ORDER-DRAG-STALE (a press taken by an `on` interceptor before `press` does not clear the hold, and Escape
-// dismissing help does not drop it).
+// dismissing help does not drop it): BUILT by SR10022's block below.
 
 impl Face {
     /// Escape's share after a live drag: drop the held header; true when one was held (nothing committed, no message).
     fn drop_track_grab(&mut self) -> bool {
         self.track_grab.take().is_some()
+    }
+}
+// ---- STRIATRACKORDERDRAGSTALE (LEDGER SR10022): every press and a help-dismissing Escape drop a stale header hold (named tail block) ----
+// NLE-TRACK-ORDER-DRAG-STALE: `Face::on`'s first line drops a held header on every button press, on any Surface (the
+// button went down again, so the held header's release is lost), before the nine interceptors, `help_input` and the rest
+// can take the press; a press on a header then reaches `press_track_header`, which sets the fresh hold after this clear.
+// `Face::key` drops a held header when the bound action is "cancel" and the help shows, right before the help dismiss
+// returns; any other key that dismisses the help keeps the hold. Nothing is committed and no message is written. FOLD:
+// the parent's clear in `Face::press` (SR10005) is redundant after this block. Owed: NLE-TRACK-ORDER-DRAG-ESCMORE (an
+// Escape taken earlier, by `entry_input` closing the entry line or `crop_drag_on` / `xform_drag_on` dropping their drags,
+// keeps a held header).
+
+impl Face {
+    /// Every button press, on any Surface, drops a stale header hold (nothing committed, no message).
+    fn drop_stale_grab(&mut self, msg: &SMessage) {
+        if matches!(msg, SMessage::BrowserButton { down: true, .. }) {
+            self.drop_track_grab();
+        }
+    }
+    /// With the help shown, the bound "cancel" action (KEYS `Escape`) drops a held header before the help dismiss.
+    fn help_cancel_grab(&mut self, act: &str) {
+        if self.help && act == "cancel" {
+            self.drop_track_grab();
+        }
     }
 }

@@ -28905,3 +28905,58 @@ fn striatrackorderdragesc_early_press_clears_the_hold() {
     assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
     println!("striatrackorderdragesc: a header hold with its release lost, then a badge press -> the release on A2 moves nothing");
 }
+
+// ---- STRIATRACKORDERDRAGSTALE (LEDGER SR10022): every press and a help-dismissing Escape drop a stale header hold (named tail block) ----
+
+/// Headers on, `track+ audio`: A1's header pressed and its release never sent; the help shown, a press on A2's header is
+/// taken by the help (it never reaches `press`) and still drops the hold, so after the help hides the release over A2's
+/// header moves nothing. Written, not run.
+#[test]
+fn striatrackorderdragstale_intercepted_press_clears_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.verb("help"));
+    assert!(face.help_shown());
+    assert!(!face.on(&button(true, 5.0, mid(2))), "the help takes the press, no repaint");
+    assert!(face.verb("help"));
+    assert!(!face.help_shown());
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the intercepted press dropped the hold: nothing moved");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    println!("striatrackorderdragstale: a header hold, a press the help took, released on A2 -> nothing moved");
+}
+
+/// Headers on, `track+ audio`: A1's header pressed, `?`'s help shown, Escape only dismisses the help and drops the hold;
+/// the release over A2's header moves nothing and is the click it always was (the target goes to A2). Written, not run.
+#[test]
+fn striatrackorderdragstale_help_escape_drops_the_hold() {
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    let input = |w: &str| bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() };
+    let button = |down: bool, x: f64, y: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    let esc = || bandy::SMessage::BrowserKey("Escape".into());
+    assert!(face.on(&input("headers")));
+    assert!(face.on(&input("track+ audio")));
+    let (tl1, undo1) = (face.state.timeline.clone(), face.state.undo_depth());
+    let l = face.layout();
+    let mid = |row: usize| l.row_y(row) as f64 + 1.0;
+    face.last_error = None;
+    face.on(&button(true, 5.0, mid(1)));
+    assert!(face.verb("help"));
+    assert!(face.on(&esc()), "Escape dismisses the help");
+    assert!(!face.help_shown());
+    face.on(&button(false, 5.0, mid(2)));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl1, undo1), "the hold was dropped: nothing moved, nothing committed");
+    assert!(!face.last_error.as_deref().unwrap_or_default().starts_with("track drag"), "no track drag line");
+    assert_eq!(face.state.target, Some(2), "the release is the click: it targets A2");
+    println!("striatrackorderdragstale: A1's header held, help shown, Escape, released on A2 -> nothing moved, the click targets A2");
+}
