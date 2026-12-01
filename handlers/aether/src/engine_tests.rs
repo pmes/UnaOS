@@ -18623,6 +18623,205 @@ hello!</pre>
         );
     }
 
+    // ---- AETHERCSSANIMATIONRESTART (LEDGER SR1221): a finished CSS animation is not started again while its name stays declared (named tail block) ----
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): a live-loop page with `@keyframes k` and `j` and `css`, logging every animation event
+    /// as `<type minus "animation">:<name>` (each log write mutates the DOM, so every event restyles).
+    fn css_animation_restart_engine(css: &str, body: &str) -> crate::AetherEngine {
+        let head = format!(
+            "<style>@keyframes k {{ from {{ opacity: 0 }} to {{ opacity: 1 }} }} @keyframes j {{ from {{ opacity: 1 }} to {{ opacity: 0.5 }} }} {css}</style><script>['animationstart', 'animationiteration', 'animationend', 'animationcancel'].forEach(function (t) {{ addEventListener(t, function (x) {{ L(t.slice(9) + ':' + x.animationName); }}); }});</script>"
+        );
+        live_loop_engine(&head, body, "var t = document.getElementById('t')")
+    }
+
+    /// How many times `item` is in the comma log.
+    fn css_animation_restart_count(log: &str, item: &str) -> usize {
+        log.split(',').filter(|x| *x == item).count()
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): armed: a 30 ms animation without `forwards` ran `start,end` again every few frames
+    /// after it ended (the timeline dropped the ended animation; the next restyle's `set_animations` found the name with no
+    /// entry and started a new one). Over 60 frames it runs exactly once.
+    #[test]
+    fn css_animation_restart_non_filling_runs_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `animation-iteration-count: 2` runs two iterations, ends, and stays ended.
+    #[test]
+    fn css_animation_restart_iteration_count_two() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear 2 }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,iteration:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `forwards` runs once and stays listed as a finished animation (its end value held).
+    #[test]
+    fn css_animation_restart_forwards_held() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear forwards }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("var a = t.getAnimations(); L('n' + a.length + ':' + (a[0] && a[0].playState)); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "start:k,end:k,n1:finished");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): the class removed (a restyle in between) and added back changes the name list: one restart.
+    #[test]
+    fn css_animation_restart_class_readded_restarts_once() {
+        let mut e = css_animation_restart_engine(".a { height: 10px; animation: k 30ms linear }", "<div id=\"t\" class=\"a\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.className = ''; ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        e.js_engine.as_mut().unwrap().eval_string("t.className = 'a'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k,start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `display: none` then shown again leaves and re-enters the render tree: one restart.
+    #[test]
+    fn css_animation_restart_display_none_restarts_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = 'none'; ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = ''; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k,start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `display: none` on a RUNNING animation cancels it once; shown again it starts once.
+    #[test]
+    fn css_animation_restart_display_none_cancels_running() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 10s linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "start:k", 60), "start:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = 'none'; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 10), "start:k,cancel:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.display = ''; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 20), "start:k,cancel:k,start:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): `animationName = 'none'` then back changes the name list: one restart.
+    #[test]
+    fn css_animation_restart_name_none_restarts_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("t.style.animationName = 'none'; ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        e.js_engine.as_mut().unwrap().eval_string("t.style.animationName = ''; ''").unwrap();
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k,start:k,end:k");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): two non-filling animations on one element each run once (counts, not frame order).
+    #[test]
+    fn css_animation_restart_two_animations_each_once() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear, j 40ms linear }", "<div id=\"t\"></div>");
+        let log = live_loop_frames(&mut e, "-", 60);
+        for item in ["start:k", "end:k", "start:j", "end:j"] {
+            assert_eq!(css_animation_restart_count(&log, item), 1, "{item} once in {log}");
+        }
+        assert_eq!(log.split(',').count(), 4, "{log}");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): after the non-filling animation ends, `getAnimations()` lists nothing.
+    #[test]
+    fn css_animation_restart_get_animations_empty_after_end() {
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
+        e.js_engine.as_mut().unwrap().eval_string("L('n' + t.getAnimations().length + ':' + document.getAnimations().length); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "start:k,end:k,n0:0");
+    }
+
+    /// AETHERCSSANIMATIONRESTART (SR1221): bounded: 200 elements each run a one-shot animation once (one timeline entry per
+    /// element and name, never more), and removing them leaves the timeline empty.
+    #[test]
+    fn css_animation_restart_bounded_and_dropped_with_elements() {
+        let mut e = css_animation_restart_engine(".a { height: 1px; animation: k 30ms linear }", "<div id=\"t\"></div><div id=\"w\"></div>");
+        e.js_engine.as_mut().unwrap().eval_string("var w = document.getElementById('w'); for (var i = 0; i < 200; i++) { var d = document.createElement('div'); d.className = 'a'; w.appendChild(d); } ''").unwrap();
+        let log = live_loop_frames(&mut e, "-", 60);
+        assert_eq!(css_animation_restart_count(&log, "start:k"), 200, "each element starts once");
+        assert_eq!(css_animation_restart_count(&log, "end:k"), 200, "each element ends once");
+        assert_eq!(log.split(',').count(), 400);
+        assert!(crate::css::anim::with_timeline(|t| t.keys().len()) <= 200, "one entry per element at most");
+        e.js_engine.as_mut().unwrap().eval_string("w.remove(); ''").unwrap();
+        live_loop_frames(&mut e, "-", 5);
+        assert_eq!(crate::css::anim::with_timeline(|t| t.keys().len()), 0, "the removed elements' entries are gone");
+    }
+
+    // ---- AETHERIMGNATURALSRCSET (LEDGER SR1222): currentSrc / naturalWidth / naturalHeight follow the selected source; an unasked lazy img is not complete (named tail block) ----
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a solid PNG of `w` x `h` as a data: URL.
+    fn img_natural_png(w: u32, h: u32) -> String {
+        use base64::Engine as _;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 255, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): `srcset` x descriptors, w descriptors with `sizes`, and a `<picture>` whose `media`
+    /// source matches: `currentSrc` is the SELECTED candidate's url and the natural size its image's (raw: density
+    /// correction is owed, AETHER-IMG-DENSITY-CORRECTED), and `decode()` resolves (armed: `""`, 0x0, the picture's img read
+    /// its own `src`, and `decode()` rejected `EncodingError`).
+    #[test]
+    fn img_natural_srcset_data_and_picture() {
+        let (a, b, c) = (img_natural_png(3, 2), img_natural_png(6, 4), img_natural_png(8, 8));
+        let mut e = live_loop_engine(
+            "",
+            &format!("<img id=\"x\" srcset=\"{a} 1x, {b} 2x\"><img id=\"y\" srcset=\"{a} 400w, {b} 1600w\" sizes=\"100vw\"><picture><source media=\"(min-width: 1px)\" srcset=\"{c}\"><img id=\"p\" src=\"{a}\"></picture>"),
+            &format!("var W = {{ x: '{a}', y: '{b}', p: '{c}' }}; L(['x', 'y', 'p'].map(function (k) {{ var i = document.getElementById(k); return k + ':' + (i.currentSrc === W[k]) + ':' + i.naturalWidth + 'x' + i.naturalHeight + ':' + i.complete; }}).join(';')); \
+              document.getElementById('x').decode().then(function () {{ L('dx'); }}, function () {{ L('dx-rej'); }}); document.getElementById('p').decode().then(function () {{ L('dp'); }}, function () {{ L('dp-rej'); }})"),
+        );
+        let want = "x:true:3x2:true;y:true:6x4:true;p:true:8x8:true,dx,dp";
+        assert_eq!(live_loop_frames(&mut e, want, 50), want, "the selected source's url and raw size; decode() resolves");
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a plain `src` img reads every getter as before; `src=""` reads `currentSrc` ""
+    /// (HTML / Chromium: no selected source; before: the document's url).
+    #[test]
+    fn img_natural_srcset_plain_src_unchanged() {
+        let a = img_natural_png(3, 2);
+        let e = live_loop_engine(
+            "",
+            &format!("<img id=\"s\" src=\"{a}\"><img id=\"n\" src=\"\">"),
+            &format!("var s = document.getElementById('s'), n = document.getElementById('n'); L('s:' + (s.currentSrc === '{a}') + ':' + s.naturalWidth + 'x' + s.naturalHeight + ':' + s.complete); L('n:' + JSON.stringify(n.currentSrc) + ':' + n.naturalWidth + ':' + n.complete)"),
+        );
+        assert_eq!(live_loop_log(&e), "s:true:3x2:true,n:\"\":0:true");
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a page on SR1220's 127.0.0.1 server with one `loading=lazy` img 3000 px below the
+    /// fold, logging its `load` / `error` with `complete`, loaded as the shell loads a page.
+    fn img_natural_lazy_engine(port: u16, src: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html id=\"h\"><head><script>window.log = []; function L(x) {{ log.push(x); document.documentElement.setAttribute('data-log', log.join(',')); }}</script></head><body style=\"margin:0\"><div style=\"height:3000px\"></div><img id=\"z\" loading=\"lazy\" width=\"10\" height=\"10\" src=\"{src}\"><script>var z = document.getElementById('z'); z.addEventListener('load', function () {{ L('l:' + z.complete + ':' + z.naturalWidth); }}); z.addEventListener('error', function () {{ L('e:' + z.complete); }});</script></body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        crate::images::set_page(&format!("http://127.0.0.1:{port}/page"), Vec::new());
+        e.load_html_styled(&format!("http://127.0.0.1:{port}/page"), &html, &[], true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): a lazy img loaded as the shell loads a page: 3000 px below the fold it has a source
+    /// it will fetch, so `complete` is false (armed: true); scrolled near, its `load` handler reads `complete` true and the
+    /// natural size.
+    #[test]
+    fn img_natural_srcset_lazy_complete_http() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = img_natural_lazy_engine(port, "/nz-lazy.gif");
+        live_loop_frames(&mut e, "-", 20);
+        e.js_engine.as_mut().unwrap().eval_string("L('c:' + z.complete + ':' + z.naturalWidth); ''").unwrap();
+        assert_eq!(live_loop_log(&e), "c:false:0", "an unasked lazy img with a source is not complete");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        assert_eq!(live_loop_frames(&mut e, "c:false:0,l:true:1", 500), "c:false:0,l:true:1", "complete once its load settles");
+    }
+
+    /// AETHERIMGNATURALSRCSET (SR1222): KNOWN DEFECT pinned (AETHER-IMG-LAZY-BROKEN owed): a lazy img whose fetch failed is
+    /// neither stored nor in flight, so its `error` handler reads `complete` FALSE (HTML: true, broken) until a settled-failed
+    /// record exists; layout reads the same img Pending (AETHER-IMG-ALT-LAZYFAIL).
+    #[test]
+    fn img_natural_srcset_lazy_failed_known_defect() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = img_natural_lazy_engine(port, "/cp-missing-lazy.gif");
+        e.handle_event(crate::api::events::Event::Scroll(0.0, 2800.0));
+        let log = live_loop_frames(&mut e, "e:false", 500);
+        assert!(log.starts_with("e:false"), "known defect: a failed lazy img reads complete false: {log}");
+    }
+
     // ---- AETHERCSSOMMINMAXUSED (LEDGER SR1227): a %-math max-width keeps the auto-margin road; gCS reads the four computed (named tail block) ----
 
     fn cssom_minmax_engine(html: &str, w: u32) -> crate::AetherEngine {

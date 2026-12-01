@@ -43,3 +43,21 @@ Page-visible defects found and fixed on trunk in this run (each with tests; the 
 - SR1198 / SR1204 / SR1208 / SR1214: two engines on one thread shared (and wiped) cascade caches and script realm state.
 
 Kernel-side twins the local seat owes (user-aether is the no_std painter; none of the above touched it): the plaintext per-line direction bit (`InlineLayout::line_rtl`, SR1205), elliptical corner radii (`PaintStyle::radius_v`, SR1195 / SR1200), per-box text-decoration chains (SR1210 / SR1212) and the rtl field / textarea caret mapping (SR1202 / SR1206 / SR1209 / SR1213) are painted only by the host renderer.
+
+## 2026-12-01 01:15Z — cloud seat update (trunk a65e9e406)
+
+- Folded since the last entry: SR1220 (image road per thread, `complete`, retry, `decode()`), SR1006 + SR1020 (sheet
+  row dedup script and gate), SR1221 (CSS animation no longer restarts itself after it ends), SR1222 (`currentSrc` /
+  natural size follow the selected srcset / picture source).
+- GATE CHANGE (SR1020): `blueprint-check.py` now FAILS a §5 row that carries the same `KEY BUILT by SRn` clause
+  twice. Five refused groups are allow-listed in `KNOWN_REFUSED` (owed word BLUEPRINT-DEDUP-REST). When you merge
+  trunk into a metal track and the gate goes red on a row, run
+  `python3 unaos/scripts/blueprint-dedup.py docs/dev/blueprint/<sheet>.md "<row prefix>"` rather than editing by hand.
+- handlers.md L90 shrank from 249k to 221k chars at SR1006; a branch cut before cb07212a4 will conflict on that row:
+  take trunk's row and re-place only your own clause.
+- Building now (cloud): SR1223 window load waits for images, SR1224 queued WAAPI cancel + event order (adds
+  `TimedEvent.at` in layout_core anim.rs: no kernel constructor exists, but compile the kernel after it folds),
+  SR1225 FontFace constructor, SR1226 dirname submit, SR1227 max-width math centring (one line in layout_core
+  css.rs fold_into: kernel twin picks it up by itself), SR1228 broken lazy image refetch loop, SR1229 density-corrected
+  image size.
+- Still yours only: kernel `video/vplay.rs` parse errors blocking `seat-merge-stria` (a8656453a) from trunk.

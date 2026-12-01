@@ -1971,3 +1971,10 @@ exec-rmbp-aetheranimationeventssameframe|b960d7433|cut168h
 exec-rmbp-aetherimgcompletepending|186ba6e90|cut169h
 exec-rmbp-aethercssanimationrestart|339c5ba4b|cut170h
 exec-rmbp-aetherimgnaturalsrcset|ee3e75a2e|cut171h
+exec-rmbp-aetherwindowloadwaitsimages|182c11916|cut172h
+exec-rmbp-aetherwaapicanceleventorder|182c11916|cut172h
+exec-rmbp-aetherfontfaceconstructor|182c11916|cut172h
+exec-rmbp-aetherdirnamesubmit|182c11916|cut172h
+exec-rmbp-aethercssomminmaxused|182c11916|cut172h
+exec-rmbp-aetherimglazybroken|a65e9e406|cut173h
+exec-rmbp-aetherimgdensitycorrected|a65e9e406|cut173h
