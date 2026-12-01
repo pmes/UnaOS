@@ -29022,7 +29022,7 @@ fn striainsertallav_face_av_insert_all_lays_at_the_playhead() {
     assert!(face.verb("insert-all"));
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     let (a, b) = (SourceId(0), SourceId(1));
-    let want = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 5, 10), Clip::new(b, 0, 50, 15), Clip::new(b, 5, 10, 65), Clip::new(a, 23, 33, 75)];
+    let want = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 5, 10), Clip { group: 1, ..Clip::new(b, 0, 50, 15) }, Clip::new(b, 5, 10, 65), Clip::new(a, 23, 33, 75)]; // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
     assert_eq!(face.state.timeline.tracks[0].clips, want, "V1");
     assert_eq!(face.state.timeline.tracks[1].clips, want, "A1, in sync with V1");
     assert_eq!((face.state.selection, face.state.playhead), (Some((0, 2)), 65));
@@ -29101,4 +29101,32 @@ fn striaextractmarkslocks_face_notes() {
     assert_eq!(face.last_error.take().as_deref(), Some("extract-marks: V1 A1 locked; extract closes the gap on every track, unlock them or use lift-marks"));
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&both, 0));
     println!("striaextractmarkslocks: face notes name the locked tracks");
+}
+
+// ---- STRIALINKAUTOINSERT (LEDGER SR9811): the bin's unused AV reel lays a linked pair (named tail block) ----
+// A click on an unused bin reel holding video and audio lays it on V1 and A1 in ONE commit (SR976's `bin_unused` through
+// `EditorState::place_tracks_at_playhead`); the two laid clips share ONE fresh group (`Timeline::link_laid`), so the
+// selection takes both and one undo removes clips and link together. Written, not run here.
+
+#[test]
+fn strialinkautoinsert_bin_av_reel_lays_a_linked_pair() {
+    let (mut tl, mut src) = synth_fixture();
+    let c = tl.add_source("C", 50);
+    src.add(c, synth_source(2000, 50, 25)).expect("synthetic source opens");
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
+    face.state.deselect();
+    face.state.seek(15);
+    let tl0 = face.state.timeline.clone();
+    let (x, y) = timeline_core::view::bin_point(2);
+    assert!(face.on(&bandy::SMessage::BrowserClick(x, y, 2)));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let laid = Clip::new(c, 0, 50, 15);
+    let v = face.state.timeline.tracks[0].clips.iter().find(|k| k.src == c).copied();
+    let a = face.state.timeline.tracks[1].clips.iter().find(|k| k.src == c).copied();
+    assert_eq!((v, a), (Some(Clip { group: 1, ..laid }), Some(Clip { group: 1, ..laid })), "one fresh group for the pair");
+    assert_eq!(face.state.set.len(), 2, "the selection takes both clips");
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo removes the clips and the link");
+    println!("strialinkautoinsert: bin click on unused AV reel C at 15 -> V1 + A1 laid, group 1 on both, undo restores");
 }
