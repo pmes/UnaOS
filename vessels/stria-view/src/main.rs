@@ -1091,7 +1091,7 @@ mod striaselectionreelstrack_tests {
         let errors = drive(&mut f, "selection-reels:tracks");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(f.state, before, "a view word: no edit, no step");
-        assert_eq!(drive(&mut f, "selection-reels:bogus"), vec![String::from("selection-reels: 'bogus' is not tracks or by-time")]);
+        assert_eq!(drive(&mut f, "selection-reels:bogus"), vec![String::from("selection-reels: 'bogus' is not tracks, by-time or by-count")]);
         assert_eq!(f.state, before, "a refusal: no edit, no step");
     }
 }
@@ -1114,7 +1114,31 @@ mod striaselectionreelstime_tests {
             assert!(errors.is_empty(), "{tok}: {errors:?}");
             assert_eq!(f.state, before, "{tok}: a view word: no edit, no step");
         }
-        assert_eq!(drive(&mut f, "selection-reels:by-time:bogus"), vec![String::from("selection-reels: 'by-time bogus' is not tracks or by-time")]);
+        assert_eq!(drive(&mut f, "selection-reels:by-time:bogus"), vec![String::from("selection-reels: 'by-time bogus' is not tracks, by-time or by-count")]);
+        assert_eq!(f.state, before, "a refusal: no edit, no step");
+    }
+}
+
+// ---- STRIASELECTIONREELSCOUNT (LEDGER SR9684): the `selection-reels:...:by-count` tokens (named tail block) ----
+#[cfg(test)]
+mod striaselectionreelscount_tests {
+    use super::*;
+
+    /// `--do selection-reels:by-count` and `selection-reels:tracks:by-count` ride the existing arms, name no error and
+    /// change nothing; `by-time` beside `by-count` names the refusal.
+    #[test]
+    fn striaselectionreelscount_token() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 0).unwrap();
+        f.state.select_add(1, 1).unwrap();
+        let before = f.state.clone();
+        for tok in ["selection-reels:by-count", "selection-reels:tracks:by-count", "selection-reels:by-count:tracks"] {
+            let errors = drive(&mut f, tok);
+            assert!(errors.is_empty(), "{tok}: {errors:?}");
+            assert_eq!(f.state, before, "{tok}: a view word: no edit, no step");
+        }
+        assert_eq!(drive(&mut f, "selection-reels:by-time:by-count"), vec![String::from("selection-reels: 'by-time by-count' is not tracks, by-time or by-count")]);
         assert_eq!(f.state, before, "a refusal: no edit, no step");
     }
 }

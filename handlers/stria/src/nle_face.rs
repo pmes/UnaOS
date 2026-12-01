@@ -3299,7 +3299,7 @@ impl Face {
         let Some(arg) = selection_reels_arg(v) else {
             return None;
         };
-        let ((by_track, by_time), head) = match arg { Ok(f) => (f, selection_reels_head(f)), Err(e) => { self.last_error = Some(e); return Some(true); } }; // STRIASELECTIONREELSTRACK (SR9618): the grouping argument (file tail); STRIASELECTIONREELSTIME (SR9659): the pair and its head (file tail)
+        let ((by_track, order), head) = match arg { Ok(f) => (f, selection_reels_head(f)), Err(e) => { self.last_error = Some(e); return Some(true); } }; // STRIASELECTIONREELSTRACK (SR9618): the grouping argument (file tail); STRIASELECTIONREELSTIME (SR9659): the pair and its head (file tail); STRIASELECTIONREELSCOUNT (SR9684): the pair's second part is the order (file tail)
         let tl = &self.state.timeline;
         let clips: Vec<(usize, Clip)> = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, *c))).collect();
         if clips.is_empty() {
@@ -3318,8 +3318,8 @@ impl Face {
                 None => buckets.push((key, 1, c.len())),
             }
         }
-        let word = |reel: &str, n: usize, total: i64| (total, format!("{reel} {n} clip{} {}", if n == 1 { "" } else { "s" }, selection_tc(tl, total))); // STRIASELECTIONREELSTIME (SR9659): each entry carries its total
-        let mut entries: Vec<(i64, String)> = Vec::new(); // STRIASELECTIONREELSTIME (SR9659): (total, text)
+        let word = |reel: &str, n: usize, total: i64| (total, n, format!("{reel} {n} clip{} {}", if n == 1 { "" } else { "s" }, selection_tc(tl, total))); // STRIASELECTIONREELSTIME (SR9659): each entry carries its total; STRIASELECTIONREELSCOUNT (SR9684): and its count
+        let mut entries: Vec<(i64, usize, String)> = Vec::new(); // STRIASELECTIONREELSTIME (SR9659): (total, text); STRIASELECTIONREELSCOUNT (SR9684): (total, count, text)
         entries.extend((0..tl.tracks.len()).filter(|_| by_track).filter_map(|t| buckets.iter().find(|b| b.0 == Some(t as u32)).map(|b| word(&selection_label(tl, t), b.1, b.2)))); // STRIASELECTIONREELSTRACK (SR9618): by track, in track order
         for s in tl.sources.iter().filter(|_| !by_track) {
             if let Some(b) = buckets.iter().find(|b| b.0 == Some(s.id.0)) {
@@ -3329,7 +3329,7 @@ impl Face {
         if let Some(b) = buckets.iter().find(|b| b.0.is_none()) {
             entries.push(word("?", b.1, b.2));
         }
-        let entries = selection_reels_order(entries, by_time); // STRIASELECTIONREELSTIME (SR9659): longest first when by-time, then the text (file tail)
+        let entries = selection_reels_order(entries, order); // STRIASELECTIONREELSTIME (SR9659): longest first when by-time, then the text (file tail); STRIASELECTIONREELSCOUNT (SR9684): most clips first when by-count (file tail)
         let note = if entries.len() > 6 {
             format!("{head}: {}, and {} more", entries[..6].join(", "), entries.len() - 6)
         } else {
@@ -3344,24 +3344,26 @@ impl Face {
 // NLE-SELECTION-REELS-TRACKS. `selection-reels tracks` groups the parent's note by TRACK instead of by reel: the same one
 // bucket pass keyed by the track index, entries `<V1> <n> clip(s) <total>` in track order through the chain's
 // `selection_label` / `selection_tc`, the same cap of six and `, and <k> more` tail, the prefix `selection-reels tracks:`.
-// Any other argument refuses `selection-reels: '<arg>' is not tracks` on the message row, the note left as it was; the
+// Any other argument refuses `selection-reels: '<arg>' is not tracks, by-time or by-count` on the message row, the note left as it was; the
 // bare word is byte-identical. A view word: no commit, no undo step, not dirty. Owed NLE-SELECTION-REELS-TRACKS-KEY (no
 // button or key for the argument form).
 
-/// STRIASELECTIONREELSTRACK: `None` when `v` is not the `selection-reels` word; `Ok((by_track, by_time))` for the bare word,
-/// `tracks`, `by-time` or both in either order (STRIASELECTIONREELSTIME), `Err(<the refusal>)` for any other argument.
-fn selection_reels_arg(v: &str) -> Option<Result<(bool, bool), String>> {
+/// STRIASELECTIONREELSTRACK: `None` when `v` is not the `selection-reels` word; `Ok((by_track, order))` for the bare word,
+/// `tracks`, `by-time` / `by-count` (STRIASELECTIONREELSTIME / STRIASELECTIONREELSCOUNT) alone or with `tracks` in either order, `Err(<the refusal>)` for any other argument.
+fn selection_reels_arg(v: &str) -> Option<Result<(bool, SelectionReelsOrder), String>> {
     let mut words = v.split_whitespace();
     if words.next() != Some("selection-reels") {
         return None;
     }
     let rest: Vec<&str> = words.collect();
     Some(match rest.as_slice() {
-        [] => Ok((false, false)),
-        ["tracks"] => Ok((true, false)),
-        ["by-time"] => Ok((false, true)), // STRIASELECTIONREELSTIME (SR9659)
-        ["tracks", "by-time"] | ["by-time", "tracks"] => Ok((true, true)), // STRIASELECTIONREELSTIME (SR9659): either order
-        _ => Err(format!("selection-reels: '{}' is not tracks or by-time", rest.join(" "))),
+        [] => Ok((false, SelectionReelsOrder::None)),
+        ["tracks"] => Ok((true, SelectionReelsOrder::None)),
+        ["by-time"] => Ok((false, SelectionReelsOrder::ByTime)), // STRIASELECTIONREELSTIME (SR9659)
+        ["tracks", "by-time"] | ["by-time", "tracks"] => Ok((true, SelectionReelsOrder::ByTime)), // STRIASELECTIONREELSTIME (SR9659): either order
+        ["by-count"] => Ok((false, SelectionReelsOrder::ByCount)), // STRIASELECTIONREELSCOUNT (SR9684)
+        ["tracks", "by-count"] | ["by-count", "tracks"] => Ok((true, SelectionReelsOrder::ByCount)), // STRIASELECTIONREELSCOUNT (SR9684): either order; beside by-time it falls to the refusal
+        _ => Err(format!("selection-reels: '{}' is not tracks, by-time or by-count", rest.join(" "))),
     })
 }
 
@@ -3371,15 +3373,53 @@ fn selection_reels_arg(v: &str) -> Option<Result<(bool, bool), String>> {
 // with the rest; the same cap of six after the sort. The head names the form canonically (`selection-reels tracks
 // by-time`). A view word: no commit, no undo step, not dirty. Owed NLE-SELECTION-REELS-BY-TIME-KEY (no button or key).
 
-/// STRIASELECTIONREELSTIME: the note's head for the pair: `selection-reels`, then ` tracks`, then ` by-time`.
-fn selection_reels_head((by_track, by_time): (bool, bool)) -> String {
-    format!("selection-reels{}{}", if by_track { " tracks" } else { "" }, if by_time { " by-time" } else { "" })
+/// STRIASELECTIONREELSTIME: the note's head for the pair: `selection-reels`, then ` tracks`, then the order (` by-time` / ` by-count`, STRIASELECTIONREELSCOUNT).
+fn selection_reels_head((by_track, order): (bool, SelectionReelsOrder)) -> String {
+    format!("selection-reels{}{}", if by_track { " tracks" } else { "" }, order.suffix())
 }
 
-/// STRIASELECTIONREELSTIME: the entries' text, longest summed length first when `by_time` (stable), else as built.
-fn selection_reels_order(mut entries: Vec<(i64, String)>, by_time: bool) -> Vec<String> {
-    if by_time {
-        entries.sort_by_key(|e| std::cmp::Reverse(e.0));
+/// STRIASELECTIONREELSTIME: the entries' text, largest key first (summed length by-time, clip count by-count; stable), else as built.
+fn selection_reels_order(mut entries: Vec<(i64, usize, String)>, order: SelectionReelsOrder) -> Vec<String> {
+    if order != SelectionReelsOrder::None {
+        entries.sort_by_key(|e| std::cmp::Reverse(order.key(e.0, e.1)));
     }
-    entries.into_iter().map(|e| e.1).collect()
+    entries.into_iter().map(|e| e.2).collect()
+}
+
+// ---- STRIASELECTIONREELSCOUNT (LEDGER SR9684): the selection-reels order (named tail block) ----
+// NLE-SELECTION-REELS-BY-COUNT. `selection-reels by-count` orders the parent's entries by their clip count, most first,
+// alone or with `tracks` in either order, through the same stable sort (ties keep the parent's order, `?` sorts with the
+// rest) before the same cap of six; `by-time` beside `by-count` is refused by the bad-argument text (one order at a time).
+// The head names the order last (`selection-reels tracks by-count`). A view word: no commit, no undo step, not dirty.
+// Owed NLE-SELECTION-REELS-BY-COUNT-KEY (no button or key for the form).
+
+/// STRIASELECTIONREELSCOUNT: the order the selection-reels note's entries take.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SelectionReelsOrder {
+    /// The parent's order (bin order by reel, track order by track).
+    None,
+    /// Summed length, longest first (STRIASELECTIONREELSTIME).
+    ByTime,
+    /// Clip count, most first.
+    ByCount,
+}
+
+impl SelectionReelsOrder {
+    /// The head's suffix for the order: empty, ` by-time` or ` by-count`.
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::ByTime => " by-time",
+            Self::ByCount => " by-count",
+        }
+    }
+
+    /// The sort key of an entry with summed length `total` and `count` clips (`None` never sorts).
+    fn key(self, total: i64, count: usize) -> i64 {
+        match self {
+            Self::None => 0,
+            Self::ByTime => total,
+            Self::ByCount => count as i64,
+        }
+    }
 }
