@@ -5192,8 +5192,8 @@ fn striatrackspanmarks_refused() {
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.seek(5);
     for (word, want) in [
-        ("track-marks", "track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>"),
-        ("track-marks ", "track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]>"),
+        ("track-marks", "track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]|at <time> [<track>]>"),
+        ("track-marks ", "track-marks: usage: track-marks <track|sel|video|audio|all|here [<track>]|at <time> [<track>]>"),
         ("track-marks V9", "track-marks: no such track V9"),
         ("track-marks V1", "track-marks: V1 has no clip"),
     ] {
@@ -5532,4 +5532,67 @@ fn striatrackmarksheretrack_refused() {
     }
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striatrackmarksheretrack: gap on A1, no such track, usage, video, sel");
+}
+
+// ---- STRIATRACKMARKSAT (LEDGER SR9795): track-marks at <time> [<track>] (named tail block) ----
+
+/// `track-marks at <time> [<track>]` on the synth fixture (V1 and A1 each 0..10, 10..20, 25..35 at 25 fps), the playhead
+/// at 0 and nothing selected: `at 00:00:00:12 A1` sets 10..20 in one undo step (dirty), the playhead and the selection
+/// unmoved, the note wording the time by `gaps_at`; `at 12 V1` (the same span) is refused as already spanning; `at 30 A1`
+/// (a bare tick, spaces around) sets 25..35; with V1's first clip selected bare `at 5` reads the selected track and words
+/// plain `at 00:00:00:05`, and `at 5 sel` is the same label (already spanning); `undo` twice puts 10..20 back.
+#[test]
+fn striatrackmarksat_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("track-marks at 00:00:00:12 A1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks at 00:00:00:12 A1: marks 00:00:00:10 .. 00:00:00:20, 00:00:00:10")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.dirty(), face.state.playhead), ((Some(10), Some(20)), 1, true, 0));
+    assert_eq!(face.state.selection, None);
+    assert!(face.verb("track-marks at 12 V1"));
+    assert_eq!((face.last_error.take().as_deref(), face.marks(), face.state.undo_depth()), (Some("track-marks: marks already span at 00:00:00:12 V1"), (Some(10), Some(20)), 1));
+    assert!(face.verb("track-marks  at  30  A1 "));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks at 00:00:01:05 A1: marks 00:00:01:00 .. 00:00:01:10, 00:00:00:10")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.state.playhead), ((Some(25), Some(35)), 2, 0));
+    assert!(face.state.select(0, 0).is_ok());
+    assert!(face.verb("track-marks at 5"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks at 00:00:00:05: marks 00:00:00:00 .. 00:00:00:10, 00:00:00:10")));
+    assert_eq!((face.marks(), face.state.undo_depth()), ((Some(0), Some(10)), 3));
+    assert!(face.verb("track-marks at 5 sel"));
+    assert_eq!((face.last_error.take().as_deref(), face.marks(), face.state.undo_depth()), (Some("track-marks: marks already span at 00:00:00:05"), (Some(0), Some(10)), 3));
+    assert!(face.verb("undo"));
+    assert!(face.verb("undo"));
+    assert_eq!(face.marks(), (Some(10), Some(20)));
+    println!("striatrackmarksat: A1 at 12 10..20, already at 12 V1, at 30 A1 25..35, at 5 sel 0..10, undone twice");
+}
+
+/// The refusals, in `last_error`, each leaving the marks, the undo depth and the playhead (nothing selected, the playhead
+/// at 22): `at` alone and a third word (the form's usage), a label where the time goes, a frame past the fps, a drop-frame
+/// timecode, too many digits, a gap on A1 at 22 (the typed time worded), a label naming no track, and no label with
+/// nothing selected (the chain's text); `here` keeps `at the playhead`, byte-identical.
+#[test]
+fn striatrackmarksat_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(22);
+    for (word, want) in [
+        ("track-marks at", "track-marks: usage: track-marks at <time> [<track>]"),
+        ("track-marks at 12 V1 extra", "track-marks: usage: track-marks at <time> [<track>]"),
+        ("track-marks at V1", "track-marks: V1 is not a time: bad timecode"),
+        ("track-marks at 00:00:00:30 A1", "track-marks: 00:00:00:30 is not a time: bad timecode"),
+        ("track-marks at 00:00:00;12 A1", "track-marks: 00:00:00;12 is not a time: drop-frame timecode is not supported (non-drop frame only)"),
+        ("track-marks at 99999999999999999999 A1", "track-marks: 99999999999999999999 is not a time: too many ticks"),
+        ("track-marks at 00:00:00:22 A1", "track-marks: no clip on A1 at 00:00:00:22"),
+        ("track-marks at 12 V9", "track-marks: no such track V9"),
+        ("track-marks at 12", "track-marks: sel needs a selected clip"),
+        ("track-marks here A1", "track-marks: no clip on A1 at the playhead"),
+    ] {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{word}");
+        assert_eq!((face.marks(), face.state.playhead), ((None, None), 22), "{word}");
+    }
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striatrackmarksat: usage, not a time, drop frame, too many ticks, gap at 22, no such track, sel, here");
 }
