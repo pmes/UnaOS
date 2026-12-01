@@ -196,7 +196,7 @@ fn build() -> Tree {
                 t.push(id, A11Y_ROLE_TAB, f, nm.as_bytes(), (cx, cy, cw, ch), WIN_NONE);
             }
         }
-        if r.id == crate::video::quarry::live::win() && r.id != WIN_NONE {
+        #[cfg(feature = "quarry")] if r.id == crate::video::quarry::live::win() && r.id != WIN_NONE { // SR9676: `quarry::live` is `#[cfg(feature = "quarry")]` (video/quarry.rs); no Quarry, no menu stops
             // QUARRYMENUA11Y (rmbp-ledger B1126): Quarry's open context menu — its shown rows as MENU stops under the
             // window, THE `sel` SELECTED (`ops::a11y_menu`, read after the table hold dropped; none while the menu is down).
             let mut menu = Vec::new();
@@ -204,7 +204,7 @@ fn build() -> Tree {
             for (name, bx, cur) in menu.iter() {
                 t.push(id, A11Y_ROLE_MENU, if *cur { A11Y_F_SELECTED } else { 0 }, name.as_bytes(), *bx, WIN_NONE);
             }
-        }
+        };
     }
     t
 }
@@ -301,8 +301,8 @@ pub fn selftest() {
         serial_println!("[a11y] census kind={} stops={} rung={}", kind, c[0], c[1]);
     }
     // QUARRYMENUA11Y (rmbp-ledger B1126): the tree's Quarry menu stops (MENU children of Quarry's window node); informative, not in `ok`
-    let (menu_stops, _) = quarry_menu_in(&t); // QUARRY-MENU-A11Y-WITNESS (B1132): THE count (file tail), shared with `tests menuscraft`'s quarry_a11y leg
-    serial_println!("[a11y] census kind=menu stops={} up={}", menu_stops, crate::video::quarry::live::ops::a11y_menu_up() as u8);
+    #[cfg(feature = "quarry")] let (menu_stops, _) = quarry_menu_in(&t); // QUARRY-MENU-A11Y-WITNESS (B1132): THE count (file tail), shared with `tests menuscraft`'s quarry_a11y leg
+    #[cfg(feature = "quarry")] serial_println!("[a11y] census kind=menu stops={} up={}", menu_stops, crate::video::quarry::live::ops::a11y_menu_up() as u8); // SR9676: no `quarry`, no Quarry window: no menu census line
     serial_println!(
         ":: A11YTREE: windows={} nodes={} unnamed={} focus={} ring_px={} s2={} stops={}/{} missed={} wire={} -> {} ::",
         windows, t.nodes.len(), unnamed, if focus_ok { "ok" } else { "FAIL" }, ring_px, crate::video::metrics::s2(), rung,
@@ -315,7 +315,7 @@ pub fn selftest() {
 // menu on Quarry's window) read the same count off a built tree: no second walk of the menu's rows.
 
 /// `(stops, selected)`: the MENU children of Quarry's window node in `t`, and how many of them are SELECTED.
-fn quarry_menu_in(t: &Tree) -> (usize, usize) {
+#[cfg(feature = "quarry")] fn quarry_menu_in(t: &Tree) -> (usize, usize) {
     let qwin = crate::video::quarry::live::win();
     let qid = t.nodes.iter().position(|b| qwin != WIN_NONE && b.win == qwin).map_or(0, |k| k + 1);
     let mut n = (0, 0);
@@ -328,6 +328,6 @@ fn quarry_menu_in(t: &Tree) -> (usize, usize) {
 
 /// QUARRY-MENU-A11Y-WITNESS (B1132) — the tree built now, its Quarry menu census `(stops, selected)`. Called with no
 /// Quarry lock held (the build takes TABLE, then `ops::a11y_menu`'s MODEL -> MENU after the hold drops).
-pub fn quarry_menu_census() -> (usize, usize) {
+#[cfg(feature = "quarry")] pub fn quarry_menu_census() -> (usize, usize) { // SR9676: its one caller is quarry/ops.rs
     quarry_menu_in(&build())
 }
