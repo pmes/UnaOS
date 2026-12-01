@@ -4885,7 +4885,7 @@ impl EditorState {
         if self.playhead < c.at || self.playhead >= c.end() {
             return Err(EditError::NoClip);
         }
-        let s = c.src_in + (self.playhead - c.at);
+        let s = c.key_tick(self.playhead); // STRIAPANRATE (SR10008): the source tick the playhead plays (tests/mix.rs tail)
         let tl = match set {
             Some(p) => {
                 let p = p.unwrap_or(c.pan_at(self.playhead));
@@ -6197,7 +6197,7 @@ impl EditorState {
         if !c.covers(self.playhead) || c.pan_at(self.playhead) == pan {
             return Ok(Some(None));
         }
-        Ok(Some(Some(tl.set_pan_key(t, i, c.src_in + (self.playhead - c.at), pan)?)))
+        Ok(Some(Some(tl.set_pan_key(t, i, c.key_tick(self.playhead), pan)?))) // STRIAPANRATE (SR10008): the source tick the playhead plays (tests/mix.rs tail)
     }
 }
 // ---- STRIAOPACITYDRAGPT (LEDGER SR9113): the selected clip's opacity points replaced as one commit (named tail block) ----

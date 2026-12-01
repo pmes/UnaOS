@@ -4851,7 +4851,7 @@ impl PanKeys {
 impl Clip {
     /// STRIAPANAUTOMATION: THE pan reading at timeline tick `t` (an edge may lie past the clip: the curve holds there).
     pub fn pan_at(&self, t: i64) -> i8 {
-        self.pan_keys.at(self.src_in + (t - self.at)).unwrap_or(self.pan_cq8)
+        self.pan_keys.at(self.key_tick(t)).unwrap_or(self.pan_cq8) // STRIAPANRATE (SR10008): the clip's own clock, its rate and direction (tests/mix.rs tail)
     }
 }
 
@@ -5531,7 +5531,7 @@ mod striachaptersrange_tests {
 // ---- STRIAPANSEEKPT (LEDGER SR9131): the nearest point tick, and the ticks a clip shows its pan points at (named tail block) ----
 // [`key_nav`] is THE nearest-point search every point kind calls (pan points here; SR9069's placement points, an opacity or
 // gain envelope at the fold): over any list of TIMELINE ticks, the nearest one strictly after (`fwd`) / before the playhead.
-// [`Clip::pan_point_ticks`] maps the clip's pan points (SOURCE ticks) back to the timeline (`at + (s - src_in)`, the inverse
+// [`Clip::pan_point_ticks`] maps the clip's pan points (SOURCE ticks) back to the timeline (`Clip::key_at` since SR10008, the inverse
 // of the playhead's source tick in `EditorState::pan_key_at_playhead`) and keeps only the ones the clip shows (`covers`).
 
 /// STRIAPANSEEKPT: the nearest of `points` strictly after `playhead` (`fwd`) or strictly before it; `None` when there is none
@@ -5542,14 +5542,14 @@ pub fn key_nav(points: impl IntoIterator<Item = i64>, playhead: i64, fwd: bool) 
 }
 
 impl Clip {
-    /// STRIAPANSEEKPT: the timeline ticks of the pan points this clip shows, ascending.
+    /// STRIAPANSEEKPT: the timeline ticks of the pan points this clip shows, in the points' order (descending on a reversed clip; `key_nav` takes any order).
     pub fn pan_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
         self.shown_ticks(self.pan_keys.points().iter().map(|p| p.0))
     }
 }
 
 // ---- STRIAPOINTNAVALL (LEDGER SR9150): source ticks to the ticks a clip shows, for every point kind (named tail block) ----
-// [`Clip::shown_ticks`] is THE source-to-timeline map every point kind's ticks go through (`at + (s - src_in)`, kept only
+// [`Clip::shown_ticks`] is THE source-to-timeline map every point kind's ticks go through (`Clip::key_at`, the clip's rate and direction since SR10008, kept only
 // where the clip `covers` the tick) before [`key_nav`] searches them: pan points through [`Clip::pan_point_ticks`] today.
 // Owed chains on `EditorState::point_nav`'s one ticks line, each gated by `all`, at the fold:
 // gain env (NLE-POINT-NAV-GAINENV) `.chain(c.shown_ticks(c.gain_env.points().iter().map(|p| p.0)).filter(move |_| all))`;
@@ -5562,7 +5562,7 @@ impl Clip {
         I: IntoIterator<Item = i64>,
         I::IntoIter: 'a,
     {
-        src.into_iter().map(move |s| self.at + (s - self.src_in)).filter(move |&t| self.covers(t))
+        src.into_iter().map(move |s| self.key_at(s)).filter(move |&t| self.covers(t)) // STRIAPANRATE (SR10008): the one inverse of the clip's clock (tests/mix.rs tail)
     }
 }
 // ---- STRIAREVERSEHANDLE (LEDGER SR9130): the one handle room and handle tick, both directions (named tail block) ----

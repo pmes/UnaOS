@@ -6571,7 +6571,7 @@ fn pan_curve(c: &mut Canvas, l: &Layout, st: &EditorState, row: usize, clip: cra
         c.rect(x, y, x + 1, y + 2, PAN_INK);
     }
     for &(s, p) in clip.pan_keys.points() {
-        let t = clip.at + (s - clip.src_in);
+        let t = clip.key_at(s); // STRIAPANRATE (SR10008): the first tick that plays the point (tests/mix.rs tail)
         if !clip.covers(t) {
             continue;
         }
@@ -7984,7 +7984,7 @@ pub const PAN_PT_HIT: i64 = 3;
 fn pan_point_near(l: &Layout, row: usize, clip: &crate::Clip, x: f64, y: f64) -> Option<(i64, i8)> {
     let mut best: Option<(f64, (i64, i8))> = None;
     for &(s, p) in clip.pan_keys.points() {
-        let t = clip.at + (s - clip.src_in);
+        let t = clip.key_at(s); // STRIAPANRATE (SR10008): the first tick that plays the point (tests/mix.rs tail)
         if !clip.covers(t) {
             continue;
         }
@@ -8020,7 +8020,7 @@ impl Drag {
         let i = pts.iter().position(|q| q.0 == s0)?;
         let lo = i.checked_sub(1).map_or(c.src_in, |j| (pts[j].0 + 1).max(c.src_in));
         let hi = pts.get(i + 1).map_or(c.src_out - 1, |q| (q.0 - 1).min(c.src_out - 1));
-        let s1 = (s0 + (self.layout.tick_at(self.at.0) - self.origin_tick)).clamp(lo, hi.max(lo));
+        let s1 = c.key_tick(c.key_at(s0) + (self.layout.tick_at(self.at.0) - self.origin_tick)).clamp(lo, hi.max(lo)); // STRIAPANRATE (SR10008): the timeline delta at the clip's rate (tests/mix.rs tail)
         let v = (self.at.1 - self.origin.1) * 127.0 / (self.layout.row_h as i64 / 2 - 6) as f64;
         let steps = if v >= 0.0 { (v + 0.5) as i64 } else { (v - 0.5) as i64 };
         Some((s0, s1, (p0 as i64 + steps).clamp(-127, 127) as i8))
