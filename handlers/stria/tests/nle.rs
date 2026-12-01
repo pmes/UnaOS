@@ -596,7 +596,7 @@ fn editmap_the_editor_plays_the_whole_edit_list() {
 
 #[test]
 fn editmap_a_rate_edit_is_refused_and_an_edl_is_not_media() {
-    let (two, _) = Sources::from_media("AX", &editmap_file(0x2_0000), 25).unwrap().unwrap(); let fast = vec![Clip::new(SourceId(0), 25, 45, 0).at_rate(0x2_0000), Clip::new(SourceId(0), 5, 25, 10).at_rate(0x2_0000)]; assert_eq!((&two.tracks[0].clips, &two.tracks[1].clips), (&fast, &fast)); // STRIACLIPSPEED (SR829): a 2x edit list now LAYS 2x clips (was EditError::Rate)
+    let (two, _) = Sources::from_media("AX", &editmap_file(0x2_0000), 25).unwrap().unwrap(); let fast = vec![Clip { group: 1, ..Clip::new(SourceId(0), 25, 45, 0).at_rate(0x2_0000) }, Clip { group: 2, ..Clip::new(SourceId(0), 5, 25, 10).at_rate(0x2_0000) }]; /* SR9837 (b): STRIALINKAUTO (SR911): each V1 / A1 pair linked, one group per pair */ assert_eq!((&two.tracks[0].clips, &two.tracks[1].clips), (&fast, &fast)); // STRIACLIPSPEED (SR829): a 2x edit list now LAYS 2x clips (was EditError::Rate)
     let edl_text = edl::write(&timeline(), "EDITMAP").unwrap();
     assert!(Sources::from_media("AX", edl_text.as_bytes(), 25).unwrap().is_none());
     // A file without an edit list is the whole source.
@@ -16681,7 +16681,7 @@ fn striareversehandle_fade_to_silence_hears_backwards() {
 #[test]
 fn striareversehandle_elst_negative_rate_opens_reversed() {
     let (tl, _) = Sources::from_media("AX", &editmap_file(-0x1_0000), 25).unwrap().expect("an MP4 is media");
-    let want = vec![Clip::new(SourceId(0), 25, 35, 0).reversed(true), Clip::new(SourceId(0), 5, 15, 10).reversed(true)];
+    let want = vec![Clip { group: 1, ..Clip::new(SourceId(0), 25, 35, 0).reversed(true) }, Clip { group: 2, ..Clip::new(SourceId(0), 5, 15, 10).reversed(true) }]; // SR9837 (b): STRIALINKAUTO (SR911): each V1 / A1 pair linked, one group per pair
     assert_eq!((&tl.tracks[0].clips, &tl.tracks[1].clips), (&want, &want));
     println!("striareversehandle: elst rate -1 -> {} reversed clips per track", want.len());
 }
