@@ -4775,3 +4775,55 @@ fn striakeyboundfind_lists_the_keys_whose_action_holds_the_text() {
     assert_eq!(f.state.timeline, tl0, "key-bound find pushed no undo step");
     println!("striakeyboundfind: marker -> 5 keys; mark in -> I; '-' -> 12 then 4 more; zzz -> none");
 }
+
+// ---- STRIAKEYBOUNDCOUNT (LEDGER SR9694): key-bound count notes the key table's totals (named tail block) ----
+
+/// `key-bound count` notes the bound keys the parent's one walk counts, the distinct actions among them and the
+/// private-use entries it skips (50 keys, 39 actions, 7 not shown: the walk replayed over KEYS); `key-bound count find
+/// <text>` the same totals over the keys whose action holds the text; refusals name every form; the parent's notes
+/// unchanged; a view word.
+#[test]
+fn striakeyboundcount_notes_the_totals_of_the_key_table() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-bound count find", "key-bound: name the text to find (key-bound count find <text>)"),
+        ("key-bound COUNT find   ", "key-bound: name the text to find (key-bound count find <text>)"),
+        ("key-bound count all", "key-bound: count takes nothing or find <text> ('all')"),
+        ("key-bound count ctrl", "key-bound: count takes nothing or find <text> ('ctrl')"),
+        ("key-bound count sets", "key-bound: count takes nothing or find <text> ('sets')"),
+        ("key-bound counter", "key-bound: 'counter' is not a modifier set"),
+        ("key-bound sets count", "key-bound: sets takes no other word ('count')"),
+        ("key-bound find", "key-bound: name the text to find (key-bound find <text>)"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    let total = "key-bound count: 50 keys bound to 39 actions, 7 not shown";
+    for (w, want) in [
+        ("key-bound count", total),
+        ("key-bound   Count  ", total),
+        ("key-bound count find marker", "key-bound count find marker: 5 keys bound to 5 actions, 0 not shown"),
+        ("key-bound count  find   -", "key-bound count find -: 16 keys bound to 14 actions, 2 not shown"),
+        ("key-bound count find delete", "key-bound count find delete: 3 keys bound to 1 action, 1 not shown"),
+        ("key-bound count find undo", "key-bound count find undo: 2 keys bound to 1 action, 0 not shown"),
+        ("key-bound count find MARK IN", "key-bound count find MARK IN: 1 key bound to 1 action, 0 not shown"),
+        ("key-bound count find zzz", "key-bound count find zzz: 0 keys bound to 0 actions, 0 not shown"),
+        ("key-bound find count", "key-bound find count: none"),
+        ("key-bound find marker", "key-bound find marker: ; marker-, ' marker+, Ctrl+Alt+Home marker-first, Ctrl+Alt+End marker-last, Ctrl+Alt+Shift+I marker-clips"),
+        ("key-bound ctrl+alt all", "key-bound Ctrl+Alt all: Home marker-first, End marker-last, Shift+I marker-clips"),
+        ("key-bound sets", "key-bound sets: plain 33 keys, Ctrl 4 keys, Meta 4 keys, Ctrl+Alt 2 keys, Ctrl+Shift 3 keys, Meta+Shift 3 keys, Ctrl+Alt+Shift 1 key"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-bound count pushed no undo step");
+    println!("striakeyboundcount: 50 keys, 39 actions, 7 not shown; marker 5/5/0; '-' 16/14/2; delete 3/1/1");
+}

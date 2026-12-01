@@ -1210,3 +1210,25 @@ mod striakeyboundfind_tests {
         println!("striakeyboundfind witness: key-bound:find marker -> {:?}", face.note);
     }
 }
+
+// ---- STRIAKEYBOUNDCOUNT (LEDGER SR9694): `key-bound:count` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyboundcount_tests {
+    use super::*;
+
+    /// STRIAKEYBOUNDCOUNT M3: `--do key-bound:count` and `--do key-bound:count find marker` reach the face whole through
+    /// the existing two-part arm and note the key table's totals; not dirty.
+    #[test]
+    fn striakeyboundcount_witness_count() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-bound:count");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.take().as_deref(), Some("key-bound count: 50 keys bound to 39 actions, 7 not shown"));
+        drive(&mut face, "key-bound:count find marker");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.as_deref(), Some("key-bound count find marker: 5 keys bound to 5 actions, 0 not shown"));
+        assert!(!face.dirty());
+        println!("striakeyboundcount witness: key-bound:count -> 50 keys, 39 actions, 7 not shown");
+    }
+}

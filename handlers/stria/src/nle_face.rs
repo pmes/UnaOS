@@ -3625,7 +3625,7 @@ fn mod_set(word: &str, arg: &str) -> Result<(bool, String), String> {
 
 /// The `key-bound` note for `arg` (`Ok`), or its refusal (`Err`).
 fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDALL (SR9598): `all` lists every chord containing the set (file tail)
-    let sets = arg.eq_ignore_ascii_case("sets"); let find = find_text(arg); let (plain, set) = if sets { (true, String::from("plain")) } else if let Some(t) = find { (true, format!("find {t}")) } else { mod_set("key-bound", arg)? }; let all = all || sets || find.is_some(); // STRIAKEYBOUNDFIND (SR9648): `find <text>` read beside `sets`, walked as plain all, the note named `find <text>` (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` read before the modifier-set parse, walked as plain all (file tail)
+    let (count, arg) = count_cut(arg); let mut hidden = 0usize; let sets = arg.eq_ignore_ascii_case("sets"); let find = find_text(arg); let (plain, set) = if sets { (true, String::from("plain")) } else if let Some(t) = find { (true, format!("find {t}")) } else if count { (true, String::from("count")) } else { mod_set("key-bound", arg)? }; let all = all || sets || find.is_some() || count; // STRIAKEYBOUNDCOUNT (SR9694): `count [find <text>]` cut first, walked as plain all, the private-use skips counted in `hidden` (file tail); STRIAKEYBOUNDFIND (SR9648): `find <text>` read beside `sets`, walked as plain all, the note named `find <text>` (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` read before the modifier-set parse, walked as plain all (file tail)
     let all_s = if all && find.is_none() { " all" } else { "" }; // STRIAKEYBOUNDALL (SR9598): the note echoes `all` (file tail); STRIAKEYBOUNDFIND (SR9648): not for `find` (file tail)
     let mut seen: Vec<String> = Vec::new();
     let mut bound: Vec<String> = Vec::new(); let mut nexact = 0usize; let mut tally: Vec<(String, usize)> = Vec::new(); // STRIAKEYBOUNDSETS (SR9620): the per-set counts; STRIAKEYBOUNDALL (SR9598): exact keys go before the wider chords (file tail)
@@ -3636,10 +3636,10 @@ fn key_bound(arg: &str, all: bool) -> Result<String, String> { // STRIAKEYBOUNDA
             continue;
         }
         seen.push(spelt.clone());
-        let Some(lab) = key_label(&k[k.len() - rest.len()..]) else { continue };
-        if find_miss(find, act) { continue; } if sets { set_tally(&mut tally, &extra); } if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail); STRIAKEYBOUNDSETS (SR9620): each counted key tallied under its set (file tail); STRIAKEYBOUNDFIND (SR9648): an action without the text is skipped (file tail)
+        let Some(lab) = key_label(&k[k.len() - rest.len()..]) else { hidden += count_hidden(count, find, act); continue }; // STRIAKEYBOUNDCOUNT (SR9694): a private-use entry counted as not shown (file tail)
+        if find_miss(find, act) { continue; } if count { set_tally(&mut tally, act); } if sets { set_tally(&mut tally, &extra); } if extra.is_empty() { bound.insert(nexact, format!("{lab} {act}")); nexact += 1; } else { bound.push(format!("{extra}+{lab} {act}")); } // STRIAKEYBOUNDALL (SR9598): a wider chord shown with the modifiers it adds, after the exact keys (file tail); STRIAKEYBOUNDSETS (SR9620): each counted key tallied under its set (file tail); STRIAKEYBOUNDFIND (SR9648): an action without the text is skipped (file tail); STRIAKEYBOUNDCOUNT (SR9694): each counted key tallied under its action (file tail)
     }
-    if sets { return Ok(sets_note(tally)); } if bound.is_empty() { // STRIAKEYBOUNDSETS (SR9620): the counts note (file tail)
+    if count { return Ok(count_note(find, &tally, hidden)); } if sets { return Ok(sets_note(tally)); } if bound.is_empty() { // STRIAKEYBOUNDCOUNT (SR9694): the totals note (file tail); STRIAKEYBOUNDSETS (SR9620): the counts note (file tail)
         return Ok(format!("key-bound {set}{all_s}: none")); // STRIAKEYBOUNDALL (SR9598): ` all` echoed (file tail)
     }
     let more = if bound.len() > BOUND_SHOWN { format!(", and {} more", bound.len() - BOUND_SHOWN) } else { String::new() };
@@ -3654,7 +3654,7 @@ impl Face {
         if w.next() != Some("key-bound") {
             return None;
         }
-        let a = w.collect::<Vec<_>>(); match find_arg(v).unwrap_or_else(|| sets_alone(&a).and_then(|_| trail_flag("key-bound", "all", &a))).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDFIND (SR9648): `find <text>` cut from the raw word first (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` takes no other word (file tail); STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
+        let a = w.collect::<Vec<_>>(); match count_arg(v).or_else(|| find_arg(v)).unwrap_or_else(|| sets_alone(&a).and_then(|_| trail_flag("key-bound", "all", &a))).and_then(|(a, all)| key_bound(&a, all)) { // STRIAKEYBOUNDCOUNT (SR9694): `count [find <text>]` cut from the raw word before `find` (file tail); STRIAKEYBOUNDFIND (SR9648): `find <text>` cut from the raw word first (file tail); STRIAKEYBOUNDSETS (SR9620): `sets` takes no other word (file tail); STRIAKEYBOUNDALL (SR9598): the trailing word `all`, any other refused (file tail)
             Ok(n) => self.note = Some(n),
             Err(e) => self.last_error = Some(e),
         }
@@ -3719,7 +3719,7 @@ fn chord_rest<'a>(spelt: &'a str, plain: bool, set: &str, all: bool) -> Option<(
 // empty table reads `key-bound sets: none`. Any word after `sets` refuses `key-bound: sets takes no other word ('<x>')`.
 // A view word: no undo step, not dirty. Owed: NLE-KEY-BOUND-KERNEL (the parent's).
 
-/// Count one key under the modifier set `set` (the walk's `extra` at `plain all`; "" is `plain`).
+/// Count one key under the modifier set `set` (the walk's `extra` at `plain all`; "" is `plain`); STRIAKEYBOUNDCOUNT (SR9694): or under its action, for `key-bound count`.
 fn set_tally(tally: &mut Vec<(String, usize)>, set: &str) {
     let name = if set.is_empty() { "plain" } else { set };
     if let Some(i) = tally.iter().position(|(s, _)| s == name) {
@@ -3792,4 +3792,53 @@ fn find_arg(v: &str) -> Option<Result<(String, bool), String>> {
 /// Whether the action `act` misses the `find` text `t` (ASCII case-insensitive); never when there is no text.
 fn find_miss(t: Option<&str>, act: &str) -> bool {
     t.is_some_and(|t| !act.to_ascii_lowercase().contains(&t.to_ascii_lowercase()))
+}
+
+// ---- STRIAKEYBOUNDCOUNT (LEDGER SR9694): key-bound count notes the key table's totals (named tail block) ----
+// `key-bound count` notes the totals of the key table without listing, through the parent's ONE [`key_bound`] and its
+// ONE walk run as `plain all` (as `sets` and `find` are): the bound keys the walk counts under its own skip rules (each
+// tallied under its action on the push line through the ONE [`set_tally`]), the distinct actions among them, and the
+// entries the walk skips as AppKit private-use (the [`key_label`] skip): `key-bound count: 50 keys bound to 39 actions, 7
+// not shown`. `key-bound count find <text>` gives the same totals over the keys whose action holds the text (the parent's
+// [`find_text`] / [`find_miss`]): `key-bound count find marker: 5 keys bound to 5 actions, 0 not shown`. The count is
+// cut from the RAW word before `find`; `key-bound count find` alone refuses `key-bound: name the text to find (key-bound
+// count find <text>)`, any other word after `count` refuses `key-bound: count takes nothing or find <text> ('<rest>')`.
+// A view word: no undo step, not dirty. Owed: NLE-KEY-BOUND-KERNEL (the parent's).
+
+/// The [`key_bound`] argument for the raw word `v` when its first word after `key-bound` is `count`: `Ok` `count` or
+/// `count find <text>` (not `all`), `Err` the refusal for a bare `find` or any other word; `None` for every other form.
+fn count_arg(v: &str) -> Option<Result<(String, bool), String>> {
+    let (on, rest) = count_cut(v.trim_start().strip_prefix("key-bound")?);
+    if !on {
+        return None;
+    }
+    if rest.is_empty() {
+        return Some(Ok((String::from("count"), false)));
+    }
+    Some(match find_text(rest) {
+        Some("") => Err(String::from("key-bound: name the text to find (key-bound count find <text>)")),
+        Some(t) => Ok((format!("count find {t}"), false)),
+        None => Err(format!("key-bound: count takes nothing or find <text> ('{rest}')")),
+    })
+}
+
+/// Whether `s` starts with the whole word `count` (ASCII case-insensitive), and the text after it, trimmed with its
+/// inner spaces as typed; `(false, s)` otherwise.
+fn count_cut(s: &str) -> (bool, &str) {
+    let t = s.trim_start();
+    let end = t.find(|c: char| c.is_ascii_whitespace()).unwrap_or(t.len());
+    if t[..end].eq_ignore_ascii_case("count") { (true, t[end..].trim()) } else { (false, s) }
+}
+
+/// One not-shown entry when counting and the action `act` holds the `find` text (any action without one); else none.
+fn count_hidden(count: bool, find: Option<&str>, act: &str) -> usize {
+    usize::from(count && !find_miss(find, act))
+}
+
+/// The `key-bound count` note: the keys counted in `tally` (per action), the distinct actions, the `hidden` entries.
+fn count_note(find: Option<&str>, tally: &[(String, usize)], hidden: usize) -> String {
+    let keys: usize = tally.iter().map(|(_, n)| n).sum();
+    let acts = tally.len();
+    let name = find.map_or(String::from("count"), |t| format!("count find {t}"));
+    format!("key-bound {name}: {keys} {} bound to {acts} {}, {hidden} not shown", if keys == 1 { "key" } else { "keys" }, if acts == 1 { "action" } else { "actions" })
 }
