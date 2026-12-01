@@ -13485,3 +13485,92 @@ impl EditorState {
         }
     }
 }
+// ---- STRIAPROXYWATCHLENGTH (LEDGER SR9958): a reel's length set to its file's in ONE commit (named tail block) ----
+// The host's watch reloads a reel whose file changed on disk; when the file's length moved, the document's
+// `Source.duration` (every trim, handle and `validate` limit) still reads the old one. The host's typed word `reel-length`
+// adopts the open file's length through [`EditorState::set_source_lengths`], in STRIASEQFACE `set_seq_rate`'s shape:
+// clone, set, `validate`, ONE commit (one undo step, history word `reel-length`).
+impl EditorState {
+    /// Each `(src, ticks)` sets that source's length in ONE commit. A reel whose new length leaves a clip past its end
+    /// (`Timeline::validate`, `EditError::OutOfSource`) keeps its length and answers the error; no such source answers
+    /// `NoSource`; a kept or already equal one answers its old length. Nothing changed commits nothing. Refused as a whole
+    /// only by `commit` (a locked track's guard).
+    pub fn set_source_lengths(&mut self, lens: &[(crate::SourceId, i64)]) -> Result<Vec<(crate::SourceId, Result<i64, EditError>)>, EditError> {
+        let mut tl = self.timeline.clone();
+        let (mut out, mut changed) = (Vec::new(), false);
+        for &(src, dur) in lens {
+            let Some(s) = tl.sources.iter_mut().find(|s| s.id == src) else {
+                out.push((src, Err(EditError::NoSource)));
+                continue;
+            };
+            let old = core::mem::replace(&mut s.duration, dur);
+            if old == dur {
+                out.push((src, Ok(old)));
+                continue;
+            }
+            match tl.validate() {
+                Ok(()) => {
+                    changed = true;
+                    out.push((src, Ok(old)));
+                }
+                Err(e) => {
+                    if let Some(s) = tl.sources.iter_mut().find(|s| s.id == src) {
+                        s.duration = old;
+                    }
+                    out.push((src, Err(e)));
+                }
+            }
+        }
+        if changed {
+            self.hist.word = Some(String::from("reel-length"));
+            let r = self.commit(tl);
+            if r.is_err() {
+                self.hist.word = None;
+            }
+            r?;
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod striaproxywatchlength_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state() -> (EditorState, crate::SourceId, crate::SourceId) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 13, 33, 0), Clip::new(b, 0, 10, 20)];
+        (EditorState::new(tl), a, b)
+    }
+
+    /// STRIAPROXYWATCHLENGTH M3: A lengthens and B (a clip to 10) shortens to 30 in ONE commit named `reel-length`; undo
+    /// restores both.
+    #[test]
+    fn striaproxywatchlength_lengthen_and_shorten_one_commit() {
+        let (mut st, a, b) = state();
+        let r = st.set_source_lengths(&[(a, 60), (b, 30)]).unwrap();
+        assert_eq!(r, alloc::vec![(a, Ok(50)), (b, Ok(50))]);
+        assert_eq!((st.timeline.source(a).unwrap().duration, st.timeline.source(b).unwrap().duration), (60, 30));
+        assert_eq!(st.undo_depth(), 1);
+        assert_eq!(st.hist.undo.last().cloned().flatten().as_deref(), Some("reel-length"));
+        assert!(st.undo());
+        assert_eq!((st.timeline.source(a).unwrap().duration, st.timeline.source(b).unwrap().duration), (50, 50));
+    }
+
+    /// STRIAPROXYWATCHLENGTH M3: A shortened to 30 leaves its clip [13, 33) past the end: refused `OutOfSource`, A keeps 50,
+    /// nothing commits; an equal length and an unknown source commit nothing either.
+    #[test]
+    fn striaproxywatchlength_past_a_clip_equal_and_unknown_commit_nothing() {
+        let (mut st, a, b) = state();
+        let r = st.set_source_lengths(&[(a, 30)]).unwrap();
+        assert_eq!(r, alloc::vec![(a, Err(EditError::OutOfSource))]);
+        assert_eq!((st.timeline.source(a).unwrap().duration, st.undo_depth()), (50, 0));
+        let r = st.set_source_lengths(&[(b, 50), (crate::SourceId(99), 10)]).unwrap();
+        assert_eq!(r, alloc::vec![(b, Ok(50)), (crate::SourceId(99), Err(EditError::NoSource))]);
+        assert_eq!(st.undo_depth(), 0);
+    }
+}
