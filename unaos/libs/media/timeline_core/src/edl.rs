@@ -90,7 +90,7 @@ pub enum EdlError {
     Duration { line: usize },
     /// A line that is no header, comment or event.
     Syntax { line: usize },
-    /// The timeline's time base is not `1/fps` (write), or the FPS comment is malformed or zero (parse).
+    /// The timeline's time base is not `1/fps` or an NTSC `1001/(fps*1000)` (write), or the FPS comment is malformed or zero (parse).
     Fps,
     /// A reel name is empty, longer than 8 characters or holds whitespace (write).
     Reel,
@@ -338,7 +338,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
     }
     track_flags(text, &mut tl)?; // STRIATRACKMUTESOLO (SR837): the `* UNA MUTE` / `* UNA SOLO` lines, once the tracks exist (file tail)
     track_gains(text, &mut tl)?; // STRIATRACKGAIN (SR864): the `* UNA TGAIN` lines, once the tracks exist (file tail)
-    if dropped.is_some() { tl.tb = ntsc_tb(fps); } tl = srcmark_apply(tl, &srcmarks)?; track_locks(text, &mut tl)?; tl.validate().map_err(EdlError::Edit)?; // STRIATCTHREE (SR9030): the drop-frame document's NTSC base (file tail); STRIASOURCEMARKSDOC (SR9180): each reel's own marks (file tail); STRIATRACKLOCK (SR9200): the `* UNA LOCK` lines, once the tracks exist (file tail)
+    if dropped.is_some() || ntsc_read(text)? { tl.tb = ntsc_tb(fps); } tl = srcmark_apply(tl, &srcmarks)?; track_locks(text, &mut tl)?; tl.validate().map_err(EdlError::Edit)?; // STRIATCTHREE (SR9030): the drop-frame document's NTSC base (file tail); STRIATCNTSC24EDL (SR9966): or a `* UNA NTSC` document's (file tail); STRIASOURCEMARKSDOC (SR9180): each reel's own marks (file tail); STRIATRACKLOCK (SR9200): the `* UNA LOCK` lines, once the tracks exist (file tail)
     Ok(tl)
 }
 
@@ -383,7 +383,7 @@ fn transition_lines(tl: &Timeline, ti: usize, c: &Clip, num: usize, ch: &str, fp
 /// Write `tl` as a CMX 3600 EDL: the header, the FPS and SOURCE comments, then one event per clip in record order
 /// (ties: track order), numbered from 001.
 pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
-    let fps = tl.fps().or(drop_nominal(tl.tb)).ok_or(EdlError::Fps)?; // STRIATCTHREE (SR9030): an NTSC 30 / 60 base writes at its nominal (file tail)
+    let fps = tl.fps().or(ntsc_nominal(tl.tb)).ok_or(EdlError::Fps)?; // STRIATCTHREE (SR9030): an NTSC 30 / 60 base writes at its nominal (file tail); STRIATCNTSC24EDL (SR9966): any NTSC base does
     tl.validate().map_err(EdlError::Edit)?;
     let mut s = String::new();
     s.push_str(&format!("TITLE: {title}\nFCM: NON-DROP FRAME\n* UNA FPS {fps}\n"));
@@ -449,7 +449,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         }
         s.push_str(&grade_line(c)); s.push_str(&pan_line(c)); s.push_str(&pankeys_line(c, fps)); s.push_str(xfade_line(tl, *ti, c.at)); s.push_str(&alpha_line(c)); s.push_str(&group_line(c)); s.push_str(&alpha_keys_line(c)); s.push_str(&genv_line(c, fps)); s.push_str(off_line(c)); s.push_str(&label_line(c)); s.push_str(&name_line(c)); // STRIACLIPLINK (SR863): `* UNA GROUP` (file tail); STRIACOLORLIFT (SR869): the clip's `* UNA COLOR` line (file tail); NLEXFADEPOWER (SR678); STRIAOPACITY (SR868): `* UNA ALPHA` (file tail); STRIAPAN (SR861): `* UNA PAN` (file tail); STRIAOPACITYKEYS (SR9048): `* UNA ALPHAKEYS` (file tail); STRIAGAINENVELOPE (SR9047): the clip's `* UNA GENV` line (file tail); STRIACLIPDISABLE (SR9199): `* UNA OFF` (file tail); STRIACLIPLABEL (SR9203): `* UNA LABEL` (file tail); STRIACLIPNAME (SR9221): `* UNA NAME` (file tail)
     }
-    Ok(drop_write(s, tl)) // STRIATCTHREE (SR9030): an NTSC 30 / 60 timeline's labels become drop-frame (file tail)
+    Ok(ntsc_write(drop_write(s, tl), tl)) // STRIATCTHREE (SR9030): an NTSC 30 / 60 timeline's labels become drop-frame (file tail); STRIATCNTSC24EDL (SR9966): any other NTSC base gains `* UNA NTSC` (file tail)
 }
 
 /// NLE4: apply a `* UNA GAIN <cdb>` or `* UNA FADE <in> <out>` line to the event above it (`None`: no event).
@@ -1435,7 +1435,7 @@ pub fn timecode_drop(t: i64, nominal: u32) -> String {
 // runs at the nominal and the timeline's base becomes `1001/(nominal*1000)`. Write: a 30000/1001 or 60000/1001 timeline
 // writes at its nominal and every label is relabelled through `timecode_drop`, the FCM line `DROP FRAME`. `drop_number`
 // is SR964's renumbering (moved, one rule) and `drop_tick` its inverse. Other nominals keep `DropFrame`; a skipped label is
-// `Timecode`. Owed: NLE-TC-NTSC24-EDL (24000/1001 has no drop-frame and no time-base line), NLE-TC-NTSC-NEW.
+// `Timecode`. NLE-TC-NTSC24-EDL BUILT by SR9966 (`* UNA NTSC`, file tail); NLE-TC-NTSC-NEW BUILT by SR9992 (`ntsc_media_tb`, file tail).
 
 /// STRIATCTHREE (SR9030): `k` for an NTSC base `1001/(k*1000)`, else `None`.
 pub fn ntsc_nominal(tb: crate::Timebase) -> Option<u32> {
@@ -2563,3 +2563,53 @@ fn name_line(c: &Clip) -> String {
 // transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
 
 // fold: `kind_code` is STRIAHISTORYNAMES' (SR9106, same body), kept ONCE and made pub for this block.
+
+// ---- STRIATCNTSCNEW (LEDGER SR9992): a media cadence's NTSC base (named tail block) ----
+// A new timeline from media (stria's `Sources::from_media`) asks this rule for its base: a video track of `frames` samples
+// spanning `duration_ns` whose MEAN frame time sits within 0.05 % of 1001/30000 s or 1001/60000 s takes SR9030's NTSC base
+// (`ntsc_tb`, the drop-frame nominals 30 / 60 only, the bases `write` can spell); 0.05 % is half the 0.1 % gap to the integer
+// rate, the seat's accepted choice with no run behind it. The rule reads the mean only, so a variable-frame-rate file whose
+// mean frame time falls inside that band gets the NTSC base, and one whose mean falls outside it gets `None`.
+
+/// STRIATCNTSCNEW: the NTSC base (30000/1001 or 60000/1001) of video whose mean frame time (`duration_ns / frames`) is within
+/// 0.05 % of 1001/30000 s or 1001/60000 s, else `None` (integer rates, 23.976, fewer than two frames).
+pub fn ntsc_media_tb(duration_ns: u64, frames: u64) -> Option<crate::Timebase> {
+    if frames < 2 {
+        return None;
+    }
+    let want = frames as u128 * 1_001_000_000_000;
+    [30u32, 60].into_iter().find(|k| (duration_ns as u128 * *k as u128 * 1000).abs_diff(want) * 2000 < want).map(ntsc_tb)
+}
+
+// ---- STRIATCNTSC24EDL (LEDGER SR9966): the `* UNA NTSC` line (named tail block) ----
+// `* UNA NTSC` (no argument) says the `* UNA FPS` rate n is NTSC: the timeline's base is `1001/(n*1000)` (SR9030's
+// `ntsc_tb`). `write` spells an NTSC base with no drop-frame form (24000/1001, any `1001/(k*1000)` but 30 / 60) as a
+// NON-DROP document at its nominal with this line right after `* UNA FPS`; 1/n and drop-frame texts are written as before.
+// Read at any rate: with `* UNA FPS 30` / `60` under NON-DROP it reads 30000/1001 / 60000/1001, which writes back as
+// drop-frame (same ticks, other labels; owed NLE-TC-NTSC-NDF30). An older build skips the line as a comment and opens the
+// document at 1/n (0.1 % fast); its save drops the line. A `* UNA NTSC` line with anything after it is a syntax error.
+
+/// STRIATCNTSC24EDL (SR9966): whether `text` carries the `* UNA NTSC` line; one with anything after the word is `Syntax`.
+fn ntsc_read(text: &str) -> Result<bool, EdlError> {
+    let mut found = false;
+    for (i, l) in text.lines().enumerate() {
+        let Some(r) = l.trim().strip_prefix("* UNA NTSC") else { continue };
+        if !r.is_empty() {
+            return Err(EdlError::Syntax { line: i + 1 });
+        }
+        found = true;
+    }
+    Ok(found)
+}
+
+/// STRIATCNTSC24EDL (SR9966): `write`'s text for `tl` with `* UNA NTSC` after its `* UNA FPS` line when the base is NTSC
+/// with no drop-frame form; any other text unchanged.
+fn ntsc_write(mut s: String, tl: &Timeline) -> String {
+    if tl.fps().is_some() || ntsc_nominal(tl.tb).is_none() || drop_nominal(tl.tb).is_some() {
+        return s;
+    }
+    let Some(at) = s.find("\n* UNA FPS ") else { return s };
+    let Some(end) = s[at + 1..].find('\n').map(|e| at + 1 + e + 1) else { return s };
+    s.insert_str(end, "* UNA NTSC\n");
+    s
+}

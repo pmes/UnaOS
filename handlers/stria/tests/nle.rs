@@ -10762,7 +10762,7 @@ fn striaclipspeedmore_face_rspeed_ripples_where_speed_overlaps() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     let ats: Vec<(i64, i64, u32)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.at, c.end(), c.rate_q16)).collect();
     assert_eq!(ats, vec![(0, 20, 0x8000), (20, 30, 0x1_0000), (35, 45, 0x1_0000)]);
-    assert_eq!(face.state.timeline.tracks[1], tl.tracks[1], "the other track stays (NLE-SPEED-RIPPLE-LINKED owed)");
+    assert_eq!(face.state.timeline.tracks[1], tl.tracks[1], "the other track stays (no link mate here)");
     assert_eq!(face.state.undo_depth(), 1);
     assert!(face.state.undo());
     assert_eq!(face.state.timeline, tl, "undo restores");
@@ -28996,4 +28996,234 @@ fn striaclipgaindragenv_face_flat_line_drags_gain() {
     assert!(face.verb("undo"));
     assert_eq!(face.state.timeline, tl_env, "undo restores the enveloped -6 dB clip");
     println!("striaclipgaindragenv face: enveloped -6 dB flat line up 5 px -> {want}, points kept");
+}
+
+// ---- STRIALINKRATE (LEDGER SR9866): the face's trim words carry a link mate of another speed by timeline ticks (named tail block) ----
+#[test]
+fn strialinkrate_face_trim_word() {
+    let (mut tl, src) = synth_fixture();
+    let a = tl.tracks[1].clips[2].src;
+    tl.tracks[1].clips[2] = Clip::new(a, 23, 28, 25).at_rate(0x8000);
+    let tl = tl.set_group(&[(0, 2), (1, 2)], 1).unwrap();
+    let tl0 = tl.clone();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 2).unwrap();
+    let _ = face.verb("{");
+    assert!(face.last_error.take().is_some_and(|e| e.contains("cannot move its edge by that many ticks")), "a step the 0.5x mate cannot land");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "nothing committed");
+    let _ = face.verb("rtrim out -2");
+    assert_eq!(face.last_error.take(), None);
+    let want = tl0.ripple_trim_out(0, 2, 31).unwrap().ripple_trim_out(1, 2, 27).unwrap();
+    assert_eq!(face.state.timeline, want, "picture and sound trimmed together");
+    assert_eq!((face.state.timeline.tracks[0].clips[2].end(), face.state.timeline.tracks[1].clips[2].end()), (33, 33));
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("strialinkrate: linked pair at 1x / 0.5x ends at {}", face.state.timeline.tracks[1].clips[2].end());
+}
+
+// ---- STRIALINKRATESLIP (LEDGER SR10016): the face's slip word carries a link mate of another speed by timeline ticks (named tail block) ----
+#[test]
+fn strialinkrateslip_face_slip_word() {
+    let (mut tl, src) = synth_fixture();
+    let a = tl.tracks[1].clips[2].src;
+    tl.tracks[1].clips[2] = Clip::new(a, 23, 28, 25).at_rate(0x8000);
+    let tl = tl.set_group(&[(0, 2), (1, 2)], 1).unwrap();
+    let tl0 = tl.clone();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select(0, 2).unwrap();
+    let _ = face.verb("slip 1");
+    assert!(face.last_error.take().is_some_and(|e| e.contains("trim or slip by a step it can land")), "a span the 0.5x mate cannot land");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "nothing committed");
+    let _ = face.verb("slip 2");
+    assert_eq!(face.last_error.take(), None);
+    let want = tl0.slip(0, 2, 2).unwrap().slip(1, 2, 1).unwrap();
+    assert_eq!(face.state.timeline, want, "picture and sound slipped the same two ticks");
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("strialinkrateslip: linked pair at 1x / 0.5x slipped to src_in {} / {}", face.state.timeline.tracks[0].clips[2].src_in, face.state.timeline.tracks[1].clips[2].src_in);
+}
+
+// ---- STRIATCENTRYSRCRATE (LEDGER SR9991): slip / rtrim timecode amounts through the selected clip's rate (named tail block) ----
+
+/// On a 2x clip (B[0,10)@10 re-rated: length 5, ends at 15) a typed timecode after `slip` / `rtrim` moves the typed
+/// TIMELINE span: `slip 00:00:00:01` is the editor's `slip 2`, then `rtrim out -00:00:00:01` is `rtrim out -2` (hand-worked:
+/// 2 + floor(4 * 2) - 12); a plain integer still means source ticks (`slip 1` is `slip 1`). Written, not run.
+#[test]
+fn striatcentrysrcrate_tc_amounts_through_the_rate() {
+    let (mut face, mut twin, _) = nle3eslipface_pair();
+    face.state.timeline = face.state.timeline.set_rate(0, 1, 0x2_0000).unwrap();
+    twin.timeline = twin.timeline.set_rate(0, 1, 0x2_0000).unwrap();
+    assert!(face.verb("slip 00:00:00:01"));
+    assert_eq!(twin.verb("slip 2"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert!(face.verb("rtrim out -00:00:00:01"));
+    assert_eq!(twin.verb("rtrim out -2"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert!(face.verb("slip 1"));
+    assert_eq!(twin.verb("slip 1"), Some(Ok(())));
+    assert_eq!(face.state.timeline, twin.timeline);
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    println!("striatcentrysrcrate: slip / rtrim timecodes move the typed span on a 2x clip");
+}
+
+// ---- STRIATCNTSCNEW (LEDGER SR9992): a new timeline from NTSC media (named tail block) ----
+
+/// STRIATCNTSCNEW: a 30-frame reel at 1001/30000 s a frame (29.97) opened as its own timeline at fps 25 takes the NTSC base
+/// 30000/1001 (one tick per frame), lays its clip at it and writes as a drop-frame EDL; a 25 fps reel keeps `1/25`.
+#[test]
+fn striatcntscnew_from_media_ntsc() {
+    let mut t = gneiss_pal::dsp::demux::build::test_pattern_track(1, 64, 48, 30, 30, 10);
+    for (i, s) in t.samples.iter_mut().enumerate() {
+        s.dts = i as i64 * 1001;
+        s.pts = i as i64 * 1001;
+        s.duration = 1001;
+    }
+    let file = gneiss_pal::dsp::demux::build::mp4(&[t], &gneiss_pal::dsp::demux::build::Mp4Options::default());
+    let (tl, _) = Sources::from_media("N", &file, 25).unwrap().expect("an MP4 is media");
+    assert_eq!(tl.tb, timeline_core::Timebase { num: 1001, den: 30000 }, "29.97 video overrides the caller's fps");
+    assert_eq!(tl.tracks[0].clips, vec![Clip::new(SourceId(0), 0, 30, 0)], "30 frames are 30 NTSC ticks");
+    let text = edl::write(&tl, "N").expect("an NTSC 30 base writes");
+    assert!(text.contains("FCM: DROP FRAME"), "{text}");
+    let (plain, _) = Sources::from_media("P", &synth_source(0, 50, 25), 25).unwrap().unwrap();
+    assert_eq!(plain.tb, timeline_core::Timebase { num: 1, den: 25 }, "a 25 fps reel keeps 1/25");
+    println!("striatcntscnew: 29.97 reel at fps 25 -> 1001/30000, clip 0..30, FCM: DROP FRAME; 25 fps reel -> 1/25");
+}
+
+// ---- STRIASPEEDRIPPLELINKED (LEDGER SR9975): rspeed on a linked clip carries its mate (named tail block) ----
+
+/// STRIASPEEDRIPPLELINKED: on the synth fixture with V1's and A1's first clips linked (group 1), `rspeed 0.5` (THE editor
+/// verb through the face's fall-through) re-rates and ripples BOTH tracks: each is (0,20),(20,30),(35,45) in one undo
+/// step; the bare `rspeed` button (1x -> 2x) carries the mate the same: each track (0,5),(5,15),(20,30).
+#[test]
+fn striaspeedripplelinked_face_rspeed_linked() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    let spans = |t: &Timeline, k: usize| t.tracks[k].clips.iter().map(|c| (c.at, c.end())).collect::<Vec<(i64, i64)>>();
+    assert!(face.verb("rspeed 0.5"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 20), (20, 30), (35, 45)], "track {k}");
+        assert_eq!(face.state.timeline.tracks[k].clips[0].rate_q16, 0x8000, "track {k} re-rated");
+    }
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, tl, "undo restores both tracks");
+    assert!(face.verb("rspeed"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 5), (5, 15), (20, 30)], "button, track {k}");
+    }
+    println!("striaspeedripplelinked: rspeed 0.5 and the button ripple V1 and A1 together");
+}
+// ---- STRIASPEEDLINKED (LEDGER SR9997): plain speed carries the link mate (named tail block) ----
+
+/// STRIASPEEDLINKED: on the synth fixture with V1's and A1's first clips linked (group 1), `speed 2` (the face's word,
+/// `speed_verb` -> `EditorState::set_speed`) re-rates BOTH first clips to (0,5) (hand-worked) with no ripple, the later
+/// clips staying (10,20),(25,35), in one undo step; the bare `speed` button (1x -> 2x) carries the mate the same.
+#[test]
+fn striaspeedlinked_face_speed_linked() {
+    let (tl, src) = synth_fixture();
+    let tl = tl.set_group(&[(0, 0), (1, 0)], 1).unwrap();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(0, 0).unwrap();
+    let spans = |t: &Timeline, k: usize| t.tracks[k].clips.iter().map(|c| (c.at, c.end())).collect::<Vec<(i64, i64)>>();
+    assert!(face.verb("speed 2"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 5), (10, 20), (25, 35)], "track {k}");
+        assert_eq!(face.state.timeline.tracks[k].clips[0].rate_q16, 0x2_0000, "track {k} re-rated");
+    }
+    assert_eq!(face.state.undo_depth(), 1);
+    assert!(face.state.undo());
+    assert_eq!(face.state.timeline, tl, "undo restores both tracks");
+    assert!(face.verb("speed"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    for k in 0..2 {
+        assert_eq!(spans(&face.state.timeline, k), vec![(0, 5), (10, 20), (25, 35)], "button, track {k}");
+    }
+    println!("striaspeedlinked: speed 2 and the button re-rate V1 and A1 together, no ripple");
+}
+
+// ---- STRIACLIPDUPFROMBLACKPASTHOST (LEDGER SR10050): copy-here through the face over a picked clip's from-black head (named tail block) ----
+// SR10034 (STRIACLIPDUPFROMBLACKINSIDE) and SR10042 (STRIACLIPDUPFROMBLACKPAST) were editor tests only. These drive the bare
+// `copy-here` through `Face::verb`, whose fall-through reaches timeline_core's ONE dispatch (`dup_to`), on the editor tests'
+// layout: V1 W = A0..10 at 0, X = B0..5 at 20 with a from-black of 2 at 20, both selected. No face fn names the word, so a
+// landing leaves no note and no error; the fade moves whole to X's copy's head in ONE undo step. Numbers hand-worked.
+
+/// The face on the editor tests' layout with W and X selected and the playhead at `playhead`; the timeline before the word.
+fn striaclipdupfromblackpasthost_face(playhead: i64) -> (Face, Timeline) {
+    use timeline_core::TransitionKind;
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips = vec![Clip::new(SourceId(0), 0, 10, 0), Clip::new(SourceId(1), 0, 5, 20)];
+    tl.tracks[1].clips.clear(); // the seat's ruling: A1 cleared so the face's layout equals the editor tests' one-track layout
+    let tl = tl.add_transition_from_black(0, 20, TransitionKind::Dissolve, 2).unwrap();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    face.state.seek(playhead);
+    let tl0 = face.state.timeline.clone();
+    (face, tl0)
+}
+
+/// Playhead 13 (SR10042's layout): W's copy at 13..23 covers X's head and ends past its fade (20..22), inside X; X's
+/// remnant B3..5 starts at 23 on a plain cut and the fade moves whole to X's copy at 33.
+#[test]
+fn striaclipdupfromblackpasthost_past_fade_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(13);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 13), Clip::new(b, 3, 5, 23), Clip::new(b, 0, 5, 33)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 33, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackpasthost: copy-here at 13 -> remnant B3..5 at 23, fade at 33, one undo");
+}
+
+/// Playhead 11 (SR10034's layout): W's copy at 11..21 ends inside X's fade; X's head piece B1..5 starts at 21 and the
+/// fade moves whole to X's copy at 31.
+#[test]
+fn striaclipdupfromblackpasthost_inside_fade_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(11);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 11), Clip::new(b, 1, 5, 21), Clip::new(b, 0, 5, 31)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 31, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackpasthost: copy-here at 11 -> head piece B1..5 at 21, fade at 31, one undo");
+}
+// ---- STRIACLIPDUPFROMBLACKHOSTREFUSAL (LEDGER SR10057): the face's refusal text for copy-here over a picked clip's from-black head (named tail block) ----
+// SR10050 drove the two landings through the face; these drive two refused cases on the same helper's layout. A refused
+// `copy-here` writes timeline_core's `refusal_note` (`<word>: <EditError>`) plus `refusal_usage` (empty: the bare word has
+// no argument) to `last_error` and sets no note; the ONE commit never runs, so the timeline and undo depth stay. The texts
+// are written from lib.rs's Display arms as they read today. The whole cover (playhead 15) is NOT here: SR10052 lands it,
+// and its face witness is NLE-CLIP-DUP-FROMBLACK-OVER-HOST. Numbers hand-worked.
+
+/// Playhead 13 with Z = A20..23 at 30 (SR10042's butted layout): Z ends at 33, X's copy's head, so `dup_unfade` keeps the
+/// fade on X; W's copy at 13..23 carves X to B3..5 and `moved_cut` finds no head with X's source edge: refused `Transition`.
+#[test]
+fn striaclipdupfromblackhostrefusal_butted_copy_head() {
+    let (mut face, _) = striaclipdupfromblackpasthost_face(13);
+    face.state.timeline.tracks[0].clips.push(Clip::new(SourceId(0), 20, 23, 30));
+    let tl0 = face.state.timeline.clone();
+    assert!(face.verb("copy-here"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (Some("copy-here: transition is not on a cut of a video track"), None));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "state unchanged, the fade still on the original");
+    println!("striaclipdupfromblackhostrefusal: butted copy head at 33 -> copy-here: transition is not on a cut of a video track");
+}
+
+/// Playhead 21: W's copy at 21..31 starts inside X's fade (20..22); the carve leaves X's head piece B0..1 at 20 under the
+/// 2-tick fade from black, which `validate_transitions` refuses `Handle`.
+#[test]
+fn striaclipdupfromblackhostrefusal_starts_inside_fade() {
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(21);
+    assert!(face.verb("copy-here"));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (Some("copy-here: transition is longer than a clip's handle"), None));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "state unchanged");
+    println!("striaclipdupfromblackhostrefusal: start inside the fade at 21 -> copy-here: transition is longer than a clip's handle");
 }
