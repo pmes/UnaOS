@@ -272,7 +272,7 @@ impl AetherEngine {
     /// the page's stylesheets. The M3 mutation→relayout half-loop.
     pub fn relayout(&mut self) {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
-        crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); let Some(document) = self.document.clone() else { return };
+        crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); let Some(document) = self.document.clone() else { return }; if js::cssom::take_style_dirty() { self.stylesheets = js::cssom::current_sheets(); } // AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a script changed a style element: re-collect the sheets (StyleCache then cascades whole)
         // A script may have inserted media elements: register them (poster requests queue).
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
         media::scan(&document, &base);
@@ -1976,16 +1976,7 @@ impl AetherEngine {
         // AETHERDEBT SR93: the document's policies (headers + <meta>) are current before the style
         // collection and the media scan consult them, script or not.
         crate::security::sync();
-        let mut sheets: Vec<String> = Vec::new();
-        if let Ok(styles) = document.select("style") {
-            for style_node in styles {
-                let text = style_node.as_node().text_contents();
-                // CSP style-src-elem (nonce / hash): a refused <style> is not applied.
-                if crate::security::style_element_allowed(style_node.as_node().id().0, &text) {
-                    sheets.push(text);
-                }
-            }
-        }
+        let mut sheets: Vec<String> = js::cssom::style_element_sheets(&document); js::cssom::take_style_dirty_quiet(); // AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the one style-element collector (CSP style-src-elem gate inside)
         sheets.extend(external_css.iter().cloned());
 
         // Register the page's <video>/<audio> elements: each video's poster request
