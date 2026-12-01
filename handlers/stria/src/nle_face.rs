@@ -9042,6 +9042,9 @@ impl Face {
     /// Clear the note on a taken acting input ([`Face::on`], after the `takes` check).
     fn clear_note(&mut self, msg: &SMessage) {
         if self.drag_note_spared(msg) { return; } // STRIADRAGNOTE (SR9466): the click that trails a drag's release keeps its note (file tail)
+        if matches!(msg, SMessage::BrowserClick(..)) && self.buttons {
+            return; // SR10224: STRIANOTEONE's (SR9243) one rule for the one note: a click while the surface sends buttons is the release's twin, not a taken input
+        }
         if acting(msg) {
             self.note = None;
         }
