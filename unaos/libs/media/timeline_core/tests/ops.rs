@@ -13078,3 +13078,73 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
 }
+// ---- STRIATRACKCLEARLINK (LEDGER SR10138): a cleared clip's partner left alone is unlinked (named tail block) ----
+
+/// Hand-worked on `striacliplink_linked` (V1 A[0,10)@0 g1 + B@10 g0; A1 the same): `clear_track(0)` empties V1 and A1's A,
+/// now alone in group 1, goes to group 0 (every other field kept); `clear_track_span(1, MIN, 10)` removes A1's A (end 10)
+/// and V1's A goes to group 0, V1's B untouched.
+#[test]
+fn striatrackclearlink_lone_partner_unlinked() {
+    let tl = striacliplink_linked();
+    let v = tl.clear_track(0).unwrap();
+    assert!(v.tracks[0].clips.is_empty());
+    assert_eq!(v.tracks[1].clips.iter().map(|c| c.group).collect::<Vec<_>>(), vec![0, 0], "the lone partner is unlinked");
+    assert_eq!(v.tracks[1].clips[0], Clip { group: 0, ..tl.tracks[1].clips[0] }, "only the group changes");
+    assert_eq!(v.tracks[1].clips[1], tl.tracks[1].clips[1]);
+    let a = tl.clear_track_span(1, i64::MIN, 10).unwrap();
+    assert_eq!(a.tracks[1].clips, vec![tl.tracks[1].clips[1]]);
+    assert_eq!(a.tracks[0].clips[0], Clip { group: 0, ..tl.tracks[0].clips[0] }, "V1's A was A1's A's partner");
+    assert_eq!(a.tracks[0].clips[1], tl.tracks[0].clips[1]);
+    println!("striatrackclearlink: V1 cleared unlinks A1's lone partner; A1's A cleared unlinks V1's");
+}
+
+/// Hand-worked: with a third member A2 A[0,10)@0 in group 1, `clear_track(0)` leaves A1's A and A2's A, two survivors,
+/// still linked to each other.
+#[test]
+fn striatrackclearlink_two_survivors_stay_linked() {
+    let mut tl = striacliplink_linked();
+    let a2 = tl.add_track(Kind::Audio);
+    let c = tl.tracks[1].clips[0];
+    tl.tracks[a2].clips = vec![c];
+    tl.validate().unwrap();
+    let v = tl.clear_track(0).unwrap();
+    assert_eq!((v.tracks[1].clips[0].group, v.tracks[a2].clips[0].group), (1, 1));
+    assert_eq!(v.mates(1, 0), vec![(1, 0), (a2, 0)]);
+    println!("striatrackclearlink: two survivors keep their group");
+}
+
+/// Hand-worked: with A1 locked, `clear_track(0)` leaves A1 byte-identical (its A keeps a lone group 1: owed
+/// NLE-TRACK-CLEAR-LINK-LOCKED), so the word passes the lock guard as one undo step.
+#[test]
+fn striatrackclearlink_locked_partner_keeps_group() {
+    let lk = striacliplink_linked().set_track_lock(1, true).unwrap();
+    assert_eq!(lk.clear_track(0).unwrap().tracks[1], lk.tracks[1]);
+    let mut st = EditorState::new(lk.clone());
+    assert_eq!(st.verb("track-clear 0"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), 1);
+    assert!(st.timeline.tracks[0].clips.is_empty());
+    assert_eq!(st.timeline.tracks[1], lk.tracks[1]);
+    println!("striatrackclearlink: a locked partner keeps its group; the clear passes");
+}
+
+/// The word: the unlink rides the clear's one commit; undo puts group 1 back on both clips.
+#[test]
+fn striatrackclearlink_one_undo_step() {
+    let tl = striacliplink_linked();
+    let mut st = EditorState::new(tl.clone());
+    assert_eq!(st.verb("track-clear 0"), Some(Ok(())));
+    assert_eq!((st.undo_depth(), st.timeline.tracks[1].clips[0].group), (1, 0));
+    assert!(st.undo());
+    assert_eq!(st.timeline, tl);
+    println!("striatrackclearlink: clear and unlink are one undo step");
+}
+
+/// An unlinked timeline clears exactly as before: SR9321's fixture holds no group, so A1 stays byte-identical.
+#[test]
+fn striatrackclearlink_unlinked_unchanged() {
+    let tl = striatrackclear_tl();
+    let v = tl.clear_track(0).unwrap();
+    assert_eq!((&v.tracks[1], &v.audio_xfades), (&tl.tracks[1], &tl.audio_xfades));
+    assert!(v.tracks.iter().flat_map(|t| t.clips.iter()).all(|c| c.group == 0));
+    println!("striatrackclearlink: no group, nothing unlinked");
+}
