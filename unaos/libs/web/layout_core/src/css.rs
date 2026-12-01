@@ -461,8 +461,8 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         }
         // css-lists-3 §3: the marker style (inherited); `list-style` takes
         // its type keyword (position/image parts are not painted).
-        "list-style-type" | "list-style" => {
-            for part in value.split_whitespace() {
+        "list-style-type" | "list-style" | "list-style-image" => {
+            for part in list_style_image::<H>(prop, value, style).split_whitespace() {
                 let code = match part {
                     "none" => Some(0),
                     "disc" => Some(1),
@@ -1222,7 +1222,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         "box-shadow" | "-webkit-box-shadow" => {
             style.paint.shadows = Some(H::parse_box_shadow(value));
         }
-        "background-image" => match extract_css_url(value) {
+        "background-image" => match extract_css_url(value).or_else(|| image_set_url(value)) {
             Some(_) => bg_image_layers::<H>(&mut style.paint, value),
             None => { bg_image_clear::<H>(&mut style.paint, value);
                 if !is_neutral_keyword(value) {
@@ -1233,7 +1233,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         "background" => { bg_shorthand_reset::<H>(&mut style.paint, value); bg_currentcolor::<H>(&mut style.paint, value); sys_slot(&mut style.paint.sys_background, value);
             // Shorthand: a color and/or an image url, plus the repeat
             // keyword and a `position / size` pair when present.
-            bg_shorthand_none::<H>(&mut style.paint, value); bg_shorthand_layer_props::<H>(&mut style.paint, value); if extract_css_url(value).is_some() {
+            bg_shorthand_none::<H>(&mut style.paint, value); bg_shorthand_layer_props::<H>(&mut style.paint, value); if extract_css_url(value).or_else(|| image_set_url(value)).is_some() {
                 bg_image_layers::<H>(&mut style.paint, value);
             }
             let mut got_color = false;
@@ -1618,7 +1618,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         // lands. The icon-font-replacement idiom (a solid background-color
         // shaped by an SVG mask) is the whole reason UI icons exist as
         // one-colour boxes; without the stencil they paint as blobs.
-        "mask-image" | "-webkit-mask-image" => match extract_css_url(value) {
+        "mask-image" | "-webkit-mask-image" => match image_set_url(value).or_else(|| extract_css_url(value)) {
             Some(u) => style.paint.mask_image = Some(u),
             None => {
                 if !is_neutral_keyword(value) {
@@ -1800,7 +1800,7 @@ pub fn apply_declaration<H: Host>(prop: &str, value: &str, style: &mut Specified
         "cursor" => {
             let kw = value.rsplit(',').next().unwrap_or("").trim().to_ascii_lowercase();
             match cursor_keyword(&kw) {
-                Some(k) => style.cursor = Some(k),
+                Some(k) => match cursor_urls(value) { Some(u) => { style.cursor = Some(k); style.paint.cursor_urls = Some(u); } None => H::record_css(&format!("cursor-value:{}", clip(value))) },
                 None if matches!(kw.as_str(), "inherit" | "unset") => {}
                 None => H::record_css(&format!("cursor-value:{}", clip(value))),
             }
@@ -2466,7 +2466,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         deco_clone, text_combine, scroll_margin, container_scroll,
         outline_style, outline_width, outline_color, caret_color, outline_offset, synth_weight, synth_style, synth_small_caps, synth_position, small_caps, color_scheme,
     );
-    clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
+    clone!(text_shadows, transform, clip_path, filter, backdrop_filter, container_name, list_image); dst.merge_inherit(src); dst.merge_currentcolor(src); dst.merge_system_colors(src); merge_white_space_halves(dst, src); border_width_apply(dst); // SR1069
     if let Some(src_list) = &src.font_rel {
         let list = dst.font_rel.get_or_insert_with(Vec::new);
         for (p, v) in src_list {
@@ -2475,7 +2475,7 @@ pub fn merge_paint<H: Host>(dst: &mut PaintStyle<H>, src: &PaintStyle<H>) {
         }
     }
     merge_bg_image_none(dst, src); merge_bg_layers(dst, src); clone!(pct_math, bg_gradient, shadows);
-    clone!(bg_image, bg_more, bg_size, bg_position, bg_repeat_more, bg_position_more, bg_size_more, mask_image, mask_size, mask_position, object_position);
+    clone!(bg_image, bg_more, bg_size, bg_position, bg_repeat_more, bg_position_more, bg_size_more, mask_image, mask_size, mask_position, object_position, cursor_urls);
 }
 
 
@@ -3990,7 +3990,7 @@ fn font_rel_undo<H: Host>(paint: &mut PaintStyle<H>, prop: &str, fr: &FontRelUnd
 /// [`apply_declaration`] except `direction`. THE one list of the parsed longhand names; `css_wide_all_list_covers_arms`
 /// (tests/css_wide_initial.rs) pins that every arm name is here or in [`ALL_SKIPPED`], so a new arm reds the pin.
 pub const ALL_LONGHANDS: &[&str] = &[
-    "display", "list-style-type", "content", "counter-reset", "counter-set", "counter-increment", "quotes",
+    "display", "list-style-type", "list-style-image", "content", "counter-reset", "counter-set", "counter-increment", "quotes",
     "flex-direction", "flex-wrap", "row-gap", "column-gap", "flex-grow", "flex-shrink", "flex-basis",
     "width", "min-width", "max-width", "height", "min-height", "max-height",
     "table-layout", "border-collapse", "caption-side", "border-spacing",
@@ -4640,7 +4640,7 @@ pub fn declaration_parses<H: Host, S: ProbeSink>(prop: &str, value: &str, cx: &P
 /// shorthand): a `url(...)` written before any `-gradient(` is a url layer, else a gradient the host parses; `none`
 /// and a value neither road reads are no layer.
 fn parse_bg_layer<H: Host>(layer: &str) -> Option<crate::paint::BgLayer<H>> {
-    let lower = layer.to_ascii_lowercase();
+    if let Some(l) = image_set_layer::<H>(layer) { return l; } let lower = layer.to_ascii_lowercase();
     match (lower.find("url("), lower.find("-gradient(")) {
         (Some(u), Some(g)) if u < g => extract_css_url(layer).map(crate::paint::BgLayer::Url),
         (_, Some(_)) => H::parse_gradient(layer).map(crate::paint::BgLayer::Gradient),
@@ -5398,4 +5398,112 @@ fn radius_v_corner(prior: Option<[f32; 4]>, r: &[f32; 4], i: usize, value: &str,
 /// None when the vertical radii equal the horizontal ones and none is a percentage (a % resolves per axis, so it rides Some).
 fn radius_v_norm(h: &[f32; 4], v: [f32; 4]) -> Option<[f32; 4]> {
     if v == *h && h.iter().all(|&a| a >= 0.0) { None } else { Some(v) }
+}
+
+// ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): image-set() layers in one canonical url string; cursor url candidates (named tail block) ----
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): css-images-4 §2.4 `image-set(<option>#)` / `-webkit-image-set(...)` in `value` as the
+/// canonical layer string `paint::image_set_options` reads: `image-set(` + options joined by '\n' + `)`, each
+/// `<dppx> <type|*> <url>` (the url last: a data: url holds commas). An option is `url(..)` or a quoted string with an
+/// optional resolution (`x`, `dppx`, `dpi`, `dpcm`; default 1x) and `type(..)`; None when no option names a url.
+pub fn image_set_url(value: &str) -> Option<String> {
+    let start = value.to_ascii_lowercase().find("image-set(")? + "image-set(".len();
+    let (end, opts) = image_set_scan(&value[start..]);
+    end?;
+    let opts: Vec<String> = opts.into_iter().filter_map(image_set_option).collect();
+    (!opts.is_empty()).then(|| format!("image-set({})", opts.join("\n")))
+}
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): `v` begins just inside a `(`: the index of its matching `)` and the pieces between
+/// the commas at that depth, quotes respected (a quoted data: url keeps its comma).
+fn image_set_scan(v: &str) -> (Option<usize>, Vec<&str>) {
+    let (mut depth, mut quote, mut from, mut out) = (1i32, None, 0, Vec::new());
+    for (i, c) in v.char_indices() {
+        match (quote, c) {
+            (Some(q), c) => if c == q { quote = None },
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => { depth -= 1; if depth == 0 { out.push(v[from..i].trim()); return (Some(i), out); } }
+            (None, ',') if depth == 1 => { out.push(v[from..i].trim()); from = i + 1; }
+            _ => {}
+        }
+    }
+    (None, out)
+}
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): one option as `<dppx> <type|*> <url>`; a gradient or an unreadable option is None.
+fn image_set_option(opt: &str) -> Option<String> {
+    let (url, rest) = if opt.len() >= 4 && opt[..4].eq_ignore_ascii_case("url(") {
+        let e = 4 + image_set_scan(&opt[4..]).0?;
+        (extract_css_url(&opt[..=e])?, &opt[e + 1..])
+    } else {
+        let q = opt.chars().next().filter(|c| *c == '"' || *c == '\'')?;
+        let e = 1 + opt[1..].find(q)?;
+        (opt[1..e].trim().to_string(), &opt[e + 1..])
+    };
+    let (mut res, mut ty) = (1.0f32, "*");
+    for tok in rest.split_whitespace() {
+        match tok.to_ascii_lowercase().strip_prefix("type(") {
+            Some(t) => ty = &tok[5..5 + t.trim_end_matches(')').len()],
+            None => res = image_set_res(tok)?,
+        }
+    }
+    let ty = ty.trim_matches(|c| c == '"' || c == '\'');
+    (!url.is_empty() && !ty.is_empty()).then(|| format!("{res} {ty} {url}"))
+}
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): a `<resolution>` in dppx (css-values-4 §7.4: 96dpi = 1dppx = 1x, 1dpcm = 2.54dpi).
+fn image_set_res(tok: &str) -> Option<f32> {
+    let t = tok.to_ascii_lowercase();
+    let (n, k) = [("dppx", 1.0), ("dpcm", 2.54 / 96.0), ("dpi", 1.0 / 96.0), ("x", 1.0)].iter().find_map(|(u, k)| t.strip_suffix(u).map(|n| (n.to_string(), *k)))?;
+    n.parse::<f32>().ok().map(|n| n * k).filter(|r| *r > 0.0)
+}
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): `parse_bg_layer`'s image-set road: Some for a layer that IS an image-set (Url = the
+/// canonical string; a set naming no url = its FIRST gradient option, a gradient being resolution-independent), else None.
+fn image_set_layer<H: Host>(layer: &str) -> Option<Option<crate::paint::BgLayer<H>>> {
+    let t = layer.trim();
+    let open = t.find('(').filter(|_| t.to_ascii_lowercase().starts_with("image-set(") || t.to_ascii_lowercase().starts_with("-webkit-image-set("))? + 1;
+    Some(image_set_url(t).map(crate::paint::BgLayer::Url).or_else(|| {
+        image_set_scan(&t[open..]).1.into_iter().filter(|o| o.to_ascii_lowercase().contains("-gradient(")).find_map(|o| {
+            let p = o.find('(')? + 1;
+            H::parse_gradient(&o[..p + image_set_scan(&o[p..]).0? + 1]).map(crate::paint::BgLayer::Gradient)
+        })
+    }))
+}
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): css-ui-4 §5.1 `[<url> [<x> <y>]?,]* <keyword>`: the url candidates before the keyword
+/// with their hotspots (default 0 0); None (the declaration invalid) when an item is not `url(..)` with zero or two numbers.
+fn cursor_urls(value: &str) -> Option<Vec<(String, f32, f32)>> {
+    let items = crate::anim::split_commas(value);
+    items[..items.len().saturating_sub(1)]
+        .iter()
+        .map(|it| {
+            let e = it.find(')').filter(|_| it.len() >= 4 && it[..4].eq_ignore_ascii_case("url("))?;
+            let n = it[e + 1..].split_whitespace().map(|t| t.parse::<f32>().ok()).collect::<Option<Vec<f32>>>()?;
+            let (x, y) = match n[..] { [] => (0.0, 0.0), [x, y] => (x, y), _ => return None };
+            Some((extract_css_url(&it[..=e])?, x, y))
+        })
+        .collect()
+}
+
+// ---- AETHERLISTSTYLECONTENTIMAGE (LEDGER SR1258): list-style-image in the longhand and the list-style shorthand (named tail block) ----
+
+/// AETHERLISTSTYLECONTENTIMAGE (SR1258): css-lists-3 §3.2 / §3.4: writes `PaintStyle::list_image` from the `list-style-image`
+/// longhand or the `list-style` shorthand: a `url()` is `Some(Some(url))`; the longhand's `none` / `initial` and a shorthand with
+/// no url (the shorthand resets its omitted longhands) are `Some(None)`; `inherit` / `unset` / `revert` leave the field to the
+/// painter's inheritance; a gradient is not parsed (owed AETHER-LIST-STYLE-IMAGE-GRADIENT). Returns the text the arm's
+/// type-keyword loop reads: the value, or "" for the image longhand (its `none` is not a type).
+fn list_style_image<'a, H: Host>(prop: &str, value: &'a str, style: &mut SpecifiedStyle<H>) -> &'a str {
+    if prop == "list-style-type" {
+        return value;
+    }
+    let kw = |k: &str| value.trim().eq_ignore_ascii_case(k);
+    if !(kw("inherit") || kw("unset") || kw("revert") || kw("revert-layer")) {
+        let url = extract_css_url(value);
+        if url.is_some() || prop == "list-style" || kw("none") || kw("initial") {
+            style.paint.list_image = Some(url);
+        }
+    }
+    if prop == "list-style-image" { "" } else { value }
 }

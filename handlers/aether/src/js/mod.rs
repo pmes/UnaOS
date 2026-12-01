@@ -288,6 +288,7 @@ pub(crate) struct PageState {
     pub layout: Option<(u64, crate::layout::LayoutTree)>,
     /// `document.activeElement`.
     pub focused: Option<usize>,
+    pub change_base: Option<(usize, String, String)>, // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the focused text control, its value at focus / the last `change`, its value after the last USER write
     /// Navigation a script staged (`location.href = …`, `location.assign`).
     pub pending_nav: Option<String>,
     /// A POST form submission a script started (`submit()`, `requestSubmit()`), for the shell.
@@ -552,7 +553,7 @@ pub fn option_selectedness(node: &NodeRef) -> Option<bool> {
 pub fn set_control_value(node: &NodeRef, value: String) {
     page(|p| {
         if is_page_node(p, node) {
-            p.values.insert(node.id().0, value); cssom::reset(); // AETHERDIRAUTOINPUTVALUE (SR1199): a keystroke drops the per-version layout snapshot (getComputedStyle direction)
+            if let Some(b) = p.change_base.as_mut().filter(|b| b.0 == node.id().0) { b.2 = value.clone(); } p.values.insert(node.id().0, value); cssom::reset(); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the user's write is what a commit compares; AETHERDIRAUTOINPUTVALUE (SR1199): a keystroke drops the per-version layout snapshot (getComputedStyle direction)
         }
     });
 }

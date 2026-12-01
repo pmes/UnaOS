@@ -22939,19 +22939,18 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, want, 5), want);
     }
 
-    /// (13) KNOWN DEFECT: typing into a text input fires `input` per character; committing (focus moves away) fires one
-    /// `change`. Chromium: `input:a,input:ab,change:ab`. Today: `input:a,input:ab`: a text control never fires `change`.
-    /// Cause: the only `change` dispatch is checkbox / radio activation (handlers/aether/src/js/events.rs:929); neither
-    /// `after_edit` (lib.rs:1203) nor the blur in `set_focus` (lib.rs:1132) commits one. Owed AETHER-TEXT-CHANGE-ON-COMMIT.
+    /// (13) typing into a text input fires `input` per character; committing (focus moves away) fires one `change`.
+    /// Chromium: `input:a,input:ab,change:ab`. Was SR1256's known defect (no text control ever committed `change`); built by
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): the commit in the one focus update steps (js/html.rs `focus_update`).
     #[test]
-    fn audit_js_input_change_typing_order_known_defect() {
+    fn audit_js_input_change_typing_order() {
         let mut e = audit_js_page("", "<input id=\"i\"><button id=\"o\">o</button>", "var i = document.getElementById('i'); i.addEventListener('input', function () { L('input:' + i.value); }); i.addEventListener('change', function () { L('change:' + i.value); })");
         click_id(&mut e, "i");
         e.handle_event(crate::api::events::Event::Text("a".into()));
         e.handle_event(crate::api::events::Event::Text("b".into()));
         click_id(&mut e, "o");
-        assert_eq!(live_loop_frames(&mut e, "input:a,input:ab", 20), "input:a,input:ab");
-        assert_eq!(live_loop_frames(&mut e, "never", 10), "input:a,input:ab", "no change ever follows");
+        assert_eq!(live_loop_frames(&mut e, "input:a,input:ab,change:ab", 20), "input:a,input:ab,change:ab");
+        assert_eq!(live_loop_frames(&mut e, "never", 10), "input:a,input:ab,change:ab", "one change only");
     }
 
     /// (14) a checkbox click fires click, input, change in that order and checks it.
@@ -23061,17 +23060,15 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, want, 5), want);
     }
 
-    /// (18) KNOWN DEFECT: Tab follows positive tabindex order: from a script-focused tabindex=1 the next stop is
-    /// tabindex=2, before tabindex 0. Chromium: `b`. Today: `c` (even after frames): Tab starts from `engine.focused_node`
-    /// (`focus::position`, handlers/aether/src/a11y/focus.rs:219), which a script `focus()` never sets (only `set_focus`
-    /// lib.rs:1145 and `focus::focus` focus.rs:242 write it), so Tab begins at the document and lands on the first stop.
-    /// Owed AETHER-SCRIPT-FOCUS-ENGINE-SYNC.
+    /// (18) Tab follows positive tabindex order: from a script-focused tabindex=1 the next stop is tabindex=2, before
+    /// tabindex 0. Chromium: `b`. Was SR1256's known defect (`c`: a script `focus()` never reached `engine.focused_node`, so
+    /// Tab began at the document); built by AETHERTEXTCHANGEFOCUSSYNC (SR1261): the engine adopts the script's focus.
     #[test]
-    fn audit_js_tabindex_order_known_defect() {
+    fn audit_js_tabindex_order() {
         let mut e = audit_js_page("", "<input id=\"a\"><input id=\"b\" tabindex=\"2\"><input id=\"c\" tabindex=\"1\">", "document.getElementById('c').focus()");
         live_loop_frames(&mut e, "never", 2);
         key(&mut e, "Tab");
-        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "c");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "b");
     }
 
     /// (19) template content cloning, DocumentFragment emptying on insert, insertAdjacentHTML, the outerHTML setter.
@@ -25041,6 +25038,627 @@ hello!</pre>
         let mut one = audit_css_engine("#m { width: 400px; columns: 1 } #m div { height: 50px }", body);
         let mut none = audit_css_engine("#m { width: 400px } #m div { height: 50px }", body);
         assert_eq!(multicol_blocks_xy(&mut one, 4), multicol_blocks_xy(&mut none, 4));
+    }
+
+    // ---- AETHERFONTFACEURANGESHAPING (LEDGER SR1260): a web face is used only for the characters of its unicode-range (named tail block) ----
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): a page with the reference families `MonoRef` (the tree's JetBrains Mono) and
+    /// `InterRef` (the tree's Inter), both range-less, plus `faces` (more @font-face rules, `MONO` / `INTER` replaced by the
+    /// files' urls); each `(id, family, text)` is a 100px nowrap span; returns each span's width (getBoundingClientRect).
+    fn urange_shaping_widths(faces: &str, spans: &[(&str, &str, &str)]) -> std::collections::HashMap<String, String> {
+        let file = |rel: &str| format!("file://{}", std::fs::canonicalize(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel)).expect("the tree's font").display());
+        let (mono, inter) = (file("../../fonts/jetbrains-mono/JetBrainsMono-Variable.ttf"), file("../../fonts/inter/InterVariable.ttf"));
+        let faces = format!("@font-face {{ font-family: MonoRef; src: url(MONO); }} @font-face {{ font-family: InterRef; src: url(INTER); }} {faces}").replace("MONO", &mono).replace("INTER", &inter);
+        let body: String = spans.iter().map(|(id, fam, t)| format!("<div><span id=\"{id}\" style=\"font-family: {fam}\">{t}</span></div>")).collect();
+        let html = format!("<!doctype html><html><head><style>{faces} span {{ font-size: 100px; white-space: nowrap }}</style></head><body style=\"margin:0\">{body}</body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(1200, 1600));
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        let js = e.js_engine.as_mut().unwrap();
+        spans.iter().map(|(id, _, _)| (id.to_string(), js.eval_string(&format!("String(document.getElementById('{id}').getBoundingClientRect().width)")).unwrap())).collect()
+    }
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): the arc's probe: family `P` declared twice, A (JetBrains Mono) `U+0041-005A`
+    /// then B (Inter) `U+0030-0039, U+0061-007A`: capitals come from A, lower case and digits from B (armed: B, the
+    /// last declared and first in the stack, supplied all three, the capitals measuring as InterRef).
+    #[test]
+    fn fontface_urange_shaping_probe() {
+        let faces = "@font-face { font-family: P; src: url(MONO); unicode-range: U+0041-005A; } @font-face { font-family: P; src: url(INTER); unicode-range: U+0030-0039, U+0061-007A; }";
+        let mut spans = Vec::new();
+        for (k, t) in [("cap", "AW"), ("low", "bil"), ("dig", "1")] {
+            for fam in ["P", "MonoRef", "InterRef"] {
+                spans.push((Box::leak(format!("{k}-{fam}").into_boxed_str()) as &str, fam, t));
+            }
+        }
+        let w = urange_shaping_widths(faces, &spans);
+        for k in ["cap", "low", "dig"] {
+            assert_ne!(w[&format!("{k}-MonoRef")], w[&format!("{k}-InterRef")], "{k}: the two references differ: {w:?}");
+        }
+        assert_eq!(w["cap-P"], w["cap-MonoRef"], "capitals from face A: {w:?}");
+        assert_eq!(w["low-P"], w["low-InterRef"], "lower case from face B: {w:?}");
+        assert_eq!(w["dig-P"], w["dig-InterRef"], "digits from face B: {w:?}");
+    }
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): a character in no face of the first family's range falls to the next family
+    /// in the list (`Q`: one Inter face for capitals only; `bil` measures as MonoRef, `AW` as InterRef).
+    #[test]
+    fn fontface_urange_shaping_next_family() {
+        let faces = "@font-face { font-family: Q; src: url(INTER); unicode-range: U+0041-005A; }";
+        let w = urange_shaping_widths(faces, &[("q-low", "Q, MonoRef", "bil"), ("m-low", "MonoRef", "bil"), ("i-low", "InterRef", "bil"), ("q-cap", "Q, MonoRef", "AW"), ("i-cap", "InterRef", "AW")]);
+        assert_ne!(w["m-low"], w["i-low"], "{w:?}");
+        assert_eq!(w["q-low"], w["m-low"], "lower case from the next family: {w:?}");
+        assert_eq!(w["q-cap"], w["i-cap"], "capitals from Q: {w:?}");
+    }
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): a face without unicode-range is unchanged (every character it has, from it),
+    /// beside a ranged family on the same page.
+    #[test]
+    fn fontface_urange_shaping_unranged_unchanged() {
+        let faces = "@font-face { font-family: U; src: url(INTER); } @font-face { font-family: R; src: url(MONO); unicode-range: U+0041-005A; }";
+        let w = urange_shaping_widths(faces, &[("u", "U, MonoRef", "AWbil1"), ("i", "InterRef", "AWbil1"), ("m", "MonoRef", "AWbil1"), ("r", "R, InterRef", "AW")]);
+        assert_ne!(w["i"], w["m"], "{w:?}");
+        assert_eq!(w["u"], w["i"], "the range-less face supplies everything: {w:?}");
+        let mono_aw = urange_shaping_widths("", &[("m", "MonoRef", "AW")]);
+        assert_eq!(w["r"], mono_aw["m"], "the ranged face still draws its range: {w:?}");
+    }
+
+    /// AETHERFONTFACEURANGESHAPING (SR1260): exponent-shaped and other real-world ranges parse to their bounds through
+    /// `urange_of` (css_core keeps an exponent-shaped number's source); SR1253's read-as-all guard holds only for a number
+    /// that is not a hex spelling at all (`U+1.5`).
+    #[test]
+    fn fontface_urange_shaping_exponent_ranges() {
+        let r = |v: &str| {
+            let sheet = css_core::stylesheet::parse_stylesheet(&format!("@font-face {{ font-family: K; src: url(k.otf); unicode-range: {v}; }}"));
+            let css_core::stylesheet::CssRule::FontFace(ff) = &sheet.rules[0] else { panic!("no @font-face") };
+            crate::fonts::webfont::urange_of(ff.descriptor("unicode-range").unwrap())
+        };
+        assert_eq!(r("U+0E00-0E7F"), vec![(0xE00, 0xE7F)]);
+        assert_eq!(r("U+1E00-1EFF"), vec![(0x1E00, 0x1EFF)]);
+        assert_eq!(r("U+1F600-1F64F"), vec![(0x1F600, 0x1F64F)]);
+        assert_eq!(r("U+4E00-9FFF"), vec![(0x4E00, 0x9FFF)]);
+        assert_eq!(r("U+4??"), vec![(0x400, 0x4FF)]);
+        assert_eq!(r("U+0E??"), vec![(0xE00, 0xEFF)]);
+        assert_eq!(r("U+0102-0103, U+0110-0111, U+1EA0-1EF9, U+20AB"), vec![(0x102, 0x103), (0x110, 0x111), (0x1EA0, 0x1EF9), (0x20AB, 0x20AB)]);
+        assert_eq!(r("U+1.5"), vec![], "the guard: not a hex spelling, read as all");
+    }
+
+    // ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): image-set() picks one option for the device pixel ratio; cursor url candidates (named tail block) ----
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): a `w` x `h` PNG data: url whose pixel (x, y) is `f(x, y)`.
+    fn isc_png(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> String {
+        use base64::Engine as _;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(f(x, y))).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png.into_inner()))
+    }
+
+    const ISC_R: [u8; 4] = [255, 0, 0, 255];
+    const ISC_G: [u8; 4] = [0, 128, 0, 255];
+    const ISC_B: [u8; 4] = [0, 0, 255, 255];
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): A = 8x8 red; B = 8x8, columns 0..4 green and 4..8 blue.
+    fn isc_ab() -> (String, String) {
+        (isc_png(8, 8, |_, _| ISC_R), isc_png(8, 8, |x, _| if x < 4 { ISC_G } else { ISC_B }))
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): `head` + `body` on a 4*zoom x 3*zoom device at `zoom` % (CSS 400x300), loaded and painted.
+    fn isc_engine(zoom: u32, head: &str, body: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html><head>{head}</head><body style=\"margin:0\">{body}</body></html>");
+        let mut e = crate::AetherEngine::new();
+        crate::js::window::set_device_pixel_ratio(zoom as f64 / 100.0); // the ratio is per thread: a fresh engine at 100 does not reset it
+        e.set_device_size(4 * zoom, 3 * zoom);
+        e.set_zoom_pct(zoom);
+        e.load_html("https://example.com/", &html, true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): the painted colour letters at CSS (x, 1) for each x.
+    fn isc_row(e: &crate::AetherEngine, xs: &[usize]) -> String {
+        xs.iter()
+            .map(|&x| match imgalt_px(e, x, 1) {
+                (255, 0, 0) => 'R',
+                (0, 128, 0) => 'G',
+                (0, 0, 255) => 'B',
+                _ => '?',
+            })
+            .collect()
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): `#t` 40x40 with `decl`, at zoom 100 and 200: the row at x 1 / 5 / 7.
+    fn isc_probe(decl: &str) -> String {
+        [100u32, 200]
+            .iter()
+            .map(|&z| {
+                let e = isc_engine(z, &format!("<style>#t {{ width: 40px; height: 40px; {decl} }}</style>"), "<div id=\"t\"></div>");
+                format!("{z}:{}", isc_row(&e, &[1, 5, 7]))
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): `image-set(url(A) 1x, url(B) 2x)`: devicePixelRatio 1 paints A; zoom 200 (ratio 2)
+    /// paints B with its 8px tile at 4 CSS px (x 5 is the second tile's green half; at 1x it would be blue) (armed: A at
+    /// both, the first url).
+    #[test]
+    fn css_image_set_dpr_picks_and_half_tile() {
+        let (a, b) = isc_ab();
+        assert_eq!(isc_probe(&format!("background-image: image-set(url({a}) 1x, url({b}) 2x)")), "100:RRR,200:GGB");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): `-webkit-image-set`, the quoted-string form (a data: url with its comma), options in
+    /// any order, `dppx` / `dpi` resolutions (armed: the string form and the dpi form painted nothing).
+    #[test]
+    fn css_image_set_webkit_string_and_units() {
+        let (a, b) = isc_ab();
+        assert_eq!(isc_probe(&format!("background-image: -webkit-image-set('{b}' 2x, '{a}' 1x)")), "100:RRR,200:GGB");
+        assert_eq!(isc_probe(&format!("background-image: image-set(\"{a}\" 96dpi, url(\"{b}\") 2dppx)")), "100:RRR,200:GGB");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): an option whose `type()` the engine cannot decode is skipped (zoom 200 keeps A);
+    /// a decodable `type("image/png")` is kept (B at zoom 200).
+    #[test]
+    fn css_image_set_type_skip() {
+        let (a, b) = isc_ab();
+        assert_eq!(isc_probe(&format!("background-image: image-set(url({b}) 2x type(\"image/x-unknown\"), url({a}) 1x)")), "100:RRR,200:RRR");
+        assert_eq!(isc_probe(&format!("background-image: image-set(url({b}) 2x type(\"image/png\"), url({a}) 1x)")), "100:RRR,200:GGB");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): a set of one gradient option paints the gradient.
+    #[test]
+    fn css_image_set_gradient_option() {
+        assert_eq!(isc_probe("background-image: image-set(linear-gradient(rgb(0, 128, 0), rgb(0, 128, 0)) 1x)"), "100:GGG,200:GGG");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): a set naming no readable option is an invalid declaration: the earlier valid
+    /// declaration wins, in both cascade orders (image then image-set, image-set then image-set).
+    #[test]
+    fn css_image_set_unknown_only_keeps_earlier() {
+        let (a, b) = isc_ab();
+        assert_eq!(isc_probe(&format!("background-image: url({a}); background-image: image-set(foo 1x, 2x)")), "100:RRR,200:RRR");
+        assert_eq!(isc_probe(&format!("background-image: image-set(url({b}) 2x, url({a}) 1x); background-image: image-set(bar 2x)")), "100:RRR,200:GGB");
+        assert_eq!(isc_probe(&format!("background-image: image-set(url({b}) 2x, url({a}) 1x); background-image: url({a})")), "100:RRR,200:RRR");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): an image-set layer beside a url layer: both paint (the set's 4px no-repeat B over A);
+    /// the `background` shorthand takes a string-form set.
+    #[test]
+    fn css_image_set_other_layers_kept() {
+        let (a, b) = isc_ab();
+        let e = isc_engine(100, &format!("<style>#t {{ width: 40px; height: 40px; background-image: image-set('{b}' 1x), url({a}); background-repeat: no-repeat; background-size: 2px 2px, auto }} #u {{ width: 40px; height: 40px; background: image-set('{a}' 1x) no-repeat }}</style>"), "<div id=\"t\"></div><div id=\"u\"></div>");
+        assert_eq!(isc_row(&e, &[0, 5]), "GR", "B's 2px tile (its green half at x 0) over A");
+        assert_eq!(imgalt_px(&e, 1, 41), (255, 0, 0), "the shorthand's string-form set");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): `mask-image: image-set(..)` over a green fill: ratio 1 picks the opaque 1x mask (the
+    /// fill shows), ratio 2 the clear 2x mask (the fill is masked out).
+    #[test]
+    fn css_image_set_mask() {
+        let (on, off) = (isc_png(4, 4, |_, _| [0, 0, 0, 255]), isc_png(4, 4, |_, _| [0, 0, 0, 0]));
+        assert_eq!(isc_probe(&format!("background-color: rgb(0, 128, 0); mask-image: image-set(url({off}) 2x, url({on}) 1x)")), "100:GGG,200:???");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): getComputedStyle reads the author's text, never the canonical option list (the
+    /// MEASURE condition); a url cursor's candidates and hotspot round-trip with the keyword.
+    #[test]
+    fn css_image_set_cursor_url_computed_text() {
+        let e = &mut isc_engine(100, "<style>#t { width: 40px; height: 40px; background-image: image-set('a.png' 1x, 'b.png' 2x); cursor: url(grab.png) 8 8, grab }</style>", "<div id=\"t\"></div>");
+        let got = sis_eval_value(e, "var s = getComputedStyle(document.getElementById('t')); s.backgroundImage + '|' + s.cursor");
+        assert!(got.starts_with("image-set(") && !got.contains('\n') && got.contains("a.png") && got.contains(" 1x"), "author text: {got:?}");
+        let cur = got.split('|').nth(1).unwrap_or("");
+        assert!(cur.starts_with("url(") && cur.contains("grab.png") && cur.ends_with("8 8, grab"), "cursor: {cur:?}");
+    }
+
+    fn sis_eval_value(e: &mut crate::AetherEngine, js: &str) -> String {
+        format!("{}", e.js_engine.as_mut().unwrap().eval_string(js).unwrap())
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): the hovered element's first available candidate <= 128x128 with its hotspot (a
+    /// 200x200 first candidate falls back to the next); the keyword report stays; an over-size-only, an undecodable-only
+    /// and an invalid list (one hotspot number: the declaration dropped) give no image; a keyword-only child stops its
+    /// parent's url cursor (armed: no `cursor_image`, the urls dropped at parse).
+    #[test]
+    fn cursor_url_image_hotspot_and_fallbacks() {
+        let (big, small) = (isc_png(200, 200, |_, _| ISC_R), isc_png(16, 16, |_, _| ISC_G));
+        let css = format!("<style>div {{ height: 20px }} #a {{ cursor: url({big}) 1 1, url({small}) 3 4, pointer }} #b {{ cursor: url({big}), move }} #c {{ cursor: url(data:image/png;base64,AAAA), move }} #d {{ cursor: url({small}) 5, move }} #e {{ cursor: url({small}) 2 2, move }} #f {{ cursor: help }}</style>");
+        let mut e = isc_engine(100, &css, "<div id=\"a\"></div><div id=\"b\"></div><div id=\"c\"></div><div id=\"d\"></div><div id=\"e\"><div id=\"f\"></div></div>");
+        let mut got = Vec::new();
+        for (tag, y) in [("a", 5.0), ("b", 25.0), ("c", 45.0), ("d", 65.0), ("f", 85.0)] {
+            e.handle_event(crate::api::events::Event::MouseMove(5.0, y));
+            let img = e.cursor_image().map(|(i, h)| format!("{}x{}@{},{}", i.width(), i.height(), h.0, h.1)).unwrap_or("-".into());
+            got.push(format!("{tag}:{}:{img}", e.cursor()));
+        }
+        assert_eq!(got.join(" "), "a:pointer:16x16@3,4 b:move:- c:move:- d:default:- f:help:-");
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): only the chosen option is fetched, late, through SR1257's road: a `<style>` set of two
+    /// loopback strings at ratio 1 asks `a.svg` once, never `b.svg`, and paints it (armed: the declaration dropped, nothing
+    /// fetched).
+    #[test]
+    fn css_image_set_late_fetch_loopback() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "<style>#t { background-image: image-set('/ub/late/a.svg' 1x, '/ub/late/b.svg' 2x) }</style>", &[]);
+        assert!(stylesheet_import_wait(&mut e, 300, |e| imgalt_px(e, 5, 5) == SI_GREEN), "the chosen option paints");
+        assert_eq!((sis_hits(&hits, "/ub/late/a.svg"), sis_hits(&hits, "/ub/late/b.svg")), (1, 0));
+    }
+
+    /// AETHERCSSIMAGESETCURSOR (SR1259): a url cursor is fetched only when its element is hovered (once), then reported with its
+    /// hotspot (armed: never fetched).
+    #[test]
+    fn cursor_url_only_hovered_fetch_loopback() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "<style>#t { cursor: url(/ub/late/a.svg) 2 2, pointer } #u { cursor: url(/ub/late/b.svg), move }</style>", &[]);
+        stylesheet_import_wait(&mut e, 30, |_| false);
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg") + sis_hits(&hits, "/ub/late/b.svg"), 0, "nothing hovered: nothing asked");
+        e.handle_event(crate::api::events::Event::MouseMove(5.0, 5.0));
+        assert!(stylesheet_import_wait(&mut e, 300, |e| e.cursor_image().is_some_and(|(_, h)| h == (2, 2))), "the hovered cursor arrives");
+        assert_eq!((sis_hits(&hits, "/ub/late/a.svg"), sis_hits(&hits, "/ub/late/b.svg"), e.cursor().to_string()), (1, 0, "pointer".to_string()));
+    }
+
+    // ---- AETHERLISTSTYLECONTENTIMAGE (LEDGER SR1258): list-style-image paints in the marker slot; a list or generated image the store misses is asked once (named tail block) ----
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): a red 8x8 SVG as a data: url (decoded by the store, never fetched).
+    const LSCI_RED: &str = "url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8' fill='red'/></svg>\")";
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): 400x300, `css` in a style element, one `<ul style="margin:0">` item at the top.
+    fn lsci_engine(css: &str) -> crate::AetherEngine {
+        let html = format!("<!doctype html><html><head><style>{css}</style></head><body style=\"margin:0\"><div><ul style=\"margin:0\"><li>Item</li></ul></div></body></html>");
+        let mut e = crate::AetherEngine::new();
+        e.handle_event(crate::api::events::Event::Resize(400, 300));
+        e.load_html_styled("http://127.0.0.1:9/page", &html, &[], true);
+        e.render_frame();
+        e
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): pixels matching `f` in x0..x1 by y0..y1.
+    fn lsci_count(e: &crate::AetherEngine, (x0, x1, y0, y1): (usize, usize, usize, usize), f: impl Fn((u8, u8, u8)) -> bool) -> usize {
+        (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| f(imgalt_px(e, x, y))).count()
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): (red pixels, dark pixels) in the outside marker area (left of the 40px content edge).
+    fn lsci_marker(e: &crate::AetherEngine) -> (usize, usize) {
+        (lsci_count(e, (0, 40, 0, 30), |p| p == (255, 0, 0)), lsci_count(e, (0, 40, 0, 30), |(r, g, b)| r < 100 && g < 100 && b < 100))
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): a data: list-style-image paints its 8x8 at the marker position (right edge 7px before the
+    /// content edge, x 25..33) instead of the disc, and the item's text paints the same pixels as the disc twin (armed: a disc).
+    #[test]
+    fn list_style_content_image_data_marker() {
+        let img = lsci_engine(&format!("ul {{ list-style-image: {LSCI_RED} }}"));
+        let disc = lsci_engine("");
+        assert_eq!(lsci_marker(&img), (64, 0), "the image, no disc");
+        assert_eq!(lsci_count(&img, (25, 33, 0, 30), |p| p == (255, 0, 0)), 64, "in the marker slot");
+        assert!(lsci_marker(&disc).1 > 0 && lsci_marker(&disc).0 == 0, "the twin paints a disc");
+        let text = |e: &crate::AetherEngine| (0..30).flat_map(|y| (40..120).map(move |x| (x, y))).map(|(x, y)| imgalt_px(e, x, y)).collect::<Vec<_>>();
+        assert!(text(&img) == text(&disc), "the item's text is unmoved");
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): the shorthand in any order, inheritance from an ancestor, and `none` (image none restores
+    /// the type; `list-style: none` removes the marker).
+    #[test]
+    fn list_style_content_image_shorthand_forms() {
+        let mut got = Vec::new();
+        for css in [
+            format!("ul {{ list-style: {LSCI_RED} inside }}"),
+            format!("ul {{ list-style: square {LSCI_RED} }}"),
+            format!("div {{ list-style-image: {LSCI_RED} }}"),
+            format!("ul {{ list-style-image: {LSCI_RED} }} li {{ list-style-image: none }}"),
+            format!("ul {{ list-style-image: {LSCI_RED} }} li {{ list-style: none }}"),
+        ] {
+            let (red, dark) = lsci_marker(&lsci_engine(&css));
+            got.push(format!("{red}/{}", dark > 0));
+        }
+        assert_eq!(got.join(","), "64/false,64/false,64/false,0/true,0/false");
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): SR1257's engine with `css` and a list inserted at the top after load.
+    fn lsci_live(port: u16, css: &str, body: &str) -> crate::AetherEngine {
+        let mut e = css_image_late_fetch_engine(port, &format!("<style>{css}</style>"), &[]);
+        sis_eval(&mut e, &format!("document.body.insertAdjacentHTML('afterbegin', '{body}')"));
+        e
+    }
+
+    const LSCI_GREEN: (u8, u8, u8) = (0, 128, 0);
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): an http list-style-image no shell prefetched: the disc paints while it loads, the image
+    /// after it arrives, with one request (armed: never asked, the disc for good).
+    #[test]
+    fn list_style_content_image_http_marker() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = lsci_live(port, "ul { margin: 0; list-style-image: url(/ub/late/a.svg) }", "<ul><li>Item</li></ul>");
+        e.tick();
+        e.render_frame();
+        assert!(lsci_marker(&e).1 > 0, "the disc while loading");
+        let green = |e: &crate::AetherEngine| lsci_count(e, (0, 40, 0, 30), |p| p == LSCI_GREEN);
+        let painted = stylesheet_import_wait(&mut e, 300, |e| green(e) >= 9);
+        let cascaded: Vec<_> = e.layout_tree.as_ref().unwrap().paint_map.values().filter_map(|p| p.list_image.clone()).collect();
+        assert!(painted, "the image paints (hits {}, cascaded {cascaded:?}, marker {:?})", sis_hits(&hits, "/ub/late/a.svg"), lsci_marker(&e));
+        assert_eq!(lsci_marker(&e).1, 0, "the disc is gone");
+        stylesheet_import_wait(&mut e, 20, |_| false);
+        assert_eq!(sis_hits(&hits, "/ub/late/a.svg"), 1);
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): a 404 list-style-image settles failed (SR1228), the disc stays, asked once.
+    #[test]
+    fn list_style_content_image_404_bullet() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = lsci_live(port, "ul { margin: 0; list-style-image: url(/lsi404.svg) }", "<ul><li>Item</li></ul>");
+        let abs = format!("http://127.0.0.1:{port}/lsi404.svg");
+        assert!(stylesheet_import_wait(&mut e, 300, |_| crate::images::failed(&abs)), "the 404 settles failed");
+        stylesheet_import_wait(&mut e, 30, |_| false);
+        assert!(lsci_marker(&e).1 > 0, "the disc stays");
+        assert_eq!(sis_hits(&hits, "/lsi404.svg"), 1, "asked once");
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): `#t::before { content: url(...) }` applied after load, no shell prefetch: nothing paints
+    /// while it loads (no broken-image icon), one request, then the 4x4 is laid out at its intrinsic size at #t's start; a 404
+    /// `#u::before` url settles failed and paints nothing (armed: never requested, a broken-image icon for good).
+    #[test]
+    fn list_style_content_image_before_url() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = css_image_late_fetch_engine(port, "<style>.g::before { content: url(/ub/late/b.svg) } .f::before { content: url(/lsi404.svg) }</style>", &[]);
+        sis_eval(&mut e, "document.getElementById('t').className = 'g'; document.getElementById('u').className = 'f'");
+        e.tick();
+        e.render_frame();
+        let area = (0, 30, 0, 40);
+        let abs = format!("http://127.0.0.1:{port}/ub/late/b.svg");
+        assert!(crate::images::has(&abs) || lsci_count(&e, area, |p| p != (255, 255, 255)) == 0, "nothing while it loads");
+        let failed = format!("http://127.0.0.1:{port}/lsi404.svg");
+        assert!(stylesheet_import_wait(&mut e, 300, |_| crate::images::failed(&failed)), "the 404 settles failed");
+        assert_eq!(lsci_count(&e, (0, 30, 40, 80), |p| p != (255, 255, 255)), 0, "a failed generated image paints nothing");
+        assert!(stylesheet_import_wait(&mut e, 300, |e| lsci_count(e, area, |p| p == LSCI_GREEN) > 0), "the image arrives and paints");
+        stylesheet_import_wait(&mut e, 10, |_| false);
+        assert_eq!(lsci_count(&e, area, |p| p == LSCI_GREEN), 16, "laid out 4x4");
+        assert_eq!(sis_hits(&hits, "/ub/late/b.svg"), 1);
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): a display:none subtree's list image and `::before` url are not asked; shown, once each.
+    #[test]
+    fn list_style_content_image_display_none() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let css = "#hid { display: none } #hid.on { display: block } #hid ul { list-style-image: url(/ub/late/a.svg) } #hid p::before { content: url(/ub/late/b.svg) }";
+        let mut e = lsci_live(port, css, "<div id=\"hid\"><ul><li>Item</li></ul><p>y</p></div>");
+        stylesheet_import_wait(&mut e, 30, |_| false);
+        assert_eq!((sis_hits(&hits, "/ub/late/a.svg"), sis_hits(&hits, "/ub/late/b.svg")), (0, 0), "display:none: not asked");
+        sis_eval(&mut e, "document.getElementById('hid').className = 'on'");
+        stylesheet_import_wait(&mut e, 300, |_| sis_hits(&hits, "/ub/late/a.svg") + sis_hits(&hits, "/ub/late/b.svg") >= 2);
+        stylesheet_import_wait(&mut e, 20, |_| false);
+        assert_eq!((sis_hits(&hits, "/ub/late/a.svg"), sis_hits(&hits, "/ub/late/b.svg")), (1, 1));
+    }
+
+    /// AETHERLISTSTYLECONTENTIMAGE (SR1258): lists and a text `::before` with no image anywhere: zero requests in 60 frames.
+    #[test]
+    fn list_style_content_image_neither() {
+        let (port, hits) = script_inserted_stylesheet_server();
+        let mut e = lsci_live(port, "p::before { content: '> ' } ul { list-style: square }", "<ul><li>Item</li></ul><p>y</p>");
+        stylesheet_import_wait(&mut e, 60, |_| false);
+        assert_eq!(pll_total(&hits), 0);
+    }
+    // ---- AETHERTEXTCHANGEFOCUSSYNC (LEDGER SR1261): a text control commits `change` on blur / Enter; script focus() reaches the engine (named tail block) ----
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): `audit_js_page` with listeners on each `#id` of `ids` logging `<type>` for every type
+    /// of `types` (a single id) or `<type>:<id>` (several ids).
+    fn tcc_page(head: &str, body: &str, ids: &[&str], types: &[&str], more: &str) -> crate::AetherEngine {
+        let one = ids.len() == 1;
+        let ids_js = ids.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(",");
+        let types_js = types.iter().map(|t| format!("'{t}'")).collect::<Vec<_>>().join(",");
+        let setup = format!("[{ids_js}].forEach(function (id) {{ var el = document.getElementById(id); [{types_js}].forEach(function (t) {{ el.addEventListener(t, function () {{ L({}); }}); }}); }}); {more}", if one { "t" } else { "t + ':' + id" });
+        audit_js_page(head, body, &setup)
+    }
+
+    fn tcc_type(e: &mut crate::AetherEngine, text: &str) {
+        e.handle_event(crate::api::events::Event::Text(text.into()));
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): the engine's focused node and `document.activeElement` (as their ids; "" for none /
+    /// the body), after one frame.
+    fn tcc_agree(e: &mut crate::AetherEngine) -> (String, String) {
+        live_loop_frames(e, "never", 1);
+        let engine = e.focused_node.as_ref().and_then(|n| n.as_element().and_then(|el| el.attributes.borrow().get("id").map(str::to_string))).unwrap_or_default();
+        (engine, audit_js_probe(e, "document.activeElement === document.body ? '' : document.activeElement.id"))
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): type "ab", then blur by a click elsewhere, by Tab and by script `blur()`: one
+    /// `change` after the last `input` and before blur / focusout (Chromium's order), on every road.
+    #[test]
+    fn text_change_commit_type_then_blur() {
+        let types = ["input", "change", "blur", "focusout"];
+        let body = "<input id=\"i\"><button id=\"o\">o</button>";
+        let mut e = tcc_page("", body, &["i"], &types, "");
+        click_id(&mut e, "i");
+        tcc_type(&mut e, "a");
+        tcc_type(&mut e, "b");
+        click_id(&mut e, "o");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "input,input,change,blur,focusout", "click elsewhere");
+        assert_eq!(tcc_agree(&mut e), ("o".to_string(), "o".to_string()));
+        let mut e = tcc_page("", body, &["i"], &types, "");
+        click_id(&mut e, "i");
+        tcc_type(&mut e, "a");
+        tcc_type(&mut e, "b");
+        key(&mut e, "Tab");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "input,input,change,blur,focusout", "Tab");
+        let mut e = tcc_page("", body, &["i"], &types, "");
+        click_id(&mut e, "i");
+        tcc_type(&mut e, "a");
+        tcc_type(&mut e, "b");
+        js_page_eval(&mut e, "document.getElementById('i').blur(); ''");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "input,input,change,blur,focusout", "script blur()");
+        assert_eq!(tcc_agree(&mut e), (String::new(), String::new()), "the engine follows the script's blur");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261), the seat's condition (3): a click on a non-focusable area blurs the field:
+    /// `change` then `blur`, and `document.activeElement` is the body.
+    #[test]
+    fn text_change_commit_click_nothing_blurs() {
+        let mut e = tcc_page("", "<input id=\"i\"><p id=\"p\" style=\"height:40px\">text</p>", &["i"], &["change", "blur"], "");
+        click_id(&mut e, "i");
+        tcc_type(&mut e, "a");
+        click_id(&mut e, "p");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "change,blur");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.tagName"), "BODY");
+        assert_eq!(tcc_agree(&mut e), (String::new(), String::new()));
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): Enter in a single-line input commits `change` BEFORE the implicit submission.
+    #[test]
+    fn text_change_commit_enter_before_submit() {
+        let body = "<form id=\"f\"><input id=\"i\"><button id=\"s\">s</button></form>";
+        let mut e = tcc_page("", body, &["i"], &["change"], "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('submit'); })");
+        click_id(&mut e, "i");
+        tcc_type(&mut e, "a");
+        key(&mut e, "Return");
+        let log = live_loop_frames(&mut e, "never", 5);
+        assert!(log.starts_with("change,submit"), "{log}");
+        assert_eq!(log.matches("change").count(), 1, "{log}");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): focus then blur with no edit, an edit back to the value at focus, and a script
+    /// `value =` (alone, or after typing) fire no `change` (browsers compare the user's value with the value at focus, and a
+    /// script set resets that baseline).
+    #[test]
+    fn text_change_commit_no_change_cases() {
+        let body = "<input id=\"i\" value=\"x\"><button id=\"o\">o</button>";
+        let run = |steps: &dyn Fn(&mut crate::AetherEngine)| {
+            let mut e = tcc_page("", body, &["i"], &["input", "change", "blur"], "");
+            click_id(&mut e, "i");
+            steps(&mut e);
+            click_id(&mut e, "o");
+            live_loop_frames(&mut e, "never", 5)
+        };
+        assert_eq!(run(&|_| {}), "blur", "no edit");
+        assert_eq!(run(&|e| { tcc_type(e, "y"); key(e, "BackSpace"); }), "input,input,blur", "an edit back to the value at focus");
+        assert_eq!(run(&|e| { js_page_eval(e, "document.getElementById('i').value = 'zz'; ''"); }), "blur", "a script value set");
+        assert_eq!(run(&|e| { tcc_type(e, "y"); js_page_eval(e, "document.getElementById('i').value = 'q'; ''"); }), "input,blur", "typing then a script value set");
+        assert_eq!(run(&|e| { tcc_type(e, "y"); }), "input,change,blur", "armed: a real edit commits");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): a textarea commits the same way.
+    #[test]
+    fn text_change_commit_textarea() {
+        let mut e = tcc_page("", "<textarea id=\"t\"></textarea><button id=\"o\">o</button>", &["t"], &["input", "change", "blur", "focusout"], "");
+        click_id(&mut e, "t");
+        tcc_type(&mut e, "a");
+        tcc_type(&mut e, "b");
+        click_id(&mut e, "o");
+        assert_eq!(live_loop_frames(&mut e, "never", 5), "input,input,change,blur,focusout");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('t').value"), "ab");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): after a script `focus()`, typed keys edit THAT field and fire `input` (armed: before,
+    /// the engine's focused node stayed empty and the text was dropped).
+    #[test]
+    fn script_focus_sync_typing_edits_field() {
+        let mut e = audit_js_page("", "<input id=\"i\"><input id=\"j\">", "var j = document.getElementById('j'); j.addEventListener('input', function () { L('input:' + j.value); }); j.focus()");
+        tcc_type(&mut e, "k");
+        assert_eq!(live_loop_frames(&mut e, "input:k", 5), "input:k");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('i').value + '|' + document.getElementById('j').value"), "|k");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): Tab continues from a script-focused element (armed: before, Tab began at the document).
+    #[test]
+    fn script_focus_sync_tab_continues() {
+        let mut e = audit_js_page("", "<input id=\"a\"><input id=\"b\"><input id=\"c\">", "document.getElementById('b').focus()");
+        key(&mut e, "Tab");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "c");
+        assert_eq!(tcc_agree(&mut e), ("c".to_string(), "c".to_string()));
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): a user click sets `document.activeElement` and fires focus / focusin (the click road
+    /// never did before).
+    #[test]
+    fn script_focus_sync_click_sets_active_element() {
+        let mut e = tcc_page("", "<input id=\"i\">", &["i"], &["focus", "focusin"], "");
+        click_id(&mut e, "i");
+        assert_eq!(live_loop_frames(&mut e, "never", 2), "focus,focusin");
+        assert_eq!(tcc_agree(&mut e), ("i".to_string(), "i".to_string()));
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): activeElement, `:focus-within` (matched and painted) and the engine's focused node agree
+    /// after a click focus and after a script focus.
+    #[test]
+    fn script_focus_sync_active_element_focus_within_agree() {
+        let head = "<style>#f:focus-within { color: rgb(2, 2, 2); }</style>";
+        let mut e = audit_js_page(head, "<form id=\"f\"><input id=\"i\"></form><input id=\"o\">", "");
+        let painted = |e: &crate::AetherEngine| {
+            let t = e.layout_tree.as_ref().expect("a layout");
+            t.paint_map[&tid_of(t, "f")].color
+        };
+        click_id(&mut e, "i");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id + ':' + document.getElementById('f').matches(':focus-within')"), "i:true");
+        assert_eq!(painted(&e), Some((2, 2, 2)), "the click focus restyles :focus-within");
+        js_page_eval(&mut e, "document.getElementById('o').focus(); ''");
+        assert_eq!(tcc_agree(&mut e), ("o".to_string(), "o".to_string()));
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('f').matches(':focus-within')"), "false");
+        assert_ne!(painted(&e), Some((2, 2, 2)), "the script focus restyles :focus-within");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script `focus()` fires focus / focusin ONCE (the engine's adoption fires none), and
+    /// a Tab move afterwards fires each event once.
+    #[test]
+    fn script_focus_sync_no_duplicate_events() {
+        let types = ["focus", "focusin", "blur", "focusout"];
+        let mut e = tcc_page("", "<input id=\"i\"><input id=\"j\">", &["i", "j"], &types, "document.getElementById('i').focus()");
+        live_loop_frames(&mut e, "never", 3);
+        tcc_type(&mut e, "x");
+        assert_eq!(live_loop_frames(&mut e, "never", 2), "focus:i,focusin:i");
+        key(&mut e, "Tab");
+        assert_eq!(live_loop_frames(&mut e, "never", 3), "focus:i,focusin:i,blur:i,focusout:i,focus:j,focusin:j");
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): the `autofocus` field holds the focus at load: typing lands there and fires `input`.
+    #[test]
+    fn script_focus_sync_autofocus_typing() {
+        let mut e = audit_js_page("", "<input id=\"a\"><input id=\"f\" autofocus>", "var f = document.getElementById('f'); f.addEventListener('input', function () { L('input:' + f.value); })");
+        tcc_type(&mut e, "z");
+        assert_eq!(live_loop_frames(&mut e, "input:z", 5), "input:z");
+        assert_eq!(tcc_agree(&mut e), ("f".to_string(), "f".to_string()));
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261), the seat's condition (2): a blur listener that focuses another element, and a change
+    /// listener that removes its own field, fire nothing twice and leave the engine and `document.activeElement` agreeing.
+    #[test]
+    fn script_focus_sync_reentrant_listeners() {
+        let types = ["change", "focus", "focusin", "blur", "focusout"];
+        let more = "document.getElementById('a').addEventListener('blur', function () { document.getElementById('c').focus(); })";
+        let mut e = tcc_page("", "<input id=\"a\"><input id=\"b\"><input id=\"c\">", &["a", "b", "c"], &types, more);
+        click_id(&mut e, "a");
+        tcc_type(&mut e, "x");
+        click_id(&mut e, "b");
+        assert_eq!(live_loop_frames(&mut e, "never", 3), "focus:a,focusin:a,change:a,blur:a,focus:c,focusin:c,focusout:a");
+        assert_eq!(tcc_agree(&mut e), ("c".to_string(), "c".to_string()));
+        tcc_type(&mut e, "y");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('b').value + '|' + document.getElementById('c').value"), "|y");
+        let more = "document.getElementById('d').addEventListener('change', function () { document.getElementById('d').remove(); })";
+        let mut e = tcc_page("", "<input id=\"d\"><button id=\"o\">o</button>", &["d"], &["change", "blur"], more);
+        click_id(&mut e, "d");
+        tcc_type(&mut e, "x");
+        click_id(&mut e, "o");
+        let log = live_loop_frames(&mut e, "never", 3);
+        assert_eq!(log.matches("change").count(), 1, "{log}");
+        assert!(log.matches("blur").count() <= 1, "{log}");
+        let (engine, page) = tcc_agree(&mut e);
+        assert_eq!(engine, page);
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): a modal dialog's `::backdrop` blends each pixel ONCE per frame: a frame whose damage
+    /// holds two overlapping rects (the focus road's box rect plus the relayout's whole viewport, here forced) paints the
+    /// single-tint colour over white everywhere, the same frame a one-rect repaint paints (armed: the overlap was tinted twice,
+    /// 205 instead of 229).
+    #[test]
+    fn script_focus_sync_backdrop_single_tint() {
+        let mut e = top_layer_doc_engine(true);
+        let (w, h) = (e.width, e.height);
+        e.damage_rects.push((0, 0, w, h));
+        e.damage_rects.push((100, 100, 200, 100));
+        e.damage_rects.push((0, 0, w, h));
+        e.render_frame();
+        let two = e.surface().to_vec();
+        assert_eq!(imgalt_px(&e, 5, 5), (229, 229, 229), "outside the overlap");
+        assert_eq!(imgalt_px(&e, 130, 180), (229, 229, 229), "inside the overlap, outside the dialog and the red #b");
+        assert_eq!(imgalt_px(&e, 200, 150), (0, 0, 255), "the dialog's box");
+        top_layer_doc_repaint(&mut e);
+        assert_eq!(thread_state_diff(&e, &two), 0, "a one-rect repaint paints the same frame");
     }
 }
 

@@ -356,7 +356,7 @@ fn box_node(doc: &NodeRef, origin: NodeId, kind: u8, parts: &[Part]) -> NodeRef 
                 Part::Image(u) => {
                     let img = doc.new_element(html_core::Namespace::Html, "img");
                     if let Some(el) = img.as_element() {
-                        el.attributes.borrow_mut().insert("src", u.clone());
+                        el.attributes.borrow_mut().insert("src", u.clone()); el.attributes.borrow_mut().insert("alt", String::new()); // AETHERLISTSTYLECONTENTIMAGE (SR1258): a missing generated image represents nothing (no broken-image icon)
                     }
                     node.append(img);
                 }
@@ -415,7 +415,7 @@ pub(crate) fn generate(
     let mut out = Vec::with_capacity(gen_boxes.len());
     for (origin, kind, parts, mut style) in gen_boxes {
         let Some(&host) = boxes.get(&origin).and_then(|v| v.first()) else { continue };
-        let node = box_node(&doc, origin, kind, &parts);
+        for p in &parts { if let Part::Image(u) = p { let _ = crate::render::css_image(u); } } let node = box_node(&doc, origin, kind, &parts); // AETHERLISTSTYLECONTENTIMAGE (SR1258): a generated image the store misses is asked once (SR1257's road); a display:none origin never reaches here
         let Some(gid) = layout_core::build_taffy_tree::<super::AetherHost>(
             &node,
             &mut tree.taffy,
