@@ -18139,10 +18139,10 @@ impl Face {
 // `key_label`: " " reads `Space`, an AppKit private-use key is not shown): a success is the face `note` (`key-for
 // marker-clips: Ctrl+Alt+Shift+I`, keys joined ", "; `key-for export: no key` for a word or action with no key), a
 // refusal `last_error` (`key-for: name a word (key-for <word>)`, `key-for: '<arg>' is not a word`).
-// Owed: NLE-KEY-FOR-KERNEL (the kernel Player names EDIT_KEYS for a word), NLE-KEY-FOR-HELP (a help phrase / search).
+// Owed: NLE-KEY-FOR-KERNEL (the kernel Player names EDIT_KEYS for a word), NLE-KEY-FOR-HELP BUILT by SR9889 (STRIAKEYFORHELP tail block).
 
-/// The face's key table as `key-for` reads it. The fold swaps this for the face's configured key table (a sibling arc
-/// makes the keys configurable); until then it is [`KEYS`].
+/// The built-in key table [`KEYS`]: the delegates [`keys_for`] / [`action_of`], `key_actions` and key-for's is-a-word test
+/// read it; `key-for`, `key-of` and `words` read the face's own ([`Face::keys`], STRIAKEYFORHELP SR9889).
 fn key_table() -> &'static [(&'static str, &'static str)] {
     KEYS
 }
@@ -18150,7 +18150,7 @@ fn key_table() -> &'static [(&'static str, &'static str)] {
 /// The keys bound to the action `act`, in table order, each as the help shows it ([`key_label`]; an unshown key is left
 /// out). Empty when no key names the action.
 pub fn keys_for(act: &str) -> Vec<&'static str> {
-    key_table().iter().filter(|(_, a)| *a == act).filter_map(|&(k, _)| key_label(k)).collect()
+    keys_for_in(key_table(), act) // STRIAKEYFORHELP (SR9889): the one filter, over the built-in table
 }
 
 impl Face {
@@ -18161,7 +18161,7 @@ impl Face {
             return None;
         }
         let arg = w.collect::<Vec<_>>().join(" ");
-        let keys = keys_for(&arg);
+        let keys = keys_for_in(self.keys(), &arg); // STRIAKEYFORHELP (SR9889): the face's own table, the one the help reads
         if arg.is_empty() {
             self.last_error = Some(String::from("key-for: name a word (key-for <word>)"));
         } else if !keys.is_empty() {
@@ -18694,7 +18694,7 @@ mod striaviewinfomore_tests {
 // ---- STRIAWORDS (LEDGER SR9471): the words word lists the VERBS words a text names (named tail block) ----
 // `words <text>` (the Words ? button sends the bare word) is a view word: it touches no state, so no undo step and the
 // document is not dirty. It walks the ONE word list ([`VERBS`], in its order) for the words containing the text (ASCII
-// case-insensitive) and names each word's first key through the parent's ONE lookup [`keys_for`]: a success is the face
+// case-insensitive) and names each word's first key through the parent's ONE lookup [`keys_for_in`] over [`Face::keys`]: a success is the face
 // `note` (`words zoom: zoom- (-), zoom+ (+)`, at most [`WORDS_SHOWN`] then `; <n> words`; a bare `words` notes the
 // count), a refusal `last_error` (`words: nothing matches '<text>'`).
 // Owed: NLE-WORDS-KERNEL (the kernel Player's words), NLE-WORDS-ARGS (KEYS-only actions and argument words).
@@ -18723,7 +18723,7 @@ impl Face {
         let shown: Vec<String> = hits
             .iter()
             .take(WORDS_SHOWN)
-            .map(|x| match keys_for(x).first() {
+            .map(|x| match keys_for_in(self.keys(), x).first() { // STRIAKEYFORHELP (SR9889): the face's own table, the one the help reads
                 Some(k) => format!("{x} ({k})"),
                 None => x.to_string(),
             })
@@ -19657,7 +19657,7 @@ impl Face {
 // ---- STRIAKEYOF (LEDGER SR9502): the key-of word names the action a key fires (named tail block) ----
 // `key-of <key name>` (the Key Of ? button sends the bare word) is a view word: it touches no state, so no undo step
 // and the document is not dirty. The name is matched whole, ASCII case-sensitive, against the parent's ONE key table
-// [`key_table`] as the key road matches it, or against a key's shown name through the ONE [`key_label`] (`Space` finds
+// [`Face::keys`] (SR9889) as the key road matches it, or against a key's shown name through the ONE [`key_label`] (`Space` finds
 // the space key). A success is the face `note` (`key-of Ctrl+Alt+Shift+I: marker-clips (drop a marker at every clip
 // start)`, the phrase through the ONE [`help_phrase`] and left out when it is the action itself; `key-of F5: no
 // action`), the bare word a refusal `last_error` (`key-of: name a key (key-of <key name>)`).
@@ -19666,7 +19666,7 @@ impl Face {
 /// The action the key named `name` fires: the first [`key_table`] entry whose name is `name`, or whose shown name
 /// ([`key_label`]) is `name`. `None` when no key of that name fires anything.
 pub fn action_of(name: &str) -> Option<&'static str> {
-    key_table().iter().find(|&&(k, _)| k == name || key_label(k) == Some(name)).map(|&(_, a)| a)
+    action_of_in(key_table(), name) // STRIAKEYFORHELP (SR9889): the one find, over the built-in table
 }
 
 impl Face {
@@ -19679,7 +19679,7 @@ impl Face {
         let name = w.collect::<Vec<_>>().join(" ");
         if name.is_empty() {
             self.last_error = Some(String::from("key-of: name a key (key-of <key name>)"));
-        } else if let Some(act) = action_of(&name) {
+        } else if let Some(act) = action_of_in(self.keys(), &name) { // STRIAKEYFORHELP (SR9889): the face's own table, the one the help reads
             let phrase = help_phrase(act);
             let tail = if phrase != act { format!(" ({phrase})") } else { String::new() };
             self.note = Some(format!("key-of {name}: {act}{tail}"));
@@ -20140,4 +20140,22 @@ impl Face {
         let _ = self.on(msg);
         Some(true)
     }
+}
+// ---- STRIAKEYFORHELP (LEDGER SR9889): key-for, key-of and words read the help's key table (named tail block) ----
+// NLE-KEY-FOR-HELP. The help paints [`Face::keys`] (SR9161: the built-in [`KEYS`] or a keys file's), while `key-for`,
+// `key-of` and `words` read the built-in table, so with a keys file loaded they named chords the help did not show. The
+// one filter and the one find now take a table: `key-for`, `key-of` and `words` pass the face's own, [`keys_for`] and
+// [`action_of`] stay one-line delegates over the built-in table. timeline_core's HELP gains `key-for`'s phrase, so a
+// keys-file chord bound to it reads a phrase in the help. View words still: no undo step, not dirty.
+
+/// The keys bound to the action `act` in the key table `keys`, in table order, each as the help shows it ([`key_label`];
+/// an unshown key is left out). Empty when no key names the action.
+pub fn keys_for_in<'a, S: AsRef<str>>(keys: &'a [(S, &'static str)], act: &str) -> Vec<&'a str> {
+    keys.iter().filter(|(_, a)| *a == act).filter_map(|(k, _)| key_label(k.as_ref())).collect()
+}
+
+/// The action the key named `name` fires in the key table `keys`: the first entry whose name is `name`, or whose shown
+/// name ([`key_label`]) is `name`. `None` when no key of that name fires anything.
+pub fn action_of_in<S: AsRef<str>>(keys: &[(S, &'static str)], name: &str) -> Option<&'static str> {
+    keys.iter().find(|(k, _)| k.as_ref() == name || key_label(k.as_ref()) == Some(name)).map(|(_, a)| *a)
 }

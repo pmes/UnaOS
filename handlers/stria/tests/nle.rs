@@ -28841,3 +28841,57 @@ fn striaclipinfohoverleave_another_surface_clears_the_pointer() {
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false), "no edit");
     println!("striaclipinfohoverleave: a preview Surface move cleared the tracks pointer");
 }
+
+// ---- STRIAKEYFORHELP (LEDGER SR9889): key-for, key-of and words read the help's key table (named tail block) ----
+
+/// With a keys file loaded, `key-for`, `key-of` and `words` name the chords the help shows (the face's own table, not
+/// the built-in one): an added chord is named, a rebound one is not; a chord bound to `key-for` reads its HELP phrase
+/// in the help; the default face's notes are unchanged; view words: the timeline, the undo stack and dirty unmoved.
+#[test]
+fn striakeyforhelp_key_words_read_the_help_table() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, help_phrase, synth_fixture};
+    let face = |keys: Option<&str>| {
+        let (tl, src) = synth_fixture();
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        match keys {
+            Some(k) => f.with_keys(k),
+            None => f,
+        }
+    };
+    let mut f = face(None);
+    assert!(f.verb("key-for marker-clips"));
+    assert_eq!(f.note.take().as_deref(), Some("key-for marker-clips: Ctrl+Alt+Shift+I"));
+
+    let mut f = face(Some("F6 = marker-clips"));
+    assert_eq!(f.last_error.take(), None, "the keys file is taken");
+    let tl0 = f.state.timeline.clone();
+    assert!(f.verb("key-for marker-clips"));
+    assert_eq!(f.note.take().as_deref(), Some("key-for marker-clips: Ctrl+Alt+Shift+I, F6"));
+    let rows = f.help_rows_shown();
+    let row = rows.iter().find(|r| r.1 == help_phrase("marker-clips")).expect("a marker-clips help row");
+    assert_eq!(row.0, "Ctrl+Alt+Shift+I / F6", "the help shows the same keys in the same order");
+    assert!(f.verb("key-of F6"));
+    assert_eq!(f.note.take(), Some(format!("key-of F6: marker-clips ({})", help_phrase("marker-clips"))));
+    assert_eq!(f.state.timeline, tl0);
+    assert_eq!(f.state.undo_depth(), 0);
+    assert!(!f.dirty(), "view words are not dirty");
+
+    let mut f = face(Some("Ctrl+Alt+Shift+I = split"));
+    assert_eq!(f.last_error.take(), None, "the keys file is taken");
+    assert!(f.verb("key-for marker-clips"));
+    assert_eq!(f.note.take().as_deref(), Some("key-for marker-clips: no key"));
+    assert!(!f.help_rows_shown().iter().any(|r| r.1 == help_phrase("marker-clips")), "no marker-clips help row");
+    assert!(f.verb("key-of Ctrl+Alt+Shift+I"));
+    assert_eq!(f.note.take(), Some(format!("key-of Ctrl+Alt+Shift+I: split ({})", help_phrase("split"))));
+
+    let mut f = face(Some("+ = split"));
+    assert_eq!(f.last_error.take(), None, "the keys file is taken");
+    assert!(f.verb("words zoom+"));
+    let note = f.note.take().expect("a words note");
+    assert!(note.contains("zoom+ (=)"), "words names the face's first key: {note}");
+
+    let f = face(Some("F6 = key-for"));
+    assert_ne!(help_phrase("key-for"), "key-for", "a phrase, not the word");
+    assert!(f.help_rows_shown().iter().any(|r| r.0 == "F6" && r.1 == help_phrase("key-for")), "the F6 row reads the phrase");
+    println!("striakeyforhelp: key-for / key-of / words read the face's key table");
+}
