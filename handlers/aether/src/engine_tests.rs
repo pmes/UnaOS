@@ -20695,6 +20695,84 @@ hello!</pre>
         live_loop_frames(&mut a, "-", 3);
         assert_eq!(anim_per_document_keys(&a), 1, "A runs its own one, none of the dropped B's");
     }
+
+    // ---- AETHERMEDIAFLEXCROSSSTRETCH (LEDGER SR1248): a flex-stretched canvas / video / iframe leaves its stretched axis to taffy (named tail block) ----
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): `items` in a 400x200 flex container with `css` (e.g. `flex-direction:column`).
+    fn media_flex_cross_stretch_box(css: &str, items: &str, ids: &[&str]) -> String {
+        img_autowidth_box(&format!("<div style=\"display:flex;width:400px;height:200px;{css}\">{items}</div>"), ids)
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): a column flex container stretches a canvas and a video to its 400 width and they
+    /// take the height from their 2:1 ratio, 400x200; an iframe (no natural ratio) stretches its width and keeps its 150
+    /// height (css-flexbox-1 §9.4 step 11, §9.2 3B; css-sizing-4 §5; armed: 300x150 each, the media pin).
+    #[test]
+    fn media_flex_cross_stretch_column() {
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<canvas id=\"cv\" width=\"300\" height=\"150\"></canvas>", &["cv"]), "cv:400x200");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<video id=\"vd\"></video>", &["vd"]), "vd:400x200");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<iframe id=\"fr\"></iframe>", &["fr"]), "fr:400x150");
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248), AETHER-IMG-FLEX-ROW-STRETCH: a row flex container with a definite 200 height
+    /// stretches an img 6x4 to 300x200 (armed: 6x200, the pinned width), a canvas and a video to 400x200 (armed: 300x150);
+    /// an iframe stretches its height and keeps its 300 width, 300x200 (armed: 300x150).
+    #[test]
+    fn media_flex_cross_stretch_row_definite_height() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(media_flex_cross_stretch_box("", &format!("<img id=\"im\" src=\"{b}\">"), &["im"]), "im:300x200");
+        assert_eq!(media_flex_cross_stretch_box("", "<canvas id=\"cv\"></canvas>", &["cv"]), "cv:400x200");
+        assert_eq!(media_flex_cross_stretch_box("", "<video id=\"vd\"></video>", &["vd"]), "vd:400x200");
+        assert_eq!(media_flex_cross_stretch_box("", "<iframe id=\"fr\"></iframe>", &["fr"]), "fr:300x200");
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): an author size wins: a column video `height=100` is 400x100 (armed: 200x100), a row
+    /// video `width=100` is 100x200 (armed: 100x50); controls unchanged: a column iframe `width=200` 200x150, a column canvas
+    /// `width:100px` 100x50.
+    #[test]
+    fn media_flex_cross_stretch_author_size_wins() {
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<video id=\"vh\" height=\"100\"></video>", &["vh"]), "vh:400x100");
+        assert_eq!(media_flex_cross_stretch_box("", "<video id=\"vw\" width=\"100\"></video>", &["vw"]), "vw:100x200");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<iframe id=\"fw\" width=\"200\"></iframe>", &["fw"]), "fw:200x150");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<canvas id=\"cw\" style=\"width:100px\"></canvas>", &["cw"]), "cw:100x50");
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): CSS `aspect-ratio:1` on a stretched column canvas wins over its 2:1 bitmap, 400x400
+    /// (container with no height; armed: 300x150); a `max-width:200px` clamps the stretched width and the ratio follows, 200x100
+    /// (armed: 300x150).
+    #[test]
+    fn media_flex_cross_stretch_ratio_and_clamp() {
+        assert_eq!(img_autowidth_box("<div style=\"display:flex;flex-direction:column;width:400px\"><canvas id=\"ar\" style=\"aspect-ratio:1\"></canvas></div>", &["ar"]), "ar:400x400");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<canvas id=\"mx\" style=\"max-width:200px\"></canvas>", &["mx"]), "mx:200x100");
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): controls that never stretch, before and after: `align-items:flex-start` (column and
+    /// row), `align-self:center`, an auto cross margin.
+    #[test]
+    fn media_flex_cross_stretch_non_stretch_unchanged() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column;align-items:flex-start", "<canvas id=\"a\"></canvas><iframe id=\"f\"></iframe><video id=\"v\"></video>", &["a", "f", "v"]), "a:300x150;f:300x150;v:300x150");
+        assert_eq!(media_flex_cross_stretch_box("align-items:flex-start", &format!("<img id=\"i\" src=\"{b}\"><canvas id=\"c\"></canvas>"), &["i", "c"]), "i:6x4;c:300x150");
+        assert_eq!(media_flex_cross_stretch_box("flex-direction:column", "<canvas id=\"s\" style=\"align-self:center\"></canvas><canvas id=\"m\" style=\"margin-left:auto\"></canvas>", &["s", "m"]), "s:300x150;m:300x150");
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): a row container with an AUTO height (the equal-height row: the line is as tall as
+    /// the tallest sibling) lays out exactly as before (the predicate answers None there, so the pin is today's): a 6x4 img
+    /// beside a 50px-tall div is 6x50 (width pinned, height stretched to the line), a canvas 300x150, a bare img 6x4 (SR1239's rw).
+    #[test]
+    fn media_flex_cross_stretch_row_auto_height_unchanged() {
+        let b = img_natural_png(6, 4);
+        assert_eq!(
+            img_autowidth_box(&format!("<div style=\"display:flex;width:400px\"><img id=\"i\" src=\"{b}\"><div style=\"width:10px;height:50px\"></div></div><div style=\"display:flex;width:400px\"><canvas id=\"c\"></canvas></div><div style=\"display:flex;width:400px\"><img id=\"r\" src=\"{b}\"></div>"), &["i", "c", "r"]),
+            "i:6x50;c:300x150;r:6x4"
+        );
+    }
+
+    /// AETHERMEDIAFLEXCROSSSTRETCH (SR1248): grid items are measured, not built (owed AETHER-MEDIA-GRID-STRETCH): a canvas in a
+    /// 400px grid keeps its own 300x150, before and after.
+    #[test]
+    fn media_flex_cross_stretch_grid_unchanged() {
+        assert_eq!(img_autowidth_box("<div style=\"display:grid;width:400px\"><canvas id=\"g\"></canvas></div>", &["g"]), "g:300x150");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
