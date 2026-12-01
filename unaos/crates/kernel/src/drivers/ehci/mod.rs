@@ -18913,8 +18913,8 @@ fn tpdrag_selftest() {
             None => decoded = false,
         }
     }
-    // frame 1: finger 1 moves -60 raw x -> tp_scale(-60) = -15, y 0; frame 2: -30/-30 -> -5/-5 y is negated: finger 1 y 500->470 => pointer y +30.
-    let want = [(0u8, 0u8, 0i32, 0i32), (1, 1, tp_scale(-60), 0), (1, 1, tp_scale(-30), tp_scale(30)), (1, 0, tp_scale(30), 0)];
+    // Raw steps: frame 0 is the 1->2 contact step (no motion, remainder zeroed); frame 1 finger 1 -60 x; frame 2 -30 x, +30 y (y is negated: finger 1 y 500->470); frame 3 finger 0 +30 x. TPDRAG (SR9860): the deltas go through the SAME `finemotion::step2` `mt_step` runs, with ONE carried remainder (a mover change keeps it), never a second copy of the scaling.
+    let want: [(u8, u8, i32, i32); 4] = { let raw = [(0u8, 0u8, 0i32, 0i32), (1, 1, -60, 0), (1, 1, -30, 30), (1, 0, 30, 0)]; let mut r = (0, 0); core::array::from_fn(|k| { let (b, m, x, y) = raw[k]; let (o, _) = finemotion::step2((x, y), &mut r); (b, m, o.0, o.1) }) };
     let ok = decoded && out == want;
     serial_println!(
         ":: TPDRAG: decoded={} mover_seq={}{}{}{} buttons={}{}{}{} d1={}/{} d3={}/{} -> {} ::",

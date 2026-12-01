@@ -1,0 +1,13 @@
+g3:436: :: EHCI-HID: TPSCALE self-test: curve=8/3@24 raw=128,88,-60,7,-7 -> px=37,24,-15,0,0 knee=3,3,4,-4,5 (clamp-step=320px/frame, toward-zero) -> PASS ::
+g3:437: :: TPDRAG: decoded=true mover_seq=0110 buttons=0111 d1=-21/0 d3=6/0 -> FAIL ::
+g3:1070: [vfs] root-pass HOLD probe=witness-fixture at=5967ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+g3:1450: :: ATTRSURF: set=0 get=0 list=0 query=0 denied=0 reason=no-unafs-volume -> SKIP ::
+g3:1451: :: VOLUMES: shown=- efi=- -> SKIP reason=fat-root (homes live on the FAT by design) :: pure=true ::
+g3:1452: :: TESTF: staged=0/24 missing=all -> FAIL :: reason=no-dir (looked in /system/test-f, /boot/system/test-f; the builder stages it from builder/testf.list) ::
+g3:1453: :: ROOTDISK: root=fat lib=- apps_alias=- user_dir_at_root=- -> SKIP :: reason=fat-root (no UnaFS volume is /) ::
+g3:1454: :: BOOTFAT: write_as_root=- unlock_path=- -> SKIP :: reason=fat-root (no UnaFS root: the FAT is /) ::
+g3:1455: :: BOOTFATSEAM: direct_writers=- users=- holocron=- lfn=- fat_unlock=- -> SKIP :: reason=fat-root (no UnaFS root: the FAT is /) ::
+g3:1456: :: UNPLUG: detached=0 enodev=0 panics=0 windows_marked=0 replug=- eject=- -> SKIP :: reason=no-removable-fat-volume (UNAOS_USB2=sf) ::
+g3:1681: [vfs] root = boot volume serial=0x8aa61e1c source=global match=/KERNEL.ELF sha=6dd74a67 unafs=unbuilt matches=1 home=- files=1 aliased=usb->global window_off=0x3c063600 window_len=4096 file_off=0x1f8600 candidates=50 disks=global=present usb=present sdhc=present tegra-sd=unbuilt ::
+g3:1687: [vfs] apps mount /apps = fat boot volume source=global rooted=APPS ::
+g3:1785: [vfs] root-pass BOUND source=global match=/KERNEL.ELF at=9701ms source_seen_at=5968ms wait_ms=3733ms pass=67 held=witness-fixture :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
