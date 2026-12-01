@@ -2146,14 +2146,7 @@ pub(crate) fn box_used(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
     if !layout_core::is_block_level(tree, tid) {
         return false;
     }
-    let mut a = Some(tid);
-    while let Some(n) = a {
-        if tree.taffy.style(n).map_or(true, |s| s.display == Display::None) {
-            return false;
-        }
-        a = tree.taffy.parent(n);
-    }
-    true
+    !in_display_none(tree, tid) // AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): the ancestor walk is its own fn (tail), unchanged
 }
 
 /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): cssom-1 §9: padding-* is a resolved-value-is-used-value property, so
@@ -2206,4 +2199,20 @@ fn inset_used(tree: &LayoutTree, tid: taffy::NodeId, i: usize, ins: &dyn Fn(usiz
         }
         _ => None,
     }
+}
+
+// ---- AETHERANIMATIONDISPLAYNONESUBTREE (LEDGER SR1230): box_used's display: none ancestor walk as its own fn (named tail block) ----
+
+/// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): `tid` or a taffy ancestor of it is `display: none` (a box without a style
+/// counts as none) — [`box_used`]'s walk, split out unchanged so an inline box can ask it (`anim::sync`'s hidden-subtree
+/// rule); `display: contents` leaves the taffy display at its default and does not hide.
+pub(crate) fn in_display_none(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
+    let mut a = Some(tid);
+    while let Some(n) = a {
+        if tree.taffy.style(n).map_or(true, |s| s.display == Display::None) {
+            return true;
+        }
+        a = tree.taffy.parent(n);
+    }
+    false
 }

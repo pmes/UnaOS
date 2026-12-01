@@ -130,6 +130,7 @@ pub(crate) fn sync(tree: &mut LayoutTree, styles: &HashMap<NodeId, Rc<SpecifiedS
     if any_rules {
         TIMELINE.with(|t| {
             let mut t = t.borrow_mut();
+            let hidden = display_none_subtree(tree, styles); // AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): the animated elements under a display: none ancestor
             for (id, st) in styles {
                 if let Some(old) = prev.get(id) {
                     let specs = st.transition.resolve();
@@ -150,7 +151,7 @@ pub(crate) fn sync(tree: &mut LayoutTree, styles: &HashMap<NodeId, Rc<SpecifiedS
                         }
                     }
                 }
-                let anims = if st.display == Some(taffy::Display::None) { Vec::new() } else { st.animation.resolve() }; // AETHERCSSANIMATIONRESTART (SR1221): its own display: none ends its animations
+                let anims = if st.display == Some(taffy::Display::None) || hidden.contains(id) { Vec::new() } else { st.animation.resolve() }; // AETHERCSSANIMATIONRESTART (SR1221): its own display: none ends its animations; AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): so does an ancestor's
                 KEYFRAMES.with(|k| {
                     let k = k.borrow();
                     t.set_animations(id, &anims, &|n| k.get(n).cloned(), now);
@@ -253,4 +254,21 @@ pub(crate) fn frame(tree: &mut LayoutTree) -> Frame {
 /// dispatches them as TransitionEvent / AnimationEvent ([`take_timed_events`]).
 pub(crate) fn take_events() -> Vec<AnimEvent<NodeId>> {
     Vec::new()
+}
+
+// ---- AETHERANIMATIONDISPLAYNONESUBTREE (LEDGER SR1230): the animated elements a display: none ancestor keeps unrendered (named tail block) ----
+
+/// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): css-animations-1 §3, an element not being rendered has no running CSS
+/// animations: the elements declaring `animation-name` whose box is in a `display: none` subtree, through
+/// [`super::in_display_none`] (`box_used`'s ancestor walk; `display: contents` does not hide). Asked only for elements
+/// with an animation name: one pass over the boxes plus a walk per animated element.
+fn display_none_subtree(tree: &LayoutTree, styles: &HashMap<NodeId, Rc<SpecifiedStyle>>) -> HashSet<NodeId> {
+    let mut out = HashSet::new();
+    for (&tid, n) in &tree.node_map {
+        let id = n.id();
+        if n.is_element() && !out.contains(&id) && styles.get(&id).is_some_and(|s| s.animation.name.is_some()) && super::in_display_none(tree, tid) {
+            out.insert(id);
+        }
+    }
+    out
 }
