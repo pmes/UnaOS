@@ -9321,3 +9321,29 @@ fn striapointnavopacity_ticks_are_key_at() {
     assert_eq!(st.playhead, 15, "pan next skips the opacity point at 10");
     assert_eq!((st.undo_depth(), &st.timeline), (0, &both), "view-only");
 }
+
+// ---- STRIACLIPLABELPALETTE (LEDGER SR9890): the label palette IS the marker palette, one table (named tail block) ----
+
+/// The label names and pixels are SR984's marker table by another name: same names, same order, same pixels; a red
+/// label stripe paints the red marker's pixel; the one literal refusal text names every colour of the table in order.
+#[test]
+fn striacliplabelpalette_one_table() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::view::{self, Layout, Order};
+    use timeline_core::{CLIP_LABELS, MARKER_COLOURS};
+    assert_eq!(CLIP_LABELS, MARKER_COLOURS, "one names table");
+    assert_eq!(view::CLIP_LABEL_RGBA, view::MARKER_RGBA, "one pixels table");
+    let (w, h) = (320u32, 160u32);
+    let (plain, _, _) = base();
+    let red = plain.set_label(&[(0, 0)], 2).unwrap();
+    let st = EditorState::new(red.clone());
+    let px = view::paint(&st, w, h, Order::Rgba, None, None);
+    let l = Layout::of(w, h, &st);
+    let (x, y) = (l.x_of(5), l.row_y(0) + 3);
+    let i = (y as usize * w as usize + x as usize) * 4;
+    assert_eq!([px[i], px[i + 1], px[i + 2], px[i + 3]], view::marker_rgba(1), "label red paints marker red");
+    let text = EditError::Label.to_string();
+    assert!(text.contains(&MARKER_COLOURS.join(", ")), "the refusal names the table in order: {text}");
+    assert!(text.contains(&format!("0..={}", CLIP_LABELS.len())), "the refusal's digit bound is the table's length: {text}");
+    println!("striacliplabelpalette: {} colours, one table", MARKER_COLOURS.len());
+}
