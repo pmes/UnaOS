@@ -1022,7 +1022,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
         loader.push(Load::Sheet(i, l.url.clone()));
     }
     for css in inline_style_blocks(&html) {
-        for u in crate::fonts::webfont::font_urls(&css, &base) {
+        for u in crate::fonts::webfont::prefetch_font_urls(&css, &base) { // AETHERFONTFACELAZYLOAD (SR1253): range-less or Latin-covering faces only
             if let Some(u) = policy.subresource(&u, "font") {
                 loader.push(Load::Font(u));
             }
@@ -1069,7 +1069,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
                     }
                 }
                 // What the sheet references joins the queue now: its fonts, its images.
-                for u in crate::fonts::webfont::font_urls(&css, &sheet_url) {
+                for u in crate::fonts::webfont::prefetch_font_urls(&css, &sheet_url) { // AETHERFONTFACELAZYLOAD (SR1253): range-less or Latin-covering faces only
                     if let Some(u) = policy.subresource(&u, "font") {
                         loader.push(Load::Font(u));
                     }
