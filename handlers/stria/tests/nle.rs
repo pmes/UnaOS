@@ -28769,6 +28769,7 @@ fn striamarkerpick_refusals() {
     assert_eq!(f.note.take().as_deref(), Some("marker-info: M2 at 20, 2 of 3"));
     assert_eq!(f.state.undo_depth(), 0);
     println!("striamarkerpick: refusals worded, the playhead kept");
+}
 // ---- STRIASELECTKIND (LEDGER SR9505): the `select-video` / `select-audio` words' note (named tail block) ----
 /// The note and what the word leaves alone (no undo step, not dirty, the timeline and playhead).
 fn striaselectkind_note(face: &mut Face, v: &str) -> Option<String> {
@@ -29565,4 +29566,398 @@ fn striastillclicksnapedge_face_still_edge_at_zoom_four() {
     assert_eq!((&face.state.timeline, face.state.undo_depth(), face.last_error.as_deref()), (&tl, 0, None), "still edge press");
     assert_eq!(face.state.transition, Some((0, 0)));
     println!("striastillclicksnapedge face: zoom 4, playhead 15 -> a still press on the dissolve's right edge changes nothing");
+}
+
+// ---- STRIATITLEINKFIELD (LEDGER SR9976): the Ink Field button restyles the selected title's ink through the entry line (named tail block) ----
+
+/// synth_fixture: `title Hello` at 12 (selected). `title-ink-edit` opens `title-style ink=FFFFFF `; seven BackSpaces (the
+/// trailing space and the six digits), typing `FF0000` and Return make T1's ink FF0000 with its size and alignment kept, in
+/// one undo step; reopened it holds `ink=FF0000` and refired unchanged is no step; one undo restores FFFFFF; a bad hex is the
+/// existing style refusal with no step.
+#[test]
+fn striatitleinkfield_ink_through_the_entry() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::TitleStyle;
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    let style = |f: &Face| f.state.timeline.source_by_reel("T1").map(|s| s.title_style);
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT));
+    let d = face.state.undo_depth();
+    assert!(face.verb("title-ink-edit"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.entry(), face.state.undo_depth()), (Some("title-style ink=FFFFFF "), d), "the press commits nothing");
+    for _ in 0..7 {
+        assert!(face.on(&SMessage::BrowserKey("BackSpace".into())));
+    }
+    assert!(face.on(&SMessage::BrowserText("FF0000".into())));
+    assert_eq!(face.entry(), Some("title-style ink=FF0000"));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let red = TitleStyle { ink: [0xFF, 0x00, 0x00], ..TitleStyle::DEFAULT };
+    assert_eq!((face.entry(), style(&face), face.state.undo_depth()), (None, Some(red), d + 1), "size and align kept, one step");
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.entry(), Some("title-style ink=FF0000 "));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(red), d + 1), "an unchanged ink, no step");
+    assert!(face.verb("title-style ink=GG0000"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("title-style ink=GG0000: no such title style")));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(red), d + 1), "a bad hex, no step");
+    assert!(face.state.undo());
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT), "one undo restores the old ink");
+    println!("striatitleinkfield: title-ink-edit -> FF0000 -> Return = ink FF0000, one undo step; unchanged no step; GG0000 refused");
+}
+
+/// Nothing selected, and a media clip selected (V1 clip 0): `title-ink-edit` is the one refusal on the message row; the
+/// entry stays closed and nothing commits.
+#[test]
+fn striatitleinkfield_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, TITLE_INK_EDIT_REFUSAL, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+    assert_eq!(face.entry(), None);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+    assert_eq!((face.entry(), &face.state.timeline, face.state.undo_depth()), (None, &tl, 0));
+    println!("striatitleinkfield: no selection / a media clip -> {TITLE_INK_EDIT_REFUSAL}");
+}
+
+// ---- STRIATITLESIZEFIELD (LEDGER SR9940): the Size Field button restyles the selected title's size and alignment through the entry line (named tail block) ----
+
+/// synth_fixture: `title Hello` at 12 (selected). `title-size-edit` opens `title-style size=10 align=centre `; 21 BackSpaces
+/// (the trailing space and both pairs), typing `size=20 align=left` and Return make T1 size 20, left, its ink kept, in one
+/// undo step; reopened it holds `size=20 align=left` and refired unchanged is no step; a size off the range is the existing
+/// style refusal with no step; one undo restores the default.
+#[test]
+fn striatitlesizefield_size_through_the_entry() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    use timeline_core::{TitleAlign, TitleStyle};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    let style = |f: &Face| f.state.timeline.source_by_reel("T1").map(|s| s.title_style);
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT));
+    let d = face.state.undo_depth();
+    assert!(face.verb("title-size-edit"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!((face.entry(), face.state.undo_depth()), (Some("title-style size=10 align=centre "), d), "the press commits nothing");
+    for _ in 0..21 {
+        assert!(face.on(&SMessage::BrowserKey("BackSpace".into())));
+    }
+    assert_eq!(face.entry(), Some("title-style "));
+    assert!(face.on(&SMessage::BrowserText("size=20 align=left".into())));
+    assert_eq!(face.entry(), Some("title-style size=20 align=left"));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    let big = TitleStyle { size: 20, align: TitleAlign::Left, ..TitleStyle::DEFAULT };
+    assert_eq!((face.entry(), style(&face), face.state.undo_depth()), (None, Some(big), d + 1), "ink kept, one step");
+    assert!(face.verb("title-size-edit"));
+    assert_eq!(face.entry(), Some("title-style size=20 align=left "));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(big), d + 1), "an unchanged style, no step");
+    assert!(face.verb("title-style size=60"));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("title-style size=60: no such title style")));
+    assert_eq!((style(&face), face.state.undo_depth()), (Some(big), d + 1), "a size off the range, no step");
+    assert!(face.state.undo());
+    assert_eq!(style(&face), Some(TitleStyle::DEFAULT), "one undo restores the old size and alignment");
+    println!("striatitlesizefield: title-size-edit -> size=20 align=left -> Return = 20 left, one undo step; unchanged no step; size=60 refused");
+}
+
+/// Nothing selected, and a media clip selected (V1 clip 0): `title-size-edit` is its own refusal on the message row and
+/// `title-ink-edit` keeps its own; the entry stays closed and nothing commits.
+#[test]
+fn striatitlesizefield_refusals() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, TITLE_INK_EDIT_REFUSAL, TITLE_SIZE_EDIT_REFUSAL, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("title-size-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_SIZE_EDIT_REFUSAL));
+    assert_eq!(face.entry(), None);
+    face.state.select(0, 0).unwrap();
+    assert!(face.verb("title-size-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_SIZE_EDIT_REFUSAL));
+    assert!(face.verb("title-ink-edit"));
+    assert_eq!(face.last_error.take().as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+    assert_eq!((face.entry(), &face.state.timeline, face.state.undo_depth()), (None, &tl, 0));
+    println!("striatitlesizefield: no selection / a media clip -> {TITLE_SIZE_EDIT_REFUSAL}");
+}
+
+// ---- STRIATITLEINKFIELDNOTE (LEDGER SR10000): a typed title-style writes the title style note (named tail block) ----
+
+/// synth_fixture: `title Hello` at 12 (selected). A typed `title-style size=20 align=left` is one undo step and writes the
+/// note `title style: 20 left FFFFFF` the message row reads; refired unchanged it writes the same note with no step; a bad
+/// hex sent as an input is the style refusal with no note; bare `title-style` notes the default style.
+#[test]
+fn striatitleinkfieldnote_typed_word_notes() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    assert_eq!(face.note, None);
+    let d = face.state.undo_depth();
+    assert!(face.verb("title-style size=20 align=left"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.state.undo_depth(), d + 1, "one undo step");
+    assert_eq!(face.note.as_deref(), Some("title style: 20 left FFFFFF"));
+    assert_eq!(face.message_text().as_deref(), Some("title style: 20 left FFFFFF"), "the message row reads the note");
+    face.note = None;
+    assert!(face.verb("title-style size=20 align=left"));
+    assert_eq!(face.state.undo_depth(), d + 1, "an unchanged style, no step");
+    assert_eq!(face.note.as_deref(), Some("title style: 20 left FFFFFF"), "an unchanged style still notes");
+    assert!(face.on(&SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "title-style ink=GG0000".into() }));
+    assert!(face.last_error.take().is_some_and(|e| e.starts_with("title-style ink=GG0000: no such title style")));
+    assert_eq!((face.note.as_deref(), face.state.undo_depth()), (None, d + 1), "a refusal, no note, no step");
+    assert!(face.verb("title-style"));
+    assert_eq!(face.note.as_deref(), Some("title style: 10 centre FFFFFF"), "bare resets and notes the default");
+    println!("striatitleinkfieldnote: typed title-style -> title style: 20 left FFFFFF; unchanged notes, no step; refusal no note");
+}
+
+/// The Size Field's Return fires the typed word, so it writes the note too; a media clip selected is the refusal, no note.
+#[test]
+fn striatitleinkfieldnote_entry_return_notes() {
+    use bandy::SMessage;
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("title Hello"));
+    assert!(face.verb("title-size-edit"));
+    for _ in 0..21 {
+        assert!(face.on(&SMessage::BrowserKey("BackSpace".into())));
+    }
+    assert!(face.on(&SMessage::BrowserText("size=25 align=right".into())));
+    assert!(face.on(&SMessage::BrowserKey("Return".into())));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note.as_deref(), Some("title style: 25 right FFFFFF"));
+    face.state.select(0, 0).unwrap();
+    assert!(face.on(&SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "title-style size=20".into() }));
+    assert_eq!(face.last_error.take().as_deref(), Some("title-style size=20: no such source"));
+    assert_eq!(face.note, None, "a refusal writes no note");
+    println!("striatitleinkfieldnote: Size Field Return -> title style: 25 right FFFFFF; a media clip refused, no note");
+}
+
+// ---- STRIASEQFACEDIALOG (LEDGER SR9961): the Seq File button opens the entry line on a seq import (named tail block) ----
+// `seq-edit` opens SR9097's entry line holding `seq <first free SEQn> <the document's folder>/`; Return fires SR9122's
+// unchanged `seq` word in ONE commit. Written, not run here.
+
+/// A document beside the three-file pattern: the press opens `seq SEQ1 <folder>/frame_%04d.png` (the folder's one run
+/// offered, STRIASEQFACEDIALOGSCAN SR10014) with nothing committed; Return imports the offer: reel SEQ1 (3 ticks) in one
+/// undo step, the entry line closed.
+#[test]
+fn striaseqfacedialog_folder_then_return_imports() {
+    use bandy::SMessage;
+    let (face, _, pat) = striaseqimport_face("seqfacedialog-folder");
+    let folder = pat.strip_suffix("frame_%04d.png").expect("the fixture's pattern").to_string();
+    let path = std::path::Path::new(&folder).join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.last_error, None);
+    let opened = format!("seq SEQ1 {folder}frame_%04d.png"); // STRIASEQFACEDIALOGSCAN (SR10014): the folder's run offered
+    assert!(opened.ends_with("/frame_%04d.png"), "{opened}"); // STRIASEQFACEDIALOGSCAN (SR10014): the offer after the folder
+    assert_eq!(face.entry(), Some(opened.as_str()));
+    assert_eq!(face.state.undo_depth(), 0, "the press commits nothing");
+    face.on(&SMessage::BrowserKey("Return".into()));
+    assert_eq!(face.entry(), None);
+    assert_eq!(face.last_error, None);
+    let s = face.state.timeline.source_by_reel("SEQ1").expect("the new reel");
+    assert_eq!(s.duration, 3, "3 files, one per tick");
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    assert!(face.dirty());
+    println!("striaseqfacedialog: \"{opened}\" + Return -> reel SEQ1 3 ticks, one commit");
+}
+
+/// A reel SEQ1 already held: the press opens `seq SEQ2 ` (no document, no folder); Escape closes it with no commit.
+#[test]
+fn striaseqfacedialog_taken_reel_and_escape() {
+    use bandy::SMessage;
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    tl.add_source("SEQ1", 10);
+    let mut face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some("seq SEQ2 "));
+    face.on(&SMessage::BrowserKey("Escape".into()));
+    assert_eq!(face.entry(), None);
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(!face.dirty());
+    println!("striaseqfacedialog: SEQ1 taken -> \"seq SEQ2 \"; Escape -> closed, no commit");
+}
+// ---- STRIASEQFACEDIALOGSCAN (LEDGER SR10014): the Seq File press offers the folder's numbered runs (named tail block) ----
+// With a document folder the press offers the folder's first numbered run as the pattern (timeline_core `seq::dir_runs`,
+// byte order of stem then suffix), a press again the next, wrapping; no run keeps SR9961's line. Written, not run here.
+
+/// The three-frame run plus two files `take_1.png` / `take_2.png` beside it: the press offers `frame_%04d.png`, a press
+/// again `take_%d.png`, a third wraps; nothing is committed by any press; Return imports the offered frame run.
+#[test]
+fn striaseqfacedialogscan_offer_cycles_then_imports() {
+    use bandy::SMessage;
+    let (face, _, pat) = striaseqimport_face("seqfacedialogscan-cycle");
+    let folder = pat.strip_suffix("frame_%04d.png").expect("the fixture's pattern").to_string();
+    let dir = std::path::Path::new(&folder);
+    std::fs::write(dir.join("take_1.png"), b"").unwrap();
+    std::fs::write(dir.join("take_2.png"), b"").unwrap();
+    let path = dir.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    let frames = format!("seq SEQ1 {folder}frame_%04d.png");
+    let takes = format!("seq SEQ1 {folder}take_%d.png");
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some(frames.as_str()), "the first run in byte order");
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some(takes.as_str()), "a press again offers the next run");
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry(), Some(frames.as_str()), "and wraps");
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.undo_depth(), 0, "no press commits");
+    assert!(!face.dirty());
+    face.on(&SMessage::BrowserKey("Return".into()));
+    assert_eq!(face.entry(), None);
+    assert_eq!(face.last_error, None);
+    let s = face.state.timeline.source_by_reel("SEQ1").expect("the new reel");
+    assert_eq!(s.duration, 3, "3 files, one per tick");
+    assert_eq!(face.state.undo_depth(), 1, "one commit");
+    println!("striaseqfacedialogscan: frame_%04d.png -> take_%d.png -> frame_%04d.png; Return -> reel SEQ1 3 ticks, one commit");
+}
+
+/// A document folder holding no numbered run (only the document): the press opens SR9961's `seq SEQ1 <folder>/`.
+#[test]
+fn striaseqfacedialogscan_no_run_keeps_folder() {
+    let d = common::fresh_dir("striaseqfacedialogscan", "norun");
+    let path = d.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-edit"));
+    let opened = format!("seq SEQ1 {}/", d.display());
+    assert_eq!(face.entry(), Some(opened.as_str()));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striaseqfacedialogscan: no run -> \"{opened}\"");
+}
+// ---- STRIASEQFACEDIALOGSCANCOUNT (LEDGER SR10032): the offered run's count on the entry hint (named tail block) ----
+// While the entry holds the line the Seq File press offered, the dim entry hint names the run's place, both counts and the
+// press-again cycle; a typed char, or no run, leaves SR9193's hint (None for a seq line). Written, not run here.
+
+/// SR10014's two-run fixture (frame_0007..9.png, take_1.png / take_2.png): the hint follows the cycle and wraps; a typed
+/// char drops it; nothing is committed.
+#[test]
+fn striaseqfacedialogscancount_hint_cycles() {
+    use bandy::SMessage;
+    let (face, _, pat) = striaseqimport_face("seqfacedialogscancount-cycle");
+    let folder = pat.strip_suffix("frame_%04d.png").expect("the fixture's pattern").to_string();
+    let dir = std::path::Path::new(&folder);
+    std::fs::write(dir.join("take_1.png"), b"").unwrap();
+    std::fs::write(dir.join("take_2.png"), b"").unwrap();
+    let path = dir.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry_hint().as_deref(), Some("run 1 of 2 runs, 3 files; Seq File again: the next"));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry_hint().as_deref(), Some("run 2 of 2 runs, 2 files; Seq File again: the next"));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry_hint().as_deref(), Some("run 1 of 2 runs, 3 files; Seq File again: the next"), "wraps");
+    face.on(&SMessage::BrowserText("x".into()));
+    assert_eq!(face.entry_hint(), None, "the line is no longer the offer");
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.state.undo_depth(), 0, "no press commits");
+    assert!(!face.dirty());
+    println!("striaseqfacedialogscancount: run 1 of 2 (3 files) -> run 2 of 2 (2 files) -> run 1 of 2; typed x -> no hint");
+}
+
+/// No run in the document folder, or no document: the press opens SR9961's line and the hint stays None.
+#[test]
+fn striaseqfacedialogscancount_no_run_no_hint() {
+    let d = common::fresh_dir("striaseqfacedialogscancount", "norun");
+    let path = d.join("seq.edl");
+    let mut tl = Timeline::new(25);
+    tl.add_track(Kind::Video);
+    std::fs::write(&path, edl::write(&tl, "seq").unwrap()).unwrap();
+    let face = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    let mut face = face.with_doc(Some(path.as_path()));
+    assert!(face.verb("seq-edit"));
+    assert_eq!(face.entry_hint(), None, "no run, no note");
+    let mut bare = Face::new(EditorState::new(tl.clone()), Sources::new(&tl), (320, 160), PixelOrder::Rgba, false);
+    assert!(bare.verb("seq-edit"));
+    assert_eq!(bare.entry(), Some("seq SEQ1 "));
+    assert_eq!(bare.entry_hint(), None, "no document, no note");
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    println!("striaseqfacedialogscancount: no run / no document -> no hint");
+}
+
+// ---- STRIAGRADESLIDER (LEDGER SR9986): the armed grade slider (named tail block) ----
+
+/// `grade-slider` sits before `help`; bare it cycles off -> bright -> contrast -> sat -> off, a name sets it, a wrong
+/// form is refused by the one usage line; none of it commits, dirties or moves the playhead.
+#[test]
+fn striagradeslider_word_cycles_and_refuses() {
+    let at = VERBS.iter().position(|x| *x == "grade-slider").expect("a VERBS word");
+    let help_at = VERBS.iter().position(|x| *x == "help").expect("help");
+    assert!(at < help_at && VERBS.last() == Some(&"help"), "grade-slider before help, help last");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    for want in ["bright", "contrast", "sat", "off", "bright"] {
+        assert!(face.verb("grade-slider"));
+        assert_eq!((face.last_error.clone(), face.note.clone()), (None, Some(format!("grade-slider: {want}"))));
+    }
+    assert!(face.verb("grade-slider sat"));
+    assert_eq!(face.note.as_deref(), Some("grade-slider: sat"));
+    assert!(face.verb("grade-slider off"));
+    assert_eq!(face.note.as_deref(), Some("grade-slider: off"));
+    for bad in ["grade-slider hue", "grade-slider bright sat"] {
+        assert!(face.verb(bad), "{bad}");
+        assert_eq!(face.last_error.take().as_deref(), Some(stria::nle_face::GRADE_SLIDER_USAGE), "{bad}");
+    }
+    assert!(!face.verb("grade-sliders"), "only the word itself");
+    assert_eq!((&face.state.timeline, face.state.undo_depth(), face.state.playhead), (&tl, 0, 0));
+    assert!(!face.dirty(), "a view word");
+    println!("striagradeslider: bright -> contrast -> sat -> off cycle, usage refusals, no commit");
+}
+
+/// Armed on bright, a press on the selected V1 clip's body and a half-swing right read `grade-slider: bright 500 ..`
+/// while held and commit ONE undo step on release; with the slider off the same press begins a move as before.
+#[test]
+fn striagradeslider_armed_drag_commits_once() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 0).unwrap();
+    let l = face.layout();
+    let (x0, x1) = (l.x_of(0), l.x_of(10));
+    let (x, y) = (((x0 + x1) / 2) as f64, l.row_y(0) as f64 + 20.0);
+    let half = timeline_core::view::pan_half(x0, x1) as f64;
+    let button = |down: bool, x: f64| bandy::SMessage::BrowserButton { down, x, y, mods: 0, surface: 0 };
+    face.on(&button(true, x));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(stria::nle_face::DragKind::Move), "off: the body press moves");
+    face.on(&button(false, x));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
+    assert!(face.verb("grade-slider bright"));
+    face.on(&button(true, x));
+    assert!(face.dragging().is_none(), "armed: no timeline drag");
+    assert!(face.on(&bandy::SMessage::BrowserMouseMove(x + half / 2.0, y, 0)));
+    assert_eq!(face.note.as_deref(), Some("grade-slider: bright 500 contrast 0 sat 0 .."));
+    assert_eq!(face.state.undo_depth(), 0, "nothing committed while held");
+    face.on(&button(false, x + half / 2.0));
+    assert_eq!((face.state.timeline.tracks[0].clips[0].grade.brightness, face.state.undo_depth()), (500, 1));
+    assert_eq!((face.last_error.clone(), face.note.as_deref()), (None, Some("grade-slider: bright 500 contrast 0 sat 0")));
+    assert_eq!(face.state.timeline.tracks[0].clips[0].at, 0, "the clip did not move");
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl);
+    println!("striagradeslider: off -> move; armed half swing -> bright 500, one undo step");
 }

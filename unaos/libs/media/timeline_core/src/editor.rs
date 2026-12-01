@@ -2084,7 +2084,7 @@ impl EditorState {
         Ok(())
     }
     /// A step word's grade `g` (the primary's stepped): one clip through `set_grade`, a set through [`grade_shift`].
-    fn grade_step_to(&mut self, g: crate::Grade) -> Result<(), EditError> {
+    pub(crate) fn grade_step_to(&mut self, g: crate::Grade) -> Result<(), EditError> { // STRIAGRADESLIDER (SR9986): view.rs `GradeDrag::finish` commits through it too
         if self.set.len() <= 1 {
             return self.set_grade(g);
         }

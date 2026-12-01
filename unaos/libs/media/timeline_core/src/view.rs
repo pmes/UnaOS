@@ -11362,3 +11362,144 @@ mod striasnapmagnetaudio_tests {
         assert_eq!((d.delta, d.guide), (35, None), "no onsets: nothing in reach");
     }
 }
+// ---- STRIAGRADESLIDER (LEDGER SR9986): the armed grade slider drag (named tail block) ----
+// NLE-GRADE-SLIDER: a host face that has armed its grade slider on one grade value (`ch`: 0 brightness, 1 contrast,
+// 2 saturation) begins a [`GradeDrag`] on a press on the SELECTED VIDEO clip's body strictly between its trim handles.
+// The pointer's x travel from the press, over SR994's [`pan_half`] px per full swing (1000 in 1/1000), steps that value
+// from the clip's grade at the press, clamped to `crate::GRADE_MIN..=crate::GRADE_MAX` (a slider has no "past"; the
+// step words refuse instead); the release commits ONCE through SR992's `EditorState::grade_step_to` (one clip: SR869's
+// `set_grade`; a set of more than one: every video member moved by the primary's delta). It is a struct beside [`Drag`]
+// (as SR9033's [`XformDrag`]), never a [`DragKind`]: a face that never arms it presses exactly as before. The kernel
+// Player never builds one (it has no arming word).
+
+/// STRIAGRADESLIDER (SR9986): one grade slider drag on the selected video clip's body (begun by a press, committed ONCE).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GradeDrag {
+    pub track: usize,
+    pub idx: usize,
+    /// The grade value the drag sets: 0 brightness, 1 contrast, 2 saturation.
+    pub ch: u8,
+    /// The press's x and the pointer's x now (surface pixels).
+    pub origin_x: f64,
+    pub at_x: f64,
+    /// The full swing's travel (px; at least 1): [`pan_half`] of the body at the press.
+    pub half: i64,
+    /// The clip's grade at the press.
+    pub g0: crate::Grade,
+}
+
+impl GradeDrag {
+    /// A press at `(x, y)` on layout `l` with the slider armed on `ch`: a grade drag when the primary is a VIDEO clip, `y`
+    /// is in its row and `x` strictly between its trim handles; else `None`.
+    pub fn begin(st: &EditorState, l: Layout, x: f64, y: f64, ch: u8) -> Option<GradeDrag> {
+        let (track, idx) = st.selection?;
+        let c = st.selected()?;
+        if ch > 2 || st.timeline.tracks.get(track)?.kind != Kind::Video {
+            return None;
+        }
+        let y0 = l.row_y(track) as f64;
+        let (x0, x1) = (l.x_of(c.at), l.x_of(c.end()));
+        let hw = HANDLE_W as f64;
+        if y < y0 || y >= y0 + l.row_h as f64 || x < x0 as f64 + hw || x >= x1 as f64 - hw {
+            return None;
+        }
+        Some(GradeDrag { track, idx, ch, origin_x: x, at_x: x, half: pan_half(x0, x1).max(1), g0: c.grade })
+    }
+    /// The pointer moved to `x`.
+    pub fn update(&mut self, x: f64) {
+        self.at_x = x;
+    }
+    /// Whether the pointer's travel changed the value.
+    pub fn moved(&self) -> bool {
+        self.grade() != self.g0
+    }
+    /// The grade the pointer reaches: the press's grade with `ch` stepped by the travel (rounded, clamped).
+    pub fn grade(&self) -> crate::Grade {
+        let v = (self.at_x - self.origin_x) * 1000.0 / self.half as f64;
+        let steps = if v >= 0.0 { (v + 0.5) as i64 } else { (v - 0.5) as i64 };
+        let mut g = self.g0;
+        let f = match self.ch {
+            0 => &mut g.brightness,
+            1 => &mut g.contrast,
+            _ => &mut g.saturation,
+        };
+        *f = (*f as i64 + steps).clamp(crate::GRADE_MIN as i64, crate::GRADE_MAX as i64) as i16;
+        g
+    }
+    /// The ONE commit: nothing when the value did not move; the selection moved away `EditError::NoClip`; else the reached
+    /// grade through `EditorState::grade_step_to` (one undo step).
+    pub fn finish(&self, st: &mut EditorState) -> Result<(), crate::EditError> {
+        if !self.moved() {
+            return Ok(());
+        }
+        if st.selection != Some((self.track, self.idx)) {
+            return Err(crate::EditError::NoClip);
+        }
+        st.grade_step_to(self.grade())
+    }
+    /// The state the face paints while the drag is live: a scratch state (no undo stacks) with the clip at the reached
+    /// grade (the primary only).
+    pub fn shown(&self, st: &EditorState) -> Option<EditorState> {
+        let mut s = EditorState::new(st.timeline.set_grade(self.track, self.idx, self.grade()).ok()?);
+        s.selection = st.selection;
+        s.set = st.set.clone();
+        s.playhead = st.playhead;
+        s.zoom = st.zoom;
+        Some(s)
+    }
+}
+
+#[cfg(test)]
+mod striagradeslider_tests {
+    use super::*;
+    use crate::{Clip, Grade, Kind, Timeline};
+
+    fn video_state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 200);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = vec![Clip::new(a, 0, 100, 0)];
+        tl.tracks[1].clips = vec![Clip::new(a, 0, 100, 0)];
+        EditorState::new(tl)
+    }
+
+    /// Armed on brightness: a press mid-body, a half-swing to the right reaches 500; the release is one undo step; a
+    /// swing past the end clamps at 1000; the audio clip and the trim handle begin none.
+    #[test]
+    fn striagradeslider_drag_steps_and_clamps() {
+        let mut st = video_state();
+        st.select(0, 0).unwrap();
+        let l = Layout::of(320, 160, &st);
+        let (x0, x1) = (l.x_of(0), l.x_of(100));
+        let (x, y) = (((x0 + x1) / 2) as f64, l.row_y(0) as f64 + 20.0);
+        let mut d = GradeDrag::begin(&st, l, x, y, 0).expect("a body press begins the slider");
+        let half = pan_half(x0, x1) as f64;
+        d.update(x + half / 2.0);
+        assert_eq!(d.grade(), Grade { brightness: 500, ..Grade::IDENTITY });
+        d.update(x + half * 4.0);
+        assert_eq!(d.grade().brightness, crate::GRADE_MAX, "clamped, not refused");
+        d.update(x + half / 2.0);
+        d.finish(&mut st).unwrap();
+        assert_eq!((st.selected().unwrap().grade.brightness, st.undo_depth()), (500, 1));
+        assert!(GradeDrag::begin(&st, l, x0 as f64 + 1.0, y, 0).is_none(), "the trim handle is not the slider's");
+        st.select(1, 0).unwrap();
+        assert!(GradeDrag::begin(&st, l, x, l.row_y(1) as f64 + 20.0, 0).is_none(), "no slider on an audio clip");
+    }
+
+    /// An unmoved release commits nothing; the live state shows the reached grade while the document keeps its own.
+    #[test]
+    fn striagradeslider_unmoved_commits_nothing_and_shown_is_scratch() {
+        let mut st = video_state();
+        st.select(0, 0).unwrap();
+        let l = Layout::of(320, 160, &st);
+        let (x, y) = (((l.x_of(0) + l.x_of(100)) / 2) as f64, l.row_y(0) as f64 + 20.0);
+        let mut d = GradeDrag::begin(&st, l, x, y, 2).unwrap();
+        d.finish(&mut st).unwrap();
+        assert_eq!(st.undo_depth(), 0);
+        d.update(x - 20.0);
+        let s = d.shown(&st).unwrap();
+        assert!(s.timeline.tracks[0].clips[0].grade.saturation < 0);
+        assert_eq!(st.timeline.tracks[0].clips[0].grade, Grade::IDENTITY, "the document is untouched until the release");
+    }
+}

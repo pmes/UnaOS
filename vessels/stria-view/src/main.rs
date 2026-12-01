@@ -202,7 +202,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         ["wheel", n] => SMessage::BrowserScroll(0.0, -nle_face::WHEEL_STEP * px(n)?, 0),
         [v] if nle_face::VERBS.contains(v) => SMessage::Input { target: SURFACE.into(), text: v.to_string() },
         [v @ ("top" | "tail" | "top-ripple" | "tail-ripple" | "extend-in" | "extend-out" | "extend-in-ripple" | "extend-out-ripple")] => SMessage::Input { target: SURFACE.into(), text: v.to_string() }, // STRIAEXTENDRIPPLE (SR9249): and the ripple extend words; STRIATOPTAILKEYS (SR9232): and the extend words; STRIATOPTAIL (SR9213): the trim-to-playhead words (timeline_core editor.rs file tail), typed words with no button
-        [w @ ("kind" | "ease" | "clip-pick" | "transition-pick" | "select-here" | "marker-every" | "key-for" | "words" | "key-of" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "fill-gaps" | "fill-gaps-before" | "doc-info" | "gaps" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats" | "fade-both" | "snapshot" | "snapshot-restore" | "snapshot-drop" | "split-every" | "split-count" | "swap-next" | "swap-prev" | "move-here" | "duration" | "play-around" | "replace" | "select-short" | "select-gaps-short" | "used" | "copy-here" | "track-clear" | "track-clear-after" | "track-clear-before" | "clips-to" | "attrs-paste" | "marker-move" | "track-clear-marks" | "play-around" | "track-cut-marks" | "fill-gap" | "fill-gap-before" | "select-same-attrs" | "source-select" | "marker-pick"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, [w @ ("export-preset-run" | "export-preset-save" | "export-preset-drop"), name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset {} {name}", &w["export-preset-".len()..]) }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`; STRIAFADEBOTH (SR9233): `fade-both:2`; STRIAEXPORTPRESETWITNESS (SR9234): `export-preset-save:<name>` / `export-preset-drop:<name>` through the same face words; STRIASNAPSHOTFACE (SR9258): `snapshot:a`, `snapshot-restore:a`, `snapshot-drop:a`; STRIASPLITEVERY (SR9259): `split-every:4` (ticks); STRIASPLITCOUNT (SR9277): `split-count:3`; STRIACLIPSWAPSYNC (SR9279): `swap-next:sync` / `swap-prev:sync`; STRIAMOVETOPLAYHEAD (SR9287): `move-here:end`; STRIACLIPDURATION (SR9286): `duration:15`; STRIAPLAYAROUNDMORE (SR9294): `play-around:3`; STRIAREPLACELINKED (SR9298): `replace:all`; STRIASELECTSHORT (SR9296): `select-short:5`, `select-gaps-short:5` (ticks: `:` splits tokens); STRIASOURCEUSED (SR9316): `used:all`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIATRACKCLEAR (SR9321): `track-clear:1` (a row); STRIATRACKCLEARSIDE (SR9359): `track-clear-after:1`, `track-clear-before:1` (a row); STRIACLIPSTOTRACK (SR9381): `clips-to:V2`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAMARKERMOVE (SR9385): `marker-move:20`; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks:1` (a row); STRIAPLAYAROUNDLEN (SR9395): `play-around:5`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIATRACKCUTMARKS (SR9407): `track-cut-marks:1` (a row); STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; STRIADOCINFOPATH (SR9475): `doc-info:path`; STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps:partial`; STRIASELECTHEREKIND (SR9496): `select-here:video`; STRIAFILLGAPPARTIAL (SR9498): `fill-gap:partial`; STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs:gain`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIASOURCESELECT (SR9510): `source-select:B`; STRIAMARKERPICK (SR9511): `marker-pick:2`
+        [w @ ("kind" | "ease" | "clip-pick" | "transition-pick" | "select-here" | "marker-every" | "key-for" | "words" | "key-of" | "dur" | "gap" | "track+" | "track-" | "pan" | "help" | "opacity" | "tc" | "history" | "close-gaps" | "proxy" | "recover" | "undo" | "redo" | "target" | "pan-key" | "opacity-key" | "fill-gaps" | "fill-gaps-before" | "doc-info" | "gaps" | "seqrate" | "export-up" | "export-down" | "seq-holes" | "export-drop" | "opacity-ease" | "keys-save" | "keys-save!" | "keys-load" | "seq-retry" | "find-clip" | "label" | "select-label" | "clip-name" | "stats" | "fade-both" | "snapshot" | "snapshot-restore" | "snapshot-drop" | "split-every" | "split-count" | "swap-next" | "swap-prev" | "move-here" | "duration" | "play-around" | "replace" | "select-short" | "select-gaps-short" | "used" | "copy-here" | "track-clear" | "track-clear-after" | "track-clear-before" | "clips-to" | "attrs-paste" | "marker-move" | "track-clear-marks" | "play-around" | "track-cut-marks" | "fill-gap" | "fill-gap-before" | "select-same-attrs" | "source-select" | "marker-pick" | "grade-slider"), arg @ ..] if arg.len() == 1 || (*w == "marker-move" && arg.len() == 4) => SMessage::Input { target: SURFACE.into(), text: format!("{w} {}", arg.join(":")) }, ["color", b, c, s] => SMessage::Input { target: SURFACE.into(), text: format!("color {b} {c} {s}") }, [w @ ("export-preset-run" | "export-preset-save" | "export-preset-drop"), name] => SMessage::Input { target: SURFACE.into(), text: format!("export-preset {} {name}", &w["export-preset-".len()..]) }, // STRIACOLORLIFT (SR869): `color:<b>:<c>:<s>` (file tail); STRIATRANSITIONLENGTH (SR870): `dur:7`; STRIAOPACITYFACE (SR898): `opacity:50`; STRIAAUTOSAVEKEEPREAD (SR933): `recover:1` (file tail); NLETRANSITIONFACE (SR691): `kind:W007`, `ease:in`; STRIAINSERTMARKSKEYSNEXT (SR985): `target:V2`; STRIAOPACITYKEYSFACE (SR9085): `opacity-key:40`; STRIASEQFACE (SR9088): `seqrate:12`, `seqrate:25/2`; STRIAEXPORTNAMES (SR9124): `export-up:2` / `export-down:1`; STRIAEXPORTREORDERKEY (SR9142): `export-drop:2`; STRIAOPACITYEASE (SR9192): `opacity-ease:hold`; STRIAKEYSLIVE (SR9195): `keys-save:<path>` / `keys-load:<path>`; STRIASEQHOLESALL (SR9194): `seq-retry:all`; STRIACLIPFIND (SR9211): `find-clip:B`; STRIACLIPLABEL (SR9203): `label:red`, `select-label:red`; STRIAEXPORTPRESETDIR (SR9218): `export-preset-run:<name>` runs a preset by name; STRIACLIPNAME (SR9221): `clip-name:Intro` (`clip-name:` clears); STRIATIMELINEINFO (SR9228): `stats:B`; STRIAFADEBOTH (SR9233): `fade-both:2`; STRIAEXPORTPRESETWITNESS (SR9234): `export-preset-save:<name>` / `export-preset-drop:<name>` through the same face words; STRIASNAPSHOTFACE (SR9258): `snapshot:a`, `snapshot-restore:a`, `snapshot-drop:a`; STRIASPLITEVERY (SR9259): `split-every:4` (ticks); STRIASPLITCOUNT (SR9277): `split-count:3`; STRIACLIPSWAPSYNC (SR9279): `swap-next:sync` / `swap-prev:sync`; STRIAMOVETOPLAYHEAD (SR9287): `move-here:end`; STRIACLIPDURATION (SR9286): `duration:15`; STRIAPLAYAROUNDMORE (SR9294): `play-around:3`; STRIAREPLACELINKED (SR9298): `replace:all`; STRIASELECTSHORT (SR9296): `select-short:5`, `select-gaps-short:5` (ticks: `:` splits tokens); STRIASOURCEUSED (SR9316): `used:all`; STRIAPASTEHERE (SR9318): `copy-here:insert`; STRIATRACKCLEAR (SR9321): `track-clear:1` (a row); STRIATRACKCLEARSIDE (SR9359): `track-clear-after:1`, `track-clear-before:1` (a row); STRIACLIPSTOTRACK (SR9381): `clips-to:V2`; STRIAATTRSCLIPKEYS (SR9384): `attrs-paste:gain`; STRIAMARKERMOVE (SR9385): `marker-move:20`; STRIATRACKCLEARMARKS (SR9380): `track-clear-marks:1` (a row); STRIAPLAYAROUNDLEN (SR9395): `play-around:5`; STRIAMARKERMOVETC (SR9401): `marker-move:00:00:00:20`; STRIATRACKCUTMARKS (SR9407): `track-cut-marks:1` (a row); STRIAGAPSNOTEALL (SR9437): `gaps:all`; STRIAMARKEREVERY (SR9459): `marker-every:<n>`; STRIADOCINFOPATH (SR9475): `doc-info:path`; STRIAFILLGAPSPARTIAL (SR9470): `fill-gaps:partial`; STRIASELECTHEREKIND (SR9496): `select-here:video`; STRIAFILLGAPPARTIAL (SR9498): `fill-gap:partial`; STRIAKEYOF (SR9502): `key-of:<key name>` (a key name holds no colon); STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs:gain`; STRIACLIPPICK (SR9509): `clip-pick:<n>`; STRIASOURCESELECT (SR9510): `source-select:B`; STRIAMARKERPICK (SR9511): `marker-pick:2`; STRIAGRADESLIDER (SR9986): `grade-slider:bright`
         [w @ ("insert" | "overwrite" | "insert-all"), reel, a, b] => SMessage::Input { target: SURFACE.into(), text: format!("{w} {reel} {a} {b}") }, // STRIAINSERTOVERWRITE (SR852): `insert:A:13:23` (frames: `:` is the token separator); STRIAGAPCLOSE (SR857): `gap:5`; STRIATRACKADDREMOVE (SR856): `track+:audio`, `track-:V2`
         ["track-gain", db] => SMessage::Input { target: SURFACE.into(), text: format!("track-gain {db}") }, // STRIATRACKGAIN (SR864): `track-gain:-6`
         ["crop", l, t, r, b] => SMessage::Input { target: SURFACE.into(), text: format!("crop {l} {t} {r} {b}") }, // STRIACROP (SR867): `crop:250:0:250:0`, the selected clip's crop
@@ -509,10 +509,11 @@ fn transition_json(face: &Face) -> String {
         timeline_core::TransitionKind::Dissolve => "D".to_string(),
         timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
     };
+    let kind = json_str(&kind); // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
     let still = face.transition_still().map(|s| format!("\"{}x{}\"", s.width, s.height)).unwrap_or_else(|| "null".into());
     format!(
         "{{\"track\":{t},\"idx\":{i},\"at\":{},\"dur\":{},\"kind\":\"{kind}\",\"ease\":\"{}\",\"from_black\":{},\"still\":{still}}}",
-        x.at, x.dur, x.ease.name(), x.from_black
+        x.at, x.dur, json_str(x.ease.name()), x.from_black // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
     )
 }
 
@@ -699,6 +700,10 @@ fn transport() -> TetraNode {
         TetraNode::Button { id: "marker-pick".into(), label: "Pick Marker".into(), action: SMessage::Input { target: SURFACE.into(), text: "marker-pick 1".into() } }, // STRIAMARKERPICK (SR9511): the playhead to the first marker, the marker-info note (a view word; a literal: the helper would make the id `marker-pick 1`)
         button("select-video", "Select Video"), // STRIASELECTKIND (SR9505): every clip on the video tracks
         button("select-audio", "Select Audio"), // STRIASELECTKIND (SR9505): every clip on the audio tracks
+        button("title-ink-edit", "Ink Field"), // STRIATITLEINKFIELD (SR9976): the entry line opens holding `title-style ink=<the selected title's RRGGBB>`; Return restyles it in one undo step
+        button("title-size-edit", "Size Field"), // STRIATITLESIZEFIELD (SR9940): the entry line opens holding `title-style size=<n> align=<a>` (the selected title's); Return restyles it in one undo step
+        button("seq-edit", "Seq File"), // STRIASEQFACEDIALOG (SR9961): the entry line opens holding `seq <first free SEQn> <the document's folder>/`; Return fires the unchanged `seq`
+        button("grade-slider", "Grade Slider"), // STRIAGRADESLIDER (SR9986): arms the grade slider, bright -> contrast -> sat -> off (THE `grade-slider` verb)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("changed", "Changed ?"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("track-clear-marks", "Clear Marks Span"), button("track-cut-marks", "Cut Marks Span"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIACHANGEDNOTE (SR9360): a note of how the timeline differs from the saved one (THE `changed` verb); STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs); STRIATRACKCLEARMARKS (SR9380): the selected clip's track cleared between the export marks (THE `track-clear-marks` verb); STRIATRACKCUTMARKS (SR9407): the selected clip's track cut between the export marks, the span closed (THE `track-cut-marks` verb)
     ])
 }
@@ -798,7 +803,7 @@ fn play_audio(c: &Cli, engine: &mut Option<Box<dyn std::any::Any>>, face: Face) 
 // ---- NLEFACEEXPORT (LEDGER SR694): the witness's export reading (named tail block) ----
 /// The witness's `"export"` field, only while an export runs (`Face::export_progress`); the default line is unchanged.
 fn export_json(face: &Face) -> String {
-    face.export_progress().map(|(d, t)| format!(",\"export\":{{\"done\":{d},\"total\":{t},\"audio\":\"{}\"{}}}", face.export_audio().unwrap_or_default(), face.export_eta().map(|e| format!(",\"eta_secs\":{}", nle_face::eta_secs(e))).unwrap_or_default() + &face.export_stall().map(|s| format!(",\"stalled_secs\":{}", nle_face::eta_secs(s))).unwrap_or_default())).unwrap_or_default() // NLE5DEXPORTMESSAGEAUDIO (SR756): the running job's audio word; NLE5DEXPORTMESSAGEETA (SR796): eta_secs while known; NLE5DEXPORTMESSAGEETASTALLWITNESS (SR825): stalled_secs while stalled
+    face.export_progress().map(|(d, t)| format!(",\"export\":{{\"done\":{d},\"total\":{t},\"audio\":\"{}\"{}}}", json_str(&face.export_audio().unwrap_or_default()), face.export_eta().map(|e| format!(",\"eta_secs\":{}", nle_face::eta_secs(e))).unwrap_or_default() + &face.export_stall().map(|s| format!(",\"stalled_secs\":{}", nle_face::eta_secs(s))).unwrap_or_default())).unwrap_or_default() // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail); NLE5DEXPORTMESSAGEAUDIO (SR756): the running job's audio word; NLE5DEXPORTMESSAGEETA (SR796): eta_secs while known; NLE5DEXPORTMESSAGEETASTALLWITNESS (SR825): stalled_secs while stalled
 }
 
 // ---- NLE5DEXPORTRANGE (LEDGER SR717): the witness's marked range (named tail block) ----
@@ -1104,7 +1109,7 @@ mod exportstall_tests {
 /// The witness's `"frame"` field: the file the last `frame` verb wrote (`Face::frame_saved`); absent on a fresh face or after
 /// a refused `frame` (the default line unchanged).
 fn frame_json(face: &Face) -> String {
-    face.frame_saved().map(|p| format!(",\"frame\":\"{}\"", p.display().to_string().replace('"', "'"))).unwrap_or_default()
+    face.frame_saved().map(|p| format!(",\"frame\":\"{}\"", json_str(&p.display().to_string()))).unwrap_or_default() // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -1248,7 +1253,7 @@ mod striatransitionlength_tests {
 // ---- STRIATIMECODEDISPLAY (LEDGER SR872): the TC button and the witness's `"tc"` reading (named tail block) ----
 /// The witness's `"tc"` field: the playhead readout's unit while it is on (`Face::tc_unit`); the default line is unchanged.
 fn tc_json(face: &Face) -> String {
-    face.tc_unit().map(|u| format!(",\"tc\":\"{}\"", u.word())).unwrap_or_default()
+    face.tc_unit().map(|u| format!(",\"tc\":\"{}\"", json_str(u.word()))).unwrap_or_default() // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -1545,7 +1550,7 @@ mod striacolorlift_tests {
 /// the bare help's line is unchanged.
 fn help_search_json(face: &Face) -> String {
     match face.help_query() {
-        Some(q) if face.help_shown() => format!(",\"help_query\":\"{}\",\"help_rows\":{}", q.replace('"', "'"), face.help_rows_shown().len()),
+        Some(q) if face.help_shown() => format!(",\"help_query\":\"{}\",\"help_rows\":{}", json_str(q), face.help_rows_shown().len()), // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
         _ => String::new(),
     }
 }
@@ -1579,7 +1584,7 @@ mod striahelpsearch_tests {
 // ---- STRIASOURCEINFO (LEDGER SR875): the witness's standing info line (named tail block) ----
 /// The witness's `"info"` field, only while an `info` line stands (`Face::info_text`); the default line is unchanged.
 fn info_json(face: &Face) -> String {
-    face.info_text().map(|s| format!(",\"info\":\"{}\"", s.replace('"', "'"))).unwrap_or_default()
+    face.info_text().map(|s| format!(",\"info\":\"{}\"", json_str(&s))).unwrap_or_default() // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -1859,9 +1864,9 @@ fn recent_asked(script: Option<&str>) -> bool {
     script.unwrap_or("").split(',').any(|t| t == "recent")
 }
 
-/// STRIARECENTFILES (SR884): `,"recent":["<path>",...]` of a stored row, newest first (a `"` read as `'`, as `errors`).
+/// STRIARECENTFILES (SR884): `,"recent":["<path>",...]` of a stored row, newest first (JSON-escaped through `json_str`, as `errors`).
 fn recent_json_of(stored: Option<&str>) -> String {
-    let all: Vec<String> = nle_face::recent_docs(stored).iter().map(|p| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "'"))).collect();
+    let all: Vec<String> = nle_face::recent_docs(stored).iter().map(|p| format!("\"{}\"", json_str(p))).collect(); // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
     format!(",\"recent\":[{}]", all.join(","))
 }
 
@@ -1881,12 +1886,12 @@ mod striarecentfiles_tests {
         assert!(recent_token("recently").is_none());
     }
 
-    /// STRIARECENTFILES M3: the field's shapes: an unset row is an empty list, newest first, a quote read as `'`.
+    /// STRIARECENTFILES M3: the field's shapes: an unset row is an empty list, newest first, a quote JSON-escaped.
     #[test]
     fn striarecentfiles_json_shapes() {
         assert_eq!(recent_json_of(None), ",\"recent\":[]");
         assert_eq!(recent_json_of(Some("/p/b.edl\n/p/a.edl")), ",\"recent\":[\"/p/b.edl\",\"/p/a.edl\"]");
-        assert_eq!(recent_json_of(Some("/p/say \"hi\".edl")), ",\"recent\":[\"/p/say 'hi'.edl\"]");
+        assert_eq!(recent_json_of(Some("/p/say \"hi\".edl")), ",\"recent\":[\"/p/say \\\"hi\\\".edl\"]");
     }
 
     /// STRIARECENTFILES M3: a script without `recent` adds no field (and reads no store).
@@ -2070,7 +2075,7 @@ fn bin_json(c: &Cli, face: &Face) -> String {
     let fps = tl.fps().unwrap_or(25);
     let rows: Vec<String> = bin_shown_rows(face) // STRIABINSORT (SR9214): THE shown order (file tail)
         .iter()
-        .map(|r| format!("{{\"reel\":\"{}\",\"dur\":\"{}\",\"kind\":\"{}\"{}}}", r.reel.replace('"', "'"), edl::timecode(r.duration, fps), r.kind.name(), bin_facts_json(face, r.src))) // STRIASEQBIN (SR9187): `"facts"` when the reel has some (file tail)
+        .map(|r| format!("{{\"reel\":\"{}\",\"dur\":\"{}\",\"kind\":\"{}\"{}}}", json_str(&r.reel), edl::timecode(r.duration, fps), r.kind.name(), bin_facts_json(face, r.src))) // STRIASEQBIN (SR9187): `"facts"` when the reel has some (file tail); STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
         .collect();
     format!(",\"bin\":[{}]", rows.join(",")) + &bin_view_json(face) // STRIABINSORT (SR9214): the view, when not the default (file tail)
 }
@@ -3458,7 +3463,7 @@ fn source_token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
 fn source_json(face: &Face) -> String {
     let Some(m) = face.state.source.as_ref() else { return String::new() };
     let tl = &face.state.timeline;
-    let reel = tl.source(m.src).map_or_else(|| m.src.0.to_string(), |s| s.reel.replace('"', "'"));
+    let reel = tl.source(m.src).map_or_else(|| m.src.0.to_string(), |s| json_str(&s.reel)); // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
     let mark = |t: Option<i64>| t.map_or_else(|| "null".to_string(), |t| t.to_string());
     format!(",\"source\":{{\"reel\":\"{reel}\",\"at\":{},\"in\":{},\"out\":{}{}}}", m.at, mark(m.marks.0), mark(m.marks.1), matched_json(m)) // STRIAMATCHREVERSE (SR9224): the matched tick only when set (file tail)
 }
@@ -3909,7 +3914,7 @@ fn watch_json(face: &Face) -> String {
     if !face.watching() {
         return String::new();
     }
-    let q = |s: &str| format!("\"{}\"", s.replace('"', "'"));
+    let q = |s: &str| format!("\"{}\"", json_str(s)); // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
     let reels: Vec<String> = face.watch_reels().iter().map(|r| q(r.as_str())).collect();
     let note = face.watch_note().map(q).unwrap_or_else(|| "null".into());
     let stale = match face.export_stale_reels() {
@@ -4090,7 +4095,7 @@ fn lost_json(face: &Face) -> String {
     if lost.is_empty() {
         return String::new();
     }
-    let reels: Vec<String> = lost.iter().map(|r| format!("\"{}\"", r.replace('"', "'"))).collect();
+    let reels: Vec<String> = lost.iter().map(|r| format!("\"{}\"", json_str(r))).collect(); // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
     format!(",\"lost\":[{}]", reels.join(","))
 }
 
@@ -4165,7 +4170,7 @@ mod striakeyslive_tests {
 /// STRIASEQBIN: a bin row's `,"facts":"<text>"` (`Face::bin_facts`: a sequence reel's line, a lost reel's `lost: <why>`);
 /// empty when the reel has none, so a movie reel's row is unchanged.
 fn bin_facts_json(face: &Face, id: timeline_core::SourceId) -> String {
-    face.bin_facts(id).map(|f| format!(",\"facts\":\"{}\"", f.replace('\\', "/").replace('"', "'"))).unwrap_or_default()
+    face.bin_facts(id).map(|f| format!(",\"facts\":\"{}\"", json_str(&f))).unwrap_or_default() // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -4238,7 +4243,7 @@ fn scan_json(face: &Face) -> String {
         let list: Vec<String> = reels.iter().map(|r| format!("\"{}\"", json_str(r))).collect(); // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
         format!("true,\"stale_reels\":[{}]", list.join(","))
     };
-    format!(",\"scan\":{{\"kind\":\"{kind}\",\"stale\":{stale}}}")
+    format!(",\"scan\":{{\"kind\":\"{}\",\"stale\":{stale}}}", json_str(kind)) // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -4479,6 +4484,7 @@ const WAIT_TICKS: u32 = 3000;
 /// STRIAWITNESSWAITMORE (SR9237): `wait:<kind>:<ticks>` sets the bound (`<ticks>` ASCII digits, a u32 of at least 1;
 /// [`WAIT_TICKS`] without it); a bad bound (empty, 0, a sign, a non-digit, an overflow, a further `:`) and `wait::<n>`
 /// are bad tokens.
+/// STRIAWITNESSWAITWATCH (SR9979): on a served face (`scan.thread`) every fps-th tick also runs one `watch` pass.
 fn wait_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Vec<SMessage>> {
     let (kind, bound) = match tok.strip_prefix("wait") {
         Some("") => ("", WAIT_TICKS),
@@ -4498,7 +4504,7 @@ fn wait_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Ve
         None => return None,
     };
     let frame = std::time::Duration::from_nanos(1_000_000_000 / face.state.timeline.fps().unwrap_or(25).max(1) as u64);
-    for _ in 0..bound {
+    for n in 0..bound { // STRIAWITNESSWAITWATCH (SR9979): n counts the ticks for the served 1 s watch pass (file tail)
         if !face.busy(kind) {
             return Some(Vec::new());
         }
@@ -4506,6 +4512,7 @@ fn wait_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Ve
         if face.clock_tick() {
             let _ = face.frames();
         }
+        striawitnesswaitwatch_pass(face, n, errors); // STRIAWITNESSWAITWATCH (SR9979): a served face runs SR9255's watch pass once every fps ticks, as `serve`'s 1 s arm does (file tail)
         if let Some(e) = face.last_error.take() {
             errors.push(e);
         }
@@ -4583,7 +4590,7 @@ fn bin_shown_rows(face: &Face) -> Vec<timeline_core::view::BinRow> {
 /// STRIABINSORT: `,"binview":"<header>"` (`sort: <order>` / `filter: <text>`) whenever the view is not the default, even
 /// when the canvas leaves no slot for the painted header; empty for the default view (the line unchanged).
 fn bin_view_json(face: &Face) -> String {
-    face.bin_view().header().map(|h| format!(",\"binview\":\"{}\"", h.replace('\\', "/").replace('"', "'"))).unwrap_or_default()
+    face.bin_view().header().map(|h| format!(",\"binview\":\"{}\"", json_str(&h))).unwrap_or_default() // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -4978,7 +4985,7 @@ mod striastatsmore_tests {
 // pass (acting tokens scan through `Face::on`, but a script could not ask for a quiet-input scan). `watch` calls the SAME
 // fn once, now, with no sleep; the reload verdict (`Face.note`, `watch: A: reloaded <n> bytes`) goes into the witness's
 // message row (`errors`), a refusal through `last_error` as before. Every face is armed at open (`with_reel_paths`), so
-// the token needs no `--served`. Owed: NLE-WITNESS-WAIT-WATCH, NLE-WITNESS-NOTE-JSON.
+// the token needs no `--served`. NLE-WITNESS-WAIT-WATCH BUILT by SR9979; NLE-WITNESS-NOTE-JSON BUILT by SR9268.
 
 /// `watch`: one idle reel-watch pass ([`Face::watch_wake`], what `serve`'s 1 s arm calls); a pass that moved the note to
 /// a `watch:` line pushes it to `errors`. Any other token is `None` (so `watchx` stays a bad token).
@@ -5058,7 +5065,7 @@ fn snapshots_json(face: &Face) -> String {
     if names.is_empty() {
         return String::new();
     }
-    let q: Vec<String> = names.iter().map(|n| format!("\"{}\"", n.replace('\\', "\\\\").replace('"', "\\\""))).collect();
+    let q: Vec<String> = names.iter().map(|n| format!("\"{}\"", json_str(n))).collect(); // STRIAWITNESSJSONESCREST (SR9974): JSON-escaped through the one escape fn (file tail)
     format!(",\"snapshots\":[{}]", q.join(","))
 }
 
@@ -5472,7 +5479,7 @@ mod striaclipduration_tests {
 // track count): each track's kind and its clips' reel (through `json_str`), `at`, `in`, `out`, and only the extras the
 // clip carries off their default (`gain` centi-dB, `fade_in`, `fade_out`). Without the switch the line is unchanged.
 // Owed: NLE-WITNESS-TIMELINE-TRANSITIONS (transitions / audio crossfades / marks), NLE-WITNESS-TIMELINE-SIBLINGS (the
-// fields sibling arcs add print their non-default extra here at the fold).
+// fields sibling arcs add print their non-default extra here: BUILT by SR9995, clip_siblings_json, file tail).
 
 /// The witness's `"timeline"` field, only with `on` (`--clips`): every track's kind and clips, in model order.
 fn clips_json(on: bool, face: &Face) -> String {
@@ -5492,6 +5499,7 @@ fn clips_json(on: bool, face: &Face) -> String {
         if c.fade_out != 0 {
             o.push_str(&format!(",\"fade_out\":{}", c.fade_out));
         }
+        o.push_str(&clip_siblings_json(c)); // STRIAWITNESSTIMELINESIBLINGS (SR9995): the sibling arcs' clip fields off their default (file tail)
         o.push('}');
         o
     };
@@ -5501,10 +5509,12 @@ fn clips_json(on: bool, face: &Face) -> String {
         .map(|t| {
             let kind = if t.kind == timeline_core::Kind::Video { "V" } else { "A" };
             let clips: Vec<String> = t.clips.iter().map(&clip).collect();
-            format!("{{\"kind\":\"{kind}\",\"clips\":[{}]{}}}", clips.join(","), transitions_json(t)) // STRIAWITNESSJOINS (SR9304): the track's joins (file tail)
+            let flags = track_flags_json(t); // STRIAWITNESSTIMELINETRACKFLAGS (SR9998): the track's flags off their default (file tail)
+            format!("{{\"kind\":\"{kind}\",\"clips\":[{}]{}{flags}}}", clips.join(","), transitions_json(t)) // STRIAWITNESSJOINS (SR9304): the track's joins (file tail)
         })
         .collect();
-    format!(",\"timeline\":[{}]{}", tracks.join(","), xfades_marks_json(face)) // STRIAWITNESSJOINS (SR9304): the crossfades and marks (file tail)
+    let sources = timeline_sources_json(tl); // STRIAWITNESSTIMELINESOURCES (SR10023): the sources off their default (file tail)
+    format!(",\"timeline\":[{}]{}{sources}", tracks.join(","), xfades_marks_json(face)) // STRIAWITNESSJOINS (SR9304): the crossfades and marks (file tail); STRIAWITNESSTIMELINESOURCES (SR10023): then the sources (file tail)
 }
 
 #[cfg(test)]
@@ -5732,10 +5742,10 @@ fn transitions_json(t: &timeline_core::Track) -> String {
         .transitions
         .iter()
         .map(|x| {
-            let kind = transition_kind_word(x.kind); // STRIAWITNESSKIND (SR9315): the one kind word (file tail)
+            let kind = json_str(&transition_kind_word(x.kind)); // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail); STRIAWITNESSKIND (SR9315): the one kind word (file tail)
             let mut o = format!("{{\"at\":{},\"kind\":\"{kind}\",\"dur\":{}{}", x.at, x.dur, want_json(x)); // STRIAWITNESSKIND (SR9315): a fit's ask (file tail)
             if x.ease != timeline_core::Ease::Linear {
-                o.push_str(&format!(",\"ease\":\"{}\"", x.ease.name()));
+                o.push_str(&format!(",\"ease\":\"{}\"", json_str(x.ease.name()))); // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
             }
             if x.from_black {
                 o.push_str(",\"from_black\":true");
@@ -5759,7 +5769,7 @@ fn xfades_marks_json(face: &Face) -> String {
             .iter()
             .map(|x| {
                 let curve = if x.curve == timeline_core::Curve::EqualPower { "equal" } else { "linear" };
-                format!("{{\"track\":{},\"at\":{},\"dur\":{},\"curve\":\"{curve}\"}}", x.track, x.at, x.dur)
+                format!("{{\"track\":{},\"at\":{},\"dur\":{},\"curve\":\"{}\"}}", x.track, x.at, x.dur, json_str(curve)) // STRIAWITNESSJSONESCAPEVOCAB (SR9978): through the one escape fn (file tail)
             })
             .collect();
         o.push_str(&format!(",\"xfades\":[{}]", xs.join(",")));
@@ -8695,5 +8705,794 @@ mod striafacenoteautosave_tests {
         assert_eq!(face.state.undo_depth(), 1, "recover is one step");
         let _ = std::fs::remove_dir_all(&dir);
         println!("striafacenoteautosave witness: the offer on the note at open; recover clears it with no error");
+    }
+}
+
+// ---- STRIATITLEINKFIELD (LEDGER SR9976): the Ink Field button and `--do title-ink-edit` (named tail block) ----
+#[cfg(test)]
+mod striatitleinkfield_tests {
+    use super::*;
+
+    /// The row carries `title-ink-edit` / `Ink Field` before the help button; `--do title:Hello,title-ink-edit` opens the
+    /// entry line holding `title-style ink=FFFFFF ` (the default ink) with nothing committed by the press.
+    #[test]
+    fn striatitleinkfield_button_opens_entry() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (at, help) = (pos("title-ink-edit").expect("a title-ink-edit button"), pos("help").expect("a help button"));
+        assert!(at < help);
+        assert!(matches!(&row[at], TetraNode::Button { id, label, .. } if id == "title-ink-edit" && label == "Ink Field"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "title:Hello");
+        assert!(errors.is_empty(), "{errors:?}");
+        let depth = f.state.undo_depth();
+        let errors = drive(&mut f, "title-ink-edit");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.entry(), Some("title-style ink=FFFFFF "));
+        assert_eq!(f.state.undo_depth(), depth, "the press commits nothing");
+    }
+}
+
+// ---- STRIATITLESIZEFIELD (LEDGER SR9940): the Size Field button and `--do title-size-edit` (named tail block) ----
+#[cfg(test)]
+mod striatitlesizefield_tests {
+    use super::*;
+
+    /// The row carries `title-size-edit` / `Size Field` before the help button; `--do title:Hello,title-size-edit` opens the
+    /// entry line holding `title-style size=10 align=centre ` (the default size and alignment) with nothing committed by the press.
+    #[test]
+    fn striatitlesizefield_button_opens_entry() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (at, help) = (pos("title-size-edit").expect("a title-size-edit button"), pos("help").expect("a help button"));
+        assert!(at < help);
+        assert!(matches!(&row[at], TetraNode::Button { id, label, .. } if id == "title-size-edit" && label == "Size Field"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "title:Hello");
+        assert!(errors.is_empty(), "{errors:?}");
+        let depth = f.state.undo_depth();
+        let errors = drive(&mut f, "title-size-edit");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.entry(), Some("title-style size=10 align=centre "));
+        assert_eq!(f.state.undo_depth(), depth, "the press commits nothing");
+    }
+}
+
+// ---- STRIATITLEINKFIELDNOTE (LEDGER SR10000): `--do title-style:<pairs>` writes the title style note (named tail block) ----
+#[cfg(test)]
+mod striatitleinkfieldnote_tests {
+    use super::*;
+
+    /// `--do title:Hello,title-style:size=20` leaves the note `title style: 20 centre FFFFFF`, and the witness's note field
+    /// carries it.
+    #[test]
+    fn striatitleinkfieldnote_typed_word_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "title:Hello,title-style:size=20");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("title style: 20 centre FFFFFF"));
+        assert_eq!(note_json(&f), ",\"note\":\"title style: 20 centre FFFFFF\"");
+    }
+}
+
+// ---- STRIASEQFACEDIALOG (LEDGER SR9961): the Seq File button and `--do seq-edit` (named tail block) ----
+#[cfg(test)]
+mod striaseqfacedialog_tests {
+    use super::*;
+
+    /// The row carries `seq-edit` / `Seq File` before the help button; `--do seq-edit` over the synth fixture (no
+    /// document) opens the entry line holding `seq SEQ1 ` with nothing committed by the press.
+    #[test]
+    fn striaseqfacedialog_button_opens_entry() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pos = |want: &str| row.iter().position(|b| matches!(b, TetraNode::Button { action: SMessage::Input { text, .. }, .. } if text == want));
+        let (at, help) = (pos("seq-edit").expect("a seq-edit button"), pos("help").expect("a help button"));
+        assert!(at < help);
+        assert!(matches!(&row[at], TetraNode::Button { id, label, .. } if id == "seq-edit" && label == "Seq File"));
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let depth = f.state.undo_depth();
+        let errors = drive(&mut f, "seq-edit");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.entry(), Some("seq SEQ1 "));
+        assert_eq!(f.state.undo_depth(), depth, "the press commits nothing");
+    }
+}
+
+// ---- STRIAGRADESLIDER (LEDGER SR9986): the grade slider's `--do` token and button (named tail block) ----
+#[cfg(test)]
+mod striagradeslider_tests {
+    use super::*;
+
+    /// `--do grade-slider:contrast` arms the slider on contrast (the note), `--do grade-slider` steps it to sat; a view
+    /// word, no undo step; the `Grade Slider` button fires THE word.
+    #[test]
+    fn striagradeslider_do_token_and_button() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "grade-slider:contrast");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("grade-slider: contrast"));
+        let errors = drive(&mut f, "grade-slider");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.note.as_deref(), f.state.undo_depth()), (Some("grade-slider: sat"), 0));
+        let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
+        let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
+        assert!(row.iter().any(|b| matches!(b, TetraNode::Button { id, label, .. } if id == "grade-slider" && label == "Grade Slider")));
+    }
+}
+
+// ---- STRIAWITNESSTIMELINESIBLINGS (LEDGER SR9995): the sibling clip fields on the witness timeline (named tail block) ----
+// SR9292's `clips_json` printed reel / at / in / out and the NLE4 gain and fades, nothing of the fields the sibling arcs
+// added to `Clip`. Each now prints inside the clip object, after `fade_out`, in model order, ONLY off its default as the
+// model states it (`OPAQUE`, `Crop::NONE`, `Grade::IDENTITY`, `Xform::NONE`, the key sets' `is_empty`, `ClipName::is_empty`;
+// the rate has no const, so its default is read from the one constructor `Clip::new`); a default clip's object is as before.
+// Keys reuse the witness's spellings (`color` as `color_json`, `label` as `label_json`, `reverse` as `reverse_json`); the
+// name goes through the one escape `json_str`. Owed: NLE-WITNESS-TIMELINE-KEYS-EASE (the key sets print their points, not
+// XKeys `ease`, GainEnv `curve` or the OpacityKeys `leave`: BUILT by SR10004, three fns, file tail), NLE-WITNESS-TIMELINE-TRACKFLAGS (Track muted / solo / gain /
+// locked: BUILT by SR9998, track_flags_json, file tail), NLE-WITNESS-TIMELINE-SOURCES (Source title / size policy / marks: BUILT by SR10023, timeline_sources_json, file tail), NLE-WITNESS-JSON-ESCAPE-VOCAB (carried).
+
+/// The sibling arcs' fields of clip `c` that are off their default, as `,"key":value` pairs in model order ("" for none).
+fn clip_siblings_json(c: &timeline_core::Clip) -> String {
+    let mut o = String::new();
+    if c.rate_q16 != timeline_core::Clip::new(c.src, 0, 0, 0).rate_q16 {
+        o.push_str(&format!(",\"rate_q16\":{}", c.rate_q16));
+    }
+    if c.crop != timeline_core::Crop::NONE {
+        o.push_str(&format!(",\"crop\":[{},{},{},{}]", c.crop.l, c.crop.t, c.crop.r, c.crop.b));
+    }
+    if c.opacity != timeline_core::OPAQUE {
+        o.push_str(&format!(",\"opacity\":{}", c.opacity));
+    }
+    if c.group != 0 {
+        o.push_str(&format!(",\"group\":{}", c.group));
+    }
+    if c.grade != timeline_core::Grade::IDENTITY {
+        o.push_str(&format!(",\"color\":[{},{},{}]", c.grade.brightness, c.grade.contrast, c.grade.saturation));
+    }
+    if c.pan_cq8 != 0 {
+        o.push_str(&format!(",\"pan\":{}", c.pan_cq8));
+    }
+    if c.xform != timeline_core::Xform::NONE {
+        o.push_str(&format!(",\"xform\":[{},{},{}]", c.xform.x, c.xform.y, c.xform.s));
+    }
+    if !c.xkeys.is_empty() {
+        let p: Vec<String> = c.xkeys.iter().map(|(t, x)| format!("[{t},{},{},{}]", x.x, x.y, x.s)).collect();
+        o.push_str(&format!(",\"xkeys\":[{}]", p.join(",")));
+        o.push_str(&xkeys_ease_json(&c.xkeys)); // STRIAWITNESSTIMELINEKEYSEASE (SR10004): the ease off linear (file tail)
+    }
+    if !c.opacity_keys.is_empty() {
+        let p: Vec<String> = c.opacity_keys.iter().map(|(t, pct)| format!("[{t},{pct}{}]", opacity_leave_json(&c.opacity_keys, t))).collect(); // STRIAWITNESSTIMELINEKEYSEASE (SR10004): a third element, the leave, off linear (file tail)
+        o.push_str(&format!(",\"opacity_keys\":[{}]", p.join(",")));
+    }
+    if !c.pan_keys.points().is_empty() {
+        let p: Vec<String> = c.pan_keys.points().iter().map(|&(t, pan)| format!("[{t},{pan}]")).collect();
+        o.push_str(&format!(",\"pan_keys\":[{}]", p.join(",")));
+    }
+    if !c.gain_env.is_empty() {
+        let p: Vec<String> = c.gain_env.points().iter().map(|&(t, cdb)| format!("[{t},{cdb}]")).collect();
+        o.push_str(&format!(",\"gain_env\":[{}]", p.join(",")));
+        o.push_str(&gain_curve_json(&c.gain_env)); // STRIAWITNESSTIMELINEKEYSEASE (SR10004): the curve off linear (file tail)
+    }
+    if c.reverse {
+        o.push_str(",\"reverse\":true");
+    }
+    if c.off {
+        o.push_str(",\"off\":true");
+    }
+    if c.label != 0 {
+        o.push_str(&format!(",\"label\":\"{}\"", timeline_core::clip_label_name(c.label)));
+    }
+    if !c.name.is_empty() {
+        o.push_str(&format!(",\"name\":\"{}\"", json_str(c.name.as_str())));
+    }
+    o
+}
+
+#[cfg(test)]
+mod striawitnesstimelinesiblings_tests {
+    use super::*;
+    use timeline_core::{Clip, ClipName, Crop, GainEnv, Grade, OpacityKeys, PanKeys, XKeys, Xform};
+
+    /// STRIAWITNESSTIMELINESIBLINGS M3: a default clip has no sibling field, so the untouched fixture's timeline object
+    /// is SR9292's line as it was (three clips per track, four fields each).
+    #[test]
+    fn striawitnesstimelinesiblings_default() {
+        let (tl, src) = nle_face::synth_fixture();
+        for c in tl.tracks.iter().flat_map(|t| t.clips.iter()) {
+            assert_eq!(clip_siblings_json(c), "");
+        }
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let t = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+        assert_eq!(clips_json(true, &f), format!(r#","timeline":[{{"kind":"V","clips":{t}}},{{"kind":"A","clips":{t}}}]"#));
+    }
+
+    /// STRIAWITNESSTIMELINESIBLINGS M3: the scalar fields, each off its default, print in model order.
+    #[test]
+    fn striawitnesstimelinesiblings_scalars() {
+        let (tl, _src) = nle_face::synth_fixture();
+        let base = tl.tracks[0].clips[0];
+        let c = Clip { rate_q16: 0x8000, opacity: 40, group: 3, pan_cq8: -20, reverse: true, off: true, label: 1, name: ClipName::new("take 2").expect("a name"), ..base };
+        let want = format!(r#","rate_q16":32768,"opacity":40,"group":3,"pan":-20,"reverse":true,"off":true,"label":"{}","name":"take 2""#, timeline_core::clip_label_name(1));
+        assert_eq!(clip_siblings_json(&c), want);
+    }
+
+    /// STRIAWITNESSTIMELINESIBLINGS M3: crop, grade, placement and one point in each key set print in model order.
+    #[test]
+    fn striawitnesstimelinesiblings_structs() {
+        let (tl, _src) = nle_face::synth_fixture();
+        let base = tl.tracks[0].clips[0];
+        let c = Clip {
+            crop: Crop { l: 10, t: 20, r: 30, b: 40 },
+            grade: Grade { brightness: 100, contrast: -50, saturation: 0 },
+            xform: Xform { x: 100, y: 200, s: 500 },
+            xkeys: XKeys::NONE.with(3, Xform { x: 0, y: 0, s: 500 }).expect("a placement point"),
+            opacity_keys: OpacityKeys::NONE.with(2, 50).expect("an opacity point"),
+            pan_keys: PanKeys::EMPTY.with(4, -60).expect("a pan point"),
+            gain_env: GainEnv::EMPTY.with(5, -300).expect("a gain point"),
+            ..base
+        };
+        let want = r#","crop":[10,20,30,40],"color":[100,-50,0],"xform":[100,200,500],"xkeys":[[3,0,0,500]],"opacity_keys":[[2,50]],"pan_keys":[[4,-60]],"gain_env":[[5,-300]]"#;
+        assert_eq!(clip_siblings_json(&c), want);
+    }
+
+    /// STRIAWITNESSTIMELINESIBLINGS M3: inside the timeline object a sibling field follows the NLE4 extras, before `}`.
+    #[test]
+    fn striawitnesstimelinesiblings_in_object() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.tracks[1].clips[0] = Clip { opacity: 40, ..tl.tracks[1].clips[0].gained(-600) };
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let j = clips_json(true, &f);
+        assert!(j.contains(r#"{"kind":"A","clips":[{"reel":"A","at":0,"in":13,"out":23,"gain":-600,"opacity":40},{"reel":"B""#), "{j}");
+    }
+}
+// ---- STRIAWITNESSTIMELINETRACKFLAGS (LEDGER SR9998): the track flags on the witness timeline (named tail block) ----
+// SR9292's track object printed kind and clips, SR9304 its joins, and nothing of the Track fields the sibling arcs
+// added (SR837 muted / solo, SR864 gain_cdb, SR9200 locked). Each now prints inside the track object, after the joins, in
+// model order, ONLY off the default `Timeline::add_track` sets (false, false, 0, false); a default track's object is as
+// before. `"gain"` is the clip object's spelling and unit (centi-dB). Owed: NLE-WITNESS-TIMELINE-KEYS-EASE (BUILT by SR10004, file tail),
+// NLE-WITNESS-TIMELINE-SOURCES (BUILT by SR10023, timeline_sources_json, file tail), NLE-WITNESS-JSON-ESCAPE-VOCAB (carried from SR9995).
+
+/// The flags of track `t` that are off their default, as `,"key":value` pairs in model order ("" for none).
+fn track_flags_json(t: &timeline_core::Track) -> String {
+    let mut o = String::new();
+    if t.muted {
+        o.push_str(",\"muted\":true");
+    }
+    if t.solo {
+        o.push_str(",\"solo\":true");
+    }
+    if t.gain_cdb != 0 {
+        o.push_str(&format!(",\"gain\":{}", t.gain_cdb));
+    }
+    if t.locked {
+        o.push_str(",\"locked\":true");
+    }
+    o
+}
+
+#[cfg(test)]
+mod striawitnesstimelinetrackflags_tests {
+    use super::*;
+
+    const TRACK: &str = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+
+    fn fixture_line() -> String {
+        let t = TRACK;
+        format!(r#","timeline":[{{"kind":"V","clips":{t}}},{{"kind":"A","clips":{t}}}]"#)
+    }
+
+    /// STRIAWITNESSTIMELINETRACKFLAGS M3: default tracks have no flag, so the untouched fixture's timeline object is
+    /// SR9292's line as it was.
+    #[test]
+    fn striawitnesstimelinetrackflags_default() {
+        let (tl, src) = nle_face::synth_fixture();
+        for t in &tl.tracks {
+            assert_eq!(track_flags_json(t), "");
+        }
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(clips_json(true, &f), fixture_line());
+    }
+
+    /// STRIAWITNESSTIMELINETRACKFLAGS M3: all four flags off their default print in model order.
+    #[test]
+    fn striawitnesstimelinetrackflags_each() {
+        let (mut tl, _src) = nle_face::synth_fixture();
+        let a = &mut tl.tracks[1];
+        a.muted = true;
+        a.solo = true;
+        a.gain_cdb = -600;
+        a.locked = true;
+        assert_eq!(track_flags_json(&tl.tracks[1]), r#","muted":true,"solo":true,"gain":-600,"locked":true"#);
+    }
+
+    /// STRIAWITNESSTIMELINETRACKFLAGS M3: a locked V1 carries `"locked"` after its clips, before `}`; A1's object is unchanged.
+    #[test]
+    fn striawitnesstimelinetrackflags_in_object() {
+        let (mut tl, src) = nle_face::synth_fixture();
+        tl.tracks[0].locked = true;
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let t = TRACK;
+        let want = format!(r#","timeline":[{{"kind":"V","clips":{t},"locked":true}},{{"kind":"A","clips":{t}}}]"#);
+        assert_eq!(clips_json(true, &f), want);
+    }
+
+    /// STRIAWITNESSTIMELINETRACKFLAGS M3: `--do mute:A1` gives A1's object `"muted":true`; an undo restores the fixture line.
+    #[test]
+    fn striawitnesstimelinetrackflags_do_mute() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "mute:A1");
+        assert!(errors.is_empty(), "{errors:?}");
+        let t = TRACK;
+        let want = format!(r#","timeline":[{{"kind":"V","clips":{t}}},{{"kind":"A","clips":{t},"muted":true}}]"#);
+        assert_eq!(clips_json(true, &f), want);
+        let errors = drive(&mut f, "undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(clips_json(true, &f), fixture_line());
+    }
+}
+// ---- STRIAWITNESSTIMELINEKEYSEASE (LEDGER SR10004): the key sets' ease, curve and leave on the witness timeline (named tail block) ----
+// SR9995's `clip_siblings_json` printed each key set's points and nothing of how they are joined. Each now prints ONLY off
+// its default as the model states it: the XKeys ease (`XKeys::NONE.ease()`) as `"xkeys_ease"` after the xkeys array, in
+// `Ease::name`'s word (the transitions' `"ease"` spelling); an opacity point's leave (`OpacityKeys::NONE.leave_of`, the
+// leave of a point-less tick) as the point's optional THIRD element, `timeline_core::leave_name`'s word (the shape of the EDL's
+// `* UNA ALPHAKEYS <tick>:<pct>[:<leave>]` token), so a reader of the point array takes a point of two or three elements;
+// the GainEnv curve (`GainEnv::EMPTY.curve()`) as `"gain_env_curve"` after the gain_env array, in the xfades object's
+// word (`"equal"`). Every word goes through the one escape `json_str`. A default set's text is as before.
+
+/// The XKeys ease of a keyed clip, as `,"xkeys_ease":"<word>"` ("" at the model's default).
+fn xkeys_ease_json(k: &timeline_core::XKeys) -> String {
+    if k.ease() == timeline_core::XKeys::NONE.ease() {
+        return String::new();
+    }
+    format!(",\"xkeys_ease\":\"{}\"", json_str(k.ease().name()))
+}
+
+/// The leave of the opacity point at source tick `t`, as `,"<word>"` ("" at the model's default).
+fn opacity_leave_json(k: &timeline_core::OpacityKeys, t: i64) -> String {
+    let leave = k.leave_of(t);
+    if leave == timeline_core::OpacityKeys::NONE.leave_of(t) {
+        return String::new();
+    }
+    format!(",\"{}\"", json_str(timeline_core::leave_name(leave)))
+}
+
+/// The GainEnv curve, as `,"gain_env_curve":"equal"` ("" at the model's default).
+fn gain_curve_json(e: &timeline_core::GainEnv) -> String {
+    if e.curve() == timeline_core::GainEnv::EMPTY.curve() {
+        return String::new();
+    }
+    let word = if e.curve() == timeline_core::Curve::EqualPower { "equal" } else { "linear" };
+    format!(",\"gain_env_curve\":\"{}\"", json_str(word))
+}
+
+#[cfg(test)]
+mod striawitnesstimelinekeysease_tests {
+    use super::*;
+    use timeline_core::{Clip, Curve, Ease, GainEnv, OpacityKeys, XKeys, Xform};
+
+    /// STRIAWITNESSTIMELINEKEYSEASE M3: the fixture's clips and SR9995's keyed clip carry the defaults, so each fn gives ""
+    /// and SR9995's sibling text is as it was.
+    #[test]
+    fn striawitnesstimelinekeysease_default() {
+        let (tl, _src) = nle_face::synth_fixture();
+        for c in tl.tracks.iter().flat_map(|t| t.clips.iter()) {
+            assert_eq!(xkeys_ease_json(&c.xkeys), "");
+            assert_eq!(gain_curve_json(&c.gain_env), "");
+            assert_eq!(clip_siblings_json(c), "");
+        }
+        let base = tl.tracks[0].clips[0];
+        let c = Clip {
+            xkeys: XKeys::NONE.with(3, Xform { x: 0, y: 0, s: 500 }).expect("a placement point"),
+            opacity_keys: OpacityKeys::NONE.with(2, 50).expect("an opacity point"),
+            gain_env: GainEnv::EMPTY.with(5, -300).expect("a gain point"),
+            ..base
+        };
+        assert_eq!(opacity_leave_json(&c.opacity_keys, 2), "");
+        assert_eq!(clip_siblings_json(&c), r#","xkeys":[[3,0,0,500]],"opacity_keys":[[2,50]],"gain_env":[[5,-300]]"#);
+    }
+
+    /// STRIAWITNESSTIMELINEKEYSEASE M3: an eased placement set, a held opacity point beside a linear one, and an
+    /// equal-power envelope print in model order; the linear point keeps two elements.
+    #[test]
+    fn striawitnesstimelinekeysease_each() {
+        let (tl, _src) = nle_face::synth_fixture();
+        let base = tl.tracks[0].clips[0];
+        let xk = XKeys::NONE.with(3, Xform { x: 0, y: 0, s: 500 }).expect("a placement point");
+        let ok = OpacityKeys::NONE.with(2, 50).expect("an opacity point");
+        let ok = ok.with(6, 90).expect("a second opacity point");
+        let c = Clip {
+            xkeys: xk.eased(Ease::InOut).expect("an eased set"),
+            opacity_keys: ok.with_leave(2, None).expect("a held point"),
+            gain_env: GainEnv::EMPTY.with(5, -300).expect("a gain point").curved(Curve::EqualPower),
+            ..base
+        };
+        let want = r#","xkeys":[[3,0,0,500]],"xkeys_ease":"inout","opacity_keys":[[2,50,"hold"],[6,90]],"gain_env":[[5,-300]],"gain_env_curve":"equal""#;
+        assert_eq!(clip_siblings_json(&c), want);
+    }
+
+    /// STRIAWITNESSTIMELINEKEYSEASE M3: each eased leave prints its own word as the third element; a linear point and a
+    /// tick with no point print nothing.
+    #[test]
+    fn striawitnesstimelinekeysease_leaves() {
+        let ok = OpacityKeys::NONE.with(2, 50).expect("an opacity point");
+        let ok = ok.with(6, 90).expect("a second opacity point");
+        for e in [Ease::In, Ease::Out, Ease::InOut] {
+            let k = ok.with_leave(2, Some(e)).expect("an eased point");
+            assert_eq!(opacity_leave_json(&k, 2), format!(",\"{}\"", e.name()));
+            assert_eq!(opacity_leave_json(&k, 6), "");
+            assert_eq!(opacity_leave_json(&k, 4), "");
+        }
+    }
+
+    /// STRIAWITNESSTIMELINEKEYSEASE M3: `--do at:12:1,env:-6,env-curve` gives the selected clip's object
+    /// `"gain_env_curve":"equal"`; an undo takes it away.
+    #[test]
+    fn striawitnesstimelinekeysease_do_env_curve() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "at:12:1,env:-6,env-curve");
+        assert!(errors.is_empty(), "{errors:?}");
+        let j = clips_json(true, &f);
+        assert!(j.contains(r#""gain_env_curve":"equal""#), "{j}");
+        let errors = drive(&mut f, "undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        let j = clips_json(true, &f);
+        assert!(!j.contains("gain_env_curve"), "{j}");
+    }
+}
+// ---- STRIAWITNESSTIMELINESOURCES (LEDGER SR10023): the Source fields on the witness timeline (named tail block) ----
+// SR9292's timeline object named a source only by the clips' `"reel"`, nothing of the Source fields the sibling arcs added
+// (SR394 size policy, SR828 title, SR9180 the reel's own marks). Each now prints ONLY off the default the model states
+// (`SizePolicy::default()`, `None`, `(None, None)`), in a top-level `"sources"` array after the timeline's marks: a source
+// is not one clip's, an unused reel has no clip, and the reel is already each clip's key. One object per source off its
+// default, in `Timeline::sources` order, `"reel"` first, then model order: `"size"` (`SizePolicy::name`, the EDL's
+// `* UNA SIZE` word), `"title"`, `"marks"` (the shape `xfades_marks_json` gives the timeline's marks: each side only when
+// set). Every word goes through the one escape `json_str`. No source off its default: no key, the line as before. Owed:
+// NLE-WITNESS-TIMELINE-SOURCES-MORE (title_style, seq_rate, seq_holes, seq_path, seq_size: BUILT by SR10031, source_more_json, file tail), NLE-WITNESS-JSON-ESCAPE-VOCAB.
+
+/// The fields of source `s` that are off the model's default, as `,"key":value` pairs in model order ("" for none).
+fn source_fields_json(s: &timeline_core::Source) -> String {
+    let mut o = String::new();
+    if s.size_policy != timeline_core::SizePolicy::default() {
+        o.push_str(&format!(",\"size\":\"{}\"", json_str(s.size_policy.name())));
+    }
+    if let Some(t) = s.title.as_deref() {
+        o.push_str(&format!(",\"title\":\"{}\"", json_str(t)));
+    }
+    o.push_str(&source_more_json(s)); // STRIAWITNESSTIMELINESOURCESMORE (SR10031): the five other fields, struct order (file tail)
+    if s.marks != (None, None) {
+        let sides: Vec<String> = [("in", s.marks.0), ("out", s.marks.1)].into_iter().filter_map(|(k, v)| v.map(|v| format!("\"{k}\":{v}"))).collect();
+        o.push_str(&format!(",\"marks\":{{{}}}", sides.join(",")));
+    }
+    o
+}
+
+/// The witness timeline's `,"sources":[...]`: each source off its default as `{"reel":..<fields>}` ("" when none is).
+fn timeline_sources_json(tl: &timeline_core::Timeline) -> String {
+    let rows: Vec<String> = tl
+        .sources
+        .iter()
+        .filter_map(|s| {
+            let fields = source_fields_json(s);
+            (!fields.is_empty()).then(|| format!("{{\"reel\":\"{}\"{fields}}}", json_str(&s.reel)))
+        })
+        .collect();
+    if rows.is_empty() {
+        return String::new();
+    }
+    format!(",\"sources\":[{}]", rows.join(","))
+}
+
+#[cfg(test)]
+mod striawitnesstimelinesources_tests {
+    use super::*;
+    use timeline_core::SizePolicy;
+
+    /// STRIAWITNESSTIMELINESOURCES M3: the fixture's sources carry the defaults, so both fns give "" and the timeline
+    /// object is SR9292's line as it was.
+    #[test]
+    fn striawitnesstimelinesources_default() {
+        let (tl, src) = nle_face::synth_fixture();
+        for s in &tl.sources {
+            assert_eq!(source_fields_json(s), "");
+        }
+        assert_eq!(timeline_sources_json(&tl), "");
+        let f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let t = r#"[{"reel":"A","at":0,"in":13,"out":23},{"reel":"B","at":10,"in":0,"out":10},{"reel":"A","at":25,"in":23,"out":33}]"#;
+        assert_eq!(clips_json(true, &f), format!(r#","timeline":[{{"kind":"V","clips":{t}}},{{"kind":"A","clips":{t}}}]"#));
+    }
+
+    /// STRIAWITNESSTIMELINESOURCES M3: a size policy and a reel's own marks print in source order, a default source not
+    /// at all; one set mark prints its one side.
+    #[test]
+    fn striawitnesstimelinesources_each() {
+        let (tl, src) = nle_face::synth_fixture();
+        let a = tl.source_by_reel("A").expect("reel A").id;
+        let b = tl.source_by_reel("B").expect("reel B").id;
+        let tl = tl.set_size_policy(b, SizePolicy::Fill).expect("a policy");
+        let both = tl.set_source_marks(a, (Some(3), Some(9))).expect("both marks");
+        assert_eq!(timeline_sources_json(&both), r#","sources":[{"reel":"A","marks":{"in":3,"out":9}},{"reel":"B","size":"fill"}]"#);
+        let out = tl.set_source_marks(a, (None, Some(9))).expect("an out mark");
+        assert_eq!(timeline_sources_json(&out), r#","sources":[{"reel":"A","marks":{"out":9}},{"reel":"B","size":"fill"}]"#);
+        let f = Face::new(EditorState::new(both), src, (320, 160), PixelOrder::Rgba, false);
+        let j = clips_json(true, &f);
+        assert!(j.ends_with(r#"]}],"sources":[{"reel":"A","marks":{"in":3,"out":9}},{"reel":"B","size":"fill"}]"#), "{j}");
+    }
+
+    /// STRIAWITNESSTIMELINESOURCES M3: a title reel prints its text through the one escape.
+    #[test]
+    fn striawitnesstimelinesources_title() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "ruler:12,title:Say \"hi\"");
+        assert!(errors.is_empty(), "{errors:?}");
+        let j = clips_json(true, &f);
+        assert!(j.ends_with(r#","sources":[{"reel":"T1","title":"Say \"hi\""}]"#), "{j}");
+    }
+
+    /// STRIAWITNESSTIMELINESOURCES M3: `--do at:12:1,size` gives the selected clip's reel `"size":"fill"`; an undo takes
+    /// the array away.
+    #[test]
+    fn striawitnesstimelinesources_do_size() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "at:12:1,size");
+        assert!(errors.is_empty(), "{errors:?}");
+        let c = f.state.selected().expect("a selected clip");
+        let reel = f.state.timeline.source(c.src).expect("its source").reel.clone();
+        let j = clips_json(true, &f);
+        assert!(j.ends_with(&format!(r#","sources":[{{"reel":"{reel}","size":"fill"}}]"#)), "{j}");
+        let errors = drive(&mut f, "undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        let j = clips_json(true, &f);
+        assert!(!j.contains("\"sources\""), "{j}");
+    }
+}
+// ---- STRIAWITNESSTIMELINESOURCESMORE (LEDGER SR10031): the other Source fields on the witness timeline (named tail block) ----
+// SR10023's `"sources"` objects printed a source's size policy, title and own marks, nothing of the five fields the
+// sibling arcs added after them (SR9029 title_style, SR9053 seq_rate, SR9137 seq_holes, SR9144 seq_path, SR9196
+// seq_size). Each now prints inside the same object, in struct order between `"title"` and `"marks"`, ONLY off the
+// default the model states (`TitleStyle::default()`, `None`, `false`): `"title_style"` as the model's own
+// `TitleStyle::words` (the EDL's `* UNA TITLESTYLE` words), `"seq_rate"` / `"seq_size"` as the reduced `[n,d]` / `[w,h]`
+// pair (the `"range":[a,b]` shape), `"seq_holes":true`, `"seq_path"` through the one escape `json_str` (the line already
+// prints file paths in its `"recent"` and bin `"facts"` fields). The fields are the LIVE model's, as the parent prints:
+// `Sources::seq_rated` fills seq_path and seq_size (and seq_rate, when the `seq` word's pattern gave none) only on the copy
+// a save writes, so a sequence added in this session prints them only once the document is reopened. Owed:
+// NLE-WITNESS-TIMELINE-SOURCES-SEQ-OPEN, NLE-WITNESS-JSON-ESCAPE-VOCAB (carried).
+
+/// The five later fields of source `s` that are off the model's default, as `,"key":value` pairs in struct order ("" for none).
+fn source_more_json(s: &timeline_core::Source) -> String {
+    let mut o = String::new();
+    if s.title_style != timeline_core::TitleStyle::default() {
+        o.push_str(&format!(",\"title_style\":\"{}\"", json_str(&s.title_style.words())));
+    }
+    if let Some((n, d)) = s.seq_rate {
+        o.push_str(&format!(",\"seq_rate\":[{n},{d}]"));
+    }
+    if s.seq_holes {
+        o.push_str(",\"seq_holes\":true");
+    }
+    if let Some(p) = s.seq_path.as_deref() {
+        o.push_str(&format!(",\"seq_path\":\"{}\"", json_str(p)));
+    }
+    if let Some((w, h)) = s.seq_size {
+        o.push_str(&format!(",\"seq_size\":[{w},{h}]"));
+    }
+    o
+}
+
+#[cfg(test)]
+mod striawitnesstimelinesourcesmore_tests {
+    use super::*;
+    use timeline_core::{SizePolicy, TitleAlign, TitleStyle};
+
+    /// The look the tests set: `15 left FFCC00`.
+    const STYLE: TitleStyle = TitleStyle { size: 15, align: TitleAlign::Left, ink: [255, 204, 0] };
+
+    /// STRIAWITNESSTIMELINESOURCESMORE M3: the fixture's sources carry the defaults, so the fn gives "" and no
+    /// `"sources"` array is printed.
+    #[test]
+    fn striawitnesstimelinesourcesmore_default() {
+        let (tl, _src) = nle_face::synth_fixture();
+        for s in &tl.sources {
+            assert_eq!(source_more_json(s), "");
+        }
+        assert_eq!(timeline_sources_json(&tl), "");
+    }
+
+    /// STRIAWITNESSTIMELINESOURCESMORE M3: all five set on reel A print in struct order, the path through the one escape;
+    /// reel B, at its defaults, prints nothing.
+    #[test]
+    fn striawitnesstimelinesourcesmore_each() {
+        let (mut tl, _src) = nle_face::synth_fixture();
+        let i = tl.sources.iter().position(|s| s.reel == "A").expect("reel A");
+        tl.sources[i].title_style = STYLE;
+        tl.sources[i].seq_rate = Some((24000, 1001));
+        tl.sources[i].seq_holes = true;
+        tl.sources[i].seq_path = Some(String::from("d/f \"q\"_%04d.png"));
+        tl.sources[i].seq_size = Some((64, 48));
+        assert_eq!(
+            timeline_sources_json(&tl),
+            r#","sources":[{"reel":"A","title_style":"15 left FFCC00","seq_rate":[24000,1001],"seq_holes":true,"seq_path":"d/f \"q\"_%04d.png","seq_size":[64,48]}]"#
+        );
+    }
+
+    /// STRIAWITNESSTIMELINESOURCESMORE M3: the new fields sit between the parent's `"size"` and `"marks"`.
+    #[test]
+    fn striawitnesstimelinesourcesmore_order() {
+        let (tl, _src) = nle_face::synth_fixture();
+        let a = tl.source_by_reel("A").expect("reel A").id;
+        let tl = tl.set_size_policy(a, SizePolicy::Fill).expect("a policy");
+        let mut tl = tl.set_source_marks(a, (Some(3), Some(9))).expect("both marks");
+        let i = tl.sources.iter().position(|s| s.reel == "A").expect("reel A");
+        tl.sources[i].seq_rate = Some((25, 1));
+        assert_eq!(timeline_sources_json(&tl), r#","sources":[{"reel":"A","size":"fill","seq_rate":[25,1],"marks":{"in":3,"out":9}}]"#);
+    }
+
+    /// STRIAWITNESSTIMELINESOURCESMORE M3: a styled title reel prints its style words after its title; an undo takes the
+    /// style key away and leaves the title.
+    #[test]
+    fn striawitnesstimelinesourcesmore_title_style() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "ruler:12,title:Hi");
+        assert!(errors.is_empty(), "{errors:?}");
+        f.state.title_style(STYLE).expect("the new title clip is selected");
+        let j = clips_json(true, &f);
+        assert!(j.ends_with(r#","sources":[{"reel":"T1","title":"Hi","title_style":"15 left FFCC00"}]"#), "{j}");
+        let errors = drive(&mut f, "undo");
+        assert!(errors.is_empty(), "{errors:?}");
+        let j = clips_json(true, &f);
+        assert!(j.ends_with(r#","sources":[{"reel":"T1","title":"Hi"}]"#), "{j}");
+    }
+}
+
+// ---- STRIAWITNESSJSONESCAPEVOCAB (LEDGER SR9978): the fixed-vocabulary fields through the one escape fn (named tail block) ----
+// SR9283 owed NLE-WITNESS-JSON-ESCAPE-VOCAB: the transition kind word and ease (`transition_json`, `transitions_json`),
+// the export's audio word (`export_json`), the scan kind (`scan_json`), and, at the seat's ruling, the `"tc"` unit word
+// (`tc_json`) and the crossfade `"curve"` (`xfades_marks_json`) now go through SR9234's one `json_str` (one line each).
+// Every value these fields take today is a plain ASCII word, so the witness line is unchanged; the arc closes the rule
+// that every string the line prints is escaped one way. Owed: NLE-WITNESS-JSON-ESCAPE-VOCAB-REST (the bin row
+// `"kind"` in `bin_json`, on SR9974's line).
+#[cfg(test)]
+mod striawitnessjsonescapevocab_tests {
+    use super::*;
+    use timeline_core::{Ease, TransitionKind, WipeDir};
+
+    /// Every word the six fields can print escapes to itself, so the witness line stays byte-identical.
+    #[test]
+    fn striawitnessjsonescapevocab_words_plain() {
+        let mut words: Vec<String> = Ease::ALL.iter().map(|e| e.name().to_string()).collect();
+        words.push(transition_kind_word(TransitionKind::Dissolve));
+        words.push(transition_kind_word(TransitionKind::Wipe(WipeDir::LeftToRight)));
+        words.extend(stria::nle_export::AUDIO_NAMES.iter().map(|w| w.to_string()));
+        words.extend(nle_face::TcUnit::ALL.iter().map(|u| u.word().to_string()));
+        words.extend([timeline_core::Curve::Linear, timeline_core::Curve::EqualPower].iter().map(|c| c.word().to_string()));
+        words.extend(["normalize", "loudness", "aac:192"].iter().map(|w| w.to_string()));
+        for w in &words {
+            assert_eq!(&json_str(w), w);
+        }
+    }
+
+    /// An eased wipe's join prints its kind word and ease as before, now through the escape fn.
+    #[test]
+    fn striawitnessjsonescapevocab_join() {
+        let (tl, _src) = nle_face::synth_fixture();
+        let mut tl = tl.add_transition(0, 10, TransitionKind::Wipe(WipeDir::LeftToRight), 4).expect("wipe");
+        tl.tracks[0].transitions[0].ease = Ease::In;
+        assert_eq!(transitions_json(&tl.tracks[0]), r#","transitions":[{"at":10,"kind":"W001","dur":4,"ease":"in"}]"#);
+    }
+}
+
+// ---- STRIAWITNESSJSONESCREST (LEDGER SR9974): the rest of the witness's text fields through json_str (named tail block) ----
+// SR9234 owed NLE-WITNESS-JSONESC-REST for `"errors"` and `reel_json`; SR9283 had already routed both. Eleven later text
+// fields still swapped `"` for `'` or escaped by hand: `"frame"`, `"help_query"`, `"info"`, `"recent"`, the `--bin` rows'
+// `"reel"`, `"source"`'s reel, the `"watch"` object's reels / note / stale_reels, `"lost"`, `"facts"`, `"binview"` and
+// `"snapshots"`. Each now calls `json_str` on its own line; `"facts"` and `"binview"` print a backslash as an escaped
+// backslash where they printed `/`. Owed: NLE-WITNESS-JSONESC-FACE (the face's and timeline_core's JSON writers).
+#[cfg(test)]
+mod striawitnessjsonescrest_tests {
+    use super::*;
+
+    /// A stored recent path with a backslash and a quote prints as one valid JSON string.
+    #[test]
+    fn striawitnessjsonescrest_recent() {
+        assert_eq!(recent_json_of(Some("C:\\p\\say \"hi\".edl")), r#","recent":["C:\\p\\say \"hi\".edl"]"#);
+        assert_eq!(recent_json_of(Some("/p/a.edl")), r#","recent":["/p/a.edl"]"#, "plain text unchanged");
+    }
+
+    /// A snapshot name holding a tab prints `\t`, not the raw control character.
+    #[test]
+    fn striawitnessjsonescrest_snapshots_control() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        face.state.snapshot("a\tb").expect("a name with a tab");
+        assert_eq!(snapshots_json(&face), r#","snapshots":["a\tb"]"#);
+    }
+
+    /// No inline quote swap is left in the witness: every text field goes through `json_str`.
+    #[test]
+    fn striawitnessjsonescrest_no_swap_left() {
+        let swap = ["replace('", "\"', \"'\")"].concat();
+        assert!(!include_str!("main.rs").contains(&swap), "an inline quote swap is left");
+    }
+}
+
+// ---- STRIAWITNESSWAITWATCH (LEDGER SR9979): the served wait loop's 1 s watch pass (named tail block) ----
+// `serve` runs `Face::watch_wake` every second on its own arm; the witness's `wait` loop drove the clock and never ran it.
+// Now a served face (`scan.thread`, the field only `serve_threads` writes) runs SR9255's ONE watch fn, `watch_token`, once
+// every fps ticks of the wait loop (one second of frames at the timeline rate); its `watch:` verdict lands in errors. A face
+// that is not served, or a wait shorter than fps ticks, is byte-identical. Owed: NLE-WITNESS-WAIT-WATCH-WALL (ticks, not
+// `serve`'s wall interval; a wait with nothing busy returns at once with no pass).
+
+/// One served watch pass on tick `n` (0-based) of a `wait` loop: on every fps-th tick of a served face, `watch` once.
+fn striawitnesswaitwatch_pass(face: &mut Face, n: u32, errors: &mut Vec<String>) {
+    let fps = face.state.timeline.fps().unwrap_or(25).max(1);
+    if face.scan.thread && (n + 1) % fps == 0 {
+        let _ = watch_token(face, "watch", errors);
+    }
+}
+
+#[cfg(test)]
+mod striawitnesswaitwatch_tests {
+    use super::*;
+
+    /// A face over reel A's file with a held export, served or not; A's file is rewritten after the face opens.
+    /// Returns the dir, the face and its fps.
+    fn held_face(case: &str, served: bool) -> (std::path::PathBuf, Face, u32) {
+        let exe = std::env::current_exe().expect("the test binary");
+        let dir = exe.parent().expect("its directory").join(case);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pa = dir.join("A.mp4");
+        std::fs::write(&pa, stria::nle::synth_source(0, 50, 25)).unwrap();
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_reel_paths(vec![("A".into(), pa.clone())]);
+        if served {
+            f.serve_threads();
+        }
+        f.export_paused_at(&dir.join("out"), "png", 3).unwrap();
+        std::fs::write(&pa, stria::nle::synth_source(5000, 60, 25)).unwrap();
+        let fps = f.state.timeline.fps().unwrap_or(25).max(1);
+        (dir, f, fps)
+    }
+
+    /// STRIAWITNESSWAITWATCH M3: a served face's `wait:export:<fps>` runs one watch pass on its fps-th tick: a `watch: A: `
+    /// line (the reload, or the note that it reloads after the running job) beside the timeout line.
+    #[test]
+    fn striawitnesswaitwatch_served_reloads() {
+        let (dir, mut f, fps) = held_face("striawitnesswaitwatch-served", true);
+        let errors = drive(&mut f, &format!("wait:export:{fps}"));
+        assert!(errors.iter().any(|e| e.starts_with("watch: A: ")), "{errors:?}");
+        assert!(errors.contains(&format!("wait:export:{fps}: still running after {fps} ticks")), "{errors:?}");
+        assert!(f.cancel_export());
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striawitnesswaitwatch served: {errors:?}");
+    }
+
+    /// STRIAWITNESSWAITWATCH M3: a served wait one tick short of fps runs no watch pass.
+    #[test]
+    fn striawitnesswaitwatch_short_wait_quiet() {
+        let (dir, mut f, fps) = held_face("striawitnesswaitwatch-short", true);
+        let errors = drive(&mut f, &format!("wait:export:{}", fps - 1));
+        assert!(!errors.iter().any(|e| e.starts_with("watch:")), "{errors:?}");
+        assert!(f.cancel_export());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// STRIAWITNESSWAITWATCH M3: a face that is not served runs no watch pass in its wait: only the timeout line.
+    #[test]
+    fn striawitnesswaitwatch_unserved_quiet() {
+        let (dir, mut f, fps) = held_face("striawitnesswaitwatch-unserved", false);
+        let errors = drive(&mut f, &format!("wait:export:{fps}"));
+        assert!(!errors.iter().any(|e| e.starts_with("watch:")), "{errors:?}");
+        assert!(errors.contains(&format!("wait:export:{fps}: still running after {fps} ticks")), "{errors:?}");
+        assert!(f.cancel_export());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
