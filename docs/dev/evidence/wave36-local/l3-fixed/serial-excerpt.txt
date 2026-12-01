@@ -1,0 +1,17 @@
+# SR9728 AETHERELFFIXEDSTICKY: serial excerpt, tree 6dd74a67a + the uncommitted SR9728 diff (sidecar sha=6dd74a67-d7a53cc)
+# run: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 ; rc=1 (foreign fault text, 132+ lines; see the SR9728 row)
+# UNAOS_QUARRY=1 was added because the spec's own line (UNAOS_WC=1 UNAOS_AETHER=1) is E0433 at this tree: crates/kernel/src/tests.rs:192 and video/a11y.rs:199,203,305,319 name crate::video::quarry::live, which is cfg(feature="quarry")
+# sidecar target/serial.log.run: mode=full spec=scripts/specs/x86-test.spec completion=truncated wall=345.2 cap=300
+# read: awk 'index($0,":: AETHER: ")||index($0,":: AETHERAPP:")' target/serial.log (serial lines below, with their line numbers)
+1442: :: AETHERAPP: reason=AETHER.ELF-not-on-the-volume ::
+1443: :: AETHERAPP: image=/apps/AETHER.ELF window=bad painted=0 lines=0 hover=0 nav=0 select=0 tab=0 url=0 back=0 find=0 -> SKIP ::
+4441: :: AETHERAPP: reason=AETHER.ELF-not-on-the-volume ::
+4442: :: AETHERAPP: image=/apps/AETHER.ELF window=bad painted=0 lines=0 hover=0 nav=0 select=0 tab=0 url=0 back=0 find=0 -> SKIP ::
+8960: :: AETHER: theme mode=light accent=crispy bus=0 ::
+8961: :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1760 faces=3 ::
+8963: :: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+8968: :: AETHER: page /system/doc/welcome.html -> PASS painted=13340 lines=57 blocks=21 elements=43 rules=15 doc_h=949 ms=531 start_ms=660 heap_kib=3931 ::
+8971: :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+10512: :: AETHERAPP: reason=AETHER.ELF-not-on-the-volume ::
+10513: :: AETHERAPP: image=/apps/AETHER.ELF window=bad painted=0 lines=0 hover=0 nav=0 select=0 tab=0 url=0 back=0 find=0 -> SKIP ::
+# artifact: LC_ALL=C grep -a -o -F ':: AETHER: fixed -> ' unaos/target/AETHER-X86.ELF | wc -l -> 1

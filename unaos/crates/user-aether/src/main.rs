@@ -363,10 +363,11 @@ fn lay(p: &mut Page, fonts: &mut txt::Fonts, w: i32, h: i32) {
 fn hit_at(p: &Page, fonts: &txt::Fonts, ptr: (i32, i32), scroll: f32) -> Option<layout_core::hit::Hit> {
     let tree = p.tree.as_ref()?;
     let (px, py) = (ptr.0 as f32, ptr.1 as f32 + scroll);
+    let held = held_pointer(tree, &p.boxes, (px, py), scroll); // AETHERELFFIXEDSTICKY (SR9728): the pointer in each box's own (flow) space
     layout_core::hit::hit(
         tree,
         &p.boxes,
-        |_| (px, py),
+        |i| held(i),
         |i, text, b| {
             if b == 0 {
                 return 0.0;
@@ -711,8 +712,9 @@ fn overlay(app: &App, page: &Page, cv: &mut paint::Canvas, fonts: &txt::Fonts) {
     if let Some(link) = app.focus.and_then(|k| page.links.get(k).copied()) {
         for (i, b) in page.boxes.iter().enumerate() {
             if page.box_link[i] == Some(link) {
-                let y = (b.top - app.scroll) as i32;
-                paint::outline(cv, b.x as i32 - 1, y, b.w as i32 + 2, (b.bottom - b.top) as i32, theme::cur().focus);
+                let (dx, dy) = page.tree.as_ref().map_or((0.0, 0.0), |t| paint::held_shift(t, b.ifc, app.scroll)); // AETHERELFFIXEDSTICKY (SR9728): where the box is painted
+                let y = (b.top + dy - app.scroll) as i32;
+                paint::outline(cv, (b.x + dx) as i32 - 1, y, b.w as i32 + 2, (b.bottom - b.top) as i32, theme::cur().focus);
             }
         }
     }
@@ -1039,7 +1041,7 @@ pub extern "C" fn _start() -> ! {
             }
             if !reported {
                 reported = true;
-                report(path, src.is_some(), &page, &cv, now_ms().saturating_sub(t_parse), now_ms().saturating_sub(t0));
+                report(path, src.is_some(), &page, &cv, now_ms().saturating_sub(t_parse), now_ms().saturating_sub(t0)); fixed_selftest(&mut fonts); // AETHERELFFIXEDSTICKY (SR9728)
             }
             overlay(&app, &page, &mut cv, &fonts);
             chrome::blit(&app, &cv, &fonts); // SR109: the chrome on top, the page under it
@@ -1146,4 +1148,69 @@ fn image_inputs(page: &Page) {
     if n > 0 {
         Line::new(b":: AETHER: images -> n=").dec(n).put(b" decoded=").dec(ok).put(b" fail=").dec(n - ok).put(b" ::").wire();
     }
+}
+
+// ---- AETHERELFFIXEDSTICKY (LEDGER SR9728): the hit test where fixed and sticky boxes are painted, and its self-test (named tail block) ----
+
+/// AETHERELFFIXEDSTICKY (SR9728): `hit_at`'s per-box pointer: the document pointer `doc` moved back by
+/// `paint::held_shift` of box `i`'s IFC root (the box paint moves), so `layout_core::hit::pick` compares it with the box's
+/// flow place and a fixed or held sticky box is hit where it is painted. A tree with no such box keeps the one pointer;
+/// the shift is cached per IFC root (the boxes of one IFC are consecutive).
+fn held_pointer<'a>(tree: &'a style::Tree, boxes: &'a [TextBox], doc: (f32, f32), scroll: f32) -> impl Fn(usize) -> (f32, f32) + 'a {
+    let any = paint::has_holders(tree);
+    let last: core::cell::Cell<Option<(layout_core::taffy::NodeId, (f32, f32))>> = core::cell::Cell::new(None);
+    move |i| {
+        if !any {
+            return doc;
+        }
+        let ifc = boxes[i].ifc;
+        let (dx, dy) = match last.get() {
+            Some((k, d)) if k == ifc => d,
+            _ => {
+                let d = paint::held_shift(tree, ifc, scroll);
+                last.set(Some((ifc, d)));
+                d
+            }
+        };
+        (doc.0 - dx, doc.1 - dy)
+    }
+}
+
+/// AETHERELFFIXEDSTICKY (SR9728): the gate, once per start after the page report. A const page laid out at its own
+/// 200 x 1000 viewport: a blue flow box at y 900, a green `position: sticky; top: 0` box at y 300 in a 600 px parent, and a
+/// red `position: fixed; top: 10px; left: 100px` box whose parent sits below the fold (y 2120). Painted at scroll 0 and
+/// at scroll 400, the first row of each colour at its box's column 35 px in; and `hit_at` at the red text (102, 15) and
+/// the green text (2, 5) at scroll 400. Wire `:: AETHER: fixed -> PASS|FAIL fixed=<y0>/<y400> flow=<y0>/<y400>
+/// sticky=<y0>/<y400> hit=<fixed 0|1><sticky 0|1> ::`. PASS = fixed 10/10, flow moved by the scroll, sticky at its flow
+/// place at 0 and held at row 0 at 400, both hits inside their own box.
+fn fixed_selftest(fonts: &mut txt::Fonts) {
+    const HTML: &str = "<html><body style=\"margin:0\"><div style=\"height:300px\"></div>\
+        <div style=\"height:600px\"><div style=\"position:sticky;top:0;height:20px;width:40px;background:#00ff00\">S</div></div>\
+        <div style=\"height:20px;width:40px;background:#0000ff\"></div><div style=\"height:1200px\"></div>\
+        <div><div style=\"position:fixed;top:10px;left:100px;width:40px;height:20px;background:#ff0000\">F</div></div></body></html>";
+    const S: f32 = 400.0;
+    let (w, h) = (200, 1000);
+    let mut p = Page::open(HTML, String::from("selftest:fixed"), w, h);
+    lay(&mut p, fonts, w, h);
+    let mut rows = [[-1i64; 2]; 3]; // fixed, flow, sticky x (scroll 0, scroll S)
+    let mut hit = (false, false);
+    if let Some(t) = p.tree.as_ref() {
+        let mut cv = paint::Canvas::new(w, h);
+        for (k, s) in [0.0, S].into_iter().enumerate() {
+            paint::paint(&mut cv, t, s, p.bg, fonts, &p.inks, &NodeMap::new());
+            for (r, (col, c)) in [(135, 0xff0000u32), (35, 0x0000ff), (35, 0x00ff00)].into_iter().enumerate() {
+                rows[r][k] = (0..h).find(|&y| cv.px[(y * w + col) as usize] == c).map_or(-1, |y| y as i64);
+            }
+        }
+        let inside = |pt: (i32, i32)| hit_at(&p, &*fonts, pt, S).filter(|x| x.inside).map(|x| p.boxes[x.index].x);
+        hit = (inside((102, 15)).is_some_and(|x| x >= 100.0), inside((2, 5)).is_some_and(|x| x < 100.0));
+    }
+    let pass = rows[0] == [10, 10] && rows[1][0] == 900 && rows[1][1] == 900 - S as i64 && rows[2] == [300, 0] && hit == (true, true);
+    let mut l = Line::new(b":: AETHER: fixed -> ");
+    l.put(if pass { b"PASS" as &[u8] } else { b"FAIL" });
+    for (name, r) in [(b" fixed=" as &[u8], rows[0]), (b" flow=", rows[1]), (b" sticky=", rows[2])] {
+        l.put(name).dec(r[0]).put(b"/").dec(r[1]);
+    }
+    l.put(b" hit=").dec(hit.0 as i64).dec(hit.1 as i64).put(b" ::").wire();
+    p.free();
 }

@@ -149,6 +149,7 @@ struct Cx<'a> {
     inks: &'a NodeMap<Ink>,
     fonts: &'a Fonts,
     marks: &'a NodeMap<Vec<Mark>>,
+    scroll: f32, cull: bool, // AETHERELFFIXEDSTICKY (SR9728): the page scroll `placed` holds against; cull below the fold only with no fixed box
 }
 
 /// What a mark paints: the selection, a find match, the current find match.
@@ -172,7 +173,7 @@ pub struct Mark {
 /// `marks` the selection and find highlights by IFC root.
 pub fn paint(cv: &mut Canvas, tree: &Tree, scroll: f32, bg: u32, fonts: &Fonts, inks: &NodeMap<Ink>, marks: &NodeMap<Vec<Mark>>) {
     cv.fill(0, 0, cv.w, cv.h, bg);
-    let cx = Cx { tree, inks, fonts, marks };
+    let cx = Cx { tree, inks, fonts, marks, scroll, cull: tree.fixed_at.is_empty() };
     let root = tree.root_node;
     let (x, y) = tree.taffy.layout(root).map(|l| (l.location.x, l.location.y)).unwrap_or((0.0, 0.0));
     paint_box(cv, &cx, root, x, y - scroll);
@@ -223,7 +224,7 @@ fn first_baseline(tree: &Tree, id: NodeId) -> Option<f32> {
 /// result composites source-over onto the snapshot — the host's `render::filter_group` shape. A filter the canvas
 /// cannot afford (the snapshot or the layer not allocatable) leaves the box unfiltered.
 fn paint_box(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
-    let tree = cx.tree;
+    let tree = cx.tree; let (x, y) = placed(tree, id, x, y, cx.scroll); // AETHERELFFIXEDSTICKY (SR9728)
     let filter = tree
         .paint_map
         .get(&id)
@@ -235,7 +236,7 @@ fn paint_box(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
         return;
     };
     let (w, h) = (l.size.width, l.size.height);
-    if y > cv.h as f32 || tree.taffy.style(id).is_ok_and(|s| s.display == taffy::style::Display::None) {
+    if (cx.cull && y > cv.h as f32) || tree.taffy.style(id).is_ok_and(|s| s.display == taffy::style::Display::None) {
         return;
     }
     let mut snap: Vec<u32> = Vec::new();
@@ -325,7 +326,7 @@ fn paint_box_plain(cv: &mut Canvas, cx: &Cx, id: NodeId, x: f32, y: f32) {
         return;
     }
     let vh = cv.h as f32;
-    if y > vh {
+    if cx.cull && y > vh { // AETHERELFFIXEDSTICKY (SR9728)
         return;
     }
     let p = tree.paint_map.get(&id);
@@ -707,4 +708,39 @@ fn image_alt_lines(cv: &mut Canvas, cx: &Cx, id: NodeId, ink: &Ink, alt: &str, b
             }
         });
     }
+}
+
+// ---- AETHERELFFIXEDSTICKY (LEDGER SR9728): position fixed and sticky boxes placed (named tail block) ----
+
+/// AETHERELFFIXEDSTICKY (SR9728): the canvas origin of box `id` whose parent-chain origin is (`x`, `y`) at page scroll
+/// `scroll`. `position: fixed` with a `LayoutTree::fixed_at` record: that viewport origin per pinned axis (the canvas is
+/// the viewport, so the box ignores the scroll; the record `layout_core::scroll::box_origin` re-bases on). `position:
+/// sticky`: plus its OWN hold, layout_core's one rule `scroll::sticky_hold` against the page scrollport (the ancestors'
+/// holds are already in (`x`, `y`) through the recursion). Inner scrollers do not scroll on this ring (no `set_offset`
+/// caller), so the page is the only scrollport that moves. Every other box is where it was.
+fn placed(tree: &Tree, id: NodeId, x: f32, y: f32, scroll: f32) -> (f32, f32) {
+    match tree.paint_map.get(&id).and_then(|p| p.position_kind) {
+        Some(3) => tree.fixed_at.get(&id).map_or((x, y), |&(fx, fy)| (fx.unwrap_or(x), fy.unwrap_or(y))),
+        Some(4) => {
+            let (hx, hy) = layout_core::scroll::sticky_hold(tree, id, (0.0, scroll), tree.viewport);
+            (x + hx, y + hy)
+        }
+        _ => (x, y),
+    }
+}
+
+/// AETHERELFFIXEDSTICKY (SR9728): how far [`paint`] moves box `id` from its flow place (the place
+/// `layout_core::hit::text_boxes` records) at page scroll `scroll`, in document space: layout_core's painted origin
+/// (`box_origin_painted`: every sticky hold, the fixed re-base at the scroll) minus its origin at scroll 0. A hit or an
+/// outline over a text box subtracts / adds this for the box's IFC root so it lands where the box is painted.
+pub fn held_shift(tree: &Tree, id: NodeId, scroll: f32) -> (f32, f32) {
+    let (Some((px, py)), Some((fx, fy))) = (layout_core::scroll::box_origin_painted(tree, id, (0.0, scroll), tree.viewport), layout_core::scroll::box_origin(tree, id, (0.0, 0.0))) else {
+        return (0.0, 0.0);
+    };
+    (px - fx, py - fy)
+}
+
+/// AETHERELFFIXEDSTICKY (SR9728): the tree has a box [`placed`] can move (a recorded fixed box or a sticky one).
+pub fn has_holders(tree: &Tree) -> bool {
+    !tree.fixed_at.is_empty() || tree.paint_map.values().any(|p| p.position_kind == Some(4))
 }
