@@ -1289,3 +1289,30 @@ mod striacliplistat_tests {
         assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection, f.state.playhead), (0, false, None, 0), "a view word");
     }
 }
+
+// ---- STRIACLIPLISTMARK (LEDGER SR9797): `clip-list:in` / `clip-list:out` through `--do` (named tail block) ----
+#[cfg(test)]
+mod striacliplistmark_tests {
+    use super::*;
+
+    /// `--do clip-list:in` and `clip-list:out` ride the existing arg arm, `clip-list:in:long` the existing long arm; an
+    /// unset mark refuses through the same arms.
+    #[test]
+    fn striacliplistmark_do_in() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let errors = drive(&mut f, "clip-list:in");
+        assert_eq!(errors, vec!["clip-list: no in mark".to_string()], "drive takes the refusal");
+        f.state.timeline.marks = (Some(10), Some(20));
+        let errors = drive(&mut f, "clip-list:in");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!((f.last_error.take(), f.note.as_deref()), (None, Some("clip-list in 00:00:00:10: 2 clips: V1: B 00:00:00:10; A1: B 00:00:00:10")));
+        let errors = drive(&mut f, "clip-list:out");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(f.note.as_deref(), Some("clip-list out 00:00:00:19: 2 clips: V1: B 00:00:00:10; A1: B 00:00:00:10"));
+        let errors = drive(&mut f, "clip-list:in:long");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-list in 00:00:00:10 long: 2 clips: V1: B 00:00:00:10 +")), "{:?}", f.note);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection, f.state.playhead), (0, false, None, 0), "a view word");
+    }
+}
