@@ -139,7 +139,9 @@ impl EditorState {
     /// of one is `Timeline::ripple_delete`).
     pub fn ripple_delete(&mut self) -> Result<(), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
+        let groups = self.set_groups(); // STRIALINKLONEMATE (SR10179): the link groups the set's clips hold (file tail)
         let tl = self.timeline.ripple_delete_many(&self.set)?;
+        let tl = tl.unlink_lone(&groups)?; // STRIALINKLONEMATE (SR10179): a mate left alone in its group unlinked (lib.rs SR10138 tail)
         self.commit(tl)?;
         self.deselect();
         Ok(())
@@ -233,7 +235,9 @@ impl EditorState {
     /// Remove the selected clips and leave the holes (`Timeline::lift_many`, ONE edit).
     pub fn lift_selected(&mut self) -> Result<(), EditError> {
         self.selection.ok_or(EditError::NoClip)?;
+        let groups = self.set_groups(); // STRIALINKLONEMATE (SR10179): the link groups the set's clips hold (file tail)
         let tl = self.timeline.lift_many(&self.set)?;
+        let tl = tl.unlink_lone(&groups)?; // STRIALINKLONEMATE (SR10179): a mate left alone in its group unlinked (lib.rs SR10138 tail)
         self.commit(tl)?;
         self.deselect();
         Ok(())
@@ -1295,7 +1299,7 @@ impl EditorState {
 // selection, outside the Timeline: not undone, not in the EDL, not dirtying the document, replaced WHOLE by each `copy` /
 // `cut` (so it holds at most the set's clips; `view::Drag::shown` builds its scratch state through `EditorState::new`,
 // so the clipboard never rides a drag preview). `copy` takes the set's clips (no commit); `cut` takes them then lifts them
-// through `lift_selected` (ONE commit, the holes stay). `paste` keeps the copied layout, its lowest track on the
+// through `lift_kept` (ONE commit, the holes stay; no unlink, SR10179). `paste` keeps the copied layout, its lowest track on the
 // selected clip's track (none selected: where it was copied from) and its earliest clip at the playhead, through
 // `Timeline::paste` (THE `place` road, a paste never overwrites: `EditError::Overlap`) and ONE commit; the pasted clips
 // become the set and the playhead moves to their end, so a repeat appends. Refused by name: nothing selected / an empty
@@ -1313,11 +1317,11 @@ impl EditorState {
         self.clip_joins = self.set_joins(&self.set); // STRIACOPYPASTETRANS (SR10147): the joins between the copied neighbours, after the reset cleared the old ones (file tail)
         Ok(())
     }
-    /// The selected clips onto the clipboard, then lifted (`lift_selected`, ONE commit); the clipboard changes only
-    /// when the lift lands.
+    /// The selected clips onto the clipboard, then lifted (`lift_kept`, ONE commit; a mate left alone keeps its group, so a
+    /// paste re-pairs it); the clipboard changes only when the lift lands.
     pub fn cut_selected(&mut self) -> Result<(), EditError> {
         let c = self.copied()?;
-        self.lift_selected()?;
+        self.lift_kept()?; // STRIALINKLONEMATE (SR10179): cut lifts without the unlink, so a paste re-pairs (file tail)
         self.clipboard = c; self.clip_from_reset(); // STRIACLIPBOARDSTALETRACK (SR9831): the copied tracks followed from here (file tail)
         Ok(())
     }
@@ -16151,5 +16155,27 @@ impl EditorState {
             }
         }
         Ok(tl)
+    }
+}
+// ---- STRIALINKLONEMATE (LEDGER SR10179): a mate left alone by delete or lift unlinked (named tail block) ----
+// NLE-LINK-LONE-MATE. After `alone` the set holds one member of a link group, and `delete` (`ripple_delete`) or `lift`
+// (`lift_selected`) removed it while its mate kept the group by itself (chain mark, ", linked", a `* UNA GROUP` line of
+// one, `link_av` passing it by). Both words now hand the groups the set held to SR10138's `Timeline::unlink_lone` on the
+// edited value before the one commit: a mate left as the only member of its group goes to group 0, one undo step; two or
+// more survivors stay linked; a mate on a locked track keeps its group. `cut` keeps the plain lift (`lift_kept`), so a
+// cut then paste re-pairs as before (owed NLE-LINK-LONE-MATE-CUT); the range lifts are not touched (owed
+// NLE-LINK-LONE-MATE-RANGE).
+impl EditorState {
+    /// STRIALINKLONEMATE: the link group of each clip in the set, in set order (a bad pick skipped: the set op refuses it).
+    fn set_groups(&self) -> Vec<u32> {
+        self.set.iter().filter_map(|&(t, i)| self.timeline.tracks.get(t)?.clips.get(i)).map(|c| c.group).collect()
+    }
+    /// STRIALINKLONEMATE: `cut`'s lift, the set lifted (`Timeline::lift_many`, ONE commit) with no unlink, then deselected.
+    fn lift_kept(&mut self) -> Result<(), EditError> {
+        self.selection.ok_or(EditError::NoClip)?;
+        let tl = self.timeline.lift_many(&self.set)?;
+        self.commit(tl)?;
+        self.deselect();
+        Ok(())
     }
 }
