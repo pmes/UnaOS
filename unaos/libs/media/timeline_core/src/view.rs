@@ -2545,7 +2545,7 @@ mod striaprojectbin_tests {
 }
 
 // ---- STRIATRACKGAINSTEP (LEDGER SR901): the track gain readout badge beside the M / S badges (named tail block) ----
-// A track whose gain is not unity shows it at its row's left edge in SR837's badge geometry: a blue box right of the
+// A track whose gain is not unity, from the first shown row (`row0`), shows it at its row's left edge in SR837's badge geometry: a blue box right of the
 // M / S badges it carries, the gain as [`db_text`] (`-6.0`, `+2.5`) in 3x5 pixel glyphs (no text hook is guaranteed:
 // the kernel and the headless faces pass none). Every track at 0 dB: nothing is touched (every golden unchanged).
 
@@ -2570,7 +2570,7 @@ fn paint_track_gains(c: &mut Canvas, l: Layout, tl: &Timeline) {
     if tl.tracks.iter().all(|t| t.gain_cdb == 0) {
         return;
     }
-    for (row, tr) in tl.tracks.iter().enumerate().take(l.rows) {
+    for (row, tr) in tl.tracks.iter().enumerate().take(l.rows).skip(l.row0) { // STRIATRACKGAINROW0PAINT (SR10176): no gain badge for a row above the band, as the painter's rows (file tail)
         if tr.gain_cdb == 0 {
             continue;
         }
@@ -12166,7 +12166,7 @@ mod striawaveformlaneroom_tests {
 pub const TGAIN_DRAG_PX: f64 = 2.0;
 
 /// STRIATRACKGAINDRAG (SR9987): track `row`'s gain badge `(x0, y0, x1, y1)` as [`paint_track_gains`] draws it; `None` at
-/// 0 dB, for no such track, or a row past `l.rows`.
+/// 0 dB, for no such track, or a row past `l.rows` (a row above `l.row0` keeps its rect: the painter skips it and `begin_track_gain` searches from `row0`).
 pub fn track_gain_badge_rect(l: &Layout, tl: &Timeline, row: usize) -> Option<(i64, i64, i64, i64)> {
     let tr = tl.tracks.get(row)?;
     if tr.gain_cdb == 0 || row >= l.rows {
@@ -13794,5 +13794,50 @@ mod striatrackflagsrow0paint_tests {
         assert_eq!(px(&a0, 2, 18), put(MUTE), "row 0's M badge at row0 0");
         assert_eq!(px(&a0, 2, 2), put(RULER), "ruler at row0 0");
         std::println!("striatrackflagsrow0paint: row0 1 -> the ruler keeps its plain grey over a hidden muted row");
+    }
+}
+// ---- STRIATRACKGAINROW0PAINT (LEDGER SR10176): no gain badge above the band (named tail block) ----
+// NLE-TRACK-GAIN-ROW0-PAINT. `paint_track_gains` painted every non-unity row by `row_y`, so at the 24 px row with the
+// band scrolled (`row0` > 0) a hidden row's gain badge clipped into the ruler's left end, where `begin_track_gain` (which
+// searches from `row0`) grabs nothing. Its loop now takes `.skip(l.row0)`; at row0 0 and all unity the bytes are the old ones.
+
+#[cfg(test)]
+mod striatrackgainrow0paint_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Tracks 320x56 at 24 px, three Video rows, rows 0 and 1 at -6 dB, scrolled to row0 1: ruler_y 0, tracks_y 16, hidden
+    /// row 0 at y -8, badge x 2..21 (`-6.0`). Hand-worked: on the base row 0's box covered x 2..21, y 0..5 of the ruler
+    /// (TGAIN, with FIELD glyph pixels); now x 2..21, y 0..8 is all RULER (ticks at y >= 8, playhead at x 0, no labels).
+    /// Row 1's box (2, 18) is TGAIN, its `-` stroke (4, 23) FIELD; at row0 0, (2, 18) is row 0's box and (2, 2) RULER.
+    #[test]
+    fn striatrackgainrow0paint_ruler_is_plain_when_scrolled() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for _ in 0..3 {
+            let t = tl.add_track(crate::Kind::Video);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        }
+        let tl = tl.set_track_gain(0, -600).unwrap().set_track_gain(1, -600).unwrap();
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_rows(Role::Tracks, 24);
+        assert_eq!((l.ruler_y, l.tracks_y, l.row_h, l.row0_max()), (0, RULER_H, 24, 2));
+        let s = l.with_row0(1);
+        assert_eq!((s.row0, s.row_y(0), s.row_y(1)), (1, -8, 16));
+        let px = |p: &[u8], x: usize, y: usize| p[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
+        let put = |c: [u8; 4]| Canvas::new(1, 1, Order::Rgba).put(c).to_vec();
+        let b = paint_in(&st, s, Order::Rgba, None, None, None);
+        for y in 0..8usize {
+            for x in 2..21usize {
+                assert_eq!(px(&b, x, y), put(RULER), "ruler ({x}, {y}) at row0 1");
+            }
+        }
+        assert_eq!(px(&b, 2, 18), put(TGAIN), "row 1's gain badge box");
+        assert_eq!(px(&b, 4, 23), put(FIELD), "row 1's minus stroke");
+        let a0 = paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(px(&a0, 2, 18), put(TGAIN), "row 0's gain badge box at row0 0");
+        assert_eq!(px(&a0, 2, 2), put(RULER), "ruler at row0 0");
+        std::println!("striatrackgainrow0paint: row0 1 -> the ruler's left end stays plain");
     }
 }
