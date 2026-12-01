@@ -29040,3 +29040,84 @@ fn striaproxywatchlength_same_length_rewrite_says_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxywatchlength same: no clause");
 }
+// ---- STRIAWAVPARTIAL (LEDGER SR9951): a partial WAV open (named tail block) ----
+
+/// A mono 16-bit WAV whose header claims `claimed` frames, followed by `payload`.
+fn striawavpartial_wav(claimed: u64, payload: &[u8]) -> Vec<u8> {
+    let mut w = stria::nle_export::wav_header(48_000, 1, claimed).to_vec();
+    w.extend_from_slice(payload);
+    w
+}
+
+/// Each packet's (offset, size, pts, duration).
+fn striawavpartial_table(d: &gneiss_pal::dsp::demux::Demuxer) -> Vec<(u64, u32, i64, u64)> {
+    d.samples().iter().map(|s| (s.offset, s.size, s.pts, s.duration)).collect()
+}
+
+#[test]
+fn striawavpartial_cut_opens_to_its_cut() {
+    // The header claims 4800 frames; the file holds 2400 and one stray byte (half a frame).
+    let mut payload = striaimportwavwide_payload(16, false, 2400);
+    payload.push(0x7F);
+    let cut = striawavpartial_wav(4800, &payload);
+    // The whole-file door still refuses it by name.
+    let e = gneiss_pal::dsp::demux::Demuxer::open_wav(cut.clone()).err().expect("refused").to_string();
+    assert!(e.contains("wav: data chunk runs past the end of the file"), "{e}");
+    // The partial door opens it to its cut, the half frame dropped.
+    let d = gneiss_pal::dsp::demux::Demuxer::open_wav_partial(cut.clone()).expect("open_wav_partial");
+    assert_eq!(d.format(), gneiss_pal::dsp::demux::Format::Wav);
+    let t = striawavpartial_table(&d);
+    assert_eq!(t.iter().map(|x| x.3).collect::<Vec<_>>(), vec![1024, 1024, 352]);
+    assert_eq!(d.tracks()[0].sample_count, 3);
+    assert_eq!(t.iter().map(|x| x.3).sum::<u64>(), 2400);
+    let bytes = d.bytes();
+    let mut read = Vec::new();
+    for (off, size, _, _) in &t {
+        read.extend_from_slice(&bytes[*off as usize..*off as usize + *size as usize]);
+    }
+    assert_eq!(read, payload[..4800]);
+}
+
+#[test]
+fn striawavpartial_whole_file_matches_open_wav() {
+    let whole = striawavpartial_wav(2400, &striaimportwavwide_payload(16, false, 2400));
+    let a = gneiss_pal::dsp::demux::Demuxer::open_wav(whole.clone()).expect("open_wav");
+    let b = gneiss_pal::dsp::demux::Demuxer::open_wav_partial(whole).expect("open_wav_partial");
+    assert_eq!(striawavpartial_table(&a), striawavpartial_table(&b));
+    assert_eq!(a.tracks()[0].sample_count, b.tracks()[0].sample_count);
+    assert_eq!(a.tracks()[0].duration_ns, b.tracks()[0].duration_ns);
+    assert_eq!(a.tracks()[0].codec, b.tracks()[0].codec);
+}
+
+#[test]
+fn striawavpartial_rf64_ds64_past_end_clamps() {
+    // A ds64 data size twice what the file holds: open_wav refuses, the partial door opens the samples present.
+    let payload = striaimportwavwide_payload(16, false, 2400);
+    for magic in [b"RF64", b"BW64"] {
+        let wav = striawavvalidbits_rf64(magic, Some(2 * payload.len() as u64), &payload, &[]);
+        let e = gneiss_pal::dsp::demux::Demuxer::open_wav(wav.clone()).err().expect("refused").to_string();
+        assert!(e.contains("wav: data chunk runs past the end of the file"), "{e}");
+        let d = gneiss_pal::dsp::demux::Demuxer::open_wav_partial(wav).expect("open_wav_partial");
+        assert_eq!(d.samples().iter().map(|s| s.duration).sum::<u64>(), 2400, "{magic:?}");
+    }
+}
+
+#[test]
+fn striawavpartial_refusals_by_name() {
+    let refusal = |b: Vec<u8>| gneiss_pal::dsp::demux::Demuxer::open_wav_partial(b).err().expect("refused");
+    // Not RIFF/WAVE at all.
+    assert!(matches!(refusal(b"not a wave file at all".to_vec()), gneiss_pal::dsp::demux::Error::UnknownFormat));
+    let header = stria::nle_export::wav_header(48_000, 1, 4800).to_vec();
+    // The data chunk's own 8-byte header is cut (4 of its 8 bytes left): the walk stops before it.
+    let e = refusal(header[..40].to_vec()).to_string();
+    assert!(e.contains("wav: no samples"), "{e}");
+    // The data chunk's header is whole but its body starts at the end of the file (body == data.len()): clamped to 0 frames.
+    let e = refusal(header.clone()).to_string();
+    assert!(e.contains("wav: no samples"), "{e}");
+    // Less than one frame of samples (one byte of a 2-byte frame).
+    let e = refusal(striawavpartial_wav(4800, &[0x11])).to_string();
+    assert!(e.contains("wav: no samples"), "{e}");
+    // The MP4 partial door stays WAV-blind (the Player's road kept).
+    let good = striawavpartial_wav(2400, &striaimportwavwide_payload(16, false, 2400));
+    assert!(gneiss_pal::dsp::demux::Demuxer::open_partial(good).is_err());
+}
