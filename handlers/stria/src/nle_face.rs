@@ -3337,6 +3337,7 @@ impl Face {
     /// The gain / fade words; `None` for any other word.
     fn clip_audio_verb(&mut self, v: &str) -> Option<bool> {
         let word = v.split_ascii_whitespace().next().filter(|w| matches!(*w, "gain-" | "gain+" | "gain" | "fade-in" | "fade-out" | "fade-both"))?; // STRIAFADEBOTH (SR9233): the message line prints both fades
+        if let Some(r) = self.tc_amount_verb(v) { return Some(r); } // STRIATCENTRYFADE (SR9904): a timecode length through the typed reader, its fault named (file tail)
         match self.state.verb(v) {
             Some(Ok(())) => self.last_error = self.state.selected().map(|c| audio_line(word, &c, &self.set_clips())), // STRIAFADESLINE (SR9254): the line names the set (file tail)
             Some(Err(e)) => self.last_error = Some(format!("{word}: {e}")),
@@ -11623,7 +11624,7 @@ mod striapacetail_tests {
 // while open it takes `BrowserText` (appended), `BackSpace`, `Return` / `KP_Enter` (closes, fires the trimmed line through
 // `Face::verb`; a word the face does not take is `last_error`) and `Escape` (closes); every other key is taken and ignored.
 // It shows on the message row (`message_text`) as `<text>_`, labels on only, so every labels-off golden is byte-identical.
-// Owed: NLE-TC-ENTRY-FADE / -MARKER / -NUDGE, NLE-TC-ENTRY-SRCRATE, NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
+// Owed: NLE-TC-ENTRY-MARKER / -NUDGE (NLE-TC-ENTRY-FADE BUILT by SR9904), NLE-TC-ENTRY-SRCRATE, NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
 
 /// STRIAGOTOMORE (SR9097): the tick `goto <a>` names: a signed `a` is relative to the playhead `ph`, else absolute.
 fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
@@ -11635,19 +11636,20 @@ fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
 }
 
 impl Face {
-    /// `slip` / `slide <tc>` and `rtrim in|out <tc>`: the signed timecode as ticks, then the integer word through
+    /// `slip` / `slide <tc>`, `rtrim in|out <tc>` and `fade-in` / `fade-out` / `fade-both <tc>` (SR9904: unsigned): the timecode as ticks, then the integer word through
     /// [`Face::verb`]; a refusal is `last_error`. `None` for any other word, or an amount that is an integer or no timecode.
     fn tc_amount_verb(&mut self, v: &str) -> Option<bool> {
         let w: Vec<&str> = v.split_whitespace().collect();
         let (word, x) = match w.as_slice() {
             [h @ ("slip" | "slide"), x] => (String::from(*h), *x),
+            [h @ ("fade-in" | "fade-out" | "fade-both"), x] => (String::from(*h), *x), // STRIATCENTRYFADE (SR9904): a fade length (file tail)
             ["rtrim", e, x] if timeline_core::editor::EDGE_WORDS.contains(e) => (format!("rtrim {e}"), *x), // STRIAENTRYWORDS (SR9169): the editor's one edge list (file tail)
             _ => return None,
         };
         if x.parse::<i64>().is_ok() || !x.contains([':', ';']) {
             return None;
         }
-        match timeline_core::edl::tc_delta(x, &self.state.timeline) {
+        match amount_reader(&word)(x, &self.state.timeline) { // STRIATCENTRYFADE (SR9904): a fade length reads unsigned through `tc_entry` (file tail)
             Ok(d) => Some(self.verb(&format!("{word} {d}"))),
             Err(m) => {
                 self.last_error = Some(format!("{}: {m}{}", w[0], usage_tail(w[0]))); // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
@@ -20110,5 +20112,33 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIATCENTRYFADE (LEDGER SR9904): fade lengths through the typed timecode reader (named tail block) ----
+// `fade-in` / `fade-out` / `fade-both <tc>` ride SR9097's `Face::tc_amount_verb` (called first by SR838's `clip_audio_verb`,
+// which the dispatch reaches before `tc_amount_verb`'s own place): the length reads through `timeline_core::edl::tc_entry`
+// (unsigned, so `+` / `-` is refused by its own shape text; the owed text said `tc_delta`, but a length has no direction),
+// the integer word then goes through the one dispatch (ONE commit) and a fault is named on `last_error`. An integer or a
+// text with no `:` / `;` keeps the old road byte for byte. The core road (editor.rs `ticks_of`) reads the same `tc_entry`.
+// FOLD NOTE: SR9902 (STRIATCENTRYNUDGE) adds a `nudge` arm to `tc_amount_verb`'s match: the union keeps both new arm lines.
+
+/// STRIATCENTRYFADE (SR9904): the typed reader for `word`'s amount: `tc_entry` (unsigned) for a fade length, else `tc_delta`.
+fn amount_reader(word: &str) -> fn(&str, &Timeline) -> Result<i64, String> {
+    if word.starts_with("fade-") { timeline_core::edl::tc_entry } else { timeline_core::edl::tc_delta }
+}
+
+#[cfg(test)]
+mod striatcentryfade_tests {
+    use super::*;
+
+    /// A fade length reads unsigned through `tc_entry`; the other amount words keep `tc_delta`'s sign.
+    #[test]
+    fn striatcentryfade_amount_reader_picks_the_unsigned_reader() {
+        let tl = Timeline::new(25);
+        assert_eq!(amount_reader("fade-in")("00:00:01:00", &tl), Ok(25));
+        assert!(amount_reader("fade-both")("-00:00:00:05", &tl).is_err(), "a length takes no sign");
+        assert!(amount_reader("fade-out")("+00:00:00:05", &tl).is_err());
+        assert_eq!(amount_reader("slip")("-00:00:00:05", &tl), Ok(-5));
+        assert_eq!(amount_reader("rtrim in")("+00:00:00:05", &tl), Ok(5));
     }
 }

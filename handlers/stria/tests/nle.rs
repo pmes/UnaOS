@@ -28816,3 +28816,49 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIATCENTRYFADE (LEDGER SR9904): fade lengths through the typed timecode reader (named tail block) ----
+
+/// On a 30000/1001 base a fade timecode reads through `tc_entry` at the real rate: `00:00:01;00` is 30 ticks (the old
+/// road read 25 and refused the `;`), one commit per word.
+#[test]
+fn striatcentryfade_ntsc_fade_reads_drop_frame() {
+    let (mut tl, src) = stria::nle_face::synth_fixture();
+    let a = tl.source_by_reel("A").unwrap().id;
+    tl.tracks[1].clips = vec![timeline_core::Clip::new(a, 0, 50, 0)];
+    let mut face = stria::nle_face::Face::new(stria::nle_face::EditorState::new(tl), src, (320, 160), stria::nle_face::PixelOrder::Rgba, false);
+    face.state.timeline.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    face.state.select(1, 0).unwrap();
+    let tl0 = face.state.timeline.clone();
+    assert!(face.verb("fade-in 00:00:01;00"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 30, fade-out 0"));
+    assert!(face.verb("fade-out 00:00:00:12"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-in 30, fade-out 12"));
+    let c = face.state.selected().unwrap();
+    assert_eq!((c.fade_in, c.fade_out), (30, 12));
+    assert_eq!(face.state.undo_depth(), 2, "one commit per word");
+    assert!(face.state.undo() && face.state.undo());
+    assert_eq!(face.state.timeline, tl0, "one undo per word");
+    println!("striatcentryfade: 30000/1001 fade-in 00:00:01;00 -> 30, fade-out 00:00:00:12 -> 12");
+}
+
+/// A bad fade timecode is refused by `tc_entry`'s own text (a `;` off a drop-frame base, a sign on a length), nothing
+/// commits; on a 25 fps base the tick and timecode forms give the same clip and the same message.
+#[test]
+fn striatcentryfade_refusals_named_and_ticks_unchanged() {
+    let mut face = striaclipgainface_face();
+    let tl0 = face.state.timeline.clone();
+    assert!(face.verb("fade-in 00:00:00;05"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-in: 00:00:00;05: `;` is drop-frame timecode, read only on a 29.97 / 59.94 timeline"));
+    assert!(face.verb("fade-both +00:00:00:02"));
+    assert_eq!(face.last_error.take().as_deref(), Some("fade-both: +00:00:00:02 is not HH:MM:SS:FF or a frame count"));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0), "a refusal commits nothing");
+    assert!(face.verb("fade-in 5"));
+    let ticks = (face.last_error.take(), face.state.selected().unwrap());
+    assert_eq!(ticks.0.as_deref(), Some("fade-in 5, fade-out 0"));
+    assert!(face.state.undo());
+    assert!(face.verb("fade-in 00:00:00:05"));
+    assert_eq!((face.last_error.take(), face.state.selected().unwrap()), ticks, "the timecode form equals the tick form");
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striatcentryfade: `;` on 25 fps and a signed length refused by name; 5 == 00:00:00:05");
+}

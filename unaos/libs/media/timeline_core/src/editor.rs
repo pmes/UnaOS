@@ -717,7 +717,6 @@ impl EditorState {
         if extra {
             return Err(refused);
         }
-        let fps = self.timeline.fps().unwrap_or(25);
         let ph = self.playhead;
         match (word, arg) {
             ("gain-", None) => self.gain_set(|g| g.saturating_sub(GAIN_STEP_CDB)), // STRIAMULTISELECT (SR853): every clip of the selection steps by its own gain (file tail)
@@ -729,15 +728,15 @@ impl EditorState {
             },
             ("fade-in", None) => self.fades_set(|k| (k.at..=k.end()).contains(&ph).then(|| (ph - k.at, k.fade_out))), // STRIAFADESET (SR906): every clip of the set the playhead is on; one off it is skipped, none on refused (file tail)
             ("fade-out", None) => self.fades_set(|k| (k.at..=k.end()).contains(&ph).then(|| (k.fade_in, k.end() - ph))), // STRIAFADESET (SR906): the set, as fade-in (file tail)
-            ("fade-in", Some(n)) => match ticks_of(n, fps) {
+            ("fade-in", Some(n)) => match ticks_of(n, &self.timeline) { // STRIATCENTRYFADE (SR9904): the typed reader knows the base (file tail)
                 Some(n) => self.fades_set(|k| Some((n, k.fade_out))), // STRIAFADESET (SR906): the whole selection, all-or-nothing (file tail)
                 None => Err(refused),
             },
-            ("fade-out", Some(n)) => match ticks_of(n, fps) {
+            ("fade-out", Some(n)) => match ticks_of(n, &self.timeline) { // STRIATCENTRYFADE (SR9904): as fade-in (file tail)
                 Some(n) => self.fades_set(|k| Some((k.fade_in, n))), // STRIAFADESET (SR906): the whole selection, all-or-nothing (file tail)
                 None => Err(refused),
             },
-            _ => self.fade_both(word, arg, fps).unwrap_or(Err(refused)), // STRIAFADEBOTH (SR9233): `fade-both [<n>]` sets both fades of the selection (file tail)
+            _ => self.fade_both(word, arg).unwrap_or(Err(refused)), // STRIATCENTRYFADE (SR9904): no fps parameter; STRIAFADEBOTH (SR9233): `fade-both [<n>]` sets both fades of the selection (file tail)
         } // STRIAPANFACE (SR897): and the face's `pan` / `pan-` / `pan+` (file tail)
     }
 }
@@ -750,9 +749,10 @@ pub fn cdb_of(s: &str) -> Option<i32> {
     Some((if v < 0.0 { v - 0.5 } else { v + 0.5 }) as i32)
 }
 
-/// A fade length: a timecode `HH:MM:SS:FF` (through `edl::parse_tc`, the EDL's one parser) or a whole number of frames.
-fn ticks_of(s: &str, fps: u32) -> Option<i64> {
-    if s.contains(':') { edl::parse_tc(s, fps, 0).ok() } else { s.parse::<i64>().ok() }
+/// A fade length: a timecode (through `edl::tc_entry`, THE typed reader: `HH:MM:SS:FF` at the base's rate, drop-frame on a
+/// 29.97 / 59.94 base; STRIATCENTRYFADE SR9904) or a whole number of frames. Its refusal text is dropped here (`EditError::Fade`).
+fn ticks_of(s: &str, tl: &Timeline) -> Option<i64> {
+    if s.contains(':') { edl::tc_entry(s, tl).ok() } else { s.parse::<i64>().ok() }
 }
 
 #[cfg(test)]
@@ -8480,13 +8480,13 @@ mod striaentryusagekernel_tests {
 // the bare `fade-both` clear both (the shape of bare `gain` = unity). Bare `fade-in` / `fade-out` keep their meaning.
 impl EditorState {
     /// The `fade-both` arm of `gain_word`: `None` for any other word.
-    fn fade_both(&mut self, word: &str, arg: Option<&str>, fps: u32) -> Option<Result<(), EditError>> {
+    fn fade_both(&mut self, word: &str, arg: Option<&str>) -> Option<Result<(), EditError>> { // STRIATCENTRYFADE (SR9904): reads the timeline's own base
         if word != "fade-both" {
             return None;
         }
         let n = match arg {
             None => 0,
-            Some(a) => match ticks_of(a, fps) {
+            Some(a) => match ticks_of(a, &self.timeline) { // STRIATCENTRYFADE (SR9904): through `edl::tc_entry`
                 Some(n) => n,
                 None => return Some(Err(EditError::Fade)),
             },
