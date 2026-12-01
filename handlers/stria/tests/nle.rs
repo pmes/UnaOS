@@ -16573,7 +16573,7 @@ fn striaseqimport_undone_id_is_no_title_reel() {
     let t = face.state.timeline.source_by_reel("T1").expect("the title");
     assert_eq!(t.id, SourceId(0), "the title took the undone import's id");
     assert_eq!(face.state.selection, Some((0, 0)), "the title clip selected");
-    assert_eq!(face.reel_line(), None, "a title has no reel line (no stale sequence summary)");
+    assert_eq!(face.reel_line().as_deref(), Some("T1: title style: 10 centre FFFFFF"), "a title's line is its style (no stale sequence summary)"); // STRIATITLESTYLEHOVER (SR9910): moved in place
     face.save().unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("SEQRATE"), "the save writes no SEQRATE for the title: {text}");
@@ -28945,4 +28945,71 @@ fn striasourceselectbin_ctrl_release_selects_the_rows_source() {
     assert_eq!(face.last_error.take().as_deref(), Some("source-select: bin row 2: reel 'A' does not name this source (the word takes the first source of a name)"));
     assert_eq!((face.state.selection, face.state.undo_depth(), &face.state.timeline), (Some((0, 0)), 0, &tl1), "the selection kept");
     println!("striasourceselectbin: Ctrl row A 4 clips, Cmd row B 2, C unused, Shift+Ctrl loads, plain inserts, second A refused");
+}
+// ---- STRIATITLESTYLEHOVER (LEDGER SR9910): a title clip's idle line names its style (named tail block) ----
+
+/// The synth fixture with a title "Hello" inserted at tick 0 on V1 (selected), labels on.
+fn striatitlestylehover_face() -> stria::nle_face::Face {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 144), PixelOrder::Rgba, true);
+    face.state.seek(0);
+    assert!(face.verb("title Hello"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    face
+}
+
+/// Rule: a selected title clip's idle line (and the witness's reel line) is `T1: title style: <size> <align> <RRGGBB>`,
+/// following a step once its note is cleared; a graded title reads its grade after the style.
+#[test]
+fn striatitlestylehover_selected_title_names_its_style() {
+    let mut face = striatitlestylehover_face();
+    assert_eq!(face.reel_line().as_deref(), Some("T1: title style: 10 centre FFFFFF"));
+    assert_eq!(face.message_text(), face.reel_line(), "no note: the idle line");
+    assert!(face.verb("title-size+"));
+    assert_eq!(face.message_text().as_deref(), Some("title style: 15 centre FFFFFF"), "the step's note first");
+    face.note = None;
+    assert_eq!(face.message_text().as_deref(), Some("T1: title style: 15 centre FFFFFF"), "then the idle line follows the style");
+    assert!(face.verb("bright+"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.reel_line().as_deref(), Some("T1: title style: 15 centre FFFFFF bright 50 contrast 0 sat 0"));
+    println!("striatitlestylehover: selected title -> T1: title style: 10 centre FFFFFF; graded -> style then grade");
+}
+
+/// Rule: with a media clip selected, a title clip dwelt under the pointer for HOVER_DWELL ticks names its style; off it, the
+/// selected clip's line comes back.
+#[test]
+fn striatitlestylehover_hovered_title_names_its_style() {
+    use stria::nle_face::HOVER_DWELL;
+    let mut face = striatitlestylehover_face();
+    let (t, i) = face.state.selection.expect("the title selected");
+    let at = face.state.timeline.tracks[t].clips[i].at;
+    face.state.select(1, 0).unwrap();
+    let media = face.reel_line().expect("the media clip's line");
+    assert!(media.starts_with("A: "), "{media}");
+    let l = face.layout();
+    let row_y = l.tracks_y as f64 + 10.0;
+    assert!(matches!(l.hit(&face.state.timeline, l.x_of(at + 1) as f64 + 0.5, row_y), stria::nle_face::Hit::Clip(tt, ii, _) if (tt, ii) == (t, i)), "the pointer spot is the title clip");
+    face.on(&bandy::SMessage::BrowserMouseMove(l.x_of(at + 1) as f64 + 0.5, row_y, 0));
+    for _ in 0..HOVER_DWELL {
+        face.tick();
+    }
+    assert_eq!(face.hover_dwelt(), Some((t, i)));
+    assert_eq!(face.reel_line().as_deref(), Some("T1: title style: 10 centre FFFFFF"), "the dwelt title names its style");
+    face.on(&bandy::SMessage::BrowserMouseMove(l.x_of(at + 1) as f64 + 0.5, l.ruler_y as f64 + 1.0, 0));
+    assert_eq!(face.reel_line(), Some(media), "off the title: the selected clip's line");
+    println!("striatitlestylehover: dwelt hover over T1 -> T1: title style: 10 centre FFFFFF");
+}
+
+/// Rule (behaviour change): `info` on a selected title stands its style line where it refused `info: T1: no media summary`;
+/// no undo step, the document not dirtied.
+#[test]
+fn striatitlestylehover_info_names_title_style() {
+    let mut face = striatitlestylehover_face();
+    let (undo, dirty) = (face.state.undo_depth(), face.dirty());
+    assert!(face.verb("info"));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.message_text().as_deref(), Some("info: T1: title style: 10 centre FFFFFF"));
+    assert_eq!((face.state.undo_depth(), face.dirty()), (undo, dirty));
+    println!("striatitlestylehover: info on T1 -> info: T1: title style: 10 centre FFFFFF");
 }
