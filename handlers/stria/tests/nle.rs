@@ -32381,6 +32381,7 @@ fn striaexportagainsnapshot_replays_the_marks_as_exported() {
     assert!(fresh.contains(" ticks 5..20, "), "{fresh}");
     assert!(f.verb("out"), "the same tick again clears the out mark");
     let _ = f.last_error.take();
+    assert_eq!(f.state.undo_depth(), depth + 1, "the out-mark clear is one commit (SR9807), counted before the last replay");
     let live = f.state.timeline.clone();
     assert!(f.verb("export-again as-exported"), "the last export (5..20) is replayed over its own marks");
     assert_eq!(f.state.timeline, live);
