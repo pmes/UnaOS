@@ -5550,7 +5550,7 @@ mod striachaptersrange_tests {
 // [`key_nav`] is THE nearest-point search every point kind calls (pan points here; SR9069's placement points, an opacity or
 // gain envelope at the fold): over any list of TIMELINE ticks, the nearest one strictly after (`fwd`) / before the playhead.
 // [`Clip::pan_point_ticks`] maps the clip's pan points (SOURCE ticks) back to the timeline (`Clip::key_at` since SR10008, the inverse
-// of the playhead's source tick in `EditorState::pan_key_at_playhead`) and keeps only the ones the clip shows (`covers`).
+// of the playhead's source tick in `EditorState::pan_key_at_playhead`) and keeps only the ones the clip shows (`Clip::shown_at`, SR10024: inside the source window, kept inside the clip; NLE-POINT-NAV-RATE, SR10096).
 
 /// STRIAPANSEEKPT: the nearest of `points` strictly after `playhead` (`fwd`) or strictly before it; `None` when there is none
 /// that way. The points may come in any order and repeat.
@@ -10351,8 +10351,8 @@ impl Clip {
 // ---- STRIAPOINTNAVOPACITY (LEDGER SR9949): the ticks a clip shows its opacity points at (named tail block) ----
 // `point prev` / `point next` (`EditorState::point_nav` with `all`) also stop at the selected clip's opacity points. Their
 // timeline ticks go through [`Clip::key_at`], SR9175's one road every opacity-point reader takes (so the speed fold's body
-// swap NLE-OPACITY-RATE-FOLD reaches this walk too), kept only where the clip `covers` the tick. At this cut `key_at` is
-// the 1x shift, so the ticks equal `shown_ticks` over the same points.
+// swap NLE-OPACITY-RATE-FOLD reaches this walk too), kept only where the clip `covers` the tick. `key_at` is rated and reversed since SR9972 (SR10096 fixed the 1x claim), so these
+// ticks equal `shown_ticks` over the same points except where SR10024's `shown_at` differs (a last-step skip, a handle point): its fold line.
 impl Clip {
     /// STRIAPOINTNAVOPACITY: the timeline ticks of the opacity points this clip shows, ascending.
     pub fn opacity_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {

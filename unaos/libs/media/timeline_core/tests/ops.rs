@@ -13078,3 +13078,53 @@ fn fold3r4_freeze_on_a_pitch_kept_clip_present_answer() {
     assert_eq!(kept.freeze(5, 25).map(|(_, t)| t), Err(EditError::Pitch), "present answer, open question SR9862 x SR9921 (likely defect): the hold keeps keep_pitch and is refused Pitch");
     println!("fold3r4: freeze on a pitch-kept 1x clip -> {}", EditError::Pitch);
 }
+// ---- STRIAPOINTNAVPANRATE (LEDGER SR10096): the `point` words over pan points on a rated and a reversed clip (named tail block) ----
+// NLE-POINT-NAV-RATE was built by SR10024 (`Clip::pan_point_ticks` runs `shown_ticks` on `Clip::shown_at`, the rated
+// `key_at` of SR9972). tests/mix.rs pins the tick lists and `pan next`; this pins `point prev` / `point next`
+// (`EditorState::point_nav` with `all`) over the same pan points.
+
+/// B = source B's 0..10 at tick 10 on A1, pan points (0, -90) and (8, 70), at `rate_q16`, reversed when `rev`.
+fn striapointnavpanrate_b(rate_q16: u32, rev: bool) -> Timeline {
+    let mut tl = Timeline::new(25);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(b, 0, 10, 10).at_rate(rate_q16).reversed(rev)];
+    tl.set_pan_key(0, 0, 0, -90).unwrap().set_pan_key(0, 0, 8, 70).unwrap()
+}
+
+/// HAND-WORKED, written, not run. 2x: end 15; `key_at(0)` = 10, `key_at(8)` = 10 + (8 << 16) / 0x2_0000 = 14 (the old 1x
+/// shift said 18, past the end); `point next` from 10 stops at 14, then `NoPoint`; `point prev` goes back to 10. Reversed
+/// 1x: end 20; `key_at(8)` = 10 + (10 - 1 - 8) = 11, `key_at(0)` = 10 + 9 = 19; `point next` from 10 stops at 11, then 19,
+/// then `NoPoint`; `point prev` from 19 stops at 11. View-only: no undo step, the document unchanged.
+#[test]
+fn striapointnavpanrate_point_words_on_a_rated_clip() {
+    use timeline_core::editor::EditorState;
+    let tl = striapointnavpanrate_b(0x2_0000, false);
+    assert_eq!(tl.tracks[0].clips[0].end(), 15, "10 source ticks at 2x take 5 timeline ticks");
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 14, "hand-worked: 2x, source 8 at 14, not the 1x shift's 18");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 10, "hand-worked: source 0 at 10");
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only");
+
+    let tl = striapointnavpanrate_b(0x1_0000, true);
+    assert_eq!(tl.tracks[0].clips[0].end(), 20);
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    st.seek(10);
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 11, "hand-worked: reversed 1x, source 8 at 11");
+    assert_eq!(st.verb("point next"), Some(Ok(())));
+    assert_eq!(st.playhead, 19, "hand-worked: reversed 1x, source 0 at 19");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 11);
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only");
+    println!("striapointnavpanrate: point next stops at 14 (2x), 11 then 19 (reversed 1x) (hand-worked)");
+}
