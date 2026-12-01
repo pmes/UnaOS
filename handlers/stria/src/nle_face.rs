@@ -5299,7 +5299,7 @@ impl Face {
         let armed = self.state.arm_word(v);
         let before = self.duration_before(); // STRIACLIPDURNOTEALL (SR9818): the set, its lengths and the note before the word (file tail)
         let r = self.verb_unnamed(v);
-        self.duration_after(r, before); // STRIACLIPDURNOTEALL (SR9818): a word that changed the selection's lengths leaves the length note (file tail)
+        self.duration_after(v, r, before); // STRIACLIPDURNOTEALL (SR9818): a word that changed the selection's lengths leaves the length note (file tail)
         self.meters_follow(mark); // STRIATRACKDUPMETERS (SR10121): a track-list word, or its plain undo / redo, moves the meters, holds and latches with its tracks (file tail)
         self.state.disarm_word(armed);
         r
@@ -23543,19 +23543,27 @@ fn duration_ripple_alias(v: &str) -> &str {
 // is not a clip change), and the word left no refusal or success line in `last_error` and no note of its own (the opacity /
 // xfade / title / duration notes stand). View-only: no commit, no dirty. Known gap: the `undo <n>` / `redo <n>` and history
 // row words return before the hook in `Face::verb` and leave no length note.
+// SR10228: a bare undo / redo / undo-all / redo-all keeps its own depths line first and the length line follows it after `; `.
 impl Face {
     /// STRIACLIPDURNOTEALL: the selection set, its clip lengths and the note, read before a word.
     fn duration_before(&self) -> (Vec<(usize, usize)>, Vec<i64>, Option<String>) {
         (self.state.set.clone(), self.state.selection_lens(), self.note.clone())
     }
     /// STRIACLIPDURNOTEALL: after a taken word that changed the selection's lengths (set unchanged, no refusal, no note of
-    /// its own) the note is the length line.
-    fn duration_after(&mut self, taken: bool, before: (Vec<(usize, usize)>, Vec<i64>, Option<String>)) {
+    /// its own) the note is the length line. SR10228: a bare undo / redo (and `undo-all` / `redo-all`) always leaves its
+    /// own depths note (SR9311), and the row says undo / redo that restore a length leave the length note too: the length
+    /// line is joined after the depths (`undo: 0 back, 1 forward; duration: 10 (00:00:00:10)`), so both are said once.
+    fn duration_after(&mut self, v: &str, taken: bool, before: (Vec<(usize, usize)>, Vec<i64>, Option<String>)) {
         let (set, lens, note) = before;
-        if taken && self.last_error.is_none() && self.note == note && self.state.set == set && self.state.selection_lens() != lens {
+        let stepped = matches!(v, "undo" | "redo" | "undo-all" | "redo-all");
+        if taken && self.last_error.is_none() && (self.note == note || stepped) && self.state.set == set && self.state.selection_lens() != lens {
             let line = self.state.duration_note();
-            if line.is_some() {
-                self.set_note(line);
+            if let Some(line) = line {
+                let joined = match self.note.take() {
+                    Some(own) if stepped && note.as_deref() != Some(own.as_str()) => format!("{own}; {line}"),
+                    _ => line,
+                };
+                self.set_note(Some(joined));
             }
         }
     }

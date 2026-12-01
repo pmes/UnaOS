@@ -6011,11 +6011,11 @@ mod striaundocount_tests {
         assert_eq!(drive(&mut face, "undo"), vec!["undo: nothing to undo".to_string()]);
         let errors = drive(&mut face, "at:12:0,split,undo");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.message_text().as_deref(), Some("undo: 0 back, 1 forward"));
+        assert_eq!(face.message_text().as_deref(), Some("undo: 0 back, 1 forward; duration: 10 (00:00:00:10)")); // SR10228: the undo gives B back its length 10, so SR9818's length line follows the depths
         assert_eq!((face.state.undo_depth(), face.state.redo_depth()), (0, 1));
         let errors = drive(&mut face, "redo");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.message_text().as_deref(), Some("redo: 1 back, 0 forward"));
+        assert_eq!(face.message_text().as_deref(), Some("redo: 1 back, 0 forward; duration: 8 (00:00:00:08)")); // SR10228: the redo splits B again and the selected right half is 8 long
         assert_eq!(drive(&mut face, "redo"), vec!["redo: nothing to redo".to_string()]);
         println!("striaundocount: witness undo / redo tokens");
     }
