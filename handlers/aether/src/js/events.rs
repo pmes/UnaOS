@@ -594,7 +594,7 @@ pub const GLOBAL_HANDLERS: &[&str] = &[
     "suspend", "timeupdate", "toggle", "volumechange", "waiting", "wheel", "pointerdown", "pointerup", "pointermove",
     "pointerover", "pointerout", "pointerenter", "pointerleave", "pointercancel", "gotpointercapture",
     "lostpointercapture", "animationstart", "animationend", "animationiteration", "transitionend", "transitionstart",
-    "transitionrun", "transitioncancel", "touchstart", "touchend", "touchmove", "touchcancel",
+    "transitionrun", "transitioncancel", // AETHERINPUTKEYPATH (SR1296): no touch handler names: the engine has no touch (Chromium 158 desktop: `'ontouchstart' in window` false)
 ];
 
 pub const WINDOW_HANDLERS: &[&str] = &[
@@ -1573,7 +1573,7 @@ pub fn user_key(vm: &mut Vm, focused: Option<usize>, ty: &str, k: &crate::api::u
     let _ = vm.create_data_property(init, PropertyKey::from_str("view"), g);
     let _ = vm.create_data_property(init, PropertyKey::from_str("key"), s(&k.key));
     let _ = vm.create_data_property(init, PropertyKey::from_str("code"), s(&k.code));
-    for (m, v) in [("location", k.location as f64), ("keyCode", k.key_code as f64), ("which", k.key_code as f64), ("charCode", 0.0), ("detail", 0.0)] {
+    for (m, v) in [("location", k.location as f64), ("keyCode", k.key_code as f64), ("which", k.key_code as f64), ("charCode", if ty == "keypress" { k.key_code as f64 } else { 0.0 }), ("detail", 0.0)] { // AETHERINPUTKEYPATH (SR1296): a keypress carries its char code
         let _ = vm.create_data_property(init, PropertyKey::from_str(m), num(v));
     }
     for (m, v) in [("ctrlKey", k.ctrl), ("shiftKey", k.shift), ("altKey", k.alt), ("metaKey", k.meta), ("repeat", false), ("isComposing", false)] {

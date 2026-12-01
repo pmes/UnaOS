@@ -62,7 +62,7 @@ pub struct AetherEngine {
     pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
-    pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
+    pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, key_pending: Option<KeyPending>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
     /// AETHERSELECT (SR69): the engine's own "button down" flag — motion extends the selection only
     /// while it is set (`pointer_moved`), and release clears it (`pointer_released`).
     button_down: bool,
@@ -157,7 +157,7 @@ impl AetherEngine {
             hover_path: Vec::new(),
             pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
             cursor: "default".to_string(),
-            pending_cursor: None, pending_save: None,
+            pending_cursor: None, pending_save: None, key_pending: None, // AETHERINPUTKEYPATH (SR1296): the key whose keyup is owed (`key_up_after`)
             button_down: false,
             sel_drag: None,
             last_press: None,
@@ -637,7 +637,7 @@ impl AetherEngine {
         if let Some(nav) = js::take_form_submission() {
             self.pending_nav = Some(nav); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
         }
-        self.drain_history_ops(); self.adopt_script_focus(); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus move reaches the engine (caret, Tab, typing)
+        self.drain_history_ops(); self.adopt_script_focus(); self.key_up_flush(); // AETHERINPUTKEYPATH (SR1296): a keyup owed with no Text yet goes out at the tick; AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus move reaches the engine (caret, Tab, typing)
         if js::take_mutated() {
             self.relayout();
         }
@@ -829,7 +829,7 @@ impl AetherEngine {
     }
 
     pub fn handle_event(&mut self, event: api::events::Event) {
-        let _pg = js::scope(&self.js_engine); self.adopt_script_focus(); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry; AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus() / blur() / removal reaches the engine before the event routes
+        let _pg = js::scope(&self.js_engine); self.adopt_script_focus(); if !matches!(event, api::events::Event::Text(_)) { self.key_up_flush(); } // AETHERINPUTKEYPATH (SR1296): an owed keyup goes out before any other event; AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry; AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus() / blur() / removal reaches the engine before the event routes
         match event {
             api::events::Event::Scroll(dx, dy) => {
                 if self.wheel_canceled(dx, dy) { return; } // AETHERWHEELEVENTCANCEL (SR1211): a canceled wheel skips the panel and page scroll
@@ -904,17 +904,15 @@ impl AetherEngine {
             api::events::Event::Text(text) => {
                 // Typed characters land at the caret of the focused text control (input or textarea
                 // alike), replacing the selection.
-                self.insert_text(&text);
+                if self.key_text_take() { self.insert_text(&text); } self.key_up_flush(); // AETHERINPUTKEYPATH (SR1296): a canceled keydown / keypress drops its text; the owed keyup follows the input
             }
             api::events::Event::KeyDown(key) => {
                 media::note_user_activation(); // AETHERMEDIA2 (SR134): a trusted key is a user activation
                 // AETHEREVENTS (SR80): UI Events §5.6 — a trusted `keydown` at the focused element runs
                 // first and a canceled one suppresses the default (editing, activation, scrolling); the
                 // `keyup` follows the default.
-                if self.key_event("keydown", &key) {
-                    self.key_default(key.clone());
-                }
-                self.key_event("keyup", &key);
+                self.key_down_seq(&key); // AETHERINPUTKEYPATH (SR1296): keydown, keypress, the default (`key_down_seq`)
+                self.key_up_after(key); // AETHERINPUTKEYPATH (SR1296): keyup now, or after the shell's Text
             }
             api::events::Event::MouseMove(x, y) => self.pointer_moved(x, y),
             api::events::Event::MouseDown(x, y) => {
@@ -1043,7 +1041,7 @@ impl AetherEngine {
     /// focused element (`api::uievents` maps it to key/code/location/keyCode). Returns false when a
     /// listener canceled it; true when it went unheard or no script runs.
     fn key_event(&mut self, ty: &str, key: &str) -> bool {
-        let Some(k) = api::uievents::key_init(key) else { return true };
+        let Some(k) = api::uievents::key_init(key).map(|k| k.for_event(ty)) else { return true }; // AETHERINPUTKEYPATH (SR1296): keypress / keyup members
         let focused = self.focused_node.as_ref().map(|n| n.id().0);
         let Some(js_engine) = &mut self.js_engine else { return true };
         js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
@@ -1112,7 +1110,7 @@ impl AetherEngine {
             if (k == Some(forms::edit::Key::Space) && (checkable || button))
                 || (k == Some(forms::edit::Key::Return) && button)
             {
-                self.activate(&node, (0, 0));
+                if k == Some(forms::edit::Key::Return) { self.activate(&node, (0, 0)); } // AETHERINPUTKEYPATH (SR1296): Space activates at its keyup (`key_down_seq` arms it) and does not scroll
                 return;
             }
         }
@@ -1469,11 +1467,11 @@ impl AetherEngine {
             Key::PageUp => -page,
             Key::Down => LINE_STEP,
             Key::Up => -LINE_STEP,
-            Key::Home => -self.scroll_y,
+            Key::Home => -f64::MAX / 4.0, // AETHERINPUTKEYPATH (SR1296): the same clamp at the document top; a focused scroller's top
             Key::End => f64::MAX / 4.0,
             _ => return,
         };
-        self.scroll_without_wheel(0.0, dy);
+        self.key_scroll_focused(dy, matches!(k, Key::Space | Key::PageDown | Key::PageUp)); // AETHERINPUTKEYPATH (SR1296): the focused scroller first
     }
 
     /// Builds the submission of `control`'s form with no submitter (HTML §4.10.21.3 through
@@ -2577,14 +2575,13 @@ impl AetherEngine {
         let (shell, text) = mods.shell_key(key);
         if down {
             media::note_user_activation();
-            if self.key_event("keydown", &shell) {
-                self.key_default(shell.clone());
+            if self.key_down_seq(&shell) { // AETHERINPUTKEYPATH (SR1296): the one key sequence (keydown, keypress, the default, the Space arm)
                 if let Some(t) = text {
                     self.insert_text(&t);
                 }
             }
         } else {
-            self.key_event("keyup", &shell);
+            self.key_up_explicit(shell); // AETHERINPUTKEYPATH (SR1296): keyup and an armed Space activation
         }
     }
 }
@@ -2750,7 +2747,7 @@ impl AetherEngine {
     /// `scroll` event at the next frame). Returns `scroll_by`'s remainder.
     fn scroll_panels(tree: &mut layout::LayoutTree, chain: &[taffy::prelude::NodeId], dx: f32, dy: f32, owed: &mut Vec<usize>) -> (f32, f32) {
         let before: Vec<(f32, f32)> = chain.iter().map(|&c| layout_core::scroll::offset(tree, c)).collect();
-        let rest = layout_core::scroll::scroll_by(tree, chain, dx, dy);
+        let rest = Self::overscroll_scroll_by(tree, chain, dx, dy); // AETHERINPUTKEYPATH (SR1296): overscroll-behavior at the one chaining point
         for (&c, b) in chain.iter().zip(before) {
             if layout_core::scroll::offset(tree, c) != b {
                 if let Some(n) = tree.node_map.get(&c) {
@@ -3142,5 +3139,146 @@ impl AetherEngine {
         self.typing_sync_in(node, &forms::control_value(node));
         self.after_edit(node, false);
         true
+    }
+}
+
+// ---- AETHERINPUTKEYPATH (LEDGER SR1296): one key sequence (keydown, keypress, the text, keyup), Space at keyup, the focused scroller and overscroll-behavior (named tail block) ----
+
+/// AETHERINPUTKEYPATH (SR1296): the key of the last `KeyDown` while its keyup is owed. The GTK shell sends `BrowserKey` then,
+/// for an unmodified key whose keyval is a non-control character, `BrowserText` (libs/quartzite/src/platforms/gtk/
+/// image_view.rs): exactly [`api::uievents::text_follows`], so the keyup waits for that Text. The macOS shell
+/// (platforms/macos/image_view.rs `key_down:`) sends a printable key as a bare `BrowserText` (no key events: inserted as
+/// any Text with no owed key) and Return / BackSpace as a bare `BrowserKey` (no Text expected): no pair it sends is split.
+/// A keyup still owed when any other event arrives, or at the tick, goes out then; `drop` (the keydown or keypress was
+/// canceled) dies with it, so a later IME / paste Text is never eaten by a stale cancel.
+struct KeyPending {
+    /// The key whose keyup is owed (None between an automation keydown and its keyup).
+    key: Option<String>,
+    /// The keydown or keypress was canceled: the Text of this key is not inserted.
+    drop: bool,
+    /// The focused control a Space keydown armed: activated after an uncanceled keyup while it keeps focus.
+    activate: Option<crate::dom::NodeRef>,
+}
+
+impl AetherEngine {
+    /// AETHERINPUTKEYPATH (SR1296): a key's down half (UI Events §5.6, as Chromium 158 orders it): `keydown`; `keypress` for
+    /// a key with a char code when keydown was not canceled; the default (editing, activation, scrolling) when neither was
+    /// canceled; a Space on a focused button / checkbox / radio / summary arms its activation for the keyup unless the
+    /// keydown was canceled (a canceled keypress does not disarm it, measured). True when the default ran.
+    fn key_down_seq(&mut self, key: &str) -> bool {
+        let down = self.key_event("keydown", key);
+        let press = down && self.key_press(key);
+        let activate = self.focused_node.clone().filter(|n| down && Self::space_activates(key, n));
+        self.key_pending = Some(KeyPending { key: None, drop: !press, activate });
+        if press {
+            self.key_default(key.to_string());
+        }
+        press
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): the `keypress` of `key` when it has a char code ([`api::uievents::KeyInit::char_code`]);
+    /// false when a listener canceled it.
+    fn key_press(&mut self, key: &str) -> bool {
+        if api::uievents::key_init(key).and_then(|k| k.char_code()).is_none() {
+            return true;
+        }
+        self.key_event("keypress", key)
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a node that activates at its keyup (a button, checkbox, radio or summary).
+    fn space_activates(key: &str, node: &crate::dom::NodeRef) -> bool {
+        let is_summary = node.as_element().is_some_and(|e| &*e.name.local == "summary");
+        forms::edit::parse_key(key).1 == Some(forms::edit::Key::Space)
+            && (is_summary || matches!(layout::control_kind(node), Some(layout::Control::Checkbox | layout::Control::Radio | layout::Control::Button)))
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): after the down half: the keyup is owed until the shell's Text when one follows
+    /// ([`api::uievents::text_follows`]), else it goes out now.
+    fn key_up_after(&mut self, key: String) {
+        let follows = api::uievents::text_follows(&key);
+        let p = self.key_pending.get_or_insert(KeyPending { key: None, drop: false, activate: None });
+        p.key = Some(key);
+        if !follows {
+            self.key_up_flush();
+        }
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): whether the shell's Text may be inserted: false only for the Text of the key whose
+    /// keyup is owed when its keydown or keypress was canceled. A Text with no owed key (IME, macOS) inserts.
+    fn key_text_take(&mut self) -> bool {
+        !self.key_pending.as_ref().is_some_and(|p| p.key.is_some() && p.drop)
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): the owed keyup (its own modifier released), then an armed Space activation when the
+    /// keyup was not canceled and the armed node still has focus. Nothing owed: nothing happens.
+    fn key_up_flush(&mut self) {
+        if !self.key_pending.as_ref().is_some_and(|p| p.key.is_some()) {
+            return;
+        }
+        let Some(p) = self.key_pending.take() else { return };
+        let ok = self.key_event("keyup", p.key.as_deref().unwrap_or_default());
+        if let Some(n) = p.activate.filter(|n| ok && self.focused_node.as_ref() == Some(n)) {
+            self.activate(&n, (0, 0));
+        }
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): an automation keyup (WebDriver's explicit key release): the same flush.
+    fn key_up_explicit(&mut self, key: String) {
+        self.key_pending.get_or_insert(KeyPending { key: None, drop: false, activate: None }).key = Some(key);
+        self.key_up_flush();
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): keyboard scrolling by `dy` (`page`: a page key, 87.5 % of the scroller's client height, floored as Chromium 158 steps: 87 of 100):
+    /// the focused element's inclusive scroll chain (`layout_core::scroll::scroll_chain`); the first vertically
+    /// scrollable box that can move that way takes the whole step and the rest is dropped (Chromium 158 latches a key
+    /// scroll: PageDown at 190 of 200 leaves the document at 0); a box with `overscroll-behavior-y` contain / none that
+    /// cannot move stops it. No box: the document, without the pointer's wheel chain.
+    fn key_scroll_focused(&mut self, dy: f64, page: bool) {
+        let dy = dy.clamp(-1e7, 1e7);
+        let id = self.focused_node.clone().and_then(|n| self.box_id(&n).map(|(_, id)| id));
+        if let (Some(id), Some(tree)) = (id, self.layout_tree.as_mut()) {
+            for c in layout_core::scroll::scroll_chain(tree, id) {
+                if !layout_core::scroll::user_scrollable(tree, c).1 {
+                    continue;
+                }
+                let d = if page { dy.signum() * (layout_core::scroll::client_rect(tree, c).3 as f64 * PAGE_FRACTION).floor().max(1.0) } else { dy };
+                let (oy, my) = (layout_core::scroll::offset(tree, c).1, layout_core::scroll::max_scroll(tree, c).1);
+                if (d > 0.0 && oy < my - 0.5) || (d < 0.0 && oy > 0.5) {
+                    Self::scroll_panels(tree, &[c], 0.0, d as f32, &mut self.scroll_events);
+                    layout::remember_scroll(tree);
+                    self.damage_rects.push((0, 0, self.width, self.height));
+                    self.needs_repaint = true;
+                    return;
+                }
+                if Self::overscroll_contained(tree, c, true) {
+                    return;
+                }
+            }
+        }
+        let p = self.pointer.take();
+        self.scroll_without_wheel(0.0, dy);
+        self.pointer = p;
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): box `id`'s element computes `overscroll-behavior-y` (`y`) or `-x` to contain or none
+    /// (css-overscroll-1 §3: no scroll chaining past it), through CSSOM's one computed-value road.
+    fn overscroll_contained(tree: &layout::LayoutTree, id: taffy::prelude::NodeId, y: bool) -> bool {
+        let Some(n) = tree.node_map.get(&id) else { return false };
+        let v = js::cssom::computed_value(n.id().0, if y { "overscroll-behavior-y" } else { "overscroll-behavior-x" });
+        matches!(v.as_str(), "contain" | "none")
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): `layout_core::scroll::scroll_by` over `chain` honouring overscroll-behavior: with no
+    /// contained member it is `scroll_by` unchanged; else each axis scrolls the chain up to and including its first
+    /// contained member and that axis's remainder is 0 (it never reaches the viewport).
+    fn overscroll_scroll_by(tree: &mut layout::LayoutTree, chain: &[taffy::prelude::NodeId], dx: f32, dy: f32) -> (f32, f32) {
+        let cut = |tree: &layout::LayoutTree, y: bool| chain.iter().position(|&c| Self::overscroll_contained(tree, c, y));
+        let (cx, cy) = (cut(tree, false), cut(tree, true));
+        if cx.is_none() && cy.is_none() {
+            return layout_core::scroll::scroll_by(tree, chain, dx, dy);
+        }
+        let (rx, _) = layout_core::scroll::scroll_by(tree, &chain[..cx.map_or(chain.len(), |i| i + 1)], dx, 0.0);
+        let (_, ry) = layout_core::scroll::scroll_by(tree, &chain[..cy.map_or(chain.len(), |i| i + 1)], 0.0, dy);
+        (if cx.is_some() { 0.0 } else { rx }, if cy.is_some() { 0.0 } else { ry })
     }
 }

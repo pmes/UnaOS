@@ -224,7 +224,7 @@ pub fn tab(engine: &mut AetherEngine, backward: bool) -> Option<NodeRef> {
     let doc = engine.document.as_ref()?.document_node();
     let r = Rendering::of(engine);
     let cur = position(engine);
-    let to = next(&doc, &r, cur.as_ref(), backward)?;
+    let to = next(&doc, &r, cur.as_ref(), backward)?; if tab_exits_document(engine, &doc, &r, &to, backward) { return Some(doc); } // AETHERINPUTKEYPATH (SR1296): a wrapping step leaves the document first
     focus(engine, Some(to.clone()), true);
     Some(to)
 }
@@ -269,4 +269,22 @@ pub fn scroll_into_view(engine: &mut AetherEngine, n: &NodeRef) {
         engine.damage_rects.push((0, 0, engine.width, engine.height));
         engine.needs_repaint = true;
     }
+}
+
+// ---- AETHERINPUTKEYPATH (LEDGER SR1296): sequential navigation leaves the document before it wraps (named tail block) ----
+
+/// AETHERINPUTKEYPATH (SR1296): when the focused element is a stop of the order and the step to `to` wraps (forward onto an
+/// equal-or-earlier stop, backward onto an equal-or-later one), focus leaves the document instead: the element blurs and
+/// activeElement is the body (Chromium 158 headless: Tab past the last stop reads BODY, Shift+Tab past the first too). The
+/// starting point stays on the left element, so the next Tab / Shift+Tab re-enters at the first / last stop. True when it
+/// left.
+fn tab_exits_document(engine: &mut AetherEngine, doc: &NodeRef, r: &Rendering, to: &NodeRef, backward: bool) -> bool {
+    let Some(cur) = engine.focused_node.clone() else { return false };
+    let seq = order(doc, r);
+    let (Some(a), Some(b)) = (seq.iter().position(|n| *n == cur), seq.iter().position(|n| n == to)) else { return false };
+    if if backward { b < a } else { b > a } {
+        return false;
+    }
+    focus(engine, None, true);
+    true
 }
