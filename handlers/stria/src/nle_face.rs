@@ -2038,7 +2038,13 @@ impl Face {
         let ph = self.state.playhead;
         let end = (ph + self.rate).min(self.play_stop()).min(self.play_end()).min(self.state.timeline.end_playing()); // STRIACLIPOFFMORE (SR9219): the programme's end; STRIAPLAYLOOP (SR9253): the out mark while looping (file tail); STRIAPLAYAROUND (SR9278): the render never crosses a play-around bound (file tail)
         self.play.shown = None;
-        if end <= ph && self.loop_wrap() { if self.pace_tail(ph) { return true; } return self.play_tick(self.state.playhead); } if end <= ph { // STRIAPACETAIL (SR9087): at the end the queued stills drain at the AudioClock before play stops (file tail); STRIAPLAYLOOP (SR9253): a looping play wraps to the loop start; the re-entry takes the seek road (file tail)
+        if end <= ph && self.pace_tail(ph) { // STRIAPACETAIL (SR9087): at the end the queued stills drain at the AudioClock before play stops or wraps (file tail); SR10226: drained first, never only after a wrap
+            return true;
+        }
+        if end <= ph && self.loop_wrap() { // STRIAPLAYLOOP (SR9253): a looping play wraps to the loop start; the re-entry takes the seek road (file tail)
+            return self.play_tick(self.state.playhead);
+        }
+        if end <= ph {
             self.playing = false;
             self.sync_audio();
             return true;
