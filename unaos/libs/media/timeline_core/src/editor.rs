@@ -7253,14 +7253,15 @@ impl EditorState {
         let tracks: Vec<usize> = self.set.iter().filter(|&&(t, i)| self.razor_under(t) == Some(i)).map(|&(t, _)| t).collect();
         self.split_tracks(&tracks)
     }
-    /// ONE commit of `Timeline::split_many` over `tracks`; the right halves become the set, the primary the right half on
-    /// the old primary's track when that track was cut, else the first.
+    /// ONE commit of `Timeline::split_many` over `tracks`; the right halves of every track the cut changed (a linked mate's
+    /// on a track not given too) become the set, the primary the right half on the old primary's track when that track was cut, else the first.
     fn split_tracks(&mut self, tracks: &[usize]) -> Result<(), EditError> {
         let tl = self.timeline.split_many(tracks, self.playhead)?;
+        let cut: Vec<usize> = (0..tl.tracks.len()).filter(|&k| self.timeline.spanning(k, self.playhead).is_some() && tl.spanning(k, self.playhead).is_none()).collect(); // STRIASPLITSELLINKSET (SR9892): every track the word cut, a linked mate's too
         let old = self.selection.map(|p| p.0);
         self.commit(tl)?;
         let ph = self.playhead;
-        let mut set: Vec<(usize, usize)> = tracks.iter().filter_map(|&k| self.timeline.clip_at(k, ph).map(|i| (k, i))).collect();
+        let mut set: Vec<(usize, usize)> = cut.iter().filter_map(|&k| self.timeline.clip_at(k, ph).map(|i| (k, i))).collect(); // STRIASPLITSELLINKSET (SR9892): from what the cut changed, not the tracks given
         set.sort_unstable();
         set.dedup();
         self.selection = old.and_then(|t| set.iter().copied().find(|p| p.0 == t)).or(set.first().copied());

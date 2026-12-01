@@ -28837,3 +28837,24 @@ fn striasplitalllink_face_split_all_linked() {
     assert_eq!(face.state.undo_depth(), 1);
     println!("striasplitalllink: split-all at 12 on the linked fixture -> heads group {}, tails group {}", v[1].group, v[2].group);
 }
+// ---- STRIASPLITSELLINKSET (LEDGER SR9892): split-sel after alone counts the linked mate it cut (named tail block) ----
+
+/// On the linked synth fixture, V1's B selected `alone` at 12: `split-sel` cuts B on V1 and its A1 mate, the note counts
+/// 2 clips, both tails are the set, one undo step.
+#[test]
+fn striasplitsellinkset_face_split_sel_alone_counts_two() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl.link_av()), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert_eq!(face.state.select(0, 1), Ok(()));
+    assert!(face.verb("alone"));
+    assert_eq!(face.state.set.len(), 1);
+    assert!(face.verb("split-sel"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("split-sel: 2 clips split")));
+    assert_eq!((face.state.timeline.tracks[0].clips.len(), face.state.timeline.tracks[1].clips.len()), (4, 4));
+    assert_eq!(face.state.set.clone(), vec![(0, 2), (1, 2)]);
+    assert_eq!(face.state.selection, Some((0, 2)));
+    assert_eq!(face.state.undo_depth(), 1);
+    println!("striasplitsellinkset: alone + split-sel at 12 on the linked fixture -> 'split-sel: 2 clips split'");
+}
