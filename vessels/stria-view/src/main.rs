@@ -10241,3 +10241,74 @@ mod striaspliteverytcwitness_tests {
         assert_eq!(face.state.undo_depth(), depth);
     }
 }
+
+// ---- STRIABINLOSTRANGEPAINTWIT (LEDGER SR10109): a stria-view bin drag on a lost row paints no range bar (named tail block) ----
+// SR10030's guard in `Face::bin_range_paint` on the witness's road: `load` + `route`, SR9025's `binpress` / `binmove`
+// tokens, and the bin blit of `Face::frames`. Written, not run; the numbers are hand-worked.
+#[cfg(test)]
+mod striabinlostrangepaintwit_tests {
+    use super::*;
+
+    /// The pixels of the bin's blit in `Face::frames` (the witness's one repaint).
+    fn striabinlostrangepaintwit_bin_px(face: &mut Face) -> Vec<u8> {
+        face.frames()
+            .into_iter()
+            .find_map(|m| match m {
+                SMessage::SurfaceBlit { url, pixels, .. } if url == nle_face::BIN_SURFACE => Some(pixels),
+                _ => None,
+            })
+            .expect("a bin blit")
+    }
+
+    /// SR9187's lost SHOT document (3 ticks on V1, SEQPATH a missing folder) under `--split --bin` at 320x160: the bin is
+    /// (320, 18), row 0 at y 9; a press at x 20 moved to x 316 picks range (0, 3) on strip (20, 316) (hand-worked). The
+    /// bin's pixels during the drag equal its pixels at rest; the release refuses by `SHOT: lost: <why>` (so the press
+    /// armed a range), nothing laid, and the bin is still at rest.
+    #[test]
+    fn striabinlostrangepaintwit_lost_row_drag_paints_nothing() {
+        let dir = std::env::current_exe().unwrap().parent().unwrap().join(format!("striabinlostrangepaintwit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let gone = format!("{}/gone/f_%04d.png", dir.display());
+        let mut tl = Timeline::new(25);
+        let s = tl.add_source("SHOT", 3);
+        tl.add_track(timeline_core::Kind::Video);
+        tl.tracks[0].clips = vec![timeline_core::Clip::new(s, 0, 3, 0)];
+        tl.sources[0].seq_path = Some(gone.clone());
+        let edl_path = dir.join("shot.edl");
+        std::fs::write(&edl_path, edl::write(&tl, "shot").unwrap()).unwrap();
+        let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
+        let (opened, sources) = load(&c);
+        let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
+        let _ = face.last_error.take();
+        let rest = striabinlostrangepaintwit_bin_px(&mut face);
+        let w = face.bin().expect("a bin").canvas.0;
+        assert_eq!(timeline_core::view::bin_point(0).1, 9.0);
+        assert!(timeline_core::view::bin_range(&face.state.timeline, w, 0, 20.0, 316.0).is_some(), "a range, not the click");
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binpress:20:9,binmove:316:9", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(striabinlostrangepaintwit_bin_px(&mut face) == rest, "no range bar on a lost row");
+        let errors = drive_on(&mut face, "binrelease:316:9", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(face.last_error.as_deref().is_some_and(|e| e.starts_with("SHOT: lost: ")), "{:?}", face.last_error);
+        assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0), "nothing laid, no undo step");
+        assert!(striabinlostrangepaintwit_bin_px(&mut face) == rest, "the bin at rest after the refusal");
+        let _ = std::fs::remove_dir_all(&dir);
+        println!("striabinlostrangepaintwit witness: --split --bin --do binpress:20:9,binmove:316:9 on a lost SHOT row -> bin pixels unchanged; binrelease refused SHOT: lost");
+    }
+
+    /// The control: the same drag on synth row B (not lost; y 27, x 20 to 168) paints SR9025's range bar, so the bin's
+    /// pixels differ from rest: the lost test's equality is the guard, not a blit that never shows a bar.
+    #[test]
+    fn striabinlostrangepaintwit_live_row_drag_paints_the_bar() {
+        let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
+        let rest = striabinlostrangepaintwit_bin_px(&mut face);
+        let mut presses = Vec::new();
+        let errors = drive_on(&mut face, "binpress:20:27,binmove:168:27", Some((1, 0)), &mut presses);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(striabinlostrangepaintwit_bin_px(&mut face) != rest, "a live row's drag paints the bar");
+        println!("striabinlostrangepaintwit witness: --split --bin --do binpress:20:27,binmove:168:27 on live row B -> bin pixels change");
+    }
+}
