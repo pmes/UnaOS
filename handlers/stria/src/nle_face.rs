@@ -1734,7 +1734,7 @@ impl Face {
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
-        { let holes = seq_holes_cached(&mut self.seq_hole_cache, &self.sources, &st.timeline, l.t0..l.tick_at(l.w as f64) + 1, self.playing); let px = paint_marks(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_snap_badge(view::paint_source_ghost(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(view::paint_tick_marks(px, l, vo(self.order), &holes), l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks()); self.paint_help(px, l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail); STRIASEQSKIPFACE (SR9178): the hole ticks over the clip bodies, a playing face's list kept up to a second (file tail)
+        { let holes = seq_holes_cached(&mut self.seq_hole_cache, &self.sources, &st.timeline, l.t0..l.tick_at(l.w as f64) + 1, self.playing); let px = paint_marks(paint_loop_band(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_snap_badge(view::paint_source_ghost(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(view::paint_tick_marks(px, l, vo(self.order), &holes), l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks_loop_span()), l, self.order, self.marks()); self.paint_help(px, l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail); STRIASEQSKIPFACE (SR9178): the hole ticks over the clip bodies, a playing face's list kept up to a second (file tail); STRIAPLAYMARKSLOOPRULER (SR9874): the looped span's band on the ruler under the mark columns (file tail)
     }
     /// Every Surface's blit: [`Face::frame`] alone on one Surface; split, the preview's then the tracks'.
     pub fn frames(&mut self) -> Vec<SMessage> {
@@ -16700,15 +16700,13 @@ impl Face {
 // one link of `message_text`'s ONE chain, after the error, the note and the export line, before the reel line. The start
 // note is dropped on the next taken input; this line stays until play, stop, a seek or a rate change ends the loop. `None`
 // when not looping, so every message line outside a loop (and every labels-off golden) is byte-identical.
-// Owed: NLE-PLAY-MARKS-LOOP-RULER (a loop badge on the ruler's marked span).
+// NLE-PLAY-MARKS-LOOP-RULER (a loop badge on the ruler's marked span) BUILT by STRIAPLAYMARKSLOOPRULER SR9874 (file tail).
 
 impl Face {
     /// STRIALOOPMARKSPAINT: `loop: <in tc> .. <out tc>` while `loop-marks` repeats; `None` otherwise.
     pub fn marks_loop_line(&self) -> Option<String> {
-        let a = self.around?;
-        let from = a.loop_from?;
+        let (from, to) = self.marks_loop_span()?; // STRIAPLAYMARKSLOOPRULER (SR9874): the one span rule (file tail)
         let fps = self.state.timeline.fps().unwrap_or(25).max(1);
-        let to = a.stop_at.min(self.state.timeline.end());
         Some(format!("loop: {} .. {}", timeline_core::edl::timecode(from, fps), timeline_core::edl::timecode(to, fps)))
     }
 }
@@ -20111,4 +20109,38 @@ impl Face {
         }
         Some(true)
     }
+}
+
+// ---- STRIAPLAYMARKSLOOPRULER (LEDGER SR9874): the looped span on the ruler (named tail block) ----
+// While `loop-marks` repeats (SR9328's `Around.loop_from` set), the ruler carries a LOOP_BAND_H px band in view's GUIDE (the
+// mark columns' and the export band's token) over the looped span, at rows `tracks_y - 5 .. tracks_y - 3`: above the short
+// ticks and SR694's export band, below the labels and the marker triangles. It rides the face's ONE ruler overlay chain
+// (`Face::paint`, after the cached band), inside `paint_marks` so the mark columns stay on top. The span is ONE rule,
+// `marks_loop_span`, which SR9349's `marks_loop_line` reads too. The band always covers the columns `x_of(from)` through
+// `x_of(to)` inclusive, so a span narrower than one pixel paints the one column its two ends share; a span partly off the
+// canvas is clipped by `Canvas::rect`, one wholly off paints nothing. Not looping paints nothing: every golden is unchanged.
+// View only: no undo step, the document not dirtied. The kernel Player has no loop-marks (NLE-PLAY-MARKS-LOOP-KERNEL).
+
+/// STRIAPLAYMARKSLOOPRULER: the loop band's height (px) on the ruler.
+pub const LOOP_BAND_H: u32 = 2;
+
+impl Face {
+    /// STRIAPLAYMARKSLOOPRULER: `(from, to)` of the looped span while `loop-marks` repeats (to never past the programme
+    /// end); `None` otherwise.
+    pub fn marks_loop_span(&self) -> Option<(i64, i64)> {
+        let a = self.around?;
+        let from = a.loop_from?;
+        Some((from, a.stop_at.min(self.state.timeline.end())))
+    }
+}
+
+/// STRIAPLAYMARKSLOOPRULER: the loop band over a painted canvas: rows `tracks_y - EXPORT_BAND_H - LOOP_BAND_H - 1 ..
+/// tracks_y - EXPORT_BAND_H - 1`, columns `x_of(from) ..= x_of(to)` (clipped to the canvas), in view's `GUIDE`. `None`
+/// paints nothing.
+pub fn paint_loop_band(px: Vec<u8>, l: Layout, order: PixelOrder, span: Option<(i64, i64)>) -> Vec<u8> {
+    let Some((from, to)) = span else { return px };
+    let mut c = Canvas { w: l.w, h: l.h, order: vo(order), px };
+    let y1 = l.tracks_y as i64 - EXPORT_BAND_H as i64 - 1;
+    c.rect(l.x_of(from), y1 - LOOP_BAND_H as i64, l.x_of(to) + 1, y1, view::GUIDE);
+    c.px
 }

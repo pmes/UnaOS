@@ -28816,3 +28816,91 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAPLAYMARKSLOOPRULER (LEDGER SR9874): the looped span on the ruler (named tail block) ----
+/// The rows the loop band paints on a layout: `tracks_y - EXPORT_BAND_H - LOOP_BAND_H - 1 .. tracks_y - EXPORT_BAND_H - 1`.
+fn striaplaymarksloopruler_rows(l: &stria::nle_face::Layout) -> std::ops::Range<u32> {
+    let y1 = l.tracks_y - stria::nle_face::EXPORT_BAND_H - 1;
+    y1 - stria::nle_face::LOOP_BAND_H..y1
+}
+
+/// With the marks 5..15, a looping face and a `play-marks` face (both playing from 5 on the same bound) paint the same
+/// pixels except the band rows between the two mark columns, which are GUIDE while looping; the span reads 5..15.
+#[test]
+fn striaplaymarksloopruler_band_between_marks() {
+    let mut once = nle5dexportrange_face(5, 15);
+    let mut looping = nle5dexportrange_face(5, 15);
+    assert!(once.verb("play-marks"));
+    assert!(looping.verb("loop-marks"));
+    assert_eq!((once.marks_loop_span(), looping.marks_loop_span()), (None, Some((5, 15))));
+    assert_eq!((once.state.playhead, looping.state.playhead), (5, 5));
+    let (a, b) = (once.paint(), looping.paint());
+    let l = looping.layout();
+    let (rows, xs) = (striaplaymarksloopruler_rows(&l), l.x_of(5) + 1..l.x_of(15));
+    let mut lit = 0;
+    for y in 0..l.h {
+        for x in 0..l.w {
+            let i = ((y * l.w + x) * 4) as usize;
+            if rows.contains(&y) && xs.contains(&(x as i64)) {
+                assert_eq!(&b[i..i + 4], &timeline_core::view::GUIDE, "band pixel ({x},{y})");
+                lit += 1;
+            } else {
+                assert_eq!(&b[i..i + 4], &a[i..i + 4], "pixel ({x},{y}) outside the band");
+            }
+        }
+    }
+    assert_eq!(lit as i64, 2 * (l.x_of(15) - l.x_of(5) - 1));
+    println!("striaplaymarksloopruler: band {lit} px rows {rows:?} columns {xs:?}");
+}
+
+/// Play ends the loop: the span is gone and the ruler and tracks paint as a never-looped face's at the same playhead.
+#[test]
+fn striaplaymarksloopruler_band_gone_after_stop() {
+    let mut f = nle5dexportrange_face(5, 15);
+    assert!(f.verb("loop-marks"));
+    assert!(f.verb("play"));
+    assert_eq!((f.playing, f.marks_looping(), f.marks_loop_span()), (false, false, None));
+    let mut idle = nle5dexportrange_face(5, 15);
+    idle.state.seek(f.state.playhead);
+    let (a, b) = (idle.paint(), f.paint());
+    let l = f.layout();
+    let r = (l.ruler_y * l.w * 4) as usize;
+    assert_eq!(&b[r..], &a[r..], "the ruler and the tracks as never looped");
+    println!("striaplaymarksloopruler: stopped at {}, no band", f.state.playhead);
+}
+
+/// SR9349's message line reads the one span rule, byte-identical.
+#[test]
+fn striaplaymarksloopruler_line_unchanged() {
+    let mut f = nle5dexportrange_face(5, 15);
+    assert!(f.verb("loop-marks"));
+    f.note = None;
+    assert_eq!(f.marks_loop_line().as_deref(), Some("loop: 00:00:00:05 .. 00:00:00:15"));
+    assert_eq!(f.marks_loop_span(), Some((5, 15)));
+    println!("striaplaymarksloopruler: line {:?}", f.marks_loop_line());
+}
+
+/// The degenerate spans, by the stated rule (columns `x_of(from) ..= x_of(to)`, clipped): a span narrower than one pixel
+/// (8 ticks per px) paints the one column its ends share; a span partly off the canvas clips to it; a span wholly off it,
+/// an inverted span and `None` paint nothing; none panics.
+#[test]
+fn striaplaymarksloopruler_degenerate_spans() {
+    use stria::nle_face::{Layout, LOOP_BAND_H, PixelOrder, paint_loop_band};
+    let face = nle5dexportrange_face(5, 15);
+    let l = face.layout();
+    let blank = vec![0u8; (l.w * l.h * 4) as usize];
+    let lit = |px: &[u8]| px.chunks(4).filter(|p| *p == timeline_core::view::GUIDE).count() as u32;
+    let squeezed = Layout { zoom: 1, squeeze: 8, t0: 0, left: 0, ..l };
+    let px = paint_loop_band(blank.clone(), squeezed, PixelOrder::Rgba, Some((17, 18)));
+    assert_eq!(lit(&px), LOOP_BAND_H, "one column, its two ends share it");
+    for y in striaplaymarksloopruler_rows(&squeezed) {
+        let i = ((y * l.w + 2) * 4) as usize;
+        assert_eq!(&px[i..i + 4], &timeline_core::view::GUIDE, "column 2 row {y}");
+    }
+    let off = l.tick_at(l.w as f64) + 100;
+    assert_eq!(lit(&paint_loop_band(blank.clone(), l, PixelOrder::Rgba, Some((-50, off)))), LOOP_BAND_H * l.w, "clipped to the canvas");
+    assert_eq!(paint_loop_band(blank.clone(), l, PixelOrder::Rgba, Some((off, off + 100))), blank, "wholly off: nothing");
+    assert_eq!(paint_loop_band(blank.clone(), l, PixelOrder::Rgba, Some((15, 5))), blank, "inverted: nothing");
+    assert_eq!(paint_loop_band(blank.clone(), l, PixelOrder::Rgba, None), blank, "not looping: nothing");
+    println!("striaplaymarksloopruler: sub-pixel span {} px, clipped span {} px", LOOP_BAND_H, LOOP_BAND_H * l.w);
+}
