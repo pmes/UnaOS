@@ -2014,3 +2014,5 @@ exec-rmbp-aethershadowrender|0afc61b89|cut191h
 exec-rmbp-aetherauditjssmallfixes|0afc61b89|cut191h
 exec-rmbp-aetherlayoutgrid|0afc61b89|cut192h
 exec-rmbp-aetherimgobjectfitgradientgeom|0afc61b89|cut192h
+exec-rmbp-aetherhitrecttransform|0afc61b89|cut192h
+exec-rmbp-aethertextellipsisclamp|0afc61b89|cut192h
