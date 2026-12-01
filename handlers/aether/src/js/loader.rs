@@ -869,12 +869,7 @@ pub fn window_load_tail(vm: &mut Vm, force: bool) {
     if page(|p| p.ready_state) != "interactive" {
         return;
     }
-    let imgs: Vec<usize> = with_doc(|d| (0..d.nodes.len()).filter(|&i| d.element(NodeId(i)).is_some_and(|e| e.is_html("img"))).collect());
-    let waits = !force && imgs.into_iter().any(|i| {
-        dom::in_main_document(i)
-            && !dom::node_ref(i).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()))
-            && super::html::img_selected_url(i).is_some_and(|u| crate::images::pending(&u))
-    });
+    let waits = !force && load_blocked(vm); // AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): every wait through the ONE predicate
     if waits {
         return;
     }
@@ -887,4 +882,25 @@ pub fn window_load_tail(vm: &mut Vm, force: bool) {
     super::events::fire_simple(vm, TargetKey::Window, "load", false, false);
     super::checkpoint(vm);
     super::timeline::nav_mark(vm, "loadEventEnd");
+}
+
+// ---- AETHERWINDOWLOADWAITSSUBRESOURCES (LEDGER SR1236): the load tail's ONE predicate over the subsystems' in-flight facts (named tail block) ----
+
+/// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): HTML "delay the load event": true while something the window's `load` waits
+/// for is in flight, each arm an existing subsystem fact (no set of its own): an eager (`loading` != lazy) img of the main
+/// document with its selected source on the off-thread road (`images::pending`, SR1223's test, moved here), or a queued
+/// navigation of a child context under the top (`frames::navs_pending`; `frames::ensure` first, so an iframe a timer
+/// inserted or re-pointed after the tick's `frames::service` gets its navigation queued). Stylesheets inserted by script,
+/// image inputs, posters, CSS images and fonts are never in flight on the engine today (owed on the handlers sheet).
+fn load_blocked(vm: &mut Vm) -> bool {
+    super::window::frames::ensure(vm);
+    if super::window::frames::navs_pending() {
+        return true;
+    }
+    let imgs: Vec<usize> = with_doc(|d| (0..d.nodes.len()).filter(|&i| d.element(NodeId(i)).is_some_and(|e| e.is_html("img"))).collect());
+    imgs.into_iter().any(|i| {
+        dom::in_main_document(i)
+            && !dom::node_ref(i).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()))
+            && super::html::img_selected_url(i).is_some_and(|u| crate::images::pending(&u))
+    })
 }

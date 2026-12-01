@@ -20041,6 +20041,57 @@ hello!</pre>
     fn img_autowidth_aspect_video_source_unchanged() {
         assert_eq!(img_autowidth_box("<video id=\"v\"><source src=\"a.mp4\"><source src=\"b.webm\"></video><br><video id=\"w\"></video>", &["v", "w"]), "v:300x150;w:300x150");
     }
+
+    // ---- AETHERWINDOWLOADWAITSSUBRESOURCES (LEDGER SR1236): the window's load waits through ONE predicate, iframes' queued navigations joined (named tail block) ----
+
+    /// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): pin: a srcdoc iframe present at parse end is navigated inside the load's
+    /// spin (`frames::service` is synchronous), so its `load` precedes the window's, all inside the load.
+    #[test]
+    fn window_load_waits_subresources_srcdoc_iframe() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<iframe srcdoc=\"<p>x</p>\" onload=\"L('fl')\"></iframe>", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,fl,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): pin: an http iframe (SR1220's server, 300 ms) loads before the window does.
+    #[test]
+    fn window_load_waits_subresources_http_iframe() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<iframe src=\"/cp-slow-wls2.html\" onload=\"L('fl')\"></iframe>", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,fl,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): a 404 iframe and a refused one each fire their `load` and hold nothing.
+    #[test]
+    fn window_load_waits_subresources_failing_iframe_does_not_block() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<iframe src=\"/cp-missing-wls3.html\" onload=\"L('f404')\"></iframe><iframe src=\"http://127.0.0.1:1/wls3\" onload=\"L('fref')\"></iframe>", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,f404,fref,rs:complete,wl:complete");
+    }
+
+    /// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): an iframe a timer inserts while the load is owed (the eager img re-pointed
+    /// to a data: GIF settles in the same tick) holds the window's load until its navigation ran: `fl` before `wl`
+    /// (armed: the tick's load tail fired with the iframe unscanned, `…il,rs:complete,wl:true:1:complete,fl`).
+    #[test]
+    fn window_load_waits_subresources_timer_inserted_iframe() {
+        let (port, _) = img_complete_pending_server();
+        let mut e = window_load_waits_page(port, "<img id=\"p\" src=\"/cp-slow-wls4.gif\" onload=\"L('il')\">", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl");
+        let js = format!("document.getElementById('p').src = '{IMG_LOAD_GIF}'; setTimeout(function () {{ var f = document.createElement('iframe'); f.srcdoc = '<p>x</p>'; f.onload = function () {{ L('fl'); }}; document.body.appendChild(f); }}, 0); 'ok'");
+        e.js_engine.as_mut().unwrap().eval_string(&js).unwrap();
+        let want = "rs:interactive,dcl,il,fl,rs:complete,wl:true:1:complete";
+        assert_eq!(live_loop_frames(&mut e, want, 200), want, "iframe load < window load");
+        live_loop_frames(&mut e, "-", 10);
+        assert_eq!(live_loop_log(&e), want, "one window load, one iframe load");
+    }
+
+    /// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): a page with no subresource fires its events in trunk's order, inside the load.
+    #[test]
+    fn window_load_waits_subresources_no_subresource_order() {
+        let (port, _) = img_complete_pending_server();
+        let e = window_load_waits_page(port, "<p>x</p><div>y</div>", true);
+        assert_eq!(live_loop_log(&e), "rs:interactive,dcl,rs:complete,wl:complete");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

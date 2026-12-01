@@ -1724,5 +1724,13 @@ pub fn install(vm: &mut Vm) {
     }
 }
 
+// ---- AETHERWINDOWLOADWAITSSUBRESOURCES (LEDGER SR1236): the queued-navigation fact the window's load reads (named tail block) ----
+
+/// AETHERWINDOWLOADWAITSSUBRESOURCES (SR1236): a navigation of a context under the top is queued on `NAVS` and not yet run
+/// by [`service`] (an auxiliary context's never holds the opener's load). Read by `js::loader::load_blocked`.
+pub fn navs_pending() -> bool {
+    NAVS.with(|q| q.borrow().iter().any(|n| tree::ancestors(n.ctx).contains(&TOP)))
+}
+
 // ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the browsing-context script state and the frame tree it indexes follow the engine running script (named tail block) ----
 pub(in crate::js) fn realm_swap(r: &mut crate::js::Realm) { crate::js::swap_ref(&JS, &mut r.js_frames); crate::js::swap_ref(&NAVS, &mut r.navs); crate::js::swap_cell(&LAST_SCAN, &mut r.last_scan); crate::js::swap_cell(&HELPERS, &mut r.frames_helpers); crate::js::swap_ref(&AUX, &mut r.aux); crate::js::swap_ref(&CLOSES, &mut r.closes); tree::realm_swap(&mut r.frame_tree); }
