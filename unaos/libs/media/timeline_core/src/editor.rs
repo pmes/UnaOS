@@ -3451,7 +3451,7 @@ impl EditorState {
 // same clip on every one, so the tracks stay in sync) and the ONE `commit`, so one undo restores all of them; any refusal
 // commits nothing. SR852's `place_at_playhead` is its one-track case; the bin's unused AV reel lays its video and audio.
 impl EditorState {
-    /// Lay source `src` ticks `src_in..src_out` at the playhead on every track of `tracks` (`Timeline::place` in `mode`
+    /// Lay source `src` ticks `src_in..src_out` at the playhead on every track of `tracks` (`Timeline::place`, the first in `mode`, an InsertAll's later lays by Overwrite into its room, one
     /// on each, ONE commit); the clip on the first track is selected and the playhead moves to its end. No track:
     /// `EditError::NoTrack`.
     pub fn place_tracks_at_playhead(&mut self, tracks: &[usize], src: crate::SourceId, src_in: i64, src_out: i64, mode: crate::Mode) -> Result<(), EditError> {
@@ -3459,9 +3459,9 @@ impl EditorState {
         let clip = Clip::new(src, src_in, src_out, self.playhead);
         let mut tl = self.timeline.place(first, clip, mode)?;
         for &t in rest {
-            tl = tl.place(t, clip, mode)?;
+            tl = tl.place(t, clip, if mode == crate::Mode::InsertAll { crate::Mode::Overwrite } else { mode })?; // STRIAINSERTALLAV (SR9826): InsertAll's room is made once by the first lay; the rest drop into it (file tail)
         }
-        self.commit(tl)?;
+        self.commit(tl.link_laid(tracks, clip))?; // STRIALINKAUTOINSERT (SR9811): an AV lay's V / A pair linked, same commit (lib.rs tail)
         self.select_at(first, clip.at).unwrap_or_else(|_| self.deselect());
         self.seek(clip.end());
         Ok(())
@@ -3494,10 +3494,10 @@ mod striabinmore_tests {
         st.seek(5);
         let c = Clip::new(SourceId(2), 0, 50, 5);
         assert_eq!(st.place_tracks_at_playhead(&[0, 1], SourceId(2), 0, 50, Mode::Insert), Ok(()));
-        let want = tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap();
+        let want = tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert_eq!(st.timeline, want);
         assert_eq!(st.timeline.tracks[0].clips, st.timeline.tracks[1].clips, "both tracks carry the same cut");
-        assert_eq!((st.selection, st.selected(), st.playhead, st.undo_depth()), (Some((0, 1)), Some(c), 55, 1));
+        assert_eq!((st.selection, st.selected(), st.playhead, st.undo_depth()), (Some((0, 1)), Some(Clip { group: 1, ..c }), 55, 1)); // STRIALINKAUTOINSERT (SR9811): the laid clip carries its link
         assert!(st.undo());
         assert_eq!(st.timeline, tl0, "ONE undo restores both tracks");
     }
@@ -4748,8 +4748,8 @@ mod striasourceviewer_tests {
         st.seek(5);
         assert_eq!(st.verb("insert"), Some(Ok(())));
         let c = Clip::new(SourceId(2), 10, 20, 5);
-        assert_eq!(st.timeline, tl0.set_source_marks(SourceId(2), (Some(10), Some(20))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap()); // STRIASOURCEMARKSDOC (SR9180): C keeps its marks on the document
-        assert_eq!((st.undo_depth(), st.playhead, st.selected()), (1, 15, Some(c)));
+        assert_eq!(st.timeline, tl0.set_source_marks(SourceId(2), (Some(10), Some(20))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c)); // STRIASOURCEMARKSDOC (SR9180): C keeps its marks on the document
+        assert_eq!((st.undo_depth(), st.playhead, st.selected()), (1, 15, Some(Clip { group: 1, ..c }))); // STRIALINKAUTOINSERT (SR9811): the laid clip carries its link
         assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(10), Some(20))), "the source stays loaded, marks kept");
         assert!(st.undo());
         assert_eq!(st.timeline, tl0.set_source_marks(SourceId(2), (Some(10), Some(20))).unwrap()); // STRIASOURCEMARKSDOC (SR9180): undo keeps C's marks
@@ -5812,7 +5812,7 @@ mod striasourcedrag_tests {
         let tl0 = st.timeline.clone();
         assert_eq!(st.drop_source(1, 4, Mode::Overwrite), Ok(()));
         let c = Clip::new(SourceId(1), 2, 50, 4);
-        assert_eq!(st.timeline, tl0.place(1, c, Mode::Overwrite).unwrap().place(2, c, Mode::Overwrite).unwrap());
+        assert_eq!(st.timeline, tl0.place(1, c, Mode::Overwrite).unwrap().place(2, c, Mode::Overwrite).unwrap().link_laid(&[1, 2], c)); // STRIALINKAUTOINSERT (SR9811): the V2 / A1 pair linked
         assert_eq!((st.undo_depth(), st.playhead, st.source.is_some()), (1, 52, true));
         assert!(st.undo());
         assert_eq!(st.timeline, tl0);
@@ -8831,7 +8831,8 @@ impl EditorState {
     /// The one body of the two range words.
     fn marks_edit(&mut self, close: bool) -> Result<(), EditError> {
         let (Some(a), Some(b)) = self.timeline.marks else { return Err(EditError::NoMarks) };
-        let tl = if close { self.timeline.extract_range(a, b)?.set_marks((Some(a), None))? } else { self.timeline.lift_range(a, b)? };
+        if close && !self.marks_locked("extract-marks").is_empty() { return Err(EditError::Locked); } // STRIAEXTRACTMARKSLOCKS (SR9827): an extract that would change a locked track is refused whole (file tail)
+        let tl = if close { self.timeline.extract_range(a, b)?.set_marks((Some(a), None))? } else { self.timeline.lift_range(a, b).map_err(|e| self.marks_locked_err(e))? }; // STRIAEXTRACTMARKSLOCKS (SR9827): a lift that skipped only locked tracks is `Locked` (file tail)
         self.commit(tl)?; // STRIACOMMITRESULT (SR9825): the lock refusal returned
         self.deselect();
         Ok(())
@@ -13705,5 +13706,313 @@ impl EditorState {
     /// STRIARAZORALLLOCK: `NoClip` from a razor word that skipped a locked track becomes `Locked`; any other `e` is kept.
     fn razor_locked_err(&self, e: EditError, word: &str) -> EditError {
         if e == EditError::NoClip && self.razor_locked(word) > 0 { EditError::Locked } else { e }
+    }
+}
+// ---- STRIAINSERTALLAV (LEDGER SR9826): one room for an all-track insert on several tracks (named tail block) ----
+// NLE-INSERT-ALL-AV: `insert-all` with a loaded source of two kinds lays on two tracks through SR976's
+// `place_tracks_at_playhead`. It ran `place(.., InsertAll)` once per laid track, and each call ripples every OTHER track,
+// so the second lay moved the first laid clip by the clip's length and every later clip moved by twice the length (a hole
+// on every track, the picture off the playhead and out of sync with its sound). Now the FIRST lay keeps `mode`: its
+// InsertAll makes the room ONCE on every track (Insert on that track, `ripple_others` on every other one, laid or not).
+// Each LATER laid track drops the clip into that room by `Mode::Overwrite`, which carves `at..at+len` and pushes the clip.
+// Why the carved span is empty: `ripple_others` split every other track at `at` (`split_at`) and moved every clip from
+// `at` on later by `len`. A clip that spanned the playhead is cut there: its head ends at `at` and its tail (`cut_halves`
+// sets the tail's `at` to `at` exactly) now starts at `at + len`, so nothing starts inside `at..at+len` and nothing
+// spans `at + len`; a clip that began at or after `at` now begins at or after `at + len`. Overwrite's `carve` then removes
+// nothing, and the result is a plain Insert on that track with no second ripple. A rated or reversed clip spanning the
+// playhead is split by the same `cut_halves`; the later lay's `cut_clean(t, at)` check is the one today's second Insert
+// made on the same split track, so the same clips are refused `Rate`. Owed: NLE-INSERT-ALL-RATED-ROOM (`ripple_others`
+// splits a rated clip without `cut_clean`, so an inexact cut on a track the first lay does not check can leave a head
+// that does not end exactly at `at`; pre-existing, SR985's walk). One laid track: `rest` is empty, the path is unchanged.
+// Insert / Overwrite on several tracks: unchanged. `insert-marked-all`, `insert-all <reel>` and `insert-all` on the
+// selected clip are one-track roads (`place_at_playhead`) and unchanged. Still ONE `commit`, one undo step.
+// Fold notes: SR9822's marker ride (lib.rs `place`) now runs once per AV insert-all, so its
+// `striainsertallmarkers_av_source_double_ride_follows_the_double_ripple` moves to `Some(80)` / `[2, 62, 80]`. SR9811's
+// `link_laid` on the `commit` line just after the edited `place` line finds both laid clips at the playhead only with this fix.
+
+#[cfg(test)]
+mod striainsertallav_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// Fixture F: V1 and A1 hold A[0,20)@0 and B[0,10)@30, V2 holds B[0,10)@30; A and B are 50 long.
+    fn fixture() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        for t in 0..2 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        tl.tracks[2].clips = alloc::vec![Clip::new(b, 0, 10, 30)];
+        tl
+    }
+
+    /// `insert-all` at 7 with B loaded on V1 + A1 (the whole reel, 50 ticks).
+    fn av_insert_all() -> (Timeline, EditorState) {
+        let tl0 = fixture();
+        let mut st = EditorState::new(tl0.clone());
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        st.seek(7);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        (tl0, st)
+    }
+
+    /// Both laid clips at the playhead, every later clip on every track moved by 50 once, V1's laid clip selected.
+    #[test]
+    fn striainsertallav_av_source_lays_once() {
+        let (tl0, mut st) = av_insert_all();
+        let (a, b) = (SourceId(0), SourceId(1));
+        let laid = alloc::vec![Clip::new(a, 0, 7, 0), Clip { group: 1, ..Clip::new(b, 0, 50, 7) }, Clip::new(a, 7, 20, 57), Clip::new(b, 0, 10, 80)]; // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
+        assert_eq!(st.timeline.tracks[0].clips, laid, "V1");
+        assert_eq!(st.timeline.tracks[1].clips, laid, "A1, in sync with V1");
+        assert_eq!(st.timeline.tracks[1].clips[0], Clip::new(a, 0, 7, 0), "A1's A spanning the playhead split there, its tail after the room");
+        assert_eq!(st.timeline.tracks[2].clips, alloc::vec![Clip::new(b, 0, 10, 80)], "V2 (not laid) moved by 50 once");
+        assert_eq!((st.selection, st.playhead, st.undo_depth()), (Some((0, 1)), 57, 1));
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl0, "one undo restores every track");
+    }
+
+    /// Each laid track equals a plain Insert on that track alone.
+    #[test]
+    fn striainsertallav_laid_tracks_are_plain_inserts() {
+        let (tl0, st) = av_insert_all();
+        let c = Clip::new(SourceId(1), 0, 50, 7);
+        assert_eq!(st.timeline.tracks[0], tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c).tracks[0]); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
+        assert_eq!(st.timeline.tracks[1], tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c).tracks[1]); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
+        assert_eq!(st.timeline.tracks[2].clips, alloc::vec![Clip::new(SourceId(1), 0, 10, 80)]);
+    }
+
+    /// One laid track: the InsertAll path as before. Plain `insert` of the AV source: two Inserts, as before.
+    #[test]
+    fn striainsertallav_single_track_unchanged() {
+        let tl0 = fixture();
+        let c = Clip::new(SourceId(1), 0, 50, 7);
+        let mut st = EditorState::new(tl0.clone());
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video]), Ok(()));
+        st.seek(7);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, c, Mode::InsertAll).unwrap(), "a video-only source: one track, unchanged");
+        let mut s = EditorState::new(tl0.clone());
+        assert_eq!(s.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        s.seek(7);
+        assert_eq!(s.verb("insert"), Some(Ok(())));
+        assert_eq!(s.timeline, tl0.place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c), "plain insert unchanged"); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
+    }
+
+    /// `insert-marked-all` lays the selected clip on its own track only; a loaded AV source is not read.
+    #[test]
+    fn striainsertallav_insert_marked_all_one_track() {
+        let tl0 = fixture().set_marks((Some(5), Some(9))).unwrap();
+        let mut st = EditorState::new(tl0.clone());
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        st.select(0, 1).unwrap();
+        assert_eq!(st.verb("insert-marked-all"), Some(Ok(())));
+        assert_eq!(st.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 4, 5), Mode::InsertAll).unwrap());
+    }
+}
+// ---- STRIAINSERTALLRATEDROOM (LEDGER SR9841): an all-track insert's off-grid refusal names the track (named tail block) ----
+// lib.rs `ripple_others` refuses `EditError::Rate` when an all-track insert would cut a rated clip off its frame grid on any
+// track (THE one `cut_clean`, the Insert arm's own check). The face's message names the refusing track(s):
+// `insert-all: A1: <why>` (several: `A1, V2: <why>`, in track order; SR985's `close-gaps all: A1: <why>` shape), read on the
+// unchanged timeline at the tick the refused place cut (`insert-all`: the playhead; `insert-marked-all`: the in mark; the
+// playhead is restored on its refusal). Every other refusal is exactly `refusal_note`. The kernel Player's band still calls
+// `refusal_note`, so it shows the same refusal without the track name. The `rate is not a positive speed` text is not
+// reworded here (owed NLE-RATE-OFFGRID-TEXT, SR9845's).
+
+/// The refusal note of `v`: `<v>: <tracks>: <e>` when `v` is `insert-all` / `insert-marked-all`, `e` is `Rate` and some track
+/// cannot cut cleanly at that word's tick; otherwise [`refusal_note`].
+pub fn insert_all_refusal_note(st: &EditorState, v: &str, e: &EditError) -> String {
+    let tick = match v.split_ascii_whitespace().next() {
+        Some("insert-all") => Some(st.playhead),
+        Some("insert-marked-all") => st.timeline.marks.0,
+        _ => None,
+    };
+    let names: Vec<String> = match tick {
+        Some(at) if *e == EditError::Rate => (0..st.timeline.tracks.len()).filter(|&k| !crate::cut_clean(&st.timeline.tracks[k], at)).filter_map(|k| st.timeline.track_name(k)).collect(),
+        _ => Vec::new(),
+    };
+    if names.is_empty() {
+        return refusal_note(v, e);
+    }
+    format!("{v}: {}: {e}", names.join(", "))
+}
+
+#[cfg(test)]
+mod striainsertallratedroom_tests {
+    extern crate std;
+    use super::*;
+    use crate::Kind;
+
+    /// Fixture R: V1 = B[0,10)@20; A1 = A[0,10)@0 at 0.5x (20 ticks, covering 0..20); A and B are 50 long.
+    fn fixture() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(b, 0, 10, 20)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0).at_rate(0x8000)];
+        tl
+    }
+
+    /// `insert-all B 0 5` at 3 is refused `Rate` whole: timeline, undo depth and playhead as before; the note names A1.
+    #[test]
+    fn striainsertallratedroom_insert_all_refused_whole() {
+        let tl0 = fixture();
+        let mut st = EditorState::new(tl0.clone());
+        st.seek(3);
+        assert_eq!(st.verb("insert-all B 0 5"), Some(Err(EditError::Rate)));
+        assert_eq!((&st.timeline, st.undo_depth(), st.playhead), (&tl0, 0, 3));
+        assert_eq!(insert_all_refusal_note(&st, "insert-all B 0 5", &EditError::Rate), "insert-all B 0 5: A1: rate is not a positive speed (a dwell or reverse)");
+        std::println!("striainsertallratedroom: {}", insert_all_refusal_note(&st, "insert-all B 0 5", &EditError::Rate));
+    }
+
+    /// `insert-marked-all` into the marks (3, 8) with V1's B selected: refused the same, the playhead put back, A1 named.
+    #[test]
+    fn striainsertallratedroom_insert_marked_all_refused_whole() {
+        let mut tl0 = fixture();
+        tl0.marks = (Some(3), Some(8));
+        let mut st = EditorState::new(tl0.clone());
+        st.select(0, 0).unwrap();
+        st.seek(0);
+        assert_eq!(st.verb("insert-marked-all"), Some(Err(EditError::Rate)));
+        assert_eq!((&st.timeline, st.undo_depth(), st.playhead), (&tl0, 0, 0));
+        assert_eq!(insert_all_refusal_note(&st, "insert-marked-all", &EditError::Rate), "insert-marked-all: A1: rate is not a positive speed (a dwell or reverse)");
+    }
+
+    /// Plain `insert`, a refusal that is not `Rate`, and a tick every track cuts cleanly: exactly `refusal_note`.
+    #[test]
+    fn striainsertallratedroom_other_notes_unchanged() {
+        let mut st = EditorState::new(fixture());
+        st.seek(3);
+        for (v, e) in [("insert B 0 5", EditError::Rate), ("insert-all", EditError::NoClip), ("overwrite", EditError::Rate)] {
+            assert_eq!(insert_all_refusal_note(&st, v, &e), refusal_note(v, &e), "{v}");
+        }
+        st.seek(4);
+        assert_eq!(insert_all_refusal_note(&st, "insert-all", &EditError::Rate), refusal_note("insert-all", &EditError::Rate), "on the grid");
+    }
+}
+
+// ---- STRIAEXTRACTMARKSLOCKS (LEDGER SR9827): the range words over locked tracks (named tail block) ----
+// NLE-EXTRACT-MARKS-LOCKS. `lift-marks` skips a locked track (`Timeline::lift_range` leaves it out) and lifts the rest in
+// ONE commit; when only locked tracks held material between the marks the word is refused `EditError::Locked` (the op's
+// `Range` mapped, as SR9820's razor words map `NoClip`). `extract-marks` closes the range on EVERY track, so a skipped
+// track would fall out of sync by the range length: an extract that would change a locked track (one with a clip ending
+// after the in mark) is refused `EditError::Locked` before any op runs. A locked track wholly before the in mark is
+// untouched and does not block. [`EditorState::marks_locked`] names the tracks (the face's note and refusal read it).
+// Fold note: `marks_edit`'s `self.commit(tl)?;` line is the identical edit sibling SR9825 makes on another branch (keep one).
+impl EditorState {
+    /// STRIAEXTRACTMARKSLOCKS: the locked tracks `word` concerns at the present marks, in track order: `lift-marks` those
+    /// with a clip overlapping the marked range (skipped), `extract-marks` those with a clip ending after the in mark
+    /// (blocking); empty for any other word, an unset mark, or an in mark at or after the out mark.
+    pub fn marks_locked(&self, word: &str) -> Vec<usize> {
+        let tl = &self.timeline;
+        let (Some(a), Some(b)) = tl.marks else { return Vec::new() };
+        if a >= b {
+            return Vec::new();
+        }
+        let hit = |at: i64, end: i64| match word {
+            "lift-marks" => at < b && end > a,
+            "extract-marks" => end > a,
+            _ => false,
+        };
+        (0..tl.tracks.len()).filter(|&k| tl.tracks[k].locked && tl.tracks[k].clips.iter().any(|c| hit(c.at, c.end()))).collect()
+    }
+    /// STRIAEXTRACTMARKSLOCKS: `Range` from a lift that skipped a locked track becomes `Locked`; any other `e` is kept.
+    fn marks_locked_err(&self, e: EditError) -> EditError {
+        if e == EditError::Range && !self.marks_locked("lift-marks").is_empty() { EditError::Locked } else { e }
+    }
+}
+
+// ---- STRIALINKAUTOINSERT (LEDGER SR9811): the AV lay's pair linked, tests (named tail block) ----
+#[cfg(test)]
+mod strialinkautoinsert_tests {
+    use super::*;
+    use crate::{Kind, Mode, SourceId};
+
+    /// A 0..10 at 0 on V1 and A1 (an unlinked equal pair `link_av` would link); V2 empty; B (50 ticks) on no track.
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in [0, 2] {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        }
+        let mut st = EditorState::new(tl);
+        st.seek(10);
+        st
+    }
+
+    fn groups(st: &EditorState, t: usize) -> Vec<u32> {
+        st.timeline.tracks[t].clips.iter().map(|c| c.group).collect()
+    }
+
+    /// An insert of a loaded AV source lays B on V1 and A1 as ONE linked pair: the set takes both, a move carries both.
+    #[test]
+    fn strialinkautoinsert_av_insert_links_and_moves_together() {
+        let mut st = state();
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        let b = Clip::new(SourceId(1), 0, 50, 10);
+        assert_eq!((st.timeline.tracks[0].clips[1], st.timeline.tracks[2].clips[1]), (Clip { group: 1, ..b }, Clip { group: 1, ..b }));
+        assert_eq!((groups(&st, 0), groups(&st, 1), groups(&st, 2)), (alloc::vec![0, 1], alloc::vec![], alloc::vec![0, 1]));
+        assert_eq!((st.selection, st.set.clone(), st.undo_depth()), (Some((0, 1)), alloc::vec![(0, 1), (2, 1)], 1));
+        assert_eq!(st.move_set(3), Ok(()));
+        assert_eq!((st.timeline.tracks[0].clips[1].at, st.timeline.tracks[2].clips[1].at), (13, 13), "the pair moves together");
+    }
+
+    /// A video-only source lays V1 alone and links nothing.
+    #[test]
+    fn strialinkautoinsert_video_only_stays_unlinked() {
+        let mut st = state();
+        let a1 = st.timeline.tracks[2].clone();
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video]), Ok(()));
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        assert_eq!(st.timeline.tracks[0].clips[1], Clip::new(SourceId(1), 0, 50, 10));
+        assert_eq!(st.timeline.tracks[2], a1, "A1 untouched");
+        let mut one = state();
+        assert_eq!(one.place_at_playhead(2, SourceId(1), 0, 5, Mode::Insert), Ok(()));
+        assert_eq!(groups(&one, 2), alloc::vec![0, 0], "a one-track lay links nothing");
+    }
+
+    /// One undo removes the laid clips and their link together.
+    #[test]
+    fn strialinkautoinsert_undo_removes_clips_and_link() {
+        let mut st = state();
+        let tl0 = st.timeline.clone();
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.verb("insert"), Some(Ok(())));
+        assert!(st.undo());
+        assert_eq!((st.timeline.clone(), st.undo_depth()), (tl0, 0));
+    }
+
+    /// Only the laid pair links: A's equal V1 / A1 pair (unlinked, or parted by `unlink`) stays unlinked.
+    #[test]
+    fn strialinkautoinsert_unlinked_pair_stays_unlinked() {
+        let mut st = state();
+        st.timeline.tracks[0].clips[0].group = 7;
+        st.timeline.tracks[2].clips[0].group = 7;
+        assert_eq!(st.select(0, 0), Ok(()));
+        assert_eq!(st.verb("unlink"), Some(Ok(())));
+        assert_eq!((groups(&st, 0), groups(&st, 2)), (alloc::vec![0], alloc::vec![0]));
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.verb("overwrite"), Some(Ok(())));
+        assert_eq!((groups(&st, 0), groups(&st, 2)), (alloc::vec![0, 1], alloc::vec![0, 1]), "A stays parted, B links");
+    }
+
+    /// A drop on V2 lays V2 and A1 and links that pair (`link_av` reads V1 / A1 only).
+    #[test]
+    fn strialinkautoinsert_drop_v2_a1_links() {
+        let mut st = state();
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        assert_eq!(st.drop_source(1, 10, Mode::Insert), Ok(()));
+        assert_eq!((groups(&st, 0), groups(&st, 1), groups(&st, 2)), (alloc::vec![0], alloc::vec![1], alloc::vec![0, 1]));
+        assert_eq!(st.timeline.tracks[1].clips[0], Clip { group: 1, ..Clip::new(SourceId(1), 0, 50, 10) });
     }
 }

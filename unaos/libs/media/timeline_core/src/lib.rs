@@ -787,7 +787,8 @@ impl Timeline {
         }
         t.clips.push(clip);
         sort(t);
-        if mode == Mode::InsertAll { tl.ripple_others(track, clip.at, clip.len()); } tl.retarget_transitions(self)?; tl.validate()?;
+        if mode == Mode::InsertAll { tl.ripple_others(track, clip.at, clip.len())?; } tl.retarget_transitions(self)?; tl.validate()?; // STRIAINSERTALLRATEDROOM (SR9841): the walk refuses an off-grid cut (file tail)
+        if mode == Mode::InsertAll { tl = tl.ripple_markers(clip.at, clip.len()); } // STRIAINSERTALLMARKERS (SR9822): the markers ride the all-track insert (file tail)
         Ok(tl)
     }
 
@@ -3094,7 +3095,7 @@ impl Timeline {
         for k in (0..tl.tracks.len()).filter(|&k| k != track) {
             tl = tl.ripple_gap(k, t, ticks)?;
         }
-        Ok((tl.ripple_marks(t, ticks)?, track)) // STRIAFREEZEMARKS (SR931): the export marks at or after the hold ride the ripple
+        Ok((tl.ripple_marks(t, ticks)?.ripple_markers(t, ticks), track)) // STRIAFREEZEMARKS (SR931): the export marks at or after the hold ride the ripple; STRIAFREEZEMARKERS (SR9808): the markers ride too (file tail)
     }
 
     /// STRIAFREEZELEN: open a gap of `len` ticks at tick `at` on `track`: the clip strictly spanning `at` is split there (a
@@ -3261,8 +3262,8 @@ impl Timeline {
     /// STRIAFREEZEMARKS: the timeline with each set mark `m >= at` moved to `m + by` (marks before `at` stay), through
     /// [`Timeline::set_marks`].
     fn ripple_marks(&self, at: i64, by: i64) -> Result<Timeline, EditError> {
-        let mv = |m: Option<i64>| m.map(|x| if x >= at { x + by } else { x });
-        self.set_marks((mv(self.marks.0), mv(self.marks.1)))
+        let mv = |m: Option<i64>| m.map(|x| if by < 0 { left_tick(x, at, by) } else if x >= at { x + by } else { x }); // STRIARIPPLEALLMARKS (SR9838): a left shift maps through the markers' `left_tick` (file tail)
+        self.set_marks(collapse_out((mv(self.marks.0), mv(self.marks.1)))) // STRIARIPPLEALLMARKS (SR9838): a range collapsed by a left shift keeps its in mark and clears its out mark (file tail)
     }
 }
 
@@ -3569,6 +3570,7 @@ impl Timeline {
             }
         }
         tl.audio_xfades.sort_by_key(|x| (x.track, x.at));
+        tl = tl.ripple_markers(edge, d).ripple_marks(edge, d)?; // STRIARIPPLEALLMARKERS (SR9823): the markers ride the signed shift; two on one tick refused by the validate below (file tail); STRIARIPPLEALLMARKS (SR9838): the export marks ride the same map (file tail)
         tl.validate()?;
         Ok(tl)
     }
@@ -3746,16 +3748,17 @@ mod striatrackgainkeysnext_tests {
 
 impl Timeline {
     /// Split at `at` and move every clip from `at` on later by `len`, on every track but `track`.
-    fn ripple_others(&mut self, track: usize, at: i64, len: i64) {
+    fn ripple_others(&mut self, track: usize, at: i64, len: i64) -> Result<(), EditError> { // STRIAINSERTALLRATEDROOM (SR9841): refused off a rated clip's frame grid (file tail)
         for (k, t) in self.tracks.iter_mut().enumerate() {
             if k == track {
                 continue;
             }
+            if !cut_clean(t, at) { return Err(EditError::Rate); } // STRIAINSERTALLRATEDROOM (SR9841): the Insert arm's own check, THE one cut_clean
             split_at(t, at);
             for c in t.clips.iter_mut().filter(|c| c.at >= at) {
                 c.at += len;
             }
-        }
+        } Ok(()) // STRIAINSERTALLRATEDROOM (SR9841)
     }
 }
 
@@ -6487,7 +6490,7 @@ impl Timeline {
     pub fn locked_line(&self) -> String {
         let names: Vec<String> = (0..self.tracks.len())
             .filter(|&t| self.tracks[t].locked)
-            .map(|t| alloc::format!("{}{}", if self.tracks[t].kind == Kind::Video { "V" } else { "A" }, self.track_number(t).unwrap_or(1)))
+            .map(|t| self.track_tag(t)) // STRIAEXTRACTMARKSLOCKS (SR9827): the tag format moved into `track_tag` (file tail)
             .collect();
         if names.is_empty() { String::from("track-lock: no track locked") } else { alloc::format!("track-lock: {} locked", names.join(" ")) }
     }
@@ -6772,8 +6775,8 @@ impl Timeline {
         if a < 0 || a >= b {
             return Err(EditError::Range);
         }
-        let mut tl = self.drop_inner_decor(a, b)?; // STRIAEXTRACTKEYS (SR9280): the transitions and audio crossfades wholly inside a..b go with the material (file tail)
-        for k in 0..tl.tracks.len() {
+        let mut tl = self.drop_inner_decor(a, b)?.fit_edge_decor(a, b)?; // STRIAEXTRACTKEYS (SR9280): the transitions and audio crossfades wholly inside a..b go with the material (file tail); STRIAEXTRACTXFADETRIM (SR9869): a join on a mark or reaching across one dropped / trimmed to fit (file tail)
+        for k in (0..tl.tracks.len()).filter(|&k| !self.tracks[k].locked) { // STRIAEXTRACTMARKSLOCKS (SR9827): a locked track is skipped (file tail)
             for t in [a, b] {
                 if tl.tracks[k].clips.iter().any(|c| c.at < t && t < c.end()) {
                     tl = tl.split(k, t)?;
@@ -6784,7 +6787,7 @@ impl Timeline {
             .tracks
             .iter()
             .enumerate()
-            .flat_map(|(k, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= a && c.end() <= b).map(move |(i, _)| (k, i)))
+            .filter(|(_, tr)| !tr.locked).flat_map(|(k, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= a && c.end() <= b).map(move |(i, _)| (k, i))) // STRIAEXTRACTMARKSLOCKS (SR9827): nothing on a locked track is lifted (file tail)
             .collect();
         if picks.is_empty() {
             return Err(EditError::Range);
@@ -6795,7 +6798,7 @@ impl Timeline {
     /// STRIAEXTRACTMARKS: [`Timeline::lift_range`], then every clip at or after `b` on every track moves earlier by `b - a`
     /// (the gap closed on all tracks at once, so they stay in sync), its transitions and audio crossfades with it.
     pub fn extract_range(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
-        let lifted = self.lift_range(a, b)?;
+        let lifted = self.lift_range(a, b)?.ride_markers(a, b)?; // STRIAEXTRACTMARKERS (SR9824): the markers ride the extracted range through SR9812's one map (file tail)
         let later: Vec<(usize, usize)> = lifted
             .tracks
             .iter()
@@ -6887,9 +6890,9 @@ impl Timeline {
             .tracks
             .iter()
             .enumerate()
-            .flat_map(|(k, tr)| tr.transitions.iter().filter(|x| inner(x.at, x.dur)).map(move |x| (k, x.at)))
+            .filter(|(_, tr)| !tr.locked).flat_map(|(k, tr)| tr.transitions.iter().filter(|x| inner(x.at, x.dur)).map(move |x| (k, x.at))) // STRIAEXTRACTMARKSLOCKS (SR9827): a locked track keeps its joins (file tail)
             .collect();
-        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur)).map(|x| (x.track, x.at)).collect();
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur) && !self.tracks.get(x.track).is_some_and(|t| t.locked)).map(|x| (x.track, x.at)).collect(); // STRIAEXTRACTMARKSLOCKS (SR9827): and its crossfades (file tail)
         let mut tl = self.clone();
         for (k, at) in video {
             tl = tl.remove_transition(k, at)?;
@@ -7924,7 +7927,7 @@ impl Timeline {
         let mut tl = self.clone();
         for &(a, b) in spans.iter().rev() {
             let picks: Vec<(usize, usize)> = tl.tracks.iter().enumerate().flat_map(|(t, tr)| tr.clips.iter().enumerate().filter(|(_, c)| c.at >= b).map(move |(i, _)| (t, i))).collect();
-            tl = tl.move_riding(&picks, a - b)?;
+            tl = tl.move_riding(&picks, a - b)?.ride_markers(a, b)?; // STRIAGAPSYNCMARKERS (SR9812): the markers ride the same span (file tail)
         }
         self.pairs_kept(&tl)?;
         Ok(tl)
@@ -8237,5 +8240,665 @@ mod strialockguardreplace_tests {
         assert_eq!(cur.lock_guard_replace(&swapped), Err(EditError::Locked), "by channel: A1's clips replaced");
         let a2 = three().set_track_lock(2, true).unwrap();
         assert_eq!(a2.lock_guard_replace(&three().remove_track(2).unwrap()), Err(EditError::Locked), "A2 gone");
+    }
+}
+
+// ---- STRIAFREEZEMARKERS (LEDGER SR9808): the markers ride freeze_all's ripple (named tail block) ----
+// `freeze_all` moves EVERY track by the hold's length at the playhead, so the timeline's markers ride with the export
+// marks (SR931 `ripple_marks`) in the same value, hence the hold's one commit and one undo step. For a hold of `by`
+// ticks at tick `at`: a marker (point or range) at or after `at` moves whole by `by`; a range marker spanning `at`
+// (`m.at < at < m.at + m.len`) keeps its start and grows by `by` (the hold lies inside it); every other marker stays,
+// including a range ending exactly at `at`. A range covers the half-open ticks `[at, at + len)`, so one ending at the
+// playhead holds none of the moved picture and stays. SR931's export OUT mark at the playhead differs (it moves): SR931
+// pinned ONE rule `m >= at` for both edges of the export range, so a mark is a tick, not a span; a range marker is a
+// span of its own whose ticks all lie before the hold. Order and one
+// marker per tick hold by construction (every moved marker lands at or after `at + by`, past every unmoved start), so
+// the shift cannot fail. Plain `freeze` and `title`'s Insert leave the markers.
+// Owed: NLE-INSERT-ALL-MARKERS (`ripple_others`, `Mode::InsertAll`), NLE-EXTRACT-MARKERS (`extract_range`),
+// NLE-RIPPLE-ALL-MARKERS (`ripple_all_in` / `ripple_all_out`).
+impl Timeline {
+    /// STRIAFREEZEMARKERS (SR9808): the timeline with each marker at or after `at` moved by `by`, and each range marker
+    /// spanning `at` grown by `by` (`by >= 1`; a `by < 0` maps the removed span [at + by, at) by STRIARIPPLEALLMARKERS, file tail).
+    fn ripple_markers(&self, at: i64, by: i64) -> Timeline {
+        let mut tl = self.clone();
+        for m in tl.markers.iter_mut() {
+            if by < 0 { // STRIARIPPLEALLMARKERS (SR9823): a left shift maps start and end through `left_tick` (file tail)
+                let e = left_tick(m.at + m.len, at, by);
+                m.at = left_tick(m.at, at, by);
+                m.len = e - m.at;
+            } else if m.at >= at {
+                m.at += by;
+            } else if at < m.at + m.len {
+                m.len += by;
+            }
+        }
+        tl
+    }
+}
+
+#[cfg(test)]
+mod striafreezemarkers_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), with the markers `ms` as (at, len, colour).
+    fn fixture(ms: &[(i64, i64, u8)]) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        for (i, &(at, len, colour)) in ms.iter().enumerate() {
+            tl = tl.mark(at, &alloc::format!("M{}", i + 1)).unwrap();
+            let j = tl.markers.iter().position(|m| m.at == at).unwrap();
+            tl.markers[j].len = len;
+            tl.markers[j].colour = colour;
+        }
+        tl
+    }
+
+    fn ticks(tl: &Timeline) -> Vec<(i64, i64, &str, u8)> {
+        tl.markers.iter().map(|m| (m.at, m.len, m.name.as_str(), m.colour)).collect()
+    }
+
+    #[test]
+    fn striafreezemarkers_all_moves_markers_at_or_after() {
+        let tl = fixture(&[(2, 0, 0), (3, 4, 1), (5, 10, 2), (7, 0, 3), (12, 3, 1), (30, 0, 0)]);
+        let (fr, _) = tl.freeze_all(7, 50).unwrap();
+        assert_eq!(
+            ticks(&fr),
+            alloc::vec![
+                (2, 0, "M1", 0),   // a point before the playhead stays
+                (3, 4, "M2", 1),   // a range ending exactly at the playhead stays
+                (5, 60, "M3", 2),  // a range spanning the playhead grows by the hold
+                (57, 0, "M4", 3),  // a point exactly at the playhead moves
+                (62, 3, "M5", 1),  // a range after the playhead moves whole
+                (80, 0, "M6", 0),  // a point after moves
+            ]
+        );
+        assert_eq!(fr.validate(), Ok(()));
+        let starts = fixture(&[(7, 6, 2)]).freeze_all(7, 50).unwrap().0;
+        assert_eq!(ticks(&starts), alloc::vec![(57, 6, "M1", 2)], "a range starting at the playhead moves whole");
+        let none = fixture(&[]).freeze_all(7, 50).unwrap().0;
+        assert!(none.markers.is_empty(), "no markers: nothing to ride");
+        std::println!("striafreezemarkers: freeze-all at 7 by 50 moves every marker >= 7, grows the range spanning 7");
+    }
+
+    #[test]
+    fn striafreezemarkers_plain_freeze_leaves_markers() {
+        let tl = fixture(&[(2, 0, 0), (5, 10, 0), (12, 0, 0)]);
+        let (fr, _) = tl.freeze(7, 50).unwrap();
+        assert_eq!(fr.markers, tl.markers, "one track moved: the markers stay");
+        assert_eq!(fr.end(), tl.end() + 50);
+    }
+
+    #[test]
+    fn striafreezemarkers_one_undo_step() {
+        let tl = fixture(&[(2, 0, 0), (12, 0, 0)]).set_marks((Some(2), Some(35))).unwrap();
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.seek(7);
+        assert_eq!(st.verb("freeze-all 1"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the hold, the marks and the markers: one step");
+        assert_eq!(st.timeline.marks, (Some(2), Some(60)));
+        assert_eq!(st.timeline.markers.iter().map(|m| m.at).collect::<Vec<_>>(), alloc::vec![2, 37]);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips, marks and markers together");
+    }
+}
+
+// ---- STRIARIPPLEALLMARKERS (LEDGER SR9823): the markers ride the all-track ripple trims (named tail block) ----
+// NLE-RIPPLE-ALL-MARKERS. `ripple_all` (the one body of `ripple_all_in` / `ripple_all_out`, the `rtrim-all` words and the
+// ripple-all Shift-drag) moves every track's material at or after the twin's old end `edge` by the signed length change
+// `d`, so SR9808's `ripple_markers(edge, d)` now runs on the same working value (the trim's ONE commit: one undo step
+// restores clips and markers together). A lengthen (`d >= 1`) is SR9808's rule unchanged: a marker at or after `edge`
+// moves whole, a range spanning `edge` grows, a range ending at `edge` stays. A shorten (`d < 0`) removes the span
+// [edge + d, edge) and maps each marker's start and its end (`at + len`) through `left_tick`: a tick at or after `edge`
+// moves earlier by `-d`, a tick inside (edge + d, edge) lands on the span's start `edge + d`, a tick at or before
+// `edge + d` stays. The map is monotone, so a range keeps a length >= 0 and a range wholly inside the span becomes a point
+// at the span's start. Two markers landing on one tick refuse the WHOLE trim by `ripple_all`'s one final `validate`
+// (`validate_markers`, `EditError::Marker`), never a silent drop. This is the same map as sibling SR9812's `ride_tick`
+// (`left_tick(t, at, by) == ride_tick(t, at + by, at)`). Every freeze passes `by >= 1`, so freeze results do not change.
+// The ripple-all drag's preview (view.rs) calls the same op, so its markers ride in the preview too and a colliding drag
+// previews as a refusal like any other `Err`. The one-track `ripple_trim` (`rtrim`) leaves the markers: a marker is
+// timeline-wide, and one track moving does not move the whole picture at that tick (as plain `freeze` leaves them).
+// Fold note: sibling SR9822 (NLE-INSERT-ALL-MARKERS, cut from the same parent) may edit the same `ripple_markers`.
+// Owed: NLE-RIPPLE-ALL-MARKS (the export marks do not ride `ripple_all`).
+
+/// STRIARIPPLEALLMARKERS: tick `t` after a left shift by `by` (< 0) at `at`, which removes the span [at + by, at).
+fn left_tick(t: i64, at: i64, by: i64) -> i64 {
+    if t >= at {
+        t + by
+    } else if t > at + by {
+        at + by
+    } else {
+        t
+    }
+}
+
+#[cfg(test)]
+mod striarippleallmarkers_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), with the markers `ms` as (at, len); clip 0 on each track is
+    /// the other's twin, so `ripple_all_*(0, 0, ..)` has edge 20.
+    fn fixture(ms: &[(i64, i64)]) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        for (i, &(at, len)) in ms.iter().enumerate() {
+            tl = tl.mark(at, &alloc::format!("M{}", i + 1)).unwrap();
+            let j = tl.markers.iter().position(|m| m.at == at).unwrap();
+            tl.markers[j].len = len;
+        }
+        tl
+    }
+
+    fn spans(tl: &Timeline) -> Vec<(i64, i64)> {
+        tl.markers.iter().map(|m| (m.at, m.len)).collect()
+    }
+
+    #[test]
+    fn striarippleallmarkers_lengthen_moves_and_grows() {
+        let tl = fixture(&[(2, 0), (15, 10), (16, 4), (20, 0), (31, 0)]);
+        let r = tl.ripple_all_out(0, 0, 25).unwrap();
+        assert_eq!(
+            spans(&r),
+            alloc::vec![
+                (2, 0),  // before the edge: stays
+                (15, 15), // a range spanning the edge grows by 5
+                (16, 4), // a range ending at the edge stays
+                (25, 0), // a point at the edge moves
+                (36, 0), // a point after moves
+            ]
+        );
+        assert_eq!(r.tracks[1].clips[1].at, 35, "A1's later clip moves with the markers");
+        assert_eq!(r.validate(), Ok(()));
+        std::println!("striarippleallmarkers: rtrim-all out +5 at edge 20 moves markers >= 20, grows the range spanning 20");
+    }
+
+    #[test]
+    fn striarippleallmarkers_shorten_maps_into_the_span_start() {
+        let tl = fixture(&[(2, 0), (10, 8), (16, 0), (25, 3)]);
+        let want = alloc::vec![(2, 0), (10, 4), (14, 0), (19, 3)];
+        let out = tl.ripple_all_out(0, 0, 14).unwrap();
+        assert_eq!(spans(&out), want, "span [14, 20) removed: inside lands on 14, after moves -6, ends mapped too");
+        assert_eq!(out.validate(), Ok(()));
+        let inn = tl.ripple_all_in(0, 0, 6).unwrap();
+        assert_eq!(spans(&inn), want, "the in trim shortens by the same 6 at the same edge");
+        let inside = fixture(&[(15, 3)]).ripple_all_out(0, 0, 14).unwrap();
+        assert_eq!(spans(&inside), alloc::vec![(14, 0)], "a range wholly inside becomes a point at the span's start");
+        std::println!("striarippleallmarkers: rtrim-all out -6 maps 2,10+8,16,25+3 -> 2,10+4,14,19+3");
+    }
+
+    #[test]
+    fn striarippleallmarkers_collision_refuses_the_whole_trim() {
+        let tl = fixture(&[(14, 0), (16, 0)]);
+        assert_eq!(tl.ripple_all_out(0, 0, 14), Err(EditError::Marker), "16 would land on 14: the whole trim refuses");
+        assert_eq!(tl.ripple_all_in(0, 0, 6), Err(EditError::Marker));
+        let bare = fixture(&[]).ripple_all_out(0, 0, 14).unwrap();
+        assert!(bare.markers.is_empty(), "no markers: nothing rides");
+        assert_eq!(bare.tracks[0].clips[1].at, 24);
+        std::println!("striarippleallmarkers: markers 14 and 16, rtrim-all out -6 -> {}", EditError::Marker);
+    }
+
+    #[test]
+    fn striarippleallmarkers_one_undo_step() {
+        let tl = fixture(&[(2, 0), (25, 0)]);
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the clips and the markers: one step");
+        assert_eq!(spans(&st.timeline), alloc::vec![(2, 0), (19, 0)]);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips and markers together");
+        let clash = fixture(&[(14, 0), (16, 0)]);
+        let mut st = crate::editor::EditorState::new(clash.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Err(EditError::Marker)));
+        assert_eq!((&st.timeline, st.undo_depth()), (&clash, 0), "a refusal pushes nothing");
+    }
+}
+
+// ---- STRIARIPPLEALLMARKS (LEDGER SR9838): the export marks ride the all-track ripple trims (named tail block) ----
+// NLE-RIPPLE-ALL-MARKS. `ripple_all` (the one body of `ripple_all_in` / `ripple_all_out`, the `rtrim-all` words and the
+// ripple-all Shift-drag) now runs SR931's `ripple_marks(edge, d)` on the same working value as SR9823's markers, inside
+// the trim's ONE commit: one undo step restores clips, markers and export marks together. `ripple_marks` is signed now.
+// A lengthen (`d >= 1`, and every freeze) keeps SR931's rule unchanged: a set mark at or after `edge` moves by `d`, so an
+// out mark AT the old end moves with the lengthen. That differs from a range MARKER, whose range ending at `edge` stays
+// (SR9808's rule); the export marks keep their own one map rather than gain a second. A shorten (`d < 0`) removes the span
+// [edge + d, edge) and maps each set mark through SR9823's `left_tick`, the markers' own map: at or after `edge` moves
+// earlier by `-d`, inside the span lands on its start, at or before the start stays. The map is monotone, so in <= out
+// holds; when both land on one tick the range no longer bounds anything, and `collapse_out` keeps the in mark and clears
+// the out mark: editor.rs `marks_edit`'s rule for `extract-marks`. `set_marks` stays the one gate; it never sees a
+// negative mark (`edge + d` is the trimmed clip's new end, >= 0). Freeze passes `by >= 1`: its marks do not change.
+// The ripple-all drag's preview (view.rs) calls the same op, so the export marks ride in the preview too.
+// The one-track `ripple_trim` (`rtrim`) leaves the export marks, as it leaves the markers: the marks are timeline-wide,
+// and one track moving does not move the whole picture at that tick; nothing is owed for it.
+
+/// STRIARIPPLEALLMARKS: marks `m` with a collapsed range (in == out) turned into the in mark alone; any other `m` as is.
+fn collapse_out(m: (Option<i64>, Option<i64>)) -> (Option<i64>, Option<i64>) {
+    match m {
+        (Some(a), Some(b)) if a == b => (Some(a), None),
+        _ => m,
+    }
+}
+
+#[cfg(test)]
+mod striarippleallmarks_tests {
+    extern crate std;
+    use super::*;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), export marks `m`; clip 0 on each track is the other's twin,
+    /// so `ripple_all_*(0, 0, ..)` has edge 20.
+    fn fixture(m: (Option<i64>, Option<i64>)) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        tl.set_marks(m).unwrap()
+    }
+
+    #[test]
+    fn striarippleallmarks_shorten_maps_marks() {
+        let cases = [
+            ((Some(2), Some(35)), (Some(2), Some(29)), "in before stays, out after moves -6"),
+            ((Some(10), Some(18)), (Some(10), Some(14)), "an out mark inside the span lands on its start"),
+            ((Some(16), Some(25)), (Some(14), Some(19)), "an in mark inside lands on the start, out after moves"),
+            ((Some(20), Some(35)), (Some(14), Some(29)), "a mark at the old end moves"),
+            ((Some(2), Some(14)), (Some(2), Some(14)), "a mark at the span's start stays"),
+            ((None, Some(16)), (None, Some(14)), "one mark set, inside"),
+            ((Some(25), None), (Some(19), None), "one mark set, after"),
+            ((None, None), (None, None), "no marks"),
+        ];
+        for (m, want, why) in cases {
+            let tl = fixture(m);
+            assert_eq!(tl.ripple_all_out(0, 0, 14).unwrap().marks, want, "out: {why}");
+            assert_eq!(tl.ripple_all_in(0, 0, 6).unwrap().marks, want, "in: {why}");
+        }
+        std::println!("striarippleallmarks: rtrim-all -6 at edge 20 maps the export marks through left_tick");
+    }
+
+    #[test]
+    fn striarippleallmarks_collapse_clears_out() {
+        for m in [(Some(15), Some(18)), (Some(14), Some(17))] {
+            let r = fixture(m).ripple_all_out(0, 0, 14).unwrap();
+            assert_eq!(r.marks, (Some(14), None), "{m:?}: both land on 14, the in mark stays, the out mark clears");
+            assert_eq!(r.validate(), Ok(()));
+        }
+        std::println!("striarippleallmarks: marks 15..18 and 14..17, rtrim-all -6 at edge 20 -> in 14, out cleared");
+    }
+
+    #[test]
+    fn striarippleallmarks_lengthen_is_sr931s_rule() {
+        let cases = [
+            ((Some(2), Some(20)), (Some(2), Some(25)), "an out mark at the old end moves with the lengthen"),
+            ((Some(2), Some(19)), (Some(2), Some(19)), "both before stay"),
+            ((Some(20), Some(35)), (Some(25), Some(40)), "both at or after move"),
+        ];
+        for (m, want, why) in cases {
+            assert_eq!(fixture(m).ripple_all_out(0, 0, 25).unwrap().marks, want, "{why}");
+        }
+    }
+
+    #[test]
+    fn striarippleallmarks_freeze_unchanged() {
+        assert_eq!(fixture((Some(2), Some(35))).freeze_all(7, 50).unwrap().0.marks, (Some(2), Some(85)));
+        assert_eq!(fixture((Some(2), Some(7))).freeze_all(7, 50).unwrap().0.marks, (Some(2), Some(57)));
+    }
+
+    #[test]
+    fn striarippleallmarks_one_undo_step() {
+        let tl = fixture((Some(2), Some(35))).mark(25, "M1").unwrap();
+        let mut st = crate::editor::EditorState::new(tl.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the clips, the markers and the marks: one step");
+        assert_eq!(st.timeline.marks, (Some(2), Some(29)));
+        assert_eq!(st.timeline.markers[0].at, 19);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips, markers and marks together");
+        let clash = fixture((Some(2), Some(35))).mark(14, "M1").unwrap().mark(16, "M2").unwrap();
+        let mut st = crate::editor::EditorState::new(clash.clone());
+        st.select(0, 0).unwrap();
+        assert_eq!(st.verb("rtrim-all out -6"), Some(Err(EditError::Marker)));
+        assert_eq!((&st.timeline, st.undo_depth()), (&clash, 0), "a refusal moves neither the marks nor the undo depth");
+    }
+}
+
+// ---- STRIAGAPSYNCMARKERS (LEDGER SR9812): the markers ride the closed common spans (named tail block) ----
+// NLE-GAP-CLOSE-SYNC-MARKERS. When `close_common_gaps` closes a span [a, b) on every track, the markers ride it on the
+// same working value (so the close's ONE commit carries them: one undo restores clips and markers together). THE tick map
+// `ride_tick`: a tick at or after `b` moves earlier by `b - a`, a tick inside (a, b) lands on `a`, a tick at or before `a`
+// stays. A marker maps its start and its end (`at + len`) through it, so a range marker whose end is inside the span ends
+// at `a`, and a range marker wholly inside the span lands on `a` with length 0: a point marker from then on. The map is
+// monotone, so tick order holds; two markers landing on one tick refuse the WHOLE close by `validate_markers`
+// (`EditError::Marker`), never a silent drop or merge. [`Timeline::common_gaps_markers`] replays the same map before the
+// close for the face: how many markers it moves (moved = the tick or the length changed), or the first two that would
+// share a tick. Fold note: sibling SR9808's `ripple_markers(at, by)` (an insert) may share this one tick map at the fold.
+
+/// STRIAGAPSYNCMARKERS: tick `t` after the span [a, b) closes.
+fn ride_tick(t: i64, a: i64, b: i64) -> i64 {
+    if t >= b {
+        t - (b - a)
+    } else if t > a {
+        a
+    } else {
+        t
+    }
+}
+
+/// STRIAGAPSYNCMARKERS: every marker of `ms` after the span [a, b) closes (start and end through [`ride_tick`]).
+fn ride_marks(ms: &[Marker], a: i64, b: i64) -> Vec<Marker> {
+    ms.iter()
+        .map(|m| {
+            let at = ride_tick(m.at, a, b);
+            Marker { at, len: ride_tick(m.at + m.len, a, b) - at, ..m.clone() }
+        })
+        .collect()
+}
+
+impl Timeline {
+    /// STRIAGAPSYNCMARKERS: this timeline with its markers ridden over the closed span [a, b); two markers on one tick
+    /// `Marker`.
+    fn ride_markers(mut self, a: i64, b: i64) -> Result<Timeline, EditError> {
+        self.markers = ride_marks(&self.markers, a, b);
+        self.validate_markers()?;
+        Ok(self)
+    }
+
+    /// STRIAGAPSYNCMARKERS: what [`Timeline::close_common_gaps`] does to the markers, read before the close: `Ok(k)` the
+    /// count of markers whose tick or length changes, or `Err((first, second, tick))` the first two markers (as they stand
+    /// now) that would share `tick`, which refuses the close.
+    pub fn common_gaps_markers(&self) -> Result<usize, (Marker, Marker, i64)> {
+        self.spans_markers(&self.common_gaps()) // STRIAEXTRACTMARKERS (SR9824): the walk lifted into `spans_markers` (file tail)
+    }
+}
+// ---- STRIAEXTRACTMARKERS (LEDGER SR9824): extract-marks rides the markers over the extracted range (named tail block) ----
+// NLE-EXTRACT-MARKERS. `extract_range(a, b)` closes `a..b` on every track; its first line now rides the markers through
+// SR9812's `ride_markers(a, b)` on the lifted value (so the early return with no clip after `b` carries them too, and the
+// editor's ONE `marks_edit` commit restores clips, export marks and markers together on one undo). A marker at or after
+// `b` moves earlier by `b - a`, one inside lands on `a`, a range wholly inside becomes a point; two on one tick refuse
+// the whole extract as `EditError::Marker`. The export marks stay as the editor sets them, `(Some(a), None)`.
+// `lift_range` (no close) leaves the markers where they are: they still point at the same picture. The parent's
+// replay walk lives here as `spans_markers` over any span list (`common_gaps_markers` is its one-line delegate), so the
+// face reads extract's count and clash by `spans_markers(&[(a, b)])`. Open question (not built, no row asks it): a
+// one-track close such as `track-cut-marks` moves one track only; should timeline-wide markers ride, refuse or stay?
+impl Timeline {
+    /// STRIAEXTRACTMARKERS: what closing `spans` (ascending, disjoint) does to the markers, read before the close: `Ok(k)`
+    /// the count whose tick or length changes, or `Err((first, second, tick))` the first two markers (as they stand now)
+    /// that would share `tick`.
+    pub fn spans_markers(&self, spans: &[(i64, i64)]) -> Result<usize, (Marker, Marker, i64)> {
+        let mut ms = self.markers.clone();
+        for &(a, b) in spans.iter().rev() {
+            ms = ride_marks(&ms, a, b);
+            if let Some(i) = ms.windows(2).position(|w| w[0].at == w[1].at) {
+                return Err((self.markers[i].clone(), self.markers[i + 1].clone(), ms[i].at));
+            }
+        }
+        Ok(self.markers.iter().zip(&ms).filter(|(m, n)| (m.at, m.len) != (n.at, n.len)).count())
+    }
+}
+
+// ---- STRIAINSERTALLRATEDROOM (LEDGER SR9841): an all-track insert refused off a rated clip's frame grid (named tail block) ----
+// `ripple_others` (SR985's walk) split the clip spanning `at` on every OTHER track with no `cut_clean`, so a rated clip there
+// could be cut off its frame grid: a 0.5x A[0,10)@0 cut at 3 gave a head A[0,1) ending at 2 (a one-tick hole before the room)
+// and a tail one tick long, every later frame of that track one tick late. The single-track Insert arm refuses that cut
+// `EditError::Rate` by name; the walk now makes THE same check (`cut_clean`) on its own line above its split and returns
+// the refusal, so `place` (on its clone) refuses the WHOLE insert before anything changes. A 1x / reversed-1x track always
+// cuts clean, so every unrated result is unchanged. The text `rate is not a positive speed` reads false for an off-grid cut
+// (owed NLE-RATE-OFFGRID-TEXT, SR9845's, for every `cut_clean` site); the face names the refusing track
+// (editor.rs `insert_all_refusal_note`).
+
+#[cfg(test)]
+mod striainsertallratedroom_tests {
+    extern crate std;
+    use super::*;
+
+    /// Fixture R: V1 = B[0,10)@20; A1 = A[0,10)@0 at `rate` (0.5x: 20 ticks, covering 0..20); A and B are 50 long.
+    fn fixture(rate: u32) -> (Timeline, SourceId, SourceId) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.tracks[0].clips = alloc::vec![Clip::new(b, 0, 10, 20)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0).at_rate(rate)];
+        (tl, a, b)
+    }
+
+    /// B[0,5) at 3 on V1 in InsertAll: A1's 0.5x clip would cut off its grid at 3, so the whole insert is `Rate`, the same
+    /// error the single-track Insert on A1 gives.
+    #[test]
+    fn striainsertallratedroom_place_refuses_off_grid() {
+        let (tl, _, b) = fixture(0x8000);
+        assert_eq!(tl.place(0, Clip::new(b, 0, 5, 3), Mode::InsertAll), Err(EditError::Rate));
+        assert_eq!(tl.place(1, Clip::new(b, 0, 5, 3), Mode::Insert), Err(EditError::Rate), "the Insert arm's own refusal");
+        std::println!("striainsertallratedroom: InsertAll at 3 over a 0.5x A1 clip -> {}", EditError::Rate);
+    }
+
+    /// At 4 the 0.5x clip cuts on its grid (head A[0,2) ends at 4, tail ends at 20): laid, A1 split and moved by 5.
+    #[test]
+    fn striainsertallratedroom_on_grid_lays() {
+        let (tl, a, b) = fixture(0x8000);
+        let got = tl.place(0, Clip::new(b, 0, 5, 4), Mode::InsertAll).unwrap();
+        assert_eq!(got.tracks[0].clips, alloc::vec![Clip::new(b, 0, 5, 4), Clip::new(b, 0, 10, 25)]);
+        assert_eq!(got.tracks[1].clips, alloc::vec![Clip::new(a, 0, 2, 0).at_rate(0x8000), Clip::new(a, 2, 10, 9).at_rate(0x8000)]);
+    }
+
+    /// The unrated pin: A1 at 1x is split at 3 and moved by 5, exactly as before.
+    #[test]
+    fn striainsertallratedroom_unrated_pin() {
+        let (tl, a, b) = fixture(0x1_0000);
+        let got = tl.place(0, Clip::new(b, 0, 5, 3), Mode::InsertAll).unwrap();
+        assert_eq!(got.tracks[0].clips, alloc::vec![Clip::new(b, 0, 5, 3), Clip::new(b, 0, 10, 25)]);
+        assert_eq!(got.tracks[1].clips, alloc::vec![Clip::new(a, 0, 3, 0), Clip::new(a, 3, 10, 8)]);
+    }
+}
+
+// ---- STRIAINSERTALLMARKERS (LEDGER SR9822): the markers ride the all-track insert (named tail block) ----
+// `Mode::InsertAll` makes the same room on EVERY track (`place`'s Insert arm on the target track, SR985's `ripple_others`
+// on the rest), so the timeline's markers ride SR9808's `ripple_markers(clip.at, clip.len())` on the one line below
+// place's InsertAll line, in place's value, hence the insert's one commit and one undo step: a marker at or after the
+// insert point moves whole, a range marker spanning it grows, a range ending at it stays. The ride is infallible, so it
+// follows place's `retarget_transitions` / `validate` (neither reads a marker). Every road reaching InsertAll lands on
+// `place`: `insert-all` (selected clip, reel range, loaded source) and `insert-marked-all`. The kernel Player sends no
+// InsertAll word. A single-track Insert leaves the markers (they are timeline-wide; the other tracks did not move).
+// The export marks are NOT ridden: SR905 keeps `insert-marked-all`'s marks on the laid record range (editor.rs
+// `striainsertmarkskeysnext_marked_and_reel_shapes` "marks kept"), and a ride would move them past it: a ruling for Peter.
+// Owed: NLE-INSERT-SYNC-MARKS (that ruling), NLE-PASTE-INSERT-SYNC-MARKERS (SR9610's `paste_insert_sync`, unfolded),
+// NLE-INSERT-ALL-AV (`insert-all` of a loaded AV source calls `place(.., InsertAll)` once per track, so every track
+// ripples twice; the markers ride twice with it, pinned below).
+// Fold note: sibling SR9823 gives `ripple_markers` a signed `by` on another branch; this call passes `clip.len() >= 1`.
+
+#[cfg(test)]
+mod striainsertallmarkers_tests {
+    extern crate std;
+    use super::*;
+    use crate::editor::EditorState;
+
+    /// V1 and A1 alike: A[0,20)@0 and B[0,10)@30 (end 40), with the markers `ms` as (at, len, colour).
+    fn fixture(ms: &[(i64, i64, u8)]) -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for k in 0..2 {
+            tl.tracks[k].clips = alloc::vec![Clip::new(a, 0, 20, 0), Clip::new(b, 0, 10, 30)];
+        }
+        for (i, &(at, len, colour)) in ms.iter().enumerate() {
+            tl = tl.mark(at, &alloc::format!("M{}", i + 1)).unwrap();
+            let j = tl.markers.iter().position(|m| m.at == at).unwrap();
+            tl.markers[j].len = len;
+            tl.markers[j].colour = colour;
+        }
+        tl
+    }
+
+    fn ticks(tl: &Timeline) -> Vec<(i64, i64, &str, u8)> {
+        tl.markers.iter().map(|m| (m.at, m.len, m.name.as_str(), m.colour)).collect()
+    }
+
+    fn ats(tl: &Timeline) -> Vec<i64> {
+        tl.markers.iter().map(|m| m.at).collect()
+    }
+
+    #[test]
+    fn striainsertallmarkers_place_moves_markers_at_or_after() {
+        let tl = fixture(&[(2, 0, 0), (3, 4, 1), (5, 10, 2), (7, 0, 3), (12, 3, 1), (30, 0, 0)]).set_marks((Some(2), Some(35))).unwrap();
+        let ins = tl.place(0, Clip::new(SourceId(1), 0, 10, 7), Mode::InsertAll).unwrap();
+        assert_eq!(
+            ticks(&ins),
+            alloc::vec![
+                (2, 0, "M1", 0),   // a point before the insert point stays
+                (3, 4, "M2", 1),   // a range ending exactly at the insert point stays
+                (5, 20, "M3", 2),  // a range spanning the insert point grows by the clip's length
+                (17, 0, "M4", 3),  // a point exactly at the insert point moves
+                (22, 3, "M5", 1),  // a range after moves whole
+                (40, 0, "M6", 0),  // a point after moves
+            ]
+        );
+        assert_eq!(ins.marks, (Some(2), Some(35)), "the export marks are not ridden (NLE-INSERT-SYNC-MARKS owed)");
+        assert_eq!(ins.validate(), Ok(()));
+        std::println!("striainsertallmarkers: insert-all of 10 at 7 moves every marker >= 7, grows the range spanning 7");
+    }
+
+    #[test]
+    fn striainsertallmarkers_single_track_insert_leaves_markers() {
+        let tl = fixture(&[(2, 0, 0), (5, 10, 0), (12, 0, 0)]);
+        let ins = tl.place(0, Clip::new(SourceId(1), 0, 10, 7), Mode::Insert).unwrap();
+        assert_eq!(ins.markers, tl.markers, "one track moved: the markers stay");
+        assert_eq!(ins.end(), tl.end() + 10);
+    }
+
+    #[test]
+    fn striainsertallmarkers_one_undo_step() {
+        let tl = fixture(&[(2, 0, 0), (12, 0, 0)]);
+        let mut st = EditorState::new(tl.clone());
+        st.select(0, 1).unwrap();
+        st.seek(7);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1, "the insert and the markers: one step");
+        assert_eq!(ats(&st.timeline), alloc::vec![2, 22]);
+        assert!(st.undo());
+        assert_eq!(st.timeline, tl, "one undo restores clips and markers together");
+        let tm = fixture(&[(2, 0, 0), (12, 0, 0)]).set_marks((Some(5), Some(9))).unwrap();
+        let mut sm = EditorState::new(tm);
+        sm.select(0, 1).unwrap();
+        assert_eq!(sm.verb("insert-marked-all"), Some(Ok(())));
+        assert_eq!(ats(&sm.timeline), alloc::vec![2, 16], "B 0..4 into 5..9: the marker at 12 rides by 4");
+        assert_eq!(sm.timeline.marks, (Some(5), Some(9)), "marks kept (SR905)");
+    }
+
+    /// NLE-INSERT-ALL-AV (owed): `insert-all` of a loaded AV source (B, whole reel 0..50, on V1 and A1) at 7 calls
+    /// `place(.., InsertAll)` once per track, so every track ripples TWICE (by 100, not 50). The markers ride twice WITH
+    /// that double ripple, so they still sit on their frames. This assert follows the double ripple and must change with
+    /// it: the NLE-INSERT-ALL-AV fix flips it to 62 / 80.
+    #[test]
+    fn striainsertallmarkers_av_source_double_ride_follows_the_double_ripple() {
+        let tl = fixture(&[(2, 0, 0), (12, 0, 0), (30, 0, 0)]);
+        let mut st = EditorState::new(tl);
+        assert_eq!(st.load_source(SourceId(1), &[Kind::Video, Kind::Audio]), Ok(()));
+        st.seek(7);
+        assert_eq!(st.verb("insert-all"), Some(Ok(())));
+        assert_eq!(st.undo_depth(), 1);
+        let b_on_a1 = st.timeline.tracks[1].clips.iter().find(|c| c.src == SourceId(1) && c.src_in == 0 && c.src_out == 10).map(|c| c.at);
+        assert_eq!(b_on_a1, Some(80), "A1's B@30 moved once by 50 (SR9826: the room made once)");
+        assert_eq!(ats(&st.timeline), alloc::vec![2, 62, 80], "the markers ride once with it (NLE-INSERT-ALL-AV BUILT by SR9826)");
+    }
+}
+
+// ---- STRIAEXTRACTMARKSLOCKS (LEDGER SR9827): a locked track skipped by the range lift, one track tag (named tail block) ----
+// NLE-EXTRACT-MARKS-LOCKS. `lift_range` leaves a locked track out of its inner-join drop, its splits and its picks, so a
+// lift over the marks removes the material of every unlocked track and the locked ones keep theirs (a lift moves nothing
+// outside the range, so sync holds). `extract_range` is unchanged: the editor refuses an extract that would change a
+// locked track before it runs (editor.rs tail), since a skipped track would fall out of sync by the range length.
+// [`Timeline::track_tag`] is the ONE `V1` / `A2` spelling (moved out of [`Timeline::locked_line`]).
+// Fold note: sibling SR9824 (exec-rmbp-striaextractmarkers) edits `extract_range`'s `let lifted` line in place; this
+// block leaves that line alone.
+impl Timeline {
+    /// STRIAEXTRACTMARKSLOCKS: track `t` by its kind and number, `V1` / `A2`.
+    pub fn track_tag(&self, t: usize) -> String {
+        alloc::format!("{}{}", if self.tracks.get(t).is_some_and(|x| x.kind == Kind::Video) { "V" } else { "A" }, self.track_number(t).unwrap_or(1))
+    }
+}
+
+// ---- STRIAEXTRACTXFADETRIM (LEDGER SR9869): a join on or across a range mark dropped or trimmed to fit (named tail block) ----
+// NLE-EXTRACT-MARKS-XFADE-TRIM. After `drop_inner_decor`, `lift_range` hands every join touching a mark tick to
+// `fit_edge_decor` before its splits. A video transition whose window starts inside the range (`a <= at < b`) or whose
+// outgoing clip is lifted (`at == b`, not from black) has one side of its cut lifted, so nothing is left to join: it is
+// dropped through the model's `remove_transition`; an explicit audio crossfade with `a <= at <= b` the same way through
+// `remove_audio_xfade`. A join whose cut lies before the in mark and whose window reaches across it keeps both clips (the
+// incoming keeps its head `at..a`): it is trimmed to end at the in mark, the video transition through `fit_want` (the ask
+// kept in `want`), the explicit audio crossfade shrunk to `a - at`. A from-black ON the out mark is kept (its incoming
+// stays); `extract_range` still refuses it `Transition` when a kept clip ends at the in mark (owed
+// NLE-EXTRACT-MARKS-XFADE-BLACK). `validate` stays the one gate.
+// Fold note: sibling SR9827 (exec-rmbp-striaextractmarkslocks) skips locked tracks in `drop_inner_decor` and in the split
+// loop; at the fold this fn's two collects and its two trims take the same `!locked` filter.
+impl Timeline {
+    /// STRIAEXTRACTXFADETRIM: `self` without the joins on a mark of `a..b`, the joins reaching across `a` trimmed to end there.
+    fn fit_edge_decor(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
+        let gone = |at: i64, from_black: bool| (a <= at && at < b) || (at == b && !from_black);
+        let across = |at: i64, dur: i64| at < a && a < at.saturating_add(dur);
+        let mut video: Vec<(usize, i64)> = Vec::new();
+        for (k, tr) in self.tracks.iter().enumerate() {
+            for x in tr.transitions.iter().filter(|x| gone(x.at, x.from_black)) {
+                video.push((k, x.at));
+            }
+        }
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| a <= x.at && x.at <= b).map(|x| (x.track, x.at)).collect();
+        let mut tl = self.clone();
+        for (k, at) in video {
+            tl = tl.remove_transition(k, at)?;
+        }
+        for (k, at) in audio {
+            tl = tl.remove_audio_xfade(k, at)?;
+        }
+        for tr in &mut tl.tracks {
+            for x in tr.transitions.iter_mut().filter(|x| across(x.at, x.dur)) {
+                let rooms = [(x.at, Some(a - x.at))];
+                fit_want(x, &rooms);
+            }
+        }
+        for x in tl.audio_xfades.iter_mut().filter(|x| across(x.at, x.dur)) {
+            x.dur = a - x.at;
+        }
+        tl.validate()?;
+        Ok(tl)
+    }
+}
+
+// ---- STRIALINKAUTOINSERT (LEDGER SR9811): the pair one lay laid, linked (named tail block) ----
+// `EditorState::place_tracks_at_playhead` (SR976) is THE road that lays one source range on several tracks in one act
+// (`insert` / `overwrite` of a loaded source, the source drop, the bin's unused AV reel). `link_laid` gives the copy it
+// laid on the first video track and the copy on the first audio track of that act ONE fresh group (SR911's rule: same
+// tick, same length; here the same clip) through SR863's `set_group` + `next_group`, inside the lay's own commit. It
+// touches no other clip: a pair the user parted with `unlink` stays parted, and an EDL-loaded pair is not linked here
+// (that is `link_av`). The copy is found by `*c == clip`: after `place` no OTHER clip on that track starts at `clip.at`
+// (Insert shifts every clip at or after it, the split tail included, by `clip.len()`; Overwrite carves `at..end`), so
+// the match is the laid copy. `set_group` cannot fail here: both picks are indices just found, and `validate` (which
+// reads no group) passed in `place`; the unlinked fallback is unreachable and kept only to stay total.
+impl Timeline {
+    /// STRIALINKAUTOINSERT: the clip `clip` just laid on the first video and the first audio track of `tracks` given ONE
+    /// fresh group; unchanged when `tracks` lacks either kind or either copy is not found.
+    pub fn link_laid(&self, tracks: &[usize], clip: Clip) -> Timeline {
+        let first = |k: Kind| tracks.iter().copied().find(|&t| self.tracks.get(t).is_some_and(|tr| tr.kind == k));
+        let at = |t: usize| self.tracks[t].clips.iter().position(|c| *c == clip);
+        let (Some(v), Some(a)) = (first(Kind::Video), first(Kind::Audio)) else { return self.clone() };
+        let (Some(i), Some(j)) = (at(v), at(a)) else { return self.clone() };
+        self.set_group(&[(v, i), (a, j)], self.next_group()).unwrap_or_else(|_| self.clone())
     }
 }
