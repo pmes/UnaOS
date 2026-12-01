@@ -20146,21 +20146,22 @@ fn striabinsort_bare_sort_cycles_bare_filter_clears() {
 }
 // ---- STRIATRACKLOCKALL (LEDGER SR9226): the lock chord, its help row, the note naming the locked tracks (named tail block) ----
 
-/// Ctrl+Alt+l is the KEYS row of the bare `track-lock` with a help phrase (seat ruling SR10223: SR9039, earlier, keeps
-/// Ctrl / Cmd+Shift+L for unlink-all); the chord on a selected A1 clip locks A1
+/// Ctrl / Cmd+k are the KEYS rows of the bare `track-lock` with a help phrase (SR10230: Ctrl+Alt+l locks the screen on KDE
+/// and Xfce; seat ruling SR10223: SR9039, earlier, keeps Ctrl / Cmd+Shift+L for unlink-all); the chord on a selected A1 clip locks A1
 /// and the note reads `track-lock: A1 locked` (no error); `all` names V1 A1, `none` reads `no track locked` and a second
 /// `none` adds no undo step; `others` with nothing selected is refused on the error line.
 #[test]
 fn striatracklockall_key_help_and_note() {
     use stria::nle_face::{EditorState, Face, HELP, KEYS, PixelOrder, help_phrase, synth_fixture};
-    assert!(KEYS.contains(&("Ctrl+Alt+l", "track-lock")));
+    assert!(KEYS.contains(&("Ctrl+k", "track-lock")) && KEYS.contains(&("Meta+k", "track-lock")));
+    assert!(!KEYS.iter().any(|k| k.0 == "Ctrl+Alt+l"), "SR10230: the desktop's screen lock chord is bound to nothing");
     assert!(!KEYS.contains(&("Ctrl+Shift+L", "track-lock")) && !KEYS.contains(&("Meta+Shift+L", "track-lock")));
     assert!(HELP.iter().any(|(a, _)| *a == "track-lock"));
     assert_eq!(help_phrase("track-lock"), "lock / unlock the selected clip's track");
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 1).unwrap();
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+l".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+k".into())));
     assert_eq!(face.last_error.take(), None);
     assert!(face.state.timeline.tracks[1].locked && !face.state.timeline.tracks[0].locked);
     assert_eq!(face.note.as_deref(), Some("track-lock: A1 locked"));
@@ -20177,7 +20178,7 @@ fn striatracklockall_key_help_and_note() {
     assert!(face.verb("track-lock others"));
     assert_eq!(face.last_error.take().as_deref(), Some("track-lock: no such track"));
     assert_eq!(face.note, None);
-    println!("striatracklockall: Ctrl+Alt+l locks, the note names the locked tracks");
+    println!("striatracklockall: Ctrl+k locks, the note names the locked tracks");
 }
 // ---- STRIAFINDNEXT (LEDGER SR9225): `find-next` / `find-prev` on the face, the position note and Escape (named tail block) ----
 
@@ -20267,26 +20268,28 @@ fn striaclipoffmore_play_and_export_stop_at_the_programme() {
     println!("striaclipoffmore: stop at 20, marks 5..30 -> 5..20, all off refused: {e}");
 }
 
-/// Ctrl+Shift+E switches the selected clip off as one undo step and back on; the text `E` is not clip-off (seat ruling
-/// SR10223: SR932, earlier, keeps `E` for export-skip); the help row for the chord reads the `clip-off` phrase.
+/// Ctrl+e switches the selected clip off as one undo step and back on; the text `E` is not clip-off (seat ruling
+/// SR10223: SR932, earlier, keeps `E` for export-skip; SR10230: Ctrl+Shift+E is the IBus / GTK emoji chord on some Linux
+/// setups, so clip-off is Ctrl / Cmd+e); the help row for the chord reads the `clip-off` phrase.
 #[test]
 fn striaclipoffmore_key_e_and_help() {
     use stria::nle_face::{EditorState, Face, KEYS, PixelOrder, help_phrase, help_rows, synth_fixture};
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(0, 1).unwrap();
-    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+Shift+E".into())), "a named key is not text");
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+E".into())));
+    assert!(!face.on(&bandy::SMessage::BrowserText("Ctrl+e".into())), "a named key is not text");
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+e".into())));
     assert_eq!(face.last_error.take(), None);
     assert_eq!((face.state.timeline.tracks[0].clips[1].off, face.state.undo_depth()), (true, 1));
-    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+Shift+E".into())));
+    assert!(face.on(&bandy::SMessage::BrowserKey("Ctrl+e".into())));
     assert_eq!(face.state.timeline, tl0, "back on");
-    assert!(KEYS.contains(&("Ctrl+Shift+E", "clip-off")) && KEYS.contains(&("Meta+Shift+E", "clip-off")));
+    assert!(KEYS.contains(&("Ctrl+e", "clip-off")) && KEYS.contains(&("Meta+e", "clip-off")));
+    assert!(!KEYS.iter().any(|k| k.0 == "Ctrl+Shift+E"), "SR10230: the emoji chord is bound to nothing");
     assert!(!KEYS.contains(&("E", "clip-off")));
     let rows = help_rows();
-    assert!(rows.iter().any(|(keys, p)| *p == help_phrase("clip-off") && keys.split(" / ").any(|x| x == "Ctrl+Shift+E")));
+    assert!(rows.iter().any(|(keys, p)| *p == help_phrase("clip-off") && keys.split(" / ").any(|x| x == "Ctrl+e")));
     assert_ne!(help_phrase("clip-off"), "clip-off", "a phrase, not the word");
-    println!("striaclipoffmore: Ctrl+Shift+E off then on; help {:?}", help_phrase("clip-off"));
+    println!("striaclipoffmore: Ctrl+e off then on; help {:?}", help_phrase("clip-off"));
 }
 
 /// The preview of a timeline with B@10 off is the preview of the same timeline with B lifted (the one playing view).
@@ -20762,7 +20765,7 @@ fn striatracklockkernel_text_key_one_wording() {
     let rows = help_rows();
     let row = rows.iter().find(|r| r.1 == help_phrase("track-lock")).expect("the lock's help row");
     assert!(row.0.split(" / ").any(|k| k == "F"), "{:?}", row.0);
-    assert!(row.0.split(" / ").any(|k| k == "Ctrl+Alt+l"), "{:?}", row.0);
+    assert!(row.0.split(" / ").any(|k| k == "Ctrl+k"), "{:?}", row.0);
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
     face.state.select(1, 1).unwrap();
@@ -20968,13 +20971,14 @@ fn striakeysonce_no_chord_bound_twice() {
 }
 
 /// The host's `E` is one row. Seat ruling (SR10223): SR932 (earlier) keeps `E` for `export-skip`; SR9219's `clip-off`
-/// moved to Ctrl / Cmd+Shift+E. The kernel Player's `E` byte still names clip-off (owed NLE-CLIP-OFF-KEY-KERNEL-MOVE).
+/// moved to Ctrl / Cmd+Shift+E, then (SR10230) to Ctrl / Cmd+e. The kernel Player's `E` byte still names clip-off (owed
+/// NLE-CLIP-OFF-KEY-KERNEL-MOVE).
 #[test]
 fn striaclipoffkernel_e_is_clip_off_on_the_host_keys() {
     use stria::nle_face::KEYS;
     assert_eq!(KEYS.iter().filter(|k| k.0 == "E").map(|k| k.1).collect::<Vec<_>>(), vec!["export-skip"]);
-    assert_eq!(KEYS.iter().filter(|k| k.1 == "clip-off").map(|k| k.0).collect::<Vec<_>>(), vec!["Ctrl+Shift+E", "Meta+Shift+E"]);
-    println!("striaclipoffkernel: E -> export-skip, Ctrl / Cmd+Shift+E -> clip-off");
+    assert_eq!(KEYS.iter().filter(|k| k.1 == "clip-off").map(|k| k.0).collect::<Vec<_>>(), vec!["Ctrl+e", "Meta+e"]);
+    println!("striaclipoffkernel: E -> export-skip, Ctrl / Cmd+e -> clip-off");
 }
 // ---- STRIACLIPSWAPKEYS (LEDGER SR9246): the Ctrl+Alt arrow chords fire the swap words; the help names them (named tail block) ----
 
@@ -36016,4 +36020,28 @@ fn redreview_mark_refusal_names_the_missing_mark() {
     assert_eq!(f.last_error.take().as_deref(), Some("marker-trim-marks: no in mark is set"));
     assert_eq!(f.state.undo_depth(), depth, "a refusal is no undo step");
     println!("redreview: in only -> no out mark is set; out only -> no in mark is set");
+}
+
+/// No KEYS row is a chord a common desktop takes for itself (compared as a modifier set, as STRIAKEYSONCE compares):
+/// Ctrl+Alt+L (KDE / Xfce / older GNOME screen lock), Ctrl+Alt+Delete / Ctrl+Alt+D, Ctrl+Alt+F1..F12 (the Linux virtual
+/// consoles), Alt+Tab / Alt+F2 / Alt+F4, Ctrl+Shift+E and Ctrl+Shift+U (IBus / GTK emoji and code-point input), and on
+/// macOS Cmd (Meta) with q / w / h / m / Tab / space. Owed for the owner (older rows, kept): Ctrl+Alt+t (a terminal on
+/// GNOME / KDE / Xfce), Ctrl+Alt+Left / Right and Ctrl+Alt+Shift+Left / Right (workspace switch and move on Xfce, MATE,
+/// Cinnamon and older GNOME), Ctrl+Alt+Shift+R (older GNOME's screencast), and every Meta row, which GTK sends for the
+/// Super key (Meta+l is Super+L, the screen lock on GNOME and KDE).
+#[test]
+fn redreview_keys_avoid_desktop_chords() {
+    use stria::nle_face::KEYS;
+    let norm = |k: &str| -> (Vec<String>, String) {
+        let mut parts: Vec<String> = k.split('+').map(String::from).collect();
+        let key = parts.pop().unwrap_or_default().to_lowercase();
+        parts.sort();
+        (parts, key)
+    };
+    let mut taken: Vec<String> = ["Ctrl+Alt+l", "Ctrl+Alt+Delete", "Ctrl+Alt+d", "Alt+Tab", "Alt+F2", "Alt+F4", "Ctrl+Shift+E", "Ctrl+Shift+U"].iter().map(|s| s.to_string()).collect();
+    taken.extend((1..=12).map(|n| format!("Ctrl+Alt+F{n}")));
+    taken.extend(["q", "w", "h", "m", "Tab", "space"].iter().map(|k| format!("Meta+{k}")));
+    let hits: Vec<&str> = KEYS.iter().filter(|(k, _)| k.chars().count() > 1 && taken.iter().any(|t| norm(t) == norm(k))).map(|(k, _)| *k).collect();
+    assert!(hits.is_empty(), "desktop-reserved chords bound: {hits:?}");
+    println!("redreview: no KEYS row takes one of {} desktop chords", taken.len());
 }
