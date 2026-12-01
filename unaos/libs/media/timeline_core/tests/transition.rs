@@ -1616,3 +1616,86 @@ fn striamovereselectone_locked_track_refuses_by_name() {
     }
     println!("striamovereselectone: nudge+ (V1 locked), clips-up and move_set_rows (V2 locked) refused Locked, nothing changed");
 }
+
+// ---- STRIARESELECTMORE (LEDGER SR9839): paste, dup, heal and move_set_track rebuild through the one commit_landed (named tail block) ----
+
+/// `paste-insert` of two clipboard items given on ONE tick (the longer one first): the second laid pushes the first, so
+/// both landings find the clip at index 0; the set keeps that pick twice (no dedup, as before), the primary is the first
+/// item's landing, ONE undo step.
+#[test]
+fn striareselectmore_paste_two_on_one_clip_stays_twice() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    let mut st = EditorState::new(tl);
+    st.clipboard = vec![(0, Kind::Video, Clip::new(a, 0, 10, 0)), (0, Kind::Video, Clip::new(a, 20, 25, 0))];
+    assert_eq!(st.verb("paste-insert"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.len(), 2);
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (1, vec![(0, 0), (0, 0)], Some((0, 0))));
+    println!("striareselectmore: paste-insert of 2 items on one tick keeps the pick twice, primary (0, 0), one step");
+}
+
+/// `dup` of V1's two clips with the primary the SECOND (B): the copies land at 20 and 30, the set is the two copies and
+/// the primary is B's copy, not the set's first; ONE undo step.
+#[test]
+fn striareselectmore_dup_primary_not_first_follows_its_copy() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 0, 10, 10)];
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0), (0, 1)], Some((0, 1))));
+    assert_eq!(st.verb("dup"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips.iter().map(|c| c.at).collect::<Vec<_>>(), vec![0, 10, 20, 30]);
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (1, vec![(0, 2), (0, 3)], Some((0, 3))));
+    println!("striareselectmore: dup with the primary second keeps its copy primary (0, 3), set of 2, one step");
+}
+
+/// `heal` of a selected three-clip through-edit chain with the primary on the RIGHT half: one clip remains, the three
+/// old ticks all fall in it, so the set is that one clip (deduped) and the primary moves onto it; ONE undo step.
+#[test]
+fn striareselectmore_heal_primary_on_the_right_half() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10), Clip::new(a, 20, 30, 20)];
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    st.select_add(0, 1).unwrap();
+    st.select_add(0, 2).unwrap();
+    assert_eq!(st.selection, Some((0, 2)));
+    assert_eq!(st.verb("heal"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips, vec![Clip::new(a, 0, 30, 0)]);
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (1, vec![(0, 0)], Some((0, 0))));
+    println!("striareselectmore: heal of 3 with the primary right leaves 1 clip, set [(0, 0)], primary on it, one step");
+}
+
+/// `move_set_track(2, 5)` of V1's linked clip with its A1 mate taken out of the set: V1's clip lands on V2 at 5, the
+/// mate stays on A1, and the set grows by that unmoved mate (the link mates `select_many` added, as before); the primary
+/// is the moved clip; ONE undo step.
+#[test]
+fn striareselectmore_move_set_track_adds_the_unmoved_mate() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    tl.add_track(Kind::Video);
+    tl.tracks[0].clips = vec![Clip { group: 1, ..Clip::new(a, 0, 10, 0) }];
+    tl.tracks[1].clips = vec![Clip { group: 1, ..Clip::new(a, 0, 10, 0) }];
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    assert!(st.select_remove(1, 0));
+    assert_eq!((st.set.clone(), st.selection), (vec![(0, 0)], Some((0, 0))));
+    assert_eq!(st.move_set_track(2, 5), Ok(()));
+    assert!(st.timeline.tracks[0].clips.is_empty());
+    assert_eq!((st.timeline.tracks[1].clips[0].at, st.timeline.tracks[2].clips[0].at), (0, 5));
+    assert_eq!((st.undo_depth(), st.set.clone(), st.selection), (1, vec![(1, 0), (2, 0)], Some((2, 0))));
+    println!("striareselectmore: move_set_track V1 -> V2 +5 adds the unmoved A1 mate, primary (2, 0), one step");
+}

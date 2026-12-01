@@ -1326,17 +1326,7 @@ impl EditorState {
         let base = self.selection.map_or(t0, |p| p.0);
         let items: Vec<(usize, crate::Kind, Clip)> = self.clipboard.iter().map(|&(t, k, c)| (t - t0 + base, k, Clip { at: c.at - a0 + self.playhead, ..c })).collect();
         let tl = self.timeline.paste_as(&items, mode)?;
-        self.commit(tl)?;
-        self.set.clear();
-        for &(t, _, c) in &items {
-            if let Some(i) = self.timeline.clip_at(t, c.at) {
-                self.set.push((t, i));
-            }
-        }
-        let first = items.first().and_then(|&(t, _, c)| self.timeline.clip_at(t, c.at).map(|i| (t, i)));
-        self.set.sort_unstable();
-        self.selection = first;
-        self.settle();
+        self.commit_landed(tl, &items.iter().map(|&(t, _, c)| (t, c.at)).collect::<Vec<_>>(), Some((items[0].0, items[0].2.at)), false)?; // STRIARESELECTMORE (SR9839): the one rebuild over the pasted items (file tail)
         let end = items.iter().map(|e| e.2.end()).max().unwrap_or(self.playhead);
         self.seek(end);
         Ok(())
@@ -3166,15 +3156,7 @@ impl EditorState {
         let primary = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.move_many_track(&self.set, dtrack, delta)?;
         let to = |st: &EditorState, (t, i): (usize, usize)| (t.wrapping_add_signed(dtrack), st.timeline.tracks[t].clips[i].at + delta);
-        let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| to(self, p)).collect();
-        let p = to(self, primary);
-        self.commit(tl)?;
-        let picks: Vec<(usize, usize)> = landed.iter().filter_map(|&(t, a)| self.timeline.clip_at(t, a).map(|i| (t, i))).collect();
-        self.select_many(&picks, false);
-        if let Some(i) = self.timeline.clip_at(p.0, p.1) {
-            self.selection = Some((p.0, i));
-        }
-        self.settle();
+        self.commit_moved(primary, tl, to)?; self.add_mates(); // STRIARESELECTMORE (SR9839): the one rebuild, then the link mates `select_many` added (file tail)
         Ok(())
     }
 }
@@ -7558,21 +7540,8 @@ impl EditorState {
         let delta = here.map_or(last - first, |h| h - first); let re = dup_rebase(&items, on); // STRIACOPYHERETRACK (SR9340): the track rebase (file tail); STRIAPASTEHERE (SR9318): copy-here's delta lands the earliest start on the playhead
         let items: Vec<(usize, crate::Kind, Clip)> = items.iter().map(|&(t, k, c)| (dup_lane(t, re), k, Clip { at: c.at + delta, ..c })).collect();
         let tl = self.dup_joins(self.timeline.paste_as(&items, mode)?, &picks, delta, re)?; // STRIACLIPDUPMORE (SR9230): the joins between copied neighbours ride along (file tail)
-        self.commit(tl)?;
-        self.set.clear();
-        let mut lead = None;
-        for (&(t, _, c), &pick) in items.iter().zip(picks.iter()) {
-            if let Some(i) = self.timeline.clip_at(t, c.at) {
-                self.set.push((t, i));
-                if pick == primary {
-                    lead = Some((t, i));
-                }
-            }
-        }
-        self.set.sort_unstable();
-        self.set.dedup();
-        self.selection = lead.or_else(|| self.set.first().copied());
-        self.settle();
+        let p_at = picks.iter().position(|&p| p == primary).map(|k| (items[k].0, items[k].2.at)); // STRIARESELECTMORE (SR9839): the primary's copy lands here (file tail)
+        self.commit_landed(tl, &items.iter().map(|&(t, _, c)| (t, c.at)).collect::<Vec<_>>(), p_at, true)?; // STRIARESELECTMORE (SR9839): the one rebuild over the copies, deduped (file tail)
         Ok(())
     }
     /// The `dup` / `dup-ripple` words of [`EditorState::verb`]; `None` for any other word.
@@ -8925,18 +8894,7 @@ impl EditorState {
         }
         let at = |st: &EditorState, (t, i): (usize, usize)| st.timeline.tracks[t].clips[i].at;
         let landed: Vec<(usize, i64)> = picks.iter().map(|&p| (p.0, at(self, p))).collect();
-        let p_at = (primary.0, at(self, primary));
-        self.commit(tl);
-        self.set.clear();
-        for &(t, a) in &landed {
-            if let Some(i) = self.timeline.clip_at(t, a) {
-                self.set.push((t, i));
-            }
-        }
-        self.set.sort_unstable();
-        self.set.dedup();
-        self.selection = self.timeline.clip_at(p_at.0, p_at.1).map(|i| (p_at.0, i));
-        self.settle();
+        self.commit_landed(tl, &landed, Some((primary.0, at(self, primary))), true)?; // STRIARESELECTMORE (SR9839): the one rebuild by each pick's old `at`, deduped (file tail)
         Ok(())
     }
 }
@@ -10264,19 +10222,11 @@ impl EditorState {
     /// the OLD timeline to (its landing track, its landing tick); a landing spot `clip_at` no longer finds drops the pick.
     /// Called by `move_tracks` and STRIAMOVETRACKSDRAG's `move_set_rows` (and `move_set`: NLE-MOVE-RESELECT-ONE BUILT by SR9819;
     /// `commit`'s refusal, e.g. `Locked`, is returned before the set changes).
+    /// STRIARESELECTMORE (SR9839): the map front of [`EditorState::commit_landed`] (no dedup); `move_set_track` calls it too.
     fn commit_moved(&mut self, primary: (usize, usize), tl: Timeline, to: impl Fn(&EditorState, (usize, usize)) -> (usize, i64)) -> Result<(), EditError> {
         let landed: Vec<(usize, i64)> = self.set.iter().map(|&p| to(self, p)).collect();
         let p_at = to(self, primary);
-        self.commit(tl)?;
-        self.set.clear();
-        for &(t, a) in &landed {
-            if let Some(i) = self.timeline.clip_at(t, a) {
-                self.set.push((t, i));
-            }
-        }
-        self.set.sort_unstable();
-        self.selection = self.timeline.clip_at(p_at.0, p_at.1).map(|i| (p_at.0, i));
-        self.settle(); Ok(())
+        self.commit_landed(tl, &landed, Some(p_at), false)
     }
     /// STRIAMOVETRACKS: the `clips-up` / `clips-down` words of [`EditorState::verb`]; `None` for any other word.
     fn move_tracks_verb(&mut self, v: &str) -> Option<Result<(), EditError>> {
@@ -13471,5 +13421,36 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIARESELECTMORE (LEDGER SR9839): the one rebuild over a landed list (named tail block) ----
+// After an edit the set and the primary follow their clips by ONE rule: commit, then every landing `(track, tick)` that
+// `clip_at` still finds is a pick (sorted; deduped when `dedup`), the primary is the clip at `p_at` (none: `settle`
+// takes the set's first). `commit_moved` is its map front (`move_set`, `move_tracks`, `move_set_rows`, and
+// `move_set_track`, which then adds the link mates its old `select_many` added: the same final set. Its one corner, the
+// primary's landing not found, took the first of the set AFTER the mates and now takes it BEFORE them; it cannot be
+// reached: `Timeline::move_many_track` lays every picked clip at its own landing start and validates, so `clip_at` at
+// that start finds it). `paste_as` gives the pasted items (no dedup: items landing two on one clip stay twice, as
+// before), `dup_to` the copies (deduped, the primary's copy), `heal_selected` each pick's old `at` (deduped: a healed
+// half's old `at` falls in the merged clip). `align_land` stays its own: it KEEPS the picks on tracks with no landing,
+// drops an unmoved pick sharing a moved track, and keeps the primary's OLD index unless its track moved and is found
+// (`landed` there is per moved clip, not a map of the set); sibling SR9832 on another branch wraps its callers.
+// `commit`'s refusal (e.g. `Locked`) is returned before the set changes.
+impl EditorState {
+    /// Commit `tl` (ONE undo step) and rebuild the set and the primary on `landed` / `p_at`; see the block comment.
+    fn commit_landed(&mut self, tl: Timeline, landed: &[(usize, i64)], p_at: Option<(usize, i64)>, dedup: bool) -> Result<(), EditError> {
+        self.commit(tl)?;
+        self.set.clear();
+        for &(t, a) in landed {
+            if let Some(i) = self.timeline.clip_at(t, a) {
+                self.set.push((t, i));
+            }
+        }
+        self.set.sort_unstable();
+        if dedup {
+            self.set.dedup();
+        }
+        self.selection = p_at.and_then(|(t, a)| self.timeline.clip_at(t, a).map(|i| (t, i)));
+        self.settle(); Ok(())
     }
 }
