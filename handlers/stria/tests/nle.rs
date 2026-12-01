@@ -28816,3 +28816,27 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIAAACRATEPLUS (LEDGER SR9876): a signed aac rate refused by SR887's text (named tail block) ----
+
+/// Rule: `aac:+96` (and `aac:+0`, `aac:-96`) is refused by name in the 2- and 3-word forms, SR887's text byte-identical,
+/// before any job; the audio table refuses the sign and still takes `aac:96` and `aac:096` (both 96 kb/s).
+#[test]
+fn striaaacrateplus_sign_refused_by_name() {
+    use stria::nle_export::{AudioOut, audio_named};
+    let root = nlefaceexport_dir("aacrateplus-refused");
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    for (w, k) in [("aac:+96", "+96"), ("aac:+0", "+0"), ("aac:-96", "-96")] {
+        for v in [format!("export {} png {w}", root.display()), format!("export {} {w}", root.display())] {
+            assert!(face.verb(&v));
+            let e = face.last_error.take().expect("the refusal");
+            assert!(e.starts_with(&format!("export: aac rate \"{k}\": aac:KBPS takes a whole number of kb/s above 0; the words are export ")), "{v}: {e}");
+            assert!(!face.exporting() && !root.exists(), "{v}: a refused rate makes nothing");
+        }
+    }
+    assert_eq!(audio_named("aac:+96"), None, "a sign is refused");
+    assert_eq!(audio_named("aac:96"), Some(AudioOut::Aac(96)));
+    assert_eq!(audio_named("aac:096"), Some(AudioOut::Aac(96)), "leading zeros stay taken");
+    println!("striaaacrateplus: aac:+96 aac:+0 aac:-96 refused by name in the 2- and 3-word forms; aac:096 -> 96");
+}
