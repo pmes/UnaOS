@@ -609,7 +609,7 @@ impl AetherEngine {
         let y0 = (y as f64 - self.scroll_y).floor().max(0.0) as u32;
         let x1 = ((x + w) as f64 - self.scroll_x).ceil().clamp(0.0, self.width as f64) as u32;
         let y1 = ((y + h) as f64 - self.scroll_y).ceil().clamp(0.0, self.height as f64) as u32;
-        (x1 > x0 && y1 > y0).then_some((x0, y0, x1 - x0, y1 - y0))
+        (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0)) // AETHERTEXTCHANGEFOCUSSYNC (SR1261): lazy — an off-screen box (y0 past y1) no longer underflows (a Tab or script focus damages it)
     }
 
     pub fn surface(&self) -> &[u8] {
@@ -637,7 +637,7 @@ impl AetherEngine {
         if let Some(nav) = js::take_form_submission() {
             self.pending_nav = Some(nav); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
         }
-        self.drain_history_ops();
+        self.drain_history_ops(); self.adopt_script_focus(); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus move reaches the engine (caret, Tab, typing)
         if js::take_mutated() {
             self.relayout();
         }
@@ -829,7 +829,7 @@ impl AetherEngine {
     }
 
     pub fn handle_event(&mut self, event: api::events::Event) {
-        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
+        let _pg = js::scope(&self.js_engine); self.adopt_script_focus(); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry; AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus() / blur() / removal reaches the engine before the event routes
         match event {
             api::events::Event::Scroll(dx, dy) => {
                 if self.wheel_canceled(dx, dy) { return; } // AETHERWHEELEVENTCANCEL (SR1211): a canceled wheel skips the panel and page scroll
@@ -1096,7 +1096,7 @@ impl AetherEngine {
                     return;
                 }
                 forms::edit::Outcome::Submit => {
-                    self.implicit_submission(&node);
+                    self.commit_text_change(&node); self.implicit_submission(&node); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): Enter commits `change` before the implicit submission
                     return;
                 }
                 forms::edit::Outcome::Unhandled => {}
@@ -1142,7 +1142,7 @@ impl AetherEngine {
             self.caret_on = true;
             self.damage_node(n);
         }
-        self.focused_node = node;
+        self.focused_node = node; self.focus_sync_script(); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): activeElement and the focus events through the ONE focus update steps
     }
 
     /// AETHERPAINTPERF (SR130): the damage of an animation frame that moved only ink-bounded values on `keys`
@@ -2024,7 +2024,7 @@ impl AetherEngine {
                     && forms::input_type(n) != "hidden"
             })
         });
-        self.set_focus(autofocus);
+        { let _pg = js::scope(&self.js_engine); if js::page(|p| p.focused).is_none() { self.set_focus(autofocus); } } // AETHERTEXTCHANGEFOCUSSYNC (SR1261): HTML §6.6.8 — no autofocus once a script moved focus
         // Scripts that ran during the load may already have pushed or replaced entries (a router's
         // boot `replaceState`).
         self.drain_history_ops();
@@ -2924,6 +2924,63 @@ impl AetherEngine {
     fn textarea_click_upstream(&self, node: &crate::dom::NodeRef, y: f64, at: usize) -> bool {
         let (Some((_, by, _, _)), Some(adv), Some(l)) = (self.box_of(node), self.control_advancer(node), self.layout_tree.as_ref()) else { return false };
         render::textarea_upstream_at(l, node, &adv, &forms::control_value(node), at, self.textarea_point_row(&adv, y, by, self.control_insets(node).1))
+    }
+}
+
+// ---- AETHERTEXTCHANGEFOCUSSYNC (LEDGER SR1261): the engine's focused node and the page's activeElement move together through ONE focus update road (named tail block) ----
+
+impl AetherEngine {
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): whether `n` is a node of this engine's document (a node of another document,
+    /// an iframe's, never writes this page's activeElement).
+    fn focus_of_page(&self, n: &crate::dom::NodeRef) -> bool {
+        self.document.as_ref().is_some_and(|d| n.same_document(d))
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script `focus()` / `blur()` (or removing the focused element) moved
+    /// `document.activeElement`: the engine's focused node follows through `set_focus`, whose focus update then finds the
+    /// page already there and fires nothing (the script road ran the events). No scroll (as pointer focus).
+    fn adopt_script_focus(&mut self) {
+        let _pg = js::scope(&self.js_engine);
+        if self.js_engine.is_none() || self.focused_node.as_ref().is_some_and(|n| !self.focus_of_page(n)) {
+            return;
+        }
+        let page_focus = js::page(|p| p.focused).map(js::dom::node_ref).filter(|n| self.focus_of_page(n));
+        if page_focus != self.focused_node {
+            self.set_focus(page_focus);
+            self.relayout(); // `:focus` / `:focus-within` follow the script's move
+        }
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): `set_focus`'s page half: the focus update steps (`js::html::focus_update`: the
+    /// old text control's `change`, blur / focusout, focus / focusin, activeElement) for the engine's new focused node,
+    /// then the `:focus` restyle; a listener that moved focus again is adopted.
+    fn focus_sync_script(&mut self) {
+        let _pg = js::scope(&self.js_engine);
+        if self.focused_node.as_ref().is_some_and(|n| !self.focus_of_page(n)) {
+            return;
+        }
+        let new = self.focused_node.as_ref().map(|n| n.id().0);
+        let (w, h, scroll) = (self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+        let Some(js_engine) = self.js_engine.as_mut() else { return };
+        js_engine.set_viewport(w, h, scroll);
+        let moved = js::html::focus_update(&mut js_engine.vm, new);
+        let mutated = js::take_mutated();
+        if moved || mutated {
+            self.relayout();
+        }
+        if moved {
+            self.adopt_script_focus();
+        }
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): Enter in a single-line field commits its `change` (before the implicit submission).
+    fn commit_text_change(&mut self, node: &crate::dom::NodeRef) {
+        let _pg = js::scope(&self.js_engine);
+        let Some(js_engine) = self.js_engine.as_mut() else { return };
+        js::html::commit_change(&mut js_engine.vm, node.id().0);
+        if js::take_mutated() {
+            self.relayout();
+        }
     }
 }
 
