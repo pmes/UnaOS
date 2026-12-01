@@ -4962,3 +4962,65 @@ fn striamarkerfindmarks_refusals() {
     }
     println!("striamarkerfindmarks: refusals worded, the marks kept");
 }
+
+// ---- STRIAMARKERFINDCOLOUR (LEDGER SR9683): marker-find-colour <colour> <text> colours every marker whose name holds the text (named tail block) ----
+
+/// `marker-find-colour` sits before `help`; `marker-find-colour <colour> <text>` colours every hit (inside the jump limit:
+/// a marker past the end is untouched) in ONE undo step, a marker already that colour not counted, the playhead and the
+/// selection kept; undo restores every colour at once; the colour name and the text ignore ASCII case.
+#[test]
+fn striamarkerfindcolour_colours_hits() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    assert!(VERBS.iter().position(|v| *v == "marker-find-colour").is_some_and(|i| i < help), "marker-find-colour before help");
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap().mark(15, "Other").unwrap();
+    f.state.timeline = f.state.timeline.colour_marker(5, 1).unwrap();
+    f.state.seek(13);
+    let (depth, sel) = (f.state.undo_depth(), f.state.selection);
+    let colours = |f: &Face| f.state.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>();
+    assert!(f.verb("marker-find-colour red scene"));
+    assert_eq!(f.last_error.as_deref(), None);
+    assert_eq!(f.note.as_deref(), Some("marker-find-colour red scene: 1 marker to colour red"));
+    assert_eq!(colours(&f), vec![1, 0, 1, 0], "A already red, B red, Other and the late marker kept");
+    assert_eq!((f.state.undo_depth(), f.state.playhead, f.state.selection), (depth + 1, 13, sel));
+    assert!(f.dirty(), "a colour change dirties the document");
+    let (_, _) = (f.note.take(), f.last_error.take());
+    assert!(f.verb("  marker-find-colour   Green   SCENE  "));
+    assert_eq!(f.last_error.as_deref(), None);
+    assert_eq!(f.note.as_deref(), Some("marker-find-colour Green SCENE: 2 markers to colour green"));
+    assert_eq!(colours(&f), vec![3, 0, 3, 0]);
+    assert_eq!((f.state.undo_depth(), f.state.playhead), (depth + 2, 13));
+    assert!(f.verb("undo"));
+    assert_eq!(colours(&f), vec![1, 0, 1, 0], "one undo step restores both");
+    println!("striamarkerfindcolour: every hit coloured in one undo step");
+}
+
+/// Every refusal is on `last_error` with no note and nothing moved or committed: the usage line (bare word, a colour
+/// with no text), the colour op's own range text, no hit (a marker past the end is not a hit), and every hit already
+/// that colour.
+#[test]
+fn striamarkerfindcolour_refusals() {
+    let mut f = striamarkerjumpkeys_face();
+    f.state.timeline = f.state.timeline.mark(50, "Late scene").unwrap().mark(5, "Scene A").unwrap().mark(20, "scene B").unwrap().mark(15, "Other").unwrap();
+    f.state.timeline = f.state.timeline.colour_marker(5, 1).unwrap().colour_marker(20, 1).unwrap();
+    f.state.seek(5);
+    let (depth, dirty, ph, sel) = (f.state.undo_depth(), f.dirty(), f.state.playhead, f.state.selection);
+    let tl = f.state.timeline.clone();
+    for (v, want) in [
+        ("marker-find-colour", "marker-find-colour: usage: marker-find-colour <colour> <text>"),
+        ("marker-find-colour   ", "marker-find-colour: usage: marker-find-colour <colour> <text>"),
+        ("marker-find-colour red", "marker-find-colour: usage: marker-find-colour <colour> <text>"),
+        ("marker-find-colour mauve scene", "marker-find-colour: no colour mauve (orange, red, yellow, green, cyan, blue, purple, pink)"),
+        ("marker-find-colour red nothing", "marker-find-colour red nothing: no marker holds 'nothing'"),
+        ("marker-find-colour red late", "marker-find-colour red late: no marker holds 'late'"),
+        ("marker-find-colour red scene", "marker-find-colour red scene: already colour red"),
+    ] {
+        let (_, _) = (f.note.take(), f.last_error.take());
+        assert!(f.verb(v), "{v}");
+        assert_eq!(f.last_error.as_deref(), Some(want), "{v}");
+        assert_eq!(f.note.as_deref(), None, "{v}");
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.playhead, f.state.selection), (depth, dirty, ph, sel), "{v}");
+        assert_eq!(f.state.timeline, tl, "{v}");
+    }
+    println!("striamarkerfindcolour: refusals worded, nothing committed");
+}

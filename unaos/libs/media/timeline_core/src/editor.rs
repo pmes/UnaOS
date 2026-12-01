@@ -1522,3 +1522,57 @@ mod striamarkerpick_tests {
         assert_eq!(st.playhead, 0);
     }
 }
+
+// ---- STRIAMARKERFINDCOLOUR (LEDGER SR9683): the markers at a list of ticks coloured in ONE commit (named tail block) ----
+// The `marker colour` word's editor fn (`EditorState::colour_marker`) acts on the marker under the playhead and commits
+// by itself; its pure part is lib.rs's ONE `Timeline::colour_marker`. `colour_markers` folds that pure fn over a list of
+// ticks (the host face's find hits) on ONE working value: a tick with no marker, or a marker already that colour, is
+// skipped and not counted; at least one change is ONE commit (one undo step, dirty); none (or a colour off
+// `MARKER_COLOURS`) is `EditError::Marker` with no commit. The playhead does not move.
+
+impl EditorState {
+    /// STRIAMARKERFINDCOLOUR (SR9683): the markers at `ats` coloured `colour` in ONE commit; `Ok(k)` the markers changed.
+    /// Refused (`EditError::Marker`, nothing committed): a colour outside [`crate::MARKER_COLOURS`], or nothing to change.
+    pub fn colour_markers(&mut self, ats: &[i64], colour: u8) -> Result<usize, EditError> {
+        if usize::from(colour) >= crate::MARKER_COLOURS.len() {
+            return Err(EditError::Marker);
+        }
+        let (mut tl, mut k) = (self.timeline.clone(), 0usize);
+        for &at in ats {
+            if let Some(t) = tl.colour_marker(at, colour) {
+                tl = t;
+                k += 1;
+            }
+        }
+        if k == 0 {
+            return Err(EditError::Marker);
+        }
+        self.commit(tl);
+        Ok(k)
+    }
+}
+
+#[cfg(test)]
+mod striamarkerfindcolour_tests {
+    use super::*;
+
+    /// STRIAMARKERFINDCOLOUR M3: the listed markers take the colour in one undo step, a marker already that colour and a
+    /// tick with no marker not counted, the playhead kept; all already that colour, or a colour off the table, commits
+    /// nothing; undo restores every colour at once.
+    #[test]
+    fn striamarkerfindcolour_colour_markers_one_commit() {
+        let tl = Timeline::new(25).mark(5, "A").unwrap().mark(12, "B").unwrap().mark(20, "C").unwrap();
+        let mut st = EditorState::new(tl.colour_marker(5, 1).unwrap());
+        st.seek(3);
+        let ph = st.playhead;
+        assert_eq!(st.colour_markers(&[5, 12, 20, 7], 1), Ok(2));
+        assert_eq!(st.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>(), alloc::vec![1, 1, 1]);
+        assert_eq!((st.undo_depth(), st.playhead), (1, ph));
+        assert_eq!(st.colour_markers(&[5, 12, 20], 1), Err(EditError::Marker), "all already red");
+        assert_eq!(st.colour_markers(&[5], 8), Err(EditError::Marker), "off the table");
+        assert_eq!(st.colour_markers(&[], 2), Err(EditError::Marker), "nothing listed");
+        assert_eq!(st.undo_depth(), 1);
+        assert!(st.undo());
+        assert_eq!(st.timeline.markers.iter().map(|m| m.colour).collect::<Vec<_>>(), alloc::vec![1, 0, 0]);
+    }
+}
