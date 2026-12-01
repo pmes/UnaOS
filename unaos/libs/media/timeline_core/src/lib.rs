@@ -9863,6 +9863,7 @@ mod striafreezelook_tests {
             off: true,
             label: 3,
             name: ClipName::new("take").unwrap(),
+            keep_pitch: false, // fold3 round three: SR9921's field, its default; its sort (kept or reset by `Clip::held`) is tabled SR9862 x SR9921, no assert added
         };
         let t = 12;
         let f = c.src_at(t);
