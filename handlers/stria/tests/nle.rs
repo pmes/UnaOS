@@ -5636,7 +5636,7 @@ fn strialoudnessreadout_face_line_is_the_render_measure() {
     assert!(face.loudness_pending());
     assert!(face.wait_loudness());
     let line = stria::nle_face::loudness_reading_line(&stria::nle::loudness_reading(&tl, 0..tl.end(), &synth_fixture().1, None), &None); // STRIALOUDNESSNEXT (SR995): the line carries the range and true peak
-    assert_eq!(face.last_error.take(), Some(line.clone()));
+    assert_eq!(face.note.take(), Some(line.clone())); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(!face.loudness_pending());
     assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (undo, false, &tl));
     println!("strialoudnessreadout: whole timeline -> {line}");
@@ -5653,7 +5653,7 @@ fn strialoudnessreadout_marked_range_and_refusals() {
     let want = stria::nle::loudness_reading(&tl2, 5..30, &src2, None); // STRIALOUDNESSNEXT (SR995): all three readings
     assert!(face.verb("loudness"));
     assert!(face.wait_loudness());
-    let line = face.last_error.take().expect("the line");
+    let line = face.note.take().expect("the line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert_eq!(line, stria::nle_face::loudness_reading_line(&want, &Some(5..30))); // STRIALOUDNESSNEXT (SR995)
     assert!(line.ends_with(" ticks 5..30"), "{line}");
     let end = face.state.timeline.end();
@@ -5673,7 +5673,7 @@ fn strialoudnessreadout_no_audio_and_the_floor() {
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.verb("loudness"));
     assert!(face.wait_loudness());
-    assert_eq!(face.last_error.take().as_deref(), Some("loudness: no audio in the range"));
+    assert_eq!(face.note.take().as_deref(), Some("loudness: no audio in the range")); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let floor = stria::nle_face::loudness_line(&Ok(Some(gneiss_pal::dsp::audio::meter::LUFS_FLOOR)), &None);
     assert_eq!(floor, "loudness: -70.0 LUFS integrated (nothing above the -70 LUFS gate)");
     println!("strialoudnessreadout: video-only -> no audio; {floor}");
@@ -6307,11 +6307,11 @@ fn strialoudnesscancel_progress_line() {
     assert!(face.verb("loudness"));
     let finished = stria::nle_face::loudness_reading_line(&stria::nle::loudness_reading(&tl2, 0..tl2.end(), &src2, None), &None); // STRIALOUDNESSNEXT (SR995)
     if face.loudness_tick() {
-        let line = face.last_error.take().expect("a line");
+        let line = face.note.take().expect("a line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
         assert!(line.starts_with("loudness: measuring ") || line == finished, "{line}");
     }
     if face.wait_loudness() {
-        assert_eq!(face.last_error.take(), Some(finished.clone()));
+        assert_eq!(face.note.take(), Some(finished.clone())); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     }
     assert!(!face.loudness_pending());
     println!("strialoudnesscancel: progress line, then {finished}");
@@ -6857,7 +6857,7 @@ fn strianormalize_sets_gain_from_the_exact_peak_in_one_undo_step() {
     assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
     let peak_cdb = (2000.0 * (peak as f64).log10()).round() as i32;
     let line = format!("normalize: peak {} -> gain {}", stria::nle_face::db_words(peak_cdb), stria::nle_face::db_words(want));
-    assert_eq!(face.last_error.take(), Some(line.clone()));
+    assert_eq!(face.note.take(), Some(line.clone())); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.verb("normalize"));
     assert_eq!(face.state.undo_depth(), depth + 1, "the same gain commits nothing");
     assert!(face.verb("undo"));
@@ -7561,24 +7561,24 @@ fn striaproxymedia_verb_builds_reuses_and_rebuilds() {
     let (proxy, stamp, work) = stria::nle_face::proxy_paths(&pa);
     assert_eq!(proxy, dir.join("A.proxy.mp4"));
     assert!(face.verb("proxy"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: building (new) -> {}", proxy.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: building (new) -> {}", proxy.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.proxying());
     assert!(face.verb("proxy") && face.last_error.take().is_some_and(|l| l.starts_with("proxy: busy (")), "one job at a time");
     assert!(face.wait_proxy());
     assert!(!face.proxying());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", proxy.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: 50 frames -> {}", proxy.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(proxy.is_file() && !work.exists() && stria::nle_face::proxy_fresh(&pa));
     let d = gneiss_pal::dsp::demux::Demuxer::open(std::fs::read(&proxy).unwrap()).unwrap();
     let v = d.tracks().iter().position(|t| t.kind == gneiss_pal::dsp::demux::TrackKind::Video).expect("a video track");
     assert_eq!((d.tracks()[v].width, d.tracks()[v].height, d.track_samples(v).count()), (32, 24, 50));
     assert!(face.verb("proxy"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: reused {}", proxy.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: reused {}", proxy.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     std::fs::write(&stamp, "0 0\n").unwrap();
     assert!(!stria::nle_face::proxy_fresh(&pa));
     assert!(face.verb("proxy"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: building (stale) -> {}", proxy.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: building (stale) -> {}", proxy.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.wait_proxy());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", proxy.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: 50 frames -> {}", proxy.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(stria::nle_face::proxy_fresh(&pa));
     assert_eq!(face.state.timeline, tl, "view-only: the timeline is untouched");
     assert!(!face.dirty(), "view-only: the document stays clean");
@@ -8610,16 +8610,16 @@ fn striaproxyoff_all_builds_in_order_then_reuses() {
     let (a, b) = (tl.sources[0].id, tl.sources[1].id);
     let (xa, xb) = (stria::nle_face::proxy_paths(&pa).0, stria::nle_face::proxy_paths(&pb).0);
     assert!(face.verb("proxy all"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: all: 2 reels; A: building (new) -> {}", xa.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: all: 2 reels; A: building (new) -> {}", xa.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.wait_proxy());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}; B: building (new) -> {}", xa.display(), xb.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: 50 frames -> {}; B: building (new) -> {}", xa.display(), xb.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.proxying(), "B's job runs after A's");
     assert!(face.wait_proxy());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: B: 50 frames -> {}", xb.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: B: 50 frames -> {}", xb.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(!face.proxying() && face.has_proxy(a) && face.has_proxy(b));
     assert!(stria::nle_face::proxy_fresh(&pa) && stria::nle_face::proxy_fresh(&pb));
     assert!(face.verb("proxy all"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: reused {}", xa.display(), xb.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: reused {}", xa.display(), xb.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(!face.proxying() && !face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
     println!("striaproxyoff all: A then B built, then both reused");
@@ -9059,7 +9059,7 @@ fn striaproxybuttons_words_alias_the_arguments() {
     assert_eq!(face.last_error.take().as_deref(), Some("proxy: A: off (the preview reads the original)"));
     assert!(!face.has_proxy(a) && face.proxy_reels().is_empty());
     assert!(face.verb("proxy-all"));
-    assert_eq!(face.last_error.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: building (new) -> {}", xa.display(), xb.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: all: 2 reels; A: reused {}; B: building (new) -> {}", xa.display(), xb.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.wait_proxy());
     assert_eq!(face.proxy_reels(), vec!["A".to_string(), "B".to_string()]);
     assert!(!face.dirty());
@@ -10301,6 +10301,7 @@ fn strialoudnessmore_band_follows_the_measure() {
     assert!(face.wait_loudness());
     assert_eq!(face.loudness_frac(), None);
     face.last_error = None;
+    face.note = None; // STRIAFACENOTEJOBS (SR10033): the reading is the note now; the idle golden needs it gone
     assert_eq!(stria::nle_face::fnv1a(&face.paint()), stria::nle_face::fnv1a(&idle), "no band once the measure is reported");
     println!("strialoudnessmore: band fraction {f:.3} while running, none after");
 }
@@ -10608,7 +10609,7 @@ fn strianormalizemore_normalize_tp_sets_gain_from_the_true_peak() {
         assert_eq!(face.state.undo_depth(), depth + 1, "{w}: one undo step");
         let peak_cdb = (2000.0 * (tp as f64).log10()).round() as i32;
         let line = format!("normalize: true peak {} -> gain {}", stria::nle_face::db_words(peak_cdb), stria::nle_face::db_words(want));
-        assert_eq!(face.last_error.take(), Some(line), "{w}");
+        assert_eq!(face.note.take(), Some(line), "{w}"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     }
     let (mut face, _) = strianormalize_face();
     assert!(face.verb("normalize tp x"));
@@ -12174,7 +12175,7 @@ fn strialoudnessnext_face_line_reads_range_and_peak() {
     let mut face = nlefaceexport_face(tl.clone(), src);
     assert!(face.verb("loudness"));
     assert!(face.wait_loudness());
-    let line = face.last_error.take().expect("the line");
+    let line = face.note.take().expect("the line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let want = stria::nle::loudness_reading(&tl2, 0..tl2.end(), &src2, None);
     assert_eq!(line, stria::nle_face::loudness_reading_line(&want, &None));
     let r = want.unwrap().expect("a reading");
@@ -12511,7 +12512,7 @@ fn striaproxythree_changed_reel_reloads_and_the_proxy_follows() {
     assert_eq!(face.last_error.take(), Some(format!("proxy: A: building (stale) -> {}", xa.display())));
     assert!(face.proxying() && !face.has_proxy(a), "the old proxy is detached while the new one builds");
     assert!(face.wait_proxy());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", xa.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: 50 frames -> {}", xa.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.has_proxy(a) && proxy_fresh(&pa));
     assert!(face.verb("proxy off"));
     face.last_error = None;
@@ -12718,12 +12719,12 @@ fn strianormalizethree_wait(face: &mut stria::nle_face::Face) {
 fn strianormalizethree_scan_runs_off_the_face_thread() {
     let (mut sync, _) = strianormalize_face();
     assert!(sync.verb("normalize"));
-    let (want_gain, want_line) = (sync.state.selected().unwrap().gain_cdb, sync.last_error.take());
+    let (want_gain, want_line) = (sync.state.selected().unwrap().gain_cdb, sync.note.take()); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let (mut face, _) = strianormalize_face();
     face.scan.thread = true;
     let depth = face.state.undo_depth();
     assert!(face.verb("normalize"));
-    assert_eq!(face.last_error.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)));
+    assert_eq!(face.note.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert_eq!(face.state.selected().unwrap().gain_cdb, 0, "the gain waits for the scan");
     assert!(face.normalizing());
     assert!(face.verb("normalize"));
@@ -12731,7 +12732,7 @@ fn strianormalizethree_scan_runs_off_the_face_thread() {
     strianormalizethree_wait(&mut face);
     assert!(!face.normalizing());
     assert_eq!(face.state.selected().unwrap().gain_cdb, want_gain);
-    assert_eq!(face.last_error.take(), want_line);
+    assert_eq!(face.note.take(), want_line); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
     assert!(!face.normalize_tick(), "nothing left to report");
 }
@@ -13640,7 +13641,7 @@ fn strianormalizelufs_refusals_by_name() {
     assert_eq!((&face.state.timeline, face.state.undo_depth(), &face.note), (&tl, depth, &None));
     face.state.select(1, 0).unwrap();
     assert!(face.verb("normalize"));
-    assert!(face.last_error.take().is_some_and(|l| l.starts_with("normalize: peak ")), "the bare word is SR878's");
+    assert!(face.note.take().is_some_and(|l| l.starts_with("normalize: peak ")), "the bare word is SR878's"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
 }
 
 /// Rule: `clip_alone` keeps only the one clip, at unity, its marks cleared; `loudness_clip` is `loudness_reading` over it,
@@ -13676,7 +13677,7 @@ fn strianormalizelufs_scan_runs_off_the_face_thread() {
     face.scan.thread = true;
     let depth = face.state.undo_depth();
     assert!(face.verb("normalize lufs -20"));
-    assert_eq!(face.last_error.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)));
+    assert_eq!(face.note.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert_eq!(face.state.selected().unwrap().gain_cdb, 0, "the gain waits for the scan");
     assert!(face.verb("normalize lufs -20"));
     assert_eq!(face.last_error.take(), Some("normalize: busy".to_string()));
@@ -14752,7 +14753,7 @@ fn striaproxywatch_proxy_finished_before_a_reload_is_rebuilt() {
     assert_eq!(face.last_error.take(), Some(format!("proxy: A: built before the reel reloaded; rebuilds; A: building (stale) -> {}", xa.display())));
     assert!(!face.has_proxy(a), "the old file's proxy never attached");
     assert!(face.wait_proxy());
-    assert_eq!(face.last_error.take(), Some(format!("proxy: A: 50 frames -> {}", xa.display())));
+    assert_eq!(face.note.take(), Some(format!("proxy: A: 50 frames -> {}", xa.display()))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(face.has_proxy(a) && proxy_fresh(&pa));
     assert_eq!(face.state.timeline.sources, tl.sources);
     assert!(!face.dirty(), "a reload and a rebuild leave the document clean");
@@ -14948,7 +14949,7 @@ fn strianormalizelufsmore_progress_line_and_the_peak_scan() {
     let mut shown = 0;
     for _ in 0..2000 {
         if face.normalize_progress() {
-            let l = face.last_error.clone().unwrap();
+            let l = face.note.clone().unwrap(); // STRIAFACENOTEJOBS (SR10033): the job line is the note
             assert!(l.starts_with("normalize: measuring ") && l.ends_with("/20"), "{l}");
             shown += 1;
         }
@@ -14965,7 +14966,7 @@ fn strianormalizelufsmore_progress_line_and_the_peak_scan() {
     assert!(face.cancel_normalize(), "STRIANORMALIZEPEAKCANCEL (SR9120): and a stop hook");
     strianormalizethree_wait(&mut face); assert_eq!(face.last_error.take(), Some("normalize: cancelled".to_string())); let (mut face, _) = strianormalize_face(); face.scan.thread = true; assert!(face.verb("normalize")); // STRIANORMALIZEPEAKCANCEL (SR9120): a fresh scan still sets its gain
     strianormalizethree_wait(&mut face);
-    assert!(face.last_error.clone().unwrap().contains("-> gain"), "{:?}", face.last_error);
+    assert!(face.note.clone().unwrap().contains("-> gain"), "{:?}", face.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     println!("strianormalizelufsmore: {shown} progress lines");
 }
 
@@ -15019,7 +15020,7 @@ fn strianormalizelufsmore_every_selected_clip_one_undo_step() {
     assert!(face.verb("normalize"));
     assert_eq!(strianormalizelufsmore_gains(&face), (p0, p2));
     assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
-    assert_eq!(face.last_error, Some(format!("normalize: peak 2 clips -> gains {}, {}", stria::nle_face::db_words(p0), stria::nle_face::db_words(p2))));
+    assert_eq!(face.note, Some(format!("normalize: peak 2 clips -> gains {}, {}", stria::nle_face::db_words(p0), stria::nle_face::db_words(p2)))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     println!("strianormalizelufsmore: \"{line}\"");
 }
 
@@ -15034,7 +15035,7 @@ fn strianormalizelufsmore_multi_scan_off_thread() {
         let mut face = strianormalizelufsmore_multi_face(true);
         let depth = face.state.undo_depth();
         assert!(face.verb(word));
-        assert_eq!(face.last_error.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)), "{word}");
+        assert_eq!(face.note.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)), "{word}"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
         assert_eq!(strianormalizelufsmore_gains(&face), (0, 0), "the gains wait for the scan");
         strianormalizethree_wait(&mut face);
         assert_eq!((strianormalizelufsmore_gains(&face), face.note.clone(), face.last_error.clone()), want, "{word}");
@@ -16129,7 +16130,7 @@ fn strianormalizepeakcancel_peak_progress_line() {
     let mut shown = 0;
     for _ in 0..2000 {
         if face.normalize_progress() {
-            let l = face.last_error.clone().unwrap();
+            let l = face.note.clone().unwrap(); // STRIAFACENOTEJOBS (SR10033): the job line is the note
             assert!(l.starts_with("normalize: measuring ") && l.ends_with("/20"), "{l}");
             shown += 1;
         }
@@ -16139,7 +16140,7 @@ fn strianormalizepeakcancel_peak_progress_line() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(shown >= 1, "at least the first count");
-    assert!(face.last_error.clone().unwrap().contains("-> gain"), "{:?}", face.last_error);
+    assert!(face.note.clone().unwrap().contains("-> gain"), "{:?}", face.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     println!("strianormalizepeakcancel: {shown} peak progress lines");
 }
 
@@ -18810,12 +18811,12 @@ fn strianormalizestale_normalize_finished_before_a_reload_says_so() {
     let mut sync = Face::new(EditorState::new(tl.clone()), stria::nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
     sync.state.select(1, 0).unwrap();
     assert!(sync.verb("normalize"));
-    let (want_gain, want_line) = (sync.state.selected().unwrap().gain_cdb, sync.last_error.take().expect("the sync line"));
+    let (want_gain, want_line) = (sync.state.selected().unwrap().gain_cdb, sync.note.take().expect("the sync line")); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     face.scan.thread = true;
     face.state.select(1, 0).unwrap();
     let depth = face.state.undo_depth();
     assert!(face.verb("normalize"));
-    assert_eq!(face.last_error.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING)));
+    assert_eq!(face.note.take(), Some(format!("normalize: {}", stria::nle_face::NORMALIZE_SCANNING))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let new = synth_source(5000, 50, 25);
     std::fs::write(&pa, &new).unwrap();
     let note = striaproxywatch_reload(&mut face, "A");
@@ -18825,7 +18826,7 @@ fn strianormalizestale_normalize_finished_before_a_reload_says_so() {
     strianormalizethree_wait(&mut face);
     assert_eq!(face.state.selected().unwrap().gain_cdb, want_gain, "the gain is still set, from the old bytes");
     assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
-    assert_eq!(face.last_error.take(), Some(format!("{want_line}{}", strianormalizestale_clause("A"))));
+    assert_eq!(face.note.take(), Some(format!("{want_line}{}", strianormalizestale_clause("A")))); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let _ = std::fs::remove_dir_all(&dir);
     println!("strianormalizestale normalize: {want_line}{}", strianormalizestale_clause("A"));
 }
@@ -18837,7 +18838,7 @@ fn strianormalizestale_reload_of_an_unread_reel_says_nothing() {
     let mut sync = Face::new(EditorState::new(tl.clone()), stria::nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
     sync.state.select(1, 0).unwrap();
     assert!(sync.verb("normalize"));
-    let want_line = sync.last_error.take().expect("the sync line");
+    let want_line = sync.note.take().expect("the sync line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     face.scan.thread = true;
     face.state.select(1, 0).unwrap();
     assert!(face.verb("normalize"));
@@ -18845,7 +18846,7 @@ fn strianormalizestale_reload_of_an_unread_reel_says_nothing() {
     let _ = striaproxywatch_reload(&mut face, "B");
     face.last_error = None;
     strianormalizethree_wait(&mut face);
-    assert_eq!(face.last_error.take(), Some(want_line), "B is not read by A's clip: no clause");
+    assert_eq!(face.note.take(), Some(want_line), "B is not read by A's clip: no clause"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     let _ = std::fs::remove_dir_all(&dir);
     println!("strianormalizestale unread: B reloaded, A's reading carries no clause");
 }
@@ -18880,12 +18881,12 @@ fn strianormalizestale_loudness_started_before_a_reload_says_so() {
     let _ = striaproxywatch_reload(&mut face, "A");
     face.last_error = None;
     assert!(face.wait_loudness());
-    let line = face.last_error.take().expect("the measure's line");
+    let line = face.note.take().expect("the measure's line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(line.starts_with("loudness: "), "{line}");
     assert!(line.ends_with(&strianormalizestale_clause("A")), "{line}");
     assert!(face.verb("loudness"));
     assert!(face.wait_loudness());
-    let line2 = face.last_error.take().expect("the second line");
+    let line2 = face.note.take().expect("the second line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(!line2.contains("reloaded after the measure started"), "started after the reload: no clause: {line2}");
     assert!(!face.dirty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -19496,7 +19497,7 @@ fn striastalewitness_normalize_reloaded_under_records_the_reel() {
     face.last_error = None;
     strianormalizethree_wait(&mut face);
     assert_eq!(face.scan_seen(), Some(("normalize", &["A".to_string()][..])));
-    let line = face.last_error.take().expect("the outcome's line");
+    let line = face.note.take().expect("the outcome's line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(line.ends_with("; A reloaded after the measure started (the reading is of the old bytes)"), "{line}");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striastalewitness normalize: {:?}", face.scan_seen());
@@ -19944,7 +19945,7 @@ fn striawitnesswait_clock_tick_joins_loudness() {
     striawitnesswait_until_idle(&mut face, "loudness");
     assert!(!face.busy("loudness"));
     assert_eq!(face.scan_seen(), Some(("loudness", &[][..])));
-    let line = face.last_error.take().expect("the measure's line");
+    let line = face.note.take().expect("the measure's line"); // STRIAFACENOTEJOBS (SR10033): the job line is the note
     assert!(line.starts_with("loudness: "), "{line}");
     let _ = std::fs::remove_dir_all(&dir);
     println!("striawitnesswait loudness: {line}");
@@ -28839,4 +28840,37 @@ fn striafacenoteusers_successes_on_note() {
     assert!(f.verb("frame"));
     assert_eq!((f.last_error.take().as_deref(), f.note.take()), (Some("frame: no file (no document path)"), None));
     println!("striafacenoteusers: track-up / mark / unmark successes on the note; their refusals on last_error");
+}
+
+// ---- STRIAFACENOTEJOBS (LEDGER SR10033): job success and progress lines on the face note (named tail block) ----
+/// The loudness reading, the normalize gain line and the proxy build's start and finish are the face note with `last_error`
+/// cleared (text unchanged); a cancel, a refusal and `busy` stay on `last_error` and leave the note as it stood.
+#[test]
+fn striafacenotejobs_job_lines_on_note() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("loudness"));
+    assert!(face.wait_loudness());
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert!(face.note.take().is_some_and(|n| n.starts_with("loudness: ")));
+    assert!(face.verb("loudness"));
+    assert!(face.verb("loudness"));
+    assert!(face.wait_loudness());
+    assert_eq!((face.last_error.take().as_deref(), face.note.take()), (Some("loudness: cancelled"), None), "a cancel stays an error");
+    let (mut n, _) = strianormalize_face();
+    assert!(n.verb("normalize"));
+    assert!(n.last_error.is_none(), "{:?}", n.last_error);
+    assert!(n.note.take().is_some_and(|l| l.starts_with("normalize: peak ")));
+    assert!(n.verb("normalize 3"));
+    assert_eq!((n.last_error.take().as_deref(), n.note.take()), (Some("normalize: target above 0 dBFS"), None));
+    let (dir, _, _, mut p, _) = striaproxyoff_face("facenotejobs");
+    assert!(p.verb("proxy"));
+    assert_eq!((p.last_error.take().as_deref(), p.note.take()), (Some("proxy: no clip selected"), None));
+    p.state.select(0, 0).unwrap();
+    assert!(p.verb("proxy") && p.last_error.is_none());
+    assert!(p.note.take().is_some_and(|l| l.starts_with("proxy: A: building (new) -> ")));
+    assert!(p.wait_proxy());
+    assert!(p.last_error.is_none() && p.note.take().is_some_and(|l| l.starts_with("proxy: A: 50 frames -> ")));
+    let _ = std::fs::remove_dir_all(&dir);
+    println!("striafacenotejobs: loudness / normalize / proxy successes on the note; cancel and refusals on last_error");
 }

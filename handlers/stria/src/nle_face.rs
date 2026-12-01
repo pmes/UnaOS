@@ -4109,10 +4109,13 @@ impl Face {
     }
     fn finish_loudness(&mut self) {
         let Some(mut j) = self.loudness.take() else { return };
-        self.last_error = Some(match j.handle.take().map(|h| h.join()) {
+        let joined = j.handle.take().map(|h| h.join()); // STRIAFACENOTEJOBS (SR10033): the join taken first so its outcome is known
+        let ok = matches!(&joined, Some(Ok(Ok(_)))) && !j.watch.cancel.load(Relaxed); // STRIAFACENOTEJOBS (SR10033): a reading (Ok), not cancelled
+        self.last_error = Some(match joined { // STRIAFACENOTEJOBS (SR10033)
             Some(Ok(_)) if j.watch.cancel.load(Relaxed) => "loudness: cancelled".to_string(), Some(Ok(r)) => loudness_reading_line(&r, &j.range), // STRIALOUDNESSNEXT (SR995): the range and true peak after the LUFS (file tail); STRIALOUDNESSCANCEL (SR903): the job's own flag names the cancel, as the export's
             _ => "loudness: the measure thread panicked".to_string(),
         }); let c = self.loudness_stale(&j); self.stale_say(&c); // STRIANORMALIZESTALE (SR9168): a measure cloned before a reload of a reel it read says so (file tail)
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a reading and its clause move to the face note (file tail)
     }
 }
 
@@ -4915,7 +4918,7 @@ impl Face {
             return false;
         }
         j.shown = line.clone();
-        self.last_error = Some(line);
+        self.track_gain_note(Some(line)); // STRIAFACENOTEJOBS (SR10033): a progress line is the face note (file tail)
         true
     }
 }
@@ -5025,10 +5028,8 @@ impl Face {
         let mut w = v.split_ascii_whitespace();
         w.next().filter(|w| *w == "normalize")?;
         let toks: Vec<&str> = w.collect(); let os = if toks.contains(&"tp") { crate::nle::TRUE_PEAK_OS } else { 1 }; let mut rest = toks.into_iter().filter(|t| *t != "tp"); let (arg, extra) = (rest.next(), rest.next()); // STRIANORMALIZEMORE (SR963): a `tp` token measures the true (oversampled) peak (file tail)
-        self.last_error = Some(match self.normalize(arg, extra, os) {
-            Ok(line) | Err(line) => format!("normalize: {line}"),
-        });
-        Some(true)
+        let r = self.normalize(arg, extra, os); // STRIAFACENOTEJOBS (SR10033): the outcome first (one &mut borrow at a time)
+        Some(self.normalize_lufs_say(r)) // STRIAFACENOTEJOBS (SR10033): a success or `measuring` on the note, a refusal on last_error (SR9054's one writer)
     }
     /// The rule behind [`Face::normalize_verb`]: `Ok` the success line, `Err` the refusal (the timeline unmoved).
     fn normalize(&mut self, arg: Option<&str>, extra: Option<&str>, os: u32) -> Result<String, String> {
@@ -5439,8 +5440,11 @@ impl Face {
             return Some(true);
         }
         let reel = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone());
-        let line = self.proxy_start(c.src, &reel).unwrap_or_else(|e| e);
+        let r = self.proxy_start(c.src, &reel); // STRIAFACENOTEJOBS (SR10033): the start's outcome kept
+        let ok = r.is_ok(); // STRIAFACENOTEJOBS (SR10033)
+        let line = r.unwrap_or_else(|e| e); // STRIAFACENOTEJOBS (SR10033)
         self.last_error = Some(format!("proxy: {reel}: {line}"));
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a start (reused / building) is the face note (file tail)
         Some(true)
     }
     /// Reuse a fresh proxy (`reused <path>`) or start the job (`building (new|stale) -> <path>`); refused by name: `no source
@@ -5513,7 +5517,10 @@ impl Face {
             Some(Ok(Err(e))) => Err(if j.cancel.load(Relaxed) { format!("cancelled at {}/{} frames", j.done.load(Relaxed), j.total.load(Relaxed)) } else { e }), // STRIAPROXYOFF (SR915): Esc's stop by name
             _ => Err("the proxy thread panicked".to_string()),
         };
-        self.last_error = Some(format!("proxy: {}: {}", j.reel, r.unwrap_or_else(|e| e))); self.proxy_next(); // STRIAPROXYOFF (SR915): `proxy all` chains the next reel (file tail)
+        let ok = r.is_ok(); // STRIAFACENOTEJOBS (SR10033)
+        self.last_error = Some(format!("proxy: {}: {}", j.reel, r.unwrap_or_else(|e| e)));
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a finished build is the face note (file tail)
+        self.proxy_next(); // STRIAPROXYOFF (SR915): `proxy all` chains the next reel (file tail)
     }
 }
 
@@ -6242,22 +6249,26 @@ impl Face {
             return;
         }
         self.last_error = Some(format!("proxy: all: {} reels", queue.len()));
+        self.job_say(true); // STRIAFACENOTEJOBS (SR10033): the queue's head is the face note (file tail)
         self.proxy_queue = queue;
         self.proxy_next();
     }
     /// Run the queue's next reels through SR882's `proxy_start` until one starts a job or the queue empties; each step is
     /// appended to the message line as `; <reel>: <outcome>` (`proxy: <reel>: <outcome>` when the line is empty).
     fn proxy_next(&mut self) {
-        let mut line = self.last_error.take();
+        let (mut line, mut ok) = self.proxy_line_take(); // STRIAFACENOTEJOBS (SR10033): the head from last_error or a proxy note (file tail)
         while self.proxy.is_none() && !self.proxy_queue.is_empty() {
             let (src, reel) = self.proxy_queue.remove(0);
-            let r = self.proxy_start(src, &reel).unwrap_or_else(|e| e);
+            let r = self.proxy_start(src, &reel); // STRIAFACENOTEJOBS (SR10033)
+            ok &= r.is_ok(); // STRIAFACENOTEJOBS (SR10033): one refused start keeps the chain on last_error
+            let r = r.unwrap_or_else(|e| e); // STRIAFACENOTEJOBS (SR10033)
             line = Some(match line {
                 Some(l) => format!("{l}; {reel}: {r}"),
                 None => format!("proxy: {reel}: {r}"),
             });
         }
         self.last_error = line;
+        self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): an all-success chain headed by a note is the face note (file tail)
     }
     /// Esc's proxy arm: ask the running job to stop (its next frame refuses) and drop the `proxy all` queue; false when
     /// no job runs.
@@ -9277,9 +9288,7 @@ impl Face {
             Ok(Some(_)) if !stands => Err("the selection moved".to_string()),
             Ok(Some(NormalizeRead::Peak(peak))) => self.normalize_finish(peak, j.target, j.os), Ok(Some(NormalizeRead::Lufs(l))) => { let r = self.normalize_lufs_finish(l, j.target); return self.normalize_lufs_say(r) | self.stale_say(&stale); } Ok(Some(NormalizeRead::LufsMany(rs))) => { let r = self.normalize_lufs_many_finish(j.lufs.as_ref(), rs, j.target); return self.normalize_lufs_say(r) | self.stale_say(&stale); } Ok(Some(NormalizeRead::PeakMany(ps))) => self.normalize_peak_many_finish(j.lufs.as_ref(), ps, j.target, j.os), // STRIANORMALIZELUFSMORE (SR9086): a selection's readings set every gain in one commit (file tail); STRIANORMALIZELUFS (SR9054): a loudness reading sets the gain through its own finish (file tail)
         };
-        self.last_error = Some(match r {
-            Ok(line) | Err(line) => format!("normalize: {line}"),
-        });
+        self.normalize_lufs_say(r); // STRIAFACENOTEJOBS (SR10033): a success on the note, a refusal or cancel on last_error (SR9054's one writer)
         self.stale_say(&stale); true // STRIANORMALIZESTALE (SR9168): the clause after the outcome (file tail)
     }
 }
@@ -10079,8 +10088,8 @@ mod striasourceviewer_tests {
 // readings move one-for-one with the gain (BS.1770's relative gate is scale-free; only the -70 LUFS absolute gate is
 // not). The gain goes through SR838's one road (`set_selected_gain`: validate, one commit, one undo step), the scan
 // through SR9035's (`scan.thread`: off the face's thread under `serve`, joined by `normalize_tick`). The success line is
-// the face note (`Face.note`, read by `message_text` after `last_error`); `measuring` and every refusal ride
-// `last_error` as SR878's lines do. A host-face word: the kernel Player never sees it (the gain is the `* UNA GAIN` it reads).
+// the face note (`Face.note`, read by `message_text` after `last_error`), and so is `measuring` (SR10033); every refusal
+// rides `last_error` as SR878's lines do. A host-face word: the kernel Player never sees it (the gain is the `* UNA GAIN` it reads).
 
 /// STRIANORMALIZELUFS (SR9054): the target when the word names none, centi-LU (-23 LUFS, EBU R128).
 pub const NORMALIZE_LUFS_TARGET_CDB: i32 = -2300;
@@ -10118,7 +10127,7 @@ impl Face {
         Some(self.normalize_lufs_say(r))
     }
     /// The rule behind [`Face::normalize_lufs_verb`]: `Ok` the success line (or `measuring` for a served face's scan,
-    /// `Err` with that word so it rides `last_error`), `Err` a refusal (the timeline unmoved).
+    /// `Ok` too, so it rides the face note since SR10033), `Err` a refusal (the timeline unmoved).
     fn normalize_lufs(&mut self, arg: Option<&str>, extra: Option<&str>) -> Result<String, String> {
         if let Some(x) = extra {
             return Err(format!("{x} is not a LUFS level"));
@@ -10145,7 +10154,7 @@ impl Face {
         let (tl, sources) = (self.state.timeline.clone(), self.sources.clone()); let run = LufsRun::new(&[((track, index), c)], true); let w = run.watches[0].clone(); // STRIANORMALIZELUFSMORE (SR9086): the measure's watch, SR903's stop and progress (file tail)
         let handle = std::thread::spawn(move || normalize_lufs_read(&tl, track, index, &sources, Some(w), target).map(|r| r.map(NormalizeRead::Lufs)).map_err(|e| e.to_string())); // STRIANORMALIZEPEAKCANCEL (SR9120): a second pass near the gate (file tail); STRIANORMALIZELUFSMORE (SR9086): watched
         self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle, sgen: self.sources_gen }); // STRIANORMALIZELUFSMORE (SR9086): the run rides the job
-        Err(NORMALIZE_SCANNING.to_string())
+        Ok(NORMALIZE_SCANNING.to_string()) // STRIAFACENOTEJOBS (SR10033): `measuring` is a progress line, the face note
     }
     /// The gain from a loudness reading `r` set through SR838's one road, and its line: `lufs <l> LUFS, true peak <t>
     /// dBTP -> gain <g>`, ` (true-peak bound)` when the ceiling set it.
@@ -11265,7 +11274,7 @@ impl Face {
             return false;
         }
         run.shown = line.clone();
-        self.last_error = Some(line);
+        self.track_gain_note(Some(line)); // STRIAFACENOTEJOBS (SR10033): a progress line is the face note (file tail)
         true
     }
     /// The selected audio clips (`EditorState.set`, video clips skipped) when there are two or more; else `None`.
@@ -11309,7 +11318,7 @@ impl Face {
             Ok(Some(NormalizeRead::LufsMany(rs)))
         });
         self.scan.job = Some(NormalizeJob { track, index, clip: c, target, os: 0, lufs: Some(run), handle, sgen: self.sources_gen });
-        Some(Err(NORMALIZE_SCANNING.to_string()))
+        Some(Ok(NORMALIZE_SCANNING.to_string())) // STRIAFACENOTEJOBS (SR10033): `measuring` is a progress line, the face note
     }
     /// The dBFS `normalize` over a selection (NLE-NORMALIZE-PEAK-MULTI): `None` unless two or more audio clips are
     /// selected; each clip's own exact peak at the mix's rate (SR9035's `peak_mix`, `os` SR963's oversampling).
@@ -20130,5 +20139,32 @@ impl Face {
     fn track_gain_note(&mut self, line: Option<String>) {
         self.last_error = None;
         self.set_note(line);
+    }
+}
+
+// ---- STRIAFACENOTEJOBS (LEDGER SR10033): job success and progress lines on the face note (named tail block) ----
+// SR9938 owed NLE-FACE-NOTE-JOBS: the loudness, normalize and proxy jobs put their start, progress and success lines in
+// `last_error`, the road `serve` warns on and the witness lists under errors. Those lines, text unchanged, now go through
+// SR9880 / SR9893's `track_gain_note`; a failure, refusal, `busy` or cancel stays on `last_error` (the code's own Result
+// decides). A `proxy all` chain moves only when its head was a success on the note and every start in it succeeded; the
+// watch reload's rebuild (no head) keeps `last_error`, so its watch note stands (owed NLE-FACE-NOTE-PROXYWATCH).
+impl Face {
+    /// A job's line already on `last_error` moves to the face note when `ok` (a success or progress line).
+    fn job_say(&mut self, ok: bool) {
+        if ok && self.last_error.is_some() {
+            let l = self.last_error.take();
+            self.track_gain_note(l);
+        }
+    }
+    /// `proxy_next`'s head: a standing `last_error` (`false`: it stays there), else a `proxy: ` note taken (`true`), else
+    /// none (`false`: the watch path keeps today's road).
+    fn proxy_line_take(&mut self) -> (Option<String>, bool) {
+        if let Some(l) = self.last_error.take() {
+            return (Some(l), false);
+        }
+        if self.note.as_deref().is_some_and(|n| n.starts_with("proxy: ")) {
+            return (self.note.take(), true);
+        }
+        (None, false)
     }
 }

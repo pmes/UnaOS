@@ -1503,7 +1503,7 @@ mod strialoudnessreadout_tests {
         assert!(f.loudness_pending());
         assert!(f.wait_loudness());
         let want = nle_face::loudness_reading_line(&stria::nle::loudness_reading(&tl2, 0..tl2.end(), &src2, None), &None); // STRIALOUDNESSNEXT (SR995): the line carries the range and true peak
-        assert_eq!(f.last_error.take(), Some(want.clone()));
+        assert_eq!(f.note.take(), Some(want.clone())); // STRIAFACENOTEJOBS (SR10033): the job line is the note
         println!("strialoudnessreadout witness: button {id} {label:?} -> {want}");
     }
 }
@@ -4530,7 +4530,7 @@ mod striawitnesswait_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "loudness,wait:loudness");
         assert!(!errors.iter().any(|e| e.contains("still running")), "{errors:?}");
-        assert!(errors.iter().any(|e| e.starts_with("loudness: ")), "{errors:?}");
+        assert!(!errors.iter().any(|e| e.starts_with("loudness: ")) && f.note.as_deref().is_some_and(|n| n.starts_with("loudness: ")), "{errors:?} {:?}", f.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note
         assert!(!f.busy(""));
         assert_eq!(scan_json(&f), r#","scan":{"kind":"loudness","stale":false}"#);
         println!("striawitnesswait witness: {}", scan_json(&f));
@@ -4798,7 +4798,7 @@ mod striawitnesswaitmore_tests {
         f.serve_threads();
         assert!(f.scan.thread);
         let errors = drive(&mut f, "at:5:1,normalize,wait:normalize");
-        assert!(errors.iter().any(|e| e == "normalize: measuring"), "{errors:?}");
+        assert!(!errors.iter().any(|e| e == "normalize: measuring") && errors.iter().map(String::as_str).chain(f.note.as_deref()).any(|e| e.starts_with("normalize: ")), "{errors:?} {:?}", f.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note: `measuring` left the errors
         assert!(!errors.iter().any(|e| e.contains("still running")), "{errors:?}");
         assert!(!f.busy("normalize"));
         assert_eq!(scan_json(&f), r#","scan":{"kind":"normalize","stale":false}"#);
@@ -8587,5 +8587,23 @@ mod striafacenoteusers_tests {
         assert_eq!(drive(&mut face, "unmark,unmark"), vec!["unmark: no marker at 00:00:00:00".to_string()]);
         assert_eq!(note_json(&face), "");
         println!("striafacenoteusers witness: mark -> note; unmark of nothing -> errors");
+    }
+}
+
+// ---- STRIAFACENOTEJOBS (LEDGER SR10033): a job's success line is the witness's note (named tail block) ----
+#[cfg(test)]
+mod striafacenotejobs_tests {
+    use super::*;
+
+    /// `loudness,wait:loudness` leaves no error (its progress and reading lines are notes) and the line carries
+    /// `"note":"loudness: ..."`; `proxy` with no clip selected stays an error.
+    #[test]
+    fn striafacenotejobs_witness_note() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(drive(&mut face, "loudness,wait:loudness"), Vec::<String>::new());
+        assert!(note_json(&face).starts_with(r#","note":"loudness: "#), "{}", note_json(&face));
+        assert_eq!(drive(&mut face, "proxy"), vec!["proxy: no clip selected".to_string()]);
+        println!("striafacenotejobs witness: loudness -> {}; proxy of nothing -> errors", note_json(&face));
     }
 }
