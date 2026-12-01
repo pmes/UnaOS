@@ -35237,3 +35237,27 @@ fn striatcntsc24new_from_media_ntsc() {
     assert_eq!(plain.tb, timeline_core::Timebase { num: 1, den: 25 }, "an exact 24 fps reel keeps 1/25");
     println!("striatcntsc24new: 23.976 reel at fps 25 -> 1001/24000, clip 0..24, * UNA NTSC, reads back; 24 fps reel -> 1/25");
 }
+
+// ---- STRIAEXTRACTXFADELOCKS (LEDGER SR10151): a locked track's edge join stays, the lift commits, the note says so (named tail block) ----
+
+/// The fixture with a Dissolve on V1 at 10 dur 4 and an explicit audio crossfade on A1 at 10 dur 4, A1 locked, marks
+/// 12..15. Hand-worked: `range_decor_counts` is (0, 1) (V1's join trimmed to dur 2, A1's left at dur 4); `marks_lock_word`
+/// takes the lift (`lift-marks: 1 locked track skipped (A1)`) and the join line follows it. Before SR10151 the commit's
+/// lock guard refused the word: `lift-marks: 1 locked track between the marks (A1), nothing else to lift`. Written, not run.
+#[test]
+fn striaextractxfadelocks_face_note() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let tl = tl0.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 4).unwrap();
+    let tl = tl.add_audio_xfade(1, 10, 4, timeline_core::Curve::EqualPower).unwrap();
+    let marked = tl.set_track_lock(1, true).unwrap().set_marks((Some(12), Some(15))).unwrap();
+    let mut face = Face::new(EditorState::new(marked.clone()), src, (320, 160), PixelOrder::Rgba, false);
+    assert!(face.verb("lift-marks"));
+    assert_eq!(face.last_error.take(), None);
+    assert_eq!(face.note.as_deref(), Some("lift-marks: 1 locked track skipped (A1), 1 join trimmed to the in mark"));
+    assert_eq!(face.state.undo_depth(), 1);
+    assert_eq!(face.state.timeline.tracks[0].transitions[0].dur, 2);
+    assert_eq!(face.state.timeline.tracks[1], marked.tracks[1]);
+    assert_eq!(face.state.timeline.audio_xfades, marked.audio_xfades);
+    println!("striaextractxfadelocks: A1 locked, lift-marks 12..15 -> {:?}", face.note);
+}

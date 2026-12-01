@@ -6910,7 +6910,7 @@ impl Timeline {
             .enumerate()
             .filter(|(_, tr)| !tr.locked).flat_map(|(k, tr)| tr.transitions.iter().filter(|x| inner(x.at, x.dur)).map(move |x| (k, x.at))) // STRIAEXTRACTMARKSLOCKS (SR9827): a locked track keeps its joins (file tail)
             .collect();
-        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur) && !self.tracks.get(x.track).is_some_and(|t| t.locked)).map(|x| (x.track, x.at)).collect(); // STRIAEXTRACTMARKSLOCKS (SR9827): and its crossfades (file tail)
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| inner(x.at, x.dur) && !self.xfade_locked(x)).map(|x| (x.track, x.at)).collect(); // STRIAEXTRACTMARKSLOCKS (SR9827): and its crossfades (file tail); STRIAEXTRACTXFADELOCKS (SR10151): the predicate read from `xfade_locked` (file tail)
         let mut tl = self.clone();
         for (k, at) in video {
             tl = tl.remove_transition(k, at)?;
@@ -9428,20 +9428,20 @@ impl Timeline {
 // kept in `want`), the explicit audio crossfade shrunk to `a - at`. A from-black ON the out mark is kept (its incoming
 // stays); `extract_range` still refuses it `Transition` when a kept clip ends at the in mark (owed
 // NLE-EXTRACT-MARKS-XFADE-BLACK). `validate` stays the one gate.
-// Fold note: sibling SR9827 (exec-rmbp-striaextractmarkslocks) skips locked tracks in `drop_inner_decor` and in the split
-// loop; at the fold this fn's two collects and its two trims take the same `!locked` filter.
+// SR9827 skips locked tracks in `drop_inner_decor` and in the split loop; this fn's two collects and its two trims take
+// the same filter (STRIAEXTRACTXFADELOCKS SR10151): a locked track's joins are neither dropped nor trimmed.
 impl Timeline {
     /// STRIAEXTRACTXFADETRIM: `self` without the joins on a mark of `a..b`, the joins reaching across `a` trimmed to end there.
     fn fit_edge_decor(&self, a: i64, b: i64) -> Result<Timeline, EditError> {
         let gone = |at: i64, from_black: bool| (a <= at && at < b) || (at == b && !from_black);
         let across = |at: i64, dur: i64| at < a && a < at.saturating_add(dur);
         let mut video: Vec<(usize, i64)> = Vec::new();
-        for (k, tr) in self.tracks.iter().enumerate() {
+        for (k, tr) in self.tracks.iter().enumerate().filter(|(_, tr)| !tr.locked) { // STRIAEXTRACTXFADELOCKS (SR10151): a locked track keeps its joins (file tail)
             for x in tr.transitions.iter().filter(|x| gone(x.at, x.from_black)) {
                 video.push((k, x.at));
             }
         }
-        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| a <= x.at && x.at <= b).map(|x| (x.track, x.at)).collect();
+        let audio: Vec<(usize, i64)> = self.audio_xfades.iter().filter(|x| a <= x.at && x.at <= b && !self.xfade_locked(x)).map(|x| (x.track, x.at)).collect(); // STRIAEXTRACTXFADELOCKS (SR10151): and its crossfades (file tail)
         let mut tl = self.clone();
         for (k, at) in video {
             tl = tl.remove_transition(k, at)?;
@@ -9449,13 +9449,13 @@ impl Timeline {
         for (k, at) in audio {
             tl = tl.remove_audio_xfade(k, at)?;
         }
-        for tr in &mut tl.tracks {
+        for tr in tl.tracks.iter_mut().filter(|tr| !tr.locked) { // STRIAEXTRACTXFADELOCKS (SR10151): a locked track's join is not trimmed (file tail)
             for x in tr.transitions.iter_mut().filter(|x| across(x.at, x.dur)) {
                 let rooms = [(x.at, Some(a - x.at))];
                 fit_want(x, &rooms);
             }
         }
-        for x in tl.audio_xfades.iter_mut().filter(|x| across(x.at, x.dur)) {
+        for x in tl.audio_xfades.iter_mut().filter(|x| across(x.at, x.dur) && !self.xfade_locked(x)) { // STRIAEXTRACTXFADELOCKS (SR10151): nor its crossfade (file tail)
             x.dur = a - x.at;
         }
         tl.validate()?;
@@ -9467,8 +9467,8 @@ impl Timeline {
 // NLE-EXTRACT-MARKS-XFADE-NOTE. `range_decor_counts(a, b)` runs the range lift's own two decor steps (`drop_inner_decor`,
 // then the parent's `fit_edge_decor`) on `self` and compares by (track, cut tick): a video transition or explicit audio
 // crossfade of `self` with no join at the same place in the result was dropped; one still there with another `dur` was
-// trimmed. No rule is copied: the count is what those fns do (a locked track's edge join included while
-// `fit_edge_decor` has no `!locked` filter, owed NLE-EXTRACT-MARKS-XFADE-LOCKS). A paired (derived) audio crossfade has no
+// trimmed. No rule is copied: the count is what those fns do (both leave a locked track's joins as they are, the edge
+// ones since STRIAEXTRACTXFADELOCKS SR10151, so those are never counted). A paired (derived) audio crossfade has no
 // record and is not counted. `extract_range` runs the same steps through `lift_range`, so the count is the extract's too.
 // `range_decor_line` is the ONE text both counts make (`None` when both are 0); the host face puts it on its note.
 impl Timeline {
@@ -9508,6 +9508,21 @@ impl Timeline {
             return None;
         }
         Some(parts.join(", "))
+    }
+}
+
+// ---- STRIAEXTRACTXFADELOCKS (LEDGER SR10151): a locked track's joins left whole by the range lift (named tail block) ----
+// NLE-EXTRACT-MARKS-XFADE-LOCKS. SR9827's rule (a locked track keeps its joins) now holds at the edges too: SR9869's
+// `fit_edge_decor` skips a locked track in its two collects and its two trims, as `drop_inner_decor` does, so a lift over
+// a locked track's edge join keeps it whole and the other tracks' lift commits (before, the join was dropped or trimmed
+// and the commit's lock guard refused the whole word `Locked`). [`Timeline::xfade_locked`] is the ONE spelling of "this
+// explicit audio crossfade sits on a locked track", read by both decor fns. SR10092's `range_decor_counts` runs the two
+// fns and needs no edit. A paired (derived) audio crossfade has no record and still follows its unlocked video
+// transition onto a locked audio track (owed NLE-EXTRACT-MARKS-LOCK-DERIVED).
+impl Timeline {
+    /// STRIAEXTRACTXFADELOCKS: the explicit audio crossfade `x` sits on a locked track (a missing track is not locked).
+    fn xfade_locked(&self, x: &AudioXfade) -> bool {
+        self.tracks.get(x.track).is_some_and(|t| t.locked)
     }
 }
 
