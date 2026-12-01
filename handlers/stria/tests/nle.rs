@@ -5204,7 +5204,7 @@ fn striaexportpresets_refused_by_name() {
         assert!(!face.exporting() && !root.exists(), "{v}: a refused preset makes nothing");
     }
     assert!(face.verb(&format!("export {d} png wav extra")));
-    assert!(face.last_error.take().is_some_and(|u| u.starts_with("export: usage: export [--all] [<dir>] [") && u.contains(" [--preset web|archive|proxy] [qp N]")), "the usage names the presets"); // fold3-trunk: SR1076 / SR1091's rate words follow the preset words
+    assert!(face.last_error.take().is_some_and(|u| u.starts_with("export: usage: export [--all] [<dir>] [") && u.contains(" [--preset web|archive|proxy | [qp N]")), "the usage names the presets, one alternation with the rate words (keeperfix SR10234)"); // fold3-trunk: SR1076 / SR1091's rate words follow the preset words
 }
 
 // ---- STRIASLIPVIEW (LEDGER SR858): the slip drag previews the clip's new first and last frame (named tail block) ----
@@ -35648,7 +35648,8 @@ fn striabinrangeminmove_short_move_asks_no_repaint() {
 // ---- STRIAFACEUSAGEEXACT (LEDGER SR10158): the face's `export` usage is the tables, exactly (named tail block) ----
 /// NLE5D-FACE-USAGE-EXACT (owed by SR10118): the usage refusal is byte-equal to the line built from `VIDEO_NAMES`,
 /// `AUDIO_NAMES` (`aac` shown `aac[:KBPS]`) and `preset_words`, and each group is its table in order. Hand-worked with
-/// today's tables: `export: usage: export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy]`.
+/// today's tables: `export: usage: export [--all] [<dir>] [h264|png|i420|y4m|raw] [wav|aac[:KBPS]|mp4|none] [--preset web|archive|proxy | <plan>]`
+/// (keeperfix SR10234: `--preset` and the rate and plan words are one `[a | b]` group, since they do not go together).
 #[test]
 fn striafaceusageexact_export_usage_is_the_tables() {
     use stria::nle_export::{AUDIO_NAMES, VIDEO_NAMES, preset_words};
@@ -35657,8 +35658,8 @@ fn striafaceusageexact_export_usage_is_the_tables() {
     assert!(face.verb("export a b c d"));
     let u = face.last_error.take().expect("the usage refusal");
     let audio: Vec<String> = AUDIO_NAMES.iter().map(|w| if *w == "aac" { "aac[:KBPS]".to_string() } else { w.to_string() }).collect();
-    let plan = " [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]"; // keeper fold SR10233: trunk's rate and plan words (SR1076 / SR1091) follow the tables
-    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}]{plan}", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
+    let plan = " | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]"; // keeper fold SR10233: trunk's rate and plan words (SR1076 / SR1091) follow the tables; keeperfix SR10234: in the preset's group, the other side of its `|`
+    let want = format!("export: usage: export [--all] [<dir>] [{}] [{}] [--preset {}{plan}", VIDEO_NAMES.join("|"), audio.join("|"), preset_words());
     assert_eq!(u, want, "the usage is the tables, exactly");
     let groups: Vec<&str> = u.strip_suffix(plan).unwrap_or(&u).split(" [").skip(1).map(|g| g.strip_suffix(']').unwrap_or(g)).collect();
     assert_eq!(groups.len(), 5, "{u}");
@@ -36470,4 +36471,39 @@ fn keeperexportagain_two_pass_replays_the_plan() {
     assert_eq!(std::fs::read(a.join("video.mp4")).unwrap(), two, "export-again replayed the plan, both passes");
     let _ = std::fs::remove_dir_all(&a);
     println!("keeperexportagain: two-pass replayed, {} bytes", two.len());
+}
+
+// ---- KEEPERFIX (LEDGER SR10234): a picked preset refuses a plan word only where it is in force (named tail block) ----
+
+/// With `web` picked, `export <dir> bitrate 400` (three words: the picked preset is not in force) is taken with the typed
+/// words: no refusal, the result names the face's default audio (`wav`, not web's `aac`), the video is byte-equal to the same
+/// words on a face with no preset picked, and `export-preset save` notes settings no knob preset names (web's would be kept as
+/// its word). A bare `export aq` with `web` picked (the preset in force) is refused naming `aq`, and nothing starts.
+#[test]
+fn keeperfix_picked_preset_plan_words_follow_the_preset_rule() {
+    let (a, b) = (nlefaceexport_dir("keeperfix-picked"), nlefaceexport_dir("keeperfix-none"));
+    let (tl, src) = synth_fixture();
+    let mut f = nlefaceexport_face(tl, src);
+    assert!(f.verb("preset web"));
+    assert!(f.verb("export aq"));
+    assert_eq!(f.last_error.take().as_deref(), Some("export: aq cannot go with the picked preset web: the preset sets the H.264 options (pick preset none to use aq)"));
+    assert!(!f.exporting(), "a refused export starts nothing");
+    assert!(f.verb(&format!("export {} bitrate 400", a.display())));
+    assert!(f.last_error.is_none(), "taken: {:?}", f.last_error);
+    assert!(f.wait_export());
+    let line = f.last_error.take().expect("the result line");
+    assert!(line.starts_with("export: 35 frames, ") && line.contains(" h264 + wav in "), "the typed words, not web's h264 + aac: {line}");
+    assert!(f.verb("export-preset save P"));
+    assert_eq!(f.note.take().as_deref(), Some("export-preset: saved P (encoder settings not kept: a run uses the defaults)"), "the bitrate settings, not web's (web's are kept as its word)");
+    assert_eq!(f.export_preset().map(|p| p.name), Some("web"), "the pick stays for the next bare export");
+    let (tl, src) = synth_fixture();
+    let mut g = nlefaceexport_face(tl, src);
+    assert!(g.verb(&format!("export {} bitrate 400", b.display())));
+    assert!(g.wait_export());
+    let reference = g.last_error.take().expect("the reference line");
+    assert!(reference.contains(" h264 + wav in "), "{reference}");
+    assert_eq!(std::fs::read(a.join("video.mp4")).unwrap(), std::fs::read(b.join("video.mp4")).unwrap(), "byte-equal to the same words with no preset picked");
+    let _ = std::fs::remove_dir_all(&a);
+    let _ = std::fs::remove_dir_all(&b);
+    println!("keeperfix: picked web + export <dir> bitrate 400 -> \"{line}\"");
 }

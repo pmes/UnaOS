@@ -2885,7 +2885,7 @@ fn export_words(video: &str, audio: AudioOut, wall: Duration, frames: u64, fps: 
 /// refusal both name it.
 fn export_usage() -> String {
     let audio: Vec<&str> = crate::nle_export::AUDIO_NAMES.iter().map(|w| if *w == "aac" { "aac[:KBPS]" } else { *w }).collect();
-    format!("export [--all] [<dir>] [{}] [{}] [--preset {}] [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]", VIDEO_NAMES.join("|"), audio.join("|"), crate::nle_export::preset_words()) // STRIAEXPORTPRESETS (SR871): the preset words; H264ENCTWOPASSQCOMPFACE (SR1076): the rate and plan words; NLEFACEEXPORTQPWORDS (SR1091): the CLI's rate words
+    format!("export [--all] [<dir>] [{}] [{}] [--preset {} | [qp N] [gop N] [bitrate <kbps> [hrd] [two-pass [qcomp F] [cplxblur N] [qblur F] [qpstep N]] | crf N] [scenecut [K] [min-keyint N]] [aq [K]]]", VIDEO_NAMES.join("|"), audio.join("|"), crate::nle_export::preset_words()) // STRIAEXPORTPRESETS (SR871): the preset words; H264ENCTWOPASSQCOMPFACE (SR1076): the rate and plan words; NLEFACEEXPORTQPWORDS (SR1091): the CLI's rate words; keeperfix (SR10234): `--preset` and the rate and plan words are one `[a | b]` group, the usage's own alternation, since a preset and those words do not go together
 }
 
 impl Face {
@@ -7550,7 +7550,7 @@ impl Face {
     /// `--preset` word wins and the words come back untouched. SR871's [`export_preset_words`] then reads them.
     fn picked_preset_words<'a>(&self, mut args: Vec<&'a str>) -> Vec<&'a str> {
         let Some(p) = self.export_preset else { return args };
-        if args.contains(&"--preset") || args.len() > 1 || args.first().is_some_and(|w| VIDEO_NAMES.contains(w) || striaexportloneaudio_audio_word(w)) { // STRIAEXPORTLONEAUDIO (SR9856): a lone audio word is explicit too (file tail)
+        if !picked_preset_in_force(&args) { // keeperfix (SR10234): THE rule, which preset_plan_refusal reads too; STRIAEXPORTLONEAUDIO (SR9856): a lone audio word is explicit too (file tail)
             return args;
         }
         args.push("--preset");
@@ -24863,8 +24863,19 @@ impl Face {
 // one by one. Where the two lines met (the trunk trial, exec-fold3-trunk) a lone `scenecut` / `aq` beside `--preset` was
 // read as the preset's directory word and then stripped by the plan parse: the export went to the default folder with the
 // preset's options and the word the user typed did nothing. Now the words the user typed are read FIRST: with a preset in
-// force (`--preset <name>`, or a picked preset and no format or audio word, the picked preset's own rule) any rate or plan
-// word (`two-pass` or an [`EXPORT_PLAN_KEYS`] word) refuses the export, naming that word and the preset.
+// force (`--preset <name>`, or a picked preset under its own rule) any rate or plan word (`two-pass` or an
+// [`EXPORT_PLAN_KEYS`] word) refuses the export, naming that word and the preset.
+// keeperfix (SR10234): the picked preset is in force only where [`Face::picked_preset_words`] appends it: no `--preset`,
+// at most one word, and that word no format or audio word ([`picked_preset_in_force`], the ONE rule both read). The first
+// cut refused a plan word beside a picked preset in any export, so `export out bitrate 400` with `web` picked was refused
+// though the preset was not in force for it; it is now taken with the typed words and the preset is not applied.
+
+/// Whether the face's picked preset is in force for the export verb's words `args` (`--all` taken out): no `--preset`, at
+/// most one word, and that word no [`VIDEO_NAMES`] word and no lone audio word (`export`, `export <dir>`, `export aq`).
+/// THE rule: [`Face::picked_preset_words`] appends the preset by it and [`preset_plan_refusal`] refuses by it.
+fn picked_preset_in_force(args: &[&str]) -> bool {
+    !args.contains(&"--preset") && args.len() <= 1 && !args.first().is_some_and(|w| VIDEO_NAMES.contains(w) || striaexportloneaudio_audio_word(w))
+}
 
 /// The refusal for `args` (the verb's words after `export`, `--all` taken out) when a preset is in force and a rate or plan
 /// word is among them; `picked`: the face's picked preset's name. None: nothing to refuse here.
@@ -24876,8 +24887,7 @@ fn preset_plan_refusal(args: &[&str], picked: Option<&str>) -> Option<String> {
         Some(Some(p)) => Some(format!("{word} cannot go with --preset {p}: the preset sets the H.264 options (drop {word} or the preset)")),
         Some(None) => None, // `--preset` with no name: export_preset_words names that refusal
         None => {
-            let explicit = args.iter().any(|w| VIDEO_NAMES.contains(w) || striaexportloneaudio_audio_word(w));
-            picked.filter(|_| !explicit).map(|p| format!("{word} cannot go with the picked preset {p}: the preset sets the H.264 options (pick preset none to use {word})"))
+            picked.filter(|_| picked_preset_in_force(args)).map(|p| format!("{word} cannot go with the picked preset {p}: the preset sets the H.264 options (pick preset none to use {word})"))
         }
     }
 }
@@ -24896,12 +24906,30 @@ mod keeperpresetplan_tests {
         }
         assert!(preset_plan_refusal(&["out", "--preset", "web", "bitrate", "400"], None).is_some_and(|e| e.starts_with("bitrate cannot go with --preset web")));
         assert!(preset_plan_refusal(&["scenecut"], Some("web")).is_some_and(|e| e.starts_with("scenecut cannot go with the picked preset web")));
-        assert!(preset_plan_refusal(&["bitrate", "400", "two-pass"], Some("proxy")).is_some_and(|e| e.starts_with("bitrate cannot go with the picked preset proxy")));
+        assert!(preset_plan_refusal(&["aq"], Some("web")).is_some_and(|e| e.starts_with("aq cannot go with the picked preset web")), "a bare `export aq`: the picked preset is in force");
+        assert!(preset_plan_refusal(&["two-pass"], Some("proxy")).is_some_and(|e| e.starts_with("two-pass cannot go with the picked preset proxy")));
+        assert_eq!(preset_plan_refusal(&["bitrate", "400", "two-pass"], Some("proxy")), None, "keeperfix SR10234: three words, the picked preset is not in force");
+        assert_eq!(preset_plan_refusal(&["out", "bitrate", "400"], Some("web")), None, "keeperfix SR10234: `export out bitrate 400`, the picked preset is not in force");
         assert_eq!(preset_plan_refusal(&["h264", "bitrate", "400"], Some("web")), None, "a format word: the picked preset is not in force");
         assert_eq!(preset_plan_refusal(&["bitrate", "400", "two-pass"], None), None);
         assert_eq!(preset_plan_refusal(&["--preset", "web"], None), None);
         assert_eq!(preset_plan_refusal(&["--preset"], None), None);
         assert_eq!(preset_plan_refusal(&["out"], Some("web")), None);
+    }
+
+    /// keeperfix (SR10234): one rule decides whether the picked preset is in force, and both readers agree on every shape:
+    /// the refusal fires for a plan word only where `picked_preset_words` would append the preset.
+    #[test]
+    fn keeperfix_picked_preset_one_rule() {
+        let (tl, src) = synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(face.verb("preset web"));
+        for args in [&[][..], &["out"], &["aq"], &["two-pass"], &["h264"], &["wav"], &["out", "bitrate", "400"], &["bitrate", "400"], &["--preset", "proxy"], &["out", "--preset", "proxy"]] {
+            let appended = face.picked_preset_words(args.to_vec()).len() > args.len();
+            assert_eq!(appended, picked_preset_in_force(args), "{args:?}");
+            let plan_word = args.iter().any(|w| *w == "two-pass" || EXPORT_PLAN_KEYS.contains(w));
+            assert_eq!(preset_plan_refusal(args, Some("web")).is_some(), plan_word && appended, "{args:?}");
+        }
     }
 
     /// Through the verb: `export --preset web scenecut` and a picked preset with a bare `export aq` refuse, nothing starts.
