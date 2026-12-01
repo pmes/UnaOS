@@ -3003,20 +3003,30 @@ pub fn bin_offset(top: usize) -> i64 {
 
 /// [`bin_hit`] with the rows shifted up by `top` (clamped): the source row under canvas point `(x, y)`.
 pub fn bin_hit_from(tl: &Timeline, w: u32, h: u32, top: usize, x: f64, y: f64) -> Option<usize> {
+    bin_hit_from_in(tl, w, h, top, x, y, None, None) // SR9837: the default view (the stored order), no reel facts
+}
+
+/// SR9837 (BINVIEW-UNWIRED threaded): [`bin_hit_from`] through SR9214's bin view `bv` and SR9187's reel `facts`, as [`bin_hit`] takes them.
+pub fn bin_hit_from_in(tl: &Timeline, w: u32, h: u32, top: usize, x: f64, y: f64, bv: Option<&BinView>, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>) -> Option<usize> {
     if y < 0.0 {
         return None;
     }
     let off = bin_offset(bin_clamp(tl, h, top));
-    bin_hit(tl, w, h.saturating_add(off as u32), x, y + off as f64, None, None) // fold: the scrolled bin reads the stored order (SR9214's view not threaded here: BINVIEW-UNWIRED)
+    bin_hit(tl, w, h.saturating_add(off as u32), x, y + off as f64, bv, facts)
 }
 
 /// [`paint_bin`] with the rows shifted up by `top` (clamped): painted `off` px taller, the first `off` rows dropped.
 pub fn paint_bin_from(tl: &Timeline, w: u32, h: u32, top: usize, order: Order, labels: Option<&mut dyn Text>) -> Vec<u8> {
+    paint_bin_from_in(tl, w, h, top, order, labels, None, None) // SR9837: no reel facts, the default view (paint_bin's exact bytes)
+}
+
+/// SR9837 (BINVIEW-UNWIRED threaded): [`paint_bin_from`] with SR9187's reel `facts` and SR9214's bin view `bv`, as [`paint_bin`] takes them.
+pub fn paint_bin_from_in(tl: &Timeline, w: u32, h: u32, top: usize, order: Order, labels: Option<&mut dyn Text>, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>, bv: Option<&BinView>) -> Vec<u8> {
     let off = bin_offset(bin_clamp(tl, h, top)) as u32;
     if off == 0 {
-        return paint_bin(tl, w, h, order, labels, None, None); // fold: no reel facts (SR9187's arg), no bin view (SR9214's)
+        return paint_bin(tl, w, h, order, labels, facts, bv);
     }
-    let mut px = paint_bin(tl, w, h.saturating_add(off), order, labels, None, None); // fold: no reel facts (SR9187's arg), no bin view (SR9214's)
+    let mut px = paint_bin(tl, w, h.saturating_add(off), order, labels, facts, bv);
     px.drain(..off as usize * w as usize * 4);
     px
 }
@@ -3809,7 +3819,12 @@ pub fn bin_thumb(tl: &Timeline, h: u32, top: usize) -> Option<(i64, i64)> {
 
 /// [`paint_bin_from`] with the scroll thumb painted over the right edge when the rows overflow.
 pub fn paint_bin_thumb(tl: &Timeline, w: u32, h: u32, top: usize, order: Order, labels: Option<&mut dyn Text>) -> Vec<u8> {
-    let px = paint_bin_from(tl, w, h, top, order, labels);
+    paint_bin_thumb_in(tl, w, h, top, order, labels, None, None) // SR9837: no reel facts, the default view
+}
+
+/// SR9837 (BINVIEW-UNWIRED threaded): [`paint_bin_thumb`] through [`paint_bin_from_in`]'s reel `facts` and bin view `bv`.
+pub fn paint_bin_thumb_in(tl: &Timeline, w: u32, h: u32, top: usize, order: Order, labels: Option<&mut dyn Text>, facts: Option<&dyn Fn(crate::SourceId) -> Option<alloc::string::String>>, bv: Option<&BinView>) -> Vec<u8> {
+    let px = paint_bin_from_in(tl, w, h, top, order, labels, facts, bv);
     let Some((y0, y1)) = bin_thumb(tl, h, top) else { return px };
     let mut c = Canvas { w, h, order, px };
     c.rect(w as i64 - BIN_THUMB_W, y0, w as i64, y1, TICK);

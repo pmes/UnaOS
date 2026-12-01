@@ -5580,13 +5580,13 @@ impl Face {
     fn bin_click(&mut self, x: f64, y: f64) -> bool {
         let Some(b) = self.bin() else { return false };
         let tl = &self.state.timeline;
-        let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y) else { return self.bin_header_click(x, y) }; if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.bin_lay(i, None) // STRIABINSCROLL (SR939): the hit shifted by the bin's first shown row; a reel on no track laid by its media's kind (file tail); STRIABINTHREE (SR9025): the whole reel through the one lay fn (file tail); STRIABINSORT (SR9214): the slot read through the shown order (file tail); STRIABINSORTMORE (SR9240): the header slot cycles the order (file tail)
+        let Some(i) = view::bin_hit_from_in(tl, b.canvas.0, b.canvas.1, b.top, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) else { return self.bin_header_click(x, y) }; if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.bin_lay(i, None) // STRIABINSCROLL (SR939): the hit shifted by the bin's first shown row; a reel on no track laid by its media's kind (file tail); STRIABINTHREE (SR9025): the whole reel through the one lay fn (file tail); STRIABINSORT (SR9214): the slot read through the shown order (file tail); STRIABINSORTMORE (SR9240): the header slot cycles the order (file tail)
     }
     /// The bin's pixels (`Role::Bin`): timeline_core view's `paint_bin`, the labels through [`Labels`].
     fn paint_bin(&self) -> Vec<u8> {
         let (w, h) = self.bin().map(|b| b.canvas).unwrap_or(self.canvas);
         let mut lab = self.labels.as_ref().map(|s| Labels(s, Some(&self.lcache)));
-        self.bin_range_paint(view::paint_bin_thumb(&self.state.timeline, w, h, self.bin().map_or(0, |b| b.top), vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text))) // STRIABINTHREE (SR9025): a row drag's range bar (file tail); STRIABINSCROLL (SR939): the rows from the first shown one (timeline_core view.rs tail); STRIABINMORE (SR976): the scroll thumb on overflow (view.rs tail); STRIASEQBIN (SR9187): each row's reel facts (file tail)
+        self.bin_range_paint(view::paint_bin_thumb_in(&self.state.timeline, w, h, self.bin().map_or(0, |b| b.top), vo(self.order), lab.as_mut().map(|t| t as &mut dyn view::Text), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>), Some(&self.bin_view))) // STRIABINTHREE (SR9025): a row drag's range bar (file tail); STRIABINSCROLL (SR939): the rows from the first shown one (timeline_core view.rs tail); STRIABINMORE (SR976): the scroll thumb on overflow (view.rs tail); STRIASEQBIN (SR9187): each row's reel facts (file tail)
     }
     /// [`Face::frames`]' blits, with the bin's appended when the face has one.
     fn bin_blit(&mut self, mut v: Vec<SMessage>) -> Vec<SMessage> {
@@ -9047,7 +9047,7 @@ impl Face {
                 let off = if (y as i64) >= y0 && (y as i64) < y1 { y as i64 - y0 } else { (y1 - y0) / 2 };
                 (BinGrab::Thumb { off }, view::bin_thumb_top(tl, h, y - off as f64))
             }
-            None => match view::bin_hit_from(tl, w, h, b.top, x, y) {
+            None => match view::bin_hit_from_in(tl, w, h, b.top, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) {
                 Some(row) => (BinGrab::Range { row, x0: x as i64, x: x as i64 }, b.top),
                 None => return false,
             },
@@ -9985,7 +9985,7 @@ impl Face {
     /// none opened: the kinds of the tracks it sits on); false under the last row. Pushes nothing.
     fn bin_load(&mut self, x: f64, y: f64) -> bool {
         let Some(b) = self.bin() else { return false };
-        let Some(i) = view::bin_hit_from(&self.state.timeline, b.canvas.0, b.canvas.1, b.top, x, y) else { return false };
+        let Some(i) = view::bin_hit_from_in(&self.state.timeline, b.canvas.0, b.canvas.1, b.top, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) else { return false };
         let Some(src) = self.state.timeline.sources.get(i).map(|s| s.id) else { return false };
         let kinds: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.holds(src, *k)).collect();
         if let Err(e) = self.state.load_source(src, &kinds).map(|()| self.forget_source_play()) { // STRIASOURCEMARKS (SR9145): a load starts its play memory fresh (file tail)
