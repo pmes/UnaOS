@@ -3555,9 +3555,9 @@ fn doc_info_holds_of(tl: &Timeline) -> String {
 // NLE-REVERT-INFO-DIFF. STRIAREVERTINFO's differing note gains a tail naming how the timeline on disk (the parent's ONE
 // `revert_judge`) differs from the open one: `; <n> video|audio track(s) more|fewer (<labels>) on disk` (SR9697, labels SR9721) then the totals when the track counts or the per-kind counts differ (SR9708); else the
 // clip count delta (disk minus open) per track in track order, equal-count tracks left out (`; V1 +1 clip, A1 -2 clips`);
-// every count equal but some track's clips differ: `; clips changed`; every track's clips equal (only transitions,
-// crossfades, marks, track kinds or sources differ): STRIAREVERTINFOOTHER's tail names them (SR9656, below). A view word: no undo step, not dirty. Owed: NLE-REVERT-INFO-DIFF-CLIPS (which
-// clips changed); NLE-REVERT-INFO-DIFF-OTHER BUILT by SR9656 (STRIAREVERTINFOOTHER's tail block).
+// every count equal but some track's clips differ: `; clips changed on <labels>` (SR9731); every track's clips equal (only transitions,
+// crossfades, marks, track kinds or sources differ): STRIAREVERTINFOOTHER's tail names them (SR9656, below). A view word: no undo step, not dirty. NLE-REVERT-INFO-DIFF-CLIPS (which
+// tracks) built by SR9731; NLE-REVERT-INFO-DIFF-OTHER BUILT by SR9656 (STRIAREVERTINFOOTHER's tail block).
 
 /// STRIAREVERTINFODIFF: the tail `revert info`'s differing note ends with, `disk` against `open` (never empty when they
 /// differ: STRIAREVERTINFOOTHER names what differs outside the clips).
@@ -3580,7 +3580,7 @@ fn revert_info_diff(disk: &Timeline, open: &Timeline) -> String {
     if !deltas.is_empty() {
         format!("; {}{}", deltas.join(", "), revert_info_more(disk, open, false)) // STRIAREVERTINFOOTHER (SR9656): the parts outside the clips after the clip deltas (file tail)
     } else if disk.tracks.iter().zip(open.tracks.iter()).any(|(d, o)| d.clips != o.clips) {
-        format!("; clips changed{}", revert_info_more(disk, open, false)) // STRIAREVERTINFOOTHER (SR9656): the parts outside the clips after `clips changed` (file tail)
+        format!("; clips changed{}{}", revert_info_clips_on(disk, open), revert_info_more(disk, open, false)) // STRIAREVERTINFOCLIPS (SR9731): the tracks whose clips differ (file tail); STRIAREVERTINFOOTHER (SR9656): the parts outside the clips after `clips changed` (file tail)
     } else {
         revert_info_other(disk, open) // STRIAREVERTINFOOTHER (SR9656): only outside the clips: name it, never an empty tail (file tail)
     }
@@ -3713,9 +3713,23 @@ fn revert_info_kinds(disk: &Timeline, open: &Timeline) -> String {
 // `1 video track more (V2)`, `2 audio tracks fewer (A2, A3)`. This names tracks by POSITION within the kind, not by
 // content: a V1 dropped from disk words as the last video label (`1 video track fewer (V2)`), not as V1. The whole list,
 // as nothing on this chain caps a list. Owed: NLE-REVERT-INFO-DIFF-TRACKS-CONTENT (by what a track holds),
-// NLE-REVERT-INFO-DIFF-CLIPS, NLE-REVERT-INFO-DIFF-KINDS-ORDER. A view word: no undo step, not dirty.
+// NLE-REVERT-INFO-DIFF-KINDS-ORDER. A view word: no undo step, not dirty.
 
 /// STRIAREVERTINFOTRACKSLABEL: the labels of `tl`'s tracks of kind `k` past the first `skip` of that kind, `, ` between.
 fn revert_info_kind_labels(tl: &Timeline, k: Kind, skip: usize) -> String {
     tl.tracks.iter().enumerate().filter(|(_, t)| t.kind == k).skip(skip).map(|(ti, _)| revert_info_label(tl, ti)).collect::<Vec<_>>().join(", ")
+}
+
+// ---- STRIAREVERTINFOCLIPS (LEDGER SR9731): revert info names the tracks whose clips changed (named tail block) ----
+// NLE-REVERT-INFO-DIFF-CLIPS built by SR9731. When every paired track holds the same clip count on disk and open but some
+// track's clip list differs, STRIAREVERTINFODIFF's `clips changed` names those tracks: `; clips changed on V1, A1`. The
+// tracks are picked by the judge's own equality (`d.clips != o.clips` over the pairs, by index) and labelled through the
+// chain's ONE label fn against the disk timeline, as the clip deltas and the transitions are. Owed:
+// NLE-REVERT-INFO-DIFF-CLIPS-WHICH (which clip on the track, and what about it), NLE-REVERT-INFO-DIFF-TRACKS-CONTENT,
+// NLE-REVERT-INFO-DIFF-KINDS-ORDER (a reorder at equal per-kind counts labels off disk). A view word: no undo step, not dirty.
+
+/// STRIAREVERTINFOCLIPS: ` on <labels>` for the paired tracks whose clips differ, `, ` between; empty when none differ.
+fn revert_info_clips_on(disk: &Timeline, open: &Timeline) -> String {
+    let labels: Vec<String> = disk.tracks.iter().zip(open.tracks.iter()).enumerate().filter(|(_, (d, o))| d.clips != o.clips).map(|(ti, _)| revert_info_label(disk, ti)).collect();
+    if labels.is_empty() { String::new() } else { format!(" on {}", labels.join(", ")) }
 }

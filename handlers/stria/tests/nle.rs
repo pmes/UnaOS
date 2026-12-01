@@ -4890,14 +4890,14 @@ fn striarevertinfodiff_track_count() {
     println!("striarevertinfodiff: {more} / {fewer}");
 }
 
-/// Every count equal but a clip trimmed: `; clips changed`. Only the marks differ: `; marks changed` (STRIAREVERTINFOOTHER SR9656).
+/// Every count equal but a clip trimmed: `; clips changed on V1` (SR9731). Only the marks differ: `; marks changed` (STRIAREVERTINFOOTHER SR9656).
 #[test]
 fn striarevertinfodiff_changed_and_none() {
     let trimmed = striarevertinfodiff_note("revertinfodifftrim", |tl| {
         let a = tl.tracks[0].clips[2].src;
         tl.tracks[0].clips[2] = Clip::new(a, 23, 30, 25);
     });
-    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed"), "{trimmed}");
+    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed on V1"), "{trimmed}"); // STRIAREVERTINFOCLIPS (SR9731): the track named
     let marks = striarevertinfodiff_note("revertinfodiffmarks", |tl| tl.marks = (Some(5), Some(30)));
     assert!(marks.ends_with(", no unsaved edits would be dropped; marks changed"), "{marks}"); // STRIAREVERTINFOOTHER (SR9656): a marks-only difference is named
     println!("striarevertinfodiff: {trimmed} / {marks}");
@@ -4967,7 +4967,7 @@ fn striarevertinfoother_after_clips() {
         tl.tracks[0].clips[2] = Clip::new(a, 23, 30, 25);
         striarevertinfoother_dissolve(tl);
     });
-    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed, V1 +1 transition"), "{trimmed}");
+    assert!(trimmed.ends_with(", no unsaved edits would be dropped; clips changed on V1, V1 +1 transition"), "{trimmed}"); // STRIAREVERTINFOCLIPS (SR9731): the track named
     println!("striarevertinfoother: {deltas} / {trimmed}");
 }
 
@@ -5080,4 +5080,24 @@ fn striarevertinfotrackslabel_open_side() {
     }, |tl| tl.tracks.truncate(2));
     assert!(note.ends_with(", no unsaved edits would be dropped; 2 video tracks fewer (V2, V3) on disk, -2 clips"), "{note}");
     println!("striarevertinfotrackslabel: {note}");
+}
+
+// ---- STRIAREVERTINFOCLIPS (LEDGER SR9731): revert info names the tracks whose clips changed (named tail block) ----
+
+/// Every clip count equal, the last clip trimmed on disk: on both tracks `clips changed` names V1 and A1, on A1 alone only A1.
+#[test]
+fn striarevertinfoclips_tracks_named() {
+    let both = striarevertinfoother_note("revertinfoclipsboth", |_| {}, |tl| {
+        for t in 0..2 {
+            let a = tl.tracks[t].clips[2].src;
+            tl.tracks[t].clips[2] = Clip::new(a, 23, 30, 25);
+        }
+    });
+    assert!(both.ends_with(", no unsaved edits would be dropped; clips changed on V1, A1"), "{both}");
+    let audio = striarevertinfoother_note("revertinfoclipsaudio", |_| {}, |tl| {
+        let a = tl.tracks[1].clips[2].src;
+        tl.tracks[1].clips[2] = Clip::new(a, 23, 30, 25);
+    });
+    assert!(audio.ends_with(", no unsaved edits would be dropped; clips changed on A1"), "{audio}");
+    println!("striarevertinfoclips: {both} / {audio}");
 }
