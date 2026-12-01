@@ -946,8 +946,8 @@ impl AetherEngine {
                 if let Some(js_engine) = &mut self.js_engine {
                     js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
                     js::events::user_button(&mut js_engine.vm, node.id().0, "mouseup", (x, y)); // AETHEREVENTS (SR80)
-                    js_engine.click(&node);
-                    canceled = js::last_click_canceled();
+                    let off = Self::disabled_hit(&node); if !off { js_engine.click(&node); } // AETHERFORMSSUBMITROAD (SR1278): a hit on or inside a disabled control gets its mouseup but no click (Chromium)
+                    canceled = off || js::last_click_canceled();
                     if js::take_mutated() {
                         self.relayout();
                     }
@@ -1400,11 +1400,12 @@ impl AetherEngine {
         }
     }
 
-    /// Submits `control`'s form (HTML §4.10.21.3): the cancelable `submit` event at the form, then the
-    /// navigation `forms::build_form_submission` builds, staged for the shell.
+    /// Submits `control`'s form (HTML §4.10.21.3): with script, the ONE road `js::controls::submit_form_with`
+    /// (interactive validation, the first invalid control's focus, the ONE `submit` event; AETHERFORMSSUBMITROAD
+    /// SR1278), then the navigation `forms::build_form_submission` builds, staged for the shell.
     fn submit_form(&mut self, control: &crate::dom::NodeRef, submitter: Option<&crate::dom::NodeRef>, coords: (i32, i32)) {
         let Some(form) = forms::form_owner(submitter.unwrap_or(control)) else { return };
-        if !self.fire_submit(&form) {
+        if !self.user_submit_road(&form, submitter) {
             return;
         }
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
@@ -1429,27 +1430,6 @@ impl AetherEngine {
             }
             self.pending_nav = Some(nav);
         }
-    }
-
-    /// Fires a bubbling, cancelable `submit` at `form`; false when a listener canceled it (a scripted
-    /// form handles its own submission). The script engine's `fire` reports no cancelation, so the
-    /// event is dispatched from script: the form is tagged for one lookup and the tag removed before
-    /// any listener runs.
-    fn fire_submit(&mut self, form: &crate::dom::NodeRef) -> bool {
-        let Some(js_engine) = &mut self.js_engine else { return true };
-        let Some(el) = form.as_element() else { return true };
-        el.attributes.borrow_mut().insert("data-aether-submitting", "1".to_string());
-        let r = js_engine.eval_string(
-            "(function(){var f=document.querySelector('form[data-aether-submitting]');if(!f)return true;\
-             f.removeAttribute('data-aether-submitting');\
-             var e=typeof SubmitEvent==='function'?new SubmitEvent('submit',{bubbles:true,cancelable:true}):new Event('submit',{bubbles:true,cancelable:true});\
-             return f.dispatchEvent(e);})()",
-        );
-        el.attributes.borrow_mut().remove("data-aether-submitting");
-        if js::take_mutated() {
-            self.relayout();
-        }
-        !matches!(r.as_deref(), Ok("false"))
     }
 
     /// Keyboard page scrolling (no field holds the keys): Space / Shift+Space and Page Down / Page Up
@@ -3012,6 +2992,48 @@ impl AetherEngine {
 
 // ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): the url cursor over the hovered element (named tail block) ----
 
+// ---- AETHERFORMSSUBMITROAD (LEDGER SR1278): a user submission runs the ONE submission road; a disabled control gets no click (named tail block) ----
+
+impl AetherEngine {
+    /// AETHERFORMSSUBMITROAD (SR1278): steps (a)-(c) of a USER submission (a click / Space / Enter / label on a submit
+    /// button, implicit submission), run once, after the engine's own focus move: `js::controls::submit_form_with`
+    /// (re-entrancy, interactive validation, the ONE `submit` SubmitEvent with its submitter). False when the submission
+    /// stops; a blocked one's focus (the first invalid control whose `invalid` was not canceled) is adopted and scrolled into
+    /// view as keyboard focus is (the engine has no validation bubble: the report is the focus and the `invalid` events).
+    /// Without script, true (the no-script engine does not validate: unmoved).
+    fn user_submit_road(&mut self, form: &crate::dom::NodeRef, submitter: Option<&crate::dom::NodeRef>) -> bool {
+        let Some(js_engine) = &mut self.js_engine else { return true };
+        let go = js::controls::submit_form_with(&mut js_engine.vm, form.id().0, submitter.map(|s| s.id().0), false);
+        if js::take_mutated() {
+            self.relayout();
+        }
+        if !go {
+            let before = self.focused_node.clone();
+            self.adopt_script_focus();
+            if self.focused_node != before {
+                if let Some(n) = self.focused_node.clone() {
+                    crate::dom::a11y::focus::scroll_into_view(self, &n);
+                }
+            }
+        }
+        go
+    }
+
+    /// AETHERFORMSSUBMITROAD (SR1278): whether a user's hit `n` is, or is inside, a disabled form control (HTML §4.10.18.5:
+    /// a disabled control gets no click from user interaction; Chromium dispatches none to the control or to a child of
+    /// it, while mousedown / mouseup still arrive). The fieldset rule (not the first legend) is `forms::is_disabled`'s.
+    fn disabled_hit(n: &crate::dom::NodeRef) -> bool {
+        let mut cur = Some(n.clone());
+        while let Some(c) = cur {
+            let control = c.as_element().is_some_and(|e| matches!(e.name.local.as_ref(), "button" | "input" | "select" | "textarea" | "option" | "optgroup"));
+            if control && forms::is_disabled(&c) {
+                return true;
+            }
+            cur = c.parent();
+        }
+        false
+    }
+}
 impl AetherEngine {
     /// AETHERCSSIMAGESETCURSOR (SR1259): css-ui-4 §5.1: the image and hotspot of the url cursor over the hovered element: the
     /// nearest element on the hover path whose own `cursor` declared candidates (layout_core `PaintStyle::cursor_urls`; a

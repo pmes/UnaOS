@@ -26841,14 +26841,14 @@ hello!</pre>
         assert_eq!(audit_forms_nav(&mut e), "none");
     }
 
-    /// (15) KNOWN DEFECT: a click on a disabled button. Browser: no click event. Today: "click". Cause: the MouseUp road
-    /// dispatches the trusted click (`js_engine.click(&node)`, handlers/aether/src/lib.rs:949) before its `forms::is_disabled`
-    /// check (lib.rs:986), and `user_click` has no disabled-control gate. Owed AETHER-DISABLED-CONTROL-CLICK.
+    /// (15) A click on a disabled button fires no click. Chromium: none. Was KNOWN DEFECT (AETHER-DISABLED-CONTROL-CLICK); fixed by
+    /// AETHERFORMSSUBMITROAD (SR1278): the MouseUp road dispatches no click on or inside a disabled control (`disabled_hit`).
     #[test]
-    fn audit_forms_disabled_button_no_click_event_known_defect() {
+    fn audit_forms_disabled_button_no_click_event() {
         let mut e = audit_js_page("", r#"<button id="b" disabled>Go</button>"#, "document.getElementById('b').addEventListener('click', function () { L('click'); })");
         click_id(&mut e, "b");
-        assert_eq!(live_loop_frames(&mut e, "click", 200), "click", "today: click fires (browser: none)");
+        audit_js_probe(&mut e, "L('end')");
+        assert_eq!(live_loop_log(&e), "end");
     }
 
     /// (15) Enter on a focused submit button submits. Chromium: `/go?q=1`.
@@ -26982,27 +26982,25 @@ hello!</pre>
         assert_eq!((nav, live_loop_log(&e)), ("Get https://example.com/go?q= - -".to_string(), String::new()));
     }
 
-    /// (20) KNOWN DEFECT: `SubmitEvent.submitter` on a click (the listener cancels). Browser: "by:b" (one event). Today:
-    /// "by:b,by:null". Cause: the click's activation (handlers/aether/src/js/events.rs:932-938, `submit_form_with`) fires the submit with its
-    /// submitter, then the engine's own `submit_form` (lib.rs:1405) fires a SECOND, submitter-less SubmitEvent through
-    /// `fire_submit` (lib.rs:1438-1452). Owed AETHER-FORMS-SUBMIT-EVENT-TWICE.
+    /// (20) `SubmitEvent.submitter` on a click (the listener cancels): ONE event. Chromium: "by:b". Was KNOWN DEFECT
+    /// (AETHER-FORMS-SUBMIT-EVENT-TWICE); fixed by AETHERFORMSSUBMITROAD (SR1278): the engine's second `fire_submit` is gone.
     #[test]
-    fn audit_forms_submitter_clicked_button_known_defect() {
+    fn audit_forms_submitter_clicked_button() {
         let mut e = audit_js_page("", r#"<form id="f" action="/go"><button id="a">A</button><button id="b">B</button></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('by:' + (ev.submitter && ev.submitter.id)); })");
         click_id(&mut e, "b");
-        assert_eq!(live_loop_frames(&mut e, "by:b,by:null", 200), "by:b,by:null", "today: two submit events (browser: by:b)");
+        audit_js_probe(&mut e, "L('end')");
+        assert_eq!(live_loop_log(&e), "by:b,end");
     }
 
-    /// (20) KNOWN DEFECT: the submitter on implicit submission (Enter; the listener cancels). Browser: "by:a" (one event). Today:
-    /// "by:a,by:null". Cause: the click's activation (handlers/aether/src/js/events.rs:932-938, `submit_form_with`) fires the submit with its
-    /// submitter, then the engine's own `submit_form` (lib.rs:1405) fires a SECOND, submitter-less SubmitEvent through
-    /// `fire_submit` (lib.rs:1438-1452). Owed AETHER-FORMS-SUBMIT-EVENT-TWICE.
+    /// (20) The submitter on implicit submission (Enter; the listener cancels): ONE event. Chromium: "by:a". Was KNOWN DEFECT
+    /// (AETHER-FORMS-SUBMIT-EVENT-TWICE); fixed by AETHERFORMSSUBMITROAD (SR1278).
     #[test]
-    fn audit_forms_submitter_implicit_default_button_known_defect() {
+    fn audit_forms_submitter_implicit_default_button() {
         let mut e = audit_js_page("", r#"<form id="f" action="/go"><input id="q" name="q"><button id="a">A</button><button id="b">B</button></form>"#, "document.getElementById('f').addEventListener('submit', function (ev) { ev.preventDefault(); L('by:' + (ev.submitter && ev.submitter.id)); })");
         click_id(&mut e, "q");
         key(&mut e, "Enter");
-        assert_eq!(live_loop_frames(&mut e, "by:a,by:null", 200), "by:a,by:null", "today: two submit events (browser: by:a)");
+        audit_js_probe(&mut e, "L('end')");
+        assert_eq!(live_loop_log(&e), "by:a,end");
     }
 
     /// (19) `requestSubmit(button)` submits that button's name=value (staged at a frame: polled). Chromium: `/go?q=1&act=b`.
@@ -27186,23 +27184,22 @@ hello!</pre>
     /// (26) KNOWN DEFECT: a required empty field and a click on submit. Browser: no navigation. Today: `/go?a=` is staged.
     /// Cause: the click's activation runs validation and fires `invalid` (js/controls.rs:2466-2476 `submit_events`) but a trusted
     /// click does not navigate from there (js/events.rs:936, `navigate = !trusted`); the engine's `submit_form`
-    /// (lib.rs:1405-1431) then builds and stages the navigation without checking validity. Owed AETHER-FORMS-USER-SUBMIT-VALIDATION.
+    /// (26) A required empty field and a click on submit: no navigation. Chromium: none. Was KNOWN DEFECT
+    /// (AETHER-FORMS-USER-SUBMIT-VALIDATION); fixed by AETHERFORMSSUBMITROAD (SR1278): the user road validates (`submit_form_with`).
     #[test]
-    fn audit_forms_required_blocks_submit_known_defect() {
+    fn audit_forms_required_blocks_submit() {
         let mut e = audit_js_page("", r#"<form action="/go"><input id="a" name="a" required><button id="s">Go</button></form>"#, "");
         click_id(&mut e, "s");
-        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a= - -", "today: submitted (browser: none)");
+        assert_eq!(audit_forms_nav(&mut e), "none");
     }
 
-    /// (26) KNOWN DEFECT: a blocked submission focuses the first invalid field. Browser: activeElement "a" (and the
-    /// validation bubble). Today: "s" (the clicked submit button keeps focus). Cause: `submit_events` (handlers/aether/src/js/controls.rs:2466-2476) fires
-    /// `invalid` but has no focus step (HTML interactive validation: focus the first unhandled invalid control). Owed
-    /// AETHER-FORMS-INVALID-FOCUS.
+    /// (26) A blocked submission focuses the first invalid field. Chromium: activeElement "a" (and the validation bubble, owed
+    /// AETHER-FORMS-VALIDATION-BUBBLE). Was KNOWN DEFECT (AETHER-FORMS-INVALID-FOCUS); fixed by AETHERFORMSSUBMITROAD (SR1278).
     #[test]
-    fn audit_forms_required_focuses_first_invalid_known_defect() {
+    fn audit_forms_required_focuses_first_invalid() {
         let mut e = audit_js_page("", r#"<form action="/go"><input id="x" name="x" value="ok"><input id="a" name="a" required><input id="b" name="b" required><button id="s">Go</button></form>"#, "");
         click_id(&mut e, "s");
-        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "s", "today: the submit button (browser: a)");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "a");
     }
 
     /// (26) The blocked click submission fires `invalid` on each invalid field. Chromium: "inv:a,inv:b".
@@ -27223,12 +27220,13 @@ hello!</pre>
     /// (26) KNOWN DEFECT: a custom validity error and a click on submit. Browser: no navigation. Today: `/go?q=x` is staged.
     /// Cause: the click's activation runs validation and fires `invalid` (js/controls.rs:2466-2476 `submit_events`) but a trusted
     /// click does not navigate from there (js/events.rs:936, `navigate = !trusted`); the engine's `submit_form`
-    /// (lib.rs:1405-1431) then builds and stages the navigation without checking validity. Owed AETHER-FORMS-USER-SUBMIT-VALIDATION.
+    /// (26) A custom validity error and a click on submit: no navigation. Chromium: none. Was KNOWN DEFECT
+    /// (AETHER-FORMS-USER-SUBMIT-VALIDATION); fixed by AETHERFORMSSUBMITROAD (SR1278).
     #[test]
-    fn audit_forms_custom_validity_blocks_submit_known_defect() {
+    fn audit_forms_custom_validity_blocks_submit() {
         let mut e = audit_js_page("", r#"<form action="/go"><input id="i" name="q" value="x"><button id="s">Go</button></form>"#, "document.getElementById('i').setCustomValidity('nope')");
         click_id(&mut e, "s");
-        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x - -", "today: submitted (browser: none)");
+        assert_eq!(audit_forms_nav(&mut e), "none");
     }
 
     /// (26) `reportValidity()` answers false and fires `invalid`. Chromium: "inv,false".
@@ -27545,15 +27543,13 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "attr:true,sync,toggle:open", 250), "attr:true,sync,toggle:open");
     }
 
-    /// (42) KNOWN DEFECT: a `method=dialog` form's submit button. Browser: the dialog closes with returnValue "ok" ("false,ok"),
-    /// no navigation. Today: "true," (still open, no returnValue), no navigation. Cause: nothing closes the dialog: the
-    /// engine's builder returns None for method dialog (handlers/aether/src/forms/mod.rs:481-483) and the script road's
-    /// `navigate` (js/forms.rs:330) has no dialog arm (not traced further). Owed AETHER-FORMS-METHOD-DIALOG.
+    /// (42) A `method=dialog` form's submit button: the dialog closes with returnValue "ok", no navigation. Chromium:
+    /// "false,ok". Was KNOWN DEFECT (AETHER-FORMS-METHOD-DIALOG); fixed by AETHERFORMSSUBMITROAD (SR1278): `js::forms::dialog_submit`.
     #[test]
-    fn audit_forms_dialog_method_closes_known_defect() {
+    fn audit_forms_dialog_method_closes() {
         let mut e = audit_js_page("", r#"<dialog id="d" open><form method="dialog"><button id="b" value="ok">OK</button></form></dialog>"#, "");
         click_id(&mut e, "b");
-        assert_eq!((audit_js_probe(&mut e, "document.getElementById('d').open + ',' + document.getElementById('d').returnValue"), audit_forms_nav(&mut e)), ("true,".to_string(), "none".to_string()), "today: still open (browser: false,ok)");
+        assert_eq!((audit_js_probe(&mut e, "document.getElementById('d').open + ',' + document.getElementById('d').returnValue"), audit_forms_nav(&mut e)), ("false,ok".to_string(), "none".to_string()));
     }
 
     // -- focus order --
@@ -36972,6 +36968,202 @@ hello!</pre>
         assert_eq!(imgalt_px(&e, 225, 70), LGB_BLUE, "the fourth line in column two");
         let e = page("");
         assert_eq!(imgalt_px(&e, 25, 70), LGB_BLUE, "control: the first line stays in column one");
+    }
+
+    // ---- AETHERFORMSSUBMITROAD (LEDGER SR1278): ONE submission road for user and script; a disabled control gets no click (named tail block) ----
+
+    /// AETHERFORMSSUBMITROAD (SR1278): a page whose form `#f` logs `inv:<id>` per `invalid` and `by:<submitter id|null>` per
+    /// `submit` (`extra` is more setup script).
+    fn forms_submit_road_page(body: &str, extra: &str) -> crate::AetherEngine {
+        audit_js_page("", body, &format!("var xf = document.getElementById('f'); xf.addEventListener('submit', function (ev) {{ L('by:' + (ev.submitter ? ev.submitter.id : null)); }}); Array.prototype.forEach.call(xf.elements, function (c) {{ c.addEventListener('invalid', function () {{ L('inv:' + c.id); }}); }}); {extra}"))
+    }
+
+    /// AETHERFORMSSUBMITROAD (SR1278): the log after a synchronous `end` marker (so "nothing fired" reads `end`).
+    fn forms_submit_road_log(e: &mut crate::AetherEngine) -> String {
+        audit_js_probe(e, "L('end')");
+        live_loop_log(e)
+    }
+
+    /// AETHERFORMSSUBMITROAD (SR1278): the staged navigation, polled over frames (a script-started GET is staged at a frame).
+    fn forms_submit_road_poll_nav(e: &mut crate::AetherEngine) -> String {
+        let mut nav = audit_forms_nav(e);
+        for _ in 0..250 {
+            if nav != "none" {
+                break;
+            }
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(4));
+            nav = audit_forms_nav(e);
+        }
+        nav
+    }
+
+    const FORMS_SUBMIT_ROAD_REQUIRED: &str = r#"<form id="f" action="/go"><input id="a" name="a" required><button id="s">Go</button></form>"#;
+
+    /// A click on submit with an empty required field: no navigation, `invalid` once at it, focus on it, no `submit`. Chromium alike.
+    #[test]
+    fn forms_submit_road_required_click_blocked() {
+        let mut e = forms_submit_road_page(FORMS_SUBMIT_ROAD_REQUIRED, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "a");
+        assert_eq!(forms_submit_road_log(&mut e), "inv:a,end");
+    }
+
+    /// Filled, then clicked: ONE `submit` naming the button, the navigation staged.
+    #[test]
+    fn forms_submit_road_filled_click_submits_once() {
+        let mut e = forms_submit_road_page(FORMS_SUBMIT_ROAD_REQUIRED, "");
+        audit_forms_type(&mut e, "a", "x");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a=x - -");
+        assert_eq!(forms_submit_road_log(&mut e), "by:s,end");
+    }
+
+    /// Enter in a form's single field with no submit button: ONE `submit`, submitter null, the navigation staged.
+    #[test]
+    fn forms_submit_road_enter_single_field() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input id="q" name="q"></form>"#, "");
+        audit_forms_type(&mut e, "q", "x");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=x - -");
+        assert_eq!(forms_submit_road_log(&mut e), "by:null,end");
+    }
+
+    /// Enter in an empty required single field: validation applies (no `submit`, no navigation).
+    #[test]
+    fn forms_submit_road_enter_validates() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input id="q" name="q" required></form>"#, "");
+        click_id(&mut e, "q");
+        key(&mut e, "Enter");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+        assert_eq!(forms_submit_road_log(&mut e), "inv:q,end");
+    }
+
+    /// `novalidate` on the form and `formnovalidate` on the button each skip validation.
+    #[test]
+    fn forms_submit_road_novalidate_and_formnovalidate() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go" novalidate><input id="a" name="a" required><button id="s">Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a= - -");
+        assert_eq!(forms_submit_road_log(&mut e), "by:s,end");
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input id="a" name="a" required><button id="s" formnovalidate>Go</button></form>"#, "");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a= - -");
+        assert_eq!(forms_submit_road_log(&mut e), "by:s,end");
+    }
+
+    /// `setCustomValidity('x')` blocks a click submission; clearing it unblocks.
+    #[test]
+    fn forms_submit_road_custom_validity_blocks_then_clears() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input id="i" name="q" value="v"><button id="s">Go</button></form>"#, "document.getElementById('i').setCustomValidity('x')");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+        audit_js_probe(&mut e, "document.getElementById('i').setCustomValidity('')");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?q=v - -");
+        assert_eq!(forms_submit_road_log(&mut e), "inv:i,by:s,end");
+    }
+
+    /// preventDefault on `submit`: no navigation, and still ONE event.
+    #[test]
+    fn forms_submit_road_prevent_default_one_event() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input id="a" name="a" value="1"><button id="s">Go</button></form>"#, "xf.addEventListener('submit', function (ev) { ev.preventDefault(); })");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+        assert_eq!(forms_submit_road_log(&mut e), "by:s,end");
+    }
+
+    /// A `submit` handler calling `form.requestSubmit()` does not recurse: ONE event, ONE navigation.
+    #[test]
+    fn forms_submit_road_request_submit_in_handler_no_recursion() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input id="a" name="a" value="1"><button id="s">Go</button></form>"#, "xf.addEventListener('submit', function () { xf.requestSubmit(); })");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "Get https://example.com/go?a=1 - -");
+        assert_eq!(forms_submit_road_log(&mut e), "by:s,end");
+    }
+
+    /// `form.submit()` fires no event and does not validate (pinned passing: unmoved).
+    #[test]
+    fn forms_submit_road_form_submit_no_event_no_validation() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input id="a" name="a" required></form>"#, "");
+        audit_js_probe(&mut e, "document.getElementById('f').submit()");
+        assert_eq!(forms_submit_road_poll_nav(&mut e), "Get https://example.com/go?a= - -");
+        assert_eq!(forms_submit_road_log(&mut e), "end");
+    }
+
+    /// `method=dialog`: validation still applies; once valid the dialog closes with returnValue "ok", fires `close`, no navigation.
+    #[test]
+    fn forms_submit_road_method_dialog_closes() {
+        let mut e = forms_submit_road_page(r#"<dialog id="d" open><form id="f" method="dialog"><input id="r" name="r" required><button id="b" value="ok">OK</button></form></dialog>"#, "document.getElementById('d').addEventListener('close', function () { L('close'); })");
+        click_id(&mut e, "b");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('d').open"), "true", "blocked by validation");
+        audit_js_probe(&mut e, "document.getElementById('r').value = 'x'");
+        click_id(&mut e, "b");
+        assert_eq!(audit_js_probe(&mut e, "document.getElementById('d').open + ',' + document.getElementById('d').returnValue"), "false,ok");
+        assert_eq!(live_loop_frames(&mut e, "inv:r,by:b,close", 200), "inv:r,by:b,close");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+    }
+
+    /// A disabled submit button: no `click`, no submission, focus does not move; mousedown / mouseup still arrive (current
+    /// Chromium: only click is withheld; the seat's MEASURE choice).
+    #[test]
+    fn forms_submit_road_disabled_button_no_click() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input id="q" name="q" value="1"><button id="b" disabled>Go</button></form>"#, "var xb = document.getElementById('b'); ['mousedown', 'mouseup', 'click'].forEach(function (t) { xb.addEventListener(t, function () { L(t); }); })");
+        click_id(&mut e, "b");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement === document.body"), "true");
+        assert_eq!(forms_submit_road_log(&mut e), "mousedown,mouseup,end");
+    }
+
+    /// A click on a span inside a disabled button: no `click` at the span, the button or the document (Chromium).
+    #[test]
+    fn forms_submit_road_span_in_disabled_button_no_click() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><button id="b" disabled><span id="sp">Go</span></button></form>"#, "document.addEventListener('click', function (ev) { L('click:' + ev.target.id); })");
+        click_id(&mut e, "sp");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+        assert_eq!(forms_submit_road_log(&mut e), "end");
+    }
+
+    /// Script `click()` on a disabled button, and on a button inside a disabled fieldset: nothing.
+    #[test]
+    fn forms_submit_road_script_click_disabled_none() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><button id="b" disabled>Go</button><fieldset disabled><button id="c">Go</button></fieldset></form>"#, "document.addEventListener('click', function (ev) { L('click:' + ev.target.id); })");
+        audit_js_probe(&mut e, "document.getElementById('b').click()");
+        audit_js_probe(&mut e, "document.getElementById('c').click()");
+        assert_eq!(forms_submit_road_poll_nav(&mut e), "none");
+        assert_eq!(forms_submit_road_log(&mut e), "end");
+    }
+
+    /// Every `invalid` canceled: the submission is still blocked and no control is focused (the clicked button keeps focus).
+    #[test]
+    fn forms_submit_road_all_invalid_canceled_no_focus() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input id="a" name="a" required><input id="b" name="b" required><button id="s">Go</button></form>"#, "Array.prototype.forEach.call(xf.elements, function (c) { c.addEventListener('invalid', function (ev) { ev.preventDefault(); }); })");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+        assert_eq!(audit_js_probe(&mut e, "document.activeElement.id"), "s");
+        assert_eq!(forms_submit_road_log(&mut e), "inv:a,inv:b,end");
+    }
+
+    /// A `submit` handler that removes the form: no crash, no second event, no navigation (the form cannot navigate).
+    #[test]
+    fn forms_submit_road_handler_removes_form() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input id="a" name="a" value="1"><button id="s">Go</button></form>"#, "xf.addEventListener('submit', function () { xf.remove(); })");
+        click_id(&mut e, "s");
+        assert_eq!(audit_forms_nav(&mut e), "none");
+        assert_eq!(forms_submit_road_log(&mut e), "by:s,end");
+    }
+
+    /// Enter and Space on a focused submit button and a click on its label: ONE `submit` each, all naming the button.
+    #[test]
+    fn forms_submit_road_keys_and_label_one_event_each() {
+        let mut e = forms_submit_road_page(r#"<form id="f" action="/go"><input type="hidden" name="q" value="1"><button id="b">Go</button></form><label id="l" for="b">Label</label>"#, "xf.addEventListener('submit', function (ev) { ev.preventDefault(); })");
+        key(&mut e, "Tab");
+        key(&mut e, "Enter");
+        key(&mut e, "Space");
+        click_id(&mut e, "l");
+        assert_eq!(forms_submit_road_log(&mut e), "by:b,by:b,by:b,end");
     }
 }
 

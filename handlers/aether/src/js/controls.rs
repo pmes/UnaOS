@@ -1851,11 +1851,7 @@ fn set_custom_validity(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 /// "check validity": fires a cancelable `invalid` at an invalid candidate.
 pub fn check_one(vm: &mut Vm, el: usize) -> bool {
-    if barred(el) || flags(vm, el).valid() {
-        return true;
-    }
-    super::events::fire_simple_cancelable(vm, super::TargetKey::Node(el), "invalid");
-    false
+    check_one_handled(vm, el).0 // AETHERFORMSSUBMITROAD (SR1278): the body is `check_one_handled` (tail block), which also says whether `invalid` was canceled
 }
 
 fn check_validity(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -2441,11 +2437,12 @@ pub fn submit_form(vm: &mut Vm, el: usize, submitter: Option<usize>) {
 /// "submit" a form from a submitter (§4.10.21.3): nothing for a form that cannot navigate
 /// (disconnected); the "firing submission events" flag around interactive validation and the `submit`
 /// event; then, when `navigate` and the event was not canceled, the entry list and the staged
-/// navigation (`js::forms::navigate`). A user's trusted click passes `navigate: false` — the shell
-/// builds that navigation itself (`AetherEngine::submit_form`).
-pub fn submit_form_with(vm: &mut Vm, el: usize, submitter: Option<usize>, navigate: bool) {
+/// navigation (`js::forms::navigate`). A user's submission passes `navigate: false` — the engine
+/// builds that navigation itself (`AetherEngine::submit_form`). Returns whether the submission continues
+/// (AETHERFORMSSUBMITROAD SR1278: the ONE road for user and script alike).
+pub fn submit_form_with(vm: &mut Vm, el: usize, submitter: Option<usize>, navigate: bool) -> bool {
     if !dom::is_connected(el) || SUBMITTING.with(|f| f.borrow().contains(&el)) {
-        return;
+        return false;
     }
     SUBMITTING.with(|f| f.borrow_mut().insert(el));
     let go = submit_events(vm, el, submitter);
@@ -2453,21 +2450,15 @@ pub fn submit_form_with(vm: &mut Vm, el: usize, submitter: Option<usize>, naviga
     if go && navigate {
         super::forms::navigate(vm, el, submitter);
     }
+    go
 }
 
 /// Validation (unless `novalidate` / `formnovalidate`) and the cancelable `submit` SubmitEvent; true
 /// when the submission continues.
 fn submit_events(vm: &mut Vm, el: usize, submitter: Option<usize>) -> bool {
     let novalidate = submitter.is_some_and(|s| attr_value(s, "formnovalidate").is_some());
-    if !novalidate && attr_value(el, "novalidate").is_none() {
-        let els = with_doc(|d| form_elements_in(d, el));
-        let mut ok = true;
-        for e in els {
-            ok &= check_one(vm, e);
-        }
-        if !ok {
-            return false;
-        }
+    if !novalidate && attr_value(el, "novalidate").is_none() && !interactive_validation(vm, el) {
+        return false; // AETHERFORMSSUBMITROAD (SR1278): interactive validation focuses the first unhandled invalid control (tail block)
     }
     fire_form_event(vm, el, "submit", submitter)
 }
@@ -2661,6 +2652,39 @@ fn set_files(vm: &mut Vm, el: usize, files: Vec<Value>) {
 
 // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the file roots and the control maps follow the engine running script (named tail block) ----
 pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FILES, &mut r.files); super::swap_ref(&FILE_NAMES, &mut r.file_names); super::swap_ref(&SELECTION, &mut r.selection); super::swap_ref(&CUSTOM, &mut r.custom); super::swap_ref(&INDETERMINATE, &mut r.indeterminate); }
+
+// ---- AETHERFORMSSUBMITROAD (LEDGER SR1278): interactive validation of a submission focuses the first unhandled invalid control (named tail block) ----
+
+/// AETHERFORMSSUBMITROAD (SR1278): "check validity" of one candidate: (valid, handled), handled when the cancelable
+/// `invalid` it fired was canceled (an invalid control's listener handled the report). `check_one` is its first half.
+fn check_one_handled(vm: &mut Vm, el: usize) -> (bool, bool) {
+    if barred(el) || flags(vm, el).valid() {
+        return (true, false);
+    }
+    let not_canceled = super::events::fire_simple_cancelable(vm, super::TargetKey::Node(el), "invalid");
+    (false, !not_canceled)
+}
+
+/// AETHERFORMSSUBMITROAD (SR1278): HTML §4.10.20.2 "interactively validate the constraints" of `form`: `invalid` at each
+/// invalid control in tree order; when any is invalid, the first whose `invalid` was not canceled is focused through the
+/// ONE focus road (`html::focus_update`, guarded as `focus()` is: connected, not inert) and the submission aborts. The
+/// engine has no validation bubble (owed AETHER-FORMS-VALIDATION-BUBBLE): the report is that focus and the events.
+fn interactive_validation(vm: &mut Vm, form: usize) -> bool {
+    let els = with_doc(|d| form_elements_in(d, form));
+    let mut ok = true;
+    let mut first = None;
+    for e in els {
+        let (valid, handled) = check_one_handled(vm, e);
+        if !valid && !handled && first.is_none() {
+            first = Some(e);
+        }
+        ok &= valid;
+    }
+    if let Some(f) = first.filter(|f| dom::is_connected(*f) && !super::toplayer::is_inert(*f)) {
+        super::html::focus_update(vm, Some(f));
+    }
+    ok
+}
 
 // ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): the validity pseudo-classes read the ONE validity computation (named tail block) ----
 

@@ -934,7 +934,7 @@ fn activation_behavior(vm: &mut Vm, a: usize, target: usize, trusted: bool, lega
                     // HTML form submission step 1: a form that is not connected cannot navigate (AETHEREVENTS);
                     // a script-started submission continues to the entry list (AETHERFORMS: `!trusted`).
                     if let Some(f) = super::controls::form_owner(a).filter(|f| dom::is_connected(*f)) {
-                        super::controls::submit_form_with(vm, f, Some(a), !trusted);
+                        if !trusted { super::controls::submit_form_with(vm, f, Some(a), true); } // AETHERFORMSSUBMITROAD (SR1278): a trusted click's submission is the engine's `submit_form` (the ONE road, after its focus move)
                     }
                 }
             }
@@ -962,7 +962,7 @@ fn activation_behavior(vm: &mut Vm, a: usize, target: usize, trusted: bool, lega
                     "reset" => super::controls::reset_form(vm, f),
                     "button" => {}
                     _ if !dom::is_connected(f) => {}
-                    _ => super::controls::submit_form_with(vm, f, Some(a), !trusted),
+                    _ => if !trusted { super::controls::submit_form_with(vm, f, Some(a), true); }, // AETHERFORMSSUBMITROAD (SR1278): a trusted click's submission is the engine's `submit_form`
                 }
             }
             // AETHERAPIS (SR145): HTML §6.12.3 the popover target attribute activation behavior (`popovertarget`).

@@ -619,7 +619,7 @@ fn inner_text_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn click_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_html(vm, ctx)?;
     let disabled = with_doc(|d| {
-        d.element(NodeId(el)).is_some_and(|e| matches!(e.local.as_str(), "button" | "input" | "select" | "textarea") && e.attr("disabled").is_some())
+        d.element(NodeId(el)).is_some_and(|e| matches!(e.local.as_str(), "button" | "input" | "select" | "textarea" | "option" | "optgroup")) && super::controls::disabled(el) // AETHERFORMSSUBMITROAD (SR1278): `controls::disabled` (fieldset-disabled, a disabled option): script click() does nothing
     });
     if !disabled {
         super::events::synthetic_click(vm, el);
