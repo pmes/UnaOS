@@ -29001,3 +29001,24 @@ fn striabinsortpersist_row_round_trips() {
     }
     println!("striabinsortpersist: 4 orders x 2 directions round-trip");
 }
+
+// ---- STRIAGAPSKEEPBUTTON (LEDGER SR9857): `close-gaps keep` is a VERBS word, the Close Keep button's (named tail block) ----
+
+/// `close-gaps keep` sits before `help` in VERBS (`help` stays last). On the synth fixture with a to-black at 20 and a
+/// from-black at 25 on V1 (V1 selected), the button's Input keeps the faded 20..25 gap open (an equal value: no commit)
+/// and names it on the face note, as the typed word does (SR9028).
+#[test]
+fn striagapskeepbutton_word_before_help() {
+    let help = VERBS.iter().position(|v| *v == "help").unwrap();
+    assert!(VERBS.iter().position(|v| *v == "close-gaps keep").is_some_and(|i| i < help) && VERBS.last() == Some(&"help"), "close-gaps keep before help, help last");
+    let (tl, src) = synth_fixture();
+    let tl = tl.add_transition_to_black(0, 20, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let tl = tl.add_transition_from_black(0, 25, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let mut face = nlefaceexport_face(tl.clone(), src);
+    face.state.select(0, 1).unwrap();
+    assert!(face.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: "close-gaps keep".into() }));
+    assert!(face.last_error.is_none(), "{:?}", face.last_error);
+    assert_eq!(face.note.as_deref(), Some("close-gaps keep: closed 0 gaps, kept 1"));
+    assert_eq!((face.state.timeline.clone(), face.state.undo_depth()), (tl.close_gaps_keep(0).unwrap(), 0));
+    println!("striagapskeepbutton: Close Keep -> close-gaps keep: closed 0 gaps, kept 1");
+}

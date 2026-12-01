@@ -701,6 +701,7 @@ fn transport() -> TetraNode {
         button("select-video", "Select Video"), // STRIASELECTKIND (SR9505): every clip on the video tracks
         button("select-audio", "Select Audio"), // STRIASELECTKIND (SR9505): every clip on the audio tracks
         button("pitch", "Pitch"), // STRIASPEEDPITCHPRESERVE (SR9921): the selected clip keeps its pitch at its speed / back to tape pitch (THE `pitch` verb)
+        button("close-gaps keep", "Close Keep"), // STRIAGAPSKEEPBUTTON (SR9857): closes the selected clip's track's gaps but a faded gap stays open (THE `close-gaps keep` word, one undo step)
         TetraNode::TextField { id: nle_face::HELP_FIELD.into(), placeholder: "find a key".into(), action: quartzite::tetra::TextAction::ConsoleInput, secret: false }, button("headers", "Hdr"), button("label", "Label"), button("loop", "Loop"), button("heal", "Heal"), button("through", "Through"), button("goto-sel", "Go Sel"), button("through-marks", "Thru Marks"), button("goto-edit", "Go Edit"), button("goto-redo", "Go Redo"), button("track-clear", "Clear Track"), button("goto-saved", "Go Saved"), button("changed", "Changed ?"), button("track-clear-after", "Clear After"), button("track-clear-before", "Clear Before"), button("track-clear-marks", "Clear Marks Span"), button("track-cut-marks", "Cut Marks Span"), button("help", "?"), // STRIAUNDOHISTORY (SR876): the undo history on the message line; NLE5DKEYSHELPBUTTON (SR765): the keys help overlay on / off (THE `help` verb, like `?`); STRIAAUDIOCROSSFADE (SR860): Xfade puts / takes the selected audio clip's head crossfade; STRIAXFADECURVEBUTTON (SR925): Curve swaps its curve linear / equal; STRIAHELPMORE (SR977): the help query field before it; STRIATRACKSTHREE (SR9038): the track header column on / off; STRIACLIPLABEL (SR9203): the selection's colour label stepped (THE `label` verb); STRIAPLAYLOOP (SR9253): the play loop on / off (THE `loop` verb); STRIACLIPHEAL (SR9261): the selected through edits healed (THE `heal` verb); STRIACLIPHEALMORE (SR9281): every clip on a through edit selected (THE `through` verb); STRIAGOTOSELECTION (SR9288): the playhead to the selection (THE `goto-sel` verb); STRIATHROUGHMARK (SR9299): the through edits' dashed ticks shown / hidden (THE `through-marks` verb); STRIAGOTOEDIT (SR9305): the playhead to where the last edit changed the timeline (THE `goto-edit` verb); STRIAGOTOREDO (SR9326): the playhead to where the next redo changes the timeline (THE `goto-redo` verb); STRIATRACKCLEAR (SR9321): the selected clip's track emptied (THE `track-clear` verb); STRIAGOTOSAVED (SR9344): the playhead to where the timeline differs from the saved one (THE `goto-saved` verb); STRIACHANGEDNOTE (SR9360): a note of how the timeline differs from the saved one (THE `changed` verb); STRIATRACKCLEARSIDE (SR9359): the selected clip's track cleared after / before the playhead (THE `track-clear-after` / `track-clear-before` verbs); STRIATRACKCLEARMARKS (SR9380): the selected clip's track cleared between the export marks (THE `track-clear-marks` verb); STRIATRACKCUTMARKS (SR9407): the selected clip's track cut between the export marks, the span closed (THE `track-cut-marks` verb)
     ])
 }
@@ -8625,4 +8626,29 @@ mod striagaptrackslink_tests {
 fn window_binsort(face: Face) -> Face {
     use quartzite::widgets::chrome_rows::{store_str, stored_str};
     face.with_binsort(stored_str(nle_face::BINSORT_NS, nle_face::BINSORT_KEY).as_deref(), |row: &str| store_str(nle_face::BINSORT_NS, nle_face::BINSORT_KEY, row.to_string()))
+}
+
+// ---- STRIAGAPSKEEPBUTTON (LEDGER SR9857): the Close Keep button (named tail block) ----
+#[cfg(test)]
+mod striagapskeepbutton_tests {
+    use super::*;
+
+    /// The Close Keep button fires the VERBS word `close-gaps keep` and sits before the help button (anchored on its own
+    /// position, so a later word before help does not flip it); `--do "close-gaps keep"` on V1 (no fades) is the plain
+    /// close, the timeline_core op by hand, and leaves no error.
+    #[test]
+    fn striagapskeepbutton_close_keep_button() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let pairs: Vec<(String, String)> = row.iter().filter_map(|b| if let TetraNode::Button { id, action: SMessage::Input { text, .. }, .. } = b { Some((id.clone(), text.clone())) } else { None }).collect();
+        let i = pairs.iter().position(|(id, _)| id == "close-gaps keep").expect("close-gaps keep button");
+        assert_eq!(pairs[i].1, "close-gaps keep");
+        assert!(pairs.iter().position(|(id, _)| id == "help").is_some_and(|h| i < h));
+        assert!(nle_face::VERBS.contains(&"close-gaps keep"));
+        let (tl, src) = nle_face::synth_fixture();
+        let tl0 = tl.clone();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(drive(&mut face, "at:12:0,close-gaps keep").is_empty());
+        assert_eq!(face.state.timeline, tl0.close_gaps_keep(0).unwrap());
+        println!("striagapskeepbutton witness: Close Keep -> {:?}", face.state.timeline.tracks[0].clips);
+    }
 }
