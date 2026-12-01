@@ -29013,3 +29013,27 @@ fn striatitlestylehover_info_names_title_style() {
     assert_eq!((face.state.undo_depth(), face.dirty()), (undo, dirty));
     println!("striatitlestylehover: info on T1 -> info: T1: title style: 10 centre FFFFFF");
 }
+
+// ---- STRIATRACKINFOHOVERBTN (LEDGER SR9950): the Track ? button's `track-info button` reads no pointer (named tail block) ----
+
+/// With nothing selected and the pointer on an A1 clip, `track-info button` notes what the bare word notes with no pointer
+/// (V1, the highest video track); the bare word still hovers A1; a selection on A1 gives A1. A view word. Written, not run.
+#[test]
+fn striatrackinfohoverbtn_button_reads_no_pointer() {
+    let (tl, src) = synth_fixture();
+    let mut face = nlefaceexport_face(tl, src);
+    let n0 = striatrackinfo_note(&mut face).expect("a note with no pointer");
+    assert!(n0.starts_with("track-info: V1,"), "{n0}");
+    let (x, y) = face.layout().point(1, 5);
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y, 0));
+    assert!(face.verb(stria::nle_face::TRACK_INFO_BUTTON));
+    assert_eq!(face.last_error, None);
+    assert_eq!(face.note.as_deref(), Some(n0.as_str()), "the button reads no pointer");
+    assert_eq!((face.state.undo_depth(), face.dirty(), face.state.selection), (0, false, None), "a view word");
+    let hover = striatrackinfo_note(&mut face).expect("a hover note");
+    assert!(hover.starts_with("track-info (hover): A1,"), "{hover}");
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb(stria::nle_face::TRACK_INFO_BUTTON));
+    assert!(face.note.as_deref().is_some_and(|n| n.starts_with("track-info: A1,")), "{:?}", face.note);
+    println!("striatrackinfohoverbtn: the button notes {n0:?} with the pointer on A1; the bare word {hover:?}");
+}

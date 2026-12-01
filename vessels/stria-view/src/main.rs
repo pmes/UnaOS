@@ -657,7 +657,7 @@ fn transport() -> TetraNode {
         button("marker-selection", "Mark Selected"), // STRIAMARKERSELECTION (SR9418): a marker at every unmarked selected clip start (THE `marker-selection` verb)
         button("fill-gaps", "Fill Gaps"), // STRIAFILLGAPSALL (SR9420): every gap on the selection's track filled, one undo step (THE `fill-gaps` verb)
         button("clip-info", "Clip ?"), // STRIACLIPINFO (SR9422): notes the primary selected clip (reel, track, place, length, source range)
-        button("track-info", "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note
+        button(nle_face::TRACK_INFO_BUTTON, "Track ?"), // STRIATRACKINFO (SR9423): the selection's track (or the highest video track) on the note; STRIATRACKINFOHOVERBTN (SR9950): the press reads no pointer (`track-info button`)
         button("marks-info", "Marks ?"), // STRIAMARKSINFO (SR9425): the export marks described on the note (THE `marks-info` verb)
         button("undo-info", "Undo ?"), // STRIAUNDOINFO (SR9434): the history note, both depths and where the save sits (THE `undo-info` verb)
         button("transition-info", "Transition ?"), // STRIATRANSITIONINFO (SR9439): the selected transition's note (THE `transition-info` word)
@@ -8623,5 +8623,31 @@ mod striasourceselectbin_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut plain = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut plain, "binselect:0"), vec!["bad token binselect:0".to_string()]);
+    }
+}
+// ---- STRIATRACKINFOHOVERBTN (LEDGER SR9950): the Track ? button fires `track-info button`, which reads no pointer (named tail block) ----
+#[cfg(test)]
+mod striatrackinfohoverbtn_tests {
+    use super::*;
+
+    /// The `Track ?` button sits before `help` and fires `nle_face::TRACK_INFO_BUTTON`; with the pointer left on an A1 clip
+    /// and nothing selected, its action notes V1 (the highest video track), not the hovered row. Written, not run.
+    #[test]
+    fn striatrackinfohoverbtn_button_reads_no_pointer() {
+        let TetraNode::HStack(row) = transport() else { panic!("no transport row") };
+        let help = row.iter().position(|b| matches!(b, TetraNode::Button { id, .. } if id == "help")).expect("a help button");
+        let at = row.iter().position(|b| matches!(b, TetraNode::Button { label, .. } if label == "Track ?")).expect("a Track ? button");
+        assert!(at < help, "Track ? before help");
+        let TetraNode::Button { id, action, .. } = &row[at] else { panic!("not a button") };
+        assert_eq!(id, nle_face::TRACK_INFO_BUTTON);
+        let (tl, src) = nle_face::synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let (x, y) = f.layout().point(1, 5);
+        let errors = drive(&mut f, &format!("move:{x}:{y}"));
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(f.on(action));
+        assert_eq!(f.last_error, None);
+        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("track-info: V1,")), "{:?}", f.note);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
     }
 }

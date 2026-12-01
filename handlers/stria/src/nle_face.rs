@@ -17701,7 +17701,7 @@ mod striascrollfollowhit_tests {
 }
 
 // ---- STRIATRACKINFO (LEDGER SR9423): the track-info view word's track note (named tail block) ----
-// `track-info` describes the primary selection's track (nothing selected: the row under the pointer, else the highest video track) on
+// `track-info` describes the primary selection's track (nothing selected: the row under the pointer, else the highest video track; the Track ? button's `track-info button`: no hover) on
 // the face note (SR9394's slot): `track-info: <label>, <n> clip(s), <first start> .. <last end>[, <k> transition(s)]`, or
 // `track-info: <label>, empty` for a track without clips; no track refuses `track-info: no such track` in `last_error`.
 // A view word: read-only calls only, no undo step, the timeline, playhead, selection and marks untouched. Owed
@@ -17710,10 +17710,12 @@ mod striascrollfollowhit_tests {
 impl Face {
     /// STRIATRACKINFO: the `track-info` word, its track (the selection's, the hovered row's, the highest video) on the note; `None` for any other word.
     fn track_info_word(&mut self, v: &str) -> Option<bool> {
+        let button = v == TRACK_INFO_BUTTON; // STRIATRACKINFOHOVERBTN (SR9950): the Track ? button's form reads no pointer (file tail)
+        let v = if button { "track-info" } else { v };
         if v != "track-info" {
             return None;
         }
-        let hover = if self.state.selection.is_none() { self.track_info_hover_row() } else { None }; // STRIATRACKINFOHOVER (SR9467): the row under the pointer (file tail)
+        let hover = if self.state.selection.is_none() && !button { self.track_info_hover_row() } else { None }; // STRIATRACKINFOHOVER (SR9467): the row under the pointer (file tail)
         let tl = &self.state.timeline;
         let t = match self.state.selection {
             Some((t, _)) => Some(t),
@@ -18559,8 +18561,8 @@ fn around_no_tc(v: &str) -> String {
 // ---- STRIATRACKINFOHOVER (LEDGER SR9467): the track row under the pointer (named tail block) ----
 // With nothing selected `track-info` describes the row under the pointer, head `track-info (hover)`: THE layout hit
 // (`Layout::hit` through `Face::layout` at `Face::pointer`, the call `hovered_clip` makes) on a clip or an empty spot of a
-// track. The ruler, off the band, no pointer or a live drag: no row, the parent's fallback. A selection wins. Owed
-// NLE-TRACK-INFO-HOVER-BUTTON (a button press leaves the pointer at its last spot over the canvas).
+// track. The ruler, off the band, no pointer or a live drag: no row, the parent's fallback. A selection wins.
+// NLE-TRACK-INFO-HOVER-BUTTON built by SR9950 (`TRACK_INFO_BUTTON`: the Track ? button's form reads no pointer).
 
 impl Face {
     /// STRIATRACKINFOHOVER: the track row under the pointer (a clip or an empty spot); `None` while a drag is live, with no
@@ -20192,3 +20194,13 @@ impl Face {
 fn bin_select_refusal(n: usize, reel: &str) -> String {
     format!("source-select: bin row {n}: reel '{reel}' does not name this source (the word takes the first source of a name)")
 }
+// ---- STRIATRACKINFOHOVERBTN (LEDGER SR9950): the Track ? button's word reads no pointer (named tail block) ----
+// NLE-TRACK-INFO-HOVER-BUTTON: a button press is `SMessage::Input` with no Surface (bandy's `SMessage::surface` is `None`),
+// and the transport row is a Button, not a Surface, so nothing clears or updates `Face.pointer` when it fires: the bare
+// `track-info` would describe the row the pointer last crossed on its way to the button. The face cannot tell a press from
+// the typed word (both send the same text), so the `Track ?` button fires its own form, [`TRACK_INFO_BUTTON`]:
+// `track_info_word` reads it as `track-info` with no hover (the selection's track, else the highest video track; the note
+// head `track-info`). The bare word (typed, `--do track-info`) keeps SR9467's hover.
+
+/// STRIATRACKINFOHOVERBTN: the `Track ?` button's word, `track-info` that never reads the pointer.
+pub const TRACK_INFO_BUTTON: &str = "track-info button";
