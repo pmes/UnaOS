@@ -28816,3 +28816,54 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+
+// ---- STRIACLIPGAINDRAG (LEDGER SR9982): drag the selected audio clip's gain line (named tail block) ----
+use stria::nle_face::db_words as striaclipgaindrag_db_words;
+use timeline_core::view::gain_cdb_at as striaclipgaindrag_gain_cdb_at;
+
+/// A face on the synth fixture with A1's A[13,23)@0 selected at -6 dB (one undo step, the word's line taken).
+fn striaclipgaindrag_face() -> (Face, Timeline) {
+    let (tl, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.select(1, 0).unwrap();
+    assert!(face.verb("gain -6"));
+    face.last_error = None;
+    face.note = None;
+    let tl6 = face.state.timeline.clone();
+    (face, tl6)
+}
+
+/// M3: a press on the -6 dB clip's painted gain line dragged 5 px up is ONE commit of the moved row's dB, the envelope
+/// still empty, the note `gain <dB>` and no error; nothing commits during the drag; undo restores -6 dB.
+#[test]
+fn striaclipgaindrag_face_drag_sets_gain_one_undo() {
+    let (mut face, tl6) = striaclipgaindrag_face();
+    assert_eq!((face.state.selected().unwrap().gain_cdb, face.state.undo_depth()), (-600, 1));
+    let (x, y) = striagainenvdrag_point(&face, 1, 5);
+    let (top, bottom) = gain_env_rows(&face.layout(), 1);
+    let v = striaclipgaindrag_gain_cdb_at(gain_y(-600, top, bottom) - 5, top, bottom);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::GainEnv));
+    face.on(&bandy::SMessage::BrowserMouseMove(x, y - 5.0, 0));
+    assert_eq!(face.state.undo_depth(), 1, "nothing committed during the drag");
+    face.on(&nle3eslipdrag_btn(false, x, y - 5.0, 0));
+    let c = face.state.selected().unwrap();
+    assert_eq!((c.gain_cdb, c.gain_env.is_empty(), face.state.undo_depth()), (v, true, 2));
+    let want = format!("gain {}", striaclipgaindrag_db_words(v));
+    assert_eq!((face.last_error.as_deref(), face.note.as_deref()), (None, Some(want.as_str())));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl6, "undo restores -6 dB");
+    println!("striaclipgaindrag face: -6 dB line up 5 px -> {want}, one undo");
+}
+
+/// M3: a click on the gain line (no travel) commits nothing and says no gain note.
+#[test]
+fn striaclipgaindrag_face_click_commits_nothing() {
+    let (mut face, tl6) = striaclipgaindrag_face();
+    let (x, y) = striagainenvdrag_point(&face, 1, 5);
+    face.on(&nle3eslipdrag_btn(true, x, y, 0));
+    face.on(&nle3eslipdrag_btn(false, x, y, 0));
+    assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl6, 1));
+    assert!(face.note.as_deref().is_none_or(|n| !n.starts_with("gain")), "no gain note for a click");
+    println!("striaclipgaindrag face: a click on the line commits nothing");
+}
