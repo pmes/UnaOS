@@ -20122,7 +20122,7 @@ impl Face {
 // third word, so there is one hex writer). The person edits the six digits; Return fires the unchanged `title-style` word
 // through `Face::verb`, so the edit is one undo step (an unchanged ink no step; a bad hex the existing style refusal). No title
 // selected: `TITLE_INK_EDIT_REFUSAL` on the message row, the entry line untouched. A view word: no commit, the document not
-// dirtied. No key opens the field. Owed: NLE-TITLE-SIZE-FIELD (the same field for `size=` / `align=`), NLE-TITLE-INK-FIELD-NOTE
+// dirtied. No key opens the field. NLE-TITLE-SIZE-FIELD (the same field for `size=` / `align=`) is BUILT by SR9940 below. Owed: NLE-TITLE-INK-FIELD-NOTE
 // (a typed `title-style` writes no `title style:` note; only the step words do).
 
 /// STRIATITLEINKFIELD (SR9976): the `title-ink-edit` refusal, for nothing selected (`NoClip`) and for a selected clip whose
