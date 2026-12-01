@@ -33291,7 +33291,7 @@ fn striaexportloneaudio_export_marker_lone_audio() {
     assert_eq!(f.wait_exports(), 1);
     let line = f.last_error.take().expect("the result line");
     let dir = root.join("doc-export").join("M2");
-    assert!(nle5dexportmessageduration_unwalled(&line).ends_with(&format!(" h264 + aac:96 -> {}", dir.display())), "{line}");
+    assert!(nle5dexportmessageduration_unwalled(&line).ends_with(&format!(" h264 + aac:96 -> {}, chapters.txt 1 chapter", dir.display())), "{line}"); // a finished export's done line ends with its chapters clause (`CHAPTERS_FILE`)
     assert!(dir.join("movie.mp4").exists() && !root.join("aac:96").exists());
     let _ = std::fs::remove_dir_all(&root);
     println!("striaexportloneaudio: export marker aac:96 -> {line}");
