@@ -749,7 +749,7 @@ fn vmix_rgba(kind: timeline_core::TransitionKind, t: timeline_core::schedule::Fr
 
 /// EDITMAP (LEDGER SR223): a media file as its own timeline.
 impl Sources {
-    /// Open `bytes` as the one source of a new timeline at `fps` (reel `reel`) and lay each stream's whole edit list on
+    /// Open `bytes` as the one source of a new timeline at `fps` (29.97 / 59.94 video: the NTSC base, STRIATCNTSCNEW) (reel `reel`) and lay each stream's whole edit list on
     /// its own track (video V1, audio A1) through `Timeline::lay_edit_list` (source time 0 = the stream's first pts, the
     /// origin [`Media::open`] keeps; no edit list = the whole source). `Ok(None)` when the bytes are no container
     /// demux_core knows (`probe`): the caller reads them as an EDL.
@@ -761,6 +761,7 @@ impl Sources {
         let mut sources = Sources::new(&tl);
         let id = SourceId(0);
         sources.add(id, bytes.to_vec())?;
+        sources.ntsc_adopt(id, &mut tl); // STRIATCNTSCNEW (SR9992): 29.97 / 59.94 video makes the new timeline NTSC (file tail)
         let src = tl.add_source(reel, sources.duration(id).unwrap_or(0));
         let m = sources.get(id)?;
         let mut applied = None;
@@ -2946,5 +2947,23 @@ pub fn preset_doc_resolve(p: &str, doc: Option<&std::path::Path>) -> String {
     match doc {
         Some(doc) if !p.starts_with('/') => format!("{}/{p}", preset_doc_dir(doc)),
         _ => String::from(p),
+    }
+}
+
+// ---- STRIATCNTSCNEW (LEDGER SR9992): a new timeline from NTSC media (named tail block) ----
+// `from_media` builds its timeline at the caller's integer `fps`; a reel whose video runs at 29.97 / 59.94 (the cadence rule
+// `timeline_core::edl::ntsc_media_tb`, SR9030's `ntsc_tb` beside it) gives the new timeline the NTSC base instead, whatever
+// `fps` the caller passed. It runs before the source length and the edit lists are laid, so both are in NTSC ticks.
+
+impl Sources {
+    /// STRIATCNTSCNEW: when source `id`'s video track has an NTSC cadence, set the base of `tl` and of these sources to it
+    /// together (the two copies never disagree); no video stream, another cadence or an unopened id changes nothing.
+    fn ntsc_adopt(&mut self, id: SourceId, tl: &mut Timeline) {
+        let Ok(m) = self.get(id) else { return };
+        let Some((i, _)) = m.stream(Kind::Video) else { return };
+        let Some(t) = m.demux.tracks().get(i) else { return };
+        let Some(tb) = timeline_core::edl::ntsc_media_tb(t.duration_ns, t.sample_count) else { return };
+        self.tb = tb;
+        tl.tb = tb;
     }
 }

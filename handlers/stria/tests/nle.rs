@@ -28882,3 +28882,26 @@ fn striatcentrysrcrate_tc_amounts_through_the_rate() {
     assert!(face.last_error.is_none(), "{:?}", face.last_error);
     println!("striatcentrysrcrate: slip / rtrim timecodes move the typed span on a 2x clip");
 }
+
+// ---- STRIATCNTSCNEW (LEDGER SR9992): a new timeline from NTSC media (named tail block) ----
+
+/// STRIATCNTSCNEW: a 30-frame reel at 1001/30000 s a frame (29.97) opened as its own timeline at fps 25 takes the NTSC base
+/// 30000/1001 (one tick per frame), lays its clip at it and writes as a drop-frame EDL; a 25 fps reel keeps `1/25`.
+#[test]
+fn striatcntscnew_from_media_ntsc() {
+    let mut t = gneiss_pal::dsp::demux::build::test_pattern_track(1, 64, 48, 30, 30, 10);
+    for (i, s) in t.samples.iter_mut().enumerate() {
+        s.dts = i as i64 * 1001;
+        s.pts = i as i64 * 1001;
+        s.duration = 1001;
+    }
+    let file = gneiss_pal::dsp::demux::build::mp4(&[t], &gneiss_pal::dsp::demux::build::Mp4Options::default());
+    let (tl, _) = Sources::from_media("N", &file, 25).unwrap().expect("an MP4 is media");
+    assert_eq!(tl.tb, timeline_core::Timebase { num: 1001, den: 30000 }, "29.97 video overrides the caller's fps");
+    assert_eq!(tl.tracks[0].clips, vec![Clip::new(SourceId(0), 0, 30, 0)], "30 frames are 30 NTSC ticks");
+    let text = edl::write(&tl, "N").expect("an NTSC 30 base writes");
+    assert!(text.contains("FCM: DROP FRAME"), "{text}");
+    let (plain, _) = Sources::from_media("P", &synth_source(0, 50, 25), 25).unwrap().unwrap();
+    assert_eq!(plain.tb, timeline_core::Timebase { num: 1, den: 25 }, "a 25 fps reel keeps 1/25");
+    println!("striatcntscnew: 29.97 reel at fps 25 -> 1001/30000, clip 0..30, FCM: DROP FRAME; 25 fps reel -> 1/25");
+}
