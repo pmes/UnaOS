@@ -18650,11 +18650,11 @@ hello!</pre>
         assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,end:k");
     }
 
-    /// AETHERCSSANIMATIONRESTART (SR1221): `animation-iteration-count: 2` runs two iterations, ends, and stays ended.
+    /// AETHERCSSANIMATIONRESTART (SR1221): `animation-iteration-count: 2` runs two iterations, ends, and stays ended (60 more frames). AETHERAUDITORACLECHECK (SR1285): 300 ms iterations, not 30: the CSS timeline runs on real time (css/anim.rs `now_ms`, not the freezable event-loop clock), and a frame stretched past 30 ms under parallel load skipped the iteration boundary ("start:k,end:k").
     #[test]
     fn css_animation_restart_iteration_count_two() {
-        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 30ms linear 2 }", "<div id=\"t\"></div>");
-        assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,iteration:k,end:k");
+        let mut e = css_animation_restart_engine("#t { height: 10px; animation: k 300ms linear 2 }", "<div id=\"t\"></div>");
+        assert_eq!(live_loop_frames(&mut e, "start:k,iteration:k,end:k", 600), "start:k,iteration:k,end:k"); assert_eq!(live_loop_frames(&mut e, "-", 60), "start:k,iteration:k,end:k");
     }
 
     /// AETHERCSSANIMATIONRESTART (SR1221): `forwards` runs once and stays listed as a finished animation (its end value held).
@@ -27638,13 +27638,13 @@ hello!</pre>
         assert!(!rows.is_empty() && rows.iter().all(|&r| r as f64 > h * 0.3 && (r as f64) < h * 0.7), "browser: through the middle ({rows:?}, h {h})");
     }
 
-    /// (26) `overline`: the red rows are in the top 0.3 of the box.
+    /// (26) KNOWN DEFECT (AETHERAUDITORACLECHECK SR1285, measured in Chromium 158): `overline`. Today: the red rows are in the top 0.3 of the box (this assert). Browser: the overline paints just ABOVE the inline box (rows -2 and -1 from the box top; at a box top of 0 nothing lands on the surface, rows []), never inside it. Chromium 158: rows -2..-1. Owed AETHER-TEXT-OVERLINE-POSITION.
     #[test]
-    fn audit_text_decoration_overline_band() {
+    fn audit_text_decoration_overline_band_known_defect() {
         let mut e = audit_css_engine("", r#"<span id="u" style="font-size:20px;text-decoration:overline rgb(255,0,0)">mmmm</span>"#);
         let h = imgalt_rect(&mut e, "u").3;
         let rows = deco_per_line_rows(&mut e, "u", |p| p.0 > 200 && p.1 < 80 && p.2 < 80).0;
-        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "browser: over the text ({rows:?}, h {h})");
+        assert!(!rows.is_empty() && rows.iter().all(|&r| (r as f64) < h * 0.3), "today: inside the box's top 0.3 ({rows:?}, h {h}; Chromium 158: rows -2..-1, above the box)");
     }
 
     /// (26) the longhands `text-decoration-line` + `text-decoration-color: blue` paint a blue underline.
@@ -28378,7 +28378,7 @@ hello!</pre>
 
     /// (44) KNOWN DEFECT: a floated 48px `::first-letter` drop cap. Browser: line 2 starts right of the cap (x > 20).
     /// Today: at x 1. Cause: rules on this pseudo-element are only ledgered (handlers/aether/src/css/mod.rs:140-141 in
-    /// `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LETTER.
+    /// `ledger_rules`) and never styled. Owed AETHER-CSS-FIRST-LETTER. AETHERAUDITORACLECHECK (SR1285): the stated browser value does not hold under THIS probe: rows 23..37 from x 0 meet the floated cap's own ink first (cap ink x 2..29; the text beside it starts at x 30), so a browser reads x 2 too and the assert below passes in Chromium as well; the probe must exclude the cap's columns to separate the defect. Chromium 158: 2 (text beside the cap from 30).
     #[test]
     fn audit_text_first_letter_drop_cap_known_defect() {
         let e = audit_css_engine("#p::first-letter { float: left; font-size: 48px; line-height: 1 }", AUDIT_TEXT_PARA);
