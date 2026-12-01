@@ -16441,15 +16441,12 @@ impl Face {
 // ---- STRIATRANSITIONSTEPMORE (LEDGER SR9310): the `transitions` note and the one transition kind label (named tail block) ----
 // `transitions` (VERBS, a transport button) is a view word: it reads timeline_core's ONE order
 // (`EditorState::transitions_in_order`) and writes the face note `transitions: <n> (<k> D, <k> Wnnn, ...)` (D first, then
-// the wipes by code ascending), none: `transitions: none`. No undo step, not dirty. `transition_kind_label` is the one
-// `D` / `Wnnn` label (the step note's too).
+// the wipes by code ascending), none: `transitions: none`. No undo step, not dirty. `transition_kind_label` is the
+// `D` / `Wnnn` label (the step note's too), read from `timeline_core::edl::kind_code` (SR9883).
 
 /// STRIATRANSITIONSTEPMORE: a transition kind as the notes name it: `D`, or `W` and the CMX wipe code in three digits.
 fn transition_kind_label(k: timeline_core::TransitionKind) -> String {
-    match k {
-        timeline_core::TransitionKind::Dissolve => String::from("D"),
-        timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
-    }
+    timeline_core::edl::kind_code(k) // STRIATRANSKINDWORDSWAP (SR9883): the one kind code (file tail)
 }
 
 impl Face {

@@ -28901,3 +28901,21 @@ fn striatcentrynudge_nudge_takes_timecode() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&mid, depth), "a refusal commits nothing");
     println!("striatcentrynudge: nudge 00:00:00:02 / -00:00:00:01 / 3 as the integer words; refusals read nudge's usage");
 }
+// ---- STRIATRANSKINDWORDSWAP (LEDGER SR9883): the face's kind label reads edl::kind_code (named tail block) ----
+#[test]
+fn striatranskindwordswap_face_labels() {
+    use timeline_core::{TransitionKind, WipeDir};
+    let (tl, src) = synth_fixture();
+    let wipe = TransitionKind::Wipe(WipeDir::LeftToRight);
+    let tl = tl.add_transition(0, 10, wipe, 4).unwrap();
+    let code = timeline_core::edl::kind_code(wipe);
+    assert_eq!(code, "W001");
+    let mut face = nlefaceexport_face(tl, src);
+    assert!(face.verb("transitions"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("transitions: 1 (1 W001)")));
+    face.state.select_transition(0, 0).unwrap();
+    assert!(face.verb("transition-info"));
+    let note = face.note.clone().unwrap_or_default();
+    assert!(note.starts_with(&format!("transition-info: {code} on V1")), "{note}");
+    println!("striatranskindwordswap: transitions and transition-info name {code}");
+}
