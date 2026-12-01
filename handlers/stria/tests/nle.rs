@@ -28904,3 +28904,29 @@ fn striapanautoptnote_face_note_reads_the_dragged_point() {
     assert_eq!((face.note.clone(), face.last_error.clone()), (Some(format!("pan: R 50 keys 2 at {}", c.at)), None));
     println!("striapanautoptnote face: {}", face.note.clone().unwrap_or_default());
 }
+
+// ---- STRIAPOINTNAVGAINENV (LEDGER SR9956): the face's Alt keys stop at the shown gain-envelope points (named tail block) ----
+/// V1's second clip (ticks 10..20 from source 0) with one envelope point at source 4: `Alt+period` from the head seeks to
+/// tick 14 with no message, again reads `point next: no point that way`, `Alt+comma` from 14 the same refusal for prev;
+/// no undo step, the document unchanged.
+#[test]
+fn striapointnavgainenv_face_alt_period() {
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips[1] = Clip { gain_env: timeline_core::GainEnv::EMPTY.with(4, -600).unwrap(), ..tl.tracks[0].clips[1] };
+    tl.validate().unwrap();
+    let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    let key = |f: &mut Face, k: &str| f.on(&bandy::SMessage::BrowserKey(k.into()));
+    face.state.select(0, 1).unwrap();
+    let c = face.state.selected().unwrap();
+    assert_eq!((c.at, c.src_in), (10, 0), "the fixture clip");
+    face.state.seek(c.at);
+    let (d0, before) = (face.state.undo_depth(), face.state.timeline.clone());
+    assert!(key(&mut face, "Alt+period"));
+    assert_eq!((face.state.playhead, face.last_error.take()), (14, None));
+    assert!(key(&mut face, "Alt+period"));
+    assert_eq!(face.last_error.take(), Some(format!("point next: {}", EditError::NoPoint)), "past the last");
+    assert!(key(&mut face, "Alt+comma"));
+    assert_eq!(face.last_error.take(), Some(format!("point prev: {}", EditError::NoPoint)), "nothing before");
+    assert_eq!(face.state.playhead, 14);
+    assert_eq!((face.state.undo_depth(), &face.state.timeline), (d0, &before), "view-only");
+}

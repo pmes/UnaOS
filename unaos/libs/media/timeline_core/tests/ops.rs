@@ -9209,3 +9209,60 @@ fn striaselectkind_editor_no_clip_of_the_kind_keeps_the_selection() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 1)), vec![(0, 1)]), "the selection kept");
     assert_eq!((&st.timeline, st.undo_depth()), (&tl, 0));
 }
+
+// ---- STRIAPOINTNAVGAINENV (LEDGER SR9956): point prev / next stop at the shown gain-envelope points (named tail block) ----
+/// An audio clip at 10 from source 5 to 40 (ticks 10..45) with envelope points at source 2 / 8 / 20 / 48: `shown_ticks`
+/// puts them at 7 / 13 / 25 / 53, and only 13 and 25 are shown. `point next` walks 10 -> 13 -> 25 then `NoPoint`, `point
+/// prev` walks back to 13 then `NoPoint`; `pan next` / `pan prev` stay pan-only (`NoPoint`); no undo step, the document
+/// unchanged.
+#[test]
+fn striapointnavgainenv_point_words_walk_gain_env_points() {
+    let (mut tl, _, b) = base();
+    let env = [(2, -600), (8, 0), (20, -1200), (48, 300)].iter().fold(timeline_core::GainEnv::EMPTY, |e, &(t, v)| e.with(t, v).unwrap());
+    tl.tracks[1].clips = vec![Clip { gain_env: env, ..Clip::new(b, 5, 40, 10) }];
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl.clone());
+    st.select(1, 0).unwrap();
+    st.seek(10);
+    assert_eq!(st.verb("pan next"), Some(Err(EditError::NoPoint)), "pan next is pan-only");
+    for to in [13, 25] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, to);
+    }
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)), "53 is past the clip");
+    assert_eq!(st.playhead, 25);
+    assert_eq!(st.verb("pan prev"), Some(Err(EditError::NoPoint)), "pan prev is pan-only");
+    assert_eq!(st.verb("point prev"), Some(Ok(())));
+    assert_eq!(st.playhead, 13);
+    assert_eq!(st.verb("point prev"), Some(Err(EditError::NoPoint)), "7 is before the clip");
+    assert_eq!(st.playhead, 13);
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "view-only");
+}
+
+/// `Clip::gain_env_point_ticks` is `shown_ticks` over the envelope's source ticks; an empty envelope gives none; a clip
+/// carrying pan AND envelope points: `point next` stops at the nearest of either kind, `pan next` at pan points only.
+#[test]
+fn striapointnavgainenv_ticks_are_shown_ticks() {
+    let tl = striapanseekpt_keyed();
+    let env = timeline_core::GainEnv::EMPTY.with(25, -600).unwrap().with(38, 0).unwrap().with(50, -300).unwrap();
+    let c = Clip { gain_env: env, ..tl.tracks[1].clips[0] };
+    let srcs: Vec<i64> = c.gain_env.points().iter().map(|p| p.0).collect();
+    let want: Vec<i64> = c.shown_ticks(srcs).collect();
+    assert_eq!(c.gain_env_point_ticks().collect::<Vec<_>>(), want);
+    assert_eq!(want, vec![10, 23], "source 50 (tick 35) is past the clip");
+    assert_eq!(Clip::new(SourceId(0), 0, 10, 0).gain_env_point_ticks().count(), 0, "no points, no ticks");
+    let mut both = tl.clone();
+    both.tracks[1].clips[0] = c;
+    let mut st = EditorState::new(both.clone());
+    st.select(1, 0).unwrap();
+    st.seek(0);
+    for to in [7, 10, 15, 20, 23] {
+        assert_eq!(st.verb("point next"), Some(Ok(())));
+        assert_eq!(st.playhead, to);
+    }
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)));
+    st.seek(7);
+    assert_eq!(st.verb("pan next"), Some(Ok(())));
+    assert_eq!(st.playhead, 15, "pan next skips the envelope point at 10");
+    assert_eq!((st.undo_depth(), &st.timeline), (0, &both), "view-only");
+}

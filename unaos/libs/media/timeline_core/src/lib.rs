@@ -5552,7 +5552,7 @@ impl Clip {
 // [`Clip::shown_ticks`] is THE source-to-timeline map every point kind's ticks go through (`at + (s - src_in)`, kept only
 // where the clip `covers` the tick) before [`key_nav`] searches them: pan points through [`Clip::pan_point_ticks`] today.
 // Owed chains on `EditorState::point_nav`'s one ticks line, each gated by `all`, at the fold:
-// gain env (NLE-POINT-NAV-GAINENV) `.chain(c.shown_ticks(c.gain_env.points().iter().map(|p| p.0)).filter(move |_| all))`;
+// gain env (NLE-POINT-NAV-GAINENV) BUILT by SR9956 as `.chain(c.gain_env_point_ticks().filter(move |_| all))` (on `shown_ticks`);
 // opacity (NLE-POINT-NAV-OPACITY) `.chain(c.shown_ticks(c.opacity_keys.iter().map(|p| p.0)).filter(move |_| all))`;
 // placement (NLE-POINT-NAV-XKEYS) `.chain(c.point_ticks().filter(move |_| all))`. "No point that way" is `EditError::NoPoint`.
 impl Clip {
@@ -8077,5 +8077,16 @@ impl Timeline {
         let video = (0..self.tracks.len()).rev().filter(|&i| self.tracks[i].kind == Kind::Video);
         let audio = (0..self.tracks.len()).filter(|&i| self.tracks[i].kind == Kind::Audio);
         video.chain(audio).filter_map(|i| Some((i, self.clip_at(i, t)?))).collect()
+    }
+}
+// ---- STRIAPOINTNAVGAINENV (LEDGER SR9956): the ticks a clip shows its gain-envelope points at (named tail block) ----
+// `point prev` / `point next` (`EditorState::point_nav` with `all`) also stop at the selected clip's gain-envelope points.
+// Their timeline ticks go through [`Clip::shown_ticks`], SR9150's one map, the same 1x shift the envelope's painter and grab
+// (view.rs) place a point's dot at, so the walk stops where the dots are drawn. On a rated or reversed clip that shift is
+// not where the schedule hears the point (`gain_env.at(src_at(t))`): owed NLE-POINT-NAV-GAINENV-RATE.
+impl Clip {
+    /// STRIAPOINTNAVGAINENV: the timeline ticks of the gain-envelope points this clip shows, ascending.
+    pub fn gain_env_point_ticks(&self) -> impl Iterator<Item = i64> + '_ {
+        self.shown_ticks(self.gain_env.points().iter().map(|p| p.0))
     }
 }
