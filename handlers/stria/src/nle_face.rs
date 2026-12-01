@@ -396,6 +396,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0"), // STRIATRACKHEIGHTMORE (SR9308): the row height chords send SR9290's view words through `Face::verb`
     ("Alt+Shift+plus", "track-height all +"), // STRIATRACKHEIGHTALLKEYS (SR9732): Alt+Shift with = / - (GTK's names) step every track one rung through `Face::verb` (file tail)
     ("Alt+Shift+underscore", "track-height all -"),
+    ("Alt+Shift+parenright", "track-height reset"), // STRIATRACKHEIGHTRESETKEY (SR9741): Alt+Shift with 0 (GTK's US / UK name) sends SR9663's reset through `Face::verb` (file tail)
     ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
 ];
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
@@ -2616,6 +2617,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("rows-", "shorter track rows"), ("rows+", "taller track rows"), ("rows0", "track rows at the default height"), // STRIATRACKHEIGHTMORE (SR9308)
     ("track-height all +", "every track one rung taller"), // STRIATRACKHEIGHTALLKEYS (SR9732)
     ("track-height all -", "every track one rung shorter"),
+    ("track-height reset", "every track back to the default height"), // STRIATRACKHEIGHTRESETKEY (SR9741)
     ("help", "show / hide this help"),
 ];
 /// NLE5DKEYSHELP (SR744): the help's inset from the band's top and left (px).
@@ -5194,5 +5196,68 @@ mod striatrackheightallkeys_tests {
         assert_eq!(f.track_heights(), vec![(0, 64), (1, 64)]);
         assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
         println!("striatrackheightallkeys: help dismissed first, then 2 tracks up");
+    }
+}
+
+// ---- STRIATRACKHEIGHTRESETKEY (LEDGER SR9741): the every-track height reset chord (named tail block) ----
+// NLE-TRACK-HEIGHT-RESET-KEY. `Alt+Shift+parenright` (KEYS, GTK's name for Alt+Shift with the 0 key on a US / UK layout)
+// sends SR9663's `track-height reset` through `Face::key`'s existing `track-height ` term to `Face::verb`; every note and
+// refusal is the parent's `track_height_reset_word`'s. View only: no undo step, not dirty. The help names it (HELP). The
+// spelling is layout-bound, as SR9732's `Alt+Shift+plus` / `underscore` pair is: QWERTZ / Nordic send `Alt+Shift+equal`,
+// AZERTY `Alt+Shift+0` (owed NLE-TRACK-HEIGHT-RESET-KEY-LAYOUT, for the pair too). GTK only: AppKit sends no BrowserKey for
+// Option chords (owed NLE-TRACK-HEIGHT-RESET-KEY-MAC). The chord's delivery through GTK is read from quartzite's
+// image_view.rs, not run.
+
+#[cfg(test)]
+mod striatrackheightresetkey_tests {
+    use super::*;
+
+    /// The chord drops every own height and names the count, notes the empty table, is not taken as text; view only; the
+    /// chord is in the word's help row with the word's phrase.
+    #[test]
+    fn striatrackheightresetkey_chord_resets_every_track() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        let key = |f: &mut Face, k: &str| f.on(&SMessage::BrowserKey(k.into()));
+        assert!(f.verb("track-height V1 64"));
+        assert!(f.verb("track-height A1 24"));
+        assert_eq!(f.track_heights(), vec![(0, 64), (1, 24)]);
+        assert!(key(&mut f, "Alt+Shift+parenright"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height reset: 2 tracks back to the default 40"));
+        assert_eq!(f.track_heights(), Vec::new());
+        assert_eq!(f.track_height(0), ROW_H);
+        assert!(key(&mut f, "Alt+Shift+parenright"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height reset: every track at the default 40"));
+        assert!(f.verb("track-height A1 64"));
+        assert!(!f.on(&SMessage::BrowserText("Alt+Shift+parenright".into())), "a named chord is read from BrowserKey only");
+        assert_eq!(f.track_heights(), vec![(1, 64)]);
+        assert!(key(&mut f, "Alt+Shift+parenright"));
+        assert_eq!(f.note.take().as_deref(), Some("track-height reset: 1 track back to the default 40"));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        let (k, w) = ("Alt+Shift+parenright", "track-height reset");
+        assert!(KEYS.contains(&(k, w)));
+        let rows = help_rows();
+        let row = rows.iter().find(|r| r.0.split(" / ").any(|x| x == k)).expect("a help row");
+        assert_eq!(row.1, help_phrase(w));
+        assert_ne!(row.1, w, "a phrase, not the word");
+        println!("striatrackheightresetkey: 2 dropped, empty noted, text not taken, 1 dropped, help row named");
+    }
+
+    /// While the help shows, the chord only dismisses it (the table is kept); the next press resets.
+    #[test]
+    fn striatrackheightresetkey_help_dismisses() {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(f.verb("track-height V1 64"));
+        assert!(f.verb("help"));
+        assert!(f.help_shown());
+        assert!(f.on(&SMessage::BrowserKey("Alt+Shift+parenright".into())));
+        assert!(!f.help_shown());
+        assert_eq!(f.track_heights(), vec![(0, 64)]);
+        assert!(f.on(&SMessage::BrowserKey("Alt+Shift+parenright".into())));
+        assert_eq!(f.note.take().as_deref(), Some("track-height reset: 1 track back to the default 40"));
+        assert_eq!(f.track_heights(), Vec::new());
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        println!("striatrackheightresetkey: help dismissed first, then 1 track reset");
     }
 }
