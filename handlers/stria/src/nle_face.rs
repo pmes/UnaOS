@@ -154,7 +154,7 @@ pub fn synth_fixture() -> (Timeline, Sources) {
 /// The transport verbs a button (or the headless witness) fires as `SMessage::Input { target: SURFACE, text }`.
 /// NLESIZEPOLICYUI (SR402): `size` cycles the selected clip's reel's size policy (timeline_core's `EditorState::verb`).
 /// NLEHOSTSAVE (SR677): `save` writes the timeline to the document's path through timeline_core's ONE writer.
-pub const VERBS: [&str; 44] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "gap-longest", "gap-shortest", "gap-list", "gap-info", "track-end", "track-start", "help"]; // STRIATRACKSTARTSEEK (SR9734): `track-start <label>` moves the playhead to that track's first clip, a view move (file tail); STRIATRACKENDSEEK (SR9710): `track-end <label>` moves the playhead to that track's end, a view move (file tail); STRIAGAPINFO (SR9601): `gap-info` notes the gap under the playhead and the reels either side, read-only (file tail); STRIAGAPLIST (SR9515): `gap-list` notes the gap words' track's gaps in time order, read-only (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` moves the playhead to the start of the shortest gap of the gap words' track (file tail); STRIAGAPLONGEST (SR9476): `gap-longest` moves the playhead to the start of the longest gap of the gap words' track (file tail); STRIAGAPSNOTE (SR9416): `gaps` notes the gap words' track's gaps and the common spans, read-only (file tail); STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` closes the spans empty on every track (file tail); STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` closes every gap on every track (file tail); STRIAGAPCLOSEALL (SR9329): `gap-close-all` closes every gap of the gap words' track (file tail); STRIAGAPWORDSKEYS (SR9307): the four gap words are transport buttons (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
+pub const VERBS: [&str; 45] = ["play", "prev", "next", "split", "delete", "undo", "redo", "zoom-", "zoom+", "[", "]", "{", "}", "lift", "size", "save", "export", "in", "out", "kind", "ease", "slip-", "slip+", "slide-", "slide+", "opacity-", "opacity+", "opacity-key", "opacity-unkey", "gap-prev", "gap-next", "gap-select", "gap-close", "gap-close-all", "gap-close-tracks", "gap-close-sync", "gaps", "gap-longest", "gap-shortest", "gap-list", "gap-info", "track-end", "track-start", "track-marks", "help"]; // STRIATRACKSPANMARKS (SR9745): `track-marks <label>` sets the in / out marks to that track's span, one undo step (file tail); STRIATRACKSTARTSEEK (SR9734): `track-start <label>` moves the playhead to that track's first clip, a view move (file tail); STRIATRACKENDSEEK (SR9710): `track-end <label>` moves the playhead to that track's end, a view move (file tail); STRIAGAPINFO (SR9601): `gap-info` notes the gap under the playhead and the reels either side, read-only (file tail); STRIAGAPLIST (SR9515): `gap-list` notes the gap words' track's gaps in time order, read-only (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` moves the playhead to the start of the shortest gap of the gap words' track (file tail); STRIAGAPLONGEST (SR9476): `gap-longest` moves the playhead to the start of the longest gap of the gap words' track (file tail); STRIAGAPSNOTE (SR9416): `gaps` notes the gap words' track's gaps and the common spans, read-only (file tail); STRIAGAPCLOSESYNC (SR9375): `gap-close-sync` closes the spans empty on every track (file tail); STRIAGAPCLOSETRACKS (SR9351): `gap-close-tracks` closes every gap on every track (file tail); STRIAGAPCLOSEALL (SR9329): `gap-close-all` closes every gap of the gap words' track (file tail); STRIAGAPWORDSKEYS (SR9307): the four gap words are transport buttons (file tail); STRIAOPACITYKEYSFACE (SR9085): `opacity-key` / `opacity-unkey` are transport buttons (the point at the playhead); STRIAOPACITYFACE (SR898): `opacity-` / `opacity+` step the selection's opacity 10 % (file tail); NLEFACEEXPORT (SR694): `export [<dir>] [h264|png|i420|y4m|raw]` off the face's thread (file tail); NLETRANSITIONFACE (SR691): `kind` / `ease` cycle the selected transition (file tail); NLE5DEXPORTRANGE (SR717): `in` / `out` mark the export range (file tail); NLE3ESLIPFACE (SR737): one-frame slip / slide (file tail); NLE5DKEYSHELPBUTTON (SR765): help (file tail)
 
 /// One editor window's model: the state, the media, the canvas size and pixel order, the transport.
 pub struct Face {
@@ -3188,7 +3188,7 @@ impl Face {
 impl Face {
     /// STRIAGAPWORDSKEYS: a gap word through the one dispatch, its span on the note; `None` for any other word.
     fn gap_word(&mut self, v: &str) -> Option<bool> {
-        if v == "track-start" || v.starts_with("track-start ") { return Some(self.track_end_word("track-start", v.strip_prefix("track-start").unwrap_or("").trim())); } if v == "track-end" || v.starts_with("track-end ") { return Some(self.track_end_word("track-end", v.strip_prefix("track-end").unwrap_or("").trim())); } if v == "gap-info" { return Some(self.gap_info_word(v, None)); } if let Some(a) = v.strip_prefix("gap-info ") { return Some(self.gap_info_word("gap-info", Some(a.trim()))); } if let Some(a) = v.strip_prefix("gap-list ") { return Some(self.gap_list_arg_word(a.trim())); } if v == "gap-list" { return Some(self.gap_list_word(v)); } if matches!(v, "gap-longest" | "gap-shortest") { return Some(self.gap_longest_word(v)); } if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all" | "gap-close-tracks" | "gap-close-sync") { // STRIATRACKSTARTSEEK (SR9734): `track-start [<label>]` through the parent's one word fn (file tail); STRIATRACKENDSEEK (SR9710): `track-end [<label>]` through the gap chain's one dispatch (file tail); STRIAGAPINFOTRACK (SR9619): `gap-info <track>` on the named track (file tail); STRIAGAPINFO (SR9601): `gap-info` through the gap words' one dispatch (file tail); STRIAGAPLISTALL (SR9536): `gap-list all` and a refused argument (file tail); STRIAGAPLIST (SR9515): `gap-list` through the gap words' one dispatch (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` too, the word as the parameter; STRIAGAPLONGEST (SR9476): `gap-longest` through the gap words' one dispatch (file tail)
+        if v == "track-marks" || v.starts_with("track-marks ") { return Some(self.track_marks_word(v.strip_prefix("track-marks").unwrap_or("").trim())); } if v == "track-start" || v.starts_with("track-start ") { return Some(self.track_end_word("track-start", v.strip_prefix("track-start").unwrap_or("").trim())); } if v == "track-end" || v.starts_with("track-end ") { return Some(self.track_end_word("track-end", v.strip_prefix("track-end").unwrap_or("").trim())); } if v == "gap-info" { return Some(self.gap_info_word(v, None)); } if let Some(a) = v.strip_prefix("gap-info ") { return Some(self.gap_info_word("gap-info", Some(a.trim()))); } if let Some(a) = v.strip_prefix("gap-list ") { return Some(self.gap_list_arg_word(a.trim())); } if v == "gap-list" { return Some(self.gap_list_word(v)); } if matches!(v, "gap-longest" | "gap-shortest") { return Some(self.gap_longest_word(v)); } if !matches!(v, "gap-prev" | "gap-next" | "gap-select" | "gap-close" | "gap-close-all" | "gap-close-tracks" | "gap-close-sync") { // STRIATRACKSPANMARKS (SR9745): `track-marks [<label>]` through its one tail fn (file tail); STRIATRACKSTARTSEEK (SR9734): `track-start [<label>]` through the parent's one word fn (file tail); STRIATRACKENDSEEK (SR9710): `track-end [<label>]` through the gap chain's one dispatch (file tail); STRIAGAPINFOTRACK (SR9619): `gap-info <track>` on the named track (file tail); STRIAGAPINFO (SR9601): `gap-info` through the gap words' one dispatch (file tail); STRIAGAPLISTALL (SR9536): `gap-list all` and a refused argument (file tail); STRIAGAPLIST (SR9515): `gap-list` through the gap words' one dispatch (file tail); STRIAGAPSHORTEST (SR9499): `gap-shortest` too, the word as the parameter; STRIAGAPLONGEST (SR9476): `gap-longest` through the gap words' one dispatch (file tail)
             return None;
         }
         if matches!(v, "gap-next" | "gap-prev") { let ph = self.state.playhead; match self.state.verb(v).unwrap_or(Err(EditError::Gap)) { Ok(()) => { self.last_error = None; self.note = self.gap_step_note(v); } Err(e) => self.last_error = Some(self.gap_step_refusal(v, ph, &e)), } return Some(true); } let before = self.state.gap_here(); let n = self.state.gap_count(); let (gn, gm) = self.state.gap_tally(); let sync = self.state.timeline.common_gaps(); let (sn, st) = (sync.len(), sync.iter().map(|(a, b)| b - a).sum::<i64>()); // STRIAGAPSTEP (SR9558): the gap step words' note and refusal (file tail); STRIAGAPCLOSESYNC (SR9375): the spans and ticks `gap-close-sync` will close (file tail); STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks `gap-close-tracks` will close (file tail); STRIAGAPCLOSEALL (SR9329): the gaps `gap-close-all` will close (file tail)
@@ -3817,3 +3817,54 @@ impl Face {
 // `track-start: no such track V9`, `track-start: V1 has no clip` (no seek; also the `None` arm, never a seek to 0),
 // `track-start: already at the start of V1`. A view move: no commit, no undo step, not dirty.
 // Owed: NLE-TRACK-START-SEEK-KEY, NLE-TRACK-START-SEEK-KERNEL.
+
+// ---- STRIATRACKSPANMARKS (LEDGER SR9745): track-marks <label> sets the marks to a track's span (named tail block) ----
+// NLE-TRACK-MARKS. `track-marks <label>` (VERBS, the transport's `Track Marks` button sending the bare word; taken on
+// `gap_word`'s first line) sets the in / out marks to the named track's span: in at `Timeline::track_start`, out at
+// `Timeline::track_end`, through THE marks road `EditorState::set_marks` (ONE commit, one undo step, dirty). The label
+// by the chain's one reader `gap_info_track`; the note by the chain's writers `gaps_note_label` / `gaps_at` /
+// `gaps_len`: `track-marks V1: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10`. The playhead does not move. Refused in
+// `last_error`: `track-marks: usage: track-marks <track>`, `track-marks: no such track V9`, `track-marks: V1 has no
+// clip` (marks unchanged), `track-marks: marks already span V1` (the road would commit nothing: no undo step), and the
+// road's own `track-marks: <EditError>` (not reachable on a valid timeline: a clip's `at >= 0` and its length is
+// positive, so the start is below the end). Fold note: fold2-rmbp-stria's SR9353 `mark-track` marks the SELECTION's
+// track (else the highest video track) with no label, through the same `set_marks`; the two words sit side by side.
+// Owed: NLE-TRACK-MARKS-KEY, NLE-TRACK-MARKS-KERNEL.
+
+impl Face {
+    /// STRIATRACKSPANMARKS: `track-marks <label>` (`arg`, trimmed): the export marks to that track's span in one commit, or the refusal.
+    fn track_marks_word(&mut self, arg: &str) -> bool {
+        if arg.is_empty() {
+            self.last_error = Some(String::from("track-marks: usage: track-marks <track>"));
+            return true;
+        }
+        let t = match self.gap_info_track(Some(arg)) {
+            Ok(t) => t,
+            Err(e) => {
+                self.last_error = Some(format!("track-marks: {e}"));
+                return true;
+            }
+        };
+        let tl = &self.state.timeline;
+        let label = gaps_note_label(tl, t);
+        let Some(a) = tl.track_start(t) else {
+            self.last_error = Some(format!("track-marks: {label} has no clip"));
+            return true;
+        };
+        let b = tl.track_end(t);
+        if tl.marks == (Some(a), Some(b)) {
+            self.last_error = Some(format!("track-marks: marks already span {label}"));
+            return true;
+        }
+        let fps = tl.fps();
+        let note = format!("track-marks {label}: marks {} .. {}, {}", gaps_at(fps, a), gaps_at(fps, b), gaps_len(tl, b - a));
+        match self.state.set_marks((Some(a), Some(b))) {
+            Ok(()) => {
+                self.last_error = None;
+                self.note = Some(note);
+            }
+            Err(e) => self.last_error = Some(format!("track-marks: {e}")),
+        }
+        true
+    }
+}

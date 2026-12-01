@@ -5143,3 +5143,64 @@ fn striatrackstartseek_refused() {
     assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
     println!("striatrackstartseek: usage, no such track, no clip");
 }
+
+// ---- STRIATRACKSPANMARKS (LEDGER SR9745): track-marks <label>, the marks to a track's span (named tail block) ----
+
+/// `track-marks` is a VERBS word before `help` (position-based: survives later words before help).
+#[test]
+fn striatrackspanmarks_verbs() {
+    use stria::nle_face::VERBS;
+    let pos = |w: &str| VERBS.iter().position(|v| *v == w);
+    assert!(pos("track-marks").is_some_and(|i| Some(i) < pos("help")) && VERBS.last() == Some(&"help"));
+    println!("striatrackspanmarks: VERBS[{}] = track-marks", pos("track-marks").unwrap_or(0));
+}
+
+/// Synth fixture (fps 25, V1 and A1 each 0..35): from tick 12 `track-marks V1` sets the marks 0..35 in one undo step,
+/// dirty, the playhead unmoved; a second press is refused as already spanning (no new undo step); with V1's first clip
+/// removed (V1 10..35) a padded `track-marks  V1 ` replaces them; `undo` puts the prior marks back.
+#[test]
+fn striatrackspanmarks_word() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (tl0, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("track-marks V1"));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks V1: marks 00:00:00:00 .. 00:00:01:10, 00:00:01:10")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.dirty(), face.state.playhead), ((Some(0), Some(35)), 1, true, 12));
+    assert!(face.verb("track-marks V1"));
+    assert_eq!((face.last_error.take().as_deref(), face.marks(), face.state.undo_depth()), (Some("track-marks: marks already span V1"), (Some(0), Some(35)), 1));
+    let mut tl1 = face.state.timeline.clone();
+    tl1.tracks[0].clips.remove(0);
+    let (_, src) = synth_fixture();
+    let mut face = Face::new(EditorState::new(tl1), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(12);
+    assert!(face.verb("track-marks  V1 "));
+    assert_eq!((face.last_error.take(), face.note.as_deref()), (None, Some("track-marks V1: marks 00:00:00:10 .. 00:00:01:10, 00:00:01:00")));
+    assert_eq!((face.marks(), face.state.undo_depth(), face.state.playhead), ((Some(10), Some(35)), 1, 12));
+    assert!(face.verb("undo"));
+    assert_eq!((face.marks(), face.dirty()), ((Some(0), Some(35)), false));
+    println!("striatrackspanmarks: set, already, replaced, undone");
+}
+
+/// The refusals, in `last_error`, each leaving the marks, the undo depth and the playhead: no label (bare and with a
+/// trailing space), a label naming no track, a track with no clip.
+#[test]
+fn striatrackspanmarks_refused() {
+    use stria::nle_face::{EditorState, Face, PixelOrder, synth_fixture};
+    let (mut tl0, src) = synth_fixture();
+    tl0.tracks[0].clips.clear();
+    let mut face = Face::new(EditorState::new(tl0), src, (320, 160), PixelOrder::Rgba, false);
+    face.state.seek(5);
+    for (word, want) in [
+        ("track-marks", "track-marks: usage: track-marks <track>"),
+        ("track-marks ", "track-marks: usage: track-marks <track>"),
+        ("track-marks V9", "track-marks: no such track V9"),
+        ("track-marks V1", "track-marks: V1 has no clip"),
+    ] {
+        assert!(face.verb(word), "{word}");
+        assert_eq!(face.last_error.take().as_deref(), Some(want), "{word}");
+        assert_eq!((face.marks(), face.state.playhead), ((None, None), 5), "{word}");
+    }
+    assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
+    println!("striatrackspanmarks: usage, no such track, no clip");
+}
