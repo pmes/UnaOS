@@ -9149,7 +9149,7 @@ impl Face {
         self.split = Some(Split { bin: Some(BinSurface { grab: Some(grab), top, ..b }), ..s });
         moved
     }
-    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when the first shown row changed, or a range move changed the bar it paints (`Face::bin_bar`: none under `view::BIN_RANGE_MIN` or on a lost sequence row).
+    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when the first shown row changed, or a range move changed the bar it paints (`Face::bin_bar`: none under `view::BIN_RANGE_MIN` or on a lost sequence row; x clamped to the strip).
     fn bin_move(&mut self, x: f64, y: f64) -> bool {
         let Some(s) = self.split else { return false };
         let Some(b) = s.bin else { return false };
@@ -9193,7 +9193,7 @@ impl Face {
     fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
         match self.bin() {
             Some(b) => match self.bin_bar(b.grab) { // STRIABINRANGEMINMOVE (SR10150): the bar's one rule (file tail)
-                Some((row, x0, x)) => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (x0, x)), // STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, in `Face::bin_bar`, file tail)
+                Some((row, a, b2)) => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (a, b2)), // STRIABINRANGECLAMPMOVE (SR10174): the span as `bin_bar` clamps it; STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, in `Face::bin_bar`, file tail)
                 _ => px,
             },
             None => px,
@@ -24239,15 +24239,17 @@ fn frame_in(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<
 // ---- STRIABINRANGEMINMOVE (LEDGER SR10150): a range move repaints only when its bar changes (named tail block) ----
 // SR9025's range-min rule and SR10019's lost rule, lifted from SR10030's `bin_range_paint` guard into ONE fn, `Face::bin_bar`,
 // which the painter and `Face::bin_move` both ask: a move under `view::BIN_RANGE_MIN` (or on a lost row) paints no bar, so it
-// returns false. Owed NLE-BIN-RANGE-CLAMP-MOVE: a bar move past the strip ends (clamped by `paint_bin_range`) still returns true.
+// returns false. A bar move past the strip ends returns false too: `bin_bar` clamps to `view::bin_strip` (NLE-BIN-RANGE-CLAMP-MOVE BUILT by SR10174).
 
 impl Face {
-    /// The range bar grab `g` paints: (row, x0, x) for a row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (not lost, `Face::bin_lost_row`); None otherwise.
+    /// The range bar grab `g` paints: (row, a, b), the drag's x span sorted and clamped to `view::bin_strip` (as `view::paint_bin_range` paints it), for a row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (not lost, `Face::bin_lost_row`); None otherwise, and None for a span the strip clamps to no width.
     fn bin_bar(&self, g: Option<BinGrab>) -> Option<(usize, i64, i64)> {
-        match g {
-            Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => Some((row, x0, x)),
+        let (lx, rx) = view::bin_strip(self.bin().map_or(0, |b| b.canvas.0)); // STRIABINRANGECLAMPMOVE (SR10174): view's strip, the one bounds
+        let bar = match g {
+            Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => Some((row, x0.min(x).max(lx).min(rx), x0.max(x).max(lx).min(rx))), // STRIABINRANGECLAMPMOVE (SR10174): the bar as painted; max / min, not clamp: no panic on a strip of no width
             _ => None,
-        }
+        };
+        bar.filter(|&(_, a, b)| b > a) // STRIABINRANGECLAMPMOVE (SR10174): a bar the strip clamps to no width paints nothing
     }
 }
 
