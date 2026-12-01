@@ -71,8 +71,7 @@ struct Cli {
 /// SURFACEID (SR332): the second Surface of `--two-surfaces` (no painter: a press on it must not reach the editor).
 const AUX_SURFACE: &str = "stria.nle.aux";
 
-const USAGE: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: verbs, at:T:ROW, ruler:T, press:X:Y, move:X:Y, release, key:NAME, rawkey:NAME, emptykey:NAME, clip:empty, clip:text, wheel:N, marquee:X0:Y0:X1:Y1, shift:TOKEN, alt:TOKEN, transition:T:I, meters, tick:N, wait[:KIND[:TICKS]], watch, aux:TOKEN, bin:ROW, freeze:LEN, freeze-all:LEN, title:TEXT, retitle:TEXT, binsize:W:H, binwheel:N, source:REEL, binload:ROW, play-around:PRE:POST, track-cut-marks:split:ROW)"; // STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass
-const USAGE_HEAD: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: "; // fold3-trunk: SR1129's head with FOLD3's options; its `usage()` lists SR1123's table words only, so the refusals still print FOLD3's USAGE (every FOLD3 script word)
+const USAGE_HEAD: &str = "usage: stria-view <edl> [--fps N] --src REEL=<media|dir/frame_%04d.png> ... | --synth  [--size WxH] [--do SCRIPT] [--out shot.rgba] [--labels] [--two-surfaces | --split [--bin]] [--mute] [--presets] [--keys MAP] [--peak-cache | --no-peak-cache] [--keys FILE] [--keys-dump] [--served] [--clips]  (SCRIPT: "; // keeper fold SR10233: THE usage text is `usage()`: this head, then every SCRIPT_WORDS word (the keeper line's hand-written USAGE const, a second text, is gone; its notes: STRIAWITNESSWAIT (SR9222): wait[:export|proxy|normalize|loudness|thumbs]; STRIAWITNESSWAITMORE (SR9237): `--served`, and a wait bound of TICKS (digits, at least 1; default 3000); STRIAWITNESSWATCH (SR9255): `watch`, one idle reel-watch pass)
 
 fn die(msg: String) -> ! {
     eprintln!("stria-view: {msg}");
@@ -94,7 +93,7 @@ fn cli() -> Cli {
             "--no-peak-cache" => peak_off = true, // STRIAWAVECACHEPREF (SR9098): no peak cache this run, whatever the preference says
             "--served" => c.served = true, // STRIAWITNESSWAITMORE (SR9237): the witness face runs `Face::serve_threads` (file tail)
             "--clips" => c.clips = true, // STRIAWITNESSTIMELINE (SR9292): the whole timeline as data (file tail)
-            "--fps" => c.fps = a.next().and_then(|s| s.parse().ok()).unwrap_or_else(|| die(USAGE.into())),
+            "--fps" => c.fps = a.next().and_then(|s| s.parse().ok()).unwrap_or_else(|| die(usage())),
             "--size" => {
                 let v = a.next().unwrap_or_default();
                 let (w, h) = v.split_once('x').unwrap_or_else(|| die(usage()));
@@ -117,7 +116,7 @@ fn cli() -> Cli {
         }
     }
     if (c.edl.is_none() && !c.synth) || (c.two && c.split) || (c.bin && !c.split) { // STRIAPROJECTBIN (SR885): the bin rides the split tree
-        die(USAGE.into());
+        die(usage());
     }
     c.peak_cache = !peak_off && (c.peak_cache || peak_cache_pref()); // STRIAWAVECACHEPREF (SR9098): the flag OR the saved preference, unless --no-peak-cache (file tail)
     c
@@ -147,6 +146,7 @@ fn editor_tree_for(two: bool) -> TetraNode {
 
 /// A `--do` token as the messages the window would send.
 fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
+    script_word(tok)?; // NLEFACEWITNESSTABLEDRIVENPARSER (SR1129) / NLEFACEWITNESSVERBSINTABLE (SR1132): ONE gate, the table and the verbs through script_word, the arms below parse the values (file tail); keeper fold SR10233: in force over the keeper line's parser, every word it takes in the table
     let num = |s: &str| s.parse::<i64>().ok();
     let px = |s: &str| s.parse::<f64>().ok();
     let l: Layout = face.layout();
@@ -231,7 +231,7 @@ fn token(face: &mut Face, tok: &str) -> Option<Vec<SMessage>> {
         ["mark", rest @ ..] if rest.len() > 1 => SMessage::Input { target: SURFACE.into(), text: format!("mark {}", token_text(rest)) }, // STRIAMARKERSTOKENQUOTE (SR9894): `mark:a:b` names / renames the marker `a:b` (file tail)
         ["marker-every", h, m, sec, fr] => SMessage::Input { target: SURFACE.into(), text: format!("marker-every {h}:{m}:{sec}:{fr}") }, // STRIAMARKEREVERYTC (SR9489): `marker-every:00:00:02:12` (the `:` split gives four parts, joined back)
         ["split-every", h, m, sec, fr] => SMessage::Input { target: SURFACE.into(), text: format!("split-every {h}:{m}:{sec}:{fr}") }, // STRIASPLITEVERYTCWITNESS (SR9923): `split-every:00:00:00:04` (the `:` split gives four parts, joined back)
-        ["help"] => SMessage::Input { target: SURFACE.into(), text: "help".into() }, ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
+        ["find", q] => SMessage::ConsoleInput(q.to_string()), // NLE5DKEYSHELP (SR744) / NLE5DKEYSHELPBUTTON (SR765): the keys help word and button; STRIAHELPMORE (SR977): `find:<q>` the bar field's Enter
         _ => return None,
     };
     Some(vec![one])
@@ -1364,7 +1364,7 @@ mod striaexportpresets_tests {
         let t = presets_text();
         assert_eq!(t, "web: h264 + aac crf=23 aq=10 scenecut=40\narchive: png + wav\nproxy: h264 + aac:64 crf=32 scale=1/2\n"); // STRIAEXPORTPRESETSNEXT (SR989): proxy names its scale
         assert_eq!(t.lines().count(), stria::nle_export::PRESETS.len());
-        assert!(USAGE.contains("[--presets]"), "{USAGE}");
+        assert!(usage().contains("[--presets]"), "{}", usage());
     }
 }
 
@@ -10916,16 +10916,171 @@ mod witnessdocs_tests {
 /// its meaning, and its arity (the `:`-separated arguments after the word; [`NEST`]: the rest is a token). The gate, not the
 /// parser: [`script_word`] checks a token's word and arity here, the arms of [`token`] parse the values; [`usage`] renders
 /// the words, and the test below holds the parser to this table, the usage line and docs/dev/OS/05_USER_EXPERIENCE/stria-witness.md §4 (regenerated from it).
+/// keeper fold SR10233: every script word the keeper line's parser takes (drive_on's chain, `token`'s arms, word_token),
+/// so the gate refuses nothing the parser reads; the third column is the set of argument counts ([`A0`]..[`A4`], [`REST`], [`NEST`]).
 #[cfg_attr(not(test), allow(dead_code))]
-pub const SCRIPT_WORDS: [(&str, &str, u8); 16] = [
-    ("at:", "at:<tick>:<track>, a click on that track at that tick", 2), ("ruler:", "ruler:<tick>, a click on the ruler", 1),
-    ("press:", "press:<x>:<y>, a button press at surface pixels", 2), ("move:", "move:<x>:<y>, the pointer moves there", 2),
-    ("release", "the button up and the click, at the last pointer", 0), ("key:", "key:<name>, the key as GTK sends it (key:space; key:Ctrl+a / key:Meta+a select all)", 1),
-    ("wheel:", "wheel:<n>, n notches at the last pointer (n > 0 zooms in)", 1), ("marquee:", "marquee:<x0>:<y0>:<x1>:<y1>, a press, a move and the release", 4),
-    ("shift:", "shift:<token>, the token with MOD_SHIFT on its presses (add to the set)", NEST), ("alt:", "alt:<token>, the token with MOD_ALT on its presses (no snapping)", NEST),
-    ("transition:", "transition:<track>:<idx>, a click on that transition (selects it)", 2), ("kind:", "kind:<code>, the selected transition's kind (D, W007 ...)", 1),
-    ("ease:", "ease:<name>, the selected transition's ease (linear, in, out, inout)", 1), ("meters", "feeds the meters the tick at the playhead (the line gains meters)", 0),
-    ("tick:", "tick:<n>, the face clock n times (playback steps, the hover dwell)", 1), ("aux:", "aux:<token>, the token on the other Surface (--two-surfaces: aux; --split: preview)", NEST),
+pub const SCRIPT_WORDS: [(&str, &str, u8); 161] = [
+    ("at:", "at:<tick>:<track>, a click on that track at that tick", A2),
+    ("ruler:", "ruler:<tick>, a click on the ruler", A1),
+    ("press:", "press:<x>:<y>, a button press at surface pixels", A2),
+    ("move:", "move:<x>:<y>, the pointer moves there", A2),
+    ("release", "the button up and the click, at the last pointer", A0),
+    ("key:", "key:<name>, the key as GTK sends it (key:space; key:Ctrl+a / key:Meta+a select all; key:: the colon key)", REST),
+    ("wheel:", "wheel:<n>, n notches at the last pointer (n > 0 zooms in)", A1),
+    ("marquee:", "marquee:<x0>:<y0>:<x1>:<y1>, a press, a move and the release", A4),
+    ("shift:", "shift:<token>, the token with MOD_SHIFT on its presses (add to the set)", NEST),
+    ("alt:", "alt:<token>, the token with MOD_ALT on its presses (no snapping)", NEST),
+    ("transition:", "transition:<track>:<idx>, a click on that transition (selects it)", A2),
+    ("kind:", "kind:<code>, the selected transition's kind (D, W007 ...)", A1),
+    ("ease:", "ease:<name>, the selected transition's ease (linear, in, out, inout)", A1),
+    ("meters", "feeds the meters the tick at the playhead (the line gains meters)", A0),
+    ("tick:", "tick:<n>, the face clock n times (playback steps, the hover dwell)", A1),
+    ("aux:", "aux:<token>, the token on the other Surface (--two-surfaces: aux; --split: preview)", NEST),
+    ("clip:", "clip:empty / clip:text, the clipboard empty or holding text for the paste keys after it", A1),
+    ("recent", "a no-op that asks the line for the recent documents (`recent`)", A0),
+    ("bin:", "bin:<row>, a click on that bin row (bin:header, the header slot)", A1),
+    ("nudge:", "nudge:<frames|timecode>, the face word `nudge <n>` (a timecode keeps its `:`)", REST),
+    ("nudge+", "the face word `nudge+` (a KEYS action)", A0),
+    ("nudge+10", "the face word `nudge+10` (a KEYS action)", A0),
+    ("nudge-", "the face word `nudge-` (a KEYS action)", A0),
+    ("nudge-10", "the face word `nudge-10` (a KEYS action)", A0),
+    ("binsize:", "binsize:<w>:<h>, the bin Surface resized", A2),
+    ("binwheel:", "binwheel:<n>, n wheel notches on the bin", A1),
+    ("binpress:", "binpress:<x>:<y>, a button press on the bin", A2),
+    ("binmove:", "binmove:<x>:<y>, the pointer moves on the bin", A2),
+    ("binrelease:", "binrelease:<x>:<y>, the button up on the bin", A2),
+    ("source:", "source:<reel>, the face word `source <reel>` (the source monitor loads it)", A1),
+    ("binload:", "binload:<row>, a Shift click on that bin row (its source loads)", A1),
+    ("binselect:", "binselect:<row>, a Ctrl click on that bin row (that source's clips selected)", A1),
+    ("wait", "the face clock until no job is busy (bounded)", A0),
+    ("wait:", "wait:<kind>[:<ticks>], the face clock until that job is idle (export, proxy, normalize, loudness, thumbs)", A1 | A2),
+    ("watch", "one media watch pass (its note goes to errors)", A0),
+    ("rawkey:", "rawkey:<name>, the key alone, never read as a copy / paste chord", REST),
+    ("emptykey:", "emptykey:<name>, the key as a surface sends it with the clipboard empty", REST),
+    ("goto=", "goto=<timecode>, the face word `goto <tc>` (its `:` kept)", REST),
+    ("top", "the face word `top`", A0),
+    ("tail", "the face word `tail`", A0),
+    ("top-ripple", "the face word `top-ripple`", A0),
+    ("tail-ripple", "the face word `tail-ripple`", A0),
+    ("extend-in", "the face word `extend-in`", A0),
+    ("extend-out", "the face word `extend-out`", A0),
+    ("extend-in-ripple", "the face word `extend-in-ripple`", A0),
+    ("extend-out-ripple", "the face word `extend-out-ripple`", A0),
+    ("clip-pick:", "clip-pick:<arg>, the face word `clip-pick ...`", A1),
+    ("transition-pick:", "transition-pick:<arg>, the face word `transition-pick ...`", A1),
+    ("select-here:", "select-here:<kind>[:alone], the face word `select-here ...`", A1 | A2),
+    ("marker-every:", "marker-every:<n|HH:MM:SS:FF>, the face word `marker-every ...`", A1 | A4),
+    ("key-for:", "key-for:<arg>, the face word `key-for ...`", A1),
+    ("words:", "words:<arg>, the face word `words ...`", A1),
+    ("key-of:", "key-of:<arg>, the face word `key-of ...`", A1),
+    ("dur:", "dur:<frames|SS:FF|MM:SS:FF|HH:MM:SS:FF>, the face word `dur ...`", A1 | A2 | A3 | A4),
+    ("gap:", "gap:<arg>, the face word `gap ...`", A1),
+    ("track+:", "track+:<arg>, the face word `track+ ...`", A1),
+    ("track-:", "track-:<arg>, the face word `track- ...`", A1),
+    ("pan:", "pan:<arg>, the face word `pan ...`", A1),
+    ("help:", "help:<arg>, the face word `help ...`", A1),
+    ("opacity:", "opacity:<arg>, the face word `opacity ...`", A1),
+    ("tc:", "tc:<arg>, the face word `tc ...`", A1),
+    ("history:", "history:<arg>, the face word `history ...`", A1),
+    ("close-gaps:", "close-gaps:<all|sync>, close-gaps:keep:<all|sync>, the face word `close-gaps ...`", A1 | A2),
+    ("proxy:", "proxy:<arg>, the face word `proxy ...`", A1),
+    ("recover:", "recover:<arg>, the face word `recover ...`", A1),
+    ("undo:", "undo:<arg>, the face word `undo ...`", A1),
+    ("redo:", "redo:<arg>, the face word `redo ...`", A1),
+    ("target:", "target:<arg>, the face word `target ...`", A1),
+    ("pan-key:", "pan-key:<arg>, the face word `pan-key ...`", A1),
+    ("opacity-key:", "opacity-key:<arg>, the face word `opacity-key ...`", A1),
+    ("fill-gaps:", "fill-gaps:<arg>, the face word `fill-gaps ...`", A1),
+    ("fill-gaps-before:", "fill-gaps-before:<arg>, the face word `fill-gaps-before ...`", A1),
+    ("doc-info:", "doc-info:<arg>, the face word `doc-info ...`", A1),
+    ("gaps:", "gaps:<arg>, the face word `gaps ...`", A1),
+    ("seqrate:", "seqrate:<arg>, the face word `seqrate ...`", A1),
+    ("export-up:", "export-up:<arg>, the face word `export-up ...`", A1),
+    ("export-down:", "export-down:<arg>, the face word `export-down ...`", A1),
+    ("seq-holes:", "seq-holes:<arg>, the face word `seq-holes ...`", A1),
+    ("export-drop:", "export-drop:<arg>, the face word `export-drop ...`", A1),
+    ("opacity-ease:", "opacity-ease:<arg>, the face word `opacity-ease ...`", A1),
+    ("keys-save:", "keys-save:<arg>, the face word `keys-save ...`", A1),
+    ("keys-save!:", "keys-save!:<arg>, the face word `keys-save! ...`", A1),
+    ("keys-load:", "keys-load:<arg>, the face word `keys-load ...`", A1),
+    ("seq-retry:", "seq-retry:<arg>, the face word `seq-retry ...`", A1),
+    ("find-clip:", "find-clip:<arg>, the face word `find-clip ...`", A1),
+    ("label:", "label:<arg>, the face word `label ...`", A1),
+    ("select-label:", "select-label:<arg>, the face word `select-label ...`", A1),
+    ("clip-name:", "clip-name:<name>, the face word `clip-name ...` (a `:` in the name kept)", REST),
+    ("stats:", "stats:<arg>, the face word `stats ...`", A1),
+    ("fade-both:", "fade-both:<arg>, the face word `fade-both ...`", A1),
+    ("snapshot:", "snapshot:<arg>, the face word `snapshot ...`", A1),
+    ("snapshot-restore:", "snapshot-restore:<arg>, the face word `snapshot-restore ...`", A1),
+    ("snapshot-drop:", "snapshot-drop:<arg>, the face word `snapshot-drop ...`", A1),
+    ("split-every:", "split-every:<n|HH:MM:SS:FF>, the face word `split-every ...`", A1 | A4),
+    ("split-count:", "split-count:<arg>, the face word `split-count ...`", A1),
+    ("swap-next:", "swap-next:<arg>, the face word `swap-next ...`", A1),
+    ("swap-prev:", "swap-prev:<arg>, the face word `swap-prev ...`", A1),
+    ("move-here:", "move-here:<arg>, the face word `move-here ...`", A1),
+    ("duration:", "duration:<n>[:ripple], the face word `duration ...`", A1 | A2),
+    ("play-around:", "play-around:<pre>:<post> or a timecode, the face word `play-around ...`", REST),
+    ("replace:", "replace:<arg>, the face word `replace ...`", A1),
+    ("select-short:", "select-short:<arg>, the face word `select-short ...`", A1),
+    ("select-gaps-short:", "select-gaps-short:<arg>, the face word `select-gaps-short ...`", A1),
+    ("used:", "used:<arg>, the face word `used ...`", A1),
+    ("copy-here:", "copy-here:<arg>, the face word `copy-here ...`", A1),
+    ("track-clear:", "track-clear:<arg>, the face word `track-clear ...`", A1),
+    ("track-clear-after:", "track-clear-after:<arg>, the face word `track-clear-after ...`", A1),
+    ("track-clear-before:", "track-clear-before:<arg>, the face word `track-clear-before ...`", A1),
+    ("clips-to:", "clips-to:<arg>, the face word `clips-to ...`", A1),
+    ("attrs-paste:", "attrs-paste:<arg>, the face word `attrs-paste ...`", A1),
+    ("marker-move:", "marker-move:<n|HH:MM:SS:FF>, the face word `marker-move ...`", A1 | A4),
+    ("track-clear-marks:", "track-clear-marks:<arg>, the face word `track-clear-marks ...`", A1),
+    ("track-cut-marks:", "track-cut-marks:<row> or :split:<row>, the face word `track-cut-marks ...`", A1 | A2),
+    ("fill-gap:", "fill-gap:<arg>, the face word `fill-gap ...`", A1),
+    ("fill-gap-before:", "fill-gap-before:<arg>, the face word `fill-gap-before ...`", A1),
+    ("select-same-attrs:", "select-same-attrs:<arg>, the face word `select-same-attrs ...`", A1),
+    ("source-select:", "source-select:<arg>, the face word `source-select ...`", A1),
+    ("marker-pick:", "marker-pick:<arg>, the face word `marker-pick ...`", A1),
+    ("grade-slider:", "grade-slider:<arg>, the face word `grade-slider ...`", A1),
+    ("open-recent:", "open-recent:<arg>, the face word `open-recent ...`", A1),
+    ("export-again:", "export-again:<form>, the face word (as-exported)", A1),
+    ("duration-:", "duration-:ripple, the face word", A1),
+    ("duration+:", "duration+:ripple, the face word", A1),
+    ("insert:", "insert:<reel>:<in>:<out>, the face word", A3),
+    ("overwrite:", "overwrite:<reel>:<in>:<out>, the face word", A3),
+    ("insert-all:", "insert-all:<reel>:<in>:<out>, the face word", A3),
+    ("track-gain:", "track-gain:[<channel>:]<dB>, the face word", A1 | A2),
+    ("gain:", "gain:<dB>, the face word (the selection's gain)", A1),
+    ("crop:", "crop:<l>:<t>:<r>:<b>, the face word", A4),
+    ("pip:", "pip:<x>:<y>, pip:off, pip:<corner|step|key|unkey|prev|next|ease>, the face word", A1 | A2),
+    ("scale:", "scale:<n>, the face word", A1),
+    ("mark:", "mark:<name>, the face word (a `:` in the name kept)", REST),
+    ("mute:", "mute:<channel>, the face word", A1),
+    ("solo:", "solo:<channel>, the face word", A1),
+    ("track-gain-:", "track-gain-:<channel>, the face word", A1),
+    ("track-gain+:", "track-gain+:<channel>, the face word", A1),
+    ("env:", "env:<dB>, a gain point at the playhead", A1),
+    ("seq:", "seq:<reel>:<pattern>, the face word (a `:` in the path kept)", REST),
+    ("seq-relink:", "seq-relink:<reel>:<pattern>, the face word (a `:` in the path kept)", REST),
+    ("transition-all:", "transition-all:<args>, the face word", REST),
+    ("transition-none:", "transition-none:<args>, the face word", REST),
+    ("bin-sort:", "bin-sort:<order>[:desc], the face word", REST),
+    ("bin-filter:", "bin-filter:<text>, the face word", REST),
+    ("find:", "find:<q>, the help field's Enter", A1),
+    ("color:", "color:<brightness>:<contrast>:<saturation>, the selected clip's grade, the face word `color ...`", A3),
+    ("export-preset-run:", "export-preset-run:<name>, the face word `export-preset run <name>`", A1),
+    ("export-preset-save:", "export-preset-save:<name>, the face word `export-preset save <name>`", A1),
+    ("export-preset-drop:", "export-preset-drop:<name>, the face word `export-preset drop <name>`", A1),
+    ("crop-l+", "the face word `crop-l+` (one side of the crop by a step)", A0),
+    ("crop-l-", "the face word `crop-l-` (one side of the crop by a step)", A0),
+    ("crop-t+", "the face word `crop-t+` (one side of the crop by a step)", A0),
+    ("crop-t-", "the face word `crop-t-` (one side of the crop by a step)", A0),
+    ("crop-r+", "the face word `crop-r+` (one side of the crop by a step)", A0),
+    ("crop-r-", "the face word `crop-r-` (one side of the crop by a step)", A0),
+    ("crop-b+", "the face word `crop-b+` (one side of the crop by a step)", A0),
+    ("crop-b-", "the face word `crop-b-` (one side of the crop by a step)", A0),
+    ("freeze:", "freeze:<len>, the face word `freeze ...`", REST),
+    ("freeze-all:", "freeze-all:<len>, the face word `freeze-all ...`", REST),
+    ("title:", "title:<text>, the face word `title ...`", REST),
+    ("retitle:", "retitle:<text>, the face word `retitle ...`", REST),
+    ("title-style:", "title-style:<words>, the face word `title-style ...`", REST),
 ];
 /// The witness line's conditional keys in the order they follow [`WITNESS_KEYS`], each with the condition that adds it.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -10942,13 +11097,45 @@ mod scriptwords_tests {
         Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
     }
 
+    /// keeper fold SR10233: the rows whose tokens need the bin Surface (`--split --bin`).
+    const BIN_WORDS: [&str; 8] = ["bin:", "binsize:", "binwheel:", "binpress:", "binmove:", "binrelease:", "binload:", "binselect:"];
+
+    /// A synthetic `Cli` with nothing armed (the rows' bin face sets `split` / `bin` over it).
+    fn cli_none() -> Cli {
+        Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: None, served: false, clips: false, keymap: None, bin: false, peak_cache: false }
+    }
+
+    /// keeper fold SR10233: one token per SCRIPT_WORDS row that the parser reads (the face may still refuse the word: a
+    /// refusal is not `bad token`). Paths point at no directory, so no example writes a file.
+    fn script_example(w: &str) -> String {
+        let fixed = match w {
+            "at:" => "at:12:0", "ruler:" => "ruler:5", "press:" => "press:81:100", "move:" => "move:105:100", "release" => "release", "key:" => "key:j", "wheel:" => "wheel:1", "marquee:" => "marquee:316:85:1:155",
+            "shift:" => "shift:press:228:100", "alt:" => "alt:release", "transition:" => "transition:0:0", "kind:" => "kind:W007", "ease:" => "ease:in", "meters" => "meters", "tick:" => "tick:1", "aux:" => "aux:release",
+            "clip:" => "clip:text", "bin:" => "bin:0", "nudge:" => "nudge:00:00:00:01", "binsize:" => "binsize:320:18", "binwheel:" => "binwheel:1", "binpress:" => "binpress:20:27", "binmove:" => "binmove:20:27",
+            "binrelease:" => "binrelease:20:27", "source:" => "source:A", "binload:" => "binload:0", "binselect:" => "binselect:0", "wait:" => "wait:export", "goto=" => "goto=00:00:00:05",
+            "duration-:" => "duration-:ripple", "duration+:" => "duration+:ripple", "pip:" => "pip:tl", "insert:" => "insert:A:1:2", "overwrite:" => "overwrite:A:1:2", "insert-all:" => "insert-all:A:1:2",
+            "crop:" => "crop:1:1:1:1", "seq:" => "seq:S:/nonexistent-keeper/f_%04d.png", "seq-relink:" => "seq-relink:S:/nonexistent-keeper/f_%04d.png", "keys-save:" => "keys-save:/nonexistent-keeper/keys",
+            "keys-save!:" => "keys-save!:/nonexistent-keeper/keys", "keys-load:" => "keys-load:/nonexistent-keeper/keys", "mute:" => "mute:A1", "solo:" => "solo:A1", "track-gain-:" => "track-gain-:A1", "track-gain+:" => "track-gain+:A1",
+            _ => "",
+        };
+        if !fixed.is_empty() {
+            return fixed.to_string();
+        }
+        let n = SCRIPT_WORDS.iter().find(|(r, _, _)| *r == w).map_or(0, |r| r.2);
+        if !w.ends_with(':') {
+            return w.to_string(); // a bare word
+        }
+        let k = if n == REST || n == NEST { 1 } else { (0..8).find(|c| n & (1u8 << c) != 0).unwrap_or(1) };
+        format!("{w}{}", vec!["1"; k].join(":"))
+    }
+
     /// NLEFACEWITNESSSCRIPTWORDSONETABLE (SR1123): every `SCRIPT_WORDS` word drives (a fresh face, its example) with no `bad token`
     /// and is in USAGE; every `VERBS` word is a token; `bogus` is the parser's `_ =>` refusal (the page's §4 is this table).
     #[test]
     fn nlefacewitnessscriptwordsonetable_words_parse() {
         for (w, _, _) in SCRIPT_WORDS {
-            let ex = match w { "at:" => "at:12:0", "ruler:" => "ruler:5", "press:" => "press:81:100", "move:" => "move:105:100", "release" => "release", "key:" => "key:j", "wheel:" => "wheel:1", "marquee:" => "marquee:316:85:1:155", "shift:" => "shift:press:228:100", "alt:" => "alt:release", "transition:" => "transition:0:0", "kind:" => "kind:W007", "ease:" => "ease:in", "meters" => "meters", "tick:" => "tick:1", "aux:" => "aux:release", _ => panic!("no example for {w}") };
-            let errors = drive(&mut fresh(), ex);
+            let ex = script_example(w); // keeper fold SR10233: an example for every row of the grown table
+            let errors = if BIN_WORDS.contains(&w) { let mut f = route(&Cli { split: true, bin: true, ..cli_none() }, fresh()); drive_on(&mut f, &ex, Some((1, 0)), &mut Vec::new()) } else { drive(&mut fresh(), &ex) };
             assert!(!errors.iter().any(|e| e.starts_with("bad token")), "{ex}: {errors:?}");
             assert!(usage().contains(w), "{w} not in USAGE");
         }
@@ -10990,13 +11177,32 @@ mod scriptwords_tests {
 // ---- NLEFACEWITNESSTABLEDRIVENPARSER (LEDGER SR1129): the --do table gates the parser and renders the usage line (named tail block) ----
 /// A [`SCRIPT_WORDS`] arity: the rest after the word is a whole token (`shift:` / `alt:` / `aux:`).
 pub const NEST: u8 = u8::MAX;
+/// keeper fold SR10233: a [`SCRIPT_WORDS`] arity is the SET of `:`-separated argument counts a word takes, one bit per count
+/// (`dur:` takes 1, 2, 3 or 4: `A1 | A2 | A3 | A4`); [`REST`] a free rest (a name, a path, a timecode: any count, its `:` kept).
+pub const A0: u8 = 1;
+/// One argument.
+pub const A1: u8 = 1 << 1;
+/// Two arguments.
+pub const A2: u8 = 1 << 2;
+/// Three arguments.
+pub const A3: u8 = 1 << 3;
+/// Four arguments.
+pub const A4: u8 = 1 << 4;
+/// A free rest after the word: any number of `:`-separated parts (`key::`, `seq:SHOT:c:/f_%04d.png`, `goto=00:00:01:00`).
+pub const REST: u8 = u8::MAX - 1;
 
-/// The [`SCRIPT_WORDS`] row whose word heads `tok` (`<word>:` through its first `:`, else the whole token) and its arity, when
-/// the token carries that many `:`-separated arguments (a [`NEST`] row takes any rest); None otherwise. A token that is no row's word is answered by nle_face::VERBS (the whole token, arity 0; SR1132).
+/// The [`SCRIPT_WORDS`] row whose word heads `tok` (`<word>:` through its first `:` or `=`, else the whole token) and the count of
+/// `:`-separated arguments, when the row's set holds that count (a [`NEST`] row takes any rest and answers NEST, a [`REST`] row
+/// any count); None otherwise. A token that is no row's word is answered by nle_face::VERBS (the whole token, arity 0; SR1132).
 pub fn script_word(tok: &str) -> Option<(&'static str, u8)> {
-    let head = tok.find(':').map_or(tok, |i| &tok[..=i]);
+    let head = tok.find([':', '=']).map_or(tok, |i| &tok[..=i]); // keeper fold SR10233: `goto=` heads at its `=`
     let Some(&(w, _, n)) = SCRIPT_WORDS.iter().find(|(w, _, _)| *w == head) else { return nle_face::VERBS.iter().find(|v| **v == tok).map(|v| (*v, 0)); }; // NLEFACEWITNESSVERBSINTABLE (SR1132): a transport verb, arity 0
-    (n == NEST || tok.split(':').count() - 1 == n as usize).then_some((w, n))
+    let c = tok.matches(':').count() - head.matches(':').count() + usize::from(head.ends_with(':')); // the `:`-separated arguments after the word
+    match n {
+        NEST => Some((w, NEST)),
+        REST => Some((w, c.min(u8::MAX as usize - 2) as u8)),
+        _ => (c < 8 && n & (1u8 << c) != 0).then_some((w, c as u8)), // keeper fold SR10233: the count is one of the row's set
+    }
 }
 
 /// The usage line: [`USAGE_HEAD`], then `verbs, ` and the table's words.
@@ -11016,7 +11222,7 @@ mod tabledriven_tests {
         assert_eq!(script_word("release"), Some(("release", 0)));
         assert_eq!(script_word("shift:at:12:0"), Some(("shift:", NEST)));
         assert_eq!(script_word("key:Ctrl+a"), Some(("key:", 1)));
-        assert!(script_word("key:a:b").is_none(), "a key name carries no `:` (the one behaviour change: was BrowserKey(a:b))");
+        assert_eq!(script_word("key::"), Some(("key:", 2)), "keeper fold SR10233: `key::` is the colon key (track-gain-, SR926), so a key name may carry `:`");
         assert_eq!(script_word("wheel:-2"), Some(("wheel:", 1)));
         assert_eq!(script_word("marquee:1:2:3:4"), Some(("marquee:", 4)));
         assert!(script_word("bogus").is_none() && script_word("help") == Some(("help", 0)), "SR1132: help is a verb, arity 0");
