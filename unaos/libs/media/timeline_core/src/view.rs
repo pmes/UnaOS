@@ -3119,7 +3119,7 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
 }
 // ---- STRIATHUMBNAILSMORE (LEDGER SR949): a wide video clip's filmstrip and tail (named tail block) ----
 // A video clip body at least two heads wide shows more than its head: [`head_tiles`] (THE tile rule, read by BOTH this
-// painter and the face's fill, Stria's `Thumbs::fill_strip`) lays the head (`src_in`) at the body's left, the TAIL
+// painter and the face's fill, Stria's `Thumbs::fill_strip`) lays the head ([`head_tick`]: `src_in`, `src_out - 1` reversed) at the body's left, the TAIL
 // (the frame its last tick shows: `src_out - 1` at or below 1x) right-aligned, and between them a FILMSTRIP: a still every head-width px, each the frame under the tile's
 // left column (anchored to the clip, so a scroll keeps the keys; a zoom changes them). The gap left of the tail stays the
 // colour bar. A narrower body is SR839's head exactly. [`paint_strip`] blits every tile through SR839's unchanged
@@ -3129,8 +3129,8 @@ pub fn opacity_label(label: alloc::string::String, pct: u8) -> alloc::string::St
 // one line in `head_tiles`), NLE-THUMBNAILS-STRIP-CACHE (more visible tiles than the face's THUMB_CACHE re-decode each paint).
 
 /// THE tile rule: the stills `(x, w, src_tick)` of a video clip body `x0..x1` whose head still is `sw` px wide at `zoom` px
-/// per tick. `sw <= 0` or an empty body: none. A body narrower than `2 * sw`: the head alone, `(x0, min(sw, bw), src_in)`.
-/// Otherwise the head `(x0, sw, src_in)`, middles `(x0 + k * sw, sw, src_at(at + min(k * sw / zoom, len - 1)))` for k = 1.. while
+/// per tick. `sw <= 0` or an empty body: none. A body narrower than `2 * sw`: the head alone, `(x0, min(sw, bw), head_tick(clip))`.
+/// Otherwise the head `(x0, sw, head_tick(clip))`, middles `(x0 + k * sw, sw, src_at(at + min(k * sw / zoom, len - 1)))` for k = 1.. while
 /// the tile ends at or before the tail's left, and the tail `(x1 - sw, sw, src_at(at + len - 1))`.
 pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> Vec<(i64, i64, i64)> {
     let bw = x1 - x0;
@@ -3138,23 +3138,23 @@ pub fn head_tiles(x0: i64, x1: i64, sw: i64, zoom: u32, clip: &crate::Clip) -> V
         return Vec::new();
     }
     if bw < 2 * sw {
-        return vec![(x0, sw.min(bw), clip.src_in)];
+        return vec![(x0, sw.min(bw), head_tick(clip))]; // STRIATHUMBSREVERSE (SR10154): the frame the clip's first tick shows (file tail)
     }
     let (z, last) = (zoom.max(1) as i64, (clip.len() - 1).max(0));
-    let mut tiles = vec![(x0, sw, clip.src_in)];
+    let mut tiles = vec![(x0, sw, head_tick(clip))]; // STRIATHUMBSREVERSE (SR10154): the frame the clip's first tick shows (file tail)
     let mut k = 1i64;
     while x0 + (k + 1) * sw <= x1 - sw {
-        tiles.push((x0 + k * sw, sw, crate::Clip { reverse: false, ..*clip }.src_at(clip.at + (k * sw / z).min(last)))); // STRIATHUMBSRATE (SR9952): the source tick under the tile's left column at the clip's rate, forward arm (file tail)
+        tiles.push((x0 + k * sw, sw, clip.src_at(clip.at + (k * sw / z).min(last)))); // STRIATHUMBSRATE (SR9952): the source tick under the tile's left column at the clip's rate; STRIATHUMBSREVERSE (SR10154): in played order, the forward arm dropped (file tail)
         k += 1;
     }
-    tiles.push((x1 - sw, sw, crate::Clip { reverse: false, ..*clip }.src_at(clip.at + last))); // STRIATHUMBSRATETAIL (SR10084): the frame the clip's last tick shows, forward arm (file tail)
+    tiles.push((x1 - sw, sw, clip.src_at(clip.at + last))); // STRIATHUMBSRATETAIL (SR10084): the frame the clip's last tick shows; STRIATHUMBSREVERSE (SR10154): in played order, the forward arm dropped (file tail)
     tiles
 }
 
-/// The video body's stills: the head still's width sets the tiles ([`head_tiles`] at the layout's zoom), each tile blitted by
+/// The video body's stills: the head still's ([`head_tick`]'s) width sets the tiles ([`head_tiles`] at the layout's zoom), each tile blitted by
 /// [`paint_head`] into its own `x..x + w` slice of `body` with the clip's `src_in` set to the tile's tick. No head still: nothing.
 pub fn paint_strip(c: &mut Canvas, l: &Layout, body: (i64, i64, i64, i64), clip: &crate::Clip, src: &dyn PeakSource) {
-    let Some(sw) = src.thumb(clip.src, clip.src_in).map(|s| s.width as i64) else { return };
+    let Some(sw) = src.thumb(clip.src, head_tick(clip)).map(|s| s.width as i64) else { return }; // STRIATHUMBSREVERSE (SR10154): the head key (file tail)
     let (x0, y0, x1, y1) = body;
     for (x, w, tick) in head_tiles(x0, x1, sw, l.zoom, clip) {
         paint_head(c, (x, y0, x + w, y1), &crate::Clip { src_in: tick, ..*clip }, src);
@@ -4611,7 +4611,7 @@ impl Drag {
 // WHICH still a face decodes next for the stills [`paint_strip`] paints: lifted from Stria's `Thumbs::fill` / `fill_strip`
 // so the host face and the kernel Player (vplay.rs `thumbs_wait`) read ONE rule. Pass 1, the HEADS: video rows on the
 // canvas, a clip whose body left `x_of(at) + 1` lies in `0..w` and whose body is at least [`THUMB_MIN_W`] px wide, its
-// `(src, src_in)` not asked yet. Pass 2, once every such head is asked, the STRIP: a body whose visible part is at least
+// `(src, head_tick)` not asked yet (SR10154: `src_out - 1` for a reversed clip). Pass 2, once every such head is asked, the STRIP: a body whose visible part is at least
 // [`THUMB_MIN_W`] px; a body starting left of the canvas asks its head first (the head still's width sets the tiles); a
 // head asked with no picture asks nothing more; then the [`head_tiles`] after the head whose left column is on the canvas,
 // not asked yet. The face owns the cache, the decode and the budget; this fn only names the next key.
@@ -4633,10 +4633,10 @@ pub fn thumb_want(tl: &Timeline, l: &Layout, have: &dyn Fn(crate::SourceId, i64)
     for (_, tr) in rows() {
         for c in &tr.clips {
             let (x0, x1) = (l.x_of(c.at) + 1, l.x_of(c.end()) - 1);
-            if x0 < 0 || x0 >= w || x1 - x0 < THUMB_MIN_W || have(c.src, c.src_in).is_some() {
+            if x0 < 0 || x0 >= w || x1 - x0 < THUMB_MIN_W || have(c.src, head_tick(c)).is_some() { // STRIATHUMBSREVERSE (SR10154): the head key (file tail)
                 continue;
             }
-            return Some((c.src, c.src_in));
+            return Some((c.src, head_tick(c))); // STRIATHUMBSREVERSE (SR10154) (file tail)
         }
     }
     for (_, tr) in rows() {
@@ -4645,9 +4645,9 @@ pub fn thumb_want(tl: &Timeline, l: &Layout, have: &dyn Fn(crate::SourceId, i64)
             if x1 <= 0 || x0 >= w || x1.min(w) - x0.max(0) < THUMB_MIN_W {
                 continue;
             }
-            let sw = match have(c.src, c.src_in) {
+            let sw = match have(c.src, head_tick(c)) { // STRIATHUMBSREVERSE (SR10154): the head key (file tail)
                 None if x0 >= 0 => continue, // the head pass left it: no strip either
-                None => return Some((c.src, c.src_in)),
+                None => return Some((c.src, head_tick(c))), // STRIATHUMBSREVERSE (SR10154) (file tail)
                 Some(None) => continue,
                 Some(Some(sw)) => sw,
             };
@@ -9359,9 +9359,9 @@ pub const TARGET: [u8; 4] = [0x40, 0xd0, 0xff, 255];
 /// The target mark's width (px), from the row's left edge.
 pub const TARGET_W: i64 = 3;
 
-/// The target row's bar; nothing when no target is set or the target is not a painted row.
+/// The target row's bar; nothing when no target is set or the target is not a painted row (past the rows, or above the first shown row `row0`).
 fn paint_target(c: &mut Canvas, l: Layout, st: &EditorState) {
-    let Some(row) = st.target.filter(|&r| r < l.rows && r < st.timeline.tracks.len()) else { return };
+    let Some(row) = st.target.filter(|&r| r >= l.row0 && r < l.rows && r < st.timeline.tracks.len()) else { return }; // STRIATRACKTARGETROW0PAINT (SR10155): no bar for a row above the band, the painter's own row guard (file tail)
     let y0 = l.row_y(row);
     c.rect(0, y0, TARGET_W, y0 + l.row_h as i64, TARGET);
 }
@@ -9854,7 +9854,7 @@ pub fn off_colour(c: [u8; 4], row: [u8; 4], off: bool) -> [u8; 4] {
     if off { opacity_colour(c, row, OFF_SHADE) } else { c }
 }
 // ---- STRIATRACKLOCK (LEDGER SR9200): the padlock mark on a locked row (named tail block) ----
-// Every locked row shows a small grey box at its RIGHT edge (the left edge is the mute / solo badges'; there is no header
+// Every locked row from the first shown row (`row0`) shows a small grey box at its RIGHT edge (the left edge is the mute / solo badges'; there is no header
 // column) with a 7x7 padlock in FIELD. No track locked: nothing is touched (every golden unchanged).
 
 /// The lock mark's colour (grey).
@@ -9869,7 +9869,7 @@ fn paint_track_locks(c: &mut Canvas, l: Layout, tl: &Timeline) {
         return;
     }
     let x = l.w as i64 - LOCK_BOX - 2;
-    for (row, _) in tl.tracks.iter().enumerate().take(l.rows).filter(|(_, t)| t.locked) {
+    for (row, _) in tl.tracks.iter().enumerate().take(l.rows).skip(l.row0).filter(|(_, t)| t.locked) { // STRIATRACKLOCKROW0PAINT (SR10156): no padlock for a row above the band, as the painter's rows (file tail)
         let y = l.row_y(row) + 2;
         c.rect(x, y, x + LOCK_BOX, y + LOCK_BOX, LOCK);
         for (dy, bits) in LOCK_GLYPH.iter().enumerate() {
@@ -12902,10 +12902,10 @@ impl Drag {
 // RULES. A filmstrip middle in [`head_tiles`] shows the source frame under the tile's left column at the clip's speed:
 // `src_at(at + min(k * sw / zoom, len - 1))` (STRIACLIPSPEED SR829's map; `len` is already the rated length, so the tick is
 // always below `src_out`). At 1x `src_at(at + d)` is `src_in + d`, so every 1x tile, golden and existing assert is unchanged.
-// A reversed clip takes the FORWARD arm (`reverse: false`): its strip stays in source order, as its head (`src_in`) and tail
-// (`src_out - 1`) are, now at its rate. The head key is unchanged; the tail is SR10084's. `head_tiles` is read by `paint_strip` and
+// A reversed clip took the FORWARD arm here; since SR10154 its strip reads `src_at`'s reverse arm, in played order, its head
+// [`head_tick`] (`src_out - 1`). The tail is SR10084's. `head_tiles` is read by `paint_strip` and
 // `thumb_want`, so the painter, Stria's fill and the kernel Player's fill move together, with no edit outside this line.
-// Owed: NLE-THUMBNAILS-REVERSE (a reversed strip in played order: the head key moves off `src_in`); NLE-THUMBNAILS-RATE-TAIL
+// NLE-THUMBNAILS-REVERSE BUILT by SR10154 (a reversed strip in played order, the head key `head_tick`); NLE-THUMBNAILS-RATE-TAIL
 // BUILT by SR10084 (the tail tile is `src_at` of the clip's last tick, not `src_out - 1`: 10 source ticks at 2x show 8, as
 // the clip plays).
 
@@ -12921,7 +12921,7 @@ mod striathumbsrate_tests {
         assert_eq!(c.len(), 25);
         assert_eq!(head_tiles(17, 215, 48, 8, &c), alloc::vec![(17, 48, 5), (65, 48, 17), (113, 48, 29), (167, 48, 53)], "middles every 6 ticks show source every 12, the tail the last played frame");
         let r = Clip { reverse: true, ..c };
-        assert_eq!(head_tiles(17, 215, 48, 8, &r), head_tiles(17, 215, 48, 8, &c), "a reversed clip's strip keeps source order");
+        assert_eq!(head_tiles(17, 215, 48, 8, &r), alloc::vec![(17, 48, 54), (65, 48, 42), (113, 48, 30), (167, 48, 6)], "a reversed clip's strip in played order (SR10154)");
     }
 
     #[test]
@@ -13460,8 +13460,8 @@ mod striaundohistrippledrag_tests {
 // RULES. [`head_tiles`]'s tail is `src_at(at + len - 1)` on the forward arm, the frame the clip's last timeline tick shows,
 // not `src_out - 1`. `len` is the rated (ceiling) length, so the tick is at most `src_out - 1`, and exactly that at or below
 // 1x (every 1x, slowed and held tail is unchanged). Above 1x it can be lower: 10 source ticks at 2x play 0, 2, 4, 6, 8, so
-// the tail shows 8 (it showed 9, a frame the clip never plays). A reversed clip keeps SR9952's source order (forward arm);
-// its played order stays owed as NLE-THUMBNAILS-REVERSE. `paint_strip` and `thumb_want` read the one rule, so the painter,
+// the tail shows 8 (it showed 9, a frame the clip never plays). A reversed clip kept SR9952's source order (forward arm);
+// since SR10154 (NLE-THUMBNAILS-REVERSE BUILT) its tail is the frame its last tick plays on the reverse arm. `paint_strip` and `thumb_want` read the one rule, so the painter,
 // Stria's fill and the kernel Player's fill ask and paint the same tail key.
 
 #[cfg(test)]
@@ -13476,7 +13476,7 @@ mod striathumbsratetail_tests {
         assert_eq!(c.src_at(c.end() - 1), 8);
         assert_eq!(head_tiles(0, 10, 4, 2, &c), alloc::vec![(0, 4, 0), (6, 4, 8)], "the tail is source 8, the last frame played");
         let r = Clip { reverse: true, ..c };
-        assert_eq!(head_tiles(0, 10, 4, 2, &r), head_tiles(0, 10, 4, 2, &c), "a reversed clip keeps source order");
+        assert_eq!(head_tiles(0, 10, 4, 2, &r), alloc::vec![(0, 4, 9), (6, 4, 1)], "a reversed clip in played order (SR10154)");
     }
 
     #[test]
@@ -13578,5 +13578,173 @@ impl MeterHold {
         };
         self.held = core::mem::take(&mut self.held).into_iter().filter_map(|(k, db, n)| key(k).map(|k| (k, db, n))).collect();
         self.clipped = core::mem::take(&mut self.clipped).into_iter().filter_map(|k| key(k)).collect();
+    }
+}
+// ---- STRIATHUMBSREVERSE (LEDGER SR10154): a reversed clip's filmstrip in played order (named tail block) ----
+// RULES. NLE-THUMBNAILS-REVERSE: a reversed clip's strip showed source order (head `src_in`, the LAST frame it plays; tail
+// `src_out - 1`, its FIRST). [`head_tiles`] now reads SR829's `src_at` on its own arm for the middles and the tail, and keys
+// the head on [`head_tick`] (`src_at(at)`): head `src_out - 1`, middles descending, tail the frame its last tick plays
+// (`src_in` at 1x). [`paint_strip`] keys the tile width and [`thumb_want`] asks the head on the same `head_tick`, so the
+// painter, Stria's fill and the kernel Player's fill ask and paint one key. [`paint_head`] is unchanged: it blits the tick
+// `paint_strip` hands it as `src_in`. A forward clip's `head_tick` is `src_in` and its arm the old one: every forward strip,
+// golden and existing assert is unchanged.
+
+/// THE head key: the source tick a video clip's first timeline tick shows, `src_at(at)`: `src_in` for every forward clip
+/// (1x, rated, held), `src_out - 1` for a reversed one.
+pub fn head_tick(clip: &crate::Clip) -> i64 {
+    clip.src_at(clip.at)
+}
+
+#[cfg(test)]
+mod striathumbsreverse_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Kind, SourceId, Timeline};
+
+    #[test]
+    fn striathumbsreverse_head_tick_is_the_first_played_frame() {
+        // hand-worked: forward src_at(at) = src_in; reversed src_out - 1 - 0
+        let c = Clip::new(SourceId(0), 5, 55, 0);
+        assert_eq!(head_tick(&c), 5);
+        assert_eq!(head_tick(&c.reversed(true)), 54);
+        assert_eq!(head_tick(&c.at_rate(0x2_0000).reversed(true)), 54);
+        let h = Clip::new(SourceId(0), 7, 8, 0).at_rate(crate::hold_rate(50));
+        assert_eq!(head_tick(&h), 7);
+        assert_eq!(head_tick(&h.reversed(true)), 7);
+    }
+
+    #[test]
+    fn striathumbsreverse_one_x_strip_in_played_order() {
+        // hand-worked: 5..55 reversed at 1x, tick d shows 54 - d; middles every 6 ticks, tail d = 49 -> 5
+        let c = Clip::new(SourceId(0), 5, 55, 0);
+        let r = c.reversed(true);
+        let mut want = alloc::vec![(17, 48, 54)];
+        for k in 1..=6 {
+            want.push((17 + 48 * k, 48, 54 - 6 * k));
+        }
+        want.push((367, 48, 5));
+        assert_eq!(head_tiles(17, 415, 48, 8, &r), want, "head src_out - 1, middles descending, tail src_in");
+        assert_eq!(head_tiles(10, 30, 48, 8, &r), alloc::vec![(10, 20, 54)], "a narrow reversed body: its first played frame");
+        let mut fwd = alloc::vec![(17, 48, 5)];
+        for k in 1..=6 {
+            fwd.push((17 + 48 * k, 48, 5 + 6 * k));
+        }
+        fwd.push((367, 48, 54));
+        assert_eq!(head_tiles(17, 415, 48, 8, &c), fwd, "the forward strip is unchanged");
+    }
+
+    #[test]
+    fn striathumbsreverse_want_names_played_keys() {
+        // the parent's 2x setup (forward keys 0, 12, 24, 48), reversed: hand-worked 49 - each
+        let mut tl = Timeline::new(25);
+        tl.add_source("A", 60);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(SourceId(0), 0, 50, 0).at_rate(0x2_0000).reversed(true)];
+        let st = EditorState::new(tl);
+        let l = Layout::of(480, 200, &st);
+        assert_eq!(l.zoom, 8, "the default zoom this test's ticks are written for");
+        let held = core::cell::RefCell::new(alloc::collections::BTreeMap::new());
+        let mut order = Vec::new();
+        while let Some(k) = { let h = held.borrow(); thumb_want(&st.timeline, &l, &|s, t| h.get(&(s, t)).copied()) } {
+            assert!(order.len() < 50, "the want rule must run dry");
+            order.push(k);
+            held.borrow_mut().insert(k, Some(48i64));
+        }
+        assert_eq!(order, alloc::vec![(SourceId(0), 49), (SourceId(0), 37), (SourceId(0), 25), (SourceId(0), 1)], "the head src_out - 1, then the played middles and tail");
+        std::println!("striathumbsreverse: 2x reversed keys {order:?}");
+    }
+}
+// ---- STRIATRACKTARGETROW0PAINT (LEDGER SR10155): no target bar above the band (named tail block) ----
+// NLE-TRACK-TARGET-ROW0-PAINT. `paint_target` painted the insert target row's bar by `row_y` with no row0 guard, so with the
+// band scrolled (`row0` > 0) a hidden target row's bar clipped into the ruler (the corner, with the header column on). Its
+// filter now takes the painter's own row guard `r >= l.row0`; at row0 0 the bytes are the old ones.
+
+#[cfg(test)]
+mod striatracktargetrow0paint_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Tracks 320x56 at 64 px with the header column (left 32) scrolled to row0 1: ruler_y 0, tracks_y 16, hidden row 0 at
+    /// y -48..16. Hand-worked: with target 0 the corner x 0..32, y 0..16 is all RULER and the paint equals the untargeted
+    /// one; target 1's bar puts TARGET at (1, 20); at row0 0, target 0's bar is at (1, 20) and (1, 5) is RULER. On the base
+    /// the hidden row's bar made x 0..3, y 0..16 TARGET (48 pixels).
+    #[test]
+    fn striatracktargetrow0paint_hidden_target_paints_no_bar() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(crate::Kind::Video);
+        tl.add_track(crate::Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        let mut st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_headers(true, &st).with_rows(Role::Tracks, 64);
+        assert_eq!((l.left, l.ruler_y, l.tracks_y, l.row0_max()), (HEADER_W, 0, RULER_H, 1));
+        let s = l.with_row0(1);
+        assert_eq!(s.row0, 1);
+        let px = |p: &[u8], x: usize, y: usize| p[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
+        let put = |c: [u8; 4]| Canvas::new(1, 1, Order::Rgba).put(c).to_vec();
+        let plain = paint_in(&st, s, Order::Rgba, None, None, None);
+        st.target = Some(0);
+        let b = paint_in(&st, s, Order::Rgba, None, None, None);
+        for y in 0..RULER_H as usize {
+            for x in 0..HEADER_W as usize {
+                assert_eq!(px(&b, x, y), put(RULER), "corner ({x}, {y}) at row0 1, target 0");
+            }
+        }
+        assert_eq!(b, plain, "a hidden target paints nothing");
+        st.target = Some(1);
+        let b1 = paint_in(&st, s, Order::Rgba, None, None, None);
+        assert_eq!(px(&b1, 1, 20), put(TARGET), "the shown target row's bar");
+        st.target = Some(0);
+        let a0 = paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(px(&a0, 1, 20), put(TARGET), "row 0's bar at row0 0");
+        assert_eq!(px(&a0, 1, 5), put(RULER), "the corner at row0 0");
+        std::println!("striatracktargetrow0paint: row0 1, target 0 -> no bar in the ruler corner");
+    }
+}
+// ---- STRIATRACKLOCKROW0PAINT (LEDGER SR10156): no padlock above the band (named tail block) ----
+// NLE-TRACK-LOCK-ROW0-PAINT. `paint_track_locks` painted every locked row by `row_y`, so at the 24 px row with the band
+// scrolled (`row0` > 0) a hidden locked row's padlock box clipped into the ruler's right end. Its loop now takes the
+// painter's own row guard `.skip(l.row0)`; at row0 0 and with no locked track the bytes are the old ones.
+
+#[cfg(test)]
+mod striatracklockrow0paint_tests {
+    extern crate std;
+    use super::*;
+    use crate::{Clip, Timeline};
+
+    /// Tracks 320x56 at 24 px, three Video rows, rows 0 and 1 locked, scrolled to row0 1: ruler_y 0, tracks_y 16, hidden
+    /// row 0 at y -8, lock x 307. Hand-worked: on the base row 0's box covered x 307..318, y 0..5 of the ruler (LOCK, with
+    /// FIELD glyph pixels); now x 307..318, y 0..8 is all RULER (ticks at y >= 8, playhead at x 0, no labels, no markers).
+    /// Row 1's box (307, 18) is LOCK, its shackle (311, 20) FIELD; at row0 0, (307, 18) is row 0's box and (307, 2) RULER.
+    #[test]
+    fn striatracklockrow0paint_ruler_is_plain_when_scrolled() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        for _ in 0..3 {
+            let t = tl.add_track(crate::Kind::Video);
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 10, 0)];
+        }
+        let tl = tl.set_track_lock(0, true).unwrap().set_track_lock(1, true).unwrap();
+        let st = EditorState::new(tl);
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st).with_rows(Role::Tracks, 24);
+        assert_eq!((l.ruler_y, l.tracks_y, l.row_h, l.row0_max()), (0, RULER_H, 24, 2));
+        let s = l.with_row0(1);
+        assert_eq!((s.row0, s.row_y(0), s.row_y(1)), (1, -8, 16));
+        let px = |p: &[u8], x: usize, y: usize| p[(y * 320 + x) * 4..(y * 320 + x) * 4 + 4].to_vec();
+        let put = |c: [u8; 4]| Canvas::new(1, 1, Order::Rgba).put(c).to_vec();
+        let b = paint_in(&st, s, Order::Rgba, None, None, None);
+        for y in 0..8usize {
+            for x in 307..318usize {
+                assert_eq!(px(&b, x, y), put(RULER), "ruler ({x}, {y}) at row0 1");
+            }
+        }
+        assert_eq!(px(&b, 307, 18), put(LOCK), "row 1's padlock box");
+        assert_eq!(px(&b, 311, 20), put(FIELD), "row 1's shackle");
+        let a0 = paint_in(&st, l, Order::Rgba, None, None, None);
+        assert_eq!(px(&a0, 307, 18), put(LOCK), "row 0's padlock box at row0 0");
+        assert_eq!(px(&a0, 307, 2), put(RULER), "ruler at row0 0");
+        std::println!("striatracklockrow0paint: row0 1 -> the ruler's right end stays plain");
     }
 }
