@@ -1298,3 +1298,24 @@ mod striakeyboundhidden_tests {
         println!("striakeyboundhidden witness: key-bound:hidden -> 7 keys not shown");
     }
 }
+// ---- STRIAKEYBOUNDLAYOUT (LEDGER SR9751): `key-bound:layout` on the witness (named tail block) ----
+#[cfg(test)]
+mod striakeyboundlayout_tests {
+    use super::*;
+
+    /// STRIAKEYBOUNDLAYOUT M3: `--do key-bound:layout` and `--do key-bound:layout find -10` reach the face whole through
+    /// the existing two-part arm and list the chords spelled for one keyboard layout; not dirty.
+    #[test]
+    fn striakeyboundlayout_witness_layout() {
+        let (tl, src) = nle_face::synth_fixture();
+        let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        drive(&mut face, "key-bound:layout");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.take().as_deref(), Some("key-bound layout: 4 keys spelled for one layout: Ctrl+Shift+less slide-10, Meta+Shift+less slide-10, Ctrl+Shift+greater slide+10, Meta+Shift+greater slide+10"));
+        drive(&mut face, "key-bound:layout find -10");
+        assert_eq!(face.last_error.take(), None);
+        assert_eq!(face.note.as_deref(), Some("key-bound layout find -10: 2 keys spelled for one layout: Ctrl+Shift+less slide-10, Meta+Shift+less slide-10"));
+        assert!(!face.dirty());
+        println!("striakeyboundlayout witness: key-bound:layout -> 4 keys spelled for one layout");
+    }
+}

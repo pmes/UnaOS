@@ -4986,3 +4986,74 @@ fn striakeyboundhidden_lists_the_keys_not_shown() {
     assert_eq!(f.state.timeline, tl0, "key-bound hidden pushed no undo step");
     println!("striakeyboundhidden: 7 keys not shown; cut 2; DEL 1; e 5; '-' 2; mark all shown; zzz none held");
 }
+
+// ---- STRIAKEYBOUNDLAYOUT (LEDGER SR9751): key-bound layout lists the chords spelled for one keyboard layout (named tail block) ----
+
+/// `key-bound layout` lists the Shift chords ending in a shifted symbol keysym name (4 on this cut: the parent's one walk
+/// replayed over KEYS with the rule), in table order with their full chords; `key-bound layout find <text>` keeps the
+/// chords whose action holds the text; the pure rule `key_layout_bound` on names the table lacks; refusals name every
+/// form; the parent chain's notes unchanged; a view word.
+#[test]
+fn striakeyboundlayout_lists_the_chords_spelled_for_one_layout() {
+    use stria::nle_face::{key_layout_bound, EditorState, Face, PixelOrder, synth_fixture};
+    for (name, want) in [
+        ("Ctrl+Shift+less", true),
+        ("Meta+Shift+greater", true),
+        ("Alt+Shift+plus", true),
+        ("Alt+Shift+underscore", true),
+        ("Alt+Shift+parenright", true),
+        ("shift+colon", true),
+        ("Ctrl+Shift+Z", false),
+        ("Ctrl+Alt+Shift+I", false),
+        ("Shift+Home", false),
+        ("Shift+F5", false),
+        ("Shift+space", false),
+        ("Shift+?", false),
+        ("Ctrl+Shift++", false),
+        ("Ctrl+comma", false),
+        ("less", false),
+        ("Home", false),
+    ] {
+        assert_eq!(key_layout_bound(name), want, "{name}");
+    }
+    let (tl, src) = synth_fixture();
+    let tl0 = tl.clone();
+    let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+    for (w, want) in [
+        ("key-bound layout find", "key-bound: name the text to find (key-bound layout find <text>)"),
+        ("key-bound LAYOUT find   ", "key-bound: name the text to find (key-bound layout find <text>)"),
+        ("key-bound layout all", "key-bound: layout takes nothing or find <text> ('all')"),
+        ("key-bound layout hidden", "key-bound: layout takes nothing or find <text> ('hidden')"),
+        ("key-bound hidden layout", "key-bound: hidden takes nothing or find <text> ('layout')"),
+        ("key-bound layoutx", "key-bound: 'layoutx' is not a modifier set"),
+        ("key-bound hidden find", "key-bound: name the text to find (key-bound hidden find <text>)"),
+    ] {
+        assert!(f.verb(w), "{w} is taken");
+        assert_eq!(f.last_error.take().as_deref(), Some(want), "{w}");
+        assert_eq!(f.note, None, "{w}");
+    }
+    let all = "key-bound layout: 4 keys spelled for one layout: Ctrl+Shift+less slide-10, Meta+Shift+less slide-10, Ctrl+Shift+greater slide+10, Meta+Shift+greater slide+10";
+    for (w, want) in [
+        ("key-bound layout", all),
+        ("key-bound  LAYOUT  ", all),
+        ("key-bound layout find -10", "key-bound layout find -10: 2 keys spelled for one layout: Ctrl+Shift+less slide-10, Meta+Shift+less slide-10"),
+        ("key-bound layout  find   SLIDE+", "key-bound layout find SLIDE+: 2 keys spelled for one layout: Ctrl+Shift+greater slide+10, Meta+Shift+greater slide+10"),
+        ("key-bound layout find mark", "key-bound layout find mark: no key holding 'mark' depends on the layout"),
+        ("key-bound layout find zzz", "key-bound layout find zzz: no key holding 'zzz' depends on the layout"),
+        ("key-bound find layout", "key-bound find layout: none"),
+        ("key-bound hidden", "key-bound hidden: 7 keys not shown: delete, home, end, nudge-, nudge+, cut-, cut+"),
+        ("key-bound multi find slip", "key-bound multi find slip: 2 actions with more than one key: slip-10 2, slip+10 2"),
+        ("key-bound unbound find mark", "key-bound unbound find mark: 3 words with no key: unmark, marker colour, marker range"),
+        ("key-bound count", "key-bound count: 50 keys bound to 39 actions, 7 not shown"),
+        ("key-bound sets", "key-bound sets: plain 33 keys, Ctrl 4 keys, Meta 4 keys, Ctrl+Alt 2 keys, Ctrl+Shift 3 keys, Meta+Shift 3 keys, Ctrl+Alt+Shift 1 key"),
+    ] {
+        assert!(f.verb(w), "{w}");
+        assert_eq!(f.last_error.take(), None, "{w}");
+        assert_eq!(f.note.take().as_deref(), Some(want), "{w}");
+    }
+    assert_eq!(f.state.timeline, tl0);
+    assert!(!f.dirty(), "a view word is not dirty");
+    assert!(f.verb("undo"));
+    assert_eq!(f.state.timeline, tl0, "key-bound layout pushed no undo step");
+    println!("striakeyboundlayout: 4 keys spelled for one layout; -10 2; SLIDE+ 2; mark none; zzz none");
+}
