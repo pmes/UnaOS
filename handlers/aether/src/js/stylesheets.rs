@@ -237,7 +237,7 @@ fn css_adopt(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 pub fn install(vm: &mut Vm) {
     crate::css::set_adopted(None, Vec::new());
     let g = vm.realm().global;
-    for (name, len, f) in [("__css_parse", 2u32, css_parse as NativeFn), ("__css_adopt", 1, css_adopt as NativeFn), ("__css_owned", 4, css_owned as NativeFn)] {
+    for (name, len, f) in [("__css_parse", 2u32, css_parse as NativeFn), ("__css_adopt", 1, css_adopt as NativeFn), ("__css_owned", 4, css_owned as NativeFn), ("__css_link", 1, css_link as NativeFn)] {
         let fo = vm.make_native(name, len, f, false);
         vm.heap.get_mut(g).props.insert(PropertyKey::from_str(name), Prop::data(Value::Object(fo), WC));
     }
@@ -255,7 +255,7 @@ const PRELUDE: &str = r#"
     var parse = G.__css_parse, adopt = G.__css_adopt;
     delete G.__css_parse;
     delete G.__css_adopt;
-    var owned = G.__css_owned; delete G.__css_owned; // AETHERDOCUMENTSTYLESHEETS (SR1243): a style element's sheet, published op by op
+    var owned = G.__css_owned; delete G.__css_owned; var linked = G.__css_link; delete G.__css_link; // AETHERDOCUMENTSTYLESHEETS (SR1243): a style element's sheet, published op by op
     var TOKEN = {};
     var iface = function (n, c) { Object.defineProperty(G, n, { value: c, writable: true, enumerable: false, configurable: true }); };
     var str = function (v) {
@@ -466,13 +466,13 @@ const PRELUDE: &str = r#"
     class StyleSheet {
         constructor(tok) { if (tok !== TOKEN) { throw new TypeError('Illegal constructor'); } }
         get type() { ss(this); return 'text/css'; }
-        get href() { ss(this); return null; }
+        get href() { return ss(this).href || null; }
         get ownerNode() { return ss(this).owner || null; }
         get parentStyleSheet() { ss(this); return null; }
-        get title() { ss(this); return null; }
+        get title() { return ss(this).title || null; }
         get media() { return ss(this).media; }
         set media(v) { this.media.mediaText = v; }
-        get disabled() { return ss(this).disabled; }
+        get disabled() { var s = ss(this); return s.disabled || !!(s.link && s.owner && s.owner.hasAttribute('disabled')); }
         set disabled(v) { var s = ss(this); s.disabled = !!v; changed(this); }
     }
     class CSSStyleSheet extends StyleSheet {
@@ -494,18 +494,18 @@ const PRELUDE: &str = r#"
             SS.set(this, rec);
         }
         get ownerRule() { ss(this); return null; }
-        get cssRules() { return ruleList(ss(this)); }
+        get cssRules() { return ruleList(originClean(ss(this), 'cssRules')); }
         get rules() { return this.cssRules; }
         insertRule(rule, index) {
             need(arguments.length, 1, 'CSSStyleSheet', 'insertRule');
-            var s = ss(this);
+            var s = originClean(ss(this), 'insertRule');
             rule = str(rule);
             if (s.disallow) { throw dom('NotAllowedError', "Failed to execute 'insertRule' on 'CSSStyleSheet': The sheet is being modified by replace()."); }
             return insertInto(s, rule, index === undefined ? 0 : ulong(index), false);
         }
         deleteRule(index) {
             need(arguments.length, 1, 'CSSStyleSheet', 'deleteRule');
-            var s = ss(this);
+            var s = originClean(ss(this), 'deleteRule');
             if (s.disallow) { throw dom('NotAllowedError', "Failed to execute 'deleteRule' on 'CSSStyleSheet': The sheet is being modified by replace()."); }
             deleteFrom(s, ulong(index));
         }
@@ -689,7 +689,8 @@ const PRELUDE: &str = r#"
     var topOf = function (rule) { var r = RS.get(rule); while (r && r.parentRule) { rule = r.parentRule; r = RS.get(rule); } return rule; };
     var publish = function (s, at) {
         var el = s.owner, o = OWN.get(el);
-        if (!o || o.sheet !== s.sheetObj || el.textContent !== o.text || el.getAttribute('media') !== o.media) { return; }
+        if (!o || o.sheet !== s.sheetObj || (o.link ? !linkHolds(el, o) : (el.textContent !== o.text || el.getAttribute('media') !== o.media))) { return; }
+        if (o.link) { s.edited = s.edited || !!at; if (!s.disabled && (!s.clean || !s.edited)) { s.published = false; owned(el, 'clear', 0, null); return; } } // AETHERLINKSHEET (SR1254): an enabled link sheet script never edited (or not origin-clean) paints its applied text
         if (s.disabled) { s.published = 'off'; owned(el, 'all', 0, []); return; }
         if (s.published !== true || !at) { s.published = true; owned(el, 'all', 0, s.rules.map(serialize)); return; }
         if (at.ins !== undefined) { owned(el, 'ins', at.ins, serialize(s.rules[at.ins])); return; }
@@ -708,7 +709,7 @@ const PRELUDE: &str = r#"
     }
     // CSSOM §6.2 StyleSheetList, live: the document's style elements' sheets in tree order (the collector's filter).
     var SLS = new WeakMap(), SL = new WeakMap();
-    var sheetsOf = function (doc) { var out = []; doc.querySelectorAll('style').forEach(function (el) { var sh = ownedSheet(el); if (sh) { out.push(sh); } }); return out; };
+    var sheetsOf = function (doc) { var out = []; doc.querySelectorAll('style, link').forEach(function (el) { var sh = el.localName === 'link' ? linkSheet(el) : ownedSheet(el); if (sh) { out.push(sh); } }); return out; };
     class StyleSheetList {
         constructor(tok, doc) { if (tok !== TOKEN) { throw new TypeError('Illegal constructor'); } SLS.set(this, doc); }
         get length() { return sheetsOf(SLS.get(this)).length; }
@@ -737,6 +738,33 @@ const PRELUDE: &str = r#"
             enumerable: true, configurable: true,
         });
     }
+
+    // ---- AETHERLINKSHEET (LEDGER SR1254): a link's own CSSStyleSheet (LinkStyle `sheet`) over its applied text, origin-clean ----
+    // `__css_link(el)` answers [href, applied text, origin-clean] for a stylesheet link whose sheet is applied (css/mod.rs LINKED),
+    // else null (loading, failed, not a stylesheet link). The record is an SS record of the one CSSStyleSheet class, parsed ONCE
+    // per (href, text, media) and only when origin-clean; its edits publish through `publish` like a style element's.
+    var linkSheet = function (el) {
+        var i = el.isConnected ? linked(el) : null;
+        if (i === null) { drop(el); return null; }
+        var media = el.getAttribute('media'), o = OWN.get(el);
+        if (o && o.href === i[0] && o.text === i[1] && o.media === media) { return o.sheet; }
+        drop(el);
+        var sh = Object.create(CSSStyleSheet.prototype);
+        var rec = { rules: [], constructed: false, disallow: false, disabled: false, base: i[0], document: el.ownerDocument, adopters: [], sheetObj: sh, owner: el, published: false, link: true, href: i[0], clean: i[2], title: el.getAttribute('title') };
+        rec.media = new MediaList(TOKEN, sh);
+        ML.get(rec.media).list = media === null ? [] : splitMedia(media);
+        SS.set(sh, rec);
+        if (i[2]) { rec.rules = JSON.parse(parse(i[1], 'sheet')).map(function (d) { return make(d, sh, null); }); }
+        OWN.set(el, { sheet: sh, text: i[1], media: media, href: i[0], link: true });
+        return sh;
+    };
+    var linkHolds = function (el, o) { var i = el.isConnected ? linked(el) : null; return i !== null && i[0] === o.href && i[1] === o.text && el.getAttribute('media') === o.media; };
+    // CSSOM §6.1: a sheet whose origin-clean flag is unset exposes and accepts no rules.
+    var originClean = function (s, op) {
+        if (s.clean === false) { throw dom('SecurityError', "Failed to " + (op === 'cssRules' ? "read the 'cssRules' property from" : "execute '" + op + "' on") + " 'CSSStyleSheet': Cannot access rules"); }
+        return s;
+    };
+    if (G.HTMLLinkElement) { Object.defineProperty(G.HTMLLinkElement.prototype, 'sheet', { get: function () { return linkSheet(this); }, enumerable: true, configurable: true }); }
 
     [StyleSheet, CSSStyleSheet, MediaList, CSSRule, CSSRuleList, CSSStyleRule, CSSGroupingRule, CSSConditionRule, CSSMediaRule,
      CSSSupportsRule, CSSContainerRule, CSSLayerBlockRule, CSSLayerStatementRule, CSSFontFaceRule, CSSKeyframesRule, CSSNamespaceRule,
@@ -774,4 +802,29 @@ fn css_owned(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         super::touch();
     }
     Ok(Value::Undefined)
+}
+
+// ---- AETHERLINKSHEET (LEDGER SR1254): a link's applied sheet for script, `__css_link` (named tail block) ----
+
+#[cfg(test)]
+thread_local! {
+    /// AETHERLINKSHEET (SR1254): `__css_link` calls on this thread (tests: a page that never reads `sheet` makes none).
+    static LINK_SHEET_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERLINKSHEET (SR1254): `__css_link(el)`: [absolute href, applied text, origin-clean] for a connected stylesheet link of the
+/// page whose sheet is applied (css/mod.rs `link_sheet_info`, the one LINKED list), else null.
+fn css_link(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    #[cfg(test)]
+    {
+        LINK_SHEET_READS.with(|c| c.set(c.get() + 1));
+    }
+    let Some((href, text, clean)) = super::dom::node_of(vm, &arg(vm, ctx, 0)).and_then(crate::css::link_sheet_info) else { return Ok(Value::Null) };
+    Ok(Value::Object(vm.new_array(vec![s(&href), s(&text), Value::Bool(clean)])))
+}
+
+/// AETHERLINKSHEET (SR1254): the `__css_link` calls this thread made (tests).
+#[cfg(test)]
+pub(crate) fn link_sheet_reads() -> u64 {
+    LINK_SHEET_READS.with(|c| c.get())
 }

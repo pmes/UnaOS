@@ -22338,6 +22338,180 @@ hello!</pre>
         }
         assert_eq!(got.join(","), "a:0/false,b:0/false,c:0/false");
     }
+
+    // ---- AETHERLINKSHEET (LEDGER SR1254): a link's own CSSStyleSheet over its applied text, origin-clean, in document.styleSheets (named tail block) ----
+
+    /// AETHERLINKSHEET (SR1254): `t(f)`: 'ok' or the thrown error's name.
+    const LS_TRY: &str = "window.t = function (f) { try { f(); return 'ok'; } catch (x) { return x.name; } }";
+
+    /// AETHERLINKSHEET (SR1254): a 127.0.0.1 server answering every request with a 302 to `to`.
+    fn link_sheet_redirect_server(to: String) -> u16 {
+        use std::io::{BufRead, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { break };
+                let mut rd = std::io::BufReader::new(c.try_clone().unwrap());
+                let mut line = String::new();
+                while rd.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let _ = c.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+            }
+        });
+        port
+    }
+
+    /// AETHERLINKSHEET (SR1254): a parser link's `sheet` is null while the document parses and a CSSStyleSheet after its `load`:
+    /// its rules, `ownerNode`, absolute `href`, one stable object (armed: `sheet` was undefined).
+    #[test]
+    fn link_sheet_parser_link() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, &format!("{PLL_LINK}<script>L(String(document.getElementById('k').sheet))</script>"), &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "null,l", 100), "null,l");
+        sis_eval(&mut e, "var k = document.getElementById('k'), sh = k.sheet; L([sh instanceof CSSStyleSheet, sh.cssRules.length, sh.ownerNode === k, sh.href, sh === k.sheet, sh.type].join(' '))");
+        assert_eq!(live_loop_log(&e), format!("null,l,true 2 true http://127.0.0.1:{port}/green.css true text/css"));
+    }
+
+    /// AETHERLINKSHEET (SR1254): the loaders' probe on a script link: null right after insertion, `sheet.cssRules.length > 0` in
+    /// its `load`; a failed link and a link that is no longer a stylesheet answer null.
+    #[test]
+    fn link_sheet_script_link_load_probe() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, "window.l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/green.css'; l.addEventListener('load', function () { L('load:' + (l.sheet !== null && l.sheet.cssRules.length > 0)); }); document.head.appendChild(l); L(String(l.sheet))");
+        assert_eq!(live_loop_frames(&mut e, "null,load:true", 500), "null,load:true");
+        sis_eval(&mut e, "window.m = document.createElement('link'); m.rel = 'stylesheet'; m.href = '/missing.css'; m.addEventListener('error', function () { L('err:' + m.sheet); }); document.head.appendChild(m)");
+        assert_eq!(live_loop_frames(&mut e, "null,load:true,err:null", 500), "null,load:true,err:null");
+        sis_eval(&mut e, "l.rel = 'icon'; L('icon:' + l.sheet)");
+        assert_eq!(live_loop_log(&e), "null,load:true,err:null,icon:null");
+    }
+
+    /// AETHERLINKSHEET (SR1254): `document.styleSheets` lists link / style / link in document tree order, live (armed: 1, the style).
+    #[test]
+    fn link_sheet_document_stylesheets_order() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let head = "<link id=\"a\" rel=\"stylesheet\" href=\"/green.css\" onload=\"L('a')\"><style id=\"s\">#u { color: rgb(1, 2, 3) }</style><link id=\"b\" rel=\"stylesheet\" href=\"/blue.css\" onload=\"L('b')\">";
+        let mut e = parser_link_live_engine(port, head, &[("/green.css", Some(SIS_GREEN)), ("/blue.css", Some("#t { background-color: rgb(0, 0, 255) }"))]);
+        assert_eq!(live_loop_frames(&mut e, "a,b", 100), "a,b");
+        sis_eval(&mut e, "window.ss = document.styleSheets; var ids = []; for (var i = 0; i < ss.length; i++) { ids.push(ss[i].ownerNode.id); } L(ss.length + ':' + ids.join('/'))");
+        assert_eq!(live_loop_log(&e), "a,b,3:a/s/b");
+        sis_eval(&mut e, "document.getElementById('a').remove(); L(ss.length + ':' + ss[0].ownerNode.id + '/' + ss.item(1).ownerNode.id)");
+        assert_eq!(live_loop_log(&e), "a,b,3:a/s/b,2:s/b");
+    }
+
+    /// AETHERLINKSHEET (SR1254): `insertRule` on a same-origin link sheet paints through the one overlay and getComputedStyle
+    /// agrees; `deleteRule` restores the applied rules.
+    #[test]
+    fn link_sheet_insert_rule_paints() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+        sis_eval(&mut e, "window.sh = document.getElementById('k').sheet; sh.insertRule('#t { background-color: rgb(0, 0, 255) }', 2); L(sh.cssRules.length + ':' + getComputedStyle(document.getElementById('t')).backgroundColor)");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(live_loop_log(&e), "l,3:rgb(0, 0, 255)");
+        assert_eq!(imgalt_px(&e, 5, 5), (0, 0, 255), "the inserted rule paints");
+        assert_eq!(imgalt_px(&e, 5, 45), PLL_GREEN, "the applied rules stay");
+        sis_eval(&mut e, "sh.deleteRule(2); L(getComputedStyle(document.getElementById('t')).backgroundColor)");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(live_loop_log(&e), "l,3:rgb(0, 0, 255),rgb(0, 128, 0)");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+    }
+
+    /// AETHERLINKSHEET (SR1254): `sheet.disabled` sets the CSSOM flag only (CSSOM §6.1: the attribute stays absent) and unpaints;
+    /// the link's `disabled` attribute sets the sheet's flag (HTML §4.6.7) and keeps the same sheet object.
+    #[test]
+    fn link_sheet_disabled() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        sis_eval(&mut e, "window.k = document.getElementById('k'); window.sh = k.sheet; sh.disabled = true; L([sh.disabled, k.disabled, k.hasAttribute('disabled')].join(' '))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(live_loop_log(&e), "l,true false false");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_WHITE, "the disabled sheet unpaints");
+        sis_eval(&mut e, "sh.disabled = false");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "re-enabled");
+        sis_eval(&mut e, "k.disabled = true; L([k.sheet === sh, sh.disabled].join(' '))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(live_loop_log(&e), "l,true false false,true true");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_WHITE, "the attribute unpaints");
+        sis_eval(&mut e, "k.disabled = false; L([k.sheet === sh, sh.disabled].join(' '))");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(live_loop_log(&e), "l,true false false,true true,true false");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+    }
+
+    /// AETHERLINKSHEET (SR1254): an href swap keeps the old sheet object until the new text arrives, then a fresh one.
+    #[test]
+    fn link_sheet_href_swap_new_object() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        sis_eval(&mut e, "window.k = document.getElementById('k'); window.a = k.sheet; k.href = '/blue.css'; L(String(k.sheet === a))");
+        assert_eq!(live_loop_frames(&mut e, "l,true,l", 500), "l,true,l");
+        sis_eval(&mut e, "L([k.sheet !== a, k.sheet.cssRules.length, /\\/blue\\.css$/.test(k.sheet.href), k.sheet === k.sheet].join(' '))");
+        assert_eq!(live_loop_log(&e), "l,true,l,true 1 true true");
+    }
+
+    /// AETHERLINKSHEET (SR1254): a cross-origin sheet (a second loopback port, no CORS) paints but exposes no rule text by any
+    /// path: `cssRules`, `rules`, `insertRule`, `deleteRule`, `document.styleSheets[i].cssRules`, iteration all throw
+    /// SecurityError; `href`, `ownerNode` and `disabled` work.
+    #[test]
+    fn link_sheet_cross_origin() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let (other, _) = script_inserted_stylesheet_server();
+        let mut e = script_inserted_stylesheet_engine(port, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; {LS_TRY}; window.k = mk('http://127.0.0.1:{other}/green.css', 'x'); document.head.appendChild(k)"));
+        assert_eq!(live_loop_frames(&mut e, "x", 500), "x");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "a cross-origin sheet still applies");
+        sis_eval(&mut e, "window.sh = k.sheet; L([sh.href === k.href, sh.ownerNode === k].join(' '))");
+        sis_eval(&mut e, "L(t(function () { return sh.cssRules; }))");
+        sis_eval(&mut e, "L(t(function () { return sh.rules; }))");
+        sis_eval(&mut e, "L(t(function () { sh.insertRule('#t { color: red }', 0); }))");
+        sis_eval(&mut e, "L(t(function () { sh.deleteRule(0); }))");
+        sis_eval(&mut e, "L(t(function () { return document.styleSheets[0].cssRules; }))");
+        sis_eval(&mut e, "L(t(function () { for (var s of document.styleSheets) { s.cssRules; } }))");
+        sis_eval(&mut e, "L(JSON.stringify(sh) + String(sh.cssText) + String(sh.ownerRule))");
+        assert_eq!(live_loop_log(&e), "x,true true,SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,{}undefinednull");
+        sis_eval(&mut e, "sh.disabled = true");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_WHITE, "disabled unpaints");
+        sis_eval(&mut e, "sh.disabled = false");
+        live_loop_frames(&mut e, "-", 3);
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN, "re-enabled: the applied text paints again");
+    }
+
+    /// AETHERLINKSHEET (SR1254): a same-origin url whose response is a redirect to another loopback port is not origin-clean.
+    #[test]
+    fn link_sheet_cross_origin_redirect() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let r = link_sheet_redirect_server(format!("http://127.0.0.1:{port}/green.css"));
+        let mut e = script_inserted_stylesheet_engine(r, "", &[]);
+        sis_eval(&mut e, &format!("{SIS_LINK}; {LS_TRY}; window.k = mk('/r.css', 'x'); document.head.appendChild(k)"));
+        assert_eq!(live_loop_frames(&mut e, "x", 500), "x");
+        assert_eq!(imgalt_px(&e, 5, 5), PLL_GREEN);
+        sis_eval(&mut e, &format!("L(t(function () {{ return k.sheet.cssRules; }}) + ' ' + (k.sheet.href === 'http://127.0.0.1:{r}/r.css'))"));
+        assert_eq!(live_loop_log(&e), "x,SecurityError true");
+    }
+
+    /// AETHERLINKSHEET (SR1254): a page that never reads `sheet` makes no `__css_link` call in 30 frames; reads return one object
+    /// parsed once (a rule script inserted survives every later read).
+    #[test]
+    fn link_sheet_no_read_zero_work() {
+        let (port, _) = script_inserted_stylesheet_server();
+        let mut e = parser_link_live_engine(port, PLL_LINK, &[("/green.css", Some(SIS_GREEN))]);
+        assert_eq!(live_loop_frames(&mut e, "l", 100), "l");
+        let before = crate::js::stylesheets::link_sheet_reads();
+        live_loop_frames(&mut e, "-", 30);
+        assert_eq!(crate::js::stylesheets::link_sheet_reads(), before, "no read, no work");
+        sis_eval(&mut e, "window.k = document.getElementById('k'); window.a = k.sheet; a.insertRule('#u { background-color: rgb(0, 0, 255) }', 2); L([k.sheet === a, k.sheet === a, k.sheet.cssRules.length].join(' '))");
+        live_loop_frames(&mut e, "-", 30);
+        sis_eval(&mut e, "L(k.sheet === a && k.sheet.cssRules.length)");
+        assert_eq!(live_loop_log(&e), "l,true true 3,3");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----

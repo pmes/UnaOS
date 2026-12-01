@@ -2009,3 +2009,8 @@ exec-rmbp-aethercssimagelatefetch|cf87bd37f|cut189h
 exec-rmbp-aetherliststylecontentimage|84b7eb316|cut190h
 exec-rmbp-aethercssimagesetcursor|84b7eb316|cut190h
 exec-rmbp-aetherfontfaceurangeshaping|84b7eb316|cut190h
+exec-rmbp-aethertextchangefocussync|0afc61b89|cut191h
+exec-rmbp-aethershadowrender|0afc61b89|cut191h
+exec-rmbp-aetherauditjssmallfixes|0afc61b89|cut191h
+exec-rmbp-aetherlayoutgrid|0afc61b89|cut192h
+exec-rmbp-aetherimgobjectfitgradientgeom|0afc61b89|cut192h
