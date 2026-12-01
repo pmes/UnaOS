@@ -14033,3 +14033,41 @@ fn striatrackclearlink_unlinked_unchanged() {
     assert!(v.tracks.iter().flat_map(|t| t.clips.iter()).all(|c| c.group == 0));
     println!("striatrackclearlink: no group, nothing unlinked");
 }
+
+// ---- STRIAEXTRACTXFADELOCKS (LEDGER SR10151): a locked track's joins left whole by the range lift (named tail block) ----
+
+/// striaextractxfadetrim_wide() (V1 = A1 = A[0,10)@0 B[20,30)@10, Dissolve V1 at 10 dur 4, explicit audio crossfade A1 at
+/// 10 dur 4) with one track locked. Hand-worked: over 12..15 the unlocked track's join (window 10..14) is trimmed to dur 2
+/// and the locked track's join stays at dur 4 with its clips; over 10..15 the unlocked join ON the in mark goes and the
+/// locked one stays. `lift-marks` over 12..15 with A1 locked is taken, ONE undo step (before SR10151 it was refused
+/// `Locked`: `fit_edge_decor` trimmed A1's crossfade and the commit's lock guard saw it). Written, not run.
+#[test]
+fn striaextractxfadelocks_locked_joins_stay() {
+    use timeline_core::editor::EditorState;
+    let x = striaextractxfadetrim_wide().set_track_lock(1, true).unwrap();
+    let (a, b) = (SourceId(0), SourceId(1));
+    let lifted = x.lift_range(12, 15).unwrap();
+    assert_eq!(lifted.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 22, 10), Clip::new(b, 25, 30, 15)]);
+    let t = lifted.tracks[0].transitions[0];
+    assert_eq!((lifted.tracks[0].transitions.len(), t.at, t.dur, t.want), (1, 10, 2, Some(4)));
+    assert_eq!(lifted.tracks[1], x.tracks[1], "the locked track keeps its clips and joins");
+    assert_eq!(lifted.audio_xfades, x.audio_xfades, "the locked track's crossfade stays at dur 4");
+    assert_eq!(x.range_decor_counts(12, 15), Ok((0, 1)));
+    let on_in = x.lift_range(10, 15).unwrap();
+    assert!(on_in.tracks[0].transitions.is_empty());
+    assert_eq!(on_in.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(b, 25, 30, 15)]);
+    assert_eq!(on_in.audio_xfades, x.audio_xfades);
+    assert_eq!(x.range_decor_counts(10, 15), Ok((1, 0)));
+    let marked = x.set_marks((Some(12), Some(15))).unwrap();
+    let mut st = EditorState::new(marked.clone());
+    assert_eq!(st.marks_locked("lift-marks"), vec![1]);
+    assert_eq!(st.verb("lift-marks"), Some(Ok(())), "was Some(Err(Locked))");
+    assert_eq!(st.undo_depth(), 1);
+    assert_eq!(st.timeline, marked.lift_range(12, 15).unwrap());
+    let v_locked = striaextractxfadetrim_wide().set_track_lock(0, true).unwrap();
+    let kept = v_locked.lift_range(12, 15).unwrap();
+    assert_eq!(kept.tracks[0].transitions, v_locked.tracks[0].transitions, "the locked V1's Dissolve stays at dur 4");
+    assert_eq!(kept.audio_xfades.iter().map(|y| (y.track, y.at, y.dur)).collect::<Vec<_>>(), vec![(1, 10, 2)]);
+    assert_eq!(v_locked.range_decor_counts(12, 15), Ok((0, 1)));
+    println!("striaextractxfadelocks: A1 locked, lift 12..15 -> dissolve dur {}, A1 crossfade dur {}", t.dur, lifted.audio_xfades[0].dur);
+}
