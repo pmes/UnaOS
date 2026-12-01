@@ -204,6 +204,7 @@ pub fn parse(text: &str, fps_if_absent: u32) -> Result<Timeline, EdlError> {
                     tl.add_source(w[0], d);
                 }
             }
+            thrumarks_comment(l, line, &mut tl)?; // STRIACLIPTHROUGHMARKSAVE (SR9913): `* UNA THROUGHMARKS` (file tail)
             title_comment(l, line, &mut tl)?; titlestyle_comment(l, line, &mut tl)?; seqrate_comment(l, line, &mut tl)?; seqholes_comment(l, line, &mut tl)?; seqpath_comment(l, line, &mut tl)?; sourcemon_comment(l, line, &mut tl)?; srcmark_comment(l, line, &mut srcmarks)?; mark_comment(l, line, &mut tl)?; if let Some(r) = l.strip_prefix("* UNA SIZE ") { // STRIASOURCEMARKSDOC (SR9180): `* UNA SRCMARK` (file tail); STRIASOURCEKEPT (SR9206): `* UNA SOURCEMON` (file tail)
                 sizes.push(size_comment(r, line)?);
             }
@@ -398,6 +399,7 @@ pub fn write(tl: &Timeline, title: &str) -> Result<String, EdlError> {
         s.push_str(&title_line(src)); s.push_str(&titlestyle_line(src)); s.push_str(&seqrate_line(src)); s.push_str(&seqholes_line(src)); s.push_str(&seqpath_line(src)); // STRIATITLECLIP (SR828): a title source's `* UNA TITLE` line, right after its SOURCE (file tail); STRIAFREEZETHREE (SR9029): its `* UNA TITLESTYLE` line after it (file tail); STRIASEQRATEEDL (SR9053): a sequence reel's `* UNA SEQRATE` line after its TITLE line; STRIASEQHOLES (SR9137): a sequence reel's `* UNA SEQHOLES` line after its SEQRATE line; STRIASEQPATH (SR9144): a sequence reel's `* UNA SEQPATH` line after SEQRATE (file tail)
     }
     s.push_str(&mark_line(tl)); s.push_str(&srcmark_lines(tl)); s.push_str(&marker_lines(tl, fps)); s.push_str(&marker_style_lines(tl, fps)); s.push_str(&export_lines(tl)); s.push_str(&sourcemon_line(tl)); s.push('\n'); s.insert_str(s.len() - 1, &tracks_line(tl)); s.insert_str(s.len() - 1, &lock_lines(tl)); // NLE5DRANGESAVE (SR723): the document's `* UNA MARK` line, last in the header (file tail); STRIASOURCEMARKSDOC (SR9180): then each marked reel's `* UNA SRCMARK` (file tail); STRIAEXPORTPRESET (SR9198): one `* UNA EXPORT` line per preset after the marker lines (file tail); STRIASOURCEKEPT (SR9206): then the `* UNA SOURCEMON` line (file tail); STRIATRACKLOCK (SR9200): the locked tracks' `* UNA LOCK` lines before the header's blank line (file tail)
+    s.insert_str(s.len() - 1, &thrumarks_line(tl)); // STRIACLIPTHROUGHMARKSAVE (SR9913): the `* UNA THROUGHMARKS` line before the header's blank line (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "MUTE", |t| t.muted)); // STRIATRACKMUTESOLO (SR837): the muted tracks' `* UNA MUTE` lines, before the header's blank line (file tail)
     s.insert_str(s.len() - 1, &flag_lines(tl, "SOLO", |t| t.solo)); // STRIATRACKMUTESOLO (SR837): the soloed tracks' `* UNA SOLO` lines (file tail); STRIAMARKERS (SR835): one `* UNA MARKER` line per marker after it (file tail); STRIATRACKADDREMOVE (SR856): `* UNA TRACKS` when a kind has an empty trailing track (file tail)
     s.insert_str(s.len() - 1, &tgain_lines(tl)); // STRIATRACKGAIN (SR864): the gained tracks' `* UNA TGAIN` lines, last in the header (file tail)
@@ -2563,3 +2565,28 @@ fn name_line(c: &Clip) -> String {
 // transition field spells (owed NLE-TRANSITION-KIND-WORD-SWAP: `code_field` and stria-view's `transition_json` onto it).
 
 // fold: `kind_code` is STRIAHISTORYNAMES' (SR9106, same body), kept ONCE and made pub for this block.
+// ---- STRIACLIPTHROUGHMARKSAVE (LEDGER SR9913): the `* UNA THROUGHMARKS` line, the face's through-marks flag (named tail block) ----
+// `* UNA THROUGHMARKS` (a bare line) says the host face had its `through-marks` view word on at its last save
+// ([`crate::Timeline::through_marks`]). The ticks themselves are derived from [`crate::Timeline::through`] and never
+// stored. Written after `* UNA SOURCEMON` (and any `* UNA TRACKS` / `* UNA LOCK` line), before the header's blank line, and
+// only when on, so an EDL without it writes as before and a CMX reader skips it as a comment. The kernel Player keeps it
+// across its own save (parse then write). A trailing word or a second line is a syntax error at that line.
+
+/// STRIACLIPTHROUGHMARKSAVE: a `* UNA THROUGHMARKS` line read onto `tl.through_marks`; any other line is left alone.
+fn thrumarks_comment(l: &str, line: usize, tl: &mut Timeline) -> Result<(), EdlError> {
+    let Some(r) = l.strip_prefix("* UNA THROUGHMARKS") else { return Ok(()) };
+    if !r.trim().is_empty() || tl.through_marks {
+        return Err(EdlError::Syntax { line });
+    }
+    tl.through_marks = true;
+    Ok(())
+}
+
+/// STRIACLIPTHROUGHMARKSAVE: the `* UNA THROUGHMARKS` line (empty when the flag is off).
+fn thrumarks_line(tl: &Timeline) -> String {
+    if tl.through_marks {
+        String::from("* UNA THROUGHMARKS\n")
+    } else {
+        String::new()
+    }
+}

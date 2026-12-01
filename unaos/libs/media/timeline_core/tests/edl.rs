@@ -1268,3 +1268,22 @@ fn striamarksgoto_seek_no_commit() {
     assert_eq!(st.playhead, 15);
     println!("striamarksgoto: (5,15) goto-in 5, goto-out 15, +0 undo; out 50 -> 35; unset in MarkUnset");
 }
+
+// ---- STRIACLIPTHROUGHMARKSAVE (LEDGER SR9913): the `* UNA THROUGHMARKS` line (named tail block) ----
+
+/// The bare line after `* UNA SOURCEMON` parses onto `through_marks` and writes back byte for byte; CUT reads off and writes
+/// no line; a trailing word and a second line are syntax errors at their lines.
+#[test]
+fn striaclipthroughmarksave_line_round_trips() {
+    let text = nle5drangesave_at("* UNA SOURCEMON B 7\n* UNA THROUGHMARKS");
+    let tl = edl::parse(&text, 25).unwrap();
+    let mut want = cut();
+    want.source_mon = Some((String::from("B"), 7));
+    want.through_marks = true;
+    assert_eq!(tl, want);
+    assert_eq!(edl::write(&tl, "CUT ONE").unwrap(), text, "after the SOURCEMON line, before the blank line");
+    assert!(!edl::parse(CUT, 25).unwrap().through_marks);
+    assert_eq!(edl::write(&cut(), "CUT ONE").unwrap(), CUT, "off: as before");
+    assert_eq!(edl::parse(&nle5drangesave_at("* UNA THROUGHMARKS x"), 25), Err(EdlError::Syntax { line: 6 }), "a trailing word");
+    assert_eq!(edl::parse(&nle5drangesave_at("* UNA THROUGHMARKS\n* UNA THROUGHMARKS"), 25), Err(EdlError::Syntax { line: 7 }), "a second line");
+}

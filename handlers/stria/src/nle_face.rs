@@ -241,6 +241,7 @@ impl Face {
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
         let lost = sources.seq_lost(); Face { clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, drag: None, pointer: None, buttons: false, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), snap_off: false, autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, roll_tool: false, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), ripple_all: false, headers: false, xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false }.source_mon_opened() // STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail)
+            .through_marks_opened() // STRIACLIPTHROUGHMARKSAVE (SR9913): the document's saved through-marks flag (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
     pub fn still(&self) -> Option<&Still> {
@@ -1870,6 +1871,7 @@ impl Face {
     pub fn save(&mut self) -> Result<usize, String> {
         let Some(path) = self.doc_path.clone() else { return Err("no document path".into()) };
         let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("untitled");
+        self.keep_through_marks(); // STRIACLIPTHROUGHMARKSAVE (SR9913): the face's through-marks flag rides the document (file tail)
         self.state.keep_source_mon(); let text = timeline_core::edl::write(&crate::nle::seq_doc_rel(self.sources.seq_rated(&self.state.timeline), &path), title).map_err(|e| format!("{}: {e}", path.display()))?; // STRIASEQRELINK (SR9174): a pattern under the document's folder written relative to it (nle.rs `seq_doc_rel`); STRIASEQRATEEDL (SR9053): each sequence reel's open rate rides the document (nle.rs `Sources::seq_rated`); STRIASOURCEKEPT (SR9206): the loaded source monitor rides the document (timeline_core editor.rs tail)
         std::fs::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         self.clean = self.state.timeline.clone(); self.drop_autosave();
@@ -20110,5 +20112,71 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIACLIPTHROUGHMARKSAVE (LEDGER SR9913): the through-marks flag rides the document (named tail block) ----
+// SR9299's `through-marks` flag is the face's own view state. `save` copies it onto the document
+// (`Timeline::through_marks`, timeline_core's `* UNA THROUGHMARKS`) just before the one EDL writer, and every face open
+// (`Face::new`) reads it back. The toggle word itself still touches no timeline: no undo step, `dirty` unchanged; a
+// flag-only change is kept by an explicit save. The ticks are derived from `Timeline::through`, so nothing per cut is kept.
+// Owed NLE-CLIP-THROUGH-MARK-SAVE-AUTO: `doc_text` (the autosave text) writes the timeline without this copy.
+
+impl Face {
+    /// STRIACLIPTHROUGHMARKSAVE (SR9913): the document's flag set from the face's (called by `save` before it writes).
+    fn keep_through_marks(&mut self) {
+        self.state.timeline.through_marks = self.through_marks;
+    }
+    /// STRIACLIPTHROUGHMARKSAVE (SR9913): the face with the document's saved through-marks flag.
+    fn through_marks_opened(mut self) -> Face {
+        self.through_marks = self.state.timeline.through_marks;
+        self
+    }
+}
+
+#[cfg(test)]
+mod striaclipthroughmarksave_tests {
+    use super::*;
+
+    /// The synth fixture with B split at 15 (one through edit), deselected, the playhead at 0.
+    fn split() -> Face {
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        f.state.select(0, 1).unwrap();
+        f.state.seek(15);
+        assert!(f.verb("split"));
+        f.state.deselect();
+        f.state.seek(0);
+        f
+    }
+
+    /// On: the toggle alone dirties nothing; the saved text carries the line; a face opened on it has the flag on, is
+    /// clean, and paints the saving face's bytes.
+    #[test]
+    fn striaclipthroughmarksave_on_reopens_on() {
+        let mut f = split();
+        let (depth, dirty) = (f.state.undo_depth(), f.dirty());
+        assert!(f.verb("through-marks"));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.state.timeline.through_marks), (depth, dirty, false), "the toggle is a view word");
+        f.keep_through_marks();
+        let text = timeline_core::edl::write(&f.state.timeline, "THRU").unwrap();
+        assert!(text.contains("* UNA THROUGHMARKS\n"), "{text}");
+        let (_, src) = synth_fixture();
+        let mut g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(g.through_marks && g.last_error.is_none(), "{:?}", g.last_error);
+        assert_eq!((g.state.undo_depth(), g.dirty()), (0, false), "opened: clean");
+        assert_eq!(g.paint_role(Role::Whole), f.paint_role(Role::Whole), "the same ticks");
+    }
+
+    /// Off (the default, or toggled back off): no line is written and the reopened face has the flag off.
+    #[test]
+    fn striaclipthroughmarksave_off_writes_nothing() {
+        let mut f = split();
+        assert!(f.verb("through-marks") && f.verb("through-marks"));
+        f.keep_through_marks();
+        let text = timeline_core::edl::write(&f.state.timeline, "THRU").unwrap();
+        assert!(!text.contains("THROUGHMARKS"), "{text}");
+        let (_, src) = synth_fixture();
+        let g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
+        assert!(!g.through_marks);
     }
 }
