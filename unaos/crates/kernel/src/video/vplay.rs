@@ -4695,6 +4695,7 @@ fn edit_begin(st: &mut timeline_core::editor::EditorState, l: timeline_core::vie
             }
             Err(true)
         }
+        None if !shift => Drag::begin_opacity_key(st, l, x, y).map(Ok).unwrap_or_else(|| Drag::begin_with(st, l, x, y, shift, nosnap, false).ok_or(false)), // keeper fold SR10233: the host's order (nle_face press_grab, then press_opacity_key, then begin_with): the opacity point after begin_grab's members, and never with Shift held
         None => Drag::begin_with(st, l, x, y, shift, nosnap, false).ok_or(false),
     }
 }
@@ -4912,11 +4913,10 @@ fn seq_rate_note(q: &SeqReel) -> String {
 // opacity-key from=<t> to=<t> snapped=none clips=<n> undo=<n> saved=<bytes>` | `unchanged` (a click on a point) | `refused
 // (<why>)` (a full clip). At the fold with STRIAKGAINENV (SR9111) this fn goes: its first call moves into `Drag::begin_grab`.
 
-/// STRIAKOPACITYDRAG (SR9139): the press's begin on the Player's editor state: the selected video clip's opacity point or
-/// curve, else `begin_with` (no modifiers).
+/// STRIAKOPACITYDRAG (SR9139): the press's begin on the Player's editor state: [`edit_begin`], which now holds the opacity
+/// point in the host's place (after the transition edge, the pick and the envelope; skipped with Shift held).
 fn edit_begin_opacity(st: &mut timeline_core::editor::EditorState, l: timeline_core::view::Layout, x: f64, y: f64, shift: bool, nosnap: bool) -> Result<timeline_core::view::Drag, bool> {
-    use timeline_core::view::Drag;
-    Drag::begin_opacity_key(st, l, x, y).map(Ok).unwrap_or_else(|| edit_begin(st, l, x, y, shift, nosnap)) // fold3-vplay: STRIAKGAINENV's press order (edit_begin) is the fallback, not a bare begin_with
+    edit_begin(st, l, x, y, shift, nosnap) // keeper fold SR10233: ONE press order, edit_begin's (begin_grab, then the opacity point unless Shift, then begin_with), the host face's
 }
 // ---- STRIAKPANPOINT (LEDGER SR9134): a keyed pan ramped across each run on the Player's sound road (named tail block) ----
 // NLE-PAN-AUTO-KERNEL: `snd::setup` takes BOTH edges of the playing layer's pan (timeline_core `schedule::pan_edges_q16`,
