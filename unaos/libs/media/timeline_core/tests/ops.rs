@@ -6502,8 +6502,8 @@ fn striaclipswapsync_derived_crossfade_follows() {
     println!("striaclipswapsync: derived crossfade follows to 6 in one op");
 }
 
-/// A partly mirroring A1 is left alone; a mirroring V2 whose outer edge carries a dissolve refuses the whole op by
-/// `Swap` though V1's bare swap goes through; the selected track's own errors are the bare op's.
+/// A partly mirroring A1 is left alone; a mirroring V2 whose outer edge carries a dissolve swaps with V1 and keeps the
+/// dissolve on 20, now after A (STRIACLIPSWAPEDGEPLAIN SR10162); the selected track's own errors are the bare op's.
 #[test]
 fn striaclipswapsync_refusals_and_partial() {
     let (tl, a, b) = base();
@@ -6515,10 +6515,10 @@ fn striaclipswapsync_refusals_and_partial() {
     v.tracks[k].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 50, 20)];
     let v = v.add_transition(k, 20, timeline_core::TransitionKind::Dissolve, 2).unwrap();
     assert!(v.swap_clips(0, 0).is_ok());
-    assert_eq!(v.swap_runs_sync(0, 0, 1, 2), Err(EditError::Swap), "the mirror's outer-edge transition refuses the word");
+    assert_eq!(v.swap_runs_sync(0, 0, 1, 2).map(|s| s.tracks[k].transitions.iter().map(|x| x.at).collect::<Vec<_>>()), Ok(vec![20]), "STRIACLIPSWAPEDGEPLAIN (SR10162): the mirror's outer-edge dissolve is carried on 20 (A's handle 90, A[40,50) 10 long)");
     assert_eq!(tl.swap_runs_sync(5, 0, 1, 2), Err(EditError::NoTrack));
     assert_eq!(tl.swap_runs_sync(0, 1, 2, 3), tl.swap_runs(0, 1, 2, 3), "no neighbour: the bare op's refusal");
-    println!("striaclipswapsync: partial mirror alone, mirror edge refused");
+    println!("striaclipswapsync: partial mirror alone, mirror edge carried");
 }
 // ---- STRIACLIPHEALMORE (LEDGER SR9281): the one through-edit test, the bare heal and the `through` word (named tail block) ----
 
@@ -9833,7 +9833,7 @@ fn striaclipswapedgeouter_to_black_tail_stays_on_the_span_tail() {
 }
 
 /// Refusals named `Swap`: the new head clip is shorter than the from-black, the new tail clip has no handle for the
-/// to-black, a PLAIN dissolve on the outer tail butted to a clip outside the runs (owed NLE-CLIP-SWAP-EDGE-PLAIN); a
+/// to-black; a PLAIN dissolve on the outer tail butted to a clip outside the runs is carried on its tick (STRIACLIPSWAPEDGEPLAIN SR10162); a
 /// to-black on the earlier run's tail across a gap between the runs is carried with its gap (STRIACLIPSWAPEDGEGAP SR10104).
 #[test]
 fn striaclipswapedgeouter_refusals() {
@@ -9850,12 +9850,12 @@ fn striaclipswapedgeouter_refusals() {
     let mut p = tl.clone();
     p.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
     let p = p.add_transition(0, 20, Dissolve, 2).unwrap();
-    assert_eq!(p.swap_clips(0, 0), Err(EditError::Swap), "a plain dissolve on the outer tail");
+    assert_eq!(p.swap_clips(0, 0).map(|s| s.tracks[0].transitions[0].at), Ok(20), "STRIACLIPSWAPEDGEPLAIN (SR10162): a plain dissolve on the outer tail stays on 20, now after A");
     let mut q = tl.clone();
     q.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 12)];
     let q = q.add_transition_to_black(0, 10, Dissolve, 2).unwrap();
     assert_eq!(q.swap_clips(0, 0).map(|s| s.tracks[0].transitions[0].at), Ok(10), "STRIACLIPSWAPEDGEGAP (SR10104): a to-black across the gap between the runs stays on the gap's start, now on B");
-    println!("striaclipswapedgeouter: short head, no handle, plain outer refused; gapped to-black carried");
+    println!("striaclipswapedgeouter: short head, no handle refused; plain outer and gapped to-black carried");
 }
 
 /// A1 mirrors V1 (A[0,10)@0 | B[20,30)@10) under a from-black 5 on V1's head, so A1's A fades in from silence: the bare
@@ -13510,4 +13510,85 @@ fn striasourceusedrate_rated_and_reversed_ranges() {
     assert_eq!((st.selection, st.set.clone()), (Some((0, 0)), vec![(0, 0), (0, 1)]));
     assert_eq!((st.undo_depth(), &st.timeline), (0, &tl));
     println!("striasourceusedrate: 2x 0..20 -> 2 clips, reversed 30..40 -> 2 clips, 0.5x 20..30 -> alone");
+}
+// ---- STRIACLIPSWAPEDGEPLAIN (LEDGER SR10162): a plain transition on an outer run edge stays on its tick (named tail block) ----
+
+/// V1 A[0,10)@0 | B[20,30)@10 | A[40,45)@20 with an eased dissolve 2 on the cut at 20 (the span's tail, butted to
+/// A[40,45) outside the runs): the swap leaves it on 20, now between A[0,10)@10 and A[40,45) (handle 90, incoming 5,
+/// hand-worked), kind, length and ease kept; swapping back is the original.
+#[test]
+fn striaclipswapedgeplain_tail_stays_on_the_span_tail() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
+    let mut g = g.add_transition(0, 20, timeline_core::TransitionKind::Dissolve, 2).unwrap();
+    g.tracks[0].transitions[0].ease = timeline_core::Ease::In;
+    g.validate().unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let s = g.swap_clips(0, 0).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(b, 20, 30, 0), Clip::new(a, 0, 10, 10), Clip::new(a, 40, 45, 20)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 20, ..x0 }], "the dissolve joins A[0,10) and A[40,45) now");
+    assert_eq!(s.swap_clips(0, 0).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapedgeplain: dissolve 2 (ease in) kept at 20, now after A");
+}
+
+/// V1 A[40,50)@0 | A[0,10)@10 | B[20,30)@20 with a dissolve 3 on the cut at 10 (the span's head, butted to A[40,50)
+/// outside the runs): `swap_runs(0, 1, 2, 3)` gives B@10, A[0,10)@20 and the dissolve on 10 between A[40,50) and B
+/// (handle 50, incoming 10, hand-worked); swapping back is the original.
+#[test]
+fn striaclipswapedgeplain_head_stays_on_the_span_head() {
+    let (tl, a, b) = base();
+    let mut g = tl.clone();
+    g.tracks[0].clips = vec![Clip::new(a, 40, 50, 0), Clip::new(a, 0, 10, 10), Clip::new(b, 20, 30, 20)];
+    let g = g.add_transition(0, 10, timeline_core::TransitionKind::Dissolve, 3).unwrap();
+    let x0 = g.tracks[0].transitions[0];
+    let s = g.swap_runs(0, 1, 2, 3).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(a, 40, 50, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 0, 10, 20)]);
+    assert_eq!(s.tracks[0].transitions, vec![timeline_core::Transition { at: 10, ..x0 }], "the dissolve joins A[40,50) and B now");
+    assert_eq!(s.swap_runs(0, 1, 2, 3).unwrap(), g, "swapping back is the original");
+    println!("striaclipswapedgeplain: dissolve 3 kept at 10, now before B");
+}
+
+/// Refusals named `Swap` by the model handle check: the new incoming at the head is 2 ticks under a dissolve of 3; the
+/// new outgoing at the tail is B[50,60), which has no handle past 60 (hand-worked).
+#[test]
+fn striaclipswapedgeplain_refusals() {
+    use timeline_core::TransitionKind::Dissolve;
+    let (tl, a, b) = base();
+    let mut s = tl.clone();
+    s.tracks[0].clips = vec![Clip::new(a, 40, 50, 0), Clip::new(a, 0, 10, 10), Clip::new(a, 60, 62, 20)];
+    let s = s.add_transition(0, 10, Dissolve, 3).unwrap();
+    assert_eq!(s.swap_runs(0, 1, 2, 3), Err(EditError::Swap), "A[60,62) is 2 ticks, the dissolve 3");
+    let mut h = tl.clone();
+    h.tracks[0].clips = vec![Clip::new(b, 50, 60, 0), Clip::new(a, 0, 10, 10), Clip::new(a, 40, 45, 20)];
+    let h = h.add_transition(0, 20, Dissolve, 2).unwrap();
+    assert_eq!(h.swap_clips(0, 0), Err(EditError::Swap), "B as the new outgoing at 20 has no handle past 60");
+    println!("striaclipswapedgeplain: short incoming, no handle -> {}", EditError::Swap);
+}
+
+/// A1 mirrors V1 (A[0,10)@0 | B[20,30)@10 | A[40,45)@20) under V1's dissolve 2 at 20, so A1 crossfades B into A[40,45)
+/// at 20. The bare `swap-next` would leave V1's dissolve after A and part A1's crossfade: `SwapFade`, no undo step. The
+/// sync word swaps A1 too, one undo step, and A1's crossfade at 20 is back (outgoing A[0,10), handle 90; hand-worked).
+#[test]
+fn striaclipswapedgeplain_bare_word_parts_audio_sync_follows() {
+    use timeline_core::editor::EditorState;
+    use timeline_core::{Crossfade, Curve, Partner};
+    let (mut tl, a, b) = base();
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 30, 10), Clip::new(a, 40, 45, 20)];
+    tl.tracks[1].clips = tl.tracks[0].clips.clone();
+    let g = tl.add_transition(0, 20, timeline_core::TransitionKind::Dissolve, 2).unwrap();
+    let fade = Some(Crossfade { at: 20, dur: 2, curve: Curve::Linear, partner: Partner::Clip });
+    assert_eq!(g.crossfade_at(1, 2), fade);
+    let mut st = EditorState::new(g.clone());
+    st.select(0, 0).unwrap();
+    let d0 = st.undo_depth();
+    assert_eq!(st.verb("swap-next"), Some(Err(EditError::SwapFade)));
+    assert_eq!((st.undo_depth(), &st.timeline), (d0, &g), "nothing moved");
+    assert_eq!(st.verb("swap-next sync"), Some(Ok(())));
+    assert_eq!(st.undo_depth(), d0 + 1);
+    assert_eq!(st.timeline.tracks[0].clips, vec![Clip::new(b, 20, 30, 0), Clip::new(a, 0, 10, 10), Clip::new(a, 40, 45, 20)]);
+    assert_eq!(st.timeline.tracks[1].clips, st.timeline.tracks[0].clips, "A1 swapped with V1");
+    assert_eq!(st.timeline.tracks[0].transitions[0].at, 20);
+    assert_eq!(st.timeline.crossfade_at(1, 2), fade, "A1's crossfade at 20 follows");
+    println!("striaclipswapedgeplain: swap-next -> {}; swap-next sync carries the dissolve and A1's crossfade", EditError::SwapFade);
 }
