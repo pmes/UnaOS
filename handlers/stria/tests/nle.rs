@@ -28816,3 +28816,56 @@ fn striaselectkind_no_clip_of_the_kind_refuses() {
     assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl, 0));
     println!("striaselectkind: no audio clip -> select-audio: no audio clip");
 }
+// ---- STRIACLIPDUPFROMBLACKPASTHOST (LEDGER SR10050): copy-here through the face over a picked clip's from-black head (named tail block) ----
+// SR10034 (STRIACLIPDUPFROMBLACKINSIDE) and SR10042 (STRIACLIPDUPFROMBLACKPAST) were editor tests only. These drive the bare
+// `copy-here` through `Face::verb`, whose fall-through reaches timeline_core's ONE dispatch (`dup_to`), on the editor tests'
+// layout: V1 W = A0..10 at 0, X = B0..5 at 20 with a from-black of 2 at 20, both selected. No face fn names the word, so a
+// landing leaves no note and no error; the fade moves whole to X's copy's head in ONE undo step. Numbers hand-worked.
+
+/// The face on the editor tests' layout with W and X selected and the playhead at `playhead`; the timeline before the word.
+fn striaclipdupfromblackpasthost_face(playhead: i64) -> (Face, Timeline) {
+    use timeline_core::TransitionKind;
+    let (mut tl, src) = synth_fixture();
+    tl.tracks[0].clips = vec![Clip::new(SourceId(0), 0, 10, 0), Clip::new(SourceId(1), 0, 5, 20)];
+    tl.tracks[1].clips.clear(); // the seat's ruling: A1 cleared so the face's layout equals the editor tests' one-track layout
+    let tl = tl.add_transition_from_black(0, 20, TransitionKind::Dissolve, 2).unwrap();
+    let mut face = nlefaceexport_face(tl, src);
+    face.state.select_many(&[(0, 0), (0, 1)], false);
+    face.state.seek(playhead);
+    let tl0 = face.state.timeline.clone();
+    (face, tl0)
+}
+
+/// Playhead 13 (SR10042's layout): W's copy at 13..23 covers X's head and ends past its fade (20..22), inside X; X's
+/// remnant B3..5 starts at 23 on a plain cut and the fade moves whole to X's copy at 33.
+#[test]
+fn striaclipdupfromblackpasthost_past_fade_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(13);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 13), Clip::new(b, 3, 5, 23), Clip::new(b, 0, 5, 33)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 33, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackpasthost: copy-here at 13 -> remnant B3..5 at 23, fade at 33, one undo");
+}
+
+/// Playhead 11 (SR10034's layout): W's copy at 11..21 ends inside X's fade; X's head piece B1..5 starts at 21 and the
+/// fade moves whole to X's copy at 31.
+#[test]
+fn striaclipdupfromblackpasthost_inside_fade_moves() {
+    use timeline_core::Transition;
+    let (a, b) = (SourceId(0), SourceId(1));
+    let (mut face, tl0) = striaclipdupfromblackpasthost_face(11);
+    let x = tl0.tracks[0].transitions[0];
+    assert!(face.verb("copy-here"));
+    assert_eq!(face.state.timeline.tracks[0].clips, vec![Clip::new(a, 0, 10, 0), Clip::new(a, 0, 10, 11), Clip::new(b, 1, 5, 21), Clip::new(b, 0, 5, 31)]);
+    assert_eq!(face.state.timeline.tracks[0].transitions, vec![Transition { at: 31, ..x }], "the fade moves whole, every field carried");
+    assert_eq!((face.last_error.clone(), face.note.clone(), face.state.undo_depth()), (None, None, 1));
+    assert!(face.verb("undo"));
+    assert_eq!(face.state.timeline, tl0, "one undo");
+    println!("striaclipdupfromblackpasthost: copy-here at 11 -> head piece B1..5 at 21, fade at 31, one undo");
+}
