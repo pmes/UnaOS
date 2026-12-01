@@ -13632,3 +13632,76 @@ fn striatoptailrate_reversed_ripples_and_extend() {
     assert_eq!((inn.at, inn.end(), inn.src_at(22), inn.src_at(25)), (22, 30, 38, 32));
     println!("striatoptailrate: reversed 2x top-ripple A2@23, tail-ripple A2@22; extend-out at 8 A[7,23)@0, extend-in at 22 A[23,39)@22");
 }
+// ---- STRIAROLLRATE (LEDGER SR10131): a roll with a rated or reversed clip on either side (named tail block) ----
+
+/// base()'s sources (A 100, B 60) with V1 laid as `clips`.
+fn striarollrate_tl(clips: Vec<Clip>) -> Timeline {
+    let (mut tl, _a, _b) = base();
+    tl.tracks[0].clips = clips;
+    tl.validate().unwrap();
+    tl
+}
+
+/// A 2x src 0..20 at 0 (len 10), B 1x src 20..30 at 10, C 1x src 50..60 at 20.
+fn striarollrate_fast_out() -> Timeline {
+    let (a, b) = (SourceId(0), SourceId(1));
+    striarollrate_tl(vec![Clip::new(a, 0, 20, 0).at_rate(0x2_0000), Clip::new(b, 20, 30, 10), Clip::new(a, 50, 60, 20)])
+}
+
+/// Hand-worked: +2 moves the cut 10 -> 12 (A src_out 0 + 2 * 12 = 24), B's in 22 at 12, C stays at 20.
+#[test]
+fn striarollrate_rated_out_side() {
+    let (a, b) = (SourceId(0), SourceId(1));
+    let tl = striarollrate_fast_out();
+    let s = tl.roll(0, 0, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(a, 0, 24, 0).at_rate(0x2_0000), Clip::new(b, 22, 30, 12), Clip::new(a, 50, 60, 20)]);
+    assert_eq!(s.end(), tl.end(), "the track's length stays");
+    assert_eq!(s.roll(0, 0, -2), Ok(tl.clone()), "rolled back: the original");
+}
+
+/// Hand-worked: B 2x src 20..40 at 10 (len 10). +2: B src_in 20 + 2 * 2 = 24 at 12 (len 8); -2: 20 - 4 = 16 at 8 (len 12).
+#[test]
+fn striarollrate_rated_in_side() {
+    let (a, b) = (SourceId(0), SourceId(1));
+    let tl = striarollrate_tl(vec![Clip::new(a, 0, 10, 0), Clip::new(b, 20, 40, 10).at_rate(0x2_0000), Clip::new(a, 50, 60, 20)]);
+    let s = tl.roll(0, 0, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(a, 0, 12, 0), Clip::new(b, 24, 40, 12).at_rate(0x2_0000), Clip::new(a, 50, 60, 20)]);
+    let m = tl.roll(0, 0, -2).unwrap();
+    assert_eq!(m.tracks[0].clips, vec![Clip::new(a, 0, 8, 0), Clip::new(b, 16, 40, 8).at_rate(0x2_0000), Clip::new(a, 50, 60, 20)]);
+    assert_eq!((s.end(), m.end()), (tl.end(), tl.end()));
+}
+
+/// Hand-worked: A 0.5x src 0..10 (len 20). +1 would end A at floor(21 / 2) * 2 = 20, not 21: `OffGrid`. +2: A 0..11 (len 22).
+#[test]
+fn striarollrate_half_speed_frame_grid() {
+    let (a, b) = (SourceId(0), SourceId(1));
+    let tl = striarollrate_tl(vec![Clip::new(a, 0, 10, 0).at_rate(0x8000), Clip::new(b, 20, 30, 20)]);
+    assert_eq!(tl.roll(0, 0, 1), Err(EditError::OffGrid));
+    let s = tl.roll(0, 0, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip::new(a, 0, 11, 0).at_rate(0x8000), Clip::new(b, 22, 30, 22)]);
+    assert_eq!(s.end(), tl.end());
+}
+
+/// Hand-worked: A reversed 1x src 5..15 (its head shows 14, its end shows 5). +2: A's src_in 15 - 12 = 3, the head still 14.
+#[test]
+fn striarollrate_reversed_out_side() {
+    let (a, b) = (SourceId(0), SourceId(1));
+    let rev = Clip { reverse: true, ..Clip::new(a, 5, 15, 0) };
+    let tl = striarollrate_tl(vec![rev, Clip::new(b, 20, 30, 10)]);
+    let s = tl.roll(0, 0, 2).unwrap();
+    assert_eq!(s.tracks[0].clips, vec![Clip { src_in: 3, ..rev }, Clip::new(b, 22, 30, 12)]);
+    assert_eq!((tl.tracks[0].clips[0].src_at(0), s.tracks[0].clips[0].src_at(0)), (14, 14), "the frame at A's head stays");
+}
+
+/// The editor's `roll <d>` word takes the same road: one undo step.
+#[test]
+fn striarollrate_editor_word() {
+    use timeline_core::editor::EditorState;
+    let tl = striarollrate_fast_out();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    let depth = st.undo_depth();
+    assert_eq!(st.verb("roll 2"), Some(Ok(())));
+    assert_eq!((st.timeline.clone(), st.undo_depth()), (tl.roll(0, 0, 2).unwrap(), depth + 1));
+    println!("striarollrate: 2x out side +2 -> cut at 12, C at 20; 0.5x +1 -> {}", EditError::OffGrid);
+}
