@@ -1676,8 +1676,8 @@ fn template_content(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn img_complete(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_element(vm, ctx)?;
-    Ok(Value::Bool(true))
+    let el = this_element(vm, ctx)?;
+    Ok(Value::Bool(!img_selected_url(el).is_some_and(|u| crate::images::pending(&u)))) // AETHERIMGCOMPLETEPENDING (SR1220): HTML: false only while the selected source's fetch is in flight
 }
 
 fn img_natural(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -2142,7 +2142,7 @@ pub fn install(vm: &mut Vm) {
     op(vm, tr, "deleteCell", 1, delete_cell);
     attr(vm, iface("HTMLTableCellElement").unwrap().proto, "cellIndex", cell_index, None);
     let img = iface("HTMLImageElement").unwrap().proto;
-    attr(vm, img, "complete", img_complete, None);
+    attr(vm, img, "complete", img_complete, None); img_decode_install(vm);
     attr(vm, img, "currentSrc", img_current_src, None);
     attr_with(vm, img, "naturalWidth", img_natural, None, s("w"));
     attr_with(vm, img, "naturalHeight", img_natural, None, s("h"));
@@ -2280,3 +2280,38 @@ pub fn img_fetch_settled(abs: &str, ok: bool) {
         }
     }
 }
+
+// ---- AETHERIMGCOMPLETEPENDING (LEDGER SR1220): the img relevant mutations past `src`, and `img.decode()` (named tail block) ----
+
+/// AETHERIMGCOMPLETEPENDING (SR1220): HTML §4.8.4.3 relevant mutations, each through the ONE [`img_update_data`]: an img's
+/// `src` set (even to its old value), its `srcset` or `sizes` set, changed or removed; a `<picture>` `<source>`'s `srcset`,
+/// `sizes`, `media` or `type` (that picture's imgs).
+pub fn img_relevant_mutation(el: usize, local: &str, set: bool) {
+    let imgs: Vec<usize> = with_doc(|d| match d.element(NodeId(el)) {
+        Some(e) if e.is_html("img") && (local == "src" && set || matches!(local, "srcset" | "sizes")) => vec![el],
+        Some(e) if e.is_html("source") && matches!(local, "srcset" | "sizes" | "media" | "type") => d.parent(NodeId(el)).filter(|&pa| d.element(pa).is_some_and(|pe| pe.is_html("picture"))).map(|pa| d.children(pa).filter(|c| d.element(*c).is_some_and(|ce| ce.is_html("img"))).map(|c| c.0).collect()).unwrap_or_default(),
+        _ => Vec::new(),
+    });
+    for i in imgs { img_update_data(i); }
+}
+
+fn img_decode_install(vm: &mut Vm) {
+    if let Err(e) = vm.run_script_str(IMG_DECODE) {
+        let m = vm.error_string(&e);
+        crate::ledger::record_js(&format!("img-decode-prelude-failed:{}", super::clip(&m, 64)));
+    }
+}
+
+/// AETHERIMGCOMPLETEPENDING (SR1220): HTML §4.8.4.3 `decode()`, settled by the same load / error path: a complete image
+/// resolves (rejects `EncodingError` when broken, naturalWidth 0); a pending one waits for its next `load` / `error`.
+const IMG_DECODE: &str = r#"
+Object.defineProperty(HTMLImageElement.prototype, 'decode', { writable: true, configurable: true, enumerable: false, value: function decode() {
+    var img = this;
+    return new Promise(function (res, rej) {
+        var fail = function () { rej(new DOMException('The source image cannot be decoded.', 'EncodingError')); };
+        if (img.complete) { if (img.naturalWidth > 0) { res(); } else { fail(); } return; }
+        var done = function (e) { img.removeEventListener('load', done); img.removeEventListener('error', done); if (e.type === 'load') { res(); } else { fail(); } };
+        img.addEventListener('load', done); img.addEventListener('error', done);
+    });
+} });
+"#;
