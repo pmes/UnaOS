@@ -17,7 +17,7 @@ stria-view --synth (--two-surfaces | --split) --do <script>
 stria-view <edl> [--fps N] --src REEL=<media> ... --do <script> [--mute]
 ```
 
-## 2. The top-level keys in emitted order: the first sixteen on every line (`WITNESS_KEYS`), the rest only as named (`WITNESS_OPTIONAL_KEYS`)
+## 2. The top-level keys in emitted order: the first eighteen on every line (`WITNESS_KEYS`), the rest only as named (`WITNESS_OPTIONAL_KEYS`)
 | key | type | when | added by |
 |---|---|---|---|
 | `playhead` | integer (tick) | always | NLE2 SR201 |
@@ -25,12 +25,13 @@ stria-view <edl> [--fps N] --src REEL=<media> ... --do <script> [--mute]
 | `selection` | `"<track>:<idx>"` or null | always | NLE2 SR201 |
 | `clip` | `"<at>:<src_in>:<src_out>"` or null | always | NLE2B SR208 |
 | `playing` / `rate` | bool / integer | always | NLE2B SR208 |
-| `undo` / `zoom` | integer | always | NLE2 SR201 |
+| `undo` / `redo` / `zoom` | integer | always | NLE2 SR201 (`redo` STRIAUNDOCOUNT SR9311) |
 | `w` / `h` / `fnv` | integer / integer / 16 hex digits | always (the last blit; with `--split` the tracks blit's) | NLE2 SR201 |
 | `errors` | string (`; `-joined, `"` written `'`) | always | NLE2 SR201 |
 | `set` | integer (multi-select size) | always | NLE2C SR217 |
 | `transition` | object (`track`, `idx`, `at`, `dur`, `kind`, `ease`, `from_black`, `still`) or null | always | NLE3D SR302 (`ease` SR691) |
 | `dirty` | bool | always | NLEHOSTSAVE SR677 |
+| `stats` | object (`Timeline::info_json`: tracks, video, audio, clips, end, timecode, transitions, xfades, reels, unused) | always | STRIASTATSMORE SR9252 (moved beside `dirty` by the keeper fold, SR10233) |
 | `meters` | array of `{"track":<n>\|"master","peak":<dBFS>,"rms":<dBFS>}` | the script has `meters` | NLE4C SR301 |
 | `help` | `true` | the keys help shows | NLE5DKEYSHELP SR744 |
 | `presses` | array of `[<surface>,<taken>]` | `--two-surfaces` or `--split` | SURFACEID SR332 |
