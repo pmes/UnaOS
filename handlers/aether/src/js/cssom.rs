@@ -945,7 +945,7 @@ pub(super) struct Flushed {
     held: HashMap<NodeId, (taffy::NodeId, (f32, f32))>,
     /// AETHERCSSOMNESTEDSCROLLERRECTS (SR1154): every element inside a scroll container, with its scroll-container ancestor
     /// elements (outermost first) — their CURRENT offsets are subtracted at read time ([`client_rect`]), like `pinned`.
-    scrolled: HashMap<NodeId, Vec<NodeId>>,
+    scrolled: HashMap<NodeId, Vec<NodeId>>, extent: std::cell::RefCell<HashMap<taffy::NodeId, (f32, f32)>>, // AETHERCSSOMSCROLLEXTENT (SR1275): per-flush memo of [`scroll_extent_of`]
     tids: HashMap<NodeId, taffy::NodeId>, any_tf: bool, // AETHERHITRECTTRANSFORM (SR1266): each element's taffy node, and whether any box carries a transform (built once per flush)
 }
 
@@ -972,7 +972,7 @@ fn with_layout<R>(f: impl FnOnce(&Flushed) -> R) -> R {
             crate::css::apply_stylesheets(&mut tree, &sheets);
             let report = crate::css::computed_report(&tree);
             let (boxes, pinned, held, scrolled) = element_boxes(&tree);
-            Flushed { version, tids: element_tids(&tree), any_tf: any_transform(&tree), tree, report, boxes, pinned, held, scrolled }
+            Flushed { version, tids: element_tids(&tree), any_tf: any_transform(&tree), tree, report, boxes, pinned, held, scrolled, extent: Default::default() } // AETHERCSSOMSCROLLEXTENT (SR1275): the extent memo starts empty per flush
         }
     };
     let mut flushed = flushed; flushed_live_scroll(&mut flushed); let r = f(&flushed); // AETHERCSSOMBOUNDINGSTICKYNESTED (SR1173): the hold reads the live panel offsets
@@ -1350,8 +1350,8 @@ fn box_metric(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let v = match which.as_str() {
         "offsetWidth" => w,
         "offsetHeight" => h,
-        "clientWidth" | "scrollWidth" => w - bl - br,
-        "clientHeight" | "scrollHeight" => h - bt - bb,
+        "clientWidth" => w - bl - br, "scrollWidth" => scroll_extent_of(el).map_or(w - bl - br, |e| e.0), // AETHERCSSOMSCROLLEXTENT (SR1275): the scrolling area, layout_core's one extent
+        "clientHeight" => h - bt - bb, "scrollHeight" => scroll_extent_of(el).map_or(h - bt - bb, |e| e.1), // AETHERCSSOMSCROLLEXTENT (SR1275)
         "clientTop" => bt,
         "clientLeft" => bl,
         // CSSOM View §7: relative to the offsetParent's padding edge, or to the initial containing
@@ -4407,4 +4407,23 @@ fn no_scroll_container(el: usize) -> bool {
     let (x, y) = overflow_pair(el);
     let still = |v: &str| matches!(v, "visible" | "clip");
     still(&x) && still(&y) && !with_doc(|d| ["textarea", "select", "input", "iframe"].iter().any(|t| dom::is_html_tag(d, el, t)))
+}
+
+// ---- AETHERCSSOMSCROLLEXTENT (LEDGER SR1275): scrollWidth / scrollHeight read layout_core's one scroll extent (named tail block) ----
+
+/// AETHERCSSOMSCROLLEXTENT (SR1275): CSSOM View §6 — element `el`'s scrolling area (w, h) from its padding-box origin:
+/// `layout_core::scroll::scroll_size`, THE extent the scroller clamp (`max_scroll`) reads, on the element's own box, for
+/// every `overflow` value (a `visible` box is measured as if it scrolled): its descendants' boxes and end margins, text and
+/// line boxes, abspos boxes whose containing block chain reaches it, plus the end padding, never below the client size.
+/// Memoized per flush in [`Flushed`] by box (the extent reads layout only, never the scroll offsets). None for an inline
+/// box or an element with no box: the caller keeps its value.
+fn scroll_extent_of(el: usize) -> Option<(f32, f32)> {
+    if computed_value(el, "display") == "inline" {
+        return None;
+    }
+    with_layout(|f| {
+        let t = f.tree.node_map.iter().find(|(_, n)| n.id() == NodeId(el)).map(|(t, _)| *t)?;
+        f.tree.taffy.layout(t).ok()?;
+        Some(*f.extent.borrow_mut().entry(t).or_insert_with(|| layout_core::scroll::scroll_size(&f.tree, t)))
+    })
 }
