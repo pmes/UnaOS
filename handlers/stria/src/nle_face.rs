@@ -215,7 +215,7 @@ impl Face {
     /// One message from the surface or the buttons; true when the canvas must be repainted.
     pub fn on(&mut self, msg: &SMessage) -> bool {
         if !self.takes(msg) { return false; } self.clear_note(msg); if let Some(r) = self.on_preview_resize(msg) { return r; } if let Some(r) = self.help_input(msg) { return r; } // NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's
-        let primary = self.state.selection; let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail)
+        let was = self.split.is_some().then(|| self.split_heights()); let primary = self.state.selection; let taken = match msg { // STRIATRACKHEIGHTSPLITTRACKS (SR9687): a split face's heights and track kinds before the input (file tail); STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail)
             SMessage::Input { target, text } if target == SURFACE => self.verb(text),
             SMessage::BrowserClick(x, y, _) if !self.buttons => self.click(*x, *y),
             SMessage::BrowserResize(w, h, _) if *w > 0 && *h > 0 && (*w, *h) != self.canvas => {
@@ -237,7 +237,7 @@ impl Face {
             SMessage::BrowserKey(k) => self.key(k, false),
             SMessage::BrowserText(t) => self.key(t, true),
             _ => false,
-        }; self.follow_primary(primary) | taken // STRIATRACKSCROLLFOLLOW (SR9382): a primary moved to a row out of view brings that row in (file tail)
+        }; if let Some(was) = was { self.split_follow(was); } self.follow_primary(primary) | taken // STRIATRACKHEIGHTSPLITTRACKS (SR9687): the split cut follows a track count or kinds change (file tail); STRIATRACKSCROLLFOLLOW (SR9382): a primary moved to a row out of view brings that row in (file tail)
     }
     /// A transport verb ([`VERBS`]); false for any other word.
     pub fn verb(&mut self, v: &str) -> bool {
@@ -4590,8 +4590,8 @@ mod striatrackheightpertrack_tests {
 
 impl Face {
     /// STRIATRACKHEIGHTSPLIT: the face's heights (the ladder's and the per-track table) a re-cut compares.
-    fn split_heights(&self) -> (u32, Vec<(usize, u32)>) {
-        (self.row_h(), self.track_heights())
+    fn split_heights(&self) -> (u32, Vec<(usize, u32)>, Vec<Kind>) { // STRIATRACKHEIGHTSPLITTRACKS (SR9687): and the track kinds (file tail)
+        (self.row_h(), self.track_heights(), self.track_kinds())
     }
     /// STRIATRACKHEIGHTSPLIT: the preview height of a `w` x `h` canvas cut where the Whole layout at the face's heights puts
     /// the ruler.
@@ -4600,7 +4600,7 @@ impl Face {
     }
     /// STRIATRACKHEIGHTSPLIT: re-cut a split face's two canvases over their summed height when the heights differ from
     /// `was`; widths kept, the total kept.
-    fn split_follow(&mut self, was: (u32, Vec<(usize, u32)>)) {
+    fn split_follow(&mut self, was: (u32, Vec<(usize, u32)>, Vec<Kind>)) { // STRIATRACKHEIGHTSPLITTRACKS (SR9687): the kinds compared too (file tail)
         let Some(s) = self.split else { return };
         if was == self.split_heights() {
             return;
@@ -4688,5 +4688,85 @@ mod striatrackheightsplit_tests {
         assert!(f.verb("rows+"));
         assert_eq!(cut(&f), ((400, 16), (320, 144)));
         println!("striatrackheightsplit: resized 50/110 then rows+ -> 16/144");
+    }
+}
+
+// ---- STRIATRACKHEIGHTSPLITTRACKS (LEDGER SR9687): the split cut follows the track count and kinds (named tail block) ----
+// NLE-TRACK-HEIGHT-SPLIT-TRACKS. The Whole layout's cut counts the rows (`Layout::of`), so a split face re-cuts when the
+// track count or kinds change: [`Face::on`] (the one input settle every bus road passes) reads the parent's
+// [`Face::split_heights`], widened to carry the track kinds, before the input (a split face only) and calls the parent's
+// [`Face::split_follow`] after it. On this chain only undo / redo change the count; a sibling's road through `on` is
+// covered with no line of its own. View only. Owed: NLE-TRACK-HEIGHT-SPLIT-DIRECT (a direct `Face::verb` call, no bus,
+// passes no settle; only the height words re-cut there).
+
+#[cfg(test)]
+mod striatrackheightsplittracks_tests {
+    use super::*;
+
+    fn face() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn cut(f: &Face) -> ((u32, u32), (u32, u32)) {
+        (f.split().unwrap().preview_canvas, f.canvas)
+    }
+
+    fn word(f: &mut Face, w: &str) -> bool {
+        f.on(&SMessage::Input { target: SURFACE.into(), text: w.into() })
+    }
+
+    /// One edit through `on` (the undo stack holds the two-track timeline), then a third track written to the field (it
+    /// stands in for a sibling's add road): undo is back at two tracks, redo has three.
+    fn delete_then_add(f: &mut Face) {
+        f.state.select(0, 0).unwrap();
+        assert!(word(f, "delete"));
+        f.state.timeline.add_track(Kind::Video);
+        assert_eq!(f.state.timeline.tracks.len(), 3);
+    }
+
+    /// Undo / redo through `on` re-cut a split face when the track count changes (16 + 2 x 40 / 16 + 3 x 40 of 160), each
+    /// width and the total kept.
+    #[test]
+    fn striatrackheightsplittracks_undo_redo_recut() {
+        let mut f = face().on_surfaces(0, 1);
+        assert_eq!(cut(&f), ((320, 64), (320, 96)));
+        delete_then_add(&mut f);
+        assert!(word(&mut f, "undo"));
+        assert_eq!(f.state.timeline.tracks.len(), 2);
+        assert_eq!(cut(&f), ((320, 64), (320, 96)));
+        assert!(word(&mut f, "redo"));
+        assert_eq!(f.state.timeline.tracks.len(), 3);
+        assert_eq!(cut(&f), ((320, 24), (320, 136)), "three tracks: the cut follows the count");
+        assert!(word(&mut f, "undo"));
+        assert_eq!(cut(&f), ((320, 64), (320, 96)));
+        assert_eq!(f.last_error.take(), None);
+        println!("striatrackheightsplittracks: redo -> 3 tracks 24/136, undo -> 2 tracks 64/96");
+    }
+
+    /// A per-track height comes back with its kinds on undo and is dropped when redo changes the kinds; the cut follows.
+    #[test]
+    fn striatrackheightsplittracks_table_dropped_recut() {
+        let mut f = face().on_surfaces(0, 1);
+        assert!(word(&mut f, "track-height V1 64"));
+        assert_eq!(cut(&f), ((320, 40), (320, 120)));
+        delete_then_add(&mut f);
+        assert!(word(&mut f, "undo"));
+        assert_eq!((f.track_heights(), cut(&f)), (vec![(0, 64)], ((320, 40), (320, 120))));
+        assert!(word(&mut f, "redo"));
+        assert_eq!((f.track_heights(), cut(&f)), (Vec::new(), ((320, 24), (320, 136))));
+        assert_eq!(f.last_error.take(), None);
+        println!("striatrackheightsplittracks: V1 64 40/120, redo drops the table -> 24/136");
+    }
+
+    /// An unsplit face's canvas is untouched by the same road.
+    #[test]
+    fn striatrackheightsplittracks_unsplit_untouched() {
+        let mut f = face();
+        delete_then_add(&mut f);
+        assert!(word(&mut f, "undo"));
+        assert!(word(&mut f, "redo"));
+        assert_eq!((f.canvas, f.split()), ((320, 160), None));
+        println!("striatrackheightsplittracks: unsplit face stays 320x160");
     }
 }
