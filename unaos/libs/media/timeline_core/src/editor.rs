@@ -2324,7 +2324,7 @@ mod striacropface_tests {
     use super::*;
     use crate::{Crop, Kind};
 
-    /// V1: A 0..10 at 0, B 0..10 at 10, C 0..10 at 20; A1: A 0..20 at 0. The set: V1's A (primary), V1's C and A1's clip.
+    /// V1: A 0..10 at 0, B 0..10 at 10, C 0..10 at 20; A1: A 0..20 at 0. The set: V1's A, V1's C and A1's clip (primary: the last `select_add`).
     fn state() -> EditorState {
         let mut tl = Timeline::new(25);
         let a = tl.add_source("A", 50);
