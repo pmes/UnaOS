@@ -674,7 +674,7 @@ impl Face {
                 self.rate = 1; self.around = None; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.mark_toggle_word(act).unwrap_or_else(|| self.state.verb(act).unwrap_or(Err(EditError::NoClip))), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek; STRIAMARKKEYSTOGGLE (SR9163): I / O at their mark clear it (editor.rs tail)
+            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek; STRIAMARKKEYSTOGGLE (SR9163): I / O at their mark clear it (through the editor's word since SR9807, editor.rs tail); STRIAMARKKEYUNDONAME (SR9840): one road, so the key clear's undo step is named (file tail)
             "cancel" => return self.find_cancel() | (self.drag.take().is_some() || self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize()), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export; STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail); STRIAFINDNEXT (SR9225): Escape always clears the stored find text (file tail)
             _ => return false,
         };
@@ -1735,7 +1735,7 @@ impl Face {
         if role == Role::Preview {
             return paint_meter_clips(paint_meters(px, l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped());
         }
-        { let holes = seq_holes_cached(&mut self.seq_hole_cache, &self.sources, &st.timeline, l.t0..l.tick_at(l.w as f64) + 1, self.playing); let px = paint_marks(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_snap_badge(view::paint_source_ghost(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(view::paint_tick_marks(px, l, vo(self.order), &holes), l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks()); self.paint_help(px, l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail); STRIASEQSKIPFACE (SR9178): the hole ticks over the clip bodies, a playing face's list kept up to a second (file tail)
+        { let holes = seq_holes_cached(&mut self.seq_hole_cache, &self.sources, &st.timeline, l.t0..l.tick_at(l.w as f64) + 1, self.playing); let px = paint_marks(paint_loop_band(paint_queue_depth(paint_export(paint_meter_clips(paint_meters(view::paint_snap_badge(view::paint_source_ghost(view::paint_drag(view::paint_roll_cue(self.paint_transition_still(view::paint_tick_marks(px, l, vo(self.order), &holes), l), l, vo(self.order), &self.state, self.roll_tool && self.drag.is_none()), l, vo(self.order), self.drag.as_ref()), l, vo(self.order), self.drag.as_ref(), self.still.as_ref()), l, vo(self.order), self.snap_off), l, self.order, &self.meter_levels()), l, self.order, self.meter_hold.clipped()), l, self.order, self.export_frac()), l, self.order, self.export_queue.len()), l, self.order, self.marks_loop_span()), l, self.order, self.marks()); self.paint_help(px, l) } // NLEFACEEXPORT (SR694): the progress band over the ruler's foot; NLE5DEXPORTRANGE (SR717): the in / out marks over the ruler; NLE5DKEYSHELP (SR744): the keys help over the timeline band, last (file tail); STRIAEXPORTRANGEBAND (SR9099): the queue depth's notches on the band (file tail); STRIASOURCEGHOST (SR9115): the source drag's ghost over the guide (view.rs tail); STRIASEQSKIPFACE (SR9178): the hole ticks over the clip bodies, a playing face's list kept up to a second (file tail); STRIAPLAYMARKSLOOPRULER (SR9874): the looped span's band on the ruler under the mark columns (file tail)
     }
     /// Every Surface's blit: [`Face::frame`] alone on one Surface; split, the preview's then the tracks'.
     pub fn frames(&mut self) -> Vec<SMessage> {
@@ -3338,6 +3338,7 @@ impl Face {
     /// The gain / fade words; `None` for any other word.
     fn clip_audio_verb(&mut self, v: &str) -> Option<bool> {
         let word = v.split_ascii_whitespace().next().filter(|w| matches!(*w, "gain-" | "gain+" | "gain" | "fade-in" | "fade-out" | "fade-both"))?; // STRIAFADEBOTH (SR9233): the message line prints both fades
+        if let Some(r) = self.tc_amount_verb(v) { return Some(r); } // STRIATCENTRYFADE (SR9904): a timecode length through the typed reader, its fault named (file tail)
         match self.state.verb(v) {
             Some(Ok(())) => self.track_gain_note(self.state.selected().map(|c| audio_line(word, &c, &self.set_clips()))), // STRIAFADESLINE (SR9254): the line names the set (file tail); STRIACLIPGAINMSG (SR9893): the success line is the face note (file tail)
             Some(Err(e)) => self.last_error = Some(format!("{word}: {e}")),
@@ -6535,11 +6536,11 @@ impl Face {
 // `undo <n>` / `redo <n>` step the core's ONE `undo` / `redo` n times (n in 1..=the stack's depth), so every step stays its
 // own entry and `redo <n>` returns exactly. The message line names where it landed through SR876's names: the oldest of
 // the n entries undone (`history(n)` read BEFORE stepping), or the newest entry after a redo (`history(1)`); an unnamed
-// step reads `(unnamed)`. Any other count is refused by name and nothing moves. Plain `undo` / `redo` are unchanged.
+// step reads `(unnamed)`. Any other count is refused by name and nothing moves. Plain `undo` / `redo` are unchanged. SR9934: a jump that moved appends `(<u> back, <r> forward)`.
 impl Face {
     /// `undo <n>` / `redo <n>`: the steps and the landing line, or the refusal; `None` for any other word.
     fn undo_jump_verb(&mut self, v: &str) -> Option<bool> {
-        self.last_error = Some(self.state.undo_jump_word(v)?); // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too
+        self.last_error = Some(self.undo_jump_status(v)?); // STRIAKUNDOHIST (SR9004): the rule lives in timeline_core `EditorState::jump`, the kernel Player's too; STRIAUNDOSTATUSJUMP (SR9934): a jump that moved carries both depths (file tail)
         Some(true)
     }
 }
@@ -8327,10 +8328,7 @@ impl Face {
     /// The selected transition's length as the note's text; `None` with none selected.
     fn transition_note(&self) -> Option<String> {
         let n = self.state.selected_transition()?.dur;
-        Some(match self.state.timeline.fps() {
-            Some(f) => format!("transition: {} ({n} ticks)", timeline_core::edl::timecode(n, f)),
-            None => format!("transition: {n} ticks"),
-        })
+        Some(format!("transition: {}", transition_len_phrase(&self.state.timeline, n))) // STRIATRANSSTEPNOTEFOLD (SR9901): the one length phrase (file tail)
     }
 }
 
@@ -8883,7 +8881,7 @@ impl Face {
 
 // ---- STRIAUNDOTHREE (LEDGER SR9027): redo entries on the noted history line, picked by pointer (named tail block) ----
 // The history words' note (SR973) carries the redo entries after the undo line: `history: 1 split || redo: r1 delete | r2
-// slip+` (the top n redo entries, next first, from timeline_core's ONE name store through `EditorState::redo_history`);
+// slip +1` (the top n redo entries, next first, from timeline_core's ONE name store through `EditorState::redo_history`);
 // with an empty redo stack the note is the history line unchanged. `last_error` keeps SR876's line (serve's log, stria-
 // view's errors). A press on an entry `r<q> <word>` runs SR934's one jump road, `redo <q>`: forward to after that entry,
 // named on the message line; a press elsewhere in the redo part is taken and moves nothing. Owed: NLE-UNDO-PICK-SPLIT.
@@ -11640,7 +11638,7 @@ mod striapacetail_tests {
 // while open it takes `BrowserText` (appended), `BackSpace`, `Return` / `KP_Enter` (closes, fires the trimmed line through
 // `Face::verb`; a word the face does not take is `last_error`) and `Escape` (closes); every other key is taken and ignored.
 // It shows on the message row (`message_text`) as `<text>_`, labels on only, so every labels-off golden is byte-identical.
-// Owed: NLE-TC-ENTRY-FADE / -MARKER / -NUDGE, NLE-TC-ENTRY-SRCRATE, NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
+// Owed: NLE-TC-ENTRY-FADE (BUILT by SR9904) / -MARKER (BUILT by SR9915: `marker-move <tc>` in `tc_amount_verb`) / -NUDGE (BUILT by SR9902: `nudge <tc>` in `tc_amount_verb`), NLE-TC-ENTRY-SRCRATE, NLE-TC-ENTRY-KERNEL, NLE-TC-ENTRY-CURSOR, NLE-TC-ENTRY-APPKIT-CHORD.
 
 /// STRIAGOTOMORE (SR9097): the tick `goto <a>` names: a signed `a` is relative to the playhead `ph`, else absolute.
 fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
@@ -11652,19 +11650,22 @@ fn goto_target(a: &str, ph: i64, tl: &Timeline) -> Result<i64, String> {
 }
 
 impl Face {
-    /// `slip` / `slide <tc>` and `rtrim in|out <tc>`: the signed timecode as ticks, then the integer word through
+    /// `slip` / `slide <tc>`, `rtrim in|out <tc>`, `fade-in` / `fade-out` / `fade-both <tc>` (SR9904: unsigned), `nudge <tc>` (SR9902) and `marker-move <tc>` (SR9915, a position through `goto_target`): the timecode as ticks, then the integer word through
     /// [`Face::verb`]; a refusal is `last_error`. `None` for any other word, or an amount that is an integer or no timecode.
     fn tc_amount_verb(&mut self, v: &str) -> Option<bool> {
         let w: Vec<&str> = v.split_whitespace().collect();
         let (word, x) = match w.as_slice() {
             [h @ ("slip" | "slide"), x] => (String::from(*h), *x),
+            [h @ ("fade-in" | "fade-out" | "fade-both"), x] => (String::from(*h), *x), // STRIATCENTRYFADE (SR9904): a fade length (file tail)
             ["rtrim", e, x] if timeline_core::editor::EDGE_WORDS.contains(e) => (format!("rtrim {e}"), *x), // STRIAENTRYWORDS (SR9169): the editor's one edge list (file tail)
+            ["nudge", x] => (String::from("nudge"), *x), // STRIATCENTRYNUDGE (SR9902): `nudge <tc>` re-enters as `nudge <d>` (`nudge_verb`, one commit)
+            ["marker-move", x] if x.contains([':', ';']) => return Some(self.marker_tc_verb(x)), // STRIATCENTRYMARKER (SR9915): a typed position or signed amount re-enters as `marker-move <tick>` (file tail)
             _ => return None,
         };
         if x.parse::<i64>().is_ok() || !x.contains([':', ';']) {
             return None;
         }
-        match timeline_core::edl::tc_delta(x, &self.state.timeline) {
+        match amount_reader(&word)(x, &self.state.timeline) { // STRIATCENTRYFADE (SR9904): a fade length reads unsigned through `tc_entry` (file tail)
             Ok(d) => Some(self.verb(&format!("{word} {d}"))),
             Err(m) => {
                 self.last_error = Some(format!("{}: {m}{}", w[0], usage_tail(w[0]))); // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
@@ -12764,7 +12765,7 @@ impl Face {
     /// The face's `in` / `out` while a source is loaded: timeline_core's `mark in` / `mark out` (the loaded source's mark
     /// at the source playhead); a refusal is `last_error` `"<word>: <error>"`. `None` with nothing loaded.
     fn source_in_out(&mut self, v: &str) -> Option<bool> {
-        self.state.source.as_ref()?; if self.source_mark_toggle(v) { return Some(true); } // STRIASOURCEMARKS (SR9145): the same tick again clears that source mark (file tail)
+        self.state.source.as_ref()?; // STRIASOURCEMARKS (SR9145): the same tick again clears that source mark; STRIAMARKWORDTOGGLE (SR9807): through the editor's own mark word (timeline_core editor.rs tail)
         let w = if v == "in" { "mark in" } else { "mark out" };
         if let Some(Err(e)) = self.state.verb(w) {
             self.last_error = Some(format!("{v}: {e}"));
@@ -13151,22 +13152,13 @@ mod striasourcescrubmore_tests {
 }
 // ---- STRIASOURCEMARKS (LEDGER SR9145): the face's in / out toggle the source marks; a load starts its play memory fresh (named tail block) ----
 // With a source loaded the face's `in` / `out` ([`Face::source_in_out`]) pressed again at the source tick its mark already
-// sits on clear that source mark, as they toggle the timeline's marks unloaded ([`Face::source_mark_toggle`]; session
+// sits on clear that source mark, as they toggle the timeline's marks unloaded (the editor's `mark in` / `mark out`, SR9807; session
 // state: no commit, no undo step, no dirty). Every successful load on the face's two load roads (a `source` word through
 // [`Face::verb`], the bin's Shift release [`Face::bin_load`]) starts the source playhead's play memory fresh
 // ([`Face::forget_source_play`]), so a reload of the same reel at the tick last shown plays that tick (no skip, meters
 // reset). A refused load and `unload` keep the memory. The kernel Player never loads a source: unchanged.
 
 impl Face {
-    /// The face's `in` / `out` while a source is loaded, at the source tick that edge's mark already sits on: that mark
-    /// cleared, true. False otherwise (nothing loaded, or the mark elsewhere: the set road).
-    fn source_mark_toggle(&mut self, v: &str) -> bool {
-        let Some(m) = self.state.source.as_mut() else { return false };
-        let at = m.at;
-        let Some(marks) = timeline_core::editor::mark_toggle(m.marks, if v == "in" { Edge::In } else { Edge::Out }, at) else { return false }; // STRIAMARKKEYSTOGGLE (SR9163): the one mark toggle rule (editor.rs tail)
-        self.state.keep_source_marks(marks); // STRIASOURCEMARKSDOC (SR9180): the monitor and its reel's document marks (timeline_core editor.rs tail)
-        true
-    }
     /// The source playhead's play memory forgotten: the next source play starts fresh (its reel stamped by `swap_reel`).
     fn forget_source_play(&mut self) {
         self.play.source_mem = PlayMemory::default();
@@ -13484,8 +13476,8 @@ impl Face {
 // ---- STRIAMARKKEYSTOGGLE (LEDGER SR9163): keys I / O go through the one mark toggle (named tail block) ----
 // The keys `I` / `O` try timeline_core's `EditorState::mark_toggle_word` before the editor's set road, so pressed again at
 // the tick their mark sits on they clear it: the timeline's (one commit) or, with a source loaded, the source's (session
-// state). The face's `in` / `out` toggles ([`Face::mark_verb`], [`Face::source_mark_toggle`]) read the same pure
-// `timeline_core::editor::mark_toggle`. The editor's `mark in` / `mark out` words still set (owed NLE-MARK-WORD-TOGGLE).
+// state). The face's `in` / `out` toggles ([`Face::mark_verb`], and through the editor's word [`Face::source_in_out`]) read the same pure
+// `timeline_core::editor::mark_toggle`. The editor's `mark in` / `mark out` words toggle through it too (STRIAMARKWORDTOGGLE SR9807).
 
 #[cfg(test)]
 mod striamarkkeystoggle_tests {
@@ -15026,9 +15018,9 @@ impl Face {
         }
         let text = rest.trim();
         if text.is_empty() {
-            self.last_error = Some("find-clip: usage: find-clip <text>".into());
-        } else if text.starts_with('@') {
-            self.last_error = Some("find-clip: no named markers at this cut".into());
+            self.last_error = Some(FIND_CLIP_USAGE.into()); // STRIACLIPFINDMARKER (SR9805): the one usage text names both forms (file tail)
+        } else if let Some(e) = text.strip_prefix('@').and_then(|m| self.find_marker_refusal(m)) { // STRIACLIPFINDMARKER (SR9805): `@<marker text>` refused by true texts, else the parent's find (file tail)
+            self.last_error = Some(e);
         } else {
             match self.state.find(text, false).1 {
                 0 => self.last_error = Some(format!("find-clip: no clip of {text}")),
@@ -15537,7 +15529,7 @@ mod striamatchkeys_tests {
 
 // ---- STRIAENTRYUSAGEKERNEL (LEDGER SR9238): the core words' usage rows are timeline_core's one lookup (named tail block) ----
 // `ENTRY_USAGE` holds ONLY the face's own words (goto, export, tc, in, out); a word of timeline_core's dispatch (size, kind,
-// ease, mark, rtrim, slip, slide) has its row in ONE place, `timeline_core::editor::usage_of`, which `entry_usage` falls back
+// ease, mark, rtrim, slip, slide, nudge (STRIATCENTRYNUDGE SR9902)) has its row in ONE place, `timeline_core::editor::usage_of`, which `entry_usage` falls back
 // to, so the hint, `usage_tail` and `usage_refusal` read it through the one host lookup. The strings are SR9210's consts,
 // unchanged. Owed: NLE-ENTRY-USAGE-KERNEL-LINE (no argument word reaches the kernel Player's keys at this cut).
 
@@ -16132,10 +16124,7 @@ impl Face {
         let tl = &self.state.timeline;
         let kind = transition_kind_label(x.kind); // STRIATRANSITIONSTEPMORE (SR9310): the one label fn (file tail)
         let black = if x.from_black { " from black" } else if x.to_black { " to black" } else { "" };
-        let len = match tl.fps() {
-            Some(f) => format!("{} ({} ticks)", timeline_core::edl::timecode(x.dur, f), x.dur),
-            None => format!("{} ticks", x.dur),
-        };
+        let len = transition_len_phrase(tl, x.dur); // STRIATRANSSTEPNOTEFOLD (SR9901): the one length phrase (file tail)
         let ch = if tl.tracks.get(t)?.kind == timeline_core::Kind::Video { "V" } else { "A" };
         Some(format!("transition: {kind}{black} {len} on {ch}{}", tl.track_number(t)?))
     }
@@ -16350,7 +16339,7 @@ impl Face {
             return Some(true);
         }
         self.last_error = None;
-        self.note = Some(format!("{word}: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
+        self.note = Some(format!("{word}: {}", self.depths_text())); // STRIAUNDOSTATUSJUMP (SR9934): the depth words from ONE fn (file tail)
         Some(true)
     }
 }
@@ -16455,15 +16444,12 @@ impl Face {
 // ---- STRIATRANSITIONSTEPMORE (LEDGER SR9310): the `transitions` note and the one transition kind label (named tail block) ----
 // `transitions` (VERBS, a transport button) is a view word: it reads timeline_core's ONE order
 // (`EditorState::transitions_in_order`) and writes the face note `transitions: <n> (<k> D, <k> Wnnn, ...)` (D first, then
-// the wipes by code ascending), none: `transitions: none`. No undo step, not dirty. `transition_kind_label` is the one
-// `D` / `Wnnn` label (the step note's too).
+// the wipes by code ascending), none: `transitions: none`. No undo step, not dirty. `transition_kind_label` is the
+// `D` / `Wnnn` label (the step note's too), read from `timeline_core::edl::kind_code` (SR9883).
 
 /// STRIATRANSITIONSTEPMORE: a transition kind as the notes name it: `D`, or `W` and the CMX wipe code in three digits.
 fn transition_kind_label(k: timeline_core::TransitionKind) -> String {
-    match k {
-        timeline_core::TransitionKind::Dissolve => String::from("D"),
-        timeline_core::TransitionKind::Wipe(d) => format!("W{:03}", d.code()),
-    }
+    timeline_core::edl::kind_code(k) // STRIATRANSKINDWORDSWAP (SR9883): the one kind code (file tail)
 }
 
 impl Face {
@@ -16667,10 +16653,10 @@ impl Face {
 }
 
 /// STRIAMARKSELECTIONNOTE: tick `t` as the message row words it: `HH:MM:SS:FF` when the time base is an integer fps, the
-/// bare tick otherwise. The same rule as `timeline_core::editor::jump_tc` (SR9303, a sibling branch): the fold replaces
-/// this body with `timeline_core::editor::jump_tc(tl, t)` once that lands.
+/// bare tick otherwise. The body IS `timeline_core::editor::jump_tc` (STRIAMARKSELNOTETC SR9817), THE one rule:
+/// this fn stays a one-line delegate so `mark_span_note` reads as before.
 fn span_tc(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): THE tc rule (timeline_core editor.rs)
 }
 // ---- STRIAGOTOSAVED (LEDGER SR9344): the playhead to where the timeline differs from the saved one (named tail block) ----
 // `goto-saved` (a VERBS word, the transport's `Go Saved` button) reads the face's saved timeline (the one `dirty` compares
@@ -16717,15 +16703,13 @@ impl Face {
 // one link of `message_text`'s ONE chain, after the error, the note and the export line, before the reel line. The start
 // note is dropped on the next taken input; this line stays until play, stop, a seek or a rate change ends the loop. `None`
 // when not looping, so every message line outside a loop (and every labels-off golden) is byte-identical.
-// Owed: NLE-PLAY-MARKS-LOOP-RULER (a loop badge on the ruler's marked span).
+// NLE-PLAY-MARKS-LOOP-RULER (a loop badge on the ruler's marked span) BUILT by STRIAPLAYMARKSLOOPRULER SR9874 (file tail).
 
 impl Face {
     /// STRIALOOPMARKSPAINT: `loop: <in tc> .. <out tc>` while `loop-marks` repeats; `None` otherwise.
     pub fn marks_loop_line(&self) -> Option<String> {
-        let a = self.around?;
-        let from = a.loop_from?;
+        let (from, to) = self.marks_loop_span()?; // STRIAPLAYMARKSLOOPRULER (SR9874): the one span rule (file tail)
         let fps = self.state.timeline.fps().unwrap_or(25).max(1);
-        let to = a.stop_at.min(self.state.timeline.end());
         Some(format!("loop: {} .. {}", timeline_core::edl::timecode(from, fps), timeline_core::edl::timecode(to, fps)))
     }
 }
@@ -16758,7 +16742,7 @@ impl Face {
 /// STRIACLIPCENTERMORE: tick `t` as the message row words it: `HH:MM:SS:FF`, or the tick when the time base is not an
 /// integer fps. The fold swaps this for `timeline_core::editor::jump_tc` (SR9303), the same rule (owed NLE-CLIP-CENTER-TC).
 fn center_tc(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 // ---- STRIAUNDOSAVED (LEDGER SR9347): undo-saved walks the undo stack back to the saved timeline (named tail block) ----
 // NLE-UNDO-TO-SAVED. The saved timeline is the face's (`clean`, the one `dirty` compares against). A clean document is
@@ -17238,6 +17222,7 @@ impl Face {
 // `marker-move` takes a tick or `HH:MM:SS:FF` (timeline_core `editor::marker_move_tick`, through `edl::parse_tc`); a
 // malformed argument is refused on `last_error` naming both forms, and a timecode under a non-integral time base (no
 // timecode there) is refused by name, the tick form kept.
+// STRIATCENTRYMARKER (SR9915): a lone timecode argument now meets `edl::tc_entry` first (`tc_amount_verb`), so the face reaches the non-integer-fps branch only for a `:` argument of more than one word (`marker-move 00:00 x`).
 
 impl Face {
     /// STRIAMARKERMOVETC (SR9401): the refusal for word `w`'s malformed argument `rest`.
@@ -17508,18 +17493,15 @@ impl Face {
 }
 
 /// STRIASELECTIONNOTE: the track's channel name, its kind letter and [`Timeline::track_number`] (`V1`, `A2`); `"-"` for
-/// no such track. The fold swaps this body for `Timeline::track_label` (STRIATRACKLABEL, a sibling branch) once it lands.
+/// no such track. STRIASELECTIONNOTELABEL (SR9843): the body is THE label fn `Timeline::track_label` (the same rule).
 fn selection_label(tl: &Timeline, track: usize) -> String {
-    match (tl.tracks.get(track), tl.track_number(track)) {
-        (Some(tr), Some(n)) => format!("{}{n}", if tr.kind == Kind::Video { "V" } else { "A" }),
-        _ => String::from("-"),
-    }
+    tl.track_label(track) // STRIASELECTIONNOTELABEL (SR9843): the fold swap done, THE label rule (timeline_core lib.rs)
 }
 
 /// STRIASELECTIONNOTE: tick `t` as the message row words it: `HH:MM:SS:FF` when the time base is an integer fps, the bare
 /// tick otherwise. The fold swaps this body for `timeline_core::editor::jump_tc(tl, t)` (SR9303, a sibling branch).
 fn selection_tc(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 // ---- STRIAMARKERSELECTION (LEDGER SR9418): the marker-selection word's note and refusals (named tail block) ----
 // `marker-selection` (the Mark Selected button) is timeline_core's `EditorState::verb` word (ONE commit); the face words
@@ -17663,10 +17645,7 @@ fn clip_info_note(tl: &Timeline, head: &str, t: usize, c: Clip) -> String {
 /// STRIACLIPINFO: a tick by the face's timecode-or-tick rule (timecode at 1/fps, the bare tick otherwise). Fold swap:
 /// `timeline_core::editor::jump_tc`.
 fn clip_info_time(tl: &Timeline, t: i64) -> String {
-    match tl.fps() {
-        Some(fps) => timeline_core::edl::timecode(t, fps),
-        None => format!("{t}"),
-    }
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 
 /// STRIACLIPINFO: a length in ticks: timecode at 1/fps, else `1 tick` / `<n> ticks`.
@@ -17775,10 +17754,7 @@ fn track_info_label(tl: &Timeline, t: usize) -> String {
 /// STRIATRACKINFO: a tick as the face shows it: `HH:MM:SS:FF` when the time base is `1/fps`, else the bare tick.
 /// Fold swap: `timeline_core::editor::jump_tc`.
 fn track_info_time(tl: &Timeline, t: i64) -> String {
-    match tl.fps() {
-        Some(fps) => timeline_core::edl::timecode(t, fps),
-        None => t.to_string(),
-    }
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 
 /// STRIATRACKINFO: a counted noun, pluralised (`1 clip`, `3 clips`).
@@ -17968,7 +17944,7 @@ fn transition_info_line(st: &EditorState) -> String {
 /// STRIATRANSITIONINFO: tick `t` as the message row words it: `HH:MM:SS:FF`, or the tick when the time base is not an
 /// integer fps. The fold swaps this for `timeline_core::editor::jump_tc` (SR9303), the same rule.
 fn transition_info_tc(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 
 /// STRIATRANSITIONINFO: track `t`'s label `V<n>` / `A<n>` (its number within its kind). The fold swaps this for
@@ -18061,16 +18037,13 @@ pub fn playhead_info_line(tl: &Timeline, ph: i64) -> String {
 /// STRIAPLAYHEADINFO: tick `t` as the line writes it: `HH:MM:SS:FF`, or the tick when the time base is not an integer
 /// fps. Fold swap: `timeline_core::editor::jump_tc` (the same rule).
 fn playhead_info_time(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 
 /// STRIAPLAYHEADINFO: track `track` as `V<n>` / `A<n>` through `Timeline::track_number` (`-` when out of range). Fold
-/// swap: `Timeline::track_label` (the same rule).
+/// swap done by STRIASELECTIONNOTELABEL (SR9843): THE label fn `Timeline::track_label` (the same rule).
 fn playhead_info_track(tl: &Timeline, track: usize) -> String {
-    match (tl.tracks.get(track), tl.track_number(track)) {
-        (Some(tr), Some(n)) => format!("{}{n}", if tr.kind == Kind::Video { "V" } else { "A" }),
-        _ => String::from("-"),
-    }
+    tl.track_label(track) // STRIASELECTIONNOTELABEL (SR9843): the fold swap done, THE label rule (timeline_core lib.rs)
 }
 // ---- STRIASOURCESINFO (LEDGER SR9441): `sources-info`, the source bin's count, unused count and length (named tail block) ----
 // A view word (no undo step, not dirty, the playhead, the selection and the marks untouched): the face note
@@ -18228,10 +18201,7 @@ impl Face {
 /// STRIAVIEWINFO: a tick by the face's timecode-or-tick rule (timecode at 1/fps, the bare tick otherwise). Fold swap:
 /// `timeline_core::editor::jump_tc`.
 fn view_info_time(tl: &Timeline, t: i64) -> String {
-    match tl.fps() {
-        Some(fps) => timeline_core::edl::timecode(t, fps),
-        None => format!("{t}"),
-    }
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 
 #[cfg(test)]
@@ -19786,7 +19756,7 @@ fn clipboard_track(tl: &Timeline, track: usize, kind: Kind) -> String {
 /// fps, the bare tick count otherwise. The fold swaps this body for `timeline_core::editor::jump_tc(tl, t)` (SR9303, a
 /// sibling branch) once it lands.
 fn clipboard_len(tl: &Timeline, t: i64) -> String {
-    tl.fps().map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f))
+    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
 }
 // ---- STRIAVIEWTRANSITION (LEDGER SR9507): view-selection shows a selected transition (named tail block) ----
 // NLE-VIEW-SELECTION-TRANSITION. The parent's span-and-row choice, lifted into one fn so `view-selection` keeps one road:
@@ -20395,4 +20365,289 @@ mod striatrackheightwheel_tests {
         assert_ne!(f.state.scale(), z);
         assert_eq!(f.row0(), 0);
     }
+}
+// ---- STRIAMARKWORDTOGGLE (LEDGER SR9807): the typed mark words toggle through the editor's one toggle (named tail block) ----
+// NLE-MARK-WORD-TOGGLE. The typed / `--do` words `mark in` / `mark out` fall through [`Face::verb`] to timeline_core's
+// `EditorState::verb`, whose mark words now try `mark_toggle_word` first, so they clear a mark at its tick as the keys do.
+// [`Face::source_in_out`] keeps no toggle of its own: its `mark in` / `mark out` call toggles the loaded source's mark.
+
+#[cfg(test)]
+mod striamarkwordtoggle_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    /// The typed `mark in` again at its tick clears the timeline's in mark; a refused out keeps its text.
+    #[test]
+    fn striamarkwordtoggle_typed_words_toggle_the_timeline_mark() {
+        let mut f = plain();
+        f.state.seek(5);
+        assert!(f.verb("mark in"));
+        assert_eq!(f.marks(), (Some(5), None));
+        assert!(f.verb("mark in"));
+        assert_eq!((f.marks(), f.state.undo_depth(), f.last_error.take()), ((None, None), 2, None), "mark in again at 5 clears in");
+        assert!(f.verb("mark in"));
+        f.state.seek(2);
+        assert!(f.verb("mark out"));
+        assert_eq!(f.last_error.take().as_deref(), Some("mark out: the in mark is not before the out mark"));
+        assert_eq!(f.marks(), (Some(5), None));
+    }
+
+    /// With B loaded the face's `in` again at the source tick clears B's in mark through the editor's word; no commit.
+    #[test]
+    fn striamarkwordtoggle_face_in_toggles_the_source_mark() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next"));
+        assert!(f.verb("in"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)));
+        assert!(f.verb("in"));
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "in again at 1 clears B's in");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
+    }
+}
+// ---- STRIAMARKKEYUNDONAME (LEDGER SR9840): the keys I / O clear through THE verb, named (named tail block) ----
+// NLE-MARK-KEY-UNDO-NAME. The keys `I` / `O` (`mark in` / `mark out`) call timeline_core's `EditorState::verb` alone: since
+// SR9807 its `marks_verb` tries `mark_toggle_word` first, so a key at its timeline mark clears it in the same one commit,
+// now named by the word (it read `(unnamed)` when the key tried the toggle outside `verb`). A loaded source's clear is
+// session state (no commit) and the set road is unchanged.
+
+#[cfg(test)]
+mod striamarkkeyundoname_tests {
+    use super::*;
+
+    fn plain() -> Face {
+        let (tl, src) = synth_fixture();
+        Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false)
+    }
+
+    fn text(f: &mut Face, k: &str) {
+        assert!(f.on(&SMessage::BrowserText(k.into())), "{k}");
+    }
+
+    /// `I` / `O` again at their timeline mark clear it in one commit named `mark in` / `mark out`; undo puts it back.
+    #[test]
+    fn striamarkkeyundoname_key_clear_is_named() {
+        let mut f = plain();
+        f.state.seek(5);
+        text(&mut f, "I");
+        text(&mut f, "I");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 2), "I again at 5 clears in");
+        assert_eq!(f.state.history(2), vec![(2, Some("mark in")), (1, Some("mark in"))]);
+        f.state.seek(15);
+        text(&mut f, "O");
+        text(&mut f, "O");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 4), "O again at 15 clears out");
+        assert_eq!(f.state.history(1), vec![(4, Some("mark out"))]);
+        assert!(f.on(&SMessage::BrowserKey("Ctrl+z".into())));
+        assert_eq!(f.marks(), (None, Some(15)), "undo restores the cleared out mark");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    }
+
+    /// The key road and the typed word leave the same marks, undo depth, history and dirty.
+    #[test]
+    fn striamarkkeyundoname_key_and_word_clear_alike() {
+        let (mut k, mut w) = (plain(), plain());
+        k.state.seek(5);
+        w.state.seek(5);
+        text(&mut k, "I");
+        text(&mut k, "I");
+        assert!(w.verb("mark in") && w.verb("mark in"));
+        assert_eq!((k.marks(), k.state.undo_depth(), k.dirty()), (w.marks(), w.state.undo_depth(), w.dirty()));
+        assert_eq!(k.state.history(2), w.state.history(2));
+        assert!(k.last_error.is_none() && w.last_error.is_none());
+    }
+
+    /// With B loaded, `I` again at the source tick clears B's in mark: no commit, no undo step, no history entry.
+    #[test]
+    fn striamarkkeyundoname_source_key_clear_makes_no_commit() {
+        let mut f = plain();
+        assert!(f.verb("source B") && f.verb("src-next"));
+        text(&mut f, "I");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)));
+        text(&mut f, "I");
+        assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "I again at 1 clears B's in");
+        assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 0));
+        assert!(f.state.history(1).is_empty());
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    }
+}
+
+// ---- STRIAUNDOSTATUSJUMP (LEDGER SR9934): the jump's landing line carries both depths (named tail block) ----
+// NLE-UNDO-STATUS-JUMP. `undo <n>` / `redo <n>` run timeline_core's ONE jump rule (`EditorState::undo_jump_word`, its line
+// and the kernel Player's line unchanged); when the jump moved the stacks, the face's landing line gains SR9311's depth
+// words: `undo 2: back to before "delete" (1 back, 2 forward)`. A refusal moves nothing and reads as before. The depth
+// words live in ONE fn, `depths_text`, which SR9311's bare `undo` / `redo` note also reads.
+
+impl Face {
+    /// STRIAUNDOSTATUSJUMP: `<u> back, <r> forward`, the two stacks' depths now.
+    fn depths_text(&self) -> String {
+        format!("{} back, {} forward", self.state.undo_depth(), self.state.redo_depth())
+    }
+
+    /// STRIAUNDOSTATUSJUMP: the jump's line from the one core rule, with the depths when it moved; `None` for any other
+    /// word.
+    fn undo_jump_status(&mut self, v: &str) -> Option<String> {
+        let was = (self.state.undo_depth(), self.state.redo_depth());
+        let line = self.state.undo_jump_word(v)?;
+        if (self.state.undo_depth(), self.state.redo_depth()) == was {
+            return Some(line);
+        }
+        Some(format!("{line} ({})", self.depths_text()))
+    }
+}
+// ---- STRIATCENTRYFADE (LEDGER SR9904): fade lengths through the typed timecode reader (named tail block) ----
+// `fade-in` / `fade-out` / `fade-both <tc>` ride SR9097's `Face::tc_amount_verb` (called first by SR838's `clip_audio_verb`,
+// which the dispatch reaches before `tc_amount_verb`'s own place): the length reads through `timeline_core::edl::tc_entry`
+// (unsigned, so `+` / `-` is refused by its own shape text; the owed text said `tc_delta`, but a length has no direction),
+// the integer word then goes through the one dispatch (ONE commit) and a fault is named on `last_error`. An integer or a
+// text with no `:` / `;` keeps the old road byte for byte. The core road (editor.rs `ticks_of`) reads the same `tc_entry`.
+// FOLD NOTE: SR9902 (STRIATCENTRYNUDGE) adds a `nudge` arm to `tc_amount_verb`'s match: the union keeps both new arm lines.
+
+/// STRIATCENTRYFADE (SR9904): the typed reader for `word`'s amount: `tc_entry` (unsigned) for a fade length, else `tc_delta`.
+fn amount_reader(word: &str) -> fn(&str, &Timeline) -> Result<i64, String> {
+    if word.starts_with("fade-") { timeline_core::edl::tc_entry } else { timeline_core::edl::tc_delta }
+}
+
+#[cfg(test)]
+mod striatcentryfade_tests {
+    use super::*;
+
+    /// A fade length reads unsigned through `tc_entry`; the other amount words keep `tc_delta`'s sign.
+    #[test]
+    fn striatcentryfade_amount_reader_picks_the_unsigned_reader() {
+        let tl = Timeline::new(25);
+        assert_eq!(amount_reader("fade-in")("00:00:01:00", &tl), Ok(25));
+        assert!(amount_reader("fade-both")("-00:00:00:05", &tl).is_err(), "a length takes no sign");
+        assert!(amount_reader("fade-out")("+00:00:00:05", &tl).is_err());
+        assert_eq!(amount_reader("slip")("-00:00:00:05", &tl), Ok(-5));
+        assert_eq!(amount_reader("rtrim in")("+00:00:00:05", &tl), Ok(5));
+    }
+}
+// ---- STRIAMARKSELNOTETC (LEDGER SR9817): the face's private tc copies call THE tc rule (named tail block) ----
+// NLE-MARK-SELECTION-NOTE-TC. Every private fn here whose body was the `timeline_core::editor::jump_tc` rule (timecode on
+// an integer fps, else the bare tick) is a one-line delegate of it: `span_tc`, `center_tc`, `selection_tc`,
+// `clip_info_time`, `track_info_time`, `transition_info_tc`, `playhead_info_time`, `view_info_time`, `clipboard_len`.
+// Left alone (a different rule): `info_time` (`<t> ticks`), `tick_words` (`(tick <t>)`), `clip_info_len` / `gaps_len` /
+// `sources_len_words` (`tick(s)`), `mark_text` (`unset`, takes fps), `gaps_at` (takes fps), `doc_info_tc` (fps else 25).
+// ---- STRIATCENTRYMARKER (LEDGER SR9915): marker-move reads a typed position or a signed amount (named tail block) ----
+// NLE-TC-ENTRY-MARKER. `marker-move <tc>` (any argument holding `:` or `;`; `tc_amount_verb`'s one arm) reads through
+// `goto_target`, THE position-or-relative fn over `edl::tc_entry` / `edl::tc_delta`: `marker-move 00:00:01:00` absolute
+// (the drop-frame label on a 29.97 / 59.94 base), `marker-move +00:00:00:08` / `-00:00:00:05` from the marker at the
+// playhead. The tick re-enters `Face::verb` as `marker-move <tick>` (`marker_step_verb` -> `EditorState::step_marker`,
+// ONE commit, its note and refusals). A bad timecode is refused by the reader's own text; a relative move below 0 by
+// `MARKER_TC_BEFORE`. An integer or a text with no `:` / `;` keeps the old road.
+
+/// STRIATCENTRYMARKER (SR9915): the refusal tail of a relative `marker-move` that lands below tick 0.
+const MARKER_TC_BEFORE: &str = "lands before the start";
+
+impl Face {
+    /// STRIATCENTRYMARKER (SR9915): `marker-move <x>` with a timecode `x`: the tick through [`goto_target`], then
+    /// `marker-move <tick>` through [`Face::verb`]; a refusal is `last_error`. Always taken.
+    fn marker_tc_verb(&mut self, x: &str) -> bool {
+        match goto_target(x, self.state.playhead, &self.state.timeline) {
+            Ok(t) if t >= 0 => self.verb(&format!("marker-move {t}")),
+            Ok(_) => {
+                self.last_error = Some(format!("marker-move: {x} {MARKER_TC_BEFORE}{}", usage_tail("marker-move")));
+                true
+            }
+            Err(m) => {
+                self.last_error = Some(format!("marker-move: {m}{}", usage_tail("marker-move")));
+                true
+            }
+        }
+    }
+}
+// ---- STRIATRANSSTEPNOTEFOLD (LEDGER SR9901): one transition length phrase (named tail block) ----
+// SR991's length note (`Face::transition_note`) and SR9291's step note (`Face::transition_seek_line`) both word a
+// transition's length; this fn is the one phrase they share: `HH:MM:SS:FF (<n> ticks)` (`edl::timecode` at the
+// timeline's integer fps), `<n> ticks` off a 1/fps time base. Every existing text is byte-identical.
+
+/// STRIATRANSSTEPNOTEFOLD: a transition length of `n` ticks as the notes word it.
+fn transition_len_phrase(tl: &Timeline, n: i64) -> String {
+    match tl.fps() {
+        Some(f) => format!("{} ({n} ticks)", timeline_core::edl::timecode(n, f)),
+        None => format!("{n} ticks"),
+    }
+}
+
+#[cfg(test)]
+mod striatransstepnotefold_tests {
+    use super::*;
+
+    /// At 25 fps 5 ticks read `00:00:00:05 (5 ticks)`; off a 1/fps time base (1001/30000) they read `5 ticks`.
+    #[test]
+    fn striatransstepnotefold_phrase_both_forms() {
+        let mut tl = Timeline::new(25);
+        assert_eq!(transition_len_phrase(&tl, 5), "00:00:00:05 (5 ticks)");
+        tl.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+        assert_eq!(tl.fps(), None);
+        assert_eq!(transition_len_phrase(&tl, 5), "5 ticks");
+    }
+}
+// ---- STRIACLIPFINDMARKER (LEDGER SR9805): find-clip @<text> usage and refusals (named tail block) ----
+// NLE-CLIP-FIND-MARKER. `find-clip @<marker text>` rides the parent's road: timeline_core's `Timeline::find_reel` reads an
+// `@`-led text as the clips at every marker whose name holds the rest, so `EditorState::find`, the note
+// (`find-clip: 2 clips of @intro`) and find-next / find-prev are the parent's. This block holds the ONE usage text (the bare
+// word and a bare `@`) and the `@` form's refusals, each a true text: no marker at all, no name holding the text, no clip
+// at the markers that hold it. A refusal leaves the selection and the playhead; nothing is committed.
+
+/// STRIACLIPFINDMARKER: `find-clip`'s one usage text, both forms.
+const FIND_CLIP_USAGE: &str = "find-clip: usage: find-clip <text> or @<marker text>";
+
+impl Face {
+    /// STRIACLIPFINDMARKER: the refusal of `find-clip @<m>` (`m` the text after the `@`); `None` when at least one clip
+    /// sits at a marker whose name holds `m`.
+    fn find_marker_refusal(&self, m: &str) -> Option<String> {
+        let m = m.trim();
+        let tl = &self.state.timeline;
+        if m.is_empty() {
+            Some(FIND_CLIP_USAGE.into())
+        } else if tl.markers.is_empty() {
+            Some("find-clip: no marker".into())
+        } else if tl.find_markers(m).is_empty() {
+            Some(format!("find-clip: no marker name holds '{m}'"))
+        } else if tl.find_reel(&format!("@{m}")).is_empty() {
+            Some(format!("find-clip: no clip at a marker holding '{m}'"))
+        } else {
+            None
+        }
+    }
+}
+
+// ---- STRIAPLAYMARKSLOOPRULER (LEDGER SR9874): the looped span on the ruler (named tail block) ----
+// While `loop-marks` repeats (SR9328's `Around.loop_from` set), the ruler carries a LOOP_BAND_H px band in view's GUIDE (the
+// mark columns' and the export band's token) over the looped span, at rows `tracks_y - 5 .. tracks_y - 3`: above the short
+// ticks and SR694's export band, below the labels and the marker triangles. It rides the face's ONE ruler overlay chain
+// (`Face::paint`, after the cached band), inside `paint_marks` so the mark columns stay on top. The span is ONE rule,
+// `marks_loop_span`, which SR9349's `marks_loop_line` reads too. The band always covers the columns `x_of(from)` through
+// `x_of(to)` inclusive, so a span narrower than one pixel paints the one column its two ends share; a span partly off the
+// canvas is clipped by `Canvas::rect`, one wholly off paints nothing. Not looping paints nothing: every golden is unchanged.
+// View only: no undo step, the document not dirtied. The kernel Player has no loop-marks (NLE-PLAY-MARKS-LOOP-KERNEL).
+
+/// STRIAPLAYMARKSLOOPRULER: the loop band's height (px) on the ruler.
+pub const LOOP_BAND_H: u32 = 2;
+
+impl Face {
+    /// STRIAPLAYMARKSLOOPRULER: `(from, to)` of the looped span while `loop-marks` repeats (to never past the programme
+    /// end); `None` otherwise.
+    pub fn marks_loop_span(&self) -> Option<(i64, i64)> {
+        let a = self.around?;
+        let from = a.loop_from?;
+        Some((from, a.stop_at.min(self.state.timeline.end())))
+    }
+}
+
+/// STRIAPLAYMARKSLOOPRULER: the loop band over a painted canvas: rows `tracks_y - EXPORT_BAND_H - LOOP_BAND_H - 1 ..
+/// tracks_y - EXPORT_BAND_H - 1`, columns `x_of(from) ..= x_of(to)` (clipped to the canvas), in view's `GUIDE`. `None`
+/// paints nothing.
+pub fn paint_loop_band(px: Vec<u8>, l: Layout, order: PixelOrder, span: Option<(i64, i64)>) -> Vec<u8> {
+    let Some((from, to)) = span else { return px };
+    let mut c = Canvas { w: l.w, h: l.h, order: vo(order), px };
+    let y1 = l.tracks_y as i64 - EXPORT_BAND_H as i64 - 1;
+    c.rect(l.x_of(from), y1 - LOOP_BAND_H as i64, l.x_of(to) + 1, y1, view::GUIDE);
+    c.px
 }

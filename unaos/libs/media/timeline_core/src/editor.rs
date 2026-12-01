@@ -562,7 +562,7 @@ impl EditorState {
     }
     /// The `mark` words of [`EditorState::verb`].
     fn marks_verb(&mut self, v: &str) -> Result<(), EditError> {
-        if let Some(r) = self.source_marks_verb(v) { return r; } let (ph, (a, b)) = (self.playhead, self.timeline.marks); // STRIASOURCEMEMORY (SR9129): with a source loaded the mark words mark the source (file tail)
+        if let Some(r) = self.mark_toggle_word(v) { return r; } if let Some(r) = self.source_marks_verb(v) { return r; } let (ph, (a, b)) = (self.playhead, self.timeline.marks); // STRIASOURCEMEMORY (SR9129): with a source loaded the mark words mark the source (file tail); STRIAMARKWORDTOGGLE (SR9807): at its mark the word clears it through the one toggle (file tail)
         match mark_words(v) {
             Some(Some(Edge::In)) => self.set_marks((Some(ph), b)),
             Some(Some(Edge::Out)) => self.set_marks((a, Some(ph))),
@@ -717,7 +717,6 @@ impl EditorState {
         if extra {
             return Err(refused);
         }
-        let fps = self.timeline.fps().unwrap_or(25);
         let ph = self.playhead;
         match (word, arg) {
             ("gain-", None) => self.gain_set(|g| g.saturating_sub(GAIN_STEP_CDB)), // STRIAMULTISELECT (SR853): every clip of the selection steps by its own gain (file tail)
@@ -729,15 +728,15 @@ impl EditorState {
             },
             ("fade-in", None) => self.fades_set(|k| (k.at..=k.end()).contains(&ph).then(|| (ph - k.at, k.fade_out))), // STRIAFADESET (SR906): every clip of the set the playhead is on; one off it is skipped, none on refused (file tail)
             ("fade-out", None) => self.fades_set(|k| (k.at..=k.end()).contains(&ph).then(|| (k.fade_in, k.end() - ph))), // STRIAFADESET (SR906): the set, as fade-in (file tail)
-            ("fade-in", Some(n)) => match ticks_of(n, fps) {
+            ("fade-in", Some(n)) => match ticks_of(n, &self.timeline) { // STRIATCENTRYFADE (SR9904): the typed reader knows the base (file tail)
                 Some(n) => self.fades_set(|k| Some((n, k.fade_out))), // STRIAFADESET (SR906): the whole selection, all-or-nothing (file tail)
                 None => Err(refused),
             },
-            ("fade-out", Some(n)) => match ticks_of(n, fps) {
+            ("fade-out", Some(n)) => match ticks_of(n, &self.timeline) { // STRIATCENTRYFADE (SR9904): as fade-in (file tail)
                 Some(n) => self.fades_set(|k| Some((k.fade_in, n))), // STRIAFADESET (SR906): the whole selection, all-or-nothing (file tail)
                 None => Err(refused),
             },
-            _ => self.fade_both(word, arg, fps).unwrap_or(Err(refused)), // STRIAFADEBOTH (SR9233): `fade-both [<n>]` sets both fades of the selection (file tail)
+            _ => self.fade_both(word, arg).unwrap_or(Err(refused)), // STRIATCENTRYFADE (SR9904): no fps parameter; STRIAFADEBOTH (SR9233): `fade-both [<n>]` sets both fades of the selection (file tail)
         } // STRIAPANFACE (SR897): and the face's `pan` / `pan-` / `pan+` (file tail)
     }
 }
@@ -750,9 +749,10 @@ pub fn cdb_of(s: &str) -> Option<i32> {
     Some((if v < 0.0 { v - 0.5 } else { v + 0.5 }) as i32)
 }
 
-/// A fade length: a timecode `HH:MM:SS:FF` (through `edl::parse_tc`, the EDL's one parser) or a whole number of frames.
-fn ticks_of(s: &str, fps: u32) -> Option<i64> {
-    if s.contains(':') { edl::parse_tc(s, fps, 0).ok() } else { s.parse::<i64>().ok() }
+/// A fade length: a timecode (through `edl::tc_entry`, THE typed reader: `HH:MM:SS:FF` at the base's rate, drop-frame on a
+/// 29.97 / 59.94 base; STRIATCENTRYFADE SR9904) or a whole number of frames. Its refusal text is dropped here (`EditError::Fade`).
+fn ticks_of(s: &str, tl: &Timeline) -> Option<i64> {
+    if s.contains(':') { edl::tc_entry(s, tl).ok() } else { s.parse::<i64>().ok() }
 }
 
 #[cfg(test)]
@@ -5295,7 +5295,7 @@ impl EditorState {
 // line reads what was done; a set of one keeps the bare word. Read at arm time: the set the op is about to run over.
 
 /// The words whose op runs over the whole selected set.
-pub const SET_WORDS: [&str; 5] = ["delete", "lift", "nudge-", "nudge+", "drag move"];
+pub const SET_WORDS: [&str; 6] = ["delete", "lift", "nudge-", "nudge+", "drag move", "nudge"]; // STRIAUNDOHISTFACESTEPS (SR9911): a named `nudge -1` / `nudge -10` / `nudge <d>` keeps its count
 
 impl EditorState {
     /// `v` as an undo entry's word: `"<v> (<n> clips)"` when `v` is one of [`SET_WORDS`] and the set holds `n > 1`
@@ -6113,6 +6113,7 @@ impl EditorState {
         let trim = |edge: &str, d: i64| Some(alloc::format!("trim {edge} {d:+}"));
         let on_transition = self.selected_transition().is_some();
         match v {
+            "clips-up" | "clips-down" => Some(self.landing_row(1, v == "clips-up").map_or_else(|| String::from(v), |l| format!("{v} to {l}"))), // STRIAUNDOHISTMOVETRACK (SR9943): a move to another track names its row (file tail)
             "kind" | "ease" | "size" => None,
             "[" if on_transition => Some(alloc::string::String::from("transition -1")),
             "]" if on_transition => Some(alloc::string::String::from("transition +1")),
@@ -6122,7 +6123,7 @@ impl EditorState {
             "}" => trim("out", 1),
             "mark-in" if self.selected().is_some() => trim("in", self.playhead - self.selected().map_or(0, |c| c.at)),
             "mark-out" if self.selected().is_some() => trim("out", self.playhead - self.selected().map_or(0, |c| c.end())),
-            _ => Some(alloc::string::String::from(v)),
+            _ => Some(self.sibling_word(v).unwrap_or_else(|| alloc::string::String::from(v))), // STRIAUNDOHISTNAMESSIBLINGS (SR9899): the roll / gain / fade / pan step words name what they commit (file tail)
         }
     }
     /// Run `f` with `w` armed as the name of the commit it makes (an outer armed word wins, as in [`EditorState::verb`]).
@@ -6729,7 +6730,7 @@ fn pan_side_words(v: &str) -> Option<i8> {
 // A mark word at the tick its mark already sits on clears that mark; anywhere else it sets it ([`mark_toggle`]). The host
 // face's `in` / `out` toggles (timeline and loaded source) call it, and its keys `I` / `O` try
 // [`EditorState::mark_toggle_word`] before THE verb dispatch's set road. The `mark in` / `mark out` words of
-// [`EditorState::verb`] still set (owed NLE-MARK-WORD-TOGGLE); the kernel Player binds no mark word.
+// [`EditorState::verb`] toggle through it too (STRIAMARKWORDTOGGLE SR9807); the kernel Player binds no mark word.
 
 /// The mark toggle rule: `Some(marks)` with `edge`'s mark cleared when it sits at `at` (the word clears); `None` when the
 /// word sets it (the caller's set road, with its in-before-out refusal).
@@ -8454,6 +8455,7 @@ pub fn usage_of(word: &str) -> Option<&'static str> {
         "rtrim" => Some(RTRIM_USAGE),
         "slip" => Some(SLIP_USAGE),
         "slide" => Some(SLIDE_USAGE),
+        "nudge" => Some(NUDGE_USAGE), // STRIATCENTRYNUDGE (SR9902): `nudge`'s row (file tail)
         _ => None,
     }
 }
@@ -8480,13 +8482,13 @@ mod striaentryusagekernel_tests {
 // the bare `fade-both` clear both (the shape of bare `gain` = unity). Bare `fade-in` / `fade-out` keep their meaning.
 impl EditorState {
     /// The `fade-both` arm of `gain_word`: `None` for any other word.
-    fn fade_both(&mut self, word: &str, arg: Option<&str>, fps: u32) -> Option<Result<(), EditError>> {
+    fn fade_both(&mut self, word: &str, arg: Option<&str>) -> Option<Result<(), EditError>> { // STRIATCENTRYFADE (SR9904): reads the timeline's own base
         if word != "fade-both" {
             return None;
         }
         let n = match arg {
             None => 0,
-            Some(a) => match ticks_of(a, fps) {
+            Some(a) => match ticks_of(a, &self.timeline) { // STRIATCENTRYFADE (SR9904): through `edl::tc_entry`
                 Some(n) => n,
                 None => return Some(Err(EditError::Fade)),
             },
@@ -9089,7 +9091,7 @@ mod striaclipreplace_tests {
 // commit-and-select road both split words share: the pieces are found from the spans the selected clips had before the
 // cut, the primary on its clip's head piece; nothing to cut commits nothing. Refused by name with nothing changed: no
 // selection `EditError::NoClip`; a missing / bad / extra argument, n under 2, a clip shorter than n ticks or more than
-// `SPLIT_EVERY_MAX` pieces `EditError::SplitEvery`; a cut inside a transition the model's `EditError::Handle`.
+// `SPLIT_EVERY_MAX` pieces `EditError::SplitCount`; a cut inside a transition the model's `EditError::Handle`.
 impl EditorState {
     /// STRIASPLITCOUNT: commit `tl` (the selection cut into pieces) as ONE undo step and select every piece.
     fn commit_pieces(&mut self, tl: Timeline) -> Result<(), EditError> {
@@ -9134,7 +9136,7 @@ impl EditorState {
         }
         Some(match (w.next().and_then(|a| a.parse::<i64>().ok()), w.next()) {
             (Some(n), None) => self.split_count(n),
-            _ => Err(EditError::SplitEvery),
+            _ => Err(EditError::SplitCount),
         })
     }
 }
@@ -13033,9 +13035,9 @@ impl EditorState {
 // An auto-named marker carries a name of the exact form `M<digits>` (the form THE naming rule `Timeline::marker_name`
 // makes; `M0` / `M07` count). `marker-renumber` renames them `M1`, `M2`, .. in tick order, hand-named markers left alone,
 // every rename on ONE working value and ONE `commit`. No hand-named marker can carry an `M<n>` name (any such name is
-// auto-named by the form), so no number needs skipping and there is no skip filter. The cut has no marker rename op, so
-// `marker_renamed` is the delete op + the mark op (it refuses a taken tick) + the two style ops restoring colour and length;
-// owed NLE-MARKER-RENUMBER-RENAMEOP swaps its body to SR895's `Timeline::rename_marker` once both are folded. Refused by
+// auto-named by the form), so no number needs skipping and there is no skip filter. `marker_renamed` is SR895's rename op
+// `Timeline::rename_marker` (NLE-MARKER-RENUMBER-RENAMEOP, SR9944): the name only, tick, colour and length kept; the plan
+// lists only names that change, so the op's same-name `None` never fires here. Refused by
 // name: no marker, or no name to change, `EditError::Marker` with no commit (the host face words them). The kernel Player
 // binds no key to this word.
 
@@ -13050,17 +13052,9 @@ pub fn marker_renumber_word(v: &str) -> bool {
 }
 
 /// STRIAMARKERRENUMBER (SR9494): the timeline with the marker at `at` renamed `name`, its tick, colour and length kept;
-/// `None` when no marker stands there.
+/// `None` when no marker stands there or it already carries `name` (THE rename op, SR895; SR9944).
 fn marker_renamed(tl: &Timeline, at: i64, name: &str) -> Option<Timeline> {
-    let m = tl.marker_at(at)?.clone();
-    let mut t = tl.unmark(at)?.mark(at, name).ok()?;
-    if m.colour != 0 {
-        t = t.colour_marker(at, m.colour)?;
-    }
-    if m.len != 0 {
-        t = t.range_marker(at, m.len)?;
-    }
-    Some(t)
+    tl.rename_marker(at, name)
 }
 
 impl EditorState {
@@ -13483,5 +13477,211 @@ impl EditorState {
             "select-audio" => Some(self.select_kind(crate::Kind::Audio)),
             _ => None,
         }
+    }
+}
+// ---- STRIAUNDOHISTNAMESSIBLINGS (LEDGER SR9899): the roll / gain / fade / pan step words name what they commit (named tail block) ----
+// SR9106's [`EditorState::entry_word`] fell back to the bare word, so SR851's roll, SR838's gain / fade and SR861 / SR897's
+// pan step words named their undo entry with no amount (`roll-`, `gain+`, `fade-in`, `pan+`). Its fallback asks
+// `sibling_word`, which names what each commits from the fns that already compute it: `roll -1` / `roll +10`
+// (`slipslide_word`, `roll_words`), `gain step -1.0 dB` / `gain 0.0` (`GAIN_STEP_CDB`, `view::db_text`), `fade-in <ticks>` /
+// `fade-out <ticks>` (the primary's length at the playhead; off it the bare word), `fade-both 0`, and the pan reading
+// without its colon (`pan_step`, `pan_line`: `pan centre`, `pan R 13`). Typing a pan name back need not set the same
+// value: the reading rounds the value to a percent, and SR9158's percent maps back by its own rounding (16 reads R 13,
+// `pan R 13` sets 17). Forms that already carry their amount (`roll 5`, `gain -3`, `fade-in 12`, `pan 0.5`) are unchanged.
+impl EditorState {
+    /// The undo word of a roll / gain / fade / pan / slip / slide / nudge / track gain / opacity / grade / crop step word, with its amount; `None` for any other word.
+    fn sibling_word(&self, v: &str) -> Option<String> {
+        if v.starts_with("roll") && !v.contains(' ') {
+            let d = roll_words(&slipslide_word(v)?)?;
+            return Some(format!("roll {d:+}"));
+        }
+        let ph = self.playhead;
+        let on = self.selected().filter(|c| (c.at..=c.end()).contains(&ph));
+        match v {
+            "gain-" => Some(format!("gain step {} dB", crate::view::db_text(-GAIN_STEP_CDB))),
+            "gain+" => Some(format!("gain step {} dB", crate::view::db_text(GAIN_STEP_CDB))),
+            "gain" => Some(format!("gain {}", crate::view::db_text(0))),
+            "fade-in" => on.map(|c| format!("fade-in {}", ph - c.at)),
+            "fade-out" => on.map(|c| format!("fade-out {}", c.end() - ph)),
+            "fade-both" => Some(String::from("fade-both 0")),
+            "pan" | "pan-" | "pan+" => self.pan_step(v).map(|p| pan_line(p).replacen("pan: ", "pan ", 1)),
+            _ if v.starts_with("slip") || v.starts_with("slide") => slipslide_word(v).and_then(|w| slipslide_words(&w)).map(|(s, d)| format!("{} {d:+}", if s { "slip" } else { "slide" })), // STRIAUNDOHISTFACESTEPS (SR9911): `slip +1` .. `slide -10`
+            _ if v.starts_with("nudge") => slipslide_word(v).and_then(|w| nudge_words(&w)).map(|d| format!("nudge {d:+}")), // STRIAUNDOHISTFACESTEPS (SR9911): `nudge -1` .. `nudge +10`
+            "track-gain-" => Some(format!("track-gain step {} dB", crate::view::db_text(-GAIN_STEP_CDB))), // STRIAUNDOHISTFACESTEPS (SR9911)
+            "track-gain+" => Some(format!("track-gain step {} dB", crate::view::db_text(GAIN_STEP_CDB))), // STRIAUNDOHISTFACESTEPS (SR9911)
+            "track-gain" => Some(format!("track-gain {}", crate::view::db_text(0))), // STRIAUNDOHISTFACESTEPS (SR9911)
+            "opacity-" | "opacity+" => opacity_step(v).map(|d| format!("opacity step {d:+} %")), // STRIAUNDOHISTFACESTEPS (SR9911)
+            "bright-" | "bright+" | "contrast-" | "contrast+" | "sat-" | "sat+" => Some(format!("{} step {}{GRADE_STEP}", &v[..v.len() - 1], &v[v.len() - 1..])), // STRIAUNDOHISTFACESTEPS (SR9911)
+            "crop" => Some(String::from("crop 0 0 0 0")), // STRIAUNDOHISTFACESTEPS (SR9911): bare `crop` clears
+            _ if v.len() == 7 && v.starts_with("crop-") && b"ltrb".contains(&v.as_bytes()[5]) && b"+-".contains(&v.as_bytes()[6]) => Some(format!("crop {} step {}{CROP_STEP}", &v[5..6], &v[6..7])), // STRIAUNDOHISTFACESTEPS (SR9911)
+            _ => None,
+        }
+    }
+}
+// ---- STRIAMARKWORDTOGGLE (LEDGER SR9807): the mark words toggle through THE verb dispatch (named tail block) ----
+// NLE-MARK-WORD-TOGGLE. `marks_verb` tries SR9163's [`EditorState::mark_toggle_word`] first, so `mark in` / `mark out`
+// through [`EditorState::verb`] at the tick their mark sits on clear it, as the keys and the face's `in` / `out` do: the
+// timeline's in ONE commit named by the word, the loaded source's as session state (no commit, no dirty). Anywhere else the
+// set road is unchanged; `mark clear` and `mark <name>` are untouched. No new fn: one call on the existing line.
+
+#[cfg(test)]
+mod striamarkwordtoggle_tests {
+    use super::*;
+    use crate::Kind;
+
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_source("B", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        EditorState::new(tl)
+    }
+
+    /// Unloaded, `mark in` / `mark out` again at their mark clear it in one named commit; elsewhere they set, refusals stay.
+    #[test]
+    fn striamarkwordtoggle_words_toggle_the_timeline_marks() {
+        let mut st = state();
+        st.seek(5);
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((None, None), 2), "mark in again at 5 clears in");
+        assert_eq!(st.history(1), alloc::vec![(2, Some("mark in"))]);
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        st.seek(9);
+        assert_eq!(st.verb("mark out"), Some(Ok(())));
+        assert_eq!(st.verb("mark out"), Some(Ok(())));
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((Some(5), None), 5), "mark out again at 9 clears out");
+        assert!(st.undo());
+        assert_eq!(st.timeline.marks, (Some(5), Some(9)), "undo puts the out mark back");
+        st.seek(2);
+        assert_eq!(st.verb("mark out"), Some(Err(EditError::Marks)), "out before in is still refused");
+        assert_eq!(st.timeline.marks, (Some(5), Some(9)));
+        assert_eq!(st.verb("mark clear"), Some(Ok(())));
+        assert_eq!(st.timeline.marks, (None, None));
+        assert_eq!(st.verb("mark sideways"), Some(Ok(())), "a marker named sideways");
+        assert_eq!(st.timeline.marks, (None, None));
+    }
+
+    /// With B loaded, `mark in` again at the source tick clears B's mark; the timeline's marks and undo stay.
+    #[test]
+    fn striamarkwordtoggle_words_toggle_the_loaded_source_marks() {
+        let mut st = state();
+        assert_eq!(st.verb("source B"), Some(Ok(())));
+        assert_eq!(st.source_seek(3), Ok(()));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((Some(3), None)));
+        assert_eq!(st.verb("mark in"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, None)), "mark in again at 3 clears B's in");
+        assert_eq!(st.source_seek(6), Ok(()));
+        assert_eq!(st.verb("mark out"), Some(Ok(())));
+        assert_eq!(st.verb("mark out"), Some(Ok(())));
+        assert_eq!(st.source.as_ref().map(|m| m.marks), Some((None, None)), "mark out again at 6 clears B's out");
+        assert_eq!((st.timeline.marks, st.undo_depth()), ((None, None), 0));
+    }
+}
+// ---- STRIAUNDOHISTMOVETRACK (LEDGER SR9943): a move to another track names its row (named tail block) ----
+// SR9106's undo words named a move onto another track by its word or its tick delta only (`clips-up`, `drag move +0`).
+// ONE row rule, the face move note's (SR9419): a move names its landing track when every pick lands on one track
+// (`clips-up to V2`, `drag move +0 to V2 (2 clips)`), and no row when the picks land on several tracks. It reads the
+// model's own walk (`Timeline::nth_track`, the step rule `move_tracks` / `move_set_rows` commit) and label
+// (`Timeline::track_label`). [`EditorState::entry_word`]'s `clips-up` / `clips-down` arm and `Drag::word_on` (view.rs
+// tail) read it; `clips-to <label>` already names its row. Words stay under WORD_MAX: `drag move -1000 to V12 (3 clips)`
+// is 32 bytes, a longer one is clipped on a char boundary.
+impl EditorState {
+    /// The label of the one track every pick of the set lands on when moved `steps` tracks of its own kind (`up`: the
+    /// higher numbers); `None` when the picks land on several tracks, the set is empty, or a pick has no such track.
+    pub fn landing_row(&self, steps: usize, up: bool) -> Option<String> {
+        let mut rows = self.set.iter().map(|&(t, _)| self.timeline.nth_track(t, steps, up));
+        let first = rows.next()??;
+        rows.all(|r| r == Some(first)).then(|| self.timeline.track_label(first))
+    }
+    /// The row a move drag pressed on row `from` and released on row `to` lands on: `None` on its own row; a set (more
+    /// than one pick, as `Drag::finish` moves it) through [`EditorState::landing_row`]; one clip `to`'s label.
+    pub fn rows_word(&self, from: usize, to: usize) -> Option<String> {
+        if from == to {
+            return None;
+        }
+        if self.set.len() <= 1 {
+            return Some(self.timeline.track_label(to));
+        }
+        let (a, b) = (self.timeline.track_number(from)?, self.timeline.track_number(to)?);
+        self.landing_row(a.abs_diff(b), b > a)
+    }
+}
+// ---- STRIATCENTRYNUDGE (LEDGER SR9902): `nudge`'s usage row (named tail block) ----
+// `nudge <d>` ([`nudge_words`]) takes signed nonzero ticks; the host face also reads a signed timecode there (`stria::nle_face`
+// `tc_amount_verb`). [`usage_of`] answers `nudge` with this row, so the host face's `nudge 0`, `nudge x` or a zero timecode
+// read `nudge: usage: <row>` and a bad timecode's refusal ends `; usage: <row>`, as the sibling amount words do. The dispatch
+// itself is unchanged: [`EditorState::verb`] still answers `None` for those shapes.
+
+/// STRIATCENTRYNUDGE (SR9902): `nudge`'s usage (the step words `nudge-` / `nudge+` / `nudge-10` / `nudge+10` take none).
+pub const NUDGE_USAGE: &str = "nudge <delta>";
+
+#[cfg(test)]
+mod striatcentrynudge_tests {
+    use super::*;
+
+    /// `usage_of("nudge")` is the const, which starts with its word; the step words have no row; the dispatch is unchanged.
+    #[test]
+    fn striatcentrynudge_usage_of_nudge() {
+        assert_eq!(usage_of("nudge"), Some(NUDGE_USAGE));
+        assert!(NUDGE_USAGE.starts_with("nudge "));
+        for w in ["nudge-", "nudge+", "nudge-10", "nudge+10"] {
+            assert_eq!(usage_of(w), None, "{w}");
+        }
+        assert_eq!(nudge_words("nudge 0"), None);
+        assert_eq!(nudge_words("nudge x"), None);
+    }
+}
+
+// ---- STRIAMARKERRENUMBERRENAME (LEDGER SR9944): marker_renamed is the rename op (named tail block) ----
+// NLE-MARKER-RENUMBER-RENAMEOP. SR9494's `marker_renamed` now calls SR895's `Timeline::rename_marker` (its body was the
+// delete op + the mark op + the two style ops). The one case the two bodies differ is renaming a marker to the name it
+// already carries (the old body: Some, unchanged; the op: None); `marker_renumber_plan` lists only names that change,
+// so it cannot arise. These tests pin both facts. Written, not run.
+#[cfg(test)]
+mod striamarkerrenumberrename_tests {
+    use super::*;
+    use crate::{Clip, Kind, Timeline};
+
+    fn st() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+        EditorState::new(tl)
+    }
+
+    /// SR9944 M3: `marker_renamed` is the rename op: name only, colour and length kept; None on an empty tick and on
+    /// the same name.
+    #[test]
+    fn striamarkerrenumberrename_renamed_is_the_rename_op() {
+        let tl = Timeline::new(25).mark(4, "M9").unwrap().colour_marker(4, 2).unwrap().range_marker(4, 6).unwrap();
+        let r = marker_renamed(&tl, 4, "M1").expect("the marker at 4");
+        assert_eq!(Some(r.clone()), tl.rename_marker(4, "M1"));
+        let m = r.marker_at(4).unwrap();
+        assert_eq!((m.at, m.name.as_str(), m.colour, m.len), (4, "M1", 2, 6));
+        assert_eq!(r.markers.len(), 1);
+        assert!(marker_renamed(&tl, 5, "M1").is_none(), "no marker at 5");
+        assert!(marker_renamed(&tl, 4, "M9").is_none(), "the same name is the op's None");
+    }
+
+    /// SR9944 M3: the plan never holds a same-name entry (so the op's None never fires), and a renumber keeps every
+    /// marker's colour and length in one undo step.
+    #[test]
+    fn striamarkerrenumberrename_renumber_keeps_every_style() {
+        let mut s = st();
+        let tl = s.timeline.mark(2, "M1").unwrap().mark(8, "M5").unwrap().mark(14, "M7").unwrap();
+        s.timeline = tl.colour_marker(8, 1).unwrap().range_marker(8, 3).unwrap().colour_marker(14, 3).unwrap().range_marker(14, 4).unwrap();
+        let plan = s.marker_renumber_plan();
+        assert_eq!(plan.len(), 2);
+        for (at, name) in &plan {
+            assert_ne!(&s.timeline.marker_at(*at).unwrap().name, name, "the plan lists only names that change");
+        }
+        assert_eq!(s.verb("marker-renumber"), Some(Ok(())));
+        let got: Vec<(i64, &str, u8, i64)> = s.timeline.markers.iter().map(|m| (m.at, m.name.as_str(), m.colour, m.len)).collect();
+        assert_eq!(got, alloc::vec![(2, "M1", 0, 0), (8, "M2", 1, 3), (14, "M3", 3, 4)]);
+        assert_eq!(s.undo_depth(), 1);
     }
 }

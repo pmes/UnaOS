@@ -2847,7 +2847,7 @@ impl Drag {
     /// THE commit of the gesture: one `trim`, `move_selected` / `move_set` or marquee selection (a scrub commits nothing),
     /// its undo entry named by the drag's kind ([`DragKind::word`]).
     pub fn finish(&self, st: &mut EditorState) -> Result<(), EditError> {
-        let armed = self.word().map_or(false, |w| st.arm_word(&w)); // STRIAHISTORYNAMES (SR9106): the word is owned (its delta); STRIAHISTORYRIPPLE (SR9072): the one word fn of a drag (file tail)
+        let armed = self.word_on(st).map_or(false, |w| st.arm_word(&w)); // STRIAUNDOHISTMOVETRACK (SR9943): a move onto another row names its row (file tail); STRIAHISTORYNAMES (SR9106): the word is owned (its delta); STRIAHISTORYRIPPLE (SR9072): the one word fn of a drag (file tail)
         let r = self.finish_unnamed(st);
         st.disarm_word(armed);
         r
@@ -6148,15 +6148,15 @@ mod striakwaveform_tests {
     }
 }
 // ---- STRIAHISTORYRIPPLE (LEDGER SR9072): the drag's one word fn (named tail block) ----
-// [`Drag::finish`] arms the word [`Drag::word`] gives: today the kind's word ([`DragKind::word`]). This is the one place a
-// drag's state beyond its kind names the entry: when SR850's `ripple` field folds, its arm is
-// `DragKind::TrimIn | DragKind::TrimOut if self.ripple => Some(if self.kind == DragKind::TrimIn { "drag ripple in" } else { "drag ripple out" })`
-// (owed NLE-UNDO-HISTORY-RIPPLE-DRAG). A set's clip count is added by `EditorState::arm_word` (`counted_word`).
+// [`Drag::finish`] arms the word [`Drag::word`] gives: the kind's word ([`DragKind::word`]), or what a trim drag's commit
+// is when its state beyond the kind changes the op (a roll, a ripple, an all-tracks ripple: [`Drag::commit_word`]). This is
+// the one place a drag's state beyond its kind names the entry (`drag roll +2`, `drag ripple out -3`, `drag ripple-all in +1`;
+// NLE-UNDO-HISTORY-RIPPLE-DRAG BUILT by SR9954). A set's clip count is added by `EditorState::arm_word` (`counted_word`).
 
 impl Drag {
     /// The word this drag names its undo entry with; `None` for the kinds that commit nothing (marquee, scrub).
     pub fn word(&self) -> Option<alloc::string::String> {
-        self.kind.word().map(|w| alloc::format!("{w} {:+}", self.delta)) // STRIAHISTORYNAMES (SR9106): the kind's word and the delta it commits (`drag slip -5`)
+        self.commit_word().or(self.kind.word()).map(|w| alloc::format!("{w} {:+}", self.delta)) // STRIAUNDOHISTRIPPLEDRAG (SR9954): a roll / ripple / ripple-all trim names its commit (file tail); STRIAHISTORYNAMES (SR9106): the kind's word and the delta it commits (`drag slip -5`)
     }
 }
 // ---- STRIAXFORMHANDLES (LEDGER SR9068): corner handles on a placed clip and the frame snap (named tail block) ----
@@ -11412,5 +11412,112 @@ mod striarulerlabelfit_tests {
     #[test]
     fn striarulerlabelfit_fits_whole() {
         assert_eq!(ruler(320, true), ["00:00:00:00", "00:00:01:00"]);
+    }
+}
+// ---- STRIAUNDOHISTMOVETRACK (LEDGER SR9943): a move to another track names its row (named tail block) ----
+// [`Drag::finish`] arms this word: SR9106's [`Drag::word`] (kept unchanged), and for a move drag released on another row
+// ` to <row>` through editor.rs's ONE row rule `EditorState::rows_word` (`drag move +0 to V2`; a set landing on several
+// tracks names no row). A set's clip count is still added by `counted_word` after it.
+impl Drag {
+    /// The word this drag names its undo entry with, the landing row of a move onto another track included.
+    pub fn word_on(&self, st: &EditorState) -> Option<alloc::string::String> {
+        let w = self.word()?;
+        match st.rows_word(self.track, self.to_track) {
+            Some(row) if self.kind == DragKind::Move => Some(alloc::format!("{w} to {row}")),
+            _ => Some(w),
+        }
+    }
+}
+// ---- STRIAUNDOHISTRIPPLEDRAG (LEDGER SR9954): a roll / ripple / ripple-all trim drag names its undo entry (named tail block) ----
+// [`Drag::word`] asks [`Drag::commit_word`] first: a trim drag whose state beyond its kind changes the op it commits names
+// that op, in `Drag::finish_unnamed`'s own order: the roll tool's drag (`roll`, ONE `roll_selected`) `drag roll`, the
+// ripple-all tool's ripple (`ripple && ripple_all`, ONE `ripple_trim_all`) `drag ripple-all in|out` (the `rtrim-all`
+// verb's distinction), a Shift ripple (`ripple`, ONE `ripple_trim`) `drag ripple in|out`; every other drag falls back to
+// the kind's word ([`DragKind::word`], unchanged). Before this a roll drag read `drag trim out <d>` and a ripple
+// `drag trim in|out <d>`. `roll` and `ripple` are never both set (`Drag::rolled` leaves a ripple alone).
+impl Drag {
+    /// The word of the op a trim drag commits when its state beyond the kind changes it; `None` for every other drag.
+    fn commit_word(&self) -> Option<&'static str> {
+        let trim = matches!(self.kind, DragKind::TrimIn | DragKind::TrimOut);
+        let inn = self.kind == DragKind::TrimIn;
+        match self.kind {
+            DragKind::TrimOut if self.roll => Some("drag roll"),
+            _ if trim && self.ripple && self.ripple_all => Some(if inn { "drag ripple-all in" } else { "drag ripple-all out" }),
+            _ if trim && self.ripple => Some(if inn { "drag ripple in" } else { "drag ripple out" }),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod striaundohistrippledrag_tests {
+    use super::*;
+    use crate::editor::WORD_MAX;
+    use crate::{Clip, Timeline};
+
+    /// SR850's fixture shape: NLEFXA 0..10 at 0, 10..20 at 10, 20..30 at 20 (three butted clips) on a 40-tick source, the
+    /// view band `Role::Tracks` 320x56; clip `sel` selected.
+    fn fixture(sel: usize) -> (EditorState, Layout, f64, f64) {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("NLEFXA", 40);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 20, 10), Clip::new(a, 20, 30, 20)];
+        let mut st = EditorState::new(tl);
+        st.select(0, sel).unwrap();
+        let l = Layout::of_role(Role::Tracks, 320, 56, &st);
+        let (z, y) = (l.zoom as f64, l.row_y(0) as f64 + ROW_H as f64 / 2.0);
+        (st, l, z, y)
+    }
+
+    /// The history word of drag `d` moved by `dx` px and released on `st`.
+    fn released(mut st: EditorState, mut d: Drag, x: f64, y: f64, dx: f64) -> Option<alloc::string::String> {
+        d.update(&st, x + dx, y);
+        assert_eq!(d.finish(&mut st), Ok(()));
+        assert_eq!(st.undo_depth(), 1);
+        st.history(1)[0].1.map(alloc::string::String::from)
+    }
+
+    /// In `finish_unnamed`'s order: the roll tool's drag on clip 0's out handle -3 reads `drag roll -3` (it read
+    /// `drag trim out -3`); the ripple-all tool's Shift drag `drag ripple-all out -3`; a Shift drag on the out handle
+    /// `drag ripple out -3`, on clip 1's in handle +3 `drag ripple in +3`; the plain drag keeps `drag trim out -3`.
+    #[test]
+    fn striaundohistrippledrag_trim_drags_name_their_commit() {
+        let (mut st, l, z, y) = fixture(0);
+        let x = l.x_of(10) as f64 - 2.0;
+        let d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap().rolled(&st, true);
+        assert_eq!((d.kind, d.roll, d.ripple), (DragKind::TrimOut, true, false));
+        assert_eq!(released(st, d, x, y, -3.0 * z).as_deref(), Some("drag roll -3"));
+
+        let (mut st, l, z, y) = fixture(0);
+        let d = Drag::begin_with(&mut st, l, x, y, true, true, false).unwrap().synced(true);
+        assert_eq!((d.kind, d.ripple, d.ripple_all), (DragKind::TrimOut, true, true));
+        assert_eq!(released(st, d, x, y, -3.0 * z).as_deref(), Some("drag ripple-all out -3"));
+
+        let (mut st, l, z, y) = fixture(0);
+        let d = Drag::begin_with(&mut st, l, x, y, true, true, false).unwrap();
+        assert_eq!((d.kind, d.ripple, d.ripple_all), (DragKind::TrimOut, true, false));
+        assert_eq!(released(st, d, x, y, -3.0 * z).as_deref(), Some("drag ripple out -3"));
+
+        let (mut st, l, z, y) = fixture(1);
+        let xi = l.x_of(10) as f64 + 1.0;
+        let d = Drag::begin_with(&mut st, l, xi, y, true, true, false).unwrap();
+        assert_eq!((d.kind, d.idx, d.ripple), (DragKind::TrimIn, 1, true));
+        assert_eq!(released(st, d, xi, y, 3.0 * z).as_deref(), Some("drag ripple in +3"));
+
+        let (mut st, l, z, y) = fixture(0);
+        let d = Drag::begin_with(&mut st, l, x, y, false, true, false).unwrap();
+        assert_eq!((d.kind, d.ripple, d.roll), (DragKind::TrimOut, false, false));
+        assert_eq!(d.commit_word(), None);
+        assert_eq!(released(st, d, x, y, -3.0 * z).as_deref(), Some("drag trim out -3"));
+    }
+
+    /// WORD_MAX pinned by the longest name: `drag ripple-all out -1000` (25 bytes) reads whole.
+    #[test]
+    fn striaundohistrippledrag_longest_name_fits() {
+        let (mut st, l, _z, y) = fixture(0);
+        let d = Drag::begin_with(&mut st, l, l.x_of(10) as f64 - 2.0, y, true, true, false).unwrap().synced(true);
+        let w = Drag { delta: -1000, ..d }.word().unwrap();
+        assert_eq!(w, "drag ripple-all out -1000");
+        assert!(w.len() <= WORD_MAX, "{} > {WORD_MAX}", w.len());
     }
 }

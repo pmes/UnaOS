@@ -1544,7 +1544,7 @@ fn striaundohistory_bounded() {
         assert_eq!(st.verb(if i % 2 == 0 { "nudge+" } else { "nudge-" }), Some(Ok(())));
     }
     assert_eq!(st.undo_depth(), UNDO_MAX);
-    let want: Vec<(usize, Option<&str>)> = (0..HISTORY_N).map(|k| (UNDO_MAX - k, Some(if k % 2 == 0 { "nudge-" } else { "nudge+" }))).collect();
+    let want: Vec<(usize, Option<&str>)> = (0..HISTORY_N).map(|k| (UNDO_MAX - k, Some(if k % 2 == 0 { "nudge -1" } else { "nudge +1" }))).collect();
     assert_eq!(st.history(HISTORY_N), want);
     let all: Vec<(usize, Option<String>)> = st.history(UNDO_MAX).into_iter().map(|(i, w)| (i, w.map(String::from))).collect();
     assert_eq!(all.len(), UNDO_MAX);
@@ -3845,13 +3845,13 @@ fn striahistoryripple_set_words_carry_count() {
     assert_eq!(st.set.len(), 2, "the set follows its clips");
     st.seek(15);
     assert_eq!(st.verb("split"), Some(Ok(())));
-    assert_eq!(st.history_line(HISTORY_N), "history: 2 split | 1 nudge+ (2 clips)");
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 split | 1 nudge +1 (2 clips)");
     assert!(st.undo());
     assert!(st.undo());
-    assert_eq!(st.redo_history(HISTORY_N), vec![(1, Some("nudge+ (2 clips)")), (2, Some("split"))]);
+    assert_eq!(st.redo_history(HISTORY_N), vec![(1, Some("nudge +1 (2 clips)")), (2, Some("split"))]);
     assert!(st.redo());
     assert!(st.redo());
-    assert_eq!(st.history_line(HISTORY_N), "history: 2 split | 1 nudge+ (2 clips)");
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 split | 1 nudge +1 (2 clips)");
 
     let mut st = EditorState::new(tl);
     st.select(0, 1).unwrap();
@@ -6153,7 +6153,7 @@ fn striaclipheal_word_heals_the_selection_in_one_commit() {
 
 /// `Timeline::split_count`: B[20,30)@10 by 3 is 4 + 3 + 3 and A[0,10)@0 by 4 is 3 + 3 + 2 + 2 (the remainder ticks one
 /// each to the first pieces); n under 2, a clip shorter than n (refusing the whole word) and more than
-/// `SPLIT_EVERY_MAX` pieces are `SplitEvery`; no pick is `NoClip`.
+/// `SPLIT_EVERY_MAX` pieces are `SplitCount`; no pick is `NoClip`.
 #[test]
 fn striasplitcount_model_equal_pieces() {
     let (tl, a, b) = base();
@@ -6165,14 +6165,14 @@ fn striasplitcount_model_equal_pieces() {
     let t4 = tl.split_count(&[(0, 0)], 4).unwrap();
     let lens: Vec<i64> = t4.tracks[0].clips.iter().map(|c| c.len()).collect();
     assert_eq!(lens, vec![3, 3, 2, 2, 10]);
-    assert_eq!(tl.split_count(&[(0, 0)], 1), Err(EditError::SplitEvery));
-    assert_eq!(tl.split_count(&[(0, 0), (0, 1)], 11), Err(EditError::SplitEvery), "both clips are 10 ticks");
+    assert_eq!(tl.split_count(&[(0, 0)], 1), Err(EditError::SplitCount));
+    assert_eq!(tl.split_count(&[(0, 0), (0, 1)], 11), Err(EditError::SplitCount), "both clips are 10 ticks");
     assert_eq!(tl.split_count(&[], 2), Err(EditError::NoClip));
     let mut long = Timeline::new(25);
     let s = long.add_source("L", 1000);
     long.add_track(Kind::Video);
     long.tracks[0].clips = vec![Clip::new(s, 0, 300, 0), Clip::new(s, 300, 600, 300)];
-    assert_eq!(long.split_count(&[(0, 0), (0, 1)], 200), Err(EditError::SplitEvery), "400 pieces > SPLIT_EVERY_MAX");
+    assert_eq!(long.split_count(&[(0, 0), (0, 1)], 200), Err(EditError::SplitCount), "400 pieces > SPLIT_EVERY_MAX");
     assert_eq!(long.split_count(&[(0, 0), (0, 1)], 128).unwrap().tracks[0].clips.len(), 256);
     println!("striasplitcount: B by 3 -> {:?}", t2.tracks[0].clips.iter().map(|c| (c.at, c.len())).collect::<Vec<_>>());
 }
@@ -6199,7 +6199,7 @@ fn striasplitcount_word_is_one_undo_step() {
     let mut bad = EditorState::new(tl.clone());
     bad.select(0, 1).unwrap();
     for w in ["split-count", "split-count x", "split-count 1", "split-count 2 3", "split-count 11"] {
-        assert_eq!(bad.verb(w), Some(Err(EditError::SplitEvery)), "{w}");
+        assert_eq!(bad.verb(w), Some(Err(EditError::SplitCount)), "{w}");
         assert_eq!((bad.undo_depth(), &bad.timeline), (0, &tl), "{w}");
     }
     println!("striasplitcount: set after the word {:?}", st.set);
@@ -9346,4 +9346,242 @@ fn striacliplabelpalette_one_table() {
     assert!(text.contains(&MARKER_COLOURS.join(", ")), "the refusal names the table in order: {text}");
     assert!(text.contains(&format!("0..={}", CLIP_LABELS.len())), "the refusal's digit bound is the table's length: {text}");
     println!("striacliplabelpalette: {} colours, one table", MARKER_COLOURS.len());
+}
+// ---- STRIAUNDOHISTNAMESSIBLINGS (LEDGER SR9899): the roll / gain / fade / pan step words name what they commit (named tail block) ----
+
+/// On V1's A (0..10, the playhead at 3) each step word names its amount; a form that already carries one is unchanged;
+/// the longest name fits `WORD_MAX`; the history line reads the names of the steps committed.
+#[test]
+fn striaundohistnamessiblings_step_words_name_amounts() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    st.seek(3);
+    let names = [
+        ("roll-", "roll -1"),
+        ("roll+", "roll +1"),
+        ("roll-10", "roll -10"),
+        ("roll+10", "roll +10"),
+        ("roll 5", "roll 5"),
+        ("gain-", "gain step -1.0 dB"),
+        ("gain+", "gain step +1.0 dB"),
+        ("gain", "gain 0.0"),
+        ("gain -3", "gain -3"),
+        ("fade-in", "fade-in 3"),
+        ("fade-out", "fade-out 7"),
+        ("fade-both", "fade-both 0"),
+        ("fade-in 12", "fade-in 12"),
+        ("pan+", "pan R 13"),
+        ("pan-", "pan L 13"),
+        ("pan", "pan centre"),
+        ("pan 0.5", "pan 0.5"),
+    ];
+    for (v, want) in names {
+        assert_eq!(st.entry_word(v).as_deref(), Some(want), "{v}");
+    }
+    assert!("gain step +1.0 dB".len() <= WORD_MAX, "the longest name reads whole");
+    assert_eq!(st.verb("roll-"), Some(Ok(())));
+    assert_eq!(st.verb("gain+"), Some(Ok(())));
+    assert_eq!(st.verb("fade-in"), Some(Ok(())));
+    assert_eq!(st.history_line(HISTORY_N), "history: 3 fade-in 3 | 2 gain step +1.0 dB | 1 roll -1");
+}
+// ---- STRIAUNDOHISTFACESTEPS (LEDGER SR9911): the slip / slide / nudge, track gain, opacity, grade and crop step words name what they commit (named tail block) ----
+
+/// Each face step word names its amount through `entry_word`'s one fallback; a form that already carries its amount (or
+/// names a channel) is unchanged; a renamed nudge on a set keeps its count through the one count rule, and so (a
+/// behaviour change) do `nudge-10` and `nudge <d>`; the longest name fits `WORD_MAX`.
+#[test]
+fn striaundohistfacesteps_step_words_name_amounts() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let (mut tl, a, _) = base();
+    tl.tracks[0].clips.push(Clip::new(a, 40, 50, 30));
+    tl.validate().unwrap();
+    let mut st = EditorState::new(tl);
+    st.select(0, 1).unwrap();
+    let names = [
+        ("slip-", "slip -1"),
+        ("slip+", "slip +1"),
+        ("slip-10", "slip -10"),
+        ("slip+10", "slip +10"),
+        ("slide-", "slide -1"),
+        ("slide+", "slide +1"),
+        ("slide-10", "slide -10"),
+        ("slide+10", "slide +10"),
+        ("nudge-", "nudge -1"),
+        ("nudge+10", "nudge +10"),
+        ("track-gain-", "track-gain step -1.0 dB"),
+        ("track-gain+", "track-gain step +1.0 dB"),
+        ("track-gain", "track-gain 0.0"),
+        ("opacity-", "opacity step -10 %"),
+        ("opacity+", "opacity step +10 %"),
+        ("bright-", "bright step -50"),
+        ("contrast+", "contrast step +50"),
+        ("sat-", "sat step -50"),
+        ("crop-l+", "crop l step +10"),
+        ("crop-b-", "crop b step -10"),
+        ("crop", "crop 0 0 0 0"),
+        ("slip 5", "slip 5"),
+        ("slide -3", "slide -3"),
+        ("nudge 3", "nudge 3"),
+        ("opacity 40", "opacity 40"),
+        ("crop 1 2 3 4", "crop 1 2 3 4"),
+        ("crop-marks", "crop-marks"),
+        ("track-gain- A2", "track-gain- A2"),
+        ("track-gain A2 -3", "track-gain A2 -3"),
+    ];
+    for (v, want) in names {
+        assert_eq!(st.entry_word(v).as_deref(), Some(want), "{v}");
+    }
+    assert!("track-gain step -1.0 dB".len() <= WORD_MAX, "the longest name reads whole");
+    st.select_add(0, 2).unwrap();
+    assert_eq!(st.counted_word(&st.entry_word("nudge-10").unwrap()), "nudge -10 (2 clips)", "behaviour change: counted");
+    assert_eq!(st.counted_word("nudge 3"), "nudge 3 (2 clips)", "behaviour change: counted");
+    assert_eq!(st.verb("nudge+"), Some(Ok(())));
+    assert_eq!(st.history_line(HISTORY_N), "history: 1 nudge +1 (2 clips)");
+}
+
+// ---- STRIAUNDOHISTMOVETRACK (LEDGER SR9943): a move to another track names its row (named tail block) ----
+/// `clips-up` / `clips-down` name the track the selection lands on (`clips-up to V2`); a refused move adds no entry; a set
+/// landing on several tracks names no row (the bare word); `rows_word` names a drag's landing row; a 32-byte word reads
+/// whole. Written, not run.
+#[test]
+fn striaundohistmovetrack_clips_words_name_their_row() {
+    use timeline_core::editor::{EditorState, HISTORY_N, WORD_MAX};
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    for _ in 0..3 {
+        tl.add_track(Kind::Video);
+    }
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+    tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 40)];
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.entry_word("clips-up").as_deref(), Some("clips-up to V2"));
+    assert_eq!(st.entry_word("clips-down").as_deref(), Some("clips-down"), "no track below V1: no row");
+    assert_eq!(st.rows_word(0, 0), None, "its own row");
+    assert_eq!(st.rows_word(0, 1).as_deref(), Some("V2"));
+    assert_eq!(st.verb("clips-up"), Some(Ok(())));
+    assert_eq!(st.history(1)[0].1, Some("clips-up to V2"));
+    assert_eq!(st.verb("clips-down"), Some(Ok(())));
+    assert_eq!(st.history_line(HISTORY_N), "history: 2 clips-down to V1 | 1 clips-up to V2");
+    assert_eq!(st.verb("clips-down"), Some(Err(EditError::NoTrack)));
+    assert_eq!(st.undo_depth(), 2, "a refused move adds no entry");
+
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    st.select_add(1, 0).unwrap();
+    assert_eq!(st.landing_row(1, true), None, "V1 -> V2 and V2 -> V3");
+    assert_eq!(st.verb("clips-up"), Some(Ok(())));
+    assert_eq!(st.history(1)[0].1, Some("clips-up"), "several landing tracks: no row");
+
+    let w = st.counted_word("drag move -1000 to V12");
+    assert_eq!(w, "drag move -1000 to V12 (2 clips)");
+    assert_eq!(w.len(), WORD_MAX, "32 bytes read whole; a longer word is clipped to its first 32");
+}
+
+// ---- STRIATCENTRYFADE (LEDGER SR9904): the core fade length reads through `edl::tc_entry` (named tail block) ----
+
+/// Through `EditorState::verb` (the road the kernel Player takes): on a 30000/1001 base `fade-in 00:00:01:00` is 30 ticks
+/// (the old `ticks_of` read it at the fallback 25); a 1/25 base reads 25 as before; a bad timecode stays `EditError::Fade`.
+#[test]
+fn striatcentryfade_core_fade_reads_the_base() {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 0, 60, 0)];
+    let mut plain = EditorState::new(tl.clone());
+    plain.select(0, 0).unwrap();
+    assert_eq!(plain.verb("fade-in 00:00:01:00"), Some(Ok(())));
+    assert_eq!(plain.timeline.tracks[0].clips[0].fade_in, 25, "an integer-fps base: unchanged");
+    tl.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+    let mut st = EditorState::new(tl);
+    st.select(0, 0).unwrap();
+    assert_eq!(st.verb("fade-in 00:00:01:00"), Some(Ok(())));
+    assert_eq!(st.timeline.tracks[0].clips[0].fade_in, 30);
+    assert_eq!(st.verb("fade-both 00:00:00;12"), Some(Ok(())));
+    assert_eq!((st.timeline.tracks[0].clips[0].fade_in, st.timeline.tracks[0].clips[0].fade_out), (12, 12), "the drop-frame separator");
+    assert_eq!(st.verb("fade-out 00:00:00;30"), Some(Err(EditError::Fade)), "a frame past the nominal rate: the core keeps Fade");
+    assert_eq!(st.undo_depth(), 2);
+}
+// ---- STRIACLIPFINDMARKER (LEDGER SR9805): an `@<text>` find selects the clips at the markers whose name holds it (named tail block) ----
+
+/// V1 + A1 holding A[13,23)@0, B[0,10)@10, A[23,33)@25 (a gap 20..25), markers 5 "Intro", 12 "intro B", 21 "Outro":
+/// `@intro` finds the clips under 5 and 12 in `(at, track, idx)` order and the find steps through them; `@OUTRO` as a
+/// point marker in the gap finds nothing, as a range marker (len 5, to 26) the clips at 25; `@`, `@zz` find nothing; the
+/// reel find is unchanged; the timeline and the undo stack never move.
+#[test]
+fn striaclipfindmarker_finds_by_marker_and_steps() {
+    use timeline_core::editor::EditorState;
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 50);
+    let b = tl.add_source("B", 50);
+    tl.add_track(Kind::Video);
+    tl.add_track(Kind::Audio);
+    for t in 0..2 {
+        tl.tracks[t].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+    }
+    let mut tl = tl.mark(5, "Intro").unwrap().mark(12, "intro B").unwrap().mark(21, "Outro").unwrap();
+    assert_eq!(tl.find_markers(" intro "), vec![0, 1]);
+    assert_eq!(tl.find_markers(""), Vec::<usize>::new());
+    assert_eq!(tl.find_reel("@intro"), vec![(0, 0), (1, 0), (0, 1), (1, 1)]);
+    assert_eq!(tl.find_reel("@OUTRO"), vec![], "a point marker in the gap: no clip at it");
+    tl.markers[2].len = 5;
+    assert_eq!(tl.find_reel("@OUTRO"), vec![(0, 2), (1, 2)], "a range marker [21, 26) reaches the clips at 25");
+    assert_eq!((tl.find_reel("@"), tl.find_reel("@zz")), (vec![], vec![]));
+    assert_eq!(tl.find_reel("a"), vec![(0, 0), (1, 0), (0, 2), (1, 2)], "the reel find as it was");
+    let mut st = EditorState::new(tl.clone());
+    let d0 = st.undo_depth();
+    assert_eq!(st.find("@intro", false), (1, 4));
+    assert_eq!(st.set, vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
+    assert_eq!((st.selection, st.playhead), (Some((0, 0)), 0));
+    assert_eq!(st.find("@intro", false), (2, 4));
+    assert_eq!((st.selection, st.playhead), (Some((1, 0)), 0), "a repeat steps to the next match");
+    assert_eq!(st.find("@intro", false), (3, 4));
+    assert_eq!((st.selection, st.playhead), (Some((0, 1)), 10), "and the next");
+    assert_eq!(st.find("@intro", true), (2, 4));
+    assert_eq!((st.selection, st.playhead), (Some((1, 0)), 0), "back steps back");
+    assert_eq!(st.find("@zz", false), (0, 0));
+    assert_eq!((st.timeline == tl, st.undo_depth()), (true, d0), "view-only: no edit, no undo step");
+    println!("striaclipfindmarker: @intro -> 4 (1/4 2/4 3/4, back 2/4); @OUTRO point 0, range 2; @ / @zz 0");
+}
+// ---- STRIASPLITERRORWORD (LEDGER SR9932): split-count words its own refusal (named tail block) ----
+
+/// Every split-count refusal of the model is `SplitCount` (n under 2, a clip shorter than n, past `SPLIT_EVERY_MAX`
+/// pieces); split-every's refusals stay `SplitEvery`; no pick stays `NoClip`.
+#[test]
+fn striaspliterrorword_model_refusal_names_split_count() {
+    let (tl, _, _) = base();
+    assert_eq!(tl.split_count(&[(0, 0)], 1), Err(EditError::SplitCount), "n under 2");
+    assert_eq!(tl.split_count(&[(0, 0)], 0), Err(EditError::SplitCount), "n under 2");
+    assert_eq!(tl.split_count(&[(0, 0)], 11), Err(EditError::SplitCount), "a 10-tick clip, n 11");
+    assert_eq!(tl.split_count(&[], 2), Err(EditError::NoClip));
+    assert_eq!(tl.split_every(&[(0, 0)], 0), Err(EditError::SplitEvery), "split-every unchanged");
+    let mut long = Timeline::new(25);
+    let s = long.add_source("L", 1000);
+    long.add_track(Kind::Video);
+    long.tracks[0].clips = vec![Clip::new(s, 0, 300, 0), Clip::new(s, 300, 600, 300)];
+    assert_eq!(long.split_count(&[(0, 0), (0, 1)], 200), Err(EditError::SplitCount), "400 pieces");
+    assert_eq!(long.split_every(&[(0, 0)], 1), Err(EditError::SplitEvery), "300 pieces: split-every unchanged");
+    println!("striaspliterrorword: split-count refusals are SplitCount, split-every's SplitEvery");
+}
+
+/// The two texts: split-count's names split-count and never split-every; split-every's is byte-identical. A missing,
+/// non-numeric or extra argument to the word is `SplitCount` and changes nothing.
+#[test]
+fn striaspliterrorword_display_words() {
+    use timeline_core::editor::EditorState;
+    let count = EditError::SplitCount.to_string();
+    assert_eq!(count, "split-count: one whole number n of 2 or more, each clip at least n ticks long, at most 256 pieces in all");
+    assert!(count.starts_with("split-count:") && !count.contains("split-every"));
+    assert_eq!(EditError::SplitEvery.to_string(), "split-every: a length of 1 tick or more, at most 256 pieces");
+    let (tl, _, _) = base();
+    let mut st = EditorState::new(tl.clone());
+    st.select(0, 1).unwrap();
+    for w in ["split-count", "split-count x", "split-count 2 3", "split-count 1"] {
+        assert_eq!(st.verb(w), Some(Err(EditError::SplitCount)), "{w}");
+        assert_eq!((st.undo_depth(), &st.timeline), (0, &tl), "{w}");
+    }
+    assert_eq!(st.verb("split-every 0"), Some(Err(EditError::SplitEvery)));
+    println!("striaspliterrorword: {count}");
 }
