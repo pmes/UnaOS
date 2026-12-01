@@ -96,7 +96,7 @@ thread_local! {
 
 /// The text fragments the last full frame painted, in paint order (topmost last).
 pub fn text_boxes() -> Vec<TextBox> {
-    TEXT_BOXES.with(|t| t.borrow().clone())
+    index_install(); TEXT_BOXES.with(|t| t.borrow().clone()) // AETHERPAINTINDEXPERENGINE (SR1231): this engine's index
 }
 
 // ---- AETHERPAINTPERF (SR130): the paint index ----------------------------------------------------------
@@ -271,7 +271,7 @@ fn any_outline(layout: &LayoutTree) -> bool {
 
 /// AETHERPAINTPERF2 (SR132): the engine took the last indexed frame's boxes (`take_snapshot`).
 pub(crate) fn take_snapshot() -> FrameSnap {
-    INDEX.with(|x| std::mem::take(&mut x.borrow_mut().snap))
+    index_install(); INDEX.with(|x| std::mem::take(&mut x.borrow_mut().snap)) // AETHERPAINTINDEXPERENGINE (SR1231): this engine's index
 }
 
 /// AETHERPAINTPERF2 (SR132): reads the paint inputs of the boxes `snap` (the last frame of `layout`) placed on
@@ -384,7 +384,7 @@ pub(crate) fn relayout_damage(
 /// The union of the last frame's subtree ink of `nodes` (boxes it did not paint add nothing), and the scroll
 /// offset that frame painted at; the rect is None when one of them is unbounded.
 pub(crate) fn subtree_ink(nodes: &[NodeId]) -> (Option<Ink>, (i32, i32)) {
-    INDEX.with(|x| {
+    index_install(); INDEX.with(|x| { // AETHERPAINTINDEXPERENGINE (SR1231): this engine's index
         let x = x.borrow();
         let mut acc = INK_NONE;
         for n in nodes {
@@ -2185,7 +2185,7 @@ fn frame_walk(
     if !index_only {
         dump_layout(layout);
     }
-    TEXT_BOXES.with(|t| t.borrow_mut().clear());
+    index_install(); TEXT_BOXES.with(|t| t.borrow_mut().clear()); // AETHERPAINTINDEXPERENGINE (SR1231): this engine's index
 
     // Clear damaged regions to the CANVAS background: the root element's
     // background, else body's (CSS Backgrounds §2.11.2 — the root/body
@@ -5501,4 +5501,50 @@ pub fn textarea_upstream_at(layout: &LayoutTree, node: &crate::dom::NodeRef, adv
 /// relative / sticky box and a block-level child still receive the line.
 fn deco_chain_restarts(tag: &str, spec: &crate::layout::PaintStyle) -> bool {
     control_tag(tag) || spec.display_kind == Some(2) || spec.float.is_some_and(|f| f != 0) || matches!(spec.position_kind, Some(2 | 3))
+}
+
+// ---- AETHERPAINTINDEXPERENGINE (LEDGER SR1231): the paint index and text boxes follow the engine installed in js::PAGE (named tail block) ----
+
+/// AETHERPAINTINDEXPERENGINE (SR1231): a document's paint index and text boxes while another document's are resident,
+/// keyed by `layout::doc_key`, with a Weak on its arena (the allocation stays, so the key names no other document while
+/// the entry lives; a dead arena's entry is swept at the next switch).
+type ParkedIndex = (usize, std::rc::Weak<std::cell::RefCell<html_core::Document>>, PaintIndex, Vec<TextBox>);
+
+thread_local! {
+    static INDEX_DOCS: std::cell::RefCell<Vec<ParkedIndex>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Whose state INDEX / TEXT_BOXES hold now (key 0: no document's yet).
+    static INDEX_RESIDENT: std::cell::RefCell<(usize, std::rc::Weak<std::cell::RefCell<html_core::Document>>)> = std::cell::RefCell::new((0, std::rc::Weak::new()));
+}
+
+/// AETHERPAINTINDEXPERENGINE (SR1231): makes INDEX / TEXT_BOXES the state of the document js::PAGE holds (the engine
+/// `js::scope` installed, SR1204). Only on a change of document: the resident state is parked under its key, dead
+/// documents' entries go, and the installed document's comes back (empty when it has none). A single engine never
+/// swaps (its key is constant after its load). No document in js::PAGE (a bare tree painted headless) or PAGE borrowed:
+/// a no-op, the resident state is used as it is. Called only where no INDEX / TEXT_BOXES borrow is held.
+fn index_install() {
+    let Some(doc) = crate::js::PAGE.with(|p| p.try_borrow().ok().and_then(|p| p.doc.clone())) else { return };
+    let Some(k) = crate::layout::doc_key(&doc) else { return };
+    let (cur, cur_w) = INDEX_RESIDENT.with(|r| r.borrow().clone());
+    if k == cur {
+        return;
+    }
+    INDEX_RESIDENT.with(|r| *r.borrow_mut() = (k, std::rc::Rc::downgrade(doc.arena())));
+    if cur == 0 {
+        return; // no document's state yet: it becomes this document's
+    }
+    INDEX_DOCS.with(|d| {
+        let mut d = d.borrow_mut();
+        d.push((cur, cur_w, INDEX.with(|x| std::mem::take(&mut *x.borrow_mut())), TEXT_BOXES.with(|t| std::mem::take(&mut *t.borrow_mut()))));
+        d.retain(|e| e.1.strong_count() > 0);
+        let back = d.iter().position(|e| e.0 == k).map(|i| d.swap_remove(i));
+        let (ix, tb) = back.map(|e| (e.2, e.3)).unwrap_or_default();
+        INDEX.with(|x| *x.borrow_mut() = ix);
+        TEXT_BOXES.with(|t| *t.borrow_mut() = tb);
+    });
+}
+
+/// AETHERPAINTINDEXPERENGINE (SR1231): the keys of the parked documents (the sweep tests' reader).
+#[cfg(test)]
+pub(crate) fn paint_index_docs() -> Vec<usize> {
+    INDEX_DOCS.with(|d| d.borrow().iter().map(|e| e.0).collect())
 }

@@ -18821,6 +18821,118 @@ hello!</pre>
         let log = live_loop_frames(&mut e, "e:false", 500);
         assert!(log.starts_with("e:false"), "known defect: a failed lazy img reads complete false: {log}");
     }
+
+    // ---- AETHERPAINTINDEXPERENGINE (LEDGER SR1231): two engines on one thread keep their own paint index and text boxes ----
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): engine A's page with text: DAMAGE_RECTS_FIXED's header (with a label) and a
+    /// paragraph above the tall filler.
+    const PAINT_INDEX_MINE: &str = r#"<div style="position:fixed;top:0;left:0;width:100px;height:20px;background-color:rgb(255, 0, 0)">mine</div>
+        <p style="margin:40px 0 0 0">alpha beta gamma</p><div style="height:2000px"></div>"#;
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): engine B's page: the same box order as A's (so colliding taffy ids), the fixed
+    /// header 200px lower and wider, other text.
+    const PAINT_INDEX_OTHER: &str = r#"<div style="position:fixed;top:200px;left:50px;width:300px;height:40px;background-color:rgb(0, 0, 255)">other</div>
+        <div style="height:2000px"></div>"#;
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): the text boxes on record, as comparable geometry.
+    fn paint_index_geometry() -> Vec<(u64, f32, f32, f32, f32)> {
+        crate::render::text_boxes().iter().map(|b| (u64::from(b.node), b.x, b.w, b.top, b.bottom)).collect()
+    }
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): A's fixed header, then engine B paints another document; A's +50 scroll damages
+    /// the strip and A's header (SR1139's own expectation), and A's next frame equals a full repaint (armed: A's
+    /// holder_damage read B's ink for A's header id and damaged the wrong rect: a stale header ghost).
+    #[test]
+    fn paint_index_per_engine_scroll_damage_kept() {
+        let mut a = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        let _b = damage_rects_engine(PAINT_INDEX_OTHER);
+        a.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        assert_eq!(a.damage_rects, vec![(0, 250, 400, 50), (0, 0, 102, 22)], "A's strip and A's header after B painted (armed)");
+        a.render_frame();
+        let mut c = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, 50.0));
+        c.damage_rects.push((0, 0, 400, 300));
+        c.render_frame();
+        assert!(a.surface() == c.surface(), "A's blitted frame equals a full repaint after B painted (armed)");
+    }
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): under A's scope, A's header ink and A's text boxes read the same before and after
+    /// engine B loads and paints another document (armed: both read B's frame).
+    #[test]
+    fn paint_index_per_engine_subtree_ink_and_text_boxes_kept() {
+        let a = damage_rects_engine(PAINT_INDEX_MINE);
+        let holders = crate::scroll_holders(a.layout_tree.as_ref());
+        assert_eq!(holders.len(), 1, "one holder: A's header");
+        let read = |e: &crate::AetherEngine| {
+            let _pg = crate::js::scope(&e.js_engine);
+            (crate::render::subtree_ink(&holders), paint_index_geometry())
+        };
+        let before = read(&a);
+        assert!(before.0 .0.is_some() && !before.1.is_empty(), "A's ink and text boxes are on record: {before:?}");
+        let _b = damage_rects_engine(PAINT_INDEX_OTHER);
+        assert_eq!(read(&a), before, "A reads its own index and text boxes after B painted (armed)");
+    }
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): A and B painted, each read in turn (A parked); A dropped, its arena dies; a third
+    /// engine's load and paint switch documents and the sweep takes A's parked entry, B's stays.
+    #[test]
+    fn paint_index_per_engine_dropped_engine_swept() {
+        let a = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        let b = damage_rects_engine(PAINT_INDEX_OTHER);
+        let ka = crate::layout::doc_key(a.document.as_ref().expect("a document")).expect("A's key");
+        let kb = crate::layout::doc_key(b.document.as_ref().expect("b document")).expect("B's key");
+        {
+            let _pg = crate::js::scope(&a.js_engine);
+            crate::render::text_boxes();
+        }
+        assert_eq!(crate::render::paint_index_docs(), vec![kb], "B parked while A's index is resident");
+        {
+            let _pg = crate::js::scope(&b.js_engine);
+            crate::render::text_boxes();
+        }
+        assert_eq!(crate::render::paint_index_docs(), vec![ka], "A parked while B's index is resident");
+        let w = std::rc::Rc::downgrade(a.document.as_ref().expect("a document").arena());
+        drop(a);
+        assert_eq!(w.strong_count(), 0, "the dropped engine's arena died");
+        let _c = damage_rects_engine(PAINT_INDEX_MINE);
+        assert_eq!(crate::render::paint_index_docs(), vec![kb], "A's entry swept, B's parked");
+    }
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): one engine's frames and scrolls never park (its key is constant), and its blitted
+    /// frames equal a full repaint.
+    #[test]
+    fn paint_index_per_engine_single_engine_never_parks() {
+        let mut e = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        for dy in [50.0, 50.0, -30.0] {
+            e.handle_event(crate::api::events::Event::Scroll(0.0, dy));
+            e.render_frame();
+        }
+        assert!(crate::render::paint_index_docs().is_empty(), "one engine parks nothing");
+        let mut c = damage_rects_engine(DAMAGE_RECTS_FIXED);
+        c.handle_event(crate::api::events::Event::Scroll(0.0, 70.0));
+        c.damage_rects.push((0, 0, 400, 300));
+        c.render_frame();
+        assert!(e.surface() == c.surface(), "the single engine's blitted frames equal a full repaint");
+    }
+
+    /// AETHERPAINTINDEXPERENGINE (SR1231): js::PAGE holding no document (a headless path, a bare tree painted) makes the
+    /// install a no-op: the resident text boxes read and a bare paint of the same tree write in place, nothing parks.
+    #[test]
+    fn paint_index_per_engine_no_document_is_noop() {
+        let a = damage_rects_engine(PAINT_INDEX_MINE);
+        let before = paint_index_geometry();
+        assert!(!before.is_empty(), "A's text boxes are on record");
+        let doc = crate::js::page(|p| p.doc.take());
+        assert!(doc.is_some(), "A's document was in js::PAGE");
+        let read = paint_index_geometry();
+        let mut px = vec![0u8; 400 * 300 * 4];
+        crate::render::render_frame(a.layout_tree.as_ref().expect("a layout"), &mut px, 400, 300, 0.0, 0.0, &[(0, 0, 400, 300)]);
+        let painted = paint_index_geometry();
+        crate::js::page(|p| p.doc = doc);
+        assert_eq!(read, before, "no document: the resident text boxes are read as they are");
+        assert_eq!(painted, before, "no document: the bare paint of the same tree writes the resident record");
+        assert!(crate::render::paint_index_docs().is_empty(), "nothing parked");
+    }
 }
 
 // ---- AETHEROUTLINESTICKYHELD (LEDGER SR1174): the outline, the focus ring, the scrollbar press and the wheel chain at the painted place of a box inside a stuck sticky box (named tail block) ----
