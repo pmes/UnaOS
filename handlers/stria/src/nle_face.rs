@@ -1846,6 +1846,7 @@ impl Face {
     /// The face opened from `path` (`None`: no document, `save` refuses).
     pub fn with_doc(mut self, path: Option<&std::path::Path>) -> Face {
         self.doc_path = path.map(std::path::Path::to_path_buf); self.offer_autosave(); self.offer_kept_autosave();
+        self.note_unreachable_presets(); // STRIAEXPORTPRESETEDLCOLON (SR9970): presets a --do token cannot reach named at open (file tail)
         self
     }
     /// The path the document was opened from.
@@ -15568,7 +15569,7 @@ impl Face {
 /// The save word's name check: a name holding `:` or `,` is refused by name (stria-view's `--do` splits its script on `,`
 /// and each token on `:`, so such a preset could never be run or dropped by token); `None` for a name it can carry.
 fn preset_name_refusal(name: &str) -> Option<String> {
-    if name.contains(':') || name.contains(',') {
+    if timeline_core::preset_name_unreachable(name) { // STRIAEXPORTPRESETEDLCOLON (SR9970): THE rule, timeline_core lib.rs tail
         return Some(format!("export-preset save: a preset name may not hold ':' or ',' ({name}): the witness's --do splits on them"));
     }
     None
@@ -20110,5 +20111,32 @@ impl Face {
             Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
+    }
+}
+// ---- STRIAEXPORTPRESETEDLCOLON (LEDGER SR9970): presets a --do token cannot reach, named at open (named tail block) ----
+// SR9234 owed NLE-EXPORT-PRESET-EDLCOLON: the save word refuses a `:` / `,` name, but an EDL may still carry one (the
+// `* UNA EXPORT` grammar takes any non-empty name, so the document opens on the host and in the kernel Player alike). The
+// open road (`Face::with_doc`) adds ONE clause to its message row (`last_error`, after the autosave offers) naming each
+// preset whose name timeline_core's ONE rule `preset_name_unreachable` flags. Measured: the typed words split their name
+// on whitespace only (`export_preset_verb` takes the trimmed rest), so `export-preset run|drop <name>` still reach it; no
+// rename word exists, and the save word refuses the name. No commit, no undo step, no dirty document.
+
+/// STRIAEXPORTPRESETEDLCOLON (SR9970): the open clause's fixed text, after the quoted names.
+const PRESET_UNREACHABLE_NOTE: &str = "a --do token cannot reach a preset name holding ':' or ','; the typed words export-preset run|drop <name> still take it";
+
+impl Face {
+    /// The open road's clause: `export-presets: "<name>", ...: <PRESET_UNREACHABLE_NOTE>` joined after any message already
+    /// on the row; nothing when every preset name can be carried.
+    fn note_unreachable_presets(&mut self) {
+        let names: Vec<String> = self.state.timeline.export_presets.iter().filter(|p| timeline_core::preset_name_unreachable(&p.name)).map(|p| format!("\"{}\"", p.name)).collect();
+        if names.is_empty() {
+            return;
+        }
+        let clause = format!("export-presets: {}: {PRESET_UNREACHABLE_NOTE}", names.join(", "));
+        let line = match self.last_error.take() {
+            None => clause,
+            Some(offer) => format!("{offer}; {clause}"),
+        };
+        self.last_error = Some(line);
     }
 }
