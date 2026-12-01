@@ -854,10 +854,11 @@ impl EditorState {
 // ---- STRIACLIPSPEED (LEDGER SR829): the selected clip's speed as ONE commit (named tail block) ----
 impl EditorState {
     /// The selected clip at speed `rate_q16` (Q16.16) through `Timeline::set_rate`: ONE commit, so undo restores the whole
-    /// pre-op timeline; a refusal (`Rate`, `Overlap`, `Transition`, `NoClip`) leaves the state.
+    /// pre-op timeline; a refusal (`Rate`, `Overlap`, `Transition`, `NoClip`, `SpeedLink` for a link mate whose length change differs) leaves the state.
     pub fn set_speed(&mut self, rate_q16: u32) -> Result<(), EditError> {
         let (track, idx) = self.selection.ok_or(EditError::NoClip)?;
         let tl = self.timeline.set_rate(track, idx, rate_q16)?;
+        let tl = speed_linked_by(&self.timeline, tl, track, idx, rate_q16, |t, k, i, q| t.set_rate(k, i, q))?; // STRIASPEEDLINKED (SR9997): every link mate re-rates too, no ripple (file tail)
         self.commit(tl)?;
         Ok(())
     }
@@ -13497,6 +13498,19 @@ impl EditorState {
 /// STRIASPEEDRIPPLELINKED: `tl` (the timeline after clip `idx` of `track` in `before` was re-rated to `rate_q16` by
 /// `ripple_set_rate`) with every link mate of that clip re-rated and rippled the same.
 fn speed_linked(before: &Timeline, tl: Timeline, track: usize, idx: usize, rate_q16: u32) -> Result<Timeline, EditError> {
+    speed_linked_by(before, tl, track, idx, rate_q16, |t, k, i, q| t.ripple_set_rate(k, i, q)) // STRIASPEEDLINKED (SR9997): the one walk, its per-mate op the ripple (file tail)
+}
+// ---- STRIASPEEDLINKED (LEDGER SR9997): plain speed carries the link mates (named tail block) ----
+// `EditorState::set_speed` (the face's `speed` word and Speed button) re-rated the selected clip alone, so a linked
+// picture and its sound came apart in length. The parent's mate walk is now `speed_linked_by`, taking the per-mate op:
+// `ripple_speed` passes `Timeline::ripple_set_rate` (through `speed_linked`), `set_speed` passes `Timeline::set_rate`
+// (each mate re-rated on its own track, its `at` and source window kept, no ripple). One refusal refuses the whole word:
+// a mate whose length change differs is `SpeedLink`, a mate that would run into its next clip is that track's `Overlap`.
+
+/// STRIASPEEDLINKED: `tl` (the timeline after clip `idx` of `track` in `before` was re-rated to `rate_q16`) with `op(tl,
+/// k, i, rate_q16)` applied to every link mate `(k, i)` of that clip through `Timeline::linked`; a mate whose length change
+/// at `rate_q16` differs from the primary's is refused `EditError::SpeedLink`.
+fn speed_linked_by(before: &Timeline, tl: Timeline, track: usize, idx: usize, rate_q16: u32, op: impl Fn(&Timeline, usize, usize, u32) -> Result<Timeline, EditError>) -> Result<Timeline, EditError> {
     let was = before.tracks.get(track).and_then(|t| t.clips.get(idx)).ok_or(EditError::NoClip)?.len();
     let now = tl.tracks.get(track).and_then(|t| t.clips.get(idx)).ok_or(EditError::NoClip)?.len();
     let d = now - was;
@@ -13504,6 +13518,6 @@ fn speed_linked(before: &Timeline, tl: Timeline, track: usize, idx: usize, rate_
         if m.at_rate(rate_q16).len() - m.len() != d {
             return Err(EditError::SpeedLink);
         }
-        t.ripple_set_rate(k, i, rate_q16)
+        op(t, k, i, rate_q16)
     })
 }

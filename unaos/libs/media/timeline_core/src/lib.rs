@@ -498,7 +498,7 @@ pub enum EditError {
     SameFades, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs fades` found no other clip with the primary selected clip's fades
     SameOpacity, // STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs opacity` found no other video clip with the primary's opacity and points (an audio primary has none)
     OneTrack, // STRIADESELECTTRACK (SR9506): deselect-track found every selected clip on the primary's track
-    SpeedLink, // STRIASPEEDRIPPLELINKED (SR9975): rspeed on a link mate whose length change at that speed differs from the primary clip's
+    SpeedLink, // STRIASPEEDRIPPLELINKED (SR9975): rspeed / speed (STRIASPEEDLINKED SR9997) on a link mate whose length change at that speed differs from the primary clip's
 }
 
 impl core::fmt::Display for EditError {

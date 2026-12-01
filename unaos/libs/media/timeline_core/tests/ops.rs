@@ -9241,3 +9241,40 @@ fn striaspeedripplelinked_rspeed_carries_the_mate() {
     assert_eq!(EditError::SpeedLink.to_string(), "a link mate would change length by another amount at that speed");
     println!("striaspeedripplelinked: rspeed 0.5 moves V1 and A1 B to 20; a 2x mate -> {}", EditError::SpeedLink);
 }
+// ---- STRIASPEEDLINKED (LEDGER SR9997): plain speed carries the link mates (named tail block) ----
+
+/// STRIASPEEDLINKED: on `striacliplink_linked` (V1 and A1 each A 0..10 @0 + B @10, the first clips group 1) `set_speed`
+/// 2x re-rates BOTH first clips (0..5, hand-worked) with no ripple, B staying @10 on both, in ONE undo step; on the
+/// unlinked base A1 stays; 0.5x runs the primary into B (`Overlap`); a mate already at 2x would change length by 0, not
+/// the primary's -5 (hand-worked), and refuses the whole word (`SpeedLink`), nothing committed.
+#[test]
+fn striaspeedlinked_speed_carries_the_mate() {
+    let ln = striacliplink_linked();
+    let a = ln.tracks[0].clips[0].src;
+    let mut st = EditorState::new(ln.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set_speed(0x2_0000), Ok(()));
+    let want = Clip { group: 1, ..Clip::new(a, 0, 10, 0).at_rate(0x2_0000) };
+    for k in 0..2 {
+        assert_eq!(st.timeline.tracks[k].clips[0], want, "track {k}: the first clip re-rated");
+        assert_eq!((st.timeline.tracks[k].clips[0].at, st.timeline.tracks[k].clips[0].end()), (0, 5), "track {k}");
+        assert_eq!(st.timeline.tracks[k].clips[1], ln.tracks[k].clips[1], "track {k}: no ripple, B stays");
+    }
+    assert_eq!(st.undo_depth(), 1, "one undo step");
+    assert!(st.undo());
+    assert_eq!(st.timeline, ln, "undo restores both tracks");
+    assert_eq!(st.set_speed(0x8000), Err(EditError::Overlap), "0.5x runs A into B at 10");
+    assert_eq!((&st.timeline, st.undo_depth()), (&ln, 0), "a refusal commits nothing");
+    let base = striacliplink_base();
+    let mut st = EditorState::new(base.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set_speed(0x2_0000), Ok(()));
+    assert_eq!(st.timeline.tracks[1], base.tracks[1], "no link mate: A1 stays");
+    let mut odd = ln.clone();
+    odd.tracks[1].clips[0] = odd.tracks[1].clips[0].at_rate(0x2_0000);
+    let mut st = EditorState::new(odd.clone());
+    st.select(0, 0).unwrap();
+    assert_eq!(st.set_speed(0x2_0000), Err(EditError::SpeedLink));
+    assert_eq!((&st.timeline, st.undo_depth()), (&odd, 0), "a refusal commits nothing");
+    println!("striaspeedlinked: speed 2x re-rates V1 and A1 to 0..5, B stays @10; a 2x mate -> {}", EditError::SpeedLink);
+}
