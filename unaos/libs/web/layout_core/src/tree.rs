@@ -2927,11 +2927,11 @@ fn fixed_viewport<H: Host>(tree: &mut LayoutTree<H>, saved: &mut Vec<FixedSaved>
         let Some(parent) = tree.taffy.parent(id) else { continue };
         // AETHERABSCB (SR431): the containing-block rectangle — the viewport for a fixed box, else the nearest
         // positioned ancestor's padding box (None: the parent is it, taffy's own place stands).
-        let fixed = tree.paint_map.get(&id).and_then(|p| p.position_kind) == Some(3);
-        let (cx, cy, cw, ch) = if fixed {
+        let fixed = tree.paint_map.get(&id).and_then(|p| p.position_kind) == Some(3); let tcb = if fixed { fixed_transform_cb(tree, parent) } else { None }; // AETHERHITRECTTRANSFORM (SR1266): a transformed ancestor contains a fixed box
+        let (cx, cy, cw, ch) = if fixed && tcb.is_none() {
             (0.0, 0.0, vw, vh)
         } else {
-            match abs_containing_block(tree, parent) {
+            match tcb.unwrap_or_else(|| abs_containing_block(tree, parent)) {
                 Some(r) => r,
                 None => continue,
             }
@@ -2982,7 +2982,7 @@ fn record_fixed<H: Host>(tree: &mut LayoutTree<H>, saved: &[FixedSaved]) {
         if st.position != taffy::style::Position::Absolute || st.display == taffy::style::Display::None {
             continue;
         }
-        let Some(ins) = specified(tree, id, saved).map(|f| f.inset) else { continue };
+        let Some(ins) = specified(tree, id, saved).map(|f| f.inset) else { continue }; if tree.taffy.parent(id).is_some_and(|p| fixed_transform_cb(tree, p).is_some()) { continue; } // AETHERHITRECTTRANSFORM (SR1266): it scrolls with its transformed containing block
         let (x, y) = chain_origin(tree, id);
         let fx = (inset_px(ins.left, vw).is_some() || inset_px(ins.right, vw).is_some()).then_some(x);
         let fy = (inset_px(ins.top, vh).is_some() || inset_px(ins.bottom, vh).is_some()).then_some(y);
@@ -4406,4 +4406,29 @@ fn media_flex_pin<H: Host>(tree: &LayoutTree<H>, id: taffy::NodeId, st: &Style, 
         Some(taffy::geometry::AbsoluteAxis::Vertical) if kind && ha && !hint("height") => (iframe || hint("width"), false),
         _ => (true, ha),
     }
+}
+
+// ---- AETHERHITRECTTRANSFORM (LEDGER SR1266): a transformed ancestor is a fixed box's containing block (named tail block) ----
+
+/// AETHERHITRECTTRANSFORM (SR1266): css-transforms-1 §2 / filter-effects-1 §5: the nearest ancestor (from `parent`) with a
+/// `transform`, an individual transform property or a `filter` other than none is the containing block of a
+/// `position: fixed` descendant. None = no such ancestor (the viewport stands, [`fixed_viewport`] unchanged); Some(None) =
+/// `parent` is it (taffy's own out-of-flow place stands); Some(Some(rect)) = that ancestor's padding box in document
+/// space, measured as [`abs_containing_block`] does.
+fn fixed_transform_cb<H: Host>(tree: &LayoutTree<H>, parent: taffy::NodeId) -> Option<Option<(f32, f32, f32, f32)>> {
+    let mut cur = Some(parent);
+    while let Some(n) = cur {
+        let tf = |p: &crate::paint::PaintStyle<H>| p.transform.as_ref().is_some_and(|t| !t.is_empty()) || p.tf_translate.is_some() || p.tf_rotate.is_some() || p.tf_scale.is_some() || p.filter.as_ref().is_some_and(|f| f.is_some());
+        if tree.paint_map.get(&n).is_some_and(tf) {
+            if n == parent {
+                return Some(None);
+            }
+            let l = tree.taffy.layout(n).ok()?;
+            let (x, y) = chain_origin(tree, n);
+            let (w, h) = (l.size.width - l.border.left - l.border.right - l.scrollbar_size.width, l.size.height - l.border.top - l.border.bottom - l.scrollbar_size.height);
+            return Some(Some((x + l.border.left, y + l.border.top, w, h)));
+        }
+        cur = tree.taffy.parent(n);
+    }
+    None
 }

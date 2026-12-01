@@ -22652,18 +22652,17 @@ hello!</pre>
         assert_eq!(imgalt_rect(&mut e, "l").3.round(), 100.0, "today: unclamped (browser: 40)");
     }
 
-    /// SR1255 (12) KNOWN DEFECT: `position: fixed; top: 0; left: 0` inside a `transform: translateX(0)` box at (30, 50). Browser:
-    /// at (30, 50) (a transformed ancestor is the fixed box's containing block). Today: (0, 0), the viewport. Cause: the
-    /// viewport is always a fixed box's containing block (`fixed_viewport`, unaos/libs/web/layout_core/src/tree.rs:2136-2138;
-    /// no transformed-ancestor check). Owed AETHER-LAYOUT-FIXED-TRANSFORM-CB.
+    /// SR1255 (12), flipped by AETHERHITRECTTRANSFORM (SR1266): `position: fixed; top: 0; left: 0` inside a `transform: translateX(0)`
+    /// box at (30, 50) sits at (30, 50), as the browser (a transformed ancestor is the fixed box's containing block:
+    /// `fixed_transform_cb` in unaos/libs/web/layout_core/src/tree.rs).
     #[test]
-    fn audit_css_fixed_in_transformed_known_defect() {
+    fn audit_css_fixed_in_transformed() {
         let mut e = audit_css_engine(
             "#p { position: absolute; left: 30px; top: 50px; width: 100px; height: 100px; transform: translateX(0) } #f { position: fixed; top: 0; left: 0; width: 10px; height: 10px }",
             r#"<div id="p"><div id="f"></div></div>"#,
         );
         let f = imgalt_rect(&mut e, "f");
-        assert_eq!((f.0.round(), f.1.round()), (0.0, 0.0), "today: the viewport (browser: (30, 50))");
+        assert_eq!((f.0.round(), f.1.round()), (30.0, 50.0), "browser: the transformed box contains it");
     }
 
     /// SR1255 (13): a red `z-index: 100` child inside `.ctx` (with `ctx` extra style) under a green `z-index: 1` sibling.
@@ -22866,19 +22865,17 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "1");
     }
 
-    /// SR1255 (20b) KNOWN DEFECT (serialization only): a transform transition ends (`transitionend` arrives). Browser:
-    /// `getComputedStyle().transform` = `matrix(1, 0, 0, 1, 50, 0)`. Today: `translatex(50px)`, the cascaded text. Cause:
-    /// `computed_value` answers `transform` from the cascaded declaration (handlers/aether/src/js/cssom.rs:1146) rather than
-    /// resolving it to a matrix. Owed AETHER-CSSOM-TRANSFORM-MATRIX.
+    /// SR1255 (20b), flipped by AETHERHITRECTTRANSFORM (SR1266): a transform transition ends (`transitionend` arrives) and
+    /// `getComputedStyle().transform` is `matrix(1, 0, 0, 1, 50, 0)`, as the browser (`transform_computed`, js/cssom.rs).
     #[test]
-    fn audit_css_transition_transform_end_known_defect() {
+    fn audit_css_transition_transform_end() {
         let mut e = live_loop_engine(
             "<style>#t { height: 10px; width: 10px; transition: transform 30ms linear } #t.on { transform: translateX(50px) }</style>",
             r#"<div id="t"></div>"#,
             "var t = document.getElementById('t'); t.addEventListener('transitionend', function () { L('te'); }); t.classList.add('on')",
         );
         assert_eq!(live_loop_frames(&mut e, "te", 100), "te");
-        assert_eq!(audit_css_cs(&mut e, "t", "transform"), "translatex(50px)", "today: cascaded text (browser: matrix(1, 0, 0, 1, 50, 0))");
+        assert_eq!(audit_css_cs(&mut e, "t", "transform"), "matrix(1, 0, 0, 1, 50, 0)");
     }
 
     /// SR1255 (20c) KNOWN DEFECT: `animation: k 30ms linear 150ms both` (opacity 0.2 -> 0.7), read one frame after it starts.
@@ -22896,17 +22893,16 @@ hello!</pre>
         assert_eq!(audit_css_cs(&mut e, "t", "opacity"), "1", "today: no backwards fill (browser: 0.2)");
     }
 
-    /// SR1255 (21) KNOWN DEFECT (geometry read only): a 40x20 box `top: 50%; left: 50%; transform: translate(-50%, -50%)` in
-    /// 200x100. Browser: `getBoundingClientRect()` at (80, 40) (it includes transforms). Today: (100, 50), the untransformed box.
-    /// Cause: `client_rect` (handlers/aether/src/js/cssom.rs:1058-1062) never applies the box's transform. Owed AETHER-CSSOM-RECT-TRANSFORM.
+    /// SR1255 (21), flipped by AETHERHITRECTTRANSFORM (SR1266): a 40x20 box `top: 50%; left: 50%; transform: translate(-50%, -50%)`
+    /// in 200x100: `getBoundingClientRect()` at (80, 40), as the browser (`client_rect` applies the transforms, js/cssom.rs).
     #[test]
-    fn audit_css_translate_centring_known_defect() {
+    fn audit_css_translate_centring() {
         let mut e = audit_css_engine(
             "#p { position: relative; width: 200px; height: 100px } #c { position: absolute; top: 50%; left: 50%; width: 40px; height: 20px; transform: translate(-50%, -50%); background: rgb(0, 0, 255) }",
             r#"<div id="p"><div id="c"></div></div>"#,
         );
         let c = imgalt_rect(&mut e, "c");
-        assert_eq!((c.0.round(), c.1.round()), (100.0, 50.0), "today: untransformed (browser: (80, 40))");
+        assert_eq!((c.0.round(), c.1.round()), (80.0, 40.0));
     }
 
     /// SR1255 (21b): the translate-centred box PAINTS centred: blue at (100, 50), nothing at its untransformed right edge.
@@ -23189,18 +23185,16 @@ hello!</pre>
         assert_eq!(js_page_eval(&mut e, "String(document.elementFromPoint(50, 50).id)"), "u");
     }
 
-    /// SR1255 (32b) KNOWN DEFECT: a click on a `pointer-events: none` overlay. Browser: the click lands on `#u` under it. Today:
-    /// on the overlay `#o`. Cause: the engine's hit test for input events (`hit_test_at`, handlers/aether/src/lib.rs:693) never
-    /// reads `pointer-events`; only `elementFromPoint`'s own walk filters it (handlers/aether/src/js/cssom.rs:1568).
-    /// Owed AETHER-HIT-POINTER-EVENTS-NONE.
+    /// SR1255 (32b), flipped by AETHERHITRECTTRANSFORM (SR1266): a click on a `pointer-events: none` overlay lands on `#u`
+    /// under it, as the browser (`hit_test_at` and `elementFromPoint` share `js::cssom::hit_excluded`).
     #[test]
-    fn audit_css_pointer_events_none_click_known_defect() {
+    fn audit_css_pointer_events_none_click() {
         let mut e = audit_css_engine(
             "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none }",
             r#"<script>window.hits = '';</script><div id="u" onclick="hits += 'u'"></div><div id="o" onclick="hits += 'o'"></div>"#,
         );
         click_id(&mut e, "o");
-        assert_eq!(js_page_eval(&mut e, "hits"), "o", "today: the overlay (browser: u)");
+        assert_eq!(js_page_eval(&mut e, "hits"), "u");
     }
 
     /// SR1255 (32c): `user-select: none` computes (Chromium's Selection API ignores it, so the computed value is the observable).
@@ -23239,13 +23233,12 @@ hello!</pre>
         assert_eq!(audit_css_overlay_hit("display:none"), "base");
     }
 
-    /// SR1255 (33c) KNOWN DEFECT: `elementFromPoint` over an `opacity: 0` overlay. Browser: the overlay (opacity 0 is still a
-    /// hit-test target). Today: `base` under it. Cause: as far as one read goes, the painter's "visibility:hidden / opacity:0 keep
-    /// their space but paint nothing" skip (handlers/aether/src/render/mod.rs:2602) leaves the box out of the frame boxes
-    /// `elementFromPoint` walks (handlers/aether/src/js/cssom.rs:1534). Owed AETHER-HIT-OPACITY-ZERO.
+    /// SR1255 (33c), flipped by AETHERHITRECTTRANSFORM (SR1266): `elementFromPoint` over an `opacity: 0` overlay finds the
+    /// overlay, as the browser (measured cause: layout_core sets `paint.hidden` for opacity 0 and the walk read visibility
+    /// from it; the shared predicate reads the cascade).
     #[test]
-    fn audit_css_opacity_zero_hit_known_defect() {
-        assert_eq!(audit_css_overlay_hit("opacity:0"), "base", "today: not hit (browser: o)");
+    fn audit_css_opacity_zero_hit() {
+        assert_eq!(audit_css_overlay_hit("opacity:0"), "o");
     }
 
     /// SR1255 (34a): `width: fit-content` is the text's width, about 76 for "hello world" (the run-1 reference, an `inline-block` span of the
@@ -23532,6 +23525,167 @@ hello!</pre>
         );
         let b = imgalt_rect(&mut e, "b");
         assert_eq!((b.0.round(), b.1.round()), (0.0, 10.0), "today: stacked (browser: (50, 0))");
+    }
+
+    // ---- AETHERHITRECTTRANSFORM (LEDGER SR1266): transformed rects, the computed matrix and the shared hit predicate (named tail block) ----
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a real pointer click (down + up) at viewport (`x`, `y`).
+    fn hit_rect_transform_click(e: &mut crate::AetherEngine, x: f64, y: f64) {
+        e.handle_event(crate::api::events::Event::MouseDown(x, y));
+        e.handle_event(crate::api::events::Event::MouseUp(x, y));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `elementFromPoint(x, y).id`.
+    fn hit_rect_transform_efp(e: &mut crate::AetherEngine, x: f64, y: f64) -> String {
+        js_page_eval(e, &format!("String(document.elementFromPoint({x}, {y}).id)"))
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a 40x20 box at (100, 50) with `transform: tf`, its getBoundingClientRect rounded.
+    fn hit_rect_transform_rect(tf: &str) -> (f64, f64, f64, f64) {
+        let mut e = audit_css_engine(&format!("#c {{ position: absolute; left: 100px; top: 50px; width: 40px; height: 20px; transform: {tf} }}"), r#"<div id="c"></div>"#);
+        let r = imgalt_rect(&mut e, "c");
+        (r.0.round(), r.1.round(), r.2.round(), r.3.round())
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): the centring idiom `translate(-50%, -50%)` (percentages of the box, as the painter).
+    #[test]
+    fn hit_rect_transform_translate_centring() {
+        assert_eq!(hit_rect_transform_rect("translate(-50%, -50%)"), (80.0, 40.0, 40.0, 20.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `scale(2)` about the default centre origin doubles the rect about its centre.
+    #[test]
+    fn hit_rect_transform_scale_about_centre() {
+        assert_eq!(hit_rect_transform_rect("scale(2)"), (80.0, 40.0, 80.0, 40.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `rotate(90deg)` about the centre (120, 60) swaps width and height.
+    #[test]
+    fn hit_rect_transform_rotate_swaps() {
+        assert_eq!(hit_rect_transform_rect("rotate(90deg)"), (110.0, 40.0, 20.0, 40.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a translated child of a translated parent: the transforms compose.
+    #[test]
+    fn hit_rect_transform_nested_compose() {
+        let mut e = audit_css_engine(
+            "#p { position: absolute; left: 0; top: 0; width: 100px; height: 100px; transform: translate(10px, 0) } #k { width: 20px; height: 20px; transform: translate(0, 5px) }",
+            r#"<div id="p"><div id="k"></div></div>"#,
+        );
+        let k = imgalt_rect(&mut e, "k");
+        assert_eq!((k.0.round(), k.1.round(), k.2.round(), k.3.round()), (10.0, 5.0, 20.0, 20.0));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a 2 s linear `transform` transition 0 -> translateX(100px), a few frames in.
+    fn hit_rect_transform_mid_transition() -> crate::AetherEngine {
+        let mut e = live_loop_engine(
+            "<style>#t { position: absolute; left: 0; top: 0; width: 10px; height: 10px; transition: transform 2000ms linear } #t.on { transform: translateX(100px) }</style>",
+            r#"<div id="t"></div>"#,
+            "document.getElementById('t').classList.add('on')",
+        );
+        for _ in 0..5 {
+            e.tick();
+            e.render_frame();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        e.tick();
+        e
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): mid-transition, getBoundingClientRect reads the CURRENT value, between the endpoints.
+    #[test]
+    fn hit_rect_transform_mid_transition_rect() {
+        let mut e = hit_rect_transform_mid_transition();
+        let x = imgalt_rect(&mut e, "t").0;
+        assert!(x > 0.0 && x < 100.0, "between the endpoints, got {x}");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): mid-transition, the computed `transform` is the current matrix.
+    #[test]
+    fn hit_rect_transform_computed_during_transition() {
+        let mut e = hit_rect_transform_mid_transition();
+        let m = audit_css_cs(&mut e, "t", "transform");
+        let tx = m.strip_prefix("matrix(1, 0, 0, 1, ").and_then(|r| r.strip_suffix(", 0)")).and_then(|v| v.parse::<f64>().ok());
+        assert!(tx.is_some_and(|v| v > 0.0 && v < 100.0), "a translation between the endpoints, got {m}");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): the computed `transform` of an untransformed box is `none`.
+    #[test]
+    fn hit_rect_transform_computed_none() {
+        let mut e = audit_css_engine("", r#"<div id="x" style="height:10px"></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "x", "transform"), "none");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): `rotate(30deg)` computes to its cos / sin matrix (no transform-origin), 6 digits.
+    #[test]
+    fn hit_rect_transform_computed_rotate() {
+        let mut e = audit_css_engine("#r { width: 10px; height: 10px; transform: rotate(30deg) }", r#"<div id="r"></div>"#);
+        assert_eq!(audit_css_cs(&mut e, "r", "transform"), "matrix(0.866025, 0.5, -0.5, 0.866025, 0, 0)");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a real click through a `pointer-events: none` overlay reaches the button under it, and
+    /// `elementFromPoint` agrees (one predicate).
+    #[test]
+    fn hit_rect_transform_pointer_events_none_overlay() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none }",
+            r#"<script>window.hits = '';</script><button id="u" onclick="hits += 'u'"></button><div id="o" onclick="hits += 'o'"></div>"#,
+        );
+        hit_rect_transform_click(&mut e, 50.0, 50.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "u");
+        assert_eq!(hit_rect_transform_efp(&mut e, 50.0, 50.0), "u");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a `pointer-events: auto` child of a `none` overlay IS hit; beside it the click passes.
+    #[test]
+    fn hit_rect_transform_auto_child_of_none() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; pointer-events: none } #k { width: 50px; height: 50px; pointer-events: auto }",
+            r#"<script>window.hits = '';</script><div id="u" onclick="hits += 'u'"></div><div id="o"><div id="k" onclick="hits += 'k'"></div></div>"#,
+        );
+        hit_rect_transform_click(&mut e, 25.0, 25.0);
+        hit_rect_transform_click(&mut e, 75.0, 75.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "ku");
+        assert_eq!((hit_rect_transform_efp(&mut e, 25.0, 25.0), hit_rect_transform_efp(&mut e, 75.0, 75.0)), ("k".into(), "u".into()));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a `visibility: visible` child of a `visibility: hidden` overlay IS hit (the nearest
+    /// declared value decides); the hidden overlay itself is not.
+    #[test]
+    fn hit_rect_transform_visible_child_of_hidden() {
+        let mut e = audit_css_engine(
+            "#u { width: 100px; height: 100px } #o { position: absolute; top: 0; left: 0; width: 100px; height: 100px; visibility: hidden } #k { width: 50px; height: 50px; visibility: visible }",
+            r#"<script>window.hits = '';</script><div id="u" onclick="hits += 'u'"></div><div id="o"><div id="k" onclick="hits += 'k'"></div></div>"#,
+        );
+        hit_rect_transform_click(&mut e, 25.0, 25.0);
+        hit_rect_transform_click(&mut e, 75.0, 75.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "ku");
+        assert_eq!((hit_rect_transform_efp(&mut e, 25.0, 25.0), hit_rect_transform_efp(&mut e, 75.0, 75.0)), ("k".into(), "u".into()));
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): the custom-control idiom: an `opacity: 0` checkbox laid over its styled label receives the
+    /// real click.
+    #[test]
+    fn hit_rect_transform_opacity_zero_input_click() {
+        let mut e = audit_css_engine(
+            "#l { display: block; position: relative; width: 100px; height: 40px } #f { position: absolute; left: 0; top: 0; width: 100px; height: 40px; margin: 0; opacity: 0 }",
+            r#"<script>window.hits = '';</script><label id="l">Choose<input id="f" type="checkbox" onclick="hits += 'i'"></label>"#,
+        );
+        hit_rect_transform_click(&mut e, 50.0, 20.0);
+        assert!(js_page_eval(&mut e, "hits").starts_with('i'), "the invisible input took the click");
+    }
+
+    /// AETHERHITRECTTRANSFORM (SR1266): a `translateX(100px)` button is clicked where it is PAINTED, not at its layout place.
+    #[test]
+    fn hit_rect_transform_translated_button_click() {
+        let mut e = audit_css_engine(
+            "#b { position: absolute; left: 0; top: 0; width: 50px; height: 30px; margin: 0; transform: translateX(100px) }",
+            r#"<script>window.hits = '';</script><button id="b" onclick="hits += 'b'"></button>"#,
+        );
+        hit_rect_transform_click(&mut e, 25.0, 15.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "", "the old place does not hit it");
+        hit_rect_transform_click(&mut e, 125.0, 15.0);
+        assert_eq!(js_page_eval(&mut e, "hits"), "b", "the painted place hits it");
     }
 }
 
