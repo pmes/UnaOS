@@ -823,3 +823,19 @@ fn striatrackend_track_end() {
     assert_eq!((more.track_end(2), more.common_gaps()), (0, before));
     println!("striatrackend: V1 ends at 35, A1 and track 9 at 0, common_gaps unchanged by an empty track");
 }
+
+// ---- STRIATRACKSTARTSEEK (LEDGER SR9734): the start of one track (named tail block) ----
+
+/// V1 (A@0, B@15, C@25..35) starts at 0 (a real start, `Some(0)`), the clipless A1 and a track past the last read `None`;
+/// with V1's first clip removed it starts at 15, the end of its leading gap; its end is unmoved.
+#[test]
+fn striatrackstartseek_track_start() {
+    let (tl, _, _, _) = striagapwords_tl();
+    assert_eq!((tl.track_start(0), tl.track_start(1), tl.track_start(9)), (Some(0), None, None));
+    let mut later = tl.clone();
+    later.tracks[0].clips.remove(0);
+    assert_eq!(later.track_start(0), Some(15));
+    assert_eq!(later.track_gaps(0).first().map(|g| g.1), later.track_start(0));
+    assert_eq!(later.track_end(0), 35);
+    println!("striatrackstartseek: V1 starts at 0, then 15; A1 and track 9 None");
+}

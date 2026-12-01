@@ -1949,3 +1949,14 @@ impl Timeline {
         self.tracks.get(track).map_or(0, |t| t.clips.iter().map(|c| c.end()).max().unwrap_or(0))
     }
 }
+
+// ---- STRIATRACKSTARTSEEK (LEDGER SR9734): the start of one track (named tail block) ----
+// A track's START is the tick its first clip starts at (the smallest clip `at` on it). `None` for a track with no clip or
+// no such track: a clip at tick 0 is a real start, so 0 cannot also mean "no clip" (where `track_end`'s 0 can, a clip's
+// length being positive). The face's `track-start <label>` reads it.
+impl Timeline {
+    /// STRIATRACKSTARTSEEK: the tick the first clip on `track` starts at; `None` for a track with no clip or no such track.
+    pub fn track_start(&self, track: usize) -> Option<i64> {
+        self.tracks.get(track)?.clips.iter().map(|c| c.at).min()
+    }
+}
