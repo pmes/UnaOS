@@ -9435,10 +9435,14 @@ BRACEPY
     # 164 s when the root workspace's test harnesses have to be rebuilt, plus 1 s for the unaos-side
     # invocation and 5 s for mbench. Under the ~2 min that would put it behind a strict knob, so it
     # runs by default; re-measure and re-quote here whenever the list changes.
+    # UNAOS_VECTORS_OFFLINE=1: the suites that read downloaded vectors (gneiss_pal's audio_track sfx.mp3 / sfx.flac
+    # and its vp8 WebM) read only their cache here and FAIL CLOSED, naming the file and how to fill it, when it is
+    # absent: a gate's verdict does not ride a remote host (the seat's check went red on HTTP 429). The cache is
+    # `$UNAOS_MEDIA_VECTORS` when set (one directory for every tree on the bench), else the tree's own target/.
     local _htrc=0
     echo -e "${COLOR_YELLOW}⚡ Host tests: every green host-runnable suite (GATE-HOSTTESTS)...${COLOR_RESET}"
     if (cd "$WORKSPACE_DIR/.." && mkdir -p target/host-tests-tmp \
-            && TMPDIR="$(pwd)/target/host-tests-tmp" cargo test \
+            && UNAOS_VECTORS_OFFLINE=1 TMPDIR="$(pwd)/target/host-tests-tmp" cargo test \
                 -p gneiss_pal -p quartzite -p elessar -p unafs -p ibus -p helm -p pca9685 \
                 -p bandy -p euclase -p vein -p matrix -p comscan -p aule -p tabula -p midden \
                 -p principia -p vertex -p foreman -p pulse -p lux -p edit_core); then
