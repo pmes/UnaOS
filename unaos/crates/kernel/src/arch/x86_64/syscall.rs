@@ -15204,12 +15204,12 @@ fn sys_spawn() -> i64 {
     // cannot be dispatched until the parent yields (the co-location invariant below), so there is no
     // concurrent resolver of the child's table. Without this the child's first print would -EACCES (routed).
     install_console_cap(child_slot);
-    // Co-locate the child on the caller's core (the invariant above): sys_spawn always runs with its
-    // ring-3 caller current, so `this_cpu` is the parent's core.
+    // Co-locate the child on the caller's core (the invariant above): sys_spawn always runs with its ring-3 caller current, so `this_cpu` is the parent's core. STOR1MV (SR10247): the child is
+    // PREEMPTIBLE (IF set in ring 3, like `run`/`bg` launches) — HELLO.BIN is staged bytes, not a kernel-authored blob, and a cooperative child that loops without a syscall would hold this core forever (no timer, no kill boundary). The race-freedom above is unchanged: nothing dispatches here until this IF-masked handler returns, after the pid is recorded.
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     let sp = USER_BASE + USER_WINDOW_PAGES * PAGE_SIZE - 16;
     let cr3 = crate::arch::memory::slot_cr3(child_slot);
-    let pid = crate::arch::sched::spawn_user_in_space("u4x-child", USER_BASE, sp, cpu, cr3);
+    let pid = crate::arch::sched::spawn_user_preemptible("u4x-child", USER_BASE, sp, cpu, cr3, alloc::sync::Arc::new(crate::arch::sched::KillSwitch::new())); // ⚠ SAME-LINE fold. Nothing holds this KillSwitch today, so no reap can happen; a reap would not post the child's Proc `done` (reap_killed posts only `done_sem`) — recorded in LEDGER SR10247.
     // Record the real pid (Release) into BOTH the Proc entry (pid-keyed exit accounting) and the
     // reserved handle slot (slot-keyed ownership) BEFORE returning to ring 3 — before the parent can
     // yield and let the child run. The child's exit path sees the Proc pid; the parent's later
