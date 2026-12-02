@@ -68,6 +68,7 @@ members = [
     # SVGCORE (SR52): the no_std SVG renderer (XML, paths, painting, text via font_core) behind pixel_core's `svg` format.
     "unaos/libs/media/svg_core",
     "unaos/libs/sys/holocron_core",
+    "unaos/libs/sys/pathauth_core", # PATHAUTH (LEDGER SR10251): the pure half of the ring-3 path door's access decision the kernel links
 
     # HTMLCORE (SR46): the no_std WHATWG HTML parser + arena DOM + serializer (Aether swaps kuchiki for it later).
     "unaos/libs/web/html_core",

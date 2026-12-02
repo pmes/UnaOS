@@ -9445,8 +9445,8 @@ BRACEPY
             && UNAOS_VECTORS_OFFLINE=1 TMPDIR="$(pwd)/target/host-tests-tmp" cargo test \
                 -p gneiss_pal -p quartzite -p elessar -p unafs -p ibus -p helm -p pca9685 \
                 -p bandy -p euclase -p vein -p matrix -p comscan -p aule -p tabula -p midden \
-                -p principia -p vertex -p foreman -p pulse -p lux -p edit_core); then
-        echo -e "${COLOR_GREEN}  ✅ host suites, root workspace (20 crates)${COLOR_RESET}"
+                -p principia -p vertex -p foreman -p pulse -p lux -p edit_core -p pathauth_core); then
+        echo -e "${COLOR_GREEN}  ✅ host suites, root workspace (21 crates)${COLOR_RESET}"
     else
         echo -e "${COLOR_RED}  ❌ a root-workspace host test suite FAILED${COLOR_RESET}"
         _htrc=1

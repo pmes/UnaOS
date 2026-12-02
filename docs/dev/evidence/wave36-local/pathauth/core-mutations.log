@@ -1,0 +1,11 @@
+M1-kernel-only-dropped rc=101 failed=result:  panics=1
+M2-refuses-permits rc=101 failed=result:  panics=1
+M3-unknown-ignored rc=101 failed=result:  panics=1
+M4-any-home rc=101 failed=result:  panics=1
+M5-root-dirs-public rc=101 failed=result:  panics=1
+M6-hcron-dropped rc=101 failed=result:  panics=2
+M7-blanket rc=101 failed=result:  panics=1
+M8-face-anydir rc=0 failed= panics=0
+M8b-face-anydir rc=101 panics=1
+M9-boot-prefix-any rc=101 panics=1
+UNMUTATED rc=0
