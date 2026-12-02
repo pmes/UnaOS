@@ -558,7 +558,7 @@ pub fn load_once() -> bool {
 /// The read behind [`service`]: the FAT store (latched once read), then the seat. `Ok` only when both are known.
 fn try_load() -> Result<(), AcctErr> {
     if !TABLE.lock().loaded {
-        let fs = store_mount().map_err(acct_mount_err)?;
+        let Some(fs) = store_or_seat()? else { return no_fat_store_seat() }; // READSIDEFIX (SR10249, D1/H3): no FAT store: the seat decides (file tail)
         store_pin(&fs); let veto = if fs.write_veto().is_some() { "ro" } else { "rw" }; let via = store_via().name(); // STOREMOVE (B530): the first load pins the store's volume for the boot. LOGIN16 (B217): the load line names the ladder rung the volume mounted through
         let (src, img) = match read_root_file(&fs, USERS_FILE).and_then(|d| match d { Some(b) => Ok(("dat", Some(b))), None => read_root_file(&fs, USERS_TMP_FILE).map(|t| match t { Some(b) => ("new", Some(b)), None => ("none", None) }) }) {
             Ok(v) => v,
@@ -586,7 +586,7 @@ fn try_load() -> Result<(), AcctErr> {
         }
         t.loaded = true;
     }
-    seat_pass()
+    seat_pass().and_then(|()| seat_can_save()) // READSIDEFIX (SR10249): an empty store on a seat that cannot save is the Unreadable screen, asked again (file tail)
 }
 
 // BUSYACCOUNTS (LEDGER SR10241) — why the load reads as it does (this block keeps the lines below where they were:
@@ -1296,9 +1296,9 @@ pub fn service() {
             #[cfg(feature = "loginst")] { crate::tests::register("login-chain", loginst_chain); #[cfg(feature = "unafs")] crate::tests::register("users", homepriv_fixture); crate::tests::source_done(crate::tests::SRC_LOGIN); } // R77 M3 — the loginst fixture chain is a registered test (`tests login-chain`); `tests-at-boot` runs it here, as before. Body: `loginst_chain`, this file's tail. HOMEPRIV (B528): `tests users` (unafs), body at this file's tail.
             #[cfg(not(feature = "loginst"))] crate::tests::source_done(crate::tests::SRC_LOGIN); // no loginst on the flight image: the login source has nothing to register and must not be waited on (boot 17 compile fix)
         }
-        Err(AcctErr::Wait) => { crate::fs::bootstep::open("root-wait", "Waiting for the system disk"); } Err(AcctErr::Read { at, why, busy }) => { let first = ACCT_STATE.load(Ordering::Acquire) != 2; acct_on_unread(at, why, busy); if first && ACCT_STATE.load(Ordering::Acquire) == 2 { step.end("store=unreadable"); } } Err(AcctErr::NoVolume(e)) => { // BUSYACCOUNTS (SR10241): a store that is THERE and could not be read — never the no-store Desktop (file tail). LINE-NEUTRAL fold
+        Err(AcctErr::Wait) => { let _ = ACCT_STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire); crate::fs::bootstep::open("root-wait", "Waiting for the system disk"); } Err(AcctErr::Read { at, why, busy }) => { let first = ACCT_STATE.load(Ordering::Acquire) != 2; acct_on_unread(at, why, busy); if first && ACCT_STATE.load(Ordering::Acquire) == 2 { step.end("store=unreadable"); } } Err(AcctErr::NoVolume(e)) => { // BUSYACCOUNTS (SR10241): a store that is THERE and could not be read — never the no-store Desktop (file tail). LINE-NEUTRAL fold // READSIDEFIX (SR10249, D1): the Wait arm marks the seat "waiting" — the no-store wall never fires over it
             let n = MOUNT_REFUSALS.fetch_add(1, Ordering::Relaxed) + 1;
-            if n >= MOUNT_REFUSAL_BOUND {
+            if n >= MOUNT_REFUSAL_BOUND && no_store_allowed() { // READSIDEFIX (SR10249, D1): R77's no-store Desktop only through the ONE gate
                 // Said ONCE, so silence is never mistaken for "never ran". TWO verdict forms, and the
                 // difference is what the harness carries, not what the kernel did: `NotFat`/`NoDisk` after the
                 // bound means NO FAT VOLUME IS PRESENT AT ALL — true of QEMU virt's aarch64 default `usb.img`
@@ -3022,7 +3022,7 @@ pub fn stage_resolved() -> bool {
 /// installer to run: the stage resolves to Desktop, said once.
 pub fn desktop_allowed() -> bool {
     if !stage_resolved() {
-        if stage_wait_pending() || acct_present_unread() || acct_known() { // READSIDEFIX (SR10249): a store READ (acct_known) is never "no store" either — its stage comes from stage-resolve, however late (measured: run-login-l3, the wall fell at 46 s under load and a fresh store skipped its first-user form). BUSYACCOUNTS (SR10241): a store that is THERE but not read yet is never "no store" — the fallback below is for a machine where no store volume answers. // HOLDSTAGE (B1093): the bound waits while the KEYBOOT hold is open (the store is behind the key) and re-arms from its release; no hold, no release: `ms < STAGE_WAIT_MS` as before (body at the tail)
+        if stage_wait_pending() || acct_present_unread() || acct_known() || !no_store_allowed() { // READSIDEFIX (SR10249, D1): the ONE gate (wholefile_core::presence::may_publish_no_store) // READSIDEFIX (SR10249): a store READ (acct_known) is never "no store" either — its stage comes from stage-resolve, however late (measured: run-login-l3, the wall fell at 46 s under load and a fresh store skipped its first-user form). BUSYACCOUNTS (SR10241): a store that is THERE but not read yet is never "no store" — the fallback below is for a machine where no store volume answers. // HOLDSTAGE (B1093): the bound waits while the KEYBOOT hold is open (the store is behind the key) and re-arms from its release; no hold, no release: `ms < STAGE_WAIT_MS` as before (body at the tail)
             return false;
         }
         stage_publish(BootStage::Desktop, "no-store");
