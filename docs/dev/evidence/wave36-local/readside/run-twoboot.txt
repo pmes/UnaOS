@@ -1,0 +1,41 @@
+READSIDEFIX (SR10249) the two-boot leg on the image line (unafs + ahci + ahciroot + login + wc ...), code 030a60458 / docs 0d2390a94, clean tree
+command: UNAOS_TWOBOOT_CAP1=240 UNAOS_TWOBOOT_CAP2=240 UNAOS_TWOBOOT_CAP3=300 UNAOS_TWOBOOT_CAP4=300 CARGO_BUILD_JOBS=6 ./arroyo twoboot --card
+tree: HEAD 0d2390a94946e8d170389b31db3a3a01a8220866; git status --short lines: 0
+load and other QEMU at start, then the end:
+  Wed Dec  2 18:26:34 UTC 2026
+   11:26:34 up 1 day, 16:50,  1 user,  load average: 3.56, 5.00, 6.29
+  Wed Dec  2 18:37:13 UTC 2026
+   11:37:13 up 1 day, 17:01,  1 user,  load average: 4.21, 3.38, 4.77
+verb lines:
+TWOBOOT: boot 1 — build + boot on a fresh volume, cap 240s (output: target/twoboot-1.out; typist: target/twoboot-typist.log, QMP :4470)
+TWOBOOT: boot 1 arroyo rc=1 typist rc=0 qemu_wall=240.0 verb_wall=240.8 kernel.elf=a30f4d7a7eab1c6b ⚡ kernel features: witness,selfhost,wcg-paygo,wcdvalve,logts,ehcihid,kbdwit,smc,sdw,sdhcblk,bt,btc,a2dp,tickless,login,installdemo,smolnet,wifi,wifi2,wifi3,wifi
+TWOBOOT: store_on_volume=card (USERS.DAT's directory entry on target/sdcard.img / builder/usb-boot.img after boot 1)
+TWOBOOT: boot 2 — the same image on the same volume (target/twoboot-vol.img), cap 240s (output: target/twoboot-2.out)
+TWOBOOT: boot 2 arroyo rc=1 qemu_wall=240.0 verb_wall=240.7 kernel.elf=a30f4d7a7eab1c6b image_unchanged=1
+TWOBOOT: card — esp_x86_unafs_card over boot 1's ESP (output: target/twoboot-card.out)
+TWOBOOT: boot1=desktop-built boot2=console boot3=not-run(card-build-failed) boot4=not-run(no-card) wall_s=480 -> FAIL
+rc=1
+
+boot 1, awk index() lines from target/twoboot-1.out:
+[18:29:09Z] [vfs] root = boot volume serial=0xfabe1afd source=ahci5 match=/kernel.elf sha=0d2390a9 unafs=absent matches=1 home=- files=1 aliased=- window_off=0x3a558e70 window_len=4096 file_off=0x2eee70 candidates=114 disks=global=absent usb=absent sdhc=presen
+[18:29:09Z] [vfs] root = boot volume serial=0xfabe1afd source=ahci5 match=/kernel.elf sha=0d2390a9 unafs=absent matches=1 home=- files=1 aliased=- window_off=0x3a558e70 window_len=4096 file_off=0x2eee70 candidates=114 disks=global=absent usb=absent sdhc=presen
+[18:29:09Z] [users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+[18:29:10Z] [vfs] root-pass BOUND source=ahci5 match=/kernel.elf at=2723ms source_seen_at=2723ms wait_ms=0ms pass=1 held=witness-fixture :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+[18:29:12Z] :: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+[18:29:12Z] [login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+[18:29:12Z] [users] stage-resolve sub=create-user-form at_ms=4263
+[18:29:12Z] [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=0
+[18:29:12Z] [login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+[18:29:20Z] [login] installer: create-user user=una id=11566842 home_created=true
+[18:29:21Z] [boot] services up first=usbnet at=13074ms held_starters=7 (R86: nothing but the setter / the login dialog ran before this)
+[18:29:21Z] [desktop] built at=login ok bar_ms=79 battery=absent dock=painted pins=8 held_ms=3 batt_ms=7 gap_max_ms=7 heap_kb=47559 high_kb=47587 furniture_kb=369 high_delta_pct=0
+
+boot 2, awk index() lines from target/twoboot-2.out:
+[18:33:16Z] [vfs] root = boot volume serial=0xfabe1afd source=ahci5 match=/kernel.elf sha=0d2390a9 unafs=absent matches=1 home=- files=1 aliased=- window_off=0x3a558e70 window_len=4096 file_off=0x2eee70 candidates=114 disks=global=absent usb=absent sdhc=presen
+[18:33:16Z] [vfs] root = boot volume serial=0xfabe1afd source=ahci5 match=/kernel.elf sha=0d2390a9 unafs=absent matches=1 home=- files=1 aliased=- window_off=0x3a558e70 window_len=4096 file_off=0x2eee70 candidates=114 disks=global=absent usb=absent sdhc=presen
+[18:33:16Z] [users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+[18:33:17Z] [vfs] root-pass BOUND source=ahci5 match=/kernel.elf at=2473ms source_seen_at=2473ms wait_ms=0ms pass=1 held=witness-fixture :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+[18:33:18Z] :: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+[18:33:19Z] [login] screen open window=1 box=440x334 at (420,155) modal=true power_row=1
+
+Reading: boot 1 on a fresh volume (a unafs + ahciroot image: the root is the AHCIBOOT FAT on ahci5, unafs=absent, so the seat SETTLES through root_settle on the one absence test) reaches the first-user form (FIRSTBOOT stage=installer users=0, '[login] installer: first-user form open'), the typist creates una, '[boot] services up', '[desktop] built'; boot 2 of the same image on the same volume (image_unchanged=1) reaches the login screen (stage=login-screen users=1): a machine with accounts never sees the form. Each boot's arroyo rc=1 is the lane's inherited fault-scan fixtures; the leg judges by its spec. Boots 3-4 (the NATIVE card: first-user form on /system/USERS.DAT, keyed, then unlock and login) did NOT run: the card builder refused, 'TRUST: system/trust/roots.pem absent and the line arms NETRING3/LUMEN — run tools/trust-bundle — no card image' (an environment prerequisite of this worktree; tools/trust-bundle not run from this job). So the native-root seat shapes are shown by host tests only. An earlier attempt (twoboot-void) gave NO VERDICT because the tree changed under boot 1 (a docs edit moved kernel.elf's embedded source): void, not quoted.
