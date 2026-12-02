@@ -200,3 +200,9 @@ the file restored, `cmp` against the saved original equal)
 
 ## The LEDGER row's gate
 - `unaos/scripts/ledger-check.sh` reads SR10246: with its status set to a bogus word for one run it printed `docs/dev/LEDGER.md:2114: SR10246 status `bogusword — probe` does not begin with one of open · fixed-unflown · flown · landed · dropped`; restored, no finding names SR10243, SR10245 or SR10246 (the only line naming one is GATE-BRANCH's census of this executor branch's tip, `exec-unafsreplace d5c16dc43 ... UNREGISTERED`, inherited: an executor branch closes only by a fold line).
+
+## `./arroyo check` (`contract2-arroyo-check.txt`)
+- `cd unaos && CARGO_BUILD_JOBS=4 ./arroyo check`, whole, to its end, at da5af9567 with a clean tree: rc=1.
+- 98 of 98 kernel cfg legs rc=0; GATE-BRACES balanced (516 files); userspace x86_64 (15 crates) and aarch64 (11) OK; host suites green (root workspace 20 crates, kernel workspace net and rast); gates 23 of 25 green.
+- Every red is one the brief names as inherited: GATE-FAMILY (+current +release +sample), GATE-ROOTS (crates/user-linux-rust), gates `status` and `deps`.
+- No kernel file needed an edit: the crate signatures the kernel calls (`commit`, `stage`, `flip`, `commit_stats`, the reads) are unchanged.
