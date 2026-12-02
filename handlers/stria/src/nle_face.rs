@@ -391,181 +391,12 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
 // THE GESTURES (NLE2B, LEDGER SR208)
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The keys the face takes (key -> action). A ONE-character key is read only from `BrowserText`, a named key only
-/// from `BrowserKey`: GTK sends both for a printable key (`BrowserKey("j")` + `BrowserText("j")`), AppKit only the
-/// text (its Delete / Home / End arrive as the private-use U+F728 / U+F729 / U+F72B). An action that is a [`VERBS`]
-/// word goes through [`Face::verb`].
-pub const KEYS: &[(&str, &str)] = &[
-    ("j", "shuttle-"),
-    ("k", "stop"),
-    ("l", "shuttle+"),
-    ("i", "mark-in"),
-    ("o", "mark-out"),
-    (" ", "play"),
-    ("+", "zoom+"),
-    ("=", "zoom+"),
-    ("-", "zoom-"),
-    ("Z", "redo"),
-    ("\u{f728}", "delete"),
-    ("\u{f729}", "home"),
-    ("\u{f72b}", "end"),
-    ("Escape", "cancel"),
-    ("Delete", "delete"),
-    ("KP_Delete", "delete"),
-    ("BackSpace", "delete"),
-    ("Home", "home"),
-    ("End", "end"),
-    ("Ctrl+z", "undo"),
-    ("Meta+z", "undo"),
-    ("Ctrl+Shift+Z", "redo"),
-    ("Meta+Shift+Z", "redo"),
-    ("Ctrl+s", "save"),
-    ("Meta+s", "save"),
-    ("Left", "nudge-"),
-    ("Right", "nudge+"),
-    ("\u{f702}", "nudge-"),
-    ("\u{f703}", "nudge+"),
-    ("Shift+Left", "nudge-10"), // STRIANUDGE (SR855): Shift with the arrows nudges the selection SLIP_STEP frames
-    ("Shift+Right", "nudge+10"),
-    ("[", "["),
-    ("]", "]"),
-    ("I", "mark in"), // NLE5DRANGEKEYS (SR735): Shift+i / Shift+o / Shift+x (text) bind the editor's export-mark words
-    ("O", "mark out"),
-    ("X", "mark clear"),
-    (",", "slip-"), // NLE3ESLIPFACE (SR737): , / . slip and < / > (Shift+, / Shift+.) slide the selected clip one frame (text keys, like [ / ])
-    (".", "slip+"),
-    ("<", "slide-"),
-    (">", "slide+"),
-    ("Ctrl+comma", "slip-10"), // NLE3ESLIPSTEP (SR752): Ctrl / Cmd with , . < > step SLIP_STEP frames (GTK's names: the shifted keyval keeps its Shift+)
-    ("Meta+comma", "slip-10"),
-    ("Ctrl+period", "slip+10"),
-    ("Meta+period", "slip+10"),
-    ("Ctrl+Shift+less", "slide-10"),
-    ("Shift+Meta+less", "slide-10"), // STRIAROLLNEXT (SR999): GTK names the chord Ctrl+ Alt+ Shift+ Meta+ in that order
-    ("Ctrl+Shift+greater", "slide+10"),
-    ("Shift+Meta+greater", "slide+10"), // STRIAROLLNEXT (SR999): GTK's order
-    ("m", "mark"), // STRIAMARKERS (SR835): drop a marker at the playhead (text key, the default name)
-    ("(", "roll-"), (")", "roll+"), ("Ctrl+Shift+parenleft", "roll-10"), ("Shift+Meta+parenleft", "roll-10"), ("Ctrl+Shift+parenright", "roll+10"), ("Shift+Meta+parenright", "roll+10"), // STRIAROLLKEYS (SR893): ( / ) roll the cut at the selected clip's out edge one frame; Ctrl / Cmd + Shift + ( / ) SLIP_STEP frames; STRIAROLLMORE (SR954): GTK names the chord Ctrl+ Alt+ Shift+ Meta+ in that order
-    ("t", "tc"), // STRIATCSET (SR908): `t` (text) cycles the playhead readout through the `tc` word (file tail)
-    ("\\", "zoom-fit"), ("|", "zoom-sel"), // STRIAZOOMFITKEYS (SR907): `\` / `|` (Shift+\, text) fit the timeline / the selection (Shift+Z is redo)
-    ("Ctrl+c", "copy"), ("Meta+c", "copy"), ("Ctrl+x", "cut"), ("Meta+x", "cut"), ("Ctrl+v", "paste"), ("Meta+v", "paste"), ("Ctrl+Shift+V", "paste-insert"), ("Meta+Shift+V", "paste-insert"), // STRIAPASTEKEYS (SR921): the clipboard words as chords (GTK / AppKit send Ctrl / Cmd+c as BrowserCopy and Ctrl / Cmd+v as BrowserPaste: Face::on routes them here, file tail)
-    ("Alt+Up", "track-up"), ("Alt+Down", "track-down"), // STRIATRACKORDERKEYS (SR922): Alt with Up / Down (GTK's names) move the selected clip's track within its kind
-    ("Up", "cut-"), // STRIAMARKERJUMPKEYS (SR923): Up / Down jump to the previous / next clip edge, ; / ' to the previous / next marker (text keys)
-    ("Down", "cut+"),
-    ("\u{f700}", "cut-"),
-    ("\u{f701}", "cut+"),
-    (";", "marker-"),
-    ("'", "marker+"),
-    ("w", "insert"), // STRIAINSERTMARKSKEYS (SR924): w / d insert / overwrite at the playhead, W / D (Shift, text) into the in / out marks
-    ("d", "overwrite"),
-    ("W", "insert-marked"),
-    ("D", "overwrite-marked"),
-    ("c", "xfade"), // STRIAXFADECURVEBUTTON (SR925): c / C (Shift+c, text) put / take the crossfade and swap its curve (x is the kernel's delete, X the mark clear)
-    ("C", "xfade-curve"),
-    ("v", "gain-"), ("V", "gain+"), (":", "track-gain-"), ("\"", "track-gain+"), ("Q", "mute"), ("S", "solo"), // STRIATRACKGAINKEYS (SR926): text keys for the audio words (Face::verb: the buttons' commit and message line; the natural - / = / m / s are taken)
-    ("h", "history"), ("Ctrl+i", "info"), // STRIASOURCEINFOKEY (SR942): Ctrl / Cmd+I (the platform's Get Info chord) stands the selected clip's reel line (`i` / `I` are the marks)
-    ("Meta+i", "info"),
-    ("n", "snap"), // STRIASNAPMORE (SR952): n flips the drag snap default through the snap word (text key)
-    ("1", "bright-"), ("2", "bright+"), ("3", "contrast-"), ("4", "contrast+"), ("5", "sat-"), ("6", "sat+"), // STRIAGRADEMORE (SR957): the digits step the selected clip's grade (SR899's VERBS words, text keys)
-    ("8", "opacity-"), ("9", "opacity+"), ("Ctrl+e", "clip-off"), ("Meta+e", "clip-off"), ("Ctrl+Alt+f", "select-fwd"), ("Ctrl+Alt+b", "select-back"), ("Ctrl+Alt+t", "select-track"), ("Ctrl+Alt+n", "select-invert"), ("Ctrl+Alt+u", "select-under"), ("Ctrl+Alt+s", "select-same"), // SR10230: clip-off is Ctrl / Cmd+e (`e` for enable; SR10223's Ctrl+Shift+E is the IBus / GTK emoji chord on some Linux setups); seat ruling (SR10223): SR932 (earlier) keeps `E` for export-skip; SR9219's clip-off moved off `E` (the kernel Player's `E` byte still names clip-off: owed NLE-CLIP-OFF-KEY-KERNEL-MOVE). STRIACLIPOFFMORE (SR9219): the chord switches the selection off / on through the VERBS word; STRIAOPACITYMORE (SR958): 8 / 9 (text keys) step the selection's opacity through the VERBS words; STRIATRACKLABEL (SR9248): Ctrl+Alt chords (GTK's spelling, BrowserKey) fire the six select words through the VERBS road
-    ("Alt+Left", "pan-"), ("Alt+0", "pan"), ("Alt+Right", "pan+"), // STRIAPANMORE (SR959): Alt with Left / 0 / Right step / centre the selected clips' pan (SR897's face words; GTK names, AppKit owed)
-    ("Ctrl+Shift+M", "meters-reset"), ("Meta+Shift+M", "meters-reset"), ("!", "meters-reset"), // STRIAKMETERRESET (SR9101): `!` (text) is the word too, the kernel Player's byte. STRIAMETERSMORE (SR962): Ctrl / Cmd + Shift + M is the meters-reset word (GTK keeps the shifted keyval's Shift+)
-    ("r", "roll-tool"), // STRIAROLLMORE (SR954): r (text) turns the roll tool on / off (file tail)
-    ("Alt+m", "unmark all"), // STRIAMARKERSMORE (SR966): every marker removed (one commit)
-    ("Alt+l", "crop-l+"), // STRIACROPMORE (SR960): Alt+side crops a side in, Alt+Shift+SIDE out (SR900's step words; GTK names, no Meta twin)
-    ("Alt+Shift+L", "crop-l-"),
-    ("Alt+t", "crop-t+"),
-    ("Alt+Shift+T", "crop-t-"),
-    ("Alt+r", "crop-r+"),
-    ("Alt+Shift+R", "crop-r-"),
-    ("Alt+b", "crop-b+"),
-    ("Alt+Shift+B", "crop-b-"),
-    ("y", "link-av"), ("Y", "unlink"), ("Ctrl+l", "link"), ("Meta+l", "link"), ("Ctrl+Shift+L", "unlink-all"), ("Shift+Meta+L", "unlink-all"), // STRIALINKAUTOTHREE (SR9039): the four link words' keys (text y / Y, the Player's letters; GTK orders a chord Ctrl, Alt, Shift, Meta)
-    ("A", "ripple-all"), // STRIARIPPLETHREE (SR9034): A (Shift+a, text) turns the ripple-all tool on / off (file tail)
-    ("p", "pip key"), ("P", "pip unkey"), // STRIAKXFORMKEYS (LEDGER SR9073): p / P (text) set / remove the placement point at the playhead, the kernel Player's EDIT_KEYS p / P too
-    ("Alt+s", "source"), // STRIASOURCEPLAY (SR9080): the source monitor's words as Alt chords (GTK's spelling)
-    ("Alt+u", "unload"),
-    ("Alt+Shift+Left", "src-prev"), // seat ruling: SR959 (earlier) keeps Alt+Left/Right for pan; SR9080's source step moves to Alt+Shift
-    ("Alt+Shift+Right", "src-next"),
-    ("Alt+i", "src-in"),
-    ("Alt+o", "src-out"), ("Alt+f", "match"), ("Alt+Shift+F", "match-back"), // STRIAMATCHKEYS (SR9235): match / match-back as Alt chords (file tail)
-    ("_", "dur-"), ("*", "dur+"), // STRIAKDUR (SR9089): _ / * (text) the kernel Player's bytes for the transition step
-    ("Alt+e", "env"), ("Alt+Shift+E", "env-del"), ("Alt+Shift+Down", "env-"), ("Alt+Shift+Up", "env+"), // seat ruling: SR922 (earlier) keeps Alt+Up/Down for track order; SR9082's env steps move to Alt+Shift. STRIAGAINENVDRAG (SR9082): chords for the env words (GTK order Ctrl, Alt, Shift, Meta; Face::verb: the note)
-    ("Ctrl+g", "enter goto"), // STRIAGOTOMORE (SR9097): Ctrl / Cmd+g opens the entry line holding `goto `, Ctrl / Cmd+Return opens it empty (file tail)
-    ("Meta+g", "enter goto"),
-    ("Ctrl+Return", "enter"),
-    ("Meta+Return", "enter"),
-    ("a", "reverse"), // STRIAKREVERSE (SR9095): `a` (text) is the word `reverse` (VERBS), the kernel Player's `a` too (vplay.rs EDIT_KEYS)
-    ("Alt+k", "opacity-key"), ("Alt+Shift+K", "opacity-unkey"), // STRIAOPACITYDRAGPT (SR9113): chords for the opacity point words (GTK order Ctrl, Alt, Shift, Meta; Face::verb: SR9048's note)
-    ("Alt+comma", "point prev"), ("Alt+period", "point next"), // STRIAPANSEEKPT (SR9131): Alt with , / . seek the playhead to the selected clip's previous / next point (timeline_core editor.rs tail; GTK names, AppKit owed)
-    ("@", "seqrate"), // STRIAKSEQRATEFACE (SR9151): `@` (text) steps the selected clip's sequence rate, the kernel Player's `@` too
-    ("K", "point prev"), ("L", "point next"), // STRIAKPOINTNAV (SR9165): K / L (Shift+k / Shift+l, text) the same point words, the kernel Player's K / L bytes too (one character, one word)
-    ("Alt+Shift+A", "target"), // seat ruling (SR10223): SR9034 (earlier) keeps `A` for ripple-all; SR9182's target step moves to Alt+Shift+A (Ctrl with a / A is quartzite's select-all). STRIAKTARGET (SR9182): steps the insert target track (the kernel Player's `A` byte still names target: owed NLE-TARGET-KEY-KERNEL)
-    ("$", "pan-"), ("%", "pan+"), ("^", "pan-key"), ("&", "pan-unkey"), // STRIAKPANKEYS (LEDGER SR9189): one character, one word on both faces (the kernel Player's EDIT_KEYS carries the same four)
-    ("Ctrl+k", "track-lock"), ("Meta+k", "track-lock"), // SR10230: the lock is Ctrl / Cmd+k (loc-k): SR10223's Ctrl+Alt+l is the screen lock on KDE, Xfce and older GNOME, and every other free L chord is taken (Ctrl+l link, Ctrl+Shift+L unlink-all, Alt+l / Alt+Shift+L crop, Ctrl+Alt+Shift+L marker-selection); `F` stays the text key on both faces. Seat ruling (SR10223): SR9039 (earlier) keeps Ctrl / Cmd+Shift+L for unlink-all. STRIATRACKLOCKALL (SR9226): the chord toggles the selected clip's track lock (the VERBS word)
-    ("Ctrl+Shift+K", "split-all"), ("Meta+Shift+K", "split-all"), // STRIARAZORKEYS (SR9223): Ctrl / Cmd+Shift+K cuts every track at the playhead (THE `split-all` VERBS word)
-    ("N", "label"), // STRIACLIPLABELMORE (SR9227): N (Shift+n, text) steps the selection's colour label through the VERBS word
-    ("Alt+q", "top"), ("Alt+w", "tail"), ("Alt+Shift+Q", "top-ripple"), ("Alt+Shift+W", "tail-ripple"), ("Alt+y", "extend-in"), ("Alt+Shift+Y", "extend-out"), // STRIATOPTAILKEYS (SR9232): Alt chords (named keys) fire the trim-to-playhead words and the extend words through Face::verb (file tail)
-    ("Ctrl+d", "dup"), ("Meta+d", "dup"), ("Ctrl+Shift+D", "dup-ripple"), ("Meta+Shift+D", "dup-ripple"), // STRIACLIPDUPMORE (SR9230): the dup words as chords (VERBS words: Face::key's one road to Face::verb)
-    ("F3", "find-next"), ("Shift+F3", "find-prev"), ("Ctrl+f", "find-next"), ("Meta+f", "find-next"), ("Ctrl+Shift+F", "find-prev"), ("Meta+Shift+F", "find-prev"), // STRIAFINDKEYS (SR9242): F3 / Ctrl+F / Cmd+F step to the next clip of the last find-clip, with Shift the previous (THE `find-next` / `find-prev` VERBS words)
-    ("F", "track-lock"), // STRIATRACKLOCKKERNEL (SR9241): F (text) toggles the selected clip's track lock, the kernel Player's EDIT_KEYS byte
-    ("#", "split-all"), ("Alt+Shift+M", "split-marks"), ("`", "split-marks"), // seat ruling (SR10223): SR962 (earlier) keeps Ctrl / Cmd+Shift+M for meters-reset; SR9244's chord moves to Alt+Shift+M (Ctrl+Alt+Shift+M is SR9397's mark-markers). STRIARAZORKERNEL (SR9244): `#` / `` ` `` (text) mirror the kernel Player's EDIT_KEYS bytes; Alt+Shift+M cuts at the export marks
-    ("Ctrl+Alt+Left", "swap-prev"), ("Ctrl+Alt+Right", "swap-next"), // STRIACLIPSWAPKEYS (SR9246): GTK's Ctrl+Alt arrow chords fire the swap words through the VERBS road (AppKit drops Option on arrows: owed NLE-CLIP-SWAP-KEYS-MAC)
-    ("Ctrl+Alt+i", "stats"), // STRIASTATSMORE (SR9252): Ctrl+Alt+i (GTK's BrowserKey spelling) words the document's facts on the note through the `stats` verb
-    ("J", "dup"), // STRIACLIPDUPKERNEL (SR9250): J (text) fires dup, the kernel Player's EDIT_KEYS byte
-    ("Ctrl+Shift+B", "fade-both"), ("Meta+Shift+B", "fade-both"), // STRIAFADESLINE (SR9254): bare `fade-both` clears both fades of the selection (file tail)
-    ("Ctrl+Alt+y", "extend-in-ripple"), ("Ctrl+Alt+Shift+Y", "extend-out-ripple"), // STRIAEXTENDKEYS (SR9270): Ctrl+Alt chords (named keys, GTK spelling) fire the ripple extend words through Face::verb (file tail)
-    ("Ctrl+Alt+r", "reverse-order"), // STRIAREVERSEKEYS (SR9274): Ctrl+Alt+r (GTK's name) reverses the selected run through the VERBS word
-    ("Ctrl+Alt+m", "select-marks"), // STRIASELECTMARKSMORE (SR9276): Ctrl+Alt+m (GTK's spelling) fires the bare select-marks word
-    ("Alt+p", "loop"), // STRIAPLAYLOOPMORE (SR9266): Alt+p toggles the play loop through the VERBS word (file tail)
-    ("Ctrl+Shift+S", "snapshot"), ("Meta+Shift+S", "snapshot"), ("Ctrl+Shift+R", "snapshot-restore"), ("Meta+Shift+R", "snapshot-restore"), // STRIASNAPSHOTPICK (SR9273): keep under the next snap-N / put back the newest (VERBS words)
-    ("Ctrl+t", "trim-marks"), ("Meta+t", "trim-marks"), ("Ctrl+Shift+T", "crop-marks"), ("Meta+Shift+T", "crop-marks"), // STRIACROPMARKS (SR9275): Ctrl / Cmd+t trims to the export marks, with Shift crops to them (GTK's names: the shifted keyval is upper-case)
-    ("Alt+semicolon", "lift-marks"), // STRIAEXTRACTKEYS (SR9280): Alt+; / Alt+' (GTK's keysym names, named keys only) fire the range words through the VERBS road
-    ("Alt+apostrophe", "extract-marks"),
-    ("Alt+c", "replace"), // STRIAREPLACEKEYS (SR9285): Alt+c fires THE `replace` verb (the selected clip shows the loaded source)
-    ("Alt+h", "heal"), // STRIACLIPHEALMORE (SR9281): Alt+h (GTK BrowserKey, no text) heals through the VERBS word
-    ("Alt+a", "play-around"), // STRIAPLAYAROUNDMORE (SR9294): Alt+A (GTK's name; no text with Alt) plays around the playhead
-    ("Ctrl+Alt+Shift+Left", "swap-prev sync"), ("Ctrl+Alt+Shift+Right", "swap-next sync"), // STRIASWAPSYNCKEYS (SR9297): GTK's Ctrl+Alt+Shift arrow chords fire the sync swap words through `Face::verb` (`swap_sync_key`, file tail)
-    ("Alt+g", "gap-next"), ("Alt+Shift+G", "gap-prev"), ("Ctrl+Alt+g", "gap-close"), // STRIAGAPWORDSKEYS (SR9307): GTK chords for the gap words (file tail)
-    ("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0"), // STRIATRACKHEIGHTMORE (SR9308): the row height chords send SR9290's view words through `Face::verb`
-    ("Alt+Page_Down", "transition-next"), ("Alt+Page_Up", "transition-prev"), // STRIATRANSITIONSTEPMORE (SR9310): GTK's Alt+Page chords step the transition selection through the VERBS words
-    ("Alt+Home", "transition-first"), ("Alt+End", "transition-last"), // STRIATRANSITIONEDGEKEYS (SR9335): GTK's Alt+Home / Alt+End select the first / last transition through the VERBS words
-    ("Ctrl+Alt+k", "markers"), // STRIAMARKERSNOTEKEY (SR9364): Ctrl+Alt+k notes the markers (GTK order Ctrl, Alt, Shift, Meta; a VERBS word: Face::verb)
-    ("Ctrl+Alt+Page_Up", "clips-up"), ("Ctrl+Alt+Page_Down", "clips-down"), // STRIACLIPSUPDOWNKEYS (SR9362): GTK's Ctrl+Alt+Page chords move the selection one track of its kind through the VERBS words
-    ("Ctrl+Alt+p", "play-marks"), ("Ctrl+Alt+Shift+P", "loop-marks"), // STRIAPLAYMARKSKEYS (SR9366): GTK chords for the parent words (VERBS: the one verb road); AppKit owed
-    ("Ctrl+Alt+j", "marker-left"), // STRIAMARKERSTEPKEYS (SR9370): Ctrl+Alt+j / Ctrl+Alt+Shift+J move the playhead's marker one tick earlier / later (GTK's names: the shifted keyval keeps its Shift+)
-    ("Ctrl+Alt+Shift+J", "marker-right"),
-    ("Ctrl+Alt+comma", "align-start"), ("Ctrl+Alt+period", "align-end"), ("Ctrl+Alt+h", "align-here"), ("Ctrl+Alt+Shift+H", "align-end-here"), // STRIAALIGNKEYS (SR9365): GTK chords send the four align VERBS words (Ctrl+Alt+a is GTK's select-all, so comma / period)
-    ("Ctrl+Alt+Shift+U", "used"), ("Ctrl+Alt+Shift+N", "unused"), ("Ctrl+Alt+Shift+X", "purge-unused"), // STRIASOURCEUSEDKEYS (SR9373): GTK's Ctrl+Alt+Shift chords fire the parent chain's source words through Face::verb
-    ("Ctrl+Alt+bracketleft", "in-"), ("Ctrl+Alt+bracketright", "in+"), ("Ctrl+Alt+semicolon", "out-"), ("Ctrl+Alt+apostrophe", "out+"), ("Ctrl+Alt+o", "marks-here"), ("Ctrl+Alt+w", "marks-all"), // STRIAMARKSKEYS (SR9367): GTK's Ctrl+Alt chords fire the export-mark words through the VERBS road (AppKit Meta twins owed: NLE-MARKS-KEYS-MAC)
-    ("Ctrl+Alt+e", "goto-edit"), ("Ctrl+Alt+Shift+E", "goto-redo"), ("Ctrl+Alt+Shift+G", "goto-saved"), // STRIAGOTOKEYS (SR9363): GTK Ctrl+Alt chords (BrowserKey spelling) send the parent chain's goto words through Face::verb
-    ("Ctrl+Alt+slash", "clip-center"), // STRIACLIPCENTERKEY (SR9368): GTK's Ctrl+Alt+/ (BrowserKey, keysym `slash`) sends the VERBS word clip-center
-    ("Ctrl+Alt+Shift+S", "mark-selection"), ("Ctrl+Alt+Shift+K", "mark-clip"), ("Ctrl+Alt+Shift+T", "mark-track"), // STRIAMARKSPANKEYS (SR9371): GTK's Ctrl+Alt+Shift chords send the mark span VERBS words (Ctrl+C is the surface's copy: K for the clip)
-    ("Ctrl+Alt+q", "select-linked"), ("Ctrl+Alt+Shift+Q", "alone"), // STRIALINKSELECTKEY (SR9372): GTK's Ctrl+Alt chords fire the link chain's selection words through the VERBS road (no Meta twin: owed NLE-SELECT-LINKED-KEY-MAC)
-    ("Ctrl+Alt+z", "undo-all"), ("Ctrl+Alt+Shift+Z", "redo-all"), ("Ctrl+Alt+x", "undo-saved"), // STRIAUNDOKEYS (SR9369): the GTK chords send the parent chain's whole-stack and back-to-the-save VERBS words
-    ("Ctrl+Alt+Home", "marker-first"), ("Ctrl+Alt+End", "marker-last"), // STRIAMARKEREDGEKEYS (SR9377): GTK's Ctrl+Alt+Home / Ctrl+Alt+End seek the first / last marker through the VERBS words (SR9354)
-    ("Ctrl+Alt+Shift+R", "play-around"), // STRIAPLAYAROUNDKEY (SR9383): GTK chord for the parent word (VERBS: the one verb road); AppKit owed
-    ("Ctrl+Alt+Shift+D", "copy-here"), // STRIACOPYHEREKEYS (SR9374): GTK's Ctrl+Alt+Shift+D fires the copy-here word through the VERBS road (the argument forms keep no key: owed)
-    ("Ctrl+Alt+1", "attrs-copy"), ("Ctrl+Alt+2", "attrs-paste"), // STRIAATTRSCLIPKEYS (SR9384): GTK chords send the attrs clipboard VERBS words (Ctrl with c / v is GTK's copy / paste, so digits)
-    ("Ctrl+Alt+Shift+W", "changed"), // STRIACHANGEDKEY (SR9378): the GTK chord (BrowserKey spelling) sends the parent word changed through Face::verb
-    ("Ctrl+Alt+3", "paste-insert"), ("Shift+Insert", "paste"), // STRIAPASTEKEYSGTK (SR9389): GTK swallows every Ctrl / Meta chord on v as BrowserPaste (Shift dropped, none for an empty OS clipboard); these BrowserKey chords reach paste-insert and the editor's paste
-    ("Ctrl+Alt+Shift+M", "mark-markers"), // STRIAMARKMARKERSKEY (SR9397): Ctrl+Alt+Shift+M marks the span between markers (GTK order Ctrl, Alt, Shift, Meta; Shift's keysym is M; a VERBS word: Face::verb)
-    ("Alt+Shift+Page_Up", "rows-up"), ("Alt+Shift+Page_Down", "rows-down"), // STRIAROWSKEYS (SR9399): GTK's Alt+Shift+Page chords step the first shown track row through the VERBS words
-    ("Ctrl+Alt+7", "gap-close-all"), ("Ctrl+Alt+8", "gap-close-tracks"), ("Ctrl+Alt+9", "gap-close-sync"), // STRIAGAPCLOSEKEYS (SR9391): GTK chords for the gap close words (file tail)
-    ("Ctrl+Alt+Shift+F", "fill-gap"), ("Ctrl+Alt+Shift+B", "fill-gap-before"), // STRIAFILLGAPKEYS (SR9398): GTK chords for the fill words (Ctrl+a/c/v are swallowed by quartzite)
-    ("Ctrl+Alt+Shift+O", "butt"), // STRIABUTTKEY (SR9409): the GTK chord sends the parent's VERBS word `butt`
-    ("Ctrl+Alt+6", "track-dup"), // STRIATRACKDUPKEY (SR9408): GTK's Ctrl+Alt+6 (BrowserKey spelling) sends the parent word track-dup through Face::verb (Ctrl with a / c / v is GTK's, so a digit)
-    ("Ctrl+Alt+4", "used-prev"), ("Ctrl+Alt+5", "used-next"), // STRIAUSEDSTEPKEYS (SR9406): GTK's Ctrl+Alt 4 / 5 step to the previous / next clip of the selection's source through Face::verb
-    ("Ctrl+Alt+backslash", "redo-saved"), // STRIAREDOSAVEDKEY (SR9413): the GTK chord sends the parent's forward-to-the-save VERBS word
-    ("Ctrl+Alt+Shift+Home", "goto-in"), ("Ctrl+Alt+Shift+End", "goto-out"), // STRIAMARKSGOTOKEYS (SR9412): GTK's Ctrl+Alt+Shift Home / End seek to an export mark through the VERBS road (AppKit Meta twins owed: NLE-MARKS-GOTO-KEYS-MAC)
-    ("Ctrl+Alt+Shift+question", "clip-center-marks"), // STRIACENTERMARKSKEY (SR9410): GTK's Ctrl+Alt+? (Shift+/, keysym `question`) sends the VERBS word clip-center-marks
-    ("Ctrl+Alt+Shift+I", "marker-clips"), // STRIAMARKCLIPSKEY (SR9417): GTK's Ctrl+Alt+Shift+I sends the parent's VERBS word marker-clips (SR9396; Ctrl with a / c / v is quartzite's: never bound)
-    ("Ctrl+Alt+Shift+L", "marker-selection"), // STRIAMARKERSELKEY (SR9442): GTK's Ctrl+Alt+Shift+L sends the parent's VERBS word marker-selection (SR9418; Ctrl with a / c / v is quartzite's: never bound)
-    ("?", "help"), // NLE5DKEYSHELP (SR744): `?` (Shift+/, text) shows the keys help over the timeline band (file tail)
-    ("E", "export-skip"), // STRIAEXPORTQUEUELIST (SR932): Shift+e (text, both faces) skips the running export through the `export-skip` word; STRIAUNDOJUMP (SR934): `h` lists the undo history
-    ("Shift+Escape", "export-skip"), // STRIAEXPORTQUEUETHREE (SR9042): GTK's Shift+Esc skips the running export (AppKit drops Escape; `E` is its key)
-    ("Alt+bracketleft", "export-up"), ("Alt+bracketright", "export-down"), ("Alt+BackSpace", "export-drop"), ("Alt+Shift+BackSpace", "export-clear"), // STRIAEXPORTCLEAR (SR9166): GTK's Alt+BackSpace drops the newest waiting export, Alt+Shift+BackSpace drops them all; STRIAEXPORTREORDERKEY (SR9142): GTK's Alt+[ / Alt+] fire the bare queue order words (the last waiting entry up / entry 1 down)
-];
+/// The keys the face takes (key -> action): timeline_core's ONE key table's host spellings (ONEKEYS, LEDGER SR1301:
+/// `timeline_core::keys::ROWS`, the rows both faces resolve a press through). A ONE-character key is read only from
+/// `BrowserText`, a named key only from `BrowserKey`: GTK sends both for a printable key (`BrowserKey("j")` +
+/// `BrowserText("j")`), AppKit only the text (its Delete / Home / End arrive as the private-use U+F728 / U+F729 / U+F72B).
+/// An action that is a [`VERBS`] word goes through [`Face::verb`].
+pub const KEYS: &[(&str, &str)] = &timeline_core::keys::HOST_KEYS;
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
 pub const WHEEL_STEP: f64 = 3.0;
 /// The fastest shuttle (frames per clock tick).
@@ -2757,39 +2588,10 @@ const HELP_KEY_GAP: f32 = 12.0;
 /// NLE5DKEYSHELP (SR744): the gap between two columns (px).
 const HELP_COL_GAP: f32 = 16.0;
 
-/// A KEYS name as the help shows it: `" "` is `Space`; an AppKit private-use key (U+F700..=U+F8FF) is not shown.
-fn key_label(k: &str) -> Option<&str> {
-    if k == " " {
-        return Some("Space");
-    }
-    let mut cs = k.chars();
-    match (cs.next(), cs.next()) {
-        (Some(c), None) if ('\u{f700}'..='\u{f8ff}').contains(&c) => None,
-        _ => Some(k),
-    }
-}
+use timeline_core::keys::{help_rows as help_rows_in, key_label}; // ONEKEYS (LEDGER SR1301): the help's label rule and row builder are timeline_core's, moved whole (keys.rs)
 
 /// The help's rows, one per KEYS action in KEYS order: `(its keys joined " / ", its phrase)`.
-pub fn help_rows() -> Vec<(String, &'static str)> { help_rows_in(KEYS) } pub fn help_rows_with(map: &Keymap) -> Vec<(String, &'static str)> { help_rows_in(&map.bindings()) } fn help_rows_in<S: AsRef<str>>(keys: &[(S, &'static str)]) -> Vec<(String, &'static str)> { // STRIAKEYBOARDMAP (SR886): the same rows over a key overlay's effective bindings (`Keymap::bindings`, file tail); STRIAKEYSCONFIG (SR9161): the rows of a key table (KEYS, or a face's own through Face::keys)
-    let mut rows: Vec<(&'static str, String, &'static str)> = Vec::new();
-    for (k, act) in keys.iter().map(|(k, a)| (k.as_ref(), *a)) {
-        let i = match rows.iter().position(|r| r.0 == act) {
-            Some(i) => i,
-            None => {
-                rows.push((act, String::new(), help_phrase(act)));
-                rows.len() - 1
-            }
-        };
-        if let Some(lab) = key_label(k) {
-            let keys = &mut rows[i].1;
-            if !keys.is_empty() {
-                keys.push_str(" / ");
-            }
-            keys.push_str(lab);
-        }
-    }
-    rows.into_iter().map(|(_, k, p)| (k, p)).collect()
-}
+pub fn help_rows() -> Vec<(String, &'static str)> { help_rows_in(KEYS) } pub fn help_rows_with(map: &Keymap) -> Vec<(String, &'static str)> { help_rows_in(&map.bindings()) } // STRIAKEYBOARDMAP (SR886): the same rows over a key overlay's effective bindings (`Keymap::bindings`, file tail); STRIAKEYSCONFIG (SR9161): the rows of a key table (KEYS, or a face's own through Face::keys)
 
 impl Face {
     /// The keys help is shown.
@@ -5428,7 +5230,7 @@ impl Keymap {
     pub fn action(&self, k: &str) -> Option<&'static str> {
         match self.0.iter().find(|(m, _)| m == k) {
             Some(&(_, a)) => a,
-            None => KEYS.iter().find(|(name, _)| *name == k).map(|&(_, a)| a),
+            None => timeline_core::keys::host_verb(k), // ONEKEYS (LEDGER SR1301): the core row whose host spellings hold `k`
         }
     }
     /// The map has no entries (the static table alone).
@@ -7055,7 +6857,7 @@ impl Face {
                 self.help = false;
                 Some(true)
             }
-            SMessage::BrowserText(t) if t.as_str() != "?" && t.chars().count() == 1 && t.chars().all(|c| !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c)) => {
+            SMessage::BrowserText(t) if t.as_str() != "?" && t.chars().count() == 1 && t.chars().all(|c| !c.is_control() && !appkit_private(c)) => {
                 let q = format!("{}{}", self.help_query.as_deref().unwrap_or(""), t);
                 if help_matching_in(self.keys(), &q).is_empty() {
                     self.last_error = Some(format!("help: no key matches \"{q}\""));
@@ -12559,24 +12361,7 @@ struct EntryEd {
     seq_offer: Option<(String, usize, usize, u64)>,
 }
 
-/// AppKit's private-use key characters as the GTK key names the entry reads; `None` for any other char.
-fn appkit_key(c: char) -> Option<&'static str> {
-    Some(match c {
-        '\u{f700}' => "Up",
-        '\u{f701}' => "Down",
-        '\u{f702}' => "Left",
-        '\u{f703}' => "Right",
-        '\u{f728}' => "Delete",
-        '\u{f729}' => "Home",
-        '\u{f72b}' => "End",
-        _ => return None,
-    })
-}
-
-/// True for an AppKit private-use key character (U+F700..=U+F8FF).
-fn appkit_private(c: char) -> bool {
-    ('\u{f700}'..='\u{f8ff}').contains(&c)
-}
+use timeline_core::keys::{appkit_name as appkit_key, appkit_private}; // ONEKEYS (LEDGER SR1301): AppKit's private-use key characters as the GTK names the entry reads, the core map's alias column (keys.rs NAMED)
 
 /// The byte offset of char index `ci` in `s` (`s.len()` past the end).
 fn byte_at(s: &str, ci: usize) -> usize {
