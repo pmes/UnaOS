@@ -206,3 +206,55 @@ the file restored, `cmp` against the saved original equal)
 - 98 of 98 kernel cfg legs rc=0; GATE-BRACES balanced (516 files); userspace x86_64 (15 crates) and aarch64 (11) OK; host suites green (root workspace 20 crates, kernel workspace net and rast); gates 23 of 25 green.
 - Every red is one the brief names as inherited: GATE-FAMILY (+current +release +sample), GATE-ROOTS (crates/user-linux-rust), gates `status` and `deps`.
 - No kernel file needed an edit: the crate signatures the kernel calls (`commit`, `stage`, `flip`, `commit_stats`, the reads) are unchanged.
+
+# UNAFSCONTRACT3 (LEDGER SR10250) — the third S2 review's findings closed, on exec-unafsreplace at ab81964f8
+
+## Why
+- The third independent review (scratch/fold/NOTES.txt "S2 THIRD REVIEW"; scratch/unafsreview3/NOTES.txt, zz_review3.rs x1..x11, collide.py) found the verbs and the in-transaction answers true under the device contract, and seven narrower defects.
+- D1: the instance's pending doubt (`UnaFS::doubt()` / `resolve()`) could belong to a commit that was not the caller's (the v6 -> v7 migration's second commit, a version drop's commit, `snapshot_drop`'s drain); FOR-S3 told the kernel to resolve it and give that answer for the save.
+- D2: `block_digest` was an unkeyed invertible 64-bit mix; a second preimage is one solve of the last word, so a late resolve could answer a false Landed for crafted data.
+- D3: "any other Err = no commit carrying them landed" was false for `snapshot_drop`.
+- D4: the host `FileDevice` broke clause F (Linux marks pages clean after an fsync error); FOR-S3 named only emmc2 and audited no other driver against the contract.
+- D5: four of the reviewer's mutations (N1b, N1c, N2, N6) were green on the suite before x9 / x9b / x10 / x11.
+- D6: the API gate matched one source shape in four files; the public fields `device` and `superblock` were ungated routes to the medium.
+- D7: storage.md :102 named `last_commit`; FOR-S3's discard facts were wrong; its path list covered saves only.
+
+## Design and measure
+- `contract3-design.md` here (the scratch copy is scratch/unafscontract3/design.md).
+- One independent read-only agent measured it against the code and the reviewer's notes, asked to name any sentence still stronger than the code.
+- Round 1 FAIL: a split-path version-drop flip carries the drop's doubt (the design said a drop's doubt is never carried); twelve findings (the autocommit-off rule's op list, the grow/fsck first-commit arm, the RMW slot write and sector atomicity, W's durability wording, the latch across reopen, tools/unafs mounting FileDevice, the digest claim's conditions, a shipped mutable device route, parser gaps, citations, the shell `snap` verbs).
+- Round 2 FAIL: "the old file untouched" after a drop flip is false for a chunked write_data whose earlier chunks landed; five smaller findings.
+- Round 3 `MEASURE: PASS`, "Sentences stronger than the code: none found"; one nit (write_data's drop with no chunk cursor) folded in as R3.7.
+
+## What was built (crate; no record, field, flag or stamp; the kernel lines are the D6 accessors only)
+- D1: `UnaFS::doubt()` and `UnaFS::resolve()` removed; a `Doubt` reaches a caller only inside `Replaced::Unknown` / `CommitFate::Unknown`; `UnaFS::resolve_doubt(&doubt)` settles an answer's doubt through the instance's device; the rule (answer final, resolve only the carried doubt, standing decides only reuse) on `Doubt`, `Landing`, `CommitFate`, `CommitError`, `Standing`, `Replaced` and its variants, `standing`, `commit_answer`, `flip_answer`, `OpAgain`; the gate's FORBIDDEN list names `doubt`, `resolve`, `last_commit`.
+- D2: `block_digest` = SHA-256(block LE || bytes) via `crypto_core::sha2` (already a dependency, no_std, linked by the kernel); `Written` and `Doubt` carry `[u8; 32]`; the staged blocks' digests are computed in `StagedCommit::write_staged` (outside the caller's lock) into a `OnceCell` the flip reads.
+- D3: the Result-op rule rewritten on `CommitStats`, `snapshot_drop`, `grow`, fsck and in unafs-records.md: single-commit ops ("may or may not" for an Err with standing Unknown and a cause that is not MustRemount), the four multi-commit ops read by `commits`; `snapshot_drop`'s answer made exact through the counter (no signature change: the kernel calls it).
+- D4: the contract is W, F, R (E dropped) plus S for crash consistency, on `BlockDevice`, `Doubt`, the module doc and every crash-consistency sentence; `storage::Latch<D>` latches the first write or flush error; `FileDevice` is a `Latch` over the file plus a process registry keyed by (st_dev, st_ino), checked by every call of every value.
+- D5: tests/replace_review3.rs: x1 (raw device reproduces the out-of-contract false Landed; under `Latch` the answer is Unknown and true), x1b (`FileDevice` on /dev/full), x2..x11 adapted, the multi-commit census, snapshot_drop over every fault, x8 in four shapes, the digest bench (`#[ignore]`).
+- D6: fields `device` and `superblock` crate-private; `superblock()`, `device()`, `into_device()`, `read_block_raw()`, `resolve_doubt()`; `test_device_mut()` only under the non-default `test-device` feature (self dev-dependency); tests/contract_api.rs scans every `.rs` under src/ (comments, strings, raw strings, char literals blanked; every impl of the type or an alias, any qualifier; trait impls; free fns naming the type; fields; macro bodies) and carries the planted-shape scanner test.
+- D7: FOR-S3.md rewritten whole (the weakest contract, the per-driver table with the false answers today, whose doubt, every mutating kernel path, the reviewer's nine-item work list in order); storage.md BP-storage-29 CHANGED clause and the section-5 row; unafs-records.md.
+- Kernel (D6 only, line-neutral, `contract3-kernel-lines.txt`): `.superblock.` -> `.superblock().`; `core::mem::take(&mut fs.device)` -> `fs.into_device()` (the `drop(fs)` after it a comment); keyring.rs and fs/unafsgrow.rs resize the image between `into_device` and a remount (keyring.rs sets the key slot after the remount, before the grow); the K8b fixture reads raw blocks through `read_block_raw`; tests.rs reads through `device()`. Host crates edited the same way: tools/unafs, tools/unafs_bench, handlers/geode tests, handlers/vaire.
+
+## The digest's cost (`bench-cost.txt`)
+- Bytes hashed per commit: 4104 per tree block the transaction writes; a 4 MiB replace writes 1031 blocks (`last_commit_blocks=1031`), 4,231,224 bytes.
+- Host, release, MemDevice, median of 21 runs: `replace_data` of 4 MiB 0.851 ms before, 11.854 ms after (+11.0 ms); hashing 1030 blocks alone: old mix 0.656 ms, SHA-256 11.132 ms.
+- On the split path the staged blocks are hashed in `write_staged`, with the caller's lock released; the whole-commit path (aarch64 and every non-`wc` x86 build) hashes inside the commit's hold.
+
+## The enumerations (`contract3-enumeration.txt`; release, `--nocapture`; every run judged against the remount of the medium taken after a cut)
+- `replace_logic` (the 48 cases): write faults, and a write fault then every later read failing, 110,226 runs (Landed 11,248, NotLanded 87,970, Unknown 11,008, every Unknown resolved to the medium's side); read faults 673 (NotLanded 673). The same counts as SR10246: the change moved no answer.
+- `replace_review` (the first review's): 2fault 17,209 runs (Landed 2,324, NotLanded 14,729, Unknown 156); the per-case lines are in the file.
+- `replace_review2`: r12 v6 every fault 440 (Landed 82, NotLanded 322, Unknown 36); r13 full versioned volume 660 (Landed 88, NotLanded 546, Unknown 26); r14 12 runs, each NotLanded with the old file.
+- `replace_cache`, the replace verbs: write-through 1,026 (Landed 215, NotLanded 751, Unknown 60: resolved new 30, old 30); write-back 1,026 (Landed 215, NotLanded 751, Unknown 60: resolved new 0, old 60).
+- `replace_cache`, the Result ops (six ops, both devices, autocommit and the autocommit-off + `commit_answer` arm): 2,244 runs (Ok 264; Err with a doubt or "may or may not" 144; Err not landed 1,836); every staged-arm doubt resolved to the medium through the answer's doubt and through `resolve_doubt`.
+- `replace_review3`: snapshot_drop every write fault x 5 modes x 3 read-back states, v7 and v6: 480 runs (ok 4, err-dropped 208, err-kept 242, err-maybe 26), each by the counter rule; x4 20 runs, 0 wrong; x8 four shapes as the design states; x6 Unknown; the census (reclaim_enqueue 1 commit, snapshot_drop 2, grow 2; on v6 every single-commit op 2).
+- `contract_api`: 100 public items classified (Mutate 38, Read 23, Accessor 20, Config 6, Lifecycle 9, Trait 2, TestOnly 1, Resolve 1); 152 mutate calls on Poisoned and Unknown instances, each `MustRemount` with zero reads and writes; 48 reads each equal to a new mount's, and `MustRemount` on a stopped device; 12 planted scanner shapes found, the pub(crate) / private / field / macro controls hold.
+
+## Mutations (`mutations-contract3-red.txt`)
+- The reviewer's four that were green before their tests: N1b red (x9, x9b), N1c red (x9b), N2 red (x10), N6 red (x11).
+- The reviewer's others: N1 7 red, N3 3, N4 2, N4b 1, N4c 2, N5 1, N8 1; N7 and N9 green, as in the review (its control and its benign case).
+- N7 (the identity not cleared at an unwind) is an equivalent mutant for every answer: the stale entries name blocks the failed transaction wrote, which still hold those bytes unless a later write in the next transaction rewrote them, and that later entry wins in `Written::ident`; no resolve can differ.
+- N9 (`unwinds` bumped after a read-back landing whose reload worked) is equivalent for every answer a driver can observe: the flip that landed answers Landed on its own path, and a second flip of that stage is never issued (`in_flight` is false after any landing).
+- The earlier passes' 22 (A1-A8, P6-P8, R1 ported, R3-R5, MA, MA2, MB-MF): all red.
+- This arc's C1-C7: all red (C1 by the gate's FORBIDDEN list; C2 and C3 by x6 and r2/r2b; C4 by r9; C5 by x1; C6 by x1b; C7 by the split enumerations).
+- The D6 planted shapes (an impl with extra bounds, a where clause, `pub unsafe fn`, `pub const fn`, an impl in src/query.rs, an impl through the `FileSystem` alias, a `pub` field): each red by `every_public_fn_is_classified`; the control (`pub(crate) fn`) green.

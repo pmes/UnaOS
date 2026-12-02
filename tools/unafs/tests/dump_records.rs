@@ -18,7 +18,7 @@ const BS: usize = BLOCK_SIZE as usize;
 
 fn build(version: u32) -> UnaFS<MemDevice> {
     let mut fs = UnaFS::format_with_version(MemDevice::with_blocks(2048), 0, version).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let docs = fs.mkdir(root, "docs".into()).unwrap();
     let a = fs.create_file(docs, "alpha \u{2603}.txt".into()).unwrap();
     fs.write_data(a, 0, b"the crystal remembers").unwrap();
@@ -75,7 +75,7 @@ fn cross_check(version: u32) -> (usize, usize) {
     let mut fs = build(version);
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     let img = dir.join(format!("dump_records_v{version}.img"));
-    std::fs::write(&img, fs.device.as_bytes()).unwrap();
+    std::fs::write(&img, fs.device().as_bytes()).unwrap();
 
     let out = Command::new(env!("CARGO_BIN_EXE_unafs"))
         .args(["dump", "--records", "--img", img.to_str().unwrap()])
@@ -90,7 +90,7 @@ fn cross_check(version: u32) -> (usize, usize) {
         checked += 1;
     };
 
-    let sb = fs.superblock.clone();
+    let sb = fs.superblock().clone();
     eq(get(&m, "superblock", "Superblock.version")[0].clone(), sb.version.to_string(), "sb.version");
     eq(get(&m, "superblock", "Superblock.block_count")[0].clone(), sb.block_count.to_string(), "sb.block_count");
     eq(get(&m, "superblock", "Superblock.block_size")[0].clone(), sb.block_size.to_string(), "sb.block_size");

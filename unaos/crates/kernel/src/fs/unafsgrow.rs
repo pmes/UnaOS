@@ -33,7 +33,7 @@ fn witness_ok<D: ::unafs::BlockDevice>(fs: &mut UnaFS<D>) -> bool {
 
 /// Find or make `/var/tmp`, replace `unafsgrow.img` with `bytes`, and read it back.
 fn persist(k: &mut crate::fs::unafs::KernelUnaFS, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
-    let root = k.superblock.root_inode;
+    let root = k.superblock().root_inode;
     let var = match k.resolve_path("/var") {
         Ok(id) => id,
         Err(_) => k.mkdir(root, "var".into()).map_err(|_| "mkdir /var failed")?,
@@ -60,9 +60,9 @@ pub fn selftest() {
             return;
         }
     };
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let wrote = fs.create_file(root, "w.txt".into()).and_then(|id| fs.write_data(id, 0, WITNESS)).is_ok();
-    fs.device.resize_blocks(to);
+    let mut dev = fs.into_device(); dev.resize_blocks(to); let Ok(mut fs) = UnaFS::mount(dev) else { serial_println!(":: UNAFSGROW: from={} to={} fsck=none -> FAIL (remount of the resized scratch image refused) ::", FROM, to); return; }; // UNAFSCONTRACT3 (SR10250): the device is crate-private
     let r = match fs.grow(to) {
         Ok(r) => r,
         Err(_) => {
@@ -73,8 +73,8 @@ pub fn selftest() {
     let fsck1 = fs.fsck(false).is_ok_and(|rep| rep.is_clean());
     let file1 = wrote && witness_ok(&mut fs);
     let free = (r.free_before, r.free_after);
-    let bytes = core::mem::take(&mut fs.device).into_bytes();
-    drop(fs);
+    let bytes = fs.into_device().into_bytes();
+    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
     // ── leg 2: /var/tmp on the running root ─────────────────────────────────────────────────────
     let (img, back, why) = match crate::fs::unafs::with_unafs(|k| persist(k, &bytes)) {
         Ok(Ok(b)) => ("/var/tmp/unafsgrow.img", b, ""),
@@ -85,7 +85,7 @@ pub fn selftest() {
     drop(bytes);
     // ── leg 3: mount the read-back image, fsck again ────────────────────────────────────────────
     let (fsck2, file2, size2) = match UnaFS::mount(MemDevice::from_bytes(back)) {
-        Ok(mut m) => (m.fsck(false).is_ok_and(|rep| rep.is_clean()), witness_ok(&mut m), m.superblock.block_count),
+        Ok(mut m) => (m.fsck(false).is_ok_and(|rep| rep.is_clean()), witness_ok(&mut m), m.superblock().block_count),
         Err(_) => (false, false, 0),
     };
     let fsck_ok = fsck1 && fsck2;

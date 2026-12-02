@@ -746,18 +746,18 @@ pub fn volkey_selftest() {
         Ok(f) => f,
         Err(_) => return fail("format refused"),
     };
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let wrote = fs.create_file(root, "w.txt".into()).and_then(|id| fs.write_data(id, 0, WITNESS)).is_ok();
     let (slot, words) = match volkey_seal(PW, KdfParams::FLOOR) {
         Ok(x) => x,
         Err(e) => return fail(match e { KeySlotError::NoMemory => "kdf memory", _ => "seal refused" }),
     };
     let salt = *slot.salt();
+    let mut dev = fs.into_device(); dev.resize_blocks(TO); // UNAFSCONTRACT3 (SR10250): the device is crate-private: resized between two mounts
+    let Ok(mut fs) = UnaFS::mount(dev) else { return fail("remount of the resized image refused") };
     let set = fs.set_key_slot(slot.clone()).is_ok();
-    fs.device.resize_blocks(TO);
     let grown = fs.grow(TO).is_ok();
-    let bytes = core::mem::take(&mut fs.device).into_bytes();
-    drop(fs);
+    let bytes = fs.into_device().into_bytes();
     let on_disk = matches!(::unafs::KeySlot::parse(&bytes[..::unafs::BLOCK_SIZE as usize]), Ok(Some(s)) if s == slot);
     // ── the wrap is SYS_KDF's: the kernel's body and the crate's KEK agree for the slot's salt ─────────────
     let mut req = alloc::vec![0u8; una_abi::KDF_HDR_LEN + PW.len() + salt.len()];
@@ -780,7 +780,7 @@ pub fn volkey_selftest() {
     let read_back = |m: &mut UnaFS<MemDevice>| m.resolve_path("/w.txt").and_then(|id| m.read_data(id, 0, WITNESS.len() as u64)).is_ok_and(|d| d == WITNESS);
     let (key_ok, pw_key) = match UnaFS::mount_with(MemDevice::from_bytes(bytes.clone()), &Unlock::Password(PW)) {
         Ok(mut m) => {
-            let ok = read_back(&mut m) && m.superblock.block_count == TO;
+            let ok = read_back(&mut m) && m.superblock().block_count == TO;
             (ok, m.key_slot().and_then(|s| s.unwrap(&Unlock::Password(PW)).ok()))
         }
         Err(_) => (false, None),
@@ -856,8 +856,8 @@ fn keyboot_rekey_leg(bytes: &[u8], pw: &[u8], new: &[u8], words: &str) -> &'stat
     if fs.replace_key_slot(next).is_err() {
         return "write-FAIL";
     }
-    let after = core::mem::take(&mut fs.device).into_bytes();
-    drop(fs);
+    let after = fs.into_device().into_bytes();
+    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
     let old_refused = matches!(UnaFS::mount_with(MemDevice::from_bytes(after.clone()), &Unlock::Password(pw)), Err(FileSystemError::KeySlot(KeySlotError::KeyRefused)));
     let new_opens = UnaFS::mount_with(MemDevice::from_bytes(after.clone()), &Unlock::Password(new)).is_ok();
     let words_open = UnaFS::mount_with(MemDevice::from_bytes(after), &Unlock::Recovery(words)).is_ok();
@@ -883,7 +883,7 @@ pub fn keyboot_selftest() {
         Ok(f) => f,
         Err(_) => return fail("format refused"),
     };
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let wrote = fs.create_file(root, "w.txt".into()).and_then(|id| fs.write_data(id, 0, WITNESS)).is_ok();
     let (slot, words) = match volkey_seal(PW, KdfParams::FLOOR) {
         Ok(x) => x,
@@ -891,8 +891,8 @@ pub fn keyboot_selftest() {
         Err(_) => return fail("seal refused"),
     };
     let keyed = wrote && fs.set_key_slot(slot.clone()).is_ok() && fs.key_slot() == Some(&slot);
-    let bytes = core::mem::take(&mut fs.device).into_bytes();
-    drop(fs);
+    let bytes = fs.into_device().into_bytes();
+    // UNAFSCONTRACT3 (SR10250): into_device ended the instance
     // ── remount without the key, and with a wrong one: refused ─────────────────────────────────────────────────
     let nokey = matches!(UnaFS::mount(MemDevice::from_bytes(bytes.clone())), Err(FileSystemError::KeyRequired));
     let wrong = matches!(UnaFS::mount_with(MemDevice::from_bytes(bytes.clone()), &Unlock::Password(WRONG)), Err(FileSystemError::KeySlot(KeySlotError::KeyRefused)));

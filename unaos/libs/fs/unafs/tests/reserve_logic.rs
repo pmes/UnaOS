@@ -30,8 +30,8 @@ fn fresh() -> UnaFS<MemDevice> {
 
 /// What a mount of the committed root says, compared with the live mount.
 fn assert_ram_is_committed(fs: &mut UnaFS<MemDevice>, ids: &[u64]) {
-    let root = fs.superblock.root_inode;
-    let mut disk = UnaFS::mount(fs.device.clone()).expect("mount the committed root");
+    let root = fs.superblock().root_inode;
+    let mut disk = UnaFS::mount(fs.test_device_mut().clone()).expect("mount the committed root");
     assert_eq!(fs.free_blocks(), disk.free_blocks(), "free count = the committed one");
     assert_eq!(fs.map_block_total(), disk.map_block_total(), "map blocks = the committed ones");
     assert_eq!(fs.root_generation(), disk.root_generation());
@@ -48,7 +48,7 @@ fn assert_ram_is_committed(fs: &mut UnaFS<MemDevice>, ids: &[u64]) {
 #[test]
 fn failed_write_unwinds_to_committed_maps() {
     let mut fs = fresh();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     assert_eq!(fs.reserve_blocks(), reserve_for(BLOCKS));
     assert_eq!(fs.reserve_blocks(), 64);
     let id = fs.create_file(root, "grow.bin".into()).unwrap();
@@ -80,7 +80,7 @@ fn failed_write_unwinds_to_committed_maps() {
 #[test]
 fn full_volume_still_deletes_renames_truncates() {
     let mut fs = fresh();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let big = vec![0xa5u8; (32 * BLOCK_SIZE) as usize];
     let mut ids = Vec::new();
     // Fill with 32-block files, then single blocks, until DATA is refused.

@@ -50,7 +50,7 @@ fn fresh_fs(block_count: u64) -> UnaFS<MemDevice> {
 
 /// A committed baseline file, then autocommit off (the kernel's HOLD 1 shape).
 fn baseline(fs: &mut UnaFS<MemDevice>) -> u64 {
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "keep.txt".into()).unwrap();
     fs.write_data(id, 0, b"committed").unwrap();
     fs.set_autocommit(false);
@@ -74,7 +74,7 @@ fn three_phases_land_the_bytes_of_one_commit() {
     let (ia, ib) = (baseline(&mut a), baseline(&mut b));
     let mutate = |fs: &mut UnaFS<MemDevice>, id: u64| {
         fs.set_attribute(id, "color".into(), AttributeValue::Int(7)).unwrap();
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         fs.create_file(root, "new.txt".into()).unwrap();
     };
     mutate(&mut a, ia);
@@ -86,16 +86,16 @@ fn three_phases_land_the_bytes_of_one_commit() {
     let s = b.stage().unwrap().expect("staged");
     assert!(s.blocks() > 0);
     assert!(b.holds_staged(&s));
-    s.write_staged(&mut b.device).unwrap();
+    s.write_staged(b.test_device_mut()).unwrap();
     assert_eq!(b.flip(&s).unwrap(), FlipOutcome::Landed);
     assert!(!b.holds_staged(&s));
     assert!(!b.has_staged());
 
     assert_eq!(a.root_generation(), b.root_generation());
     assert_eq!(a.free_blocks(), b.free_blocks());
-    assert!(a.device.as_bytes() == b.device.as_bytes(), "three phases wrote different bytes than one commit");
+    assert!(a.test_device_mut().as_bytes() == b.test_device_mut().as_bytes(), "three phases wrote different bytes than one commit");
 
-    let mut m = remount_clean(b.device.clone());
+    let mut m = remount_clean(b.test_device_mut().clone());
     assert_eq!(attr(&mut m, ib, "color"), Some(AttributeValue::Int(7)));
     assert!(m.resolve_path("/new.txt").is_ok());
 }
@@ -107,7 +107,7 @@ fn a_mutation_after_the_stage_restages_and_both_land() {
     let id = baseline(&mut fs);
     fs.set_attribute(id, "first".into(), AttributeValue::Int(1)).unwrap();
     let s = fs.stage().unwrap().expect("staged");
-    s.write_staged(&mut fs.device).unwrap();
+    s.write_staged(fs.test_device_mut()).unwrap();
     fs.set_attribute(id, "second".into(), AttributeValue::Int(2)).unwrap();
     let g0 = fs.root_generation();
     assert_eq!(fs.flip(&s).unwrap(), FlipOutcome::Restage);
@@ -115,7 +115,7 @@ fn a_mutation_after_the_stage_restages_and_both_land() {
     assert!(fs.holds_staged(&s));
     fs.commit().unwrap();
     assert_eq!(fs.root_generation(), g0 + 1);
-    let mut m = remount_clean(fs.device.clone());
+    let mut m = remount_clean(fs.test_device_mut().clone());
     assert_eq!(attr(&mut m, id, "first"), Some(AttributeValue::Int(1)));
     assert_eq!(attr(&mut m, id, "second"), Some(AttributeValue::Int(2)));
 
@@ -124,12 +124,12 @@ fn a_mutation_after_the_stage_restages_and_both_land() {
     let id = baseline(&mut fs);
     fs.set_attribute(id, "first".into(), AttributeValue::Int(1)).unwrap();
     let s = fs.stage().unwrap().expect("staged");
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     fs.create_file(root, "late.txt".into()).unwrap();
-    s.write_staged(&mut fs.device).unwrap();
+    s.write_staged(fs.test_device_mut()).unwrap();
     assert_eq!(fs.flip(&s).unwrap(), FlipOutcome::Restage);
     fs.commit().unwrap();
-    let mut m = remount_clean(fs.device.clone());
+    let mut m = remount_clean(fs.test_device_mut().clone());
     assert_eq!(attr(&mut m, id, "first"), Some(AttributeValue::Int(1)));
     assert!(m.resolve_path("/late.txt").is_ok());
 }
@@ -141,12 +141,12 @@ fn a_full_commit_between_write_and_flip_carries_the_stage() {
     fs.set_attribute(id, "color".into(), AttributeValue::Int(3)).unwrap();
     let g0 = fs.root_generation();
     let s = fs.stage().unwrap().expect("staged");
-    s.write_staged(&mut fs.device).unwrap();
+    s.write_staged(fs.test_device_mut()).unwrap();
     fs.commit().unwrap();
     assert_eq!(fs.root_generation(), g0 + 1);
     assert_eq!(fs.flip(&s).unwrap(), FlipOutcome::Landed);
     assert_eq!(fs.root_generation(), g0 + 1, "the carried stage flips no second root");
-    let mut m = remount_clean(fs.device.clone());
+    let mut m = remount_clean(fs.test_device_mut().clone());
     assert_eq!(attr(&mut m, id, "color"), Some(AttributeValue::Int(3)));
 }
 
@@ -157,12 +157,12 @@ fn a_power_cut_after_the_write_mounts_the_old_tree() {
     let g0 = fs.root_generation();
     let free = fs.free_blocks();
     fs.set_attribute(id, "doomed".into(), AttributeValue::Int(9)).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     fs.create_file(root, "doomed.txt".into()).unwrap();
     let s = fs.stage().unwrap().expect("staged");
-    s.write_staged(&mut fs.device).unwrap();
+    s.write_staged(fs.test_device_mut()).unwrap();
     // Power cut: the flip never runs.
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut m = remount_clean(device);
     assert_eq!(m.root_generation(), g0);
@@ -180,8 +180,8 @@ fn another_instance_cannot_flip_the_stage() {
     fs.set_attribute(id, "color".into(), AttributeValue::Int(5)).unwrap();
     let g0 = fs.root_generation();
     let s = fs.stage().unwrap().expect("staged");
-    s.write_staged(&mut fs.device).unwrap();
-    let mut other = UnaFS::mount(fs.device.clone()).expect("second mount");
+    s.write_staged(fs.test_device_mut()).unwrap();
+    let mut other = UnaFS::mount(fs.test_device_mut().clone()).expect("second mount");
     assert!(!other.holds_staged(&s));
     assert_eq!(other.flip(&s).unwrap(), FlipOutcome::Lost);
     assert_eq!(other.root_generation(), g0);
@@ -189,7 +189,7 @@ fn another_instance_cannot_flip_the_stage() {
     // The staging instance still holds it and lands it.
     assert!(fs.holds_staged(&s));
     assert_eq!(fs.flip(&s).unwrap(), FlipOutcome::Landed);
-    let mut m = remount_clean(fs.device.clone());
+    let mut m = remount_clean(fs.test_device_mut().clone());
     assert_eq!(attr(&mut m, id, "color"), Some(AttributeValue::Int(5)));
 }
 
@@ -206,9 +206,9 @@ fn a_death_after_the_write_loses_the_flip() {
     fs.hold_fresh(false);
     let s = fs.stage().unwrap().expect("staged");
     assert!(s.fresh_blocks() > 0);
-    s.write_staged(&mut fs.device).unwrap();
+    s.write_staged(fs.test_device_mut()).unwrap();
     // The holder dies here: its instance never runs again (leaked, never flipped).
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     core::mem::forget(fs);
     let mut next = remount_clean(device);
     assert_eq!(next.flip(&s).unwrap(), FlipOutcome::Lost, "a flip after the death is Lost by instance");
@@ -221,10 +221,10 @@ fn a_death_after_the_write_loses_the_flip() {
     next.set_attribute(id, "alive".into(), AttributeValue::Int(2)).unwrap();
     next.hold_fresh(false);
     let s2 = next.stage().unwrap().expect("staged");
-    s2.write_staged(&mut next.device).unwrap();
+    s2.write_staged(next.test_device_mut()).unwrap();
     assert_eq!(next.flip(&s2).unwrap(), FlipOutcome::Landed);
     assert_eq!(next.root_generation(), g0 + 1);
-    let mut m = remount_clean(next.device.clone());
+    let mut m = remount_clean(next.test_device_mut().clone());
     assert_eq!(attr(&mut m, id, "alive"), Some(AttributeValue::Int(2)));
     assert_eq!(attr(&mut m, id, "dead"), None);
 }
@@ -236,7 +236,7 @@ fn held_ops(fs: &mut UnaFS<MemDevice>, id: u64) {
     fs.set_attribute(id, "color".into(), AttributeValue::Int(7)).unwrap();
     fs.set_attribute(id, "shape".into(), AttributeValue::String("round".into())).unwrap();
     fs.set_attribute(id, "blob".into(), AttributeValue::Blob(vec![9u8; 9000])).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     fs.create_file(root, "gone.txt".into()).unwrap();
     fs.unlink(root, "gone.txt").unwrap();
     let n = fs.create_file(root, "new.txt".into()).unwrap();
@@ -265,7 +265,7 @@ fn held_fresh_blocks_land_the_bytes_of_one_commit() {
     a.commit().unwrap();
 
     b.hold_fresh(true);
-    let before = b.device.as_bytes().to_vec();
+    let before = b.test_device_mut().as_bytes().to_vec();
     held_ops(&mut b, ib);
     b.hold_fresh(false);
     assert!(b.fresh_held() > 0);
@@ -273,24 +273,24 @@ fn held_fresh_blocks_land_the_bytes_of_one_commit() {
     assert_eq!(s.fresh_blocks() + s.node_blocks(), b.fresh_held()); // UNAFSWRITE2 (B861): the nodes are held too
     assert!(s.fresh_blocks() > 0 && s.node_blocks() > 0 && s.blocks() > s.fresh_blocks() + s.node_blocks());
     // None of the held blocks is on the medium before the write phase.
-    let after_op = b.device.as_bytes();
+    let after_op = b.test_device_mut().as_bytes();
     let changed = (0..4000u64)
         .filter(|blk| {
             let r = (*blk * BLOCK_SIZE) as usize..((*blk + 1) * BLOCK_SIZE) as usize;
             before.get(r.clone()) != after_op.get(r)
         })
         .count();
-    s.write_staged(&mut b.device).unwrap();
+    s.write_staged(b.test_device_mut()).unwrap();
     assert_eq!(b.flip(&s).unwrap(), FlipOutcome::Landed);
     assert_eq!(b.fresh_held(), 0, "a landed flip clears the held set");
 
     assert_eq!(a.root_generation(), b.root_generation());
     assert_eq!(a.free_blocks(), b.free_blocks());
-    assert!(a.device.as_bytes() == b.device.as_bytes(), "held + staged wrote different bytes than one commit");
+    assert!(a.test_device_mut().as_bytes() == b.test_device_mut().as_bytes(), "held + staged wrote different bytes than one commit");
     // Under the op NOTHING reaches the medium (UNAFSWRITE2's second half, B861: the node writes are held too).
     assert_eq!(changed, 0, "the op wrote to the medium under the hold: {changed}");
 
-    let mut m = remount_clean(b.device.clone());
+    let mut m = remount_clean(b.test_device_mut().clone());
     held_check(&mut m, ib);
 }
 
@@ -306,7 +306,7 @@ fn a_failed_write_phase_commits_the_held_blocks() {
     assert!(fs.holds_staged(&s));
     fs.commit().unwrap();
     assert_eq!(fs.fresh_held(), 0);
-    let mut m = remount_clean(fs.device.clone());
+    let mut m = remount_clean(fs.test_device_mut().clone());
     held_check(&mut m, id);
 }
 
@@ -319,7 +319,7 @@ fn a_cut_before_the_write_leaves_nothing_held_on_disk() {
     fs.hold_fresh(true);
     held_ops(&mut fs, id);
     let _s = fs.stage().unwrap().expect("staged");
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut m = remount_clean(device);
     assert_eq!(m.root_generation(), g0);
@@ -345,11 +345,11 @@ fn changed_blocks(before: &[u8], after: &[u8]) -> usize {
 /// the op (no write_fresh block, no btree node, no spill). Returns the stage.
 fn held_op(b: &mut UnaFS<MemDevice>, op: impl FnOnce(&mut UnaFS<MemDevice>)) -> unafs::fs::StagedCommit {
     b.hold_fresh(true);
-    let before = b.device.as_bytes().to_vec();
+    let before = b.test_device_mut().as_bytes().to_vec();
     let d0 = b.commit_stats().held_direct;
     op(b);
     b.hold_fresh(false);
-    assert_eq!(changed_blocks(&before, b.device.as_bytes()), 0, "the op wrote to the medium under the hold");
+    assert_eq!(changed_blocks(&before, b.test_device_mut().as_bytes()), 0, "the op wrote to the medium under the hold");
     assert_eq!(b.commit_stats().held_direct, d0, "nothing spilled past FRESH_HOLD_MAX");
     b.stage().unwrap().expect("staged")
 }
@@ -357,17 +357,17 @@ fn held_op(b: &mut UnaFS<MemDevice>, op: impl FnOnce(&mut UnaFS<MemDevice>)) -> 
 /// The twin `a` committed whole and `b` staged: same generation, free count and bytes; `b` remounts clean.
 fn land_twin(a: &mut UnaFS<MemDevice>, b: &mut UnaFS<MemDevice>, s: unafs::fs::StagedCommit) -> UnaFS<MemDevice> {
     a.commit().unwrap();
-    s.write_staged(&mut b.device).unwrap();
+    s.write_staged(b.test_device_mut()).unwrap();
     assert_eq!(b.flip(&s).unwrap(), FlipOutcome::Landed);
     assert_eq!(b.fresh_held(), 0);
     assert_eq!(a.root_generation(), b.root_generation());
     assert_eq!(a.free_blocks(), b.free_blocks());
-    assert!(a.device.as_bytes() == b.device.as_bytes(), "the staged commit wrote different bytes than one commit");
-    remount_clean(b.device.clone())
+    assert!(a.test_device_mut().as_bytes() == b.test_device_mut().as_bytes(), "the staged commit wrote different bytes than one commit");
+    remount_clean(b.test_device_mut().clone())
 }
 
 fn node_op(fs: &mut UnaFS<MemDevice>, id: u64) {
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let n = fs.create_file(root, "node.txt".into()).unwrap();
     fs.set_attribute(n, "kind".into(), AttributeValue::String("node".into())).unwrap();
     fs.set_attribute(id, "rank".into(), AttributeValue::Int(4)).unwrap();
@@ -401,8 +401,8 @@ fn the_node_store_writes_nothing_under_the_op() {
     let id = baseline(&mut fs);
     let (g0, free) = (fs.root_generation(), fs.free_blocks());
     let s = held_op(&mut fs, |fs| node_op(fs, id));
-    s.write_staged(&mut fs.device).unwrap();
-    let device = fs.device.clone();
+    s.write_staged(fs.test_device_mut()).unwrap();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut m = remount_clean(device);
     assert_eq!((m.root_generation(), m.free_blocks()), (g0, free));
@@ -443,8 +443,8 @@ fn a_write_lands_staged() {
     fs.set_versioning(true);
     let free = fs.free_blocks();
     let s = held_op(&mut fs, |fs| op(fs, id));
-    s.write_staged(&mut fs.device).unwrap();
-    let device = fs.device.clone();
+    s.write_staged(fs.test_device_mut()).unwrap();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut m = remount_clean(device);
     assert_eq!(m.free_blocks(), free);
@@ -480,8 +480,8 @@ fn a_truncate_lands_staged() {
     fs.write_data(id, 0, &bytes(6, 3 * BLK)).unwrap();
     fs.commit().unwrap();
     let s = held_op(&mut fs, |fs| op(fs, id));
-    s.write_staged(&mut fs.device).unwrap();
-    let device = fs.device.clone();
+    s.write_staged(fs.test_device_mut()).unwrap();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut m = remount_clean(device);
     assert_eq!(m.read_data(id, 0, 3 * BLK as u64).unwrap(), bytes(6, 3 * BLK));
@@ -496,7 +496,7 @@ fn drive(fs: &mut UnaFS<MemDevice>, stop: usize, mut op: impl FnMut(&mut UnaFS<M
     let (mut flips, mut seen) = (0, Vec::new());
     while flips < stop {
         let g0 = fs.root_generation();
-        let before = fs.device.as_bytes().to_vec();
+        let before = fs.test_device_mut().as_bytes().to_vec();
         let d0 = fs.commit_stats().held_direct;
         fs.set_autocommit(false);
         fs.hold_fresh(true);
@@ -506,12 +506,12 @@ fn drive(fs: &mut UnaFS<MemDevice>, stop: usize, mut op: impl FnMut(&mut UnaFS<M
         op(fs);
         let next = fs.take_again();
         fs.hold_fresh(false);
-        assert_eq!(changed_blocks(&before, fs.device.as_bytes()), 0, "the op wrote to the medium under the hold");
+        assert_eq!(changed_blocks(&before, fs.test_device_mut().as_bytes()), 0, "the op wrote to the medium under the hold");
         assert_eq!(fs.commit_stats().held_direct, d0, "nothing spilled past FRESH_HOLD_MAX");
         assert_eq!(fs.root_generation(), g0, "no whole commit inside the op");
         let s = fs.stage().unwrap().expect("staged");
         assert!(s.blocks() <= unafs::fs::FRESH_HOLD_MAX + 64, "one stage stays near the hold's cap");
-        s.write_staged(&mut fs.device).unwrap();
+        s.write_staged(fs.test_device_mut()).unwrap();
         assert_eq!(fs.flip(&s).unwrap(), FlipOutcome::Landed);
         fs.set_autocommit(true);
         flips += 1;
@@ -530,7 +530,7 @@ fn drive(fs: &mut UnaFS<MemDevice>, stop: usize, mut op: impl FnMut(&mut UnaFS<M
 fn full_versioned() -> (UnaFS<MemDevice>, u64) {
     let mut fs = UnaFS::format(MemDevice::with_blocks(512), 0).expect("format");
     fs.set_versioning(true);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, "doc.bin".into()).unwrap();
     fs.write_data(doc, 0, &bytes(1, 30 * BLK)).unwrap();
     fs.write_data(doc, 0, &bytes(2, 30 * BLK)).unwrap(); // one version: 30 blocks kept
@@ -562,7 +562,7 @@ fn a_full_volume_drop_is_its_own_staged_commit() {
     assert_eq!(fs.commit_stats().commits, c0 + 2, "two flips, nothing else landed");
     let mut want = bytes(3, 20 * BLK);
     want.extend_from_slice(&bytes(2, 30 * BLK)[20 * BLK..]);
-    let mut m = remount_clean(fs.device.clone());
+    let mut m = remount_clean(fs.test_device_mut().clone());
     assert_eq!(m.read_data(doc, 0, 30 * BLK as u64).unwrap(), want);
     assert_eq!(m.versions(doc).unwrap().len(), 1, "the overwrite kept its own version");
 
@@ -570,7 +570,7 @@ fn a_full_volume_drop_is_its_own_staged_commit() {
     let (mut fs, doc) = full_versioned();
     let (flips, _) = drive(&mut fs, 1, |fs| fs.write_data(doc, 0, &bytes(3, 20 * BLK)).unwrap());
     assert_eq!(flips, 1);
-    let mut cut = remount_clean(fs.device.clone());
+    let mut cut = remount_clean(fs.test_device_mut().clone());
     assert_eq!(cut.read_data(doc, 0, 30 * BLK as u64).unwrap(), bytes(2, 30 * BLK));
     assert_eq!(cut.versions(doc).unwrap().len(), 0, "the drop landed");
 }
@@ -579,7 +579,7 @@ const CAP: usize = unafs::fs::CHUNK_BLOCKS as usize * BLK;
 
 fn big_fs() -> (UnaFS<MemDevice>, u64) {
     let mut fs = fresh_fs(6000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "big.bin".into()).unwrap();
     fs.write_data(id, 0, b"head").unwrap();
     (fs, id)
@@ -598,7 +598,7 @@ fn a_large_write_lands_in_staged_chunks() {
     let (flips, seen) = drive(&mut fs, usize::MAX, |fs| fs.write_data(id, 4, &data).unwrap());
     assert_eq!(flips, 3);
     assert!(seen.iter().all(|a| a.chunk()));
-    let mut m = remount_clean(fs.device.clone());
+    let mut m = remount_clean(fs.test_device_mut().clone());
     assert_eq!(m.read_inode(id).unwrap().size, 4 + data.len() as u64);
     assert_eq!(m.read_data(id, 0, 4).unwrap(), b"head");
     assert!(m.read_data(id, 4, data.len() as u64).unwrap() == data, "bytes equal");
@@ -613,7 +613,7 @@ fn a_cut_between_chunks_leaves_a_shorter_file() {
         let (mut fs, id) = big_fs();
         let (flips, _) = drive(&mut fs, k, |fs| fs.write_data(id, 4, &data).unwrap());
         assert_eq!(flips, k);
-        let mut m = remount_clean(fs.device.clone());
+        let mut m = remount_clean(fs.test_device_mut().clone());
         let len = k * CAP;
         assert_eq!(m.read_inode(id).unwrap().size, 4 + len as u64);
         assert!(m.read_data(id, 4, len as u64).unwrap() == data[..len], "the prefix");
@@ -632,8 +632,8 @@ fn an_overwrite_past_the_cap_is_not_chunked() {
     assert!(fs.take_again().is_none());
     fs.hold_fresh(false);
     let s = fs.stage().unwrap().expect("staged");
-    s.write_staged(&mut fs.device).unwrap();
+    s.write_staged(fs.test_device_mut()).unwrap();
     assert_eq!(fs.flip(&s).unwrap(), FlipOutcome::Landed);
-    let mut m = remount_clean(fs.device.clone());
+    let mut m = remount_clean(fs.test_device_mut().clone());
     assert!(m.read_data(id, 0, data.len() as u64).unwrap() == data);
 }

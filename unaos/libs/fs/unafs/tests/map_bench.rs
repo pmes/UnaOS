@@ -63,7 +63,7 @@ pub fn row(mib: u64) -> (f64, usize, u64, f64, u64) {
     let img = sparse(&format!("map-bench-{mib}.img"), mib);
     {
         let mut fs = UnaFS::format(FileDevice::open(&img.0).unwrap(), mib).unwrap();
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let id = fs.create_file(root, "f".into()).unwrap();
         fs.write_data(id, 0, &[7u8; 4096]).unwrap();
     }
@@ -79,7 +79,7 @@ pub fn row(mib: u64) -> (f64, usize, u64, f64, u64) {
     let rep = fs.fsck(false).unwrap();
     let fsck_s = t.elapsed().as_secs_f64();
     assert!(rep.is_clean());
-    (mount_s, mount_peak, commit_blocks, fsck_s, fs.superblock.block_count)
+    (mount_s, mount_peak, commit_blocks, fsck_s, fs.superblock().block_count)
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn kernel_budget_heap_on_a_500_gb_root() {
     let base = peak_reset();
     let mut fs = UnaFS::mount(FileDevice::open(&img.0).unwrap()).unwrap();
     let mount_peak = peak_since(base);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let big = fs.create_file(root, "big".into()).unwrap();
     let chunk = vec![0x5au8; 1 << 20];
     for i in 0..64u64 {
@@ -137,7 +137,7 @@ fn kernel_budget_heap_on_a_500_gb_root() {
     let s = fs.map_stats();
     println!(
         "[map-bench] 500 GB root: blocks={} mount_peak={} KiB work_peak={} KiB pages_peak={} page_reads={} leaves={} leaf_blocks={}",
-        fs.superblock.block_count,
+        fs.superblock().block_count,
         mount_peak / 1024,
         peak / 1024,
         s.pages_peak,

@@ -159,7 +159,7 @@ pub fn grow_target<T: InstallTarget>(t: &mut T, first_lba: u64, span_blocks: u64
     let span = PartitionSpan { base_lba: first_lba, block_count: span_blocks };
     let adapter = BlockAdapter::for_partition(TargetSectors(t), &span);
     let mut fs = ::unafs::UnaFS::mount(adapter).map_err(|e| if matches!(e, ::unafs::fs::FileSystemError::KeyRequired) { "the volume is keyed: it opens only with its key, which the install does not carry" } else { "the volume did not mount" })?; // KEYBOOT (B688): a keyed copy says so
-    let from = fs.superblock.block_count;
+    let from = fs.superblock().block_count;
     let r = fs.grow(want.max(from)).map_err(|_| "the grow was refused")?;
     let clean = fs.fsck(false).map(|rep| rep.is_clean()).unwrap_or(false);
     Ok((from, r.to, clean))

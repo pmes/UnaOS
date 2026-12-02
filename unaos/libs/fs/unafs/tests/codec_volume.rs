@@ -34,7 +34,7 @@ pub fn build_volume(version: u32, blocks: u64) -> MemDevice {
     unafs::clock::set_clock_hook(fixed_clock);
     let device = MemDevice::with_blocks(blocks);
     let mut fs = UnaFS::format_with_version(device, 0, version).expect("format");
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let docs = fs.mkdir(root, "docs".into()).unwrap();
     let a = fs.create_file(docs, "alpha.txt".into()).unwrap();
@@ -88,13 +88,13 @@ pub fn build_volume(version: u32, blocks: u64) -> MemDevice {
     fs.snapshot_drop_enqueue(g2).unwrap();
     fs.commit().unwrap();
 
-    fs.device.clone()
+    fs.test_device_mut().clone()
 }
 
 /// Mount the image and read every object back (the decoder on real bytes).
 fn read_everything(device: MemDevice) -> u64 {
     let mut fs = UnaFS::mount(device).expect("mount");
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let mut h = unafs::hash::FnvHasher::new();
     let mut stack = vec![root];
     while let Some(dir) = stack.pop() {

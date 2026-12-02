@@ -35,7 +35,12 @@ std = [
     "dep:memmap2",
     "thiserror/std",
 ]
+# UNAFSCONTRACT3 (SR10250): `UnaFS::test_device_mut`, the ungated mutable device for this crate's own tests (fault
+# injection on any standing). NOT default and enabled by no consumer: only the self dev-dependency below turns it on.
+test-device = []
 
 # GATE-ATTRKEYS (B452): host-only pin of this core's mirrored keys to `una_abi::attr_keys` (dev-dep; the release shape stays dependency-free).
 [dev-dependencies]
 una-abi = { path = "../../../crates/una-abi" }
+# UNAFSCONTRACT3 (SR10250): the tests link the crate with `test-device` on (crypto_core's self-reference shape).
+unafs = { path = ".", features = ["test-device"] }

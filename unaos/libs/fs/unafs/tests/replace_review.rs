@@ -41,10 +41,10 @@ type Verify<'a> = &'a dyn Fn(&mut UnaFS<Dev>, &str);
 fn rv_run_with(base: &Arc<Vec<u8>>, blocks: u64, path: Path, versioning: bool, op: OpFn, arm: impl FnOnce(&mut Dev)) -> Run {
     let mut fs = UnaFS::mount(Dev::over(base.clone(), blocks)).expect("mount");
     fs.set_versioning(versioning);
-    fs.device.writes = 0;
-    fs.device.reads = 0;
-    arm(&mut fs.device);
-    let root = fs.superblock.root_inode;
+    fs.test_device_mut().writes = 0;
+    fs.test_device_mut().reads = 0;
+    arm(fs.test_device_mut());
+    let root = fs.superblock().root_inode;
     let a = match path {
         Path::Auto => ans(op(&mut fs)),
         Path::Split => ans(split_drive(&mut fs, |fs| op(fs))),
@@ -196,20 +196,20 @@ fn review_fault_during_recovery() {
     for k in 0..=n {
         for mode in [Mode::CutBefore, Mode::CutAfter, Mode::Torn] {
             let r = rv_run(&sc.base, VOL, Path::Auto, true, &op, Some((k, mode)), None);
-            let m = UnaFS::mount(r.medium.clone()).unwrap();
-            mount_writes_max = mount_writes_max.max(m.device.writes);
+            let mut m = UnaFS::mount(r.medium.clone()).unwrap();
+            mount_writes_max = mount_writes_max.max(m.test_device_mut().writes);
             drop(m);
             // a repair after the cut, itself cut at every write it makes
             let mut probe = UnaFS::mount(r.medium.clone()).unwrap();
-            let w0 = probe.device.writes;
+            let w0 = probe.test_device_mut().writes;
             probe.fsck(true).unwrap();
-            let rn = probe.device.writes - w0;
+            let rn = probe.test_device_mut().writes - w0;
             for j in 0..rn {
                 for m2 in MODES {
                     let mut fs = UnaFS::mount(r.medium.clone()).unwrap();
-                    fs.device.fault = Some((fs.device.writes + j, m2));
+                    fs.test_device_mut().fault = Some((fs.test_device_mut().writes + j, m2));
                     let _ = fs.fsck(true);
-                    let d = fs.device.medium();
+                    let d = fs.test_device_mut().medium();
                     drop(fs);
                     let mut m = UnaFS::mount(d).unwrap_or_else(|e| panic!("k={k} {mode:?} repair cut j={j} {m2:?}: remount {e:?}"));
                     let data = data_of(&mut m, id);
@@ -228,11 +228,11 @@ fn review_fault_during_recovery() {
 #[test]
 fn review_rocompat_leak_after_unwind() {
     let mut fs = small_vol(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, DOC.into()).unwrap();
     fs.write_data(doc, 0, &pattern(1, 3 * BLK)).unwrap();
     assert_eq!(fs.rocompat(), 0, "a volume that never kept a version");
-    let base = fs.device.flatten();
+    let base = fs.test_device_mut().flatten();
     drop(fs);
     let new = pattern(2, 2 * BLK);
     let op = |fs: &mut UnaFS<Dev>| fs.replace_data(doc, &new, true).map(unit_as(doc));
@@ -250,7 +250,7 @@ fn review_rocompat_leak_after_unwind() {
                 assert_eq!(fs.rocompat(), 0, "k={k} {mode:?}: the unwind left the VERSIONS bit in RAM");
                 // the caller carries on: an unrelated op commits
                 fs.create_file(root, "after.txt".into()).unwrap();
-                let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+                let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
                 let c = m.version_census().unwrap();
                 if m.rocompat() != 0 && c.versions == 0 {
                     leaks.push((k, mode));
@@ -275,11 +275,11 @@ fn review_caller_open_transaction() {
     fs.write_data(pre, 0, b"caller's staged work").unwrap();
     let a = fs.replace_data(id, &pattern(50, BLK), true);
     assert!(matches!(a, Replaced::Staged(())), "inside a caller's open transaction: {a:?}");
-    let m = UnaFS::mount(fs.device.medium()).unwrap();
+    let m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
     assert_eq!(m.root_generation(), sc.gen0, "Staged: nothing on the medium");
     drop(m);
     assert!(fs.commit_answer().is_ok(), "the caller's commit lands");
-    let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+    let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
     assert!(data_of(&mut m, id) == pattern(50, BLK), "the caller's commit lands it");
 
     // A replace that fails inside the caller's transaction (ErrBefore at its first data write) discards that whole
@@ -289,14 +289,14 @@ fn review_caller_open_transaction() {
     fs.set_autocommit(false);
     let pre = fs.create_file(sc.root, "pre.txt".into()).unwrap();
     fs.write_data(pre, 0, b"caller's staged work").unwrap();
-    fs.device.fault = Some((fs.device.writes, Mode::ErrBefore));
+    fs.test_device_mut().fault = Some((fs.test_device_mut().writes, Mode::ErrBefore));
     let a = fs.replace_data(id, &pattern(50, BLK), true);
     assert!(matches!(a, Replaced::NotLanded { unwound: true, .. }), "{a:?}");
     assert!(fs.resolve_path("/pre.txt").is_err(), "unwound: the caller's staged file is gone");
     assert_eq!(fs.standing(), Standing::Settled);
-    fs.device.fault = None;
+    fs.test_device_mut().fault = None;
     fs.commit().unwrap();
-    let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+    let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
     assert!(view(&mut m, id) == ov);
     assert!(m.resolve_path("/pre.txt").is_err(), "and never reaches the medium");
 
@@ -315,7 +315,7 @@ fn review_caller_open_transaction() {
 fn many_versions_base(extents: usize) -> (Arc<Vec<u8>>, u64, u64, FileView, FileView) {
     let mut fs = small_vol(8192);
     fs.set_versioning(true);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, DOC.into()).unwrap();
     fs.set_attribute(doc, "owner".into(), s("alice")).unwrap();
     fs.set_autocommit(false);
@@ -333,7 +333,7 @@ fn many_versions_base(extents: usize) -> (Arc<Vec<u8>>, u64, u64, FileView, File
     let ov = view(&mut fs, doc);
     let oo = view(&mut fs, other);
     assert_eq!(ov.versions.len(), 8, "ring full");
-    (fs.device.flatten(), doc, other, ov, oo)
+    (fs.test_device_mut().flatten(), doc, other, ov, oo)
 }
 
 #[test]
@@ -372,7 +372,7 @@ fn review_many_versions() {
 #[test]
 fn review_large_attributes() {
     let mut fs = small_vol(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, DOC.into()).unwrap();
     fs.set_attribute(doc, "owner".into(), s("alice")).unwrap();
     fs.set_attribute(doc, "tag".into(), s("oldtag")).unwrap();
@@ -380,7 +380,7 @@ fn review_large_attributes() {
     fs.set_attribute(doc, "longs".into(), s(&"x".repeat(700))).unwrap();
     fs.write_data(doc, 0, &pattern(3, 2 * BLK)).unwrap();
     let ov = view(&mut fs, doc);
-    let base = fs.device.flatten();
+    let base = fs.test_device_mut().flatten();
     drop(fs);
     let mut na = new_attrs();
     na.insert("big2".into(), AttributeValue::Blob(vec![0xCD; 5000]));
@@ -431,7 +431,7 @@ fn review_large_attributes() {
             assert!(fs.fsck(false).unwrap().is_clean());
         }
         Ans::Landed(_) => {
-            let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+            let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
             let nid = m.resolve_path(DOC).unwrap();
             assert_eq!(view(&mut m, nid).attrs, huge);
             assert!(m.fsck(false).unwrap().is_clean());
@@ -444,7 +444,7 @@ fn review_large_attributes() {
 #[test]
 fn review_big_directory() {
     let mut fs = small_vol(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let d = fs.mkdir(root, "d".into()).unwrap();
     let batch: Vec<unafs::fs::BatchFile> = (0..1500)
         .map(|i| unafs::fs::BatchFile { name: format!("entry-with-a-longish-name-{i:05}"), attributes: BTreeMap::new(), data: Vec::new() })
@@ -452,7 +452,7 @@ fn review_big_directory() {
     fs.create_files_batch(d, batch).unwrap();
     let doc = fs.create_file(d, "zz-doc".into()).unwrap();
     fs.write_data(doc, 0, &pattern(5, BLK)).unwrap();
-    let base = fs.device.flatten();
+    let base = fs.test_device_mut().flatten();
     drop(fs);
     let new = pattern(62, 2 * BLK);
     let vo_abs = |m: &mut UnaFS<Dev>, w: &str| {
@@ -488,9 +488,9 @@ fn review_space_threshold() {
             for left in 0..40u64 {
                 let (mut fs, doc) = full(20, left, false);
                 fs.set_attribute(doc, "owner".into(), s("alice")).unwrap();
-                let root = fs.superblock.root_inode;
+                let root = fs.superblock().root_inode;
                 let new = pattern(5, 15 * BLK);
-                let base = fs.device.flatten();
+                let base = fs.test_device_mut().flatten();
                 let free_before = fs.free_blocks();
                 drop(fs);
                 let op = |fs: &mut UnaFS<Dev>| match verb {
@@ -558,7 +558,7 @@ fn review_snapshot_identical_zero() {
         assert!(fs.fsck(false).unwrap().is_clean(), "{verb:?}: fsck with snapshot");
         fs.snapshot_drop(g).unwrap();
         assert!(fs.fsck(false).unwrap().is_clean(), "{verb:?}: fsck after drop");
-        let mut rep = UnaFS::mount(fs.device.medium()).unwrap();
+        let mut rep = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
         assert_eq!(rep.fsck(true).unwrap().reclaimed_blocks, 0, "{verb:?}: leak after snapshot drop");
     }
     // identical bytes, and zero -> zero, enumerated
@@ -594,7 +594,7 @@ fn review_snapshot_identical_zero() {
 #[test]
 fn review_extent_wall() {
     let mut fs = small_vol(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let a = fs.create_file(root, "a".into()).unwrap();
     let b = fs.create_file(root, "b".into()).unwrap();
     fs.set_autocommit(false);
@@ -608,7 +608,7 @@ fn review_extent_wall() {
     fs.write_data(doc, 0, &pattern(3, 2 * BLK)).unwrap();
     fs.set_attribute(doc, "owner".into(), s("alice")).unwrap();
     fs.unlink(root, "b").unwrap(); // free space: every other block
-    let base = fs.device.flatten();
+    let base = fs.test_device_mut().flatten();
     let ov = view(&mut fs, doc);
     drop(fs);
     for nblk in [165usize, 167, 168, 169, 170, 171, 172] {
@@ -686,7 +686,7 @@ fn review_back_to_back() {
 fn review_imap_leaf_edge() {
     let per = unafs::fs::IMAP_ENTRIES_PER_LEAF;
     let mut fs = small_vol(8192);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let mut last = 0;
     let mut n = 0;
     while last + 1 < per - 1 {
@@ -700,7 +700,7 @@ fn review_imap_leaf_edge() {
     assert_eq!(doc, per - 1, "doc is the last id of leaf 0");
     fs.write_data(doc, 0, &pattern(4, BLK)).unwrap();
     let ov = view(&mut fs, doc);
-    let base = fs.device.flatten();
+    let base = fs.test_device_mut().flatten();
     drop(fs);
     let new = pattern(95, 2 * BLK);
     let vo = |m: &mut UnaFS<Dev>, w: &str| assert!(view(m, doc) == ov, "{w}");
@@ -759,7 +759,7 @@ mod fingerprint {
         d.write_block(2047, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
         let mut fs = UnaFS::format(Rec { inner: d, log: Vec::new() }, 0).unwrap();
         fs.set_versioning(true);
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let x = fs.create_file(root, "x".into()).unwrap();
         fs.set_attribute(x, "owner".into(), AttributeValue::String("bob".into())).unwrap();
         fs.set_attribute(x, "big".into(), AttributeValue::Blob(vec![1; 2000])).unwrap();
@@ -767,17 +767,17 @@ mod fingerprint {
         fs.write_data(x, 0, &vec![9u8; 2 * 4096]).unwrap();
         let y = fs.create_file(root, "y".into()).unwrap();
         fs.write_data(y, 0, b"hello").unwrap();
-        let n0 = fs.device.log.len();
+        let n0 = fs.test_device_mut().log.len();
         fs.unlink(root, "x").unwrap();
         fs.set_autocommit(false);
         fs.unlink(root, "y").unwrap();
         fs.commit().unwrap();
         let mut h = 0xcbf2_9ce4_8422_2325u64;
-        for (id, bytes) in &fs.device.log[n0..] {
+        for (id, bytes) in &fs.test_device_mut().log[n0..] {
             fnv(&mut h, &id.to_le_bytes());
             fnv(&mut h, bytes);
         }
-        (fs.device.log.len() - n0, h)
+        (fs.test_device_mut().log.len() - n0, h)
     }
 }
 
@@ -850,7 +850,7 @@ fn review_split_drop_returns_ok_without_replacing() {
         fs.set_versioning(true);
         fs.set_autocommit(false);
         fs.hold_fresh(true);
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let a = match verb {
             Verb::Data { keep } => ans(fs.replace_data(doc, &new, keep).map(unit_as(doc))),
             Verb::Fresh => ans(fs.replace_fresh(root, DOC, &new_attrs(), &new)),
@@ -869,7 +869,7 @@ fn review_split_drop_returns_ok_without_replacing() {
             Verb::Fresh => ans(split_drive(&mut fs2, |fs| fs.replace_fresh(root, DOC, &new_attrs(), &new))),
         };
         assert!(matches!(got, Ans::Landed(_)), "{verb:?}: {got:?}");
-        let mut m = UnaFS::mount(fs2.device.medium()).unwrap();
+        let mut m = UnaFS::mount(fs2.test_device_mut().medium()).unwrap();
         let d = m.resolve_path(DOC).unwrap();
         assert!(data_of(&mut m, d) == new);
     }
@@ -879,10 +879,10 @@ fn review_split_drop_returns_ok_without_replacing() {
 #[test]
 fn review_rocompat_leak_write_data_baseline() {
     let mut fs = small_vol(4096);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, DOC.into()).unwrap();
     fs.write_data(doc, 0, &pattern(1, 3 * BLK)).unwrap();
-    let base = fs.device.flatten();
+    let base = fs.test_device_mut().flatten();
     drop(fs);
     let (mut leaks, mut tried) = (0, 0);
     for k in 0..30 {
@@ -897,7 +897,7 @@ fn review_rocompat_leak_write_data_baseline() {
                 tried += 1;
                 fs.set_versioning(false);
                 fs.create_file(root, "after.txt".into()).unwrap();
-                let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+                let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
                 if m.rocompat() != 0 && m.version_census().unwrap().versions == 0 {
                     leaks += 1;
                 }

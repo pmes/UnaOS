@@ -57,7 +57,7 @@ fn a_commit_writes_only_the_leaves_it_changed() {
     // A small transaction touches a handful of leaves; the whole map (16) plus its data never.
     assert!(worst < LEAVES, "worst commit wrote {worst} blocks — the whole map is {LEAVES} leaves");
     assert!(fs.fsck(false).unwrap().is_clean());
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     let mut fs2 = UnaFS::mount(device).unwrap();
     assert_eq!(fs2.free_blocks(), fs.free_blocks(), "the persisted map is the in-RAM map");
     let t7 = fs2.resolve_path("/types/t7").unwrap();
@@ -86,7 +86,7 @@ fn unlinks_and_a_snapshot_cycle_stay_clean() {
     fs.snapshot_drop(snap_gen).unwrap();
     assert!(fs.fsck(false).unwrap().is_clean());
     let free = fs.free_blocks();
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     let mut fs2 = UnaFS::mount(device).unwrap();
     assert_eq!(fs2.free_blocks(), free);
     assert!(fs2.resolve_path("/f0").is_err());

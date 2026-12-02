@@ -130,18 +130,21 @@ impl VolumeCipher {
 /// This trait abstracts over physical disks, memory buffers, or network stores.
 /// Implementations must enforce `BLOCK_SIZE` alignment.
 ///
-/// THE DEVICE CONTRACT (UNAFSCONTRACT2, LEDGER SR10246). Every answer UnaFS gives about the medium (a commit's `Ok`,
-/// `Replaced::Landed` / `NotLanded`, `Doubt::resolve`) is true only for a device that keeps these four clauses; the crate
-/// cannot check them:
-/// * W — a write that returns Ok is returned by later reads (through any device on the medium after a flush that returned
-///   Ok); before such a flush it may live only in a volatile cache.
-/// * F — `flush` returns Ok only when every write issued before it that returned Ok is on the medium, AND every write
-///   issued before it that returned an error is on the medium or will never reach it.
-/// * E — a write that returns an error either did not and will not reach the medium, or the device must be treated as
-///   failed (every later flush, read and write answers an error) until it is reset. A write that errors and lands after
-///   a flush that answered Ok breaks the contract (a controller that timed a command out and did not stop it).
-/// * R — a read returns what the medium (or the device's own cache of writes that returned Ok) holds; an error is an
-///   error, never other bytes (a read-ahead window filled before another device wrote the medium breaks it).
+/// THE DEVICE CONTRACT (UNAFSCONTRACT3, LEDGER SR10250; it replaces SR10246's W, F, E, R — no answer needs E, and E
+/// forbade a harmless case). Every answer UnaFS gives about the medium (a commit's `Ok`, `Replaced::Landed` / `NotLanded`,
+/// `Doubt::resolve`, the read view) is true only for a device that keeps these three clauses; the crate cannot check them:
+/// * W — a write that returned Ok is what later reads of that block return until it is written again; it is durable
+///   (survives a power cut) only after a flush that returned Ok (F).
+/// * F — `flush` returns Ok only when every write issued before it is settled on the medium: each write that returned Ok
+///   is on the medium, and each write that returned an error is on the medium in some form (whole, torn, other bytes) or
+///   will never reach it. After an Ok flush nothing issued before it changes the medium. (A controller that timed a
+///   write out and did not stop it, followed by a flush that answers Ok, breaks F.)
+/// * R — a read returns the bytes on the medium, or the bytes of a write that returned Ok and is not yet flushed; an
+///   error is an error, never other bytes (a read-ahead window filled before another device wrote the medium breaks it).
+///
+/// Crash consistency (a remount finds the old tree or the new) also assumes S: each 512 B sector a write covers lands
+/// whole (the old bytes or the new) or not at all. The default [`write_sector_in_block`](BlockDevice::write_sector_in_block)
+/// rewrites the whole block, so on a device that uses it S of the root sector is S of that block's eight sectors.
 pub trait BlockDevice {
     /// Read a block from the device.
     ///
@@ -202,18 +205,17 @@ pub trait BlockDevice {
     }
 }
 
-/// A block device backed by a file on the host OS.
+/// The file under a [`FileDevice`] (the pre-SR10250 `FileDevice`, unchanged, now private behind the latch).
 #[cfg(feature = "std")]
-pub struct FileDevice {
+struct FileBacking {
     file: File,
     /// XTS (B689): the volume cipher of a mounted `cipher = 1` volume.
     cipher: Option<VolumeCipher>,
 }
 
 #[cfg(feature = "std")]
-impl FileDevice {
-    /// Open a file as a block device.
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, std::io::Error> {
+impl FileBacking {
+    fn open(path: impl AsRef<Path>) -> Result<Self, std::io::Error> {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -221,8 +223,7 @@ impl FileDevice {
             .open(path)?;
         Ok(Self { file, cipher: None })
     }
-    /// Open a file as a read-only block device (for Sentinel/Diagnostics).
-    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self, std::io::Error> {
+    fn open_read_only(path: impl AsRef<Path>) -> Result<Self, std::io::Error> {
         let file = OpenOptions::new()
             .read(true)
             .write(false)
@@ -233,7 +234,7 @@ impl FileDevice {
 }
 
 #[cfg(feature = "std")]
-impl BlockDevice for FileDevice {
+impl BlockDevice for FileBacking {
     fn read_block(&mut self, id: u64, buf: &mut [u8]) -> Result<(), Error> {
         if buf.len() as u64 != BLOCK_SIZE {
             return Err(Error::BadBlockSize(buf.len(), BLOCK_SIZE));
@@ -285,6 +286,211 @@ impl BlockDevice for FileDevice {
     fn set_cipher(&mut self, cipher: Option<VolumeCipher>) -> Result<(), Error> {
         self.cipher = cipher;
         Ok(())
+    }
+}
+
+/// UNAFSCONTRACT3 (LEDGER SR10250): a device that keeps clause F for a backend whose own errors are forgotten: after the
+/// first write (block or sector) or flush that answers an error, every later read, write and flush of this value answers
+/// `Io("device failed earlier: <the first error>")`. Without it, a backend like a Linux file (`fsync` reports a writeback
+/// error once and marks the pages clean) answers a later flush Ok with the data lost, and a resolve reading the cache
+/// can answer a false Landed (the third S2 review's x1). `block_count` and `set_cipher` pass through.
+pub struct Latch<D: BlockDevice> {
+    inner: D,
+    failed: Option<String>,
+}
+
+impl<D: BlockDevice> Latch<D> {
+    /// Latch `inner`.
+    pub fn new(inner: D) -> Self {
+        Self { inner, failed: None }
+    }
+
+    /// The first error, once one latched.
+    pub fn failed(&self) -> Option<&str> {
+        self.failed.as_deref()
+    }
+
+    /// The device under the latch, shared.
+    pub fn inner(&self) -> &D {
+        &self.inner
+    }
+
+    /// The device under the latch, mutable (writes through it bypass the latch).
+    pub fn inner_mut(&mut self) -> &mut D {
+        &mut self.inner
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        match &self.failed {
+            Some(e) => Err(Error::Io(alloc::format!("device failed earlier: {e}"))),
+            None => Ok(()),
+        }
+    }
+
+    fn note<T>(&mut self, r: Result<T, Error>) -> Result<T, Error> {
+        if let Err(e) = &r {
+            if self.failed.is_none() {
+                self.failed = Some(alloc::format!("{e}"));
+            }
+        }
+        r
+    }
+}
+
+impl<D: BlockDevice> BlockDevice for Latch<D> {
+    fn read_block(&mut self, id: u64, buf: &mut [u8]) -> Result<(), Error> {
+        self.check()?;
+        self.inner.read_block(id, buf)
+    }
+
+    fn write_block(&mut self, id: u64, buf: &[u8]) -> Result<(), Error> {
+        self.check()?;
+        let r = self.inner.write_block(id, buf);
+        self.note(r)
+    }
+
+    fn block_count(&self) -> u64 {
+        self.inner.block_count()
+    }
+
+    fn flush(&mut self) -> Result<(), Error> {
+        self.check()?;
+        let r = self.inner.flush();
+        self.note(r)
+    }
+
+    fn write_sector_in_block(&mut self, id: u64, sector: usize, buf: &[u8]) -> Result<(), Error> {
+        self.check()?;
+        let r = self.inner.write_sector_in_block(id, sector, buf);
+        self.note(r)
+    }
+
+    fn set_cipher(&mut self, cipher: Option<VolumeCipher>) -> Result<(), Error> {
+        self.inner.set_cipher(cipher)
+    }
+}
+
+/// UNAFSCONTRACT3 (SR10250): the files a `FileDevice` of this process saw fail (a write or a flush that answered an
+/// error), keyed by (st_dev, st_ino) on unix and by the canonical path elsewhere. Every call of every `FileDevice` value
+/// checks it first, so a value opened before another value's failure is refused from its next call.
+#[cfg(feature = "std")]
+static FAILED_FILES: std::sync::Mutex<Vec<(FileKey, String)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(feature = "std")]
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum FileKey {
+    #[allow(dead_code)]
+    Inode(u64, u64),
+    #[allow(dead_code)]
+    Path(std::path::PathBuf),
+}
+
+#[cfg(feature = "std")]
+fn file_key(path: &Path, file: &File) -> FileKey {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = path;
+        if let Ok(m) = file.metadata() {
+            return FileKey::Inode(m.dev(), m.ino());
+        }
+        FileKey::Path(path.to_path_buf())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        FileKey::Path(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+    }
+}
+
+/// A block device backed by a file on the host OS.
+///
+/// UNAFSCONTRACT3 (LEDGER SR10250): it keeps the device contract's clause F as far as one process can. The first write or
+/// flush that answers an error latches the FILE for the rest of the process: every later call of this value, of any
+/// value already open on the file, and of any value opened on it later answers `Io("device failed earlier: ...")`. A
+/// file created later in the same process that reuses a failed file's (st_dev, st_ino) is refused too (a spurious
+/// refusal, never a false answer). A NEW process that opens a file after a write error is outside the contract: Linux
+/// reports a writeback error only to a descriptor that was open when it happened and may serve clean cached pages that
+/// never reached the disk.
+#[cfg(feature = "std")]
+pub struct FileDevice {
+    inner: Latch<FileBacking>,
+    key: FileKey,
+}
+
+#[cfg(feature = "std")]
+impl FileDevice {
+    /// Open a file as a block device.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, std::io::Error> {
+        let b = FileBacking::open(path.as_ref())?;
+        let key = file_key(path.as_ref(), &b.file);
+        Ok(Self { inner: Latch::new(b), key })
+    }
+
+    /// Open a file as a read-only block device (for Sentinel/Diagnostics).
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self, std::io::Error> {
+        let b = FileBacking::open_read_only(path.as_ref())?;
+        let key = file_key(path.as_ref(), &b.file);
+        Ok(Self { inner: Latch::new(b), key })
+    }
+
+    /// The process-wide latch: a failure recorded for this file by any value refuses this value too; this value's own
+    /// failure is recorded for every other.
+    fn shared(&mut self) -> Result<(), Error> {
+        let reg = FAILED_FILES.lock().unwrap_or_else(|p| p.into_inner());
+        if self.inner.failed.is_none() {
+            if let Some((_, e)) = reg.iter().find(|(k, _)| *k == self.key) {
+                self.inner.failed = Some(e.clone());
+            }
+        }
+        drop(reg);
+        self.inner.check()
+    }
+
+    fn record<T>(&mut self, r: Result<T, Error>) -> Result<T, Error> {
+        if r.is_err() {
+            if let Some(e) = self.inner.failed.clone() {
+                let mut reg = FAILED_FILES.lock().unwrap_or_else(|p| p.into_inner());
+                if !reg.iter().any(|(k, _)| *k == self.key) {
+                    reg.push((self.key.clone(), e));
+                }
+            }
+        }
+        r
+    }
+}
+
+#[cfg(feature = "std")]
+impl BlockDevice for FileDevice {
+    fn read_block(&mut self, id: u64, buf: &mut [u8]) -> Result<(), Error> {
+        self.shared()?;
+        self.inner.read_block(id, buf)
+    }
+
+    fn write_block(&mut self, id: u64, buf: &[u8]) -> Result<(), Error> {
+        self.shared()?;
+        let r = self.inner.write_block(id, buf);
+        self.record(r)
+    }
+
+    fn block_count(&self) -> u64 {
+        self.inner.block_count()
+    }
+
+    fn flush(&mut self) -> Result<(), Error> {
+        self.shared()?;
+        let r = self.inner.flush();
+        self.record(r)
+    }
+
+    fn write_sector_in_block(&mut self, id: u64, sector: usize, buf: &[u8]) -> Result<(), Error> {
+        self.shared()?;
+        let r = self.inner.write_sector_in_block(id, sector, buf);
+        self.record(r)
+    }
+
+    fn set_cipher(&mut self, cipher: Option<VolumeCipher>) -> Result<(), Error> {
+        self.inner.set_cipher(cipher)
     }
 }
 

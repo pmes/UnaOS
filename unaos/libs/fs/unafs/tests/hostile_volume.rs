@@ -47,7 +47,7 @@ fn formatted(size_mb: u64) -> UnaFS<MemDevice> {
 
 /// Format a small valid volume and hand back the raw device.
 fn valid_volume() -> MemDevice {
-    formatted(16).device.clone()
+    formatted(16).device().clone()
 }
 
 /// Clone `dev` and rewrite its superblock (block 0) after applying `mutate`.
@@ -97,7 +97,7 @@ fn pristine_volume_still_mounts_and_lists() {
     // Positive control: hardening must not reject a valid volume.
     let dev = valid_volume();
     let mut fs = UnaFS::mount(dev).expect("valid volume must mount");
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let entries = fs.ls(root).expect("root ls must succeed");
     assert!(entries.is_empty());
 }
@@ -233,9 +233,9 @@ fn refmap_size_mismatch_refused() {
 #[test]
 fn imap_leaf_pointer_out_of_bounds_refused() {
     // Corrupt the imap INDEX block: leaf pointer 0 → past the volume.
-    let fs = formatted(16);
-    let mut dev = fs.device.clone();
-    let block_count = fs.superblock.block_count;
+    let mut fs = formatted(16);
+    let mut dev = fs.test_device_mut().clone();
+    let block_count = fs.superblock().block_count;
     drop(fs);
     let (rr, _) = unafs::root::read_active(&mut dev).unwrap().unwrap();
     let mut index = vec![0u8; BLOCK_SIZE as usize];
@@ -248,9 +248,9 @@ fn imap_leaf_pointer_out_of_bounds_refused() {
 #[test]
 fn imap_entry_out_of_bounds_refused() {
     // Corrupt an imap LEAF: point a logical id past the volume.
-    let fs = formatted(16);
-    let mut dev = fs.device.clone();
-    let block_count = fs.superblock.block_count;
+    let mut fs = formatted(16);
+    let mut dev = fs.test_device_mut().clone();
+    let block_count = fs.superblock().block_count;
     drop(fs);
     let (rr, _) = unafs::root::read_active(&mut dev).unwrap().unwrap();
     let mut index = vec![0u8; BLOCK_SIZE as usize];
@@ -275,7 +275,7 @@ fn corrupt_inode(fs: &mut UnaFS<MemDevice>, id: u64, mutate: impl FnOnce(&mut In
     let bytes = inode.to_bytes().expect("hostile inode still serializes");
     let mut block = vec![0u8; BLOCK_SIZE as usize];
     block[..bytes.len()].copy_from_slice(&bytes);
-    fs.device.write_block(pb, &block).expect("write inode block");
+    fs.test_device_mut().write_block(pb, &block).expect("write inode block");
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn huge_inode_size_read_is_graceful() {
     // K3-PARSE-2: inode.size == u64::MAX drove Vec::with_capacity → panic;
     // near-heap sizes drove OOM aborts. Reached at boot via ls → read_data.
     let mut fs = formatted(16);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "victim".into()).unwrap();
     fs.write_data(id, 0, b"hello").unwrap();
 
@@ -294,7 +294,7 @@ fn huge_inode_size_read_is_graceful() {
     ));
 
     // The just-under-volume flavor must also be refused (size > volume span).
-    let volume_bytes = fs.superblock.block_count * BLOCK_SIZE;
+    let volume_bytes = fs.superblock().block_count * BLOCK_SIZE;
     corrupt_inode(&mut fs, id, |inode| inode.size = volume_bytes + 1);
     assert!(fs.read_data(id, 0, volume_bytes + 1).is_err());
 }
@@ -303,7 +303,7 @@ fn huge_inode_size_read_is_graceful() {
 fn huge_directory_size_ls_is_graceful() {
     // The exact K3 boot shape: k3_mount_selftest calls ls(root).
     let mut fs = formatted(16);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     fs.create_file(root, "a".into()).unwrap();
 
     corrupt_inode(&mut fs, root, |inode| inode.size = u64::MAX);
@@ -315,7 +315,7 @@ fn overflowing_extent_span_read_is_graceful() {
     // K3-PARSE-4: logical_offset + length wrapped (a panic under a
     // debug/hardened profile). Now a checked, profile-independent Err.
     let mut fs = formatted(16);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "victim".into()).unwrap();
     fs.write_data(id, 0, b"hello").unwrap();
 
@@ -338,11 +338,11 @@ fn overflowing_extent_span_read_is_graceful() {
 #[test]
 fn extent_pointing_past_volume_read_is_graceful() {
     let mut fs = formatted(16);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "victim".into()).unwrap();
     fs.write_data(id, 0, b"hello").unwrap();
 
-    let past_end = fs.superblock.block_count + 100;
+    let past_end = fs.superblock().block_count + 100;
     corrupt_inode(&mut fs, id, |inode| {
         inode.chunks[0].physical_block = past_end;
     });
@@ -369,7 +369,7 @@ fn sparse_hole_read_stays_bounded_and_bulk() {
     // Holes are legal; the fill must be a bounded bulk run, not a 2^64
     // byte-push. A wholly sparse inode at a legal size reads back as zeros.
     let mut fs = formatted(16);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "sparse".into()).unwrap();
 
     let size = 2 * BLOCK_SIZE + 17;
@@ -387,7 +387,7 @@ fn inode_id_mismatch_refused() {
     // A block whose decoded inode claims a DIFFERENT logical id than the
     // map slot that reached it: cross-linked map corruption, refused.
     let mut fs = formatted(16);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "victim".into()).unwrap();
     corrupt_inode(&mut fs, id, |inode| inode.id += 1000);
     assert!(matches!(
@@ -401,12 +401,12 @@ fn hostile_catalog_size_fails_query_not_panic() {
     // The QSIM addendum surface: UnaFS::query sizes its catalog read from
     // the catalog inode's disk-derived size.
     let mut fs = formatted(16);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "tagged".into()).unwrap();
     fs.set_attribute(id, "kind".into(), AttributeValue::String("test".into()))
         .unwrap();
 
-    let catalog = fs.superblock.catalog_inode;
+    let catalog = fs.superblock().catalog_inode;
     corrupt_inode(&mut fs, catalog, |inode| inode.size = u64::MAX);
     assert!(fs.query("kind == \"test\"").is_err());
 }
@@ -416,7 +416,7 @@ fn hostile_spilled_attribute_extents_fail_query_not_panic() {
     // The QSIM addendum's second site: query sums a spilled attribute's
     // extent lengths (hostile sum wraps / exceeds the volume).
     let mut fs = formatted(16);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, "vec".into()).unwrap();
     // > 64 elements spills to large_attributes.
     let big = AttributeValue::Vector(vec![0.5f32; 128]);
@@ -474,18 +474,18 @@ fn hostile_directory_entry_name_prefix_fails_ls_not_abort() {
     // name. ls must return Err — under the old config this pre-allocated
     // unboundedly (an infallible vec! — an abort, not even a panic).
     let mut fs = formatted(16);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     fs.create_file(root, "a".into()).unwrap();
 
     let root_inode = fs.read_inode(root).unwrap();
     let data_block = root_inode.chunks[0].physical_block;
 
     let mut block = vec![0u8; BLOCK_SIZE as usize];
-    fs.device.read_block(data_block, &mut block).unwrap();
+    fs.test_device_mut().read_block(data_block, &mut block).unwrap();
     // Vec<DirEntry> layout: count u64 | first name len u64 | ...
     assert_eq!(&block[0..8], &1u64.to_le_bytes(), "layout probe: entry count");
     block[8..16].copy_from_slice(&(u64::MAX / 2).to_le_bytes());
-    fs.device.write_block(data_block, &block).unwrap();
+    fs.test_device_mut().write_block(data_block, &block).unwrap();
 
     assert!(fs.ls(root).is_err());
 }
@@ -556,7 +556,7 @@ fn with_hostile_snapshot_index(entries: Vec<unafs::SnapshotEntry>) -> MemDevice 
     let bytes = unafs::codec::serialize(&entries).expect("hostile index serializes");
     fs.write_data(unafs::superblock::SNAP_INDEX_INODE_ID, 0, &bytes)
         .expect("planting the hostile index");
-    fs.device.clone()
+    fs.test_device_mut().clone()
 }
 
 #[test]
@@ -578,7 +578,7 @@ fn snapshot_entry_with_out_of_range_imap_block_fails_closed() {
     assert!(matches!(fs.fsck(true), Err(FileSystemError::CorruptVolume(_))));
     assert!(matches!(fs.snapshot_drop(7), Err(FileSystemError::CorruptVolume(_))));
     // The volume stays otherwise usable (reads unaffected).
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     assert!(fs.ls(root).is_ok());
 }
 
@@ -586,7 +586,7 @@ fn snapshot_entry_with_out_of_range_imap_block_fails_closed() {
 fn snapshot_entry_with_garbage_leaf_pointers_fails_closed() {
     // A block full of 0xFF: every "leaf pointer" decodes wildly out of range.
     let mut fs = formatted(16);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let f = fs.create_file(root, "garbage.bin".into()).unwrap();
     fs.write_data(f, 0, &vec![0xFFu8; BLOCK_SIZE as usize]).unwrap();
     let garbage_block = fs.read_inode(f).unwrap().chunks[0].physical_block;
@@ -601,7 +601,7 @@ fn snapshot_entry_with_garbage_leaf_pointers_fails_closed() {
     .unwrap();
     fs.write_data(unafs::superblock::SNAP_INDEX_INODE_ID, 0, &bytes)
         .unwrap();
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
 
     let mut fs = UnaFS::mount(device).expect("mount survives");

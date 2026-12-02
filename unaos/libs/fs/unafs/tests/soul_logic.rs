@@ -27,7 +27,7 @@ fn test_soul_logic() {
         .expect("Failed to set disk size");
 
     let mut fs = UnaFS::format(device, 20).expect("Format failed");
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
 
     // 2. Create Files with Attributes
     let file1_id = fs
@@ -110,7 +110,7 @@ fn test_soul_logic() {
     // 6. Verify Catalog Persistence (Implicitly tested by query working)
     // But let's verify mount restores it.
 
-    let device_back = fs.device.clone();
+    let device_back = fs.test_device_mut().clone();
     let mut fs2 = UnaFS::mount(device_back).expect("Mount failed");
 
     let results2 = fs2

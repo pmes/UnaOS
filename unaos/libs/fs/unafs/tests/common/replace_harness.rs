@@ -366,7 +366,7 @@ pub fn scene(old: Option<&[u8]>) -> Scene {
     clock();
     let mut fs = UnaFS::format(Dev::blank(VOL), 0).expect("format");
     fs.set_versioning(true);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let o = fs.create_file(root, "other.txt".into()).unwrap();
     fs.write_data(o, 0, &pattern(1, 2 * BLK + 5)).unwrap();
     fs.set_attribute(o, "owner".into(), s("bob")).unwrap();
@@ -399,7 +399,7 @@ pub fn scene(old: Option<&[u8]>) -> Scene {
         let id = fs.resolve_path(DOC).unwrap();
         (id, view(&mut fs, id))
     });
-    let base = fs.device.flatten();
+    let base = fs.test_device_mut().flatten();
     Scene { base, root, old, others, gen0, free0 }
 }
 
@@ -411,7 +411,7 @@ pub fn scene_like(sc: &Scene) -> Scene {
 pub fn full(doc_blocks: usize, left: u64, versioned_doc: bool) -> (UnaFS<Dev>, u64) {
     clock();
     let mut fs = UnaFS::format(Dev::blank(512), 0).expect("format");
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, DOC.into()).unwrap();
     fs.set_attribute(doc, "owner".into(), s("alice")).unwrap();
     if versioned_doc {
@@ -432,7 +432,7 @@ pub fn full(doc_blocks: usize, left: u64, versioned_doc: bool) -> (UnaFS<Dev>, u
 }
 
 pub fn medium_of(fs: &UnaFS<Dev>) -> Dev {
-    fs.device.medium()
+    fs.device().medium()
 }
 
 // ---------------------------------------------------------------- the ops and the drivers
@@ -504,7 +504,7 @@ pub fn split_drive<T>(fs: &mut UnaFS<Dev>, mut op: impl FnMut(&mut UnaFS<Dev>) -
         assert!(fs.has_staged(), "Staged / RunAgain with nothing staged");
         let out = match fs.stage_answer() {
             Ok(Some(st)) => {
-                if st.write_staged(&mut fs.device).is_err() {
+                if st.write_staged(fs.test_device_mut()).is_err() {
                     if fs.holds_staged(&st) {
                         attempt(fs.commit_answer())
                     } else {
@@ -604,20 +604,27 @@ pub struct Run {
 
 /// After the op: snapshot the medium FIRST, then question the instance (nothing below may write the medium).
 pub fn finish(mut fs: UnaFS<Dev>, ans: Ans, root: u64) -> Run {
-    let medium = fs.device.medium();
+    let medium = fs.test_device_mut().medium();
     let (alive, writes, reads, reads_at_fault, after_slot, watch_bad) =
-        (!fs.device.dead, fs.device.writes, fs.device.reads, fs.device.reads_at_fault, fs.device.after_slot, fs.device.watch_bad);
+        (!fs.test_device_mut().dead, fs.test_device_mut().writes, fs.test_device_mut().reads, fs.test_device_mut().reads_at_fault, fs.test_device_mut().after_slot, fs.test_device_mut().watch_bad);
     let standing = fs.standing();
     let refused = if standing == Standing::Settled {
         None
     } else {
-        let w0 = fs.device.writes;
+        let w0 = fs.test_device_mut().writes;
         let r = fs.create_file(root, "probe-after-run".into());
-        Some(matches!(r, Err(FileSystemError::MustRemount)) && fs.device.writes == w0)
+        Some(matches!(r, Err(FileSystemError::MustRemount)) && fs.test_device_mut().writes == w0)
     };
-    let resolve_now = fs.resolve();
-    fs.device.revive();
-    let resolve_revived = fs.resolve();
+    // UNAFSCONTRACT3 (SR10250): only the doubt the answer carried is resolved (the instance hands out none).
+    let resolve_now = match &ans {
+        Ans::Unknown(d) => Some(fs.resolve_doubt(d)),
+        _ => None,
+    };
+    fs.test_device_mut().revive();
+    let resolve_revived = match &ans {
+        Ans::Unknown(d) => Some(fs.resolve_doubt(d)),
+        _ => None,
+    };
     Run { ans, alive, writes, reads, reads_at_fault, after_slot, watch_bad, medium, standing, refused, resolve_now, resolve_revived }
 }
 
@@ -638,9 +645,9 @@ pub fn run_with(sc: &Scene, verb: Verb, path: Path, new: &[u8], arm: impl FnOnce
     let mut fs = UnaFS::mount(dev).expect("mount");
     fs.set_versioning(true);
     // The counters start at the op (the mount's own reads are not the op's).
-    fs.device.writes = 0;
-    fs.device.reads = 0;
-    arm(&mut fs.device);
+    fs.test_device_mut().writes = 0;
+    fs.test_device_mut().reads = 0;
+    arm(fs.test_device_mut());
     let a = apply(&mut fs, sc, verb, path, new);
     finish(fs, a, sc.root)
 }
@@ -741,9 +748,9 @@ pub fn judge(r: &Run, side: Side, t: &mut Tally, what: &str) -> Option<u64> {
 
 /// Every allocated inode id must be named (fsck counts an unnamed allocated inode as live, so it cannot see this leak).
 pub fn unnamed_inodes(m: &mut UnaFS<Dev>) -> Vec<u64> {
-    let (rec, _) = unafs::root::read_active(&mut m.device).unwrap().unwrap();
+    let (rec, _) = unafs::root::read_active(m.test_device_mut()).unwrap().unwrap();
     let mut named = BTreeSet::from([1u64, 2, 3, 4]);
-    let mut stack = vec![m.superblock.root_inode];
+    let mut stack = vec![m.superblock().root_inode];
     while let Some(d) = stack.pop() {
         for e in m.ls(d).unwrap() {
             named.insert(e.inode_id);

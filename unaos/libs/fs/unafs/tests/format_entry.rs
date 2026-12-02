@@ -46,7 +46,7 @@ fn format_is_the_reference_format_byte_for_byte() {
         let mut fsdev = reference;
         let mut buf = vec![0u8; BLOCK_SIZE as usize];
         for i in 0..2048 {
-            fsdev.device.read_block(i, &mut buf).unwrap();
+            fsdev.test_device_mut().read_block(i, &mut buf).unwrap();
             r.write_block(i, &buf).unwrap();
         }
         assert_eq!(dump(&mut a), dump(&mut r), "v{version}: format differs from format_with_version");

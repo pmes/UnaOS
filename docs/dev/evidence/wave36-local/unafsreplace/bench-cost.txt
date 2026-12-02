@@ -1,0 +1,7 @@
+# UNAFSCONTRACT3 (SR10250): the digest's cost, host, release, MemDevice (scratch/unafscontract3/bench: a standalone crate on the worktree's unafs; median of 21 runs)
+## before (ab81964f8, the 64-bit mix)
+[before] digest of 1030 blocks (4227120 bytes): old-mix median 0.656 ms, sha256 median 11.132 ms
+[before] replace_data 4 MiB on MemDevice: median 0.851 ms over 21 runs (min 0.832); last_commit_blocks=1031
+## after (SHA-256)
+[after] digest of 1030 blocks (4227120 bytes): old-mix median 0.682 ms, sha256 median 11.536 ms
+[after] replace_data 4 MiB on MemDevice: median 11.854 ms over 21 runs (min 11.715); last_commit_blocks=1031

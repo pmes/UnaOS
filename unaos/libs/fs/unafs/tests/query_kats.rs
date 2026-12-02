@@ -144,7 +144,7 @@ fn query_engine_end_to_end_golden_scores() {
         .expect("Failed to set disk size");
 
     let mut fs = UnaFS::format(device, 20).expect("Format failed");
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
 
     // a: inline vector scoring exactly 0.96 against the target [4, 3].
     let a_id = fs.create_file(root_id, "a.vec".to_string()).unwrap();
@@ -232,7 +232,7 @@ fn kat_fixture(version: u32) -> (UnaFS<MemDevice>, Vec<u64>) {
     let mut dev = MemDevice::new();
     dev.write_block(8191, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
     let mut fs = UnaFS::format_with_version(dev, 0, version).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let dir = fs.mkdir(root, "kat".into()).unwrap();
     use AttributeValue::{Float, Int, String as S};
     let long_a = format!("{}A", "p".repeat(100)); // past the 96 B key cap…

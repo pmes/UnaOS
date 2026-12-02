@@ -317,18 +317,18 @@ fn each_replace_is_one_commit_and_writes_nothing_under_the_split_op() {
             let c0 = fs.commit_stats().commits;
             fs.set_autocommit(false);
             fs.hold_fresh(true);
-            let w0 = fs.device.writes;
+            let w0 = fs.test_device_mut().writes;
             let target = sc.old.as_ref().map(|(id, _)| *id).unwrap_or(0);
             match verb {
                 Verb::Data { keep } => assert!(matches!(fs.replace_data(target, new, keep), Replaced::Staged(()))),
                 Verb::Fresh => assert!(matches!(fs.replace_fresh(sc.root, DOC, &new_attrs(), new), Replaced::Staged(_))),
             }
             assert!(fs.take_again().is_none(), "{verb:?}: a replace never asks for another run");
-            assert_eq!(fs.device.writes, w0, "{verb:?}: the split op wrote to the medium");
+            assert_eq!(fs.test_device_mut().writes, w0, "{verb:?}: the split op wrote to the medium");
             assert_eq!(fs.commit_stats().held_direct, 0, "{verb:?}: nothing spilled");
             fs.hold_fresh(false);
             let st = fs.stage().unwrap().expect("staged");
-            st.write_staged(&mut fs.device).unwrap();
+            st.write_staged(fs.test_device_mut()).unwrap();
             assert_eq!(fs.flip(&st).unwrap(), FlipOutcome::Landed);
             assert_eq!(fs.commit_stats().commits, c0 + 1, "{verb:?}: exactly one commit");
             assert_eq!(fs.root_generation(), sc.gen0 + 1);
@@ -360,11 +360,11 @@ fn a_reader_planned_on_the_old_root_reads_old_until_the_generation_moves() {
                     (e.physical_block + i, v.data[at..(at + BLK).min(v.data.len())].to_vec())
                 })
                 .collect();
-            fs.device.watch = plan.clone();
+            fs.test_device_mut().watch = plan.clone();
             assert!(matches!(apply(&mut fs, &sc, verb, path, &big), Ans::Landed(_)));
-            assert_eq!(fs.device.watch_bad, 0, "{verb:?} {path:?}: the old blocks changed under the first replace");
+            assert_eq!(fs.test_device_mut().watch_bad, 0, "{verb:?} {path:?}: the old blocks changed under the first replace");
             // The reader reads its plan now: still the old bytes (released, not reused before the flip).
-            let read: Vec<u8> = plan.iter().flat_map(|(b, want)| fs.device.peek(*b)[..want.len()].to_vec()).collect();
+            let read: Vec<u8> = plan.iter().flat_map(|(b, want)| fs.test_device_mut().peek(*b)[..want.len()].to_vec()).collect();
             assert!(read == v.data, "{verb:?} {path:?}: the stale plan read a mix");
             assert_ne!(fs.root_generation(), plan_gen, "the generation moved: the reader re-plans");
             let now = fs.resolve_path(DOC).unwrap();
@@ -373,13 +373,13 @@ fn a_reader_planned_on_the_old_root_reads_old_until_the_generation_moves() {
             // A second replace may reuse the released blocks: any planned block that changes, changes under a moved
             // generation (never under the plan's).
             let g1 = fs.root_generation();
-            fs.device.watch_bad = 0;
+            fs.test_device_mut().watch_bad = 0;
             let sc2 = Scene { old: Some((now, view(&mut fs, now))), ..scene_like(&sc) };
             assert!(matches!(apply(&mut fs, &sc2, verb, path, &sv), Ans::Landed(_)));
-            if fs.device.watch_bad > 0 {
+            if fs.test_device_mut().watch_bad > 0 {
                 assert!(fs.root_generation() > g1 && g1 > plan_gen);
             }
-            eprintln!("[replace] reader verb={verb:?} path={path:?} stale_plan_blocks_reused_by_second={}", fs.device.watch_bad);
+            eprintln!("[replace] reader verb={verb:?} path={path:?} stale_plan_blocks_reused_by_second={}", fs.test_device_mut().watch_bad);
         }
     }
 }
@@ -394,14 +394,14 @@ fn refusals_change_nothing() {
     let dir = fs.resolve_path("/dir").unwrap();
     // A refusal is NotLanded with `unwound = false`: nothing staged, nothing discarded.
     assert!(matches!(fs.replace_data(dir, &b1, true), Replaced::NotLanded { cause: FileSystemError::IsADirectory, unwound: false }));
-    let cat = fs.superblock.catalog_inode;
+    let cat = fs.superblock().catalog_inode;
     assert!(matches!(fs.replace_data(cat, &b1, true), Replaced::NotLanded { cause: FileSystemError::NotFound, unwound: false }));
     assert!(matches!(fs.replace_data(4, &b1, true), Replaced::NotLanded { cause: FileSystemError::NotFound, unwound: false }), "the reclaim queue is a system object");
     assert!(matches!(fs.replace_data(999_999, &b1, true), Replaced::NotLanded { cause: FileSystemError::NotFound, unwound: false }));
     assert!(matches!(fs.replace_fresh(id, "x", &new_attrs(), &b1), Replaced::NotLanded { cause: FileSystemError::NotADirectory, unwound: false }));
     assert!(matches!(fs.replace_fresh(sc.root, "dir", &new_attrs(), &b1), Replaced::NotLanded { cause: FileSystemError::IsADirectory, unwound: false }));
     assert_eq!(fs.root_generation(), sc.gen0);
-    assert_eq!(fs.device.writes, 0, "a refusal writes nothing");
+    assert_eq!(fs.test_device_mut().writes, 0, "a refusal writes nothing");
     assert!(view(&mut fs, id) == v);
     assert!(fs.fsck(false).unwrap().is_clean());
 }
@@ -417,7 +417,7 @@ fn a_full_volume_refuses_honestly_and_keeps_the_old_file() {
         let (g0, free0) = (fs.root_generation(), fs.free_blocks());
         let new = pattern(5, 15 * BLK);
         let medium0 = medium_of(&fs).flatten();
-        let sc = Scene { base: medium0.clone(), root: fs.superblock.root_inode, old: Some((doc, view(&mut fs, doc))), others: Vec::new(), gen0: g0, free0 };
+        let sc = Scene { base: medium0.clone(), root: fs.superblock().root_inode, old: Some((doc, view(&mut fs, doc))), others: Vec::new(), gen0: g0, free0 };
         let r = apply(&mut fs, &sc, Verb::Data { keep: true }, path, &new);
         assert!(matches!(&r, Ans::NotLanded { cause, .. } if cause == "NoSpace"), "{path:?}: {r:?}");
         assert_eq!(fs.no_space_kind(), Some(unafs::refmap::NoSpaceKind::Reserve));
@@ -449,7 +449,7 @@ fn a_full_versioned_volume_spends_old_versions_then_replaces() {
         fs.set_versioning(true);
         assert_eq!(fs.versions(doc).unwrap().len(), 1);
         let g0 = fs.root_generation();
-        let sc = Scene { base: medium_of(&fs).flatten(), root: fs.superblock.root_inode, old: Some((doc, view(&mut fs, doc))), others: Vec::new(), gen0: g0, free0: fs.free_blocks() };
+        let sc = Scene { base: medium_of(&fs).flatten(), root: fs.superblock().root_inode, old: Some((doc, view(&mut fs, doc))), others: Vec::new(), gen0: g0, free0: fs.free_blocks() };
         let new = pattern(7, 20 * BLK);
         assert_eq!(apply(&mut fs, &sc, Verb::Data { keep: false }, path, &new), Ans::Landed(doc));
         assert_eq!(fs.root_generation(), g0 + 2, "{path:?}: the drop, then the replace");
@@ -502,16 +502,15 @@ fn a_poisoned_unwind_refuses_every_change_until_remount() {
     let (id, v) = sc.old.clone().unwrap();
     let mut fs = UnaFS::mount(Dev::over(sc.base.clone(), VOL)).unwrap();
     fs.set_versioning(true);
-    let w0 = fs.device.writes;
-    fs.device.fault = Some((w0, Mode::ErrBefore));
-    fs.device.arm_read_fail = 1_000;
+    let w0 = fs.test_device_mut().writes;
+    fs.test_device_mut().fault = Some((w0, Mode::ErrBefore));
+    fs.test_device_mut().arm_read_fail = 1_000;
     let a = fs.replace_data(id, &pattern(5, 2 * BLK), true);
     assert!(matches!(a, Replaced::NotLanded { unwound: true, .. }), "{a:?}");
     assert_eq!(fs.standing(), Standing::Poisoned);
-    assert_eq!(fs.doubt(), None);
-    assert_eq!(fs.resolve(), None, "no root-slot write in doubt");
-    fs.device.revive();
-    let w1 = fs.device.writes;
+    // UNAFSCONTRACT3 (SR10250): the instance hands out no doubt; the answer carried none (NotLanded).
+    fs.test_device_mut().revive();
+    let w1 = fs.test_device_mut().writes;
     assert!(matches!(fs.create_file(sc.root, "x".into()), Err(FileSystemError::MustRemount)));
     assert!(matches!(fs.write_data(id, 0, b"x"), Err(FileSystemError::MustRemount)));
     assert!(matches!(fs.unlink(sc.root, DOC), Err(FileSystemError::MustRemount)));
@@ -520,8 +519,8 @@ fn a_poisoned_unwind_refuses_every_change_until_remount() {
     assert!(matches!(fs.fsck(true), Err(FileSystemError::MustRemount)));
     assert!(matches!(fs.replace_fresh(sc.root, DOC, &new_attrs(), b"x"), Replaced::NotLanded { cause: FileSystemError::MustRemount, unwound: false }));
     assert_eq!(fs.standing(), Standing::Poisoned, "nothing on this instance moves it back");
-    assert_eq!(fs.device.writes, w1, "a refused instance writes nothing");
-    let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+    assert_eq!(fs.test_device_mut().writes, w1, "a refused instance writes nothing");
+    let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
     assert_eq!(m.standing(), Standing::Settled);
     assert!(view(&mut m, id) == v);
     m.create_file(sc.root, "x".into()).unwrap();
@@ -534,7 +533,7 @@ fn a_kept_version_larger_than_the_bound_is_dropped_at_once_and_drops_older_ones_
     clock();
     let mut fs = UnaFS::format(Dev::blank(4096), 0).unwrap();
     fs.set_versioning(true);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let other = fs.create_file(root, "other.txt".into()).unwrap();
     fs.write_data(other, 0, &pattern(1, 2 * BLK)).unwrap();
     fs.write_data(other, 0, &pattern(2, 2 * BLK)).unwrap();
@@ -555,20 +554,20 @@ fn a_v6_volume_whose_first_commit_is_a_replace_answers_landed_when_the_second_mi
     // the replace is on the medium (a commit call's answer is Landed once any of its commits landed).
     clock();
     let mut fs = UnaFS::format_with_version(Dev::blank(4096), 0, unafs::superblock::VERSION_INDEXED).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, DOC.into()).unwrap();
     fs.write_data(doc, 0, &pattern(1, 2 * BLK)).unwrap();
-    let base = fs.device.flatten();
+    let base = fs.test_device_mut().flatten();
     drop(fs);
     let new = pattern(2, 3 * BLK);
     let go = |fault: Option<(u64, Mode)>| {
         let mut fs = UnaFS::mount(Dev::over(base.clone(), 4096)).unwrap();
-        fs.device.writes = 0;
-        fs.device.fault = fault;
+        fs.test_device_mut().writes = 0;
+        fs.test_device_mut().fault = fault;
         let a = ans(fs.replace_data(doc, &new, false).map(unit_as(doc)));
-        let slots = fs.device.slot_writes.clone();
+        let slots = fs.test_device_mut().slot_writes.clone();
         let st = fs.standing();
-        let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+        let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
         (a, slots, st, data_of(&mut m, doc) == new)
     };
     let (a, slots, _, landed) = go(None);

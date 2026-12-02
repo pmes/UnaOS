@@ -65,7 +65,7 @@ fn count(hay: &[u8], n: &[u8]) -> usize {
 }
 
 fn put<D: BlockDevice>(fs: &mut UnaFS<D>, name: &str, data: &[u8]) {
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let id = fs.create_file(root, name.into()).unwrap();
     fs.write_data(id, 0, data).unwrap();
 }
@@ -76,11 +76,8 @@ fn get<D: BlockDevice>(fs: &mut UnaFS<D>, path: &str, len: usize) -> Vec<u8> {
 }
 
 /// The bytes of a mounted MemDevice volume, as the medium holds them.
-fn medium(mut fs: UnaFS<MemDevice>) -> Vec<u8> {
-    let bytes = fs.device.as_bytes().to_vec();
-    fs.device = MemDevice::new();
-    drop(fs);
-    bytes
+fn medium(fs: UnaFS<MemDevice>) -> Vec<u8> {
+    fs.into_device().into_bytes()
 }
 
 /// A device that forwards blocks but cannot carry a cipher (the trait default).

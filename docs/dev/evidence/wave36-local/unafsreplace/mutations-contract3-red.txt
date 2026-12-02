@@ -1,0 +1,53 @@
+# UNAFSCONTRACT3 (SR10250) mutations: scratch/unafscontract3/mut.py (patterns) + runmut.sh (release; groups contract_api+replace_cache+replace_review2+replace_review3, then replace_review, then replace_logic, stopping at the first group with a red test; the P_* plants run contract_api only); src restored from saved copies and compared byte-equal after each (no RESTORE MISMATCH line printed).
+# N*: the third reviewer's (mm3.py; N1c and N3 ported: N1c removes both arms of the new digest join at flip, N3 keeps 'loaded' so it compiles). A1-MF: the earlier passes' 22 (mmprev.py; R1 ported: UnaFS::resolve is gone, its successor resolve_doubt answers from RAM). C1-C7: this arc's (C1 an instance resolve back; C2 a constant digest; C3 the 64-bit mix back; C4 a read-back landing not counted; C5 the latch ignores a flush error; C6 FileDevice ignores the process registry; C7 write_staged's precomputed digests computed over other bytes). P_*: the D6 planted shapes; P_control a pub(crate) fn (must stay green).
+# line: <mutation> red=<failed tests> ok=<passed tests in the groups run> :: <the red tests>
+N1 red=7 ok=36  :: r2b_resolve_late_after_another_save_of_the_same_file_is_unknown replace_verbs_write_back_every_write_and_flush replace_verbs_write_through_every_write_and_flush result_ops_write_through_and_write_back_every_write_and_flush x4_existing_verbs_when_the_slot_write
+N1b red=2 ok=41  :: x9_identity_is_every_block_the_transaction_wrote x9b_identity_on_the_split_path 
+N1c red=1 ok=42  :: x9b_identity_on_the_split_path 
+N2 red=1 ok=42  :: x10_read_view_never_serves_an_unflushed_slot_from_the_cache 
+N3 red=3 ok=40  :: every_read_on_a_non_settled_instance_answers_the_committed_tree r7_reads_on_a_non_settled_instance_show_only_the_committed_tree r7b_an_unwind_on_a_non_settled_instance_drops_the_read_view 
+N4 red=2 ok=41  :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io r8_every_mutation_on_a_poisoned_instance_answers_mustremount_and_writes_nothing 
+N4b red=1 ok=42  :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io 
+N4c red=2 ok=41  :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io r8_every_mutation_on_a_poisoned_instance_answers_mustremount_and_writes_nothing 
+N5 red=1 ok=42  :: r9_commits_count_every_landed_commit_and_issued_counts_every_slot_write 
+N6 red=1 ok=42  :: x11_v6_readback_landed_first_commit_then_superblock_write_fails 
+N7 red=0 ok=77  :: 
+N8 red=1 ok=42  :: r4_a_write_that_lands_after_its_error_under_the_device_contract 
+N9 red=0 ok=77  :: 
+A1 red=22 ok=21  :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io every_read_on_a_non_settled_instance_answers_the_committed_tree r11_caller_transaction_never_half_applied r12_v6_volume_replace_every_fault r13_full_volume_drop_commit_faults r15_a_vali
+A2 red=1 ok=76  :: replace_data_big_split 
+A3 red=3 ok=40  :: replace_verbs_write_back_every_write_and_flush replace_verbs_write_through_every_write_and_flush x9_identity_is_every_block_the_transaction_wrote 
+A4 red=1 ok=59  :: review_large_attributes 
+A5 red=18 ok=25  :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io every_read_on_a_non_settled_instance_answers_the_committed_tree r12_v6_volume_replace_every_fault r13_full_volume_drop_commit_faults r15_a_valid_record_that_is_neither_old_nor_new_is_un
+A6 red=27 ok=16  :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io every_read_on_a_non_settled_instance_answers_the_committed_tree grow_whose_grow_commit_lands_by_read_back_finishes r12_v6_volume_replace_every_fault r13_full_volume_drop_commit_faults r
+A7 red=5 ok=38  :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io r12_v6_volume_replace_every_fault r13_full_volume_drop_commit_faults r7b_an_unwind_on_a_non_settled_instance_drops_the_read_view r8_every_mutation_on_a_poisoned_instance_answers_mustrem
+A8 red=2 ok=58  :: review_rocompat_leak_after_unwind review_rocompat_leak_write_data_baseline 
+P6 red=2 ok=41  :: replace_verbs_write_back_every_write_and_flush replace_verbs_write_through_every_write_and_flush 
+P7 red=2 ok=41  :: replace_verbs_write_back_every_write_and_flush replace_verbs_write_through_every_write_and_flush 
+P8 red=4 ok=39  :: r12_v6_volume_replace_every_fault r12b_a_read_back_landed_first_migration_commit_finishes_and_the_volume_stays_paged replace_verbs_write_back_every_write_and_flush replace_verbs_write_through_every_write_and_flush 
+R1 red=5 ok=38  :: r12_v6_volume_replace_every_fault r13_full_volume_drop_commit_faults replace_verbs_write_back_every_write_and_flush replace_verbs_write_through_every_write_and_flush result_ops_write_through_and_write_back_every_write_and_flush 
+R3 red=26 ok=17  :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io every_read_on_a_non_settled_instance_answers_the_committed_tree grow_whose_grow_commit_lands_by_read_back_finishes r12_v6_volume_replace_every_fault r12b_a_read_back_landed_first_migrat
+R4 red=26 ok=17  :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io every_read_on_a_non_settled_instance_answers_the_committed_tree r12_v6_volume_replace_every_fault r13_full_volume_drop_commit_faults r15_a_valid_record_that_is_neither_old_nor_new_is_un
+R5 red=8 ok=69  :: replace_data_big_autocommit replace_data_big_split replace_data_small_autocommit replace_data_small_split replace_fresh_big_autocommit replace_fresh_big_split replace_fresh_small_autocommit replace_fresh_small_split 
+MA red=5 ok=38  :: r5_a_failed_flush_on_a_write_back_device_is_never_landed_by_the_cache replace_verbs_write_back_every_write_and_flush result_ops_write_through_and_write_back_every_write_and_flush x10_read_view_never_serves_an_unflushed_slot_from_the_cache x1_a_flush_that_fails
+MA2 red=5 ok=38  :: r4_a_write_that_lands_after_its_error_under_the_device_contract r5_a_failed_flush_on_a_write_back_device_is_never_landed_by_the_cache replace_verbs_write_back_every_write_and_flush result_ops_write_through_and_write_back_every_write_and_flush x10_read_view_nev
+MB red=3 ok=40  :: r2_resolve_late_after_another_same_shape_commit_is_unknown r2b_resolve_late_after_another_save_of_the_same_file_is_unknown x6_late_resolve_after_a_crafted_colliding_save_is_unknown 
+MC red=3 ok=40  :: every_read_on_a_non_settled_instance_answers_the_committed_tree r7_reads_on_a_non_settled_instance_show_only_the_committed_tree r7b_an_unwind_on_a_non_settled_instance_drops_the_read_view 
+MD red=2 ok=41  :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io r8_every_mutation_on_a_poisoned_instance_answers_mustremount_and_writes_nothing 
+ME red=1 ok=42  :: r9_commits_count_every_landed_commit_and_issued_counts_every_slot_write 
+MF red=2 ok=41  :: r15_a_valid_record_that_is_neither_old_nor_new_is_unknown r3_resolve_after_a_draining_mount_never_answers_a_wrong_side 
+C1 red=1 ok=42  :: every_public_fn_is_classified 
+C2 red=3 ok=40  :: r2_resolve_late_after_another_same_shape_commit_is_unknown r2b_resolve_late_after_another_save_of_the_same_file_is_unknown x6_late_resolve_after_a_crafted_colliding_save_is_unknown 
+C3 red=1 ok=42  :: x6_late_resolve_after_a_crafted_colliding_save_is_unknown 
+C4 red=1 ok=42  :: r9_commits_count_every_landed_commit_and_issued_counts_every_slot_write 
+C5 red=1 ok=42  :: x1_a_flush_that_fails_and_forgets_is_out_of_contract_and_the_latch_closes_it 
+C6 red=1 ok=42  :: x1b_file_device_latches_its_first_write_or_flush_error_for_the_file 
+C7 red=3 ok=40  :: r13_full_volume_drop_commit_faults replace_verbs_write_back_every_write_and_flush replace_verbs_write_through_every_write_and_flush 
+P_bounds red=1 ok=4  :: every_public_fn_is_classified 
+P_where red=1 ok=4  :: every_public_fn_is_classified 
+P_unsafe red=1 ok=4  :: every_public_fn_is_classified 
+P_const red=1 ok=4  :: every_public_fn_is_classified 
+P_otherfile red=1 ok=4  :: every_public_fn_is_classified 
+P_alias red=1 ok=4  :: every_public_fn_is_classified 
+P_field red=1 ok=4  :: every_public_fn_is_classified 
+P_control red=0 ok=5  :: 

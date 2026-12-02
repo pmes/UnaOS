@@ -146,7 +146,7 @@ fn v2_volume_migrates_whole_into_k8() {
     assert!(report.bytes > 0);
 
     // Remount the target from raw bytes and verify EVERYTHING.
-    let dev = new.device.clone();
+    let dev = new.test_device_mut().clone();
     drop(new);
     let mut fs = UnaFS::mount(dev).expect("mount migrated volume");
 

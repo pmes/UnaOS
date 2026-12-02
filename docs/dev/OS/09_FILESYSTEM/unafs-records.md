@@ -543,8 +543,10 @@ and fsck's such an image clean: `docs/dev/evidence/wave36-local/unafsreplace/`).
 * `UnaFS::replace_fresh(parent, name, attributes, data)`: ONE transaction — a new file inode with the attributes in
   its first write, its contents, the index facts, the ONE directory record naming `name` rewritten to the new id, then
   the old inode (if any) released exactly as `unlink` releases one (`release_inode`, shared with `unlink`).
-* The commit is the one root-slot write (§R12): a cut or a failed write before it leaves the old tree, at or after it
-  the new one (a torn slot falls back to the old). Room: the old contents keep their blocks until the flip, so the
+* The commit is the one root-slot write (§R12): a cut before it leaves the old tree, at or after it the new one (a
+  torn slot falls back to the old), under the device contract and S below. A failed write is answered, not assumed: a
+  failed write before the slot write is NotLanded (the old tree); a failed slot write is NotLanded (N2) or Unknown
+  (UNAFSCONTRACT3, LEDGER SR10250). Room: the old contents keep their blocks until the flip, so the
   whole new contents need free data blocks; a full volume answers `NoSpace` with the committed tree unchanged (with
   versioning on, after the oldest versions were dropped when they could make the room, each drop its own commit).
 * The answer (UNAFSCONTRACT, LEDGER SR10245) is `unafs::fs::Replaced<T>`, not a `Result` (`T` is `()` for
@@ -563,20 +565,39 @@ and fsck's such an image clean: `docs/dev/evidence/wave36-local/unafsreplace/`).
     staged nothing.
   * `Unknown { cause, doubt }`: the replace's root-slot write was issued and failed (or its flush did) and the medium
     could not be settled; it holds the old tree or the new. The instance is `Unknown` (`UnaFS::standing`) and refuses
-    every change (`MustRemount`); `Doubt::resolve(device)` (or `UnaFS::resolve`) flushes, reads the root slots
-    (`root::read_active`) and the commit's identity, and answers `Landed`, `NotLanded`, or `Unknown`; run after other
-    commits landed it answers `Unknown`, never a wrong certainty (SR10246).
-* THE DEVICE CONTRACT (UNAFSCONTRACT2, LEDGER SR10246; stated on `BlockDevice` and `Doubt`): W a write that returns Ok
-  is read back, durable after a flush that returns Ok; F a flush returns Ok only when every earlier Ok write is on the
-  medium and every earlier errored write is on it or never will be; E a write that errors did not and will not land,
-  or the device answers errors to every later call until reset; R a read returns the medium or the device's own cache
-  of Ok writes. Every answer about the medium holds only under it.
-* The Result ops (SR10246): `Ok` = every commit that carried the op's changes landed; `Err` with `standing()` Unknown
-  and a cause that is not `MustRemount` = `doubt()` is the commit that carried them; any other `Err` = no commit
-  carrying them landed, and `CommitStats::commits` moved across the call iff a commit that does not carry them landed
-  (a version drop, the v6 -> v7 migration). `grow` and `fsck(true)` are multi-commit ops: `Err` with `commits` moved =
-  a commit of theirs landed; a new mount and the op again finish it. `CommitStats::slot_writes_issued` counts every
-  root-slot write before it is called.
+    every change (`MustRemount`); `Doubt::resolve(device)` (or `UnaFS::resolve_doubt(&doubt)`, through the instance's
+    device) flushes, reads the root slots (`root::read_active`) and the commit's identity, and answers `Landed`,
+    `NotLanded`, or `Unknown`. UNAFSCONTRACT3 (SR10250): the identity is the SHA-256 of every written tree block (RAM
+    only); under the device contract, and with nothing writing the volume outside the crate's commits, a resolve
+    (early or late) answers `Unknown` or the truth, and a false `Landed` would need a SHA-256 collision.
+  * Whose doubt (UNAFSCONTRACT3, SR10250): a `Doubt` reaches a caller only inside the answer that carried it
+    (`Replaced::Unknown`, `CommitFate::Unknown`); `UnaFS::doubt()` and `UnaFS::resolve()` are removed, because the
+    instance's pending doubt can belong to a commit that was not the caller's (the v6 -> v7 migration's second commit,
+    a version drop, `snapshot_drop`'s drain). The answer is final; resolve only the doubt the answer carried;
+    `UnaFS::standing` decides only whether the instance may be used again.
+* THE DEVICE CONTRACT (UNAFSCONTRACT3, LEDGER SR10250, replacing SR10246's W, F, E, R; stated on `BlockDevice` and
+  `Doubt`): W a write that returned Ok is what later reads of that block return until it is written again, durable
+  only after a flush that returned Ok; F a flush returns Ok only when every earlier write is settled on the medium
+  (each Ok write on it, each errored write on it in some form or never); R a read returns the medium or the bytes of a
+  not-yet-flushed Ok write, an error never other bytes. Every answer about the medium holds only under it. E is dropped:
+  every answer is decided after a flush that returned Ok, so F carries it, and E forbade a write that errored after
+  reaching the medium with the device up, which the crate answers correctly. Crash consistency also assumes S: each
+  512 B sector a write covers lands whole or not at all.
+* The Result ops (corrected by UNAFSCONTRACT3, LEDGER SR10250; SR10246's "any other Err = no commit carrying them
+  landed" was false for `snapshot_drop`), read with `CommitStats::commits` taken before the call:
+  * Single-commit ops (all but the four below): `Ok` = the commit carrying the change landed; `Err` with cause
+    `MustRemount`, or with standing Settled or Poisoned = it did not land; `Err` with standing Unknown and a cause that
+    is not `MustRemount` = that commit is in doubt and no answer carries its doubt ("may or may not"); `commits` moved
+    across an `Err` = only version-drop commits landed. For an answer with a resolvable doubt: autocommit off, then
+    `commit_answer` (valid for the ops that defer their one commit; the list is on `UnaFS::commit_answer`).
+  * `snapshot_drop` (enqueue commit carrying the drop, then drain commit): `Ok` = both landed; `Err` with `commits`
+    moved = the drop is on the medium; `Err`, unmoved, standing Unknown, cause not `MustRemount` = the enqueue commit is
+    in doubt; any other `Err` = the snapshot is still on the medium.
+  * `grow`, `fsck(true)`, `recover`: `Err` with `commits` moved = a commit of theirs landed (a new mount and the op
+    again finish it); `Err`, unmoved, standing Unknown, cause not `MustRemount` = their first commit is in doubt; any
+    other `Err` = none landed.
+  * `reclaim_enqueue` is one commit (measured). On v6 every commit is the migration's two, the first carrying
+    everything. `CommitStats::slot_writes_issued` counts every root-slot write before it is called.
 * `keep_version` on `replace_data`: one version of the replaced contents, subject to the volume bound below — the bound
   drops the oldest versions ANYWHERE first, so a save can drop other files' oldest versions, and a kept version larger
   than the bound by itself is dropped at once. On a full volume with versioning on, `nospace_room` drops the oldest

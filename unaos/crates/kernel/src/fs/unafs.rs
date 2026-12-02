@@ -1164,7 +1164,7 @@ fn native_acl_stage_row(
         Err(_) => return false,
     };
     {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let fname = acl_file_name(dir_lba, dir_off);
         let id = match fs.resolve_path(&format!("/{}", fname)) {
             Ok(id) => id,
@@ -1271,7 +1271,7 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
 /// clear (`true`); only a real mount/I-O error is `false`.
 #[track_caller] pub fn native_acl_clear(dir_lba: u64, dir_off: u32) -> bool {
     match with_unafs_write(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let fname = acl_file_name(dir_lba, dir_off);
         match fs.unlink(root, &fname) {
             Ok(_) => true,
@@ -1292,7 +1292,7 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
 /// and rows without an owner. On a mount error, an empty list (fail-closed: no owners installed).
 #[track_caller] pub fn native_acl_list() -> Vec<NativeAclRow> {
     with_unafs_read(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let mut out = Vec::new();
         let entries = match fs.ls(root) {
             Ok(e) => e,
@@ -1558,17 +1558,17 @@ pub fn k3_mount_selftest() {
     let read_bits = with_unafs(|fs| {
         let mut r = 0u32;
         // bit1: superblock magic is the frozen on-disk signature.
-        if fs.superblock.magic == ::unafs::superblock::MAGIC {
+        if fs.superblock().magic == ::unafs::superblock::MAGIC {
             r |= 1 << 1;
         }
         // bit2: version + block size are the pinned format constants.
-        if (::unafs::superblock::MIN_SUPPORTED_VERSION..=::unafs::superblock::VERSION).contains(&fs.superblock.version)
-            && fs.superblock.block_size as u64 == ::unafs::BLOCK_SIZE
+        if (::unafs::superblock::MIN_SUPPORTED_VERSION..=::unafs::superblock::VERSION).contains(&fs.superblock().version)
+            && fs.superblock().block_size as u64 == ::unafs::BLOCK_SIZE
         {
             r |= 1 << 2;
         }
         // bit3: the volume fits the partition that carries it.
-        if fs.superblock.block_count <= span.block_count {
+        if fs.superblock().block_count <= span.block_count {
             r |= 1 << 3;
         }
 
@@ -1585,7 +1585,7 @@ pub fn k3_mount_selftest() {
         // both fixtures present + readable, and no UNEXPECTED entry — a leaked scratch
         // fixture (K4TEST/K8CUT/…, none `acl-`-prefixed) still fails this bit, so the
         // fixtures' self-clean discipline stays genuinely protected.
-        if let Ok(entries) = fs.ls(fs.superblock.root_inode) {
+        if let Ok(entries) = fs.ls(fs.superblock().root_inode) {
             let hello = entries
                 .iter()
                 .find(|e| e.name == "K3HELLO.TXT" && e.kind == ::unafs::FileKind::File);
@@ -1708,7 +1708,7 @@ pub fn k4_write_selftest() {
     // bit0: create + write through the coherent mount. Clear any stale scratch
     // from a prior interrupted run first (idempotent).
     let created = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let _ = fs.unlink(root, K4_NAME);
         match fs.create_file(root, String::from(K4_NAME)) {
             Ok(id) => fs.write_data(id, 0, K4_PAYLOAD).is_ok(),
@@ -1744,7 +1744,7 @@ pub fn k4_write_selftest() {
     // bit3: delete the scratch file — under K8a one atomic CoW transaction
     // (catalog scrub + directory rewrite + block release, one root flip).
     let deleted = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         fs.unlink(root, K4_NAME).is_ok()
     });
     if matches!(deleted, Ok(true)) {
@@ -1771,7 +1771,7 @@ pub fn k4_write_selftest() {
     let clean = with_unafs(|fs| {
         let consistent = fs.fsck(false).map(|r| r.is_clean()).unwrap_or(false);
         let no_leak = fs
-            .ls(fs.superblock.root_inode)
+            .ls(fs.superblock().root_inode)
             .map(|entries| entries.iter().all(|d| d.name != K4_NAME))
             .unwrap_or(false);
         consistent && no_leak
@@ -1845,7 +1845,7 @@ pub fn k8a_cow_selftest() {
 
     // bit0: generation advances on a committed mutation.
     let gen_adv = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let _ = fs.unlink(root, K8_NAME); // clear stale scratch (idempotent)
         let g0 = fs.root_generation();
         match fs.create_file(root, String::from(K8_NAME)) {
@@ -1858,7 +1858,7 @@ pub fn k8a_cow_selftest() {
     }
     // Remove the committed scratch again so the crash-sim leg starts clean.
     let _ = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let _ = fs.unlink(root, K8_NAME);
     });
 
@@ -1869,7 +1869,7 @@ pub fn k8a_cow_selftest() {
     // the root flip, exercised on the real block device.
     let _ = with_unafs(|fs| {
         fs.set_autocommit(false);
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         if let Ok(id) = fs.create_file(root, String::from(K8_NAME)) {
             let _ = fs.write_data(id, 0, K8_PAYLOAD);
         }
@@ -1889,7 +1889,7 @@ pub fn k8a_cow_selftest() {
 
     // bit3: the same mutation, committed, survives a remount byte-for-byte.
     let created = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         match fs.create_file(root, String::from(K8_NAME)) {
             Ok(id) => fs.write_data(id, 0, K8_PAYLOAD).is_ok(),
             Err(_) => false,
@@ -1918,7 +1918,7 @@ pub fn k8a_cow_selftest() {
     // Capture the commit counters HERE, from the mount instance that did the
     // work (stats are per-instance; the remount below starts a fresh one).
     let stats = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let _ = fs.unlink(root, K8_NAME);
         fs.commit_stats()
     })
@@ -1928,7 +1928,7 @@ pub fn k8a_cow_selftest() {
         fs.resolve_path(K8_PATH).is_err()
             && fs.fsck(false).map(|r| r.is_clean()).unwrap_or(false)
             && fs
-                .ls(fs.superblock.root_inode)
+                .ls(fs.superblock().root_inode)
                 .map(|es| es.iter().all(|d| d.name != K8_NAME))
                 .unwrap_or(false)
     });
@@ -2027,13 +2027,13 @@ pub fn k8b_snap_selftest() {
                 None => break,
             }
         }
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let _ = fs.unlink(root, K8B_NAME);
     });
 
     // bit0: create the scratch file with OLD bytes + retain it.
     let (created_gen, old_blocks) = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let id = match fs.create_file(root, String::from(K8B_NAME)) {
             Ok(id) => id,
             Err(_) => return (None, alloc::vec::Vec::new()),
@@ -2068,7 +2068,7 @@ pub fn k8b_snap_selftest() {
     // bit1: overwrite the LIVE file with NEW bytes; the snapshot's OLD blocks
     // must be untouched (read them raw), and the live file must read NEW.
     let old_intact_and_live_new = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let id = match fs.resolve_path(K8B_PATH) {
             Ok(id) => id,
             Err(_) => return false,
@@ -2080,7 +2080,7 @@ pub fn k8b_snap_selftest() {
         // The snapshot's OLD blocks still hold the OLD bytes (never-overwrite).
         let mut block = alloc::vec![0u8; ::unafs::BLOCK_SIZE as usize];
         for (i, &pb) in old_blocks.iter().enumerate() {
-            if <_ as ::unafs::BlockDevice>::read_block(&mut fs.device, pb, &mut block).is_err() {
+            if fs.read_block_raw(pb, &mut block).is_err() {
                 return false;
             }
             let base = i * ::unafs::BLOCK_SIZE as usize;
@@ -2106,7 +2106,7 @@ pub fn k8b_snap_selftest() {
     // bit3: the allocator never reuses a retained snapshot's blocks. Churn a
     // few fresh allocations and confirm none land on the old set.
     let no_reuse = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let mut clean = true;
         for i in 0..4u8 {
             let name = alloc::format!("K8BCHURN{}.BIN", i);
@@ -2174,7 +2174,7 @@ pub fn k8b_snap_selftest() {
 
     // bit6: self-clean. Delete the scratch + remount and confirm no leak.
     let _ = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let _ = fs.unlink(root, K8B_NAME);
     });
     force_remount();
@@ -2183,7 +2183,7 @@ pub fn k8b_snap_selftest() {
             && fs.snapshot_index().map(|s| s.is_empty()).unwrap_or(false)
             && fs.fsck(false).map(|r| r.is_clean()).unwrap_or(false)
             && fs
-                .ls(fs.superblock.root_inode)
+                .ls(fs.superblock().root_inode)
                 .map(|es| es.iter().all(|d| d.name != K8B_NAME))
                 .unwrap_or(false)
     })
@@ -2268,14 +2268,14 @@ pub fn k8c_snapread_selftest() {
                 None => break,
             }
         }
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let _ = fs.unlink(root, K8C_NAME);
     });
 
     // bit0: create the owned scratch (owner=alice, grants:bob) with OLD bytes,
     // retain, then diverge the live file to NEW.
     let (created_gen, live_id) = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let id = match fs.create_file(root, String::from(K8C_NAME)) {
             Ok(id) => id,
             Err(_) => return (None, 0),
@@ -2386,7 +2386,7 @@ pub fn k8c_snapread_selftest() {
     // bit6: DELETED-OBJECT EDGE — unlink the live object; even the OWNER is
     // refused (no live ACL row -> DenyNoLiveObject, fail closed, traced).
     let deleted = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         fs.unlink(root, K8C_NAME).is_ok()
     })
     .unwrap_or(false);
@@ -2475,7 +2475,7 @@ pub fn f2_mutations_selftest() {
 
     // bit0: stage. Clear any stale scratch from an interrupted run first.
     let staged = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let _ = fs.unlink(root, F2_SRC);
         let _ = fs.unlink(root, F2_DST);
         let _ = fs.unlink(root, F2_OTHER);
@@ -2511,7 +2511,7 @@ pub fn f2_mutations_selftest() {
 
     // bit1: rename + genuine remount — same inode, same bytes, old name gone.
     let renamed = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         fs.rename(root, F2_SRC, root, F2_DST).is_ok()
     });
     force_remount();
@@ -2535,7 +2535,7 @@ pub fn f2_mutations_selftest() {
 
     // bit2: a rename onto an EXISTING name is refused, and nothing moves.
     let collision_refused = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let refused = matches!(
             fs.rename(root, F2_DST, root, F2_OTHER),
             Err(FileSystemError::FileExists)
@@ -2581,7 +2581,7 @@ pub fn f2_mutations_selftest() {
     // bit4: unlink + genuine remount — the name is negative and the STALE
     // inode id fails NotFound (logical ids are never recycled).
     let unlinked = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         fs.unlink(root, F2_DST).is_ok() && fs.unlink(root, F2_OTHER).is_ok()
     });
     force_remount();
@@ -2606,7 +2606,7 @@ pub fn f2_mutations_selftest() {
     // is pinned host-side instead, by the crate's
     // `unlink_refuses_directories_and_missing_names`.
     let negatives = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let rename_refused = matches!(
             fs.rename(root, "F2GHOST.TXT", root, "F2REAL.TXT"),
             Err(FileSystemError::NotFound)
@@ -2622,7 +2622,7 @@ pub fn f2_mutations_selftest() {
     // bit6: self-clean — fsck consistent and no F2 scratch name in the root.
     force_remount();
     let clean = with_unafs(|fs| {
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         let consistent = fs.fsck(false).map(|r| r.is_clean()).unwrap_or(false);
         let no_leak = fs
             .ls(root)
@@ -3808,7 +3808,7 @@ pub mod diskfull {
             fs.free_blocks()
         };
         ROOT_FREE.store(free, Ordering::Relaxed);
-        ROOT_TOTAL.store(fs.superblock.block_count, Ordering::Relaxed);
+        ROOT_TOTAL.store(fs.superblock().block_count, Ordering::Relaxed);
         r
     }
 
@@ -5485,7 +5485,7 @@ pub fn unafs_leg() -> &'static str {
             if !held || tid0 != Some(tid) {
                 return "not-held";
             }
-            let root = fs.superblock.root_inode;
+            let root = fs.superblock().root_inode;
             if fs.stat(root).is_err() {
                 return "stat";
             }
@@ -5552,7 +5552,7 @@ pub fn unafs_leg() -> &'static str {
         if !held || crate::arch::sched::current_id() != Some(tid) {
             return "not-held";
         }
-        let root = fs.superblock.root_inode;
+        let root = fs.superblock().root_inode;
         if fs.stat(root).is_err() {
             return "stat";
         }

@@ -25,6 +25,11 @@
 //! the old tree or the new tree, never a hybrid; the WAL is gone — atomicity
 //! is structural, not logged.
 //!
+//! UNAFSCONTRACT3 (SR10250): every crash-consistency sentence in this crate ("a power cut leaves the old tree or the
+//! new", "crash-safe", "one atomic root", "both or neither") holds under the device contract (W, F, R) and the sector
+//! assumption S stated on [`Doubt`]; every answer about the medium (`Landed`, `NotLanded`, a resolve) under W, F, R.
+//! A failed root-slot write answers NotLanded (the old tree) or Unknown, never "the new one" by itself.
+//!
 //! * **Inode identity (Fork-1 verdict):** inode ids are STABLE LOGICAL
 //!   numbers; the inode map (`imap`, a CoW'd on-disk object) carries
 //!   id → current physical block. Directory entries, catalog entries, and
@@ -207,8 +212,9 @@ impl SnapshotEntry {
 /// One dropped root awaiting reclamation. Drop NEVER frees blocks directly —
 /// it enqueues; the drain decrefs. v1 drains eagerly (to empty before the
 /// dropping call returns / before a mount completes); background mode later
-/// is the same queue drained by a worker. Crash-safe: the whole drain is one
-/// commit, so a power cut mid-drain resumes from the full queue on next mount.
+/// is the same queue drained by a worker. Crash-safe (under the device contract
+/// and S, see [`Doubt`]): the whole drain is one commit, so a power cut mid-drain
+/// resumes from the full queue on next mount.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReclaimEntry {
     /// The dropped root's generation (provenance).
@@ -296,6 +302,17 @@ crate::codec::list_name!(
 /// Commit-path benchmark counters (vaire ruling: the numbers must exist).
 /// The kernel witness prints these next to a CNTPCT tick delta; the host
 /// bench reads them directly.
+///
+/// UNAFSCONTRACT3 (SR10250) — reading a Result op (`Result<_, FileSystemError>`) with `commits` taken before the call:
+/// * Single-commit ops (every Result op but the four below): `Ok` = the commit carrying the change landed. `Err` with
+///   cause `MustRemount`, or with standing Settled or Poisoned = it did not land. `Err` with standing Unknown and a cause
+///   that is not `MustRemount` = that commit is in doubt and no answer carries its doubt: the change may or may not be on
+///   the medium (for a resolvable answer: [`UnaFS::commit_answer`]'s rustdoc). `commits` moved across an `Err` = only
+///   version-drop commits landed (they change versions, never the op's file). On v6 the op's commit is the migration's
+///   two, the first carrying everything.
+/// * Multi-commit ops: [`UnaFS::snapshot_drop`] (its own rule), [`UnaFS::grow`], `fsck(true)` and `recover`: `Err` with
+///   `commits` moved = a commit of theirs landed (a new mount and the op again finish it); `Err`, `commits` unmoved,
+///   standing Unknown, cause not `MustRemount` = their first commit is in doubt; any other `Err` = none landed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CommitStats {
     /// Root flips since mount/format.
@@ -342,8 +359,14 @@ struct LoadedState {
 }
 
 pub struct UnaFS<D: BlockDevice> {
-    pub device: D,
-    pub superblock: Superblock,
+    /// UNAFSCONTRACT3 (SR10250): crate-private — read through [`device`](Self::device) (`&`), taken by
+    /// [`into_device`](Self::into_device); no shipped build has a mutable route to it (the crate's own tests use
+    /// `test_device_mut` under the non-default `test-device` feature). A raw writer beneath the instance would break
+    /// copy-on-write, on which every answer about the medium rests.
+    pub(crate) device: D,
+    /// UNAFSCONTRACT3 (SR10250): crate-private — read through [`superblock`](Self::superblock); a block-0 rewrite (grow, the
+    /// migration, the key slot) persists it, so a public field was a route to write the medium.
+    pub(crate) superblock: Superblock,
     /// The refcount allocator (current vs frozen views — `refmap.rs`).
     refmap: RefMap,
     /// Logical inode id → current physical block (0 = unallocated id).
@@ -426,24 +449,16 @@ pub struct UnaFS<D: BlockDevice> {
     read_view: bool,
 }
 
-/// UNAFSCONTRACT2 (SR10246): the digest of one written block — a 64-bit word-wise multiply-xorshift over the block number
-/// and its bytes. RAM only: never written to the medium (no on-disk meaning). Not cryptographic: a different content
-/// matches with probability about 2^-64 for data not crafted against it.
-pub(crate) fn block_digest(block: u64, bytes: &[u8]) -> u64 {
-    const M: u64 = 0x9E37_79B9_7F4A_7C15;
-    let mut h = block.wrapping_mul(M) ^ (bytes.len() as u64);
-    let mut words = bytes.chunks_exact(8);
-    for w in &mut words {
-        let x = u64::from_le_bytes([w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]);
-        h = (h ^ x).wrapping_mul(M);
-        h ^= h >> 29;
-    }
-    for &b in words.remainder() {
-        h = (h ^ b as u64).wrapping_mul(M);
-    }
-    h ^= h >> 32;
-    h = h.wrapping_mul(0xD6E8_FEB8_6659_FD93);
-    h ^ (h >> 32)
+/// UNAFSCONTRACT3 (SR10250): the digest of one written block — SHA-256 over the block number (u64, little-endian) and its
+/// bytes (`crypto_core::sha2`, no_std, already linked by the kernel). RAM only: never written to the medium (no on-disk
+/// meaning). It replaced SR10246's 64-bit multiply-xorshift, whose second preimage was one solve of the last word (the
+/// third S2 review's x6): two different contents of a block now share a digest only through a SHA-256 collision.
+/// Cost: 4104 bytes hashed per tree block a transaction writes.
+pub(crate) fn block_digest(block: u64, bytes: &[u8]) -> [u8; 32] {
+    let mut h = crypto_core::sha2::Sha256::new();
+    h.update(&block.to_le_bytes());
+    h.update(bytes);
+    h.finalize()
 }
 
 /// UNAFSCONTRACT2 (SR10246): the open transaction's write record — `(block, digest)` for every tree block this instance
@@ -452,7 +467,7 @@ pub(crate) fn block_digest(block: u64, bytes: &[u8]) -> u64 {
 /// refused allocation): the identity is then incomplete and a resolve can never answer `Landed` from it.
 #[derive(Debug, Default)]
 pub(crate) struct Written {
-    v: Vec<(u64, u64)>,
+    v: Vec<(u64, [u8; 32])>,
     ok: bool,
 }
 
@@ -474,13 +489,27 @@ impl Written {
         self.v.push((block, block_digest(block, bytes)));
     }
 
+    /// UNAFSCONTRACT3 (SR10250): record one written block whose digest was computed earlier from the same bytes
+    /// ([`StagedCommit::write_staged`]).
+    fn note_digest(&mut self, block: u64, digest: [u8; 32]) {
+        if !self.ok {
+            return;
+        }
+        if self.v.try_reserve(1).is_err() {
+            self.ok = false;
+            self.v = Vec::new();
+            return;
+        }
+        self.v.push((block, digest));
+    }
+
     fn clear(&mut self) {
         self.v.clear();
         self.ok = true;
     }
 
     /// The identity: the last digest per block, sorted by block; `None` when incomplete.
-    fn ident(&self) -> Option<Vec<(u64, u64)>> {
+    fn ident(&self) -> Option<Vec<(u64, [u8; 32])>> {
         if !self.ok {
             return None;
         }
@@ -531,6 +560,10 @@ struct ChunkAt {
 pub struct OpAgain {
     /// DROPSPLIT: the op found the volume full and dropped the oldest version instead — the drop is what is staged,
     /// nothing of the op; the rerun spends the room once the drop's flip has landed it (K8a).
+    /// UNAFSCONTRACT3 (SR10250): that flip's answer (doubt included) answers only for the drop. If it does not land, the
+    /// op's own answer is NotLanded: with no chunk cursor (`chunk()` false: a write that is not chunked, a replace, or a
+    /// drop before the first chunk landed) the op has not run and the file is untouched; after landed chunks (a chunked
+    /// split `write_data`) the file holds its old contents plus the prefix those chunks landed.
     pub drop: bool,
     /// HELDCAP: the chunked write's cursor (`None` for a drop before any chunk landed).
     chunk: Option<ChunkAt>,
@@ -623,6 +656,10 @@ pub struct StagedCommit {
     fresh: usize,
     /// UNAFSWRITE2 second half (B861): how many of the `fresh` held blocks are btree node blocks.
     nodes: usize,
+    /// UNAFSCONTRACT3 (SR10250): the identity digests of `blocks`, computed by [`write_staged`](Self::write_staged)
+    /// (outside the caller's lock) from these same bytes after every block was written, filled at most once and only
+    /// read by [`UnaFS::flip`]; empty when `write_staged` did not finish (the flip then digests `blocks` itself).
+    digests: core::cell::OnceCell<Vec<[u8; 32]>>,
 }
 
 impl StagedCommit {
@@ -646,11 +683,21 @@ impl StagedCommit {
     /// the same volume as the mount that staged (same partition offset; a ciphered volume's device must carry its
     /// cipher). The root sector is not touched: a cut anywhere in here leaves the committed tree whole, the
     /// written blocks free in it.
+    ///
+    /// UNAFSCONTRACT3 (SR10250): after the writes, the SHA-256 identity digest of every staged block is computed here
+    /// (the caller's lock is released), so the flip's hold does not hash them.
     pub fn write_staged<B: BlockDevice>(&self, device: &mut B) -> Result<(), FileSystemError> {
         for (b, bytes) in &self.blocks {
             device.write_block(*b, bytes)?;
         }
         device.flush()?;
+        if self.digests.get().is_none() {
+            let mut d = Vec::new();
+            if d.try_reserve_exact(self.blocks.len()).is_ok() {
+                d.extend(self.blocks.iter().map(|(b, bytes)| block_digest(*b, bytes)));
+                let _ = self.digests.set(d);
+            }
+        }
         Ok(())
     }
 }
@@ -667,27 +714,40 @@ pub enum FlipOutcome {
     Lost,
 }
 
-/// THE DEVICE CONTRACT (UNAFSCONTRACT2, SR10246). Every answer this crate gives about the medium (`Landed`, `NotLanded`,
-/// a resolve) is true only for a [`BlockDevice`] that keeps these four clauses; the crate cannot check them:
-/// * W — a write that returns Ok is returned by later reads (through any device on the medium after a flush that
-///   returned Ok); before such a flush it may live only in a volatile cache.
-/// * F — `flush` returns Ok only when every write issued before it that returned Ok is on the medium, AND every write
-///   issued before it that returned an error is on the medium or will never reach it.
-/// * E — a write that returns an error either did not and will not reach the medium, or the device must be treated as
-///   failed (every later flush, read and write answers an error) until it is reset. A write that errors and lands after
-///   a flush that answered Ok breaks the contract.
-/// * R — a read returns what the medium (or the device's own cache of writes that returned Ok) holds; an error is an
-///   error, never other bytes.
+/// THE DEVICE CONTRACT (UNAFSCONTRACT3, SR10250; it replaces SR10246's four clauses, whose E no answer needs). Every answer
+/// this crate gives about the medium (`Landed`, `NotLanded`, a resolve, the read view) is true only for a [`BlockDevice`]
+/// that keeps these three clauses; the crate cannot check them:
+/// * W — a write that returned Ok is what later reads of that block return until it is written again; it is durable
+///   (survives a power cut) only after a flush that returned Ok (F).
+/// * F — `flush` returns Ok only when every write issued before it is settled on the medium: each write that returned Ok
+///   is on the medium, and each write that returned an error is on the medium in some form (whole, torn, other bytes) or
+///   will never reach it. After an Ok flush nothing issued before it changes the medium.
+/// * R — a read returns the bytes on the medium, or the bytes of a write that returned Ok and is not yet flushed; an
+///   error is an error, never other bytes.
+///
+/// Every answer that names the medium is decided after a flush that returned Ok, which is why nothing more is needed. A
+/// write that errored after its bytes reached the medium (a read-back mismatch with the device still up) is inside this
+/// contract: the resolve reads what is there.
+///
+/// Crash consistency (a remount finds the old tree or the new) rests on one more assumption, S: each 512 B sector a device
+/// write covers lands whole (the old bytes or the new) or not at all. The root flip is one sector; a block-0 rewrite is
+/// eight, sector 0 rewritten byte-identical.
 ///
 /// UNAFSCONTRACT (SR10245) / UNAFSCONTRACT2 (SR10246): a commit whose root-slot write was issued and answered an error
 /// (or whose flush after it did) — the root this instance had committed (`old`), the record the write carried (`new`),
-/// and the commit's IDENTITY: every tree block this instance wrote for the transaction with the digest of its bytes
-/// (`None` when that record could not be kept).
+/// and the commit's IDENTITY: every tree block this instance wrote for the transaction with the SHA-256 digest of its
+/// bytes (`None` when that record could not be kept).
+///
+/// UNAFSCONTRACT3 (SR10250), whose doubt it is: a `Doubt` reaches a caller only inside the answer of the call that issued
+/// the commit — [`Replaced::Unknown`] and [`CommitFate::Unknown`] (and [`Landing::Unknown`], the same doubt handed back by
+/// its own resolve); the instance hands out no doubt of its own. The call's answer is final; resolve only a doubt that
+/// the answer itself carried; [`UnaFS::standing`] decides only whether the instance may be used again. A split driver's
+/// flip answers only for what its [`StagedCommit`] carried (after `RunAgain` / [`OpAgain::drop`], only a version drop).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Doubt {
     old: RootRecord,
     new: RootRecord,
-    ident: Option<Vec<(u64, u64)>>,
+    ident: Option<Vec<(u64, [u8; 32])>>,
 }
 
 impl Doubt {
@@ -715,13 +775,15 @@ impl Doubt {
     /// 3. The active record equal to `old` is [`Landing::NotLanded`]: after that flush the slot write is on the medium or
     ///    never will be (clause F), and it is not.
     /// 4. The active record equal to `new` is [`Landing::Landed`] only when EVERY block of the identity reads back with
-    ///    its digest: then the tree reachable from the active root is, block for block, the tree this commit wrote (two
-    ///    commits from the same root can write records equal in every field; their blocks differ). A missing identity,
-    ///    a read error or one digest that differs is `Unknown`.
+    ///    its SHA-256 digest: then the blocks the commit wrote hold its bytes, and every other block the active root
+    ///    reaches is a block of the committed tree before it, which copy-on-write never rewrites (two commits from the
+    ///    same root can write records equal in every field; their blocks differ). A missing identity, a read error or one
+    ///    digest that differs is `Unknown`.
     /// 5. Any other record is `Unknown`.
     ///
-    /// Run late (after other commits landed on the volume) it answers `Unknown`, never a wrong certainty: the active
-    /// record is then neither (generations only grow), or it is equal by chance and a block differs.
+    /// Run early or late (after other commits landed on the volume), under the device contract and with nothing writing
+    /// the volume outside this crate's commits, it answers `Unknown` or the truth: a false `Landed` would need a SHA-256
+    /// collision. Resolve only the doubt an answer carried (see the type's rustdoc).
     pub fn resolve<B: BlockDevice>(&self, device: &mut B) -> Landing {
         if device.flush().is_err() {
             return Landing::Unknown(self.clone());
@@ -765,22 +827,26 @@ pub enum Landing {
     Unknown(Doubt),
 }
 
-/// UNAFSCONTRACT2 (SR10246): the fate carried by a [`CommitError`].
+/// UNAFSCONTRACT2 (SR10246): the fate carried by a [`CommitError`]. It answers for exactly what the call landed (a
+/// split driver's flip after `RunAgain` / [`OpAgain::drop`]: only a version drop, never the op).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommitFate {
     /// This call's commit did not land: it issued no root-slot write, or the read-back after a flush that returned Ok
     /// holds the root before it. The instance unwound its open transaction (check [`UnaFS::standing`]).
     NotLanded,
-    /// This call's root-slot write is in doubt (the instance is now [`Standing::Unknown`]).
+    /// This call's root-slot write is in doubt (the instance is now [`Standing::Unknown`]). The doubt is this call's own:
+    /// resolve it, and only it, to settle this call's answer (UNAFSCONTRACT3, SR10250).
     Unknown(Doubt),
     /// The instance was not [`Standing::Settled`] when the call began: it wrote nothing. This says NOTHING about what was
-    /// staged before: that belongs to the call that left the instance non-Settled (its own answer, [`UnaFS::doubt`],
-    /// and whether [`CommitStats::commits`] moved across it).
+    /// staged before: that belongs to the call that left the instance non-Settled (its own answer, and whether
+    /// [`CommitStats::commits`] moved across it).
     Refused,
 }
 
 /// UNAFSCONTRACT2 (SR10246): a commit attempt that did not land — `Ok` from [`UnaFS::commit_answer`],
 /// [`UnaFS::flip_answer`] and [`UnaFS::stage_answer`] (and so from `commit`, `flip`, `stage`) means Landed.
+/// UNAFSCONTRACT3 (SR10250): the answer is final and its doubt is the only one to resolve for it; the instance's
+/// standing afterwards decides only whether the instance may be used again.
 #[derive(Debug)]
 pub struct CommitError {
     pub cause: FileSystemError,
@@ -788,6 +854,8 @@ pub struct CommitError {
 }
 
 /// UNAFSCONTRACT (SR10245): what this instance knows of the medium ([`UnaFS::standing`]).
+/// UNAFSCONTRACT3 (SR10250): it decides only whether the instance may be used again (Settled: yes; Poisoned or Unknown:
+/// discard it and mount again). It never says what a call did: a call's answer is final, whatever the standing after it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
     /// The RAM is the committed root on the medium plus this instance's open transaction.
@@ -795,9 +863,10 @@ pub enum Standing {
     /// A failed transaction's unwind could not reload the committed root. Every public change answers
     /// [`FileSystemError::MustRemount`] until a new mount; reads install the read view first (`read_gate`).
     Poisoned,
-    /// A root-slot write is in doubt ([`UnaFS::doubt`]) and could not be settled. Every public change answers
-    /// [`FileSystemError::MustRemount`] until a new mount; reads install the read view first; [`UnaFS::resolve`]
-    /// settles the doubt when the medium allows it.
+    /// A root-slot write of SOME commit of this instance is in doubt and could not be settled — a call's own commit, or
+    /// one that was not any caller's answer (the v6 -> v7 migration's second commit, a version drop, `snapshot_drop`'s
+    /// drain). Which one, and whether it carried a caller's change, is told only by the answer of the call that issued
+    /// it. Every public change answers [`FileSystemError::MustRemount`] until a new mount; reads install the read view.
     Unknown,
 }
 
@@ -806,12 +875,16 @@ pub enum Standing {
 /// UNAFSCONTRACT2 (SR10246): every answer about the medium holds under the device contract stated on [`Doubt`]; the
 /// only NotLanded cases are a replace whose commit issued no root-slot write (N1, no device clause needed for the root)
 /// and a failed slot write followed by a flush that returned Ok and a read-back of the old root (N2, clause F).
+/// UNAFSCONTRACT3 (SR10250): the answer is final. [`UnaFS::standing`] afterwards may be Poisoned or Unknown whatever the
+/// answer (a reload that failed after a landing; the v6 -> v7 migration's second commit in doubt after `Landed`; a
+/// version-drop commit in doubt before `NotLanded`): that decides only whether the instance may be used again. Resolve
+/// only the doubt `Unknown` carries.
 #[must_use = "a replace answers Landed, Staged, RunAgain, NotLanded or Unknown: each needs its own handling"]
 #[derive(Debug)]
 pub enum Replaced<T> {
     /// The new contents are the committed tree on the medium, durably (the verb ran its own commit: autocommit on; its
     /// slot write and a flush after it returned Ok, or the read-back after a flush that returned Ok holds exactly this
-    /// commit's tree — [`Landing::Landed`]).
+    /// commit's tree — [`Landing::Landed`]). Final, whatever the standing after it.
     Landed(T),
     /// The replace is in this instance's OPEN transaction and nothing of it is on the medium: autocommit was off, so the
     /// commit is the caller's (its own `commit`, or the split driver's `stage` / `write_staged` / `flip`). A failure of
@@ -820,18 +893,20 @@ pub enum Replaced<T> {
     /// Split op only (hold on, autocommit off, nothing staged before): the volume was full and the OLDEST version on the
     /// volume was dropped instead — that drop is what is staged, nothing of the replace. Land the drop (stage, write,
     /// flip), [`resume_again`](UnaFS::resume_again) with [`take_again`](UnaFS::take_again)'s answer, and run the replace
-    /// again.
+    /// again. The drop's flip answers only for the drop: if it does not land (NotLanded, or Unknown with a doubt), the
+    /// replace has not run — answer it NotLanded, the old file untouched.
     RunAgain,
     /// The replace is not on the medium: its commit issued no root-slot write (N1), or after a failed one a flush returned
     /// Ok and the root slots hold the root before it (N2). `unwound` = this instance's open transaction was discarded back to the committed
     /// root — EVERYTHING staged before the call (a caller's open transaction included) is gone; `false` = the call staged
     /// nothing and left what was staged before it. Version-drop commits `nospace_room` landed before the failure stay
-    /// landed (they change versions, never the file). Check [`UnaFS::standing`]: the instance may refuse changes now.
+    /// landed (they change versions, never the file). The instance may be Unknown because a version-drop commit is in
+    /// doubt (`cause` is then `MustRemount`): that doubt is not this answer's and changes nothing about it.
     NotLanded { cause: FileSystemError, unwound: bool },
     /// The replace's root-slot write was issued and failed (or its flush did) and the medium could not be settled: it holds
     /// the old tree or the new one. The instance answers [`FileSystemError::MustRemount`] to every change;
-    /// [`Doubt::resolve`] (or [`UnaFS::resolve`]) settles it when the medium allows; run after other commits landed it
-    /// answers `Unknown`, never a wrong certainty.
+    /// [`Doubt::resolve`] of THIS doubt settles the replace when the medium allows (under the device contract it answers
+    /// `Unknown` or the truth; a false `Landed` would need a SHA-256 collision).
     Unknown { cause: FileSystemError, doubt: Doubt },
 }
 
@@ -1004,6 +1079,10 @@ impl<D: BlockDevice> UnaFS<D> {
     /// VOLKEY (B684): a KEYED volume (a key slot in block 0 sector 1, §R2a) is refused here with
     /// [`FileSystemError::KeyRequired`] before anything past block 0 is read — it opens only through
     /// [`mount_with`](Self::mount_with). An unkeyed volume mounts exactly as before.
+    ///
+    /// UNAFSCONTRACT3 (SR10250): the drain is a commit. A mount that answers `Err` may have landed it (the queue
+    /// emptied); a mount that answers `Ok` may hand back a Poisoned instance (the drain landed by read-back and the reload
+    /// failed): read [`standing`](Self::standing) after every mount and use only a Settled instance.
     pub fn mount(device: D) -> Result<Self, FileSystemError> {
         Self::mount_keyed(device, None, None)
     }
@@ -1355,23 +1434,59 @@ impl<D: BlockDevice> UnaFS<D> {
     /// UNAFSCONTRACT2 (SR10246): on a non-Settled instance every public fallible read first installs the READ VIEW
     /// (`read_gate`: a flush that answers Ok, then the committed root reloaded from the medium), or answers
     /// `MustRemount` when it cannot — never bytes of a tree that did not land.
+    /// UNAFSCONTRACT3 (SR10250): it decides only whether this instance may be used again; it never says what a call did
+    /// (the call's own answer is final). SR10245's `doubt()` and `resolve()` are removed: the instance's pending doubt
+    /// could belong to a commit that was not the caller's (the v6 -> v7 migration's second commit, a version drop,
+    /// `snapshot_drop`'s drain), and a caller resolving it could report another commit's fate as its save's.
     pub fn standing(&self) -> Standing {
         self.standing
     }
 
-    /// UNAFSCONTRACT (SR10245): the commit whose root-slot write is in doubt (`Some` exactly while `standing()` is
-    /// `Unknown`). It is the commit that turned the instance Unknown: every call after it answers `MustRemount` before
-    /// any I/O, so it cannot belong to a later call.
-    pub fn doubt(&self) -> Option<Doubt> {
-        self.doubt.clone()
+    /// UNAFSCONTRACT3 (SR10250): the superblock this instance mounted (or a grow / the migration rewrote). Read-only: a
+    /// block-0 rewrite persists it, so no public route changes it.
+    pub fn superblock(&self) -> &Superblock {
+        &self.superblock
     }
 
-    /// UNAFSCONTRACT (SR10245): settle the commit in doubt ([`Doubt::resolve`] through this instance's device, which
-    /// carries the partition span and the cipher). `None` = no root-slot write is in doubt. It answers; it does not
-    /// unlock the instance.
-    pub fn resolve(&mut self) -> Option<Landing> {
-        let d = self.doubt.clone()?;
-        Some(d.resolve(&mut self.device))
+    /// UNAFSCONTRACT3 (SR10250): the device, shared. Every [`BlockDevice`] write takes `&mut`, so nothing writes the
+    /// medium through this (a device with interior mutability is its own business).
+    pub fn device(&self) -> &D {
+        &self.device
+    }
+
+    /// UNAFSCONTRACT3 (SR10250): end the instance and take its device (a default device is left behind for the
+    /// instance's `Drop`, whose flush then touches nothing). Kernel fixtures take a RAM image this way.
+    pub fn into_device(mut self) -> D
+    where
+        D: Default,
+    {
+        let _ = self.device.flush();
+        core::mem::take(&mut self.device)
+    }
+
+    /// UNAFSCONTRACT3 (SR10250): read block `block` straight from the device, past this instance's held blocks (on a
+    /// ciphered volume the device decrypts it: the bytes are plaintext). On a non-Settled instance the read view is
+    /// installed first (`read_gate`: a flush that answered Ok) or the call answers `MustRemount`. Writes nothing. For
+    /// fixtures that look at raw blocks (the kernel's K8b snapshot check).
+    pub fn read_block_raw(&mut self, block: u64, buf: &mut [u8]) -> Result<(), FileSystemError> {
+        self.read_gate()?;
+        self.device.read_block(block, buf)?;
+        Ok(())
+    }
+
+    /// UNAFSCONTRACT3 (SR10250): resolve `doubt` — a doubt an ANSWER carried ([`Replaced::Unknown`],
+    /// [`CommitFate::Unknown`]) — through this instance's device, which carries the partition span and, on a ciphered
+    /// volume, the cipher ([`Doubt::resolve`]: a flush, then reads; nothing written). On any standing. The instance hands
+    /// out no doubt of its own: what this settles is the commit of the answer that carried `doubt`, and nothing else.
+    pub fn resolve_doubt(&mut self, doubt: &Doubt) -> Landing {
+        doubt.resolve(&mut self.device)
+    }
+
+    /// UNAFSCONTRACT3 (SR10250): the device, mutable, with no gate — compiled only under the non-default `test-device`
+    /// feature, which only this crate's own tests enable (fault injection on any standing). No shipped build has it.
+    #[cfg(feature = "test-device")]
+    pub fn test_device_mut(&mut self) -> &mut D {
+        &mut self.device
     }
 
     /// UNAFSCONTRACT2 (SR10246): THE read check. Settled, or a read view already installed: go on. Otherwise install the
@@ -1381,7 +1496,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Why it cannot lie: after a flush that answered Ok the medium's active root is the committed state whatever a
     /// doubt's fate (device contract, [`Doubt`]), and nothing writes the volume afterwards.
     /// INVARIANT: once installed the view changes only by a fresh install — any `txn_unwind` on a non-Settled instance
-    /// drops it, and every public change is refused at entry. Caveat: a device that breaks clauses E/F (the SD path until
+    /// drops it, and every public change is refused at entry. Caveat: a device that breaks clause F (the SD paths until
     /// SAFE-SAVE-PLAN S3) can land a slot write after the view's flush; the view is then stale until a remount.
     pub(crate) fn read_gate(&mut self) -> Result<(), FileSystemError> {
         if self.standing == Standing::Settled || self.read_view {
@@ -1498,12 +1613,12 @@ impl<D: BlockDevice> UnaFS<D> {
     /// COMMIT: persist the inode map and refcount map (CoW, like everything
     /// else: only their DIRTY leaves and the index paths above them go to
     /// fresh blocks), barrier, then flip ONE 512 B root sector — the
-    /// transaction's single atomic point. On a v6 volume the first commit
+    /// transaction's single point of change (whole or not under S, [`Doubt`]). On a v6 volume the first commit
     /// also migrates both maps to the paged v7 shape (UNAFSMAP).
     ///
     /// UNAFSCONTRACT2 (SR10246): `Ok` = Landed ([`Landing::Landed`]: the slot write and the flush after it returned Ok, or
     /// the unwind's read-back settled it Landed — the instance then reloaded that root, or is Poisoned). `Err` = not
-    /// landed or in doubt: [`commit_answer`](Self::commit_answer) says which.
+    /// landed or in doubt: [`commit_answer`](Self::commit_answer) says which, and carries the doubt to resolve.
     pub fn commit(&mut self) -> Result<(), FileSystemError> {
         self.commit_answer().map_err(|e| e.cause)
     }
@@ -1513,6 +1628,16 @@ impl<D: BlockDevice> UnaFS<D> {
     /// write issued, or the read-back after a flush that returned Ok holds the old root), `Unknown(doubt)` (this call's
     /// slot write is in doubt; the instance is Unknown), `Refused` (the instance was not Settled when the call began; it
     /// wrote nothing and says nothing about what was staged before).
+    ///
+    /// UNAFSCONTRACT3 (SR10250): the answer is final and its doubt is this call's own (on v6 the migration's first commit
+    /// carries everything staged; once it landed the call answers Ok whatever the second does). It answers for exactly
+    /// what was staged: a caller that wants a Result op's answer with a resolvable doubt runs the op with autocommit off,
+    /// the hold off and nothing staged before, then this — valid for the ops whose one commit is deferred to the caller
+    /// (create_inode, write_data, truncate_data, mkdir, create_file, create_files_batch, set_attribute, unlink, rmdir,
+    /// rename, remove_attribute, set_times, restore_version, name_index_build_step, name_index_mark, name_index_drop,
+    /// reclaim_enqueue), NOT for the ops that commit themselves whatever autocommit says (snapshot_create,
+    /// snapshot_drop_enqueue, snapshot_drop, reclaim_drain, sync_metadata, reindex_names, fsck(true), recover, grow, and
+    /// the doc(hidden) grow_interrupted_before_superblock and migrate_interrupted_before_superblock).
     pub fn commit_answer(&mut self) -> Result<(), CommitError> {
         if self.standing != Standing::Settled {
             return Err(CommitError { cause: FileSystemError::MustRemount, fate: CommitFate::Refused });
@@ -1619,8 +1744,9 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// VOLKEY (B684): KEY an unkeyed volume — write `slot` (made by
     /// [`KeySlot::seal`](crate::keyslot::KeySlot::seal)) into block 0 sector 1 and flush. Sector 0 (the
-    /// superblock) is rewritten byte-identical, so a torn write cannot reach it; a cut before the write lands
-    /// leaves the volume unkeyed. From the next mount on, [`mount`](Self::mount) refuses the volume and
+    /// superblock) is rewritten byte-identical, so under S ([`Doubt`]: each sector lands whole or not) a torn write cannot
+    /// change it; a cut before the write lands leaves the volume unkeyed. Not a commit: `Err` = block 0 may hold the old
+    /// or the new slot (UNAFSCONTRACT3, SR10250). From the next mount on, [`mount`](Self::mount) refuses the volume and
     /// [`mount_with`](Self::mount_with) opens it. A keyed volume is refused (`AlreadyKeyed`): changing the
     /// password re-wraps the slot, a separate operation.
     ///
@@ -1649,7 +1775,8 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// KEYBOOT (B688): REPLACE a keyed volume's slot (a password change: [`KeySlot::rewrap_password`](crate::keyslot::KeySlot::rewrap_password))
     /// — [`set_key_slot`](Self::set_key_slot) without the `AlreadyKeyed` refusal: block 0 rewritten with sector 0
-    /// byte-identical, then flushed; a failed write leaves the previous slot in RAM (the disk holds the old or the new).
+    /// byte-identical, then flushed; a failed write leaves the previous slot in RAM (under S, [`Doubt`], the disk holds the
+    /// old or the new slot). Not a commit (UNAFSCONTRACT3, SR10250).
     pub fn replace_key_slot(&mut self, slot: crate::keyslot::KeySlot) -> Result<(), FileSystemError> {
         self.write_gate()?; // VERSIONSCOMPAT (SR154)
         let sb = self.superblock.clone();
@@ -1688,14 +1815,11 @@ impl<D: BlockDevice> UnaFS<D> {
         // 4. Barrier: every fresh block must be on the medium before the
         //    root flip makes them reachable.
         //
-        //    LOAD-BEARING CONTRACT (lens B, 2026-07-16): on the kernel path
-        //    `flush()` is a NO-OP — the ordering rests entirely on every
-        //    `write_block`/`write_sector` being SYNCHRONOUS-TO-MEDIUM (the
-        //    eMMC2 CMD24 busy-wait + CMD13 status check). This flush is
-        //    decorative there (and a real fsync on host FileDevice). Any
-        //    future write-cache, write-back, or DMA-queued storage path MUST
-        //    implement a real flush at its device seam, or commit ordering
-        //    (fresh blocks before the root flip) silently breaks.
+        //    LOAD-BEARING CONTRACT (lens B, 2026-07-16; UNAFSCONTRACT3, SR10250): this flush is clause F of the device
+        //    contract ([`Doubt`]): Ok only when every earlier write is settled on the medium. The kernel's SD, card and
+        //    USB paths answer it with a no-op Ok and rely on every write being synchronous to the medium; FOR-S3's
+        //    device table names where that does not hold today (CMD24 timeouts, the Orin's missing CMD13, USB's
+        //    missing SYNCHRONIZE CACHE). A device that breaks F breaks commit ordering (fresh blocks before the flip).
         self.device.flush()?;
 
         self.commit_flip(new_root, slot)
@@ -1845,9 +1969,8 @@ impl<D: BlockDevice> UnaFS<D> {
         self.stats.slot_writes_issued += 1;
         // 5. The atomic point: ONE 512 B write to the INACTIVE slot.
         crate::root::write_slot(&mut self.device, slot, &new_root)?;
-        // Same contract as the pre-flip barrier above: decorative where every
-        // write is already synchronous-to-medium; MANDATORY-real on any
-        // future cached/queued device. UNAFSCONTRACT2 (SR10246): a slot write whose flush failed is never Landed here.
+        // Same contract as the pre-flip barrier above (clause F). UNAFSCONTRACT2 (SR10246): a slot write whose flush
+        // failed is never Landed here.
         self.device.flush()?;
         self.armed = None;
         self.call_landed = true;
@@ -1925,6 +2048,7 @@ impl<D: BlockDevice> UnaFS<D> {
             unwinds: self.unwinds,
             fresh,
             nodes,
+            digests: core::cell::OnceCell::new(),
         }))
     }
 
@@ -1939,6 +2063,9 @@ impl<D: BlockDevice> UnaFS<D> {
     /// UNAFSCONTRACT2 (SR10246): [`flip`](Self::flip) with its fate carried in the answer, as
     /// [`commit_answer`](Self::commit_answer): `Ok(Landed)` = its root (or a commit's since) is on the medium;
     /// `Ok(Restage)` / `Ok(Lost)` wrote nothing; `Err` NotLanded / Unknown / Refused.
+    /// UNAFSCONTRACT3 (SR10250): it answers only for what `s` carried — after `RunAgain` or [`OpAgain::drop`], only a
+    /// version drop (the op has not run, or for a chunked `write_data` only its earlier chunks landed: [`OpAgain`]); after
+    /// a HELDCAP chunk, that chunk (a prefix of the write).
     pub fn flip_answer(&mut self, s: &StagedCommit) -> Result<FlipOutcome, CommitError> {
         if self.standing != Standing::Settled {
             return Err(CommitError { cause: FileSystemError::MustRemount, fate: CommitFate::Refused });
@@ -1971,8 +2098,18 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         // UNAFSCONTRACT2 (SR10246): the staged blocks were written through another device — their digests join the
         // transaction's identity, AFTER every earlier record (the last entry per block is what is on the medium).
-        for (b, bytes) in &s.blocks {
-            self.written.note(*b, bytes);
+        // UNAFSCONTRACT3 (SR10250): the digests `write_staged` computed from the same bytes, else computed here.
+        match s.digests.get().filter(|d| d.len() == s.blocks.len()) {
+            Some(d) => {
+                for ((b, _), h) in s.blocks.iter().zip(d) {
+                    self.written.note_digest(*b, *h);
+                }
+            }
+            None => {
+                for (b, bytes) in &s.blocks {
+                    self.written.note(*b, bytes);
+                }
+            }
         }
         match self.commit_flip(s.root, s.slot) {
             Ok(()) => Ok(FlipOutcome::Landed),
@@ -2822,9 +2959,10 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// UNAFSREPLACE (SR10243, SAFE-SAVE-PLAN S2): make `data` the WHOLE contents of file `inode_id` in ONE transaction —
     /// one commit, or inside a split op one staged commit. The inode keeps its id, its attributes (`owner`, `grants:*`,
-    /// every other row), its index facts and every name; only its extents, size, times and (kept) versions change. A
-    /// power cut or a failed write at any point leaves the old contents or the new, whole (host proof:
-    /// `tests/replace_logic.rs`).
+    /// every other row), its index facts and every name; only its extents, size, times and (kept) versions change. Under
+    /// the device contract and S ([`Doubt`]) a power cut at any point leaves the old contents or the new, whole; a failed
+    /// write answers by [`Replaced`] (NotLanded = the old contents; Unknown = either, until its doubt is resolved) (host
+    /// proof: `tests/replace_logic.rs`).
     ///
     /// `keep_version`: the replaced contents become ONE version of the file (decided here, whatever
     /// [`set_versioning`](Self::set_versioning) says; an empty file keeps none; the ring of 8 and the 10 % volume bound
@@ -2962,9 +3100,10 @@ impl<D: BlockDevice> UnaFS<D> {
     /// first write (its `owner` row exists before any byte of data), filled with `data`, and the entry `name` in
     /// `parent_id` pointed at it. When `name` existed, its old inode is released exactly as [`unlink`](Self::unlink)
     /// releases one (its data, spilled attributes, versions, index facts; its id is never reused) AFTER the new link
-    /// is written; when it did not, this is create-with-contents and the file is never visible empty. A power cut or a
-    /// failed write at any point leaves the old link with the old inode or the new link with the new inode — never
-    /// neither, never both (host proof: `tests/replace_logic.rs`). The value of `Landed` / `Staged` is the NEW inode id;
+    /// is written; when it did not, this is create-with-contents and the file is never visible empty. Under the device
+    /// contract and S ([`Doubt`]) a power cut at any point leaves the old link with the old inode or the new link with the
+    /// new inode — never neither, never both; a failed write answers by [`Replaced`] (host proof:
+    /// `tests/replace_logic.rs`). The value of `Landed` / `Staged` is the NEW inode id;
     /// there is no id in any other answer (a split op's version drop is [`Replaced::RunAgain`], never an id 0).
     ///
     /// What the file is afterwards: a NEW inode — the old id is invalidated (`NotFound` from then on; ids are never
@@ -3496,7 +3635,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// Create a named child (file or directory) under `parent_id` — the new
     /// inode AND the parent-directory rewrite land in ONE transaction, so a
-    /// power cut leaves both or neither.
+    /// power cut leaves both or neither (under the device contract and S, [`Doubt`]).
     fn add_entry(
         &mut self,
         parent_id: u64,
@@ -4359,9 +4498,15 @@ impl<D: BlockDevice> UnaFS<D> {
     /// NEVER frees a block directly — the drain decrefs, and a block survives
     /// iff the live root or another retained root still reaches it.
     ///
-    /// Crash-safe: the index-removal + enqueue is one atomic transaction, so a
-    /// power cut leaves either the intact snapshot or the entry safely on the
+    /// Crash-safe (under the device contract and S, [`Doubt`]): the index-removal + enqueue is one transaction, so a
+    /// power cut leaves either the intact snapshot or the entry on the
     /// queue for the next mount's drain (no block is lost, none double-freed).
+    ///
+    /// UNAFSCONTRACT3 (SR10250): a MULTI-COMMIT op — the enqueue commit (it carries the drop), then the drain commit. Its
+    /// answer, read with [`CommitStats::commits`] taken before the call: `Ok` = both landed; `Err` with `commits` moved =
+    /// the drop is on the medium (the enqueue commit landed; the blocks drain at a later `reclaim_drain` or the next
+    /// mount); `Err`, `commits` unmoved, standing Unknown and a cause that is not `MustRemount` = the enqueue commit is in
+    /// doubt (the drop may or may not be on the medium); any other `Err` = the snapshot is still on the medium.
     ///
     /// This is the destructive MECHANISM; owner-or-kernel authority
     /// ([`SnapshotEntry::drop_permitted`]) is enforced by the calling verb.
@@ -4446,7 +4591,7 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     /// Drain the reclaim queue to empty (v1 eager policy): decref every
-    /// enqueued block, empty the queue, ONE commit. Crash-safe: a power cut
+    /// enqueued block, empty the queue, ONE commit. Crash-safe (under the device contract and S, [`Doubt`]): a power cut
     /// before the flip leaves the full queue for the next mount.
     ///
     /// Failure is clean: any error before the commit unwinds the in-RAM
@@ -5444,7 +5589,7 @@ pub fn grow<D: BlockDevice>(
 }
 
 impl<D: BlockDevice> UnaFS<D> {
-    /// GROW the volume to `new_block_count` blocks, in place, crash-safe.
+    /// GROW the volume to `new_block_count` blocks, in place, crash-safe (under the device contract and S, [`Doubt`]).
     ///
     /// There is no bitmap and no inode table to extend under the CoW format:
     /// allocation is the refcount map (its leaf count is a function of the
@@ -5471,7 +5616,9 @@ impl<D: BlockDevice> UnaFS<D> {
     /// commit's slot write (or its flush) answered an error and the read-back settled it Landed on a Settled instance,
     /// the RAM is what a new mount of that medium loads (the interrupted-grow state) and `grow` re-runs itself once from
     /// the top, as a re-run after a new mount does. `Err` with [`CommitStats::commits`] moved across the call = a
-    /// commit of the grow landed (the v6 -> v7 migration's or the GROW root): a new mount and `grow` finish it. A
+    /// commit of the grow landed (the v6 -> v7 migration's or the GROW root): a new mount and `grow` finish it.
+    /// UNAFSCONTRACT3 (SR10250): `Err`, `commits` unmoved, standing Unknown and a cause that is not `MustRemount` = its
+    /// first commit is in doubt (may or may not have landed); any other `Err` = no commit of the grow landed. A
     /// non-Settled instance answers `MustRemount`.
     pub fn grow(&mut self, new_block_count: u64) -> Result<GrowReport, FileSystemError> {
         self.write_gate()?; // UNAFSCONTRACT2 (SR10246)
@@ -5537,8 +5684,8 @@ impl<D: BlockDevice> UnaFS<D> {
             .write_block(0, &sb_block)
             .and_then(|_| self.device.flush());
         if let Err(e) = wrote {
-            // On disk: the old superblock under a GROW root — mountable at the
-            // old size. Re-derive RAM from the disk the same way.
+            // On disk (under S, [`Doubt`]): the old or the new superblock under a GROW root — mountable at the old
+            // size, or the grow done. Re-derive RAM from the disk the same way.
             self.root_flags = 0;
             self.txn_unwind();
             return Err(e.into());

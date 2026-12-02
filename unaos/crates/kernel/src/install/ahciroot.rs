@@ -125,7 +125,7 @@ pub fn format_fresh(port: u8, first: u64, mib: u64) -> Result<u64, &'static str>
     let span = ::unafs::adapter::PartitionSpan { base_lba: first, block_count: blocks };
     let adapter = ::unafs::adapter::BlockAdapter::for_partition(dev, &span);
     let fs = ::unafs::UnaFS::format(adapter, mib).map_err(|_| "UnaFS::format failed")?;
-    let n = fs.superblock.block_count;
+    let n = fs.superblock().block_count;
     drop(fs);
     block::flush_ahci_port(port).map_err(|_| "FLUSH CACHE EXT failed")?;
     Ok(n)

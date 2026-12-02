@@ -77,10 +77,10 @@ fn replace_case(name: &str, old: Option<&[u8]>, new: &[u8], verb: Verb, path: Pa
     let flushes = {
         let mut fs = UnaFS::mount(Dev::over(sc.base.clone(), VOL)).unwrap();
         fs.set_versioning(true);
-        fs.device.write_back = write_back;
-        fs.device.flushes = 0;
+        fs.test_device_mut().write_back = write_back;
+        fs.test_device_mut().flushes = 0;
         let _ = apply(&mut fs, &sc, verb, path, new);
-        fs.device.flushes
+        fs.test_device_mut().flushes
     };
     let mut t = Tally::default();
     for f in faults(clean.writes, flushes) {
@@ -152,43 +152,60 @@ fn result_ops() -> Vec<(&'static str, Op, fn(&mut UnaFS<Dev>, u64) -> bool)> {
     ]
 }
 
-fn result_case(name: &str, op: Op, landed: fn(&mut UnaFS<Dev>, u64) -> bool, write_back: bool) -> (u64, u64, u64, u64) {
+/// One Result op over every write and flush fault. `staged = false`: the op under autocommit, judged by the Result-op
+/// rule (SR10250: an `Err` with standing Unknown and a cause that is not `MustRemount` is "may or may not": no answer
+/// carries its doubt). `staged = true`: the op with autocommit off, then `commit_answer` — the path whose answer carries
+/// the doubt, which must resolve to the medium. Returns (runs, ok, err with a doubt or "maybe", err not landed).
+fn result_case(name: &str, op: Op, landed: fn(&mut UnaFS<Dev>, u64) -> bool, write_back: bool, staged: bool) -> (u64, u64, u64, u64) {
     let sc = scene(Some(&pattern(21, 3 * BLK + 100)));
     let id = sc.old.as_ref().unwrap().0;
     let root = sc.root;
     let go = |f: Option<Fault>| {
         let mut fs = UnaFS::mount(Dev::over(sc.base.clone(), VOL)).unwrap();
-        fs.device.writes = 0;
-        fs.device.flushes = 0;
-        fs.device.write_back = write_back;
+        fs.test_device_mut().writes = 0;
+        fs.test_device_mut().flushes = 0;
+        fs.test_device_mut().write_back = write_back;
         if let Some(f) = f {
-            arm(&mut fs.device, f, write_back);
+            arm(fs.test_device_mut(), f, write_back);
         }
         let c0 = fs.commit_stats().commits;
-        let r = op(&mut fs, root, id);
+        let r: Result<(), CommitError> = if staged {
+            fs.set_autocommit(false);
+            match op(&mut fs, root, id) {
+                Ok(()) => fs.commit_answer(),
+                Err(cause) => Err(CommitError { cause, fate: CommitFate::NotLanded }),
+            }
+        } else {
+            op(&mut fs, root, id).map_err(|cause| CommitError { cause, fate: CommitFate::Refused })
+        };
+        fs.set_autocommit(true);
         (fs, r, c0)
     };
-    let (clean, r, _) = go(None);
+    let (mut clean, r, _) = go(None);
     assert!(r.is_ok(), "{name}: clean {r:?}");
-    let (writes, flushes) = (clean.device.writes, clean.device.flushes);
+    let (writes, flushes) = (clean.test_device_mut().writes, clean.test_device_mut().flushes);
     let (mut ok, mut err_unknown, mut err_not, mut runs) = (0, 0, 0, 0);
     for f in faults(writes, flushes) {
         let (mut fs, r, c0) = go(Some(f));
-        let medium = fs.device.medium();
+        let medium = fs.test_device_mut().medium();
         let mut m = UnaFS::mount(medium.clone()).unwrap();
         let on = landed(&mut m, id);
-        let what = format!("{name} wb={write_back} {f:?}: {r:?} standing {:?}", fs.standing());
-        match &r {
+        let what = format!("{name} wb={write_back} staged={staged} {f:?}: {r:?} standing {:?}", fs.standing());
+        match r {
             Ok(()) => {
                 assert!(on, "{what}: Ok and the change is not on the medium after the cut");
                 ok += 1;
             }
-            Err(e) if fs.standing() == Standing::Unknown && !matches!(e, FileSystemError::MustRemount) => {
-                let d = fs.doubt().expect("an Unknown instance carries its doubt");
+            Err(CommitError { fate: CommitFate::Unknown(d), .. }) => {
+                assert!(staged, "{what}: a Result op carries no doubt");
                 let want = if on { Landing::Landed } else { Landing::NotLanded };
-                assert_eq!(d.resolve(&mut medium.clone()), want, "{what}: the doubt resolves against the medium");
-                fs.device.revive();
-                assert_eq!(fs.resolve(), Some(want), "{what}: resolve through the instance's revived device");
+                assert_eq!(d.resolve(&mut medium.clone()), want, "{what}: the answer's doubt resolves against the medium");
+                fs.test_device_mut().revive();
+                assert_eq!(fs.resolve_doubt(&d), want, "{what}: through the instance's revived device (resolve_doubt)");
+                err_unknown += 1;
+            }
+            Err(CommitError { cause, .. }) if !staged && fs.standing() == Standing::Unknown && !matches!(cause, FileSystemError::MustRemount) => {
+                // the op's own commit is in doubt: "may or may not" (either side is true)
                 err_unknown += 1;
             }
             Err(_) => {
@@ -200,7 +217,7 @@ fn result_case(name: &str, op: Op, landed: fn(&mut UnaFS<Dev>, u64) -> bool, wri
         assert!(m.fsck(false).unwrap().is_clean(), "{what}: fsck");
         runs += 1;
     }
-    eprintln!("[cache] op={name} write_back={write_back} runs={runs} Ok={ok} Err-Unknown={err_unknown} Err-not-landed={err_not}");
+    eprintln!("[cache] op={name} write_back={write_back} staged={staged} runs={runs} Ok={ok} Err-Unknown={err_unknown} Err-not-landed={err_not}");
     (runs, ok, err_unknown, err_not)
 }
 
@@ -208,12 +225,14 @@ fn result_case(name: &str, op: Op, landed: fn(&mut UnaFS<Dev>, u64) -> bool, wri
 fn result_ops_write_through_and_write_back_every_write_and_flush() {
     let mut tot = [0u64; 4];
     for write_back in [false, true] {
-        for (name, op, landed) in result_ops() {
-            let (a, b, c, d) = result_case(name, op, landed, write_back);
-            tot[0] += a;
-            tot[1] += b;
-            tot[2] += c;
-            tot[3] += d;
+        for staged in [false, true] {
+            for (name, op, landed) in result_ops() {
+                let (a, b, c, d) = result_case(name, op, landed, write_back, staged);
+                tot[0] += a;
+                tot[1] += b;
+                tot[2] += c;
+                tot[3] += d;
+            }
         }
     }
     eprintln!("[cache] result ops total runs={} Ok={} Err-Unknown={} Err-not-landed={}", tot[0], tot[1], tot[2], tot[3]);

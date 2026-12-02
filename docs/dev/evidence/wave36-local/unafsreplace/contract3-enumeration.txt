@@ -1,0 +1,357 @@
+# UNAFSCONTRACT3 (SR10250) enumerations: every [..] line of cargo test --release -p unafs --test replace_logic --test replace_review --test replace_review2 --test replace_review3 --test replace_cache --test contract_api --no-fail-fast -- --nocapture --test-threads=12 (rc in the last line; identity digests elided as …); each run's answer judged against the remount of the medium taken after a cut
+[api] scanner: 12 planted shapes found, pub(crate)/private/field/macro controls hold
+[api] 100 public fns: {Mutate: 38, Read: 23, Accessor: 20, Config: 6, Lifecycle: 9, Resolve: 1, Trait: 2, TestOnly: 1}
+[api] read: 48 calls (and as many on a stopped device), 0 wrong
+[api] mutate: 152 calls, 0 wrong
+[cache] case=data 1blk->3blk path=Auto write_back=false runs=90 old=76 new=14 Landed=11 NotLanded=73 Unknown=6 (resolved new=3 old=3) standing_poisoned=30 standing_unknown=6
+[cache] op=create_file write_back=false staged=false runs=97 Ok=11 Err-Unknown=6 Err-not-landed=80
+[cache] case=data 1blk->3blk path=Auto write_back=true runs=90 old=79 new=11 Landed=11 NotLanded=73 Unknown=6 (resolved new=0 old=6) standing_poisoned=30 standing_unknown=6
+[cache] op=write_data write_back=false staged=false runs=69 Ok=11 Err-Unknown=6 Err-not-landed=52
+[cache] case=data 3blk->1blk nokeep path=Auto write_back=false runs=62 old=48 new=14 Landed=11 NotLanded=45 Unknown=6 (resolved new=3 old=3) standing_poisoned=18 standing_unknown=6
+[cache] case=data 3blk->1blk nokeep path=Auto write_back=true runs=62 old=51 new=11 Landed=11 NotLanded=45 Unknown=6 (resolved new=0 old=6) standing_poisoned=18 standing_unknown=6
+[cache] case=data empty->1blk path=Auto write_back=true runs=62 old=51 new=11 Landed=11 NotLanded=45 Unknown=6 (resolved new=0 old=6) standing_poisoned=18 standing_unknown=6
+[cache] op=set_attribute write_back=false staged=false runs=83 Ok=11 Err-Unknown=6 Err-not-landed=66
+[cache] case=data empty->1blk path=Auto write_back=false runs=62 old=48 new=14 Landed=11 NotLanded=45 Unknown=6 (resolved new=3 old=3) standing_poisoned=18 standing_unknown=6
+[cache] op=rename write_back=false staged=false runs=111 Ok=11 Err-Unknown=6 Err-not-landed=94
+[cache] case=fresh 1blk->3blk path=Auto write_back=true runs=223 old=212 new=11 Landed=11 NotLanded=206 Unknown=6 (resolved new=0 old=6) standing_poisoned=87 standing_unknown=6
+[cache] op=unlink write_back=false staged=false runs=139 Ok=11 Err-Unknown=6 Err-not-landed=122
+[cache] op=truncate_data write_back=false staged=false runs=62 Ok=11 Err-Unknown=6 Err-not-landed=45
+[cache] case=fresh 1blk->3blk path=Auto write_back=false runs=223 old=209 new=14 Landed=11 NotLanded=206 Unknown=6 (resolved new=3 old=3) standing_poisoned=87 standing_unknown=6
+[cache] case=fresh absent->1blk path=Auto write_back=true runs=139 old=128 new=11 Landed=11 NotLanded=122 Unknown=6 (resolved new=0 old=6) standing_poisoned=51 standing_unknown=6
+[cache] op=create_file write_back=false staged=true runs=97 Ok=11 Err-Unknown=6 Err-not-landed=80
+[cache] case=data 1blk->3blk path=Split write_back=true runs=90 old=58 new=32 Landed=32 NotLanded=52 Unknown=6 (resolved new=0 old=6) standing_poisoned=30 standing_unknown=6
+[cache] op=write_data write_back=false staged=true runs=69 Ok=11 Err-Unknown=6 Err-not-landed=52
+[cache] case=fresh absent->1blk path=Auto write_back=false runs=139 old=125 new=14 Landed=11 NotLanded=122 Unknown=6 (resolved new=3 old=3) standing_poisoned=51 standing_unknown=6
+[cache] case=data 3blk->1blk nokeep path=Split write_back=true runs=62 old=38 new=24 Landed=24 NotLanded=32 Unknown=6 (resolved new=0 old=6) standing_poisoned=18 standing_unknown=6
+[cache] op=set_attribute write_back=false staged=true runs=83 Ok=11 Err-Unknown=6 Err-not-landed=66
+[cache] case=data empty->1blk path=Split write_back=true runs=62 old=38 new=24 Landed=24 NotLanded=32 Unknown=6 (resolved new=0 old=6) standing_poisoned=18 standing_unknown=6
+[cache] case=data 1blk->3blk path=Split write_back=false runs=90 old=55 new=35 Landed=32 NotLanded=52 Unknown=6 (resolved new=3 old=3) standing_poisoned=30 standing_unknown=6
+[cache] op=rename write_back=false staged=true runs=111 Ok=11 Err-Unknown=6 Err-not-landed=94
+[cache] case=data 3blk->1blk nokeep path=Split write_back=false runs=62 old=35 new=27 Landed=24 NotLanded=32 Unknown=6 (resolved new=3 old=3) standing_poisoned=18 standing_unknown=6
+[cache] case=[UNAFS] Broadcasting event to 'system/fs/change': FileEvent { path: "inode:9", event: "Unlinked:doc.txt" }
+[cache] op=unlink write_back=false staged=true runs=139 Ok=11 Err-Unknown=6 Err-not-landed=122
+[cache] case=data empty->1blk path=Split write_back=false runs=62 old=35 new=27 Landed=24 NotLanded=32 Unknown=6 (resolved new=3 old=3) standing_poisoned=18 standing_unknown=6
+[cache] op=truncate_data write_back=false staged=true runs=62 Ok=11 Err-Unknown=6 Err-not-landed=45
+[cache] case=fresh absent->1blk path=Split write_back=true runs=104 old=68 new=36 Landed=36 NotLanded=62 Unknown=6 (resolved new=0 old=6) standing_poisoned=36 standing_unknown=6
+[cache] replace write-back total runs=1026 old=811 new=215 Landed=215 NotLanded=751 Unknown=60 (resolved new=0 old=60) standing_poisoned=354 standing_unknown=60
+[cache] op=create_file write_back=true staged=false runs=97 Ok=11 Err-Unknown=6 Err-not-landed=80
+[cache] op=write_data write_back=true staged=false runs=69 Ok=11 Err-Unknown=6 Err-not-landed=52
+[cache] case=fresh 1blk->3blk path=Split write_back=false runs=132 old=85 new=47 Landed=44 NotLanded=82 Unknown=6 (resolved new=3 old=3) standing_poisoned=48 standing_unknown=6
+[cache] op=set_attribute write_back=true staged=false runs=83 Ok=11 Err-Unknown=6 Err-not-landed=66
+[cache] case=fresh absent->1blk path=Split write_back=false runs=104 old=65 new=39 Landed=36 NotLanded=62 Unknown=6 (resolved new=3 old=3) standing_poisoned=36 standing_unknown=6
+[cache] replace write-through total runs=1026 old=781 new=245 Landed=215 NotLanded=751 Unknown=60 (resolved new=30 old=30) standing_poisoned=354 standing_unknown=60
+[cache] op=rename write_back=true staged=false runs=111 Ok=11 Err-Unknown=6 Err-not-landed=94
+[cache] op=unlink write_back=true staged=false runs=139 Ok=11 Err-Unknown=6 Err-not-landed=122
+[cache] op=truncate_data write_back=true staged=false runs=62 Ok=11 Err-Unknown=6 Err-not-landed=45
+[cache] op=create_file write_back=true staged=true runs=97 Ok=11 Err-Unknown=6 Err-not-landed=80
+[cache] op=write_data write_back=true staged=true runs=69 Ok=11 Err-Unknown=6 Err-not-landed=52
+[cache] op=set_attribute write_back=true staged=true runs=83 Ok=11 Err-Unknown=6 Err-not-landed=66
+[cache] op=rename write_back=true staged=true runs=111 Ok=11 Err-Unknown=6 Err-not-landed=94
+[cache] op=unlink write_back=true staged=true runs=139 Ok=11 Err-Unknown=6 Err-not-landed=122
+[cache] op=truncate_data write_back=true staged=true runs=62 Ok=11 Err-Unknown=6 Err-not-landed=45
+[cache] result ops total runs=2244 Ok=264 Err-Unknown=144 Err-not-landed=1836
+[contract] case=data empty->1blk path=Auto kind=write N=7 runs=40 old=33 new=7 Landed=6 NotLanded=31 Unknown=3 (resolved new=1 old=2) standing_poisoned=18 standing_unknown=3
+[contract] case=data empty->1blk path=Auto kind=read R=3 runs=3 old=3 new=0 Landed=0 NotLanded=3 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data empty->1blk path=Auto kind=write+read runs=64 old=53 new=11 Landed=4 NotLanded=52 Unknown=8 (resolved new=7 old=1) standing_poisoned=56 standing_unknown=8
+[contract] case=data empty->1blk path=Split kind=write N=7 runs=40 old=21 new=19 Landed=18 NotLanded=19 Unknown=3 (resolved new=1 old=2) standing_poisoned=18 standing_unknown=3
+[contract] case=data empty->1blk path=Split kind=read R=3 runs=3 old=3 new=0 Landed=0 NotLanded=3 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data empty->1blk path=Split kind=write+read runs=16 old=5 new=11 Landed=4 NotLanded=4 Unknown=8 (resolved new=7 old=1) standing_poisoned=8 standing_unknown=8
+[replace] reader verb=Data { keep: false } path=Auto stale_plan_blocks_reused_by_second=0
+[contract] case=data 1blk->empty path=Split kind=write N=7 runs=40 old=21 new=19 Landed=18 NotLanded=19 Unknown=3 (resolved new=1 old=2) standing_poisoned=18 standing_unknown=3
+[contract] case=data 1blk->empty path=Split kind=read R=6 runs=6 old=6 new=0 Landed=0 NotLanded=6 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 1blk->empty path=Split kind=write+read runs=16 old=5 new=11 Landed=4 NotLanded=4 Unknown=8 (resolved new=7 old=1) standing_poisoned=8 standing_unknown=8
+[replace] reader verb=Fresh path=Auto stale_plan_blocks_reused_by_second=41
+[contract] case=data 1blk->empty path=Auto kind=write N=7 runs=40 old=33 new=7 Landed=6 NotLanded=31 Unknown=3 (resolved new=1 old=2) standing_poisoned=18 standing_unknown=3
+[contract] case=data 1blk->empty path=Auto kind=read R=7 runs=7 old=7 new=0 Landed=0 NotLanded=7 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 1blk->empty path=Auto kind=write+read runs=64 old=53 new=11 Landed=4 NotLanded=52 Unknown=8 (resolved new=7 old=1) standing_poisoned=56 standing_unknown=8
+[contract] case=data 1blk->1blk path=Split kind=write N=8 runs=45 old=24 new=21 Landed=20 NotLanded=22 Unknown=3 (resolved new=1 old=2) standing_poisoned=21 standing_unknown=3
+[contract] case=data 1blk->1blk path=Split kind=read R=6 runs=6 old=6 new=0 Landed=0 NotLanded=6 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 1blk->1blk path=Split kind=write+read runs=17 old=5 new=12 Landed=4 NotLanded=4 Unknown=9 (resolved new=8 old=1) standing_poisoned=8 standing_unknown=9
+[contract] case=fresh absent->empty path=Split kind=write N=12 runs=65 old=36 new=29 Landed=28 NotLanded=34 Unknown=3 (resolved new=1 old=2) standing_poisoned=33 standing_unknown=3
+[contract] case=fresh absent->empty path=Split kind=read R=14 runs=14 old=14 new=0 Landed=0 NotLanded=14 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh absent->empty path=Split kind=write+read runs=21 old=5 new=16 Landed=4 NotLanded=4 Unknown=13 (resolved new=12 old=1) standing_poisoned=8 standing_unknown=13
+[contract] case=fresh absent->empty path=Auto kind=write N=16 runs=85 old=78 new=7 Landed=6 NotLanded=76 Unknown=3 (resolved new=1 old=2) standing_poisoned=45 standing_unknown=3
+[contract] case=fresh absent->empty path=Auto kind=read R=18 runs=18 old=18 new=0 Landed=0 NotLanded=18 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh absent->empty path=Auto kind=write+read runs=141 old=125 new=16 Landed=4 NotLanded=124 Unknown=13 (resolved new=12 old=1) standing_poisoned=128 standing_unknown=13
+[replace] reader verb=Data { keep: false } path=Split stale_plan_blocks_reused_by_second=0
+[contract] case=data 3blk->3blk path=Split kind=write N=11 runs=60 old=33 new=27 Landed=26 NotLanded=31 Unknown=3 (resolved new=1 old=2) standing_poisoned=30 standing_unknown=3
+[contract] case=data 3blk->3blk path=Split kind=read R=6 runs=6 old=6 new=0 Landed=0 NotLanded=6 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 3blk->3blk path=Split kind=write+read runs=20 old=5 new=15 Landed=4 NotLanded=4 Unknown=12 (resolved new=11 old=1) standing_poisoned=8 standing_unknown=12
+[contract] case=data 1blk->1blk path=Auto kind=write N=8 runs=45 old=38 new=7 Landed=6 NotLanded=36 Unknown=3 (resolved new=1 old=2) standing_poisoned=21 standing_unknown=3
+[contract] case=data 1blk->1blk path=Auto kind=read R=7 runs=7 old=7 new=0 Landed=0 NotLanded=7 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 1blk->1blk path=Auto kind=write+read runs=73 old=61 new=12 Landed=4 NotLanded=60 Unknown=9 (resolved new=8 old=1) standing_poisoned=64 standing_unknown=9
+[contract] case=fresh absent->1blk path=Split kind=write N=13 runs=70 old=39 new=31 Landed=30 NotLanded=37 Unknown=3 (resolved new=1 old=2) standing_poisoned=36 standing_unknown=3
+[contract] case=fresh absent->1blk path=Split kind=read R=14 runs=14 old=14 new=0 Landed=0 NotLanded=14 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh absent->1blk path=Split kind=write+read runs=22 old=5 new=17 Landed=4 NotLanded=4 Unknown=14 (resolved new=13 old=1) standing_poisoned=8 standing_unknown=14
+[replace] reader verb=Fresh path=Split stale_plan_blocks_reused_by_second=21
+[contract] case=data 1blk->3blk path=Split kind=write N=11 runs=60 old=33 new=27 Landed=26 NotLanded=31 Unknown=3 (resolved new=1 old=2) standing_poisoned=30 standing_unknown=3
+[contract] case=data 1blk->3blk path=Split kind=read R=6 runs=6 old=6 new=0 Landed=0 NotLanded=6 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 1blk->3blk path=Split kind=write+read runs=20 old=5 new=15 Landed=4 NotLanded=4 Unknown=12 (resolved new=11 old=1) standing_poisoned=8 standing_unknown=12
+[contract] case=data 3blk->3blk path=Auto kind=write N=11 runs=60 old=53 new=7 Landed=6 NotLanded=51 Unknown=3 (resolved new=1 old=2) standing_poisoned=30 standing_unknown=3
+[contract] case=data 3blk->3blk path=Auto kind=read R=7 runs=7 old=7 new=0 Landed=0 NotLanded=7 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 3blk->3blk path=Auto kind=write+read runs=100 old=85 new=15 Landed=4 NotLanded=84 Unknown=12 (resolved new=11 old=1) standing_poisoned=88 standing_unknown=12
+[contract] case=fresh absent->1blk path=Auto kind=write N=18 runs=95 old=88 new=7 Landed=6 NotLanded=86 Unknown=3 (resolved new=1 old=2) standing_poisoned=51 standing_unknown=3
+[contract] case=fresh absent->1blk path=Auto kind=read R=20 runs=20 old=20 new=0 Landed=0 NotLanded=20 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh absent->1blk path=Auto kind=write+read runs=158 old=141 new=17 Landed=4 NotLanded=140 Unknown=14 (resolved new=13 old=1) standing_poisoned=144 standing_unknown=14
+[contract] case=data 3blk->1blk path=Split kind=write N=8 runs=45 old=24 new=21 Landed=20 NotLanded=22 Unknown=3 (resolved new=1 old=2) standing_poisoned=21 standing_unknown=3
+[contract] case=data 3blk->1blk path=Split kind=read R=6 runs=6 old=6 new=0 Landed=0 NotLanded=6 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 3blk->1blk path=Split kind=write+read runs=17 old=5 new=12 Landed=4 NotLanded=4 Unknown=9 (resolved new=8 old=1) standing_poisoned=8 standing_unknown=9
+[contract] case=fresh absent->3blk path=Split kind=write N=16 runs=85 old=48 new=37 Landed=36 NotLanded=46 Unknown=3 (resolved new=1 old=2) standing_poisoned=45 standing_unknown=3
+[contract] case=fresh absent->3blk path=Split kind=read R=14 runs=14 old=14 new=0 Landed=0 NotLanded=14 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh absent->3blk path=Split kind=write+read runs=25 old=5 new=20 Landed=4 NotLanded=4 Unknown=17 (resolved new=16 old=1) standing_poisoned=8 standing_unknown=17
+[contract] case=data 1blk->3blk nokeep path=Split kind=write N=10 runs=55 old=30 new=25 Landed=24 NotLanded=28 Unknown=3 (resolved new=1 old=2) standing_poisoned=27 standing_unknown=3
+[contract] case=data 1blk->3blk nokeep path=Split kind=read R=3 runs=3 old=3 new=0 Landed=0 NotLanded=3 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 1blk->3blk nokeep path=Split kind=write+read runs=19 old=5 new=14 Landed=4 NotLanded=4 Unknown=11 (resolved new=10 old=1) standing_poisoned=8 standing_unknown=11
+[contract] case=data 3blk->1blk nokeep path=Split kind=write N=7 runs=40 old=21 new=19 Landed=18 NotLanded=19 Unknown=3 (resolved new=1 old=2) standing_poisoned=18 standing_unknown=3
+[contract] case=data 3blk->1blk nokeep path=Split kind=read R=3 runs=3 old=3 new=0 Landed=0 NotLanded=3 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 3blk->1blk nokeep path=Split kind=write+read runs=16 old=5 new=11 Landed=4 NotLanded=4 Unknown=8 (resolved new=7 old=1) standing_poisoned=8 standing_unknown=8
+[contract] case=data 1blk->3blk path=Auto kind=write N=11 runs=60 old=53 new=7 Landed=6 NotLanded=51 Unknown=3 (resolved new=1 old=2) standing_poisoned=30 standing_unknown=3
+[contract] case=data 1blk->3blk path=Auto kind=read R=7 runs=7 old=7 new=0 Landed=0 NotLanded=7 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 1blk->3blk path=Auto kind=write+read runs=100 old=85 new=15 Landed=4 NotLanded=84 Unknown=12 (resolved new=11 old=1) standing_poisoned=88 standing_unknown=12
+[contract] case=fresh empty->1blk path=Split kind=write N=14 runs=75 old=42 new=33 Landed=32 NotLanded=40 Unknown=3 (resolved new=1 old=2) standing_poisoned=39 standing_unknown=3
+[contract] case=fresh empty->1blk path=Split kind=read R=19 runs=19 old=19 new=0 Landed=0 NotLanded=19 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh empty->1blk path=Split kind=write+read runs=23 old=5 new=18 Landed=4 NotLanded=4 Unknown=15 (resolved new=14 old=1) standing_poisoned=8 standing_unknown=15
+[contract] case=data 3blk->1blk path=Auto kind=write N=8 runs=45 old=38 new=7 Landed=6 NotLanded=36 Unknown=3 (resolved new=1 old=2) standing_poisoned=21 standing_unknown=3
+[contract] case=data 3blk->1blk path=Auto kind=read R=7 runs=7 old=7 new=0 Landed=0 NotLanded=7 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 3blk->1blk path=Auto kind=write+read runs=73 old=61 new=12 Landed=4 NotLanded=60 Unknown=9 (resolved new=8 old=1) standing_poisoned=64 standing_unknown=9
+[contract] case=fresh absent->3blk path=Auto kind=write N=21 runs=110 old=103 new=7 Landed=6 NotLanded=101 Unknown=3 (resolved new=1 old=2) standing_poisoned=60 standing_unknown=3
+[contract] case=fresh absent->3blk path=Auto kind=read R=20 runs=20 old=20 new=0 Landed=0 NotLanded=20 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh absent->3blk path=Auto kind=write+read runs=185 old=165 new=20 Landed=4 NotLanded=164 Unknown=17 (resolved new=16 old=1) standing_poisoned=168 standing_unknown=17
+[contract] case=fresh 1blk->empty path=Split kind=write N=13 runs=70 old=39 new=31 Landed=30 NotLanded=37 Unknown=3 (resolved new=1 old=2) standing_poisoned=36 standing_unknown=3
+[contract] case=fresh 1blk->empty path=Split kind=read R=19 runs=19 old=19 new=0 Landed=0 NotLanded=19 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 1blk->empty path=Split kind=write+read runs=22 old=5 new=17 Landed=4 NotLanded=4 Unknown=14 (resolved new=13 old=1) standing_poisoned=8 standing_unknown=14
+[contract] case=data 1blk->3blk nokeep path=Auto kind=write N=10 runs=55 old=48 new=7 Landed=6 NotLanded=46 Unknown=3 (resolved new=1 old=2) standing_poisoned=27 standing_unknown=3
+[contract] case=data 1blk->3blk nokeep path=Auto kind=read R=3 runs=3 old=3 new=0 Landed=0 NotLanded=3 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 1blk->3blk nokeep path=Auto kind=write+read runs=91 old=77 new=14 Landed=4 NotLanded=76 Unknown=11 (resolved new=10 old=1) standing_poisoned=80 standing_unknown=11
+[contract] case=fresh 1blk->1blk path=Split kind=write N=14 runs=75 old=42 new=33 Landed=32 NotLanded=40 Unknown=3 (resolved new=1 old=2) standing_poisoned=39 standing_unknown=3
+[contract] case=fresh 1blk->1blk path=Split kind=read R=19 runs=19 old=19 new=0 Landed=0 NotLanded=19 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 1blk->1blk path=Split kind=write+read runs=23 old=5 new=18 Landed=4 NotLanded=4 Unknown=15 (resolved new=14 old=1) standing_poisoned=8 standing_unknown=15
+[contract] case=data 3blk->1blk nokeep path=Auto kind=write N=7 runs=40 old=33 new=7 Landed=6 NotLanded=31 Unknown=3 (resolved new=1 old=2) standing_poisoned=18 standing_unknown=3
+[contract] case=data 3blk->1blk nokeep path=Auto kind=read R=3 runs=3 old=3 new=0 Landed=0 NotLanded=3 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 3blk->1blk nokeep path=Auto kind=write+read runs=64 old=53 new=11 Landed=4 NotLanded=52 Unknown=8 (resolved new=7 old=1) standing_poisoned=56 standing_unknown=8
+[contract] case=fresh 3blk->3blk path=Split kind=write N=17 runs=90 old=51 new=39 Landed=38 NotLanded=49 Unknown=3 (resolved new=1 old=2) standing_poisoned=48 standing_unknown=3
+[contract] case=fresh 3blk->3blk path=Split kind=read R=19 runs=19 old=19 new=0 Landed=0 NotLanded=19 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 3blk->3blk path=Split kind=write+read runs=26 old=5 new=21 Landed=4 NotLanded=4 Unknown=18 (resolved new=17 old=1) standing_poisoned=8 standing_unknown=18
+[contract] case=fresh 1blk->3blk path=Split kind=write N=17 runs=90 old=51 new=39 Landed=38 NotLanded=49 Unknown=3 (resolved new=1 old=2) standing_poisoned=48 standing_unknown=3
+[contract] case=fresh 1blk->3blk path=Split kind=read R=19 runs=19 old=19 new=0 Landed=0 NotLanded=19 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 1blk->3blk path=Split kind=write+read runs=26 old=5 new=21 Landed=4 NotLanded=4 Unknown=18 (resolved new=17 old=1) standing_poisoned=8 standing_unknown=18
+[contract] case=fresh empty->1blk path=Auto kind=write N=27 runs=140 old=133 new=7 Landed=6 NotLanded=131 Unknown=3 (resolved new=1 old=2) standing_poisoned=78 standing_unknown=3
+[contract] case=fresh empty->1blk path=Auto kind=read R=33 runs=33 old=33 new=0 Landed=0 NotLanded=33 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh empty->1blk path=Auto kind=write+read runs=231 old=213 new=18 Landed=4 NotLanded=212 Unknown=15 (resolved new=14 old=1) standing_poisoned=216 standing_unknown=15
+[contract] case=fresh 3blk->1blk path=Split kind=write N=14 runs=75 old=42 new=33 Landed=32 NotLanded=40 Unknown=3 (resolved new=1 old=2) standing_poisoned=39 standing_unknown=3
+[contract] case=fresh 3blk->1blk path=Split kind=read R=19 runs=19 old=19 new=0 Landed=0 NotLanded=19 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 3blk->1blk path=Split kind=write+read runs=23 old=5 new=18 Landed=4 NotLanded=4 Unknown=15 (resolved new=14 old=1) standing_poisoned=8 standing_unknown=15
+[contract] case=fresh 1blk->empty path=Auto kind=write N=25 runs=130 old=123 new=7 Landed=6 NotLanded=121 Unknown=3 (resolved new=1 old=2) standing_poisoned=72 standing_unknown=3
+[contract] case=fresh 1blk->empty path=Auto kind=read R=31 runs=31 old=31 new=0 Landed=0 NotLanded=31 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 1blk->empty path=Auto kind=write+read runs=214 old=197 new=17 Landed=4 NotLanded=196 Unknown=14 (resolved new=13 old=1) standing_poisoned=200 standing_unknown=14
+[contract] case=fresh 1blk->1blk path=Auto kind=write N=27 runs=140 old=133 new=7 Landed=6 NotLanded=131 Unknown=3 (resolved new=1 old=2) standing_poisoned=78 standing_unknown=3
+[contract] case=fresh 1blk->1blk path=Auto kind=read R=33 runs=33 old=33 new=0 Landed=0 NotLanded=33 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 1blk->1blk path=Auto kind=write+read runs=231 old=213 new=18 Landed=4 NotLanded=212 Unknown=15 (resolved new=14 old=1) standing_poisoned=216 standing_unknown=15
+[contract] case=fresh 3blk->3blk path=Auto kind=write N=30 runs=155 old=148 new=7 Landed=6 NotLanded=146 Unknown=3 (resolved new=1 old=2) standing_poisoned=87 standing_unknown=3
+[contract] case=fresh 3blk->3blk path=Auto kind=read R=33 runs=33 old=33 new=0 Landed=0 NotLanded=33 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 3blk->3blk path=Auto kind=write+read runs=258 old=237 new=21 Landed=4 NotLanded=236 Unknown=18 (resolved new=17 old=1) standing_poisoned=240 standing_unknown=18
+[contract] case=fresh 1blk->3blk path=Auto kind=write N=30 runs=155 old=148 new=7 Landed=6 NotLanded=146 Unknown=3 (resolved new=1 old=2) standing_poisoned=87 standing_unknown=3
+[contract] case=fresh 1blk->3blk path=Auto kind=read R=33 runs=33 old=33 new=0 Landed=0 NotLanded=33 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 1blk->3blk path=Auto kind=write+read runs=258 old=237 new=21 Landed=4 NotLanded=236 Unknown=18 (resolved new=17 old=1) standing_poisoned=240 standing_unknown=18
+[contract] case=fresh 3blk->1blk path=Auto kind=write N=27 runs=140 old=133 new=7 Landed=6 NotLanded=131 Unknown=3 (resolved new=1 old=2) standing_poisoned=78 standing_unknown=3
+[contract] case=fresh 3blk->1blk path=Auto kind=read R=33 runs=33 old=33 new=0 Landed=0 NotLanded=33 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 3blk->1blk path=Auto kind=write+read runs=231 old=213 new=18 Landed=4 NotLanded=212 Unknown=15 (resolved new=14 old=1) standing_poisoned=216 standing_unknown=15
+[contract] case=data empty->big nokeep path=Split kind=write N=1033 runs=5170 old=3099 new=2071 Landed=2070 NotLanded=3097 Unknown=3 (resolved new=1 old=2) standing_poisoned=3096 standing_unknown=3
+[contract] case=data empty->big nokeep path=Split kind=read R=3 runs=3 old=3 new=0 Landed=0 NotLanded=3 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data empty->big nokeep path=Split kind=write+read runs=1042 old=5 new=1037 Landed=4 NotLanded=4 Unknown=1034 (resolved new=1033 old=1) standing_poisoned=8 standing_unknown=1034
+[contract] case=fresh absent->big path=Split kind=write N=1039 runs=5200 old=3117 new=2083 Landed=2082 NotLanded=3115 Unknown=3 (resolved new=1 old=2) standing_poisoned=3114 standing_unknown=3
+[contract] case=fresh absent->big path=Split kind=read R=14 runs=14 old=14 new=0 Landed=0 NotLanded=14 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh absent->big path=Split kind=write+read runs=1048 old=5 new=1043 Landed=4 NotLanded=4 Unknown=1040 (resolved new=1039 old=1) standing_poisoned=8 standing_unknown=1040
+[contract] case=data empty->big nokeep path=Auto kind=write N=1033 runs=5170 old=5163 new=7 Landed=6 NotLanded=5161 Unknown=3 (resolved new=1 old=2) standing_poisoned=3096 standing_unknown=3
+[contract] case=data empty->big nokeep path=Auto kind=read R=3 runs=3 old=3 new=0 Landed=0 NotLanded=3 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data empty->big nokeep path=Auto kind=write+read runs=9298 old=8261 new=1037 Landed=4 NotLanded=8260 Unknown=1034 (resolved new=1033 old=1) standing_poisoned=8264 standing_unknown=1034
+[contract] case=fresh absent->big path=Auto kind=write N=1044 runs=5225 old=5218 new=7 Landed=6 NotLanded=5216 Unknown=3 (resolved new=1 old=2) standing_poisoned=3129 standing_unknown=3
+[contract] case=fresh absent->big path=Auto kind=read R=20 runs=20 old=20 new=0 Landed=0 NotLanded=20 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh absent->big path=Auto kind=write+read runs=9392 old=8349 new=1043 Landed=4 NotLanded=8348 Unknown=1040 (resolved new=1039 old=1) standing_poisoned=8352 standing_unknown=1040
+[contract] case=data empty->big path=Split kind=write N=1033 runs=5170 old=3099 new=2071 Landed=2070 NotLanded=3097 Unknown=3 (resolved new=1 old=2) standing_poisoned=3096 standing_unknown=3
+[contract] case=data empty->big path=Split kind=read R=3 runs=3 old=3 new=0 Landed=0 NotLanded=3 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data empty->big path=Split kind=write+read runs=1042 old=5 new=1037 Landed=4 NotLanded=4 Unknown=1034 (resolved new=1033 old=1) standing_poisoned=8 standing_unknown=1034
+[contract] case=fresh 3blk->big path=Split kind=write N=1040 runs=5205 old=3120 new=2085 Landed=2084 NotLanded=3118 Unknown=3 (resolved new=1 old=2) standing_poisoned=3117 standing_unknown=3
+[contract] case=fresh 3blk->big path=Split kind=read R=19 runs=19 old=19 new=0 Landed=0 NotLanded=19 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 3blk->big path=Split kind=write+read runs=1049 old=5 new=1044 Landed=4 NotLanded=4 Unknown=1041 (resolved new=1040 old=1) standing_poisoned=8 standing_unknown=1041
+[contract] case=fresh big->3blk path=Split kind=write N=18 runs=95 old=54 new=41 Landed=40 NotLanded=52 Unknown=3 (resolved new=1 old=2) standing_poisoned=51 standing_unknown=3
+[contract] case=fresh big->3blk path=Split kind=read R=20 runs=20 old=20 new=0 Landed=0 NotLanded=20 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh big->3blk path=Split kind=write+read runs=27 old=5 new=22 Landed=4 NotLanded=4 Unknown=19 (resolved new=18 old=1) standing_poisoned=8 standing_unknown=19
+[contract] case=data 3blk->big path=Split kind=write N=1034 runs=5175 old=3102 new=2073 Landed=2072 NotLanded=3100 Unknown=3 (resolved new=1 old=2) standing_poisoned=3099 standing_unknown=3
+[contract] case=data 3blk->big path=Split kind=read R=6 runs=6 old=6 new=0 Landed=0 NotLanded=6 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 3blk->big path=Split kind=write+read runs=1043 old=5 new=1038 Landed=4 NotLanded=4 Unknown=1035 (resolved new=1034 old=1) standing_poisoned=8 standing_unknown=1035
+[contract] case=data big->3blk path=Split kind=write N=12 runs=65 old=36 new=29 Landed=28 NotLanded=34 Unknown=3 (resolved new=1 old=2) standing_poisoned=33 standing_unknown=3
+[contract] case=data big->3blk path=Split kind=read R=7 runs=7 old=7 new=0 Landed=0 NotLanded=7 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data big->3blk path=Split kind=write+read runs=21 old=5 new=16 Landed=4 NotLanded=4 Unknown=13 (resolved new=12 old=1) standing_poisoned=8 standing_unknown=13
+[contract] case=data empty->big path=Auto kind=write N=1033 runs=5170 old=5163 new=7 Landed=6 NotLanded=5161 Unknown=3 (resolved new=1 old=2) standing_poisoned=3096 standing_unknown=3
+[contract] case=data empty->big path=Auto kind=read R=3 runs=3 old=3 new=0 Landed=0 NotLanded=3 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data empty->big path=Auto kind=write+read runs=9298 old=8261 new=1037 Landed=4 NotLanded=8260 Unknown=1034 (resolved new=1033 old=1) standing_poisoned=8264 standing_unknown=1034
+[contract] case=fresh 3blk->big path=Auto kind=write N=1053 runs=5270 old=5263 new=7 Landed=6 NotLanded=5261 Unknown=3 (resolved new=1 old=2) standing_poisoned=3156 standing_unknown=3
+[contract] case=fresh 3blk->big path=Auto kind=read R=33 runs=33 old=33 new=0 Landed=0 NotLanded=33 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh 3blk->big path=Auto kind=write+read runs=9465 old=8421 new=1044 Landed=4 NotLanded=8420 Unknown=1041 (resolved new=1040 old=1) standing_poisoned=8424 standing_unknown=1041
+[contract] case=fresh big->3blk path=Auto kind=write N=31 runs=160 old=153 new=7 Landed=6 NotLanded=151 Unknown=3 (resolved new=1 old=2) standing_poisoned=90 standing_unknown=3
+[contract] case=fresh big->3blk path=Auto kind=read R=34 runs=34 old=34 new=0 Landed=0 NotLanded=34 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=fresh big->3blk path=Auto kind=write+read runs=267 old=245 new=22 Landed=4 NotLanded=244 Unknown=19 (resolved new=18 old=1) standing_poisoned=248 standing_unknown=19
+[contract] case=data 3blk->big path=Auto kind=write N=1034 runs=5175 old=5168 new=7 Landed=6 NotLanded=5166 Unknown=3 (resolved new=1 old=2) standing_poisoned=3099 standing_unknown=3
+[contract] case=data 3blk->big path=Auto kind=read R=7 runs=7 old=7 new=0 Landed=0 NotLanded=7 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data 3blk->big path=Auto kind=write+read runs=9307 old=8269 new=1038 Landed=4 NotLanded=8268 Unknown=1035 (resolved new=1034 old=1) standing_poisoned=8272 standing_unknown=1035
+[contract] case=data big->3blk path=Auto kind=write N=12 runs=65 old=58 new=7 Landed=6 NotLanded=56 Unknown=3 (resolved new=1 old=2) standing_poisoned=33 standing_unknown=3
+[contract] case=data big->3blk path=Auto kind=read R=8 runs=8 old=8 new=0 Landed=0 NotLanded=8 Unknown=0 (resolved new=0 old=0) standing_poisoned=0 standing_unknown=0
+[contract] case=data big->3blk path=Auto kind=write+read runs=109 old=93 new=16 Landed=4 NotLanded=92 Unknown=13 (resolved new=12 old=1) standing_poisoned=96 standing_unknown=13
+[review] rocompat after a NotLanded replace_data(keep), then an unrelated commit: 0 leaks of 17 runs
+[review] write_data rocompat leaks: 0 of 17 failed writes
+[review] generation-not-enough Auto: 27 runs, Unknown with the new file on the medium (resolve Landed) = 3
+[review] generation-not-enough Split: 27 runs, Unknown with the new file on the medium (resolve Landed) = 3
+[review] generation-not-enough total runs=54 old=24 new=30 Landed=24 NotLanded=24 Unknown=6 (resolved new=6 old=0) standing_poisoned=24 standing_unknown=6
+[review] identical keep path=Auto N=11 double=false runs=60 old=53 new=7 Landed=6 NotLanded=51 Unknown=3 (resolved new=1 old=2) standing_poisoned=30 standing_unknown=3
+[review] identical keep path=Split N=11 double=false runs=60 old=33 new=27 Landed=26 NotLanded=31 Unknown=3 (resolved new=1 old=2) standing_poisoned=30 standing_unknown=3
+[review] b2b split path=Split N=16 double=false runs=85 old=48 new=37 Landed=36 NotLanded=46 Unknown=3 (resolved new=1 old=2) standing_poisoned=45 standing_unknown=3
+[review] recovery: N=12 mount_writes_max=0 repair_fault_runs=195
+[review] zero->zero data path=Auto N=6 double=false runs=35 old=28 new=7 Landed=6 NotLanded=26 Unknown=3 (resolved new=1 old=2) standing_poisoned=15 standing_unknown=3
+[review] unlink fingerprint writes=24 fnv=fee120ae5470eed3
+[review] zero->zero fresh path=Auto N=25 double=false runs=130 old=123 new=7 Landed=6 NotLanded=121 Unknown=3 (resolved new=1 old=2) standing_poisoned=72 standing_unknown=3
+[review] b2b caller-txn path=Auto N=33 double=false runs=170 old=163 new=7 Landed=6 NotLanded=161 Unknown=3 (resolved new=1 old=2) standing_poisoned=96 standing_unknown=3
+[review] zero->zero data path=Split N=6 double=false runs=35 old=18 new=17 Landed=16 NotLanded=16 Unknown=3 (resolved new=1 old=2) standing_poisoned=15 standing_unknown=3
+[review] zero->zero fresh path=Split N=13 double=false runs=70 old=39 new=31 Landed=30 NotLanded=37 Unknown=3 (resolved new=1 old=2) standing_poisoned=36 standing_unknown=3
+[review] b2b fresh-then-data split path=Split N=18 double=false runs=95 old=54 new=41 Landed=40 NotLanded=52 Unknown=3 (resolved new=1 old=2) standing_poisoned=51 standing_unknown=3
+[review] manyver data keep path=Auto N=21 double=false runs=110 old=103 new=7 Landed=6 NotLanded=101 Unknown=3 (resolved new=1 old=2) standing_poisoned=60 standing_unknown=3
+[review] 2fault data path=Split N=10 double=true runs=1455 old=766 new=689 Landed=670 NotLanded=728 Unknown=57 (resolved new=19 old=38) standing_poisoned=513 standing_unknown=57
+[review] manyver fresh path=Auto N=26 double=false runs=135 old=128 new=7 Landed=6 NotLanded=126 Unknown=3 (resolved new=1 old=2) standing_poisoned=75 standing_unknown=3
+[review] manyver data keep path=Split N=21 double=false runs=110 old=63 new=47 Landed=46 NotLanded=61 Unknown=3 (resolved new=1 old=2) standing_poisoned=60 standing_unknown=3
+[review] imap edge fresh path=Auto N=31 double=false runs=160 old=153 new=7 Landed=6 NotLanded=151 Unknown=3 (resolved new=1 old=2) standing_poisoned=90 standing_unknown=3
+[review] threshold Data { keep: false } left=15 path=Auto N=21 double=false runs=110 old=103 new=7 Landed=6 NotLanded=101 Unknown=3 (resolved new=1 old=2) standing_poisoned=60 standing_unknown=3
+[review] space threshold Data { keep: false } Auto: first success with Some(15) usable blocks free (15-block replace of a 20-block file)
+[review] manyver fresh path=Split N=17 double=false runs=90 old=51 new=39 Landed=38 NotLanded=49 Unknown=3 (resolved new=1 old=2) standing_poisoned=48 standing_unknown=3
+[review] largeattrs fresh path=Auto N=113 double=false runs=570 old=563 new=7 Landed=6 NotLanded=561 Unknown=3 (resolved new=1 old=2) standing_poisoned=336 standing_unknown=3
+[review] largeattrs fresh path=Split N=16 double=false runs=85 old=48 new=37 Landed=36 NotLanded=46 Unknown=3 (resolved new=1 old=2) standing_poisoned=45 standing_unknown=3
+[review] largeattrs data path=Split N=8 double=false runs=45 old=24 new=21 Landed=20 NotLanded=22 Unknown=3 (resolved new=1 old=2) standing_poisoned=21 standing_unknown=3
+[review] huge attribute set (400 inline rows): replace_fresh -> NotLanded { cause: "Inode(InodeTooLarge(0, 4096))", unwound: true }
+[review] imap edge fresh path=Split N=21 double=false runs=110 old=63 new=47 Landed=46 NotLanded=61 Unknown=3 (resolved new=1 old=2) standing_poisoned=60 standing_unknown=3
+[review] wall data 165 path=Split N=172 double=false runs=865 old=516 new=349 Landed=348 NotLanded=514 Unknown=3 (resolved new=1 old=2) standing_poisoned=513 standing_unknown=3
+[review] threshold Data { keep: false } left=15 path=Split N=21 double=false runs=110 old=63 new=47 Landed=46 NotLanded=61 Unknown=3 (resolved new=1 old=2) standing_poisoned=60 standing_unknown=3
+[review] space threshold Data { keep: false } Split: first success with Some(15) usable blocks free (15-block replace of a 20-block file)
+[review] 2fault fresh path=Split N=16 double=true runs=3477 old=1984 new=1493 Landed=1462 NotLanded=1922 Unknown=93 (resolved new=31 old=62) standing_poisoned=1395 standing_unknown=93
+[review] threshold Data { keep: true } left=15 path=Auto N=22 double=false runs=115 old=108 new=7 Landed=6 NotLanded=106 Unknown=3 (resolved new=1 old=2) standing_poisoned=63 standing_unknown=3
+[review] space threshold Data { keep: true } Auto: first success with Some(15) usable blocks free (15-block replace of a 20-block file)
+[review] 2fault data path=Auto N=10 double=true runs=1455 old=1396 new=59 Landed=58 NotLanded=1394 Unknown=3 (resolved new=1 old=2) standing_poisoned=27 standing_unknown=3
+[review] wall fresh 165 path=Auto N=187 double=false runs=940 old=933 new=7 Landed=6 NotLanded=931 Unknown=3 (resolved new=1 old=2) standing_poisoned=558 standing_unknown=3
+[review] threshold Data { keep: true } left=15 path=Split N=22 double=false runs=115 old=66 new=49 Landed=48 NotLanded=64 Unknown=3 (resolved new=1 old=2) standing_poisoned=63 standing_unknown=3
+[review] space threshold Data { keep: true } Split: first success with Some(15) usable blocks free (15-block replace of a 20-block file)
+[review] threshold Fresh left=16 path=Auto N=36 double=false runs=185 old=178 new=7 Landed=6 NotLanded=176 Unknown=3 (resolved new=1 old=2) standing_poisoned=105 standing_unknown=3
+[review] space threshold Fresh Auto: first success with Some(16) usable blocks free (15-block replace of a 20-block file)
+[review] wall data 167 path=Split N=174 double=false runs=875 old=522 new=353 Landed=352 NotLanded=520 Unknown=3 (resolved new=1 old=2) standing_poisoned=519 standing_unknown=3
+[review] threshold Fresh left=16 path=Split N=27 double=false runs=140 old=81 new=59 Landed=58 NotLanded=79 Unknown=3 (resolved new=1 old=2) standing_poisoned=78 standing_unknown=3
+[review] space threshold Fresh Split: first success with Some(16) usable blocks free (15-block replace of a 20-block file)
+[review] wall fresh 167 path=Auto N=190 double=false runs=955 old=948 new=7 Landed=6 NotLanded=946 Unknown=3 (resolved new=1 old=2) standing_poisoned=567 standing_unknown=3
+[review] 2fault fresh path=Auto N=29 double=true runs=10822 old=10687 new=135 Landed=134 NotLanded=10685 Unknown=3 (resolved new=1 old=2) standing_poisoned=84 standing_unknown=3
+[review] 2fault total runs=17209 old=14833 new=2376 Landed=2324 NotLanded=14729 Unknown=156 (resolved new=52 old=104) standing_poisoned=2019 standing_unknown=156
+[review] bigdir absent path=Auto N=47 double=false runs=240 old=233 new=7 Landed=6 NotLanded=231 Unknown=3 (resolved new=1 old=2) standing_poisoned=138 standing_unknown=3
+[review] wall data 168 path=Split N=175 double=false runs=880 old=525 new=355 Landed=354 NotLanded=523 Unknown=3 (resolved new=1 old=2) standing_poisoned=522 standing_unknown=3
+[review] wall fresh 168 path=Auto N=191 double=false runs=960 old=953 new=7 Landed=6 NotLanded=951 Unknown=3 (resolved new=1 old=2) standing_poisoned=570 standing_unknown=3
+[review] wall data 169 path=Split N=177 double=false runs=890 old=531 new=359 Landed=358 NotLanded=529 Unknown=3 (resolved new=1 old=2) standing_poisoned=528 standing_unknown=3
+[review] wall fresh 169 path=Auto N=192 double=false runs=965 old=958 new=7 Landed=6 NotLanded=956 Unknown=3 (resolved new=1 old=2) standing_poisoned=573 standing_unknown=3
+[review] bigdir present path=Split N=39 double=false runs=200 old=117 new=83 Landed=82 NotLanded=115 Unknown=3 (resolved new=1 old=2) standing_poisoned=114 standing_unknown=3
+[review] wall data 170 path=Split N=178 double=false runs=895 old=534 new=361 Landed=360 NotLanded=532 Unknown=3 (resolved new=1 old=2) standing_poisoned=531 standing_unknown=3
+[review] wall fresh 170 path=Auto N=193 double=false runs=970 old=963 new=7 Landed=6 NotLanded=961 Unknown=3 (resolved new=1 old=2) standing_poisoned=576 standing_unknown=3
+[review] wall data 171 path=Split N=179 double=false runs=900 old=537 new=363 Landed=362 NotLanded=535 Unknown=3 (resolved new=1 old=2) standing_poisoned=534 standing_unknown=3
+[review] wall fresh 171 path=Auto N=194 double=false runs=975 old=968 new=7 Landed=6 NotLanded=966 Unknown=3 (resolved new=1 old=2) standing_poisoned=579 standing_unknown=3
+[review] wall data 172 path=Split N=180 double=false runs=905 old=540 new=365 Landed=364 NotLanded=538 Unknown=3 (resolved new=1 old=2) standing_poisoned=537 standing_unknown=3
+[review] wall fresh 172 path=Auto N=195 double=false runs=980 old=973 new=7 Landed=6 NotLanded=971 Unknown=3 (resolved new=1 old=2) standing_poisoned=582 standing_unknown=3
+[review] spill data path=Split N=2060 double=false runs=10305 old=6190 new=4115 Landed=4114 NotLanded=6188 Unknown=3 (resolved new=1 old=2) standing_poisoned=6177 standing_unknown=3
+[r2b] records equal=true late resolve=Unknown(Doubt { old: RootRecord { generation: 5, imap_block: 12, imap_leaves: 1, next_inode: 7, refmap_block: 17, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, new: RootRecord { generation: 6, imap_block: 20, imap_leaves: 1, next_inode: 7, refmap_block: 25, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, ident: Some(…), (18, [1, 29, 140, 109, 217, 236, 207, 161, 145, 50, 232, 123, 210, 162, 220, 240, 228, 244, 177, 145, 77, 200, 231, 140, 161, 4, 83, 154, 115, 120, 9, 251]), (19, [149, 57, 57, 168, 81, 236, 92, 175, 59, 223, 134, 225, 70, 44, 145, 131, 35, 14, 62, 83, 137, 228, 155, 4, 31, 227, 119, 173, 79, 184, 244, 71]), (20, [33, 112, 233, 62, 130, 110, 31, 47, 68, 245, 213, 94, 253, 176, 114, 134, 20, 72, 27, 171, 34, 23, 108, 56, 197, 242, 51, 149, 145, 221, 5, 48]), (24, [48, 52, 76, 73, 167, 84, 255, 212, 49, 65, 232, 89, 30, 142, 195, 175, 209, 180, 178, 251, 84, 244, 82, 237, 17, 234, 94, 73, 240, 227, 191, 223]), (25, [66, 159, 96, 19, 155, 181, 191, 106, 231, 157, 43, 94, 65, 113, 212, 235, 72, 35, 78, 121, 203, 65, 177, 107, 209, 190, 28, 210, 237, 15, 98, 113])]) }) (the file holds the OTHER bytes)
+[r2] records equal=true late resolve=Unknown(Doubt { old: RootRecord { generation: 5, imap_block: 12, imap_leaves: 1, next_inode: 7, refmap_block: 17, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, new: RootRecord { generation: 6, imap_block: 20, imap_leaves: 1, next_inode: 7, refmap_block: 25, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, ident: Some(…), (18, [1, 29, 140, 109, 217, 236, 207, 161, 145, 50, 232, 123, 210, 162, 220, 240, 228, 244, 177, 145, 77, 200, 231, 140, 161, 4, 83, 154, 115, 120, 9, 251]), (19, [149, 57, 57, 168, 81, 236, 92, 175, 59, 223, 134, 225, 70, 44, 145, 131, 35, 14, 62, 83, 137, 228, 155, 4, 31, 227, 119, 173, 79, 184, 244, 71]), (20, [33, 112, 233, 62, 130, 110, 31, 47, 68, 245, 213, 94, 253, 176, 114, 134, 20, 72, 27, 171, 34, 23, 108, 56, 197, 242, 51, 149, 145, 221, 5, 48]), (24, [48, 52, 76, 73, 167, 84, 255, 212, 49, 65, 232, 89, 30, 142, 195, 175, 209, 180, 178, 251, 84, 244, 82, 237, 17, 234, 94, 73, 240, 227, 191, 223]), (25, [66, 159, 96, 19, 155, 181, 191, 106, 231, 157, 43, 94, 65, 113, 212, 235, 72, 35, 78, 121, 203, 65, 177, 107, 209, 190, 28, 210, 237, 15, 98, 113])]) }) a.txt new=false
+[grow] GROW commit ErrAfter: Ok(GrowReport { from: 4096, to: 4352, free_before: 3998, free_after: 4248 }) standing Settled commits moved 3
+[grow] GROW commit ErrBefore: Err(Storage(Io("write fault"))) standing Settled commits moved 0
+[r11] 18 runs: {"NotLanded-kept Settled": 1, "NotLanded-unwound Poisoned": [UNAFS] Broadcasting event to 'system/fs/change': FileEvent { path: "inode:9", event: "AttributeSet:owner" }
+[r5/r6] write_back=true single=true flush 0/2 fails: NotLanded { cause: "Storage(Io(\"flush fault\"))", unwound: true } standing Settled; after the cut new=false
+[r5/r6] write_back=true single=true flush 1/2 fails: Landed(5) standing Settled; after the cut new=true
+[r5] write-back single=true: Landed=1 NotLanded=1 Unknown=0
+[r5/r6] write_back=false single=true flush 0/2 fails: NotLanded { cause: "Storage(Io(\"flush fault\"))", unwound: true } standing Settled; after the cut new=false
+[r5/r6] write_back=false single=true flush 1/2 fails: Landed(5) standing Settled; after the cut new=true
+[r6] write-through single=true: Landed=1 NotLanded=1 Unknown=0
+[r4] flush=Drain: answer Landed(5) standing Settled; after the late landing the medium holds new=true
+[r4] flush=Fail: answer Unknown(Doubt { old: RootRecord { generation: 5, imap_block: 12, imap_leaves: 1, next_inode: 7, refmap_block: 17, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, new: RootRecord { generation: 6, imap_block: 20, imap_leaves: 1, next_inode: 7, refmap_block: 25, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, ident: Some(…), (18, [1, 29, 140, 109, 217, 236, 207, 161, 145, 50, 232, 123, 210, 162, 220, 240, 228, 244, 177, 145, 77, 200, 231, 140, 161, 4, 83, 154, 115, 120, 9, 251]), (19, [149, 57, 57, 168, 81, 236, 92, 175, 59, 223, 134, 225, 70, 44, 145, 131, 35, 14, 62, 83, 137, 228, 155, 4, 31, 227, 119, 173, 79, 184, 244, 71]), (20, [33, 112, 233, 62, 130, 110, 31, 47, 68, 245, 213, 94, 253, 176, 114, 134, 20, 72, 27, 171, 34, 23, 108, 56, 197, 242, 51, 149, 145, 221, 5, 48]), (24, [48, 52, 76, 73, 167, 84, 255, 212, 49, 65, 232, 89, 30, 142, 195, 175, 209, 180, 178, 251, 84, 244, 82, 237, 17, 234, 94, 73, 240, 227, 191, 223]), (25, [66, 159, 96, 19, 155, 181, 191, 106, 231, 157, 43, 94, 65, 113, 212, 235, 72, 35, 78, 121, 203, 65, 177, 107, 209, 190, 28, 210, 237, 15, 98, 113])]) }) standing Unknown; after the late landing the medium holds new=true
+[r4] flush=Lie: answer NotLanded { cause: "Storage(Io(\"command timeout\"))", unwound: true } standing Settled; after the late landing the medium holds new=true
+[r9] ErrAfter on the slot write: Landed(5); commits 0 -> 1, issued 0 -> 1
+[r3] land=false: resolve after a draining mount = Unknown(Doubt { old: RootRecord { generation: 12, imap_block: 31, imap_leaves: 1, next_inode: 7, refmap_block: 33, refmap_leaves: 4, free_blocks: 4068, flags: 0 }, new: RootRecord { generation: 13, imap_block: 25, imap_leaves: 1, next_inode: 7, refmap_block: 29, refmap_leaves: 4, free_blocks: 4068, flags: 0 }, ident: Some(…), (3, [46, 226, 57, 205, 247, 244, 56, 109, 77, 12, 166, 17, 59, 111, 111, 119, 117, 153, 169, 195, 191, 60, 143, 244, 209, 191, 186, 200, 140, 240, 94, 52]), (24, [185, 142, 8, 252, 246, 108, 130, 56, 60, 166, 13, 25, 211, 164, 121, 15, 222, 27, 154, 116, 115, 33, 127, 160, 148, 244, 209, 62, 23, 175, 48, 196]), (25, [249, 143, 246, 169, 228, 138, 85, 196, 21, 179, 136, 156, 130, 224, 153, 193, 191, 231, 236, 99, 152, 16, 163, 116, 22, 196, 178, 1, 132, 183, 107, 99]), (28, [22, 53, 18, 52, 200, 156, 191, 235, 69, 146, 176, 186, 11, 230, 38, 116, 239, 9, 23, 230, 27, 138, 255, 39, 115, 189, 45, 136, 17, 193, 233, 241]), (29, [104, 116, 94, 97, 177, 136, 159, 134, 47, 174, 162, 89, 72, 121, 242, 225, 18, 38, 196, 169, 236, 72, 40, 212, 39, 81, 132, 134, 97, 182, 106, 223])]) }); medium new=false
+[r3] land=true: resolve after a draining mount = Unknown(Doubt { old: RootRecord { generation: 12, imap_block: 31, imap_leaves: 1, next_inode: 7, refmap_block: 33, refmap_leaves: 4, free_blocks: 4068, flags: 0 }, new: RootRecord { generation: 13, imap_block: 25, imap_leaves: 1, next_inode: 7, refmap_block: 29, refmap_leaves: 4, free_blocks: 4068, flags: 0 }, ident: Some(…), (3, [46, 226, 57, 205, 247, 244, 56, 109, 77, 12, 166, 17, 59, 111, 111, 119, 117, 153, 169, 195, 191, 60, 143, 244, 209, 191, 186, 200, 140, 240, 94, 52]), (24, [185, 142, 8, 252, 246, 108, 130, 56, 60, 166, 13, 25, 211, 164, 121, 15, 222, 27, 154, 116, 115, 33, 127, 160, 148, 244, 209, 62, 23, 175, 48, 196]), (25, [249, 143, 246, 169, 228, 138, 85, 196, 21, 179, 136, 156, 130, 224, 153, 193, 191, 231, 236, 99, 152, 16, 163, 116, 22, 196, 178, 1, 132, 183, 107, 99]), (28, [22, 53, 18, 52, 200, 156, 191, 235, 69, 146, 176, 186, 11, 230, 38, 116, 239, 9, 23, 230, 27, 138, 255, 39, 115, 189, 45, 136, 17, 193, 233, 241]), (29, [104, 116, 94, 97, 177, 136, 159, 134, 47, 174, 162, 89, 72, 121, 242, 225, 18, 38, 196, 169, 236, 72, 40, 212, 39, 81, 132, 134, 97, 182, 106, 223])]) }); medium new=true
+[r5/r6] write_back=true single=false flush 0/2 fails: NotLanded { cause: "Storage(Io(\"flush fault\"))", unwound: true } standing Settled; after the cut new=false
+[r5/r6] write_back=true single=false flush 1/2 fails: Unknown(Doubt { old: RootRecord { generation: 5, imap_block: 12, imap_leaves: 1, next_inode: 7, refmap_block: 17, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, new: RootRecord { generation: 6, imap_block: 20, imap_leaves: 1, next_inode: 7, refmap_block: 25, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, ident: Some([(13, [test r3_resolve_after_a_draining_mount_never_answers_a_wrong_side ... 119ok, 
+[r5] write-back single=false: Landed=0 NotLanded=1 Unknown=1
+[r5/r6] write_back=false single=false flush 0/2 fails: NotLanded { cause: "Storage(Io(\"flush fault\"))", unwound: true } standing Settled; after the cut new=false
+[r5/r6] write_back=false single=false flush 1/2 fails: Unknown(Doubt { old: RootRecord { generation: 5, imap_block: 12, imap_leaves: 1, next_inode: 7, refmap_block: 17, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, new: RootRecord { generation: 6, imap_block: 20, imap_leaves: 1, next_inode: 7, refmap_block: 25, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, ident: Some(…), (18, [1, 29, 140, 109, 217, 236, 207, 161, 145, 50, 232, 123, 210, 162, 220, 240, 228, 244, 177, 145, 77, 200, 231, 140, 161, 4, 83, 154, 115, 120, 9, 251]), (19, [149, 57, 57, 168, 81, 236, 92, 175, 59, 223, 134, 225, 70, 44, 145, 131, 35, 14, 62, 83, 137, 228, 155, 4, 31, 227, 119, 173, 79, 184, 244, 71]), (20, [33, 112, 233, 62, 130, 110, 31, 47, 68, 245, 213, 94, 253, 176, 114, 134, 20, 72, 27, 171, 34, 23, 108, 56, 197, 242, 51, 149, 145, 221, 5, 48]), (24, [48, 52, 76, 73, 167, 84, 255, 212, 49, 65, 232, 89, 30, 142, 195, 175, 209, 180, 178, 251, 84, 244, 82, 237, 17, 234, 94, 73, 240, 227, 191, 223]), (25, [66, 159, 96, 19, 155, 181, 191, 106, 231, 157, 43, 94, 65, 113, 212, 235, 72, 35, 78, 121, 203, 65, 177, 107, 209, 190, 28, 210, 237, 15, 98, 113])]) }) standing Unknown; after the cut new=true
+[r6] write-through single=false: Landed=0 NotLanded=1 Unknown=1
+[r14] runs where the drop landed and the retry failed: 12, each NotLanded with the old file
+[r12] v6 every fault: runs=440 old=344 new=96 Landed=82 NotLanded=322 Unknown=36 (resolved new=14 old=22) standing_poisoned=324 standing_unknown=72
+[r13] full-volume drops: runs=660 old=562 new=98 Landed=88 NotLanded=546 Unknown=26 (resolved new=10 old=16) standing_poisoned=448 standing_unknown=52
+[x3] doubt ident_blocks=Some(0); after another empty commit: record equal=true late=Landed
+[x11] answer=Landed(5) standing=Settled medium has the save=true
+[x10] answer=Unknown(Doubt { old: RootRecord { generation: 5, imap_block: 12, imap_leaves: 1, next_inode: 7, refmap_block: 17, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, new: RootRecord { generation: 6, imap_block: 20, imap_leaves: 1, next_inode: 7, refmap_block: 25, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, identtest x3_empty_commit_doubt_and_late_resolve ... : okSome
+[x2] late resolve after the identical re-run = Landed; medium new=true
+[x5] answer=Landed(5) standing=Settled view new=true medium new=true
+[x8a] v6 second migration commit in doubt: verb=Landed(5) standing=Unknown medium has the save=true
+[x1] raw forgetting device: answer Landed=true medium new=false
+[x1] latched: answer Unknown(Doubt { old: RootRecord { generation: 5, imap_block: 12, imap_leaves: 1, next_inode: 7, refmap_block: 17, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, new: RootRecord { generation: 6, imap_block: 20, imap_leaves: 1, next_inode: 7, refmap_block: 25, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, ident: Some(…), (18, [1, 29, 140, 109, 217, 236, 207, 161, 145, 50, 232, 123, 210, 162, 220, 240, 228, 244, 177, 145, 77, 200, 231, 140, 161, 4, 83, 154[UNAFS] Broadcasting event to 'system/fs/change': FileEvent { path: "inode:5", event: "AttributeSet:owner" }
+[x6] data block 13; the crafted save landed there; late resolve = Unknown(Doubt { old: RootRecord { generation: 5, imap_block: 12, imap_leaves: 1, next_inode: 7, refmap_block: 17, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, new: RootRecord { generation: 6, imap_block: 20, imap_leaves: 1, next_inode: 7, refmap_block: 25, refmap_leaves: 4, free_blocks: 4076, flags: 0 }, ident: Some(…), (18, [1, 29, 140, 109, 217, 236, 207, 161, 145, 50, 232, 123, 210, 162, 220, 240, 228, 244, 177, 145, 77, 200, 231, 140, 161, 4, 83, 154, 115, 120, 9, 251]), (19, [149, 57, 57, 168, 81, 236, 92, 175, 59, 223, 134, 225, 70, 44, 145, 131, 35, 14, 62, 83, 137, 228, 155, 4, 31, 227, 119, 173, 79, 184, 244, 71]), (20, [33, 112, 233, 62, 130, 110, 31, 47, 68, 245, 213, 94, 253, 176, 114, 134, 20, 72, 27, 171, 34, 23, 108, 56, 197, 242, 51, 149, 145, 221, 5, 48]), (24, [48, 52, 76, 73, 167, 84, 255, 212, 49, 65, 232, 89, 30, 142, 195, 175, 209, 180, 178, 251, 84, 244, 82, 237, 17, 234, 94, 73, 240, 227, 191, 223]), (25, [66, 159, 96, 19, 155, 181, 191, 106, 231, 157, 43, 94, 65, 113, 212, 235, 72, 35, 78, 121, 203, 65, 177, 107, 209, 190, 28, 210, 237, 15, 98, 113])]) }); medium holds the doubt's bytes = false
+[x7] rf=0: answer=Err(Storage(Io("write fault"))) standing=Settled commits+1; snapshots on the medium after = 0
+[x7] rf=1: answer=Err(Storage(Io("write fault"))) standing=Unknown commits+1; snapshots on the medium after = 0
+[x9] replace_data: blocks written 8 identity Some(8)
+[x9b] split: blocks written 8 identity Some(8)
+[x9] replace_fresh: blocks written 13 identity Some(13)
+[x8b] full volume, the drop's slot write in doubt, Auto: verb=NotLanded { cause: "MustRemount", unwound: true } standing=Unknown medium has the save=false
+[x4] 20 runs (ten verbs x ErrAfter/ErrBefore on the slot write), 0 wrong
+[census] v7 commit: slot writes 1 (Ok)
+[census] v7 sync_metadata: slot writes 1 (Ok)
+[census] v7 create_inode: slot writes 1 (Ok)
+[census] v7 write_data: slot writes 1 (Ok)
+[census] v7 truncate_data: slot writes 1 (Ok)
+[census] v7 replace_data: slot writes 1 (Ok)
+[census] v7 replace_fresh: slot writes 1 (Ok)
+[census] v7 mkdir: slot writes 1 (Ok)
+[census] v7 create_file: slot writes 1 (Ok)
+[census] v7 create_files_batch: slot writes 1 (Ok)
+[census] v7 set_attribute: slot writes 1 (Ok)
+[census] v7 unlink: slot writes 1 (Ok)
+[census] v7 rename: slot writes 1 (Ok)
+[census] v7 set_times: slot writes 1 (Ok)
+[census] v7 snapshot_create: slot writes 1 (Ok)
+[census] v7 reclaim_enqueue: slot writes 1 (Ok)
+[census] v7 reclaim_drain: slot writes 0 (Ok)
+[census] v7 name_index_mark: slot writes 1 (Ok)
+[census] v7 reindex_names: slot writes 1 (Ok)
+[census] v7 fsck(true): slot writes 1 (Ok)
+[census] v7 grow: slot writes 2 (Ok)
+[census] v7 snapshot_drop: slot writes 2 (Ok)
+[census] v6 commit: slot writes 2 (Ok)
+[census] v6 sync_metadata: slot writes 2 (Ok)
+[census] v6 create_inode: slot writes 2 (Ok)
+[census] v6 write_data: slot writes 2 (Ok)
+[census] v6 truncate_data: slot writes 2 (Ok)
+[census] v6 replace_data: slot writes 2 (Ok)
+[census] v6 replace_fresh: slot writes 2 (Ok)
+[census] v6 mkdir: slot writes 2 (Ok)
+[census] v6 create_file: slot writes 2 (Ok)
+[census] v6 create_files_batch: slot writes 2 (Ok)
+[census] v6 set_attribute: slot writes 2 (Ok)
+[census] v6 unlink: slot writes 2 (Ok)
+[census] v6 rename: slot writes 2 (Ok)
+[census] v6 set_times: slot writes 2 (Ok)
+[census] v6 snapshot_create: slot writes 2 (Ok)
+[census] v6 reclaim_enqueue: slot writes 2 (Ok)
+[census] v6 reclaim_drain: slot writes 0 (Ok)
+[census] v6 name_index_mark: slot writes 2 (Ok)
+[census] v6 reindex_names: slot writes 2 (Ok)
+[census] v6 fsck(true): slot writes 2 (Ok)
+[census] v6 grow: slot writes 4 (Ok)
+[census] v6 snapshot_drop: slot writes 2 (Ok)
+[x8d] full volume, the drop's slot write in doubt, Split: verb=NotLanded { cause: "Storage(Io(\"write fault\"))", unwound: true } standing=Unknown medium has the save=false
+[x8c] snapshot drain in doubt: answer=Err(Storage(Io("write fault"))) standing=Unknown commits+1 snapshots left=0
+[snapdrop] every write fault x 5 modes x read-back {ok, 1 failed, all failed}, v7 and v6: {"err-dropped": 208, "err-kept": 242, "err-maybe": 26, "ok": 4}
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result_ops_write_through_and_write_back_every_write_and_flush ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 523.76s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 155.66s
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.16s
+rc=0

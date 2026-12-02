@@ -16,8 +16,13 @@
 
 //! UNAFSCONTRACT2 (LEDGER SR10246): the WHOLE public API of `UnaFS` on an instance that is not Settled.
 //!
-//! The list of entry points is derived from the source: every `pub fn` inside an `impl<D: BlockDevice> UnaFS<D>` block
-//! of `src/fs.rs`, `src/versions.rs`, `src/nameindex.rs` and `src/fsck.rs`. Each name must be classified in [`CLASSES`];
+//! The list of entry points is derived from the source. UNAFSCONTRACT3 (LEDGER SR10250): by a scanner, not by line
+//! shapes — every `.rs` file under `src/` is read, comments, strings, raw strings and char literals are blanked, and
+//! every `impl` whose self type (last path segment, any generics, any bounds, any `where`) is `UnaFS` or an alias of it
+//! (`type X = UnaFS<...>` anywhere in `src/`) contributes each item at depth 0 that is exactly `pub` then any of `const`,
+//! `async`, `unsafe`, `extern "..."` then `fn`; a trait impl for it contributes its fns as `Trait::name`; free `pub fn`s
+//! whose signature names the type are listed as `free::name`; the struct's fields must all be non-`pub`; `macro_rules!`
+//! bodies must not name the type; [`FORBIDDEN`] names must be absent. Each name must be classified in [`CLASSES`];
 //! a name in the source and not here, or here and not in the source, fails [`every_public_fn_is_classified`], and the
 //! count of each class is pinned, so a new public function cannot arrive unclassified or slip into an exempt class
 //! unnoticed. Every Mutate entry is then called on a Poisoned and on an Unknown instance, autocommit on and off: it must
@@ -43,8 +48,12 @@ enum Class {
     Config,
     /// Makes an instance.
     Lifecycle,
-    /// Settles a doubt.
+    /// Settles a doubt an answer carried.
     Resolve,
+    /// A trait's method (`Drop`, the bandy bus).
+    Trait,
+    /// Compiled only under the non-default `test-device` feature (this crate's tests).
+    TestOnly,
 }
 use Class::*;
 
@@ -64,7 +73,17 @@ const CLASSES: &[(&str, Class)] = &[
     ("rocompat", Accessor),
     ("read_only", Accessor),
     ("standing", Accessor),
-    ("doubt", Accessor),
+    ("superblock", Accessor),
+    ("device", Accessor),
+    ("into_device", Lifecycle),
+    ("read_block_raw", Read),
+    ("resolve_doubt", Resolve),
+    ("test_device_mut", TestOnly),
+    ("Drop::drop", Trait),
+    ("BandyMember::publish", Trait),
+    ("free::grow", Lifecycle),
+    ("free::migrate_into", Lifecycle),
+    ("free::migrate_k8_into", Lifecycle),
     ("free_blocks", Accessor),
     ("reserve_blocks", Accessor),
     ("no_space_kind", Accessor),
@@ -79,7 +98,6 @@ const CLASSES: &[(&str, Class)] = &[
     ("inode_block", Accessor),
     ("versioning", Accessor),
     ("version_bound_blocks", Accessor),
-    ("resolve", Resolve),
     ("set_key_slot", Mutate),
     ("replace_key_slot", Mutate),
     ("commit", Mutate),
@@ -143,37 +161,472 @@ const CLASSES: &[(&str, Class)] = &[
 ];
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
-const PINNED: &[(Class, usize)] = &[(Mutate, 38), (Read, 22), (Accessor, 19), (Config, 6), (Lifecycle, 5), (Resolve, 1)];
+const PINNED: &[(Class, usize)] =
+    &[(Mutate, 38), (Read, 23), (Accessor, 20), (Config, 6), (Lifecycle, 9), (Trait, 2), (TestOnly, 1), (Resolve, 1)];
 
-/// Every `pub fn` inside an `impl<D: BlockDevice> UnaFS<D>` block of the four source files.
-fn public_fns() -> BTreeSet<String> {
-    let sources = [
-        include_str!("../src/fs.rs"),
-        include_str!("../src/versions.rs"),
-        include_str!("../src/nameindex.rs"),
-        include_str!("../src/fsck.rs"),
-    ];
-    let mut out = BTreeSet::new();
-    let mut blocks = 0;
-    for src in sources {
-        let mut inside = false;
-        for line in src.lines() {
-            if line.starts_with("impl<D: BlockDevice> UnaFS<D> {") {
-                inside = true;
-                blocks += 1;
+/// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
+/// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
+const FORBIDDEN: &[&str] = &["doubt", "resolve", "last_commit"];
+
+
+/// Source with comments (line, nested block), string literals (plain, byte, raw with any #s) and char literals blanked to
+/// spaces (newlines kept), so braces and keywords inside them never count. A lifetime (`'a`) is kept.
+fn strip(src: &str) -> String {
+    let b = src.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    let blank = |out: &mut Vec<u8>, c: u8| out.push(if c == b'\n' { b'\n' } else { b' ' });
+    while i < b.len() {
+        let c = b[i];
+        if c == b'/' && b.get(i + 1) == Some(&b'/') {
+            while i < b.len() && b[i] != b'\n' {
+                out.push(b' ');
+                i += 1;
+            }
+        } else if c == b'/' && b.get(i + 1) == Some(&b'*') {
+            let mut depth = 0;
+            while i < b.len() {
+                if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+                    depth += 1;
+                    out.extend_from_slice(b"  ");
+                    i += 2;
+                } else if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
+                    depth -= 1;
+                    out.extend_from_slice(b"  ");
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    blank(&mut out, b[i]);
+                    i += 1;
+                }
+            }
+        } else if (c == b'r' || (c == b'b' && b.get(i + 1) == Some(&b'r')))
+            && !b.get(i.wrapping_sub(1)).is_some_and(|p| p.is_ascii_alphanumeric() || *p == b'_')
+            && {
+                let mut j = i + if c == b'b' { 2 } else { 1 };
+                while b.get(j) == Some(&b'#') {
+                    j += 1;
+                }
+                b.get(j) == Some(&b'"')
+            }
+        {
+            let mut j = i + if c == b'b' { 2 } else { 1 };
+            let mut hashes = 0;
+            while b[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            j += 1; // the opening quote
+            for _ in i..j {
+                out.push(b' ');
+            }
+            i = j;
+            loop {
+                if i >= b.len() {
+                    break;
+                }
+                if b[i] == b'"' && (0..hashes).all(|k| b.get(i + 1 + k) == Some(&b'#')) {
+                    for _ in 0..=hashes {
+                        out.push(b' ');
+                    }
+                    i += 1 + hashes;
+                    break;
+                }
+                blank(&mut out, b[i]);
+                i += 1;
+            }
+        } else if c == b'"' {
+            out.push(b' ');
+            i += 1;
+            while i < b.len() && b[i] != b'"' {
+                if b[i] == b'\\' {
+                    blank(&mut out, b[i]);
+                    i += 1;
+                }
+                if i < b.len() {
+                    blank(&mut out, b[i]);
+                    i += 1;
+                }
+            }
+            out.push(b' ');
+            i += 1;
+        } else if c == b'\'' {
+            // A char literal: 'x', '\n', '\u{..}', '\''. A lifetime: 'ident not closed by a quote right after.
+            let close = if b.get(i + 1) == Some(&b'\\') {
+                (i + 2..b.len().min(i + 12)).find(|&k| b[k] == b'\'')
+            } else if b.get(i + 2) == Some(&b'\'') {
+                Some(i + 2)
+            } else {
+                // multi-byte UTF-8 char literal
+                let s = &src[i + 1..];
+                s.chars().next().and_then(|ch| {
+                    let k = i + 1 + ch.len_utf8();
+                    (b.get(k) == Some(&b'\'')).then_some(k)
+                })
+            };
+            match close {
+                Some(k) => {
+                    for _ in i..=k {
+                        out.push(b' ');
+                    }
+                    i = k + 1;
+                }
+                None => {
+                    out.push(c);
+                    i += 1;
+                }
+            }
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Id(String),
+    P(char),
+}
+
+fn toks(s: &str) -> Vec<Tok> {
+    let c: Vec<char> = s.chars().collect();
+    let mut v = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        if c[i].is_alphanumeric() || c[i] == '_' {
+            let st = i;
+            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
+                i += 1;
+            }
+            v.push(Tok::Id(c[st..i].iter().collect()));
+        } else if c[i] == '\'' && c.get(i + 1).is_some_and(|x| x.is_alphabetic() || *x == '_') {
+            // lifetime: keep as one identifier token
+            let st = i;
+            i += 1;
+            while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
+                i += 1;
+            }
+            v.push(Tok::Id(c[st..i].iter().collect()));
+        } else if c[i] == '-' && c.get(i + 1) == Some(&'>') {
+            v.push(Tok::P('→')); // `->` is one token: its `>` never closes a generic
+            i += 2;
+        } else if c[i] == '=' && c.get(i + 1) == Some(&'>') {
+            v.push(Tok::P('⇒'));
+            i += 2;
+        } else if c[i].is_whitespace() {
+            i += 1;
+        } else {
+            v.push(Tok::P(c[i]));
+            i += 1;
+        }
+    }
+    v
+}
+
+/// What the scan found: inherent public fns of the type (name), trait-impl fns (`Trait::name`), public fields, macro
+/// bodies naming the type.
+#[derive(Default, Debug)]
+struct Scan {
+    inherent: Vec<(String, String)>, // (file, name)
+    traits: Vec<(String, String)>,
+    pub_fields: Vec<String>,
+    impls: usize,
+    macro_hits: usize,
+}
+
+fn is_id(t: Option<&Tok>, s: &str) -> bool {
+    matches!(t, Some(Tok::Id(x)) if x == s)
+}
+
+/// The self type's last path segment of an impl header `impl<...> [Trait for] Path<...> [where ...]` given the tokens
+/// between `impl` and the body's `{`; `(trait_name, self_name)`.
+fn header(h: &[Tok]) -> (Option<String>, Option<String>) {
+    // drop the impl generics
+    let mut i = 0;
+    if h.first() == Some(&Tok::P('<')) {
+        let mut d = 0;
+        while i < h.len() {
+            match h[i] {
+                Tok::P('<') => d += 1,
+                Tok::P('>') => {
+                    d -= 1;
+                    if d == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    // cut a where clause
+    let end = (i..h.len()).find(|&k| is_id(h.get(k), "where")).unwrap_or(h.len());
+    let body = &h[i..end];
+    // split on a top-level `for`
+    let mut d = 0;
+    let mut split = None;
+    for (k, t) in body.iter().enumerate() {
+        match t {
+            Tok::P('<') => d += 1,
+            Tok::P('>') => d -= 1,
+            Tok::Id(x) if x == "for" && d == 0 => {
+                split = Some(k);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let last_seg = |p: &[Tok]| -> Option<String> {
+        let mut d = 0;
+        let mut name = None;
+        for t in p {
+            match t {
+                Tok::P('<') => d += 1,
+                Tok::P('>') => d -= 1,
+                Tok::Id(x) if d == 0 && x != "dyn" && x != "mut" => name = Some(x.clone()),
+                _ => {}
+            }
+        }
+        name
+    };
+    match split {
+        Some(k) => (last_seg(&body[..k]), last_seg(&body[k + 1..])),
+        None => (None, last_seg(body)),
+    }
+}
+
+/// Scan one stripped file for impls of any name in `names` (the type and its aliases).
+fn scan_file(file: &str, src: &str, names: &[String], out: &mut Scan) {
+    let t = toks(&strip(src));
+    let mut i = 0;
+    while i < t.len() {
+        // macro_rules! bodies: count those naming the type
+        if is_id(t.get(i), "macro_rules") && t.get(i + 1) == Some(&Tok::P('!')) {
+            let mut k = i + 2;
+            while k < t.len() && t[k] != Tok::P('{') {
+                k += 1;
+            }
+            let (end, inner) = block(&t, k);
+            if inner.iter().any(|x| matches!(x, Tok::Id(n) if names.contains(n))) {
+                out.macro_hits += 1;
+            }
+            i = end;
+            continue;
+        }
+        if is_id(t.get(i), "struct") && matches!(t.get(i + 1), Some(Tok::Id(n)) if names.contains(n)) {
+            let mut k = i + 2;
+            while k < t.len() && t[k] != Tok::P('{') && t[k] != Tok::P(';') && t[k] != Tok::P('(') {
+                k += 1;
+            }
+            if t.get(k) == Some(&Tok::P('{')) {
+                let (end, inner) = block(&t, k);
+                // fields at depth 0 of the body: `pub` not followed by `(`
+                let mut d = 0;
+                for (j, x) in inner.iter().enumerate() {
+                    match x {
+                        Tok::P('{') | Tok::P('(') | Tok::P('[') | Tok::P('<') => d += 1,
+                        Tok::P('}') | Tok::P(')') | Tok::P(']') | Tok::P('>') => d -= 1,
+                        Tok::Id(p) if p == "pub" && d == 0 && inner.get(j + 1) != Some(&Tok::P('(')) => {
+                            if let Some(Tok::Id(f)) = inner.get(j + 1) {
+                                out.pub_fields.push(f.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                i = end;
                 continue;
             }
-            if inside && line.starts_with('}') {
-                inside = false;
+        }
+        if is_id(t.get(i), "impl") {
+            let mut k = i + 1;
+            let mut d = 0;
+            while k < t.len() {
+                match t[k] {
+                    Tok::P('<') => d += 1,
+                    Tok::P('>') => d -= 1,
+                    Tok::P('{') if d <= 0 => break,
+                    Tok::P(';') if d <= 0 => break,
+                    _ => {}
+                }
+                k += 1;
+            }
+            if t.get(k) != Some(&Tok::P('{')) {
+                i = k;
                 continue;
             }
-            if let Some(rest) = line.strip_prefix("    pub fn ").filter(|_| inside) {
-                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                assert!(out.insert(name.clone()), "{name} twice");
+            let (tr, ty) = header(&t[i + 1..k]);
+            let (end, inner) = block(&t, k);
+            if ty.as_ref().is_some_and(|n| names.contains(n)) {
+                out.impls += 1;
+                items(file, tr.as_deref(), &inner, out);
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+/// `(index after the block's closing brace, the tokens inside)` for the block opening at `t[open]`.
+fn block(t: &[Tok], open: usize) -> (usize, Vec<Tok>) {
+    let mut d = 0;
+    let mut k = open;
+    while k < t.len() {
+        match t[k] {
+            Tok::P('{') => d += 1,
+            Tok::P('}') => {
+                d -= 1;
+                if d == 0 {
+                    return (k + 1, t[open + 1..k].to_vec());
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    (t.len(), t[(open + 1).min(t.len())..].to_vec())
+}
+
+/// The fns at depth 0 of an impl body: inherent -> exactly `pub` (not `pub(...)`) then qualifiers then `fn`; trait -> every fn.
+fn items(file: &str, tr: Option<&str>, inner: &[Tok], out: &mut Scan) {
+    let mut d = 0;
+    for (j, x) in inner.iter().enumerate() {
+        match x {
+            Tok::P('{') => d += 1,
+            Tok::P('}') => d -= 1,
+            Tok::Id(f) if f == "fn" && d == 0 => {
+                let Some(Tok::Id(name)) = inner.get(j + 1) else { continue };
+                match tr {
+                    Some(tn) => out.traits.push((file.into(), format!("{tn}::{name}"))),
+                    None => {
+                        // walk back over qualifiers: const async unsafe extern "abi"(blanked) default
+                        let mut b = j;
+                        while b > 0 && matches!(&inner[b - 1], Tok::Id(q) if ["const", "async", "unsafe", "extern", "default"].contains(&q.as_str())) {
+                            b -= 1;
+                        }
+                        if b > 0 && is_id(inner.get(b - 1), "pub") {
+                            out.inherent.push((file.into(), name.clone()));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Every `type X = UnaFS<...>` alias in the sources (with `UnaFS` itself).
+fn type_names(srcs: &[(String, String)]) -> Vec<String> {
+    let mut names = vec!["UnaFS".to_string()];
+    for (_, src) in srcs {
+        let t = toks(&strip(src));
+        for i in 0..t.len() {
+            if is_id(t.get(i), "type") {
+                if let (Some(Tok::Id(alias)), Some(Tok::P('='))) = (t.get(i + 1), t.get(i + 2)) {
+                    let mut k = i + 3;
+                    let mut last = None;
+                    while k < t.len() && t[k] != Tok::P(';') && t[k] != Tok::P('<') {
+                        if let Tok::Id(x) = &t[k] {
+                            last = Some(x.clone());
+                        }
+                        k += 1;
+                    }
+                    if last.as_deref() == Some("UnaFS") {
+                        names.push(alias.clone());
+                    }
+                }
             }
         }
     }
-    assert!(blocks >= 6, "the parser found {blocks} impl blocks (control: there are six)");
+    names
+}
+
+/// Free `pub fn`s (depth 0 of a file) whose signature names the type.
+fn free_fns(src: &str, names: &[String]) -> Vec<String> {
+    let t = toks(&strip(src));
+    let mut out = Vec::new();
+    let mut d = 0i32;
+    for i in 0..t.len() {
+        match &t[i] {
+            Tok::P('{') => d += 1,
+            Tok::P('}') => d -= 1,
+            Tok::Id(f) if f == "fn" && d == 0 => {
+                let mut b = i;
+                while b > 0 && matches!(&t[b - 1], Tok::Id(q) if ["const", "async", "unsafe", "extern"].contains(&q.as_str())) {
+                    b -= 1;
+                }
+                if !(b > 0 && is_id(t.get(b - 1), "pub")) {
+                    continue;
+                }
+                let Some(Tok::Id(name)) = t.get(i + 1) else { continue };
+                let mut k = i + 1;
+                let mut hit = false;
+                while k < t.len() && t[k] != Tok::P('{') && t[k] != Tok::P(';') {
+                    if matches!(&t[k], Tok::Id(x) if names.contains(x)) {
+                        hit = true;
+                    }
+                    k += 1;
+                }
+                if hit {
+                    out.push(format!("free::{name}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Scan a set of sources the way the gate scans `src/`.
+fn scan(srcs: &[(String, String)]) -> (Scan, Vec<String>) {
+    let names = type_names(srcs);
+    let mut out = Scan::default();
+    let mut free = Vec::new();
+    for (f, src) in srcs {
+        scan_file(f, src, &names, &mut out);
+        free.extend(free_fns(src, &names));
+    }
+    (out, free)
+}
+
+fn crate_sources() -> Vec<(String, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut v = Vec::new();
+    let mut stack = vec![dir];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                v.push((p.display().to_string(), std::fs::read_to_string(&p).unwrap()));
+            }
+        }
+    }
+    v.sort();
+    v
+}
+
+/// Every public entry point of the type, derived from every source file.
+fn public_fns() -> BTreeSet<String> {
+    let srcs = crate_sources();
+    let (sc, free) = scan(&srcs);
+    assert!(sc.impls >= 8, "the scanner found {} impls of UnaFS (control: six inherent, Drop, BandyMember)", sc.impls);
+    assert!(sc.pub_fields.is_empty(), "public fields of UnaFS (routes past every gate): {:?}", sc.pub_fields);
+    assert_eq!(sc.macro_hits, 0, "a macro_rules! body names UnaFS: the scanner cannot see what it expands to");
+    let mut out = BTreeSet::new();
+    for (f, name) in sc.inherent.iter().chain(sc.traits.iter()) {
+        assert!(out.insert(name.clone()), "{name} twice (second in {f})");
+    }
+    for name in free {
+        assert!(out.insert(name.clone()), "{name} twice");
+    }
     out
 }
 
@@ -186,6 +639,9 @@ fn every_public_fn_is_classified() {
     let stale: Vec<_> = table.difference(&src).collect();
     assert!(missing.is_empty(), "public UnaFS fns with no class (gate them and classify them): {missing:?}");
     assert!(stale.is_empty(), "classified fns that are not in the source: {stale:?}");
+    for f in FORBIDDEN {
+        assert!(!src.contains(*f), "{f} must not exist on UnaFS (UNAFSCONTRACT3 D1)");
+    }
     let mut counts = BTreeMap::new();
     for (_, c) in CLASSES {
         *counts.entry(*c).or_insert(0usize) += 1;
@@ -209,12 +665,12 @@ fn scene_doc() -> (Scene, u64) {
 fn poisoned(sc: &Scene, id: u64) -> UnaFS<Dev> {
     let mut fs = UnaFS::mount(Dev::over(sc.base.clone(), VOL)).unwrap();
     fs.set_versioning(true);
-    let w0 = fs.device.writes;
-    fs.device.fault = Some((w0, Mode::ErrBefore));
-    fs.device.arm_read_fail = 1_000;
+    let w0 = fs.test_device_mut().writes;
+    fs.test_device_mut().fault = Some((w0, Mode::ErrBefore));
+    fs.test_device_mut().arm_read_fail = 1_000;
     assert!(matches!(fs.replace_data(id, &pattern(5, 2 * BLK), true), Replaced::NotLanded { .. }));
     assert_eq!(fs.standing(), Standing::Poisoned);
-    fs.device.revive();
+    fs.test_device_mut().revive();
     fs
 }
 
@@ -222,17 +678,17 @@ fn poisoned(sc: &Scene, id: u64) -> UnaFS<Dev> {
 fn unknown(sc: &Scene, id: u64) -> UnaFS<Dev> {
     let mut probe = UnaFS::mount(Dev::over(sc.base.clone(), VOL)).unwrap();
     probe.set_versioning(true);
-    probe.device.writes = 0;
+    probe.test_device_mut().writes = 0;
     assert!(matches!(probe.replace_data(id, &pattern(5, 2 * BLK), true), Replaced::Landed(())));
-    let k = probe.device.slot_writes[0];
+    let k = probe.test_device_mut().slot_writes[0];
     let mut fs = UnaFS::mount(Dev::over(sc.base.clone(), VOL)).unwrap();
     fs.set_versioning(true);
-    fs.device.writes = 0;
-    fs.device.fault = Some((k, Mode::ErrBefore));
-    fs.device.arm_read_fail = 1;
+    fs.test_device_mut().writes = 0;
+    fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
+    fs.test_device_mut().arm_read_fail = 1;
     assert!(matches!(fs.replace_data(id, &pattern(5, 2 * BLK), true), Replaced::Unknown { .. }));
     assert_eq!(fs.standing(), Standing::Unknown);
-    fs.device.revive();
+    fs.test_device_mut().revive();
     fs
 }
 
@@ -356,6 +812,10 @@ fn reads(sc: &Scene, id: u64, ver: u64) -> Vec<(&'static str, ReadOp)> {
         ("name_index_check", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.name_index_check()))),
         ("find_names", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.find_names("doc", 8)))),
         ("is_dirty", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.is_dirty()))),
+        ("read_block_raw", Box::new(|fs: &mut UnaFS<Dev>| {
+            let mut b = vec![0u8; BLK];
+            format!("{:?}", fs.read_block_raw(unafs::root::ROOT_BLOCK, &mut b).map(|_| b[..64].to_vec()))
+        })),
         ("fsck(false)", Box::new(|fs: &mut UnaFS<Dev>| format!("{:?}", fs.fsck(false)))),
     ]
 }
@@ -375,9 +835,9 @@ fn every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io() 
             for (name, op) in &ops {
                 let mut fs = if kind == "Poisoned" { poisoned(&sc, id) } else { unknown(&sc, id) };
                 fs.set_autocommit(autocommit);
-                let (w0, r0) = (fs.device.writes, fs.device.reads);
+                let (w0, r0) = (fs.test_device_mut().writes, fs.test_device_mut().reads);
                 let r = op(&mut fs);
-                let (w, rd) = (fs.device.writes - w0, fs.device.reads - r0);
+                let (w, rd) = (fs.test_device_mut().writes - w0, fs.test_device_mut().reads - r0);
                 runs += 1;
                 if r.is_err() || w != 0 || rd != 0 {
                     bad.push(format!("{kind} autocommit={autocommit} {name}: {r:?} writes={w} reads={rd}"));
@@ -403,17 +863,17 @@ fn every_read_on_a_non_settled_instance_answers_the_committed_tree() {
     for kind in ["Poisoned", "Unknown"] {
         for (name, op) in &ops {
             let mut fs = if kind == "Poisoned" { poisoned(&sc, id) } else { unknown(&sc, id) };
-            let w0 = fs.device.writes;
+            let w0 = fs.test_device_mut().writes;
             let here = op(&mut fs);
-            let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+            let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
             let there = op(&mut m);
             runs += 1;
-            if here != there || fs.device.writes != w0 {
-                bad.push(format!("{kind} {name}: instance {here} / new mount {there} / writes {}", fs.device.writes - w0));
+            if here != there || fs.test_device_mut().writes != w0 {
+                bad.push(format!("{kind} {name}: instance {here} / new mount {there} / writes {}", fs.test_device_mut().writes - w0));
             }
             // A device that cannot be read: MustRemount, never RAM bytes.
             let mut fs = if kind == "Poisoned" { poisoned(&sc, id) } else { unknown(&sc, id) };
-            fs.device.dead = true;
+            fs.test_device_mut().dead = true;
             let stopped = op(&mut fs);
             if !stopped.contains("MustRemount") {
                 bad.push(format!("{kind} {name} on a stopped device: {stopped}"));
@@ -422,4 +882,55 @@ fn every_read_on_a_non_settled_instance_answers_the_committed_tree() {
     }
     eprintln!("[api] read: {runs} calls (and as many on a stopped device), {} wrong", bad.len());
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+// ---------------------------------------------------------------- UNAFSCONTRACT3 (SR10250): the scanner itself
+
+/// The shapes the SR10246 line matcher missed, each with one mutating `pub` function the scanner must find, and a
+/// `pub(crate)` control it must not.
+#[test]
+fn the_scanner_finds_every_impl_shape() {
+    let shapes: &[(&str, &str, &str)] = &[
+        ("bounds", "impl<D: BlockDevice + Clone> UnaFS<D> { pub fn planted_a(&mut self) {} }", "planted_a"),
+        ("where", "impl<D> UnaFS<D>\nwhere\n    D: BlockDevice,\n{\n    pub fn planted_b(&mut self) {}\n}", "planted_b"),
+        ("unsafe", "impl<D: BlockDevice> UnaFS<D> {\n    pub unsafe fn planted_c(&mut self) {}\n}", "planted_c"),
+        ("const", "impl<D: BlockDevice> UnaFS<D> {\n    pub const fn planted_d(&self) -> u64 { 0 }\n}", "planted_d"),
+        ("extern", "impl<D: BlockDevice> UnaFS<D> {\n    pub extern \"C\" fn planted_e(&mut self) {}\n}", "planted_e"),
+        ("alias", "pub type Vol = UnaFS<MemDevice>;\nimpl Vol { pub fn planted_f(&mut self) {} }", "planted_f"),
+        ("path", "impl<D: BlockDevice> crate::fs::UnaFS<D> { pub fn planted_g(&mut self) {} }", "planted_g"),
+        ("lifetime", "impl<'a, D: BlockDevice + 'a> UnaFS<D> { pub fn planted_h(&mut self, c: char) { let _ = 'x'; let _ = '{'; } }", "planted_h"),
+        ("comment+string", "/* nested /* } */ */ impl<D: BlockDevice> UnaFS<D> { // }\n pub fn planted_i(&mut self) { let _ = \"}\"; let _ = r#\"}\"#; } }", "planted_i"),
+        ("return impl", "impl<D: BlockDevice> UnaFS<D> { pub fn planted_j(&self) -> impl Iterator<Item = u64> + '_ { core::iter::empty() } }", "planted_j"),
+        ("trait", "impl<D: BlockDevice> core::fmt::Debug for UnaFS<D> { fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { Ok(()) } }", "Debug::fmt"),
+        ("free", "pub fn planted_k<D: BlockDevice>(fs: &mut UnaFS<D>) {}", "free::planted_k"),
+    ];
+    for (shape, src, want) in shapes {
+        let srcs = vec![("planted.rs".to_string(), src.to_string())];
+        let (sc, free) = scan(&srcs);
+        let found: BTreeSet<String> = sc.inherent.iter().chain(sc.traits.iter()).map(|(_, n)| n.clone()).chain(free).collect();
+        assert!(found.contains(*want), "{shape}: the scanner missed {want}: {found:?}");
+    }
+    // controls: pub(crate) and a field
+    let srcs = vec![("c.rs".to_string(), "impl<D: BlockDevice> UnaFS<D> { pub(crate) fn hidden(&mut self) {} fn private(&self) {} }".to_string())];
+    let (sc, _) = scan(&srcs);
+    assert!(sc.inherent.is_empty(), "pub(crate) / private counted: {:?}", sc.inherent);
+    let srcs = vec![("f.rs".to_string(), "pub struct UnaFS<D: BlockDevice> { pub(crate) device: D, pub superblock: Superblock, x: Vec<(u64, Vec<u8>)> }".to_string())];
+    let (sc, _) = scan(&srcs);
+    assert_eq!(sc.pub_fields, vec!["superblock".to_string()]);
+    let srcs = vec![("m.rs".to_string(), "macro_rules! m { () => { impl<D: BlockDevice> UnaFS<D> { pub fn x(&self) {} } } }".to_string())];
+    let (sc, _) = scan(&srcs);
+    assert_eq!(sc.macro_hits, 1);
+    eprintln!("[api] scanner: {} planted shapes found, pub(crate)/private/field/macro controls hold", shapes.len());
+}
+
+/// The ungated mutable device exists only under the non-default `test-device` feature.
+#[test]
+fn test_device_mut_is_behind_a_non_default_feature() {
+    let fs = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fs.rs")).unwrap();
+    let at = fs.find("pub fn test_device_mut").expect("test_device_mut");
+    let before: Vec<&str> = fs[..at].lines().rev().take(3).collect();
+    assert!(before.iter().any(|l| l.trim() == "#[cfg(feature = \"test-device\")]"), "test_device_mut must sit under the feature: {before:?}");
+    let toml = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+    let default = toml.lines().find(|l| l.trim_start().starts_with("default")).unwrap();
+    assert!(!default.contains("test-device"), "test-device must not be default: {default}");
 }

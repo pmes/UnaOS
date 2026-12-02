@@ -536,7 +536,7 @@ fn dir_ids_for<'a>(plan: &'a DirPlan, ids: &BTreeMap<Vec<String>, u64>) -> (u64,
 /// regime.
 fn sync_cold_perop(fs: &mut FileSystem, plan: &[DirPlan], stamp: &str) -> Result<RunReport> {
     let mut r = RunReport::default();
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
     let mut ids: BTreeMap<Vec<String>, u64> = BTreeMap::new();
     ids.insert(Vec::new(), root_id);
     fs.set_autocommit(false);
@@ -588,7 +588,7 @@ fn sync_cold_perop(fs: &mut FileSystem, plan: &[DirPlan], stamp: &str) -> Result
 /// committed ONCE at the end. One root flip for the entire tree.
 fn sync_cold_batch(fs: &mut FileSystem, plan: &[DirPlan], stamp: &str) -> Result<RunReport> {
     let mut r = RunReport::default();
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
     let mut ids: BTreeMap<Vec<String>, u64> = BTreeMap::new();
     ids.insert(Vec::new(), root_id);
     fs.set_autocommit(false);
@@ -1106,7 +1106,7 @@ async fn main() -> Result<()> {
                 fs.path_of(id).map_err(|e| anyhow::anyhow!(e))?
             );
             // DISKRESERVE (SR152): the volume's usable free count and the metadata reserve, in blocks.
-            println!("volume blocks={} free={} reserve={}", fs.superblock.block_count, fs.free_blocks(), fs.reserve_blocks());
+            println!("volume blocks={} free={} reserve={}", fs.superblock().block_count, fs.free_blocks(), fs.reserve_blocks());
         }
         Commands::Query { query, img } => {
             let device = FileDevice::open(img).context("Failed to open device")?;
@@ -1438,13 +1438,13 @@ async fn main() -> Result<()> {
                 let mut old = FileSystem::mount(old_dev)
                     .map_err(|e| anyhow::anyhow!("source is neither v2 nor a mountable K8 volume: {:?}", e))?;
                 anyhow::ensure!(
-                    !old.superblock.indexed(),
+                    !old.superblock().indexed(),
                     "source is already v{} (indexed catalog) — nothing to migrate",
-                    old.superblock.version
+                    old.superblock().version
                 );
                 println!(
                     "⚡ [OPERATOR] Migrating v{} vault '{}' → v{} '{}'...",
-                    old.superblock.version,
+                    old.superblock().version,
                     from,
                     unafs::superblock::VERSION,
                     to
@@ -1453,7 +1453,7 @@ async fn main() -> Result<()> {
                 if snaps > 0 {
                     println!("   (note: {snaps} retained snapshot(s) are not carried over — they name the old volume's history)");
                 }
-                let mut new = make_target(old.superblock.block_count)?;
+                let mut new = make_target(old.superblock().block_count)?;
                 let report = unafs::legacy::migrate_k8_into(&mut old, &mut new)
                     .map_err(|e| anyhow::anyhow!("migration failed: {:?}", e))?;
                 (report, new)
@@ -1481,7 +1481,7 @@ async fn main() -> Result<()> {
                 report.directories,
                 report.bytes,
                 to,
-                new.superblock.version,
+                new.superblock().version,
                 new.root_generation()
             );
         }
@@ -1548,7 +1548,7 @@ fn run_bench_map(out_dir: &str, sizes: &str, version: u32, files: u64) -> Result
             let device = FileDevice::open(&path)?;
             let mut fs = FileSystem::format_with_version(device, mib, version)
                 .map_err(|e| anyhow::anyhow!("format: {e}"))?;
-            let root = fs.superblock.root_inode;
+            let root = fs.superblock().root_inode;
             let id = fs.create_file(root, "f".into()).map_err(|e| anyhow::anyhow!("{e}"))?;
             fs.write_data(id, 0, &[7u8; 4096]).map_err(|e| anyhow::anyhow!("{e}"))?;
             if files > 0 {
@@ -1590,9 +1590,9 @@ fn run_bench_map(out_dir: &str, sizes: &str, version: u32, files: u64) -> Result
         anyhow::ensure!(rep.is_clean(), "fsck not clean: {rep:?}");
         println!(
             "| {} | {} MiB | {} | {:.3} | {:.3} | {} KiB | {} | {} | {} | {:.3} | {} KiB |",
-            fs.superblock.version,
+            fs.superblock().version,
             mib,
-            fs.superblock.block_count,
+            fs.superblock().block_count,
             format_s,
             mount_s,
             mount_heap / 1024,

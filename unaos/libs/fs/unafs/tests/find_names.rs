@@ -11,7 +11,7 @@ fn volume() -> UnaFS<MemDevice> {
     let mut device = MemDevice::new();
     device.write_block(block_count - 1, &vec![0u8; BLOCK_SIZE as usize]).unwrap();
     let mut fs = UnaFS::format(device, 20).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let sys = fs.mkdir(root, "system".to_string()).unwrap();
     let tf = fs.mkdir(sys, "test-f".to_string()).unwrap();
     for n in ["TEST.PNG", "TEST.MD", "notes.txt"] {

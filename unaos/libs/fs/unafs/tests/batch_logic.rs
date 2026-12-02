@@ -71,7 +71,7 @@ fn file_attrs(name: &str, data: Vec<u8>, attrs: &[(&str, AttributeValue)]) -> Ba
 #[test]
 fn batch_stages_every_file_with_bytes_names_and_attrs() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let files = vec![
         file_attrs(
@@ -124,7 +124,7 @@ fn batch_stages_every_file_with_bytes_names_and_attrs() {
 #[test]
 fn batch_of_many_files_is_a_single_root_flip() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let before = fs.commit_stats().commits;
     let gen_before = fs.root_generation();
@@ -152,7 +152,7 @@ fn batch_of_many_files_is_a_single_root_flip() {
 #[test]
 fn per_op_path_flips_once_per_file_the_baseline_regime() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let before = fs.commit_stats().commits;
     for i in 0..10 {
@@ -170,7 +170,7 @@ fn per_op_path_flips_once_per_file_the_baseline_regime() {
 #[test]
 fn whole_tree_across_many_dirs_is_one_flip() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let before = fs.commit_stats().commits;
     let gen_before = fs.root_generation();
@@ -221,7 +221,7 @@ fn whole_tree_across_many_dirs_is_one_flip() {
     assert!(fs.fsck(false).unwrap().is_clean());
 
     // Survives a remount: the batched tree is fully durable.
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     let mut fs2 = UnaFS::mount(device).unwrap();
     let a7 = fs2.resolve_path("/dir_a/a7.txt").unwrap();
     assert_eq!(fs2.read_data(a7, 0, 30).unwrap(), vec![0xAAu8; 30]);
@@ -235,7 +235,7 @@ fn whole_tree_across_many_dirs_is_one_flip() {
 #[test]
 fn name_collision_mid_batch_unwinds_to_committed_root() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     // A committed baseline: one existing file.
     fs.create_file(root, "existing.txt".into()).unwrap();
@@ -274,7 +274,7 @@ fn name_collision_mid_batch_unwinds_to_committed_root() {
 #[test]
 fn intra_batch_duplicate_names_fail_closed() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let gen_before = fs.root_generation();
 
     let files = vec![
@@ -292,7 +292,7 @@ fn full_volume_mid_batch_unwinds_cleanly() {
     // A tight volume: the batch cannot fit, so a write runs out of space
     // mid-stage and the whole batch must unwind to the committed root.
     let mut fs = fresh_fs(48);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let gen_before = fs.root_generation();
     let free_before = fs.free_blocks();
 
@@ -316,7 +316,7 @@ fn full_volume_mid_batch_unwinds_cleanly() {
 #[test]
 fn batched_attributes_are_query_indexed() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let files = vec![
         file_attrs(
@@ -355,7 +355,7 @@ fn batched_attributes_are_query_indexed() {
 #[test]
 fn snapshot_after_batch_sees_the_whole_batch() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     fs.create_files_batch(
         root,
@@ -411,7 +411,7 @@ fn batched_reclaim_matches_the_per_op_path_block_for_block() {
 
     // --- The batch path ---
     let mut fb = fresh_fs(5000);
-    let rb = fb.superblock.root_inode;
+    let rb = fb.superblock().root_inode;
     let files: Vec<BatchFile> = (0..30).map(make).collect();
     fb.create_files_batch(rb, files).unwrap();
     let batch_free_populated = fb.free_blocks();
@@ -424,7 +424,7 @@ fn batched_reclaim_matches_the_per_op_path_block_for_block() {
 
     // --- The per-op path, identical committed shape ---
     let mut fp = fresh_fs(5000);
-    let rp = fp.superblock.root_inode;
+    let rp = fp.superblock().root_inode;
     for i in 0..30 {
         let bf = make(i);
         let id = fp.create_file(rp, bf.name).unwrap();
@@ -462,7 +462,7 @@ fn batched_reclaim_matches_the_per_op_path_block_for_block() {
 #[test]
 fn batch_merges_into_a_directory_with_prior_contents() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     // Pre-existing entries from the per-op path.
     fs.create_file(root, "zzz_pre.txt".into()).unwrap();
@@ -494,7 +494,7 @@ fn batch_merges_into_a_directory_with_prior_contents() {
 #[test]
 fn large_attr_batch_spills_and_round_trips() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let blob = "x".repeat(1000); // > the 256 B inline threshold: forces the spill
     let ids = fs
@@ -523,7 +523,7 @@ fn large_attr_batch_spills_and_round_trips() {
     assert!(fs.fsck(false).unwrap().is_clean());
 
     // And it survives a remount (the spill extents were committed, not RAM-only).
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut fs2 = UnaFS::mount(device).unwrap();
     let id = fs2.resolve_path("/spill.dat").unwrap();
@@ -540,7 +540,7 @@ fn large_attr_batch_spills_and_round_trips() {
 #[test]
 fn uncommitted_batch_converges_to_the_old_tree_on_remount() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let keep = fs.create_file(root, "keep.txt".into()).unwrap();
     fs.write_data(keep, 0, b"the committed tree").unwrap();
@@ -561,7 +561,7 @@ fn uncommitted_batch_converges_to_the_old_tree_on_remount() {
     fs.create_files_batch(root, files).unwrap();
 
     // Power cut mid-transaction: drop uncommitted, remount from raw bytes.
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut fs2 = UnaFS::mount(device).expect("mount after simulated power cut");
 

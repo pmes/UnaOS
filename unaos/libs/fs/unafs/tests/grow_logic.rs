@@ -64,7 +64,7 @@ fn pattern(n: usize, seed: u8) -> Vec<u8> {
 /// Write the fixture tree: a small file, a multi-block file in a directory,
 /// and a typed attribute.
 fn populate(fs: &mut UnaFS<FileDevice>) {
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let a = fs.create_file(root, "a.txt".into()).unwrap();
     fs.write_data(a, 0, b"grown, not lost").unwrap();
     let d = fs.mkdir(root, "dir".into()).unwrap();
@@ -96,7 +96,7 @@ fn grow_to_four_n_on_an_image_file() {
     const N: u64 = 2048; // 8 MiB
     let img = Img::new("4n", N);
     let mut fs = UnaFS::format(img.dev(), 0).unwrap();
-    assert_eq!(fs.superblock.block_count, N);
+    assert_eq!(fs.superblock().block_count, N);
     populate(&mut fs);
     let free_before = fs.free_blocks();
     drop(fs);
@@ -117,14 +117,14 @@ fn grow_to_four_n_on_an_image_file() {
 
     // A fresh mount reads the new size off block 0, fscks clean, files intact.
     let mut fs = UnaFS::mount(img.dev()).unwrap();
-    assert_eq!(fs.superblock.block_count, 4 * N);
+    assert_eq!(fs.superblock().block_count, 4 * N);
     assert_eq!(fs.free_blocks(), r.free_after);
     let rep = fs.fsck(false).unwrap();
     assert!(rep.is_clean(), "{rep:?}");
     check(&mut fs);
 
     // The added blocks are allocatable: a file bigger than the OLD volume.
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let big = fs.create_file(root, "big.bin".into()).unwrap();
     let data = pattern((N as usize + 512) * BLOCK_SIZE as usize, 3);
     fs.write_data(big, 0, &data).unwrap();
@@ -143,15 +143,15 @@ fn grow_crosses_into_the_two_level_map() {
     let img = Img::new("2lvl", N);
     let mut fs = UnaFS::format(img.dev(), 0).unwrap();
     populate(&mut fs);
-    assert!(!fs.superblock.refmap_two_level());
+    assert!(!fs.superblock().refmap_two_level());
     drop(fs);
     img.set_blocks(to);
     let (fs, r) = unafs::grow(img.dev(), to).unwrap();
     assert_eq!(r.to, to);
-    assert!(fs.superblock.refmap_two_level());
+    assert!(fs.superblock().refmap_two_level());
     drop(fs);
     let mut fs = UnaFS::mount(img.dev()).unwrap();
-    assert_eq!(fs.superblock.block_count, to);
+    assert_eq!(fs.superblock().block_count, to);
     assert!(fs.fsck(false).unwrap().is_clean());
     check(&mut fs);
 }
@@ -176,7 +176,7 @@ fn grow_refusals() {
     assert_eq!(fs.root_generation(), generation);
     drop(fs);
     let mut fs = UnaFS::mount(img.dev()).unwrap();
-    assert_eq!(fs.superblock.block_count, N);
+    assert_eq!(fs.superblock().block_count, N);
     assert!(fs.fsck(false).unwrap().is_clean());
     check(&mut fs);
 }
@@ -194,7 +194,7 @@ fn grow_refuses_a_pre_v5_volume_past_one_map_level() {
     // Within one level it grows (v4 stays v4).
     let r = fs.grow(MAX_BLOCK_COUNT_ONE_LEVEL).unwrap();
     assert_eq!(r.to, MAX_BLOCK_COUNT_ONE_LEVEL);
-    assert_eq!(fs.superblock.version, 4);
+    assert_eq!(fs.superblock().version, 4);
     assert!(fs.fsck(false).unwrap().is_clean());
 }
 
@@ -212,16 +212,16 @@ fn interrupted_grow_mounts_at_the_old_size_and_finishes_on_rerun() {
     drop(fs);
 
     let mut fs = UnaFS::mount(img.dev()).unwrap();
-    assert_eq!(fs.superblock.block_count, N, "block 0 still names the old size");
+    assert_eq!(fs.superblock().block_count, N, "block 0 still names the old size");
     assert!(fs.fsck(false).unwrap().is_clean());
     check(&mut fs);
     // A normal commit at the old size is consistent too.
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let c = fs.create_file(root, "after-cut.txt".into()).unwrap();
     fs.write_data(c, 0, b"still the old volume").unwrap();
     drop(fs);
     let mut fs = UnaFS::mount(img.dev()).unwrap();
-    assert_eq!(fs.superblock.block_count, N);
+    assert_eq!(fs.superblock().block_count, N);
     assert!(fs.fsck(false).unwrap().is_clean());
 
     // The re-run finishes it.
@@ -229,7 +229,7 @@ fn interrupted_grow_mounts_at_the_old_size_and_finishes_on_rerun() {
     assert_eq!((r.from, r.to), (N, 4 * N));
     drop(fs);
     let mut fs = UnaFS::mount(img.dev()).unwrap();
-    assert_eq!(fs.superblock.block_count, 4 * N);
+    assert_eq!(fs.superblock().block_count, 4 * N);
     assert!(fs.fsck(false).unwrap().is_clean());
     check(&mut fs);
 }
@@ -240,18 +240,17 @@ fn interrupted_grow_mounts_at_the_old_size_and_finishes_on_rerun() {
 fn ram_image_grows_by_one_mib_and_survives_as_bytes() {
     const N: u64 = 512;
     let mut fs = UnaFS::format(MemDevice::with_blocks(N), 0).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let w = fs.create_file(root, "w.txt".into()).unwrap();
     fs.write_data(w, 0, b"unafsgrow").unwrap();
-    fs.device.resize_blocks(N + 256);
+    fs.test_device_mut().resize_blocks(N + 256);
     let r = fs.grow(N + 256).unwrap();
     assert_eq!((r.from, r.to), (N, N + 256));
     assert!(fs.fsck(false).unwrap().is_clean());
-    let bytes = core::mem::take(&mut fs.device).into_bytes();
-    drop(fs);
+    let bytes = fs.into_device().into_bytes();
     assert_eq!(bytes.len() as u64, (N + 256) * BLOCK_SIZE);
     let mut fs = UnaFS::mount(MemDevice::from_bytes(bytes)).unwrap();
-    assert_eq!(fs.superblock.block_count, N + 256);
+    assert_eq!(fs.superblock().block_count, N + 256);
     assert!(fs.fsck(false).unwrap().is_clean());
     let w = fs.resolve_path("/w.txt").unwrap();
     assert_eq!(fs.read_data(w, 0, 9).unwrap(), b"unafsgrow");

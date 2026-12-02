@@ -29,7 +29,7 @@ fn test_tree_of_life() {
 
     // 2. Format
     let mut fs = UnaFS::format(device, 10).expect("Format failed");
-    let root_id = fs.superblock.root_inode;
+    let root_id = fs.superblock().root_inode;
 
     // 3. Create Directory Structure
     // /home

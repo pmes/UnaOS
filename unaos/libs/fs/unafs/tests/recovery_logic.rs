@@ -47,7 +47,7 @@ fn fresh_fs(block_count: u64) -> UnaFS<MemDevice> {
 #[test]
 fn uncommitted_transaction_converges_to_the_old_tree() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     // Committed baseline: one file with known bytes.
     let keep = fs.create_file(root, "keep.txt".into()).unwrap();
@@ -63,7 +63,7 @@ fn uncommitted_transaction_converges_to_the_old_tree() {
     fs.write_data(keep, 0, b"OVERWRITTEN IN THE DOOMED TXN").unwrap();
 
     // Power cut: drop the instance mid-transaction, remount from raw bytes.
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut fs2 = UnaFS::mount(device).expect("mount after simulated power cut");
 
@@ -94,7 +94,7 @@ fn uncommitted_transaction_converges_to_the_old_tree() {
 #[test]
 fn commits_alternate_slots_and_generations_are_monotone() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let g0 = fs.root_generation();
     fs.create_file(root, "a.txt".into()).unwrap();
@@ -105,7 +105,7 @@ fn commits_alternate_slots_and_generations_are_monotone() {
 
     // Both slots hold VALID records one generation apart (A/B alternation).
     let mut block = vec![0u8; BLOCK_SIZE as usize];
-    fs.device.read_block(ROOT_BLOCK, &mut block).unwrap();
+    fs.test_device_mut().read_block(ROOT_BLOCK, &mut block).unwrap();
     let a = RootRecord::from_sector(&block[0..ROOT_SECTOR_SIZE]).expect("slot A valid");
     let b = RootRecord::from_sector(&block[ROOT_SECTOR_SIZE..2 * ROOT_SECTOR_SIZE])
         .expect("slot B valid");
@@ -117,7 +117,7 @@ fn commits_alternate_slots_and_generations_are_monotone() {
 #[test]
 fn torn_root_sector_falls_back_to_the_previous_tree() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     fs.create_file(root, "old.txt".into()).unwrap();
     let old_gen = fs.root_generation();
@@ -126,7 +126,7 @@ fn torn_root_sector_falls_back_to_the_previous_tree() {
 
     // Tear the NEWEST root sector (the slot the last commit wrote) — the
     // exact failure a power cut inside the 512 B root write produces.
-    let mut device = fs.device.clone();
+    let mut device = fs.test_device_mut().clone();
     drop(fs);
     let mut block = vec![0u8; BLOCK_SIZE as usize];
     device.read_block(ROOT_BLOCK, &mut block).unwrap();
@@ -157,8 +157,8 @@ fn torn_root_sector_falls_back_to_the_previous_tree() {
 
 #[test]
 fn volume_with_no_valid_root_refuses_to_mount() {
-    let fs = fresh_fs(5000);
-    let mut device = fs.device.clone();
+    let mut fs = fresh_fs(5000);
+    let mut device = fs.test_device_mut().clone();
     drop(fs);
     let zero = vec![0u8; BLOCK_SIZE as usize];
     device.write_block(ROOT_BLOCK, &zero).unwrap();
@@ -170,7 +170,7 @@ fn volume_with_no_valid_root_refuses_to_mount() {
 #[test]
 fn reclaim_queue_enqueue_is_durable_and_mount_drains_it() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     // Model a dropped root's residue the way K8b's drop path will: blocks
     // whose only remaining holder is the queue entry. Here: a file's blocks,
@@ -197,7 +197,7 @@ fn reclaim_queue_enqueue_is_durable_and_mount_drains_it() {
     // and a remount finds the pending queue and DRAINS it (eager v1).
     assert_eq!(fs.reclaim_queue().unwrap().len(), 1);
     let free_before_drain = fs.free_blocks();
-    let device = fs.device.clone();
+    let device = fs.test_device_mut().clone();
     drop(fs);
     let mut fs2 = UnaFS::mount(device).expect("mount with pending queue");
     assert!(
@@ -209,7 +209,7 @@ fn reclaim_queue_enqueue_is_durable_and_mount_drains_it() {
     assert!(fs2.fsck(false).unwrap().is_clean());
 
     // Idempotent: a second remount finds nothing to drain.
-    let device2 = fs2.device.clone();
+    let device2 = fs2.test_device_mut().clone();
     drop(fs2);
     let mut fs3 = UnaFS::mount(device2).unwrap();
     assert!(fs3.reclaim_queue().unwrap().is_empty());
@@ -228,7 +228,7 @@ fn reclaim_queue_is_empty_on_a_fresh_volume() {
 #[test]
 fn fsck_detects_and_repairs_injected_refcount_drift() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let f = fs.create_file(root, "real.txt".into()).unwrap();
     fs.write_data(f, 0, b"real data").unwrap();
 
@@ -239,7 +239,7 @@ fn fsck_detects_and_repairs_injected_refcount_drift() {
     // Inject drift the way media corruption would: mark a genuinely FREE
     // block as allocated in the persisted refcount map, then remount. Find
     // the persisted map through the on-disk root record (public parser).
-    let mut device = fs.device.clone();
+    let mut device = fs.test_device_mut().clone();
     drop(fs);
     let (rr, _) = unafs::root::read_active(&mut device).unwrap().unwrap();
     let mut index = vec![0u8; BLOCK_SIZE as usize];
@@ -286,7 +286,7 @@ fn fsck_detects_and_repairs_injected_refcount_drift() {
     let repaired = fs2.fsck(true).unwrap();
     assert_eq!(repaired.reclaimed_blocks, 1);
     assert_eq!(fs2.free_blocks(), free_before);
-    let device2 = fs2.device.clone();
+    let device2 = fs2.test_device_mut().clone();
     drop(fs2);
     let mut fs3 = UnaFS::mount(device2).unwrap();
     assert!(fs3.fsck(false).unwrap().is_clean());
@@ -300,7 +300,7 @@ fn fsck_detects_and_repairs_injected_refcount_drift() {
 #[test]
 fn committed_blocks_are_never_overwritten_within_the_next_transaction() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
 
     let f = fs.create_file(root, "gold.txt".into()).unwrap();
     fs.write_data(f, 0, b"generation one bytes").unwrap();
@@ -309,7 +309,7 @@ fn committed_blocks_are_never_overwritten_within_the_next_transaction() {
     let inode = fs.read_inode(f).unwrap();
     let old_block = inode.chunks[0].physical_block;
     let mut before = vec![0u8; BLOCK_SIZE as usize];
-    fs.device.read_block(old_block, &mut before).unwrap();
+    fs.test_device_mut().read_block(old_block, &mut before).unwrap();
 
     // Overwrite the file. CoW: the data must land on a DIFFERENT block and
     // the old block's raw bytes must be untouched by this transaction.
@@ -319,7 +319,7 @@ fn committed_blocks_are_never_overwritten_within_the_next_transaction() {
     assert_ne!(new_block, old_block, "CoW must allocate a fresh block");
 
     let mut after = vec![0u8; BLOCK_SIZE as usize];
-    fs.device.read_block(old_block, &mut after).unwrap();
+    fs.test_device_mut().read_block(old_block, &mut after).unwrap();
     assert_eq!(before, after, "the committed block must not be overwritten");
 
     // The inode itself also moved (its block is CoW'd too).
@@ -339,7 +339,7 @@ fn committed_blocks_are_never_overwritten_within_the_next_transaction() {
 #[test]
 fn commit_stats_count_commits_and_blocks() {
     let mut fs = fresh_fs(5000);
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let s0 = fs.commit_stats();
     assert!(s0.commits >= 1, "format itself commits");
 

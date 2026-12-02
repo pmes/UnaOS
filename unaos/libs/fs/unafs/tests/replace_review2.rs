@@ -31,19 +31,19 @@ const NV: u64 = 4096;
 fn two_files() -> (Arc<Vec<u8>>, u64, u64, u64) {
     clock();
     let mut fs = UnaFS::format(Dev::blank(NV), 0).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let a = fs.create_file(root, "a.txt".into()).unwrap();
     fs.write_data(a, 0, &pattern(1, BLK)).unwrap();
     let b = fs.create_file(root, "b.txt".into()).unwrap();
     fs.write_data(b, 0, &pattern(2, BLK)).unwrap();
-    (fs.device.flatten(), root, a, b)
+    (fs.test_device_mut().flatten(), root, a, b)
 }
 
 fn mount(base: &Arc<Vec<u8>>, blocks: u64) -> UnaFS<Dev> {
     let mut fs = UnaFS::mount(Dev::over(base.clone(), blocks)).unwrap();
-    fs.device.writes = 0;
-    fs.device.reads = 0;
-    fs.device.flushes = 0;
+    fs.test_device_mut().writes = 0;
+    fs.test_device_mut().reads = 0;
+    fs.test_device_mut().flushes = 0;
     fs
 }
 
@@ -52,7 +52,7 @@ fn slot_k(base: &Arc<Vec<u8>>, blocks: u64, op: &dyn Fn(&mut UnaFS<Dev>) -> Ans)
     let mut fs = mount(base, blocks);
     let a = op(&mut fs);
     assert!(matches!(a, Ans::Landed(_)), "{a:?}");
-    fs.device.slot_writes[0]
+    fs.test_device_mut().slot_writes[0]
 }
 
 /// The doubt of a replace of a.txt whose slot write did not land and whose read-back failed.
@@ -60,12 +60,12 @@ fn doubt_of_a(base: &Arc<Vec<u8>>, a: u64, new_a: &[u8]) -> (Doubt, Dev) {
     let opa = |fs: &mut UnaFS<Dev>| ans(fs.replace_data(a, new_a, false).map(unit_as(a)));
     let k = slot_k(base, NV, &opa);
     let mut fs = mount(base, NV);
-    fs.device.fault = Some((k, Mode::ErrBefore));
-    fs.device.arm_read_fail = 1;
+    fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
+    fs.test_device_mut().arm_read_fail = 1;
     let r = opa(&mut fs);
     let Ans::Unknown(d) = r else { panic!("expected Unknown, got {r:?}") };
     assert_eq!(fs.standing(), Standing::Unknown);
-    (d, fs.device.medium())
+    (d, fs.test_device_mut().medium())
 }
 
 // ------------------------------------------------------------------ r2, r2b, r2c: resolve run late
@@ -79,9 +79,9 @@ fn r2_resolve_late_after_another_same_shape_commit_is_unknown() {
     // every field to the doubt's new one.
     let mut m2 = UnaFS::mount(medium).unwrap();
     assert!(matches!(m2.replace_data(b, &pattern(8, BLK), false), Replaced::Landed(())));
-    let active = unafs::root::read_active(&mut m2.device).unwrap().unwrap().0;
-    let late = d.resolve(&mut m2.device.medium());
-    let mut m3 = UnaFS::mount(m2.device.medium()).unwrap();
+    let active = unafs::root::read_active(m2.test_device_mut()).unwrap().unwrap().0;
+    let late = d.resolve(&mut m2.test_device_mut().medium());
+    let mut m3 = UnaFS::mount(m2.test_device_mut().medium()).unwrap();
     let a_is_new = data_of(&mut m3, a) == new_a;
     eprintln!("[r2] records equal={} late resolve={late:?} a.txt new={a_is_new}", active == d.new_root());
     assert!(!a_is_new);
@@ -96,8 +96,8 @@ fn r2b_resolve_late_after_another_save_of_the_same_file_is_unknown() {
     let mut m2 = UnaFS::mount(medium).unwrap();
     let other = pattern(9, BLK);
     assert!(matches!(m2.replace_data(a, &other, false), Replaced::Landed(())));
-    let active = unafs::root::read_active(&mut m2.device).unwrap().unwrap().0;
-    let late = d.resolve(&mut m2.device.medium());
+    let active = unafs::root::read_active(m2.test_device_mut()).unwrap().unwrap().0;
+    let late = d.resolve(&mut m2.test_device_mut().medium());
     eprintln!("[r2b] records equal={} late resolve={late:?} (the file holds the OTHER bytes)", active == d.new_root());
     assert!(matches!(late, Landing::Unknown(_)), "a late resolve must not answer {late:?}");
 }
@@ -110,12 +110,13 @@ fn r2c_resolve_with_nothing_landed_since_answers_the_medium() {
     let k = slot_k(&base, NV, &opa);
     for (mode, want_new) in [(Mode::ErrBefore, false), (Mode::ErrAfter, true)] {
         let mut fs = mount(&base, NV);
-        fs.device.fault = Some((k, mode));
-        fs.device.arm_read_fail = 1;
+        fs.test_device_mut().fault = Some((k, mode));
+        fs.test_device_mut().arm_read_fail = 1;
         let Ans::Unknown(d) = opa(&mut fs) else { panic!("{mode:?}") };
-        let got = d.resolve(&mut fs.device.medium());
+        let got = d.resolve(&mut fs.test_device_mut().medium());
         assert_eq!(got, if want_new { Landing::Landed } else { Landing::NotLanded }, "{mode:?}");
-        assert_eq!(fs.resolve(), Some(got), "{mode:?}: the instance's own resolve");
+        // UNAFSCONTRACT3 (SR10250): the answer's own doubt through the instance's device (no instance resolve).
+        assert_eq!(d.resolve(fs.test_device_mut()), got, "{mode:?}: the answer's doubt through the instance's device");
     }
 }
 
@@ -128,7 +129,7 @@ fn r3_resolve_after_a_draining_mount_never_answers_a_wrong_side() {
     let g = fs.snapshot_create("s".into(), "t".into(), 1).unwrap();
     fs.write_data(a, 0, &pattern(3, BLK)).unwrap();
     fs.snapshot_drop_enqueue(g).unwrap();
-    let base2 = fs.device.flatten();
+    let base2 = fs.test_device_mut().flatten();
     drop(fs);
     let new_a = pattern(7, BLK);
     for land in [false, true] {
@@ -136,19 +137,19 @@ fn r3_resolve_after_a_draining_mount_never_answers_a_wrong_side() {
         let g2 = fs.snapshot_create("s2".into(), "t".into(), 2).unwrap();
         fs.write_data(a, 0, &pattern(4, BLK)).unwrap();
         fs.snapshot_drop_enqueue(g2).unwrap();
-        let w = fs.device.writes;
-        let mut probe = UnaFS::mount(fs.device.medium()).unwrap();
-        probe.device.writes = 0;
+        let w = fs.test_device_mut().writes;
+        let mut probe = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
+        probe.test_device_mut().writes = 0;
         let _ = probe.replace_data(a, &new_a, false);
-        let k = w + probe.device.slot_writes[0];
+        let k = w + probe.test_device_mut().slot_writes[0];
         drop(probe);
-        fs.device.fault = Some((k, if land { Mode::ErrAfter } else { Mode::ErrBefore }));
-        fs.device.arm_read_fail = 1;
+        fs.test_device_mut().fault = Some((k, if land { Mode::ErrAfter } else { Mode::ErrBefore }));
+        fs.test_device_mut().arm_read_fail = 1;
         let r = ans(fs.replace_data(a, &new_a, false).map(unit_as(a)));
         let Ans::Unknown(d) = r else { panic!("land={land}: {r:?}") };
-        let m2 = UnaFS::mount(fs.device.medium()).unwrap(); // drains: a commit
-        let late = d.resolve(&mut m2.device.medium());
-        let mut m3 = UnaFS::mount(m2.device.medium()).unwrap();
+        let mut m2 = UnaFS::mount(fs.test_device_mut().medium()).unwrap(); // drains: a commit
+        let late = d.resolve(&mut m2.test_device_mut().medium());
+        let mut m3 = UnaFS::mount(m2.test_device_mut().medium()).unwrap();
         let is_new = data_of(&mut m3, a) == new_a;
         eprintln!("[r3] land={land}: resolve after a draining mount = {late:?}; medium new={is_new}");
         match late {
@@ -227,8 +228,8 @@ fn r4_a_write_that_lands_after_its_error_under_the_device_contract() {
         let mut fs = UnaFS::mount(Queued { d: Dev::over(base.clone(), NV), policy, armed: true, queued: None }).unwrap();
         let r = ans(fs.replace_data(a, &new_a, false).map(unit_as(a)));
         let st = fs.standing();
-        fs.device.land_queued(); // the controller completes the timed-out write, whatever was answered
-        let mut m = UnaFS::mount(fs.device.d.medium()).unwrap();
+        fs.test_device_mut().land_queued(); // the controller completes the timed-out write, whatever was answered
+        let mut m = UnaFS::mount(fs.test_device_mut().d.medium()).unwrap();
         let is_new = data_of(&mut m, a) == new_a;
         eprintln!("[r4] flush={policy:?}: answer {r:?} standing {st:?}; after the late landing the medium holds new={is_new}");
         match policy {
@@ -250,17 +251,17 @@ fn flush_case(write_back: bool, single: bool) -> (u64, u64, u64) {
     let (base, _root, a, _b) = two_files();
     let new_a = pattern(7, BLK);
     let mut fs = mount(&base, NV);
-    fs.device.write_back = write_back;
+    fs.test_device_mut().write_back = write_back;
     assert!(matches!(fs.replace_data(a, &new_a, false), Replaced::Landed(())));
-    let n = fs.device.flushes;
+    let n = fs.test_device_mut().flushes;
     let (mut landed, mut not, mut unk) = (0, 0, 0);
     for j in 0..n {
         let mut fs = mount(&base, NV);
-        fs.device.write_back = write_back;
-        fs.device.flush_fault = Some((j, !single));
+        fs.test_device_mut().write_back = write_back;
+        fs.test_device_mut().flush_fault = Some((j, !single));
         let r = ans(fs.replace_data(a, &new_a, false).map(unit_as(a)));
         // The power cut now: the cache is lost.
-        let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+        let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
         let is_new = data_of(&mut m, a) == new_a;
         eprintln!("[r5/r6] write_back={write_back} single={single} flush {j}/{n} fails: {r:?} standing {:?}; after the cut new={is_new}", fs.standing());
         match r {
@@ -274,7 +275,7 @@ fn flush_case(write_back: bool, single: bool) -> (u64, u64, u64) {
             }
             Ans::Unknown(d) => {
                 let want = if is_new { Landing::Landed } else { Landing::NotLanded };
-                assert_eq!(d.resolve(&mut fs.device.medium()), want);
+                assert_eq!(d.resolve(&mut fs.test_device_mut().medium()), want);
                 unk += 1
             }
             o => panic!("{o:?}"),
@@ -312,42 +313,42 @@ fn r7_reads_on_a_non_settled_instance_show_only_the_committed_tree() {
     let opa = |fs: &mut UnaFS<Dev>| ans(fs.replace_data(a, &new_a, false).map(unit_as(a)));
     let k = slot_k(&base, NV, &opa);
     let mut fs = mount(&base, NV);
-    fs.device.fault = Some((k, Mode::ErrBefore));
+    fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
     let _ = opa(&mut fs);
-    let rf = fs.device.reads_at_fault.unwrap();
+    let rf = fs.test_device_mut().reads_at_fault.unwrap();
     // (i) Poisoned: the read-back works (old = NotLanded), the reload fails. Every read: the OLD bytes (the medium).
     let mut poisoned = 0;
     for skip in 1..8u64 {
         let mut fs = mount(&base, NV);
-        fs.device.fault = Some((k, Mode::ErrBefore));
-        fs.device.read_fault = Some(rf + skip);
+        fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
+        fs.test_device_mut().read_fault = Some(rf + skip);
         let r = opa(&mut fs);
         if fs.standing() != Standing::Poisoned {
             continue;
         }
         poisoned += 1;
         assert!(matches!(r, Ans::NotLanded { .. }), "{r:?}");
-        fs.device.read_fault = None;
-        let w0 = fs.device.writes;
+        fs.test_device_mut().read_fault = None;
+        let w0 = fs.test_device_mut().writes;
         assert_eq!(data_of(&mut fs, a), old_a, "a reader on the Poisoned instance sees only the committed (old) file");
-        assert_eq!(fs.device.writes, w0, "the read view writes nothing");
+        assert_eq!(fs.test_device_mut().writes, w0, "the read view writes nothing");
     }
     assert!(poisoned > 0, "the Poisoned case was reached");
     // (ii) Unknown with the old tree on the medium: reads show the medium's tree (old), not the RAM of the doubt.
     let mut fs = mount(&base, NV);
-    fs.device.fault = Some((k, Mode::ErrBefore));
-    fs.device.arm_read_fail = 1;
+    fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
+    fs.test_device_mut().arm_read_fail = 1;
     assert!(matches!(opa(&mut fs), Ans::Unknown(_)));
     assert_eq!(data_of(&mut fs, a), old_a, "Unknown, old on the medium: the reader sees old");
     // (iii) Unknown with the new tree on the medium (ErrAfter): the reader sees new — what the medium holds.
     let mut fs = mount(&base, NV);
-    fs.device.fault = Some((k, Mode::ErrAfter));
-    fs.device.arm_read_fail = 1;
+    fs.test_device_mut().fault = Some((k, Mode::ErrAfter));
+    fs.test_device_mut().arm_read_fail = 1;
     assert!(matches!(opa(&mut fs), Ans::Unknown(_)));
     assert_eq!(data_of(&mut fs, a), new_a, "Unknown, new on the medium: the reader sees new");
     // (iv) A read view that cannot be installed (the device stopped) answers MustRemount, never RAM bytes.
     let mut fs = mount(&base, NV);
-    fs.device.fault = Some((k, Mode::CutBefore));
+    fs.test_device_mut().fault = Some((k, Mode::CutBefore));
     assert!(matches!(opa(&mut fs), Ans::Unknown(_)));
     assert!(matches!(fs.read_data(a, 0, BLK as u64), Err(FileSystemError::MustRemount)));
     assert_eq!(fs.inode_block(a), None, "no RAM inode map shown before a read view");
@@ -359,14 +360,14 @@ fn r7b_an_unwind_on_a_non_settled_instance_drops_the_read_view() {
     // mount of the medium answers.
     let (base, root, a, _b) = two_files();
     let mut fs = mount(&base, NV);
-    fs.device.fault = Some((0, Mode::ErrBefore));
-    fs.device.arm_read_fail = 1_000;
+    fs.test_device_mut().fault = Some((0, Mode::ErrBefore));
+    fs.test_device_mut().arm_read_fail = 1_000;
     let _ = fs.replace_data(a, &pattern(5, 2 * BLK), true);
     assert_eq!(fs.standing(), Standing::Poisoned);
-    fs.device.revive();
+    fs.test_device_mut().revive();
     assert!(matches!(fs.create_file(root, "x".into()), Err(FileSystemError::MustRemount)));
     let here = format!("{:?}", fs.fsck(false));
-    let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+    let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
     let there = format!("{:?}", m.fsck(false));
     assert_eq!(here, there, "the read view's fsck is the medium's");
 }
@@ -381,13 +382,13 @@ fn r8_every_mutation_on_a_poisoned_instance_answers_mustremount_and_writes_nothi
     let poisoned = || {
         let mut fs = UnaFS::mount(Dev::over(sc.base.clone(), VOL)).unwrap();
         fs.set_versioning(true);
-        let w0 = fs.device.writes;
-        fs.device.fault = Some((w0, Mode::ErrBefore));
-        fs.device.arm_read_fail = 1_000;
+        let w0 = fs.test_device_mut().writes;
+        fs.test_device_mut().fault = Some((w0, Mode::ErrBefore));
+        fs.test_device_mut().arm_read_fail = 1_000;
         let a = fs.replace_data(id, &pattern(5, 2 * BLK), true);
         assert!(matches!(a, Replaced::NotLanded { .. }));
         assert_eq!(fs.standing(), Standing::Poisoned);
-        fs.device.revive();
+        fs.test_device_mut().revive();
         fs
     };
     let ver = {
@@ -433,9 +434,9 @@ fn r8_every_mutation_on_a_poisoned_instance_answers_mustremount_and_writes_nothi
         for (name, op) in &ops {
             let mut fs = poisoned();
             fs.set_autocommit(autocommit);
-            let w0 = fs.device.writes;
+            let w0 = fs.test_device_mut().writes;
             let r = op(&mut fs);
-            let wrote = fs.device.writes - w0;
+            let wrote = fs.test_device_mut().writes - w0;
             if !(matches!(r, Err(FileSystemError::MustRemount)) && wrote == 0) {
                 bad.push(format!("autocommit={autocommit} {name}: {r:?} writes={wrote}"));
             }
@@ -456,7 +457,7 @@ fn r9_commits_count_every_landed_commit_and_issued_counts_every_slot_write() {
     // Read-back Landed: both move by one.
     let mut fs = mount(&base, NV);
     let s0 = fs.commit_stats();
-    fs.device.fault = Some((k, Mode::ErrAfter));
+    fs.test_device_mut().fault = Some((k, Mode::ErrAfter));
     let r = opa(&mut fs);
     let s1 = fs.commit_stats();
     eprintln!("[r9] ErrAfter on the slot write: {r:?}; commits {} -> {}, issued {} -> {}", s0.commits, s1.commits, s0.slot_writes_issued, s1.slot_writes_issued);
@@ -466,22 +467,22 @@ fn r9_commits_count_every_landed_commit_and_issued_counts_every_slot_write() {
     // N2 NotLanded (ErrBefore, the read-back works): issued moves, commits does not.
     let mut fs = mount(&base, NV);
     let s0 = fs.commit_stats();
-    fs.device.fault = Some((k, Mode::ErrBefore));
+    fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
     assert!(matches!(opa(&mut fs), Ans::NotLanded { .. }));
     let s1 = fs.commit_stats();
     assert_eq!((s1.commits, s1.slot_writes_issued), (s0.commits, s0.slot_writes_issued + 1));
     // Unknown: issued moves, commits does not.
     let mut fs = mount(&base, NV);
     let s0 = fs.commit_stats();
-    fs.device.fault = Some((k, Mode::ErrBefore));
-    fs.device.arm_read_fail = 1;
+    fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
+    fs.test_device_mut().arm_read_fail = 1;
     assert!(matches!(opa(&mut fs), Ans::Unknown(_)));
     let s1 = fs.commit_stats();
     assert_eq!((s1.commits, s1.slot_writes_issued), (s0.commits, s0.slot_writes_issued + 1));
     // N1 (a data write refused): neither moves — "nothing issued since I looked" holds.
     let mut fs = mount(&base, NV);
     let s0 = fs.commit_stats();
-    fs.device.fault = Some((0, Mode::ErrBefore));
+    fs.test_device_mut().fault = Some((0, Mode::ErrBefore));
     assert!(matches!(opa(&mut fs), Ans::NotLanded { .. }));
     let s1 = fs.commit_stats();
     assert_eq!((s1.commits, s1.slot_writes_issued), (s0.commits, s0.slot_writes_issued));
@@ -500,8 +501,6 @@ fn r10_a_fresh_mount_carries_no_fate_and_a_refusal_moves_nothing() {
     let (base, root, _a, _b) = two_files();
     let mut fs = UnaFS::mount(Dev::over(base.clone(), NV)).unwrap();
     assert_eq!(fs.standing(), Standing::Settled);
-    assert_eq!(fs.doubt(), None);
-    assert_eq!(fs.resolve(), None);
     assert_eq!((fs.commit_stats().commits, fs.commit_stats().slot_writes_issued), (0, 0));
     fs.create_file(root, "c".into()).unwrap();
     let s0 = fs.commit_stats();
@@ -525,13 +524,13 @@ fn r11_caller_transaction_never_half_applied() {
         fs.set_autocommit(false);
         let x = fs.create_file(root, "x.txt".into()).unwrap();
         fs.write_data(x, 0, &xdata).unwrap();
-        fs.device.writes = 0;
-        fs.device.reads = 0;
+        fs.test_device_mut().writes = 0;
+        fs.test_device_mut().reads = 0;
     };
     let mut fs = mount(&base, NV);
     setup(&mut fs);
     assert!(matches!(fs.replace_data(a, &new_a, false), Replaced::Staged(())));
-    let (nw, nr) = (fs.device.writes, fs.device.reads);
+    let (nw, nr) = (fs.test_device_mut().writes, fs.test_device_mut().reads);
     let mut counts = BTreeMap::<String, u64>::new();
     let mut cases: Vec<Box<dyn Fn(&mut Dev)>> = Vec::new();
     for k in 0..nw {
@@ -549,10 +548,10 @@ fn r11_caller_transaction_never_half_applied() {
     for arm in &cases {
         let mut fs = mount(&base, NV);
         setup(&mut fs);
-        arm(&mut fs.device);
+        arm(fs.test_device_mut());
         let r = fs.replace_data(a, &new_a, false);
         let st = fs.standing();
-        fs.device.revive();
+        fs.test_device_mut().revive();
         let (tag, expect_x, expect_new) = match &r {
             Replaced::Staged(()) => ("Staged", true, true),
             Replaced::NotLanded { unwound: false, .. } => ("NotLanded-kept", true, false),
@@ -564,7 +563,7 @@ fn r11_caller_transaction_never_half_applied() {
             continue;
         }
         assert!(fs.commit_answer().is_ok(), "{tag}: the caller's commit");
-        let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+        let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
         let x = m.resolve_path("/x.txt");
         assert_eq!(x.is_ok(), expect_x, "{tag}: x.txt presence");
         if let Ok(x) = x {
@@ -584,11 +583,11 @@ fn r11_caller_transaction_never_half_applied() {
 fn r12_v6_volume_replace_every_fault() {
     clock();
     let mut fs = UnaFS::format_with_version(Dev::blank(NV), 0, unafs::superblock::VERSION_INDEXED).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, DOC.into()).unwrap();
     fs.write_data(doc, 0, &pattern(1, 2 * BLK)).unwrap();
     let old = pattern(1, 2 * BLK);
-    let base = fs.device.flatten();
+    let base = fs.test_device_mut().flatten();
     drop(fs);
     let new = pattern(2, 3 * BLK);
     let mut t = Tally::default();
@@ -596,7 +595,7 @@ fn r12_v6_volume_replace_every_fault() {
         let op = |fs: &mut UnaFS<Dev>| fs.replace_data(doc, &new, false).map(unit_as(doc));
         let go = |arm: &dyn Fn(&mut Dev)| {
             let mut fs = mount(&base, NV);
-            arm(&mut fs.device);
+            arm(fs.test_device_mut());
             let a = match path {
                 Path::Auto => ans(op(&mut fs)),
                 Path::Split => ans(split_drive(&mut fs, op)),
@@ -629,23 +628,23 @@ fn r12_v6_volume_replace_every_fault() {
 fn r12b_a_read_back_landed_first_migration_commit_finishes_and_the_volume_stays_paged() {
     clock();
     let mut fs = UnaFS::format_with_version(Dev::blank(NV), 0, unafs::superblock::VERSION_INDEXED).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     let doc = fs.create_file(root, DOC.into()).unwrap();
     fs.write_data(doc, 0, &pattern(1, 2 * BLK)).unwrap();
-    let base = fs.device.flatten();
+    let base = fs.test_device_mut().flatten();
     drop(fs);
     let new = pattern(2, 3 * BLK);
     let mut fs = mount(&base, NV);
     assert!(matches!(fs.replace_data(doc, &new, false), Replaced::Landed(())));
-    let first = fs.device.slot_writes[0];
+    let first = fs.test_device_mut().slot_writes[0];
     let mut fs = mount(&base, NV);
-    fs.device.fault = Some((first, Mode::ErrAfter));
+    fs.test_device_mut().fault = Some((first, Mode::ErrAfter));
     let r = fs.replace_data(doc, &new, false);
     assert!(matches!(r, Replaced::Landed(())), "{r:?}");
     assert_eq!(fs.standing(), Standing::Settled);
     fs.create_file(root, "after.txt".into()).unwrap(); // another commit on the same instance
-    let mut m = UnaFS::mount(fs.device.medium()).unwrap();
-    assert_eq!(m.superblock.version, unafs::superblock::VERSION_PAGED_MAPS, "the migration finished");
+    let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
+    assert_eq!(m.superblock().version, unafs::superblock::VERSION_PAGED_MAPS, "the migration finished");
     assert_eq!(data_of(&mut m, doc), new);
     assert!(m.resolve_path("/after.txt").is_ok());
     assert!(m.fsck(false).unwrap().is_clean());
@@ -657,9 +656,9 @@ fn r12b_a_read_back_landed_first_migration_commit_finishes_and_the_volume_stays_
 fn r13_full_volume_drop_commit_faults() {
     let mut t = Tally::default();
     for path in [Path::Auto, Path::Split] {
-        let (fs0, doc) = full(6, 4, true);
-        let base = fs0.device.flatten();
-        let root = fs0.superblock.root_inode;
+        let (mut fs0, doc) = full(6, 4, true);
+        let base = fs0.test_device_mut().flatten();
+        let root = fs0.superblock().root_inode;
         let old = {
             let mut f = fs0;
             data_of(&mut f, doc)
@@ -669,7 +668,7 @@ fn r13_full_volume_drop_commit_faults() {
         let go = |arm: &dyn Fn(&mut Dev)| {
             let mut fs = mount(&base, 512);
             fs.set_versioning(true);
-            arm(&mut fs.device);
+            arm(fs.test_device_mut());
             let a = match path {
                 Path::Auto => ans(op(&mut fs)),
                 Path::Split => ans(split_drive(&mut fs, op)),
@@ -701,34 +700,34 @@ fn r13_full_volume_drop_commit_faults() {
 
 #[test]
 fn r13b_full_volume_reaches_the_drop() {
-    let (fs0, doc) = full(6, 4, true);
-    let base = fs0.device.flatten();
+    let (mut fs0, doc) = full(6, 4, true);
+    let base = fs0.test_device_mut().flatten();
     let mut fs = mount(&base, 512);
     fs.set_versioning(true);
     let r = ans(fs.replace_data(doc, &pattern(5, 6 * BLK), true).map(unit_as(doc)));
     assert!(matches!(r, Ans::Landed(_)), "{r:?}");
-    assert!(fs.device.slot_writes.len() >= 2, "no drop commit");
+    assert!(fs.test_device_mut().slot_writes.len() >= 2, "no drop commit");
 }
 
 // ------------------------------------------------------------------ r14: a drop lands, the retry fails
 
 #[test]
 fn r14_a_landed_drop_then_a_failed_retry_is_notlanded_and_nothing_names_the_drop() {
-    let (fs0, doc) = full(6, 4, true);
-    let base = fs0.device.flatten();
+    let (mut fs0, doc) = full(6, 4, true);
+    let base = fs0.test_device_mut().flatten();
     let new = pattern(5, 6 * BLK);
     let mut fs = mount(&base, 512);
     fs.set_versioning(true);
     let _ = fs.replace_data(doc, &new, true);
-    let slots = fs.device.slot_writes.clone();
+    let slots = fs.test_device_mut().slot_writes.clone();
     let mut hits = 0;
     for k in (slots[0] + 1)..slots[1] {
         let mut fs = mount(&base, 512);
         fs.set_versioning(true);
         let c0 = fs.commit_stats().commits;
-        fs.device.fault = Some((k, Mode::ErrBefore));
+        fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
         let r = ans(fs.replace_data(doc, &new, true).map(unit_as(doc)));
-        let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+        let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
         let is_new = data_of(&mut m, doc) == new;
         assert!(matches!(r, Ans::NotLanded { .. }), "k={k}: {r:?}");
         assert!(!is_new, "k={k}: NotLanded and the medium holds the new file");
@@ -784,14 +783,15 @@ fn r15_a_valid_record_that_is_neither_old_nor_new_is_unknown() {
     let r = fs.replace_data(a, &new_a, false);
     assert!(matches!(r, Replaced::Unknown { .. }), "a third valid record must be Unknown: {r:?}");
     assert_eq!(fs.standing(), Standing::Unknown);
-    assert!(matches!(fs.resolve(), Some(Landing::Unknown(_))));
+    let Replaced::Unknown { doubt, .. } = r else { unreachable!() };
+    assert!(matches!(doubt.resolve(fs.test_device_mut()), Landing::Unknown(_)));
     // Late: a doubt whose medium now carries another valid record of a different shape.
     let (d, medium) = doubt_of_a(&base, a, &new_a);
     let mut m2 = UnaFS::mount(medium).unwrap();
     assert!(matches!(m2.replace_data(b, &pattern(8, 3 * BLK), false), Replaced::Landed(())));
-    let active = unafs::root::read_active(&mut m2.device).unwrap().unwrap().0;
+    let active = unafs::root::read_active(m2.test_device_mut()).unwrap().unwrap().0;
     assert!(active != d.old() && active != d.new_root(), "the medium carries a third record");
-    assert!(matches!(d.resolve(&mut m2.device.medium()), Landing::Unknown(_)));
+    assert!(matches!(d.resolve(&mut m2.test_device_mut().medium()), Landing::Unknown(_)));
 }
 
 // ------------------------------------------------------------------ grow after a read-back landing
@@ -800,24 +800,24 @@ fn r15_a_valid_record_that_is_neither_old_nor_new_is_unknown() {
 fn grow_whose_grow_commit_lands_by_read_back_finishes() {
     clock();
     let mut fs = UnaFS::format(Dev::blank(NV), 0).unwrap();
-    let root = fs.superblock.root_inode;
+    let root = fs.superblock().root_inode;
     fs.create_file(root, "g.txt".into()).unwrap();
-    let mut img = (*fs.device.flatten()).clone();
+    let mut img = (*fs.test_device_mut().flatten()).clone();
     drop(fs);
     let to = NV + 256;
     img.resize((NV as usize + 512) * BLK, 0);
     let base = Arc::new(img);
     let dev = || Dev::over(base.clone(), NV + 512);
     let mut probe = UnaFS::mount(dev()).unwrap();
-    probe.device.writes = 0;
+    probe.test_device_mut().writes = 0;
     probe.grow(to).unwrap();
-    let grow_slot = probe.device.slot_writes[0];
+    let grow_slot = probe.test_device_mut().slot_writes[0];
     // ErrAfter: the GROW root lands and the write answers an error; the read-back settles it Landed and grow re-runs
     // itself from the top (the interrupted-grow path); ErrBefore: N2, NotLanded, grow answers Err with nothing landed.
     for (mode, want_ok) in [(Mode::ErrAfter, true), (Mode::ErrBefore, false)] {
         let mut fs = UnaFS::mount(dev()).unwrap();
-        fs.device.writes = 0;
-        fs.device.fault = Some((grow_slot, mode));
+        fs.test_device_mut().writes = 0;
+        fs.test_device_mut().fault = Some((grow_slot, mode));
         let c0 = fs.commit_stats().commits;
         let r = fs.grow(to);
         let moved = fs.commit_stats().commits - c0;
@@ -826,13 +826,13 @@ fn grow_whose_grow_commit_lands_by_read_back_finishes() {
         if !want_ok {
             assert_eq!(moved, 0, "{mode:?}: nothing of the grow landed");
         }
-        let mut m = UnaFS::mount(fs.device.medium()).unwrap();
-        if m.superblock.block_count != to {
+        let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
+        if m.superblock().block_count != to {
             assert!(r.is_err());
             m.grow(to).unwrap(); // a new mount and grow run it
         }
-        let mut m = UnaFS::mount(m.device.medium()).unwrap();
-        assert_eq!(m.superblock.block_count, to);
+        let mut m = UnaFS::mount(m.test_device_mut().medium()).unwrap();
+        assert_eq!(m.superblock().block_count, to);
         assert!(m.resolve_path("/g.txt").is_ok());
         assert!(m.fsck(false).unwrap().is_clean());
     }

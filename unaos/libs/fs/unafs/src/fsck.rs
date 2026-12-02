@@ -199,7 +199,9 @@ impl<D: BlockDevice> UnaFS<D> {
         // UNAFSCONTRACT2 (SR10246): a repair is a multi-commit op (the name-index rebuild commits on its own, then the
         // refcount rebuild). Every error after its first change unwinds (no partial rebuild stays in RAM for a later
         // commit, and on a non-Settled instance the read view is dropped). `Err` with `commits` moved across the call = the
-        // name-index rebuild landed; a new mount and `fsck(true)` finish the repair.
+        // name-index rebuild landed; a new mount and `fsck(true)` finish the repair. UNAFSCONTRACT3 (SR10250): `Err` with
+        // `commits` unmoved, standing Unknown and a cause that is not `MustRemount` = its first commit is in doubt; any
+        // other `Err` = none landed (the rule on `CommitStats`).
         let repaired = (|| -> Result<(), FileSystemError> {
             // Phase 1: scrub catalog entries pointing at dead inode ids (their
             // rewrite reshapes the catalog's blocks, hence the re-walk below).
