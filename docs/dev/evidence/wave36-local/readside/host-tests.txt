@@ -1,0 +1,62 @@
+READSIDE (SR10244) host suites, --no-fail-fast, each to its end (cargo test -j6 -p <pkg>), in a detached worktree at 615db2712 (code identical to the docs tip except 81139ca21's witness-only fs/users.rs change, which no host crate compiles), CARGO_TARGET_DIR outside the tree. Runners: scratch t1.sh / trunk.sh (the exec-keeper runners kf.t1.sh / kf.trunk.sh with this worktree's paths) and mine.sh (every crate the re-cut touched that has a host target).
+start Wed Dec  2 12:31:56 UTC 2026  05:31:56 up 1 day, 10:56,  1 user,  load average: 3.14, 3.04, 3.04
+615db2712 vfs, wholefile_core, x86-aether.spec: name the safe-save plan, not a path this branch does not carry (SR10244)
+end Wed Dec  2 13:28:11 UTC 2026  06:28:11 up 1 day, 11:52,  1 user,  load average: 10.97, 10.19, 6.62
+
+== the united line's Stria suites (t1.sh)
+timeline_core rc=0 passed 1613 failed 0
+stria nle rc=0 passed 1394 failed 0
+stria-view rc=0 passed 391 failed 0
+stria lib rc=0 passed 308 failed 0
+nle cli rc=0 passed 60 failed 0
+stria nle_export rc=0 passed 41 failed 0
+demux_core rc=0 passed 78 failed 0
+stria media rc=0 passed 54 failed 0
+stria audio rc=0 passed 7 failed 0
+stria doc rc=0 passed 0 failed 0
+av1_core rc=0 passed 50 failed 0
+tc running 1613 testlines 1613 results 9 WHOLE
+nle running 1394 testlines 1394 results 1 WHOLE
+sv running 391 testlines 391 results 1 WHOLE
+lib running 308 testlines 308 results 1 WHOLE
+cli running 60 testlines 60 results 2 WHOLE
+exp running 41 testlines 41 results 1 WHOLE
+demux running 78 testlines 78 results 11 WHOLE
+media running 54 testlines 54 results 1 WHOLE
+audio running 7 testlines 7 results 1 WHOLE
+doc running 0 testlines 0 results 1 WHOLE
+av1 running 50 testlines 50 results 5 WHOLE
+done
+
+== the seat-line packages (trunk.sh)
+layout_core rc=0 passed 445 failed 0 running 445 testlines 445 WHOLE
+css_core rc=0 passed 17 failed 0 running 17 testlines 17 WHOLE
+h264enc_core rc=0 passed 144 failed 0 running 144 testlines 144 WHOLE
+hevc_core rc=0 passed 182 failed 0 running 182 testlines 182 WHOLE
+text_host rc=101 passed 85 failed 1 running 86 testlines 86 WHOLE
+doc_core rc=0 passed 77 failed 0 running 77 testlines 77 WHOLE
+midden_core rc=0 passed 42 failed 0 running 42 testlines 42 WHOLE
+palette_core rc=0 passed 0 failed 0 running 0 testlines 0 WHOLE
+aether rc=101 passed 1390 failed 7 running 1398 testlines 1398 WHOLE
+done
+failing names (aether 7, text_host 1): the 8 known font-environment failures, the same names as exec-keeper's run (keeperfix seat.*.failnames; diff empty):
+  engine_tests::tests::aethersee_text_is_measured_with_the_face_it_is_painted_with
+  engine_tests::tests::color_scheme_light_twins
+  engine_tests::tests::color_scheme_meta_author_root_wins
+  engine_tests::tests::color_scheme_normal_resets_under_dark
+  engine_tests::tests::cssom_minmax_used_shrink_parent_kept
+  engine_tests::tests::submit_caption_paints
+  text_widths_vs_chromium_frozen
+  db::tests::resolution_and_fallback_vs_fontconfig
+
+== the crates this re-cut touched (mine.sh)
+wholefile_core rc=0 passed 31 failed 0 running 31 testlines 31 WHOLE
+vein_ring3 rc=0 passed 21 failed 0 running 21 testlines 21 WHOLE
+vein_core rc=0 passed 57 failed 0 running 57 testlines 57 WHOLE
+trash_core rc=0 passed 10 failed 0 running 10 testlines 10 WHOLE
+matrix rc=0 passed 57 failed 0 running 57 testlines 57 WHOLE
+unafs rc=0 passed 277 failed 0 running 278 testlines 278 WHOLE
+ldso_core rc=0 passed 8 failed 0 running 8 testlines 8 WHOLE
+done
+
+unafs: 278 tests, 277 passed, 0 failed (one test is #[ignore]d in the crate).

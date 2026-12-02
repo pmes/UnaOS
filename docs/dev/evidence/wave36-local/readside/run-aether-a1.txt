@@ -1,0 +1,67 @@
+READSIDE (SR10244) capture aether-a1 — the x86 aether lane on the TIP (code 615db2712)
+command: env: UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 900
+tree: HEAD 615db2712c7d70e4ba27b06a2aa090c5d14d987c; git status --short lines: 0
+load and other QEMU at start, then the end:
+  Wed Dec  2 12:31:56 UTC 2026
+   05:31:56 up 1 day, 10:56,  1 user,  load average: 3.14, 3.04, 3.04
+  qemu at start:
+  Wed Dec  2 12:48:20 UTC 2026
+   05:48:20 up 1 day, 11:12,  1 user,  load average: 3.09, 3.24, 3.21
+arroyo: rc=1
+sidecar (/home/pmes/src/github.com/pmes/exec/scratch/readside/runs/serial-aether-a1.log.run):
+  mode=full
+  wall=900.6
+  cap=900
+  spec=/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/specs/x86-test.spec
+  sha=615db271
+  completion=complete
+  complete_line=6225
+  log_bytes=991592
+  log_sha256=df6b932ffb04f36cc5cc4ecb728d9a821d82d20eb7ff9e10d48a9003f63b6386
+lines in capture: 9358
+awk lines (index() on: :: AETHER: start :: BUSYREAD: busyread permits [vfs] busy PANIC stack overflow), in order:
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+:: BUSYREAD: target=/busyrd.tmp in_task=1 permit=1 preemptoff=0 holds=0 whole=ok retry=ok:n=3 spent=busy:ms=2000 stat=busy leaf=error overwrite=ok heldlock=refused:holds=1 -> PASS ::
+[vfs] busyread permits_free=16 (BUSYACCOUNTS: every permit given back after the span)
+[vfs] busy -> retried n=1 ms=2 ok=1 op=stat path=/system/fonts/DejaVuSansMono-Bold.ttf
+:: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+
+spec replay: python3 unaos/scripts/mbench.py --replay <capture> --spec unaos/scripts/specs/x86-aether.spec -> rc=1
+  ✅ REQUIRE    :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+  ✅ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
+  ✅ REQUIRE    :: AETHER: pdf -> PASS pages=2 page=1/2 dpi=
+  ✅ REQUIRE    :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+  ✅ REQUIRE    :: AETHER: start src=path bytes=\d+ font=dejavu-sans font_kib=\d+ faces=4 ::
+  ✅ REQUIRE    :: AETHER: wheel -> PASS panel=60 page=0 ink=
+  ✅ REQUIRE    :: AETHERAPP: image=/apps/AETHER\.ELF window=elf .* tab=1 url=1 back=1 find=[1-9]\d* -> PASS ::
+  ✅ REQUIRE    :: AETHERPANEL: w1=.* -> PASS ::
+  ✅ REQUIRE    :: AETHERPDF: tail=.* -> PASS ::
+  ✅ REQUIRE    :: BUSYREAD: target=\S+ in_task=1 permit=1 preemptoff=0 holds=\S+ whole=ok retry=ok:n=\d+ spent=busy:ms=\d+ stat=busy leaf=error overwrite=ok heldlock=refused:holds=\S+ -> PASS ::
+  ❌ MBENCH FAIL — 11/11 required witnesses, 101 forbidden hit(s), 9358 lines scanned [full wall 900.6s]
+════════════ MBENCH VERDICT — x86-aether.spec vs runs/serial-aether-a1.log ════════════
+the default-FORBID hits, by verdict name (the lane's standing set; none is a read-side witness):
+      1 :: APPMENU2:
+      1 :: BATTERY:
+      1 :: BEZEL:
+      1 :: BRIGHTKEYS:
+      1 :: BRIGHTSTEP:
+      1 :: DESKTOPCRAFT:
+      1 :: DOCKPINS:
+      1 :: HELPVERB:
+      1 :: I8042:
+      1 :: NOTELEMETRY:
+      1 :: NOTIFY:
+      1 :: OPENERS:
+      1 :: PERFHUD:
+      1 :: POWER-UI:
+      1 :: PREFS-FIXTURE:
+      5 :: PUMPWEDGE:
+      1 :: QUARRYHOVER:
+      1 :: SCROLLVIEW:
+      1 :: SETTINGS-USERS:
+      1 :: SETTINGS:
+      1 :: SOFTY:
+      1 :: TEXTSCALE:
+      1 :: VERDICTS:
+OPENERS, SETTINGS-USERS and PREFS-FIXTURE print the same FAIL lines, field for field, in exec-aetherfont's w1 capture (a2042ab18 plus the witness, before any busy-read code) and f1, and in exec-busykernel's f3 (scratch captures of those jobs): standing, not this arc's.

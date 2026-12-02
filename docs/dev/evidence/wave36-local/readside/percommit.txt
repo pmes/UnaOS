@@ -1,0 +1,138 @@
+READSIDE (SR10244) per-commit compile check (scratch qcheck.sh; NOT the whole ./arroyo check, which ran once on the tip: check.txt).
+Legs: kernel x86_64-unaos.json default; x86 +witness,unafs,selfdiag,irqstorage,ahci,lumen; aarch64-unaos.json default; aarch64 +witness;
+user crates user-aether, user-stria, user-lumen, user-midden, user-una (x86 + aarch64), user-holocron (aarch64), user-diag, user-net (x86), RUSTFLAGS as arroyo's USER_CHECK_MATRIX.
+Run in a detached worktree at each sha, CARGO_TARGET_DIR outside the tree.
+
+== a89d58ff0
+ok kernel x86_64-unaos.json 
+ok kernel x86_64-unaos.json --features witness,unafs,selfdiag,irqstorage,ahci,lumen
+ok kernel aarch64-unaos.json 
+ok kernel aarch64-unaos.json --features witness
+ok user user-aether x86
+ok user user-aether arm
+ok user user-stria x86
+ok user user-stria arm
+ok user user-lumen x86
+ok user user-lumen arm
+ok user user-midden x86
+ok user user-midden arm
+ok user user-una x86
+ok user user-una arm
+ok user user-holocron arm
+ok user user-diag x86
+ok user user-net x86
+qcheck rc=0
+== bebaf7b11
+ok kernel x86_64-unaos.json 
+ok kernel x86_64-unaos.json --features witness,unafs,selfdiag,irqstorage,ahci,lumen
+ok kernel aarch64-unaos.json 
+ok kernel aarch64-unaos.json --features witness
+ok user user-aether x86
+ok user user-aether arm
+ok user user-stria x86
+ok user user-stria arm
+ok user user-lumen x86
+ok user user-lumen arm
+ok user user-midden x86
+ok user user-midden arm
+ok user user-una x86
+ok user user-una arm
+ok user user-holocron arm
+ok user user-diag x86
+ok user user-net x86
+qcheck rc=0
+== bfad309e3
+ok kernel x86_64-unaos.json 
+ok kernel x86_64-unaos.json --features witness,unafs,selfdiag,irqstorage,ahci,lumen
+ok kernel aarch64-unaos.json 
+ok kernel aarch64-unaos.json --features witness
+ok user user-aether x86
+ok user user-aether arm
+ok user user-stria x86
+ok user user-stria arm
+ok user user-lumen x86
+ok user user-lumen arm
+ok user user-midden x86
+ok user user-midden arm
+ok user user-una x86
+ok user user-una arm
+ok user user-holocron arm
+ok user user-diag x86
+ok user user-net x86
+qcheck rc=0
+== 2f5b6a4db
+ok kernel x86_64-unaos.json 
+ok kernel x86_64-unaos.json --features witness,unafs,selfdiag,irqstorage,ahci,lumen
+ok kernel aarch64-unaos.json 
+ok kernel aarch64-unaos.json --features witness
+ok user user-aether x86
+ok user user-aether arm
+ok user user-stria x86
+ok user user-stria arm
+ok user user-lumen x86
+ok user user-lumen arm
+ok user user-midden x86
+ok user user-midden arm
+ok user user-una x86
+ok user user-una arm
+ok user user-holocron arm
+ok user user-diag x86
+ok user user-net x86
+qcheck rc=0
+== 9467f77f6
+ok kernel x86_64-unaos.json 
+ok kernel x86_64-unaos.json --features witness,unafs,selfdiag,irqstorage,ahci,lumen
+ok kernel aarch64-unaos.json 
+ok kernel aarch64-unaos.json --features witness
+ok user user-aether x86
+ok user user-aether arm
+ok user user-stria x86
+ok user user-stria arm
+ok user user-lumen x86
+ok user user-lumen arm
+ok user user-midden x86
+ok user user-midden arm
+ok user user-una x86
+ok user user-una arm
+ok user user-holocron arm
+ok user user-diag x86
+ok user user-net x86
+qcheck rc=0
+== 0ee515dcc
+ok kernel x86_64-unaos.json 
+ok kernel x86_64-unaos.json --features witness,unafs,selfdiag,irqstorage,ahci,lumen
+ok kernel aarch64-unaos.json 
+ok kernel aarch64-unaos.json --features witness
+ok user user-aether x86
+ok user user-aether arm
+ok user user-stria x86
+ok user user-stria arm
+ok user user-lumen x86
+ok user user-lumen arm
+ok user user-midden x86
+ok user user-midden arm
+ok user user-una x86
+ok user user-una arm
+ok user user-holocron arm
+ok user user-diag x86
+ok user user-net x86
+qcheck rc=0
+== 615db2712
+ok kernel x86_64-unaos.json 
+ok kernel x86_64-unaos.json --features witness,unafs,selfdiag,irqstorage,ahci,lumen
+ok kernel aarch64-unaos.json 
+ok kernel aarch64-unaos.json --features witness
+ok user user-aether x86
+ok user user-aether arm
+ok user user-stria x86
+ok user user-stria arm
+ok user user-lumen x86
+ok user user-lumen arm
+ok user user-midden x86
+ok user user-midden arm
+ok user user-una x86
+ok user user-una arm
+ok user user-holocron arm
+ok user user-diag x86
+ok user user-net x86
+qcheck rc=0

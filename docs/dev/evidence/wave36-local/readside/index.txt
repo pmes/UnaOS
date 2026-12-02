@@ -1,0 +1,32 @@
+READSIDE (LEDGER SR10244) — evidence for the re-cut of the busy-read arc's READ side onto exec-keeper d63dae472
+(branch exec-readside). Nothing here is inherited from the source branches' evidence: every run, test and count below
+was made on this branch's commits.
+
+Commits (code; the docs commit follows them and changes no code):
+  L0 a89d58ff0  exec-aetherfont 7bd8844e7, whole
+  L1 bebaf7b11  exec-busykernel ebaf87320 + 97fbea542 + 72efad0b5, read half; + honest put_file / TRUNC; + RootMissing
+  L2 bfad309e3  exec-busyapps 03c87a1f9, whole
+  L3 2f5b6a4db  exec-busyjoin bcbb433d1, read half; + refused-save lines in six apps; + matrix RootMissing (read_file)
+  L4 9467f77f6  exec-busyaccounts 73bedbfee + f3c97bb16 + 3a665d662 (code)
+  L5 0ee515dcc  exec-busyleft 873105ceb + b12de8c3b + fff088d3f (code) + 154f168d6; + matrix RootMissing (stat, get_attr)
+  M  9675f6a0e  merge --no-ff exec-apstack (d46b55717, ed8a68bc1, eafed61c1)
+     615db2712  comments name the SAFE-SAVE plan
+     81139ca21  the ACCTBUSY witness judges the 30 s wall from its first busy answer (witness only)
+Not taken: anything from exec-busyreplace; d0ae5d119, c5d757ba4 (the FILESJOIN witness); the source docs commits.
+
+Files:
+  hunks.md            every hunk of every source commit: class (read / save / shared / docs), taken or left, the layer,
+                      and what changed; then what this re-cut added itself
+  sites.txt           every save site touched, and what a person is told when it fails (saves are still the base's)
+  host-tests.txt      the host suites, --no-fail-fast, each to its end
+  mutations.txt       the source branches' read-side mutations that still apply, each red; and this re-cut's own
+  percommit.txt       each commit's compile check (kernel x86 / aarch64, default and witness legs; the touched user crates)
+  run-inst-b1..b3.txt the installdemo lane on the BASE, run-inst-t1..t3.txt on the TIP; installdemo.txt reads them
+  run-aether-a1.txt   the x86 aether lane on the tip, to its completion marker
+  run-login-l1.txt    the x86 login lane with UNAOS_ACCTBUSY=fat:35000 on 615db2712: every behaviour term held, the
+                      verdict FAILED on its wall term only (the store turned Unreadable at 32.1 s, after the 30 s wall)
+  run-login-l2.txt    the same lane on 81139ca21 (the witness judges the wall from the first busy answer): PASS
+  run-login-n2.txt, run-login-n0.txt   the login lane with no injection, tip and base, fresh card each, compared in
+                      login-compare.txt
+  run-login-m1.txt    busykernel's m1 on this tip (the VFS retry's pause refused): BUSYREAD must go red
+  check.txt           the whole ./arroyo check on the committed docs tip, clean tree (added after it ran)

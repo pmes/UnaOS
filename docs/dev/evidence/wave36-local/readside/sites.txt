@@ -1,0 +1,49 @@
+READSIDE (LEDGER SR10244) — every save site this re-cut touched, and what a person is told when it fails.
+
+A save on this line is still the base's: the kernel's MountTable::put_file is unlink-then-create, x86 path_write_as
+PATH_W_TRUNC is truncate-then-write, every app's whole-file save is a create-or-truncate SYS_PATH_WRITE plus appends.
+So a failure after the first step can leave the file gone or cut. The re-cut does not close that window (the
+SAFE-SAVE plan's steps S2..S7 do); it makes every site it touched say so, never "the old file was kept".
+
+Kernel
+1. fs/vfs.rs MountTable::put_file / put_file_said (L1). An unreadable stat is the error and nothing is written
+   (it was read as absent). An unlink that errs is followed by a stat: still there = nothing changed (cut=false),
+   else cut=true (a FAT unlink marks the entry deleted before it frees the chain). A create or write that fails
+   after the unlink: cut=true. Every cut=true says on the wire
+   `[vfs] put_file path=<p> FAILED after the old file was removed (<err>): the file may be lost or cut`.
+   Every put_file caller gets that line (the trash index, bootwit, panicscreen, prefs' put_file_atomic temp and its
+   no-rename path, the export, selfdiag's SYS_PATH_WRITE TRUNC). The errno each caller already returned is unchanged
+   (busy stays -EAGAIN, a full volume -ENOSPC).
+2. fs/trash.rs Mt::write_file (L1): the Trash index rewrite reports
+   `<err> (the old <path> was already removed: it may be lost or cut)` when put_file_said says cut; trash_core hands
+   that string to the person (restore, empty).
+3. arch/x86_64/syscall.rs path_write_as PATH_W_TRUNC (L1): truncate in place kept (UNAMETAL2: it keeps the owner and
+   grant rows, which put_file's unlink would drop); an unreadable stat is the errno, no longer "absent, create it";
+   a write refused after the truncate says `[pathwrite] path=<p> TRUNC write refused at <n> errno=<e> after the
+   truncate: the file may be cut` and returns the errno.
+4. selfdiag.rs path_fulfil PATH_W_TRUNC (L1): comment only (still put_file; item 1's wire line covers it).
+
+Ring 3 (L3; the busyapps reader of L2 is unchanged)
+5. vein_ring3 files::append with `create`: documented as create-or-truncate first; a refusal after it leaves the file
+   cut. An identical request answered -EAGAIN is asked again on RING3_BUSY_BUDGET (a TRUNC retried rewrites from 0).
+6. user-lumen hist_put_setting (the conversation rewrite): a refused rewrite turns history off for the run and says
+   `history: the saved conversation file may be cut (<code>)` in the window, `:: LUMEN: history rewrite-cut code=<c> ::`.
+7. user-midden hist_load (the outgrown-history trim): `:: MIDDEN: history trim refused (the history file may be
+   cut) ::`; `history` says `(the history file is not being written: <e> <text>; its trim was refused part way and the
+   file may be cut)`.
+8. user-aether: bookmarks `bookmarks not saved (<rc>): the bookmarks file may be cut until the next save` (an unread
+   file is still never written: `bookmarks not saved: the file could not be read (<rc>)`); history.tsv
+   `:: AETHER: history not saved code=<rc> (history.tsv may be cut until the next visit) ::`; a download
+   `download refused (<rc>); <name> may be cut` and the list entry `write refused (<rc>); the file on the Desktop may
+   be cut`. The next save of bookmarks / history rewrites the whole file from memory.
+9. user-una editor save: `save: <word> <e> (the file on disk may be cut; your text is still here)`; the Trash index
+   (PathTrash::write_file): `write <word> <e> (the index may be cut)`.
+10. user-holocron write_all: `:: HOLOCRON: save refused code=<e> at=<off> (the store file may be cut) ::`.
+11. user-diag apply_patch copy-back: a refusal after the original's first write says
+    `:: SELFDIAG: copy-back refused err=-<e> path=<orig> (the original may be cut; the whole patched copy is
+    <orig>~dgn) ::` (the temp is kept, as before); the function's doc no longer claims "nothing written".
+
+Not touched (unchanged saves, listed so nobody reads this as the whole set): users flush (USERS.NEW swap) and
+flush_unafs, sysleaf::publish, prefs save_domain over put_file_atomic (its `.new` stays the whole copy), holocron's
+FAT store publish, install/abimage put, linuxabi O_TRUNC, Diag's per-boot record file (a new file), Midden
+`history -c` (an intended clear), Una's new empty file (tree.rs), Lumen's first conversation write (a new file).
