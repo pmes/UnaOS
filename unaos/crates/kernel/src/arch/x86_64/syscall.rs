@@ -882,11 +882,11 @@ unaos_user_u7x_parent:
     // spin on the parent GO word (window +0x3000; the launcher releases it after the child's first USE)
     lea  rbx, [rip + unaos_user_u7x_blob_start]
     add  rbx, 0x3000                        // rbx = GO VA (the blob runs at the code-page base)
-    mov  r14, 0x8000000                     // bounded poll budget (pure loads + pause; ~seconds of spin)
+    mov  r14, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x8000000 `pause` iterations)
 2:  mov  rax, [rbx]
     test rax, rax
     jnz  3f
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r14
     jnz  2b
     jmp  9f                                 // GO never released -> partial witness (verdict FAILs)
@@ -922,22 +922,22 @@ unaos_user_u7x_child:
     add  rbx, 0x3000                        // rbx = GO VA (USED word = GO + 8)
 
     // spin on the child GO (released only after the launcher's single-writer snapshot)
-    mov  r14, 0x8000000                     // bounded poll budget
+    mov  r14, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x8000000 `pause` iterations)
 11: mov  rax, [rbx]
     test rax, rax
     jnz  12f
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r14
     jnz  11b
     jmp  19f                                // never released -> report the (empty) witness
 
 12: // (0) RECV t1 -> h1 (poll: -EAGAIN means the deposit is not yet visible — it always is by GO time)
-    mov  r14, 0x100000                      // bounded syscall-poll budget
+    mov  r14, 30000 // STOR1MV (SR10247): RECV wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x100000 `pause` iterations)
 13: mov  rax, 14                            // SYS_RECV
     syscall
     test rax, rax
     jns  14f                                // >= 0 -> received
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r14
     jnz  13b
     jmp  19f                                // nothing ever arrived -> partial witness
@@ -956,12 +956,12 @@ unaos_user_u7x_child:
     mov  qword ptr [rbx + 8], 1             // the USED word — the launcher's revoke cue (own RW data page)
 
 15: // (2) RECV t2 — the parent's "revoke done" signal
-    mov  r14, 0x100000
+    mov  r14, 30000 // STOR1MV (SR10247): RECV wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x100000 `pause` iterations)
 16: mov  rax, 14                            // SYS_RECV
     syscall
     test rax, rax
     jns  17f
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r14
     jnz  16b
     jmp  19f
@@ -20095,11 +20095,11 @@ unaos_user_sock4_grantor:
     or   r12, 4                                // bit2: socket cap deposited (transfer id >= 1)
     lea  rbx, [rip + unaos_user_sock4_blob_start]
     add  rbx, 0x3000                           // rbx = GO VA (grantor's own slot +0x3000)
-    mov  r14, 0x8000000                        // bounded GO poll budget (pure loads + pause)
+    mov  r14, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x8000000 `pause` iterations)
 2:  mov  rax, [rbx]
     test rax, rax
     jnz  3f
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r14
     jnz  2b
     jmp  8f                                    // GO never released -> partial witness (verdict FAILs)
@@ -20122,20 +20122,20 @@ unaos_user_sock4_grantee:
     xor  r12d, r12d                            // witness = 0
     lea  rbx, [rip + unaos_user_sock4_blob_start]
     add  rbx, 0x3000                           // rbx = GO VA (USED word = rbx+8), grantee's own slot
-    mov  r15, 0x8000000                        // GO poll budget
+    mov  r15, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x8000000 `pause` iterations)
 11: mov  rax, [rbx]
     test rax, rax
     jnz  12f
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r15
     jnz  11b
     jmp  19f                                   // GO never released -> exit (empty witness)
-12: mov  r15, 0x100000                         // RECV poll budget
+12: mov  r15, 30000 // STOR1MV (SR10247): RECV wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x100000 `pause` iterations)
 13: mov  rax, 14                               // SYS_RECV -> the transferred socket handle
     syscall
     test rax, rax
     jns  14f                                    // >= 0 -> received
-    pause
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
     dec  r15
     jnz  13b
     jmp  19f                                   // nothing ever arrived -> partial witness
@@ -25334,12 +25334,12 @@ unaos_user_busxm_midden:
 
     // park: wait GO >= 1 — released once O OWNS OTHER.BIN, so "a path another row owns" exists before
     // a single leg asks about it (otherwise the -EACCES legs would silently become -ENOENT legs).
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_p1:
     cmp qword ptr [r15 + 0x3800], 1
     jae .Lbxm_go1
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_p1
     jmp .Lbxm_bail
 .Lbxm_go1:
@@ -25581,12 +25581,12 @@ unaos_user_busxm_midden:
     // MEASURED, not reasoned: the first green build printed `cp-copy open_rc=-24`. So the legs that
     // NEED another row's live file run first, O releases, and only then is the copy made and verified.
     mov qword ptr [r15 + 0x3808], 1
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_p2:
     cmp qword ptr [r15 + 0x3800], 2
     jae .Lbxm_go2
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_p2
     jmp .Lbxm_bail
 .Lbxm_go2:
@@ -25658,12 +25658,12 @@ unaos_user_busxm_midden:
     // `U10: OP QUEUE FULL`. So M unlinks ONE file per GO step, the launcher drains between steps, and
     // every unlink's rc is RECORDED, because a cleanup step that silently did nothing must never be
     // able to read as a clean one.
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_p3:
     cmp qword ptr [r15 + 0x3800], 3
     jae .Lbxm_go3
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_p3
     jmp .Lbxm_bail
 .Lbxm_go3:
@@ -25686,12 +25686,12 @@ unaos_user_busxm_midden:
 .Lbxm_sig3:
     mov qword ptr [r15 + 0x28f0], rax      // BUS[14] = the COPY.BIN unlink's rc
     mov qword ptr [r15 + 0x3808], 3
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_p4:
     cmp qword ptr [r15 + 0x3800], 4
     jae .Lbxm_go4
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_p4
     jmp .Lbxm_bail
 .Lbxm_go4:
@@ -25700,12 +25700,12 @@ unaos_user_busxm_midden:
     syscall
     mov qword ptr [r15 + 0x28f8], rax      // BUS[15] = the MIDDEN.BIN unlink's rc
     mov qword ptr [r15 + 0x3808], 4
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_p5:
     cmp qword ptr [r15 + 0x3800], 5
     jae .Lbxm_bail
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_p5
 .Lbxm_bail:
     // Exit carries NO witness — M's witness is the result table, and the seal is what says it is real.
@@ -25739,12 +25739,12 @@ unaos_user_busxm_other:
     // park GO >= 2 — O HOLDS the descriptor across every one of M's legs, because a created file's
     // identity on this arch IS a live descriptor: letting go early would delete the very thing the
     // -EACCES legs are asking about.
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_o_p2:
     cmp qword ptr [r15 + 0x3800], 2
     jae .Lbxm_o_go2
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_o_p2
     jmp .Lbxm_o_exit
 .Lbxm_o_go2:
@@ -25752,12 +25752,12 @@ unaos_user_busxm_other:
     mov rdi, rbx
     syscall
     mov qword ptr [r15 + 0x3808], 2
-    mov rcx, 0x40000000
+    mov r9, 30000 // STOR1MV (SR10247): GO wait budget, >= 30 s of SYS_SLEEP_MS(1) (was 0x40000000 `pause` iterations; the counter left rcx, which `syscall` clobbers)
 .Lbxm_o_p3:
     cmp qword ptr [r15 + 0x3800], 3
     jae .Lbxm_o_exit
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall // STOR1MV: SYS_SLEEP_MS(1) — a cooperative (IF=0) fixture must not spin while it waits for another task
+    dec r9
     jnz .Lbxm_o_p3
 .Lbxm_o_exit:
     mov rax, 2
