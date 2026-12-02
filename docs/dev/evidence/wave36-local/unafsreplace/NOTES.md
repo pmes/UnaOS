@@ -131,3 +131,9 @@ the file restored, `cmp` against the saved original equal)
 
 ## The LEDGER row's gate
 - `unaos/scripts/ledger-check.sh` reads SR10245: with its status set to a bogus word for one run it printed `docs/dev/LEDGER.md:2113: SR10245 status ... does not begin with one of open · fixed-unflown · flown · landed · dropped`; restored, no finding names SR10243 or SR10245 (strict=off on this branch; the gate's other findings are inherited).
+
+## `./arroyo check` (`contract-arroyo-check.txt`)
+- `cd unaos && CARGO_BUILD_JOBS=4 ./arroyo check`, whole, to its end, at 9c33e3632 with a clean tree: rc=1.
+- 98 of 98 kernel cfg legs rc=0; GATE-BRACES balanced; userspace x86_64 (15 crates) and aarch64 (11) OK; host suites green (root workspace 20 crates, kernel workspace net and rast); gates 23 of 25 green.
+- Every red is one the brief names as inherited: GATE-FAMILY (+current +release +sample), GATE-ROOTS (crates/user-linux-rust), gates `status` and `deps`.
+- GATE-HOSTTESTS was green on this run (the inherited download and "Text file busy" reds did not fire).

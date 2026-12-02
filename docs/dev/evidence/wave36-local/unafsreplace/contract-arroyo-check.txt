@@ -1,0 +1,27 @@
+# cd unaos && CARGO_BUILD_JOBS=4 ./arroyo check, whole, at 9c33e3632 (clean tree), UNAFSCONTRACT SR10245
+rc=1 (exit line: rc=1)
+kernel cfg legs rc=0: 98 of 98; legs rc!=0: 0
+  GATE-BRACES: 516 .rs file(s) balance
+✅ kernel cfg coverage OK (98 legs)
+✅ userspace x86_64 OK (15 crates)
+✅ userspace aarch64 OK (11 crates)
+  ✅ host suites, root workspace (20 crates)
+  ✅ host suites, kernel workspace (net, rast)
+## every red, with its own lines
+GATE-FAMILY FAILED — a platform-split symbol family changed.
+
+@@ -1,4 +1,7 @@
++current	2	current pi_current
+ fault_handler	2	aarch64_fault_handler tegra_fault_handler
+ on_block	2	on_block pi_on_block
++release	2	pi_release release
+ render_service	3	orin_render_service render_service x86_render_service
+ run_bsp	2	run_bsp run_bsp_tegra
++sample	2	sample sample_x86
+
+GATE-ROOTS FAILED — binary target(s) that no leg of `./arroyo check` names: crates/user-linux-rust
+gate=status rc=1 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> FAIL
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 24 failing
+GATES: 25 run 23 green -> FAIL  (logs: target/gates/)
+❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+## inherited (the brief names them): GATE-FAMILY, GATE-ROOTS (crates/user-linux-rust), gates status and deps; GATE-HOSTTESTS was green on this run (root workspace 20 crates, kernel workspace net and rast)
