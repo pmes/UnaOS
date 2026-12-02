@@ -37,419 +37,19 @@
 //! Both drivers: autocommit (the op commits itself), and the kernel's split path (`splitwrite::run`'s shape: the op
 //! under autocommit off + `hold_fresh`, `take_again`, `stage`, `write_staged`, `flip`; a failed write phase commits
 //! whole, a Restage commits, a Lost reruns).
+//!
+//! UNAFSCONTRACT (LEDGER SR10245): every run is also judged by THE answer rule (`common/replace_harness.rs` `judge`):
+//! `Landed` => the remount shows the new tree; `NotLanded` => the old; `Unknown` only when a fault hit at or after a
+//! root-slot write, and then `resolve()` (power back) and `Doubt::resolve` on the medium answer the remount's side; a
+//! Poisoned or Unknown instance refuses a change with `MustRemount` and writes nothing. Beyond the write faults, READ
+//! faults: every read of the clean run failing alone, and every write k in ErrBefore / ErrAfter followed by every read
+//! after it (the unwind's reload included) failing. Each case prints its counts per answer (`[contract]` lines).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
-use unafs::fs::{FileSystemError, FlipOutcome};
-use unafs::inode::{AttributeValue, FileKind};
-use unafs::storage::Error as StorageError;
-use unafs::{BLOCK_SIZE, BlockDevice, UnaFS};
-
-const BLK: usize = BLOCK_SIZE as usize;
-/// Over the split write's chunk threshold (`CHUNK_BLOCKS` blocks): one block and 37 bytes past it.
-const BIG: usize = unafs::fs::CHUNK_BLOCKS as usize * BLK + BLK + 37;
-/// 48 MiB: a version of the BIG file fits the 10 % volume bound.
-const VOL: u64 = 12288;
-const DOC: &str = "doc.txt";
-
-// ---------------------------------------------------------------- the fault device
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
-    ErrBefore,
-    ErrAfter,
-    CutBefore,
-    CutAfter,
-    Torn,
-}
-const MODES: [Mode; 5] = [Mode::ErrBefore, Mode::ErrAfter, Mode::CutBefore, Mode::CutAfter, Mode::Torn];
-
-#[derive(Clone)]
-struct Dev {
-    base: Arc<Vec<u8>>,
-    over: HashMap<u64, Vec<u8>>,
-    blocks: u64,
-    writes: u64,
-    fault: Option<(u64, Mode)>,
-    dead: bool,
-    /// Blocks a reader planned on (block, the bytes the old file holds there): checked after every write.
-    watch: Vec<(u64, Vec<u8>)>,
-    watch_bad: u64,
-}
-
-fn io(s: &str) -> StorageError {
-    StorageError::Io(s.into())
-}
-
-impl Dev {
-    fn blank(blocks: u64) -> Dev {
-        Dev::over(Arc::new(vec![0u8; blocks as usize * BLK]), blocks)
-    }
-
-    fn over(base: Arc<Vec<u8>>, blocks: u64) -> Dev {
-        Dev { base, over: HashMap::new(), blocks, writes: 0, fault: None, dead: false, watch: Vec::new(), watch_bad: 0 }
-    }
-
-    /// What is on the medium now, as a healthy device (the remount after the cut).
-    fn medium(&self) -> Dev {
-        Dev { over: self.over.clone(), ..Dev::over(self.base.clone(), self.blocks) }
-    }
-
-    /// The medium as one image (a new base).
-    fn flatten(&self) -> Arc<Vec<u8>> {
-        let mut img = (*self.base).clone();
-        for (b, bytes) in &self.over {
-            img[*b as usize * BLK..(*b as usize + 1) * BLK].copy_from_slice(bytes);
-        }
-        Arc::new(img)
-    }
-
-    fn peek(&self, id: u64) -> &[u8] {
-        match self.over.get(&id) {
-            Some(b) => b,
-            None => &self.base[id as usize * BLK..(id as usize + 1) * BLK],
-        }
-    }
-
-    fn check_watch(&mut self) {
-        let bad = self.watch.iter().filter(|(b, want)| &self.peek(*b)[..want.len()] != &want[..]).count() as u64;
-        self.watch_bad += bad;
-    }
-
-    /// One write: count it, apply the fault, land `land(block)` when the mode lets it.
-    fn write_with(&mut self, id: u64, land: impl FnOnce(&mut Vec<u8>, bool)) -> Result<(), StorageError> {
-        if self.dead {
-            return Err(io("device stopped"));
-        }
-        if id >= self.blocks {
-            return Err(StorageError::OutOfBounds(id));
-        }
-        let k = self.writes;
-        self.writes += 1;
-        let mode = match self.fault {
-            Some((at, m)) if at == k => Some(m),
-            _ => None,
-        };
-        let lands = !matches!(mode, Some(Mode::ErrBefore) | Some(Mode::CutBefore));
-        if lands {
-            let mut block = self.peek(id).to_vec();
-            land(&mut block, mode == Some(Mode::Torn));
-            self.over.insert(id, block);
-            self.check_watch();
-        }
-        match mode {
-            None => Ok(()),
-            Some(Mode::ErrBefore) | Some(Mode::ErrAfter) => Err(io("write fault")),
-            Some(_) => {
-                self.dead = true;
-                Err(io("power cut"))
-            }
-        }
-    }
-}
-
-impl BlockDevice for Dev {
-    fn read_block(&mut self, id: u64, buf: &mut [u8]) -> Result<(), StorageError> {
-        if self.dead {
-            return Err(io("device stopped"));
-        }
-        if id >= self.blocks || buf.len() != BLK {
-            return Err(StorageError::OutOfBounds(id));
-        }
-        buf.copy_from_slice(self.peek(id));
-        Ok(())
-    }
-
-    fn write_block(&mut self, id: u64, buf: &[u8]) -> Result<(), StorageError> {
-        if buf.len() != BLK {
-            return Err(StorageError::BadBlockSize(buf.len(), BLOCK_SIZE));
-        }
-        self.write_with(id, |block, torn| {
-            block.copy_from_slice(buf);
-            if torn {
-                // A torn block: its first sector new, the rest garbage.
-                block[512..].fill(0xE7);
-            }
-        })
-    }
-
-    fn block_count(&self) -> u64 {
-        self.blocks
-    }
-
-    fn flush(&mut self) -> Result<(), StorageError> {
-        if self.dead { Err(io("device stopped")) } else { Ok(()) }
-    }
-
-    fn write_sector_in_block(&mut self, id: u64, sector: usize, buf: &[u8]) -> Result<(), StorageError> {
-        if buf.len() != 512 || sector >= BLK / 512 {
-            return Err(StorageError::BadBlockSize(buf.len(), 512));
-        }
-        self.write_with(id, |block, torn| {
-            let s = &mut block[sector * 512..(sector + 1) * 512];
-            if torn { s.fill(0xE7) } else { s.copy_from_slice(buf) }
-        })
-    }
-}
-
-// ---------------------------------------------------------------- the volume
-
-fn clock() {
-    unafs::clock::set_clock_hook(|| 1_790_000_000);
-}
-
-fn pattern(tag: u8, len: usize) -> Vec<u8> {
-    (0..len).map(|i| tag.wrapping_mul(37) ^ (i as u8).wrapping_mul(7) ^ (i / BLK) as u8).collect()
-}
-
-fn s(v: &str) -> AttributeValue {
-    AttributeValue::String(v.into())
-}
-
-fn old_attrs() -> BTreeMap<String, AttributeValue> {
-    BTreeMap::from([("owner".into(), s("alice")), ("grants:dave".into(), s("rw")), ("note".into(), AttributeValue::Int(7))])
-}
-
-fn new_attrs() -> BTreeMap<String, AttributeValue> {
-    BTreeMap::from([("owner".into(), s("erin")), ("grants:frank".into(), s("r"))])
-}
-
-/// A file as a reader sees it: bytes, every attribute, every version with its bytes.
-#[derive(Debug, Clone, PartialEq)]
-struct FileView {
-    data: Vec<u8>,
-    attrs: BTreeMap<String, AttributeValue>,
-    versions: Vec<(u64, u64, Vec<u8>)>,
-}
-
-fn view(fs: &mut UnaFS<Dev>, id: u64) -> FileView {
-    let inode = fs.read_inode(id).expect("inode");
-    let data = fs.read_data(id, 0, inode.size).expect("data");
-    let mut attrs = BTreeMap::new();
-    let keys: BTreeSet<String> = inode.attributes.keys().chain(inode.large_attributes.keys()).cloned().collect();
-    for k in keys {
-        attrs.insert(k.clone(), fs.get_attribute(id, &k).expect("attr").expect("present"));
-    }
-    let mut versions = Vec::new();
-    for v in fs.versions(id).expect("versions") {
-        versions.push((v.seq, v.size, fs.read_version(id, v.n, 0, v.size).expect("version bytes")));
-    }
-    FileView { data, attrs, versions }
-}
-
-const OTHERS: [&str; 3] = ["/other.txt", "/dir/inner.bin", "/ver.txt"];
-
-struct Scene {
-    base: Arc<Vec<u8>>,
-    root: u64,
-    /// The file `doc.txt` before the op (`None`: the name is absent).
-    old: Option<(u64, FileView)>,
-    others: Vec<FileView>,
-    gen0: u64,
-    free0: u64,
-}
-
-/// A volume with three other files (one with attributes, one in a directory, one with a version) and `doc.txt`
-/// holding `old` (its rows `old_attrs`, one earlier version) — or no `doc.txt`.
-fn scene(old: Option<&[u8]>) -> Scene {
-    clock();
-    let mut fs = UnaFS::format(Dev::blank(VOL), 0).expect("format");
-    fs.set_versioning(true);
-    let root = fs.superblock.root_inode;
-    let o = fs.create_file(root, "other.txt".into()).unwrap();
-    fs.write_data(o, 0, &pattern(1, 2 * BLK + 5)).unwrap();
-    fs.set_attribute(o, "owner".into(), s("bob")).unwrap();
-    fs.set_attribute(o, "grants:carol".into(), s("r")).unwrap();
-    let d = fs.mkdir(root, "dir".into()).unwrap();
-    let i = fs.create_file(d, "inner.bin".into()).unwrap();
-    fs.write_data(i, 0, &pattern(2, BLK + 3)).unwrap();
-    let v = fs.create_file(root, "ver.txt".into()).unwrap();
-    fs.write_data(v, 0, &pattern(3, 2 * BLK)).unwrap();
-    fs.write_data(v, 0, &pattern(4, 2 * BLK)).unwrap(); // one version
-    if let Some(bytes) = old {
-        let id = fs.create_file(root, DOC.into()).unwrap();
-        for (k, val) in old_attrs() {
-            fs.set_attribute(id, k, val).unwrap();
-        }
-        fs.write_data(id, 0, &pattern(9, BLK)).unwrap();
-        fs.truncate_data(id, 0).unwrap(); // one version: the 1-block first contents
-        fs.write_data(id, 0, bytes).unwrap(); // an append to an empty file: no version
-    }
-    let gen0 = fs.root_generation();
-    let free0 = fs.free_blocks();
-    let others = OTHERS.iter().map(|p| {
-        let id = fs.resolve_path(p).unwrap();
-        view(&mut fs, id)
-    }).collect();
-    let old = old.map(|_| {
-        let id = fs.resolve_path(DOC).unwrap();
-        (id, view(&mut fs, id))
-    });
-    let base = fs.device.flatten();
-    Scene { base, root, old, others, gen0, free0 }
-}
-
-// ---------------------------------------------------------------- the ops and the drivers
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Verb {
-    Data { keep: bool },
-    Fresh,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Path {
-    Auto,
-    Split,
-}
-
-/// The kernel's `splitwrite::run` in miniature (the shape `tests/commit_split.rs` `drive` takes, with its error arms).
-fn split_drive<R>(fs: &mut UnaFS<Dev>, mut op: impl FnMut(&mut UnaFS<Dev>) -> Result<R, FileSystemError>) -> Result<R, FileSystemError> {
-    let (mut again, mut lost) = (None, 0);
-    for _ in 0..32 {
-        fs.set_autocommit(false);
-        fs.hold_fresh(true);
-        if let Some(a) = again.take() {
-            fs.resume_again(a);
-        }
-        let r = op(fs);
-        let next = fs.take_again();
-        fs.hold_fresh(false);
-        fs.set_autocommit(true);
-        if !fs.has_staged() {
-            return if next.is_some() { Err(FileSystemError::CorruptVolume("short op")) } else { r };
-        }
-        let st = match fs.stage() {
-            Ok(Some(st)) => st,
-            Ok(None) => match next {
-                Some(a) => {
-                    again = Some(a);
-                    continue;
-                }
-                None => return r,
-            },
-            Err(e) => return Err(e),
-        };
-        let wrote = st.write_staged(&mut fs.device).is_ok();
-        let out = if !wrote {
-            if fs.holds_staged(&st) { Some(fs.commit()) } else { None }
-        } else {
-            match fs.flip(&st) {
-                Ok(FlipOutcome::Landed) => Some(Ok(())),
-                Ok(FlipOutcome::Restage) => Some(fs.commit()),
-                Ok(FlipOutcome::Lost) => None,
-                Err(e) => Some(Err(e)),
-            }
-        };
-        match out {
-            Some(Ok(())) => match next {
-                Some(a) => again = Some(a),
-                None => return r,
-            },
-            Some(Err(e)) => return Err(e),
-            None => {
-                lost += 1;
-                if lost >= 3 {
-                    return Err(FileSystemError::CorruptVolume("lost"));
-                }
-            }
-        }
-    }
-    Err(FileSystemError::CorruptVolume("unbounded"))
-}
-
-fn apply(fs: &mut UnaFS<Dev>, sc: &Scene, verb: Verb, path: Path, new: &[u8]) -> Result<u64, FileSystemError> {
-    let root = sc.root;
-    let target = sc.old.as_ref().map(|(id, _)| *id).unwrap_or(0);
-    let attrs = new_attrs();
-    let op = |fs: &mut UnaFS<Dev>| match verb {
-        Verb::Data { keep } => fs.replace_data(target, new, keep).map(|_| target),
-        Verb::Fresh => fs.replace_fresh(root, DOC, &attrs, new),
-    };
-    match path {
-        Path::Auto => op(fs),
-        Path::Split => split_drive(fs, op),
-    }
-}
-
-struct Run {
-    result: Result<u64, FileSystemError>,
-    gen_before: u64,
-    gen_after: u64,
-    alive: bool,
-    writes: u64,
-    watch_bad: u64,
-    medium: Dev,
-}
-
-fn run(sc: &Scene, verb: Verb, path: Path, new: &[u8], fault: Option<(u64, Mode)>) -> Run {
-    let mut dev = Dev::over(sc.base.clone(), VOL);
-    if let Some((_, v)) = &sc.old {
-        // The reader's plan: the old file's blocks and the bytes they hold.
-        let mut fs = UnaFS::mount(dev.clone()).expect("mount");
-        let id = sc.old.as_ref().unwrap().0;
-        let inode = fs.read_inode(id).unwrap();
-        for e in &inode.chunks {
-            for i in 0..e.length.div_ceil(BLOCK_SIZE) {
-                let at = (e.logical_offset as usize) + i as usize * BLK;
-                let end = (at + BLK).min(v.data.len());
-                dev.watch.push((e.physical_block + i, v.data[at..end].to_vec()));
-            }
-        }
-    }
-    dev.fault = fault;
-    let mut fs = UnaFS::mount(dev).expect("mount");
-    fs.set_versioning(true);
-    let gen_before = fs.root_generation();
-    let result = apply(&mut fs, sc, verb, path, new);
-    let r = Run {
-        result,
-        gen_before,
-        gen_after: fs.root_generation(),
-        alive: !fs.device.dead,
-        writes: fs.device.writes,
-        watch_bad: fs.device.watch_bad,
-        medium: fs.device.medium(),
-    };
-    drop(fs);
-    r
-}
+#[path = "common/replace_harness.rs"]
+mod harness;
+use harness::*;
 
 // ---------------------------------------------------------------- the check
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Old,
-    New,
-}
-
-#[derive(Default, Debug)]
-struct Tally {
-    runs: u64,
-    old: u64,
-    new: u64,
-    /// `Err` from a dead device with the new tree on the medium (the caller's "unsure").
-    unsure_new: u64,
-    unsure_old: u64,
-    /// `Err` from a live device whose instance reloaded the new root (generation moved).
-    err_landed: u64,
-}
-
-/// Every allocated inode id must be named (fsck counts an unnamed allocated inode as live, so it cannot see this leak).
-fn unnamed_inodes(m: &mut UnaFS<Dev>) -> Vec<u64> {
-    let (rec, _) = unafs::root::read_active(&mut m.device).unwrap().unwrap();
-    let mut named = BTreeSet::from([1u64, 2, 3, 4]);
-    let mut stack = vec![m.superblock.root_inode];
-    while let Some(d) = stack.pop() {
-        for e in m.ls(d).unwrap() {
-            named.insert(e.inode_id);
-            if e.kind == FileKind::Directory {
-                stack.push(e.inode_id);
-            }
-        }
-    }
-    (1..rec.next_inode).filter(|id| m.inode_block(*id).is_some() && !named.contains(id)).collect()
-}
 
 struct Reference {
     generation: u64,
@@ -479,21 +79,11 @@ fn check(sc: &Scene, verb: Verb, new: &[u8], refr: &Reference, r: &Run, t: &mut 
         panic!("{what}: generation {g} is neither the old {} nor the new {}; doc.txt holds {held}", sc.gen0, refr.generation)
     };
 
-    // The verb's answer against the medium.
-    match (&r.result, r.alive, r.gen_after > r.gen_before) {
-        (Ok(id), _, _) => {
-            assert_eq!(side, Side::New, "{what}: Ok but the medium holds the old tree");
-            if verb == Verb::Fresh {
-                assert_eq!(*id, refr.new_id, "{what}: returned id");
-            }
-        }
-        (Err(_), _, true) => {
-            assert_eq!(side, Side::New, "{what}: the instance reloaded a new root the medium does not hold");
-            t.err_landed += 1;
-        }
-        (Err(e), true, false) => assert_eq!(side, Side::Old, "{what}: Err({e:?}) on a live device but the new tree landed"),
-        (Err(_), false, false) => {
-            if side == Side::New { t.unsure_new += 1 } else { t.unsure_old += 1 }
+    // The verb's answer against the medium (SR10245).
+    if let Some(id) = judge(r, side, t, what) {
+        match verb {
+            Verb::Fresh => assert_eq!(id, refr.new_id, "{what}: returned id"),
+            Verb::Data { .. } => assert_eq!(Some(id), sc.old.as_ref().map(|(i, _)| *i), "{what}: returned id"),
         }
     }
 
@@ -556,39 +146,64 @@ fn check(sc: &Scene, verb: Verb, new: &[u8], refr: &Reference, r: &Run, t: &mut 
     let rr = rep.fsck(true).unwrap();
     assert_eq!(rr.reclaimed_blocks, 0, "{what}: repair reclaimed blocks");
     assert_eq!(rep.free_blocks(), want_free, "{what}: repair moved the free count");
-
-    t.runs += 1;
-    if side == Side::Old { t.old += 1 } else { t.new += 1 }
 }
 
-/// The whole enumeration of one case: N from the clean run, then every k in 0..=N in every mode.
+/// The whole enumeration of one case: N from the clean run, then every write k in 0..=N in every mode; every read j of
+/// the clean run failing; every write k in ErrBefore / ErrAfter followed by every later read failing.
 fn enumerate(name: &str, old: Option<&[u8]>, new: &[u8], verb: Verb, path: Path) -> Tally {
     let sc = scene(old);
     let clean = run(&sc, verb, path, new, None);
-    let new_id = clean.result.as_ref().copied().unwrap_or_else(|e| panic!("{name}: clean run: {e:?}"));
-    let n = clean.writes;
+    let new_id = match clean.ans {
+        Ans::Landed(id) => id,
+        ref a => panic!("{name}: clean run answered {a:?}"),
+    };
+    let (n, nr) = (clean.writes, clean.reads);
     let refr = {
         let m = UnaFS::mount(clean.medium.clone()).unwrap();
         Reference { generation: m.root_generation(), free: m.free_blocks(), new_id }
     };
-    let one_commit = clean.gen_after == sc.gen0 + 1; // asserted after the enumeration, so a second commit shows what a cut between them leaves
-    let mut t = Tally::default();
-    check(&sc, verb, new, &refr, &clean, &mut t, &format!("{name} clean"));
-    t = Tally::default();
+    let one_commit = refr.generation == sc.gen0 + 1; // asserted after the enumeration, so a second commit shows what a cut between them leaves
+    check(&sc, verb, new, &refr, &clean, &mut Tally::default(), &format!("{name} clean"));
+    let (mut tw, mut tr, mut tc) = (Tally::default(), Tally::default(), Tally::default());
+    let mut spans: Vec<(u64, Mode, u64, u64)> = Vec::new();
     for k in 0..=n {
         for mode in MODES {
             let r = run(&sc, verb, path, new, Some((k, mode)));
-            check(&sc, verb, new, &refr, &r, &mut t, &format!("{name} {path:?} k={k}/{n} {mode:?}"));
+            if matches!(mode, Mode::ErrBefore | Mode::ErrAfter) {
+                if let Some(a) = r.reads_at_fault {
+                    spans.push((k, mode, a, r.reads));
+                }
+            }
+            check(&sc, verb, new, &refr, &r, &mut tw, &format!("{name} {path:?} write k={k}/{n} {mode:?}"));
         }
     }
-    eprintln!(
-        "[replace] case={name} verb={verb:?} path={path:?} N={n} runs={} old={} new={} err_landed={} unsure_new={} unsure_old={}",
-        t.runs, t.old, t.new, t.err_landed, t.unsure_new, t.unsure_old
-    );
+    for j in 0..nr {
+        let r = run_with(&sc, verb, path, new, |d| d.read_fault = Some(j));
+        check(&sc, verb, new, &refr, &r, &mut tr, &format!("{name} {path:?} read j={j}/{nr}"));
+    }
+    let mut want_tc = 0;
+    for &(k, mode, a, end) in &spans {
+        for j in a..end {
+            want_tc += 1;
+            let r = run_with(&sc, verb, path, new, |d| {
+                d.fault = Some((k, mode));
+                d.read_fault = Some(j);
+            });
+            check(&sc, verb, new, &refr, &r, &mut tc, &format!("{name} {path:?} write k={k} {mode:?} then read j={j}"));
+        }
+    }
+    eprintln!("[contract] case={name} path={path:?} kind=write N={n} {}", tw.line());
+    eprintln!("[contract] case={name} path={path:?} kind=read R={nr} {}", tr.line());
+    eprintln!("[contract] case={name} path={path:?} kind=write+read {}", tc.line());
     assert!(one_commit, "{name}: one commit");
-    assert_eq!(t.runs, (n + 1) * MODES.len() as u64);
-    assert!(t.old > 0 && t.new > 0, "{name}: both sides reached");
-    t
+    assert_eq!(tw.runs, (n + 1) * MODES.len() as u64);
+    assert_eq!(tr.runs, nr);
+    assert_eq!(tc.runs, want_tc);
+    assert!(tw.old > 0 && tw.new > 0, "{name}: both sides reached");
+    let mut all = tw;
+    all.add(&tr);
+    all.add(&tc);
+    all
 }
 
 fn sizes() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
@@ -705,10 +320,8 @@ fn each_replace_is_one_commit_and_writes_nothing_under_the_split_op() {
             let w0 = fs.device.writes;
             let target = sc.old.as_ref().map(|(id, _)| *id).unwrap_or(0);
             match verb {
-                Verb::Data { keep } => fs.replace_data(target, new, keep).unwrap(),
-                Verb::Fresh => {
-                    fs.replace_fresh(sc.root, DOC, &new_attrs(), new).unwrap();
-                }
+                Verb::Data { keep } => assert!(matches!(fs.replace_data(target, new, keep), Replaced::Staged(()))),
+                Verb::Fresh => assert!(matches!(fs.replace_fresh(sc.root, DOC, &new_attrs(), new), Replaced::Staged(_))),
             }
             assert!(fs.take_again().is_none(), "{verb:?}: a replace never asks for another run");
             assert_eq!(fs.device.writes, w0, "{verb:?}: the split op wrote to the medium");
@@ -748,7 +361,7 @@ fn a_reader_planned_on_the_old_root_reads_old_until_the_generation_moves() {
                 })
                 .collect();
             fs.device.watch = plan.clone();
-            apply(&mut fs, &sc, verb, path, &big).unwrap();
+            assert!(matches!(apply(&mut fs, &sc, verb, path, &big), Ans::Landed(_)));
             assert_eq!(fs.device.watch_bad, 0, "{verb:?} {path:?}: the old blocks changed under the first replace");
             // The reader reads its plan now: still the old bytes (released, not reused before the flip).
             let read: Vec<u8> = plan.iter().flat_map(|(b, want)| fs.device.peek(*b)[..want.len()].to_vec()).collect();
@@ -762,17 +375,13 @@ fn a_reader_planned_on_the_old_root_reads_old_until_the_generation_moves() {
             let g1 = fs.root_generation();
             fs.device.watch_bad = 0;
             let sc2 = Scene { old: Some((now, view(&mut fs, now))), ..scene_like(&sc) };
-            apply(&mut fs, &sc2, verb, path, &sv).unwrap();
+            assert!(matches!(apply(&mut fs, &sc2, verb, path, &sv), Ans::Landed(_)));
             if fs.device.watch_bad > 0 {
                 assert!(fs.root_generation() > g1 && g1 > plan_gen);
             }
             eprintln!("[replace] reader verb={verb:?} path={path:?} stale_plan_blocks_reused_by_second={}", fs.device.watch_bad);
         }
     }
-}
-
-fn scene_like(sc: &Scene) -> Scene {
-    Scene { base: sc.base.clone(), root: sc.root, old: None, others: sc.others.clone(), gen0: sc.gen0, free0: sc.free0 }
 }
 
 #[test]
@@ -783,12 +392,14 @@ fn refusals_change_nothing() {
     let mut fs = UnaFS::mount(Dev::over(sc.base.clone(), VOL)).unwrap();
     fs.set_versioning(true);
     let dir = fs.resolve_path("/dir").unwrap();
-    assert!(matches!(fs.replace_data(dir, &b1, true), Err(FileSystemError::IsADirectory)));
-    assert!(matches!(fs.replace_data(fs.superblock.catalog_inode, &b1, true), Err(FileSystemError::NotFound)));
-    assert!(matches!(fs.replace_data(4, &b1, true), Err(FileSystemError::NotFound)), "the reclaim queue is a system object");
-    assert!(matches!(fs.replace_data(999_999, &b1, true), Err(FileSystemError::NotFound)));
-    assert!(matches!(fs.replace_fresh(id, "x", &new_attrs(), &b1), Err(FileSystemError::NotADirectory)));
-    assert!(matches!(fs.replace_fresh(sc.root, "dir", &new_attrs(), &b1), Err(FileSystemError::IsADirectory)));
+    // A refusal is NotLanded with `unwound = false`: nothing staged, nothing discarded.
+    assert!(matches!(fs.replace_data(dir, &b1, true), Replaced::NotLanded { cause: FileSystemError::IsADirectory, unwound: false }));
+    let cat = fs.superblock.catalog_inode;
+    assert!(matches!(fs.replace_data(cat, &b1, true), Replaced::NotLanded { cause: FileSystemError::NotFound, unwound: false }));
+    assert!(matches!(fs.replace_data(4, &b1, true), Replaced::NotLanded { cause: FileSystemError::NotFound, unwound: false }), "the reclaim queue is a system object");
+    assert!(matches!(fs.replace_data(999_999, &b1, true), Replaced::NotLanded { cause: FileSystemError::NotFound, unwound: false }));
+    assert!(matches!(fs.replace_fresh(id, "x", &new_attrs(), &b1), Replaced::NotLanded { cause: FileSystemError::NotADirectory, unwound: false }));
+    assert!(matches!(fs.replace_fresh(sc.root, "dir", &new_attrs(), &b1), Replaced::NotLanded { cause: FileSystemError::IsADirectory, unwound: false }));
     assert_eq!(fs.root_generation(), sc.gen0);
     assert_eq!(fs.device.writes, 0, "a refusal writes nothing");
     assert!(view(&mut fs, id) == v);
@@ -796,34 +407,6 @@ fn refusals_change_nothing() {
 }
 
 // ---------------------------------------------------------------- a full volume
-
-/// `doc.txt` of `doc_blocks` blocks, then a filler until at most `left` usable blocks remain.
-fn full(doc_blocks: usize, left: u64, versioned_doc: bool) -> (UnaFS<Dev>, u64) {
-    clock();
-    let mut fs = UnaFS::format(Dev::blank(512), 0).expect("format");
-    let root = fs.superblock.root_inode;
-    let doc = fs.create_file(root, DOC.into()).unwrap();
-    fs.set_attribute(doc, "owner".into(), s("alice")).unwrap();
-    if versioned_doc {
-        fs.set_versioning(true);
-        fs.write_data(doc, 0, &pattern(1, doc_blocks * BLK)).unwrap();
-        fs.write_data(doc, 0, &pattern(2, doc_blocks * BLK)).unwrap(); // one version of doc_blocks blocks
-        fs.set_versioning(false);
-    } else {
-        fs.write_data(doc, 0, &pattern(2, doc_blocks * BLK)).unwrap();
-    }
-    let fill = fs.create_file(root, "fill.bin".into()).unwrap();
-    let mut at = 0u64;
-    while fs.free_blocks() > left {
-        fs.write_data(fill, at, &pattern(9, BLK)).unwrap();
-        at += BLOCK_SIZE;
-    }
-    (fs, doc)
-}
-
-fn medium_of(fs: &UnaFS<Dev>) -> Dev {
-    fs.device.medium()
-}
 
 #[test]
 fn a_full_volume_refuses_honestly_and_keeps_the_old_file() {
@@ -836,10 +419,10 @@ fn a_full_volume_refuses_honestly_and_keeps_the_old_file() {
         let medium0 = medium_of(&fs).flatten();
         let sc = Scene { base: medium0.clone(), root: fs.superblock.root_inode, old: Some((doc, view(&mut fs, doc))), others: Vec::new(), gen0: g0, free0 };
         let r = apply(&mut fs, &sc, Verb::Data { keep: true }, path, &new);
-        assert!(matches!(r, Err(FileSystemError::NoSpace)), "{path:?}: {r:?}");
+        assert!(matches!(&r, Ans::NotLanded { cause, .. } if cause == "NoSpace"), "{path:?}: {r:?}");
         assert_eq!(fs.no_space_kind(), Some(unafs::refmap::NoSpaceKind::Reserve));
         let r = apply(&mut fs, &sc, Verb::Fresh, path, &new);
-        assert!(matches!(r, Err(FileSystemError::NoSpace)), "{path:?} fresh: {r:?}");
+        assert!(matches!(&r, Ans::NotLanded { cause, .. } if cause == "NoSpace"), "{path:?} fresh: {r:?}");
         assert_eq!((fs.root_generation(), fs.free_blocks()), (g0, free0), "{path:?}: nothing committed");
         if path == Path::Split {
             assert!(*medium_of(&fs).flatten() == *medium0, "split: the refused op wrote nothing to the medium");
@@ -849,7 +432,7 @@ fn a_full_volume_refuses_honestly_and_keeps_the_old_file() {
         assert!(m.fsck(false).unwrap().is_clean());
         // And a replace that fits lands.
         let fits = pattern(6, 8 * BLK);
-        apply(&mut fs, &sc, Verb::Data { keep: false }, path, &fits).unwrap();
+        assert_eq!(apply(&mut fs, &sc, Verb::Data { keep: false }, path, &fits), Ans::Landed(doc));
         let mut m = UnaFS::mount(medium_of(&fs)).unwrap();
         assert!(m.read_data(doc, 0, (8 * BLK) as u64).unwrap() == fits);
         assert_eq!(m.read_inode(doc).unwrap().size, (8 * BLK) as u64);
@@ -868,7 +451,7 @@ fn a_full_versioned_volume_spends_old_versions_then_replaces() {
         let g0 = fs.root_generation();
         let sc = Scene { base: medium_of(&fs).flatten(), root: fs.superblock.root_inode, old: Some((doc, view(&mut fs, doc))), others: Vec::new(), gen0: g0, free0: fs.free_blocks() };
         let new = pattern(7, 20 * BLK);
-        apply(&mut fs, &sc, Verb::Data { keep: false }, path, &new).unwrap();
+        assert_eq!(apply(&mut fs, &sc, Verb::Data { keep: false }, path, &new), Ans::Landed(doc));
         assert_eq!(fs.root_generation(), g0 + 2, "{path:?}: the drop, then the replace");
         let mut m = UnaFS::mount(medium_of(&fs)).unwrap();
         assert!(m.read_data(doc, 0, (20 * BLK) as u64).unwrap() == new);
@@ -880,8 +463,8 @@ fn a_full_versioned_volume_spends_old_versions_then_replaces() {
         let (mut fs, doc) = full(30, 12, true);
         fs.set_versioning(true);
         let g0 = fs.root_generation();
-        let r = fs.replace_data(doc, &pattern(8, 60 * BLK), true);
-        assert!(matches!(r, Err(FileSystemError::NoSpace)), "{r:?}");
+        let r = ans(fs.replace_data(doc, &pattern(8, 60 * BLK), true).map(unit_as(doc)));
+        assert!(matches!(&r, Ans::NotLanded { cause, .. } if cause == "NoSpace"), "{r:?}");
         assert_eq!(fs.root_generation(), g0, "no drop when the drops cannot make the room");
         assert_eq!(fs.versions(doc).unwrap().len(), 1);
     }
@@ -900,9 +483,103 @@ fn images_for_an_older_build() {
     for (name, verb) in [("replace_data.img", Verb::Data { keep: true }), ("replace_fresh.img", Verb::Fresh)] {
         let sc = scene(Some(&sv));
         let r = run(&sc, verb, Path::Split, &big, None);
-        r.result.unwrap();
+        assert!(matches!(r.ans, Ans::Landed(_)));
         std::fs::write(format!("{dir}/{name}"), &*r.medium.flatten()).unwrap();
     }
     std::fs::write(format!("{dir}/expected_doc.bin"), &big).unwrap();
     std::fs::write(format!("{dir}/expected_version.bin"), &sv).unwrap();
+}
+
+// ---------------------------------------------------------------- the standing, the bound, the migration (SR10245)
+
+#[test]
+fn a_poisoned_unwind_refuses_every_change_until_remount() {
+    // A failed op whose unwind cannot reload (every read fails for a while): NotLanded (no slot write was issued), the
+    // instance Poisoned, every change refused with MustRemount and nothing written — and it stays so after reads work
+    // again (today's poison was cleared by the next unwind that read). A new mount is Settled.
+    let (_, sv, _) = sizes();
+    let sc = scene(Some(&sv));
+    let (id, v) = sc.old.clone().unwrap();
+    let mut fs = UnaFS::mount(Dev::over(sc.base.clone(), VOL)).unwrap();
+    fs.set_versioning(true);
+    let w0 = fs.device.writes;
+    fs.device.fault = Some((w0, Mode::ErrBefore));
+    fs.device.arm_read_fail = 1_000;
+    let a = fs.replace_data(id, &pattern(5, 2 * BLK), true);
+    assert!(matches!(a, Replaced::NotLanded { unwound: true, .. }), "{a:?}");
+    assert_eq!(fs.standing(), Standing::Poisoned);
+    assert_eq!(fs.doubt(), None);
+    assert_eq!(fs.resolve(), None, "no root-slot write in doubt");
+    fs.device.revive();
+    let w1 = fs.device.writes;
+    assert!(matches!(fs.create_file(sc.root, "x".into()), Err(FileSystemError::MustRemount)));
+    assert!(matches!(fs.write_data(id, 0, b"x"), Err(FileSystemError::MustRemount)));
+    assert!(matches!(fs.unlink(sc.root, DOC), Err(FileSystemError::MustRemount)));
+    assert!(matches!(fs.commit(), Err(FileSystemError::MustRemount)));
+    assert!(matches!(fs.stage(), Err(FileSystemError::MustRemount)));
+    assert!(matches!(fs.fsck(true), Err(FileSystemError::MustRemount)));
+    assert!(matches!(fs.replace_fresh(sc.root, DOC, &new_attrs(), b"x"), Replaced::NotLanded { cause: FileSystemError::MustRemount, unwound: false }));
+    assert_eq!(fs.standing(), Standing::Poisoned, "nothing on this instance moves it back");
+    assert_eq!(fs.device.writes, w1, "a refused instance writes nothing");
+    let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+    assert_eq!(m.standing(), Standing::Settled);
+    assert!(view(&mut m, id) == v);
+    m.create_file(sc.root, "x".into()).unwrap();
+}
+
+#[test]
+fn a_kept_version_larger_than_the_bound_is_dropped_at_once_and_drops_older_ones_first() {
+    // The 10 % bound of a 4096-block volume is 409 blocks: a replace that keeps a 450-block old file drops the older
+    // version of ANOTHER file first (lowest seq anywhere), then its own new version too.
+    clock();
+    let mut fs = UnaFS::format(Dev::blank(4096), 0).unwrap();
+    fs.set_versioning(true);
+    let root = fs.superblock.root_inode;
+    let other = fs.create_file(root, "other.txt".into()).unwrap();
+    fs.write_data(other, 0, &pattern(1, 2 * BLK)).unwrap();
+    fs.write_data(other, 0, &pattern(2, 2 * BLK)).unwrap();
+    assert_eq!(fs.versions(other).unwrap().len(), 1);
+    let doc = fs.create_file(root, DOC.into()).unwrap();
+    fs.write_data(doc, 0, &pattern(3, 450 * BLK)).unwrap();
+    let a = fs.replace_data(doc, &pattern(4, BLK), true);
+    assert!(matches!(a, Replaced::Landed(())), "{a:?}");
+    assert_eq!(fs.versions(doc).unwrap().len(), 0, "the kept version, larger than the bound, was dropped at once");
+    assert_eq!(fs.versions(other).unwrap().len(), 0, "another file's older version went first");
+    assert!(fs.fsck(false).unwrap().is_clean());
+}
+
+#[test]
+fn a_v6_volume_whose_first_commit_is_a_replace_answers_landed_when_the_second_migration_commit_fails() {
+    // On a v6 volume the first commit migrates the maps: commit 1 (MIGRATE root) carries everything staged — the
+    // replace — then block 0, then commit 2. A failure at commit 2's slot write must not turn the answer into NotLanded:
+    // the replace is on the medium (`last_commit` is monotone within one commit call).
+    clock();
+    let mut fs = UnaFS::format_with_version(Dev::blank(4096), 0, unafs::superblock::VERSION_INDEXED).unwrap();
+    let root = fs.superblock.root_inode;
+    let doc = fs.create_file(root, DOC.into()).unwrap();
+    fs.write_data(doc, 0, &pattern(1, 2 * BLK)).unwrap();
+    let base = fs.device.flatten();
+    drop(fs);
+    let new = pattern(2, 3 * BLK);
+    let go = |fault: Option<(u64, Mode)>| {
+        let mut fs = UnaFS::mount(Dev::over(base.clone(), 4096)).unwrap();
+        fs.device.writes = 0;
+        fs.device.fault = fault;
+        let a = ans(fs.replace_data(doc, &new, false).map(unit_as(doc)));
+        let slots = fs.device.slot_writes.clone();
+        let st = fs.standing();
+        let mut m = UnaFS::mount(fs.device.medium()).unwrap();
+        (a, slots, st, data_of(&mut m, doc) == new)
+    };
+    let (a, slots, _, landed) = go(None);
+    assert!(matches!(a, Ans::Landed(_)) && landed);
+    assert_eq!(slots.len(), 2, "the migration's two commits");
+    for mode in MODES {
+        let (a, _, st, landed) = go(Some((slots[1], mode)));
+        assert!(landed, "{mode:?}: commit 1 carried the replace");
+        assert!(matches!(a, Ans::Landed(_)), "{mode:?}: the answer is {a:?}, the replace is on the medium");
+        if matches!(mode, Mode::CutBefore | Mode::CutAfter | Mode::Torn) {
+            assert_ne!(st, Standing::Settled, "{mode:?}: commit 2 in doubt or unreloadable: the instance refuses");
+        }
+    }
 }

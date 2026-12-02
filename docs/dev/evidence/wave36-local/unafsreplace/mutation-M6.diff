@@ -1,0 +1,10 @@
+--- /home/pmes/src/github.com/pmes/exec/scratch/unafscontract/mut/fs.rs.orig	2026-12-02 04:35:35.794069872 -0700
++++ /home/pmes/src/github.com/pmes/exec/unafsreplace/unaos/libs/fs/unafs/src/fs.rs	2026-12-02 04:39:31.320345963 -0700
+@@ -1593,6 +1593,7 @@
+         // UNAFSCONTRACT (SR10245): from here the medium may hold either root — armed until the flush returns Ok; an error
+         // leaves it armed for `txn_unwind` (every error path out of here reaches it), which reads the slots back.
+         self.armed = Some(Doubt { old: self.root, new: new_root });
++        self.note_landing(Landing::Landed); // MUTATION M6
+         // 5. The atomic point: ONE 512 B write to the INACTIVE slot.
+         crate::root::write_slot(&mut self.device, slot, &new_root)?;
+         // Same contract as the pre-flip barrier above: decorative where every

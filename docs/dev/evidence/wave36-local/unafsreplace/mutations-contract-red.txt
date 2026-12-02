@@ -1,0 +1,96 @@
+# UNAFSCONTRACT (SR10245) mutations: each applied to src/fs.rs, both contract test binaries run whole (cargo test -p unafs --test replace_logic --test replace_review --no-fail-fast), fs.rs restored and cmp-equal to the saved original.
+# M5 report NotLanded when the root read failed (Doubt::resolve's unreadable arm answers NotLanded)
+# M6 report Landed before the slot write is issued (note_landing(Landed) right after arming)
+# M7 leave the instance writable after a poisoned unwind (write_gate ignores standing)
+# M8 skip restoring the ROCOMPAT word in txn_unwind
+M5 rc=101
+M5 restored
+M6 rc=101
+M6 restored
+M7 rc=101
+M7 restored
+M8 rc=101
+M8 restored
+== M5
+test replace_data_small_split ... FAILED
+test replace_data_small_autocommit ... FAILED
+test replace_fresh_small_autocommit ... FAILED
+test replace_fresh_small_split ... FAILED
+test replace_fresh_big_autocommit ... FAILED
+test replace_data_big_autocommit ... FAILED
+test replace_data_big_split ... FAILED
+test replace_fresh_big_split ... FAILED
+test result: FAILED. 9 passed; 8 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.45s
+test review_generation_not_enough ... FAILED
+test review_snapshot_identical_zero ... FAILED
+test review_two_faults ... FAILED
+test review_back_to_back ... FAILED
+test review_space_threshold ... FAILED
+test review_large_attributes ... FAILED
+test review_many_versions ... FAILED
+test review_imap_leaf_edge ... FAILED
+test review_extent_wall ... FAILED
+test review_big_directory ... FAILED
+test review_spill_boundary_split ... FAILED
+test result: FAILED. 6 passed; 11 failed; 0 ignored; 0 measured; 0 filtered out; finished in 150.06s
+assertion `left == right` failed: data empty->1blk Split write k=6/7 CutAfter: NotLanded(Storage(Io("power cut"))) but the medium holds the new tree
+assertion `left == right` failed: data empty->1blk Auto write k=6/7 CutAfter: NotLanded(Storage(Io("power cut"))) but the medium holds the new tree
+assertion `left == right` failed: fresh absent->empty Auto write k=15/16 CutAfter: NotLanded(Storage(Io("power cut"))) but the medium holds the new tree
+== M6
+test replace_data_small_autocommit ... FAILED
+test replace_data_small_split ... FAILED
+test replace_fresh_small_split ... FAILED
+test replace_fresh_small_autocommit ... FAILED
+test replace_fresh_big_autocommit ... FAILED
+test replace_data_big_autocommit ... FAILED
+test replace_data_big_split ... FAILED
+test replace_fresh_big_split ... FAILED
+test result: FAILED. 9 passed; 8 failed; 0 ignored; 0 measured; 0 filtered out; finished in 44.56s
+test review_generation_not_enough ... FAILED
+test review_two_faults ... FAILED
+test review_snapshot_identical_zero ... FAILED
+test review_back_to_back ... FAILED
+test review_space_threshold ... FAILED
+test review_large_attributes ... FAILED
+test review_many_versions ... FAILED
+test review_imap_leaf_edge ... FAILED
+test review_extent_wall ... FAILED
+test review_big_directory ... FAILED
+test review_spill_boundary_split ... FAILED
+test result: FAILED. 6 passed; 11 failed; 0 ignored; 0 measured; 0 filtered out; finished in 154.08s
+assertion `left == right` failed: data empty->1blk Auto write k=6/7 ErrBefore: Landed but the medium holds the old tree
+assertion `left == right` failed: data empty->1blk Split write k=6/7 ErrBefore: Landed but the medium holds the old tree
+assertion `left == right` failed: fresh absent->empty Split write k=11/12 ErrBefore: Landed but the medium holds the old tree
+== M7
+test replace_fresh_small_autocommit ... FAILED
+test replace_data_small_autocommit ... FAILED
+test replace_fresh_big_autocommit ... FAILED
+test replace_data_small_split ... FAILED
+test replace_fresh_small_split ... FAILED
+test a_poisoned_unwind_refuses_every_change_until_remount ... FAILED
+test replace_data_big_split ... FAILED
+test replace_data_big_autocommit ... FAILED
+test replace_fresh_big_split ... FAILED
+test result: FAILED. 8 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+test review_large_attributes ... FAILED
+test review_generation_not_enough ... FAILED
+test review_two_faults ... FAILED
+test review_snapshot_identical_zero ... FAILED
+test review_back_to_back ... FAILED
+test review_many_versions ... FAILED
+test review_spill_boundary_split ... FAILED
+test review_imap_leaf_edge ... FAILED
+test review_extent_wall ... FAILED
+test review_space_threshold ... FAILED
+test review_big_directory ... FAILED
+test result: FAILED. 6 passed; 11 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+assertion `left == right` failed: fresh absent->empty Auto write k=0/16 CutBefore: a Poisoned instance did not refuse with MustRemount
+assertion `left == right` failed: data empty->1blk Auto write k=0/7 CutBefore: a Poisoned instance did not refuse with MustRemount
+assertion `left == right` failed: fresh absent->big Auto write k=0/1044 CutBefore: a Poisoned instance did not refuse with MustRemount
+== M8
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 148.01s
+test review_rocompat_leak_after_unwind ... FAILED
+test review_rocompat_leak_write_data_baseline ... FAILED
+test result: FAILED. 15 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 161.97s
+assertion `left == right` failed: k=2 ErrBefore: the unwind left the VERSIONS bit in RAM
+assertion `left == right` failed

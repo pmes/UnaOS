@@ -143,6 +143,11 @@ pub enum FileSystemError {
     /// read (not read-only: nothing of the volume is interpreted) (unafs-records.md §R12).
     #[error("The volume cannot be opened here: it uses features this build does not know (incompat {0:#x})")]
     Incompatible(u64),
+    /// UNAFSCONTRACT (SR10245): this mount refuses every change until it is remounted — a failed transaction's unwind
+    /// could not reload the committed root ([`Standing::Poisoned`]), or a root-slot write is in doubt and the root
+    /// slots could not be read back ([`Standing::Unknown`]). [`UnaFS::standing`] says which.
+    #[error("This mount refuses changes until it is remounted (its last failed commit could not be settled against the medium)")]
+    MustRemount,
 }
 
 /// A directory entry pointing to an inode (by stable LOGICAL id).
@@ -387,6 +392,16 @@ pub struct UnaFS<D: BlockDevice> {
     /// UNAFSWRITE3 (B872): the chunk cursor the driver handed back ([`resume_again`](Self::resume_again)); taken by the
     /// op's first `write_data`, so it never outlives the rerun it was handed to.
     chunk: Option<ChunkAt>,
+    /// UNAFSCONTRACT (SR10245): what this instance knows of the medium; leaves `Settled` only by a failed unwind and never
+    /// comes back on this instance ([`write_gate`](Self::write_gate) refuses every change meanwhile).
+    standing: Standing,
+    /// UNAFSCONTRACT (SR10245): the commit in doubt while `standing` is `Unknown`.
+    doubt: Option<Doubt>,
+    /// UNAFSCONTRACT (SR10245): armed by `commit_flip` just before its root-slot write, cleared after its flush; an error
+    /// leaves it for `txn_unwind`, which reads the root slots back.
+    armed: Option<Doubt>,
+    /// UNAFSCONTRACT (SR10245): the fate of the last `commit` / `stage` / `flip` call ([`last_commit`](Self::last_commit)).
+    last: Landing,
 }
 
 /// UNAFSWRITE2 (rmbp-ledger B844): THE read of a write_fresh-class block (inode, extents, data) — the held copy
@@ -562,6 +577,116 @@ pub enum FlipOutcome {
     Lost,
 }
 
+/// UNAFSCONTRACT (SR10245): the two roots of a commit whose root-slot write was issued and answered an error — the root
+/// this instance had committed (`old`) and the record the failed write carried (`new`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Doubt {
+    old: RootRecord,
+    new: RootRecord,
+}
+
+impl Doubt {
+    /// The committed root before the commit in doubt.
+    pub fn old(&self) -> RootRecord {
+        self.old
+    }
+
+    /// The root record the commit in doubt wrote.
+    pub fn new_root(&self) -> RootRecord {
+        self.new
+    }
+
+    /// Re-read the root slots through `device` (`root::read_active`, the rule a mount uses): the active record equal to
+    /// the new one = [`Landing::Landed`]; equal to the old one = [`Landing::NotLanded`]; no valid slot, another record or
+    /// a read error = [`Landing::Unknown`]. Reads one block, writes nothing.
+    ///
+    /// LIMIT: exact only while no OTHER commit has landed on the volume since the doubt — a different commit can write a
+    /// record equal in every field. The doubting instance cannot commit (it answers `MustRemount`); a new mount of the
+    /// volume must resolve before its first commit.
+    pub fn resolve<B: BlockDevice>(&self, device: &mut B) -> Landing {
+        match crate::root::read_active(device) {
+            Ok(Some((rec, _))) if rec == self.new => Landing::Landed,
+            Ok(Some((rec, _))) if rec == self.old => Landing::NotLanded,
+            _ => Landing::Unknown(*self),
+        }
+    }
+}
+
+/// UNAFSCONTRACT (SR10245): where a commit attempt left the medium ([`UnaFS::last_commit`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landing {
+    /// The commit's root is the active root on the medium: its root-slot write and flush returned Ok, or the root slots
+    /// read back after a failed slot write hold exactly its record.
+    Landed,
+    /// The commit's root is not on the medium: no root-slot write was issued, or the root slots read back after a failed
+    /// one hold the root before it.
+    NotLanded,
+    /// The root-slot write was issued and failed, and the root slots could not be read back (or hold neither record):
+    /// the medium may hold either root. [`Doubt::resolve`] answers once the medium reads.
+    Unknown(Doubt),
+}
+
+/// UNAFSCONTRACT (SR10245): what this instance knows of the medium ([`UnaFS::standing`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// The RAM is the committed root on the medium plus this instance's open transaction.
+    Settled,
+    /// A failed transaction's unwind could not reload the committed root: the RAM is not the medium. Every change
+    /// answers [`FileSystemError::MustRemount`] until a new mount.
+    Poisoned,
+    /// A root-slot write is in doubt ([`UnaFS::doubt`]) and the root slots could not be read back. Every change answers
+    /// [`FileSystemError::MustRemount`] until a new mount; [`UnaFS::resolve`] re-reads the root slots.
+    Unknown,
+}
+
+/// UNAFSCONTRACT (SR10245): the answer of [`UnaFS::replace_data`] and [`UnaFS::replace_fresh`]. Not a `Result`: the
+/// caller matches it, and a value is reachable only through `Landed` or `Staged`.
+#[must_use = "a replace answers Landed, Staged, RunAgain, NotLanded or Unknown: each needs its own handling"]
+#[derive(Debug)]
+pub enum Replaced<T> {
+    /// The new contents are the committed tree on the medium (the verb ran its own commit: autocommit on).
+    Landed(T),
+    /// The replace is in this instance's OPEN transaction and nothing of it is on the medium: autocommit was off, so the
+    /// commit is the caller's (its own `commit`, or the split driver's `stage` / `write_staged` / `flip`). A failure of
+    /// anything later in that transaction, before its commit lands, discards the replace with the rest.
+    Staged(T),
+    /// Split op only (hold on, autocommit off, nothing staged before): the volume was full and the OLDEST version on the
+    /// volume was dropped instead — that drop is what is staged, nothing of the replace. Land the drop (stage, write,
+    /// flip), [`resume_again`](UnaFS::resume_again) with [`take_again`](UnaFS::take_again)'s answer, and run the replace
+    /// again.
+    RunAgain,
+    /// The replace is not on the medium: its commit issued no root-slot write, or the root slots read back after a failed
+    /// one hold the root before it. `unwound` = this instance's open transaction was discarded back to the committed
+    /// root — EVERYTHING staged before the call (a caller's open transaction included) is gone; `false` = the call staged
+    /// nothing and left what was staged before it. Version-drop commits `nospace_room` landed before the failure stay
+    /// landed (they change versions, never the file). Check [`UnaFS::standing`]: the instance may refuse changes now.
+    NotLanded { cause: FileSystemError, unwound: bool },
+    /// The replace's root-slot write was issued and failed and the root slots could not be read back: the medium holds the
+    /// old tree or the new one. The instance answers [`FileSystemError::MustRemount`] to every change;
+    /// [`Doubt::resolve`] (or [`UnaFS::resolve`]) answers which, before any other commit lands on the volume.
+    Unknown { cause: FileSystemError, doubt: Doubt },
+}
+
+impl<T> Replaced<T> {
+    /// The same answer with its value mapped.
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Replaced<U> {
+        match self {
+            Replaced::Landed(v) => Replaced::Landed(f(v)),
+            Replaced::Staged(v) => Replaced::Staged(f(v)),
+            Replaced::RunAgain => Replaced::RunAgain,
+            Replaced::NotLanded { cause, unwound } => Replaced::NotLanded { cause, unwound },
+            Replaced::Unknown { cause, doubt } => Replaced::Unknown { cause, doubt },
+        }
+    }
+}
+
+/// UNAFSCONTRACT (SR10245): what a replace's op closure records for [`UnaFS::replace_txn`] — the value once the replace
+/// body returned, and the fate of its OWN commit (`None`: autocommit off, the commit is the caller's).
+struct Own<T> {
+    made: Option<T>,
+    commit: Option<Landing>,
+}
+
 impl<D: BlockDevice> UnaFS<D> {
     // =====================================================================
     // Lifecycle
@@ -661,6 +786,10 @@ impl<D: BlockDevice> UnaFS<D> {
             fresh_nodes: 0,
             again: None,
             chunk: None,
+            standing: Standing::Settled, // UNAFSCONTRACT (SR10245)
+            doubt: None,
+            armed: None,
+            last: Landing::Landed,
         };
 
         // The reserved system objects, in id order (1..=4).
@@ -791,6 +920,10 @@ impl<D: BlockDevice> UnaFS<D> {
             fresh_nodes: 0,
             again: None,
             chunk: None,
+            standing: Standing::Settled, // UNAFSCONTRACT (SR10245)
+            doubt: None,
+            armed: None,
+            last: Landing::Landed,
         };
 
         // Persistent reclaim queue: v1 drains eagerly on mount (crash-safe —
@@ -1030,10 +1163,53 @@ impl<D: BlockDevice> UnaFS<D> {
     }
 
     /// VERSIONSCOMPAT (SR154): the ONE write check — `ReadOnly(<the unknown bits>)` on a read-only mount.
+    /// UNAFSCONTRACT (SR10245): and `MustRemount` on an instance that is not [`Standing::Settled`] — checked first, so a
+    /// Poisoned or Unknown instance never issues another root-slot write (every caller of `commit_flip` is behind it).
     pub(crate) fn write_gate(&self) -> Result<(), FileSystemError> {
+        if self.standing != Standing::Settled {
+            return Err(FileSystemError::MustRemount);
+        }
         match self.rocompat & !crate::root::ROOT_ROCOMPAT_KNOWN {
             0 => Ok(()),
             unknown => Err(FileSystemError::ReadOnly(unknown)),
+        }
+    }
+
+    /// UNAFSCONTRACT (SR10245): what this instance knows of the medium. `Settled` = changes allowed. `Poisoned` (an unwind
+    /// could not reload the committed root) and `Unknown` (a root-slot write in doubt, the root slots unreadable) answer
+    /// [`FileSystemError::MustRemount`] to every change until a NEW mount; nothing on this instance moves it back. Reads
+    /// on a non-Settled instance answer from its RAM, which may be the transaction in doubt: remount before trusting one.
+    pub fn standing(&self) -> Standing {
+        self.standing
+    }
+
+    /// UNAFSCONTRACT (SR10245): the commit whose root-slot write is in doubt (`Some` exactly while `standing()` is
+    /// `Unknown`).
+    pub fn doubt(&self) -> Option<Doubt> {
+        self.doubt
+    }
+
+    /// UNAFSCONTRACT (SR10245): re-read the root slots for the commit in doubt ([`Doubt::resolve`] through this
+    /// instance's device). `None` = no root-slot write is in doubt. It answers; it does not unlock the instance.
+    pub fn resolve(&mut self) -> Option<Landing> {
+        let d = self.doubt?;
+        Some(d.resolve(&mut self.device))
+    }
+
+    /// UNAFSCONTRACT (SR10245): the fate of the last [`commit`](Self::commit), [`stage`](Self::stage) or
+    /// [`flip`](Self::flip) call on this instance — read it after one of them answered an error. `NotLanded` for a call
+    /// that issued no root-slot write (refused, failed before it, a `Restage` / `Lost` flip); `Landed` when its root is
+    /// on the medium (its write and flush returned Ok, or the read-back holds its record — the call may still answer
+    /// `Err`, and the instance has reloaded that root); `Unknown` when it cannot be told (`standing()` is then `Unknown`).
+    /// Within one call it never goes down from `Landed` (the v6 -> v7 migration's first commit carries everything staged).
+    pub fn last_commit(&self) -> Landing {
+        self.last
+    }
+
+    /// UNAFSCONTRACT (SR10245): the ONE setter of `last` past the entry resets — monotone within one commit call.
+    fn note_landing(&mut self, fate: Landing) {
+        if self.last != Landing::Landed {
+            self.last = fate;
         }
     }
 
@@ -1130,6 +1306,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// transaction's single atomic point. On a v6 volume the first commit
     /// also migrates both maps to the paged v7 shape (UNAFSMAP).
     pub fn commit(&mut self) -> Result<(), FileSystemError> {
+        self.last = Landing::NotLanded; // UNAFSCONTRACT (SR10245): this call's fate, until its slot write says otherwise
         // VERSIONSCOMPAT (SR154): a read-only mount never flips the root; what was staged is discarded.
         if let Err(e) = self.write_gate() {
             self.txn_unwind();
@@ -1413,12 +1590,17 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Steps 5-6 of a commit, after the barrier: the flip and the bookkeeping that makes the new tree the
     /// committed one. Clears a staged commit's in-flight mark (UNAFSWRITE): whatever was staged has landed.
     fn commit_flip(&mut self, new_root: RootRecord, slot: RootSlot) -> Result<(), FileSystemError> {
+        // UNAFSCONTRACT (SR10245): from here the medium may hold either root — armed until the flush returns Ok; an error
+        // leaves it armed for `txn_unwind` (every error path out of here reaches it), which reads the slots back.
+        self.armed = Some(Doubt { old: self.root, new: new_root });
         // 5. The atomic point: ONE 512 B write to the INACTIVE slot.
         crate::root::write_slot(&mut self.device, slot, &new_root)?;
         // Same contract as the pre-flip barrier above: decorative where every
         // write is already synchronous-to-medium; MANDATORY-real on any
         // future cached/queued device.
         self.device.flush()?;
+        self.armed = None;
+        self.note_landing(Landing::Landed);
 
         // 6. The new tree is the committed tree.
         self.fresh_held.clear(); // UNAFSWRITE2 (B844): the held blocks are on the medium and now reachable
@@ -1440,6 +1622,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// [`flip`](Self::flip)s. A pending v6 -> v7 migration commits whole here (`None`: nothing to write or flip).
     /// A failure unwinds to the committed root, as a failed commit does.
     pub fn stage(&mut self) -> Result<Option<StagedCommit>, FileSystemError> {
+        self.last = Landing::NotLanded; // UNAFSCONTRACT (SR10245): a stage writes no root (the migration's commit may)
         if let Err(e) = self.write_gate() {
             self.txn_unwind();
             return Err(e);
@@ -1478,6 +1661,8 @@ impl<D: BlockDevice> UnaFS<D> {
     /// when the RAM moved after the stage; else ONE root-sector write and the bookkeeping of a landed commit.
     /// A failed flip unwinds to the committed root.
     pub fn flip(&mut self, s: &StagedCommit) -> Result<FlipOutcome, FileSystemError> {
+        self.last = Landing::NotLanded; // UNAFSCONTRACT (SR10245)
+        self.write_gate()?; // UNAFSCONTRACT (SR10245): a Poisoned / Unknown instance writes no root slot
         if s.instance != self.instance || s.unwinds != self.unwinds {
             return Ok(FlipOutcome::Lost);
         }
@@ -2179,9 +2364,10 @@ impl<D: BlockDevice> UnaFS<D> {
     ) -> Result<(), FileSystemError> {
         let own = self.autocommit || (self.fresh_hold && !self.has_staged()); // UNAFSWRITE2 (B861)
         self.again = None; // UNAFSWRITE3 (B872)
-        let mut r = op(self);
+        let r0 = op(self);
+        let mut r = self.no_space_or_fault(r0);
         let mut tries = 0;
-        while matches!(r, Err(FileSystemError::NoSpace)) && self.versioning && own && tries < crate::RING_MAX {
+        while matches!(r, Err(FileSystemError::NoSpace)) && self.versioning && own && tries < crate::RING_MAX && self.standing == Standing::Settled {
             self.txn_unwind();
             let room = self.version_ledger().map(|l| l.kept()).unwrap_or(0);
             if room == 0 || self.free_blocks().saturating_add(room) < need {
@@ -2202,9 +2388,23 @@ impl<D: BlockDevice> UnaFS<D> {
                 break;
             }
             tries += 1;
-            r = op(self);
+            let r1 = op(self);
+            r = self.no_space_or_fault(r1);
         }
         r
+    }
+
+    /// UNAFSCONTRACT (SR10245, D6): a `NoSpace` that a refcount-map leaf READ FAULT produced (`RefMap::allocate` answers
+    /// `None` when a leaf cannot be read, the fault recorded) is an I/O error, never "the volume is full" — so
+    /// `nospace_room` never drops a version (other files' data) for a failed read. Found by the read-fault enumeration
+    /// (`tests/replace_logic.rs`): one failed read inside a replace dropped the oldest version on the volume and landed.
+    fn no_space_or_fault(&self, r: Result<(), FileSystemError>) -> Result<(), FileSystemError> {
+        match r {
+            Err(FileSystemError::NoSpace) if self.refmap.faulted() => {
+                Err(FileSystemError::Storage(StorageError::Io("refcount map leaf unreadable".into())))
+            }
+            r => r,
+        }
     }
 
     /// Set an inode's logical size to exactly `new_size`, IN PLACE: the inode
@@ -2292,32 +2492,83 @@ impl<D: BlockDevice> UnaFS<D> {
     ///
     /// `keep_version`: the replaced contents become ONE version of the file (decided here, whatever
     /// [`set_versioning`](Self::set_versioning) says; an empty file keeps none; the ring of 8 and the 10 % volume bound
-    /// apply as to any version; it sets the ROCOMPAT `VERSIONS` bit like every kept version). `false`: no new version
-    /// (the file's existing versions stay).
+    /// apply as to any version; it sets the ROCOMPAT `VERSIONS` bit like every kept version, and a failed replace's
+    /// unwind takes the bit back). `false`: no new version (the file's existing versions stay). The 10 % bound drops the
+    /// OLDEST versions anywhere on the volume first, so a kept version can drop OTHER files' oldest versions; a kept
+    /// version larger than the bound by itself is dropped at once (after every older version on the volume).
     ///
     /// Room: until the commit the old contents still hold their blocks (K8a), so the new contents need free DATA blocks
-    /// of their own (refused at the metadata reserve). A full volume answers `NoSpace` with the committed tree unchanged;
-    /// with versioning on it first drops the oldest versions anywhere when they can make the room, as
-    /// [`write_data`](Self::write_data) does (each drop its own commit; in a split op the drop is returned staged with
-    /// [`take_again`](Self::take_again) set and the replace runs again).
+    /// of their own (refused at the metadata reserve). A full volume answers `NotLanded { cause: NoSpace, .. }` with the
+    /// committed tree unchanged; with versioning on it first drops the oldest versions anywhere (other files' too) when
+    /// they can make the room, as [`write_data`](Self::write_data) does: under autocommit each drop is its own commit,
+    /// landed before the replace and kept whatever the replace answers; in a split op the drop is staged and the verb
+    /// answers [`Replaced::RunAgain`].
     ///
-    /// The result: `Ok` = landed. `Err` = not landed, EXCEPT an error at or after the root-slot write: then this
-    /// instance reloaded what the medium holds and [`root_generation`](Self::root_generation) moved when the new root is
-    /// there; when the device stopped, the instance cannot tell.
+    /// The answer ([`Replaced`], SR10245):
+    /// * `Landed(())` — autocommit on: the new contents are the committed tree on the medium (the commit's root-slot write
+    ///   and flush returned Ok, or after a failed slot write the root slots read back the new root and the instance
+    ///   reloaded it).
+    /// * `Staged(())` — autocommit off: the replace is in this instance's open transaction (the caller's, or the split
+    ///   driver's); NOTHING is on the medium until that transaction's commit lands, and its [`last_commit`](Self::last_commit)
+    ///   tells. Never read as landed.
+    /// * `RunAgain` — split op on a full versioned volume: a version drop is staged instead, nothing of the replace.
+    /// * `NotLanded { cause, unwound }` — the replace is not on the medium (no root-slot write issued for it, or the slots
+    ///   read back the old root). `unwound = true`: the instance's open transaction was discarded to the committed root —
+    ///   inside a caller's open transaction (autocommit off) that is the CALLER'S WHOLE transaction, everything it staged
+    ///   before this call; `false`: a refusal that staged nothing. Then check [`standing`](Self::standing).
+    /// * `Unknown { cause, doubt }` — the replace's root-slot write was issued and failed and the slots could not be read
+    ///   back: either tree may be on the medium. The instance refuses every change (`MustRemount`) until remounted;
+    ///   [`Doubt::resolve`] answers which, before any other commit lands on the volume.
     ///
     /// Never chunked (it does not go through `write_data`'s chunking entry): a `truncate_data` + `write_data` pair on an
-    /// EMPTY file would chunk a split write over 4 MiB, because the truncate stages nothing. Refusals: `NotFound` (no
-    /// such inode, or not a file), `IsADirectory`.
-    pub fn replace_data(&mut self, inode_id: u64, data: &[u8], keep_version: bool) -> Result<(), FileSystemError> {
-        self.txn_guard(|fs| fs.replace_data_staged(inode_id, data, keep_version))
+    /// EMPTY file would chunk a split write over 4 MiB, because the truncate stages nothing. Refusals (`NotLanded`,
+    /// `unwound = false`): `NotFound` (no such inode, or not a file), `IsADirectory`, `MustRemount`, `ReadOnly`.
+    pub fn replace_data(&mut self, inode_id: u64, data: &[u8], keep_version: bool) -> Replaced<()> {
+        self.replace_txn(|fs, own| fs.replace_data_staged(inode_id, data, keep_version, own))
     }
 
-    fn replace_data_staged(&mut self, inode_id: u64, data: &[u8], keep_version: bool) -> Result<(), FileSystemError> {
+    /// UNAFSCONTRACT (SR10245): THE answer of both replace verbs — `op` runs under `txn_guard` and records in [`Own`] the
+    /// value once the replace body returned and the fate of its OWN commit; the mapping is section 3 of the design
+    /// (docs/dev/evidence/wave36-local/unafsreplace/contract-design.md).
+    fn replace_txn<T>(&mut self, op: impl FnOnce(&mut Self, &mut Own<T>) -> Result<(), FileSystemError>) -> Replaced<T> {
+        let unwinds0 = self.unwinds;
+        let mut own = Own { made: None, commit: None };
+        let r = self.txn_guard(|fs| op(fs, &mut own));
+        let unwound = self.unwinds != unwinds0;
+        match (r, own.commit, own.made) {
+            (Ok(()), _, _) if self.again.is_some_and(|a| a.drop) => Replaced::RunAgain,
+            (Ok(()), Some(Landing::Landed), Some(v)) => Replaced::Landed(v),
+            (Ok(()), None, Some(v)) => Replaced::Staged(v),
+            (Err(_), Some(Landing::Landed), Some(v)) => Replaced::Landed(v),
+            (Err(cause), Some(Landing::Unknown(doubt)), _) => Replaced::Unknown { cause, doubt },
+            (Err(cause), _, _) => Replaced::NotLanded { cause, unwound },
+            (Ok(()), _, _) => {
+                debug_assert!(false, "replace: an Ok with no value and no drop");
+                Replaced::NotLanded { cause: FileSystemError::CorruptVolume("replace: no answer"), unwound }
+            }
+        }
+    }
+
+    /// UNAFSCONTRACT (SR10245): `maybe_commit` for a replace — the commit's fate recorded in `fate` (`None` = autocommit
+    /// off: the commit is the caller's).
+    fn own_commit(&mut self, fate: &mut Option<Landing>) -> Result<(), FileSystemError> {
+        if !self.autocommit {
+            return Ok(());
+        }
+        let r = self.commit();
+        *fate = Some(self.last);
+        r
+    }
+
+    fn replace_data_staged(&mut self, inode_id: u64, data: &[u8], keep_version: bool, own: &mut Own<()>) -> Result<(), FileSystemError> {
         self.chunk = None; // a driver's chunk cursor never outlives into a replace
         let need = (data.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(2);
         self.nospace_room(need, |fs| {
+            own.made = None;
+            own.commit = None;
             fs.replace_data_once(inode_id, data, keep_version)?;
-            fs.maybe_commit()
+            own.made = Some(());
+            fs.own_commit(&mut own.commit)
         })
     }
 
@@ -2366,27 +2617,42 @@ impl<D: BlockDevice> UnaFS<D> {
     /// releases one (its data, spilled attributes, versions, index facts; its id is never reused) AFTER the new link
     /// is written; when it did not, this is create-with-contents and the file is never visible empty. A power cut or a
     /// failed write at any point leaves the old link with the old inode or the new link with the new inode — never
-    /// neither, never both (host proof: `tests/replace_logic.rs`). Returns the new inode id (`0` only when a split op
-    /// returned early for a version drop, [`take_again`](Self::take_again) `Some`: the driver lands it and runs again).
+    /// neither, never both (host proof: `tests/replace_logic.rs`). The value of `Landed` / `Staged` is the NEW inode id;
+    /// there is no id in any other answer (a split op's version drop is [`Replaced::RunAgain`], never an id 0).
     ///
-    /// Room and result as [`replace_data`](Self::replace_data). Refusals: `NotADirectory` (the parent),
-    /// `IsADirectory` (`name` is a directory). Not a rename: the new contents come from `data`.
+    /// What the file is afterwards: a NEW inode — the old id is invalidated (`NotFound` from then on; ids are never
+    /// reused), the creation time is the replace's, and its attributes are exactly `attributes` (nothing of the old
+    /// inode's rows is carried). Room: one block more than [`replace_data`](Self::replace_data) needs at the threshold
+    /// (the new inode block; `tests/replace_review.rs` `review_space_threshold`); large attributes are metadata
+    /// (`alloc_block`) and may spend the metadata reserve, the contents are data and may not. Versions, `NoSpace`, the
+    /// version drops and the answer as [`replace_data`](Self::replace_data); the old inode's versions go with it.
+    ///
+    /// Events (std builds; D5, SR10245): only on `Landed` — `Unlinked:<name>` on `inode:<old id>` when a name was
+    /// replaced, then `Replaced:<name>` on `inode:<new id>`. `Staged` publishes nothing: the crate cannot see the flip that
+    /// lands it (unlike [`unlink`](Self::unlink), which publishes after its `maybe_commit` also when staged).
+    ///
+    /// Refusals (`NotLanded`, `unwound = false`): `NotADirectory` (the parent), `IsADirectory` (`name` is a directory),
+    /// `MustRemount`, `ReadOnly`. Not a rename: the new contents come from `data`.
     pub fn replace_fresh(
         &mut self,
         parent_id: u64,
         name: &str,
         attributes: &BTreeMap<String, AttributeValue>,
         data: &[u8],
-    ) -> Result<u64, FileSystemError> {
-        let id = self.txn_guard(|fs| fs.replace_fresh_staged(parent_id, name, attributes, data))?;
+    ) -> Replaced<u64> {
+        let r = self.replace_txn(|fs, own| fs.replace_fresh_staged(parent_id, name, attributes, data, own));
         #[cfg(feature = "std")]
         {
-            if id != 0 {
+            if let Replaced::Landed((id, old)) = &r {
+                if let Some(old) = old {
+                    let msg = SMessage::FileEvent { path: format!("inode:{}", old), event: format!("Unlinked:{}", name) };
+                    let _ = self.publish("system/fs/change", msg);
+                }
                 let msg = SMessage::FileEvent { path: format!("inode:{}", id), event: format!("Replaced:{}", name) };
                 let _ = self.publish("system/fs/change", msg);
             }
         }
-        Ok(id)
+        r.map(|(id, _)| id)
     }
 
     fn replace_fresh_staged(
@@ -2395,15 +2661,16 @@ impl<D: BlockDevice> UnaFS<D> {
         name: &str,
         attributes: &BTreeMap<String, AttributeValue>,
         data: &[u8],
-    ) -> Result<u64, FileSystemError> {
+        own: &mut Own<(u64, Option<u64>)>,
+    ) -> Result<(), FileSystemError> {
         self.chunk = None; // a driver's chunk cursor never outlives into a replace
         let need = (data.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(3);
-        let mut id = 0u64;
         self.nospace_room(need, |fs| {
-            id = fs.replace_fresh_once(parent_id, name, attributes, data)?;
-            fs.maybe_commit()
-        })?;
-        Ok(id)
+            own.made = None;
+            own.commit = None;
+            own.made = Some(fs.replace_fresh_once(parent_id, name, attributes, data)?);
+            fs.own_commit(&mut own.commit)
+        })
     }
 
     fn replace_fresh_once(
@@ -2412,7 +2679,7 @@ impl<D: BlockDevice> UnaFS<D> {
         name: &str,
         attributes: &BTreeMap<String, AttributeValue>,
         data: &[u8],
-    ) -> Result<u64, FileSystemError> {
+    ) -> Result<(u64, Option<u64>), FileSystemError> {
         let parent = self.read_inode(parent_id)?;
         if parent.kind != FileKind::Directory {
             return Err(FileSystemError::NotADirectory);
@@ -2460,10 +2727,11 @@ impl<D: BlockDevice> UnaFS<D> {
         let dir_data = crate::codec::serialize(&entries)?;
         self.rewrite_data_inner(parent_id, &dir_data)?;
         // 5. The old inode released AFTER the link, exactly as `unlink` releases one; same transaction.
+        let old_id = old_inode.as_ref().map(|(_, id)| *id);
         if let Some((inode, old_id)) = old_inode {
             self.release_inode(&inode, old_id)?;
         }
-        Ok(new_id)
+        Ok((new_id, old_id))
     }
 
     /// Read data from an Inode.
@@ -3643,27 +3911,55 @@ impl<D: BlockDevice> UnaFS<D> {
     /// poisoned: fail closed by keeping the refmap fully thawed AND marking
     /// every block used in the current view, so no further allocation can hand
     /// out anything — reads still work, a remount recovers.
+    ///
+    /// UNAFSCONTRACT (SR10245): a root-slot write that `commit_flip` armed and that answered an error is settled FIRST by
+    /// reading the root slots back ([`Doubt::resolve`]): its fate moves `standing` (Unknown, with `doubt` kept) on its
+    /// own, then feeds [`last_commit`](Self::last_commit) through `note_landing`. A failed reload makes the instance
+    /// `Poisoned`. A non-Settled instance is never reloaded again (a later read that works must not un-poison it): only
+    /// a new mount is Settled. Every unwind ends with the ROCOMPAT word of the root this instance holds as committed —
+    /// the word at transaction start (D4: a version kept by the failed transaction no longer leaves its bit for the next
+    /// unrelated commit).
     fn txn_unwind(&mut self) {
-        match Self::load_committed(&mut self.device, &self.superblock) {
-            Ok(loaded) => {
-                self.root = loaded.root;
-                self.active_slot = loaded.active_slot;
-                self.imap = loaded.imap;
-                self.imap_tree = loaded.imap_tree;
-                self.refmap = loaded.refmap.carrying(&self.refmap);
-                self.refmap.set_budget(self.map_budget);
-                self.migrate_pending = loaded.migrate;
-                if loaded.grow_lag {
-                    self.root_flags |= crate::root::ROOT_FLAG_GROW;
+        let armed = self.armed.take();
+        if self.standing == Standing::Settled {
+            let mut reload = true;
+            if let Some(d) = armed {
+                let fate = d.resolve(&mut self.device);
+                if let Landing::Unknown(_) = fate {
+                    self.standing = Standing::Unknown;
+                    self.doubt = Some(d);
+                    reload = false;
+                    crate::warnlog::warn("[UNAFS] :: root slot write in doubt and unreadable — changes refused until remount");
+                }
+                self.note_landing(fate);
+            }
+            if reload {
+                match Self::load_committed(&mut self.device, &self.superblock) {
+                    Ok(loaded) => {
+                        self.root = loaded.root;
+                        self.active_slot = loaded.active_slot;
+                        self.imap = loaded.imap;
+                        self.imap_tree = loaded.imap_tree;
+                        self.refmap = loaded.refmap.carrying(&self.refmap);
+                        self.refmap.set_budget(self.map_budget);
+                        self.migrate_pending = loaded.migrate;
+                        if loaded.grow_lag {
+                            self.root_flags |= crate::root::ROOT_FLAG_GROW;
+                        }
+                    }
+                    Err(_) => {
+                        crate::warnlog::warn(
+                            "[UNAFS] :: txn unwind reload failed — allocator poisoned closed until remount",
+                        );
+                        self.standing = Standing::Poisoned;
+                    }
                 }
             }
-            Err(_) => {
-                crate::warnlog::warn(
-                    "[UNAFS] :: txn unwind reload failed — allocator poisoned closed until remount",
-                );
-                self.refmap.poison();
+            if self.standing != Standing::Settled {
+                self.refmap.poison(); // the second wall: nothing allocatable, even on a path past the gate
             }
         }
+        self.rocompat = self.root.rocompat(); // UNAFSCONTRACT D4 (SR10245): the word at transaction start
         self.txn_blocks = 0;
         // UNAFSWRITE (B825): a staged commit's RAM is gone — its flip answers `Lost`.
         self.in_flight = false;
@@ -4863,6 +5159,8 @@ impl<D: BlockDevice> UnaFS<D> {
     /// instance must be dropped afterwards.
     #[doc(hidden)]
     pub fn migrate_interrupted_before_superblock(&mut self) -> Result<(), FileSystemError> {
+        self.last = Landing::NotLanded; // UNAFSCONTRACT (SR10245): a commit call like `commit`
+        self.write_gate()?; // UNAFSCONTRACT (SR10245): it reaches `commit_flip`
         if self.refmap.shape() == Shape::Legacy {
             self.refmap.convert_to_paged(&mut self.device)?;
             for b in self.imap_tree.convert_to_paged()? {

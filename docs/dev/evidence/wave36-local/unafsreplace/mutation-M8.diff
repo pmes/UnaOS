@@ -1,0 +1,11 @@
+--- /home/pmes/src/github.com/pmes/exec/scratch/unafscontract/mut/fs.rs.orig	2026-12-02 04:35:35.794069872 -0700
++++ /home/pmes/src/github.com/pmes/exec/unafsreplace/unaos/libs/fs/unafs/src/fs.rs	2026-12-02 04:42:55.198498744 -0700
+@@ -3959,7 +3959,7 @@
+                 self.refmap.poison(); // the second wall: nothing allocatable, even on a path past the gate
+             }
+         }
+-        self.rocompat = self.root.rocompat(); // UNAFSCONTRACT D4 (SR10245): the word at transaction start
++        // MUTATION M8 self.rocompat = self.root.rocompat(); // UNAFSCONTRACT D4 (SR10245): the word at transaction start
+         self.txn_blocks = 0;
+         // UNAFSWRITE (B825): a staged commit's RAM is gone — its flip answers `Lost`.
+         self.in_flight = false;
