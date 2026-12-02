@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! READSIDEFIX (LEDGER SR10249): the ONE absence test, and the two decisions that stand on it.
+//! READSIDEFIX (LEDGER SR10249): the ONE absence test, and the decisions that stand on it.
 //!
 //! A probe of a store (or of the volume that would carry it) is classified ONCE by its caller into an [`Answer`]; this
-//! module decides what that answer means. The rule: **absence is never a hold; only busy, a key not yet given, or a real
-//! read error on something that exists is doubt; a volume that is there in a form this build cannot read is said for
-//! what it is and is not held, because asking again cannot change it this boot.**
+//! module decides what that answer means. The rule: **absence is never a hold; everything that is THERE and did not
+//! answer is doubt, and on doubt nobody gets access: no file whose owner is unknown, no desktop without a login, no
+//! first-user form over accounts that were not read.** A volume this build cannot open (Foreign) is doubt that asking
+//! again cannot end this boot: held, said for what it is, not re-asked.
 //!
 //! * [`presence`] / [`is_absent`]: the one test (the kernel's `fs::unafs::store_absent`, `fs::fat::store_absent`, the
 //!   accounts seat and the native ACL rebuild all call it).
-//! * [`AclStore`]: the native ACL store's state on the machine that keeps owner rows in RAM (aarch64 U6): when the
-//!   rebuild is owed again, whether the store is held, and [`hold_refuses`], exactly what a hold refuses.
-//! * [`settle`]: has this boot decided where the accounts are (is `/` native)?
+//! * [`AclStore`] / [`hold_refuses`]: the native ACL store on the machine that keeps owner rows in RAM (aarch64 U6).
+//! * [`settle`]: has this boot decided where the accounts are, and if not, why ([`Why`], said by [`words`]).
+//! * [`may_publish_no_store`] / [`may_open_first_user`]: the only two ways a boot reaches a desktop with no login or
+//!   the first-user form without the accounts having been read.
 //!
 //! Nothing here reads a clock, a disk or a lock: the caller passes `now` and the answers.
 
@@ -30,14 +32,31 @@ pub enum Answer {
     NoVolume,
     /// The storage-busy refusal (transient).
     Busy,
-    /// A volume (or a disk) is there and could not be read: a device error, a broken chain, a corrupt record, a disk
-    /// that was seen and did not come up.
+    /// A read error on something that is there (the device answered an error).
     Failed,
+    /// A structure that read and is corrupt (a record, a chain, the geometry, an entry naming nothing).
+    Damaged,
+    /// A device that was seen and not brought up (DMA, IDENTIFY, controller bring-up).
+    NotStarted,
     /// There, and keyed: it opens only with its key.
     Keyed,
-    /// There, in a form this build cannot read (an unknown INCOMPAT bit, a version it does not mount).
+    /// There, in a form this build cannot open (an unknown INCOMPAT bit or version, an unsupported FAT, a layout this
+    /// build cannot address).
     Foreign,
 }
+
+/// Every answer, for the table tests.
+pub const ANSWERS: [Answer; 9] = [
+    Answer::Read,
+    Answer::NoDevice,
+    Answer::NoVolume,
+    Answer::Busy,
+    Answer::Failed,
+    Answer::Damaged,
+    Answer::NotStarted,
+    Answer::Keyed,
+    Answer::Foreign,
+];
 
 /// What an [`Answer`] means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +67,7 @@ pub enum Presence {
     Absent,
     /// Something is there and did not answer; asking again may end it. `busy`: the transient refusal.
     Doubt { busy: bool },
-    /// Something is there that this build cannot read; asking again cannot change it this boot. Said, not held.
+    /// Something is there that this build cannot open; asking again cannot change it this boot. Held, said, not re-asked.
     Foreign,
 }
 
@@ -58,7 +77,7 @@ pub const fn presence(a: Answer) -> Presence {
         Answer::Read => Presence::Present,
         Answer::NoDevice | Answer::NoVolume => Presence::Absent,
         Answer::Busy => Presence::Doubt { busy: true },
-        Answer::Failed | Answer::Keyed => Presence::Doubt { busy: false },
+        Answer::Failed | Answer::Damaged | Answer::NotStarted | Answer::Keyed => Presence::Doubt { busy: false },
         Answer::Foreign => Presence::Foreign,
     }
 }
@@ -83,7 +102,8 @@ pub enum AclState {
     NoDevice,
     /// A store that is there could not be read: files with no row in RAM are refused until a read succeeds.
     Held { busy: bool },
-    /// A store that is there in a form this build cannot read: nothing held, said.
+    /// A store that is there in a form this build cannot open: files with no row are refused FOR THIS BOOT (the seat's
+    /// decision: on doubt no access, never public); not re-asked, since it cannot change this boot.
     Foreign,
 }
 
@@ -98,7 +118,7 @@ pub enum AclSaid {
     NoDevice,
     /// Held now (`first`: the hold began with this answer); `phase` is the Deferred's word.
     Held { first: bool, phase: Phase },
-    /// Foreign: said once.
+    /// Foreign: held for this boot, said once.
     Foreign,
 }
 
@@ -139,13 +159,13 @@ impl AclStore {
         self.state
     }
 
-    /// Is the store held (files with no row refused)?
+    /// Is the store held (files with no row refused)? Doubt and Foreign both hold.
     pub const fn held(&self) -> bool {
-        matches!(self.state, AclState::Held { .. })
+        matches!(self.state, AclState::Held { .. } | AclState::Foreign)
     }
 
     /// Should the caller ask the store again now? Held: when the pacing is due. No device at the last ask: as soon as a
-    /// device is present. Every other state: never (settled for the boot).
+    /// device is present. Every other state (Foreign included: it cannot change this boot): never.
     pub fn ask_due(&self, now: u64, device_present: bool) -> bool {
         match self.state {
             AclState::Unasked => true,
@@ -159,7 +179,7 @@ impl AclStore {
     /// (a failure reading a located volume or its rows proves the store exists; a busy or a mount error does not).
     pub fn answer(&mut self, now: u64, a: Answer, located: bool) -> AclSaid {
         let was_held = self.held();
-        if matches!(a, Answer::Read | Answer::Keyed | Answer::Foreign) || (located && matches!(a, Answer::Failed | Answer::Busy)) {
+        if matches!(a, Answer::Read | Answer::Keyed | Answer::Foreign) || (located && matches!(a, Answer::Failed | Answer::Busy | Answer::Damaged)) {
             self.seen = true;
         }
         // A store shown to exist that then answers "no volume" contradicts itself (a zeroed sector from a flaky disk):
@@ -187,7 +207,6 @@ impl AclStore {
                 AclSaid::Held { first: !was_held, phase }
             }
             Presence::Foreign => {
-                let _ = self.pace.answer(now, Outcome::Ok);
                 self.state = AclState::Foreign;
                 AclSaid::Foreign
             }
@@ -207,49 +226,59 @@ impl Default for AclStore {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootSeen {
     /// A root was found (the disk with this kernel on it): the native probe of that disk answered `probe`; `other` says
-    /// whether another disk's volume stands in the way.
+    /// whether something stands in the way.
     Bound { probe: Answer, other: Other },
     /// No root was found among the disks present now, and that answer is current.
     NoneCurrent,
-    /// Nothing known yet (no walk, or a stale one).
+    /// Nothing known yet (no walk, a stale one, or a root whose probe has not run).
     Unknown,
 }
 
-/// Another disk's volume in the way of the boot disk's.
+/// What stands in the way of the boot disk's volume.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Other {
-    /// None.
+    /// Nothing.
     No,
     /// The shared mount rides another disk's volume.
     Rides,
-    /// Another disk's volume this build refuses stopped the bind before the boot disk was tried.
-    Refused,
-    /// The boot disk's handle is never bound lazily (a SATA or NVMe disk without a root grant): its volume cannot be `/`
-    /// this boot, by policy. Settled, not native (the caller says so on the wire).
+    /// Another disk's volume stopped the bind before the boot disk was tried (its answer).
+    Refused(Answer),
+    /// The boot disk's volume is not opened by this build (a SATA / NVMe handle with no root grant, two volumes, a
+    /// partition of another type, a build that prefers another root).
     Policy,
 }
 
-/// Why the seat cannot be decided (the screen's cause).
+/// Why the seat cannot be decided — each the screen's cause, said by [`words`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
-    /// A disk answered busy.
+    /// A disk answered busy during the root walk.
     Busy,
-    /// The disk the system started from could not be read.
-    SystemDisk,
-    /// Two disks hold a system volume.
+    /// No root is known after the root pass's verdict: still looking.
+    Searching,
+    /// The boot disk's own native volume answered this.
+    SystemDisk(Answer),
+    /// The boot disk's native volume is not opened by this build.
+    NotOpened,
+    /// A root grant reader's disk answered this.
+    Reader(Answer),
+    /// Another disk's volume stopped the bind (its answer).
+    OtherVolume(Answer),
+    /// Two disks hold a system volume and the shared mount rides the other one.
     TwoVolumes,
-    /// A disk was seen and did not come up (a grant reader's disk).
-    DiskDidNotStart,
-    /// Another disk holds a system volume this build refuses, and it stopped the bind before the boot disk was tried.
-    OtherVolume,
+    /// A root grant is live and the root is not bound yet.
+    Binding,
+    /// The accounts store itself answered this.
+    Store(Answer),
+    /// The accounts store has no users and its volume is read-only here: the first-user form could not save.
+    StoreReadOnly,
 }
 
 /// The seat's decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Settle {
-    /// Decided. `native`: `/` is the native volume.
+    /// Decided. `native`: `/` is the native volume (a grant reader or the boot disk holds it).
     Settled { native: bool },
-    /// Not decided and nothing is wrong: disks may still come (bounded by the root pass). Publishes nothing.
+    /// Not decided and nothing is wrong: disks may still come, until the root pass's verdict. Publishes nothing.
     Wait,
     /// Something that exists did not answer: the caller's Deferred decides Waiting or Unreadable, with this cause.
     Doubt { busy: bool, why: Why },
@@ -263,8 +292,25 @@ pub struct SettleIn<'a> {
     pub root: RootSeen,
     /// The root pass has its verdict (bound, or settled with none after its bound). A machine with no root pass: true.
     pub pass_verdict: bool,
-    /// The other root grant readers (an SSD, an NVMe namespace), each one answer.
+    /// The root grant readers (an SSD, an NVMe namespace), each one answer — the BIND's own answer when a grant is live.
     pub readers: &'a [Answer],
+}
+
+fn doubt(a: Answer, mk: fn(Answer) -> Why) -> Settle {
+    Settle::Doubt { busy: a == Answer::Busy, why: mk(a) }
+}
+
+/// The readers decide: any that holds the root -> native; any in doubt (Foreign included) -> doubt with its cause; all
+/// absent -> not native.
+fn readers_decide(readers: &[Answer]) -> Settle {
+    for r in readers {
+        match presence(*r) {
+            Presence::Absent => {}
+            Presence::Present => return Settle::Settled { native: true },
+            Presence::Doubt { .. } | Presence::Foreign => return doubt(*r, Why::Reader),
+        }
+    }
+    Settle::Settled { native: false }
 }
 
 /// Has the boot decided where the accounts are?
@@ -273,51 +319,133 @@ pub fn settle(i: SettleIn<'_>) -> Settle {
         return Settle::Doubt { busy: true, why: Why::Busy };
     }
     match i.root {
-        RootSeen::Unknown => Settle::Wait,
+        RootSeen::Unknown => {
+            if i.pass_verdict {
+                Settle::Doubt { busy: true, why: Why::Searching }
+            } else {
+                Settle::Wait
+            }
+        }
         RootSeen::NoneCurrent => {
             if i.pass_verdict {
-                Settle::Settled { native: false }
+                readers_decide(i.readers) // a native SSD / NVMe holding the accounts is consulted even with no boot disk found
             } else {
                 Settle::Wait
             }
         }
         RootSeen::Bound { other: Other::Rides, .. } => Settle::Doubt { busy: false, why: Why::TwoVolumes },
-        RootSeen::Bound { other: Other::Refused, .. } => Settle::Doubt { busy: false, why: Why::OtherVolume },
-        RootSeen::Bound { probe, other } => match (other, presence(probe)) {
-            (Other::No, Presence::Present) => Settle::Settled { native: true },
-            (Other::No, Presence::Doubt { busy }) => Settle::Doubt { busy, why: if busy { Why::Busy } else { Why::SystemDisk } },
-            // Policy: the boot disk's volume cannot be `/` this boot; the grant readers still decide (a reader whose disk
-            // could not be read is doubt, never the FAT seat over it).
-            _ => {
-                for r in i.readers {
-                    match presence(*r) {
-                        Presence::Absent | Presence::Foreign => {}
-                        Presence::Present => return Settle::Settled { native: true },
-                        Presence::Doubt { busy } => {
-                            return Settle::Doubt { busy, why: if busy { Why::Busy } else { Why::DiskDidNotStart } };
-                        }
-                    }
-                }
-                Settle::Settled { native: false }
-            }
+        RootSeen::Bound { other: Other::Refused(a), .. } => doubt(a, Why::OtherVolume),
+        RootSeen::Bound { other: Other::Policy, .. } => Settle::Doubt { busy: false, why: Why::NotOpened },
+        RootSeen::Bound { probe, other: Other::No } => match presence(probe) {
+            Presence::Present => Settle::Settled { native: true },
+            Presence::Doubt { .. } | Presence::Foreign => doubt(probe, Why::SystemDisk),
+            Presence::Absent => readers_decide(i.readers),
         },
     }
+}
+
+/// The screen's two lines for a cause. Every string is true in every state that shows it (the table test pins it):
+/// "busy" only for busy, "read error" only for a read error, "damaged" only for damage, "did not start" only for a device
+/// that did not start, "locked" only for a key, "cannot open" only for a volume this build cannot open.
+pub fn words(w: Why) -> (&'static str, &'static str) {
+    use Answer::*;
+    match w {
+        Why::Busy => ("The disk is busy.", ""),
+        Why::Searching => ("Still looking for the system disk.", ""),
+        Why::NotOpened => ("This disk's system volume is not opened", "by this build."),
+        Why::TwoVolumes => ("Two disks hold a system volume. Remove", "the one you did not boot from."),
+        Why::Binding => ("The system disk is being opened.", ""),
+        Why::StoreReadOnly => ("The disk that holds the accounts is", "read-only here."),
+        Why::SystemDisk(a) => match a {
+            Busy => ("The system disk is busy.", ""),
+            Failed => ("The system disk reported a read error.", ""),
+            Damaged => ("The system disk is damaged.", ""),
+            NotStarted => ("The system disk did not start.", ""),
+            Keyed => ("The system disk is locked and its unlock", "form could not be opened."),
+            Foreign => ("This build of UnaOS cannot open the", "system disk."),
+            Read | NoDevice | NoVolume => ("The system disk could not be used.", ""),
+        },
+        Why::Reader(a) => match a {
+            Busy => ("A disk is busy.", ""),
+            Failed => ("A disk reported a read error.", ""),
+            Damaged => ("A disk's system volume is damaged.", ""),
+            NotStarted => ("A disk did not start.", ""),
+            Keyed => ("A disk holds a locked system volume.", ""),
+            Foreign => ("A disk holds a system volume this build", "cannot open."),
+            Read | NoDevice | NoVolume => ("A disk could not be used.", ""),
+        },
+        Why::OtherVolume(a) => match a {
+            Busy => ("Another disk is busy.", ""),
+            Failed => ("Another disk reported a read error.", "Remove it."),
+            Damaged => ("Another disk holds a damaged system", "volume. Remove it."),
+            NotStarted => ("Another disk did not start.", "Remove it."),
+            Keyed => ("Another disk holds a locked system", "volume. Remove it."),
+            Foreign => ("Another disk holds a system volume this", "build cannot open. Remove it."),
+            Read | NoDevice | NoVolume => ("Another disk holds a system volume.", "Remove it."),
+        },
+        Why::Store(a) => match a {
+            Busy => ("The disk is busy.", ""),
+            Failed => ("The disk reported a read error.", ""),
+            Damaged => ("The accounts file is damaged.", ""),
+            NotStarted => ("The disk that holds the accounts did not", "start."),
+            Keyed => ("The disk that holds the accounts is", "locked."),
+            Foreign => ("The accounts disk uses a format this", "build cannot open."),
+            Read | NoDevice | NoVolume => ("The accounts could not be read.", ""),
+        },
+    }
+}
+
+// ── the walls: a desktop with no login, the first-user form ──────────────────────────────────────────────────────────
+
+/// What the boot knows of its accounts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Accounts {
+    /// Not asked, nothing found, nothing waiting.
+    Unasked,
+    /// A store is there (or the seat is deciding) and it is not read yet.
+    Waiting,
+    /// A store is there and cannot be read.
+    Unreadable,
+    /// Read.
+    Known,
+}
+
+/// The inputs of [`may_publish_no_store`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoStoreIn {
+    /// The FAT store rung's answer (no rung at all: NoDevice).
+    pub fat_store: Answer,
+    pub accounts: Accounts,
+    pub settle: Settle,
+    /// A native root is bound (its /system/USERS.DAT is the seat).
+    pub native_bound: bool,
+}
+
+/// May the boot publish the no-store Desktop (R77: a machine with no store has no installer to run)? ONLY when nothing
+/// holds accounts anywhere: no FAT store, nothing waiting or unreadable, no native root, and the seat settled as not
+/// native. Every wall and fallback that can publish it asks this (the 30 s stage wall, the mount-refusal bound).
+pub fn may_publish_no_store(i: NoStoreIn) -> bool {
+    is_absent(i.fat_store) && i.accounts == Accounts::Unasked && !i.native_bound && i.settle == Settle::Settled { native: false }
+}
+
+/// May the boot open the first-user form? ONLY over accounts that were READ, with no users, on a seat that can save
+/// (asked on every pass: a seat that becomes writable opens the form then).
+pub fn may_open_first_user(accounts: Accounts, users: u32, writable: bool) -> bool {
+    accounts == Accounts::Known && users == 0 && writable
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: [Answer; 7] =
-        [Answer::Read, Answer::NoDevice, Answer::NoVolume, Answer::Busy, Answer::Failed, Answer::Keyed, Answer::Foreign];
-
     #[test]
     fn the_one_test() {
-        let absent: alloc::vec::Vec<Answer> = ALL.iter().copied().filter(|a| is_absent(*a)).collect();
+        let absent: alloc::vec::Vec<Answer> = ANSWERS.iter().copied().filter(|a| is_absent(*a)).collect();
         assert_eq!(absent, [Answer::NoDevice, Answer::NoVolume]);
         assert_eq!(presence(Answer::Busy), Presence::Doubt { busy: true });
-        assert_eq!(presence(Answer::Failed), Presence::Doubt { busy: false });
-        assert_eq!(presence(Answer::Keyed), Presence::Doubt { busy: false });
+        for a in [Answer::Failed, Answer::Damaged, Answer::NotStarted, Answer::Keyed] {
+            assert_eq!(presence(a), Presence::Doubt { busy: false });
+        }
         assert_eq!(presence(Answer::Foreign), Presence::Foreign);
         assert_eq!(presence(Answer::Read), Presence::Present);
     }
@@ -330,8 +458,8 @@ mod tests {
         assert!(s.ask_due(0, false));
         assert_eq!(s.answer(0, Answer::NoDevice, false), AclSaid::NoDevice);
         assert!(!s.held());
-        assert!(!s.ask_due(5_000, false)); // still no device: nothing to ask
-        assert!(s.ask_due(5_001, true)); // the disk registered: the rebuild is due at once
+        assert!(!s.ask_due(5_000, false));
+        assert!(s.ask_due(5_001, true));
         assert_eq!(s.answer(5_001, Answer::Read, false), AclSaid::Rows { released: false });
         assert!(!s.ask_due(9_000, true));
     }
@@ -345,23 +473,25 @@ mod tests {
     }
 
     #[test]
-    fn healthy_read_only_volume_reads_and_foreign_is_said_never_held() {
+    fn a_read_only_volume_reads_and_a_foreign_one_is_held_for_the_boot_not_re_asked() {
         let mut s = AclStore::new();
-        assert_eq!(s.answer(0, Answer::Read, false), AclSaid::Rows { released: false }); // a read-only mount reads
+        assert_eq!(s.answer(0, Answer::Read, false), AclSaid::Rows { released: false });
+        // D4: on doubt no access, never public — and it cannot change this boot, so it is never asked again
         let mut f = AclStore::new();
         assert_eq!(f.answer(0, Answer::Foreign, false), AclSaid::Foreign);
-        assert!(!f.held());
-        assert!(!f.ask_due(10_000_000, true)); // never a hold forever, never re-asked
+        assert!(f.held());
+        assert!(!f.ask_due(10_000_000, true));
+        assert!(hold_refuses(f.held(), Target { governed: true, exists: true, has_row: false }));
     }
 
     #[test]
     fn doubt_holds_is_re_asked_on_the_pacing_and_ends_by_itself() {
         let mut s = AclStore::new();
-        assert_eq!(s.answer(100, Answer::Failed, false), AclSaid::Held { first: true, phase: Phase::Unreadable });
+        assert_eq!(s.answer(100, Answer::Failed, true), AclSaid::Held { first: true, phase: Phase::Unreadable });
         assert!(s.held());
-        assert!(!s.ask_due(500, true)); // the cadence: every 1000 ms once unreadable
+        assert!(!s.ask_due(500, true));
         assert!(s.ask_due(1_100, true));
-        assert_eq!(s.answer(1_100, Answer::Failed, false), AclSaid::Held { first: false, phase: Phase::Unreadable });
+        assert_eq!(s.answer(1_100, Answer::Damaged, true), AclSaid::Held { first: false, phase: Phase::Unreadable });
         assert_eq!(s.answer(2_100, Answer::Read, false), AclSaid::Rows { released: true });
         assert!(!s.held());
     }
@@ -369,23 +499,20 @@ mod tests {
     #[test]
     fn a_held_store_that_then_reads_no_volume_stays_held() {
         let mut s = AclStore::new();
-        let _ = s.answer(0, Answer::Failed, true); // a located volume failed: the store exists
+        let _ = s.answer(0, Answer::Failed, true);
         assert!(matches!(s.answer(1_000, Answer::NoVolume, false), AclSaid::Held { first: false, .. }));
-        assert!(s.held());
-        // the review's F1: a busy (or one mount error) at boot proves nothing; the true "no volume" settles
         let mut b = AclStore::new();
         assert!(matches!(b.answer(0, Answer::Busy, false), AclSaid::Held { first: true, .. }));
-        assert_eq!(b.answer(1, Answer::NoVolume, false), AclSaid::NoStore);
-        assert!(!b.held());
+        assert_eq!(b.answer(1, Answer::NoVolume, false), AclSaid::NoStore); // a busy proves nothing
         let mut e = AclStore::new();
         let _ = e.answer(0, Answer::Failed, false);
         assert_eq!(e.answer(1_000, Answer::NoVolume, false), AclSaid::NoStore);
         let mut r = AclStore::new();
         let _ = r.answer(0, Answer::Read, false);
-        assert!(matches!(r.answer(1, Answer::NoVolume, false), AclSaid::Held { first: true, .. })); // read once: a later "none" is doubt
+        assert!(matches!(r.answer(1, Answer::NoVolume, false), AclSaid::Held { first: true, .. }));
         let mut u = AclStore::new();
-        let _ = u.answer(0, Answer::Failed, false);
-        assert_eq!(u.answer(1_000, Answer::NoDevice, false), AclSaid::NoDevice); // an unplug: owed, the rebuild on replug
+        let _ = u.answer(0, Answer::Failed, true);
+        assert_eq!(u.answer(1_000, Answer::NoDevice, false), AclSaid::NoDevice);
         assert!(u.ask_due(1_001, true));
     }
 
@@ -393,7 +520,7 @@ mod tests {
     fn busy_waits_inside_the_budget_then_is_unreadable() {
         let mut s = AclStore::new();
         assert_eq!(s.answer(0, Answer::Busy, false), AclSaid::Held { first: true, phase: Phase::Waiting });
-        assert!(s.ask_due(1, true)); // every pass while waiting
+        assert!(s.ask_due(1, true));
         assert_eq!(s.answer(BUSY_BUDGET.ms, Answer::Busy, false), AclSaid::Held { first: false, phase: Phase::Unreadable });
         assert_eq!(s.answer(BUSY_BUDGET.ms + 1000, Answer::Read, false), AclSaid::Rows { released: true });
     }
@@ -402,10 +529,10 @@ mod tests {
     fn a_hold_is_exactly_as_wide_as_the_doubt() {
         let unknown = Target { governed: true, exists: true, has_row: false };
         assert!(hold_refuses(true, unknown));
-        assert!(!hold_refuses(false, unknown)); // not held: never
-        assert!(!hold_refuses(true, Target { has_row: true, ..unknown })); // owner known
-        assert!(!hold_refuses(true, Target { exists: false, ..unknown })); // a new name, a directory
-        assert!(!hold_refuses(true, Target { governed: false, ..unknown })); // another volume
+        assert!(!hold_refuses(false, unknown));
+        assert!(!hold_refuses(true, Target { has_row: true, ..unknown }));
+        assert!(!hold_refuses(true, Target { exists: false, ..unknown }));
+        assert!(!hold_refuses(true, Target { governed: false, ..unknown }));
     }
 
     // ── F2: every boot shape ──
@@ -413,46 +540,143 @@ mod tests {
     fn s(root: RootSeen, pass: bool, readers: &[Answer]) -> Settle {
         settle(SettleIn { walk_busy: false, root, pass_verdict: pass, readers })
     }
+    fn b(probe: Answer) -> RootSeen {
+        RootSeen::Bound { probe, other: Other::No }
+    }
 
     #[test]
     fn fat_root_with_no_native_volume_or_a_rejected_partition_sector_is_settled() {
-        // NoVolume covers the parser's NoSignature / Malformed / OutOfBounds (a superfloppy, an installer stick)
-        assert_eq!(s(RootSeen::Bound { probe: Answer::NoVolume, other: Other::No }, true, &[]), Settle::Settled { native: false });
+        assert_eq!(s(b(Answer::NoVolume), true, &[]), Settle::Settled { native: false });
     }
 
     #[test]
     fn a_native_volume_on_the_boot_disk_is_native() {
-        assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::No }, true, &[]), Settle::Settled { native: true });
+        assert_eq!(s(b(Answer::Read), true, &[]), Settle::Settled { native: true });
     }
 
     #[test]
-    fn grant_readers_absent_settle_and_a_reader_that_did_not_start_is_doubt() {
-        let fat = RootSeen::Bound { probe: Answer::NoVolume, other: Other::No };
-        // nvme build with no controller (NoDevice), a blank namespace (NoVolume), an ahciroot build with no SSD root
+    fn grant_readers_carry_their_own_answer() {
+        let fat = b(Answer::NoVolume);
         assert_eq!(s(fat, true, &[Answer::NoDevice, Answer::NoVolume]), Settle::Settled { native: false });
-        // a declined SATA port / an NVMe controller not brought up
-        assert_eq!(s(fat, true, &[Answer::NoVolume, Answer::Failed]), Settle::Doubt { busy: false, why: Why::DiskDidNotStart });
-        assert_eq!(s(fat, true, &[Answer::Busy]), Settle::Doubt { busy: true, why: Why::Busy });
+        assert_eq!(s(fat, true, &[Answer::NoVolume, Answer::NotStarted]), Settle::Doubt { busy: false, why: Why::Reader(Answer::NotStarted) });
+        assert_eq!(s(fat, true, &[Answer::Busy]), Settle::Doubt { busy: true, why: Why::Reader(Answer::Busy) });
         assert_eq!(s(fat, true, &[Answer::Read]), Settle::Settled { native: true });
+        // D2: a granted root whose volume this build cannot open / is damaged / whose grant could not be laid out
+        assert_eq!(s(fat, true, &[Answer::Foreign]), Settle::Doubt { busy: false, why: Why::Reader(Answer::Foreign) });
+        assert_eq!(s(fat, true, &[Answer::Damaged]), Settle::Doubt { busy: false, why: Why::Reader(Answer::Damaged) });
+        assert_eq!(s(fat, true, &[Answer::Failed]), Settle::Doubt { busy: false, why: Why::Reader(Answer::Failed) });
     }
 
     #[test]
     fn the_boot_disks_volume_that_did_not_bind_says_what_it_is() {
-        assert_eq!(s(RootSeen::Bound { probe: Answer::Busy, other: Other::No }, true, &[]), Settle::Doubt { busy: true, why: Why::Busy });
-        assert_eq!(s(RootSeen::Bound { probe: Answer::Failed, other: Other::No }, true, &[]), Settle::Doubt { busy: false, why: Why::SystemDisk });
-        assert_eq!(s(RootSeen::Bound { probe: Answer::Foreign, other: Other::No }, true, &[]), Settle::Settled { native: false });
+        assert_eq!(s(b(Answer::Busy), true, &[]), Settle::Doubt { busy: true, why: Why::SystemDisk(Answer::Busy) });
+        assert_eq!(s(b(Answer::Damaged), true, &[]), Settle::Doubt { busy: false, why: Why::SystemDisk(Answer::Damaged) });
+        // D4: a Foreign native volume on the boot disk never settles to the FAT seat
+        assert_eq!(s(b(Answer::Foreign), true, &[]), Settle::Doubt { busy: false, why: Why::SystemDisk(Answer::Foreign) });
         assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Rides }, true, &[]), Settle::Doubt { busy: false, why: Why::TwoVolumes });
-        assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Refused }, true, &[]), Settle::Doubt { busy: false, why: Why::OtherVolume });
-        assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Policy }, true, &[]), Settle::Settled { native: false });
-        assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Policy }, true, &[Answer::Failed]), Settle::Doubt { busy: false, why: Why::DiskDidNotStart });
-        assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Policy }, true, &[Answer::Busy]), Settle::Doubt { busy: true, why: Why::Busy });
+        assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Refused(Answer::Keyed) }, true, &[]), Settle::Doubt { busy: false, why: Why::OtherVolume(Answer::Keyed) });
+        assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Refused(Answer::Busy) }, true, &[]), Settle::Doubt { busy: true, why: Why::OtherVolume(Answer::Busy) });
+        // a native volume this build does not open is never the FAT seat (never the form over its accounts)
+        assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Policy }, true, &[]), Settle::Doubt { busy: false, why: Why::NotOpened });
+        assert_eq!(s(RootSeen::Bound { probe: Answer::Read, other: Other::Policy }, true, &[Answer::Read]), Settle::Doubt { busy: false, why: Why::NotOpened });
     }
 
     #[test]
-    fn no_root_yet_waits_for_the_root_pass_and_never_escalates() {
+    fn no_root_yet_waits_for_the_root_pass_then_consults_the_readers_or_says_it_is_still_looking() {
         assert_eq!(s(RootSeen::NoneCurrent, false, &[]), Settle::Wait);
         assert_eq!(s(RootSeen::NoneCurrent, true, &[]), Settle::Settled { native: false });
-        assert_eq!(s(RootSeen::Unknown, true, &[]), Settle::Wait);
+        // D6: a native SSD / NVMe holding the accounts is consulted even when the boot disk was never found
+        assert_eq!(s(RootSeen::NoneCurrent, true, &[Answer::Read]), Settle::Settled { native: true });
+        assert_eq!(s(RootSeen::NoneCurrent, true, &[Answer::Foreign]), Settle::Doubt { busy: false, why: Why::Reader(Answer::Foreign) });
+        assert_eq!(s(RootSeen::Unknown, false, &[]), Settle::Wait);
+        // Wait is bounded: after the pass verdict (always, on a machine with no root pass) Unknown is doubt
+        assert_eq!(s(RootSeen::Unknown, true, &[]), Settle::Doubt { busy: true, why: Why::Searching });
         assert_eq!(settle(SettleIn { walk_busy: true, root: RootSeen::NoneCurrent, pass_verdict: true, readers: &[] }), Settle::Doubt { busy: true, why: Why::Busy });
+    }
+
+    #[test]
+    fn aarch64_root_disk_late_and_on_another_disk_than_the_store() {
+        // no root pass (pass_verdict true): the late disk is Unknown while the walk is stale -> doubt busy (Waiting, then
+        // "Still looking"), never the FAT seat; once it binds, the native probe decides
+        assert_eq!(s(RootSeen::Unknown, true, &[]), Settle::Doubt { busy: true, why: Why::Searching });
+        assert_eq!(s(b(Answer::Read), true, &[]), Settle::Settled { native: true });
+    }
+
+    // ── D5: every cause string is true in every state that shows it ──
+
+    #[test]
+    fn every_cause_string_is_true() {
+        let mut causes: alloc::vec::Vec<(Why, Option<Answer>)> = alloc::vec::Vec::new();
+        for w in [Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::Binding, Why::StoreReadOnly] {
+            causes.push((w, None));
+        }
+        for a in ANSWERS {
+            for mk in [Why::SystemDisk as fn(Answer) -> Why, Why::Reader, Why::OtherVolume, Why::Store] {
+                causes.push((mk(a), Some(a)));
+            }
+        }
+        for (w, a) in causes {
+            let (l1, l2) = words(w);
+            let t = alloc::format!("{} {}", l1, l2).to_ascii_lowercase();
+            assert!(!l1.is_empty(), "{:?}", w);
+            assert!(l1.len() <= 42 && l2.len() <= 42, "{:?} too wide", w);
+            let is = |x: Answer| a == Some(x);
+            if t.contains("busy") {
+                assert!(is(Answer::Busy) || w == Why::Busy, "{:?}", w);
+            }
+            if t.contains("read error") {
+                assert!(is(Answer::Failed), "{:?}", w);
+            }
+            if t.contains("damaged") {
+                assert!(is(Answer::Damaged), "{:?}", w);
+            }
+            if t.contains("did not start") {
+                assert!(is(Answer::NotStarted), "{:?}", w);
+            }
+            if t.contains("locked") {
+                assert!(is(Answer::Keyed), "{:?}", w);
+            }
+            if t.contains("cannot open") {
+                assert!(is(Answer::Foreign), "{:?}", w);
+            }
+            if t.contains("read-only") {
+                assert_eq!(w, Why::StoreReadOnly);
+            }
+        }
+    }
+
+    // ── D1: the walls ──
+
+    #[test]
+    fn the_no_store_desktop_never_fires_while_accounts_may_exist() {
+        let free = NoStoreIn { fat_store: Answer::NoDevice, accounts: Accounts::Unasked, settle: Settle::Settled { native: false }, native_bound: false };
+        assert!(may_publish_no_store(free)); // a machine with no store anywhere: R77's Desktop
+        assert!(may_publish_no_store(NoStoreIn { fat_store: Answer::NoVolume, ..free }));
+        // the D1 regression: the seat WAITING (a root not found yet) with a FAT store loaded or present
+        assert!(!may_publish_no_store(NoStoreIn { accounts: Accounts::Waiting, ..free }));
+        assert!(!may_publish_no_store(NoStoreIn { settle: Settle::Wait, ..free }));
+        assert!(!may_publish_no_store(NoStoreIn { fat_store: Answer::Read, ..free }));
+        assert!(!may_publish_no_store(NoStoreIn { accounts: Accounts::Unreadable, ..free }));
+        assert!(!may_publish_no_store(NoStoreIn { accounts: Accounts::Known, ..free }));
+        // R77 on a machine whose accounts are elsewhere: a blank / exFAT stick (NotFat) while a native root is bound, or a
+        // grant reader holds the root, or the seat is in doubt
+        assert!(!may_publish_no_store(NoStoreIn { native_bound: true, ..free }));
+        assert!(!may_publish_no_store(NoStoreIn { settle: Settle::Settled { native: true }, ..free }));
+        assert!(!may_publish_no_store(NoStoreIn { settle: Settle::Doubt { busy: false, why: Why::Reader(Answer::Foreign) }, ..free }));
+        assert!(!may_publish_no_store(NoStoreIn { fat_store: Answer::Busy, ..free }));
+        assert!(!may_publish_no_store(NoStoreIn { fat_store: Answer::Foreign, ..free }));
+    }
+
+    #[test]
+    fn the_first_user_form_only_over_accounts_read_empty_on_a_seat_that_saves() {
+        assert!(may_open_first_user(Accounts::Known, 0, true));
+        assert!(!may_open_first_user(Accounts::Known, 1, true));
+        assert!(!may_open_first_user(Accounts::Waiting, 0, true));
+        assert!(!may_open_first_user(Accounts::Unreadable, 0, true));
+        assert!(!may_open_first_user(Accounts::Unasked, 0, true));
+        // a read-only FAT seat (AHCIBOOT, NVMe FAT, a Default slot held this pass): not now — and asked again, so the
+        // same seat that becomes writable on a later pass opens the form then
+        assert!(!may_open_first_user(Accounts::Known, 0, false));
+        assert!(may_open_first_user(Accounts::Known, 0, true));
     }
 }

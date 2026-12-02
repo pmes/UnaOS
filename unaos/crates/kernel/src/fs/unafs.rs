@@ -6526,7 +6526,7 @@ pub fn boot_disk_unbound(h: block::BlockHandle, bind: &Result<(), MountError>) -
         return (Answer::Read, Other::Policy);
     }
     if BIND_STOPPED.load(Ordering::Relaxed) {
-        return if of(block::BlockHandle::Global) == Some(Answer::Busy) { (Answer::Busy, Other::No) } else { (Answer::Read, Other::Refused) };
+        return match of(block::BlockHandle::Global) { Some(Answer::Busy) => (Answer::Busy, Other::No), g => (Answer::Read, Other::Refused(g.unwrap_or(Answer::Failed))) };
     }
     debug_assert!(false, "READSIDEFIX: an admitted boot handle was not tried and the bind walk ran to its end");
     (Answer::Failed, Other::No)

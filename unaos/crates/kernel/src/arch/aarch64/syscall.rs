@@ -27903,7 +27903,7 @@ pub fn slot_gen(row: usize) -> u64 {
 // ABSENCE NEVER HOLDS: no block device (the rebuild is owed and runs at the first ACL syscall after a device registers,
 // before that syscall reads the table), no FAT volume, no partition table the UnaFS parser accepts, no UnaFS volume, no
 // magic. DOUBT HOLDS: busy, a device error, a corrupt record, a key not yet given; a store shown to exist that later reads
-// "no volume" stays held. A volume this build cannot read (FOREIGN) is said and not held. While held exactly a FILE on the
+// "no volume" stays held. A volume this build cannot open (FOREIGN) is held for the boot, said, never re-asked (D4). While held exactly a FILE on the
 // EL0 FAT volume with no owner row in RAM is refused (`-EIO`, never an ACL `-EACCES`) on every surface that can reach
 // one; new names, directories, files with a known owner and other volumes are not. Every such syscall asks again first
 // (`acl_reask`, the one `wholefile_core::Deferred` pacing). Only `acl_ask` changes the state. The kernel's own EL1 paths
@@ -27994,7 +27994,7 @@ fn acl_ask(now: u64, boot: bool) {
         AclSaid::Rows { released: false } => serial_println!("[acl] native store read rows={} (nothing held)", n),
         AclSaid::NoStore => serial_println!("[acl] no native store at={} answer={:?} -> nothing held", at, a),
         AclSaid::NoDevice => serial_println!("[acl] native store owed: no block device yet -> nothing held; rebuilt when a device appears"),
-        AclSaid::Foreign => serial_println!("[acl] native store foreign at={} -> not readable by this build; its owner rows are NOT enforced this boot (nothing held)", at),
+        AclSaid::Foreign => serial_println!("[acl] native store foreign at={} -> this build cannot open it; held FOR THIS BOOT: files on the EL0 volume with no owner row are refused (the rows that could protect them cannot be read); new names, known owners and other volumes are not; not asked again (it cannot change this boot)", at), // READSIDEFIX (SR10249, D4): on doubt no access, never public
         AclSaid::Held { first: true, phase } => {
             ACL_SAID.store(if phase == Phase::Waiting { 1 } else { 2 }, Ordering::Relaxed);
             serial_println!("[acl] native store unreadable at={} answer={:?} -> held (files on the EL0 volume with no owner row refused; new names, files with a known owner and other volumes are not; asked again)", at, a);

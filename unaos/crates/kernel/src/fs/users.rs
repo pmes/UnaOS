@@ -4207,7 +4207,7 @@ fn seat_pass() -> Result<(), AcctErr> {
         match crate::fs::bootdisk::root_settle() { // READSIDEFIX (SR10249, F2): the ONE settle decision (wholefile_core::presence)
             wholefile_core::presence::Settle::Settled { .. } => crate::fs::bootstep::close("root-wait", "settled"),
             wholefile_core::presence::Settle::Wait => return Err(AcctErr::Wait), // disks may still come: nothing published, never the Unreadable screen
-            wholefile_core::presence::Settle::Doubt { busy, why } => return Err(AcctErr::Read { at: crate::fs::bootdisk::settle_word(why), why: "the root is not decided yet", busy }),
+            wholefile_core::presence::Settle::Doubt { busy, why } => return Err(seat_doubt(busy, why)),
         }
         seat_with(&mut TABLE.lock());
         return Ok(());
@@ -4267,7 +4267,7 @@ fn acct_on_unread(at: &'static str, why: &'static str, busy: bool) {
             acct_seen_sample(); // READSIDE (SR10244): the witness watches the waiting passes too (the 30 s no-store wall can fall in them)
         }
         wholefile_core::Phase::Unreadable => {
-            ACCT_CAUSE.store(acct_cause_of(at, why, busy), Ordering::Release); // READSIDEFIX (SR10249): the screen says what is wrong
+            *ACCT_CAUSE.lock() = Some(acct_cause_of(at, why, busy)); // READSIDEFIX (SR10249): the screen says what is wrong, in the pure decision's words
             if ACCT_STATE.swap(2, Ordering::AcqRel) != 2 {
                 ACCT_UNREAD_T0.store(now, Ordering::Release);
                 serial_println!("[users] accounts UNREADABLE store={} at={} reason={} (no desktop, no first-user form, no account change; asked again every {} ms)", if crate::fs::sysleaf::active() { "unafs" } else { "fat" }, at, why, ACCT_CADENCE_MS);
@@ -4365,31 +4365,157 @@ fn acct_verdict(ms: u64) {
 // =========================================================================================
 // READSIDEFIX (LEDGER SR10249, F2) — TAIL-APPENDED: the Unreadable screen says what is wrong, in words a person can act on.
 // =========================================================================================
-static ACCT_CAUSE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+static ACCT_CAUSE: crate::sync::Mutex<Option<wholefile_core::presence::Why>> = crate::sync::Mutex::new(None);
+/// READSIDEFIX (SR10249, D5): the seat's own cause, set by `seat_pass` / `try_load` just before they answer a seat doubt.
+static SEAT_WHY: crate::sync::Mutex<Option<wholefile_core::presence::Why>> = crate::sync::Mutex::new(None);
 
-fn acct_cause_of(at: &str, why: &str, busy: bool) -> u8 {
-    match at {
-        "two-volumes" => 1,
-        "other-volume" => 2,
-        "disk-did-not-start" => 3,
-        "system-disk" => 4,
-        "parse" | "seat-parse" | "oversize" => 6,
-        _ if busy => 5,
-        _ if why == "damaged" => 6,
-        _ => 7,
+fn seat_doubt(busy: bool, why: wholefile_core::presence::Why) -> AcctErr {
+    *SEAT_WHY.lock() = Some(why);
+    AcctErr::Read { at: crate::fs::bootdisk::settle_word(why), why: "the root is not decided yet", busy }
+}
+
+/// READSIDEFIX (SR10249, D5): the cause in the pure decision's words (`wholefile_core::presence::words`, table-tested
+/// there). A seat doubt carries its own `Why`; a store read maps its reason to the Answer it is: busy -> Busy, a refused
+/// image / an over-long entry / a bad chain / `damaged` -> Damaged, an unsupported FAT -> Foreign, else a read error.
+fn acct_cause_of(at: &str, why: &str, busy: bool) -> wholefile_core::presence::Why {
+    use wholefile_core::presence::{Answer, Why};
+    if let Some(w) = SEAT_WHY.lock().take() {
+        if at == crate::fs::bootdisk::settle_word(w) {
+            return w;
+        }
+    }
+    if at == "store-read-only" {
+        return Why::StoreReadOnly;
     }
 }
 
 /// The two lines of cause the accounts screen shows (empty when not known).
 pub fn unreadable_cause() -> (&'static [u8], &'static [u8]) {
-    match ACCT_CAUSE.load(core::sync::atomic::Ordering::Acquire) {
-        1 => (b"Two disks hold a system volume. Remove", b"the one you did not start from."),
-        2 => (b"Another disk holds a system volume this", b"build cannot open. Remove it."),
-        3 => (b"A disk did not start.", b""),
-        4 => (b"The system disk could not be read.", b""),
-        5 => (b"The disk is busy.", b""),
-        6 => (b"The accounts file is damaged.", b""),
-        7 => (b"The disk reported a read error.", b""),
-        _ => (b"", b""),
+    match *ACCT_CAUSE.lock() {
+        Some(w) => {
+            let (a, b) = wholefile_core::presence::words(w);
+            (a.as_bytes(), b.as_bytes())
+        }
+        None => (b"", b""),
     }
 }
+
+/// READSIDEFIX (SR10249, D1): the accounts state in the pure decision's words.
+fn accounts_now() -> wholefile_core::presence::Accounts {
+    use wholefile_core::presence::Accounts;
+    match ACCT_STATE.load(core::sync::atomic::Ordering::Acquire) {
+        1 => Accounts::Waiting,
+        2 => Accounts::Unreadable,
+        3 => Accounts::Known,
+        _ => Accounts::Unasked,
+    }
+}
+
+/// READSIDEFIX (SR10249, D1): the FAT store rung's last answer (no rung: NoDevice) — the wall's input.
+static FAT_STORE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+fn fat_store_note(a: wholefile_core::presence::Answer) {
+    let i = wholefile_core::presence::ANSWERS.iter().position(|x| *x == a).unwrap_or(4) as u8;
+    FAT_STORE.store(i + 1, core::sync::atomic::Ordering::Release);
+}
+
+fn fat_store_answer() -> wholefile_core::presence::Answer {
+    match FAT_STORE.load(core::sync::atomic::Ordering::Acquire) {
+        0 => wholefile_core::presence::Answer::NoDevice,
+        n => wholefile_core::presence::ANSWERS[(n as usize - 1).min(8)],
+    }
+}
+    let a = if busy {
+        Answer::Busy
+    } else if matches!(at, "parse" | "seat-parse" | "oversize") || matches!(why, "damaged" | "oversize" | "corrupt FAT chain") {
+        Answer::Damaged
+    } else if why == "unsupported sector geometry" {
+        Answer::Foreign
+    } else {
+        Answer::Failed
+    };
+    Why::Store(a)
+
+/// READSIDEFIX (SR10249, D1): THE gate every no-store Desktop publisher asks (`wholefile_core::presence::may_publish_no_store`).
+fn no_store_allowed() -> bool {
+    wholefile_core::presence::may_publish_no_store(wholefile_core::presence::NoStoreIn {
+        fat_store: fat_store_answer(),
+        accounts: accounts_now(),
+        settle: crate::fs::bootdisk::root_settle(),
+        native_bound: crate::fs::sysleaf::active(),
+    })
+}
+
+/// READSIDEFIX (SR10249, H3 / measure 2): the seat can save (asked every pass): a native seat can; a FAT seat asks its
+/// store volume's write veto now (an AHCI / NVMe FAT, a Default slot held this pass).
+fn seat_writable() -> bool {
+    if SEAT.load(core::sync::atomic::Ordering::Acquire) == SEAT_UNAFS {
+        return true;
+    }
+    store_mount().map(|fs| fs.write_veto().is_none()).unwrap_or(false)
+}
+
+// =========================================================================================
+// READSIDEFIX (LEDGER SR10249, D1 / H3) — TAIL-APPENDED: no FAT store is not "no accounts".
+// =========================================================================================
+
+/// The FAT store rung, or — when it is ABSENT — the seat's answer: a native root bound reads its /system/USERS.DAT over an
+/// empty FAT copy (`Ok(None)`); a seat still waiting waits; a seat in doubt is the Unreadable screen with its cause; only a
+/// seat settled as not native is R77's no-store answer (`NoVolume`, which still passes the ONE gate before any Desktop).
+fn store_or_seat() -> Result<Option<FatFs>, AcctErr> {
+    use wholefile_core::presence::{Answer, Settle, Why};
+    match store_mount() {
+        Ok(fs) => {
+            fat_store_note(Answer::Read);
+            Ok(Some(fs))
+        }
+        Err(e) => {
+            fat_store_note(crate::fs::fat::answer_of(e));
+            if !crate::fs::fat::store_absent(e) {
+                return Err(acct_mount_err(e));
+            }
+            let _ = crate::shell::vfs_mount_table(); // the root walk and the native probe, asked now
+            if crate::fs::sysleaf::active() {
+                return Ok(None);
+            }
+            match crate::fs::bootdisk::root_settle() {
+                Settle::Settled { native: false } => Err(AcctErr::NoVolume(e)),
+                Settle::Settled { native: true } => Err(seat_doubt(true, Why::Binding)),
+                Settle::Wait => Err(AcctErr::Wait),
+                Settle::Doubt { busy, why } => Err(seat_doubt(busy, why)),
+            }
+        }
+    }
+}
+
+/// A native root with no FAT store: the FAT copy is empty (latched as read), then the native seat is read.
+fn no_fat_store_seat() -> Result<(), AcctErr> {
+    {
+        let mut t = TABLE.lock();
+        if !t.loaded {
+            t.next_uid = fresh_uid_base();
+            t.loaded = true;
+            crate::bootlog_println!("[users] load volume=none (no FAT store rung; a native root is bound: its /system/USERS.DAT is the seat) users=0");
+        }
+    }
+    seat_pass().and_then(|()| seat_can_save())
+}
+
+/// `wholefile_core::presence::may_open_first_user`'s writable term, asked on every pass: an EMPTY store on a seat that
+/// cannot save (a read-only FAT rung) is the Unreadable screen ("read-only here"), re-asked by the one Deferred, so the
+/// same seat that becomes writable later opens the first-user form then. A store with users is never refused here.
+fn seat_can_save() -> Result<(), AcctErr> {
+    if TABLE.lock().count != 0 {
+        return Ok(());
+    }
+    if wholefile_core::presence::may_open_first_user(wholefile_core::presence::Accounts::Known, 0, seat_writable()) {
+        return Ok(());
+    }
+    Err(AcctErr::Read { at: "store-read-only", why: "the seat cannot save", busy: false })
+}
+
+/// READSIDEFIX (SR10249, D3): the keyboot probe's pacing while it is undecided (the one Deferred), and its once-line.
+#[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+static KB_PROBE_PACE: crate::sync::Mutex<wholefile_core::Deferred> = crate::sync::Mutex::new(wholefile_core::Deferred::new(wholefile_core::BUSY_BUDGET, 1000));
+#[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+static KB_UNDECIDED_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);

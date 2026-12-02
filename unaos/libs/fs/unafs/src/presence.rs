@@ -23,8 +23,8 @@ pub fn of_part(e: &PartError) -> Answer {
 }
 
 /// A mount's refusal. A superblock without the magic is no volume (SECURITY's whole-volume doubt rule, unchanged); a
-/// version or an INCOMPAT bit this build does not know, or a read-only refusal, is `Foreign`; a key is `Keyed`; every
-/// other refusal is a volume that is there and did not read (`Failed`). Name misses (`NotFound`, `RootMissing`) are not
+/// version or an INCOMPAT bit this build does not know, or a read-only refusal, is `Foreign`; a key is `Keyed`; a
+/// structure that read and is wrong is `Damaged`; every other refusal (the storage's own error) is `Failed`. Name misses (`NotFound`, `RootMissing`) are not
 /// store answers: a mount never returns them, and a caller asking about a NAME keeps its own rule.
 pub fn of_fs(e: &FileSystemError) -> Answer {
     match e {
@@ -33,6 +33,12 @@ pub fn of_fs(e: &FileSystemError) -> Answer {
         | FileSystemError::Incompatible(_)
         | FileSystemError::ReadOnly(_) => Answer::Foreign,
         FileSystemError::KeyRequired | FileSystemError::KeySlot(_) => Answer::Keyed,
+        // READSIDEFIX (SR10249, D5): a structure that read and is wrong is DAMAGE; only the storage's own error is a read error
+        FileSystemError::CorruptVolume(_)
+        | FileSystemError::Superblock(SuperblockError::Geometry(_) | SuperblockError::BlockSizeMismatch(..) | SuperblockError::TooLarge(_) | SuperblockError::Serialization(_))
+        | FileSystemError::Serialization(_)
+        | FileSystemError::Inode(_)
+        | FileSystemError::InvalidAttributeData => Answer::Damaged,
         _ => Answer::Failed,
     }
 }
@@ -60,7 +66,8 @@ mod tests {
         assert_eq!(of_fs(&FileSystemError::Incompatible(1 << 40)), Answer::Foreign);
         assert_eq!(of_fs(&FileSystemError::ReadOnly(1)), Answer::Foreign);
         assert_eq!(of_fs(&FileSystemError::KeyRequired), Answer::Keyed);
-        assert_eq!(of_fs(&FileSystemError::CorruptVolume("x")), Answer::Failed);
-        assert_eq!(of_fs(&FileSystemError::Superblock(SuperblockError::Geometry("x"))), Answer::Failed);
+        assert_eq!(of_fs(&FileSystemError::CorruptVolume("x")), Answer::Damaged);
+        assert_eq!(of_fs(&FileSystemError::Superblock(SuperblockError::Geometry("x"))), Answer::Damaged);
+        assert_eq!(of_fs(&FileSystemError::NoSpace), Answer::Failed);
     }
 }

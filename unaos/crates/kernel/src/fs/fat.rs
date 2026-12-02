@@ -7155,6 +7155,7 @@ pub fn answer_of(e: FatError) -> wholefile_core::presence::Answer {
         FatError::NotFat => Answer::NoVolume,
         FatError::Busy => Answer::Busy,
         FatError::Unsupported => Answer::Foreign,
+        FatError::BadChain | FatError::OutOfVolume => Answer::Damaged, // READSIDEFIX (SR10249, D5): a chain that read and is wrong is damage, not a read error
         _ => Answer::Failed,
     }
 }

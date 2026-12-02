@@ -3181,37 +3181,24 @@ fn walk_met_busy(b0: u32) -> bool {
 // budget, the safe screen holds). The KEYHELD branch of `survey` sits before the busy check: it is covered only because
 // `users::service` returns at `keyboot_hold` before it ever asks the seat — that order is load-bearing.
 
-/// READSIDEFIX (SR10249): the last bind's native probe, as an `Answer` (0 = never ran, else 1 + the answer's index) and
-/// what stood in the boot disk's way (`Other`, as its index).
-static NATIVE_PROBE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
-static NATIVE_OTHER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// READSIDEFIX (SR10249): the last bind's native probe of the boot disk (`None` = never ran) and what stood in its way.
+static NATIVE_PROBE: Mutex<Option<(wholefile_core::presence::Answer, wholefile_core::presence::Other)>> = Mutex::new(None);
 /// The last `survey` walk met a busy disk (nothing was cached by it).
 static LAST_WALK_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-const ANSWERS: [wholefile_core::presence::Answer; 7] = {
-    use wholefile_core::presence::Answer::*;
-    [Read, NoDevice, NoVolume, Busy, Failed, Keyed, Foreign]
-};
-const OTHERS: [wholefile_core::presence::Other; 4] = {
-    use wholefile_core::presence::Other::*;
-    [No, Rides, Refused, Policy]
-};
-
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn probe_note(a: wholefile_core::presence::Answer, o: wholefile_core::presence::Other) {
-    use core::sync::atomic::Ordering::Release;
-    let ai = ANSWERS.iter().position(|x| *x == a).unwrap_or(4) as u8;
-    let oi = OTHERS.iter().position(|x| *x == o).unwrap_or(0) as u8;
-    NATIVE_OTHER.store(oi, Release);
-    NATIVE_PROBE.store(ai + 1, Release);
+    *NATIVE_PROBE.lock() = Some((a, o));
 }
 
 /// The boot disk's volume bound nothing: said once per distinct answer.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn probe_said(h: crate::drivers::block::BlockHandle, a: wholefile_core::presence::Answer, o: wholefile_core::presence::Other) {
-    static SAID: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0xFF);
-    let code = (ANSWERS.iter().position(|x| *x == a).unwrap_or(4) as u8) << 4 | OTHERS.iter().position(|x| *x == o).unwrap_or(0) as u8;
-    if SAID.swap(code, core::sync::atomic::Ordering::Relaxed) != code {
+    static SAID: Mutex<Option<(wholefile_core::presence::Answer, wholefile_core::presence::Other)>> = Mutex::new(None);
+    let mut g = SAID.lock();
+    if *g != Some((a, o)) {
+        *g = Some((a, o));
+        drop(g);
         serial_println!("[vfs] native volume on the boot disk handle={:?} not bound: answer={:?} in-the-way={:?} (READSIDEFIX: the boot disk's own answer)", h, a, o);
     }
 }
@@ -3238,9 +3225,9 @@ pub fn root_settle() -> wholefile_core::presence::Settle {
         return Settle::Settled { native: true }; // a native root bound: the decision is made for the boot
     }
     let root = if CACHE.lock().is_some() {
-        match NATIVE_PROBE.load(Acquire) {
-            0 => RootSeen::Unknown,
-            n => RootSeen::Bound { probe: ANSWERS[(n as usize - 1).min(6)], other: OTHERS[(NATIVE_OTHER.load(Acquire) as usize).min(3)] },
+        match *NATIVE_PROBE.lock() {
+            None => RootSeen::Unknown,
+            Some((probe, other)) => RootSeen::Bound { probe, other },
         }
     } else {
         let fp = present_fingerprint();
@@ -3261,7 +3248,7 @@ pub fn root_settle() -> wholefile_core::presence::Settle {
         readers[1] = crate::fs::unafs::nvme_root_answer();
     }
     match settle(SettleIn { walk_busy: LAST_WALK_BUSY.load(Acquire), root, pass_verdict, readers: &readers }) {
-        Settle::Settled { native: true } => Settle::Doubt { busy: true, why: Why::SystemDisk }, // native, and no native root bound (yet): ask again
+        Settle::Settled { native: true } => Settle::Doubt { busy: true, why: Why::Binding }, // native, and no native root bound (yet): ask again (D5: "being opened", never "could not be read")
         d => d,
     }
 }
@@ -3271,9 +3258,14 @@ pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
     use wholefile_core::presence::Why;
     match w {
         Why::Busy => "root-walk-busy",
-        Why::SystemDisk => "system-disk",
+        Why::Searching => "root-searching",
+        Why::SystemDisk(_) => "system-disk",
+        Why::NotOpened => "system-volume-not-opened",
+        Why::Reader(_) => "grant-reader",
+        Why::OtherVolume(_) => "other-volume",
         Why::TwoVolumes => "two-volumes",
-        Why::OtherVolume => "other-volume",
-        Why::DiskDidNotStart => "disk-did-not-start",
+        Why::Binding => "root-binding",
+        Why::Store(_) => "store",
+        Why::StoreReadOnly => "store-read-only",
     }
 }
