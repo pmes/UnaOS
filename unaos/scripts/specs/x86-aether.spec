@@ -78,3 +78,10 @@ FORBID :: AETHER: justify-paint -> FAIL
 # start with fewer than four faces, a named miss, or the bitmap grid is a red here.
 REQUIRE :: AETHER: start src=path bytes=\d+ font=dejavu-sans font_kib=\d+ faces=4 ::
 FORBID :: AETHER: start .*(missing=|font=font8x8|faces=[0-3] )
+
+# --- READSIDE (LEDGER SR10244), the read half of BUSYKERNEL (SR10235): the busy-read class in the kernel -----------------
+# `tests busyread` (fs/vfs.rs `busyread_selftest`, witness): an injected storage-busy answer on a fixture-owned file is
+# retried to the whole file under a pause permit, spends the 2000 ms budget into an error (never a part, never absent), is an
+# error from stat too, and `put_file` still overwrites an existing file (the base unlink-then-create: the safe replace is a
+# later step, docs/dev/evidence/wave36-seat/SAFE-SAVE-PLAN.md).
+REQUIRE :: BUSYREAD: target=\S+ in_task=1 permit=1 preemptoff=0 holds=\S+ whole=ok retry=ok:n=\d+ spent=busy:ms=\d+ stat=busy leaf=error overwrite=ok -> PASS ::

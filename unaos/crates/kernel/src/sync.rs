@@ -192,7 +192,7 @@ impl<T: ?Sized + core::fmt::Display, R> core::fmt::Display for MutexGuard<'_, T,
 // core, CLOCKCORE's per-core tick) through `serial_println!` (try_lock sinks): never from inside `lock()`.
 
 #[cfg(target_arch = "x86_64")]
-pub use reg::{arm, ensure_tests, here_tid, isr_tick, name_task, release_task, task_holds, waits_on}; // TRASHLOCK (B523): `waits_on` — LINE-NEUTRAL append
+pub use reg::{arm, ensure_tests, here_holds, here_tid, isr_tick, name_task, release_task, task_holds, waits_on}; // TRASHLOCK (B523): `waits_on` — LINE-NEUTRAL append
 
 #[cfg(target_arch = "x86_64")]
 mod reg {
@@ -1727,6 +1727,26 @@ mod reg {
     // order KAT asks whether the walk has recorded a->b and b->a, and the inversions so far. Nothing is planted: an
     // inverted KAT take would leave b->a in `EDGE` for the boot (no removal path) and `edge()` would then return early on
     // every later real inversion of the pair, uncounted. ──
+
+    /// BUSYKERNEL (LEDGER SR10235): may the CALLING task sleep as far as this registry knows? `0` = it holds no tracked
+    /// lock and no untracked hold was ever counted; `1` = a slot names it (a live hold); `2` = an untracked hold was
+    /// counted (`UNGS` / `FULL`: the registry cannot rule this task out); `3` = the registry is off or cannot place the
+    /// caller. `fs::vfs`'s busy retry pauses only on `0`. Walks the partitions only when asked (a busy read).
+    pub fn here_holds() -> u8 {
+        if !ON.load(Relaxed) {
+            return 3;
+        }
+        let Some((tid, cpu)) = who() else { return 3 };
+        let mut any = false;
+        task_slots(tid, cpu, PARTS[cpu].mask.load(Acquire), |_, _, _| any = true);
+        if any {
+            return 1;
+        }
+        if UNGS.load(Relaxed) != 0 || FULL.load(Relaxed) != 0 {
+            return 2;
+        }
+        0
+    }
 
     /// `(a->b recorded, b->a recorded, inversions so far)` for order classes `a`, `b`; `None` while unarmed. A class 0
     /// (never acquired, or the class table full) reads as not recorded. The probe is `edge()`'s reverse probe, read-only:

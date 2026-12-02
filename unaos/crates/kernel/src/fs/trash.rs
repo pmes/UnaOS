@@ -69,21 +69,6 @@ use trash_core::{join, leaf, parent};
 /// `trash_core`'s I/O seam over the kernel mount table (FAT and UnaFS homes alike).
 pub struct Mt(pub MountTable);
 
-impl Mt {
-    fn read_all(&self, p: &str) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut off = 0u64;
-        while let Ok(c) = self.0.read(p, off, 16 * 1024) {
-            if c.is_empty() {
-                break;
-            }
-            off += c.len() as u64;
-            out.extend_from_slice(&c);
-        }
-        out
-    }
-}
-
 impl TrashFs for Mt {
     fn stat(&mut self, path: &str) -> Option<Node> {
         self.0.stat(path).ok().map(|st| Node { dir: matches!(st.kind, NodeKind::Dir), id: st.id })
@@ -128,12 +113,26 @@ impl TrashFs for Mt {
     fn rmdir(&mut self, path: &str) -> Result<(), String> {
         self.0.remove_dir(path, P).map_err(err_s)
     }
+    /// BUSYKERNEL (SR10235): the whole index (`MountTable::read_whole`) or `None`. Its own 16 KiB loop stopped at the
+    /// first error and handed the part over, and `restore` wrote the remainder back: the other rows were lost. An
+    /// unreadable index is said and answered `None`; trash_core then finds no row and `restore` refuses before any
+    /// write (the trait cannot carry the error: libs/fs/trash_core, owed there).
     fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
-        self.0.stat(path).ok()?;
-        Some(self.read_all(path))
+        match self.0.read_whole(path, INDEX_MAX) {
+            Ok(b) => Some(b),
+            Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => None,
+            Err(e) => {
+                serial_println!("[trash] index unreadable path={} reason={:?} (no index write this call)", path, e);
+                None
+            }
+        }
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.put_file(path, bytes, P).map(|_| ()).map_err(err_s) // VFSPUTONE (rmbp-ledger B964): the ONE VFS whole-file writer
+        match self.0.put_file_said(path, bytes, P) { // VFSPUTONE (rmbp-ledger B964): the ONE VFS whole-file writer
+            Ok(_) => Ok(()),
+            Err(f) if f.cut => Err(alloc::format!("{} (the old {} was already removed: it may be lost or cut)", err_s(f.err), path)), // READSIDE (SR10244): never "kept"; put_file is still unlink-then-create
+            Err(f) => Err(err_s(f.err)),
+        }
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         let off = match self.0.stat(path) {
@@ -477,3 +476,6 @@ pub fn empty_counted() -> Result<(usize, u64, u64), String> {
     serial_println!("[trash] emptied items={} bytes={} ms={}", n, bytes, ms);
     Ok((n, bytes, ms))
 }
+
+/// BUSYKERNEL (SR10235): the largest `.Trash/.index` the kernel adopts whole (one line per trashed item).
+const INDEX_MAX: usize = 4 << 20;

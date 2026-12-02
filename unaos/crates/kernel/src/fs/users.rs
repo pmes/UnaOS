@@ -505,19 +505,19 @@ fn map_fat(e: FatError) -> UsersError {
     }
 }
 
-/// The whole of root-directory file `leaf` (bounded by the image size), or `None` if it is
-/// absent, a directory, over-long or unreadable.
-fn read_root_file(fs: &FatFs, leaf: &str) -> Option<alloc::vec::Vec<u8>> {
-    let (de, _, _) = fs.locate_in_dir(0, leaf).ok()?;
-    if de.is_dir || de.size as usize > USERS_IMAGE_MAX {
-        return None;
+/// The whole of root-directory file `leaf` (bounded by the image size): `Ok(None)` ONLY when it is absent;
+/// `Err(Unsupported)` when it is over-long or a directory (not an image of ours); any other `Err` is a read
+/// error (Busy included) — BUSYKERNEL (SR10235): a read error is never "no accounts".
+fn read_root_file(fs: &FatFs, leaf: &str) -> Result<Option<alloc::vec::Vec<u8>>, FatError> {
+    let de = match fs.locate_in_dir(0, leaf) {
+        Ok((de, _, _)) => de,
+        Err(FatError::NotFound) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if de.is_dir {
+        return Err(FatError::Unsupported);
     }
-    let mut out = alloc::vec::Vec::new();
-    fs.read_at(de.first_cluster(), de.size, 0, &mut out, de.size as usize).ok()?;
-    if out.len() != de.size as usize {
-        return None;
-    }
-    Some(out)
+    fs.read_whole(&de, USERS_IMAGE_MAX).map(Some).map_err(crate::fs::fat::whole_err)
 }
 
 /// Delete root-directory file `leaf` if it exists (absent is fine; a directory is refused).
@@ -562,12 +562,16 @@ fn try_load() -> Result<(), FatError> {
     }
     let fs = store_mount()?;
     store_pin(&fs); let veto = if fs.write_veto().is_some() { "ro" } else { "rw" }; let via = store_via().name(); // STOREMOVE (B530): the first load pins the store's volume for the boot. LOGIN16 (B217): the load line names the ladder rung the volume mounted through
-    let (src, img) = match read_root_file(&fs, USERS_FILE) {
-        Some(b) => ("dat", Some(b)),
-        None => match read_root_file(&fs, USERS_TMP_FILE) {
-            Some(b) => ("new", Some(b)),
-            None => ("none", None),
-        },
+    let (src, img) = match read_root_file(&fs, USERS_FILE).and_then(|d| match d { Some(b) => Ok(("dat", Some(b))), None => read_root_file(&fs, USERS_TMP_FILE).map(|t| match t { Some(b) => ("new", Some(b)), None => ("none", None) }) }) {
+        Ok(v) => v,
+        Err(FatError::Unsupported) => ("oversize", Some(alloc::vec::Vec::new())), // not an image of ours: the REFUSED path below (an empty image fails `parse_image`), as before for a bad image
+        Err(e) => {
+            static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+            if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+                serial_println!("[users] load volume=el0-fat({}) via={} UNREADABLE reason={} (not latched; asked again next pass)", veto, via, crate::fs::fat::fat_reason(e));
+            }
+            return Err(e); // BUSYKERNEL (SR10235): nothing taken, nothing latched — the table is never seeded empty from a read error
+        }
     };
     let mut t = TABLE.lock();
     match img {
@@ -607,7 +611,7 @@ fn try_load() -> Result<(), FatError> {
 /// leaf. A failure anywhere leaves the previous live leaf in place and the RAM table as written.
 /// Always writes v2 (`USERS_VER`): a v1 image adopted at load goes to disk as v2 at its first flush.
 fn flush(t: &mut Table) -> Result<(), UsersError> {
-    if seat_with(t) == SEAT_UNAFS { return flush_unafs(t); } // BOOTFATSEAM (B453, R99): on a native root the store is /system/USERS.DAT; the FAT body below is the FAT-root boot's
+    let seat = seat_with(t); if seat == SEAT_UNKNOWN { return Err(UsersError::Volume); } if seat == SEAT_UNAFS { return flush_unafs(t); } // BUSYKERNEL (SR10235): an unseated native store (its leaf unreadable) is never written through the FAT body. BOOTFATSEAM (B453, R99): on a native root the store is /system/USERS.DAT; the FAT body below is the FAT-root boot's
     let fs = store_mount().map_err(|_| UsersError::Volume)?;
     let mut img = [0u8; USERS_IMAGE_MAX];
     t.seq = t.seq.wrapping_add(1);
@@ -615,7 +619,7 @@ fn flush(t: &mut Table) -> Result<(), UsersError> {
     // 1. a fresh temp
     write_root_file(&fs, USERS_TMP_FILE, &img[..n])?;
     // 2. prove the new generation is readable on the medium before the old one goes
-    let back = read_root_file(&fs, USERS_TMP_FILE).ok_or(UsersError::Volume)?;
+    let back = read_root_file(&fs, USERS_TMP_FILE).ok().flatten().ok_or(UsersError::Volume)?;
     if back[..] != img[..n] {
         return Err(UsersError::Volume);
     }
@@ -3319,7 +3323,7 @@ fn boot80_root_and_seed() {
 /// interrupted swap's `USERS.NEW`) is there, `none` when the volume has neither, `nomount` when it does not mount.
 pub fn boot80_store_probe() -> &'static str {
     match store_mount() {
-        Ok(fs) => if read_root_file(&fs, USERS_FILE).is_some() || read_root_file(&fs, USERS_TMP_FILE).is_some() { "dat" } else { "none" },
+        Ok(fs) => match (read_root_file(&fs, USERS_FILE), read_root_file(&fs, USERS_TMP_FILE)) { (Ok(Some(_)), _) | (_, Ok(Some(_))) => "dat", (Ok(None), Ok(None)) => "none", _ => "unreadable" }, // BUSYKERNEL (SR10235): a read error is its own answer
         Err(_) => "nomount",
     }
 }
@@ -3603,20 +3607,23 @@ fn seat_with(t: &mut Table) -> u8 {
         serial_println!("[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::");
         return SEAT_FAT;
     }
-    SEAT.store(SEAT_UNAFS, Ordering::Release);
     let mut img = match sysleaf::read(USERS_FILE, USERS_IMAGE_MAX) {
         Leaf::Kernel(b) => Some(b),
         Leaf::Foreign => {
             serial_println!("[users] /system/USERS.DAT REFUSED reason=not-kernel-owned (never adopted; replaced by the kernel's own) ::");
             None
         }
-        _ => None,
+        Leaf::Error(w) => return seat_unread(w), // BUSYKERNEL (SR10235): unreadable is not absent — the FAT copy never goes over it
+        Leaf::Absent => None,
     };
     if img.is_none() {
-        if let Leaf::Kernel(b) = sysleaf::read(USERS_TMP_FILE, USERS_IMAGE_MAX) {
-            img = Some(b); // the interrupted swap's temp, exactly as the FAT load adopts USERS.NEW
+        match sysleaf::read(USERS_TMP_FILE, USERS_IMAGE_MAX) {
+            Leaf::Kernel(b) => img = Some(b), // the interrupted swap's temp, exactly as the FAT load adopts USERS.NEW
+            Leaf::Error(w) => return seat_unread(w),
+            _ => {}
         }
     }
+    SEAT.store(SEAT_UNAFS, Ordering::Release); // BUSYKERNEL (SR10235): seated only after both leaves READ (was before them)
     if let Some(b) = img {
         match parse_image(&b) {
             Ok(p) => {
@@ -4137,4 +4144,15 @@ fn keyboot_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Option<Result<(::un
 fn keyboot_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Option<Result<(::unafs::KeySlot, ::unafs::RecoveryWords), ::unafs::KeySlotError>> {
     let _ = (password, kdf);
     None
+}
+
+/// BUSYKERNEL (LEDGER SR10235): `/system/USERS.DAT` (or its temp) could not be READ at the seat pass. Nothing is seated
+/// and nothing is written; `seat_on_root` asks again next pass, and `flush` refuses while unseated (never the FAT body,
+/// whose table is older than the native store by design, R99).
+fn seat_unread(why: &str) -> u8 {
+    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        serial_println!("[users] /system/USERS.DAT UNREADABLE reason={} (seat not taken; asked again next pass) ::", why);
+    }
+    SEAT_UNKNOWN
 }

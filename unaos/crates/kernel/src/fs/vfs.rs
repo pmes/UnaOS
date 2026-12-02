@@ -591,23 +591,23 @@ impl MountTable {
 
     pub fn read_dir(&self, path: &str) -> Result<Vec<DirEnt>, VfsError> {
         let (b, rel) = self.resolve(path)?;
-        crate::fs::perf_op("list", path, || b.read_dir(rel)) // FATFIX M2: measured, not guessed
+        crate::fs::perf_op("list", path, || vfs_busy("list", path, || b.read_dir(rel))) // FATFIX M2: measured, not guessed. BUSYKERNEL (SR10235): a storage-busy answer retried in ONE place (file tail)
     }
 
     /// JOBSCAN (B497): [`VfsBackend::read_dir_kinds`] at `path` — the count-only listing.
     pub fn read_dir_kinds(&self, path: &str) -> Result<Vec<(String, NodeKind)>, VfsError> {
         let (b, rel) = self.resolve(path)?;
-        b.read_dir_kinds(rel)
+        vfs_busy("list", path, || b.read_dir_kinds(rel))
     }
 
     pub fn stat(&self, path: &str) -> Result<Stat, VfsError> {
         let (b, rel) = self.resolve(path)?;
-        b.stat(rel)
+        vfs_busy("stat", path, || b.stat(rel))
     }
 
     pub fn read(&self, path: &str, offset: u64, len: usize) -> Result<Vec<u8>, VfsError> {
         let (b, rel) = self.resolve(path)?;
-        crate::fs::perf_op("read", path, || b.read(rel, offset, len)) // FATFIX M2: the launch delay
+        crate::fs::perf_op("read", path, || vfs_busy("read", path, || b.read(rel, offset, len))) // FATFIX M2: the launch delay. BUSYKERNEL (SR10235): retried in ONE place (file tail)
     }
 
     /// The unified open-for-read: resolve the namespace, then run the resolved
@@ -615,7 +615,7 @@ impl MountTable {
     /// call in a follow-up arc.
     pub fn open_read(&self, path: &str, principal: &str) -> Result<Stat, VfsError> {
         let (b, rel) = self.resolve(path)?;
-        b.open_read(rel, principal)
+        vfs_busy("open", path, || b.open_read(rel, principal))
     }
 
     // --- write-side resolve-then-dispatch conveniences (VFS-2) ---
@@ -1628,8 +1628,11 @@ impl NativeBackend {
 
 /// Map a unafs mount error into the VFS error space.
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn unafs_err(_e: crate::fs::unafs::MountError) -> VfsError {
-    VfsError::Backend("unafs-mount")
+fn unafs_err(e: crate::fs::unafs::MountError) -> VfsError {
+    match e {
+        crate::fs::unafs::MountError::Busy => VfsError::Backend("storage busy"), // BUSYKERNEL (SR10235): UnaFS's own restart budget spent — retryable (-EAGAIN), never -EIO
+        _ => VfsError::Backend("unafs-mount"),
+    }
 }
 
 /// VFS-2: the native WRITE-side ACL evaluator for a resolved live inode `id` —
@@ -1758,8 +1761,8 @@ impl VfsBackend for NativeBackend {
     fn read_dir(&self, rel: &str) -> Result<Vec<DirEnt>, VfsError> {
         let path = native_abs(rel); let mut tx = TxCost::default();
         crate::fs::unafs::with_unafs_read(|fs| {
-            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(|_| VfsError::NoSuchPath)?;
-            let entries = fs.ls(id).map_err(|_| VfsError::NotADirectory)?;
+            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
+            let entries = fs.ls(id).map_err(native_ls_miss)?;
             Ok(entries
                 .into_iter()
                 .filter(|e| {
@@ -1787,8 +1790,8 @@ impl VfsBackend for NativeBackend {
     fn read_dir_kinds(&self, rel: &str) -> Result<Vec<(String, NodeKind)>, VfsError> {
         let path = native_abs(rel); let mut tx = TxCost::default(); // JOBSCAN (B497): the directory blob alone — one bounded transaction, no inode read per row
         crate::fs::unafs::with_unafs_read(|fs| {
-            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(|_| VfsError::NoSuchPath)?;
-            let entries = fs.ls(id).map_err(|_| VfsError::NotADirectory)?;
+            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
+            let entries = fs.ls(id).map_err(native_ls_miss)?;
             Ok(entries.into_iter().filter(|e| e.name != "." && e.name != ".." && e.kind != ::unafs::FileKind::System).map(|e| (e.name, native_kind(e.kind))).collect())
         })
         .map_err(unafs_err).and_then(|r| { tx.report("list", &path); r }) // VFSTXCOST (B522): `[vfs] tx` over 20 ms, after the hold
@@ -1798,8 +1801,8 @@ impl VfsBackend for NativeBackend {
     fn stat(&self, rel: &str) -> Result<Stat, VfsError> {
         let path = native_abs(rel); let mut tx = TxCost::default();
         crate::fs::unafs::with_unafs_read(|fs| {
-            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(|_| VfsError::NoSuchPath)?;
-            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
+            let ino = fs.read_inode(id).map_err(native_miss)?;
             Ok(Stat {
                 kind: native_kind(ino.kind),
                 size: ino.size,
@@ -1813,8 +1816,8 @@ impl VfsBackend for NativeBackend {
     fn read(&self, rel: &str, offset: u64, len: usize) -> Result<Vec<u8>, VfsError> {
         let path = native_abs(rel); let mut tx = TxCost::default(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] { let _ = &mut tx; return crate::fs::unafs::splitread::read(&path, offset, len as u64).map_err(|m| match m { crate::fs::unafs::splitread::ReadMiss::NoSuchPath => VfsError::NoSuchPath, crate::fs::unafs::splitread::ReadMiss::IsADirectory => VfsError::IsADirectory, crate::fs::unafs::splitread::ReadMiss::Failed => VfsError::Backend("unafs-read"), crate::fs::unafs::splitread::ReadMiss::Mount(e) => unafs_err(e) }); } // HIDSTALL2 (B670): the data read leaves MOUNT (LINE-NEUTRAL append)
         crate::fs::unafs::with_unafs_read(|fs| {
-            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(|_| VfsError::NoSuchPath)?;
-            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            tx.start(); let id = fs.resolve_path(&path); tx.resolved(fs.root_generation()); let id = id.map_err(native_miss)?;
+            let ino = fs.read_inode(id).map_err(native_miss)?;
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory);
             }
@@ -1830,9 +1833,10 @@ impl VfsBackend for NativeBackend {
         // a deleted object) — identical semantics to the live SYS_OPEN check.
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&path).map_err(native_miss)?;
             match crate::fs::unafs::read_authz(fs, id, principal) {
                 crate::fs::unafs::ReadAuthz::Permit => Ok(()),
+                crate::fs::unafs::ReadAuthz::DenyNoLiveObject => Err(VfsError::Backend("unafs-read")), // BUSYKERNEL (SR10235): a resolved inode that could not be read is a read error (still refused), never -EACCES
                 _ => Err(VfsError::Denied),
             }
         })
@@ -2133,7 +2137,7 @@ impl VfsBackend for NativeBackend {
     fn get_attr(&self, rel: &str, key: &str, principal: &str) -> Result<AttrValue, VfsError> {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&path).map_err(native_miss)?;
             native_read_gate(fs, id, principal)?;
             match fs.get_attribute(id, key) {
                 Ok(Some(v)) => Ok(AttrValue::from_native(v)),
@@ -2147,9 +2151,9 @@ impl VfsBackend for NativeBackend {
     fn list_attrs(&self, rel: &str, principal: &str) -> Result<Vec<(String, AttrValue)>, VfsError> {
         let path = native_abs(rel);
         crate::fs::unafs::with_unafs_read(|fs| {
-            let id = fs.resolve_path(&path).map_err(|_| VfsError::NoSuchPath)?;
+            let id = fs.resolve_path(&path).map_err(native_miss)?;
             native_read_gate(fs, id, principal)?;
-            let ino = fs.read_inode(id).map_err(|_| VfsError::NoSuchPath)?;
+            let ino = fs.read_inode(id).map_err(native_miss)?;
             let mut out: Vec<(String, AttrValue)> = ino
                 .attributes
                 .iter()
@@ -4000,14 +4004,46 @@ fn el0_session_home() -> Option<String> {
 impl MountTable {
     /// `data` as the whole of `path`: a directory is refused, an existing file unlinked (FAT has no shrink), the file created
     /// and written from offset 0 (selfdiag's `put_file` semantics). The bytes written.
+    ///
+    /// READSIDE (SR10244, the read half of BUSYKERNEL SR10235): an unreadable stat is the error, never "absent" (it was
+    /// read as absent and the create then failed or raced). This is still unlink-then-create: a failure after the unlink
+    /// leaves the name empty or cut. [`put_file_said`](Self::put_file_said) tells a caller which; the safe replace is a
+    /// later step (docs/dev/evidence/wave36-seat/SAFE-SAVE-PLAN.md S3), not this one.
     pub fn put_file(&self, path: &str, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        match self.stat(path) {
-            Ok(st) if st.kind == NodeKind::Dir => return Err(VfsError::IsADirectory),
-            Ok(_) => self.unlink(path, principal)?,
-            Err(_) => {}
+        self.put_file_said(path, data, principal).map_err(|f| f.err)
+    }
+
+    /// [`put_file`](Self::put_file), and on a failure whether the old file was already gone (`cut`): `cut = false` means
+    /// nothing at `path` changed; `cut = true` means the old file was removed, or a new file was begun, before the
+    /// failure, so `path` may now be absent or hold a cut file. Said on the wire every time it is `true`:
+    /// `[vfs] put_file path=<p> FAILED after the old file was removed (<err>): the file may be lost or cut`.
+    pub fn put_file_said(&self, path: &str, data: &[u8], principal: &str) -> Result<usize, PutFail> {
+        let had = match self.stat(path) {
+            Ok(st) if st.kind == NodeKind::Dir => return Err(PutFail { err: VfsError::IsADirectory, cut: false }),
+            Ok(_) => true,
+            Err(VfsError::NoSuchPath) => false,
+            Err(e) => return Err(PutFail { err: e, cut: false }), // READSIDE (SR10244): unreadable is not absent
+        };
+        if had {
+            if let Err(e) = self.unlink(path, principal) {
+                // A FAT unlink marks the entry deleted before it frees the chain, so an error can come after the file is
+                // gone: only a stat that still finds it says nothing changed.
+                let still = matches!(self.stat(path), Ok(st) if st.kind != NodeKind::Dir);
+                return Err(self.put_cut(path, e, !still));
+            }
         }
-        self.create(path, NodeKind::File, principal)?;
-        self.write_all_at(path, 0, data, principal)
+        let made = self.create(path, NodeKind::File, principal);
+        if let Err(e) = made {
+            return Err(self.put_cut(path, e, had));
+        }
+        self.write_all_at(path, 0, data, principal).map_err(|e| self.put_cut(path, e, true))
+    }
+
+    fn put_cut(&self, path: &str, err: VfsError, cut: bool) -> PutFail {
+        if cut {
+            serial_println!("[vfs] put_file path={} FAILED after the old file was removed ({:?}): the file may be lost or cut", path, err);
+        }
+        PutFail { err, cut }
     }
 
     /// All of `data` at `off` of the existing file `path`, in 64 KiB writes (the export's chunk: one backend call stays
@@ -4113,4 +4149,288 @@ impl MountTable {
         }
         Err(VfsError::Denied)
     }
+}
+
+// ── BUSYKERNEL (LEDGER SR10235) — TAIL-APPENDED: the storage-busy retry in ONE layer, the whole-file read ─────────────
+// A block claim refused as busy (x86: a masked claimant meeting a preemptible xHCI loan holder, WEDGE-8 F3 / Z62; aarch64:
+// any masked claimant) reaches the VFS as `Backend("storage busy")` (fs/fat.rs `fat_reason`, `unafs_err` above). The
+// read side of `MountTable` (`stat`, `read`, `open_read`, `read_dir`, `read_dir_kinds`) asks again here, through
+// `wholefile_core::retry_busy` (the one rule, host-tested): 2000 ms of wall clock or 1000 tries, the deadline read
+// before every re-ask, so an inner bounded wait (the x86 unmasked block wait, UnaFS's `with_unafs` restarts) is spent
+// once against this budget: worst case about 2 s plus one inner call (4-5 s), about 2 s inside a syscall. Writes are
+// never replayed here. The PERMISSION to sleep is declared, never guessed: `pausable` marks a caller that holds no
+// kernel lock (the path syscalls on both arches, the fixture), and `busy_pause` also refuses inside a preempt-off span
+// and (x86) while the lock registry names a hold of this task or cannot rule one out. Without the permit a busy answer
+// stands at once — the kernel stores that read under their own locks classify it as an error (not latched / held).
+// Wire, once per boot: `[vfs] busy -> retried n= ms= ok= op= path=` and `[vfs] busy -> not retried (<term>) op= path=`.
+// This replaces the x86-syscall-only retry of AETHERFONT (SR10231).
+
+const STORAGE_BUSY: VfsError = VfsError::Backend("storage busy");
+
+/// READSIDE (SR10244): why [`MountTable::put_file_said`] did not land. `cut = true`: the old file was removed (or a new one
+/// begun) before `err`, so the name may now be absent or hold a cut file; a caller that reports the failure says so and
+/// never says the old file was kept.
+#[derive(Debug)]
+pub struct PutFail {
+    pub err: VfsError,
+    pub cut: bool,
+}
+
+static BUSY_RETRIES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static BUSY_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static BUSY_REFUSED_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// How many busy re-asks the VFS made this boot (the fixture's witness).
+pub fn busy_retries() -> u32 {
+    BUSY_RETRIES.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Is `e` the retryable storage-busy refusal?
+pub fn is_busy(e: &VfsError) -> bool {
+    *e == STORAGE_BUSY
+}
+
+/// One read-side backend call with a storage-busy answer retried (see the block comment).
+fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
+    use core::sync::atomic::Ordering::Relaxed;
+    let injected = core::cell::Cell::new(false); // the fixture's own busy answers never take the once-lines below: they are for a REAL busy
+    let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, crate::arch::ms, busy_pause, is_busy, || {
+        if inject_hit(path) {
+            injected.set(true);
+            return Err(STORAGE_BUSY);
+        }
+        f()
+    });
+    if r.tries > 0 {
+        BUSY_RETRIES.fetch_add(r.tries, Relaxed);
+        if !injected.get() && !BUSY_SAID.swap(true, Relaxed) {
+            serial_println!("[vfs] busy -> retried n={} ms={} ok={} op={} path={}", r.tries, r.waited_ms, r.result.is_ok() as u8, op, path);
+        }
+    } else if matches!(&r.result, Err(e) if is_busy(e)) && !injected.get() && !BUSY_REFUSED_SAID.swap(true, Relaxed) {
+        let t = pause_terms();
+        serial_println!("[vfs] busy -> not retried (permit={} in_task={} preemptoff={} holds={}) op={} path={}", t.permit as u8, t.in_task as u8, t.preemptoff as u8, t.holds, op, path);
+    }
+    r.result
+}
+
+/// The pause permits: the task ids inside a [`pausable`] call (0 = free slot).
+static PERMITS: [core::sync::atomic::AtomicU64; 16] = [const { core::sync::atomic::AtomicU64::new(0) }; 16];
+
+/// Run `f` with a busy pause PERMIT for the calling task: the caller states that it holds no kernel lock across `f`.
+/// Keyed by task id (a task that migrates while it sleeps keeps its permit; nothing stale is left on a CPU). A nested
+/// call, a caller outside a task, or a full table runs `f` without adding a permit.
+pub fn pausable<R>(f: impl FnOnce() -> R) -> R {
+    use core::sync::atomic::Ordering::AcqRel;
+    let Some(tid) = crate::arch::sched::current_id() else { return f() };
+    if tid == 0 || permitted(tid) {
+        return f();
+    }
+    let slot = PERMITS.iter().position(|p| p.compare_exchange(0, tid, AcqRel, core::sync::atomic::Ordering::Acquire).is_ok());
+    let r = f();
+    if let Some(i) = slot {
+        PERMITS[i].store(0, core::sync::atomic::Ordering::Release);
+    }
+    r
+}
+
+fn permitted(tid: u64) -> bool {
+    PERMITS.iter().any(|p| p.load(core::sync::atomic::Ordering::Acquire) == tid)
+}
+
+/// The terms `busy_pause` decides on, printed by the refusal line and the fixture.
+#[derive(Clone, Copy)]
+pub struct PauseTerms {
+    pub permit: bool,
+    pub in_task: bool,
+    pub preemptoff: bool,
+    /// x86: `sync::here_holds` (0 none, 1 a live slot, 2 an untracked hold counted, 3 registry off/unplaceable); aarch64: 0 (no registry).
+    pub holds: u8,
+}
+
+impl PauseTerms {
+    pub fn may_pause(&self) -> bool {
+        self.permit && self.in_task && !self.preemptoff && self.holds == 0
+    }
+}
+
+pub fn pause_terms() -> PauseTerms {
+    let tid = crate::arch::sched::current_id();
+    let in_task = tid.is_some_and(|t| t != 0);
+    let permit = tid.is_some_and(permitted);
+    let preemptoff = crate::arch::sched::preemptoff::witness().0;
+    #[cfg(target_arch = "x86_64")]
+    let holds = crate::sync::here_holds();
+    #[cfg(not(target_arch = "x86_64"))]
+    let holds = 0u8;
+    PauseTerms { permit, in_task, preemptoff, holds }
+}
+
+/// Sleep about 2 ms if this context may, and say whether it did. x86's sleep snapshots and restores IF (safe inside an
+/// IF-masked syscall, the WINX-1 note above `sys_sleep_ms`); aarch64's sleep/yield unmask on return, so a masked caller
+/// (the SVC handler, whose epilogue must run I-masked) is re-masked here.
+fn busy_pause() -> bool {
+    if !pause_terms().may_pause() {
+        return false;
+    }
+    #[cfg(target_arch = "x86_64")]
+    crate::arch::sched::sleep_ms(2);
+    #[cfg(target_arch = "aarch64")]
+    {
+        let masked = crate::arch::irqs_masked();
+        if crate::arch::timer::is_live() {
+            crate::arch::sched::sleep_ticks(1);
+        } else {
+            crate::arch::sched::yield_now();
+        }
+        if masked {
+            core::mem::forget(crate::arch::IrqMask::new());
+        }
+    }
+    true
+}
+
+impl MountTable {
+    /// The whole of the file `path`, or the error: never a part. `stat` (busy retried) gives the size; a directory is
+    /// `IsADirectory`; a size over `max` is `Backend("too-big")` before any byte is read; then ONE `read` of the whole
+    /// size (busy retried: one stat + one read = two budgets at most, never one per piece) through
+    /// `wholefile_core::read_whole`; a short or long answer is `Backend("short-read")`. A read error is never "absent"
+    /// (only the backend's `NoSuchPath` from `stat` means that).
+    pub fn read_whole(&self, path: &str, max: usize) -> Result<Vec<u8>, VfsError> {
+        let st = self.stat(path)?;
+        if st.kind == NodeKind::Dir {
+            return Err(VfsError::IsADirectory);
+        }
+        let mut src = wholefile_core::FnSource(|off: u64, len: usize| self.read(path, off, len));
+        let chunk = (st.size as usize).max(1);
+        wholefile_core::read_whole(&mut src, st.size, max, chunk).map_err(|r| match r {
+            wholefile_core::Refusal::TooBig { .. } => VfsError::Backend("too-big"),
+            wholefile_core::Refusal::Short { .. } | wholefile_core::Refusal::Long { .. } => VfsError::Backend("short-read"),
+            wholefile_core::Refusal::Failed { err, .. } => err,
+        })
+    }
+}
+
+/// A UnaFS miss: only `NotFound` / `RootMissing` (`resolve_path`'s miss) or a path through a file is absence; every other failure (storage, codec, inode) is a read error.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_miss(e: ::unafs::fs::FileSystemError) -> VfsError {
+    match e {
+        ::unafs::fs::FileSystemError::NotFound | ::unafs::fs::FileSystemError::RootMissing | ::unafs::fs::FileSystemError::NotADirectory => VfsError::NoSuchPath, // READSIDE (SR10244): `resolve_path` answers a missing name `RootMissing` (fs/unafs.rs `is_absent` knows it), a path through a file names nothing
+        _ => VfsError::Backend("unafs-read"),
+    }
+}
+
+/// `ls`'s miss: a non-directory stays `NotADirectory`; any other failure is a read error.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_ls_miss(e: ::unafs::fs::FileSystemError) -> VfsError {
+    match e {
+        ::unafs::fs::FileSystemError::NotADirectory => VfsError::NotADirectory,
+        _ => VfsError::Backend("unafs-read"),
+    }
+}
+
+// The fault injection (`witness` only): "answer the next N read-side calls on exactly this path, from this task, Busy".
+#[cfg(feature = "witness")]
+static INJ_ON: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "witness")]
+static INJ: crate::sync::Mutex<Option<(String, u64, u32)>> = crate::sync::Mutex::new(None);
+
+#[cfg(feature = "witness")]
+fn inject_hit(path: &str) -> bool {
+    if !INJ_ON.load(core::sync::atomic::Ordering::Acquire) {
+        return false;
+    }
+    let me = crate::arch::sched::current_id().unwrap_or(0);
+    let mut g = INJ.lock();
+    match g.as_mut() {
+        Some((p, tid, n)) if *n > 0 && *tid == me && p.as_str() == path => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(feature = "witness"))]
+#[inline(always)]
+fn inject_hit(_path: &str) -> bool {
+    false
+}
+
+#[cfg(feature = "witness")]
+fn inject(path: &str, n: u32) {
+    *INJ.lock() = Some((String::from(path), crate::arch::sched::current_id().unwrap_or(0), n));
+    INJ_ON.store(true, core::sync::atomic::Ordering::Release);
+}
+
+#[cfg(feature = "witness")]
+fn inject_clear() {
+    INJ_ON.store(false, core::sync::atomic::Ordering::Release);
+    *INJ.lock() = None;
+}
+
+/// `tests busyread` (BUSYKERNEL, SR10235): an injected storage-busy answer on a fixture-owned file is retried to the
+/// whole file under a pause permit, spends the budget into an ERROR (never a part, never absent) when it persists, is
+/// an error from `stat` too, is classified "error" by sysleaf's one stat classifier, and `put_file` still overwrites an
+/// existing file (READSIDE SR10244: the base unlink-then-create; the safe replace is a later step).
+/// `:: BUSYREAD: ... -> PASS|FAIL|SKIP ::`.
+#[cfg(feature = "witness")]
+pub fn busyread_selftest() {
+    pausable(busyread_body);
+}
+
+#[cfg(feature = "witness")]
+fn busyread_body() {
+    let mt = crate::shell::vfs_mount_table();
+    if mt.stat("/").is_err() {
+        serial_println!(":: BUSYREAD: -> SKIP reason=no-root ::");
+        return;
+    }
+    let p = if crate::fs::sysleaf::active() { "/system/busyrd.tmp" } else { "/busyrd.tmp" };
+    let data: Vec<u8> = (0..3000u32).map(|i| (i.wrapping_mul(7) ^ 0x5A) as u8).collect();
+    if let Err(e) = mt.put_file(p, &data, KERNEL_PRINCIPAL) {
+        serial_println!(":: BUSYREAD: target={} put={:?} -> FAIL ::", p, e);
+        return;
+    }
+    let whole = mt.read_whole(p, 1 << 20);
+    let whole_ok = whole.as_deref() == Ok(&data[..]);
+    let t = pause_terms();
+    let r0 = busy_retries();
+    inject(p, 3);
+    let retry = mt.read_whole(p, 1 << 20);
+    inject_clear();
+    let retried = busy_retries().wrapping_sub(r0);
+    let retry_ok = retry.as_deref() == Ok(&data[..]) && retried >= 3;
+    inject(p, 1_000_000);
+    let t0 = crate::arch::ms();
+    let spent = mt.read_whole(p, 1 << 20);
+    let spent_ms = crate::arch::ms().saturating_sub(t0);
+    inject_clear();
+    let spent_ok = matches!(&spent, Err(e) if is_busy(e)) && spent_ms <= 2500;
+    inject(p, 1_000_000);
+    let stat = mt.stat(p);
+    inject_clear();
+    let stat_ok = matches!(&stat, Err(e) if is_busy(e));
+    let leaf_ok = !crate::fs::sysleaf::stat_absent(&STORAGE_BUSY) && crate::fs::sysleaf::stat_absent(&VfsError::NoSuchPath);
+    let over = mt.put_file(p, b"new", KERNEL_PRINCIPAL); // READSIDE (SR10244): the base overwrite (unlink, create, write) still lands; the safe replace is a later step
+    let back = mt.read_whole(p, 64);
+    let over_ok = over.is_ok() && back.as_deref() == Ok(&b"new"[..]);
+    let _ = mt.unlink(p, KERNEL_PRINCIPAL);
+    let pass = whole_ok && t.may_pause() && retry_ok && spent_ok && stat_ok && leaf_ok && over_ok;
+    serial_println!(
+        ":: BUSYREAD: target={} in_task={} permit={} preemptoff={} holds={} whole={} retry={}:n={} spent={}:ms={} stat={} leaf={} overwrite={} -> {} ::",
+        p,
+        t.in_task as u8,
+        t.permit as u8,
+        t.preemptoff as u8,
+        t.holds,
+        if whole_ok { "ok" } else { "bad" },
+        match &retry { Ok(_) if retry_ok => "ok", Ok(_) => "few", Err(e) if is_busy(e) => "busy", Err(_) => "err" },
+        retried,
+        match &spent { Err(e) if is_busy(e) => "busy", Err(_) => "err", Ok(_) => "PART" },
+        spent_ms,
+        match &stat { Err(e) if is_busy(e) => "busy", Err(VfsError::NoSuchPath) => "ABSENT", Err(_) => "err", Ok(_) => "ok" },
+        if leaf_ok { "error" } else { "absent" },
+        if over_ok { "ok" } else { "bad" },
+        if pass { "PASS" } else { "FAIL" }
+    );
 }

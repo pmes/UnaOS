@@ -67,9 +67,10 @@ pub(crate) fn mkdirs(mt: &MountTable, p: &str, who: &str) -> Result<(), VfsError
         match mt.stat(d) {
             Ok(st) if st.kind == NodeKind::Dir => {}
             Ok(_) => return Err(VfsError::NotADirectory),
-            Err(_) => {
+            Err(VfsError::NoSuchPath) => {
                 mt.create(d, NodeKind::Dir, who)?;
             }
+            Err(e) => return Err(e), // BUSYKERNEL (SR10235): unreadable is not absent
         }
         i += k + 1;
     }
@@ -147,7 +148,7 @@ pub fn path_fulfil(nr: u64, inb: &[u8], caller: &str, cap: usize) -> Result<(Vec
         if off != 0 {
             return Err(una_abi::EINVAL);
         }
-        let w = mt.put_file(path, data, who).map_err(|e| errno(&e))?;
+        let w = mt.put_file(path, data, who).map_err(|e| errno(&e))?; // READSIDE (SR10244): still unlink-then-create; a failure after the unlink is said on the wire by put_file and ring 3 reports any refused TRUNC write as "the file may be cut"
         return Ok((Vec::new(), w as i64));
     }
     let st = mt.stat(path).map_err(|e| errno(&e))?;

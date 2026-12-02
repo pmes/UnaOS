@@ -286,7 +286,14 @@ fn publish_doctypes(mt: &MountTable, app: &App) {
         if mt.stat(&obj).is_err() {
             continue;
         }
-        let cur = get_str(mt, &obj, KEY_APPS).unwrap_or_default();
+        let cur = match mt.get_attr(&obj, KEY_APPS, KERNEL_PRINCIPAL) {
+            Ok(AttrValue::Str(s)) => s,
+            Err(crate::fs::vfs::VfsError::Backend("no-attr")) => String::new(),
+            other => {
+                serial_println!("[appres] {} {} unreadable ({:?}): not published", obj, KEY_APPS, other.err()); // BUSYKERNEL (SR10235): never this app alone over the openers it could not read
+                continue;
+            }
+        };
         if cur.lines().any(|l| l == app.path) {
             continue;
         }

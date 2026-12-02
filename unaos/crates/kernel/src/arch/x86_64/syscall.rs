@@ -13576,11 +13576,13 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
         // Only ever created knob-on with the service up; fail closed defensively if the service is somehow
         // not ready (never reached — open refuses the dynamic path unless `s4_sync_storage()`).
         if !crate::drivers::xhci::irqstorage::service_ready() {
+            read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
             return EIO;
         }
         let mut namebuf = [0u8; MAX_NAME];
         let nl = dyn_name_get(row, idx, &mut namebuf);
         if nl == 0 {
+            read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
             return EIO; // FILE_DYNLEN said dynamic but the name is empty — a kernel bug; fail closed
         }
         let name = &namebuf[..nl];
@@ -13596,6 +13598,7 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
                 )
             };
             if n < 0 {
+                read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235): the claimed range goes back — a failed read never moves the offset past bytes it did not deliver
                 // Fail the WHOLE read closed on ANY live I/O error — the disk is the source of truth (matching
                 // S2/S3 + service_read_file/created_read_live, which all EIO the whole read). NEVER report a
                 // masked partial: `done` bytes may already be in `buf`, but the offset was CAS-advanced by the
@@ -13610,6 +13613,7 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
             // CFU-1: push this chunk out through the WRITE seam. `[buf+done, buf+done+got)` is a subrange
             // of the destination validated before the CAS claim above, so this re-check cannot fail here.
             if let Err(e) = copy_to_user(buf + done as u64, &kbuf[..got]) {
+                read_unclaim(row, idx, offset, want, done);
                 return e;
             }
             done += got;
@@ -13617,6 +13621,7 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
                 break; // short read — stop (the next SYS_READ resumes from the advanced offset)
             }
         }
+        read_unclaim(row, idx, offset, want, done); // a short live read hands back the undelivered tail
         return done as i64;
     }
     // S2/S3 (irqstorage): a staged descriptor reads the LIVE volume through the storage service task,
@@ -13644,6 +13649,7 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
                 )
             };
             if n < 0 {
+                read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
                 return EIO;
             }
             // LEDGERED (STOR-1 review note N1): the offset was CAS-advanced by `want` above, but a live
@@ -13653,14 +13659,17 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
             // where a live grow makes the on-disk size diverge from the descriptor's captured size.
             let got = (n as usize).min(want);
             if got == 0 {
+                read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
                 return 0; // live EOF / short read
             }
             // CFU-1: copy the fetched bytes out through the WRITE seam — the submitter's CR3 is
             // re-installed on resume, so the user window is mapped again. `got <= want`, a subrange of the
             // destination validated before the CAS claim, so this re-check cannot fail here.
             if let Err(e) = copy_to_user(buf, &kbuf[..got]) {
+                read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
                 return e;
             }
+            read_unclaim(row, idx, offset, want, got); // BUSYKERNEL (SR10235): a short live read hands back the tail
             return got as i64;
         }
     }
@@ -13684,6 +13693,7 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
         let mut kbuf = [0u8; PAGE_SIZE as usize];
         let n = unsafe { created_read_live(row, idx, offset, kbuf.as_mut_ptr(), want) };
         if n < 0 {
+            read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
             return EIO; // a live created-file read failure -> fail closed (the disk is the source of truth)
         }
         // As S2/S3 (N1): the offset was CAS-advanced by `want`; a live short read delivers `got <= want`. BENIGN
@@ -13691,13 +13701,16 @@ fn sys_read(handle: u64, buf: u64, len: u64) -> i64 {
         // bumping FILE_SIZE; a sibling captures size <= the source's already-synced size), so `got == want` here.
         let got = (n as usize).min(want);
         if got == 0 {
+            read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
             return 0; // live EOF / short read
         }
         // CFU-1: copy the created-file bytes out through the WRITE seam (`got <= want`, a subrange of the
         // destination validated before the CAS claim — cannot fail here).
         if let Err(e) = copy_to_user(buf, &kbuf[..got]) {
+            read_unclaim(row, idx, offset, want, 0); // BUSYKERNEL (SR10235)
             return e;
         }
+        read_unclaim(row, idx, offset, want, got); // BUSYKERNEL (SR10235): a short live read hands back the tail
         return got as i64;
     }
     // U9x: serve from the descriptor's WRITABLE staging buffer if it has one (a RW open — so a read-back
@@ -30057,7 +30070,7 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         return e;
     }
     let cap = if nr == una_abi::SYS_PATH_READ { (a3 as usize).min(una_abi::PATH_IO_MAX) } else { 0 };
-    match pathio_busy_retry(nr, &inb, cap) { // AETHERFONT (LEDGER SR10231): a read the storage refused as busy is retried here, body at the FILE TAIL (LINE-NEUTRAL, code first)
+    match crate::fs::vfs::pausable(|| crate::selfdiag::path_fulfil(nr, &inb, &attrsurf_principal(caller_row()), cap)) { // BUSYKERNEL (SR10235): a storage-busy read is retried ONCE, in the VFS (fs/vfs.rs `vfs_busy`); this syscall holds no lock, so it grants the pause permit. Replaces AETHERFONT's syscall-only retry
         Ok((out, ret)) => {
             if !out.is_empty() {
                 if let Err(e) = copy_to_user(a2, &out) {
@@ -30733,26 +30746,30 @@ fn sys_pathread(a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     let who = attrsurf_principal(caller_row());
     #[cfg(feature = "sonde")] if !list && path == crate::sonde::DEPTH0_PATH { return match crate::sonde::depth0_read(off, cap) { Ok((b, k)) => match copy_to_user(a2, &b) { Ok(()) => k, Err(e) => e }, Err(e) => e }; } let mt = crate::shell::vfs_mount_table(); // SONDE3 (SR108): selfdiag::path_fulfil's SONDE2 hook, here for a kernel without `selfdiag` — the published depth frame, read by name before any volume walk. LINE-NEUTRAL append, before this comment.
     let errno = |e: crate::fs::vfs::VfsError| crate::fs::attrsys::errno_of(&e);
-    let out = if list {
+    let out = crate::fs::vfs::pausable(|| -> Result<alloc::vec::Vec<u8>, i64> { Ok(if list { // BUSYKERNEL (SR10235): the read block under the pause permit (no lock held); a busy read is retried in the VFS
         match mt.list_as(path, &who) {
             Ok(ents) => crate::fs::vfs::listing_window(&ents, off, cap),
-            Err(e) => return errno(e),
+            Err(e) => return Err(errno(e)),
         }
     } else {
         let st = match mt.open_read(path, &who) {
             Ok(s) => s,
-            Err(e) => return errno(e),
+            Err(e) => return Err(errno(e)),
         };
         if st.kind == crate::fs::vfs::NodeKind::Dir {
-            return una_abi::EISDIR;
+            return Err(una_abi::EISDIR);
         }
         if off >= st.size || cap == 0 {
-            return 0;
+            return Ok(alloc::vec::Vec::new());
         }
         match mt.read(path, off, ((st.size - off) as usize).min(cap)) {
             Ok(b) => b,
-            Err(e) => return errno(e),
+            Err(e) => return Err(errno(e)),
         }
+    }) });
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => return e,
     };
     if !out.is_empty() {
         if let Err(e) = copy_to_user(a2, &out) {
@@ -30922,11 +30939,12 @@ pub fn path_write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -
             match mt.stat(d) {
                 Ok(st) if st.kind == NodeKind::Dir => {}
                 Ok(_) => return una_abi::ENOTDIR,
-                Err(_) => {
+                Err(VfsError::NoSuchPath) => {
                     if let Err(e) = mt.create(d, NodeKind::Dir, who) {
                         return errno(e);
                     }
                 }
+                Err(e) => return errno(e), // BUSYKERNEL (SR10235): unreadable is not absent
             }
             i += k + 1;
         }
@@ -30938,11 +30956,31 @@ pub fn path_write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -
         let made = match mt.stat(path) {
             Ok(st) if st.kind == NodeKind::Dir => return una_abi::EISDIR,
             Ok(_) => mt.truncate(path, 0, who).map(|_| ()),
-            Err(_) => mt.create(path, NodeKind::File, who).map(|_| ()),
+            Err(VfsError::NoSuchPath) => mt.create(path, NodeKind::File, who).map(|_| ()),
+            Err(e) => return errno(e), // READSIDE (SR10244): unreadable is not absent (it went to create and was refused or raced)
         };
         if let Err(e) = made {
             return errno(e);
         }
+        // READSIDE (SR10244): from here the old bytes are gone (truncated in place, or the file is new); a failed write
+        // below leaves the file cut. Said on the wire, and ring 3 (vein_ring3 `append`'s callers) reports any refused
+        // TRUNC write as "the file may be cut", never "kept". The safe replace is a later step (SAFE-SAVE-PLAN S3/S5).
+        let mut done = 0usize;
+        while done < data.len() {
+            let r = match mt.write(path, done as u64, &data[done..], who) {
+                Ok(0) => Err(una_abi::EIO),
+                Ok(w) => Ok(w),
+                Err(e) => Err(errno(e)),
+            };
+            match r {
+                Ok(w) => done += w,
+                Err(e) => {
+                    serial_println!("[pathwrite] path={} TRUNC write refused at {} errno={} after the truncate: the file may be cut", path, done, e);
+                    return e;
+                }
+            }
+        }
+        return done as i64;
     } else {
         match mt.stat(path) {
             Ok(st) if st.kind == NodeKind::Dir => return una_abi::EISDIR,
@@ -32611,41 +32649,13 @@ pub fn slot_gen(row: usize) -> u64 {
     if row < SLOT_GEN.len() { SLOT_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
 }
 
-// =================================================================================================
-// AETHERFONT (LEDGER SR10231) — `SYS_PATH_READ` retries a storage-busy refusal in the kernel. A syscall runs IF-masked
-// (SFMASK), so a block claim that meets a preemptible loan holder is told `Busy` at once (WEDGE-8 F3 / Z62: a masked
-// context never waits on a preemptible holder). That refusal reached ring 3 as -EIO (fs/fat.rs `read_sectors` collapsed
-// it to `Io`), and AETHER.ELF read it as the end of a face: a random face dropped per start, the wrong font, nothing said.
-// The fat layer now answers -EAGAIN; here a READ answered -EAGAIN sleeps 2 ms (x86's sleep snapshots and restores IF, see
-// the WINX-1 note above `sys_sleep_ms`: safe inside a syscall, and the holder runs meanwhile) and asks again, until an
-// answer that is not -EAGAIN, 2000 ms, or 1000 tries. A read has no side effect, so the repeat is the same request; a
-// WRITE is never replayed. Witness, the first retried read of the boot, once:
-// `[pathio] read busy -> retried n=<tries> ms=<waited> ok=<0|1> path=<p>`.
-// =================================================================================================
-
-#[cfg(feature = "selfdiag")]
-static PATHIO_BUSY_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-
-/// AETHERFONT: `selfdiag::path_fulfil`, with a busy READ retried (see the block above).
-#[cfg(feature = "selfdiag")]
-fn pathio_busy_retry(nr: u64, inb: &[u8], cap: usize) -> Result<(alloc::vec::Vec<u8>, i64), i64> {
-    let who = attrsurf_principal(caller_row());
-    let mut r = crate::selfdiag::path_fulfil(nr, inb, &who, cap);
-    if nr != una_abi::SYS_PATH_READ || !matches!(r, Err(una_abi::EAGAIN)) {
-        return r;
+// BUSYKERNEL (LEDGER SR10235) — `sys_read`'s irqstorage arms claim `[offset, offset+want)` by CAS before reading; a read
+// that fails or delivers fewer bytes hands the undelivered part back here, so the next SYS_READ starts at the first byte
+// not delivered (it skipped them before). A no-op when a SHARED_ROW sibling has already claimed past the range (the U7x
+// note: concurrent readers own disjoint ranges; the offset is then theirs to move).
+#[cfg(feature = "irqstorage")]
+fn read_unclaim(row: usize, idx: usize, offset: u32, want: usize, delivered: usize) {
+    if delivered < want {
+        let _ = FILE_OFFSET[row][idx].compare_exchange(offset + want as u32, offset + delivered as u32, Ordering::AcqRel, Ordering::Acquire);
     }
-    let t0 = crate::arch::ms();
-    let mut n = 0u32;
-    while matches!(r, Err(una_abi::EAGAIN)) && n < 1000 && crate::arch::ms().saturating_sub(t0) < 2000 {
-        crate::arch::sched::sleep_ms(2);
-        n += 1;
-        r = crate::selfdiag::path_fulfil(nr, inb, &who, cap);
-    }
-    if !PATHIO_BUSY_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
-        let h = una_abi::PATH_IO_HDR_LEN;
-        let plen = if inb.len() >= 2 { u16::from_le_bytes([inb[0], inb[1]]) as usize } else { 0 };
-        let path = inb.get(h..h + plen).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("?");
-        serial_println!("[pathio] read busy -> retried n={} ms={} ok={} path={}", n, crate::arch::ms().saturating_sub(t0), r.is_ok() as u8, path);
-    }
-    r
 }

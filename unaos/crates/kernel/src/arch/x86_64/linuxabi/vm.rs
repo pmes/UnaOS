@@ -418,19 +418,27 @@ impl AddrSpace {
         }
         let bits = Self::prot_bits(v.r, v.w, v.x);
         let file = v.file.clone().map(|p| (p, v.foff + (va - v.start)));
+        // BUSYKERNEL (SR10235): the page is READ before a frame is taken. A failed stat, a failed read, or fewer bytes than
+        // the file holds at that offset is SIGBUS (Linux's answer to an unreadable mapped page) — it mapped a zero page.
+        let mut page: Option<Vec<u8>> = None;
         if let Some((path, off)) = &file {
             // SELFBUILD4: a page wholly past EOF is SIGBUS (Linux), not zeroes; the page holding EOF reads zero past it.
-            if crate::shell::vfs_mount_table().stat(path).is_ok_and(|s| *off >= s.size) {
+            let mt = crate::shell::vfs_mount_table();
+            let Ok(st) = mt.stat(path) else { return Err(Refuse::Bus) };
+            if *off >= st.size {
                 return Err(Refuse::Bus);
+            }
+            let want = core::cmp::min(PAGE, st.size - *off) as usize;
+            match mt.read(path, *off, want) {
+                Ok(b) if b.len() == want => page = Some(b),
+                _ => return Err(Refuse::Bus),
             }
         }
         let f = self.take_frame(va)?;
-        if let Some((path, off)) = file {
+        if let Some(bytes) = page {
             // Fill BEFORE the PTE goes live: no other thread of the process can see a half-read page.
-            if let Ok(bytes) = crate::shell::vfs_mount_table().read(&path, off, PAGE as usize) {
-                let n = bytes.len().min(PAGE as usize);
-                unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), f as *mut u8, n) };
-            }
+            let n = bytes.len().min(PAGE as usize);
+            unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), f as *mut u8, n) };
             FAULTS_FILE.fetch_add(1, Ordering::Relaxed);
         } else {
             FAULTS_ANON.fetch_add(1, Ordering::Relaxed);

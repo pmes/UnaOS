@@ -180,16 +180,23 @@ pub fn legacy_path() -> String {
 
 // ── VFS helpers (mount table, kernel principal) ─────────────────────────────────────────────────
 
-fn read_all(p: &str) -> Option<Vec<u8>> {
+/// BUSYKERNEL (SR10235): THE reader under every decision (`load`, `read_domain`, the legacy migration, `read_file`,
+/// `machine_mirror`): `Ok(Some)` the whole file (`MountTable::read_whole`), `Ok(None)` ONLY when it is absent or is a
+/// MACHINESTOREPLANT refusal, `Err` for every read error (busy included) — never "absent", never a part.
+fn read_got(p: &str) -> Result<Option<Vec<u8>>, crate::fs::vfs::VfsError> {
     let mt = store_mt();
-    let st = mt.stat(p).ok()?; if machine_refused(&mt, p) { return None; } // MACHINESTOREPLANT (rmbp-ledger B1156): a machine-store file whose nearest owner row is not ROOTACL's `system` is read as absent (file tail). LINE-NEUTRAL append, code first
-    if st.size as usize > READ_MAX {
-        return None;
+    match mt.stat(p) {
+        Ok(_) => {}
+        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => return Ok(None), // no file, or no volume claims the path yet (the store read before the root binds, as before)
+        Err(e) => return Err(e),
     }
-    if st.size == 0 {
-        return Some(Vec::new());
-    }
-    mt.read(p, 0, st.size as usize).ok()
+    if machine_refused(&mt, p) { return Ok(None); } // MACHINESTOREPLANT (rmbp-ledger B1156): a machine-store file whose nearest owner row is not ROOTACL's `system` is read as absent (file tail)
+    mt.read_whole(p, READ_MAX).map(Some)
+}
+
+/// The fixtures' view: the bytes, or nothing (absent or unreadable). Never under a decision that writes (BUSYKERNEL).
+fn read_all(p: &str) -> Option<Vec<u8>> {
+    read_got(p).ok().flatten()
 }
 
 fn write_all(p: &str, b: &[u8]) -> Result<(), String> {
@@ -225,7 +232,17 @@ static WATCH_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::
 const WATCH_EVERY_MS: u64 = 2000;
 
 fn held(d: &str) -> bool {
-    HELD_D.lock().iter().any(|h| h == d)
+    HELD_D.lock().iter().any(|h| h == d || h == HOLD_ALL)
+}
+
+/// BUSYKERNEL (SR10235): the `HELD_D` marker that holds every domain's save (the settings folder or the legacy file
+/// could not be read at load). Not a valid domain name, so no domain is ever named this.
+const HOLD_ALL: &str = "*";
+
+/// BUSYKERNEL: a settings file that could not be read — said, and its domain's saves held (the user's file is never
+/// overwritten from a tree that did not read it). Returns `()` for `read_domain`'s refusal.
+fn unreadable(p: &str, e: &crate::fs::vfs::VfsError) {
+    serial_println!("[prefs] {} unreadable ({:?}): its saves are held", p, e);
 }
 
 fn on_disk_add(d: &str) {
@@ -284,9 +301,14 @@ fn parse_said(p: &str, text: &[u8]) -> Result<PrefTree, prefs_core::ParseError> 
 }
 
 /// The domains in `<home>/settings` (a `<d>.new` alone counts: its swap was interrupted).
-fn domains_on_volume() -> Vec<String> {
+fn domains_on_volume() -> Result<Vec<String>, crate::fs::vfs::VfsError> {
     let mut v: Vec<String> = Vec::new();
-    if let Ok(ents) = store_mt().read_dir(&path()) {
+    let ents = match store_mt().read_dir(&path()) {
+        Ok(e) => e,
+        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => Vec::new(), // no settings folder yet, or no volume claims it yet
+        Err(e) => return Err(e), // BUSYKERNEL (SR10235): unreadable is not "no domains"
+    };
+    {
         for e in ents {
             if !matches!(e.kind, crate::fs::vfs::NodeKind::File) {
                 continue;
@@ -297,21 +319,26 @@ fn domains_on_volume() -> Vec<String> {
             }
         }
     }
-    v
+    Ok(v)
 }
 
 /// Read one domain file (or its orphaned `.new`): `Ok(None)` = absent, `Err` = refused.
 fn read_domain(d: &str) -> Result<Option<PrefTree>, ()> {
     let p = domain_path(d);
     let tmp = alloc::format!("{}.new", p);
-    match read_all(&p) {
-        Some(t) => parse_said(&p, &t).map(Some).map_err(|_| ()),
-        None => match read_all(&tmp).map(|t| parse_said(&tmp, &t)) {
-            Some(Ok(tr)) => {
-                serial_println!("[prefs] adopted {} (the swap was interrupted)", tmp);
-                Ok(Some(tr))
-            }
-            _ => Ok(None),
+    match read_got(&p) {
+        Ok(Some(t)) => parse_said(&p, &t).map(Some).map_err(|_| ()),
+        Err(e) => Err(unreadable(&p, &e)), // BUSYKERNEL (SR10235): held, never loaded as absent
+        Ok(None) => match read_got(&tmp) {
+            Ok(Some(t)) => match parse_said(&tmp, &t) {
+                Ok(tr) => {
+                    serial_println!("[prefs] adopted {} (the swap was interrupted)", tmp);
+                    Ok(Some(tr))
+                }
+                Err(_) => Ok(None),
+            },
+            Err(e) => Err(unreadable(&tmp, &e)),
+            Ok(None) => Ok(None),
         },
     }
 }
@@ -320,7 +347,11 @@ fn read_domain(d: &str) -> Result<Option<PrefTree>, ()> {
 fn load() {
     let mut tree = PrefTree::new(); crate::fs::rootacl::stamp_store(&store_mt(), &path()); // MACHINESTOREPLANT (rmbp-ledger B1156): the no-session store's folder is stamped before its first read (a home's path is a no-I/O no-op). LINE-NEUTRAL append, code first
     let (mut held_v, mut disk) = (Vec::new(), Vec::new());
-    for d in domains_on_volume() {
+    let (listed, all_held) = match domains_on_volume() { Ok(v) => (v, false), Err(e) => { let _ = unreadable(&path(), &e); (Vec::new(), true) } }; // BUSYKERNEL (SR10235): an unreadable settings folder holds EVERY save this session
+    if all_held {
+        held_v.push(String::from(HOLD_ALL));
+    }
+    for d in listed {
         match read_domain(&d) {
             Ok(Some(t)) => {
                 prefs_core::files::merge(&mut tree, &t);
@@ -334,7 +365,12 @@ fn load() {
     let mut migrate_legacy = false;
     if disk.is_empty() && held_v.is_empty() {
         let lp = legacy_path();
-        if let Some(t) = read_all(&lp) {
+        let got = read_got(&lp);
+        if let Err(e) = &got {
+            let _ = unreadable(&lp, e);
+            held_v.push(String::from(HOLD_ALL)); // BUSYKERNEL (SR10235): the legacy file unreadable — hold every save rather than start from nothing
+        }
+        if let Ok(Some(t)) = got {
             match parse_said(&lp, &t) {
                 Ok(tr) => {
                     tree = tr;
@@ -439,7 +475,7 @@ fn watch_task(_cpu: usize) {
 fn watch_deleted() -> Vec<String> {
     let Some(_g) = SAVE_LOCK.try_lock() else { return Vec::new() };
     let mt = store_mt(); say_stat_once(&mt); // DONGLEBOOT (B658): the store's own volume, never a mount-table build per pass (LINE-NEUTRAL fold, code first)
-    let gone: Vec<String> = ON_DISK.lock().iter().filter(|d| mt.stat(&domain_path(d)).is_err() && mt.stat(&alloc::format!("{}.new", domain_path(d))).is_err()).cloned().collect(); let mut cleared: Vec<(String, String)> = Vec::new(); // PREFSDELETED (B755): the keys a delete clears (LINE-NEUTRAL fold, code first)
+    let gone: Vec<String> = ON_DISK.lock().iter().filter(|d| matches!(mt.stat(&domain_path(d)), Err(crate::fs::vfs::VfsError::NoSuchPath)) && matches!(mt.stat(&alloc::format!("{}.new", domain_path(d))), Err(crate::fs::vfs::VfsError::NoSuchPath))).cloned().collect(); let mut cleared: Vec<(String, String)> = Vec::new(); // BUSYKERNEL (SR10235): deleted only when BOTH names are absent — an unreadable stat is not the user's delete. PREFSDELETED (B755): the keys a delete clears let mut cleared: Vec<(String, String)> = Vec::new(); // PREFSDELETED (B755): the keys a delete clears (LINE-NEUTRAL fold, code first)
     for d in &gone {
         let keys = prefs_core::files::clear(&mut TREE.lock(), d);
         ON_DISK.lock().retain(|x| x != d);
@@ -514,7 +550,7 @@ pub fn snapshot() -> PrefTree {
 pub fn read_file() -> Option<Result<PrefTree, prefs_core::ParseError>> {
     let mut t = PrefTree::new();
     let mut any = false;
-    for d in domains_on_volume() {
+    for d in domains_on_volume().unwrap_or_default() {
         let Some(b) = read_all(&domain_path(&d)) else { continue };
         any = true;
         match core::str::from_utf8(&b).map(PrefTree::parse) {
@@ -1023,7 +1059,7 @@ fn settingsfiles_selftest() {
     WATCH_MS.store(0, Ordering::Relaxed);
     let reset = watch_deleted().iter().any(|d| d == NAME) && get(prefs_core::files::APP_NS, "sftest.level").is_none();
     DECLARED.lock().remove(NAME);
-    let files = domains_on_volume().len();
+    let files = domains_on_volume().map_or(0, |v| v.len()); // BUSYKERNEL (SR10235): a census count
     let domains = ON_DISK.lock().len();
     let ok = app_ok && readable && alone && reset && read_all(&dp).is_none();
     serial_println!(
@@ -1844,15 +1880,19 @@ fn machine_mirror(ns: &str, k: &str, v: Option<&PrefValue>) {
     let dir = alloc::format!("/{}", prefs_core::files::DIR);
     let p = alloc::format!("{}/{}", dir, d);
     let _g = SAVE_LOCK.lock();
-    let mut t = match read_all(&p) {
-        Some(b) => match parse_said(&p, &b) {
+    let mut t = match read_got(&p) {
+        Ok(Some(b)) => match parse_said(&p, &b) {
             Ok(t) => t,
             Err(_) => {
                 serial_println!("[prefs] machine settings/{} refused: not mirrored", d);
                 return;
             }
         },
-        None => PrefTree::new(),
+        Ok(None) => PrefTree::new(),
+        Err(e) => {
+            serial_println!("[prefs] machine settings/{} unreadable ({:?}): not mirrored", d, e); // BUSYKERNEL (SR10235): never a one-key file over the store
+            return;
+        }
     };
     if t.get(ns, k) == v {
         serial_println!("[prefs] machine settings/{} {}.{}={} wrote=0", d, ns, k, shown);

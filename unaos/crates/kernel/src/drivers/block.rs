@@ -1221,7 +1221,7 @@ pub fn evaluate_boot_medium_once() {
     }
     let glob = info().map(|d| d.num_blocks).unwrap_or(0);
     let canon = sdhc_info().map(|d| d.num_blocks).unwrap_or(0);
-    let on_default = crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Default);
+    let Ok(on_default) = crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Default) else { return }; // BUSYKERNEL (SR10235): unreadable — no verdict latched this pass, asked again
     if on_default.contains(&boot_serial) {
         BOOT_MEDIUM_VERDICT.store(BM_MATCH, Ordering::Release);
         serial_println!(
@@ -1235,7 +1235,7 @@ pub fn evaluate_boot_medium_once() {
     // legitimately boot from a device the block layer cannot reach (no driver for it), in which case
     // nothing here is a substitution and refusing would be a guess. Refuse only when the boot volume
     // is POSITIVELY located on the other handle — that is a proof, not an absence of one.
-    let on_sdhc = crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Sdhc);
+    let Ok(on_sdhc) = crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Sdhc) else { return }; // BUSYKERNEL (SR10235): unreadable — no verdict latched this pass
     if on_sdhc.contains(&boot_serial) {
         BOOT_MEDIUM_VERDICT.store(BM_SUBSTITUTED, Ordering::Release);
         serial_println!(
@@ -3815,7 +3815,8 @@ pub fn pin_boot_medium_once() {
     if sdhc_info().is_none() {
         return; // no card registered yet; asked again next pass
     }
-    if !crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Sdhc).contains(&serial) {
+    let Ok(on_sdhc) = crate::fs::fat::volume_serials(crate::fs::fat::BlockSource::Sdhc) else { return }; // BUSYKERNEL (SR10235): unreadable — not latched, asked again next pass
+    if !on_sdhc.contains(&serial) {
         BOOT_PIN.store(2, core::sync::atomic::Ordering::Release);
         serial_println!("[block] boot medium=not-sdhc serial=0x{:08x}; usb index 0 may hold the global slot (legacy)", serial);
         return;

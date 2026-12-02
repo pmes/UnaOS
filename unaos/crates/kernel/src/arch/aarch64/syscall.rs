@@ -7596,6 +7596,7 @@ enum SpawnErr {
 /// Map a load failure to the errno sys_spawn returns to EL0.
 fn spawn_errno(e: &SpawnErr) -> i64 {
     match e {
+        SpawnErr::NoMount(crate::fs::fat::FatError::Busy) | SpawnErr::ReadErr(_, crate::fs::fat::FatError::Busy) => EAGAIN, // BUSYKERNEL (SR10235): a busy medium is retryable, never -ENODEV / -EIO
         SpawnErr::NoMount(_) => ENODEV,
         SpawnErr::NoFile(_) => ENOENT,
         SpawnErr::BadSize(_, _) => E2BIG,
@@ -7631,10 +7632,15 @@ fn load_program_into_slot(name: &str) -> Result<Loaded, SpawnErr> {
     // `HELLO.BIN` in `APPS/` the kernel loaded the program fine and every EL0 `SYS_OPEN` of it
     // answered -ENOENT. So they stay where EL0 can name them, and this loader reaches them there.
     // The order still means "a program is an APPS/ program if one exists by that name".
-    let de = fs
-        .find_app(name)
-        .or_else(|_| fs.find_in_root(name))
-        .map_err(|_| SpawnErr::NoFile(kind))?;
+    let de = match fs.find_app(name) { // BUSYKERNEL (SR10235): the root copy only when `APPS/<name>` is ABSENT — an unreadable APPS/ never launches a different binary
+        Ok(de) => de,
+        Err(crate::fs::fat::FatError::NotFound) => match fs.find_in_root(name) {
+            Ok(de) => de,
+            Err(crate::fs::fat::FatError::NotFound) => return Err(SpawnErr::NoFile(kind)),
+            Err(e) => return Err(SpawnErr::ReadErr(kind, e)),
+        },
+        Err(e) => return Err(SpawnErr::ReadErr(kind, e)),
+    };
     // Read the WHOLE on-disk image, bounded by the slot's user window (the U2 truncation lesson: `read_file`
     // caps at min(de.size, cap), so a post-read length check could never SEE an oversize file — it would
     // silently truncate then run it; gate on `de.size` up front). The cap is the 16 KiB WINDOW, not one code
@@ -7649,6 +7655,9 @@ fn load_program_into_slot(name: &str) -> Result<Loaded, SpawnErr> {
     fs.read_file(&de, &mut bytes, cap).map_err(|e| SpawnErr::ReadErr(kind, e))?;
     if bytes.is_empty() {
         return Err(SpawnErr::Empty(kind));
+    }
+    if bytes.len() != de.size as usize {
+        return Err(SpawnErr::ReadErr(kind, crate::fs::fat::FatError::Io)); // BUSYKERNEL (SR10235): a chain shorter than the entry is a read error, never a truncated program run
     }
 
     // ELF-1/EXEC-1: hand the read bytes to the shared MAPPER (`map_image_into_slot`) — it dispatches on the
@@ -26099,7 +26108,7 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     }
     let cap = if nr == una_abi::SYS_PATH_READ { (a3 as usize).min(una_abi::PATH_IO_MAX) } else { 0 };
     let principal = attrsurf_principal_of(&current_principal());
-    match crate::selfdiag::path_fulfil(nr, &inb, &principal, cap) {
+    match crate::fs::vfs::pausable(|| crate::selfdiag::path_fulfil(nr, &inb, &principal, cap)) { // BUSYKERNEL (SR10235): no lock held here — the pause permit for the VFS busy retry (fs/vfs.rs `vfs_busy`; the pause re-masks for this SVC's epilogue)
         Ok((out, ret)) => {
             if !out.is_empty() && copy_to_user(a2, &out, out.len()).is_err() {
                 return EFAULT;

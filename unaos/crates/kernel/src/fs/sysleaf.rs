@@ -27,14 +27,16 @@ pub fn active() -> bool {
     crate::fs::bootfat::sacred()
 }
 
+/// BUSYKERNEL (SR10235): `Some(owned)` from the inode, `None` when the inode could not be READ — an unreadable owner
+/// row is a read error, never "not kernel-owned" (that verdict replaced the leaf with the FAT copy).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
-fn owner_is_kernel(id: u64) -> bool {
+fn owner_is_kernel(id: u64) -> Option<bool> {
     use ::unafs::inode::AttributeValue;
     crate::fs::unafs::with_unafs_read(|fs| match fs.read_inode(id) {
-        Ok(ino) => matches!(ino.attributes.get("owner"), Some(AttributeValue::String(s)) if s == crate::fs::vfs::KERNEL_PRINCIPAL),
-        Err(_) => false,
+        Ok(ino) => Some(matches!(ino.attributes.get("owner"), Some(AttributeValue::String(s)) if s == crate::fs::vfs::KERNEL_PRINCIPAL)),
+        Err(_) => None,
     })
-    .unwrap_or(false)
+    .unwrap_or(None)
 }
 
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
@@ -47,8 +49,8 @@ fn stamp_kernel(id: u64) -> bool {
 }
 
 #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
-fn owner_is_kernel(_id: u64) -> bool {
-    false
+fn owner_is_kernel(_id: u64) -> Option<bool> {
+    Some(false)
 }
 
 #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
@@ -75,30 +77,42 @@ pub fn read(leaf: &str, max: usize) -> Leaf {
     let p = path(leaf);
     let st = match mt.stat(&p) {
         Ok(s) => s,
-        Err(_) => return Leaf::Absent,
+        Err(e) if stat_absent(&e) => return Leaf::Absent,
+        Err(e) => return Leaf::Error(read_word(&e)), // BUSYKERNEL (SR10235): an unreadable stat is an error, never "absent"
     };
     if st.kind != NodeKind::File {
         return Leaf::Foreign;
     }
-    if !st.id.map(owner_is_kernel).unwrap_or(false) {
-        return Leaf::Foreign;
+    match st.id.map(owner_is_kernel) {
+        Some(Some(true)) => {}
+        Some(None) => return Leaf::Error("owner"),
+        _ => return Leaf::Foreign,
     }
-    if st.size as usize > max {
-        return Leaf::Error("oversize");
+    match mt.read_whole(&p, max) {
+        Ok(b) => Leaf::Kernel(b),
+        Err(crate::fs::vfs::VfsError::Backend("too-big")) => Leaf::Error("oversize"),
+        Err(e) => Leaf::Error(read_word(&e)),
     }
-    match mt.read(&p, 0, st.size as usize) {
-        Ok(b) if b.len() == st.size as usize => Leaf::Kernel(b),
-        Ok(_) => Leaf::Error("short-read"),
-        Err(_) => Leaf::Error("read"),
-    }
+}
+
+/// BUSYKERNEL (SR10235): the ONE classifier of a stat error for a kernel store — only `NoSuchPath` is absence.
+pub fn stat_absent(e: &crate::fs::vfs::VfsError) -> bool {
+    matches!(e, crate::fs::vfs::VfsError::NoSuchPath)
+}
+
+/// The wire word for a read error: `busy` for the retryable refusal, else `read`.
+fn read_word(e: &crate::fs::vfs::VfsError) -> &'static str {
+    if crate::fs::vfs::is_busy(e) { "busy" } else { "read" }
 }
 
 /// Remove `/system/<leaf>` at kernel authority. Absent is success.
 pub fn unlink(leaf: &str) -> Result<(), &'static str> {
     let mt = crate::shell::vfs_mount_table();
     let p = path(leaf);
-    if mt.stat(&p).is_err() {
-        return Ok(());
+    match mt.stat(&p) {
+        Ok(_) => {}
+        Err(e) if stat_absent(&e) => return Ok(()),
+        Err(_) => return Err("stat"), // BUSYKERNEL (SR10235): unreadable is not absent
     }
     mt.unlink(&p, crate::fs::vfs::KERNEL_PRINCIPAL).map_err(|_| "unlink")
 }

@@ -235,6 +235,13 @@ fn ensure_unafsx86() {
 fn ensure_attr() {
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) { register_root("attr", crate::fs::attrsys::selftest); } // ROOTHOLD (SR9860): reads the root volume, held to the root pass's verdict under tests-at-boot
+    #[cfg(feature = "witness")]
+    {
+        static BUSYREAD: AtomicBool = AtomicBool::new(false);
+        if !BUSYREAD.swap(true, Ordering::AcqRel) {
+            register_root("busyread", crate::fs::vfs::busyread_selftest); // BUSYKERNEL (SR10235): the busy-read fault injection on the root volume (fs/vfs.rs tail)
+        }
+    }
     ensure_volumes(); // VOLUMES (B366): `tests volumes`, `tests testf`
 }
 

@@ -2511,7 +2511,7 @@ pub fn ahciboot_selftest() {
         // BY CONTENT: `volume_serials` walks the superfloppy BPB, every GPT entry and every MBR slot
         // and parses each candidate's BPB off the medium. It is the same candidate set `mount_source`
         // trusts, so a volume named here is a volume the mount path can bind.
-        let serials = fat::volume_serials(src);
+        let serials = fat::volume_serials(src).unwrap_or_default(); // BUSYKERNEL (SR10235): a census count only (an unreadable disk counts 0 here; the guards refuse it)
         let (label, vol_id) = match fat::mount_source(src) {
             Ok(fs) => (sanitize_label(&fs.label_raw()).0, fs.volume_fingerprint().0),
             Err(_) => (String::from("-"), 0),

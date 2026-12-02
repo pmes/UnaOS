@@ -3066,6 +3066,14 @@ pub mod splitread {
         Mount(MountError),
     }
 
+    /// BUSYKERNEL (SR10235): a resolve / inode miss — `NotFound` is absence, every other failure is a read error.
+    fn read_miss(e: ::unafs::fs::FileSystemError) -> ReadMiss {
+        match e {
+            ::unafs::fs::FileSystemError::NotFound | ::unafs::fs::FileSystemError::RootMissing | ::unafs::fs::FileSystemError::NotADirectory => ReadMiss::NoSuchPath, // READSIDE (SR10244): `resolve_path`'s miss is `RootMissing`
+            _ => ReadMiss::Failed,
+        }
+    }
+
     struct Plan {
         root_gen: u64,
         bound: Bound,
@@ -3106,8 +3114,8 @@ pub mod splitread {
         let planned = with_unafs_read(|fs| {
             let h0 = crate::hidstall::now_us(); let pw = super::execread::PlanHold::open(); // F39UNAFSEXECMEASURE (B1138): the two existing counters snapshotted inside the plan hold (LINE-NEUTRAL)
             let r = (|| -> Result<Option<Plan>, ReadMiss> {
-                let id = fs.resolve_path(path).map_err(|_| ReadMiss::NoSuchPath)?;
-                let ino = fs.read_inode(id).map_err(|_| ReadMiss::NoSuchPath)?;
+                let id = fs.resolve_path(path).map_err(read_miss)?; // BUSYKERNEL (SR10235): only NotFound is absence
+                let ino = fs.read_inode(id).map_err(read_miss)?;
                 if ino.kind == ::unafs::FileKind::Directory {
                     return Err(ReadMiss::IsADirectory);
                 }

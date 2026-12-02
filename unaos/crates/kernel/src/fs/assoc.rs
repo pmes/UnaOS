@@ -227,7 +227,14 @@ pub fn seed_in(mt: &MountTable) -> Result<(usize, usize), VfsError> {
     // HID pump run between them). One line per object: `[filetypes] type=<mime> made= filled= blocks= cmds= ms= masked_ms=`.
     // JOBSCAN2 (B551): presence from the names alone (`read_dir_kinds`: the directory blob, no inode read per row —
     // `read_dir` read ~35 inodes inside one masked transaction before the first object).
-    let present: Vec<String> = mt.read_dir_kinds(TYPES_DIR).map(|v| v.into_iter().map(|(n, _)| n).collect()).unwrap_or_default();
+    let present: Vec<String> = match mt.read_dir_kinds(TYPES_DIR) {
+        Ok(v) => v.into_iter().map(|(n, _)| n).collect(),
+        Err(crate::fs::vfs::VfsError::NoSuchPath) => Vec::new(),
+        Err(e) => {
+            serial_println!("[filetypes] {} unreadable ({:?}): nothing created or stamped this pass", TYPES_DIR, e); // BUSYKERNEL (SR10235)
+            return Err(e);
+        }
+    };
     let mut group = 1usize; // keys per stamping transaction, sized by the last one's masked span (`stamp_grouped`)
     let scoped = crate::fs::bootstep::scope_word() != "global";
     let sio = || if scoped { crate::fs::bootstep::scope_io() } else { crate::fs::bootstep::io() };
@@ -251,7 +258,13 @@ pub fn seed_in(mt: &MountTable) -> Result<(usize, usize), VfsError> {
         let (t0, io0) = (crate::arch::ms(), sio());
         let (mut f1, mut txs, mut mm) = (0usize, 0u32, 0u64);
         let (mut m_pre, mut m_stamp) = (crate::hidstall::scope_masked_take(), 0u64); // keys_for_obj's reads count as pre
-        let have: Vec<(String, AttrValue)> = mt.list_attrs(&obj, k).unwrap_or_default();
+        let have: Vec<(String, AttrValue)> = match mt.list_attrs(&obj, k) {
+            Ok(v) => v,
+            Err(e) => {
+                serial_println!("[filetypes] type={} unreadable ({:?}): not stamped", mime, e); // BUSYKERNEL (SR10235): an unread object is never re-stamped over the person's choice
+                continue;
+            }
+        };
         breathe_between(); // FIRSTLOGIN (B636): the read is its own transaction; the stamp's groups follow
         m_pre = m_pre.max(crate::hidstall::scope_masked_take());
         mm = mm.max(m_pre);

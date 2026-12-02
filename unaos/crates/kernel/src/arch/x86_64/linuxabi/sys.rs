@@ -165,19 +165,47 @@ fn list_dir(path: &str) -> Result<Vec<(String, bool)>, i64> {
 }
 
 /// SELFBUILD3: a file's CURRENT size as the VFS reports it (every description sees the same file; 0 if it vanished).
+/// BUSYKERNEL (SR10235): for DISPLAY only (stat's `st_size`); every size that decides a read, a write offset or a
+/// truncate is [`fsize_r`], where an unreadable stat is the errno and never 0.
 pub fn fsize(path: &str) -> u64 {
-    crate::shell::vfs_mount_table().stat(path).map(|s| s.size).unwrap_or(0)
+    fsize_r(path).unwrap_or(0)
 }
 
-/// SELFBUILD3: `cnt` bytes of `path` at `off` straight from the VFS (short at EOF; `Err(-EIO)` on a backend failure).
+/// BUSYKERNEL (SR10235): the size, or `-ENOENT` when the file is gone, or the read errno (`-EAGAIN` busy, else `-EIO`).
+pub fn fsize_r(path: &str) -> Result<u64, i64> {
+    match crate::shell::vfs_mount_table().stat(path) {
+        Ok(s) => Ok(s.size),
+        Err(crate::fs::vfs::VfsError::NoSuchPath) => Err(-ENOENT),
+        Err(e) => Err(vfs_errno(&e)),
+    }
+}
+
+/// BUSYKERNEL (SR10235): a VFS read error as a Linux errno: the storage-busy refusal is `-EAGAIN`, anything else `-EIO`.
+pub fn vfs_errno(e: &crate::fs::vfs::VfsError) -> i64 {
+    if crate::fs::vfs::is_busy(e) { -EAGAIN } else { -EIO }
+}
+
+/// SELFBUILD3: `cnt` bytes of `path` at `off` straight from the VFS (short at EOF; an errno on a backend failure —
+/// BUSYKERNEL: an unreadable stat is that errno, never an empty read = EOF).
 pub fn file_read(path: &str, off: u64, cnt: usize) -> Result<Vec<u8>, i64> {
-    let size = fsize(path);
+    let size = fsize_r(path)?;
     if off >= size || cnt == 0 {
         return Ok(Vec::new());
     }
     let n = (cnt as u64).min(size - off) as usize;
-    crate::shell::vfs_mount_table().read(path, off, n).map_err(|_| -EIO)
+    crate::shell::vfs_mount_table().read(path, off, n).map_err(|e| vfs_errno(&e))
 }
+
+/// BUSYKERNEL (SR10235): the whole of `path` (`MountTable::read_whole`), or the errno — never a part.
+pub fn file_read_whole(path: &str) -> Result<Vec<u8>, i64> {
+    crate::shell::vfs_mount_table().read_whole(path, MAX_WHOLE).map_err(|e| match e {
+        crate::fs::vfs::VfsError::NoSuchPath => -ENOENT,
+        e => vfs_errno(&e),
+    })
+}
+
+/// BUSYKERNEL: the ceiling `file_read_whole` adopts (the truncate prefix it backs is held in memory whole).
+const MAX_WHOLE: usize = 64 << 20;
 
 fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) -> i64 {
     use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL};
@@ -369,7 +397,7 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>) -> i64 {
             if !*write {
                 return -EBADF;
             }
-            let at = if append { fsize(path) as usize } else { off.unwrap_or(*pos) as usize };
+            let at = if append { match fsize_r(path) { Ok(n) => n as usize, Err(e) => return e } } else { off.unwrap_or(*pos) as usize }; // BUSYKERNEL (SR10235): an unreadable size never makes an append write at 0
             let mt = crate::shell::vfs_mount_table();
             let mut done = 0usize;
             while done < v.len() {
@@ -486,7 +514,7 @@ fn do_lseek(p: &mut LinuxProc, fd: u64, off: i64, whence: u64) -> i64 {
             let base = match whence {
                 0 => 0i64,
                 1 => *pos as i64,
-                2 => fsize(path) as i64,
+                2 => match fsize_r(path) { Ok(n) => n as i64, Err(e) => return e }, // BUSYKERNEL (SR10235)
                 _ => return -EINVAL,
             };
             match base.checked_add(off) {

@@ -259,7 +259,7 @@ fn ftruncate(p: &mut LinuxProc, fdn: u64, len: i64) -> i64 {
     match &mut *k {
         Kind::File { path, write: true, .. } => {
             let path = path.clone();
-            let mut cur = prefix(&path, len as u64); // SELFBUILD3: no slurped copy — the kept prefix from the VFS
+            let mut cur = match prefix(&path, len as u64) { Ok(c) => c, Err(e) => return e }; // SELFBUILD3: no slurped copy — the kept prefix from the VFS. BUSYKERNEL (SR10235): an unreadable prefix is the errno, never an empty file written back
             set_len(&path, len as u64, &mut cur)
         }
         Kind::File { .. } => -EINVAL, // not open for writing
@@ -278,7 +278,7 @@ fn truncate_path(p: &mut LinuxProc, path_va: u64, len: i64) -> i64 {
     let mt = crate::shell::vfs_mount_table();
     let Ok(st) = mt.stat(&full) else { return -ENOENT };
     let _ = (mt, st);
-    let mut cur = prefix(&full, len as u64);
+    let mut cur = match prefix(&full, len as u64) { Ok(c) => c, Err(e) => return e }; // BUSYKERNEL (SR10235)
     set_len(&full, len as u64, &mut cur)
 }
 
@@ -298,11 +298,11 @@ fn fallocate(p: &mut LinuxProc, fdn: u64, mode: u64, off: i64, len: i64) -> i64 
     match &mut *k {
         Kind::File { path, write: true, .. } => {
             let path = path.clone();
-            let size = sys::fsize(&path);
+            let size = match sys::fsize_r(&path) { Ok(n) => n, Err(e) => return e }; // BUSYKERNEL (SR10235)
             if end <= size {
                 return 0;
             }
-            let mut cur = prefix(&path, end);
+            let mut cur = match prefix(&path, end) { Ok(c) => c, Err(e) => return e };
             set_len(&path, end, &mut cur)
         }
         Kind::File { .. } => -EBADF,
@@ -579,11 +579,13 @@ pub fn handle(p: &mut LinuxProc, info: &Arc<ProcInfo>, nr: u64, a: [u64; 6]) -> 
 
 /// SELFBUILD3: what `set_len` needs to know of the file — its bytes up to `len` when shrinking (the prefix a rewrite keeps), else a
 /// zero buffer of the current size (only its LENGTH is read on the grow path).
-fn prefix(path: &str, len: u64) -> Vec<u8> {
-    let size = sys::fsize(path);
+/// BUSYKERNEL (SR10235): an unreadable size or prefix is the errno — `unwrap_or_default` made it an EMPTY prefix, which
+/// `set_len`'s rewrite wrote back: the file truncated to nothing.
+fn prefix(path: &str, len: u64) -> Result<Vec<u8>, i64> {
+    let size = sys::fsize_r(path)?;
     if len < size {
-        sys::file_read(path, 0, size as usize).unwrap_or_default()
+        sys::file_read_whole(path)
     } else {
-        alloc::vec![0u8; size as usize]
+        Ok(alloc::vec![0u8; size as usize])
     }
 }

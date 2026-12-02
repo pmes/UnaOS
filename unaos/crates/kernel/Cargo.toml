@@ -3964,6 +3964,8 @@ prefs_core = { path = "../../libs/sys/prefs_core" }
 palette_core = { path = "../../libs/sys/palette_core" }
 # TRASHCORE (B449, R79): the one Trash core — fs/trash.rs is only its I/O over the mount table; Matrix's VaultTrash links the same crate.
 trash_core = { path = "../../libs/fs/trash_core" }
+# BUSYKERNEL (SR10235): the one whole-file read and storage-busy retry rule (fs/vfs.rs MountTable, fs/fat.rs FatFs).
+wholefile_core = { path = "../../libs/fs/wholefile_core" }
 # LUMENAPP (B323): Vein's shared no_std core — `tests lumen` applies the SAME provider/key rule the ring-3
 # LUMEN.ELF applies (vein_core::prefs::plan). Zero deps; only under feature `lumen`.
 vein_core = { path = "../../libs/sys/vein_core", default-features = false, optional = true }

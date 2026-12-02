@@ -677,30 +677,7 @@ pub fn clear() {
 /// Read `/HCRON/<leaf>` off the writable FAT volume into `out`.
 fn read_store_file(leaf: &str, out: &mut alloc::vec::Vec<u8>) -> Result<(), HcronError> {
     if crate::fs::sysleaf::active() { return seat_read(leaf, out); } // BOOTFATSEAM (B453, R99): on a native root the store is /system/<leaf> (kernel-owned); the FAT body below is the FAT-root boot's and the migration's source
-    let fs = crate::fs::fat::mount().map_err(|_| HcronError::NoStorage)?;
-    let (dir, _, _) = fs
-        .locate_in_dir(0, HCRON_DIR)
-        .map_err(|e| map_fat(e, HcronError::NotFound))?;
-    if !dir.is_dir {
-        return Err(HcronError::Io);
-    }
-    let (de, _, _) = fs
-        .locate_in_dir(dir.first_cluster(), leaf)
-        .map_err(|e| map_fat(e, HcronError::NotFound))?;
-    if de.is_dir {
-        return Err(HcronError::Io);
-    }
-    if de.size as usize > HCRON_IMAGE_MAX {
-        // Longer than any image this build can produce. Refuse before reading it: an oversized file
-        // is either not ours or is damaged, and either way it is not adopted.
-        return Err(HcronError::TrailingBytes);
-    }
-    fs.read_at(de.first_cluster(), de.size, 0, out, de.size as usize)
-        .map_err(|e| map_fat(e, HcronError::Io))?;
-    if out.len() != de.size as usize {
-        return Err(HcronError::Truncated);
-    }
-    Ok(())
+    fat_read(leaf, out) // BUSYKERNEL (SR10235): the FAT body was a second copy of `fat_read`; one body now
 }
 
 /// The `/HCRON` directory's first cluster. `create` decides whether an absent directory is made or
@@ -967,6 +944,16 @@ pub fn load_once() {
         }
     }
 
+    if matches!(read, Err(HcronError::Io)) {
+        static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+        if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+            serial_println!("[hcron] load: store unreadable ({}) (not latched, nothing quarantined; asked again next pass)", leaf);
+        }
+        for b in buf.iter_mut() {
+            *b = 0;
+        }
+        return; // BUSYKERNEL (SR10235): a read error is never "starts EMPTY" — that quarantined the real store and published an empty one
+    }
     let mut s = STORE.lock();
     s.load_done = true;
     match read {
@@ -1803,7 +1790,7 @@ fn seat_read(leaf: &str, out: &mut alloc::vec::Vec<u8>) -> Result<(), HcronError
                     }
                     Ok(())
                 }
-                Err(_) => Err(HcronError::NotFound),
+                Err(e) => Err(e), // BUSYKERNEL (SR10235): a FAT read error is not "no store"
             }
         }
         Leaf::Absent => Err(HcronError::NotFound),
@@ -1811,20 +1798,28 @@ fn seat_read(leaf: &str, out: &mut alloc::vec::Vec<u8>) -> Result<(), HcronError
 }
 
 /// The FAT read the migration takes its source from (`read_store_file`'s FAT body, without the seat test).
+/// BUSYKERNEL (SR10235): the ONE FAT read of the store (`read_store_file` on a FAT root, the migration's source). A
+/// mount that found no disk or no FAT volume is `NoStorage` (no store yet); a busy or failed mount or read is `Io` (a read
+/// error: `load_once` does not latch on it); an over-long file is `TrailingBytes` (not ours, as before); the read is
+/// whole or `Io` (`FatFs::read_whole`), never a part.
 fn fat_read(leaf: &str, out: &mut alloc::vec::Vec<u8>) -> Result<(), HcronError> {
-    let fs = crate::fs::fat::mount().map_err(|_| HcronError::NoStorage)?;
+    let fs = crate::fs::fat::mount().map_err(|e| match e {
+        crate::fs::fat::FatError::NoDisk | crate::fs::fat::FatError::NotFat => HcronError::NoStorage,
+        _ => HcronError::Io,
+    })?;
     let (dir, _, _) = fs.locate_in_dir(0, HCRON_DIR).map_err(|e| map_fat(e, HcronError::NotFound))?;
     if !dir.is_dir {
         return Err(HcronError::Io);
     }
     let (de, _, _) = fs.locate_in_dir(dir.first_cluster(), leaf).map_err(|e| map_fat(e, HcronError::NotFound))?;
-    if de.is_dir || de.size as usize > HCRON_IMAGE_MAX {
+    if de.is_dir {
         return Err(HcronError::Io);
     }
-    fs.read_at(de.first_cluster(), de.size, 0, out, de.size as usize).map_err(|e| map_fat(e, HcronError::Io))?;
-    if out.len() != de.size as usize {
-        return Err(HcronError::Truncated);
-    }
+    let b = fs.read_whole(&de, HCRON_IMAGE_MAX).map_err(|r| match r {
+        wholefile_core::Refusal::TooBig { .. } => HcronError::TrailingBytes,
+        _ => HcronError::Io,
+    })?;
+    out.extend_from_slice(&b);
     Ok(())
 }
 

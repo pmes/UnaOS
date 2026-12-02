@@ -955,7 +955,7 @@ fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatErr
             #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
             BlockSource::SdMmc => crate::drivers::block::write_blocks_tegra_sd(at, chunk), #[cfg(all(target_arch = "x86_64", feature = "ahci"))] BlockSource::Ahci(p) => crate::drivers::block::write_blocks_ahci_port(p, at, chunk), #[cfg(all(target_arch = "x86_64", feature = "nvme"))] BlockSource::Nvme => crate::drivers::block::write_blocks_nvme(at, chunk), // AHCIBOOT: refuses, as the single-sector twin does.
         };
-        if r.is_ok() { SECTOR_WRITES.fetch_add((take / SECTOR_SIZE) as u64, core::sync::atomic::Ordering::Relaxed); } r.map_err(|_| FatError::Io)?; // LFNMV2 M2: counted on device Ok, folded onto this line
+        if r.is_ok() { SECTOR_WRITES.fetch_add((take / SECTOR_SIZE) as u64, core::sync::atomic::Ordering::Relaxed); } r.map_err(|e| match e { crate::drivers::block::BlockError::Busy => FatError::Busy, _ => FatError::Io })?; // LFNMV2 M2: counted on device Ok, folded onto this line. BUSYKERNEL (SR10235): Busy stays Busy, as `write_sector` keeps it (a refused claim issued no command)
         off += take;
     }
     Ok(())
@@ -1684,8 +1684,13 @@ pub fn mount_source(source: BlockSource) -> Result<FatFs, FatError> {
     // 2) GPT: an "EFI PART" header at LBA 1 (LBA 0 is a protective MBR). Checked BEFORE the MBR scan
     //    because a GPT disk's protective MBR entry (type 0xEE, start LBA 1) would otherwise be
     //    misread as a classic partition and send us to parse a BPB at the GPT header sector.
-    if let Ok(fs) = scan_gpt(dev_blocks, source) {
-        return Ok(fs);
+    // BUSYKERNEL (SR10235): a candidate that could not be READ is remembered; when nothing mounts, that read error is
+    // the answer (Busy first), never "no FAT volume" — a busy probe read as absent sent the stores to an empty start.
+    let mut probe_err: Option<FatError> = None;
+    match scan_gpt(dev_blocks, source) {
+        Ok(fs) => return Ok(fs),
+        Err(FatError::NotFat) => {}
+        Err(e) => probe_err = Some(e),
     }
 
     // 3) MBR-partitioned — the UnaOS layout of record: partition 1 = ESP (FAT), partition 2 = UnaFS.
@@ -1699,7 +1704,8 @@ pub fn mount_source(source: BlockSource) -> Result<FatFs, FatError> {
     if let Some(t) = table {
         for p in t.iter() {
             let mut pbs = [0u8; SECTOR_SIZE];
-            if read_sector(source, p.start_lba, &mut pbs).is_err() {
+            if let Err(e) = read_sector(source, p.start_lba, &mut pbs) {
+                probe_err = worse_probe_err(probe_err, e);
                 continue;
             }
             let range = crate::drivers::block::PartitionRange::new(handle_of(source), &p);
@@ -1710,7 +1716,7 @@ pub fn mount_source(source: BlockSource) -> Result<FatFs, FatError> {
         }
     }
 
-    Err(FatError::NotFat)
+    Err(probe_err.unwrap_or(FatError::NotFat))
 }
 
 /// PARTITION (GR9): which block-layer registry handle a FAT [`BlockSource`] reads through. The two
@@ -1807,7 +1813,7 @@ fn mbr_volume_starts(sec: &[u8; SECTOR_SIZE], dev_blocks: u64) -> alloc::vec::Ve
 /// through the same [`parse_bpb`] gates the mount path trusts. Errors degrade to "fewer serials
 /// found", never to a panic; the caller treats an empty result as "no FAT here, cannot be the boot
 /// device".
-pub fn volume_serials(source: BlockSource) -> alloc::vec::Vec<u32> {
+pub fn volume_serials(source: BlockSource) -> Result<alloc::vec::Vec<u32>, FatError> { // BUSYKERNEL (SR10235): any read error in the walk is `Err` — an unreadable disk is never "no FAT here"
     let mut out: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
     let dev = match source {
         BlockSource::Default => crate::drivers::block::info(),
@@ -1820,16 +1826,14 @@ pub fn volume_serials(source: BlockSource) -> alloc::vec::Vec<u32> {
         #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
         BlockSource::SdMmc => crate::drivers::block::tegra_sd_info(), #[cfg(all(target_arch = "x86_64", feature = "ahci"))] BlockSource::Ahci(p) => crate::drivers::block::ahci_info_port(p), #[cfg(all(target_arch = "x86_64", feature = "nvme"))] BlockSource::Nvme => crate::drivers::block::nvme_info(),
     };
-    let Some(dev) = dev else { return out };
+    let Some(dev) = dev else { return Ok(out) };
     if dev.block_size != SECTOR_SIZE as u32 {
-        return out;
+        return Ok(out);
     }
     let dev_blocks = dev.num_blocks;
 
     let mut sec = [0u8; SECTOR_SIZE];
-    if read_sector(source, 0, &mut sec).is_err() {
-        return out;
-    }
+    read_sector(source, 0, &mut sec)?;
 
     // 1) Superfloppy: LBA 0 is itself the BPB.
     //
@@ -1845,18 +1849,16 @@ pub fn volume_serials(source: BlockSource) -> alloc::vec::Vec<u32> {
 
     // 2) + 3) Every partition start either table names.
     let mut starts: alloc::vec::Vec<u64> =
-        gpt_volume_spans(dev_blocks, source).into_iter().map(|(s, _)| s).collect();
+        gpt_volume_spans(dev_blocks, source)?.into_iter().map(|(s, _)| s).collect();
     starts.extend_from_slice(&mbr_volume_starts(&sec, dev_blocks));
     for start in starts {
         let mut pbs = [0u8; SECTOR_SIZE];
-        if read_sector(source, start, &mut pbs).is_err() {
-            continue;
-        }
+        read_sector(source, start, &mut pbs)?;
         if let Ok(fs) = parse_bpb(&pbs, start, dev_blocks, None, 0, source) {
             push_unique(&mut out, fs.vol_id);
         }
     }
-    out
+    Ok(out)
 }
 
 /// BOOTROOT (orin 22): does a DEVICE exist behind this [`BlockSource`] at all?
@@ -1912,7 +1914,7 @@ pub fn locate_boot_volume(serial: u32) -> Option<BlockSource> {
     // a runtime fact). `live_sources` is `ALL_SOURCES` with the USB rung expanded over the registry,
     // so on a one-disk machine it yields the identical list in the identical order.
     for src in live_sources() {
-        if volume_serials(src).iter().any(|v| *v == serial) {
+        if volume_serials(src).is_ok_and(|v| v.contains(&serial)) {
             return Some(src);
         }
     }
@@ -2016,9 +2018,11 @@ fn push_unique(out: &mut alloc::vec::Vec<u32>, v: u32) {
 /// if there is no GPT or no FAT partition. Read-only; the scan is bounded (≤128 entries), and only
 /// entry sizes that divide a 512-byte sector (128 / 256) are handled so no entry straddles a read.
 fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
-    for (first_lba, sectors) in gpt_volume_spans(dev_blocks, source) {
+    let mut probe_err: Option<FatError> = None; // BUSYKERNEL (SR10235): a candidate read error is the answer when none parses
+    for (first_lba, sectors) in gpt_volume_spans(dev_blocks, source)? {
         let mut pbs = [0u8; SECTOR_SIZE];
-        if read_sector(source, first_lba, &mut pbs).is_err() {
+        if let Err(e) = read_sector(source, first_lba, &mut pbs) {
+            probe_err = worse_probe_err(probe_err, e);
             continue;
         }
         // PARTITION (GR9): bounded by the GPT entry's own extent, exactly as the MBR branch is
@@ -2034,7 +2038,7 @@ fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
             return Ok(fs);
         }
     }
-    Err(FatError::NotFat)
+    Err(probe_err.unwrap_or(FatError::NotFat))
 }
 
 /// The candidate volume spans `(first_lba, sector_count)` named by a GUID Partition Table on
@@ -2050,11 +2054,12 @@ fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
 /// bound the volume by its partition. Both are on-disk claims: an entry whose `last < first`, or
 /// whose extent runs past the device, is SKIPPED rather than clamped — the same rule the MBR decoder
 /// applies, for the same reason.
-fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> alloc::vec::Vec<(u64, u64)> {
+fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> Result<alloc::vec::Vec<(u64, u64)>, FatError> { // BUSYKERNEL (SR10235): a read failure in the table is `Err`, never "no GPT"
     let mut out = alloc::vec::Vec::new();
     if dev_blocks < 3 {
-        return out;
+        return Ok(out);
     }
+    let mut read_err: Option<FatError> = None;
     // AHCIROOT (rmbp-ledger B332): THE reader is amber_core's (`gpt::read_table_with`) — header CRC and
     // bounds, array CRC, every in-use entry inside the usable range — the same function the installer,
     // the AHCI census and the host tools ask. A table that does not validate yields NO spans; before
@@ -2063,14 +2068,18 @@ fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> alloc::vec::Vec<(u6
     let table = amber_core::gpt::read_table_with(dev_blocks, |lba, buf: &mut [u8]| {
         let mut s = [0u8; SECTOR_SIZE];
         for (i, chunk) in buf.chunks_mut(SECTOR_SIZE).enumerate() {
-            if read_sector(source, lba + i as u64, &mut s).is_err() {
+            if let Err(e) = read_sector(source, lba + i as u64, &mut s) {
+                read_err = Some(e);
                 return false;
             }
             chunk.copy_from_slice(&s[..chunk.len()]);
         }
         true
     });
-    let Ok(table) = table else { return out };
+    if let Some(e) = read_err {
+        return Err(e);
+    }
+    let Ok(table) = table else { return Ok(out) };
     for (_slot, e) in table.entries.iter().take(128) {
         // PARTITION (GR9): `last_lba` is INCLUSIVE in the UEFI entry format, so the length is
         // `last - first + 1`. A reversed pair or an extent past the medium drops the entry, never a clamp.
@@ -2107,7 +2116,15 @@ fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> alloc::vec::Vec<(u6
     //
     //
     //
-    out
+    Ok(out)
+}
+
+/// BUSYKERNEL (SR10235): the probe error that wins when nothing mounts — Busy over any other (it is the retryable one).
+fn worse_probe_err(cur: Option<FatError>, e: FatError) -> Option<FatError> {
+    match cur {
+        Some(FatError::Busy) => Some(FatError::Busy),
+        _ => Some(e),
+    }
 }
 
 impl FatFs {
@@ -7010,6 +7027,7 @@ impl FatFs {
             }
             if run.is_empty() { return Err(FatError::NoSpace); }
             let lk = if link_now { tail } else { None };
+            let started = core::cell::Cell::new(false); // BUSYKERNEL (SR10235): set before the first FAT write — a re-run after it finishes this claim
             let ok = with_fat_lock_src(self.source, "claim_run", || -> Result<bool, FatError> {
                 let sec_of = |cl: u32| cl as u64 * eb / SECTOR_SIZE as u64;
                 let lo = sec_of(run[0]);
@@ -7019,10 +7037,12 @@ impl FatFs {
                 let mut sb = alloc::vec![0u8; n * SECTOR_SIZE];
                 self.rd_sectors(self.fat_start + lo, &mut sb)?;
                 let at = |cl: u32| ((cl as u64 * eb) - lo * SECTOR_SIZE as u64) as usize;
-                for &cl in run.iter() {
+                for (i, &cl) in run.iter().enumerate() {
                     let w = at(cl);
                     let cur = match self.kind { FatKind::Fat16 => u16le(&sb, w) as u32, FatKind::Fat32 => u32le(&sb, w) & 0x0FFF_FFFF };
-                    if cur != 0 { return Ok(false); } // lost the race
+                    let ours = if i + 1 < run.len() { run[i + 1] } else { self.eoc_value() & 0x0FFF_FFFF };
+                    let ours = if self.kind == FatKind::Fat16 { ours & 0xFFFF } else { ours };
+                    if cur != 0 && !(started.get() && cur == ours) { return Ok(false); } // lost the race. BUSYKERNEL (SR10235): on a re-run after a busy mid-write, an entry already holding THIS claim's value is ours (rewriting the same bytes is idempotent), so the mirror is finished, never orphaned
                 }
                 let put = |sb: &mut [u8], cl: u32, v: u32| {
                     let w = at(cl);
@@ -7039,6 +7059,7 @@ impl FatFs {
                 if let Some(t) = lk {
                     if self.valid_cluster(t) && sec_of(t) >= lo && sec_of(t) <= hi { put(&mut sb, t, run[0]); } else { tail_sep = Some(t); }
                 }
+                started.set(true);
                 for f in 0..self.num_fats as u64 {
                     self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb)?;
                     FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -7094,4 +7115,34 @@ fn push_nvme_sources(_out: &mut alloc::vec::Vec<BlockSource>) {}
 pub fn preemptoff_span_probe() -> ((bool, bool), (bool, bool)) {
     let probe = || (!crate::arch::irqs_masked(), crate::arch::sched::preemptoff::witness().0);
     (with_fat_lock(probe), with_dir_lock(probe))
+}
+
+// ── BUSYKERNEL (LEDGER SR10235) — TAIL-APPENDED: the whole-file read on a FAT handle ───────────────────────────────────
+// For the stores that read before any mount table exists (users' bare-boot ladder, holocron's FAT store): the same
+// `wholefile_core::read_whole` rule the mount table's `MountTable::read_whole` uses, over this handle's `read_at`. No
+// busy retry here (ONE layer, fs/vfs.rs): these callers are service-pass loads that do not latch on an error and are
+// asked again next pass, so a Busy is handed up as Busy.
+impl FatFs {
+    /// The whole of the file `de` (at most `max` bytes), or the refusal: never a part. A directory is `IsDirectory`.
+    pub fn read_whole(&self, de: &DirEntry, max: usize) -> Result<alloc::vec::Vec<u8>, wholefile_core::Refusal<FatError>> {
+        if de.is_dir {
+            return Err(wholefile_core::Refusal::Failed { at: 0, err: FatError::IsDirectory });
+        }
+        let (fc, size) = (de.first_cluster(), de.size);
+        let mut src = wholefile_core::FnSource(|off: u64, len: usize| {
+            let mut out = alloc::vec::Vec::new();
+            self.read_at(fc, size, off as u32, &mut out, len).map(|()| out)
+        });
+        wholefile_core::read_whole(&mut src, size as u64, max, (size as usize).max(1))
+    }
+}
+
+/// BUSYKERNEL: a whole-file refusal in this file's error space — `TooBig` is `Unsupported` (not ours to adopt), a short
+/// or long answer is `Io`, the source's own error passes through (Busy stays Busy).
+pub fn whole_err(r: wholefile_core::Refusal<FatError>) -> FatError {
+    match r {
+        wholefile_core::Refusal::TooBig { .. } => FatError::Unsupported,
+        wholefile_core::Refusal::Short { .. } | wholefile_core::Refusal::Long { .. } => FatError::Io,
+        wholefile_core::Refusal::Failed { err, .. } => err,
+    }
 }
