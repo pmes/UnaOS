@@ -27485,12 +27485,12 @@ unaos_user_stor1_mv:
     test rax, rax
     jnz .Lmv_done
     mov qword ptr [r15 + 0x2800], 1         // SIG 1 — drained between unlinks, please
-    mov rcx, 0x40000000
+    mov r13, 10000                          // STOR1MV (SR10247): the GO budget, >= 10 s of SYS_SLEEP_MS(1) — r13 survives `syscall`, rcx does not
 .Lmv_p1:
     cmp qword ptr [r15 + 0x2808], 1
     jae .Lmv_go1
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and a launcher sharing that core could never write GO
+    dec r13
     jnz .Lmv_p1
     jmp .Lmv_done
 .Lmv_go1:
@@ -27626,7 +27626,7 @@ fn stor1_mv_launcher(demo_cpu: usize) {
     serial_println!(
         ":: STOR1-MV: rename — SYS_RENAME(src_name, dst_name), the ABI matched from the Pi's bus `mv` (two names, owner-only, create-new-only) so one program is written once for both arches ::"
     );
-    let cpu = crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu);
+    let cpu = stor_mv_fixture_cpu("stor1-mv", demo_cpu); // STOR1MV (SR10247): never the launcher's own core — see the helper at the file tail. ⚠ SAME-LINE fold.
     if s4_sync_storage() {
         crate::arch::sched::spawn_user_preemptible(
             "stor1-mv", f.entry, f.sp, cpu, f.cr3,
@@ -29082,12 +29082,12 @@ unaos_user_stor2_mv:
     test rax, rax
     jnz .Ls2_done
     mov qword ptr [r15 + 0x2800], 1         // SIG 1 — drain between unlinks, please
-    mov rcx, 0x40000000
+    mov r13, 10000                          // STOR1MV (SR10247): the GO budget, >= 10 s of SYS_SLEEP_MS(1); r13 (bit4's handle) is dead here
 .Ls2_p1:
     cmp qword ptr [r15 + 0x2808], 1
     jae .Ls2_go1
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1) — the core is free while the fixture waits (see `.Lmv_p1`)
+    dec r13
     jnz .Ls2_p1
     jmp .Ls2_done
 .Ls2_go1:
@@ -29238,7 +29238,7 @@ fn stor2_mv_launcher(demo_cpu: usize) {
         ":: STOR2-MV: rename with the source OPEN — the x86 -EBUSY divergence retired by irqstorage::submit_rename over fat::rename_entry; the descriptor follows the file ({}) ::",
         if s4_sync_storage() { "knob-on: the volume entry moves in place" } else { "knob-off: namespace only" }
     );
-    let cpu = crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu); s1mv_write(f.slot, LFNMV_RC_OFF, LFNMV_NOTRUN_U64); // LFNMV: seed the long-name leg's rc cell with the never-ran sentinel
+    let cpu = stor_mv_fixture_cpu("stor2-mv", demo_cpu); s1mv_write(f.slot, LFNMV_RC_OFF, LFNMV_NOTRUN_U64); // LFNMV: seed the long-name leg's rc cell with the never-ran sentinel
     if s4_sync_storage() {
         crate::arch::sched::spawn_user_preemptible(
             "stor2-mv", f.entry, f.sp, cpu, f.cr3,
@@ -32609,4 +32609,29 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < SLOT_GEN.len() { SLOT_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+/// STOR1MV (SR10247, tail-appended so no `panic::Location` above it moves) — the core a STOR1-MV /
+/// STOR2-MV fixture runs on: the first worker-pool core that is NOT the calling launcher's own, else
+/// `worker_cpu(0)`, else `demo_cpu`.
+///
+/// Why: knob-off the fixture is COOPERATIVE ring 3 (IF clear, `spawn_user_in_space`), and the x86
+/// choreography needs it on a core apart from its launcher. The launcher (the u7x chain) is pinned to
+/// the core it was spawned on from the pool of THAT moment; the pump-wedge watchdog later re-homes the
+/// pump and republishes the pool, after which `worker_cpu(0)` can BE the launcher's core. Measured on
+/// the installdemo lane: pool `[c3,c4,c5]` with the launcher on c3, the fixture put on c3, its GO never
+/// written, the run stuck for minutes (`c3=100%*(stor1-mv)`, switch count frozen) and then
+/// `STOR1-MV: rename FAIL [w=0x3f/0x7f] ... entries_gone=false`. The fixture's GO poll now sleeps
+/// (SYS_SLEEP_MS) as well, so a pool of one — where co-location is the only choice — still completes.
+/// One wire line names the placement.
+fn stor_mv_fixture_cpu(name: &str, demo_cpu: usize) -> usize {
+    let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+    let pool = crate::arch::smp::worker_pool_len();
+    let cpu = (0..pool)
+        .filter_map(crate::arch::smp::worker_cpu)
+        .find(|&c| c != me)
+        .or_else(|| crate::arch::smp::worker_cpu(0))
+        .unwrap_or(demo_cpu);
+    serial_println!("[stormv] {} fixture=c{} launcher=c{} pool={}", name, cpu, me, pool);
+    cpu
 }
