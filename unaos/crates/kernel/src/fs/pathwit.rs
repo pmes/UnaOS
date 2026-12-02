@@ -157,6 +157,10 @@ pub fn selftest() {
     let mt = crate::shell::vfs_mount_table();
     let root = mt.volume_name("/").unwrap_or_else(|_| String::from("-"));
     let native = root == "native";
+    if root == "-" {
+        serial_println!(":: PATHAUTH: root=- -> SKIP reason=no-root-bound (the probes name the root's own files) ::");
+        return;
+    }
     if door(una_abi::SYS_PATH_READ, "/apps", una_abi::PATH_R_LIST, 0, &[], ANON).is_none() {
         serial_println!(":: PATHAUTH: root={} -> SKIP reason=no-path-door-body-on-this-build ::", root);
         return;
