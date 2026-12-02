@@ -240,6 +240,8 @@ fn ensure_attr() {
         static BUSYREAD: AtomicBool = AtomicBool::new(false);
         if !BUSYREAD.swap(true, Ordering::AcqRel) {
             register_root("busyread", crate::fs::vfs::busyread_selftest); // BUSYKERNEL (SR10235): the busy-read fault injection on the root volume (fs/vfs.rs tail)
+            #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+            register_root("aclhold", crate::arch::syscall::aclhold_selftest); // READSIDEFIX (SR10249): the native ACL hold with an injected answer (arch/aarch64/syscall.rs tail)
         }
     }
     ensure_volumes(); // VOLUMES (B366): `tests volumes`, `tests testf`

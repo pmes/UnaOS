@@ -5577,7 +5577,7 @@ fn owned_access_ok(
             return false; // owned, and the caller is neither owner nor sufficiently granted (live or by-name)
         }
     }
-    !acl_held() // no owner row -> PUBLIC (pre-existing / host-created / O_PUBLIC create); BUSYLEFT (SR10242): REFUSED while the native ACL store could not be read
+    !wholefile_core::presence::hold_refuses(acl_held(), wholefile_core::presence::Target { governed: true, exists: true, has_row: false }) // no owner row -> PUBLIC (pre-existing / host-created / O_PUBLIC create); BUSYLEFT (SR10242) / READSIDEFIX (SR10249): REFUSED while held — a FAT file with no row is exactly what the hold refuses
 }
 
 /// U6: drop the owner/grants row for `(dir_lba, dir_off)` — called at SYS_UNLINK (the name is gone; the
@@ -5670,7 +5670,7 @@ fn owned_unlink_permitted(dir_lba: u64, dir_off: u32, asid: u64, caller_gen: u64
                 && row.owner_ppid == caller_ppid;
         }
     }
-    !acl_held() // public (no owner row) -> the pre-U6 CAP_WRITE-gated unlink applies; BUSYLEFT (SR10242): REFUSED while the native ACL store could not be read
+    !wholefile_core::presence::hold_refuses(acl_held(), wholefile_core::presence::Target { governed: true, exists: true, has_row: false }) // public (no owner row) -> the pre-U6 CAP_WRITE-gated unlink applies; BUSYLEFT (SR10242) / READSIDEFIX (SR10249): REFUSED while held
 }
 
 // =============================================================================================
@@ -18064,24 +18064,7 @@ fn native_persist_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> bool {
 /// The MECHANISM is proven independently by the K6 witness + the K1/K2/K3/K5 launchers.
 #[inline(never)] // U7STK (PARITY §6.1b): keep this launcher's locals in ITS OWN frame — see u7_launcher
 fn atr_maybe_boot_rebuild() {
-    if !by_name_spawn_multivalued() {
-        return; // cross-reboot enforcement gated off (single-program world) -> no rebuild, no I/O
-    }
-    if crate::drivers::block::info().is_none() {
-        acl_hold("no-device", false); // BUSYLEFT (SR10242): a device that registers later may carry owned files
-        return;
-    }
-    let fs = match crate::fs::fat::mount() {
-        Ok(fs) => fs,
-        Err(e) => {
-            acl_hold("fat-mount", matches!(e, crate::fs::fat::FatError::Busy)); // BUSYLEFT (SR10242): never "no owners"
-            return;
-        }
-    };
-    let _ = native_migrate_from_sidecar(&fs); // K6: move committed IMAGE_SHA256 rows to native first
-    if let Err(u) = native_rebuild_into_owned(&fs) { // K7: enforce SOLELY from the native store (no legacy fallback)
-        acl_hold(u.at, u.busy); // BUSYLEFT (SR10242): an unreadable store holds every file with no row
-    }
+    acl_ask(crate::arch::ms(), true); // READSIDEFIX (SR10249): the ONE asker (gate, probe, decision: wholefile_core::presence::AclStore; file tail)
 }
 
 /// K1 M1 — the disk half of the round-trip: write ONE synthetic row via the single-row `write_at` path
@@ -22735,10 +22718,7 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
 /// persist runs AFTER the hold drops (the K5B discipline, exactly like sys_open). A successful
 /// cp's reply body is EMPTY (status 0 is the whole truth — the native error-reply symmetry).
 fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> i64 {
-    acl_reask(); // BUSYLEFT (SR10242)
-    if acl_held() {
-        return EIO; // BUSYLEFT (SR10242): no EL0 create while the native ACL store is unread
-    }
+    acl_reask(); // BUSYLEFT (SR10242). READSIDEFIX (SR10249): no blanket refusal — the source is checked by its row below, the destination is a new name
     if asid != 0 && machine_store_open_refused(dst, O_CREAT, &ppid) { return EACCES; } if src.eq_ignore_ascii_case(ATR_NAME) || dst.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES;
     }
@@ -22833,10 +22813,7 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
 /// invoker. A previously-owned file stays owned by its owner; a public file becomes private to the
 /// writer (the sys_open(O_CREAT) private policy, applied uniformly to create and truncate).
 fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &[u8]) -> i64 {
-    acl_reask(); // BUSYLEFT (SR10242)
-    if acl_held() {
-        return EIO; // BUSYLEFT (SR10242): refused at entry, before the truncate's delete half and the create
-    }
+    acl_reask(); // BUSYLEFT (SR10242). READSIDEFIX (SR10249): no blanket refusal — an existing file is checked by its row (owned_unlink_permitted) before any delete half; a new name is not a file whose owner is unknown
     if asid != 0 && machine_store_open_refused(name, O_CREAT, &ppid) { return EACCES; } if name.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES; // the kernel owns the ACL store — never a writable name
     }
@@ -24754,12 +24731,8 @@ fn open_locate(
     if crate::fs::vfs::el0_path_leaf(name).eq_ignore_ascii_case(ATR_NAME) || kernel_owned_leaf_path(name) { // SECLOGIN M4 — the credential file (USERS.DAT/USERS.NEW) is kernel-owned exactly as the ACL store is: no EL0 open resolves it, wherever in the tree it is named
         return Err(EACCES); // the kernel's own ACL store, wherever it is named (K1 M4's rule, path form)
     }
-    if mode & O_CREAT != 0 && acl_held() {
-        return match crate::fs::vfs::el0_locate(fs, name, false, created) { // BUSYLEFT (SR10242): an existing name opens by its row; a NEW name is not created while the native ACL store is unread
-            Err(crate::fs::vfs::El0LocateError::NotFound) => Err(EIO),
-            r => r.map_err(el0_errno),
-        };
-    }
+    // READSIDEFIX (SR10249): a NEW name is created while held (it is not a file whose owner is unknown); an existing
+    // name opens by its row (owned_access_ok refuses one with no row while held).
     crate::fs::vfs::el0_locate(fs, name, mode & O_CREAT != 0, created).map_err(el0_errno)
 }
 
@@ -26163,9 +26136,8 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
     }
     let cap = if nr == una_abi::SYS_PATH_READ { (a3 as usize).min(una_abi::PATH_IO_MAX) } else { 0 };
     let principal = attrsurf_principal_of(&current_principal());
-    if nr == una_abi::SYS_PATH_WRITE && acl_held() {
-        return EIO; // BUSYLEFT (SR10242): a path write can create a FAT-root name outside OWNED_FILES — refused while the native ACL store is unread
-    }
+    acl_reask(); // READSIDEFIX (SR10249): this surface can meet the hold, so it asks again first (the one pacing)
+    if acl_held() { if let Some(e) = pathio_held(nr, &inb) { return e; } } // READSIDEFIX (SR10249): only a FILE on the EL0 FAT volume whose owner row is unknown (file tail)
     match crate::fs::vfs::pausable(|| crate::selfdiag::path_fulfil(nr, &inb, &principal, cap)) { // BUSYKERNEL (SR10235): no lock held here — the pause permit for the VFS busy retry (fs/vfs.rs `vfs_busy`; the pause re-masks for this SVC's epilogue)
         Ok((out, ret)) => {
             if !out.is_empty() && copy_to_user(a2, &out, out.len()).is_err() {
@@ -27926,40 +27898,120 @@ pub fn slot_gen(row: usize) -> u64 {
 }
 
 // =====================================================================================================
-// BUSYLEFT (LEDGER SR10242) — the native ACL store's HELD state. A boot rebuild that could not read the store (the
-// mount other than proven absence, the listing, a row, the FAT directory, the FAT mount, no device) used to install NO
-// owner rows, which made every owned file PUBLIC for the boot. Now the boot sets ONE flag: while it stands, every file
-// with no row is refused to every program (`-EIO`: the storage could not be read, never an ACL `-EACCES`), every EL0
-// create is refused, and the store is asked again at the entry of each ACL-consulting verb, paced by the existing
-// `wholefile_core::Deferred` (BUSY_BUDGET from the first busy answer, then every second). The re-ask scans the
-// native store with NO lock held, then installs under NAMESPACE (re-resolving each row's name there, so an unlink that
-// finished after the scan is seen) and releases the hold. Only the boot sets the flag; only the re-ask clears it. The
-// kernel's own EL1 paths never consult the table (always allowed, SECURITY.md K6). Design + measure:
-// docs/dev/evidence/wave36-local/busyleft/design.md.
+// BUSYLEFT (LEDGER SR10242) — the native ACL store's HELD state; READSIDEFIX (LEDGER SR10249, F1) — made exactly as wide
+// as the doubt. The decision is pure and host-tested: `wholefile_core::presence` (the ONE absence test and `AclStore`).
+// ABSENCE NEVER HOLDS: no block device (the rebuild is owed and runs at the first ACL syscall after a device registers,
+// before that syscall reads the table), no FAT volume, no partition table the UnaFS parser accepts, no UnaFS volume, no
+// magic. DOUBT HOLDS: busy, a device error, a corrupt record, a key not yet given; a store shown to exist that later reads
+// "no volume" stays held. A volume this build cannot read (FOREIGN) is said and not held. While held exactly a FILE on the
+// EL0 FAT volume with no owner row in RAM is refused (`-EIO`, never an ACL `-EACCES`) on every surface that can reach
+// one; new names, directories, files with a known owner and other volumes are not. Every such syscall asks again first
+// (`acl_reask`, the one `wholefile_core::Deferred` pacing). Only `acl_ask` changes the state. The kernel's own EL1 paths
+// never consult the table (always allowed, SECURITY.md K6). THE aarch64 WIRING IS COMPILE-CHECKED ONLY (no aarch64 lane
+// ran in READSIDEFIX); the pi lane's witness lines are in docs/dev/QUEUE.md. Design + measure:
+// docs/dev/evidence/wave36-local/readside/readsidefix-design.md.
 // =====================================================================================================
 
-/// BUSYLEFT (SR10242): the native ACL store could not be read at boot: files with no row are refused.
+/// BUSYLEFT (SR10242): the native ACL store is HELD: files on the EL0 FAT volume with no row in RAM are refused. A
+/// mirror of `ACL_STORE.held()` for the hot path under OWNED_FILES (READSIDEFIX SR10249: only `acl_ask` writes it).
 static ACL_HELD_ALL: AtomicBool = AtomicBool::new(false);
-/// BUSYLEFT (SR10242): the one re-ask pacing (the existing Deferred, never a new retry).
-static ACL_REASK: crate::sync::Mutex<wholefile_core::Deferred> = crate::sync::Mutex::new(wholefile_core::Deferred::new(wholefile_core::BUSY_BUDGET, 1000));
-/// BUSYLEFT (SR10242): the last phase said on the wire (0 none, 1 waiting, 2 unreadable), so each change is said once.
+/// READSIDEFIX (LEDGER SR10249, F1): the store's state and the ONE re-ask pacing — the pure decision
+/// `wholefile_core::presence::AclStore` (absence never holds; doubt holds until a read; foreign is said, not held; no device
+/// is owed until one registers). Taken only around `ask_due` / `answer`, never across I/O.
+static ACL_STORE: crate::sync::Mutex<wholefile_core::presence::AclStore> = crate::sync::Mutex::new(wholefile_core::presence::AclStore::new());
+/// READSIDEFIX (SR10249): the last Deferred phase said while held (0 none, 1 waiting, 2 unreadable), so each change is said once.
 static ACL_SAID: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// READSIDEFIX (SR10249): `tests aclhold`'s injected answer (0 = none; else 1 + the answer's index). Set and cleared only by
+/// the witness fixture; never set on a flight image.
+static ACL_INJECT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
 /// BUSYLEFT (SR10242): is the native ACL store held (unread)?
 fn acl_held() -> bool {
     ACL_HELD_ALL.load(Ordering::Acquire)
 }
 
-/// BUSYLEFT (SR10242): the boot rebuild could not read the store — hold every file with no row, and say so.
-fn acl_hold(at: &'static str, busy: bool) {
-    ACL_HELD_ALL.store(true, Ordering::Release);
-    serial_println!("[acl] native store unreadable at={} busy={} -> held (files with no owner row refused to every program; creates refused; asked again)", at, busy as u8);
+const ACL_ANSWERS: [wholefile_core::presence::Answer; 7] = {
+    use wholefile_core::presence::Answer::*;
+    [Read, NoDevice, NoVolume, Busy, Failed, Keyed, Foreign]
+};
+
+/// READSIDEFIX (SR10249): one probe of the native ACL store: (answer, located, where, rows installed). The gate
+/// (`by_name_spawn_multivalued`) answers NoVolume (settled, never asked again: the single-program world keeps no rows); no
+/// block device answers NoDevice (owed); a FAT mount refusal is the FAT's answer (never "located"); the native scan's and
+/// the install's failures carry their own answer and `located`. Rows are installed under NAMESPACE (each re-resolved
+/// there, so an unlink that finished after the scan is seen); a key already in RAM is never overwritten. `boot`: the K6
+/// sidecar migration runs on the boot ask only.
+fn acl_probe(boot: bool) -> (wholefile_core::presence::Answer, bool, &'static str, usize) {
+    use wholefile_core::presence::Answer;
+    if !by_name_spawn_multivalued() {
+        return (Answer::NoVolume, false, "gated-off", 0); // cross-reboot enforcement gated off: no rebuild, no I/O
+    }
+    match ACL_INJECT.load(Ordering::Acquire) {
+        0 => {}
+        n => return (ACL_ANSWERS[(n as usize - 1).min(6)], true, "injected", 0),
+    }
+    if crate::drivers::block::info().is_none() {
+        return (Answer::NoDevice, false, "no-device", 0);
+    }
+    let fs = match crate::fs::fat::mount() {
+        Ok(fs) => fs,
+        Err(e) => return (crate::fs::fat::answer_of(e), false, "fat-mount", 0),
+    };
+    if boot {
+        let _ = native_migrate_from_sidecar(&fs); // K6: move committed IMAGE_SHA256 rows to native first
+    }
+    let rows = match crate::fs::unafs::native_acl_scan() { // K7: enforce SOLELY from the native store (no legacy fallback)
+        Ok(r) => r,
+        Err(u) => return (u.answer, u.located, u.at, 0),
+    };
+    let _ns = ns_lock();
+    match acl_install_rows(&fs, rows) {
+        Ok(n) => (Answer::Read, true, "rows", n),
+        Err(u) => (u.answer, u.located, u.at, 0),
+    }
+}
+
+/// READSIDEFIX (LEDGER SR10249, F1): THE asker of the native ACL store — the boot rebuild, every held re-ask, and the
+/// rebuild owed to a device that registered after the launcher. Probe (no store lock held), then one decision, then one
+/// wire line per change.
+fn acl_ask(now: u64, boot: bool) {
+    use wholefile_core::presence::AclSaid;
+    use wholefile_core::Phase;
+    let was_owed = ACL_STORE.lock().state() == wholefile_core::presence::AclState::NoDevice;
+    let (a, located, at, n) = acl_probe(boot);
+    let said = {
+        let mut st = ACL_STORE.lock();
+        let r = st.answer(now, a, located);
+        ACL_HELD_ALL.store(st.held(), Ordering::Release);
+        r
+    };
+    match said {
+        AclSaid::Rows { released: true } => {
+            ACL_SAID.store(0, Ordering::Relaxed);
+            serial_println!("[acl] native store readable again rows={} -> released (no reboot)", n);
+        }
+        AclSaid::Rows { released: false } if was_owed => serial_println!("[acl] block device appeared -> native store rebuilt rows={}", n),
+        AclSaid::Rows { released: false } => serial_println!("[acl] native store read rows={} (nothing held)", n),
+        AclSaid::NoStore => serial_println!("[acl] no native store at={} answer={:?} -> nothing held", at, a),
+        AclSaid::NoDevice => serial_println!("[acl] native store owed: no block device yet -> nothing held; rebuilt when a device appears"),
+        AclSaid::Foreign => serial_println!("[acl] native store foreign at={} -> not readable by this build; its owner rows are NOT enforced this boot (nothing held)", at),
+        AclSaid::Held { first: true, phase } => {
+            ACL_SAID.store(if phase == Phase::Waiting { 1 } else { 2 }, Ordering::Relaxed);
+            serial_println!("[acl] native store unreadable at={} answer={:?} -> held (files on the EL0 volume with no owner row refused; new names, files with a known owner and other volumes are not; asked again)", at, a);
+        }
+        AclSaid::Held { first: false, phase } => {
+            let code = if phase == Phase::Waiting { 1 } else { 2 };
+            if ACL_SAID.swap(code, Ordering::Relaxed) != code {
+                serial_println!("[acl] re-ask at={} answer={:?} -> still held ({})", at, a, if code == 1 { "waiting" } else { "unreadable; asked every 1000 ms" });
+            }
+        }
+    }
 }
 
 /// BUSYLEFT (SR10242): the errno of a refusal on `(dir_lba, dir_off)`: `-EIO` when the file has NO row and the store is
 /// held (the storage could not be read), else the ACL's own `-EACCES`.
 fn acl_refused(dir_lba: u64, dir_off: u32) -> i64 {
-    if acl_held() && !owned_has_row(dir_lba, dir_off) {
+    if wholefile_core::presence::hold_refuses(acl_held(), wholefile_core::presence::Target { governed: true, exists: true, has_row: owned_has_row(dir_lba, dir_off) }) {
         return EIO;
     }
     EACCES
@@ -27972,42 +28024,96 @@ fn owned_has_row(dir_lba: u64, dir_off: u32) -> bool {
     t.iter().any(|r| r.dir_lba == dir_lba && r.dir_off == dir_off)
 }
 
-/// BUSYLEFT (SR10242): ask the native store again, when held and the Deferred says it is due. Called FIRST in each
-/// ACL-consulting verb, with no lock held. The scan runs without NAMESPACE; the install runs under it.
+/// READSIDEFIX (SR10249): ask the native store again when the one decision says it is due — held and the pacing is due,
+/// or owed and a block device is present now. Called FIRST in every syscall that can meet the hold (SYS_OPEN, SYS_UNLINK,
+/// SYS_FGRANT, the bus verbs, SYS_PATH_*), with no lock held.
 fn acl_reask() {
-    if !acl_held() {
-        return;
-    }
     let now = crate::arch::ms();
-    if !ACL_REASK.lock().due(now) {
-        return;
+    let due = ACL_STORE.lock().ask_due(now, crate::drivers::block::info().is_some());
+    if due {
+        acl_ask(now, false);
     }
-    let r = (|| -> Result<usize, crate::fs::unafs::AclUnreadable> {
-        let fs = crate::fs::fat::mount().map_err(|e| crate::fs::unafs::AclUnreadable { busy: matches!(e, crate::fs::fat::FatError::Busy), at: "fat-mount", answer: crate::fs::fat::answer_of(e), located: false })?;
-        let rows = crate::fs::unafs::native_acl_scan()?;
-        let _ns = ns_lock();
-        if !acl_held() {
-            return Ok(0); // another core released it
-        }
-        let n = acl_install_rows(&fs, rows)?;
-        ACL_HELD_ALL.store(false, Ordering::Release);
-        Ok(n)
-    })();
-    match r {
-        Ok(n) => {
-            let _ = ACL_REASK.lock().answer(now, wholefile_core::Outcome::Ok);
-            ACL_SAID.store(0, Ordering::Relaxed);
-            serial_println!("[acl] native store readable again rows={} -> released (no reboot)", n);
-        }
-        Err(u) => {
-            let o = if u.busy { wholefile_core::Outcome::Busy } else { wholefile_core::Outcome::Error };
-            let ph = ACL_REASK.lock().answer(now, o);
-            let code = if ph == wholefile_core::Phase::Waiting { 1 } else { 2 };
-            if ACL_SAID.swap(code, Ordering::Relaxed) != code {
-                serial_println!("[acl] re-ask at={} busy={} -> still held ({})", u.at, u.busy as u8, if code == 1 { "waiting" } else { "unreadable; asked every 1000 ms" });
-            }
+}
+
+/// READSIDEFIX (SR10249): would the hold refuse the path `p` (a `SYS_PATH_*` name)? Only a FILE on the EL0 FAT volume
+/// (`fat::mount()`, the `Default` source the owner rows are keyed on) whose owner row is not in RAM. Another volume, a
+/// new name, a directory or a name the EL0 walk calls invalid is never refused; a name that cannot be looked up is
+/// (`-EIO`: whether it is a file with an unknown owner cannot be told).
+#[cfg(any(feature = "selfdiag", feature = "witness"))]
+fn acl_path_refused(p: &str) -> bool {
+    use crate::fs::vfs::El0LocateError;
+    let mt = crate::shell::vfs_mount_table();
+    let el0 = crate::fs::vfs::FatBackend::new_source("el0", crate::fs::vfs::KERNEL_PRINCIPAL, false, crate::fs::fat::BlockSource::Default);
+    let on = match mt.resolve(p) {
+        Ok((b, rel)) if crate::fs::vfs::same_storage(b, &el0) => b.on_volume(rel),
+        Ok(_) | Err(crate::fs::vfs::VfsError::NoSuchVolume) => return false, // not governed by the owner rows
+        Err(_) => return true,
+    };
+    let fs = match crate::fs::fat::mount() {
+        Ok(fs) => fs,
+        Err(e) => return !crate::fs::fat::store_absent(e),
+    };
+    let mut created = false;
+    match crate::fs::vfs::el0_locate(&fs, &on, false, &mut created) {
+        Ok((de, lba, off)) => !de.is_dir && wholefile_core::presence::hold_refuses(true, wholefile_core::presence::Target { governed: true, exists: true, has_row: owned_has_row(lba, off as u32) }),
+        Err(El0LocateError::NotFound) | Err(El0LocateError::Invalid) | Err(El0LocateError::NotADirectory) => false,
+        Err(_) => true,
+    }
+}
+
+/// READSIDEFIX (SR10249): `sys_pathio`'s held check — the request's path and, for a rename, its destination. `Some(-EIO)`
+/// when the hold refuses either.
+#[cfg(feature = "selfdiag")]
+fn pathio_held(nr: u64, inb: &[u8]) -> Option<i64> {
+    let h = una_abi::PATH_IO_HDR_LEN;
+    if inb.len() < h {
+        return None; // malformed: path_fulfil answers EINVAL
+    }
+    let plen = u16::from_le_bytes([inb[0], inb[1]]) as usize;
+    let flags = u16::from_le_bytes([inb[2], inb[3]]);
+    let path = core::str::from_utf8(inb.get(h..h + plen)?).ok()?;
+    if path != "/" && acl_path_refused(path) {
+        return Some(EIO);
+    }
+    if nr == una_abi::SYS_PATH_WRITE && flags == una_abi::PATH_W_RENAME {
+        let to = core::str::from_utf8(&inb[h + plen..]).ok()?;
+        if acl_path_refused(to) {
+            return Some(EIO);
         }
     }
+    None
+}
+
+/// READSIDEFIX (SR10249): `tests aclhold` (aarch64, witness) — the REAL asker and refusal path with an injected answer: a
+/// located Failed holds; a FAT key with no row is refused `-EIO`, a new name on the EL0 volume is not; an injected Read
+/// releases; the store's state before the fixture is put back. `:: ACLHOLD: ... -> PASS|FAIL ::`.
+#[cfg(feature = "witness")]
+pub fn aclhold_selftest() {
+    use wholefile_core::presence::Answer;
+    let saved = *ACL_STORE.lock();
+    let saved_held = acl_held();
+    let idx = |a: Answer| ACL_ANSWERS.iter().position(|x| *x == a).unwrap_or(4) as u8 + 1;
+    *ACL_STORE.lock() = wholefile_core::presence::AclStore::new();
+    ACL_INJECT.store(idx(Answer::Failed), Ordering::Release);
+    acl_ask(crate::arch::ms(), false);
+    let held = acl_held();
+    let norow = acl_refused(0xFFFF_FFF0, 0x1E0) == EIO; // a key no row can have
+    let newname = !acl_path_refused("/ACLHOLD9.NEW");
+    ACL_INJECT.store(idx(Answer::Read), Ordering::Release);
+    acl_ask(crate::arch::ms() + 1_000_000, false);
+    let released = !acl_held();
+    ACL_INJECT.store(0, Ordering::Release);
+    *ACL_STORE.lock() = saved;
+    ACL_HELD_ALL.store(saved_held, Ordering::Release);
+    let pass = held && norow && newname && released;
+    serial_println!(
+        ":: ACLHOLD: held={} norow={} newname={} released={} -> {} ::",
+        held as u8,
+        if norow { "EIO" } else { "allowed" },
+        if newname { "allowed" } else { "REFUSED" },
+        released as u8,
+        if pass { "PASS" } else { "FAIL" }
+    );
 }
 
 /// BUSYLEFT (SR10242): the rename persist when the stored row could not be read — the row is rewritten from the
