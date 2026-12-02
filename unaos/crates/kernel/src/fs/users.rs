@@ -4387,6 +4387,16 @@ fn acct_cause_of(at: &str, why: &str, busy: bool) -> wholefile_core::presence::W
     if at == "store-read-only" {
         return Why::StoreReadOnly;
     }
+    let a = if busy {
+        Answer::Busy
+    } else if matches!(at, "parse" | "seat-parse" | "oversize") || matches!(why, "damaged" | "oversize" | "corrupt FAT chain") {
+        Answer::Damaged
+    } else if why == "unsupported sector geometry" {
+        Answer::Foreign
+    } else {
+        Answer::Failed
+    };
+    Why::Store(a)
 }
 
 /// The two lines of cause the accounts screen shows (empty when not known).
@@ -4425,16 +4435,6 @@ fn fat_store_answer() -> wholefile_core::presence::Answer {
         n => wholefile_core::presence::ANSWERS[(n as usize - 1).min(8)],
     }
 }
-    let a = if busy {
-        Answer::Busy
-    } else if matches!(at, "parse" | "seat-parse" | "oversize") || matches!(why, "damaged" | "oversize" | "corrupt FAT chain") {
-        Answer::Damaged
-    } else if why == "unsupported sector geometry" {
-        Answer::Foreign
-    } else {
-        Answer::Failed
-    };
-    Why::Store(a)
 
 /// READSIDEFIX (SR10249, D1): THE gate every no-store Desktop publisher asks (`wholefile_core::presence::may_publish_no_store`).
 fn no_store_allowed() -> bool {
