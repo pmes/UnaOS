@@ -1908,11 +1908,11 @@ unaos_user_u6gx_owner:
     mov qword ptr [r15 + 0x3808], 1         // SIG = 1 (A created the file — launcher releases B's pre-grant open)
 
     // park: wait GO >= 1 (released after B's pre-grant open was denied)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, >= 30 s of SYS_SLEEP_MS(1); r13 survives `syscall` (rcx does not)
 1:  cmp qword ptr [r15 + 0x3800], 1
     jae 2f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 1b
     jmp 9f                                  // GO never released -> partial witness (verdict FAILs)
 
@@ -1928,11 +1928,11 @@ unaos_user_u6gx_owner:
     mov qword ptr [r15 + 0x3808], 2         // SIG = 2 (launcher releases B's granted open)
 
     // park: wait GO >= 2
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, >= 30 s of SYS_SLEEP_MS(1); r13 survives `syscall` (rcx does not)
 3:  cmp qword ptr [r15 + 0x3800], 2
     jae 4f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 3b
     jmp 9f
 
@@ -1948,11 +1948,11 @@ unaos_user_u6gx_owner:
     mov qword ptr [r15 + 0x3808], 3         // SIG = 3 (launcher releases B's post-revoke denied open)
 
     // park: wait GO >= 3 (released after B's post-revoke open was denied; B still holds its granted handle)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, >= 30 s of SYS_SLEEP_MS(1); r13 survives `syscall` (rcx does not)
 5:  cmp qword ptr [r15 + 0x3800], 3
     jae 6f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 5b
     jmp 9f
 
@@ -2000,11 +2000,11 @@ unaos_user_u6gx_grantee:
     lea r14, [r15 + 0x1000]                 // r14 -> read-back dest (writable DATA page)
 
     // park: wait GO >= 1 (released after A created OWNED.BIN — so the file exists before B opens it)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, >= 30 s of SYS_SLEEP_MS(1); r13 survives `syscall` (rcx does not)
 11: cmp qword ptr [r15 + 0x3800], 1
     jae 12f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 11b
     jmp 19f
 
@@ -2020,11 +2020,11 @@ unaos_user_u6gx_grantee:
     mov qword ptr [r15 + 0x3808], 1         // SIG = 1 (launcher tells A to grant)
 
     // park: wait GO >= 2 (released after A granted B)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, >= 30 s of SYS_SLEEP_MS(1); r13 survives `syscall` (rcx does not)
 13: cmp qword ptr [r15 + 0x3800], 2
     jae 14f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 13b
     jmp 19f
 
@@ -2072,11 +2072,11 @@ unaos_user_u6gx_grantee:
     mov qword ptr [r15 + 0x3808], 2         // SIG = 2 (launcher tells A to revoke) — B KEEPS rbx open
 
     // park: wait GO >= 3 (released after A revoked B)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, >= 30 s of SYS_SLEEP_MS(1); r13 survives `syscall` (rcx does not)
 15: cmp qword ptr [r15 + 0x3800], 3
     jae 16f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 15b
     jmp 19f
 
@@ -2092,11 +2092,11 @@ unaos_user_u6gx_grantee:
     mov qword ptr [r15 + 0x3808], 3         // SIG = 3 (B is done proving; launcher lets A unlink while B holds)
 
     // park: wait GO >= 4 (released after A unlinked OWNED.BIN — B still holds rbx, so the delete DEFERRED)
-    mov rcx, 0x40000000
+    mov r13, 30000                          // STOR1MV (SR10247): GO budget, >= 30 s of SYS_SLEEP_MS(1); r13 survives `syscall` (rcx does not)
 17: cmp qword ptr [r15 + 0x3800], 4
     jae 18f
-    pause
-    dec rcx
+    mov rax, 5; mov rdi, 1; syscall         // STOR1MV: SYS_SLEEP_MS(1), never a `pause` spin — a cooperative (IF=0) fixture that never enters the kernel holds its core, and whoever must write GO may be on it
+    dec r13
     jnz 17b
     jmp 19f
 
@@ -23617,11 +23617,11 @@ fn u6gx_launcher(_demo_cpu: usize) {
     // A dedicated core each for A and B (distinct from `demo_cpu` and this launcher): a polling ring-3 fixture
     // hogs its core, so co-locating would deadlock the GO/SIG sequencing (the u7x structural divergence).
     // WITCORE: both from the non-render pool (see `u7x_run`) — strict, so a short pool skips cleanly.
-    let (Some(cpu_a), Some(cpu_b)) = (crate::arch::smp::worker_cpu(0), crate::arch::smp::worker_cpu(2))
+    let (Some(cpu_a), Some(cpu_b)) = fixture_pair("u6gx") // STOR1MV (SR10247): two cores from ONE pool snapshot, neither the launcher's (was worker_cpu(0)/(2), which after a pump re-home put A on the launcher's core: `c3=100%*(u6gx-owner)`, `seq=false`). ⚠ SAME-LINE fold.
     else {
         // WITCORE: the measured quantity — the pool excludes render AND service (see `u7x_run`).
         serial_println!(
-            ":: U6gx: placement pool too small (aps={} pool={}, need 3) — owner/grants demo skipped ::",
+            ":: U6gx: placement pool too small (aps={} pool={}, need 2 pool cores apart from the launcher's) — owner/grants demo skipped ::",
             crate::arch::smp::online_aps().len(),
             crate::arch::smp::worker_pool_len()
         );
