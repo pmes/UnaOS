@@ -147,12 +147,42 @@ fn owner_row(leaf: &str, set: bool) -> bool {
     }
 }
 
+/// How long the witness's own task waits for a root bound after the root pass gave up (the x86 QEMU lanes bind the
+/// stick's root on a later survey, ~125 s in, under load).
+#[cfg(target_arch = "x86_64")]
+const WAIT_MS: u64 = 240_000;
+
+/// The witness's waiting task: poll the root every second, run the probes once it is bound (or SKIP at the deadline).
+#[cfg(target_arch = "x86_64")]
+fn wait_task(_: usize) {
+    let t0 = crate::arch::ms();
+    while crate::arch::ms().saturating_sub(t0) < WAIT_MS {
+        if crate::shell::vfs_mount_table().volume_name("/").is_ok() {
+            break;
+        }
+        crate::arch::sched::sleep_ms(1000);
+    }
+    selftest();
+    crate::arch::sched::exit();
+}
+
 /// `tests pathauth` (see the module note).
 pub fn selftest() {
     let mt = crate::shell::vfs_mount_table();
     let root = mt.volume_name("/").unwrap_or_else(|_| String::from("-"));
     let native = root == "native";
     if root == "-" {
+        #[cfg(target_arch = "x86_64")]
+        {
+            use core::sync::atomic::{AtomicBool, Ordering};
+            static WAITING: AtomicBool = AtomicBool::new(false);
+            if !WAITING.swap(true, Ordering::AcqRel) {
+                let cpu = crate::arch::sched::meter_current_cpu();
+                crate::arch::sched::spawn("pathauth-wait", wait_task, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+                serial_println!("[pathauth] root=- at release: waiting up to {} s for the root on a task of its own", WAIT_MS / 1000);
+                return;
+            }
+        }
         serial_println!(":: PATHAUTH: root=- -> SKIP reason=no-root-bound (the probes name the root's own files) ::");
         return;
     }
