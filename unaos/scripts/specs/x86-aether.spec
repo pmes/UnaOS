@@ -84,4 +84,4 @@ FORBID :: AETHER: start .*(missing=|font=font8x8|faces=[0-3] )
 # retried to the whole file under a pause permit, spends the 2000 ms budget into an error (never a part, never absent), is an
 # error from stat too, and `put_file` still overwrites an existing file (the base unlink-then-create: the safe replace is a
 # later step, docs/dev/evidence/wave36-seat/SAFE-SAVE-PLAN.md).
-REQUIRE :: BUSYREAD: target=\S+ in_task=1 permit=1 preemptoff=0 holds=\S+ whole=ok retry=ok:n=\d+ spent=busy:ms=\d+ stat=busy leaf=error overwrite=ok -> PASS ::
+REQUIRE :: BUSYREAD: target=\S+ in_task=1 permit=1 preemptoff=0 holds=\S+ whole=ok retry=ok:n=\d+ spent=busy:ms=\d+ stat=busy leaf=error overwrite=ok heldlock=refused:holds=\S+ -> PASS ::

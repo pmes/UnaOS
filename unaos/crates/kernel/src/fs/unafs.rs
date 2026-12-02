@@ -6358,3 +6358,10 @@ pub mod execread {
         );
     }
 }
+
+/// BUSYACCOUNTS (LEDGER SR10241): has the NVMe side answered "no NVMe root" CONCLUSIVELY? Only `NVME_ROOT_NONE` (set from a
+/// `NoVolume`/`BadSectorSize` answer) or the `root-prefer-sdhc` build; "no namespace published yet" or a read error is not.
+#[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+pub fn nvme_absence_conclusive() -> bool {
+    NVME_ROOT_NONE.load(Ordering::Acquire) || cfg!(feature = "root-prefer-sdhc")
+}

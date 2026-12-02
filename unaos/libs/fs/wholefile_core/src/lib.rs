@@ -28,6 +28,9 @@
 
 extern crate alloc;
 
+mod deferred;
+pub use deferred::{Deferred, Outcome, Phase}; // BUSYACCOUNTS (SR10241): the busy retry for a caller that may not sleep
+
 use alloc::vec::Vec;
 
 /// Why a whole-file read handed back no file.

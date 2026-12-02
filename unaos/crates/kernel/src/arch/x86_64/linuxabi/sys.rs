@@ -131,8 +131,8 @@ pub fn stat_full(path: &str) -> Result<(bool, u64), i64> {
     let mt = crate::shell::vfs_mount_table();
     match mt.stat(path) {
         Ok(s) => Ok((matches!(s.kind, NodeKind::Dir), s.size)),
-        Err(_) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0)),
-        Err(_) => Err(-ENOENT),
+        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0)),
+        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume | crate::fs::vfs::VfsError::NotADirectory) => Err(-ENOENT), Err(e) => Err(vfs_errno(&e)), // BUSYACCOUNTS (SR10241): a busy or failed stat is -EAGAIN/-EIO to the program, never ENOENT. LINE-NEUTRAL fold
     }
 }
 
@@ -149,8 +149,8 @@ fn list_dir(path: &str) -> Result<Vec<(String, bool)>, i64> {
                 v.push((e.name, matches!(e.kind, NodeKind::Dir)));
             }
         }
-        Err(_) if path == "/" || mount_ancestor(&mt, path) => {}
-        Err(_) => return Err(-ENOENT),
+        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) if path == "/" || mount_ancestor(&mt, path) => {}
+        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume | crate::fs::vfs::VfsError::NotADirectory) => return Err(-ENOENT), Err(e) => return Err(vfs_errno(&e)), // BUSYACCOUNTS (SR10241): a busy listing is an error, never "no such directory". LINE-NEUTRAL fold
     }
     let pre = if path.ends_with('/') { String::from(path) } else { alloc::format!("{}/", path) };
     for x in mt.prefixes() {
@@ -296,7 +296,7 @@ fn fstat(p: &LinuxProc, fd: u64, buf: u64) -> i64 {
     let Some(d) = get(p, fd) else { return -EBADF };
     let (mode, size, ino) = match &*fd::lk(&d.k) {
         Kind::Console => (0o020620u32, 0u64, 1),
-        Kind::File { path, .. } => (0o100644, fsize(path), ino_of(path)),
+        Kind::File { path, .. } => (0o100644, match fsize_r(path) { Ok(n) => n, Err(e) => return e }, ino_of(path)), // BUSYACCOUNTS (SR10241): an unreadable size is the errno, never st_size=0
         Kind::Dir { path, .. } => (0o040755, 0, ino_of(path)),
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
         Kind::Ext(x) => (super::sys3::mode(x), 0, 3), // SELFBUILD2
@@ -721,8 +721,8 @@ fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
     if !may_write(&full) {
         return -EACCES;
     }
-    if stat_full(&full).is_ok() {
-        return -EEXIST;
+    match stat_full(&full) { Ok(_) => return -EEXIST, Err(e) if e != -ENOENT => return e, Err(_) => {} } // BUSYACCOUNTS (SR10241): an unreadable stat is that errno, never "absent, create it"
+    {
     }
     match crate::shell::vfs_mount_table().create(&full, NodeKind::Dir, KERNEL_PRINCIPAL) {
         Ok(_) => 0,

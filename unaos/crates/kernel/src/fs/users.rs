@@ -508,7 +508,7 @@ fn map_fat(e: FatError) -> UsersError {
 /// The whole of root-directory file `leaf` (bounded by the image size): `Ok(None)` ONLY when it is absent;
 /// `Err(Unsupported)` when it is over-long or a directory (not an image of ours); any other `Err` is a read
 /// error (Busy included) — BUSYKERNEL (SR10235): a read error is never "no accounts".
-fn read_root_file(fs: &FatFs, leaf: &str) -> Result<Option<alloc::vec::Vec<u8>>, FatError> {
+fn read_root_file(fs: &FatFs, leaf: &str) -> Result<Option<alloc::vec::Vec<u8>>, FatError> { if let Some(e) = acct_inject_fat() { return Err(e); } // BUSYACCOUNTS (SR10241): the witness's injection (witness builds only; file tail). LINE-NEUTRAL fold
     let de = match fs.locate_in_dir(0, leaf) {
         Ok((de, _, _)) => de,
         Err(FatError::NotFound) => return Ok(None),
@@ -552,35 +552,27 @@ fn write_root_file(fs: &FatFs, leaf: &str, data: &[u8]) -> Result<(), UsersError
 /// leaf is the interrupted-swap recovery. A refused image starts EMPTY and says why. Returns
 /// `false` while the EL0 FAT volume is not mountable yet (the caller retries next pass).
 pub fn load_once() -> bool {
-    try_load().is_ok()
+    acct_known() // BUSYACCOUNTS (SR10241): a pure query — only `service`, paced by the one `Deferred`, asks the store
 }
 
-/// The mount attempt behind [`load_once`], with the FAT error kept for the witness.
-fn try_load() -> Result<(), FatError> {
-    if TABLE.lock().loaded {
-        return Ok(());
-    }
-    let fs = store_mount()?;
-    store_pin(&fs); let veto = if fs.write_veto().is_some() { "ro" } else { "rw" }; let via = store_via().name(); // STOREMOVE (B530): the first load pins the store's volume for the boot. LOGIN16 (B217): the load line names the ladder rung the volume mounted through
-    let (src, img) = match read_root_file(&fs, USERS_FILE).and_then(|d| match d { Some(b) => Ok(("dat", Some(b))), None => read_root_file(&fs, USERS_TMP_FILE).map(|t| match t { Some(b) => ("new", Some(b)), None => ("none", None) }) }) {
-        Ok(v) => v,
-        Err(FatError::Unsupported) => ("oversize", Some(alloc::vec::Vec::new())), // not an image of ours: the REFUSED path below (an empty image fails `parse_image`), as before for a bad image
-        Err(e) => {
-            static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-            if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
-                serial_println!("[users] load volume=el0-fat({}) via={} UNREADABLE reason={} (not latched; asked again next pass)", veto, via, crate::fs::fat::fat_reason(e));
+/// The read behind [`service`]: the FAT store (latched once read), then the seat. `Ok` only when both are known.
+fn try_load() -> Result<(), AcctErr> {
+    if !TABLE.lock().loaded {
+        let fs = store_mount().map_err(acct_mount_err)?;
+        store_pin(&fs); let veto = if fs.write_veto().is_some() { "ro" } else { "rw" }; let via = store_via().name(); // STOREMOVE (B530): the first load pins the store's volume for the boot. LOGIN16 (B217): the load line names the ladder rung the volume mounted through
+        let (src, img) = match read_root_file(&fs, USERS_FILE).and_then(|d| match d { Some(b) => Ok(("dat", Some(b))), None => read_root_file(&fs, USERS_TMP_FILE).map(|t| match t { Some(b) => ("new", Some(b)), None => ("none", None) }) }) {
+            Ok(v) => v,
+            Err(FatError::Unsupported) => return Err(AcctErr::Read { at: "oversize", why: "not an image of ours (over-long or a directory)", busy: false }), // BUSYACCOUNTS (SR10241): never an empty store
+            Err(e) => return Err(AcctErr::Read { at: "read", why: crate::fs::fat::fat_reason(e), busy: e == FatError::Busy }), // BUSYKERNEL/BUSYACCOUNTS: nothing taken, nothing latched
+        };
+        let parsed = match &img { Some(b) => Some(parse_image(b).map_err(|e| AcctErr::Read { at: "parse", why: users_reason(e), busy: false })?), None => None }; // BUSYACCOUNTS (SR10241): a refused image is unreadable, never an empty store the first-user form writes over
+        let mut t = TABLE.lock();
+        match parsed {
+            None => {
+                t.next_uid = fresh_uid_base();
+                crate::bootlog_println!("[users] load volume=el0-fat({}) via={} src=none users=0 (fresh store) next_uid={}", veto, via, t.next_uid);
             }
-            return Err(e); // BUSYKERNEL (SR10235): nothing taken, nothing latched — the table is never seeded empty from a read error
-        }
-    };
-    let mut t = TABLE.lock();
-    match img {
-        None => {
-            t.next_uid = fresh_uid_base();
-            crate::bootlog_println!("[users] load volume=el0-fat({}) via={} src=none users=0 (fresh store) next_uid={}", veto, via, t.next_uid);
-        }
-        Some(b) => match parse_image(&b) {
-            Ok(p) => {
+            Some(p) => {
                 t.seq = p.seq;
                 t.count = p.count;
                 t.rows = p.rows;
@@ -591,22 +583,30 @@ fn try_load() -> Result<(), FatError> {
                     (0..p.count as usize).filter(|&i| p.rows[i].kdf == KDF_LEGACY).count()
                 );
             }
-            Err(e) => {
-                t.next_uid = fresh_uid_base();
-                serial_println!(
-                    "[users] load volume=el0-fat({}) via={} src={} REFUSED reason={} len={} (store starts empty)",
-                    veto, via,
-                    src,
-                    users_reason(e),
-                    b.len()
-                );
-            }
-        },
+        }
+        t.loaded = true;
     }
-    t.loaded = true;
-    Ok(())
+    seat_pass()
 }
 
+// BUSYACCOUNTS (LEDGER SR10241) — why the load reads as it does (this block keeps the lines below where they were:
+// panic Locations in this file are line-pinned, LINE-NEUTRAL):
+// * a read error at mount, at the directory entry, at any chunk, a short read, an allocation refusal, an over-long
+//   entry or an image `parse_image` refuses is NEVER an empty store: nothing is latched, `service` hands the answer to
+//   the one `Deferred` (wholefile_core) and, past the busy budget or at once for a hard error, publishes the
+//   Unreadable stage (no desktop, no first-user form, no account change; the safe screen);
+// * only a store volume that is not there at all (`NotFat` / `NoDisk` at mount) keeps the R77 no-store rule;
+// * the seat on a native root is read OUTSIDE `TABLE` (`seat_pass`, file tail), and only when the root decision is
+//   settled (`bootdisk::root_settled`): a root walk that met busy, or an inconclusive native probe, is Waiting, never
+//   the FAT copy;
+// * `load_once` asks nothing: the 8 callers that used to read the store on demand now ask whether it is known.
+// The FAT copy is latched as read (`loaded`) before the seat is asked; until the seat is known `acct_known()` is
+// false, so `verify` refuses and every account change refuses (`flush` reads nothing under the lock).
+// Wire (file tail): `[users] accounts UNREADABLE store=<fat|unafs> at=<..> reason=<..>`,
+// `[users] accounts readable after <ms> ms (no reboot)`.
+//
+//
+//
 /// Publish the RAM table: write the temp, read it back and parse it, then swap it over the live
 /// leaf. A failure anywhere leaves the previous live leaf in place and the RAM table as written.
 /// Always writes v2 (`USERS_VER`): a v1 image adopted at load goes to disk as v2 at its first flush.
@@ -774,7 +774,7 @@ fn create_row(name: &[u8], password: Option<&[u8]>) -> Result<u32, UsersError> {
         return Err(UsersError::BadName);
     }
     let mut t = TABLE.lock();
-    if !t.loaded {
+    if !t.loaded || !acct_known() { // BUSYACCOUNTS (SR10241): no account change while the store is not known
         return Err(UsersError::Volume);
     }
     if (0..t.count as usize).any(|i| t.rows[i].name() == name) {
@@ -842,7 +842,7 @@ pub fn verify(name: &[u8], password: &[u8]) -> bool {
         let mut t = TABLE.lock();
         let iters = calibrated_iters(&mut t);
         match (0..t.count as usize).find(|&i| t.rows[i].name() == name) {
-            Some(i) if t.rows[i].kdf != KDF_UNSET => (true, t.rows[i], iters),
+            Some(i) if t.rows[i].kdf != KDF_UNSET && acct_known() => (true, t.rows[i], iters), // BUSYACCOUNTS (SR10241): a store not READ (a stale FAT copy under an unread native seat) is never a credential source
             _ => (false, UserRec::EMPTY, iters), // absent, or LOGIN14 unset: the same clock, the same answer
         }
     };
@@ -1276,10 +1276,10 @@ pub fn service() {
     // QEMU virt, gate-4 capture: the first pass after `MISSION SUCCESS` refused). So the mount is RETRIED
     // across passes and only a BOUND of refusals is a verdict — the `HCRON_DEFER_STUCK` idiom, and the
     // last error is named so the line says which refusal it was.
-    let step = crate::fs::bootstep::begin("users-load", "Reading the volume"); // BOOT80 (B350): the boot's own line for this step. SPLASHSTALL (B510): the Mac's words
+    if !acct_due() { return; } let step = crate::fs::bootstep::begin("users-load", "Reading the volume"); // BUSYACCOUNTS (SR10241): the ONE asker, paced by the one Deferred (every pass while waiting, every 1000 ms once unreadable). // BOOT80 (B350): the boot's own line for this step. SPLASHSTALL (B510): the Mac's words
     match try_load() {
         Ok(()) => {
-            step.end(&alloc::format!("store=fat via={} users={}", store_via().name(), count()));
+            acct_on_known(); step.end(&alloc::format!("store=fat via={} users={}", store_via().name(), count())); // BUSYACCOUNTS (SR10241): known — a store that was unreadable recovers here (screen down, stage from the real store)
             #[cfg(all(feature = "loginst", feature = "tests-at-boot"))]
             LOGINST_LIVE.store(true, Ordering::Release); // LOGINORDER (B206): the chain is live from here to the end of this arm — the desktop press battery waits for it
             SERVICED.store(true, Ordering::Relaxed);
@@ -1296,7 +1296,7 @@ pub fn service() {
             #[cfg(feature = "loginst")] { crate::tests::register("login-chain", loginst_chain); #[cfg(feature = "unafs")] crate::tests::register("users", homepriv_fixture); crate::tests::source_done(crate::tests::SRC_LOGIN); } // R77 M3 — the loginst fixture chain is a registered test (`tests login-chain`); `tests-at-boot` runs it here, as before. Body: `loginst_chain`, this file's tail. HOMEPRIV (B528): `tests users` (unafs), body at this file's tail.
             #[cfg(not(feature = "loginst"))] crate::tests::source_done(crate::tests::SRC_LOGIN); // no loginst on the flight image: the login source has nothing to register and must not be waited on (boot 17 compile fix)
         }
-        Err(e) => {
+        Err(AcctErr::Read { at, why, busy }) => { let first = ACCT_STATE.load(Ordering::Acquire) != 2; acct_on_unread(at, why, busy); if first && ACCT_STATE.load(Ordering::Acquire) == 2 { step.end("store=unreadable"); } } Err(AcctErr::NoVolume(e)) => { // BUSYACCOUNTS (SR10241): a store that is THERE and could not be read — never the no-store Desktop (file tail). LINE-NEUTRAL fold
             let n = MOUNT_REFUSALS.fetch_add(1, Ordering::Relaxed) + 1;
             if n >= MOUNT_REFUSAL_BOUND {
                 // Said ONCE, so silence is never mistaken for "never ran". TWO verdict forms, and the
@@ -1589,7 +1589,7 @@ pub fn delete_user(name: &[u8]) -> Result<u32, UsersError> {
         return Err(UsersError::InUse);
     }
     let mut t = TABLE.lock();
-    if !t.loaded {
+    if !t.loaded || !acct_known() { // BUSYACCOUNTS (SR10241): no account change while the store is not known
         return Err(UsersError::Volume);
     }
     let Some(i) = (0..t.count as usize).find(|&i| t.rows[i].name() == name) else {
@@ -1631,7 +1631,7 @@ fn create_user_legacy(name: &[u8], password: &[u8]) -> Result<u32, UsersError> {
         return Err(UsersError::BadName);
     }
     let mut t = TABLE.lock();
-    if !t.loaded {
+    if !t.loaded || !acct_known() { // BUSYACCOUNTS (SR10241): no account change while the store is not known
         return Err(UsersError::Volume);
     }
     if (0..t.count as usize).any(|i| t.rows[i].name() == name) {
@@ -1952,7 +1952,7 @@ pub fn boot_session(desktop: bool) {
     DESKTOP_IGNITED.store(true, core::sync::atomic::Ordering::Release);
     let _ = open_pending_root_prompt();
     open_pending_boot2(); // LOGINFLOW2 M1 — boot 2's login screen, owed when the store resolved before the glass
-    open_pending_create_user(); // FIRSTBOOT (R77): the create-user form the store resolution owed before the glass was up
+    open_pending_unreadable(); open_pending_create_user(); // BUSYACCOUNTS (SR10241): the unreadable screen owed before the glass. FIRSTBOOT (R77): the create-user form the store resolution owed before the glass was up
 }
 
 /// LOGIN14: the desktop is up — open the set-password screen the store's load deferred, if it did.
@@ -2975,13 +2975,13 @@ pub fn login_usermgmt_fixture() {
 pub enum BootStage {
     Installer,
     Desktop, // SMALLFIX3 (B416): R100's `CreateUser` stage retired — `stage_of_store` never produced it; the first-user form IS the Installer's screen
-}
+    Unreadable, } // BUSYACCOUNTS (SR10241): the accounts store is there and could not be read — no desktop, no first-user form, the safe screen (file tail). LINE-NEUTRAL fold
 
 impl BootStage {
     pub fn word(self) -> &'static str {
         match self {
             BootStage::Installer => "installer",
-            BootStage::Desktop => "desktop",
+            BootStage::Desktop => "desktop", BootStage::Unreadable => "unreadable", // BUSYACCOUNTS (SR10241)
         }
     }
 }
@@ -3007,7 +3007,7 @@ pub fn stage_of_store() -> BootStage {
 pub fn boot_stage() -> BootStage {
     match STAGE.load(core::sync::atomic::Ordering::Acquire) {
         0 => BootStage::Installer,
-        1 => BootStage::Desktop,
+        1 => BootStage::Desktop, 2 => BootStage::Unreadable, // BUSYACCOUNTS (SR10241)
         _ => BootStage::Installer,
     }
 }
@@ -3022,7 +3022,7 @@ pub fn stage_resolved() -> bool {
 /// installer to run: the stage resolves to Desktop, said once.
 pub fn desktop_allowed() -> bool {
     if !stage_resolved() {
-        if stage_wait_pending() { // HOLDSTAGE (B1093): the bound waits while the KEYBOOT hold is open (the store is behind the key) and re-arms from its release; no hold, no release: `ms < STAGE_WAIT_MS` as before (body at the tail)
+        if stage_wait_pending() || acct_present_unread() { // BUSYACCOUNTS (SR10241): a store that is THERE but not read yet is never "no store" — the fallback below is for a machine where no store volume answers. // HOLDSTAGE (B1093): the bound waits while the KEYBOOT hold is open (the store is behind the key) and re-arms from its release; no hold, no release: `ms < STAGE_WAIT_MS` as before (body at the tail)
             return false;
         }
         stage_publish(BootStage::Desktop, "no-store");
@@ -3041,7 +3041,7 @@ fn stage_witness(why: &str) {
     let users = user_count();
     let root_set = password_unset(ROOT_NAME).is_none(); // FIRSTUSER (R100): "root=locked" — root has no row, so no password
     let login = why == "store-has-users"; // LOGINFLOW2 M1 — boot 2: the store has root's password and users, so the LOGIN SCREEN is the boot session (R64/R65/R77), not root's desktop
-    let up = st == BootStage::Desktop && !login; let coh = (st == BootStage::Installer && root_set && users == 0 && !up) || (up && root_set && users > 0) || (login && st == BootStage::Desktop && root_set && users > 0) || (why == "no-store" && no_store_coherent(keyboot_was_held())); // CONTINUEREST (rmbp-ledger B1121): the verdict first, so a coherent line may fold on the session press (an incoherent one always prints). LINE-NEUTRAL, code first
+    let up = st == BootStage::Desktop && !login; let coh = (st == BootStage::Installer && root_set && users == 0 && !up) || (up && root_set && users > 0) || (login && st == BootStage::Desktop && root_set && users > 0) || (why == "no-store" && no_store_coherent(keyboot_was_held())) || (why == "store-unreadable" && st == BootStage::Unreadable && !up); // BUSYACCOUNTS (SR10241): the safe stage is coherent with no desktop // CONTINUEREST (rmbp-ledger B1121): the verdict first, so a coherent line may fold on the session press (an incoherent one always prints). LINE-NEUTRAL, code first
     if !coh || !crate::boot::session_fold() { serial_println!(
         ":: FIRSTBOOT: stage={} root={} users={} desktop_ignited={} why={} -> {} ::",
         if login { "login-screen" } else { st.word() }, if root_set { "locked" } else { "ROW" }, users, up, why,
@@ -3062,7 +3062,7 @@ fn stage_publish(st: BootStage, why: &str) {
     } else if !crate::boot::session_fold() { // CONTINUEREST (rmbp-ledger B1121): the user-created `stage=desktop` line folds on the session press; at boot no fold is open
     serial_println!("[login] installer: stage={} (R77: {})", st.word(), match st {
         BootStage::Installer => "R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures",
-        BootStage::Desktop => "the desktop ignites",
+        BootStage::Desktop => "the desktop ignites", BootStage::Unreadable => "BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking",
     });
     }
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
@@ -3173,7 +3173,7 @@ pub fn installer_root_password_set() {
 /// the session for THAT user and the desktop. `Err` is a one-line reason for the form; nothing is printed
 /// of the password.
 pub fn installer_create_user(name: &[u8], password: &[u8]) -> Result<(), &'static str> {
-    if !matches!(boot_stage(), BootStage::Installer) || !TABLE.lock().loaded || user_count() != 0 {
+    if !matches!(boot_stage(), BootStage::Installer) || !TABLE.lock().loaded || !acct_known() || user_count() != 0 { // BUSYACCOUNTS (SR10241): the store must be READ
         return Err("not the create-user stage");
     }
     create_user_rules(name, password)?;
@@ -3393,7 +3393,7 @@ fn mark_admin(name: &[u8]) {
 /// Set `name`'s role and publish (Settings > Users' Admin toggle). The last administrator is never demoted.
 pub fn set_role(name: &[u8], role: Role) -> Result<(), UsersError> {
     let mut t = TABLE.lock();
-    if !t.loaded {
+    if !t.loaded || !acct_known() { // BUSYACCOUNTS (SR10241): no account change while the store is not known
         return Err(UsersError::Volume);
     }
     let Some(i) = (0..t.count as usize).find(|&i| t.rows[i].name() == name) else { return Err(UsersError::Refused) };
@@ -3578,11 +3578,11 @@ pub fn seat_on_root() {
         return;
     }
     let _ = crate::shell::vfs_mount_table(); // binds the root (arms R99 on a native one) BEFORE the table lock is taken
-    let mut t = TABLE.lock();
+    let t = TABLE.lock();
     if !t.loaded {
         return;
     }
-    seat_with(&mut t);
+    drop(t); // BUSYACCOUNTS (SR10241): the seat is read by `service` alone (`seat_pass`, outside the lock); nothing here reads
 }
 
 /// `tests bootfatseam`'s `users=`: `unafs`, `fat` (a FAT-root boot), or `-` (not seated yet).
@@ -3595,54 +3595,42 @@ pub fn seat_word() -> &'static str {
 }
 
 fn seat_with(t: &mut Table) -> u8 {
-    use crate::fs::sysleaf::{self, Leaf};
     use core::sync::atomic::Ordering;
     let s = SEAT.load(Ordering::Acquire);
     if s != SEAT_UNKNOWN {
         return s;
     }
-    let _ = crate::shell::vfs_mount_table();
-    if !sysleaf::active() {
-        SEAT.store(SEAT_FAT, Ordering::Release);
-        serial_println!("[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::");
-        return SEAT_FAT;
+    let _ = t;
+    SEAT.store(SEAT_FAT, Ordering::Release); // BUSYACCOUNTS (SR10241): called by `seat_pass` ONLY when the root is settled and not native
+    serial_println!("[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::");
+    SEAT_FAT
+}
+
+/// BUSYACCOUNTS (SR10241): the native seat's APPLY, under `TABLE`, from the image `seat_read` took OUTSIDE it.
+/// `Some(image)`: adopted when it parses, else UNREADABLE (never written over). `None` (no leaf, or a refused foreign
+/// leaf): the FAT-loaded table migrates once (BOOTFATSEAM), or a fresh store waits for its first save.
+fn seat_apply(t: &mut Table, img: Option<alloc::vec::Vec<u8>>) -> Result<(), AcctErr> {
+    use core::sync::atomic::Ordering;
+    if SEAT.load(Ordering::Acquire) != SEAT_UNKNOWN {
+        return Ok(());
     }
-    let mut img = match sysleaf::read(USERS_FILE, USERS_IMAGE_MAX) {
-        Leaf::Kernel(b) => Some(b),
-        Leaf::Foreign => {
-            serial_println!("[users] /system/USERS.DAT REFUSED reason=not-kernel-owned (never adopted; replaced by the kernel's own) ::");
-            None
-        }
-        Leaf::Error(w) => return seat_unread(w), // BUSYKERNEL (SR10235): unreadable is not absent — the FAT copy never goes over it
-        Leaf::Absent => None,
-    };
-    if img.is_none() {
-        match sysleaf::read(USERS_TMP_FILE, USERS_IMAGE_MAX) {
-            Leaf::Kernel(b) => img = Some(b), // the interrupted swap's temp, exactly as the FAT load adopts USERS.NEW
-            Leaf::Error(w) => return seat_unread(w),
-            _ => {}
-        }
-    }
-    SEAT.store(SEAT_UNAFS, Ordering::Release); // BUSYKERNEL (SR10235): seated only after both leaves READ (was before them)
     if let Some(b) = img {
-        match parse_image(&b) {
-            Ok(p) => {
-                t.seq = p.seq;
-                t.count = p.count;
-                t.rows = p.rows;
-                t.next_uid = p.next_uid;
-                SEAT_SRC.store(1, Ordering::Relaxed);
-                serial_println!("[users] seat store=unafs:/system/USERS.DAT src=unafs users={} seq={} (FAT copy read-only: installer bare-boot path, R99) ::", p.count, p.seq);
-                return SEAT_UNAFS;
-            }
-            Err(e) => serial_println!("[users] /system/USERS.DAT REFUSED reason={} (the FAT-loaded table is written over it) ::", users_reason(e)),
-        }
+        let p = parse_image(&b).map_err(|e| AcctErr::Read { at: "seat-parse", why: users_reason(e), busy: false })?;
+        t.seq = p.seq;
+        t.count = p.count;
+        t.rows = p.rows;
+        t.next_uid = p.next_uid;
+        SEAT.store(SEAT_UNAFS, Ordering::Release);
+        SEAT_SRC.store(1, Ordering::Relaxed);
+        serial_println!("[users] seat store=unafs:/system/USERS.DAT src=unafs users={} seq={} (FAT copy read-only: installer bare-boot path, R99) ::", p.count, p.seq);
+        return Ok(());
     }
+    SEAT.store(SEAT_UNAFS, Ordering::Release);
     // The migration: the table the FAT load adopted goes to UnaFS once. A fresh store (no rows) writes nothing.
     if t.count == 0 {
         SEAT_SRC.store(3, Ordering::Relaxed);
         serial_println!("[users] seat store=unafs:/system/USERS.DAT src=fresh users=0 (the first save writes it; FAT copy untouched, R99) ::");
-        return SEAT_UNAFS;
+        return Ok(());
     }
     let r = flush_unafs(t);
     SEAT_SRC.store(2, Ordering::Relaxed);
@@ -3651,8 +3639,20 @@ fn seat_with(t: &mut Table) -> u8 {
         t.count,
         if r.is_ok() { "ok" } else { "FAILED (kept in RAM; the next save retries)" }
     );
-    SEAT_UNAFS
+    Ok(())
 }
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
+// BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
 
 /// `flush` on a native root: the same image, published to `/system/USERS.DAT` (temp, read back, swap).
 fn flush_unafs(t: &mut Table) -> Result<(), UsersError> {
@@ -4146,13 +4146,204 @@ fn keyboot_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Option<Result<(::un
     None
 }
 
-/// BUSYKERNEL (LEDGER SR10235): `/system/USERS.DAT` (or its temp) could not be READ at the seat pass. Nothing is seated
-/// and nothing is written; `seat_on_root` asks again next pass, and `flush` refuses while unseated (never the FAT body,
-/// whose table is older than the native store by design, R99).
-fn seat_unread(why: &str) -> u8 {
-    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-    if !SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
-        serial_println!("[users] /system/USERS.DAT UNREADABLE reason={} (seat not taken; asked again next pass) ::", why);
+// =========================================================================================
+// BUSYACCOUNTS (LEDGER SR10241) — TAIL-APPENDED: the accounts read never fails open, never fails empty.
+// The ONE asker of the store is `service`, paced by ONE `wholefile_core::Deferred` (the busy budget of the VFS retry,
+// spent once; then a re-ask every `ACCT_CADENCE_MS`). The service loop must not sleep (it paints the glass), so it
+// does not pause: its next pass IS the re-ask. While the read is Waiting nothing is published and the 30 s no-store
+// fallback is refused (the store is present); once Unreadable the stage is `BootStage::Unreadable`: no desktop, no
+// first-user form, no account change, the safe screen (video/login.rs `open_unreadable`). The first read that succeeds
+// takes the screen down and resolves the stage from the REAL store, with no reboot.
+// =========================================================================================
+
+/// Why an accounts read did not complete.
+#[derive(Clone, Copy, Debug)]
+enum AcctErr {
+    /// No FAT volume at all (`NotFat` / `NoDisk` at mount): the R77 no-store rule.
+    NoVolume(FatError),
+    /// The store is there and could not be read (`busy` = the retryable refusal).
+    Read { at: &'static str, why: &'static str, busy: bool },
+}
+
+const ACCT_CADENCE_MS: u64 = 1000;
+static ACCT: crate::sync::Mutex<wholefile_core::Deferred> = crate::sync::Mutex::new(wholefile_core::Deferred::new(wholefile_core::BUSY_BUDGET, ACCT_CADENCE_MS));
+/// 0 = nothing seen, 1 = waiting (the store answered busy), 2 = unreadable, 3 = known.
+static ACCT_STATE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+static ACCT_UNREAD_T0: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static ACCT_UNREAD_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static ACCT_SEEN_DESKTOP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static ACCT_SEEN_FORM: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static ACCT_UNREAD_PASSES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Is the accounts store READ (the FAT copy and, on a native root, the seat)? Every credential check and every account
+/// change asks this first.
+pub fn acct_known() -> bool {
+    ACCT_STATE.load(core::sync::atomic::Ordering::Acquire) == 3
+}
+
+/// The store is present but not yet read (waiting, or unreadable): the no-store Desktop fallback is refused.
+fn acct_present_unread() -> bool {
+    matches!(ACCT_STATE.load(core::sync::atomic::Ordering::Acquire), 1 | 2)
+}
+
+fn acct_mount_err(e: FatError) -> AcctErr {
+    match e {
+        FatError::NotFat | FatError::NoDisk => AcctErr::NoVolume(e),
+        _ => AcctErr::Read { at: "mount", why: crate::fs::fat::fat_reason(e), busy: e == FatError::Busy },
     }
-    SEAT_UNKNOWN
+}
+
+/// The seat, asked by `try_load` after the FAT copy is latched. On a FAT root (settled, not native) it is the FAT copy;
+/// on a native root `/system/USERS.DAT` is read OUTSIDE `TABLE` and applied under it. An unsettled root is busy.
+fn seat_pass() -> Result<(), AcctErr> {
+    if SEAT.load(core::sync::atomic::Ordering::Acquire) != SEAT_UNKNOWN {
+        return Ok(());
+    }
+    let _ = crate::shell::vfs_mount_table(); // a fresh bind: the root walk and the native probe are asked again
+    if !crate::fs::sysleaf::active() {
+        if !crate::fs::bootdisk::root_settled() {
+            return Err(AcctErr::Read { at: crate::fs::bootdisk::root_unsettled_why(), why: "the root is not decided yet", busy: true });
+        }
+        seat_with(&mut TABLE.lock());
+        return Ok(());
+    }
+    let img = seat_read()?;
+    seat_apply(&mut TABLE.lock(), img)
+}
+
+/// `/system/USERS.DAT`, then the interrupted swap's temp, at kernel authority — no lock held.
+fn seat_read() -> Result<Option<alloc::vec::Vec<u8>>, AcctErr> {
+    use crate::fs::sysleaf::{self, Leaf};
+    if let Some(e) = acct_inject("seat") {
+        return Err(e);
+    }
+    match sysleaf::read(USERS_FILE, USERS_IMAGE_MAX) {
+        Leaf::Kernel(b) => return Ok(Some(b)),
+        Leaf::Foreign => serial_println!("[users] /system/USERS.DAT REFUSED reason=not-kernel-owned (never adopted; replaced by the kernel's own) ::"),
+        Leaf::Error(w) => return Err(AcctErr::Read { at: "seat", why: w, busy: w == "busy" }),
+        Leaf::Absent => {}
+    }
+    match sysleaf::read(USERS_TMP_FILE, USERS_IMAGE_MAX) {
+        Leaf::Kernel(b) => Ok(Some(b)), // the interrupted swap's temp, exactly as the FAT load adopts USERS.NEW
+        Leaf::Error(w) => Err(AcctErr::Read { at: "seat-tmp", why: w, busy: w == "busy" }),
+        _ => Ok(None),
+    }
+}
+
+/// `service`'s pacing: may it ask the store on this pass?
+fn acct_due() -> bool {
+    ACCT.lock().due(crate::arch::ms())
+}
+
+/// `service`'s Ok arm, first: the read succeeded. A store that WAS unreadable recovers here.
+fn acct_on_known() {
+    use core::sync::atomic::Ordering;
+    let now = crate::arch::ms();
+    let _ = ACCT.lock().answer(now, wholefile_core::Outcome::Ok);
+    let was = ACCT_STATE.swap(3, Ordering::AcqRel);
+    if was == 2 {
+        ACCT_UNREAD_PENDING.store(false, Ordering::Release);
+        #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+        crate::video::crystal::login::close_unreadable();
+        let ms = now.saturating_sub(ACCT_UNREAD_T0.load(Ordering::Acquire));
+        serial_println!("[users] accounts readable after {} ms (no reboot); the stage is read from the store now", ms);
+        acct_verdict(ms);
+    }
+}
+
+/// `service`'s Err arm for a store that is there: the one `Deferred` decides Waiting or Unreadable.
+fn acct_on_unread(at: &'static str, why: &'static str, busy: bool) {
+    use core::sync::atomic::Ordering;
+    let now = crate::arch::ms();
+    let ph = ACCT.lock().answer(now, if busy { wholefile_core::Outcome::Busy } else { wholefile_core::Outcome::Error });
+    match ph {
+        wholefile_core::Phase::Waiting => {
+            let _ = ACCT_STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+        }
+        wholefile_core::Phase::Unreadable => {
+            if ACCT_STATE.swap(2, Ordering::AcqRel) != 2 {
+                ACCT_UNREAD_T0.store(now, Ordering::Release);
+                serial_println!("[users] accounts UNREADABLE store={} at={} reason={} (no desktop, no first-user form, no account change; asked again every {} ms)", if crate::fs::sysleaf::active() { "unafs" } else { "fat" }, at, why, ACCT_CADENCE_MS);
+                stage_publish(BootStage::Unreadable, "store-unreadable");
+                if DESKTOP_IGNITED.load(Ordering::Acquire) {
+                    screen_unreadable();
+                } else {
+                    ACCT_UNREAD_PENDING.store(true, Ordering::Release);
+                    serial_println!("[login] accounts: unreadable screen deferred to the glass (its window needs the surface)");
+                }
+            }
+            ACCT_UNREAD_PASSES.fetch_add(1, Ordering::Relaxed);
+            if crate::boot::desktop() || desktop_allowed() {
+                ACCT_SEEN_DESKTOP.store(true, Ordering::Release);
+            }
+            if FU_PROMPTS.load(Ordering::Relaxed) != 0 {
+                ACCT_SEEN_FORM.store(true, Ordering::Release);
+            }
+        }
+        wholefile_core::Phase::Known => {}
+    }
+}
+
+fn screen_unreadable() {
+    #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+    crate::video::crystal::login::open_unreadable();
+}
+
+/// `boot_session`'s tail: the unreadable screen owed before the glass was up.
+fn open_pending_unreadable() {
+    if ACCT_UNREAD_PENDING.swap(false, core::sync::atomic::Ordering::AcqRel) && ACCT_STATE.load(core::sync::atomic::Ordering::Acquire) == 2 {
+        screen_unreadable();
+    }
+}
+
+/// The QEMU witness's injection (`witness` builds only): `UNAOS_ACCTBUSY=<fat|seat>:<ms>` answers that read Busy for
+/// `<ms>` from its first ask. Read at build time like hw.rs's `UNAOS_PLATFORM` (not a cargo feature, not on media).
+#[cfg(feature = "witness")]
+const ACCT_INJECT: Option<&str> = option_env!("UNAOS_ACCTBUSY");
+#[cfg(not(feature = "witness"))]
+const ACCT_INJECT: Option<&str> = None;
+static ACCT_INJECT_T0: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn acct_inject_spec() -> Option<(&'static str, u64)> {
+    let v = ACCT_INJECT?;
+    let (k, ms) = v.split_once(':')?;
+    Some((k, ms.parse().ok()?))
+}
+
+/// `Some(busy)` while the injection for `kind` is live.
+fn acct_inject(kind: &str) -> Option<AcctErr> {
+    use core::sync::atomic::Ordering;
+    let (k, ms) = acct_inject_spec()?;
+    if k != kind {
+        return None;
+    }
+    let now = crate::arch::ms().max(1);
+    let t0 = match ACCT_INJECT_T0.compare_exchange(0, now, Ordering::AcqRel, Ordering::Acquire) {
+        Ok(_) => {
+            serial_println!("[acctbusy] armed read={} ms={} (witness injection: the accounts read answers busy)", kind, ms);
+            now
+        }
+        Err(t) => t,
+    };
+    if now.saturating_sub(t0) < ms { Some(AcctErr::Read { at: if kind == "fat" { "read" } else { "seat" }, why: "storage busy", busy: true }) } else { None }
+}
+
+/// The FAT copy's injection point (`read_root_file`).
+fn acct_inject_fat() -> Option<FatError> {
+    acct_inject("fat").map(|_| FatError::Busy)
+}
+
+/// The witness verdict, said at the recovery of an INJECTED unreadable stretch.
+fn acct_verdict(ms: u64) {
+    use core::sync::atomic::Ordering;
+    let Some((k, inj)) = acct_inject_spec() else { return };
+    let desk = ACCT_SEEN_DESKTOP.load(Ordering::Acquire);
+    let form = ACCT_SEEN_FORM.load(Ordering::Acquire);
+    let passes = ACCT_UNREAD_PASSES.load(Ordering::Relaxed);
+    let walls = crate::arch::ms() >= STAGE_WAIT_MS && ACCT_UNREAD_T0.load(Ordering::Acquire) < STAGE_WAIT_MS; // the old no-store fallback's wall (30 s of boot) lay inside the unreadable stretch, and no desktop came
+    let pass = !desk && !form && passes > 0 && walls;
+    serial_println!(
+        ":: ACCTBUSY: read={} injected_ms={} unreadable_ms={} passes={} stage_while=unreadable desktop_while={} first_user_while={} past_wall={} recovered=1 -> {} ::",
+        k, inj, ms, passes, desk as u8, form as u8, walls as u8, if pass { "PASS" } else { "FAIL" }
+    );
 }

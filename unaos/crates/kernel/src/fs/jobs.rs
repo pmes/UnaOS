@@ -522,9 +522,9 @@ fn record_of(kv: Vec<(String, AttrValue)>, body: String) -> Option<jobs_core::Re
 }
 
 /// A file's body (one `stat`, one `read`: two short transactions).
-fn body_of(mt: &MountTable, path: &str) -> String {
-    let size = mt.stat(path).map(|s| s.size as usize).unwrap_or(0);
-    mt.read(path, 0, size).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default()
+fn body_of(mt: &MountTable, path: &str) -> Option<String> {
+    let b = mt.read_whole(path, 1 << 20).ok()?; // BUSYACCOUNTS (SR10241): the whole body or nothing — an unreadable body is never "" (the record would carry an empty body)
+    Some(String::from_utf8(b).unwrap_or_default())
 }
 
 /// `/jobs/owed` back: (`f<n>`, names); empty when the card's volume predates it.
@@ -534,7 +534,7 @@ fn owed(mt: &MountTable) -> (String, Vec<String>) {
         Ok(AttrValue::Str(s)) => s,
         _ => String::new(),
     };
-    let body = body_of(mt, &path);
+    let body = body_of(mt, &path).unwrap_or_default(); // the owed list is display (the `jobs` verb's header), never written back
     (flight, body.lines().filter(|l| !l.is_empty()).map(|l| l.to_string()).collect())
 }
 
@@ -600,7 +600,7 @@ fn next_read(n: usize, track: &str, on_worker: bool) -> Vec<String> {
             });
             let keep = s(jobs_core::K_STATUS) == Some("open") || s(jobs_core::K_ARC).is_some_and(|a| names.iter().any(|nm| nm == a));
             if keep {
-                if let Some(r) = record_of(kv, body_of(&mt, p)) {
+                if let Some(r) = body_of(&mt, p).and_then(|b| record_of(kv, b)) { // BUSYACCOUNTS (SR10241): an unreadable body leaves the record out, never an empty body
                     recs.push(r);
                 }
             }

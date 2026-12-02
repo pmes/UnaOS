@@ -156,7 +156,7 @@ fn fd_meta(p: &LinuxProc, fdn: u64) -> Result<(u32, u64, u64), i64> {
     let k = fd::lk(&d.k);
     Ok(match &*k {
         Kind::Console => (0o020620, 0, 1),
-        Kind::File { path, .. } => (0o100644, sys::fsize(path), sys::ino_of(path)),
+        Kind::File { path, .. } => (0o100644, sys::fsize_r(path)?, sys::ino_of(path)), // BUSYACCOUNTS (SR10241): an unreadable size is the errno, never st_size=0
         Kind::Dir { path, .. } => (0o040755, 0, sys::ino_of(path)),
         Kind::PipeR(pp) | Kind::PipeW(pp) => (0o010600, fd::lk(&pp.buf).len() as u64, 2),
         Kind::Ext(x) => (mode(x), 0, 3),

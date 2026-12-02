@@ -281,23 +281,27 @@ fn machine_store_leg(mt: &MountTable) -> bool {
 // Wire (said by prefs): `[prefs] machine settings/<d> refused: owner=<p>`.
 
 /// Is the machine-store file `path` NOT the kernel's? Its nearest owner row must be [`SYSTEM_OWNER`]: its own row
-/// `system`, or no row of its own in a [`stamped`] folder. `Some(owner)` = refuse (`none` for a row-less file in an
-/// unstamped folder); `None` = read it — also for a path not directly in the store, and for a volume with no attributes
-/// (a FAT root answers `Unsupported`: MACHINE-STORE-FATROOT stays owed).
-pub fn store_file_refused(mt: &MountTable, path: &str) -> Option<String> {
+/// `system`, or no row of its own in a [`stamped`] folder. `Ok(Some(owner))` = refuse (`none` for a row-less file in an
+/// unstamped folder); `Ok(None)` = read it — also for a path not directly in the store, and for a volume with no
+/// attributes (a FAT root answers `Unsupported`: MACHINE-STORE-FATROOT stays owed); `Err` = an owner row could not be
+/// READ (BUSYACCOUNTS, SR10241): neither adopted nor absent — the caller's read fails.
+pub fn store_file_refused(mt: &MountTable, path: &str) -> Result<Option<String>, VfsError> {
     let dir = machine_store_dir();
-    let leaf = path.strip_prefix(dir.as_str()).and_then(|r| r.strip_prefix('/'))?;
+    let Some(leaf) = path.strip_prefix(dir.as_str()).and_then(|r| r.strip_prefix('/')) else { return Ok(None) };
     if leaf.is_empty() || leaf.contains('/') {
-        return None;
+        return Ok(None);
     }
-    match mt.get_attr(path, "owner", KERNEL_PRINCIPAL) {
-        Ok(AttrValue::Str(s)) if s == SYSTEM_OWNER => None,
-        Ok(AttrValue::Str(s)) => Some(s),
-        Ok(_) => Some(String::from("?")),
-        Err(VfsError::Backend("no-attr")) => {
-            if stamped(mt, &dir) { None } else { Some(String::from("none")) }
-        }
-        Err(_) => None,
+    match mt.get_attr(path, "owner", KERNEL_PRINCIPAL) { // BUSYACCOUNTS (SR10241): get_attr retries a busy answer in the VFS's one place first
+        Ok(AttrValue::Str(s)) if s == SYSTEM_OWNER => Ok(None),
+        Ok(AttrValue::Str(s)) => Ok(Some(s)),
+        Ok(_) => Ok(Some(String::from("?"))),
+        Err(VfsError::Backend("no-attr")) => match mt.get_attr(&dir, "owner", KERNEL_PRINCIPAL) {
+            Ok(AttrValue::Str(s)) if s == SYSTEM_OWNER => Ok(None),
+            Ok(_) | Err(VfsError::Backend("no-attr")) => Ok(Some(String::from("none"))),
+            Err(e) => Err(e), // BUSYACCOUNTS (SR10241): the folder's owner row unreadable is NO verdict to adopt on — a read error (the reader holds, never adopts, never "absent")
+        },
+        Err(VfsError::Unsupported | VfsError::NoSuchPath | VfsError::NoSuchVolume) => Ok(None), // a volume with no attributes (FAT root), or no such file: the read itself answers
+        Err(e) => Err(e), // BUSYACCOUNTS (SR10241): the file's own owner row unreadable is a read error, never "adopt"
     }
 }
 

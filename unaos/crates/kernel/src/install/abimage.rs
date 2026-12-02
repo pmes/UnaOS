@@ -167,7 +167,7 @@ pub fn kelf_record() -> Option<Vec<u8>> {
 
 /// KELFSTAGE: replace `slot`'s row (`None` drops it). No record and nothing to add = nothing written.
 fn kelf_put_row(mt: &MountTable, slot: u8, row: Option<&[u8]>) -> Result<(), &'static str> {
-    let old = read_kelf(mt);
+    let old = match mt.read_whole(&esp(kelfsha::NAME), kelfsha::MAX) { Ok(b) => Some(b), Err(crate::fs::vfs::VfsError::NoSuchPath) => None, Err(_) => return Err("kelfsha-unreadable") }; // BUSYACCOUNTS (SR10241): an unreadable record is never "no record" — rebuilt from nothing it would drop the other slot's row (that image then boots unverified); nothing is written
     if old.is_none() && row.is_none() {
         return Ok(());
     }

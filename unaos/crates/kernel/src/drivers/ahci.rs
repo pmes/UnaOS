@@ -748,7 +748,7 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
     if clb == 0 || fb == 0 || ctba == 0 || dma == 0 {
         serial_println!("[ahci] port {} DMA allocation failed (clb={:#x} fb={:#x} ctba={:#x} dma={:#x}) — port not brought up",
             port, clb, fb, ctba, dma);
-        return None;
+        DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release); return None; // BUSYACCOUNTS (SR10241): a device seen and not brought up is not "no disk" (LINE-NEUTRAL fold)
     }
 
     let clb_b = bus_addr(clb);
@@ -772,7 +772,7 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
     // ── IDENTIFY DEVICE ─────────────────────────────────────────────────────────────────────────
     if issue(&p, ATA_IDENTIFY_DEVICE, 0, 0, SECTOR_BYTES, false).is_err() {
         serial_println!(":: AHCI: selfcheck port={} identify=bad sector0=none -> declined reason=identify ::", port);
-        return None;
+        DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release); return None; // BUSYACCOUNTS (SR10241): LINE-NEUTRAL fold
     }
     let mut idbuf = [0u8; SECTOR_BYTES];
     unsafe { core::ptr::copy_nonoverlapping(p.dma as *const u8, idbuf.as_mut_ptr(), SECTOR_BYTES) };
@@ -808,7 +808,7 @@ fn bring_up_port(abar: u64, port: u8, cap: u32, next_ix: usize) -> Option<usize>
     if identify_ok {
         crate::drivers::block::register_ahci(next_ix, port, id.sectors, &id.model);
         smart::boot(next_ix, port, &idbuf, id.sectors); // SMARTLINE (B708): SMART READ DATA + RETURN STATUS once per published disk, the `[disk] smart` line
-    } else {
+    } else { DECLINED.fetch_add(1, core::sync::atomic::Ordering::Release); // BUSYACCOUNTS (SR10241): LINE-NEUTRAL fold
         // Roll the entry back: a disk whose IDENTIFY decoded to zero sectors has no addressable
         // range, so an entry for it would be a device every bound check rejects one call later.
         PORTS.lock()[next_ix] = None;
@@ -1278,3 +1278,8 @@ pub(crate) fn smart_at(port_ix: usize, page: &mut [u8; SECTOR_BYTES]) -> Result<
         Ok(Some(unsafe { (d2h.add(5).read_volatile(), d2h.add(6).read_volatile()) }))
     })
 }
+
+/// BUSYACCOUNTS (LEDGER SR10241): ports where a device was SEEN but not brought up this boot (DMA allocation, IDENTIFY,
+/// zero sectors). `install::ahciroot::absence_conclusive` refuses "no AHCI disk registered" as absence while this is
+/// non-zero: a disk that did not answer is not a disk that is not there.
+pub static DECLINED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);

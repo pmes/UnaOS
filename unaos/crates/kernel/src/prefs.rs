@@ -190,7 +190,7 @@ fn read_got(p: &str) -> Result<Option<Vec<u8>>, crate::fs::vfs::VfsError> {
         Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => return Ok(None), // no file, or no volume claims the path yet (the store read before the root binds, as before)
         Err(e) => return Err(e),
     }
-    if machine_refused(&mt, p) { return Ok(None); } // MACHINESTOREPLANT (rmbp-ledger B1156): a machine-store file whose nearest owner row is not ROOTACL's `system` is read as absent (file tail)
+    if machine_refused(&mt, p)? { return Ok(None); } // MACHINESTOREPLANT (rmbp-ledger B1156): a machine-store file whose nearest owner row is not ROOTACL's `system` is read as absent (file tail)
     mt.read_whole(p, READ_MAX).map(Some)
 }
 
@@ -1919,13 +1919,17 @@ fn machine_mirror(ns: &str, k: &str, v: Option<&PrefValue>) {
 // Wire: `[prefs] machine settings/<d> refused: owner=<p>`.
 
 /// Is `p` a machine-store file ROOTACL says is not the kernel's? Said once per refused read.
-fn machine_refused(mt: &crate::fs::vfs::MountTable, p: &str) -> bool {
+fn machine_refused(mt: &crate::fs::vfs::MountTable, p: &str) -> Result<bool, crate::fs::vfs::VfsError> {
     match crate::fs::rootacl::store_file_refused(mt, p) {
-        Some(owner) => {
+        Ok(Some(owner)) => {
             serial_println!("[prefs] machine settings/{} refused: owner={}", p.rsplit('/').next().unwrap_or(p), owner);
-            true
+            Ok(true)
         }
-        None => false,
+        Ok(None) => Ok(false),
+        Err(e) => {
+            serial_println!("[prefs] machine settings/{} owner row unreadable ({:?}): read held, nothing adopted (BUSYACCOUNTS)", p.rsplit('/').next().unwrap_or(p), e);
+            Err(e)
+        }
     }
 }
 

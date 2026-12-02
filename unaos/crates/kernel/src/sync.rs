@@ -91,7 +91,7 @@ impl<T: ?Sized> Mutex<T> {
         }
         #[cfg(not(target_arch = "x86_64"))]
         {
-            self.guard(self.raw.lock(), u16::MAX)
+            let g = self.raw.lock(); self.guard(g, crate::fs::vfs::span_hold_take()) // BUSYACCOUNTS (SR10241, D10): counted against a pausable span's permit (one relaxed load when none is live)
         }
     }
 
@@ -105,7 +105,7 @@ impl<T: ?Sized> Mutex<T> {
         }
         #[cfg(not(target_arch = "x86_64"))]
         {
-            self.raw.try_lock().map(|g| self.guard(g, u16::MAX))
+            self.raw.try_lock().map(|g| self.guard(g, crate::fs::vfs::span_hold_take())) // BUSYACCOUNTS (SR10241, D10)
         }
     }
 
@@ -155,7 +155,7 @@ impl<T: ?Sized, R> Drop for MutexGuard<'_, T, R> {
     #[inline]
     fn drop(&mut self) {
         #[cfg(target_arch = "x86_64")]
-        reg::release(self.slot, self.era);
+        reg::release(self.slot, self.era); #[cfg(target_arch = "aarch64")] { if self.slot != u16::MAX { crate::fs::vfs::span_hold_drop(self.slot); } } // BUSYACCOUNTS (SR10241, D10): LINE-NEUTRAL fold
     }
 }
 

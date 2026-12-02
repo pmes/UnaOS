@@ -596,7 +596,7 @@ pub fn survey() -> Survey {
         }
     }
     // The walk runs OUTSIDE both locks (see [`CACHE`]): a long disk read never holds one.
-    if let Some(v) = keyheld_take(&fp) { return v; } let b0 = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed); let v = walk_and_witness(); if keyboot_locked() { keyheld_put(&fp, &v); return v; } if walk_met_busy(b0) { return v; } // BUSYJOIN (SR10237): a walk that met a Busy disk is cached NOWHERE (neither CACHE nor PENDING): a busy probe is not "not a root", and the next call walks again. UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
+    if let Some(v) = keyheld_take(&fp) { return v; } let b0 = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed); let v = walk_and_witness(); if keyboot_locked() { keyheld_put(&fp, &v); return v; } if walk_met_busy(b0) { LAST_WALK_BUSY.store(true, core::sync::atomic::Ordering::Release); return v; } LAST_WALK_BUSY.store(false, core::sync::atomic::Ordering::Release); // BUSYACCOUNTS (SR10241): `root_settled` reads it. BUSYJOIN (SR10237): a walk that met a Busy disk is cached NOWHERE (neither CACHE nor PENDING): a busy probe is not "not a root", and the next call walks again. UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
     if v.root.is_some() {
         *PENDING.lock() = None;
         *CACHE.lock() = Some(v.clone()); crate::bootpace::record_once(&ROOT_BIND_STAMP, "root-bind"); // BOOTSLOW (rmbp-ledger B201): the BPACE `root-bind` rung — the instant the boot first HAS a root, stamped where the answer is cached and nowhere else, so every caller (the root pass, a verb, a fixture) reports the same moment. `record_once` because two walks can race to this line. ⚠ LINE-NEUTRAL fold, statement BEFORE the comment; the latch and the root pass are at this file's tail.
@@ -1289,15 +1289,16 @@ fn u64le(b: &[u8], o: usize) -> u64 {
 fn unafs_state(_src: BlockSource) -> &'static str {
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     {
-        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::ensure_root_grant() { if crate::install::ahciroot::bind_ssd_root(port) { return "present"; } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if crate::fs::unafs::ensure_nvme_root_grant() { if crate::fs::unafs::bind_root_on(crate::drivers::block::BlockHandle::Nvme) { return "present"; } } // AHCIROOT (B332) M4: an OURS SSD's UnaFS is `/` whichever disk the kernel was found on
+        NATIVE_PROBE.store(2, core::sync::atomic::Ordering::Release); #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::ensure_root_grant() { if crate::install::ahciroot::bind_ssd_root(port) { NATIVE_PROBE.store(1, core::sync::atomic::Ordering::Release); return "present"; } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if crate::fs::unafs::ensure_nvme_root_grant() { if crate::fs::unafs::bind_root_on(crate::drivers::block::BlockHandle::Nvme) { NATIVE_PROBE.store(1, core::sync::atomic::Ordering::Release); return "present"; } } // AHCIROOT (B332) M4: an OURS SSD's UnaFS is `/` whichever disk the kernel was found on
         let handle = fat::handle_of(_src);
-        if crate::fs::unafs::locate_on(handle).is_err() {
+        if let Err(e) = crate::fs::unafs::locate_on(handle) {
+            native_probe_absent(&e); // BUSYACCOUNTS (SR10241): conclusive only for a READ "no volume" with every grant reader conclusive (file tail)
             return "absent";
         }
         // The disk HAS a volume. Force the shared bind, then ask which disk it settled on.
         let _ = crate::fs::unafs::bind_now();
         match crate::fs::unafs::mount_bound_handle() {
-            Some(h) if h == handle => "present",
+            Some(h) if h == handle => { NATIVE_PROBE.store(1, core::sync::atomic::Ordering::Release); "present" }
             _ => "present-on-other-handle",
         }
     }
@@ -3168,4 +3169,53 @@ fn walk_met_busy(b0: u32) -> bool {
         serial_println!("[vfs] root survey met a busy disk n={} -> not cached (walked again on the next call)", n);
     }
     true
+}
+
+// ── BUSYACCOUNTS (LEDGER SR10241) — TAIL-APPENDED: is the root decision SETTLED? ─────────────────────────────────────────
+// The accounts seat (fs/users.rs `seat_with`) takes the FAT copy as THE store only when this boot has decided that `/` is
+// not native — never because a read failed. A walk that met busy (`survey`'s early return) caches nothing, a PENDING
+// "no root" is trusted only at the fingerprint it was written for, and the native probe of the last bind
+// (`unafs_state`) must have been conclusive: `present`, or a READ "no UnaFS volume" with every cfg'd grant reader
+// (AHCIROOT, NVMe) answering absence conclusively. Anything else is "not settled": the seat waits (and, past the busy
+// budget, the safe screen holds). The KEYHELD branch of `survey` sits before the busy check: it is covered only because
+// `users::service` returns at `keyboot_hold` before it ever asks the seat — that order is load-bearing.
+
+/// The last bind's native probe: 0 = never ran, 1 = conclusive, 2 = inconclusive (a read failed somewhere).
+static NATIVE_PROBE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+/// The last `survey` walk met a busy disk (nothing was cached by it).
+static LAST_WALK_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_probe_absent(e: &crate::fs::unafs::MountError) {
+    let read_none = matches!(e, crate::fs::unafs::MountError::NoVolume | crate::fs::unafs::MountError::NoStorage);
+    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+    let read_none = read_none && crate::install::ahciroot::absence_conclusive();
+    #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+    let read_none = read_none && crate::fs::unafs::nvme_absence_conclusive();
+    NATIVE_PROBE.store(if read_none { 1 } else { 2 }, core::sync::atomic::Ordering::Release);
+}
+
+/// Has this boot SETTLED whether `/` is native? (See the block comment above.) A build that cannot bind a native root
+/// is always settled.
+pub fn root_settled() -> bool {
+    use core::sync::atomic::Ordering::Acquire;
+    if !cfg!(any(target_arch = "aarch64", feature = "unafs")) {
+        return true;
+    }
+    if crate::fs::bootfat::sacred() {
+        return true; // a native root bound: the decision is made for the boot
+    }
+    if LAST_WALK_BUSY.load(Acquire) {
+        return false;
+    }
+    if CACHE.lock().is_some() {
+        return NATIVE_PROBE.load(Acquire) == 1; // a root found: its native probe (`bind` -> `unafs_state`) must have been conclusive
+    }
+    let fp = present_fingerprint(); // no root found: settled only when that answer is current (no native probe runs without a root)
+    matches!(PENDING.lock().as_ref(), Some((seen, _)) if *seen == fp)
+}
+
+/// The wire word for an unsettled root (the accounts UNREADABLE line's `at=`).
+pub fn root_unsettled_why() -> &'static str {
+    if LAST_WALK_BUSY.load(core::sync::atomic::Ordering::Acquire) { "root-walk-busy" } else if NATIVE_PROBE.load(core::sync::atomic::Ordering::Acquire) == 2 { "native-probe" } else { "root-unknown" }
 }

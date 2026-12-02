@@ -163,7 +163,7 @@ enum State {
     /// LOGIN14: the set-password form is up for `Form::name` (root's at boot, a user's at first login).
     SetPw,
     /// FIRSTBOOT (R77): the create-user form — name, password, retype — the Installer's second screen.
-    CreateUser, Unlock, Words, // KEYBOOT (B688): the keyed root's pre-boot unlock form; the recovery words shown once (this file's tail)
+    CreateUser, Unlock, Words, Unreadable, // BUSYACCOUNTS (SR10241): the accounts store cannot be read — a message, nothing to type. KEYBOOT (B688): the keyed root's pre-boot unlock form; the recovery words shown once (this file's tail)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -494,7 +494,7 @@ fn repaint() {
     CIVIL_MIN.store(crate::clock::try_unix_now().map_or(u64::MAX, |u| u / 60), Ordering::Relaxed); // CLOCKPAINTERS (B719): the minute this paint shows (`civil_tick`)
     fill(px, 0, 0, W, H(), theme::surface_window());
     // DESKTOPCRAFT (B631): no inner 1 px frame — the window's own chrome (rounded head, shadowed band) is the card's edge.
-    if matches!(f.state, State::Unlock | State::Words) { kb_paint(px, &f); drop(f); let id = WIN.load(Ordering::Relaxed); if id != wm::WIN_NONE { let _ = wm::present(id); } return; } if f.state == State::CreateUser { // KEYBOOT (B688): the unlock and words forms (this file's tail)
+    if f.state == State::Unreadable { unreadable_paint(px); drop(f); let id = WIN.load(Ordering::Relaxed); if id != wm::WIN_NONE { let _ = wm::present(id); } return; } if matches!(f.state, State::Unlock | State::Words) { kb_paint(px, &f); drop(f); let id = WIN.load(Ordering::Relaxed); if id != wm::WIN_NONE { let _ = wm::present(id); } return; } if f.state == State::CreateUser { // KEYBOOT (B688): the unlock and words forms (this file's tail)
         // FIRSTBOOT (R77): "Create your account" — name, password, retype, Create.
         text(px, LX, gy(14), b"Create your administrator account", theme::text_primary()); // FIRSTUSER (R100): the first user is the administrator
         craft_rule(px, LX, gy(36), W - 2 * LX); // DESKTOPCRAFT (B631): a one-device-px hairline (was a 2 px frame line)
@@ -668,7 +668,7 @@ pub fn open_create_user() {
 fn open_as(state: State) {
     {
         let mut f = FORM.lock();
-        if f.state == State::Open || f.state == State::SetPw || f.state == State::CreateUser || f.state == State::Unlock || f.state == State::Words { // KEYBOOT (B688): the two forms are screens too
+        if f.state == State::Open || f.state == State::SetPw || f.state == State::CreateUser || f.state == State::Unlock || f.state == State::Words || f.state == State::Unreadable { // KEYBOOT (B688): the two forms are screens too
             return;
         }
         f.state = state;
@@ -712,7 +712,7 @@ fn open_as(state: State) {
     // argument gives the login screen a close box and gives a one-click route to a machine with no
     // screen, no console and a swallowed keyboard. The fixture's CLOSE leg measures it every witness
     // boot, against a control row that differs only here.
-    let title: &[u8] = if LOCKED.load(Ordering::Relaxed) { b"Locked" } else if state == State::SetPw { b"Set password" } else if state == State::Unlock { b"Unlock" } else if state == State::CreateUser { b"Create account" } else { b"Log in" }; *CARD_TITLE.lock() = title;
+    let title: &[u8] = if LOCKED.load(Ordering::Relaxed) { b"Locked" } else if state == State::SetPw { b"Set password" } else if state == State::Unlock { b"Unlock" } else if state == State::CreateUser { b"Create account" } else if state == State::Unreadable { b"Accounts" } else { b"Log in" }; *CARD_TITLE.lock() = title;
     let id = wm::create_at_native(OWNER, surf, sw * super::super::metrics::size(CARD_CAP.load(Ordering::Relaxed)) * 4, sw as u32, sh as u32, (sw * 4) as u32, title, ox + wm::BORDER(), oy + wm::TITLE_H() + wm::BORDER()); super::super::metrics::leaked_surf_retire(&SURF_AT, "login"); // RETIREDRAIN (rmbp-ledger B1055) / RETIREDRAINREST (B1060): the close-drain door is inside `metrics::leaked_surf_retire` (metrics.rs file tail); a refused wait leaves the block for the next re-mint
     if id == wm::WIN_NONE {
         FORM.lock().windowed = false;
@@ -790,7 +790,7 @@ pub fn reopen_after_logout() {
 }
 
 pub fn is_open() -> bool {
-    let s = FORM.lock().state; matches!(s, State::Open | State::SetPw | State::CreateUser | State::Unlock | State::Words) // KEYBOOT (B688): the unlock and words forms take every key and press. DIALOG2 (B404): the Alert state is deleted — a notice is the dialog or a toast, never the screen
+    let s = FORM.lock().state; matches!(s, State::Open | State::SetPw | State::CreateUser | State::Unlock | State::Words | State::Unreadable) // KEYBOOT (B688): the unlock and words forms take every key and press. DIALOG2 (B404): the Alert state is deleted — a notice is the dialog or a toast, never the screen
 }
 
 /// SO36 + SO44 — **the screen's answer to a PRESS, and it is the same answer everywhere.**
@@ -844,7 +844,7 @@ pub fn is_open() -> bool {
 pub fn press_swallow(x: i32, y: i32) -> bool {
     if !is_open() {
         return false; // DIALOG2: no session notice lives here any more (the dialog answers its own presses)
-    }
+    } if FORM.lock().state == State::Unreadable { let _ = (x, y); return true; } // BUSYACCOUNTS (SR10241): every press is the screen's and does nothing. LINE-NEUTRAL fold
     // LOGINCLOSE — the same belt [`consume_key`] runs, for the same reason and one layer earlier: a
     // press routed into a screen that is not on the glass is a press into nothing, and the row's
     // geometry is exactly what [`local_of`] is about to read.
@@ -956,7 +956,7 @@ fn heal_if_row_gone() -> bool {
 pub fn consume_key(c: u8) -> bool {
     if !is_open() {
         return false;
-    }
+    } if FORM.lock().state == State::Unreadable { return true; } // BUSYACCOUNTS (SR10241): every key is the screen's and does nothing (no form, no submit). LINE-NEUTRAL fold
     // LOGINCLOSE — ahead of reading the key, because a key read into a screen that is not on the glass
     // is a key typed into nothing. See [`heal_if_row_gone`]; on every ordinary press this is one
     // mutex take and one relaxed load, and it answers `false`.
@@ -4192,4 +4192,35 @@ fn veil_reduce_boot() {
     let r0 = crate::video::crystal::login_reduce(); let n = crate::video::settings::a11y_load("machine"); let moved = (crate::video::crystal::login_reduce() != r0) as u8; // A11Y-BOOT-SET (rmbp-ledger B1147): the one road latches every consumer, Reduce transparency included
     serial_println!("[veil] login reduce_transparency={} a={} via=machine moved={}", crate::video::crystal::login_reduce() as u8, crate::video::crystal::veil::Look::login().a, moved);
     serial_println!("[veil] login a11y via=machine keys={} moved={} text_px={}", crate::prefs::MACHINE_KEYS.len(), n, crate::prefs::int(crate::prefs::key::FONT_SIZE, 9, 32).unwrap_or(13)); // A11Y-BOOT-SET (rmbp-ledger B1147). A11Y-BOOT-TEXT (rmbp-ledger B1153): text_px = the mirrored display.font_size `text::follow_prefs` restyles to
+}
+
+// ── BUSYACCOUNTS (LEDGER SR10241) — TAIL-APPENDED: the accounts-unreadable screen ─────────────────────────────────────
+// `fs::users` opens it when the accounts store is THERE and cannot be read (past the busy budget, or a hard error). It
+// says so, offers nothing (no field, no button: no account can be created or overwritten from it), takes every key and
+// press, and is taken down by `fs::users` the moment a read succeeds; the stage is then read from the real store.
+
+/// Open the unreadable screen (once; a screen already up stays).
+pub fn open_unreadable() {
+    open_as(State::Unreadable);
+    serial_println!("[login] accounts screen open state=unreadable (no form, no desktop; it closes by itself when the store reads)");
+    repaint();
+}
+
+/// Take the unreadable screen down (the store read). A no-op for any other screen.
+pub fn close_unreadable() {
+    if FORM.lock().state != State::Unreadable {
+        return;
+    }
+    take_down();
+    FORM.lock().state = State::Closed;
+    serial_println!("[login] accounts screen closed (the store reads again)");
+}
+
+fn unreadable_paint(px: &mut [u32]) {
+    text(px, LX, gy(14), b"Accounts cannot be read", theme::text_primary());
+    craft_rule(px, LX, gy(36), W - 2 * LX);
+    text(px, LX, gy(60), b"The disk that holds the user accounts", theme::text_secondary());
+    text(px, LX, gy(84), b"did not answer. UnaOS keeps trying and", theme::text_secondary());
+    text(px, LX, gy(108), b"continues by itself when it can read them.", theme::text_secondary());
+    text(px, LX, gy(150), b"No account is created or changed here.", theme::text_secondary());
 }

@@ -55,6 +55,8 @@ pub enum Verify {
     NoProvider,
     /// No trust store (`/system/trust/roots.pem` absent, unreadable or empty).
     NoTrustStore,
+    /// BUSYACCOUNTS (SR10241): `/system/trust/roots.pem` exists but could not be READ (busy, I/O): never "no trust store".
+    TrustUnreadable,
     /// The wall clock is not set, so certificate validity cannot be judged.
     NoClock,
 }
@@ -158,6 +160,7 @@ impl Reason {
             Reason::KeyOnFat => "key refused: the key file is on FAT (no owner, no mode); keep it on UnaFS",
             Reason::KeyUnreadable => "key file could not be read: the conversation runs on Echo; check the key file on the UnaFS volume",
             Reason::TlsUnverified(Verify::NoTrustStore) => "key not sent: no trust store at /system/trust/roots.pem to verify the server (run tools/trust-bundle and rebuild the image), or use an http:// vein.endpoint relay",
+            Reason::TlsUnverified(Verify::TrustUnreadable) => "key not sent: the trust store at /system/trust/roots.pem could not be read just now (storage busy or an I/O error); it is asked again on the next request",
             Reason::TlsUnverified(Verify::NoClock) => "key not sent: the clock is not set, so the server's certificate cannot be checked (wait for SNTP or set the date)",
             Reason::TlsUnverified(Verify::NoProvider) => "key not sent: this build has no crypto provider that can verify the server",
             Reason::TlsUnverified(Verify::Ready) => "key not sent",

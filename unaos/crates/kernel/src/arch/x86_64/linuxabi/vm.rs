@@ -91,7 +91,7 @@ impl Vma {
 pub struct Vm {
     pub vmas: Vec<Vma>,
     /// The resident-limit refusal line is printed once per address space.
-    refused: Cell<bool>,
+    refused: Cell<bool>, busy: Cell<(u64, u64)>, // BUSYACCOUNTS (SR10241): the open storage-busy fault episode: (stamping page + 1, first busy ms); (0, 0) = none
 }
 
 impl Vm {
@@ -114,7 +114,7 @@ impl Vm {
         }
     }
 
-    pub fn remove(&mut self, lo: u64, hi: u64) {
+    pub fn remove(&mut self, lo: u64, hi: u64) { let (bp, _) = self.busy.get(); if bp != 0 && bp - 1 >= lo && bp - 1 < hi { self.busy.set((0, 0)); } // BUSYACCOUNTS (SR10241): unmapping the stamping page ends its busy episode
         self.split(lo);
         self.split(hi);
         self.vmas.retain(|v| v.end <= lo || v.start >= hi);
@@ -337,7 +337,7 @@ pub enum Refuse {
     Prot,
     Budget,
     /// SELFBUILD4: a file page wholly past EOF (SIGBUS).
-    Bus,
+    Bus, Busy, // BUSYACCOUNTS (SR10241): the file's storage answered busy — re-asked by the re-fault within the busy budget, never SIGBUS at once
 }
 
 impl AddrSpace {
@@ -424,14 +424,14 @@ impl AddrSpace {
         if let Some((path, off)) = &file {
             // SELFBUILD4: a page wholly past EOF is SIGBUS (Linux), not zeroes; the page holding EOF reads zero past it.
             let mt = crate::shell::vfs_mount_table();
-            let Ok(st) = mt.stat(path) else { return Err(Refuse::Bus) };
+            let st = match mt.stat(path) { Ok(st) => st, Err(e) if crate::fs::vfs::is_busy(&e) => return Err(Refuse::Busy), Err(_) => return Err(Refuse::Bus) }; // BUSYACCOUNTS (SR10241)
             if *off >= st.size {
                 return Err(Refuse::Bus);
             }
             let want = core::cmp::min(PAGE, st.size - *off) as usize;
             match mt.read(path, *off, want) {
                 Ok(b) if b.len() == want => page = Some(b),
-                _ => return Err(Refuse::Bus),
+                Err(e) if crate::fs::vfs::is_busy(&e) => return Err(Refuse::Busy), _ => return Err(Refuse::Bus), // BUSYACCOUNTS (SR10241)
             }
         }
         let f = self.take_frame(va)?;
@@ -439,7 +439,7 @@ impl AddrSpace {
             // Fill BEFORE the PTE goes live: no other thread of the process can see a half-read page.
             let n = bytes.len().min(PAGE as usize);
             unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), f as *mut u8, n) };
-            FAULTS_FILE.fetch_add(1, Ordering::Relaxed);
+            FAULTS_FILE.fetch_add(1, Ordering::Relaxed); if self.vm.busy.get().0 == va + 1 { self.vm.busy.set((0, 0)); } // BUSYACCOUNTS (SR10241): the stamping page read: its busy episode ends
         } else {
             FAULTS_ANON.fetch_add(1, Ordering::Relaxed);
         }
@@ -610,6 +610,7 @@ pub fn fault(cr2: u64, err: u64) -> bool {
             }
             true
         }
+        Err(Refuse::Busy) => busy_fault(&p.asp.vm, va, cr2, err, &info), // BUSYACCOUNTS (SR10241): within the budget the re-fault is the re-ask; past it SIGBUS (file tail)
         Err(r) => {
             if r == Refuse::Bus {
                 FAULT_SIG.store(((info.pid as u64) << 8) | 7, Ordering::Release);
@@ -864,4 +865,23 @@ pub fn add_stack_vma(asp: &mut AddrSpace) {
 pub fn sysinfo_bytes(resident: usize) -> (u64, u64) {
     let total = limit_pages() as u64 * PAGE;
     (total, total.saturating_sub(resident as u64 * PAGE))
+}
+
+/// BUSYACCOUNTS (LEDGER SR10241): a file page whose storage answered busy. The fault is under the process lock with
+/// IF=0, so it never pauses: answering `true` (no PTE) re-executes the instruction, and that re-fault IS the re-ask
+/// (the timer may preempt between). ONE deadline per address space, stamped by the first busy fault and cleared only when
+/// the stamping page reads (or is unmapped): `wholefile_core::BUSY_BUDGET.ms` after the stamp, a busy fault is SIGBUS.
+fn busy_fault(vm: &Vm, va: u64, cr2: u64, err: u64, info: &super::proc::ProcInfo) -> bool {
+    let now = crate::arch::ms();
+    let (page, since) = vm.busy.get();
+    if page == 0 {
+        vm.busy.set((va + 1, now));
+        return true;
+    }
+    if now.saturating_sub(since) < wholefile_core::BUSY_BUDGET.ms {
+        return true;
+    }
+    FAULT_SIG.store(((info.pid as u64) << 8) | 7, Ordering::Release);
+    serial_println!("[linuxabi] fault va={:#x} err={:#x} -> Bus (SIGBUS: storage busy past the budget, {} ms)", cr2, err, now.saturating_sub(since));
+    false
 }

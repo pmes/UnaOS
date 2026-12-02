@@ -208,6 +208,21 @@ if [ -n "${UNAOS_PLATFORM:-}" ]; then
     esac
     echo "⚡ platform knob: ${UNAOS_PLATFORM} (witness QEMU builds only; never media)"
 fi
+# BUSYACCOUNTS (LEDGER SR10241): UNAOS_ACCTBUSY=<fat|seat>:<ms> is a TEST-ONLY injection (fs/users.rs `ACCT_INJECT`,
+# option_env!, read only in a `witness` build; the builder's cargo inherits this environment): the accounts read answers
+# busy for <ms> from its first ask, so the QEMU lane shows the Unreadable stage, the safe screen and the recovery
+# (`[acctbusy] armed`, `:: ACCTBUSY: ... -> PASS ::`). Never media: refused on the card verbs, exactly as UNAOS_PLATFORM.
+if [ -n "${UNAOS_ACCTBUSY:-}" ]; then
+    case "${UNAOS_ACCTBUSY}" in
+        fat:[0-9]*|seat:[0-9]*) ;;
+        *) echo "✖ UNAOS_ACCTBUSY='${UNAOS_ACCTBUSY}': the injection is fat:<ms> or seat:<ms>"; exit 1 ;;
+    esac
+    case "${1:-}" in
+        esp-*|esp_*|jetson*|kernel8|baremetal|selfup-pak|selfup_pak|vm-image|vm_image|vmimage|vm|fat-img|fat_img|fatimg)
+            echo "✖ UNAOS_ACCTBUSY is a QEMU-lane injection and never rides media ('${1}'): unset it"; exit 1 ;;
+    esac
+    echo "⚡ accounts busy injection: ${UNAOS_ACCTBUSY} (witness QEMU builds only; never media)"
+fi
 #
 # RTCCLOCK (R75) / CLOCKPAINTERS (B719): the display-offset build knob is RETIRED. The CMOS RTC is read and anchored
 # as UTC; the zone is Principia's `system.locale.tz` (Settings > Date & Time), applied when a second is printed

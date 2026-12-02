@@ -178,10 +178,11 @@ fn now_s() -> u64 {
     crate::clock::unix_now().unwrap_or(0)
 }
 
-fn old_times(mt: &MountTable, path: &str) -> Vec<(String, u64)> {
+fn old_times(mt: &MountTable, path: &str) -> Result<Vec<(String, u64)>, VfsError> {
     match mt.get_attr(path, TIMES, KERNEL_PRINCIPAL) {
-        Ok(AttrValue::Str(s)) => times_of(&s),
-        _ => Vec::new(),
+        Ok(AttrValue::Str(s)) => Ok(times_of(&s)),
+        Ok(_) | Err(VfsError::Backend("no-attr")) => Ok(Vec::new()),
+        Err(e) => Err(e), // BUSYACCOUNTS (SR10241): an unreadable TIMES row is never "no times" (the rewrite would drop every other key's time)
     }
 }
 
@@ -212,7 +213,7 @@ pub fn refresh_in(mt: &MountTable, path: &str, force: bool) -> Refresh {
     let name = path.rsplit('/').next().unwrap_or(path);
     let Some((head, tail)) = read_for_facts(mt, path, st.size) else { return Refresh::Failed("read") };
     let facts = facts_for(&mime, name, &head, st.size, &tail);
-    let old: Vec<(String, AttrValue)> = mt.list_attrs(path, KERNEL_PRINCIPAL).unwrap_or_default();
+    let Ok(old) = mt.list_attrs(path, KERNEL_PRINCIPAL) else { return Refresh::Failed("attrs") }; // BUSYACCOUNTS (SR10241): an unreadable row set is never "no rows" (a type or fact would be stamped from it)
     let was = |k: &str| old.iter().find(|(o, _)| o == k).map(|(_, v)| v);
     let mut kv: Vec<(String, Option<AttrValue>)> = Vec::new();
     let mut changed: Vec<&str> = Vec::new();
@@ -231,13 +232,14 @@ pub fn refresh_in(mt: &MountTable, path: &str, force: bool) -> Refresh {
             None => {}
         }
     }
+    if src != ft::Source::Attribute && matches!(was(ft::TYPE_KEY), Some(AttrValue::Str(m)) if !m.is_empty()) { return Refresh::Failed("type-read"); } // BUSYACCOUNTS (SR10241): the row set carries a type the type read did not see (that read failed): never stamp over it
     if src != ft::Source::Attribute && mime != ft::OCTET {
         changed.push(ft::TYPE_KEY);
         kv.push((String::from(ft::TYPE_KEY), Some(AttrValue::Str(mime.clone()))));
     }
     kv.push((String::from(FACTS_MTIME), Some(AttrValue::Int(mtime))));
     if !changed.is_empty() {
-        kv.push((String::from(TIMES), Some(AttrValue::Str(times_with(&old_times(mt, path), &changed, now_s())))));
+        let Ok(ot) = old_times(mt, path) else { return Refresh::Failed("times") }; kv.push((String::from(TIMES), Some(AttrValue::Str(times_with(&ot, &changed, now_s()))))); // BUSYACCOUNTS (SR10241)
     }
     match mt.set_attrs(path, &kv, KERNEL_PRINCIPAL) {
         Ok(()) => Refresh::Wrote(facts.len()),
@@ -268,7 +270,7 @@ pub fn edit_in(mt: &MountTable, path: &str, key: &str, value: AttrValue, princip
             _ => return Err(VfsError::Backend("bad-mime")),
         }
     }
-    let times = times_with(&old_times(mt, path), &[key], now_s());
+    let times = times_with(&old_times(mt, path)?, &[key], now_s()); // BUSYACCOUNTS (SR10241): the read error, never a TIMES row rebuilt from nothing
     let kv = [(String::from(key), Some(value)), (String::from(TIMES), Some(AttrValue::Str(times)))];
     mt.set_attrs(path, &kv, principal)
 }
@@ -387,7 +389,7 @@ pub fn selftest() {
         let path = p(n);
         let r = refresh_in(&mt, &path, true);
         wrote += matches!(r, Refresh::Wrote(_)) as u32;
-        let attrs = mt.list_attrs(&path, KERNEL_PRINCIPAL).unwrap_or_default();
+        let attrs = match mt.list_attrs(&path, KERNEL_PRINCIPAL) { Ok(a) => a, Err(_) => { missing.push("unreadable"); Vec::new() } }; // BUSYACCOUNTS (SR10241): the census says unreadable, never "no facts"
         let mut line = String::new();
         for (k, v) in attrs.iter().filter(|(k, _)| FACT_KEYS.contains(&k.as_str())) {
             if !line.is_empty() {

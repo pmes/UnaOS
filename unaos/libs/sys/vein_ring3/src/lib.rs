@@ -288,6 +288,8 @@ impl TlsSetup {
     pub fn verify(&self) -> Verify {
         if self.provider.is_none() {
             Verify::NoProvider
+        } else if self.store.is_none() && matches!(self.trust_fail, Some(trust::TrustFail::Read(_))) || self.store.is_none() && matches!(self.trust_fail, Some(trust::TrustFail::Open(e)) if e != una_abi::ENOENT && e != una_abi::ENOTDIR) {
+            Verify::TrustUnreadable // BUSYACCOUNTS (SR10241): a store that exists but could not be read is not "no trust store"
         } else if self.store.is_none() {
             Verify::NoTrustStore
         } else if !clock::is_set() {
