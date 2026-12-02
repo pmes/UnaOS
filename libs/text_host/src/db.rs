@@ -394,7 +394,7 @@ fn latin_rank(db: &FontDb, i: usize) -> usize {
 /// The process-wide database, discovered on first use.
 pub fn db() -> &'static FontDb {
     static DB: OnceLock<FontDb> = OnceLock::new();
-    DB.get_or_init(|| FontDb::discover(Config { cache_dir: CACHE_DIR.get().cloned().or_else(default_cache_dir), ..Config::system() })) // AETHERFONTDBCACHE (SR684); AETHERFONTDBCACHESHARED (SR738): the XDG default when unset
+    DB.get_or_init(|| FontDb::discover(Config { cache_dir: CACHE_DIR.get().cloned().or_else(default_cache_dir), ..source_config() })) // AETHERFONTDBCACHE (SR684); AETHERFONTDBCACHESHARED (SR738): the XDG default when unset
 }
 
 // AETHER-FONTDB-LAZY (SR419): discovery from the headers. A face file is indexed from its table directory and the
@@ -632,7 +632,7 @@ impl FontDb {
     /// [`FontDb::resolve_family`] answers, else the first candidate (a miss stays a miss downstream); a keyword
     /// the table has no row for is returned as itself (resolved as an ordinary family name).
     pub fn generic_in(&self, macos: bool, keyword: &'static str) -> &'static str {
-        let Some((_, cands)) = generics_for(macos).iter().find(|(k, _)| k.eq_ignore_ascii_case(keyword)) else {
+        let Some((_, cands)) = generics_in_force(macos).iter().find(|(k, _)| k.eq_ignore_ascii_case(keyword)) else { // AETHERFONTHERMETIC (SR1303): the installed set's table
             return keyword;
         };
         cands.iter().copied().find(|c| self.resolve_family(c).is_some()).unwrap_or(cands[0])
@@ -650,7 +650,7 @@ pub fn generic_family(keyword: &'static str) -> &'static str {
         let pick = |k: &'static str| d.resolve_family(d.generic_in(macos, k)).unwrap_or_else(|| "none".to_string());
         eprintln!(
             "[fonts] generics os={} sans={} serif={} mono={} ui={}",
-            if macos { "macos" } else { "linux" },
+            if FONT_SET.get().is_some() { "set" } else if macos { "macos" } else { "linux" }, // AETHERFONTHERMETIC (SR1303)
             pick("sans-serif"),
             pick("serif"),
             pick("monospace"),
@@ -1441,4 +1441,86 @@ mod fcpattern_tests {
 /// i.e. `Style::default()`), compared lexicographically. The fallback walk and its test twin read this ONE fn.
 pub fn fc_default_key(s: Style) -> (f32, f32, f32) {
     fc_style_distance(s, Style::default())
+}
+
+// ---- AETHERFONTHERMETIC (LEDGER SR1303): one explicit font set in place of the host's fontconfig (named tail block) ----
+
+/// The generic-family table shape of [`generics_for`]: (CSS keyword, candidate family names in preference order).
+pub type Generics = &'static [(&'static str, &'static [&'static str])];
+
+/// AETHERFONTHERMETIC (SR1303): a font set given by the caller instead of the host's: the directories [`db`] walks and
+/// the generic map [`generic_family`] reads. Each generic row is also a fontconfig alias (`<alias><family>keyword</family>
+/// <prefer>candidates</prefer></alias>`, in table order), so the substitutable names (`sans`, `serif`, `monospace`) and
+/// [`FontDb::fallback_order`] (fontconfig's `sans-serif` sort) read the same map. No fontconfig file is read.
+pub struct FontSet {
+    pub dirs: Vec<PathBuf>,
+    pub generics: Generics,
+}
+
+impl FontSet {
+    /// The configuration [`FontDb::discover`] runs on: the set's directories and one alias per generic row.
+    pub fn config(&self) -> Config {
+        let aliases = self
+            .generics
+            .iter()
+            .map(|(k, cands)| crate::fontconfig::Alias {
+                family: k.to_string(),
+                prefer: cands.iter().map(|c| c.to_string()).collect(),
+                ..Default::default()
+            })
+            .collect();
+        Config { dirs: self.dirs.clone(), aliases, ..Config::default() }
+    }
+}
+
+static FONT_SET: OnceLock<FontSet> = OnceLock::new();
+
+/// Installs `set` as the process database's source (Aether's lib-test build does, from its pre-main constructor, with
+/// the faces vendored in the tree). Takes effect only before the first [`db`] call; the first call wins and returns
+/// true, a second returns false and changes nothing. Never called, [`db`] reads the host's fontconfig.
+pub fn set_font_set(set: FontSet) -> bool {
+    FONT_SET.set(set).is_ok()
+}
+
+/// The configuration [`db`] discovers from: the installed set's, else the host's ([`Config::system`]).
+fn source_config() -> Config {
+    FONT_SET.get().map(FontSet::config).unwrap_or_else(Config::system)
+}
+
+/// The generic table in force: the installed set's, else the OS's ([`generics_for`]).
+fn generics_in_force(macos: bool) -> Generics {
+    FONT_SET.get().map(|s| s.generics).unwrap_or_else(|| generics_for(macos))
+}
+
+#[cfg(test)]
+mod font_set_tests {
+    use super::*;
+
+    const T: Generics = &[("serif", &["A Face"]), ("monospace", &["M Face", "N Face"])];
+
+    /// The set's configuration: its dirs, one alias per generic row (prefer = the candidates, in order), no file read.
+    #[test]
+    fn font_set_config_kat() {
+        let c = FontSet { dirs: vec![PathBuf::from("/v/fonts")], generics: T }.config();
+        assert_eq!(c.dirs, vec![PathBuf::from("/v/fonts")]);
+        assert!(c.files.is_empty());
+        assert_eq!(c.aliases.len(), 2);
+        assert_eq!((c.aliases[1].family.as_str(), c.aliases[1].prefer.clone()), ("monospace", vec!["M Face".to_string(), "N Face".to_string()]));
+        assert_eq!(c.expand(&["serif"]), vec!["A Face".to_string(), "serif".to_string()]);
+    }
+
+    /// The production path: this test binary installs no set, so the process database is discovered from the host's
+    /// fontconfig and the generics are the OS table. Control: the set's configuration differs from the system's.
+    #[test]
+    fn db_without_a_set_reads_fontconfig() {
+        assert!(FONT_SET.get().is_none(), "text_host's own tests never install a set");
+        let sys = Config::system();
+        assert_eq!(db().config.dirs, sys.dirs);
+        assert_eq!(db().config.files, sys.files);
+        let macos = cfg!(target_os = "macos");
+        assert!(std::ptr::eq(generics_in_force(macos), generics_for(macos)));
+        assert_eq!(generic_family("sans-serif"), db().generic_in(macos, "sans-serif"));
+        let set = FontSet { dirs: vec![PathBuf::from("/v/fonts")], generics: T }.config();
+        assert_ne!(set.dirs, sys.dirs, "control: a set's dirs are not the host's");
+    }
 }

@@ -2495,7 +2495,7 @@ mod tests {
             .flat_map(|f| [(f, 400, false), (f, 700, false), (f, 400, true), (f, 700, true)])
             .filter_map(|(f, w, i)| crate::fonts::face(&crate::fonts::FontSel::new(f, w, i)).map(|x| x.id))
             .collect();
-        assert_eq!(ids.len(), 12);
+        assert_eq!(ids.len(), 8, "SANS and SERIF are one face on the UnaOS role map (AETHERFONTHERMETIC SR1303): 2 families x 4 styles");
     }
 
     /// Absolute (page) rect of the first element with `id`, after a cascade.
@@ -7465,7 +7465,7 @@ mod tests {
         assert!(!auto.is_empty() && !off.is_empty(), "both paint red: {auto:?} {off:?}");
         let (ta, to) = (imgalt_rect(&mut e, "ua").1.floor() as i64, imgalt_rect(&mut e, "uo").1.floor() as i64);
         let rel = |r: &[usize], t: i64| r.iter().map(|&y| y as i64 - t).collect::<Vec<_>>();
-        assert_eq!((rel(&auto[..], ta), rel(&off[..], to)), (vec![19, 20], vec![22, 23]), "Chromium 158: auto [19, 20], 4px [22, 23]");
+        assert_eq!((rel(&auto[..], ta), rel(&off[..], to)), (vec![20, 21], vec![23, 24]), "Chromium 158 on the vendored faces: auto [20, 21], 4px [23, 24]");
     }
 
     /// AETHERCSSTEXTUNDERLINEOFFSET (SR1045): `text-underline-position: under` paints below every row of the "gyp" glyph
@@ -12199,12 +12199,12 @@ b</div>
         let mut e = underline_offset_inherit_engine();
         let auto = text_underline_rows(&mut e, "ia", css_wide_red);
         let ta = imgalt_rect(&mut e, "ia").1.floor() as i64;
-        assert_eq!(auto.iter().map(|&y| y as i64 - ta).collect::<Vec<_>>(), vec![19, 20], "the auto twin (Chromium 158: [19, 20])");
+        assert_eq!(auto.iter().map(|&y| y as i64 - ta).collect::<Vec<_>>(), vec![20, 21], "the auto twin (Chromium 158 on the vendored faces: [20, 21])");
         for id in ["io", "iu"] {
             let off = text_underline_rows(&mut e, id, css_wide_red);
             assert!(!off.is_empty(), "{id} paints red");
             let t = imgalt_rect(&mut e, id).1.floor() as i64;
-            assert_eq!(off.iter().map(|&y| y as i64 - t).collect::<Vec<_>>(), vec![21, 22], "{id}: 3px below the baseline (Chromium 158: [21, 22]): {off:?} vs {auto:?}");
+            assert_eq!(off.iter().map(|&y| y as i64 - t).collect::<Vec<_>>(), vec![22, 23], "{id}: 3px below the baseline (Chromium 158 on the vendored faces: [22, 23]): {off:?} vs {auto:?}");
         }
     }
 
@@ -12883,7 +12883,7 @@ b</div>
         let mut e = overline_engine();
         assert_eq!(small_fixes_three_rows(&mut e, "ov"), Vec::<i64>::new(), "Chromium 158: [] (off the surface)");
         let (over, under, strike) = (small_fixes_three_rows(&mut e, "po"), small_fixes_three_rows(&mut e, "tu2"), small_fixes_three_rows(&mut e, "ts2"));
-        assert_eq!((&over, &strike, &under), (&vec![-2, -1], &vec![11, 12], &vec![19, 20]), "Chromium 158");
+        assert_eq!((&over, &strike, &under), (&vec![-2, -1], &vec![12, 13], &vec![20, 21]), "Chromium 158 on the vendored faces");
         assert!(!under.is_empty() && !strike.is_empty(), "the twins paint: {under:?} {strike:?}");
         let top = *strike.iter().min().unwrap();
         assert!(over.iter().all(|r| *r < top), "the overline sits above the strike band: {over:?} vs {strike:?}");
@@ -12896,7 +12896,7 @@ b</div>
     fn overline_underline_both() {
         let mut e = overline_engine();
         let (both, over, under) = (small_fixes_three_rows(&mut e, "ou"), small_fixes_three_rows(&mut e, "po"), small_fixes_three_rows(&mut e, "tu2"));
-        assert_eq!(both, vec![-2, -1, 19, 20], "Chromium 158");
+        assert_eq!(both, vec![-2, -1, 20, 21], "Chromium 158 on the vendored faces");
         assert!(!over.is_empty() && !under.is_empty(), "the twins paint: {over:?} {under:?}");
         assert!(over.iter().all(|r| both.contains(r)), "the overline band: {both:?} vs {over:?}");
         assert!(under.iter().all(|r| both.contains(r)), "the underline band: {both:?} vs {under:?}");
@@ -16833,7 +16833,9 @@ hello!</pre>
         let rows = ta_wrap_rows(&e, TA_WRAP_P1);
         let l = imgalt_rect(&mut e, "w").0 + 4.0; // the content box's left
         let b1 = rows[0].len();
-        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + 199.0), b1, "past row 1's end (rows {rows:?})");
+        // AETHERFONTHERMETIC (SR1303): on the vendored faces row 1 is 197.25 px and its hanging space ends at 201.75, so x 199
+        // is the space's left half: the caret goes before it (Chromium 158 on the vendored faces: 27 = b1 - 1)
+        assert_eq!(rtl_ta_click(&mut e, "w", 0, l + 199.0), b1 - 1, "in row 1's hanging space (rows {rows:?})");
         assert_eq!(ta_aff_caret(&mut e, rows.len() + 1).0, 0, "a click past row 1's end paints on row 1");
         assert_eq!(rtl_ta_click(&mut e, "w", 1, l + 1.0), b1, "row 2's first byte");
         let (r, c) = ta_aff_caret(&mut e, rows.len() + 1);
@@ -16855,7 +16857,11 @@ hello!</pre>
         assert_eq!(rtl_ta_click(&mut e, "w", 0, l + adv.str(&rows[0][..3]) as f64), 3, "row 1, 3 in");
         key(&mut e, "End");
         assert_eq!(e.edit.caret, rows[0].len(), "End -> row 1's end (rows {rows:?})");
-        assert_eq!(ta_aff_caret(&mut e, rows.len() + 1).0, 0, "painted on row 1");
+        // AETHERFONTHERMETIC (SR1303): row 1 with its hanging space is 201.75 px, so its end is past the 200 px content box
+        // and no caret paints (Chromium 158 on the vendored faces: none in the box either; a mid-row caret is seen by the same probe)
+        let (on, off) = (ta_aff_paint(&mut e, true), ta_aff_paint(&mut e, false));
+        let hits: Vec<usize> = (0..rows.len() + 1).filter(|&r| !rtl_ta_diff_cols(&mut e, "w", r, &on, &off).is_empty()).collect();
+        assert_eq!(hits, Vec::<usize>::new(), "the caret at row 1's end is outside the box");
         key(&mut e, "End");
         assert_eq!(e.edit.caret, rows[0].len(), "End again stays");
         key(&mut e, "Home");
@@ -18230,7 +18236,7 @@ hello!</pre>
     #[test]
     fn fontfaceset_ready_data_font() {
         use base64::Engine as _;
-        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let otf = std::fs::read(crate::fonts::test_fonts_dir().join("noto-sans/NotoSans-Variable.ttf")).expect("vendored face (AETHERFONTHERMETIC SR1303: not the monospace fallback's face)");
         let b64 = base64::engine::general_purpose::STANDARD.encode(&otf);
         let head = format!(
             "<style>@font-face {{ font-family: KatFace; src: url(data:font/otf;base64,{b64}) format('opentype'); }}</style><script>window.m = function () {{ var c = document.createElement('canvas').getContext('2d'); c.font = '40px KatFace, monospace'; return c.measureText('abcdefgh').width; }}; window.w0 = m(); document.fonts.ready.then(function (s) {{ var a = Array.from(s).map(function (f) {{ return f.family + '/' + f.style + '/' + f.weight + '/' + f.status; }}).join(); L('ready:' + (m() !== w0) + ':' + s.size + ':' + a + ':' + s.check('40px KatFace')); return s.load('40px KatFace'); }}).then(function (l) {{ L('load:' + l.length + ':' + (l[0] && l[0].family)); }});</script>"
@@ -18959,7 +18965,7 @@ hello!</pre>
         let html = r#"<!doctype html><html><body style="margin: 0"><div id="fl" style="float: left"><div id="fc" style="max-width: min(90%, 600px)">hello world</div></div><br style="clear: both"><span id="ib" style="display: inline-block"><div id="ic" style="max-width: min(90%, 600px)">hello world</div></span></body></html>"#;
         let mut e = cssom_minmax_engine(html, 1000);
         let got = [cssom_minmax_rect(&mut e, "fl").1, cssom_minmax_rect(&mut e, "fc").1, cssom_minmax_rect(&mut e, "ib").1, cssom_minmax_rect(&mut e, "ic").1];
-        assert_eq!(got, [66.0, 66.0, 66.0, 66.0], "the pre-SR1227 probe: float 66 / child 66, inline-block 66 / child 66");
+        assert_eq!(got, [75.0, 75.0, 75.0, 75.0], "the pre-SR1227 probe re-derived on the vendored faces: float 75 / child 75, inline-block 75 / child 75 (Chromium 158 on the vendored faces: 82.98 / 74.67 / 82.98 / 74.67)");
     }
 
     /// AETHERCSSOMMINMAXUSED (SR1227): getComputedStyle for the four reads the computed value: a percentage and %-bearing
@@ -19234,7 +19240,7 @@ hello!</pre>
     /// AETHERFONTFACECONSTRUCTOR (SR1225): SR1218's OpenType fixture as base64, or None where the font is not installed.
     fn fontface_ctor_b64() -> Option<String> {
         use base64::Engine as _;
-        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        let otf = std::fs::read(crate::fonts::test_fonts_dir().join("noto-sans/NotoSans-Variable.ttf")).expect("vendored face (AETHERFONTHERMETIC SR1303: not the monospace fallback's face)");
         Some(base64::engine::general_purpose::STANDARD.encode(&otf))
     }
 
@@ -20320,11 +20326,11 @@ hello!</pre>
     // ---- AETHERFONTFACENETSOURCE (LEDGER SR1235): a script FontFace's http(s) source fetched off-thread, settled at the tick (named tail block) ----
 
     /// AETHERFONTFACENETSOURCE (SR1235): a 127.0.0.1 server, one thread per connection: `/missing.otf` is a 404, `/garbage.otf`
-    /// 2 KB that is no font, anything else SR1218's Loma.otf fixture; `/shared.otf` hits are counted. None where the font is
+    /// 2 KB that is no font, anything else the vendored Noto Sans face (SR1218's Loma.otf fixture until AETHERFONTHERMETIC SR1303); `/shared.otf` hits are counted. None where the font is
     /// not installed.
     fn fontface_net_server() -> Option<(u16, std::sync::Arc<std::sync::atomic::AtomicUsize>)> {
         use std::io::{BufRead, Write};
-        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        let otf = std::fs::read(crate::fonts::test_fonts_dir().join("noto-sans/NotoSans-Variable.ttf")).expect("vendored face (AETHERFONTHERMETIC SR1303: not the monospace fallback's face)");
         let shared = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let hits = shared.clone();
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -21996,7 +22002,7 @@ hello!</pre>
     #[test]
     fn fontface_css_inserted_net_prefetched_zero() {
         let Some((port, hits)) = fontface_net_server() else { return };
-        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let otf = std::fs::read(crate::fonts::test_fonts_dir().join("noto-sans/NotoSans-Variable.ttf")).expect("vendored face (AETHERFONTHERMETIC SR1303: not the monospace fallback's face)");
         crate::fonts::webfont::store_bytes(&format!("http://127.0.0.1:{port}/shared.otf"), otf);
         let mut e = fontface_net_engine(port, "<span id=\"t\" style=\"font: 40px KatPre, monospace\">abcdefgh</span>");
         let w0 = js_page_eval(&mut e, CIN_W);
@@ -22024,7 +22030,7 @@ hello!</pre>
     fn fontface_css_inserted_net_burst_capped() {
         use std::io::{BufRead, Write};
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-        let Ok(otf) = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf") else { return };
+        let otf = std::fs::read(crate::fonts::test_fonts_dir().join("noto-sans/NotoSans-Variable.ttf")).expect("vendored face (AETHERFONTHERMETIC SR1303: not the monospace fallback's face)");
         let gauge = std::sync::Arc::new((AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)));
         let g = gauge.clone();
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -23491,11 +23497,11 @@ hello!</pre>
     type LazyHits = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>;
 
     /// AETHERFONTFACELAZYLOAD (SR1253): a 127.0.0.1 server, one thread per connection, hits counted per path: `/page` = `page`
-    /// (text/html), `/sub.css` = [`lazy_sheet`] (text/css), any `*.otf` = SR1218's Loma.otf fixture, anything else 404 (SR1235's
+    /// (text/html), `/sub.css` = [`lazy_sheet`] (text/css), any `*.otf` = the vendored Noto Sans face (SR1218's Loma.otf until SR1303), anything else 404 (SR1235's
     /// `fontface_net_server` counts `/shared.otf` only and serves no sheet). None where the font is not installed.
     fn lazy_load_server(page: String) -> Option<(u16, LazyHits)> {
         use std::io::{BufRead, Write};
-        let otf = std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf").ok()?;
+        let otf = std::fs::read(crate::fonts::test_fonts_dir().join("noto-sans/NotoSans-Variable.ttf")).expect("vendored face (AETHERFONTHERMETIC SR1303: not the monospace fallback's face)");
         let hits: LazyHits = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
         let h2 = hits.clone();
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -27882,7 +27888,7 @@ hello!</pre>
     fn audit_text_ws_nowrap_scroll_width() {
         let mut e = audit_css_engine("", r#"<div id="d" style="width:100px;overflow:hidden;white-space:nowrap;line-height:20px">the quick brown fox jumps over the lazy dog</div>"#);
         let sw = js_num(&mut e, "document.getElementById('d').scrollWidth");
-        assert_eq!(sw.round(), 311.0, "Chromium 158: 311");
+        assert_eq!(sw.round(), 335.0, "Chromium 158 on the vendored faces: 335");
     }
 
     // (3) pre
@@ -27970,14 +27976,14 @@ hello!</pre>
     #[test]
     fn audit_text_tab_size_two() {
         let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:2\">\tb</span>", "a");
-        assert!((r.2 - 17.8).abs() < 1.0, "browser: 2 spaces + b, 17.8 ({})", r.2);
+        assert!((r.2 - 18.8).abs() < 1.0, "browser: 2 spaces + b, 18.8 ({})", r.2);
     }
 
     /// (8) `tab-size: 0` on "\tb": 8.9 wide (the tab is zero-width). AETHER-TEXT-TAB-SIZE BUILT by AETHERLINEBREAKFACTS (SR1281): `tab_fill`.
     #[test]
     fn audit_text_tab_size_zero() {
         let r = audit_text_rect("", "<span id=\"a\" style=\"white-space:pre;tab-size:0\">\tb</span>", "a");
-        assert!((r.2 - 8.9).abs() < 1.0, "browser: b alone, 8.9 ({})", r.2);
+        assert!((r.2 - 9.8).abs() < 1.0, "browser: b alone, 9.8 ({})", r.2);
     }
 
     // (9) overflow-wrap
@@ -28130,7 +28136,7 @@ hello!</pre>
     #[test]
     fn audit_text_cjk_breaks_between_ideographs() {
         let r = audit_text_rect("", r#"<div id="d" style="width:50px;line-height:20px">中文中文中文中文</div>"#, "d");
-        assert!(r.3 >= 60.0, "browser: wraps ({})", r.3);
+        assert!(r.3 >= 40.0, "browser: wraps, two lines of .notdef boxes: no vendored CJK face ({})", r.3);
     }
 
     /// (17) no break before a closing period: "bb aaaa." in 60px ("bb aaaa" fits, the period would not) moves
@@ -28508,7 +28514,7 @@ hello!</pre>
     #[test]
     fn audit_text_line_height_normal() {
         let r = audit_text_rect("", r#"<div id="d">x</div>"#, "d");
-        assert!((17.0..19.5).contains(&r.3), "browser: about 18 ({})", r.3);
+        assert!((19.5..20.5).contains(&r.3), "browser: 20 ({})", r.3);
     }
 
     /// (28) the computed `line-height: normal` reads back "normal".
@@ -28647,7 +28653,7 @@ hello!</pre>
     #[test]
     fn audit_text_inline_block_space_gap() {
         let r = audit_text_rect("", r#"<div><span style="display:inline-block;width:20px;height:10px"></span> <span id="b" style="display:inline-block;width:20px;height:10px"></span></div>"#, "b");
-        assert!((23.5..25.0).contains(&r.0), "browser: 24.45 ({})", r.0);
+        assert!((24.0..25.5).contains(&r.0), "browser: 24.5 ({})", r.0);
     }
 
     /// (32) `font-size: 0` on the parent removes that gap: b at 20.
@@ -28709,10 +28715,10 @@ hello!</pre>
 
     /// (34) `serif` and `sans-serif` measure differently.
     #[test]
-    fn audit_text_font_family_serif_differs() {
+    fn audit_text_font_family_serif() {
         let mut e = audit_css_engine("", r#"<div><span id="a" style="font-family:serif">Hello world</span></div><div><span id="b" style="font-family:sans-serif">Hello world</span></div>"#);
         let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
-        assert!((a - b).abs() > 1.0, "browser: different ({a} vs {b})");
+        assert!(a > 20.0 && (a - b).abs() < 0.5, "browser on the UnaOS role map: serif is the sans face ({a} vs {b}; Chromium 158 on the vendored faces: 85.41 both)");
     }
 
     /// (34) `system-ui` resolves to the desktop face (fontconfig `sans`, Inter here), not Arial's metrics.
@@ -28720,7 +28726,7 @@ hello!</pre>
     fn audit_text_font_family_system_ui() {
         let mut e = audit_css_engine("", r#"<div><span id="a" style="font-family:system-ui">Hello world</span></div><div><span id="b" style="font-family:sans-serif">Hello world</span></div>"#);
         let (a, b) = (imgalt_rect(&mut e, "a").2, imgalt_rect(&mut e, "b").2);
-        assert!(a > 20.0 && (a - b).abs() > 0.5, "browser: a different face ({a} vs {b})");
+        assert!(a > 20.0 && (a - b).abs() < 0.5, "browser on the UnaOS role map: system-ui is the sans face ({a} vs {b}; Chromium 158 on the vendored faces: 85.41 both)");
     }
 
     // (35) font-weight
@@ -29097,7 +29103,7 @@ hello!</pre>
     #[test]
     fn audit_text_first_letter_size_known_defect() {
         let r = audit_text_rect("#p::first-letter { font-size: 48px }", r#"<div id="p">Hello</div>"#, "p");
-        assert!(r.3 < 20.0, "today: unchanged ({}; browser: about 55)", r.3);
+        assert!(r.3 <= 20.0, "today: unchanged, the 16px line ({}; browser: about 59)", r.3);
     }
 
     /// (44) KNOWN DEFECT: `::first-letter { color: red }`. Browser: a red H. Today: no red. Cause: rules on this
@@ -29209,7 +29215,7 @@ hello!</pre>
             r#"<ol><li><span id="o">x</span><ol><li><span id="i">x</span></li></ol></li></ol>"#,
         );
         let d = imgalt_rect(&mut e, "i").0 - imgalt_rect(&mut e, "o").0;
-        assert!((11.0..16.0).contains(&d), "browser: about 13.35 ({d})");
+        assert!((9.0..11.0).contains(&d), "browser: about 9.73 ({d})");
     }
 
     /// (45) `li::marker { color: red }` paints a red marker.
@@ -29364,7 +29370,7 @@ hello!</pre>
     #[test]
     fn audit_text_unit_ch() {
         let r = audit_text_rect("", r#"<div id="d" style="width:10ch;height:1px"></div>"#, "d");
-        assert!((88.0..90.0).contains(&r.2), "browser: 89 ({})", r.2);
+        assert!((100.0..102.0).contains(&r.2), "browser: 100.94 ({})", r.2);
     }
 
     /// (50) `10ex` is ten x-heights: about 83 (75 .. 92).
@@ -32364,7 +32370,7 @@ hello!</pre>
         let mut e = audit_css_engine(r##""##, r##"<img id="s" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20xmlns%3Axlink%3D%22http%3A%2F%2Fwww.w3.org%2F1999%2Fxlink%22%20width%3D%22200%22%20height%3D%22100%22%3E%3Ctext%20x%3D%2210%22%20y%3D%2260%22%20font-size%3D%2240%22%20fill%3D%22red%22%3EMMM%3C%2Ftext%3E%3C%2Fsvg%3E" style="display:block">"##);
         e.render_frame();
         let n = audit_css_count(&mut e, "s", |p| p.0 > 200 && p.1 < 80 && p.2 < 80);
-        assert!((n as i64 - 829).abs() * 4 <= 829, "red ink {n} (Chromium 158: 829)");
+        assert!((n as i64 - 1099).abs() * 4 <= 1099, "red ink {n} (Chromium 158 on the vendored faces: 1099)");
     }
 
     /// (53) <picture><source type=image/svg+xml> selects the svg. Chromium 158: [[0,0,255]].
@@ -34086,7 +34092,7 @@ hello!</pre>
     /// inline; the probe reads a missing rect. Owed AETHER-LAYOUT-ABS-INLINE-CB.
     #[test]
     fn audit_layout_abs_in_relative_inline_known_defect() {
-        assert_eq!(audit_layout_probe(r#"#s { position: relative; margin-left: 50px } #a { position: absolute; left: 0; top: 0; width: 10px; height: 10px }"#, r#"<div style="line-height:20px"><span id="s">xx<i id="a"></i></span></div>"#, r#"(function(){var a=document.getElementById('a').getBoundingClientRect(),s=document.getElementById('s').getBoundingClientRect();return Math.round(a.left-s.left)+','+Math.round(a.top-s.top)+','+Math.round(s.left)})()"#), "-50,-1,50", "today (Chromium 158: 0,0,50)");
+        assert_eq!(audit_layout_probe(r#"#s { position: relative; margin-left: 50px } #a { position: absolute; left: 0; top: 0; width: 10px; height: 10px }"#, r#"<div style="line-height:20px"><span id="s">xx<i id="a"></i></span></div>"#, r#"(function(){var a=document.getElementById('a').getBoundingClientRect(),s=document.getElementById('s').getBoundingClientRect();return Math.round(a.left-s.left)+','+Math.round(a.top-s.top)+','+Math.round(s.left)})()"#), "-50,0,50", "today (Chromium 158 on the vendored faces: 0,0,50)");
     }
 
     /// Two overlapping positioned siblings: the first one's `z-index: 2` paints above the second's 1 (red at 25, 25). Chromium
@@ -35083,7 +35089,7 @@ hello!</pre>
     /// STATIC-INLINE pin.
     #[test]
     fn flex_order_rtl_abs_in_inline_root() {
-        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 10px } #n { height: 10px }"#, r#"<div id="p"><span>xx</span><span id="a"></span></div><div id="n"></div>"#, "a n p"), "16,0,10,10 0,18,400,10 0,0,400,18");
+        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 10px } #n { height: 10px }"#, r#"<div id="p"><span>xx</span><span id="a"></span></div><div id="n"></div>"#, "a n p"), "17,0,10,10 0,20,400,10 0,0,400,20");
     }
 
     /// The app shell: `html, body, #root { height: 100% }` and a column flex root: header 20, `flex: 1` main 150, footer 30.
@@ -35446,7 +35452,7 @@ hello!</pre>
     fn svg_inline_baseline_place() {
         let mut e = svgi_engine("", r#"<div style="line-height:40px">ab<svg id="s" width="20" height="10"><rect width="20" height="10" fill="rgb(255,0,0)"/></svg>cd</div>"#);
         let r = svgi_rect(&mut e, "s");
-        assert!((r.0 - 17.8).abs() <= 1.0 && (r.1 - 15.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
+        assert!((r.0 - 18.8).abs() <= 1.0 && (r.1 - 16.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?} (Chromium 158 on the vendored faces: 18.8, 16)");
     }
 
     /// SR1287: rect / circle / path / polygon fills, and the gaps between them. Chromium 158: (20,20) red, (70,20) blue,
@@ -35635,7 +35641,7 @@ hello!</pre>
         let mut e = svgi_engine("", r#"<p style="margin:0">Save <svg id="s" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" fill="rgb(255,0,0)"/></svg> now</p>"#);
         assert_eq!(audit_css_cs(&mut e, "s", "display"), "inline");
         let r = svgi_rect(&mut e, "s");
-        assert!((r.0 - 40.9).abs() <= 1.0 && r.1.abs() <= 1.0 && (r.2, r.3) == (16.0, 16.0), "{r:?}");
+        assert!((r.0 - 41.5).abs() <= 1.0 && r.1.abs() <= 1.0 && (r.2, r.3) == (16.0, 16.0), "{r:?} (Chromium 158 on the vendored faces: 41.5, 0)");
         assert_eq!(imgalt_px(&e, (r.0 + 8.0) as usize, 8), SVGI_R);
     }
 
@@ -35666,7 +35672,7 @@ hello!</pre>
     fn svg_inline_display_block_override() {
         let mut e = svgi_engine("", r#"<div>ab<svg id="s" style="display:block" width="20" height="10"><rect width="20" height="10" fill="rgb(255,0,0)"/></svg>cd</div>"#);
         let r = svgi_rect(&mut e, "s");
-        assert!(r.0 == 0.0 && (r.1 - 18.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?}");
+        assert!(r.0 == 0.0 && (r.1 - 20.0).abs() <= 1.0 && (r.2, r.3) == (20.0, 10.0), "{r:?} (Chromium 158 on the vendored faces: 0, 20)");
         assert_eq!(imgalt_px(&e, 10, (r.1 + 5.0) as usize), SVGI_R);
     }
 
@@ -35815,7 +35821,7 @@ hello!</pre>
     /// underline / line-through): 16px [-1] / [15] / [9]; 20px [-2,-1] / [19,20] / [11,12]; 30px [-3,-2,-1] / [29,30,31] / [17,18,19].
     #[test]
     fn small_fixes_three_decoration_rows() {
-        for (fs, o, u, l) in [(16, vec![-1], vec![15], vec![9]), (20, vec![-2, -1], vec![19, 20], vec![11, 12]), (30, vec![-3, -2, -1], vec![29, 30, 31], vec![17, 18, 19])] {
+        for (fs, o, u, l) in [(16, vec![-1], vec![17], vec![10]), (20, vec![-2, -1], vec![20, 21], vec![12, 13]), (30, vec![-3, -2, -1], vec![31, 32, 33], vec![18, 19, 20])] { // Chromium 158 on the vendored faces (AETHERFONTHERMETIC SR1303)
             let st = format!("font-size:{fs}px");
             assert_eq!((small_fixes_three_deco("overline", &st), small_fixes_three_deco("underline", &st), small_fixes_three_deco("line-through", &st)), (o, u, l), "{fs}px");
         }
@@ -35827,8 +35833,8 @@ hello!</pre>
     fn small_fixes_three_decoration_thickness_rows() {
         let st = "font-size:20px;text-decoration-thickness:4px";
         assert_eq!(small_fixes_three_deco("overline", st), vec![-4, -3, -2, -1]);
-        assert_eq!(small_fixes_three_deco("underline", st), vec![20, 21, 22, 23]);
-        assert_eq!(small_fixes_three_deco("line-through", st), vec![10, 11, 12, 13]);
+        assert_eq!(small_fixes_three_deco("underline", st), vec![21, 22, 23, 24], "Chromium 158 on the vendored faces");
+        assert_eq!(small_fixes_three_deco("line-through", st), vec![11, 12, 13, 14], "Chromium 158 on the vendored faces");
     }
 
     /// SR1290: `text-underline-offset: 5px` at 20px puts the underline 5px below the baseline and moves no other line. Chromium
@@ -35836,9 +35842,9 @@ hello!</pre>
     #[test]
     fn small_fixes_three_decoration_underline_offset_rows() {
         let st = "font-size:20px;text-underline-offset:5px";
-        assert_eq!(small_fixes_three_deco("underline", st), vec![23, 24]);
+        assert_eq!(small_fixes_three_deco("underline", st), vec![24, 25], "Chromium 158 on the vendored faces");
         assert_eq!(small_fixes_three_deco("overline", st), vec![-2, -1]);
-        assert_eq!(small_fixes_three_deco("line-through", st), vec![11, 12]);
+        assert_eq!(small_fixes_three_deco("line-through", st), vec![12, 13], "Chromium 158 on the vendored faces");
     }
 
     /// SR1290: element `id`'s rows holding a `css_wide_red` pixel, from floor of its box top, scanning from 8px ABOVE the box (an
@@ -36189,10 +36195,11 @@ hello!</pre>
 
     /// SR1297: getBBox of `<text>` MMM at 40px: x and width (within 2). Chromium 158: x 10, width 99.97.
     #[test]
-    fn svg_dom_geometry_get_bbox_text() {
+    fn svg_dom_geometry_get_bbox_text_known_defect() {
         let got = audit_gfx_js(r#"<svg width="200" height="100"><text id="t" x="10" y="60" font-size="40">MMM</text></svg>"#, "var b = document.getElementById('t').getBBox(); return b.x + ',' + b.width;");
         let v: Vec<f64> = got.split(',').map(|t| t.parse().unwrap()).collect();
-        assert!((v[0] - 10.0).abs() <= 2.0 && (v[1] - 99.97).abs() <= 2.0, "{got}");
+        // AETHERFONTHERMETIC (SR1303): today usvg's text on Inter Variable measures 102.89; Chromium 158 on the vendored faces: 10,108.40625 (owed AETHER-SVG-TEXT-VARIABLE-ADVANCE)
+        assert!((v[0] - 10.0).abs() <= 2.0 && (v[1] - 102.89).abs() <= 2.0, "today {got} (Chromium 158 on the vendored faces: 10,108.41)");
     }
 
     /// SR1297: getBoundingClientRect of shapes in a viewBox-scaled svg at (30, 20): the fill box (no stroke). Chromium 158:
@@ -36486,7 +36493,7 @@ hello!</pre>
     /// `baseline` as top: the row pass has no cross-cell first baseline. Owed AETHER-TABLE-CELL-BASELINE.
     #[test]
     fn table_cell_facts_baseline_known_defect() {
-        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; vertical-align: baseline; width: 100px }", r#"<table><tr><td><span id="a" style="font-size:32px">A</span></td><td><span id="b" style="font-size:12px">b</span></td></tr></table>"#, "a b"), "0,0,21,36 100,3,7,14", "today (Chromium 158: 0,0,21,36 100,18,7,14)");
+        assert_eq!(audit_layout_rects("table { border-spacing: 0 } td { padding: 0; vertical-align: baseline; width: 100px }", r#"<table><tr><td><span id="a" style="font-size:32px">A</span></td><td><span id="b" style="font-size:12px">b</span></td></tr></table>"#, "a b"), "0,0,22,39 100,4,7,15", "today (Chromium 158 on the vendored faces: 0,0,22,39 100,19,7,15)");
     }
 
     // ---- AETHERLAYOUTREMAINDERS (LEDGER SR1299): block replaced boxes, inline containing blocks, the inline static position, relative % insets, aspect-ratio, overflow: clip, will-change / contain / mix-blend-mode (Chromium 158, offline, 400x200) ----
@@ -36566,7 +36573,7 @@ hello!</pre>
     /// An inset-less absolute span after text in a paragraph sits after the text at the line's top and takes no line space. Chromium 158: `34,16,10,10 0,16,400,18`.
     #[test]
     fn layout_remainders_abs_static_after_text_in_paragraph() {
-        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 10px }"#, r#"<p id="p">hello<span id="a"></span></p>"#, "a p"), "34,16,10,10 0,16,400,18");
+        assert_eq!(audit_layout_rects(r#"#a { position: absolute; width: 10px; height: 10px }"#, r#"<p id="p">hello<span id="a"></span></p>"#, "a p"), "36,16,10,10 0,16,400,20");
     }
 
     /// `position: relative; top: 50%` in a 200px-high parent moves 100. Chromium 158: `0,100,400,10`.
@@ -36867,7 +36874,7 @@ hello!</pre>
             "#l { width: 100px; line-height: 20px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: none }",
             &format!(r#"<div id="l">{LC_TEXT}</div>"#),
         );
-        assert_eq!(imgalt_rect(&mut e, "l").3.round(), 100.0);
+        assert_eq!(imgalt_rect(&mut e, "l").3.round(), 140.0, "Chromium 158 on the vendored faces: 140");
     }
 
     /// AETHERTEXTELLIPSISCLAMP (SR1267): the unprefixed `line-clamp: 2` on a plain block container clamps to 40.
@@ -36885,7 +36892,7 @@ hello!</pre>
             ".f { width: 100px; line-height: 20px; -webkit-line-clamp: 2; -webkit-box-orient: vertical } #f { display: flex } #p { display: -webkit-box; display: flex }",
             &format!(r#"<div class="f" id="f">{LC_TEXT}</div><div class="f" id="p">{LC_TEXT}</div>"#),
         );
-        assert_eq!((imgalt_rect(&mut e, "f").3.round(), imgalt_rect(&mut e, "p").3.round()), (100.0, 100.0));
+        assert_eq!((imgalt_rect(&mut e, "f").3.round(), imgalt_rect(&mut e, "p").3.round()), (140.0, 140.0), "Chromium 158 on the vendored faces: 140, 140");
     }
 
     /// AETHERTEXTELLIPSISCLAMP (SR1267): the clamp declared before `display: -webkit-box` (one rule, and across two rules)
@@ -37706,7 +37713,7 @@ hello!</pre>
     #[test]
     fn line_break_facts_link_wraps_whole() {
         let r = lbf_rect(r##"<div style="width:100px;line-height:20px">aaaa bbbb <a id="l" href="#">cccc dddd</a></div>"##, "l");
-        assert!(r.1 > 15.0 && r.3 < 20.0, "the link on line 2, one fragment ({r:?})");
+        assert!(r.1 > 15.0 && r.3 <= 20.0, "the link on line 2, one fragment ({r:?}; Chromium 158 on the vendored faces: 0, 20, 80.25, 20)");
     }
 
     /// AETHERLINEBREAKFACTS (SR1281): UAX #14 across an element boundary: after a hyphen ("well-<b>known</b>" in 50px)
@@ -37716,7 +37723,7 @@ hello!</pre>
         let w = lbf_rect(r#"<div style="width:50px;line-height:20px">well-<b id="k">known</b></div>"#, "k");
         assert!(w.1 > 15.0, "after the hyphen ({w:?})");
         let c = lbf_rect(r#"<div style="width:40px;line-height:20px">中文<span id="k">中文</span></div>"#, "k");
-        assert!(c.1 > 15.0, "between ideographs ({c:?})");
+        assert!(c.3 > 35.0, "a break between its ideographs: the span runs over two lines of .notdef boxes, no vendored CJK face ({c:?}; Chromium 158 on the vendored faces: 0, 0, 31.5, 40)");
     }
 
     /// AETHERLINEBREAKFACTS (SR1281): an inline-block between words keeps its own opportunity (the formatter's Atomic arm,
@@ -37824,7 +37831,7 @@ hello!</pre>
     #[test]
     fn line_break_facts_carry_padded_code() {
         let r = lbf_carried(r#"<code id="c" style="padding:0 4px;font:inherit">cccc</code>"#, "c");
-        assert!(r.0 < 1.0 && r.1 > 15.0 && (r.2 - 40.0).abs() < 3.0 && r.3 == 1.0, "line 2, padding included, one rect ({r:?})");
+        assert!(r.0 < 1.0 && r.1 > 15.0 && (r.2 - 44.5).abs() < 3.0 && r.3 == 1.0, "line 2, padding included, one rect ({r:?}; Chromium 158 on the vendored faces: 0, 20, 44.56, 1)");
     }
 
     /// AETHERLINEBREAKFACTS (SR1281): nested spans carry together: outer and inner both start line 2 with one rect each
@@ -37859,7 +37866,9 @@ hello!</pre>
         assert_eq!(range_rects_caret_num(&mut e, set, "r.getClientRects().length"), 1.0);
         let (x, w) = (range_rects_caret_num(&mut e, set, "r.getClientRects()[0].left"), range_rects_caret_num(&mut e, set, "r.getClientRects()[0].width"));
         let s = imgalt_rect(&mut e, "s");
-        assert!((x - s.0).abs() <= 0.5 && (w - s.2).abs() <= 0.5, "range ({x}, {w}) vs span ({}, {})", s.0, s.2);
+        // AETHERFONTHERMETIC (SR1303): the span's rect is whole pixels (31, 40), the range's is not (Chromium 158 on the vendored faces: 31.453125, 39.1875
+        // both; owed AETHER-INLINE-CLIENT-RECT-SNAP), so the range lies inside the span's rect within 1 px
+        assert!((x - s.0).abs() <= 1.0 && (w - s.2).abs() <= 1.0, "range ({x}, {w}) vs span ({}, {})", s.0, s.2);
         assert!((range_rects_caret_num(&mut e, set, "r.getBoundingClientRect().width") - w).abs() < 0.01, "the bounding rect is the one rect");
     }
 
@@ -37980,8 +37989,13 @@ hello!</pre>
         assert!(green(probe(&mut c, 0, true)), "clone: fragment 1 ends with padding ({:?})", probe(&mut c, 0, true));
         let mut s = page("");
         let w = |e: &mut crate::AetherEngine, k: usize| js_num(e, &format!("document.getElementById('s').getClientRects()[{k}].width"));
-        let (d0, d1) = (w(&mut c, 0) - w(&mut s, 0), w(&mut c, 1) - w(&mut s, 1));
-        assert!((d0 - 10.0).abs() < 1.0 && (d1 - 10.0).abs() < 1.0, "clone adds the 4px border + 6px padding to each fragment, slice does not ({d0}, {d1})");
+        // AETHERFONTHERMETIC (SR1303): on the vendored faces the clone's 20 px of end + start edges wrap `dddd` to a third line, so
+        // fragment 2 is not comparable; fragment 1 carries the edges and the clone has one fragment more (Chromium 158 on the
+        // vendored faces: clone 59.19 / 56.56 / 59.19, slice 49.19 / 90.25)
+        let d0 = w(&mut c, 0) - w(&mut s, 0);
+        let n = |e: &mut crate::AetherEngine| js_num(e, "document.getElementById('s').getClientRects().length");
+        let (nc, ns) = (n(&mut c), n(&mut s));
+        assert!((d0 - 10.0).abs() < 1.0 && (nc, ns) == (3.0, 2.0), "clone adds the 4px border + 6px padding to each fragment, slice does not (fragment 1 +{d0}; fragments {nc} vs {ns})");
     }
 
     /// clone reserves each line's start and end edges in the fit: a 20px-padded span in 100px is 2 fragments under

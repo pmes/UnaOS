@@ -203,13 +203,38 @@ function apiServer() {
   return new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
 }
 
+// ---------- fonts (AETHERFONTHERMETIC, SR1303) ----------
+// Chromium measures with the SAME faces and generic map as the aether lib-test build: `TEST_GENERICS` is read from
+// handlers/aether/src/fonts/mod.rs (written once there), a fonts.conf naming only the tree's fonts/ and one alias per
+// row is written to the pages dir and handed to the browser as FONTCONFIG_FILE, and every page gets
+// Page.setFontFamilies (standard / serif / sansSerif / fixed / cursive / fantasy = each row's first candidate).
+// ORACLE_SYSTEM_FONTS=1 keeps the machine's fontconfig (the pre-SR1303 setting).
+const REPO = path.resolve(__dirname, '../../../../..');
+function readGenerics() {
+  const src = fs.readFileSync(path.join(REPO, 'handlers/aether/src/fonts/mod.rs'), 'utf8');
+  const m = src.match(/const TEST_GENERICS: db::Generics = &\[([\s\S]*?)\n\];/);
+  if (!m) throw new Error('TEST_GENERICS not found in fonts/mod.rs');
+  const rows = [...m[1].matchAll(/\("([^"]+)", &\[([^\]]*)\]\)/g)].map((r) => [r[1], [...r[2].matchAll(/"([^"]+)"/g)].map((c) => c[1])]);
+  return new Map(rows);
+}
+const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const FONTS = process.env.ORACLE_SYSTEM_FONTS ? null : (() => {
+  const g = readGenerics();
+  const first = (k) => { const c = g.get(k); if (!c || !c.length) throw new Error('no generic row ' + k); return c[0]; };
+  const conf = path.join(PAGES, 'fonts.conf');
+  const aliases = [...g].map(([k, c]) => `  <alias><family>${esc(k)}</family><prefer>${c.map((f) => `<family>${esc(f)}</family>`).join('')}</prefer></alias>`).join('\n');
+  fs.writeFileSync(conf, `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n  <dir>${esc(path.join(REPO, 'fonts'))}</dir>\n  <cachedir>${esc(path.join(PAGES, 'fccache'))}</cachedir>\n${aliases}\n  <!-- text_host hint_mode's default hintstyle 1 (slight) -->\n  <match target="pattern"><edit name="hintstyle" mode="assign"><const>hintslight</const></edit></match>\n</fontconfig>\n`);
+  return { conf, families: { standard: first('serif'), serif: first('serif'), sansSerif: first('sans-serif'), fixed: first('monospace'), cursive: first('cursive'), fantasy: first('fantasy') } };
+})();
+function fontEnv() { const env = { ...process.env }; if (FONTS) env.FONTCONFIG_FILE = FONTS.conf; return env; }
+
 // ---------- browser ----------
 let BROWSER = null, PAGE_N = 0;
 const ALLOWED = (u) => /^(about:|data:|file:|blob:|chrome-error:)/.test(u) || u.startsWith('http://127.0.0.1:') || u.startsWith('ws://127.0.0.1:');
 async function launch() {
   await startServer();
   API = await apiServer(); API2 = await apiServer();
-  BROWSER = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--disable-background-networking', '--disable-component-update', '--no-pings'] });
+  BROWSER = await chromium.launch({ env: fontEnv(), args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--disable-background-networking', '--disable-component-update', '--no-pings'] });
   return BROWSER;
 }
 
@@ -257,6 +282,7 @@ async function newEngine(w, h, normalize) {
   const page = await ctx.newPage();
   const e = new Engine(ctx, page, w, h, normalize);
   e.cdp = await ctx.newCDPSession(page);
+  if (FONTS) await e.cdp.send('Page.setFontFamilies', { fontFamilies: FONTS.families }); // AETHERFONTHERMETIC (SR1303)
   ctx.on('request', (r) => {
     REC.requests.push(r.url());
     if (NOROUTE && r.isNavigationRequest() && e.loaded) {
@@ -452,7 +478,7 @@ async function deco_per_line_rows(e, id, hue) {
 }
 
 module.exports = {
-  launch, get PORT() { return PORT; }, setRec: (r) => { REC = r; }, getRec: () => REC, closeAll: async () => { for (const e of REC.engines) await e.ctx.close().catch(() => {}); },
+  launch, FONTS, fontEnv, get PORT() { return PORT; }, setRec: (r) => { REC = r; }, getRec: () => REC, closeAll: async () => { for (const e of REC.engines) await e.ctx.close().catch(() => {}); },
   scope: {
     Opt, Some, None, eq, ne, range, asint, disp, dbg, fix, string_new, vec_new, f64_max, ms, secs, instant_now, panic, sleep, matches_, Ev, test_root_new,
     rec_assert_eq, rec_assert_ne, rec_assert, sel_engine, live_loop_engine, fontface_net_engine, js_page_eval, js_num, live_loop_log, live_loop_frames,

@@ -528,17 +528,14 @@ mod tests {
     #[test]
     fn font_face_rules_kat() {
         use base64::Engine as _;
-        let (Ok(reg_b), Ok(bold_b)) = (
-            std::fs::read("/usr/share/fonts/opentype/tlwg/Loma.otf"),
-            std::fs::read("/usr/share/fonts/opentype/tlwg/Loma-Bold.otf"),
-        ) else {
-            return;
-        };
+        // AETHERFONTHERMETIC (SR1303): the tree's vendored faces (TrueType), never a machine's /usr/share/fonts file
+        let reg_b = std::fs::read(crate::fonts::test_fonts_dir().join("noto-sans/NotoSans-Variable.ttf")).expect("vendored face");
+        let bold_b = std::fs::read(crate::fonts::test_fonts_dir().join("jetbrains-mono/JetBrainsMono-Variable.ttf")).expect("vendored face");
         let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
         let css = format!(
-            "@font-face {{ font-family: KatFace; src: url(data:font/otf;base64,{}) format('opentype'); }}\n\
-             @font-face {{ font-family: KatFace; font-weight: 700; src: url(data:font/otf;base64,{}); }}\n\
-             @font-face {{ font-family: KatLocal; src: local(\"DejaVu Sans Bold\"), url(nowhere.woff2) format('woff2'); }}",
+            "@font-face {{ font-family: KatFace; src: url(data:font/ttf;base64,{}) format('truetype'); }}\n\
+             @font-face {{ font-family: KatFace; font-weight: 700; src: url(data:font/ttf;base64,{}); }}\n\
+             @font-face {{ font-family: KatLocal; src: local(\"Noto Sans Regular\"), url(nowhere.woff2) format('woff2'); }}",
             b64(&reg_b),
             b64(&bold_b)
         );
@@ -549,13 +546,12 @@ mod tests {
         let r = select("KatFace", want(400.0, Slant::Normal)).unwrap();
         assert_eq!((r.style.weight, r.synth_bold, r.synth_oblique), (400.0, false, false));
         let b = select("katface", want(700.0, Slant::Normal)).unwrap();
-        assert_eq!((b.style.weight, b.synth_bold), (700.0, false));
+        // the 700 rule's face (the vendored JetBrains Mono file; a variable face reports its default instance's weight)
+        assert_eq!((font_core::name::family(&b.font).as_deref(), b.synth_bold), (Some("JetBrains Mono"), false));
         let i = select("KatFace", want(400.0, Slant::Italic)).unwrap();
         assert!(i.synth_oblique && !i.synth_bold, "no italic rule: synthetic oblique");
-        if crate::fonts::db::db().resolve_family("DejaVu Sans").is_some() {
-            let l = select("KatLocal", want(400.0, Slant::Normal)).unwrap();
-            assert_eq!(font_core::name::family(&l.font).as_deref(), Some("DejaVu Sans"));
-        }
+        let l = select("KatLocal", want(400.0, Slant::Normal)).unwrap();
+        assert_eq!(font_core::name::family(&l.font).as_deref(), Some("Noto Sans"), "local() names a vendored face");
         // the author family heads the stack
         let id = crate::fonts::intern_family_list(vec![
             crate::fonts::Family::Named("KatFace".into()),

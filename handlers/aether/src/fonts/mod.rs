@@ -515,6 +515,18 @@ mod tests {
             return;
         }
         let fam = |id: u16| face(&FontSel::new(id, 400, false)).map(|f| f.family.clone());
+        if db::db().config.files.is_empty() && db::db().resolve_family("Inter Variable").is_some() {
+            // AETHERFONTHERMETIC (SR1303): the lib-test set (TEST_GENERICS): every non-mono generic and the standard
+            // font are Inter Variable, monospace JetBrains Mono, an unknown family the standard font
+            for id in [STANDARD, SERIF, SANS] {
+                assert_eq!(fam(id).as_deref(), Some("Inter Variable"), "id {id}");
+            }
+            assert_eq!(fam(MONO).as_deref(), Some("JetBrains Mono"));
+            let unknown = intern_family_list(vec![Family::Named("No Such Face".into())]);
+            assert_eq!(fam(unknown).as_deref(), Some("Inter Variable"), "no family matched: the standard font");
+            let bold = face(&FontSel::new(SANS, 700, false)).unwrap();
+            assert!(!bold.synth_bold, "the variable face is instanced at 700, not emboldened: {bold:?}");
+        }
         if db::db().resolve_family("Liberation Serif").is_some() {
             assert_eq!(fam(STANDARD).as_deref(), Some("Liberation Serif"));
             assert_eq!(fam(SERIF).as_deref(), Some("Liberation Serif"));
@@ -618,6 +630,7 @@ static LIBTEST_DB_CACHE: extern "C" fn() = libtest_db_cache;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 extern "C" fn libtest_db_cache() {
     register_db_cache();
+    register_test_font_set(); // AETHERFONTHERMETIC (SR1303): the vendored faces, never the machine's
 }
 
 #[cfg(test)]
@@ -817,5 +830,70 @@ mod named_serif_tests {
         if let Some(fam) = d.resolve_family(Generic::Serif.family_name()) {
             assert_eq!(first(vec![Family::Generic(Generic::Serif)]), Some(fam), "the serif generic kept");
         }
+    }
+}
+
+// ---- AETHERFONTHERMETIC (LEDGER SR1303): the lib-test build's one font set, the faces vendored in the tree (named tail block) ----
+
+/// AETHERFONTHERMETIC (SR1303): the generic map of the lib-test font set, written as the UnaOS browser draws today (a
+/// ROLE mapping, measured at 99a98dab6): layout_core's default `Host::intern_family_list`
+/// (`unaos/libs/web/layout_core/src/lib.rs:193-204`) classes the first family into mono / serif / sans by substring and
+/// user-aether's `Txt::fstyle` (`unaos/crates/user-aether/src/txt.rs:132-134`) draws MONO with the mono role and every
+/// other id (serif, the standard font, system-ui, cursive, fantasy, an unknown family) with the sans role. The vendored
+/// face of each role is font_core::ui's (Sans = Inter, Mono = JetBrains Mono, Fallback = Noto Sans, R124). The Chromium
+/// oracle (`docs/dev/evidence/wave36-seat/audit-oracle/runtime.js`) reads this table to set Chromium the same way.
+/// Owed AETHER-GENERIC-FAMILIES-ONE-TABLE: one no_std keyword -> role table both faces read.
+#[cfg(test)]
+pub(crate) const TEST_GENERICS: db::Generics = &[
+    ("serif", &["Inter Variable"]),
+    ("sans-serif", &["Inter Variable", "Noto Sans"]),
+    ("monospace", &["JetBrains Mono"]),
+    ("cursive", &["Inter Variable"]),
+    ("fantasy", &["Inter Variable"]),
+    ("system-ui", &["Inter Variable"]),
+    ("sans", &["Inter Variable", "Noto Sans"]),
+];
+
+/// The tree's vendored faces (`fonts/`, pinned in `unaos/firmware/fonts.pins`).
+#[cfg(test)]
+pub(crate) fn test_fonts_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts")
+}
+
+/// Installs the lib-test font set in text_host before any test thread (called from [`libtest_db_cache`]).
+#[cfg(test)]
+#[allow(dead_code)]
+fn register_test_font_set() {
+    db::set_font_set(db::FontSet { dirs: vec![test_fonts_dir()], generics: TEST_GENERICS });
+}
+
+#[cfg(test)]
+mod hermetic_tests {
+    use super::*;
+
+    /// The lib-test process database is the vendored set: every face under the tree's `fonts/`, exactly its three
+    /// families, no fontconfig file read, and the generics resolve as the UnaOS browser draws them.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn lib_test_db_is_the_vendored_set() {
+        let d = db::db();
+        let dir = test_fonts_dir().canonicalize().expect("the tree's fonts/");
+        assert!(!d.faces.is_empty());
+        for f in &d.faces {
+            assert!(f.path.canonicalize().unwrap().starts_with(&dir), "{:?} is a vendored face", f.path);
+        }
+        let mut fams: Vec<String> = d.faces.iter().map(|f| f.families[0].clone()).collect();
+        fams.sort();
+        fams.dedup();
+        assert_eq!(fams, ["Inter Variable", "JetBrains Mono", "Noto Sans"]);
+        assert!(d.config.files.is_empty(), "no fontconfig file was read");
+        let fam = |k: &'static str| d.resolve_family(db::generic_family(k));
+        for k in ["serif", "sans-serif", "system-ui", "cursive", "fantasy"] {
+            assert_eq!(fam(k).as_deref(), Some("Inter Variable"), "{k}");
+        }
+        assert_eq!(fam("monospace").as_deref(), Some("JetBrains Mono"));
+        assert_eq!(d.resolve_family("Arial"), None, "an uninstalled name misses");
+        let first = d.fallback_order().first().map(|&i| d.faces[i].families[0].clone());
+        assert_eq!(first.as_deref(), Some("Inter Variable"));
     }
 }
