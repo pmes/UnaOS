@@ -2678,13 +2678,21 @@ pub fn login_rootout_fixture() {
 
 /// The readiness inputs as this boot has them.
 pub fn store_ready() -> bool {
-    store_ready_from(crate::drivers::block::info().is_some(), sdhc_registered(), ahci_registered())
+    store_ready_from(crate::drivers::block::info().is_some(), sdhc_registered(), ahci_registered(), nvme_registered())
 }
 
 /// The PURE predicate (unit-testable, and tested by [`usersready_fixture`]): a store can be asked for
 /// when any of the three registries holds a disk.
-pub fn store_ready_from(global: bool, sdhc: bool, ahci: usize) -> bool {
-    global || sdhc || ahci > 0
+pub fn store_ready_from(global: bool, sdhc: bool, ahci: usize, nvme: bool) -> bool {
+    global || sdhc || ahci > 0 || nvme // READSIDEFIX (SR10249, H3): an NVMe-only machine's store is ready too
+}
+
+/// READSIDEFIX (SR10249, H3): the NVMe namespace is registered (`block::register_nvme`).
+fn nvme_registered() -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+    { return crate::drivers::block::nvme_info().is_some(); }
+    #[cfg(not(all(target_arch = "x86_64", feature = "nvme")))]
+    false
 }
 
 fn sdhc_registered() -> bool {
@@ -2711,9 +2719,9 @@ static USERSREADY_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::Ato
 fn usersready_fixture() { if crate::tests::defer("usersready", usersready_fixture) { return; } // QUIETBOOT2 (B325, R80): a boot fixture — `tests usersready` fires it.
     if USERSREADY_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) { return; } // once: the guard opens on every pass until the mount lands (the first QEMU run printed it 24 times)
     let (g, s, a) = (crate::drivers::block::info().is_some(), sdhc_registered(), ahci_registered());
-    let rmbp = store_ready_from(false, true, 1);      // flight 13: SDHC + AHCI registered, global untouched
-    let qemu = store_ready_from(true, true, 0);       // the x86 test lane: the test disk sets the global
-    let none = store_ready_from(false, false, 0);
+    let rmbp = store_ready_from(false, true, 1, false);      // flight 13: SDHC + AHCI registered, global untouched
+    let qemu = store_ready_from(true, true, 0, false);       // the x86 test lane: the test disk sets the global
+    let none = store_ready_from(false, false, 0, false);
     let old_guard_rmbp = false;                       // `block::info().is_none()` on the rMBP shape: shut
     let ok = rmbp && qemu && !none && !old_guard_rmbp;
     serial_println!(
@@ -2722,7 +2730,7 @@ fn usersready_fixture() { if crate::tests::defer("usersready", usersready_fixtur
     );
     // LOGIN16 (B217): the ladder on the same three shapes; the OLD mount (`BlockSource::Default`, the
     // global slot only) on the rMBP shape is the go-red — it names nothing, which is flight 14 §1.
-    let (m_rmbp, m_qemu, m_none) = (store_via_from(false, true, 1), store_via_from(true, true, 0), store_via_from(false, false, 0));
+    let (m_rmbp, m_qemu, m_none) = (store_via_from(false, true, 1, false), store_via_from(true, true, 0, false), store_via_from(false, false, 0, false)); let zen = (store_ready_from(false, false, 0, true), store_via_from(false, false, 0, true)); if !(zen.0 && zen.1 == StoreVia::Nvme) { serial_println!("[users] usersready nvme rung MISSING (READSIDEFIX H3)"); } // READSIDEFIX (SR10249, H3): the NVMe-only shape
     let old_mount = |global: bool| if global { StoreVia::Global } else { StoreVia::None }; // `BlockSource::Default` asks `block::info()` and nothing else
     let old_mount_rmbp = old_mount(false); // global=0 on the rMBP shape
     let mok = m_rmbp == StoreVia::Sdhc && m_qemu == StoreVia::Global && m_none == StoreVia::None && old_mount_rmbp == StoreVia::None;
@@ -2746,23 +2754,23 @@ fn usersready_fixture() { if crate::tests::defer("usersready", usersready_fixtur
 
 /// The ladder rung the users store mounts from. `None` is "nowhere to ask" — `store_ready` false.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum StoreVia { Global, Sdhc, Ahci, None } static STORE_PIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0); static STORE_PIN_FP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); static STORE_MOVE_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false); fn store_fp(fs: &FatFs) -> u64 { let (id, n) = fs.volume_fingerprint(); ((id as u64) << 32) | n as u64 } fn store_pin_via() -> Option<StoreVia> { match STORE_PIN.load(core::sync::atomic::Ordering::Acquire) { 1 => Some(StoreVia::Global), 2 => Some(StoreVia::Sdhc), 3 => Some(StoreVia::Ahci), _ => None } } fn store_pin(fs: &FatFs) { use core::sync::atomic::Ordering::{Acquire, Release}; if STORE_PIN.load(Acquire) != 0 { return; } let v = store_via_ladder(); let code = match v { StoreVia::Global => 1, StoreVia::Sdhc => 2, StoreVia::Ahci => 3, StoreVia::None => return }; STORE_PIN_FP.store(store_fp(fs), Release); STORE_PIN.store(code, Release); serial_println!("[users] store pinned via={} vol={:#x} (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)", v.name(), store_fp(fs)); } fn store_pin_holds(fs: &FatFs) -> bool { let want = STORE_PIN_FP.load(core::sync::atomic::Ordering::Acquire); let got = store_fp(fs); if want == 0 || got == want { return true; } let pin = store_pin_via().map_or("none", |v| v.name()); serial_println!("[users] store={}:{:#x} write-to={}:{:#x} -> refused (STOREMOVE B530: the store's volume is pinned at its first load; ladder={})", pin, want, pin, got, store_via_ladder().name()); false } // STOREMOVE (rmbp-ledger B530): the store's rung AND volume (FAT serial + cluster count) pinned at the first load (`try_load`), read by every later `store_via`; a mount on the pinned rung that finds ANOTHER volume is refused by name
+pub enum StoreVia { Global, Sdhc, Ahci, Nvme, None } static STORE_PIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0); static STORE_PIN_FP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); static STORE_MOVE_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false); fn store_fp(fs: &FatFs) -> u64 { let (id, n) = fs.volume_fingerprint(); ((id as u64) << 32) | n as u64 } fn store_pin_via() -> Option<StoreVia> { match STORE_PIN.load(core::sync::atomic::Ordering::Acquire) { 1 => Some(StoreVia::Global), 2 => Some(StoreVia::Sdhc), 3 => Some(StoreVia::Ahci), 4 => Some(StoreVia::Nvme), _ => None } } fn store_pin(fs: &FatFs) { use core::sync::atomic::Ordering::{Acquire, Release}; if STORE_PIN.load(Acquire) != 0 { return; } let v = store_via_ladder(); let code = match v { StoreVia::Global => 1, StoreVia::Sdhc => 2, StoreVia::Ahci => 3, StoreVia::Nvme => 4, StoreVia::None => return }; STORE_PIN_FP.store(store_fp(fs), Release); STORE_PIN.store(code, Release); serial_println!("[users] store pinned via={} vol={:#x} (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)", v.name(), store_fp(fs)); } fn store_pin_holds(fs: &FatFs) -> bool { let want = STORE_PIN_FP.load(core::sync::atomic::Ordering::Acquire); let got = store_fp(fs); if want == 0 || got == want { return true; } let pin = store_pin_via().map_or("none", |v| v.name()); serial_println!("[users] store={}:{:#x} write-to={}:{:#x} -> refused (STOREMOVE B530: the store's volume is pinned at its first load; ladder={})", pin, want, pin, got, store_via_ladder().name()); false } // STOREMOVE (rmbp-ledger B530): the store's rung AND volume (FAT serial + cluster count) pinned at the first load (`try_load`), read by every later `store_via`; a mount on the pinned rung that finds ANOTHER volume is refused by name
 
 impl StoreVia {
     pub fn name(self) -> &'static str {
-        match self { StoreVia::Global => "global", StoreVia::Sdhc => "sdhc", StoreVia::Ahci => "ahci", StoreVia::None => "none" }
+        match self { StoreVia::Global => "global", StoreVia::Sdhc => "sdhc", StoreVia::Ahci => "ahci", StoreVia::Nvme => "nvme", StoreVia::None => "none" }
     }
 }
 
 /// The PURE ladder (unit-tested by [`usersready_fixture`]): the global slot wins when it exists, then
 /// the card, then AHCI — the same precedence `block::program_source` gives programs, so a boot that
 /// already worked mounts the store where it always did.
-pub fn store_via_from(global: bool, sdhc: bool, ahci: usize) -> StoreVia {
-    if global { StoreVia::Global } else if sdhc { StoreVia::Sdhc } else if ahci > 0 { StoreVia::Ahci } else { StoreVia::None }
+pub fn store_via_from(global: bool, sdhc: bool, ahci: usize, nvme: bool) -> StoreVia {
+    if global { StoreVia::Global } else if sdhc { StoreVia::Sdhc } else if ahci > 0 { StoreVia::Ahci } else if nvme { StoreVia::Nvme } else { StoreVia::None } // READSIDEFIX (SR10249, H3): the NVMe rung last
 }
 
 fn store_via() -> StoreVia { let ladder = store_via_ladder(); match store_pin_via() { Some(p) => { if p != ladder && !STORE_MOVE_SAID.swap(true, core::sync::atomic::Ordering::AcqRel) { serial_println!("[users] store pinned via={} ladder={} -> stays (STOREMOVE B530: the ladder moved after the first load; the store does not)", p.name(), ladder.name()); } p } None => ladder } } fn store_via_ladder() -> StoreVia { // STOREMOVE (B530): the pin first; the ladder (below) only before the first load
-    store_via_from(crate::drivers::block::info().is_some(), sdhc_registered(), ahci_registered())
+    store_via_from(crate::drivers::block::info().is_some(), sdhc_registered(), ahci_registered(), nvme_registered())
 }
 
 /// Mount the store's volume on the rung [`store_via`] names. A rung whose driver this image does not
@@ -2774,6 +2782,8 @@ fn store_mount() -> Result<FatFs, FatError> {
         StoreVia::Sdhc => crate::fs::fat::BlockSource::Sdhc,
         #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
         StoreVia::Ahci => crate::fs::fat::BlockSource::Ahci(crate::drivers::block::ahci_port_at(0).ok_or(FatError::NoDisk)?),
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        StoreVia::Nvme => crate::fs::fat::BlockSource::Nvme, // READSIDEFIX (SR10249, H3): read-only FAT; an empty store there is the Unreadable "read-only here", never a form that cannot save
         _ => return Err(FatError::NoDisk),
     };
     let fs = crate::fs::fat::mount_source(source)?; if !store_pin_holds(&fs) { return Err(FatError::NoDisk); } Ok(fs) // STOREMOVE (B530): another volume on the pinned rung is refused by name
