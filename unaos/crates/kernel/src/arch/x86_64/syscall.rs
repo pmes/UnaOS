@@ -32610,3 +32610,20 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 pub fn slot_gen(row: usize) -> u64 {
     if row < SLOT_GEN.len() { SLOT_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
 }
+
+// =================================================================================================
+// PATHAUTH (LEDGER SR10251) — the witness's hook (`fs::pathwit`, `tests pathauth`): give the created name `leaf` an owner
+// row for slot 0 at a generation no live slot has (`u64::MAX`), so no caller is its owner; `set = false` drops the row.
+// `false` = the name is not in the created-name table.
+// =================================================================================================
+pub fn pathwit_owner_row(leaf: &str, set: bool) -> bool {
+    let Some(id) = U10_NAMES.iter().position(|n| n.eq_ignore_ascii_case(leaf)) else {
+        return false;
+    };
+    if set {
+        owned_set_owner(id, 0, u64::MAX);
+    } else {
+        owned_clear(id);
+    }
+    true
+}

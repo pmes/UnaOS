@@ -27857,3 +27857,12 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 pub fn slot_gen(row: usize) -> u64 {
     if row < ASID_GEN.len() { ASID_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
 }
+
+// =================================================================================================
+// PATHAUTH (LEDGER SR10251) — the witness's hook (`fs::pathwit`): this arch keys its descriptor owner rows by directory
+// slot, not by a created-name table, so the witness has no name to own here and its `fat-private` probe says skip.
+// =================================================================================================
+pub fn pathwit_owner_row(leaf: &str, set: bool) -> bool {
+    let _ = (leaf, set);
+    false
+}

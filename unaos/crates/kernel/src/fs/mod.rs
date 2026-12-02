@@ -200,5 +200,7 @@ pub mod rootacl;
 pub mod nameindex;
 /// BOOTFATSEAM (B453, R99): the kernel's own stores (USERS.DAT, the holocron store) as kernel-owned leaves of UnaFS `/system`.
 pub mod sysleaf;
+/// PATHAUTH (LEDGER SR10251): `tests pathauth`, the ring-3 path door asked for the machine's private files as a program.
+pub mod pathwit;
 /// APPTRUST (B467): a program sighted on a removable volume is not a registrant until the user says so.
 pub mod apptrust;
