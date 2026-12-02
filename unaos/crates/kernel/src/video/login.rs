@@ -4202,7 +4202,8 @@ fn veil_reduce_boot() {
 /// Open the unreadable screen (once; a screen already up stays).
 pub fn open_unreadable() {
     open_as(State::Unreadable);
-    serial_println!("[login] accounts screen open state=unreadable (no form, no desktop; it closes by itself when the store reads)");
+    let (c1, c2) = crate::fs::users::unreadable_cause(); // READSIDEFIX (SR10249): the cause the screen shows, on the wire too
+    serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" (no form, no desktop; it closes by itself when the store reads)", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""));
     repaint();
 }
 

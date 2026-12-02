@@ -25,3 +25,9 @@ IDENTICAL (27 lines)
 > :: XNBIND: root=global:/KERNEL.ELF serial=NxbdfcN by=content bootinfo=NxfabeNafd agrees=no mounts=N layout=true -> PASS
 
 Reading: every [users] / [login] / FIRSTBOOT / accounts line of the ordinary boot is the same on the tip as on the base (digits masked). The verdict lines that differ are timing fixtures: BOOTLIST's probe list is in RAM (src=ram; its probeslow budget lines interleave differently; the base shows a 'summary=bad -> FAIL' line too, present on both sides so not in the diff), STARFIELD's gen_ms (402 against 303; it PASSes on the tip in run login-n1 at 389 and FAILs on the tip in l2 at 520), KELFHASH / WN / XNBIND print a different image hash and serial (different images), PWRDRAIN / SERWIRE ran on one side only. login-n1 (tip 615db2712) is not used: fs/users.rs was edited in the worktree while its build ran (the edit was reverted and became 81139ca21); n2 replaces it.
+
+READSIDEFIX (SR10249, F5e) recount: the same filter (awk index() on `[users]`, `[login]`, `FIRSTBOOT`, `accounts`; digits
+masked) over serial-login-n0.log and serial-login-n2.log gives 27 and 27 lines, identical (diff empty). The review named a
+"27 versus 26" count slip without a location; it was looked for in this file, index.txt, mutations.txt (26 passed + 5
+failed = the 31 wholefile_core tests of that tree), host-tests.txt, the LEDGER row and the QUEUE lines, and not found.
+Said here rather than "corrected".

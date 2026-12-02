@@ -3022,7 +3022,7 @@ pub fn stage_resolved() -> bool {
 /// installer to run: the stage resolves to Desktop, said once.
 pub fn desktop_allowed() -> bool {
     if !stage_resolved() {
-        if stage_wait_pending() || acct_present_unread() { // BUSYACCOUNTS (SR10241): a store that is THERE but not read yet is never "no store" — the fallback below is for a machine where no store volume answers. // HOLDSTAGE (B1093): the bound waits while the KEYBOOT hold is open (the store is behind the key) and re-arms from its release; no hold, no release: `ms < STAGE_WAIT_MS` as before (body at the tail)
+        if stage_wait_pending() || acct_present_unread() || acct_known() { // READSIDEFIX (SR10249): a store READ (acct_known) is never "no store" either — its stage comes from stage-resolve, however late (measured: run-login-l3, the wall fell at 46 s under load and a fresh store skipped its first-user form). BUSYACCOUNTS (SR10241): a store that is THERE but not read yet is never "no store" — the fallback below is for a machine where no store volume answers. // HOLDSTAGE (B1093): the bound waits while the KEYBOOT hold is open (the store is behind the key) and re-arms from its release; no hold, no release: `ms < STAGE_WAIT_MS` as before (body at the tail)
             return false;
         }
         stage_publish(BootStage::Desktop, "no-store");

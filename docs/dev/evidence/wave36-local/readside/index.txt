@@ -30,3 +30,16 @@ Files:
                       login-compare.txt
   run-login-m1.txt    busykernel's m1 on this tip (the VFS retry's pause refused): BUSYREAD must go red
   check.txt           the whole ./arroyo check on the committed docs tip, clean tree (added after it ran)
+
+READSIDEFIX (LEDGER SR10249) — the fixes for the READSIDE review (scratch/fold/NOTES.txt "READSIDE REVIEW", F1..F5),
+on exec-readside after 7c63df7d8. Design measured seven times before the first edit (MEASURE: PASS on the seventh):
+readsidefix-design.md.
+  6d4e833ad  F4  unafs resolve_path: a name whose inode is not in the map is damage (CorruptVolume), kernel word `damaged`
+  24b987c7b  F3  user-una new file / new folder only on a true absence; trash append_file; f3-sites.txt (every site judged)
+  5409c0e3d  core wholefile_core::presence (the ONE absence test, AclStore, settle) + unafs::presence; core-mutations.txt
+  aff80a3f3  F2  the accounts seat on the one test; the Unreadable screen says the cause
+  613b2df9d  F1  aarch64 native ACL hold exactly as wide as the doubt (compile-checked only); SECURITY `[ ]`; QUEUE ACLHOLD-PI
+  f8aeb63b3  F5  append replay tested + disclosed; put_file's line; no busy pause under an IRQ mask taken in the span
+Files added: readsidefix-design.md, readsidefix-tables.txt (every boot shape, what a person sees, how it is shown),
+f3-sites.txt, core-mutations.txt, readsidefix-host.txt, run-aether-a2.txt, run-aether-m1.txt, run-login-l3.txt,
+run-login-i1.txt, readsidefix-check.txt; run-login-m1.txt corrected (F5a); sites.txt 1 and 5, hunks.md (F5e).

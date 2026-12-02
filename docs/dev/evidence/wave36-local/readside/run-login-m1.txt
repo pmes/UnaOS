@@ -35,3 +35,14 @@ the mutation (git diff at the start, reverted after: 0 dirty lines):
 -    let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, || Some(crate::arch::ms()), busy_pause, is_busy, || {
 +    let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, || Some(crate::arch::ms()), || false, is_busy, || {
 the m1 run: BUSYREAD's precondition stat("/") was refused with the retry removed, so the fixture printed SKIP reason=no-root and no PASS line; x86-aether.spec's BUSYREAD REQUIRE is unmet on this capture (the PASS line is absent), the same leg PASSes on l1, l2, n2 and a1 with the retry in place.
+
+READSIDEFIX (LEDGER SR10249, F5a) — CORRECTION: this capture shows NOTHING about the mutation. The unmutated captures of
+the same lane print the same `:: BUSYREAD: -> SKIP reason=no-root ::` (run-login-n2.txt, and n1), so the missing PASS
+line is not the mutation's doing. Why the fixture skips on this lane (serial-login-n2.log, read with awk): the login lane's
+root is the USB stick on `global`, which enumerated late under load; the root pass settled NONE first
+(`[vfs] root-pass NONE reason=kernel-not-found-on-any-volume waited=38771ms threshold=30000ms ... disks=global=absent`),
+`[tests] release n=7 verdict=none` released the held root fixtures, BUSYREAD's precondition `mt.stat("/")` found no `/`
+and skipped, and the root bound afterwards (`[vfs] root = boot volume ... source=global`). On l1/l2 the stick enumerated
+in time (`root-pass BOUND ... wait_ms=25177ms`) and the fixture ran (PASS). It is a timing skip of the lane, not the
+retry. The mutation was re-run where the unmutated fixture prints PASS: the aether lane, run-aether-m1.txt (against
+run-aether-a2.txt, same tree without the mutation).
