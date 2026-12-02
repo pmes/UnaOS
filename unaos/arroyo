@@ -9590,6 +9590,15 @@ BRACEPY
         echo -e "${COLOR_RED}  ❌ user-linux-hello (host) FAILED to compile${COLOR_RESET}"
         _rrc=1
     fi
+    # SELFBUILD4's RUST.LNX probe (crates/user-linux-rust, its own workspace): plain std, so the host target type-checks
+    # every line; build_selfbuild4_x86 builds it for x86_64-unknown-linux-musl, a media build this gate does not count.
+    echo -e "${COLOR_YELLOW}⚡ Syntax Check: user-linux-rust (host, the RUST.LNX probe, SELFBUILD4)...${COLOR_RESET}"
+    if (cd "$WORKSPACE_DIR/crates/user-linux-rust" && cargo check --release); then
+        echo -e "${COLOR_GREEN}  ✅ user-linux-rust (host)${COLOR_RESET}"
+    else
+        echo -e "${COLOR_RED}  ❌ user-linux-rust (host) FAILED to compile${COLOR_RESET}"
+        _rrc=1
+    fi
     if "$WORKSPACE_DIR/scripts/check-roots.sh"; then
         echo -e "${COLOR_GREEN}  ✅ check roots (every binary target is named by a leg of this gate)${COLOR_RESET}"
     else
