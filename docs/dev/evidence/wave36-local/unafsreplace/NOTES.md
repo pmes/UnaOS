@@ -58,5 +58,15 @@ the file restored, `cmp` against the saved original equal)
     contents), `fsck` clean, `fsck --repair` on a copy reclaimed 0;
   - `replace_fresh` over the existing name: owner erin, 0 versions, bytes equal, `fsck` clean, repair reclaimed 0.
 
+## `./arroyo check` (`arroyo-check.txt`)
+- `cd unaos && CARGO_BUILD_JOBS=4 ./arroyo check`, whole, to its end, at 70567155d with a clean tree: rc=1.
+- 98 of 98 kernel cfg legs rc=0; GATE-BRACES balanced; userspace x86_64 (15 crates) and aarch64 (11) OK; 23 of 25 gates green.
+- Every red is one the brief names as inherited:
+  - GATE-HOSTTESTS: gneiss_pal `audio_track`, two tests whose fixture downloads failed (curl exit 22);
+  - GATE-FAMILY (+current +release +sample);
+  - GATE-ROOTS (crates/user-linux-rust);
+  - gates `status` and `deps`.
+- The root-workspace host suite stops at that first failing binary, so the unafs tests were run separately (above).
+
 ## What S3 must know
 - Read in `design.md` sections 2-4 and in the LEDGER row SR10243.
