@@ -3256,7 +3256,7 @@ pub fn root_settle() -> wholefile_core::presence::Settle {
     {
         readers[0] = crate::install::ahciroot::absence_answer();
     }
-    #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+    #[cfg(all(target_arch = "x86_64", feature = "nvme", feature = "unafs"))] // the NVMe root reader lives in fs::unafs (an nvme build without unafs has no native root to read)
     {
         readers[1] = crate::fs::unafs::nvme_root_answer();
     }
