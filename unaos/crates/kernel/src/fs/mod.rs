@@ -202,5 +202,7 @@ pub mod nameindex;
 pub mod sysleaf;
 /// PATHAUTH (LEDGER SR10251): `tests pathauth`, the ring-3 path door asked for the machine's private files as a program.
 pub mod pathwit;
+/// PATHAUTH (LEDGER SR10251): the ONE body of the ring-3 path door on both arches, always as the caller.
+pub mod pathauth;
 /// APPTRUST (B467): a program sighted on a removable volume is not a registrant until the user says so.
 pub mod apptrust;

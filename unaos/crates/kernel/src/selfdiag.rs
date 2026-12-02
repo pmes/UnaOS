@@ -7,16 +7,11 @@
 //! (`APPS/DIAG.ELF`, crates/user-diag). Two things live here, neither a second implementation of the
 //! diagnosis: that is `diag_core`, which this file and the program both link.
 //!
-//! * [`path_fulfil`] — `SYS_PATH_READ` (59) / `SYS_PATH_WRITE` (60): whole-path file I/O for ring 3, the
-//!   kernel FULFILLING the volume's verbs over the VFS (the ATTRSURF pattern: one request buffer, the path
-//!   resolved in the live namespace, the caller's principal). Layout in una-abi's SELFDIAG block. The
-//!   diagnosis program reads `/var/log/boot.<n>.witness` and the selfhost tree and writes its record and
-//!   the patched tree through these two numbers.
-//! * [`principal_for`] — the installer's grant, PATH-scoped: the selfhost tree (`/SRC/`, `/boot/SRC/`), the
-//!   system table (`/system/`, `/boot/system/`) and the diagnosis records (`/var/log/diag.*`) are read and
-//!   written with the kernel's authority (the tree is root-owned by DIRNS rule; FAT's volume principal is
-//!   the kernel). Every other path runs under the caller's principal. Program-scoped identity (only the
-//!   installer may write the tree) is OWED (Holocron).
+//! * The ring-3 path door (`SYS_PATH_READ` / `SYS_PATH_WRITE`) the program reads and writes through is NOT here:
+//!   PATHAUTH (LEDGER SR10251) moved it to `fs::pathauth::fulfil`, one body on every build of both arches, always
+//!   AS THE CALLER. The installer's path-prefix grant that stood here (`principal_for`: kernel authority over
+//!   `/system`, `/SRC`, `/var/log/diag.*` for ANY ring-3 caller) is deleted; the program needs none (the design,
+//!   docs/dev/evidence/wave36-local/pathauth/design.md, "Who used the kernel-principal route").
 //! * [`selftest`] — `tests selfdiag`: the WHOLE pipe in the kernel over the VFS with the Echo fixture and
 //!   no network — witness text → FAIL select → owner → prompt → Echo answer → parse → locate (fuzz) →
 //!   stream-apply to `<file>~dgn` → copy back → verify bytes → record → the next boot's verdict.
@@ -36,29 +31,6 @@ fn errno(e: &VfsError) -> i64 {
     crate::fs::attrsys::errno_of(e)
 }
 
-/// Whether `p` is `root` or lies under it.
-fn under(p: &str, root: &str) -> bool {
-    p == root || (p.len() > root.len() && p.starts_with(root) && p.as_bytes()[root.len()] == b'/')
-}
-
-/// The principal a path-I/O request runs under (the installer's path-scoped grant, see the module note).
-pub fn principal_for<'a>(path: &str, caller: &'a str) -> &'a str {
-    let granted = under(path, "/SRC")
-        || under(path, "/boot/SRC")
-        || under(path, "/system")
-        || under(path, "/boot/system")
-        || (path.starts_with("/var/log/diag.") && !path[1..].contains("/.."));
-    if granted { KERNEL_PRINCIPAL } else { caller }
-}
-
-/// A path the surface accepts: absolute, 1..=PATH_IO_PATH_MAX bytes, no empty/`.`/`..` component.
-pub fn path_ok(p: &str) -> bool {
-    if !p.starts_with('/') || p.len() > una_abi::PATH_IO_PATH_MAX || p.len() < 2 {
-        return false;
-    }
-    p[1..].split('/').all(|c| !c.is_empty() && c != "." && c != "..")
-}
-
 /// Create every missing parent directory of `p`.
 pub(crate) fn mkdirs(mt: &MountTable, p: &str, who: &str) -> Result<(), VfsError> {
     let mut i = 1;
@@ -74,91 +46,6 @@ pub(crate) fn mkdirs(mt: &MountTable, p: &str, who: &str) -> Result<(), VfsError
         i += k + 1;
     }
     Ok(())
-}
-
-/// `SYS_PATH_READ` / `SYS_PATH_WRITE` over the VFS. `inb` is the whole request; `cap` the read ceiling.
-/// Returns `(bytes to copy out, return value)` or `-errno`.
-pub fn path_fulfil(nr: u64, inb: &[u8], caller: &str, cap: usize) -> Result<(Vec<u8>, i64), i64> {
-    let h = una_abi::PATH_IO_HDR_LEN;
-    if inb.len() < h {
-        return Err(una_abi::EINVAL);
-    }
-    let plen = u16::from_le_bytes([inb[0], inb[1]]) as usize;
-    let flags = u16::from_le_bytes([inb[2], inb[3]]);
-    let rsv = u32::from_le_bytes([inb[4], inb[5], inb[6], inb[7]]);
-    let mut o8 = [0u8; 8];
-    o8.copy_from_slice(&inb[8..16]);
-    let off = u64::from_le_bytes(o8);
-    if rsv != 0 || plen == 0 || inb.len() < h + plen {
-        return Err(una_abi::EINVAL);
-    }
-    let path = core::str::from_utf8(&inb[h..h + plen]).map_err(|_| una_abi::EINVAL)?;
-    if !path_ok(path) && !(path == "/" && nr == una_abi::SYS_PATH_READ && flags & una_abi::PATH_R_LIST != 0) {
-        return Err(una_abi::EINVAL); // RING3EXEC (B521): `/` itself is a path only for a listing (`ls /`)
-    }
-    let data = &inb[h + plen..];
-    let who = principal_for(path, caller);
-    if nr == una_abi::SYS_PATH_READ && flags == 0 && data.is_empty() && who == KERNEL_PRINCIPAL {
-        if let Some(b) = crate::video::text::resident_read(path, off, cap) {
-            let k = b.len() as i64;
-            return Ok((b, k)); // LUMENFAST (B507): a face the kernel holds, from that copy — no mount table, no volume walk
-        }
-    }
-    if nr == una_abi::SYS_PATH_WRITE {
-        crate::video::text::resident_forget(path); // LUMENFAST (B507): the file changes; the resident copy no longer stands for it
-    }
-    #[cfg(feature = "sonde")] if nr == una_abi::SYS_PATH_READ && path == crate::sonde::DEPTH0_PATH { return crate::sonde::depth0_read(off, cap); } let mt = crate::shell::vfs_mount_table(); // SONDE2 (SR105): the published depth frame, read by name before any volume walk
-    if nr == una_abi::SYS_PATH_READ {
-        if !data.is_empty() {
-            return Err(una_abi::EINVAL);
-        }
-        if flags & una_abi::PATH_R_LIST != 0 {
-            return list_dir(&mt, path, caller, off, cap); // HOLOCRON2 (B355): a directory's names — RING3EXEC (B521): under the ownership ACL, as the caller
-        }
-        let st = if who == KERNEL_PRINCIPAL { mt.stat(path) } else { mt.open_read(path, who) }.map_err(|e| errno(&e))?;
-        if st.kind == NodeKind::Dir {
-            return Err(una_abi::EISDIR);
-        }
-        if off >= st.size || cap == 0 {
-            return Ok((Vec::new(), 0));
-        }
-        let n = ((st.size - off) as usize).min(cap);
-        let b = mt.read(path, off, n).map_err(|e| errno(&e))?;
-        let k = b.len() as i64;
-        return Ok((b, k));
-    }
-    if nr != una_abi::SYS_PATH_WRITE || data.len() > una_abi::PATH_IO_MAX {
-        return Err(una_abi::EINVAL);
-    }
-    if flags == una_abi::PATH_W_RENAME { crate::video::text::resident_forget(core::str::from_utf8(data).unwrap_or("")); let r = crate::fs::vfs::ring3_rename(&mt, path, off, data, caller); return if r < 0 { Err(r) } else { Ok((Vec::new(), 0)) }; } if flags & !(una_abi::PATH_W_TRUNC | una_abi::PATH_W_MKDIRS | una_abi::PATH_W_UNLINK) != 0 { // RING3RENAME (B608): the rename flag, alone, AS THE CALLER (never `principal_for`'s installer grant) through the one body x86's default kernel calls too. LINE-NEUTRAL append, before this comment.
-        return Err(una_abi::EINVAL);
-    }
-    if flags & una_abi::PATH_W_UNLINK != 0 {
-        if !data.is_empty() || off != 0 {
-            return Err(una_abi::EINVAL);
-        }
-        mt.unlink(path, who).map_err(|e| errno(&e))?;
-        return Ok((Vec::new(), 0));
-    }
-    if flags & una_abi::PATH_W_MKDIRS != 0 {
-        mkdirs(&mt, path, who).map_err(|e| errno(&e))?;
-    }
-    if flags & una_abi::PATH_W_TRUNC != 0 {
-        if off != 0 {
-            return Err(una_abi::EINVAL);
-        }
-        let w = mt.put_file(path, data, who).map_err(|e| errno(&e))?;
-        return Ok((Vec::new(), w as i64));
-    }
-    let st = mt.stat(path).map_err(|e| errno(&e))?;
-    if st.kind == NodeKind::Dir {
-        return Err(una_abi::EISDIR);
-    }
-    if off > st.size {
-        return Err(una_abi::EINVAL);
-    }
-    let w = mt.write_all_at(path, off, data, who).map_err(|e| errno(&e))?;
-    Ok((Vec::new(), w as i64))
 }
 
 // ── tests selfdiag ──────────────────────────────────────────────────────────────────────────────────
@@ -351,22 +238,4 @@ pub fn tree_root(mt: &MountTable) -> Option<String> {
         }
     }
     None
-}
-
-// ── HOLOCRON2 (rmbp-ledger B355): `PATH_R_LIST` — RING3EXEC (B521): under the ownership ACL ─────────────
-/// A directory's entry names for ring 3 (`\n`-joined; a directory gets a trailing `/`), from byte `off` of
-/// that listing, at most `cap` bytes. RING3EXEC (B521): the directory is listed iff `caller` (the ATTRSURF
-/// principal `user:<name>#<uid>`, or `anon`) may READ it by the volume's ACL — `MountTable::list_as` opens it
-/// as the caller (native: the directory inode's `owner`/`grants:` rows through `unafs::read_authz`, ROOTACL's
-/// `system` public; foreign: the mount capability); a refusal is `-EACCES` by the ACL's word. HOLOCRON2's
-/// home-only rule is retired: it stood in for this check (the old body read the directory with no principal),
-/// and a home the user owns still lists because its owner row says so. Always the CALLER's principal, never
-/// `principal_for`'s installer grant — the grant is a write authority and stays scoped to `path_fulfil`'s
-/// file verbs. Names are what the directory holds — the medium's authority, so Holocron's `SecretList` has no
-/// index file to drift from it.
-fn list_dir(mt: &MountTable, path: &str, caller: &str, off: u64, cap: usize) -> Result<(Vec<u8>, i64), i64> {
-    let ents = mt.list_as(path, caller).map_err(|e| errno(&e))?;
-    let out = crate::fs::vfs::listing_window(&ents, off, cap);
-    let n = out.len() as i64;
-    Ok((out, n))
 }

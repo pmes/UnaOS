@@ -3690,7 +3690,7 @@ impl TxCost {
 // read AS THE CALLER through the resolved backend's `open_read` — native UnaFS asks `unafs::read_authz` on the
 // directory's own inode (`owner` / `grants:<principal>` with the read right; ROOTACL's `system` reads for
 // everyone), a foreign volume its mount capability — and only a permitted directory is listed. Shared by
-// `selfdiag::list_dir` (the selfdiag build) and the x86 default kernel's `SYS_PATH_READ` (`arch/x86_64/syscall.rs`).
+// `fs::pathauth::fulfil`'s `PATH_R_LIST` (the path door on both arches, PATHAUTH SR10251).
 // =================================================================================================
 
 impl MountTable {
@@ -3753,7 +3753,7 @@ fn tx_boot_quiet(us: u64) -> bool {
 // =================================================================================================
 // RING3RENAME (rmbp-ledger B608) — TAIL-APPENDED (this file's panic Locations are line-pinned). The ring-3 face of
 // [`MountTable::rename`]: `SYS_PATH_WRITE` with `una_abi::PATH_W_RENAME` (layout in una-abi's RING3RENAME block),
-// called by x86's `path_write_as` (the default kernel) and `selfdiag::path_fulfil` (x86 and aarch64) — one body, so
+// called by `fs::pathauth::write_as` (the path door on both arches, PATHAUTH SR10251) — one body, so
 // the arches cannot drift. The mount table already owns the primitive (the cross-volume and cross-mount-root
 // refusals, the SOURCE OBJECT's write ACL, the RECEIVING directory's write ACL, the backend's one-transaction relink
 // and the NSGEN bump); this adds only what a non-kernel caller needs on top:

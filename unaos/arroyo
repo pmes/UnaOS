@@ -1336,13 +1336,13 @@ fi
 [ -n "${UNAOS_UNA:-}" ] && _feats="${_feats}una,"   # UNAMETAL (LEDGER SR90): `tests una` (kernel unaapp.rs: UNA.ELF spawned, Ctrl+3 + `help` typed into its console, Ctrl+Q, its exit read back). x86. Kept in sync with builder/src/main.rs, banner-cert.sh, k8-reach.registry.
 [ -n "${UNAOS_SONDE:-}" ] && _feats="${_feats}sonde,"   # REALSENSE (LEDGER SR92, R112): `tests sonde` (kernel sonde.rs: the D435i census fixture, then the boot's D400 record — SKIP(no-device) without the camera) + drivers/uvc.rs `multi` + drivers/realsense_xu.rs; implies uvc. x86. Kept in sync with builder/src/main.rs, banner-cert.sh, k8-reach.registry.
 [ -n "${UNAOS_SONDE_RECORD:-}" ] && _feats="${_feats}sonderec,"   # SONDERECORD (LEDGER SR472): `tests sonderec` (kernel sonde.rs tail: N depth frames of the D435i as PRB1 records to `/probe-<n>.prb` on the boot volume, N = the knob's value, read with option_env! inside the gated items, clamped 1..=30, else 12; + uvc.rs hwmon::intcal, the GETINTCAL intrinsics); implies sonde. Both arches. Kept in sync with builder/src/main.rs, banner-cert.sh and the K8_FEATS arm (k8-reach).
-# AETHERMETAL (SR66): UNAOS_AETHER=1 arms `tests aether` (crate::aether: APPS/AETHER.ELF validated, spawned, its page report read; implies selfdiag for SYS_PATH_READ). x86 (no K8_FEATS arm: scripts/k8-reach.registry NA row). Kept in sync with builder/src/main.rs.
+# AETHERMETAL (SR66): UNAOS_AETHER=1 arms `tests aether` (crate::aether: APPS/AETHER.ELF validated, spawned, its page report read; the path door is on every build since PATHAUTH SR10251, so it no longer implies selfdiag). x86 (no K8_FEATS arm: scripts/k8-reach.registry NA row). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_AETHER:-}" ] && _feats="${_feats}aether,"
-# STRIAMETAL (LEDGER SR139): UNAOS_STRIA=1 arms `tests stria` (crate::striaapp: APPS/STRIA.ELF validated, spawned on system/test-f/TEST.WEBM, its end line read) and STRIA.ELF first for the media types it declares (fs/assoc.rs); implies selfdiag for SYS_PATH_READ. Both arches (the K8_FEATS arm is in kernel8(); esp_jetson builds from this line). Kept in sync with builder/src/main.rs, banner-cert.sh and the three image-line env files.
+# STRIAMETAL (LEDGER SR139): UNAOS_STRIA=1 arms `tests stria` (crate::striaapp: APPS/STRIA.ELF validated, spawned on system/test-f/TEST.WEBM, its end line read) and STRIA.ELF first for the media types it declares (fs/assoc.rs); no longer implies selfdiag (PATHAUTH SR10251: the path door is on every build). Both arches (the K8_FEATS arm is in kernel8(); esp_jetson builds from this line). Kept in sync with builder/src/main.rs, banner-cert.sh and the three image-line env files.
 [ -n "${UNAOS_STRIA:-}" ] && _feats="${_feats}stria,"
 # NETRING3 (B306): UNAOS_NETRING3=1 arms SYS_GETRANDOM 56 / SYS_RESOLVE 57 for ring 3 and `tests net`. Both arches (the K8_FEATS arm is in kernel8()). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_NETRING3:-}" ] && _feats="${_feats}netring3,"
-# SELFDIAG (B324, R82): UNAOS_SELFDIAG=1 arms the boot log on disk (/var/log/boot.<n>.witness on a UnaFS root), SYS_PATH_READ 59 / SYS_PATH_WRITE 60 for APPS/DIAG.ELF and `tests selfdiag`. Both arches (the K8_FEATS arm is in kernel8()). Kept in sync with builder/src/main.rs.
+# SELFDIAG (B324, R82): UNAOS_SELFDIAG=1 arms the boot log on disk (/var/log/boot.<n>.witness on a UnaFS root), and `tests selfdiag` (the path door APPS/DIAG.ELF uses is on every build, as the caller: PATHAUTH SR10251). Both arches (the K8_FEATS arm is in kernel8()). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_SELFDIAG:-}" ] && _feats="${_feats}selfdiag,"
 # BRIGHTFLOOR: UNAOS_PREFS_RESET=1 resets system.display.* to defaults at every login (the safe-mode boot knob; `[prefs] display reset=1 reason=knob`). Both arches (the K8_FEATS arm is in kernel8()). Kept in sync with builder/src/main.rs.
 [ -n "${UNAOS_PREFS_RESET:-}" ] && _feats="${_feats}prefs_reset,"
@@ -12888,11 +12888,11 @@ kernel8() {
     fi
     if [ -n "${UNAOS_AETHER:-}" ]; then
         K8_FEATS="${K8_FEATS},aether"
-        echo -e "${COLOR_YELLOW}  • UNAOS_AETHER: AETHERMETAL — tests aether (APPS/AETHER.ELF spawned, its page report read); implies selfdiag${COLOR_RESET}"
+        echo -e "${COLOR_YELLOW}  • UNAOS_AETHER: AETHERMETAL — tests aether (APPS/AETHER.ELF spawned, its page report read)${COLOR_RESET}"
     fi
     if [ -n "${UNAOS_STRIA:-}" ]; then
         K8_FEATS="${K8_FEATS},stria"
-        echo -e "${COLOR_YELLOW}  • UNAOS_STRIA: STRIAMETAL — tests stria (APPS/STRIA.ELF spawned on system/test-f/TEST.WEBM, its end line read; the Pi's sound is refused by name); implies selfdiag${COLOR_RESET}"
+        echo -e "${COLOR_YELLOW}  • UNAOS_STRIA: STRIAMETAL — tests stria (APPS/STRIA.ELF spawned on system/test-f/TEST.WEBM, its end line read; the Pi's sound is refused by name)${COLOR_RESET}"
     fi
     if [ -n "${UNAOS_UVC:-}" ]; then
         K8_FEATS="${K8_FEATS},uvc"

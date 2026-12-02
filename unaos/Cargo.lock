@@ -256,6 +256,10 @@ name = "palette_core"
 version = "0.1.0"
 
 [[package]]
+name = "pathauth_core"
+version = "0.1.0"
+
+[[package]]
 name = "pixel_core"
 version = "0.1.0"
 dependencies = [
@@ -568,6 +572,7 @@ dependencies = [
  "net",
  "noto-sans-mono-bitmap",
  "palette_core",
+ "pathauth_core",
  "pixel_core",
  "prefs_core",
  "probe_core",

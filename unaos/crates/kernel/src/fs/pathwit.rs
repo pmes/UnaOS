@@ -4,7 +4,7 @@
 //! CHARTER: Kernel — fs-core
 //!
 //! PATHAUTH (LEDGER SR10251) — the witness `tests pathauth`. It asks the ring-3 path door's own body (the function
-//! the `SYS_PATH_READ` / `SYS_PATH_WRITE` dispatch arms call on this build, see [`door`]) for the machine's private
+//! the `SYS_PATH_READ` / `SYS_PATH_WRITE` dispatch arms call on both arches, `fs::pathauth::fulfil`, see [`door`]) for the machine's private
 //! files AS A PROGRAM WOULD: under the principal `anon` (a program with no session) and under a user principal that
 //! owns nothing. Every probe prints what it got; a probe the access-control rules say must be refused and that was
 //! served is a HOLE. The verdict is `:: PATHAUTH: … holes=<n> … -> PASS ::` only with zero holes and every
@@ -67,18 +67,10 @@ fn req(path: &str, flags: u16, off: u64, data: &[u8]) -> Vec<u8> {
 fn door(nr: u64, path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> Option<(i64, Vec<u8>)> {
     let r = req(path, flags, off, data);
     let cap = if nr == una_abi::SYS_PATH_READ { una_abi::PATH_IO_MAX } else { 0 };
-    #[cfg(feature = "selfdiag")]
-    {
-        return Some(match crate::selfdiag::path_fulfil(nr, &r, who, cap) {
-            Ok((b, n)) => (n, b),
-            Err(e) => (e, Vec::new()),
-        });
-    }
-    #[cfg(not(feature = "selfdiag"))]
-    {
-        let _ = (r, cap, who);
-        None
-    }
+    Some(match crate::fs::pathauth::fulfil(nr, &r, who, cap) {
+        Ok((b, n)) => (n, b),
+        Err(e) => (e, Vec::new()),
+    })
 }
 
 struct Tally {
