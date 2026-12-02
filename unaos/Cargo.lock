@@ -537,6 +537,7 @@ dependencies = [
  "crc32fast",
  "crypto_core",
  "fatfs",
+ "font_core",
 ]
 
 [[package]]

@@ -6,7 +6,7 @@
    the kernel places it in the ELF window (elf model: every segment mapped at its p_vaddr from heap frames, BSS
    zeroed, the stack at the window top sized by PT_GNU_STACK from `-z stack-size=`). The shell needs the window
    for what the 16 KiB fixed window cannot hold: midden_core's command table and help text, font_core, the
-   DejaVu face read into the heap (SYS_SBRK) and the scrollback.
+   role table's Mono face (JetBrains Mono) read into the heap (SYS_SBRK) and the scrollback.
 
    NO PHDRS clause (with one, lld leaves PT_GNU_STACK's p_memsz 0 — measured by RING3WIN). lld lays out
    R / R+X / R+W PT_LOADs on separate pages itself, and emits a PT_NOTE for `.note.unaos.app` (EXECNAME's

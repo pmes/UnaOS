@@ -189,19 +189,10 @@ pub trait Host: Sized + Clone + core::fmt::Debug + Default + 'static {
         }
     }
     /// A `font-family` value as an interned family-list id (0 sans-serif, 1 serif, 2 monospace, 3 the
-    /// standard font are fixed). The default classifies the first family into those four.
+    /// standard font are fixed). The default asks font_core's ONE generic-family table (AETHERFACES SR10252,
+    /// `font_core::ui::role_of_family_list`) for the role and returns that role's fixed id ([`family_id`]).
     fn intern_family_list(value: &str) -> Option<u16> {
-        let first = value.split(',').next()?.trim().trim_matches(|c| c == '"' || c == '\'').to_ascii_lowercase();
-        if first.is_empty() || matches!(first.as_str(), "inherit" | "initial" | "unset" | "revert") {
-            return None;
-        }
-        Some(if first == "monospace" || first.contains("mono") || first.contains("courier") || first.contains("consolas") {
-            MONO
-        } else if first == "serif" || first.contains("times") || first.contains("georgia") {
-            SERIF
-        } else {
-            SANS
-        })
+        font_core::ui::role_of_family_list(value).map(family_id)
     }
     /// The family-list id of the form controls' font (Chromium: `Arial`).
     fn control_family() -> u16 {
@@ -394,3 +385,26 @@ impl Adv {
         self
     }
 }
+
+// ---- AETHERFACES (LEDGER SR10252): the fixed family-list ids against font_core's roles (named tail block) ----
+
+/// AETHERFACES (SR10252): the fixed family-list id of a role (Serif -> [`SERIF`], Mono -> [`MONO`], every other -> [`SANS`]).
+pub fn family_id(role: font_core::ui::Role) -> u16 {
+    match role {
+        font_core::ui::Role::Serif => SERIF,
+        font_core::ui::Role::Mono => MONO,
+        _ => SANS,
+    }
+}
+
+/// AETHERFACES (SR10252): the role a fixed family-list id asks for — [`STANDARD`] is font_core's `STANDARD_ROLE`
+/// (Chromium's standard font, a serif); an id a host interned beyond the four asks for Sans.
+pub fn family_role(id: u16) -> font_core::ui::Role {
+    match id {
+        SERIF => font_core::ui::Role::Serif,
+        MONO => font_core::ui::Role::Mono,
+        STANDARD => font_core::ui::STANDARD_ROLE,
+        _ => font_core::ui::Role::Sans,
+    }
+}
+

@@ -3,7 +3,7 @@
 #
 # AETHERMETAL M1 (LEDGER SR66): `APPS/AETHER.ELF` — Aether, UnaOS's browser, as ONE ring-3 program on the image,
 # in the LUMENAPP shape (B323, R82): one compositor window (SYS_WIN_CREATE .. SYS_WIN_PRESENT, the INPUT_EV_*
-# ring), the DejaVu faces off the volume through font_core::ui, linked in the ELF window (user-aether-x86.ld).
+# ring), the role table's faces (font_core::ui::FACES, AETHERFACES SR10252) off the volume through font_core::ui, linked in the ELF window (user-aether-x86.ld).
 # It opens an HTML file off the volume (/system/doc/welcome.html), parses it with html_core, cascades it with
 # css_core (the page's <style> + style=""), lays it out with layout_core — LAYOUTCORE (SR76, AETHERMETAL M2): the
 # host engine's own layout (box generation, the taffy mapping, the inline formatter, tables), no_std, the SAME

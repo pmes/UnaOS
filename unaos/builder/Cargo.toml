@@ -13,3 +13,6 @@ crc32fast = "1"
 # VEINTLS (SR36): the trust bundle's sha256 is checked against its pin with UnaOS's own SHA-256 (in-tree,
 # zero third-party crates) before system/trust/roots.pem is staged.
 crypto_core = { path = "../libs/sys/crypto_core" }
+# AETHERFACES (LEDGER SR10252): the faces staged into /system/fonts are the rows of font_core's ONE role table
+# (`font_core::ui::FACES`), read here, never a list of the builder's own (the crypto_core shape: an in-tree path dep).
+font_core = { path = "../libs/text/font_core" }

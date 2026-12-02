@@ -6,7 +6,7 @@
 # SYS_STAT), a centre editor over edit_core (Tabula's core, the one the host Tabula links, SR73), a bottom
 # console that is MIDDEN.ELF's loop over midden_core (copied into src/console.rs, the crate not linked). The
 # MIDDENTWIN shape (crates/user-midden, SR75): own workspace root, no_std/no_main, linked in the ELF window
-# (user-una-x86.ld), text through font_core::ui from the DejaVu faces on the volume with font8x8 as fallback.
+# (user-una-x86.ld), text through font_core::ui from the role table's Mono face (font_core::ui::FACES, AETHERFACES SR10252) on the volume with font8x8 as fallback.
 # The host Una (vessels/una, GTK) stays (R104).
 #
 # The empty [workspace] table makes this crate its OWN workspace root, so the parent workspace never builds

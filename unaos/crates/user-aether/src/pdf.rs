@@ -99,7 +99,7 @@ pub struct View {
     w: i32,
     /// Page `i`'s pixmap at the current fit, while it is on (or next to) the window.
     cache: Vec<Option<Pixmap>>,
-    /// The faces unembedded fonts are drawn with (the DejaVu faces txt.rs read off the volume).
+    /// The faces unembedded fonts are drawn with (the role table's regular Sans and Mono, Inter and JetBrains Mono, that txt.rs read off the volume; no serif face is vendored).
     faces: Fallback<'static>,
 }
 

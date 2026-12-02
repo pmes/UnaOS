@@ -12,8 +12,8 @@
 // css_core (Syntax 3, Selectors 4, the cascade sort — matched over html_core's arena through `style::El`),
 // layout_core (LAYOUTCORE SR76, AETHERMETAL M2: the host engine's box generation, taffy style mapping, inline
 // formatter, tables and margin collapsing — the SAME engine handlers/aether lays out with; M1's in-crate
-// formatter is gone), font_core::ui (the engine the kernel's video::text and Lumen draw with, the DejaVu faces off
-// the volume).
+// formatter is gone), font_core::ui (the engine the kernel's video::text and Lumen draw with, the role table's faces
+// off the volume, font_core::ui::FACES).
 //
 // PIPELINE. read (/system/doc/welcome.html, SYS_PATH_READ, else SYS_OPEN) → html_core::parse_document →
 // style::compute (<style> + style="", every winning declaration through layout_core::css::apply_declaration) →
@@ -24,7 +24,7 @@
 // KEYS. Up/Down scroll a line (20 px), the wheel three, PageUp/PageDown (and Space) a window less one line,
 // Home/End (and Cmd/Ctrl+Home/End) the top and the bottom. Esc, or the window's close, exits.
 //
-// WIRE. `:: AETHER: start src=<path|open|none> bytes=<n> font=<dejavu-sans font_kib=<n>|font8x8 font_why=<w>> ::`
+// WIRE. `:: AETHER: start src=<path|open|none> bytes=<n> font=<inter font_kib=<n> faces=<n> face_names=<a+b+..>|font8x8 font_why=<w>> ::`
 // once, then after the first paint ONE report the kernel's `tests aether` reads at the console seam (aether.rs):
 // `:: AETHER: page <path> -> PASS|FAIL painted=<n> lines=<n> blocks=<n> elements=<n> rules=<n> doc_h=<n> ms=<n> ::`
 // — `painted` the window's pixels that differ from the canvas colour, `lines` the line boxes of the page; PASS when
@@ -813,7 +813,10 @@ pub extern "C" fn _start() -> ! {
     l.put(b" bytes=").dec(bytes.len() as i64);
     match &why {
         None => {
-            l.put(b" font=").put(txt.name()).put(b" font_kib=").dec((txt.bytes / 1024) as i64).put(b" faces=").dec(txt.faces as i64);
+            l.put(b" font=").put(txt.name()).put(b" font_kib=").dec((txt.bytes / 1024) as i64).put(b" faces=").dec(txt.faces as i64).put(b" face_names="); // AETHERFACES (SR10252): the role table's faces this start loaded, by name
+            for (k, n) in txt.names.iter().enumerate() {
+                l.put(if k == 0 { b"" as &[u8] } else { b"+" }).put(n.as_bytes());
+            }
         }
         Some(w) => {
             l.put(b" font=font8x8 font_why=").put(w.name()).put(b" font_code=").dec(w.code());
@@ -836,6 +839,7 @@ pub extern "C" fn _start() -> ! {
     radius_witness(&mut fonts); // KERNELRADIUSTWIN (SR9679): the elliptical-corner witness, before the page's own layout
     lay(&mut page, &mut fonts, app.w, app.h);
     justify_witness(&mut fonts); // AETHERJUSTIFYELF (SR9682): the justified-paragraph witness, once, after the page's own layout
+    families_witness(&mut fonts); // AETHERFACES (SR10252): which role and face each generic and named family draws with
     app.hist.push_document(&page.path);
     chrome::start(&mut app, &page); // SR109: the person's files, the first tab's title
     let mut cv = paint::Canvas::new(app.w, app.h);
@@ -1307,7 +1311,9 @@ fn radius_witness(fonts: &mut txt::Fonts) {
 /// AETHERJUSTIFYELF (SR9682): the twin of SR1057 / SR1156 on this ring, read off the PAINTED pixels. Justification is
 /// placement, done once by layout_core's `justify_line`; paint.rs draws every `Frag::Text` at its own `x` and, since
 /// AETHERJUSTIFYDECO, spans its underline and its marks over the stretched gap to the next piece (`justify_span`). One
-/// page of three 200px / 16px justified two-line paragraphs of the same text (`#j` plain, `#u` inside `<u>`, `#f` with a
+/// page of three 190px / 16px justified two-line paragraphs (AETHERFACES SR10252: 190, not 200, since the faces are Inter —
+/// at 200px Inter fits seven words on line 1 with 0.39 px of slack, a 0.07 px share an unjustified line also passes;
+/// at 190px six words, natural 175.71 px, share 2.86 px — DejaVu's 200px share was 2.88) of the same text (`#j` plain, `#u` inside `<u>`, `#f` with a
 /// find match "bbbb cc" marked through the chrome's own road: `text_boxes`, `ui::Flat`, `Flat::find`, `Flat::marks`)
 /// and one NOT justified line `#m` (`letter-spacing: 2px`, "bbbbb", a find mark over the whole fragment) is
 /// laid out and painted with the calls `lay` and the main loop make (`paint::inks`, `paint::canvas_bg`,
@@ -1321,7 +1327,7 @@ fn radius_witness(fonts: &mut txt::Fonts) {
 /// box=<px> gaps=<n> gap=<px> spread=<px> last_gaps=<n> last_max=<px> each=<px>,<px>,.. ::` (px to 0.01; `each` is
 /// line 1's gaps in order; every failing clause is named).
 fn justify_witness(fonts: &mut txt::Fonts) {
-    const HTML: &str = "<!doctype html><body style=\"margin:0\"><p id=\"j\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p><p id=\"u\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\"><u>aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</u></p><p id=\"f\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p><p id=\"m\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;letter-spacing:2px\">bbbbb</p>";
+    const HTML: &str = "<!doctype html><body style=\"margin:0\"><p id=\"j\" style=\"margin:0;padding:0;border:0;width:190px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p><p id=\"u\" style=\"margin:0;padding:0;border:0;width:190px;font-size:16px;text-align:justify\"><u>aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</u></p><p id=\"f\" style=\"margin:0;padding:0;border:0;width:190px;font-size:16px;text-align:justify\">aa bbbb cc dddd ee ffff gg hhhh ii jjjj kk llll</p><p id=\"m\" style=\"margin:0;padding:0;border:0;width:200px;font-size:16px;letter-spacing:2px\">bbbbb</p>";
     const W: i32 = 240;
     const H: i32 = 160;
     let page = Page::open(HTML, String::from("justify-witness"), W, H);
@@ -1435,11 +1441,11 @@ fn reasons(l: &mut Line, why: &[&[u8]]) {
 /// AETHERJUSTIFYELF (SR9682): the paint clause of [`justify_witness`]. The witness tree is painted into a `w` x `h`
 /// canvas exactly as the window paints a page, then line 1 of each paragraph is read (its band from `text_boxes`, which
 /// is canvas space at scroll 0; a column is ink when any pixel of the band differs from the canvas colour):
-/// - `runs`: `#j`'s ink columns, split wherever 4 or more blank columns run (DejaVu Sans 16px: line 1's letters leave
+/// - `runs`: `#j`'s ink columns, split wherever 4 or more blank columns run (measured with DejaVu Sans 16px: line 1's letters leave
 ///   at most 2, a word space at least 5; line 2's "ii" and "llll" leave 3, and line 2 is not read), must number `want`
 ///   (line 1's word fragments). FAIL `runs`.
 /// - `ink_r`: `#j`'s rightmost ink column must lie in [box_r - 3, box_r + 1], `box_r` the content box's right edge
-///   column (a glyph's right bearing is under 1.5 px, the snap 0.5, the floor 1; unjustified it ends near 185 of 200).
+///   column (a glyph's right bearing is under 1.5 px, the snap 0.5, the floor 1; unjustified it ends near 176 of 190 with Inter).
 ///   FAIL `ragged-ink`.
 /// - `ul`: `#u`'s underline row (the band row with the most ink columns) must have no canvas-colour column between its
 ///   first and last ink column. FAIL `ul-hole`. Its last ink column must not pass `box_r` nor the glyphs' rightmost
@@ -1575,5 +1581,112 @@ fn justify_paint(tree: &style::Tree, fonts: &txt::Fonts, w: i32, h: i32, want: u
     l.put(b" ul_holes=").dec(ul_holes as i64).put(b" ul=").dec(ul0 as i64).put(b"..").dec(ul1 as i64);
     l.put(b" find_holes=").dec(find_holes as i64).put(b" find=").dec(f0 as i64).put(b"..").dec(f1 as i64);
     l.put(b" plain=").dec(m0 as i64).put(b"..").dec(m1 as i64).put(b" plain_ink=").dec(mink as i64);
+    l.put(b" ::").wire();
+}
+
+// ---- AETHERFACES (LEDGER SR10252): the families witness (named tail block) ----
+
+/// AETHERFACES (SR10252): one 16px paragraph per probe, the same string, through this ring's whole road (html_core, the
+/// cascade, layout_core's `intern_family_list` -> font_core's ONE generic-family table, `txt::Fonts`).
+const FAMILIES_PAGE: &str = "<!doctype html><body style=\"margin:0\"><p id=\"f0\" style=\"margin:0;font-size:16px;font-family:serif\">Hamburgefonstiv</p><p id=\"f1\" style=\"margin:0;font-size:16px;font-family:sans-serif\">Hamburgefonstiv</p><p id=\"f2\" style=\"margin:0;font-size:16px;font-family:monospace\">Hamburgefonstiv</p><p id=\"f3\" style=\"margin:0;font-size:16px;font-family:'Times New Roman'\">Hamburgefonstiv</p><p id=\"f4\" style=\"margin:0;font-size:16px;font-family:Arial\">Hamburgefonstiv</p><p id=\"f5\" style=\"margin:0;font-size:16px;font-family:'Courier New'\">Hamburgefonstiv</p></body>";
+
+/// Once at start: for each probe of [`FAMILIES_PAGE`] the role its family list ASKED for, the role and face that DREW it
+/// (`Engine::draw_role`: the stand-in while no face of the asked role is loaded) and its laid-out advance (line 1's text
+/// fragments, px to 0.01). Wire, two lines (the generics, then the named families):
+/// `:: AETHER: families -> PASS|FAIL [reason=..] str=Hamburgefonstiv px=16 serif=<asked>:<drew>:<face>:<adv>
+/// sans-serif=.. monospace=.. serif_face=<face|owed> ::` and `:: AETHER: families-named -> PASS|FAIL times=.. arial=..
+/// courier=.. ::`. PASS = the asked roles are serif, sans, mono, serif, sans, mono in that order; each drew role is the
+/// stand-in rule's; mono's face differs from sans's and its advance too; serif drew a serif face when one is loaded.
+fn families_witness(fonts: &mut txt::Fonts) {
+    use font_core::ui::Role;
+    const W: i32 = 400;
+    const H: i32 = 200;
+    let page = Page::open(FAMILIES_PAGE, String::from("families-witness"), W, H);
+    let tree = layout_core::layout(&style::Doc(page.doc), &page.sty, fonts, (W as f32, H as f32));
+    let inks = paint::inks(&tree);
+    let word = |r: Role| -> &'static [u8] {
+        match r {
+            Role::Serif => b"serif",
+            Role::Mono => b"mono",
+            Role::Sans => b"sans",
+            Role::Fallback => b"fallback",
+            Role::Script => b"script",
+        }
+    };
+    // (asked, drew, face, advance) per probe
+    let mut got: Vec<Option<(Role, Role, &'static str, f32)>> = Vec::new();
+    for k in 0..6u8 {
+        let id = [b'f', b'0' + k];
+        let want = core::str::from_utf8(&id).unwrap_or("");
+        let ifc = tree.inline.iter().find(|(n, _)| tree.node_map.get(n).and_then(|d| layout_core::DomNode::attr(d, "id")).as_deref() == Some(want));
+        got.push(ifc.and_then(|(_, il)| {
+            let base = il.lines.first()?.2;
+            let mut adv = 0.0f32;
+            let mut sel = None;
+            for f in &il.frags {
+                if let layout_core::inline::Frag::Text { node, baseline, width, .. } = f {
+                    if (*baseline - base).abs() < 0.01 {
+                        adv += *width;
+                        sel = sel.or_else(|| inks.get(node).map(|i| i.sel));
+                    }
+                }
+            }
+            let (asked, drew, face) = fonts.0.borrow().face_of(sel?);
+            Some((asked, drew, face, adv))
+        }));
+    }
+    drop(tree);
+    page.free();
+    let want = [Role::Serif, Role::Sans, Role::Mono, Role::Serif, Role::Sans, Role::Mono];
+    let serif_loaded = fonts.0.borrow().face_of(layout_core::FontSel::new(layout_core::SERIF, 400, false)).1 == Role::Serif;
+    let mut why: Vec<&[u8]> = Vec::new();
+    if got.iter().any(|g| g.is_none()) {
+        why.push(b"no-ifc");
+    }
+    if got.iter().zip(want.iter()).any(|(g, w)| g.is_some_and(|g| g.0 != *w)) {
+        why.push(b"asked");
+    }
+    if got.iter().any(|g| g.is_some_and(|g| g.1 != if g.0 == Role::Serif && !serif_loaded { Role::Sans } else { g.0 })) {
+        why.push(b"drew");
+    }
+    match (got[1], got[2]) {
+        (Some(s), Some(m)) if s.2 != m.2 && (s.3 - m.3).abs() > 0.5 => {}
+        _ => why.push(b"mono-same"),
+    }
+    let px = |l: &mut Line, v: f32| {
+        let c = (v * 100.0 + 0.5) as i64;
+        l.dec(c / 100).put(b".");
+        if c % 100 < 10 {
+            l.put(b"0");
+        }
+        l.dec(c % 100);
+    };
+    let probe = |l: &mut Line, name: &[u8], g: Option<(Role, Role, &'static str, f32)>| {
+        l.put(b" ").put(name).put(b"=");
+        match g {
+            Some((a, d, f, adv)) => {
+                l.put(word(a)).put(b":").put(word(d)).put(b":").put(f.as_bytes()).put(b":");
+                px(l, adv);
+            }
+            None => {
+                l.put(b"none");
+            }
+        }
+    };
+    let verdict: &[u8] = if why.is_empty() { b"PASS" } else { b"FAIL" };
+    let mut l = Line::new(b":: AETHER: families -> ");
+    l.put(verdict);
+    reasons(&mut l, &why);
+    l.put(b" str=Hamburgefonstiv px=16");
+    probe(&mut l, b"serif", got[0]);
+    probe(&mut l, b"sans-serif", got[1]);
+    probe(&mut l, b"monospace", got[2]);
+    l.put(b" serif_face=").put(if serif_loaded { got[0].map_or(b"none" as &[u8], |g| g.2.as_bytes()) } else { b"owed" });
+    l.put(b" ::").wire();
+    let mut l = Line::new(b":: AETHER: families-named -> ");
+    l.put(verdict);
+    probe(&mut l, b"times", got[3]);
+    probe(&mut l, b"arial", got[4]);
+    probe(&mut l, b"courier", got[5]);
     l.put(b" ::").wire();
 }

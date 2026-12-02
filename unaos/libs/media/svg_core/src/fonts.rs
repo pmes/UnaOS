@@ -158,12 +158,13 @@ impl FontSet {
     }
 
     fn generic(&self, name: &str) -> Option<&str> {
-        Some(match name.to_ascii_lowercase().as_str() {
-            "serif" => &self.serif,
-            "sans-serif" => &self.sans_serif,
-            "monospace" => &self.monospace,
-            "cursive" => &self.cursive,
-            "fantasy" => &self.fantasy,
+        use font_core::ui::Generic; // AETHERFACES (SR10252): the keyword is font_core's ONE generic-family table's word
+        Some(match Generic::parse(name)? {
+            Generic::Serif => &self.serif,
+            Generic::SansSerif => &self.sans_serif,
+            Generic::Monospace => &self.monospace,
+            Generic::Cursive => &self.cursive,
+            Generic::Fantasy => &self.fantasy,
             _ => return None,
         })
     }

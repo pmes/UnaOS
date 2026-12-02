@@ -80,13 +80,17 @@ pub enum Generic {
 
 impl Generic {
     pub fn keyword(self) -> &'static str {
+        self.shared().keyword() // AETHERFACES (SR10252): the word is font_core's ONE generic-family table's
+    }
+    /// AETHERFACES (SR10252): this generic in font_core's table (`font_core::ui::Generic`).
+    fn shared(self) -> font_core::ui::Generic {
         match self {
-            Generic::Serif => "serif",
-            Generic::SansSerif => "sans-serif",
-            Generic::Monospace => "monospace",
-            Generic::Cursive => "cursive",
-            Generic::Fantasy => "fantasy",
-            Generic::SystemUi => "system-ui",
+            Generic::Serif => font_core::ui::Generic::Serif,
+            Generic::SansSerif => font_core::ui::Generic::SansSerif,
+            Generic::Monospace => font_core::ui::Generic::Monospace,
+            Generic::Cursive => font_core::ui::Generic::Cursive,
+            Generic::Fantasy => font_core::ui::Generic::Fantasy,
+            Generic::SystemUi => font_core::ui::Generic::SystemUi,
         }
     }
     /// The family the generic resolves through on this host (AETHERMACGENERICS, SR418): text_host's ONE per-OS
@@ -687,7 +691,8 @@ const GENERICS: [Generic; 6] =
 
 /// The generic one unquoted word names (ASCII case-insensitive), if any.
 pub fn generic_of(word: &str) -> Option<Generic> {
-    GENERICS.iter().copied().find(|g| g.keyword().eq_ignore_ascii_case(word))
+    let w = font_core::ui::Generic::parse(word)?; // AETHERFACES (SR10252): font_core's table decides the word; the six this parser takes
+    GENERICS.iter().copied().find(|g| g.shared() == w)
 }
 
 /// css-fonts-4 §2.1: the CSS-wide keywords and `default` are refused as unquoted family names.

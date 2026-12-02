@@ -3,38 +3,33 @@
 //
 // AETHERMETAL (SR66): the page's text through `font_core::ui` — the ONE engine the kernel's `video::text` fulfils
 // and LUMEN.ELF draws with (KERNELFONT2, B363) — linked as a library. The faces are DATA on the volume, read at
-// start from `/system/fonts/` (or `/boot/system/fonts/`, the card under a UnaFS root), Lumen's two directories:
-// DejaVu Sans (required), Sans Bold, Sans Mono, Sans Mono Bold. Unlike Lumen (printable ASCII, a per-byte advance
-// table) the page is UTF-8, so every run is SHAPED (`Engine::measure` / `Engine::draw_with`): what the line breaker
-// measured is exactly what paints. Italic is a shear of the regular face (no oblique face is staged).
+// start from `/system/fonts/` (or `/boot/system/fonts/`, the card under a UnaFS root): AETHERFACES (LEDGER SR10252)
+// — the rows of font_core's ONE role table (`font_core::ui::FACES`) for every role a page draws: Inter (Sans,
+// required), JetBrains Mono (Mono), the Serif row when one is vendored (none is: serif draws the stand-in), Noto Sans
+// (Fallback) and the optional Noto script faces, through `font_core::ui::load_faces`. Every face is variable: a CSS
+// weight is the face's `wght` instance. Unlike Lumen (printable ASCII, a per-byte advance table) the page is UTF-8,
+// so every run is SHAPED (`Engine::measure` / `Engine::draw_with`): what the line breaker measured is exactly what
+// paints. Italic is a shear of the upright face (no italic face is vendored).
 //
 // No face (no file surface, no file, a parse refusal) = the font8x8 grid: every glyph 8 px wide on a 10 px line,
 // sizes ignored, non-ASCII drawn as '?', and the start line says why (`font=font8x8 font_why=<w>`).
 //
 // LAYOUTCORE (SR76, AETHERMETAL M2): [`Fonts`] is this crate's side of `layout_core::Fonts` — the engine's
-// measure and browser line metrics for a `FontSel` (family list 2 = the mono face, any other the sans face;
-// weight >= 600 the bold face), the core's own line breaker (`layout_core::lines`, the host's algorithm) on top.
+// measure and browser line metrics for a `FontSel`; the role a family-list id asks for is font_core's ONE
+// generic-family table's (`layout_core::family_role`), drawn with `Engine::draw_role` (the stand-in when no face of
+// it is loaded); the core's own line breaker (`layout_core::lines`, the host's algorithm) on top.
 
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use font_core::ui::{Engine, Role, Style as FStyle};
-use font_core::Font;
+use font_core::ui::{Engine, LoadErr, Role, Style as FStyle};
 use layout_core::{Adv, FontSel};
 
-/// Where the builder stages the faces (KERNELFONT's `video::text::DIR` / `DIR_CARD`, Lumen's `txt::DIRS`).
-const DIRS: [&[u8]; 2] = [b"/system/fonts/", b"/boot/system/fonts/"];
-/// (file, role, bold). The first is REQUIRED.
-const FACES: [(&[u8], Role, bool); 4] = [
-    (b"DejaVuSans.ttf", Role::Sans, false),
-    (b"DejaVuSans-Bold.ttf", Role::Sans, true),
-    (b"DejaVuSansMono.ttf", Role::Mono, false),
-    (b"DejaVuSansMono-Bold.ttf", Role::Mono, true),
-];
-const NAMES: [&str; 4] = ["dejavu-sans", "dejavu-sans-bold", "dejavu-mono", "dejavu-mono-bold"];
-/// A face larger than this is refused (DejaVu Sans is 760 KB).
+/// A face larger than this is refused (Inter's variable face is 880 KB).
 const FACE_MAX: usize = 4 * 1024 * 1024;
-/// The glyph cache bound (bytes): a page uses a handful of sizes x four faces.
+/// The glyph cache bound (bytes): a page uses a handful of sizes x the loaded faces.
 const CACHE: usize = 1024 * 1024;
+/// AETHERFACES (SR10252): the roles a page draws, in load order (the first, Sans, is required).
+const ROLES: [Role; 5] = [Role::Sans, Role::Mono, Role::Serif, Role::Fallback, Role::Script];
 
 pub struct Txt {
     eng: Option<Engine<'static>>,
@@ -45,6 +40,8 @@ pub struct Txt {
     /// pdf.rs draws a PDF's unembedded fonts with; None when the face is not on the volume.
     pub sans_face: Option<&'static [u8]>,
     pub mono_face: Option<&'static [u8]>,
+    /// AETHERFACES (SR10252): the wire names of the loaded faces, in load order (the start line's `face_names=`).
+    pub names: Vec<&'static str>,
 }
 
 /// Why no face is drawing (the start line's `font_why=`).
@@ -71,67 +68,45 @@ impl Why {
 /// Load the faces. `Err` = the font8x8 grid (the `Txt` it carries draws with it).
 pub fn load() -> (Txt, Option<Why>) {
     let mut eng = Engine::new(CACHE);
-    let mut bytes = 0usize;
-    let mut faces = 0usize;
-    let mut dir: Option<&[u8]> = None;
-    let mut first_err = Why::Absent(0);
-    let (mut sans, mut mono_bytes): (Option<&'static [u8]>, Option<&'static [u8]>) = (None, None); // PDF4KERNEL (B999)
-    for (k, &(file, role, bold)) in FACES.iter().enumerate() {
-        let mut got: Option<Vec<u8>> = None;
-        for d in DIRS.iter().filter(|d| dir.map_or(true, |x| x == **d)) {
-            let mut p = [0u8; 64];
-            let n = d.len() + file.len();
-            p[..d.len()].copy_from_slice(d);
-            p[d.len()..n].copy_from_slice(file);
-            match crate::sys::read_file(&p[..n], FACE_MAX) {
-                Ok((v, _)) if !v.is_empty() => {
-                    got = Some(v);
-                    dir = Some(d);
-                    break;
-                }
-                Ok(_) => {
-                    if k == 0 {
-                        first_err = Why::Absent(0);
-                    }
-                }
-                Err(e) => {
-                    if k == 0 {
-                        first_err = Why::Absent(e);
-                    }
-                }
-            }
+    let none = |w| (Txt { eng: None, mono: false, bytes: 0, faces: 0, sans_face: None, mono_face: None, names: Vec::new() }, Some(w));
+    // A file at or over FACE_MAX is refused, never truncated (read_file stops at the cap).
+    let mut read = |p: &[u8]| -> Result<Vec<u8>, i64> {
+        match crate::sys::read_file(p, FACE_MAX) {
+            Ok((v, _)) if v.len() >= FACE_MAX => Err(una_abi::ERANGE),
+            Ok((v, _)) => Ok(v),
+            Err(e) => Err(e),
         }
-        let Some(v) = got else {
-            if k == 0 {
-                return (Txt { eng: None, mono: false, bytes: 0, faces: 0, sans_face: None, mono_face: None }, Some(first_err));
-            }
-            continue; // bold / mono absent: the engine's fallback stack draws them with what is there
-        };
-        let len = v.len();
-        let data: &'static [u8] = alloc::boxed::Box::leak(v.into_boxed_slice());
-        match Font::parse(data) {
-            Ok(f) => {
-                match k {
-                    0 => sans = Some(data), // PDF4KERNEL (B999): the regular faces, pdf.rs's Fallback
-                    2 => mono_bytes = Some(data),
-                    _ => {}
-                }
-                eng.add_face(NAMES[k], role, bold, f);
-                bytes += len;
-                faces += 1;
-            }
-            Err(_) if k == 0 => return (Txt { eng: None, mono: false, bytes: 0, faces: 0, sans_face: None, mono_face: None }, Some(Why::Parse)),
-            Err(_) => {}
+    };
+    match font_core::ui::load_faces(&mut eng, &ROLES, &mut read) {
+        Ok(l) => {
+            let mono = eng.has(Role::Mono);
+            (Txt { eng: Some(eng), mono, bytes: l.bytes, faces: l.faces, sans_face: l.sans, mono_face: l.mono, names: l.names }, None)
         }
+        Err(LoadErr::Read(e)) => none(Why::Absent(e)),
+        Err(LoadErr::Parse) => none(Why::Parse),
     }
-    let mono = eng.has(Role::Mono);
-    (Txt { eng: Some(eng), mono, bytes, faces, sans_face: sans, mono_face: mono_bytes }, None)
 }
 
 impl Txt {
+    /// AETHERFACES (SR10252): the role `sel`'s family list asks for (font_core's table, through layout_core's fixed ids),
+    /// drawn with `Engine::draw_role` (Serif draws the stand-in while no serif face is vendored); the CSS weight is the
+    /// variable face's `wght` instance.
     fn fstyle(&self, sel: FontSel, size: f32) -> FStyle {
-        let role = if sel.family == layout_core::MONO && self.mono { Role::Mono } else { Role::Sans };
-        FStyle::new(role, sel.weight >= 600, size)
+        let asked = layout_core::family_role(sel.family);
+        let role = self.eng.as_ref().map_or(Role::Sans, |e| e.draw_role(asked));
+        FStyle::new(role, sel.weight >= 600, size).with_weight(sel.weight)
+    }
+
+    /// AETHERFACES (SR10252): (asked role, drawn role, the drawn primary face's wire name) for `sel` — the families witness.
+    pub fn face_of(&self, sel: FontSel) -> (Role, Role, &'static str) {
+        let asked = layout_core::family_role(sel.family);
+        match self.eng.as_ref() {
+            Some(e) => {
+                let drew = e.draw_role(asked);
+                (asked, drew, e.primary_name(drew, false).unwrap_or("none"))
+            }
+            None => (asked, Role::Sans, "font8x8"),
+        }
     }
 
     /// Advance width of `s` in `sel` at `size`, px.
@@ -222,8 +197,12 @@ impl Txt {
         }
     }
 
+    /// The face body text draws with: the loaded Sans primary's wire name (`inter`), else the bitmap grid's.
     pub fn name(&self) -> &'static [u8] {
-        if self.eng.is_some() { b"dejavu-sans" } else { b"font8x8" }
+        match self.eng.as_ref().and_then(|e| e.primary_name(Role::Sans, false)) {
+            Some(n) => n.as_bytes(),
+            None => b"font8x8",
+        }
     }
 }
 

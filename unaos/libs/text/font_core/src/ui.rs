@@ -860,3 +860,353 @@ impl<'a> Engine<'a> {
         self.run_next = 0;
     }
 }
+
+// ------------------------------------------------------------------------------------------------ AETHERFACES (SR10252)
+// The file tail again (no line above moves). Two decisions every face of UnaOS reads from here, and from nowhere else:
+// WHICH FILE FILLS WHICH TEXT ROLE (`FACES`: the kernel's `video::text`, the ring-3 apps' `txt.rs` through
+// [`load_faces`] / [`load_first`], and the builder, which stages exactly these rows) and WHICH ROLE A CSS FAMILY LIST
+// ASKS FOR ([`Generic`], [`role_of_family_list`]: layout_core, AETHER.ELF's drawing, svg_core's keyword match and the
+// host browser's keyword words). The stand-in for a role no loaded face fills is [`Engine::draw_role`].
+
+/// AETHERFACES (SR10252): one row of the role table — (file, wire name, role, bold). The kernel's `tt::FACES` IS this
+/// table (`video/text.rs`), with the same tuple type it always had.
+pub type FaceRow = (&'static str, &'static str, Role, bool);
+
+/// AETHERFACES (SR10252): THE ROLE TABLE. The fallback chain after a style's primary is this table's ORDER (GLYPHS,
+/// B676; BP-video-19): Inter → Noto Sans → the Noto script faces → the kernel's bitmap atlas. A non-Script row is
+/// VENDORED in the repo at `fonts/<wire name>/<file>` with its `LICENSE` and a `unaos/firmware/fonts.pins` row, and the
+/// builder REFUSES the build without it ([`vendored_dir`]); a Script row is an optional extra the builder stages from
+/// the build host's packages when found (R85 item 12), reported, never required. Every face is variable (Inter
+/// `wght` 100-900 + `opsz` 14-32, JetBrains Mono `wght` 100-800, Noto Sans `wght` 400-700), so bold is an instance,
+/// never a file. NOT vendored, so not here: a serif face (the Serif role draws the stand-in, [`Engine::draw_role`]),
+/// italic faces (italic is a shear in the apps), DejaVu (no licence in `fonts/`; it left with AETHERFACES).
+pub const FACES: &[FaceRow] = &[
+    ("InterVariable.ttf", "inter", Role::Sans, false),
+    ("JetBrainsMono-Variable.ttf", "jetbrains-mono", Role::Mono, false),
+    ("NotoSans-Variable.ttf", "noto-sans", Role::Fallback, false),
+    ("NotoSansArabic-Regular.ttf", "noto-arabic", Role::Script, false),
+    ("NotoSansHebrew-Regular.ttf", "noto-hebrew", Role::Script, false),
+    ("NotoSansDevanagari-Regular.ttf", "noto-devanagari", Role::Script, false),
+    ("NotoSansThai-Regular.ttf", "noto-thai", Role::Script, false),
+    ("NotoSansCJK-Regular.ttc", "noto-cjk", Role::Script, false), // GLYPHSCARD (B1010): the CJK collection (face 0), 18.6 MiB: the kernel reads it LATE; ring 3 skips it
+];
+
+/// AETHERFACES (SR10252): where the builder stages the faces on a volume, and where they are found when the UnaFS SSD is
+/// the root and the card is at `/boot`.
+pub const FONT_DIR: &str = "/system/fonts";
+pub const FONT_DIR_CARD: &str = "/boot/system/fonts";
+
+/// AETHERFACES (SR10252): the repo directory `fonts/<dir>/` a row is vendored in (the wire name), or `None` for an
+/// optional script face. The builder refuses an image whose vendored row is missing, unlicensed or off its pin.
+pub fn vendored_dir(row: &FaceRow) -> Option<&'static str> {
+    if row.2 == Role::Script { None } else { Some(row.1) }
+}
+
+/// The row named `name` (its wire name).
+pub fn face_row(name: &str) -> Option<&'static FaceRow> {
+    FACES.iter().find(|r| r.1 == name)
+}
+
+/// The first (regular) row of `role`.
+pub fn primary_row(role: Role) -> Option<&'static FaceRow> {
+    FACES.iter().find(|r| r.2 == role && !r.3).or_else(|| FACES.iter().find(|r| r.2 == role))
+}
+
+/// What [`load_faces`] / [`load_first`] loaded: the face count, the bytes, the wire names in load order, and the regular
+/// Sans and Mono bytes (AETHER.ELF's PDF `Fallback`).
+pub struct Loaded {
+    pub faces: usize,
+    pub bytes: usize,
+    pub names: Vec<&'static str>,
+    pub sans: Option<&'static [u8]>,
+    pub mono: Option<&'static [u8]>,
+}
+
+/// Why the REQUIRED first row did not load: the reader's own error, or a parse refusal.
+pub enum LoadErr<E> {
+    Read(E),
+    Parse,
+}
+
+/// The rows a ring-3 program asks for: `roles` in order, the table's order within a role. A collection (`.ttc`, the CJK
+/// face) is skipped: it is over every ring-3 face cap, and the kernel alone reads it, late (AETHER-CJK-RING3 owed).
+fn ring3_rows<'r>(roles: &'r [Role]) -> impl Iterator<Item = &'static FaceRow> + 'r {
+    roles.iter().flat_map(|&role| FACES.iter().filter(move |r| r.2 == role && !r.0.ends_with(".ttc")))
+}
+
+/// `<dir>/<file>` into `buf`; the path bytes.
+fn face_path<'b>(buf: &'b mut [u8; 96], dir: &str, file: &str) -> &'b [u8] {
+    let (d, f) = (dir.as_bytes(), file.as_bytes());
+    let n = (d.len() + 1 + f.len()).min(buf.len());
+    let mut k = 0;
+    for &b in d.iter().chain(core::iter::once(&b'/')).chain(f.iter()) {
+        if k == n {
+            break;
+        }
+        buf[k] = b;
+        k += 1;
+    }
+    &buf[..n]
+}
+
+/// AETHERFACES (SR10252): every table the sfnt directory names lies inside `data` — a face read SHORT (a ring-3 read
+/// that stopped early parses: `Font::parse` reads the directory and treats an unreachable table as absent, and the run
+/// then draws nothing) is refused as a parse refusal, so the app says `font_why=parse` and draws its bitmap grid.
+pub fn sfnt_whole(data: &[u8]) -> bool {
+    let be16 = |o: usize| data.get(o..o + 2).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize);
+    let be32 = |o: usize| data.get(o..o + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let dir = if be32(0) == Some(0x7474_6366) { be32(12) } else { Some(0) };
+    let Some(dir) = dir else { return false };
+    let Some(n) = be16(dir + 4) else { return false };
+    (0..n).all(|i| {
+        let r = dir + 12 + 16 * i;
+        matches!((be32(r + 8), be32(r + 12)), (Some(off), Some(len)) if off.checked_add(len).is_some_and(|end| end <= data.len()))
+    })
+}
+
+fn add_loaded(eng: &mut Engine<'static>, out: &mut Loaded, row: &'static FaceRow, v: Vec<u8>) -> bool {
+    if !sfnt_whole(&v) {
+        return false;
+    }
+    let len = v.len();
+    let data: &'static [u8] = alloc::boxed::Box::leak(v.into_boxed_slice());
+    let Ok(f) = Font::parse(data) else { return false };
+    if !row.3 {
+        match row.2 {
+            Role::Sans if out.sans.is_none() => out.sans = Some(data),
+            Role::Mono if out.mono.is_none() => out.mono = Some(data),
+            _ => {}
+        }
+    }
+    eng.add_face(row.1, row.2, row.3, f);
+    out.faces += 1;
+    out.bytes += len;
+    out.names.push(row.1);
+    true
+}
+
+/// AETHERFACES (SR10252): the ring-3 loader AETHER.ELF and LUMEN.ELF use. Every row of `roles` (see [`ring3_rows`]) is
+/// read with `read(path)` from the first of [`FONT_DIR`] / [`FONT_DIR_CARD`] that holds the FIRST row, later rows from
+/// that directory only; the first row is REQUIRED (its read error or parse refusal is returned: the app's `font_why=`),
+/// the rest optional. The bytes are leaked to `'static`, as the engine holds them for the program's life.
+pub fn load_faces<E>(eng: &mut Engine<'static>, roles: &[Role], read: &mut dyn FnMut(&[u8]) -> Result<Vec<u8>, E>) -> Result<Loaded, LoadErr<E>> {
+    let mut out = Loaded { faces: 0, bytes: 0, names: Vec::new(), sans: None, mono: None };
+    let mut dir: Option<&str> = None;
+    let mut buf = [0u8; 96];
+    for (k, row) in ring3_rows(roles).enumerate() {
+        let mut got: Option<Vec<u8>> = None;
+        let mut first_err: Option<E> = None;
+        for d in [FONT_DIR, FONT_DIR_CARD].into_iter().filter(|d| dir.map_or(true, |x| x == *d)) {
+            match read(face_path(&mut buf, d, row.0)) {
+                Ok(v) if !v.is_empty() => {
+                    got = Some(v);
+                    dir = Some(d);
+                    break;
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+            }
+        }
+        match got {
+            Some(v) => {
+                if !add_loaded(eng, &mut out, row, v) && k == 0 {
+                    return Err(LoadErr::Parse);
+                }
+            }
+            None if k == 0 => {
+                return match first_err {
+                    Some(e) => Err(LoadErr::Read(e)),
+                    None => Err(LoadErr::Parse),
+                }
+            }
+            None => {} // optional: the engine's fallback stack draws with what is there
+        }
+    }
+    Ok(out)
+}
+
+/// AETHERFACES (SR10252): the ring-3 loader MIDDEN.ELF and UNA.ELF use — ONE face, the first row of `roles` (in order)
+/// that reads and parses, every row tried in both directories (no directory pinning), a parse refusal moving on; the
+/// FIRST row's first read error is returned when none loads (a parse refusal anywhere wins as `Parse`).
+pub fn load_first<E>(eng: &mut Engine<'static>, roles: &[Role], read: &mut dyn FnMut(&[u8]) -> Result<Vec<u8>, E>) -> Result<Loaded, LoadErr<E>> {
+    let mut out = Loaded { faces: 0, bytes: 0, names: Vec::new(), sans: None, mono: None };
+    let mut first_err: Option<LoadErr<E>> = None;
+    let mut buf = [0u8; 96];
+    for (k, row) in ring3_rows(roles).enumerate() {
+        for (j, d) in [FONT_DIR, FONT_DIR_CARD].into_iter().enumerate() {
+            match read(face_path(&mut buf, d, row.0)) {
+                Ok(v) if !v.is_empty() => {
+                    if add_loaded(eng, &mut out, row, v) {
+                        return Ok(out);
+                    }
+                    first_err = Some(LoadErr::Parse);
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    if k == 0 && j == 0 && first_err.is_none() {
+                        first_err = Some(LoadErr::Read(e));
+                    }
+                }
+            }
+        }
+    }
+    Err(first_err.unwrap_or(LoadErr::Parse))
+}
+
+/// AETHERFACES (SR10252): THE GENERIC-FAMILY TABLE — css-fonts-4 §4.2 `<generic-family>` and §4.3's `ui-*` keywords.
+/// The keyword words are read here by layout_core (through [`role_of_family_list`]), svg_core's `FontSet::generic` and
+/// the host browser's `fonts::Generic::keyword` / `generic_of`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Generic {
+    Serif,
+    SansSerif,
+    Monospace,
+    Cursive,
+    Fantasy,
+    SystemUi,
+    UiSerif,
+    UiSansSerif,
+    UiMonospace,
+    UiRounded,
+    Emoji,
+    Math,
+    Fangsong,
+}
+
+/// Every [`Generic`], in declaration order.
+pub const GENERICS: [Generic; 13] = [
+    Generic::Serif,
+    Generic::SansSerif,
+    Generic::Monospace,
+    Generic::Cursive,
+    Generic::Fantasy,
+    Generic::SystemUi,
+    Generic::UiSerif,
+    Generic::UiSansSerif,
+    Generic::UiMonospace,
+    Generic::UiRounded,
+    Generic::Emoji,
+    Generic::Math,
+    Generic::Fangsong,
+];
+
+impl Generic {
+    /// The CSS keyword.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Generic::Serif => "serif",
+            Generic::SansSerif => "sans-serif",
+            Generic::Monospace => "monospace",
+            Generic::Cursive => "cursive",
+            Generic::Fantasy => "fantasy",
+            Generic::SystemUi => "system-ui",
+            Generic::UiSerif => "ui-serif",
+            Generic::UiSansSerif => "ui-sans-serif",
+            Generic::UiMonospace => "ui-monospace",
+            Generic::UiRounded => "ui-rounded",
+            Generic::Emoji => "emoji",
+            Generic::Math => "math",
+            Generic::Fangsong => "fangsong",
+        }
+    }
+    /// The generic one word names, ASCII case-insensitive (CSS keywords are), if any.
+    pub fn parse(word: &str) -> Option<Generic> {
+        GENERICS.iter().copied().find(|g| g.keyword().eq_ignore_ascii_case(word))
+    }
+    /// The text role the generic asks for. No cursive, fantasy or emoji face is vendored, and Chromium Linux's own picks
+    /// for cursive and fantasy are sans faces (Comic Sans MS, Impact): those ask for Sans. Math and fangsong are serif
+    /// designs (STIX / Cambria Math; FangSong): Serif.
+    pub fn role(self) -> Role {
+        match self {
+            Generic::Serif | Generic::UiSerif | Generic::Math | Generic::Fangsong => Role::Serif,
+            Generic::Monospace | Generic::UiMonospace => Role::Mono,
+            Generic::SansSerif | Generic::SystemUi | Generic::UiSansSerif | Generic::UiRounded | Generic::Cursive | Generic::Fantasy | Generic::Emoji => Role::Sans,
+        }
+    }
+}
+
+/// AETHERFACES (SR10252): the role of a page with no `font-family` (and of a family list nothing in which decides):
+/// Chromium's standard font is Times New Roman, the host browser's fixed id 3 names it — Serif.
+pub const STANDARD_ROLE: Role = Role::Serif;
+
+/// Well-known family names, lower case, by the role their design is.
+const NAMED_FAMILIES: &[(&str, Role)] = &[
+    ("times new roman", Role::Serif), ("times", Role::Serif), ("georgia", Role::Serif), ("garamond", Role::Serif),
+    ("palatino", Role::Serif), ("palatino linotype", Role::Serif), ("book antiqua", Role::Serif), ("baskerville", Role::Serif),
+    ("cambria", Role::Serif), ("constantia", Role::Serif), ("didot", Role::Serif), ("bodoni", Role::Serif), ("charter", Role::Serif),
+    ("hoefler text", Role::Serif), ("iowan old style", Role::Serif), ("new york", Role::Serif), ("lucida bright", Role::Serif),
+    ("tinos", Role::Serif), ("liberation serif", Role::Serif), ("dejavu serif", Role::Serif), ("noto serif", Role::Serif),
+    ("courier new", Role::Mono), ("courier", Role::Mono), ("consolas", Role::Mono), ("menlo", Role::Mono), ("monaco", Role::Mono),
+    ("lucida console", Role::Mono), ("andale mono", Role::Mono), ("sf mono", Role::Mono), ("sfmono-regular", Role::Mono),
+    ("cousine", Role::Mono), ("inconsolata", Role::Mono), ("source code pro", Role::Mono), ("fira code", Role::Mono),
+    ("cascadia code", Role::Mono), ("jetbrains mono", Role::Mono),
+    ("arial", Role::Sans), ("helvetica", Role::Sans), ("helvetica neue", Role::Sans), ("inter", Role::Sans), ("verdana", Role::Sans),
+    ("tahoma", Role::Sans), ("segoe ui", Role::Sans), ("roboto", Role::Sans), ("open sans", Role::Sans), ("lato", Role::Sans),
+    ("arimo", Role::Sans), ("calibri", Role::Sans), ("trebuchet ms", Role::Sans), ("lucida grande", Role::Sans), ("geneva", Role::Sans),
+    ("ubuntu", Role::Sans), ("cantarell", Role::Sans), ("futura", Role::Sans), ("avenir", Role::Sans), ("gill sans", Role::Sans),
+    ("montserrat", Role::Sans), ("-apple-system", Role::Sans), ("blinkmacsystemfont", Role::Sans),
+];
+
+/// AETHERFACES (SR10252): the role a NAMED family's design is — the well-known table, then the name's own words (mono /
+/// code / courier / consol: Mono; serif without sans: Serif; sans / grotesk / gothic: Sans); `None` = undecided.
+pub fn named_family_role(name: &str) -> Option<Role> {
+    let n = name.trim().to_ascii_lowercase();
+    if let Some(&(_, r)) = NAMED_FAMILIES.iter().find(|(k, _)| *k == n) {
+        return Some(r);
+    }
+    let has = |w: &str| n.contains(w);
+    if has("mono") || has("code") || has("courier") || has("consol") {
+        Some(Role::Mono)
+    } else if has("serif") && !has("sans") {
+        Some(Role::Serif)
+    } else if has("sans") || has("grotesk") || has("gothic") {
+        Some(Role::Sans)
+    } else {
+        None
+    }
+}
+
+/// AETHERFACES (SR10252): THE ONE GENERIC-FAMILY FUNCTION — the role a CSS `font-family` value asks for. `None` for an
+/// empty value or a CSS-wide keyword (the cascade keeps what it inherits). Otherwise the first entry that decides: a
+/// generic keyword (unquoted) always does; a named family (quoted, or any other words) when [`named_family_role`]
+/// does; when nothing decides, [`STANDARD_ROLE`] (css-fonts-4 §5: no family matched — the UA default).
+pub fn role_of_family_list(value: &str) -> Option<Role> {
+    let v = value.trim();
+    if v.is_empty() {
+        return None;
+    }
+    let first = v.split(',').next().unwrap_or("").trim();
+    if ["inherit", "initial", "unset", "revert", "revert-layer"].iter().any(|w| first.eq_ignore_ascii_case(w)) && !v.contains(',') {
+        return None;
+    }
+    for item in v.split(',') {
+        let item = item.trim();
+        let quoted = item.len() >= 2 && (item.starts_with('"') && item.ends_with('"') || item.starts_with('\'') && item.ends_with('\''));
+        if quoted {
+            if let Some(r) = named_family_role(&item[1..item.len() - 1]) {
+                return Some(r);
+            }
+            continue;
+        }
+        if let Some(g) = Generic::parse(item) {
+            return Some(g.role());
+        }
+        if let Some(r) = named_family_role(item) {
+            return Some(r);
+        }
+    }
+    Some(STANDARD_ROLE)
+}
+
+impl<'a> Engine<'a> {
+    /// AETHERFACES (SR10252): THE ONE STAND-IN RULE — the role a run asking for `role` draws with: `role` when a face of it
+    /// is loaded, else Sans (what [`Engine::stack`] does for a missing primary). With no serif face vendored, the Serif
+    /// role draws Inter here; the kernel's restyle and AETHER.ELF's `fstyle` read it.
+    pub fn draw_role(&self, role: Role) -> Role {
+        if self.has(role) { role } else { Role::Sans }
+    }
+}

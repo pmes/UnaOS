@@ -9979,7 +9979,7 @@ esp_x86_unafs_card() {
 
 # KERNELFONT2 (rmbp-ledger B363, R85 item 12: "fonts-noto-core on the builder host"): the four Noto script faces
 # KERNELFONT's `video::text` falls back to (Arabic, Hebrew, Devanagari, Thai) are DATA the builder stages from the
-# host's packages (builder/src/main.rs KFONT_FACES / KFONT_DIRS). Run before every MEDIA build: (1) all four found in
+# host's packages (font_core::ui::FACES' Script rows; builder/src/main.rs SCRIPT_FONT_HOST_DIRS, AETHERFACES SR10252). Run before every MEDIA build: (1) all four found in
 # a package dir or in UNAOS_FONT_DIRS -> nothing to do; (2) else `apt-get install -y fonts-noto-core` (through sudo -n
 # when not root); (3) apt refused or absent -> the Ubuntu pool .deb of the same package, SHA-512 pinned from the
 # archive's Packages index, each face SHA-256 pinned, extracted into the gitignored target/fonts-noto/ with the
@@ -10069,7 +10069,7 @@ kfont_deb_stage() {
     return 0
 }
 # GLYPHSCARD (rmbp-ledger B1010): the CJK face GLYPHS (B676) draws its Han + Hiragana line with — builder/src/main.rs
-# KFONT_FACES' NotoSansCJK-Regular.ttc, the kernel's `noto-cjk` FACES row (video/text.rs; read LATE, 64 KiB per desktop
+# font_core::ui::FACES' NotoSansCJK-Regular.ttc, the kernel's `noto-cjk` FACES row (video/text.rs; read LATE, 64 KiB per desktop
 # service pass: 19484784 B is over FACE_MAX). Flight 38's Mac host had no package dir, so the card carried no CJK face.
 # (1) the face in UNAOS_FONT_DIRS or a package dir -> nothing to do; (2) else the Ubuntu pool fonts-noto-cjk .deb (jammy),
 # SHA-512 pinned, the face SHA-256 pinned, into the gitignored target/fonts-noto-cjk/ with the package's copyright as LICENSE

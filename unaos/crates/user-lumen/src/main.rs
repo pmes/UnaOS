@@ -117,7 +117,7 @@ const KEY_CTRL_O: u8 = 0x0f;
 const KEY_CTRL_P: u8 = 0x10;
 const KEY_CTRL_Y: u8 = 0x19;
 
-const SYSTEM: &str = "You are Claude, talking with the person through Lumen, the chat window of UnaOS. The window renders markdown (headings, bold, italic, bullet and numbered lists, fenced code, inline code, links) in a narrow window (about 40 characters a line, DejaVu Sans; code in DejaVu Sans Mono): keep lines short, and use no tables, images or non-ASCII symbols.";
+const SYSTEM: &str = "You are Claude, talking with the person through Lumen, the chat window of UnaOS. The window renders markdown (headings, bold, italic, bullet and numbered lists, fenced code, inline code, links) in a narrow window (about 40 characters a line, Inter; code in JetBrains Mono): keep lines short, and use no tables, images or non-ASCII symbols.";
 
 fn exit(code: u64) -> ! {
     sys(SYS_EXIT, code, 0, 0, 0);

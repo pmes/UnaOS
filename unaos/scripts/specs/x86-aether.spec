@@ -56,7 +56,7 @@ REQUIRE :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
 FORBID :: AETHER: radius -> FAIL
 
 # --- AETHERJUSTIFYELF (LEDGER SR9682): text-align: justify on this ring (the kernel-side twin of SR1057 / SR1156) -----
-# user-aether main.rs `justify_witness` lays out and PAINTS one page of three fixed justified paragraphs (200px, 16px; plain,
+# user-aether main.rs `justify_witness` lays out and PAINTS one page of three fixed justified paragraphs (190px, 16px; plain,
 # inside <u>, and with a find match "bbbb cc") with the window's own calls, then reads line 1 of each off the canvas
 # (`justify_paint`): six ink runs split by >= 4 blank columns, the rightmost ink column within [box_r-3, box_r+1], no blank
 # column in the underline row between its first and last ink, no gap in the find highlight from "bbbb" to "cc"; upper
@@ -70,3 +70,17 @@ REQUIRE :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1
 FORBID :: AETHER: justify -> FAIL
 REQUIRE :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
 FORBID :: AETHER: justify-paint -> FAIL
+
+# --- AETHERFACES (LEDGER SR10252): the faces come from ONE role table, and the family list picks the role -----------
+# Every AETHER.ELF start names the faces it loaded from font_core's ONE role table (`font_core::ui::FACES`): the three
+# vendored UI faces first, in table order (the optional Noto script faces may follow; the builder stages them from the
+# build host when it has them, R85 item 12). Then `families_witness` (user-aether main.rs) lays out six 16px paragraphs
+# of one string with font-family serif / sans-serif / monospace / 'Times New Roman' / Arial / 'Courier New' through the
+# window's own road (layout_core -> font_core's ONE generic-family table) and prints, per probe, the role ASKED, the
+# role and face that DREW it and the laid-out advance: asked roles are pinned (the table), sans and mono faces are pinned
+# (the vendored set), the serif probe's drawn face is NOT pinned (no serif face is vendored today, so it draws the
+# stand-in; the arc that vendors one changes nothing here). Its own FAIL names every failing clause.
+REQUIRE :: AETHER: start src=\S+ bytes=\d+ font=inter font_kib=\d+ faces=\d+ face_names=inter\+jetbrains-mono\+noto-sans
+REQUIRE :: AETHER: families -> PASS str=Hamburgefonstiv px=16 serif=serif:\w+:[\w-]+:\d+\.\d\d sans-serif=sans:sans:inter:\d+\.\d\d monospace=mono:mono:jetbrains-mono:\d+\.\d\d serif_face=\S+ ::
+REQUIRE :: AETHER: families-named -> PASS times=serif:\w+:[\w-]+:\d+\.\d\d arial=sans:sans:inter:\d+\.\d\d courier=mono:mono:jetbrains-mono:\d+\.\d\d ::
+FORBID :: AETHER: families(-named)? -> FAIL

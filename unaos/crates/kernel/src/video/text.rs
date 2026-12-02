@@ -63,10 +63,10 @@
 use super::font;
 use super::framebuffer::FrameBuffer;
 
-/// Where the builder stages the faces (as DATA, from the host's font packages — `builder/src/main.rs`).
-pub const DIR: &str = "/system/fonts";
+/// Where the builder stages the faces (as DATA, `font_core::ui::FACES`' rows, the UI roles from the repo's `fonts/`).
+pub const DIR: &str = font_core::ui::FONT_DIR;
 /// Where they are found when the UnaFS SSD is the root and the card (which the builder staged) is at `/boot`.
-pub const DIR_CARD: &str = "/boot/system/fonts";
+pub const DIR_CARD: &str = font_core::ui::FONT_DIR_CARD;
 
 /// Which face a call draws with. `Body`/`Chrome` keep `video::font`'s cell metrics; `Ui` lays out on the
 /// body cell's height with a proportional face.
@@ -399,27 +399,9 @@ mod tt {
     use crate::video::theme::{type_role, TypeRole};
     use font_core::Font;
 
-    /// (file, wire name, role, bold). FONTSCRAFT (B640): Inter and JetBrains Mono are the Sans and Mono primaries;
-    /// the fallback chain after them is this table's ORDER (GLYPHS, B676): Noto Sans, the Noto script faces, DejaVu. The DejaVu Sans / Sans Mono rows are the
-    /// STAND-INS: when Inter (JetBrains Mono) did not load they take its role, as KERNELFONT had them, and a DejaVu
-    /// mono face is read only then. A sans face (Inter or DejaVu Sans) is REQUIRED: without one the desktop stays on
-    /// the bitmap face.
-    pub const FACES: &[(&str, &str, Role, bool)] = &[
-        ("InterVariable.ttf", "inter", Role::Sans, false),
-        ("JetBrainsMono-Variable.ttf", "jetbrains-mono", Role::Mono, false),
-        ("NotoSans-Variable.ttf", "noto-sans", Role::Fallback, false),
-        ("NotoSansArabic-Regular.ttf", "noto-arabic", Role::Script, false),
-        ("NotoSansHebrew-Regular.ttf", "noto-hebrew", Role::Script, false),
-        ("NotoSansDevanagari-Regular.ttf", "noto-devanagari", Role::Script, false),
-        ("NotoSansThai-Regular.ttf", "noto-thai", Role::Script, false),
-        ("NotoSansCJK-Regular.ttc", "noto-cjk", Role::Script, false), // GLYPHSCARD (B1010): the CJK collection (face 0, JP: Han + kana), 18.6 MiB, over FACE_MAX: read LATE (`late_pass`)
-        ("DejaVuSans.ttf", "dejavu-sans", Role::Fallback, false),
-        ("DejaVuSans-Bold.ttf", "dejavu-sans-bold", Role::Fallback, true),
-        ("DejaVuSansMono.ttf", "dejavu-mono", Role::Mono, false),
-        ("DejaVuSansMono-Bold.ttf", "dejavu-mono-bold", Role::Mono, true),
-        ("DejaVuSerif.ttf", "dejavu-serif", Role::Serif, false),
-        ("DejaVuSerif-Bold.ttf", "dejavu-serif-bold", Role::Serif, true),
-    ];
+    /// (file, wire name, role, bold): AETHERFACES (LEDGER SR10252) — THE role table is `font_core::ui::FACES`, the one the
+    /// builder stages and the ring-3 apps read; the fallback chain after the primaries is its ORDER (GLYPHS, B676).
+    pub const FACES: &[(&str, &str, Role, bool)] = font_core::ui::FACES;
 
     /// `system.display.font` / `system.display.font_size` (Principia schema rows, KERNELFONT M3).
     const FONT_KEY: &str = "display.font";
@@ -602,8 +584,8 @@ mod tt {
         let s2 = crate::video::dpi::s2().max(1);
         t.eng.set_px_per_pt(s2 as f32 / 2.0); t.eng.bold_weight = type_role(TypeRole::BodyStrong, crate::video::look::is_softy()).weight; // FONTKIT (B730): a `bold` run (the bar, menus, window titles) draws `type.body-strong`'s `wght` from theme's ONE table (600, the engine's former constant); LINE-NEUTRAL fold, code first
         let eng = &t.eng;
-        let fam = if eng.has(t.family) { t.family } else { Role::Sans };
-        let mono = if eng.has(Role::Mono) { Role::Mono } else { Role::Sans };
+        let fam = eng.draw_role(t.family); // AETHERFACES (SR10252): font_core's ONE stand-in rule
+        let mono = eng.draw_role(Role::Mono);
         let body = eng.fit_size(mono, Some(font::CELL_W as f32), font::CELL_H as f32).unwrap_or(11.0);
         let (ccw, cch) = super::chrome_cell(); // UIMETRICS (B372): the chrome face fits the dpi-scaled chrome cell
         let chrome = eng.fit_size_mean(fam, true, ccw as f32, cch as f32).unwrap_or(14.0);

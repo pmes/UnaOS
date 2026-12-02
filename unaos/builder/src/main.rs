@@ -91,60 +91,31 @@ fn stage_abiprobe(workspace: &std::path::Path, apps: &std::path::Path) -> bool {
     true
 }
 
-/// KERNELFONT (rmbp-ledger B359): the UI faces the kernel's `video::text` loads from `/system/fonts/`, staged as
-/// DATA from the HOST's font packages (KERNELFONT vendored nothing; FONTSCRAFT vendors three OFL families, below). (file, family). A face is staged
-/// only with its licence beside it (`system/fonts/LICENSES/<family>.txt`); `system/fonts/MANIFEST.txt` records
-/// file, bytes, sha256, source and licence. Search order: `UNAOS_FONT_DIRS` (colon-separated) first, then the
-/// Debian / Fedora / Arch package directories. A face not found is named on the console and skipped; the kernel
-/// names it again on the wire (`[kfont] load … fallback=` / `scripts_missing=`).
-///
-/// FONTSCRAFT (rmbp-ledger B640, R124): the three UI families of DESIGN-LANGUAGE §2.2 — Inter (variable, wght + opsz),
-/// JetBrains Mono (variable, wght) and Noto Sans (variable, wght; the script fallback) — are VENDORED, OFL 1.1, in the
-/// tree's `fonts/<family>/` with their `LICENSE` ([`kfont_tree_dirs`], searched after `UNAOS_FONT_DIRS` and before the
-/// host's packages), and each is staged only when its SHA-256 equals its row in `firmware/fonts.pins` ([`kfont_pins`]).
-const KFONT_FACES: &[(&str, &str)] = &[
-    ("InterVariable.ttf", "inter"),
-    ("JetBrainsMono-Variable.ttf", "jetbrains-mono"),
-    ("NotoSans-Variable.ttf", "noto-sans"),
-    ("DejaVuSans.ttf", "dejavu"),
-    ("DejaVuSans-Bold.ttf", "dejavu"),
-    ("DejaVuSansMono.ttf", "dejavu"),
-    ("DejaVuSansMono-Bold.ttf", "dejavu"),
-    ("DejaVuSerif.ttf", "dejavu"),
-    ("DejaVuSerif-Bold.ttf", "dejavu"),
-    ("NotoSansArabic-Regular.ttf", "noto"),
-    ("NotoSansHebrew-Regular.ttf", "noto"),
-    ("NotoSansDevanagari-Regular.ttf", "noto"),
-    ("NotoSansThai-Regular.ttf", "noto"),
-    ("NotoSansCJK-Regular.ttc", "noto-cjk"), // GLYPHS (B676): the CJK face; staged when the bench has fonts-noto-cjk (search dir below), else reported absent
-];
-const KFONT_DIRS: &[&str] = &[
-    "/usr/share/fonts/truetype/dejavu",
+/// AETHERFACES (LEDGER SR10252): the faces `video::text` and the ring-3 apps read from `/system/fonts/` are the rows of
+/// ONE table, `font_core::ui::FACES`, staged here as DATA. A row `font_core::ui::vendored_dir` names (Inter, JetBrains
+/// Mono, Noto Sans: the UI roles, R124) is taken ONLY from the repo's `fonts/<dir>/<file>`, with `fonts/<dir>/LICENSE`
+/// beside it and its SHA-256 row in `firmware/fonts.pins`; a missing face, licence or pin row, or a pin mismatch,
+/// REFUSES the build (exit 1) — an image's UI faces never depend on the build host. A Script row (the Noto Arabic /
+/// Hebrew / Devanagari / Thai faces and the CJK collection) is an OPTIONAL extra (R85 item 12: "fonts-noto-core on
+/// the builder host"): searched in `UNAOS_FONT_DIRS` (arroyo's pinned-.deb leg exports it), then the host package
+/// directories [`SCRIPT_FONT_HOST_DIRS`] — REPLACED by `UNAOS_SCRIPT_FONT_HOST_DIRS` (colon-separated) when set, so a
+/// build can make the host unreachable — staged only with a licence (`<dir>/LICENSE`, else the package copyright in
+/// [`SCRIPT_FONT_LICENCES`]), else named absent; the kernel names a missing script face on the wire too
+/// (`[kfont] load … scripts_missing=`). `system/fonts/MANIFEST.txt` records file, bytes, sha256, source and licence.
+const SCRIPT_FONT_HOST_DIRS: &[&str] = &[
     "/usr/share/fonts/truetype/noto",
     "/usr/share/fonts/opentype/noto",
-    "/usr/share/fonts/dejavu-sans-fonts",
-    "/usr/share/fonts/dejavu-sans-mono-fonts",
-    "/usr/share/fonts/dejavu-serif-fonts",
     "/usr/share/fonts/google-noto",
     "/usr/share/fonts/TTF",
     "/usr/share/fonts/noto",
 ];
-fn kfont_licences(family: &str) -> &'static [&'static str] {
-    match family {
-        "dejavu" => &[
-            "/usr/share/doc/fonts-dejavu-core/copyright",
-            "/usr/share/doc/fonts-dejavu-mono/copyright",
-            "/usr/share/licenses/dejavu-sans-fonts/LICENSE",
-            "/usr/share/licenses/ttf-dejavu/LICENSE",
-        ],
-        _ => &[
-            "/usr/share/doc/fonts-noto-core/copyright",
-            "/usr/share/doc/fonts-noto/copyright",
-            "/usr/share/licenses/noto-fonts/LICENSE",
-            "/usr/share/licenses/google-noto-sans-fonts/OFL.txt",
-        ],
-    }
-}
+const SCRIPT_FONT_LICENCES: &[&str] = &[
+    "/usr/share/doc/fonts-noto-core/copyright",
+    "/usr/share/doc/fonts-noto/copyright",
+    "/usr/share/doc/fonts-noto-cjk/copyright",
+    "/usr/share/licenses/noto-fonts/LICENSE",
+    "/usr/share/licenses/google-noto-sans-fonts/OFL.txt",
+];
 
 /// AETHERMETAL (LEDGER SR66): the page APPS/AETHER.ELF opens — `crates/user-aether/doc/welcome.html`, the M1
 /// fixture and demo (headings, paragraphs with em/strong/a/code, a nested ul/ol, a blockquote, a pre block, author
@@ -171,15 +142,8 @@ fn stage_welcome(workspace_dir: &std::path::Path, volume: &std::path::Path) -> b
     true
 }
 
-/// FONTSCRAFT (B640): the tree's vendored families, `<repo>/fonts/<family>/` (face + `LICENSE`).
-fn kfont_tree_dirs() -> Vec<std::path::PathBuf> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts");
-    ["inter", "jetbrains-mono", "noto-sans"].iter().map(|f| root.join(f)).collect()
-}
-
 /// FONTSCRAFT (B640): `firmware/fonts.pins` — `(file, sha256)` rows (`#` comments and blank lines skipped).
-fn kfont_pins() -> Vec<(String, String)> {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../firmware/fonts.pins");
+fn kfont_pins_at(p: &std::path::Path) -> Vec<(String, String)> {
     std::fs::read_to_string(p)
         .unwrap_or_default()
         .lines()
@@ -197,49 +161,117 @@ fn kfont_pins() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Stage the KERNELFONT faces into `<volume>/system/fonts/`; returns the files staged.
+/// AETHERFACES (SR10252): the repo's `fonts/` root and pins file this builder was compiled from.
+fn kfont_repo() -> (std::path::PathBuf, std::path::PathBuf) {
+    let m = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    (m.join("../../fonts"), m.join("../firmware/fonts.pins"))
+}
+
+/// AETHERFACES (SR10252): the host package directories the optional script faces are searched in after
+/// `UNAOS_FONT_DIRS` — `UNAOS_SCRIPT_FONT_HOST_DIRS` when set (it REPLACES the list), else [`SCRIPT_FONT_HOST_DIRS`].
+fn script_font_host_dirs() -> (Vec<std::path::PathBuf>, bool) {
+    match std::env::var("UNAOS_SCRIPT_FONT_HOST_DIRS") {
+        Ok(v) => (v.split(':').filter(|s| !s.is_empty()).map(std::path::PathBuf::from).collect(), true),
+        Err(_) => (SCRIPT_FONT_HOST_DIRS.iter().map(std::path::PathBuf::from).collect(), false),
+    }
+}
+
+/// Stage the table's faces into `<volume>/system/fonts/`; returns the files staged. A REQUIRED vendored face that cannot
+/// be staged exits the builder (status 1) with the reason — never an image without its UI faces.
 fn stage_fonts(extra_dirs: &[std::path::PathBuf], volume: &std::path::Path) -> Vec<String> {
-    let mut dirs: Vec<std::path::PathBuf> = extra_dirs.to_vec();
-    dirs.extend(kfont_tree_dirs()); // FONTSCRAFT (B640): the vendored families, before the host's packages
-    dirs.extend(KFONT_DIRS.iter().map(std::path::PathBuf::from));
-    let pins = kfont_pins();
+    let (repo, pins) = kfont_repo();
+    let (host, replaced) = script_font_host_dirs();
+    match stage_fonts_from(&repo, &pins, extra_dirs, &host, replaced, volume) {
+        Ok(v) => v,
+        Err(e) => {
+            println!("   {e}");
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// AETHERFACES (SR10252): [`stage_fonts`] over explicit roots (the tests point `repo` at an empty directory and the pins
+/// at a wrong digest). `Err` names the REQUIRED vendored face that could not be staged and why.
+fn stage_fonts_from(
+    repo: &std::path::Path,
+    pins_file: &std::path::Path,
+    extra_dirs: &[std::path::PathBuf],
+    host_dirs: &[std::path::PathBuf],
+    host_replaced: bool,
+    volume: &std::path::Path,
+) -> Result<Vec<String>, String> {
+    let pins = kfont_pins_at(pins_file);
     let out = volume.join("system/fonts");
     let mut staged = Vec::new();
-    let mut manifest = String::from("# KERNELFONT (B359) + FONTSCRAFT (B640): faces staged by the builder from the tree's fonts/ (pinned in firmware/fonts.pins) and the host's font packages\n# file bytes sha256 source licence\n");
-    for &(file, family) in KFONT_FACES {
+    let mut manifest = String::from("# AETHERFACES (SR10252): faces staged by the builder from font_core::ui::FACES — the UI roles from the repo's fonts/ (pinned in firmware/fonts.pins), the optional script faces from the dirs named on the banner\n# file bytes sha256 source licence\n");
+    let put = |file: &str, bytes: &[u8], sha: &str, src: &std::path::Path, lic: &std::path::Path, lic_name: &str, kind: &str, manifest: &mut String| {
+        std::fs::create_dir_all(out.join("LICENSES")).unwrap();
+        if !out.join(lic_name).exists() {
+            std::fs::copy(lic, out.join(lic_name)).unwrap();
+        }
+        std::fs::write(out.join(file), bytes).unwrap();
+        manifest.push_str(&format!("{} {} {} {}:{} {} (from {})\n", file, bytes.len(), sha, kind, src.display(), lic_name, lic.display()));
+    };
+    let sha_of = |b: &[u8]| -> String { crypto_core::sha2::sha256(b).iter().map(|x| format!("{:02x}", x)).collect() };
+    // 1. The UI roles: the repo, or no image.
+    for row in font_core::ui::FACES.iter() {
+        let (file, name) = (row.0, row.1);
+        let Some(dir) = font_core::ui::vendored_dir(row) else { continue };
+        let refuse = |why: String| Err(format!("FONTS: REQUIRED vendored face {name} ({file}) {why} — build refused (AETHERFACES SR10252: an image's UI faces come from the repo's fonts/, never the build host)"));
+        let src = repo.join(dir).join(file);
+        if !src.is_file() {
+            return refuse(format!("absent at {}", src.display()));
+        }
+        let lic = repo.join(dir).join("LICENSE");
+        if !lic.is_file() {
+            return refuse(format!("has no licence at {}", lic.display()));
+        }
+        let bytes = std::fs::read(&src).map_err(|e| format!("FONTS: REQUIRED vendored face {name} unreadable at {}: {e} — build refused", src.display()))?;
+        let sha = sha_of(&bytes);
+        match pins.iter().find(|(f, _)| f == file) {
+            None => return refuse(format!("has no row in {}", pins_file.display())),
+            Some((_, want)) if *want != sha => return refuse(format!("sha256={sha} != pin {want} ({})", pins_file.display())),
+            Some(_) => {}
+        }
+        put(file, &bytes, &sha, &src, &lic, &format!("LICENSES/{dir}.txt"), "repo", &mut manifest);
+        println!("   FONTS: ui {} <- fonts/{}/{} {} B sha256={} pin=MATCH licence=fonts/{}/LICENSE", name, dir, file, bytes.len(), sha, dir);
+        staged.push(file.to_string());
+    }
+    // 2. The optional script faces (R85 item 12).
+    let mut dirs: Vec<std::path::PathBuf> = extra_dirs.to_vec();
+    dirs.extend(host_dirs.iter().cloned());
+    let (mut got, mut absent) = (Vec::new(), Vec::new());
+    let scripts: Vec<_> = font_core::ui::FACES.iter().filter(|r| font_core::ui::vendored_dir(r).is_none()).collect();
+    for row in &scripts {
+        let (file, name) = (row.0, row.1);
         let Some(src) = dirs.iter().map(|d| d.join(file)).find(|p| p.is_file()) else {
-            println!("   FONTS: {} not found on this host (install the {} font package or set UNAOS_FONT_DIRS) — not staged", file, family);
+            absent.push(format!("{name}(not-found)"));
             continue;
         };
         let lic = src.parent().map(|d| d.join("LICENSE")).filter(|p| p.is_file())
-            .or_else(|| kfont_licences(family).iter().map(std::path::PathBuf::from).find(|p| p.is_file()));
+            .or_else(|| if host_replaced { None } else { SCRIPT_FONT_LICENCES.iter().map(std::path::PathBuf::from).find(|p| p.is_file()) });
         let Some(lic) = lic else {
-            println!("   FONTS: {} found at {} but no licence file for it — NOT staged", file, src.display());
+            absent.push(format!("{name}(no-licence)"));
             continue;
         };
         let bytes = std::fs::read(&src).unwrap();
-        let sha: String = crypto_core::sha2::sha256(&bytes).iter().map(|b| format!("{:02x}", b)).collect();
-        // FONTSCRAFT (B640): a pinned face stages only at its pin.
-        if let Some((_, want)) = pins.iter().find(|(f, _)| f == file) {
-            if *want != sha {
-                println!("   FONTS: {} sha256={} != pin {} (firmware/fonts.pins) — NOT staged", file, sha, want);
-                continue;
-            }
-        }
-        std::fs::create_dir_all(out.join("LICENSES")).unwrap();
-        let lic_name = format!("LICENSES/{}.txt", family);
-        if !out.join(&lic_name).exists() {
-            std::fs::copy(&lic, out.join(&lic_name)).unwrap();
-        }
-        std::fs::write(out.join(file), &bytes).unwrap();
-        manifest.push_str(&format!("{} {} {} {} {} (from {})\n", file, bytes.len(), sha, src.display(), lic_name, lic.display()));
+        let sha = sha_of(&bytes);
+        let fam = if name == "noto-cjk" { "noto-cjk" } else { "noto" };
+        put(file, &bytes, &sha, &src, &lic, &format!("LICENSES/{fam}.txt"), "script", &mut manifest);
+        got.push(format!("{name}<-{}", src.parent().map_or(String::new(), |p| p.display().to_string())));
         staged.push(file.to_string());
     }
-    if !staged.is_empty() {
-        std::fs::write(out.join("MANIFEST.txt"), manifest).unwrap();
-        println!("   FONTS: staged {} face(s) into {}/system/fonts: {}", staged.len(), volume.display(), staged.join(", "));
-    }
-    staged
+    let shown: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
+    println!(
+        "   FONTS: script faces (optional, R85 item 12) staged={}/{} searched=[{}]{}: {}; absent: {}",
+        got.len(), scripts.len(), shown.join(":"), if host_replaced { " (UNAOS_SCRIPT_FONT_HOST_DIRS)" } else { "" },
+        if got.is_empty() { "none".to_string() } else { got.join(", ") },
+        if absent.is_empty() { "none".to_string() } else { absent.join(", ") }
+    );
+    std::fs::write(out.join("MANIFEST.txt"), manifest).unwrap();
+    println!("   FONTS: staged {} face(s) into {}/system/fonts: {}", staged.len(), volume.display(), staged.join(", "));
+    Ok(staged)
 }
 
 fn kfont_dirs_env() -> Vec<std::path::PathBuf> {
@@ -2872,42 +2904,84 @@ mod veintls_tests {
 
 #[cfg(test)]
 mod kernelfont_tests {
-    /// The host's DejaVu faces (when installed) stage byte-identical with a licence and a manifest row each.
-    #[test]
-    fn fonts_stage_with_licences() {
-        let out = std::env::temp_dir().join(format!("kfont-stage-{}", std::process::id()));
-        let staged = super::stage_fonts(&[], &out);
-        if !staged.iter().any(|f| f == "DejaVuSans.ttf") {
-            println!("SKIP: DejaVuSans.ttf not installed on this host");
-            return;
-        }
-        let m = std::fs::read_to_string(out.join("system/fonts/MANIFEST.txt")).unwrap();
-        for f in &staged {
-            assert!(m.lines().any(|l| l.starts_with(&format!("{} ", f))), "{f} has no manifest row");
-            assert!(out.join("system/fonts").join(f).is_file());
-        }
-        assert!(out.join("system/fonts/LICENSES/dejavu.txt").is_file());
-        let _ = std::fs::remove_dir_all(&out);
+    /// AETHERFACES (SR10252): a scratch directory under the builder's own target (never /tmp).
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../target/kfont-test-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
     }
 
-    /// KERNELFONT2 (B363): with fonts-noto-core on the host (or arroyo's pinned fallback in target/fonts-noto, which
-    /// carries the package's copyright as LICENSE) every face stages: 10/10, the Noto licence beside them.
+    /// AETHERFACES (SR10252): every UI-role row of `font_core::ui::FACES` stages from the repo's fonts/ with its licence
+    /// and a manifest row naming the repo as its source — the same bytes whatever the host has (the host's script
+    /// directories pointed at an empty directory stage the same UI faces).
     #[test]
-    fn noto_faces_stage_ten_of_ten() {
-        let out = std::env::temp_dir().join(format!("kfont-noto-{}", std::process::id()));
-        let fallback = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/fonts-noto");
-        let staged = super::stage_fonts(&[fallback], &out);
-        let noto = staged.iter().filter(|f| f.starts_with("NotoSans") && *f != "NotoSans-Variable.ttf").count(); // FONTSCRAFT: the vendored Noto Sans is not a script face
-        println!("KERNELFONT2 builder: faces={}/{} noto={}/4", staged.len(), super::KFONT_FACES.len(), noto);
-        if noto == 0 {
-            println!("SKIP: no Noto script face on this host (ensure_kfont_noto installs fonts-noto-core)");
-            let _ = std::fs::remove_dir_all(&out);
-            return;
+    fn ui_faces_stage_from_the_repo() {
+        let (repo, pins) = super::kfont_repo();
+        let empty = scratch("empty");
+        let out = scratch("ui");
+        let staged = super::stage_fonts_from(&repo, &pins, &[], &[empty.clone()], true, &out).unwrap();
+        let ui: Vec<&str> = font_core::ui::FACES.iter().filter(|r| font_core::ui::vendored_dir(r).is_some()).map(|r| r.0).collect();
+        assert_eq!(ui.len(), 3);
+        assert_eq!(staged, ui, "the host unreachable: the UI faces and nothing else");
+        let m = std::fs::read_to_string(out.join("system/fonts/MANIFEST.txt")).unwrap();
+        for row in font_core::ui::FACES.iter().filter(|r| font_core::ui::vendored_dir(r).is_some()) {
+            let dir = font_core::ui::vendored_dir(row).unwrap();
+            let line = m.lines().find(|l| l.starts_with(&format!("{} ", row.0))).expect("manifest row");
+            assert!(line.contains(&format!("repo:{}", repo.join(dir).join(row.0).display())), "{line}");
+            assert_eq!(std::fs::read(out.join("system/fonts").join(row.0)).unwrap(), std::fs::read(repo.join(dir).join(row.0)).unwrap());
+            assert!(out.join(format!("system/fonts/LICENSES/{dir}.txt")).is_file());
         }
-        assert_eq!(noto, 4, "a partial Noto set: {staged:?}");
-        assert!(out.join("system/fonts/LICENSES/noto.txt").is_file());
-        if staged.iter().any(|f| f == "DejaVuSans.ttf") {
-            assert_eq!(staged.len(), super::KFONT_FACES.len(), "faces=10/10 wanted: {staged:?}");
+        // with the host's default script directories the UI rows are byte-identical
+        let out2 = scratch("ui2");
+        let (host, _) = super::script_font_host_dirs();
+        let staged2 = super::stage_fonts_from(&repo, &pins, &[], &host, false, &out2).unwrap();
+        for f in &ui {
+            assert!(staged2.iter().any(|s| s == f));
+            assert_eq!(std::fs::read(out.join("system/fonts").join(f)).unwrap(), std::fs::read(out2.join("system/fonts").join(f)).unwrap());
+        }
+        println!("AETHERFACES builder: ui={} host-default staged={} ({:?})", staged.len(), staged2.len(), staged2);
+        for d in [empty, out, out2] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// AETHERFACES (SR10252): a REQUIRED vendored face that is missing, unlicensed or off its pin refuses the build.
+    #[test]
+    fn missing_vendored_face_refuses_the_build() {
+        let (repo, pins) = super::kfont_repo();
+        let empty = scratch("norepo");
+        let out = scratch("refused");
+        let e = super::stage_fonts_from(&empty, &pins, &[], &[], true, &out).unwrap_err();
+        assert!(e.contains("REQUIRED vendored face inter") && e.contains("absent") && e.contains("build refused"), "{e}");
+        let bad = empty.join("fonts.pins");
+        std::fs::write(&bad, "InterVariable.ttf 0000000000000000000000000000000000000000000000000000000000000000\n").unwrap();
+        let e = super::stage_fonts_from(&repo, &bad, &[], &[], true, &out).unwrap_err();
+        assert!(e.contains("inter") && e.contains("!= pin"), "{e}");
+        std::fs::write(&bad, "").unwrap();
+        let e = super::stage_fonts_from(&repo, &bad, &[], &[], true, &out).unwrap_err();
+        assert!(e.contains("has no row"), "{e}");
+        for d in [empty, out] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// KERNELFONT2 (B363) / AETHERFACES: the optional Noto script faces stage from the host's packages when present
+    /// (R85 item 12), with the package copyright as their licence; absent, the build still succeeds and names them.
+    #[test]
+    fn script_faces_optional() {
+        let (repo, pins) = super::kfont_repo();
+        let out = scratch("noto");
+        let fallback = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/fonts-noto");
+        let (host, _) = super::script_font_host_dirs();
+        let staged = super::stage_fonts_from(&repo, &pins, &[fallback], &host, false, &out).unwrap();
+        let noto = staged.iter().filter(|f| f.starts_with("NotoSans") && *f != "NotoSans-Variable.ttf").count();
+        println!("KERNELFONT2 builder: faces={}/{} script={}", staged.len(), font_core::ui::FACES.len(), noto);
+        if noto == 0 {
+            println!("SKIP: no Noto script face on this host");
+        } else {
+            assert!(noto >= 4, "a partial Noto set: {staged:?}");
+            assert!(out.join("system/fonts/LICENSES/noto.txt").is_file());
         }
         let _ = std::fs::remove_dir_all(&out);
     }
