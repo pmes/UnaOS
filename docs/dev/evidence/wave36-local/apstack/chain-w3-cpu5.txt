@@ -1,0 +1,55 @@
+0x8098fb <font_core::var::ItemVariationStore>::delta
+0x836323 <font_core::ot::Apply>::apply_at
+0x865aef <linked_list_allocator::Heap>::allocate_first_fit
+0x44998c <unaos_kernel::allocator::Locked<linked_list_allocator::Heap> as core::alloc::global::GlobalAlloc>::dealloc
+0x44998c <unaos_kernel::allocator::Locked<linked_list_allocator::Heap> as core::alloc::global::GlobalAlloc>::dealloc
+0x865aef <linked_list_allocator::Heap>::allocate_first_fit
+0x44998c <unaos_kernel::allocator::Locked<linked_list_allocator::Heap> as core::alloc::global::GlobalAlloc>::dealloc
+0x80bfb9 <font_core::var::Fvar>::axis
+0x44998c <unaos_kernel::allocator::Locked<linked_list_allocator::Heap> as core::alloc::global::GlobalAlloc>::dealloc
+0x80b200 <alloc::raw_vec::RawVec<[u8; 4]>>::grow_one
+0x44998c <unaos_kernel::allocator::Locked<linked_list_allocator::Heap> as core::alloc::global::GlobalAlloc>::dealloc
+0x3a5645 <unaos_kernel::fs::fat::FatFs>::read_at
+0x44998c <unaos_kernel::allocator::Locked<linked_list_allocator::Heap> as core::alloc::global::GlobalAlloc>::dealloc
+0x45bc05 <alloc::raw_vec::RawVecInner>::finish_grow
+0x8af41e memcmp
+0x815425 <font_core::ui::Engine>::draw_with
+0x4b38e9 unaos_kernel::video::draw::stroke_rrect::<unaos_kernel::video::draw::Radii, unaos_kernel::video::draw::Ink>
+0x4fe392 unaos_kernel::video::wm::desktop::chrome_row
+0x500496 unaos_kernel::video::wm::desktop::chrome_paint
+0x540e48 unaos_kernel::video::wm::paint_window
+0x50fd5f unaos_kernel::video::wm::desktop::track
+0x80bfb9 <font_core::var::Fvar>::axis
+0x8a2e8a core::fmt::write
+0x3263f1 unaos_kernel::serial_ring::drain_into::<&mut unaos_kernel::arch::x86_64::serial::drain_owner::{closure#0}>
+0x24f148 <unaos_kernel::boot_ring::Live as core::fmt::Write>::write_str
+0x8a2e8a core::fmt::write
+0x200e4b unaos_kernel::boot_ring::capture
+0x4b420d unaos_kernel::video::draw::stroke_rrect::<i32, unaos_kernel::video::draw::Ink>
+0x66eeea unaos_kernel::video::dock::dock2_overlay
+0x4b2b32 unaos_kernel::video::draw::fill_rrect::<i32, u32>
+0x50ca83 unaos_kernel::video::wm::desktop::dock_plate_row
+0x50e86d unaos_kernel::video::wm::desktop::dock_plate_row_cached
+0x4c1220 <unaos_kernel::sync::Mutex<bool>>::lock
+0x523f40 <unaos_kernel::video::cursor::SpriteLoan as core::ops::drop::Drop>::drop
+0x52cd5a <unaos_kernel::sync::Mutex<unaos_kernel::video::wm::Table>>::lock
+0x592ea6 <unaos_kernel::sync::Mutex<([(usize, usize, usize, usize); 8], usize)>>::lock
+0x5bb304 unaos_kernel::video::screen::request_present_rect
+0x4d31b4 unaos_kernel::video::strip::vacate_by
+0x64c609 core::ptr::drop_glue::<unaos_kernel::video::dock::ModelBuf>
+0x67c3ee unaos_kernel::video::dock::compose
+0x8a2e8a core::fmt::write
+0x3263f1 unaos_kernel::serial_ring::drain_into::<&mut unaos_kernel::arch::x86_64::serial::drain_owner::{closure#0}>
+0x24f148 <unaos_kernel::boot_ring::Live as core::fmt::Write>::write_str
+0x8a2e8a core::fmt::write
+0x8a2e8a core::fmt::write
+0x3263f1 unaos_kernel::serial_ring::drain_into::<&mut unaos_kernel::arch::x86_64::serial::drain_owner::{closure#0}>
+0x24f148 <unaos_kernel::boot_ring::Live as core::fmt::Write>::write_str
+0x8a2e8a core::fmt::write
+0x200e4b unaos_kernel::boot_ring::capture
+0x57f1d3 unaos_kernel::arch::x86_64::serial::_print
+0x597f15 unaos_kernel::serial_line::emit_src
+0x3fa423 unaos_kernel::arch::x86_64::without_interrupts::<unaos_kernel::arch::x86_64::memory::with_page_tables_writable<unaos_kernel::arch::x86_64::m
+0x33a6bd unaos_kernel::arch::x86_64::memory::stack_guard_page
+0x2b17f6 unaos_kernel::arch::x86_64::stackguard::apstk_note
+0x8a5020 core::unicode::unicode_data::uppercase::lookup

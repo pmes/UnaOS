@@ -1,0 +1,32 @@
+APSTACK (LEDGER SR10238) — evidence index
+
+Branch exec-apstack off seat-l1-stria a2042ab18. Fix commit d46b55717.
+Lane: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 CARGO_BUILD_JOBS=6 ./arroyo test 900
+(one run at a time, no other x86 QEMU running at any start; machine load per run in each run-*.txt). The lane's arroyo exit
+is 1 on the base and after the fix alike (standing unrelated FAIL lines: BATTERY, BRIGHTKEYS, BEZEL, ...); completion is
+read from the sidecar.
+
+before.txt          every AP-stack overflow in the captures before the fix: 5 panics in 4 of 39 captures that carry an Aether
+                    start, each with its KELF line and the 15 lines before; rips resolved where the run's own ELF survives
+                    (GlobalAlloc::alloc, sync::reg::acquire)
+design.md           cause, measurement, fix, alternatives (MEASURE: PASS by an independent read-only agent)
+witness.diff        the temporary witness (AP stack 64 KiB for measurement; `[apstk] grow` high mark after each reap /
+                    finished drop / blocked park / idle second; stale return-address dump past 9000 B), removed before the fix
+run-w1..w3.txt      witness runs, all complete, 0 AP overflows; deepest reap 12360 / 13800 / 16040 B (w3: VUG launched by
+                    quarry and killed, the scenario of two of the historical panics); every non-reap site at most 4064 B
+chain-w3-cpu5.txt   w3's deepest reap, stale return addresses resolved against that run's kernel.elf (approximate: residue of
+                    earlier calls is mixed in): chrome_row / chrome_paint / paint_window, dock compose, font_core
+                    Engine::draw_with, OT apply, variation deltas, then the allocator
+run-f1.txt          fixed tree: TRUNCATED (completion=truncated) by the registered SOCK-2 ring-3 udp flake (FIXTURE_FLAKES.md,
+                    host DNS; same FAIL line in l2-ringfix's base capture); not a pass, kept for the record; 0 AP overflows
+                    up to its end
+run-f2.txt          fixed tree: complete; `[stack] ap-room cpu=5 high=16736 of 65536 site=reap tid=105 (deeper than the old
+                    16384)` — a STAT demo reap 352 B deeper than the old AP stack, absorbed instead of a panic; 0 AP overflows
+run-f3.txt          fixed tree at d46b55717 (git diff 0 lines): complete, 0 AP overflows, no reap past 16384 this run
+check.txt           ./arroyo check, whole, on the committed tree
+
+Artifact (f2's kernel.elf): `LC_ALL=C grep -a -o -F 'deeper than the old 16384'` = 1 (0 in the witness build w3);
+`nm -S` AP_STACKS size 0x88000 = 8 x (4 KiB guard + 64 KiB). Boot lines `[stack] room kind=apN ... of 65536`.
+
+Note: the f1/f2 kernel's .text is 0x8e300 bytes larger than the witness build's (same features banner, 199 more
+monomorphised symbols); not investigated here.

@@ -1,0 +1,127 @@
+APSTACK (SR10238) — the AP-stack overflows before the fix, every capture that has one.
+Census: every serial capture under exec/scratch (49 files) and exec/*/unaos/target/serial*.log (19 files), read with
+awk 'index($0,"OVERFLOW") && index($0,"stack=ap")'. Hits: 5 panics in 4 captures (l3-scrolldamage's target log twice; it is
+the same build as r6b, KELF max=0xc93b60). Population: 39 captures carry an `:: AETHER: start` line (38 under
+exec/scratch plus l3-scrolldamage's target log, which has no scratch copy); 4 of them have an AP overflow (5 panics). Every
+overflow is on ap1 or ap2, via=df, 8 to 56 bytes under the stack's lo, on the line after (f3: a few lines after) `[wc-a] close`.
+Each excerpt: the KELF identity line, then the 16 lines ending at the overflow line, then the panic line.
+
+== exec/scratch/busykernel/serial-f3.log ==
+108: [ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xc80b90 pg=3201
+3848: :: WINX-8: VUG.ELF end-to-end — loaded (entry 0x100000000e8) + windowed + 3 presents with 2 ring-3 thread(s), killed + row reaped by the kill (free 1->2/63, exited 0->0), teardown clean -> PASS ::
+3849: [wc-a] close win=3
+3850: :: PULSE-W: PULSE.ELF end-to-end — 12648 bytes off the DATA volume, through the ELF loader into a compositor window ::
+3851: :: STORMFAULT: plan model=fixed segs=2 bss=1568 stack=[0x2620,0x4000) guard=false ::
+3852: [spawn] origin=system slot=0
+3853: :: SCHEDPLACE-X86: 'bg-user' -> c4 (ld=0 cred=0 load=100% from c4) ::
+3854: [prefs] declared app.pulse keys=1 -> settings/pulse (R98, by the window manager)
+3855: [wm] place win=2 app=pulse from=centre frame=512,217,256,290
+3856: [wc-a] create win=2 asid=0x1 surf=128x128 stride=512 scale=2x at (512,251) z=220
+3857: [wm] map owner=1 focus=held cause=unsolicited
+3858: [wm] pulse owner=1 for=map ms=600
+3859: :: wc-x86: SYS_WIN_CREATE slot=0 win=0 rslot=0 128x128 pages=16 wm_id=2 ::
+3860: :: PULSE-A: start pid=105 win=0 ncpu=6 cpu=4 segs=10 win_ms=250 frame_ms=50 ::
+3861: [wpace] restore win=0 slot=0 repaced=1 via=sleep
+3862: [app] - exec->frame ms=11
+3863: [stack] OVERFLOW stack=ap1 cpu=1 stack=0x3ccca000..0x3ccce000 fault=0x3ccc9ff8 rip=0x3c66b91c via=df -> panic (no task to halt)
+3864: 
+3865: 
+3866: 
+--
+
+== exec/scratch/l3-sticky/run1/serial.log ==
+108: [ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xd21000 pg=3361
+2965: [wm] map owner=1 focus=given cause=verb
+2966: :: wc-x86: input focus -> slot 0 (SPAWN-FOCUS: operator-launched, first window) ::
+2967: [wc-fv] focus raise asid=0x1 windows=1 top_win=3 z=123 shell_z=62
+2968: [vugmin] focus asid=0x1 unhid=1 hid=none others=untouched
+2969: :: SOCK-1: smoltcp icmp echo 10.0.2.2 4/4 replies — witness OK ::
+2970: :: SERIAL: lines=2570 merged_fixed=94 trunc=0 deferred=1 defer_lost=0 bypass=0 by_source=[emit:2557,user:13,raw:265,ring:0] -> PASS ::
+2971: :: SOCK-2: smoltcp udp dns query 10.0.2.3:53 -> 64 bytes back — witness OK ::
+2972: [net] connect cause=none dst=10.0.2.3:53 by=nobody
+2973: [kfont] repaint epoch=3 console_rows=39 win=boot-log routed=1 windows=quarry,settings,activity,fileview,textedit face=inter-13.00
+2974: :: SOCK-3: smoltcp tcp connect 10.0.2.3:53 established, 64 bytes back — witness OK ::
+2975: :: SOCK-6: smoltcp tcp listen :8080 armed — awaiting inbound connect (UNAOS_NET=socket injector) — witness PENDING ::
+2976: :: SOCK-7: persistent listener :8080 armed — awaiting a SECOND inbound connect (survives accept) — witness PENDING ::
+2977: :: wc-x86: SYS_WIN_CREATE slot=0 win=0 rslot=0 288x288 pages=81 wm_id=3 ::
+2978: :: wc-x86: input focus revoked — slot 0 torn down ::
+2979: [wc-a] close win=3
+2980: [stack] OVERFLOW stack=ap2 cpu=2 stack=0x3cb1c000..0x3cb20000 fault=0x3cb1bfc8 rip=0x3c7f3ce1 via=df -> panic (no task to halt)
+2981: 
+2982: 
+2983: 
+--
+
+== exec/scratch/l3-justify2/serial-r6b-panic-truncated.log ==
+108: [ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xc93b60 pg=3220
+5736: [app] - exec->frame ms=402
+5737: [mirror] tste: 146 line(s) dropped, 0 truncated since boot (sink contended or full)
+5738: [kfont] restyle font=sans font_size=20 ppi=0 chrome=inter-16.25 ui=inter-20.00 console=jetbrains-mono-18.25 metrics=row:57 bar:33 cap=23 eff=20
+5739: [cursor11] compose-through scope=desk passes=229 bracketed=101 px_deferred=5904 px_installed=2520 px_redrawn=104 flicker_frames=0 px_absorbed=297 absorb_refused=0 overlay_withheld=97 -> THROUGH
+5740: [wedge9] sprite-claim scope=desk refused=333 masked=18 retried=0 owed=0 serviced=69 -> DEFERRED
+5741: [ptrpaint] sprite-nowait scope=desk nowait_ok=42 nowait_owed=2 owed_cashed=3 owed_cashed_us_max=970956 bounded_entries=0 owing=0 -> CASHED
+5742: [wc-d] verify win=2 surf=288x288 band=none scale=1x at (12,97) panel=1280x800 checked=82944 bad_cache=862 bad_ram=862 ram_indep=no moved=0 sprite_px=0 nonzero=82944 occluded=0 occ=0/0 cksum=0x9933993cca9f89cf first=(12,97) got=0xbcbec2 want=0xe9e9e9 fills=663->663 fact=0/0 desk=95->95 dact=0/0 -> FAIL
+5743: [kfont] regrid console cell=11x25 grid=101x25 was=160x39
+5744: [cursorghost] orphan scope=desk declined=88 restored_px=1948 restored_on_refuse=0 damaged=88 -> RESTORED
+5745: [wedge11] overlay-claim scope=desk refused=0 masked=0 waited=0 abandoned=0 owed=0 closed=0 -> QUIET
+5746: [wpace] win=0 pres=1 mode=free paced=0 slept=0ms rate=0.1/s frame_us=16667
+5747: [wpace] rollup wins=1 pres=1 paced=0 slept=0ms focus=0 resync=0 overrun=0 rate=0.1/s span=6055ms -> FREE
+5748: [mirror] tste: 147 line(s) dropped, 0 truncated since boot (sink contended or full)
+5749: [aether] restyle font_size=20 text_size=default chrome_px=17 chrome_h=70 status_h=21 menu_row=29 menu_vis=9 side_row=39 bar=110
+5750: [wc-a] close win=2
+5751: [stack] OVERFLOW stack=ap2 cpu=2 stack=0x3cc22000..0x3cc26000 fault=0x3cc21fe8 rip=0x3c35ea1e via=df -> panic (no task to halt)
+5752: 
+5753: 
+5754: 
+--
+
+== exec/l3-scrolldamage/unaos/target/serial.log ==
+108: [ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xc93b60 pg=3220
+2901: [wc-h] win=2 box=765x514 span=342 band=yes bytes=1046520 compose_us=5404 present_us=766 rectscan_us=7125 beam=blind beamwait_us=0 torn=no -> BUFFERED
+2902: [dock] tile add win=3 gen=9 owner=0x1 seq=38 label=VUG
+2903: [dock] census tiles=9 win:gen=2:4,3:9,activity:pin,4:1,editor:pin,aether:pin,1:2,shell:pin,4294967287:0
+2904: [dock] group left=8 minimized=0 trash=empty separator=1 position=bottom autohide=0
+2905: [appres] icon-for name=vug from=root path=/apps/VUG.ELF size=22
+2906: [wm] map owner=1 focus=given cause=verb
+2907: :: wc-x86: input focus -> slot 0 (SPAWN-FOCUS: operator-launched, first window) ::
+2908: [wc-fv] focus raise asid=0x1 windows=1 top_win=3 z=124 shell_z=93
+2909: [vugmin] focus asid=0x1 unhid=1 hid=none others=untouched
+2910: [quarry] live dir=/apps gen=28 relisted=21
+2911: [quarry] relist dir=/apps rows=21 read_ms=17 held_us=4817 on=render locked_reads=0 show_io=0
+2912: [kfont] restyle font=sans font_size=13 ppi=0 chrome=inter-16.25 ui=inter-13.00 console=jetbrains-mono-11.50 metrics=row:48 bar:24 cap=23 eff=13
+2913: :: wc-x86: SYS_WIN_CREATE slot=0 win=0 rslot=0 288x288 pages=81 wm_id=3 ::
+2914: :: wc-x86: input focus revoked — slot 0 torn down ::
+2915: [wc-a] close win=3
+2916: [stack] OVERFLOW stack=ap2 cpu=2 stack=0x3cc22000..0x3cc26000 fault=0x3cc21ff8 rip=0x3c36cf9a via=df -> panic (no task to halt)
+2917: 
+2918: 
+2919: 
+--
+8972: :: PREFS: path=/settings domains=8 loaded=3 saved=2 ns=system -> loaded ::
+8973: [prefs] set system.display.font_size=20 ok=1
+8974: [prefs] changed system.display.font_size
+8975: [mirror] tste: 155 line(s) dropped, 0 truncated since boot (sink contended or full)
+8976: [wpace] restore win=0 slot=0 repaced=1 via=sleep
+8977: [app] - exec->frame ms=759
+8978: [wc-b] rollup presents=1675 banded=0 maxbands=1 chrome_rows=44540 chrome_rows_used=44540 amp=1.00x -> UNBANDED
+8979: [kfont] restyle font=sans font_size=20 ppi=0 chrome=inter-16.25 ui=inter-20.00 console=jetbrains-mono-18.25 metrics=row:57 bar:33 cap=23 eff=20
+8980: [wc-d] verify win=2 surf=288x288 band=none scale=1x at (12,97) panel=1280x800 checked=82944 bad_cache=862 bad_ram=862 ram_indep=no moved=0 sprite_px=0 nonzero=82944 occluded=0 occ=0/0 cksum=0xa45682cecd8a1072 first=(12,97) got=0xbcbec2 want=0xe9e9e9 fills=717->717 fact=0/0 desk=116->116 dact=0/0 -> FAIL
+8981: [kfont] regrid console cell=11x25 grid=101x25 was=160x39
+8982: [wpace] win=0 pres=1 mode=free paced=0 slept=0ms rate=0.1/s frame_us=16667
+8983: [wpace] rollup wins=1 pres=1 paced=0 slept=0ms focus=0 resync=0 overrun=0 rate=0.1/s span=7649ms -> FREE
+8984: [mirror] tste: 156 line(s) dropped, 0 truncated since boot (sink contended or full)
+8985: [aether] restyle font_size=20 text_size=default chrome_px=17 chrome_h=70 status_h=21 menu_row=29 menu_vis=9 side_row=39 bar=110
+8986: [wc-a] close win=2
+8987: [stack] OVERFLOW stack=ap2 cpu=2 stack=0x3cc2d000..0x3cc31000 fault=0x3cc2cfe8 rip=0x3c369a1e via=df -> panic (no task to halt)
+8988: 
+8989: 
+8990: 
+--
+
+== rips resolved (base = observed AP lo - (AP_STACKS symbol + cpu*0x5000 + 0x1000)) ==
+busykernel f3: exec/busykernel/unaos/target/x86_64_esp/kernel.elf (built 13:30:02 inside f3, KELF max 0xc80b90 = ELF max);
+  AP_STACKS 0xc48000, base 0x3c07c000, rip 0x3c66b91c -> 0x5ef91c <Locked<linked_list_allocator::Heap> as GlobalAlloc>::alloc
+l3-scrolldamage: exec/l3-scrolldamage/unaos/target/x86_64_esp/kernel.elf (KELF max 0xc93b60 = ELF max); AP_STACKS 0xbbb000;
+  line 2916 rip 0x3c36cf9a -> 0x310f9a GlobalAlloc::alloc; line 8987 rip 0x3c369a1e -> 0x302a1e sync::reg::acquire;
+  r6b line 5751 rip 0x3c35ea1e -> 0x302a1e sync::reg::acquire (same ELF size; same instruction offset as scrolldamage 8987)
+l3-sticky run1: its ELF was rebuilt after the run (KELF 0xd21000, ELF now 0xd0b130); not resolved.
