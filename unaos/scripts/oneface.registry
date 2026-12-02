@@ -1,0 +1,38 @@
+# GATE-ONEFACE registry (GATEONEFACE, LEDGER SR1302; unaos/scripts/oneface-check.py, docs/dev/STRUCTURAL_GATES.md §GATE-ONEFACE).
+# An app's behaviour (its keys, verbs, help and notes) has ONE home, its no_std face core (BP-shape-2, BP-handlers-4,
+# R104; docs/dev/evidence/wave36-seat/ONE-STRIA-PLAN.md step 2). One row: `app | field | value`. Fields:
+#   core      the ONE face core (a crate path), or `owed` when no core exists yet (then a word may live in ONE crate)
+#   charter   the CODEX handler name a kernel file's CHARTER line names for this app (the app tie in the kernel)
+#   scope     the app's paths outside the kernel (space-separated), where rule 2 looks
+#   face      a face module the kernel may not name: an identifier (code) or a path with `/` (a string, `#[path]`)
+#   distinct  a word (one feature, aliases space-separated, `*` = any [A-Za-z0-9_] run) the kernel census found declared
+#             nowhere else in unaos/crates/kernel/src: flagged in ANY kernel file, tied or not
+#   word      a generic word: flagged in the kernel only in a file tied to the app (charter, or names the core crate)
+# The census beside each row was taken at 99a98dab6 (kernel declarations of that name, `fn`/`const`/`static`, in code).
+
+stria | core | unaos/libs/media/timeline_core
+stria | charter | Stria
+stria | scope | handlers/stria vessels/stria-view tools/nle unaos/crates/user-stria
+stria | face | nle_face handlers/stria
+stria | distinct | EDIT_KEYS        # census: 1 (video/vplay.rs) — the Player's key table
+stria | distinct | TRANSPORT_KEYS   # census: 1 (video/vplay.rs)
+stria | distinct | JUMP_WORDS       # census: 1 (video/vplay.rs)
+stria | distinct | AUDIO_WORDS      # census: 1 (video/vplay.rs) — the gain words' target rule
+stria | distinct | edit_*_note      # census: 8, all video/vplay.rs (size track audio dur opacity pan lock label)
+stria | word | KEYS                 # census: 4 untied (prefs_client.rs tests.rs video/fnrow.rs video/quarry/folderview.rs): generic
+stria | word | help_key             # census: 2 (video/vplay.rs, video/fnrow.rs untied): generic
+stria | word | HELP_KEY             # census: 1 (video/vplay.rs), but a generic help name the kernel help furniture (help.rs) may carry
+stria | word | help_rows            # census: 1 (video/vplay.rs), generic as HELP_KEY
+stria | word | help_transport       # census: 1 (video/vplay.rs), generic as HELP_KEY
+stria | word | help_verb            # census: 1 (video/vplay.rs), generic as HELP_KEY
+
+aether | core | owed                # the ONE paint core under unaos/libs/web/ (QUEUE.md 2026-12-01 row), not built yet
+aether | charter | Aether
+aether | scope | handlers/aether unaos/crates/user-aether
+aether | face | handlers/aether
+aether | distinct | filter_group                         # census: 0 — host render/mod.rs and ring-3 paint.rs
+aether | distinct | paint_img_alt image_alt             # census: 0
+aether | distinct | paint_img_alt_lines image_alt_lines # census: 0
+aether | distinct | paint_broken_icon broken_icon       # census: 0
+aether | distinct | paint_file_color file_color         # census: 0
+aether | word | marker_text marker                      # census: 1 untied (logts.rs `marker`): generic
