@@ -16,14 +16,15 @@
 //   the kernel creates every file and directory below it as the caller — no grant is asked for.
 // * HOW. `SYS_PATH_WRITE` (60, una-abi's SELFDIAG request layout, dispatched AS THE CALLER under the volume's write
 //   ACL): the first chunk with `PATH_W_TRUNC | PATH_W_MKDIRS` (create-or-truncate, missing parents made), every next
-//   chunk at its offset (`offset <= size`), at most `PATH_IO_MAX` bytes per call. Reads are `sys::read_file`
-//   (SYS_PATH_READ), the same verb the page and the faces come through.
+//   chunk at its offset (`offset <= size`), at most `PATH_IO_MAX` bytes per call. Reads are
+//   `vein_ring3::files::read_whole` (whole or an error, never the first FILE_MAX bytes of a bigger file — BUSYAPPS
+//   LEDGER SR10236), the same reader the page and the faces come through.
 
 use alloc::string::String;
 use alloc::vec::Vec;
 use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_W_MKDIRS, PATH_W_TRUNC, SYS_PATH_WRITE, SYS_WHOAMI};
 
-use crate::sys::{read_file, sys};
+use crate::sys::sys;
 
 /// The data directory below the home (the host's XDG data dir for `ProjectDirs("", "UnaOS", "Aether")`).
 pub const DATA_DIR: &str = "/.local/share/aether";
@@ -50,14 +51,15 @@ pub fn home() -> Result<String, i64> {
     Ok(String::from_utf8_lossy(w.home).into_owned())
 }
 
-/// A whole file as text (`Err` the refusal; an absent file is `-ENOENT`).
+/// A whole file as text (`Err` the refusal; an absent file is `-ENOENT`; over FILE_MAX is `-E2BIG`, never a cut file).
 pub fn read_text(path: &str) -> Result<String, i64> {
-    read_file(path.as_bytes(), FILE_MAX).map(|(v, _)| String::from_utf8_lossy(&v).into_owned())
+    vein_ring3::files::read_whole(path.as_bytes(), FILE_MAX).map(|v| String::from_utf8_lossy(&v).into_owned())
 }
 
-/// Whether `path` names something readable (the downloads' unique-name probe).
-pub fn exists(path: &str) -> bool {
-    read_file(path.as_bytes(), 1).is_ok()
+/// Whether `path` names something (the downloads' unique-name probe): `Ok(false)` only when absent (`-ENOENT`); any
+/// other refusal is `Err` and the caller refuses the download (BUSYAPPS SR10236).
+pub fn exists(path: &str) -> Result<bool, i64> {
+    vein_ring3::files::exists(vein_ring3::files::Files::Path, path.as_bytes())
 }
 
 /// Write `data` as the whole of `path` (created with its parents, or truncated): bytes written, or the first

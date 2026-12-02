@@ -6,35 +6,60 @@
 //! owner and no mode, so a key there is readable by anything that mounts the card and is refused).
 
 use crate::sys::sys;
-use una_abi::{ENOENT, STAT_HAS_ID, SYS_CLOSE, SYS_OPEN, SYS_READ, SYS_STAT, USER_STAT_LEN};
+use una_abi::STAT_HAS_ID;
 use vein_core::prefs::KeyState;
 
 /// Read the key at `path` into `buf`. `(state, bytes)`; bytes > 0 only for [`KeyState::UnaFs`].
+///
+/// BUSYAPPS (LEDGER SR10236): the key is read WHOLE through the one ring-3 reader ([`crate::files::read_whole_into`]:
+/// SYS_PATH_READ, the handle verbs only on `-ENOSYS`, busy asked again within `files::BUSY_BUDGET_MS`), so a key under a
+/// long home path is readable too (SYS_OPEN's 40-byte name cap no longer applies). `-ENOENT` (no file) and an empty file
+/// are [`KeyState::None`]; any other refusal of the stat or the read, or a file larger than `buf`, is
+/// [`KeyState::Unreadable`] — never "no key configured" and never the bytes read so far (before, a stat or open refusal
+/// read as `None` and a read stopped by a refusal returned its partial bytes as the key). The code goes on the wire
+/// once (`:: VEIN: key unread code=<e> ::`); the bytes never do, and `buf` is wiped on a refusal.
 pub fn read(path: Option<&str>, buf: &mut [u8]) -> (KeyState, usize) {
     let Some(path) = path else { return (KeyState::None, 0) };
-    let mut st = [0u8; USER_STAT_LEN];
-    let r = sys(SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
-    if r == ENOENT || r < 0 {
-        return (KeyState::None, 0);
-    }
-    let flags = u32::from_le_bytes([st[4], st[5], st[6], st[7]]);
-    if flags & STAT_HAS_ID == 0 {
+    let st = match crate::files::stat(path.as_bytes()) {
+        Ok(st) => st,
+        Err(e) if e == una_abi::ENOENT => return (KeyState::None, 0),
+        Err(e) => return unreadable(e),
+    };
+    if st.flags & STAT_HAS_ID == 0 {
         return (KeyState::OnFat, 0);
     }
-    let h = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0, 0);
-    if h < 0 {
-        return (KeyState::None, 0);
+    match crate::files::read_whole_into(path.as_bytes(), buf) {
+        Ok(0) => (KeyState::None, 0),
+        Ok(n) => (KeyState::UnaFs, n),
+        Err(e) if e == una_abi::ENOENT => (KeyState::None, 0),
+        Err(e) => unreadable(e),
     }
-    let mut n = 0;
-    while n < buf.len() {
-        let k = sys(SYS_READ, h as u64, buf[n..].as_mut_ptr() as u64, (buf.len() - n) as u64, 0);
-        if k <= 0 {
+}
+
+/// `:: VEIN: key unread code=<e> ::` and [`KeyState::Unreadable`].
+fn unreadable(e: i64) -> (KeyState, usize) {
+    let mut b = [0u8; 48];
+    let head = b":: VEIN: key unread code=-";
+    b[..head.len()].copy_from_slice(head);
+    let mut n = head.len();
+    let mut t = [0u8; 20];
+    let (mut v, mut k) = (e.unsigned_abs(), 0);
+    loop {
+        t[k] = b'0' + (v % 10) as u8;
+        k += 1;
+        v /= 10;
+        if v == 0 {
             break;
         }
-        n += k as usize;
     }
-    sys(SYS_CLOSE, h as u64, 0, 0, 0);
-    if n == 0 { (KeyState::None, 0) } else { (KeyState::UnaFs, n) }
+    for i in 0..k {
+        b[n + i] = t[k - 1 - i];
+    }
+    n += k;
+    b[n..n + 4].copy_from_slice(b" ::\n");
+    n += 4;
+    crate::sys::write(&b[..n]);
+    (KeyState::Unreadable, 0)
 }
 
 /// RING3ABI2 M3 (rmbp-ledger B333): the key file's conventional path, `<home>/.config/unaos/vein.key`, for

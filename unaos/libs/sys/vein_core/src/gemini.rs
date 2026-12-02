@@ -133,6 +133,7 @@ pub fn plan(key: KeyState, verify: Verify) -> Plan {
     match key {
         KeyState::None => Plan::Echo(Reason::NoKey),
         KeyState::OnFat => Plan::Echo(Reason::KeyOnFat),
+        KeyState::Unreadable => Plan::Echo(Reason::KeyUnreadable),
         KeyState::UnaFs if verify != Verify::Ready => Plan::Echo(Reason::TlsUnverified(verify)),
         KeyState::UnaFs => Plan::Claude { send_key: true },
     }

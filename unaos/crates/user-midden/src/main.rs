@@ -460,6 +460,9 @@ impl App {
                 self.hist_size = s.size;
                 let off = s.size.saturating_sub(HIST_READ as u64);
                 match read_from(&path, off, HIST_READ) {
+                    // BUSYAPPS (SR10236): the window must be the whole tail the stat promised before the outgrown file
+                    // is rewritten from it; a shorter one is a cut read, refused (the file is left alone).
+                    Ok(b) if (b.len() as u64) < s.size - off => err = una_abi::EIO,
                     Ok(b) => {
                         let text = String::from_utf8_lossy(&b).into_owned();
                         let mut lines: Vec<&str> = text.split('\n').filter(|l| !l.is_empty()).collect();

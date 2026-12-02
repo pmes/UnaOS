@@ -458,8 +458,12 @@ fn fetch(path: &str) -> Result<(Vec<u8>, String), i64> {
     let twin = alloc::format!("/boot{}", path);
     let tries: [&str; 2] = [path, if path.starts_with("/system/") { twin.as_str() } else { "" }];
     for t in tries.iter().filter(|t| !t.is_empty()) {
-        match sys::read_file(t.as_bytes(), PAGE_MAX) {
-            Ok((v, _)) if !v.is_empty() => return Ok((pdf::widen(t, v), String::from(*t))), // PDF4KERNEL (B999): a PDF past PAGE_MAX
+        let r = match vein_ring3::files::read_whole(t.as_bytes(), PAGE_MAX) {
+            Err(e) if e == una_abi::E2BIG => pdf::widen(t), // PDF4KERNEL (B999): a PDF past PAGE_MAX; else refused whole (SR10236)
+            r => r,
+        };
+        match r {
+            Ok(v) if !v.is_empty() => return Ok((v, String::from(*t))),
             Ok(_) => {}
             Err(e) => {
                 if err == 0 {
@@ -785,7 +789,7 @@ pub extern "C" fn _start() -> ! {
     let mut read_err = 0i64;
     let mut bytes: Vec<u8> = Vec::new();
     for p in PAGES {
-        match sys::read_file(p, PAGE_MAX) {
+        match vein_ring3::files::read_whole_src(p, PAGE_MAX) {
             Ok((v, s)) if !v.is_empty() => {
                 bytes = v;
                 src = Some(s);

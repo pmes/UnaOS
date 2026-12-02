@@ -30,26 +30,12 @@ pub const CAT_MAX: usize = 64 * 1024;
 /// The largest document the editor opens: the whole file sits in edit_core's original buffer.
 pub const EDIT_MAX: usize = 1024 * 1024;
 
-pub struct Stat {
-    pub kind: u32,
-    pub size: u64,
-    pub id: u64,
-    pub flags: u32,
-}
+/// `SYS_STAT`'s record — the ONE stat (`vein_ring3::files::stat`, busy asked again within its budget; BUSYAPPS LEDGER
+/// SR10236: the private copy that stood here is gone).
+pub use vein_ring3::files::Stat;
 
 pub fn stat(path: &str) -> Result<Stat, i64> {
-    let mut st = [0u8; una_abi::USER_STAT_LEN];
-    let r = sys(una_abi::SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
-    if r < 0 {
-        return Err(r);
-    }
-    let u32_at = |o: usize| u32::from_le_bytes([st[o], st[o + 1], st[o + 2], st[o + 3]]);
-    let u64_at = |o: usize| {
-        let mut b = [0u8; 8];
-        b.copy_from_slice(&st[o..o + 8]);
-        u64::from_le_bytes(b)
-    };
-    Ok(Stat { kind: u32_at(0), flags: u32_at(4), size: u64_at(8), id: u64_at(16) })
+    files::stat(path.as_bytes())
 }
 
 /// `p` resolved against `cwd`: absolute, `.`/`..`/empty components folded (`..` stops at `/`).
@@ -125,48 +111,27 @@ fn path_req(path: &str, flags: u16, offset: u64, data: &[u8]) -> Option<Vec<u8>>
     Some(r)
 }
 
-/// A directory's entry names (a directory keeps its trailing `/`).
+/// A directory's entry names (a directory keeps its trailing `/`): the whole listing (`vein_ring3::files::list_whole`,
+/// over CAT_MAX is `-E2BIG`, never a cut listing — BUSYAPPS SR10236).
 pub fn list(path: &str) -> Result<Vec<String>, i64> {
-    let mut all = Vec::new();
-    let mut buf = alloc::vec![0u8; 4096];
-    loop {
-        let req = path_req(path, una_abi::PATH_R_LIST, all.len() as u64, &[]).ok_or(una_abi::EINVAL)?;
-        let r = sys(una_abi::SYS_PATH_READ, req.as_ptr() as u64, req.len() as u64, buf.as_mut_ptr() as u64, buf.len() as u64);
-        if r < 0 {
-            return Err(r);
-        }
-        if r == 0 {
-            break;
-        }
-        all.extend_from_slice(&buf[..r as usize]);
-        if all.len() > CAT_MAX {
-            break;
-        }
-    }
+    let all = files::list_whole(path.as_bytes(), CAT_MAX)?;
     let text = String::from_utf8_lossy(&all).into_owned();
     Ok(text.split('\n').filter(|l| !l.is_empty()).map(String::from).collect())
 }
 
-/// The whole file, up to `max` bytes. `Err(E2BIG)` when the file is longer than `max` and `strict`.
+/// The whole file, at most `max` bytes (`vein_ring3::files`, BUSYAPPS LEDGER SR10236). `strict`: the WHOLE file or the
+/// refusal (`-E2BIG` over `max`), never a part. Not `strict`: a declared PREFIX read — the first `max` bytes (fewer
+/// only at the end of the file), for callers that show or sniff a head (console `cat`, git's HEAD / refs / config).
 pub fn read_file(path: &str, max: usize, strict: bool) -> Result<Vec<u8>, i64> {
-    let mut out = Vec::new();
-    let mut buf = alloc::vec![0u8; 4096];
-    loop {
-        let r = files::path_read(path.as_bytes(), out.len() as u64, &mut buf);
-        if r < 0 {
-            return Err(r);
-        }
-        if r == 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..r as usize]);
-        if out.len() >= max {
-            if strict {
-                return Err(una_abi::E2BIG);
-            }
-            break;
-        }
+    if strict {
+        return files::read_whole(path.as_bytes(), max);
     }
+    let mut out = alloc::vec![0u8; max];
+    let n = files::read(files::Files::Path, path.as_bytes(), 0, &mut out);
+    if n < 0 {
+        return Err(n);
+    }
+    out.truncate(n as usize);
     Ok(out)
 }
 
@@ -389,7 +354,13 @@ impl trash_core::TrashFs for PathTrash {
         write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {}", errno_word(e), e))
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        let mut all = read_file(path, CAT_MAX, true).unwrap_or_default();
+        // BUSYAPPS (SR10236): only an ABSENT index starts empty; any other refusal writes nothing (before, a busy read
+        // emptied the Trash index on the next append).
+        let mut all = match read_file(path, CAT_MAX, true) {
+            Ok(b) => b,
+            Err(e) if e == una_abi::ENOENT => Vec::new(),
+            Err(e) => return Err(alloc::format!("read {} {}", errno_word(e), e)),
+        };
         all.extend_from_slice(bytes);
         self.write_file(path, &all)
     }

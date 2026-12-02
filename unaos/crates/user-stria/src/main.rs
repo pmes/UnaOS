@@ -252,7 +252,9 @@ fn refuse(reason: String, say: String) -> Refusal {
 impl Session {
     /// Read, budget, demux and open the decoders of `path`.
     pub fn open(path: &str) -> Result<Session, Refusal> {
-        let bytes = match sys::read_file(path.as_bytes(), FILE_CAP) {
+        // BUSYAPPS (LEDGER SR10236): the ONE reader — whole (one allocation of the SYS_STAT size; ending before it is -EIO)
+        // or a refusal the window says ("Could not read it (code N)."), never a video cut short.
+        let bytes = match vein_ring3::files::read_whole(path.as_bytes(), FILE_CAP) {
             Ok(b) if !b.is_empty() => b,
             Ok(_) => return Err(refuse(String::from("empty-file"), String::from("The file is empty."))),
             Err(e) if e == una_abi::E2BIG => {

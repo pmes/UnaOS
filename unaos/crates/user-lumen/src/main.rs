@@ -259,6 +259,10 @@ struct Hist {
     size: u64,
     created: bool,
     failed: bool,
+    /// BUSYAPPS (LEDGER SR10236): the refusal that turned history off for this run (`f = Files::None(refused)` set by
+    /// `hist_init` when the conversations could not be listed or probed); 0 = history is off only because there is no
+    /// file surface.
+    refused: i64,
 }
 
 struct App {
@@ -370,7 +374,7 @@ static mut APP: App = App {
     layout_full: true,
     sel: None,
     ai_start: None,
-    hist: Hist { f: Files::None(0), seq: 1, max: 0, size: 0, created: false, failed: false },
+    hist: Hist { f: Files::None(0), seq: 1, max: 0, size: 0, created: false, failed: false, refused: 0 },
     busy: false,
     cancel: false,
     turn_open: false,
@@ -1198,10 +1202,22 @@ fn hist_path(seq: u32, out: &mut [u8; 300]) -> usize {
     n + rn
 }
 
-fn hist_exists(seq: u32) -> bool {
+/// Whether conversation `seq`'s file exists: `Err` when the probe was refused (never "absent", BUSYAPPS SR10236).
+fn hist_exists(seq: u32) -> Result<bool, i64> {
     let mut pb = [0u8; 300];
     let pn = hist_path(seq, &mut pb);
     files::exists(app().hist.f, &pb[..pn])
+}
+
+/// BUSYAPPS (SR10236): the conversations could not be listed or probed — history is OFF for the rest of the run
+/// (`hist.f = Files::None`, which every writer and reader checks; `hist.failed` alone is cleared by a new
+/// conversation). Before, a partial index fed `next_seq`, and a new conversation's first save (a create-or-truncate)
+/// could land on a number already holding one.
+fn hist_off(op: &[u8], code: i64) {
+    hist_fail(op, code);
+    let a = app();
+    a.hist.f = Files::None(code);
+    a.hist.refused = code;
 }
 
 fn hist_fail(op: &[u8], code: i64) {
@@ -1259,16 +1275,26 @@ fn hist_load(seq: u32) -> bool {
         hist_fail(b"load", r);
         return false;
     }
+    // BUSYAPPS (LEDGER SR10236): `files::read` answers fewer than FILE_CAP bytes ONLY at the end of the file, so `size` is
+    // exact; a full buffer needs the real size and the whole tail, or the load is refused — `hist.size` is the next
+    // append's offset, and before this a refused size kept `size = FILE_CAP` and the next turn was written over the
+    // middle of a longer conversation.
     let (mut size, mut got) = (r as u64, r as usize);
     let mut tail = false;
     if got == FILE_CAP {
         let sz = files::size(a.hist.f, path, &mut fb[..32 * 1024]);
-        if sz > 0 {
-            size = sz as u64;
-            let r2 = files::read(a.hist.f, path, size - FILE_CAP as u64, fb);
-            got = r2.max(0) as usize;
-            tail = size > FILE_CAP as u64;
+        if sz < (FILE_CAP as i64) {
+            hist_fail(b"load-size", if sz < 0 { sz } else { una_abi::EIO });
+            return false;
         }
+        size = sz as u64;
+        let r2 = files::read(a.hist.f, path, size - FILE_CAP as u64, fb);
+        if r2 != FILE_CAP as i64 {
+            hist_fail(b"load-tail", if r2 < 0 { r2 } else { una_abi::EIO });
+            return false;
+        }
+        got = FILE_CAP;
+        tail = size > FILE_CAP as u64;
     }
     a.clear();
     a.conv_model_n = 0;
@@ -1278,9 +1304,11 @@ fn hist_load(seq: u32) -> bool {
         // the settings live at the head (rewrite) or were appended (a long file): read the head's first
         let ob = unsafe { &mut *core::ptr::addr_of_mut!(OUTBUF) };
         let hr = files::read(a.hist.f, path, 0, &mut ob[..8192]);
-        if hr > 0 {
-            take_settings(&ob[..hr as usize]);
+        if hr < 0 {
+            hist_fail(b"load-head", hr); // SR10236: the settings unread are not "no settings"
+            return false;
         }
+        take_settings(&ob[..hr as usize]);
     }
     take_settings(&fb[..got]);
     let mut first = true;
@@ -1388,8 +1416,10 @@ fn hist_put_setting(s: Setting, v: &[u8]) {
     if a.hist.f == Files::Path && a.hist.size as usize <= FILE_CAP {
         let fb = filebuf();
         let r = files::read(a.hist.f, path, 0, fb);
-        if r < 0 {
-            hist_fail(b"rewrite-read", r);
+        // BUSYAPPS (SR10236): the file is rewritten WHOLE (create-or-truncate) from this read, so only a read of exactly
+        // the size this window knows may feed it; anything else writes nothing.
+        if r != a.hist.size as i64 {
+            hist_fail(b"rewrite-read", if r < 0 { r } else { una_abi::EIO });
             return;
         }
         let file = &fb[..r as usize];
@@ -1424,20 +1454,6 @@ fn hist_put_setting(s: Setting, v: &[u8]) {
         }
         a.hist.size += n as u64;
     }
-}
-
-/// One `SYS_PATH_READ` of a directory listing (`PATH_R_LIST`) from `off`.
-fn path_list(path: &[u8], off: u64, out: &mut [u8]) -> i64 {
-    let mut req = [0u8; una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX];
-    if path.is_empty() || path.len() > una_abi::PATH_IO_PATH_MAX {
-        return una_abi::EINVAL;
-    }
-    req[0..2].copy_from_slice(&(path.len() as u16).to_le_bytes());
-    req[2..4].copy_from_slice(&una_abi::PATH_R_LIST.to_le_bytes());
-    req[8..16].copy_from_slice(&off.to_le_bytes());
-    req[16..16 + path.len()].copy_from_slice(path);
-    let cap = out.len().min(una_abi::PATH_IO_MAX);
-    sys(una_abi::SYS_PATH_READ, req.as_ptr() as u64, (16 + path.len()) as u64, out.as_mut_ptr() as u64, cap as u64)
 }
 
 /// RING3RENAME (B608): `SYS_PATH_WRITE` with `PATH_W_RENAME` — `from` as the path, `to` as the data.
@@ -1498,37 +1514,36 @@ fn hist_init() {
         let h = home();
         let mut dir = [0u8; 300];
         if let Some(dn) = convo::dir_path(&h.b[..h.n], &mut dir) {
-            let fb = filebuf();
-            let mut got = 0usize;
-            loop {
-                let r = path_list(&dir[..dn], got as u64, &mut fb[got..]);
-                if r < 0 {
-                    listed = got > 0 || r == una_abi::ENOENT;
-                    break;
-                }
-                if r == 0 {
+            // BUSYAPPS (SR10236): the whole listing or none — a missing directory is no conversations yet; any other
+            // refusal (a cut listing included) turns history off for the run.
+            match files::list_whole(&dir[..dn], FILE_CAP) {
+                Ok(v) => {
                     listed = true;
-                    break;
+                    convo::parse_listing(&v, &mut |sq| ix.insert(sq));
                 }
-                got += r as usize;
-                if got >= fb.len() {
-                    listed = true;
-                    break;
+                Err(e) if e == una_abi::ENOENT => listed = true,
+                // a kernel without PATH_R_LIST: the numbers are probed below, each probe refusal also turning history off
+                Err(e) if e == una_abi::EINVAL || e == una_abi::ENOSYS => {}
+                Err(e) => {
+                    hist_off(b"list", e);
+                    return;
                 }
-            }
-            if listed {
-                convo::parse_listing(&fb[..got], &mut |sq| ix.insert(sq));
             }
         }
     }
     if !listed {
         let (mut k, mut miss) = (1u32, 0);
         while k <= history::SEQ_MAX && miss < 8 {
-            if hist_exists(k) {
-                ix.insert(k as u16);
-                miss = 0;
-            } else {
-                miss += 1;
+            match hist_exists(k) {
+                Ok(true) => {
+                    ix.insert(k as u16);
+                    miss = 0;
+                }
+                Ok(false) => miss += 1,
+                Err(e) => {
+                    hist_off(b"probe", e); // SR10236: a refused probe is not a free number
+                    return;
+                }
             }
             k += 1;
         }
@@ -1693,7 +1708,13 @@ fn deep_search() {
 fn list_conversations() {
     let a = app();
     if matches!(a.hist.f, Files::None(_)) {
-        a.note(b"history is off: no ring-3 file surface on this kernel");
+        if a.hist.refused != 0 {
+            let mut l = Line::new(b"history is off: the conversations could not be read (");
+            l.dec(a.hist.refused).put(b")"); // SR10236
+            a.note(l.s());
+        } else {
+            a.note(b"history is off: no ring-3 file surface on this kernel");
+        }
         return;
     }
     let ix = side::index();
@@ -1732,10 +1753,15 @@ fn command(cmd: &[u8]) {
         b"/copycode" => a.copy_code(None),
         b"/open" => {
             let n = arg.iter().take_while(|c| c.is_ascii_digit()).fold(0u32, |v, &c| v.saturating_mul(10).saturating_add((c - b'0') as u32));
-            if n == 0 || n > history::SEQ_MAX || matches!(a.hist.f, Files::None(_)) || !hist_exists(n) {
-                a.note(b"no such conversation (/list shows them)");
-            } else {
-                switch_to(n as u16);
+            let there = if n == 0 || n > history::SEQ_MAX || matches!(a.hist.f, Files::None(_)) { Ok(false) } else { hist_exists(n) };
+            match there {
+                Ok(true) => switch_to(n as u16),
+                Ok(false) => a.note(b"no such conversation (/list shows them)"),
+                Err(e) => {
+                    let mut l = Line::new(b"conversation ");
+                    l.dec(n as i64).put(b": could not be read (").dec(e).put(b")"); // SR10236: unreadable is not absent
+                    a.note(l.s());
+                }
             }
         }
         b"/rename" => {

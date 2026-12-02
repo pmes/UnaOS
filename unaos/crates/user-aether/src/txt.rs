@@ -92,8 +92,8 @@ pub fn load() -> (Txt, Option<Why>) {
             let n = d.len() + file.len();
             p[..d.len()].copy_from_slice(d);
             p[d.len()..n].copy_from_slice(file);
-            match crate::sys::read_file(&p[..n], FACE_MAX) {
-                Ok((v, _)) if !v.is_empty() => {
+            match vein_ring3::files::read_whole(&p[..n], FACE_MAX) {
+                Ok(v) if !v.is_empty() => {
                     got = Some(v);
                     dir = Some(d);
                     break;

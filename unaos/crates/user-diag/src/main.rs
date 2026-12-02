@@ -43,7 +43,7 @@ static HEAP: vein_ring3::heap::Heap = vein_ring3::heap::Heap::sbrk();
 
 use diag_core::apply::{self, ReadAt, Span};
 use diag_core::{diff, fixture, owners, prompt, record, witness, Out};
-use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_W_MKDIRS, PATH_W_TRUNC, PATH_W_UNLINK, SYS_EXIT, SYS_PATH_READ, SYS_PATH_WRITE};
+use una_abi::{PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_W_MKDIRS, PATH_W_TRUNC, PATH_W_UNLINK, SYS_EXIT, SYS_PATH_WRITE};
 use vein_core::claude::{Event, Msg, Params};
 use vein_core::prefs::{KeyState, Plan};
 use vein_ring3::sys::{sys, write};
@@ -107,31 +107,19 @@ fn hdr(b: &mut [u8], path: &str, flags: u16, off: u64) -> usize {
     PATH_IO_HDR_LEN + p.len()
 }
 
-/// Read up to `buf.len()` (≤ PATH_IO_MAX per call) bytes of `path` from `off`.
+/// Read up to `buf.len()` (≤ PATH_IO_MAX per call) bytes of `path` from `off`: one SYS_PATH_READ through the ONE ring-3
+/// reader (`vein_ring3::files::read_at`: busy asked again within its budget — BUSYAPPS LEDGER SR10236).
 fn pread(path: &str, off: u64, buf: &mut [u8]) -> i64 {
     if path.len() > PATH_IO_PATH_MAX {
         return una_abi::EINVAL;
     }
-    let mut rq = [0u8; PATH_IO_HDR_LEN + PATH_IO_PATH_MAX];
-    let n = hdr(&mut rq, path, 0, off);
-    let cap = buf.len().min(PATH_IO_MAX);
-    sys(SYS_PATH_READ, rq.as_ptr() as u64, n as u64, buf.as_mut_ptr() as u64, cap as u64)
+    vein_ring3::files::read_at(path.as_bytes(), off, buf)
 }
 
-/// Read the whole file into `buf` (cut at its end). Returns the bytes, or -errno.
+/// Read the whole file into `buf`: its length, or the refusal — `-E2BIG` when it does not fit (BUSYAPPS SR10236: before,
+/// a witness longer than the buffer was cut at its end with no word).
 fn pread_all(path: &str, buf: &mut [u8]) -> Result<usize, i64> {
-    let mut n = 0usize;
-    while n < buf.len() {
-        let k = pread(path, n as u64, &mut buf[n..]);
-        if k < 0 {
-            return Err(k);
-        }
-        if k == 0 {
-            break;
-        }
-        n += k as usize;
-    }
-    Ok(n)
+    vein_ring3::files::read_whole_into(path.as_bytes(), buf)
 }
 
 /// One SYS_PATH_WRITE (data ≤ PATH_IO_MAX) through `req`.
@@ -616,6 +604,11 @@ fn apply_patch(req: &mut [u8], outb: &mut [u8; PATH_IO_MAX], scratch: &mut [u8],
             let k = pread(tp, pos, &mut outb[..]);
             if k < 0 {
                 return Err((diff::Refuse::Io(k), fi));
+            }
+            // BUSYAPPS (SR10236): the temp ending before `total` is a cut read, refused — the original is not left
+            // truncated at `pos` as if the copy were done (the temp `~dgn` stays: it is unlinked only on success).
+            if k == 0 && pos < total {
+                return Err((diff::Refuse::Io(una_abi::EIO), fi));
             }
             let r = pwrite1(req, fp, if first { PATH_W_TRUNC } else { 0 }, pos, &outb[..k as usize]);
             if r < 0 {

@@ -53,7 +53,7 @@ use holocron_core::wire::{self, status, Request, RingState};
 use holocron_core::zero::Key;
 use una_abi::{
     EEXIST, ENOENT, PATH_IO_HDR_LEN, PATH_IO_MAX, PATH_IO_PATH_MAX, PATH_R_LIST, PATH_W_MKDIRS, PATH_W_TRUNC, PATH_W_UNLINK, STAT_HAS_ID, SYS_EXIT,
-    SYS_GETRANDOM, SYS_KDF, SYS_MRECV, SYS_MSEND, SYS_PATH_READ, SYS_PATH_WRITE, SYS_STAT, SYS_WHOAMI, USER_STAT_LEN,
+    SYS_GETRANDOM, SYS_KDF, SYS_MRECV, SYS_MSEND, SYS_PATH_WRITE, SYS_WHOAMI,
 };
 use vein_ring3::sys::{sys, write};
 
@@ -203,11 +203,10 @@ fn whoami() -> Option<Who> {
     Some(Who { owner: wire::user_principal(name, w.uid), user: String::from(name), home: String::from(home) })
 }
 
-/// Does `path` stat with an inode id (the native UnaFS backend)?
+/// Does `path` stat with an inode id (the native UnaFS backend)? The ONE stat (`vein_ring3::files::stat`, busy asked
+/// again within its budget; BUSYAPPS LEDGER SR10236).
 fn on_unafs(path: &str) -> bool {
-    let mut st = [0u8; USER_STAT_LEN];
-    let r = sys(SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
-    r >= 0 && u32::from_le_bytes([st[4], st[5], st[6], st[7]]) & STAT_HAS_ID != 0
+    vein_ring3::files::stat(path.as_bytes()).is_ok_and(|st| st.flags & STAT_HAS_ID != 0)
 }
 
 // ---- the store: SYS_PATH_READ / SYS_PATH_WRITE ----------------------------------------------------------
@@ -229,29 +228,22 @@ fn path_req(path: &str, flags: u16, offset: u64, data: &[u8]) -> Option<Vec<u8>>
     Some(r)
 }
 
-/// The whole file (`flags` 0) or a directory's listing (`PATH_R_LIST`): `Ok(None)` when absent.
+/// The whole file (`flags` 0) or a directory's listing (`PATH_R_LIST`): `Ok(None)` when absent. Through the ONE ring-3
+/// reader (`vein_ring3::files::read_whole` / `list_whole`, BUSYAPPS LEDGER SR10236): whole or `Err` (a refusal at any
+/// offset, over FILE_CAP), busy asked again within its budget (before, a busy read refused a secret outright); a
+/// refused read's partial buffer is wiped by the reader, and `-ENOENT` from it means absent from the start (a file
+/// that vanishes mid-read is `-EIO`, an error here as before).
 fn read_all(path: &str, flags: u16) -> Result<Option<Vec<u8>>, StoreError> {
-    let mut out = Vec::new();
-    let mut buf = alloc::vec![0u8; PATH_IO_MAX];
-    loop {
-        let req = path_req(path, flags, out.len() as u64, &[]).ok_or(StoreError)?;
-        let r = sys(SYS_PATH_READ, req.as_ptr() as u64, req.len() as u64, buf.as_mut_ptr() as u64, buf.len() as u64);
-        if r == ENOENT {
-            return if out.is_empty() { Ok(None) } else { Err(StoreError) };
-        }
-        if r < 0 {
-            return Err(StoreError);
-        }
-        if r == 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..r as usize]);
-        if out.len() > FILE_CAP {
-            return Err(StoreError);
-        }
+    let r = if flags & PATH_R_LIST != 0 {
+        vein_ring3::files::list_whole(path.as_bytes(), FILE_CAP)
+    } else {
+        vein_ring3::files::read_whole(path.as_bytes(), FILE_CAP)
+    };
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e == ENOENT => Ok(None),
+        Err(_) => Err(StoreError),
     }
-    holocron_core::zero::wipe(&mut buf);
-    Ok(Some(out))
 }
 
 fn write_all(path: &str, data: &[u8]) -> Result<(), StoreError> {

@@ -70,7 +70,7 @@
 // chrome the chrome hit-tests it (the hand over a tab or a button, the text beam over the address field) and the
 // page hovers nothing; below it the position is rewritten into page px and main.rs's M3 dispatch runs unchanged.
 //
-// WIRE. `:: AETHER: store home=<h|none> bookmarks=<n> history=<n> code=<rc> ::` at start;
+// WIRE. `:: AETHER: store home=<h|none> bookmarks=<n> history=<n> code=<rc> history_code=<rc> ::` at start;
 // `:: AETHER: tab -> PASS how=<new|close|select> tabs=<n> active=<k> ::`;
 // `:: AETHER: omnibox -> PASS how=<enter|esc> kind=<path|file|url|search> text=<t> ::` (the nav line follows);
 // `:: AETHER: zoom -> PASS pct=<p> w=<lw> h=<lh> ::`; `:: AETHER: bookmark -> PASS on=<0|1> n=<n> saved=<rc> ::`;
@@ -248,6 +248,12 @@ pub struct Chrome {
     downloads: downloads::DownloadList,
     next_dl: u64,
     home: Option<String>,
+    /// BUSYAPPS (LEDGER SR10236): the start read of bookmarks.tsv / history.tsv — 0 when read whole or absent, else the
+    /// refusal. Both files are written back WHOLE from memory, so a file that could not be read is never written: the
+    /// save answers this code instead (before, a busy start left the list empty and the next toggle or visit replaced
+    /// the person's file with it).
+    bm_load: i64,
+    visits_load: i64,
     search: String,
     /// The pointer in window px, what it is over, and what a held left press started on.
     ptr: (i32, i32),
@@ -282,6 +288,8 @@ impl Chrome {
             downloads: downloads::DownloadList::default(),
             next_dl: 1,
             home: None,
+            bm_load: 0,
+            visits_load: 0,
             search: String::from(omnibox::DEFAULT_SEARCH),
             ptr: (-1, -1),
             hot: Hot::None,
@@ -374,6 +382,9 @@ impl Chrome {
     }
 
     fn save_bookmarks(&self) -> i64 {
+        if self.bm_load != 0 {
+            return self.bm_load;
+        }
         match self.file(store::BOOKMARKS) {
             Some(p) => store::write(&p, self.bookmarks.serialize().as_bytes()),
             None => una_abi::ENOENT,
@@ -381,6 +392,9 @@ impl Chrome {
     }
 
     fn save_visits(&self) -> i64 {
+        if self.visits_load != 0 {
+            return self.visits_load;
+        }
         match self.file(store::HISTORY) {
             Some(p) => store::write(&p, store::visits_serialize(&self.visits).as_bytes()),
             None => una_abi::ENOENT,
@@ -491,12 +505,18 @@ pub fn start(app: &mut App, page: &Page) {
     if let Some(p) = app.ch.file(store::BOOKMARKS) {
         match store::read_text(&p) {
             Ok(t) => app.ch.bookmarks = bookmarks::Bookmarks::parse(&t),
-            Err(e) => code = e,
+            Err(e) if e == una_abi::ENOENT => {}
+            Err(e) => {
+                code = e;
+                app.ch.bm_load = e; // SR10236: never written back from an unread file
+            }
         }
     }
     if let Some(p) = app.ch.file(store::HISTORY) {
-        if let Ok(t) = store::read_text(&p) {
-            app.ch.visits = store::visits_parse(&t);
+        match store::read_text(&p) {
+            Ok(t) => app.ch.visits = store::visits_parse(&t),
+            Err(e) if e == una_abi::ENOENT => {}
+            Err(e) => app.ch.visits_load = e, // SR10236: never written back from an unread file
         }
     }
     if let Some(t) = crate::theme::pref_text("aether.search") {
@@ -505,7 +525,7 @@ pub fn start(app: &mut App, page: &Page) {
     let mut l = Line::new(b":: AETHER: store home=");
     l.put(app.ch.home.as_deref().map(str::as_bytes).unwrap_or(b"none" as &[u8]));
     l.put(b" bookmarks=").dec(app.ch.bookmarks.items().len() as i64).put(b" history=").dec(app.ch.visits.len() as i64);
-    l.put(b" code=").dec(code).put(b" ::");
+    l.put(b" code=").dec(code).put(b" history_code=").dec(app.ch.visits_load).put(b" ::");
     l.wire();
     prefs(app, true); // AETHERSIDETABS2 (SR143): where the tabs stand, before the first paint
     loaded(app, page, true);
@@ -800,6 +820,10 @@ fn bookmark(app: &mut App, page: &Page) {
     let mut l = Line::new(b":: AETHER: bookmark -> PASS on=");
     l.dec(on as i64).put(b" n=").dec(app.ch.bookmarks.items().len() as i64).put(b" saved=").dec(rc).put(b" ::");
     l.wire();
+    if rc < 0 {
+        app.flash(alloc::format!("bookmarks not saved: the file could not be read or written ({})", rc)); // SR10236
+        return;
+    }
     app.flash(String::from(if on { "bookmarked" } else { "bookmark removed" }));
 }
 
@@ -845,7 +869,23 @@ pub fn download(app: &mut App, path: &str, how: &[u8]) {
         }
     };
     let dir = alloc::format!("{}{}", home, store::DOWNLOADS);
-    let name = downloads::unique_name(&downloads::file_name(None, &url), |n| store::exists(&alloc::format!("{}/{}", dir, n)));
+    // SR10236: a probe that is neither "absent" nor "there" ends the search (unique_name stops on the first false) and
+    // refuses the download with its code, so no name is written over and no refusal repeats forever.
+    let probe_err = Cell::new(0i64);
+    let name = downloads::unique_name(&downloads::file_name(None, &url), |n| match store::exists(&alloc::format!("{}/{}", dir, n)) {
+        Ok(there) => there,
+        Err(e) => {
+            if probe_err.get() == 0 {
+                probe_err.set(e);
+            }
+            false
+        }
+    });
+    if probe_err.get() != 0 {
+        fail(&mut l, b"probe", probe_err.get());
+        app.flash(alloc::format!("download: cannot check {} ({})", name, probe_err.get()));
+        return;
+    }
     let to = alloc::format!("{}/{}", dir, name);
     let rc = store::write(&to, &bytes);
     let id = app.ch.next_dl;

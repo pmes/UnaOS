@@ -36,6 +36,8 @@ pub struct Txt {
 pub enum Why {
     NoSurface(i64),
     Absent(i64),
+    /// BUSYAPPS (LEDGER SR10236): the read was refused (not `-ENOENT`) — a read error is never "absent".
+    Read(i64),
     Size,
     Heap,
     Parse,
@@ -46,6 +48,7 @@ impl Why {
         match self {
             Why::NoSurface(e) => (b"no-file-surface", Some(*e)),
             Why::Absent(e) => (b"absent", Some(*e)),
+            Why::Read(e) => (b"read", Some(*e)),
             Why::Size => (b"size", None),
             Why::Heap => (b"heap", None),
             Why::Parse => (b"parse", None),
@@ -54,26 +57,15 @@ impl Why {
 }
 
 fn read(path: &[u8]) -> Result<Vec<u8>, Why> {
-    let mut v: Vec<u8> = Vec::new();
-    loop {
-        let n = v.len();
-        if n >= FACE_MAX {
-            return Err(Why::Size);
-        }
-        let step = files::next::PATH_IO_MAX;
-        if v.try_reserve(step).is_err() {
-            return Err(Why::Heap);
-        }
-        v.resize(n + step, 0);
-        let r = files::path_read(path, n as u64, &mut v[n..]);
-        if r < 0 {
-            return Err(if n == 0 && r == una_abi::ENOSYS { Why::NoSurface(r) } else { Why::Absent(r) });
-        }
-        v.truncate(n + r as usize);
-        if (r as usize) < step {
-            break;
-        }
-    }
+    // BUSYAPPS (LEDGER SR10236): the ONE ring-3 reader — whole or a refusal; the private loop that stood here took a
+    // short read for the end of the face and every refusal for "absent".
+    let v = files::read_whole(path, FACE_MAX).map_err(|e| match e {
+        una_abi::ENOENT => Why::Absent(e),
+        una_abi::ENOSYS => Why::NoSurface(e),
+        una_abi::E2BIG => Why::Size,
+        una_abi::ENOMEM => Why::Heap,
+        _ => Why::Read(e),
+    })?;
     if v.is_empty() {
         return Err(Why::Absent(0));
     }

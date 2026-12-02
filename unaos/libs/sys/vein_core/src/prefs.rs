@@ -102,6 +102,9 @@ pub enum KeyState {
     None,
     /// The file exists but on FAT (no ids, no owner): refused, never read.
     OnFat,
+    /// BUSYAPPS (LEDGER SR10236): the key file's stat or read was refused (not `-ENOENT`), or it is larger than the key
+    /// buffer — never taken for "no key configured" and never read in part.
+    Unreadable,
 }
 
 impl KeyState {
@@ -110,6 +113,7 @@ impl KeyState {
             KeyState::UnaFs => "unafs",
             KeyState::None => "none",
             KeyState::OnFat => "fat-refused",
+            KeyState::Unreadable => "unreadable",
         }
     }
 }
@@ -138,6 +142,8 @@ pub enum Reason {
     Chosen,
     NoKey,
     KeyOnFat,
+    /// BUSYAPPS (SR10236): the key file could not be read (`KeyState::Unreadable`).
+    KeyUnreadable,
     /// The server could not be verified, so the key is not sent (never "sent anyway").
     TlsUnverified(Verify),
     BadEndpoint,
@@ -150,6 +156,7 @@ impl Reason {
             Reason::Chosen => "vein.provider = \"echo\"",
             Reason::NoKey => "no API key: set vein.key_file to your key file on the UnaFS volume",
             Reason::KeyOnFat => "key refused: the key file is on FAT (no owner, no mode); keep it on UnaFS",
+            Reason::KeyUnreadable => "key file could not be read: the conversation runs on Echo; check the key file on the UnaFS volume",
             Reason::TlsUnverified(Verify::NoTrustStore) => "key not sent: no trust store at /system/trust/roots.pem to verify the server (run tools/trust-bundle and rebuild the image), or use an http:// vein.endpoint relay",
             Reason::TlsUnverified(Verify::NoClock) => "key not sent: the clock is not set, so the server's certificate cannot be checked (wait for SNTP or set the date)",
             Reason::TlsUnverified(Verify::NoProvider) => "key not sent: this build has no crypto provider that can verify the server",
@@ -179,6 +186,7 @@ pub fn plan(p: ProviderPref, ep: Option<&Endpoint<'_>>, key: KeyState, verify: V
     match key {
         KeyState::None => return Plan::Echo(Reason::NoKey),
         KeyState::OnFat => return Plan::Echo(Reason::KeyOnFat),
+        KeyState::Unreadable => return Plan::Echo(Reason::KeyUnreadable),
         KeyState::UnaFs => {}
     }
     if verify != Verify::Ready {
@@ -210,6 +218,10 @@ mod tests {
         assert_eq!(plan(ProviderPref::Echo, https, UnaFs, Ready), Plan::Echo(Reason::Chosen));
         assert_eq!(plan(ProviderPref::Unset, https, None, Ready), Plan::Echo(Reason::NoKey));
         assert_eq!(plan(ProviderPref::Claude, https, OnFat, Ready), Plan::Echo(Reason::KeyOnFat));
+        // BUSYAPPS (SR10236): an unreadable key file is its own reason, never NoKey's "set vein.key_file"
+        assert_eq!(plan(ProviderPref::Claude, https, Unreadable, Ready), Plan::Echo(Reason::KeyUnreadable));
+        assert_ne!(Reason::KeyUnreadable.text(), Reason::NoKey.text());
+        assert_eq!(Unreadable.as_str(), "unreadable");
         // The key crosses the wire only when the server can be verified: each missing input keeps it home.
         assert_eq!(plan(ProviderPref::Claude, https, UnaFs, NoTrustStore), Plan::Echo(Reason::TlsUnverified(NoTrustStore)));
         assert_eq!(plan(ProviderPref::Claude, https, UnaFs, NoClock), Plan::Echo(Reason::TlsUnverified(NoClock)));
