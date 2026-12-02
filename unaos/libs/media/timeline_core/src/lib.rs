@@ -61,7 +61,7 @@ pub mod editor;
 pub mod schedule;
 pub mod vmix;
 pub mod view;
-pub mod keys; // ONEKEYS (LEDGER SR1301): the editor's ONE key table, its help rows and the ring-key-name map
+pub mod keys; pub mod face; // ONEKEYS (LEDGER SR1301): the editor's ONE key table, its help rows and the ring-key-name map; STRIAFACECORE (LEDGER SR1304): `face`, the face core's key road (Input -> word -> Route, Effect)
 
 /// The ONE time-base type (demux_core's): seconds per tick = `num / den`. A timeline's is `1/fps`.
 pub use demux_core::Timebase;

@@ -7,8 +7,6 @@ oneface|handlers/aether/src/render/mod.rs|paint_broken_icon  # the AETHER paint 
 oneface|handlers/aether/src/render/mod.rs|paint_file_color  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
 oneface|handlers/aether/src/render/mod.rs|paint_img_alt  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
 oneface|handlers/aether/src/render/mod.rs|paint_img_alt_lines  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
-oneface|handlers/stria/src/nle_face.rs|KEYS  # step 4 FACECORE (the face core holds the key table and help rows; the host face reads it)
-oneface|handlers/stria/src/nle_face.rs|help_rows  # step 4 FACECORE (the face core holds the key table and help rows; the host face reads it)
 oneface|unaos/crates/kernel/src/video/vplay.rs|AUDIO_WORDS  # step 4 FACECORE (press order: the gain words' target rule)
 oneface|unaos/crates/kernel/src/video/vplay.rs|EDIT_KEYS  # step 1 ONEKEYS: the fold of SR1301 deletes this row
 oneface|unaos/crates/kernel/src/video/vplay.rs|HELP_KEY  # step 1 ONEKEYS: the fold of SR1301 deletes this row
