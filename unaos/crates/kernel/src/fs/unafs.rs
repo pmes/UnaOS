@@ -3500,22 +3500,41 @@ fn keyboot_candidates() -> Vec<block::BlockHandle> {
     v
 }
 
-/// KEYBOOT: the root candidate and whether it is keyed — `Some((handle, true))` keyed, `Some((handle, false))`
-/// unkeyed, `None` when no handle carries a UnaFS volume. A slot this build cannot read counts as keyed (the mount
-/// refuses it too). Reads the partition table and sectors 0..2 of the volume; mounts nothing.
-pub fn keyboot_probe() -> Option<(block::BlockHandle, bool)> {
+/// KEYBOOT: what the probe of the root candidates read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum KbProbe {
+    /// The first candidate carrying a UnaFS volume is keyed (a slot this build cannot parse counts as keyed: the mount
+    /// refuses it too).
+    Keyed(block::BlockHandle),
+    /// It carries a volume with no key slot.
+    Unkeyed(block::BlockHandle),
+    /// No candidate carries a UnaFS volume (every locate answered absent).
+    NoRoot,
+    /// READSIDEFIX (SR10249, D3): a candidate could not be READ (its locate busy or failed, or its slot sectors): nothing
+    /// may be latched for the boot — the hold is undecided and asked again.
+    Undecided(wholefile_core::presence::Answer),
+}
+
+/// KEYBOOT: the root candidate and whether it is keyed. Reads the partition table and sectors 0..2 of the volume; mounts
+/// nothing. READSIDEFIX (SR10249, D3): a failed or busy read is `Undecided`, never "unkeyed" and never "skip this disk".
+pub fn keyboot_probe() -> KbProbe {
     for h in keyboot_candidates() {
-        let Ok(span) = locate_on(h) else {
-            continue;
+        let span = match locate_on(h) {
+            Ok(span) => span,
+            Err(ref e) if store_absent(e) => continue,
+            Err(ref e) => return KbProbe::Undecided(answer_of(e)),
         };
         let mut b = [0u8; 1024];
-        let read = handle_read(h, span.base_lba, &mut b[..512]).is_ok() && handle_read(h, span.base_lba + 1, &mut b[512..]).is_ok();
-        let keyed = read && !matches!(::unafs::KeySlot::parse(&b), Ok(None));
+        let r = handle_read(h, span.base_lba, &mut b[..512]).and_then(|_| handle_read(h, span.base_lba + 1, &mut b[512..]));
+        if let Err(e) = r {
+            return KbProbe::Undecided(if matches!(e, block::BlockError::Busy) { wholefile_core::presence::Answer::Busy } else { wholefile_core::presence::Answer::Failed });
+        }
+        let keyed = !matches!(::unafs::KeySlot::parse(&b), Ok(None));
         kb_masked(|| *KB_HANDLE.lock() = Some(h)); // crawl B 7: IRQ-masked, as `keyboot_mount` takes it inside the masked MOUNT hold (a holder preempted here would deadlock it)
         KB_KEYED.store(keyed, Ordering::Release);
-        return Some((h, keyed));
+        return if keyed { KbProbe::Keyed(h) } else { KbProbe::Unkeyed(h) };
     }
-    None
+    KbProbe::NoRoot
 }
 
 // KEYBOOT2 (rmbp-ledger B810) — the unlock SPLIT IN PLACE (it was `unlock_root`, one fn on the login worker). FLIGHT 37

@@ -3915,17 +3915,29 @@ pub fn keyboot_hold() -> bool {
             }
             _ => {}
         }
+        if !KB_PROBE_PACE.lock().due(crate::arch::ms()) {
+            return false; // READSIDEFIX (SR10249, D3): an undecided probe is asked again on the pacing; the boot goes on meanwhile
+        }
         match crate::fs::unafs::keyboot_probe() {
-            Some((_, true)) => {
+            crate::fs::unafs::KbProbe::Keyed(_) => {
                 KB_HOLD_T0.store(crate::arch::ms(), Release);
                 KB_HOLD.store(KB_HELD, Release);
                 serial_println!("[keyboot] hold OPEN root=keyed (the unlock form is up; nothing binds the root until its password or its recovery words open it)");
+                crate::video::crystal::login::close_unreadable(); // READSIDEFIX (SR10249, D3): a probe that read only now: the key form replaces the Unreadable screen
                 crate::video::crystal::login::open_unlock(); keyboot_form_up(); // KEYBOOT3 (B856): the wire before the KDF (tail). LINE-NEUTRAL
                 true
             }
+            crate::fs::unafs::KbProbe::Undecided(a) => {
+                // READSIDEFIX (SR10249, D3): nothing latched — a keyed root must still get its form when its slot reads
+                let ph = KB_PROBE_PACE.lock().answer(crate::arch::ms(), if a == wholefile_core::presence::Answer::Busy { wholefile_core::Outcome::Busy } else { wholefile_core::Outcome::Error });
+                if !KB_UNDECIDED_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+                    serial_println!("[keyboot] probe undecided answer={:?} -> nothing latched; asked again every 1000 ms", a);
+                }
+                ph == wholefile_core::Phase::Waiting // a busy inside the budget holds the boot here; past it, or an error, the boot goes on
+            }
             found => {
                 KB_HOLD.store(KB_PASS, Release);
-                serial_println!("[keyboot] root={} hold=none", if found.is_some() { "unkeyed" } else { "none" });
+                serial_println!("[keyboot] root={} hold=none", if matches!(found, crate::fs::unafs::KbProbe::Unkeyed(_)) { "unkeyed" } else { "none" });
                 false
             }
         }
