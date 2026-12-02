@@ -814,8 +814,8 @@ fn center_autowidth_fills() {
 }
 
 /// AETHERCENTERAUTOWIDTH (SR1159): the kinds `centres_as_block` names keep the centring road (pins): a 200px div, a
-/// shrink-to-fit table, a CSS-sized block img; a block img sized by its attributes only is at (0, 800) before and after
-/// SR1159 (blockwidth's placeholder road; owed AETHER-CENTER-IMG-ATTR-BLOCK); a `max-width: 300px` div is 300 wide and centred (x 250,
+/// shrink-to-fit table, a CSS-sized block img; a block img sized by its attributes only is now 100 wide and centred at x 350
+/// (AETHER-CENTER-IMG-ATTR-BLOCK BUILT by SR1239: the attributes reach the media pin before load; armed: 0 / 800); a `max-width: 300px` div is 300 wide and centred (x 250,
 /// AETHER-CENTER-MAXWIDTH BUILT by SR1164: Chromium centres it); a floated `width: auto` div keeps the float arm's align-self, no mark.
 #[test]
 fn center_autowidth_narrow_kinds_stay_centred() {
@@ -839,8 +839,8 @@ fn center_autowidth_narrow_kinds_stay_centred() {
         let (x, _, w, _) = box_of(&tree, &doc.by_id(id));
         assert!(w > 0.0 && w < AW - 100.0 && (x + w / 2.0 - AW / 2.0).abs() < 0.5, "#{id} stays centred (x {x} w {w})");
     }
-    assert_eq!(box_of(&tree, &doc.by_id("ia")).0, 0.0, "a block img sized by its width / height attributes only: today at x 0 (AETHER-CENTER-IMG-ATTR-BLOCK owed)");
-    assert_eq!(box_of(&tree, &doc.by_id("ia")).2, AW, "and 800 wide today, before and after SR1159");
+    assert_eq!(box_of(&tree, &doc.by_id("ia")).0, 350.0, "a block img sized by its width / height attributes only is centred (AETHER-CENTER-IMG-ATTR-BLOCK BUILT by SR1239)");
+    assert_eq!(box_of(&tree, &doc.by_id("ia")).2, 100.0, "and its attribute width, 100 (armed: 800)");
     let (x, _, w, _) = box_of(&tree, &doc.by_id("m"));
     assert_eq!((x, w), (MAXW_X, 300.0), "max-width: 300px: 300 wide and centred (SR1164)");
     let fl = id_of(&tree, &doc.by_id("fl"));

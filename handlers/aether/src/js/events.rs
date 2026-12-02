@@ -23,7 +23,7 @@ const E_PATH: usize = 7;
 
 const F_BUBBLES: u32 = 1;
 const F_CANCELABLE: u32 = 2;
-const F_COMPOSED: u32 = 4;
+pub(super) const F_COMPOSED: u32 = 4;
 const F_STOP: u32 = 8;
 const F_STOP_IMMEDIATE: u32 = 16;
 const F_CANCELED: u32 = 32;
@@ -40,7 +40,7 @@ fn flags(vm: &Vm, e: Obj) -> u32 {
     slot_num(vm, e, E_FLAGS) as u32
 }
 
-fn set_flag(vm: &mut Vm, e: Obj, f: u32, on: bool) {
+pub(super) fn set_flag(vm: &mut Vm, e: Obj, f: u32, on: bool) {
     let cur = flags(vm, e);
     let v = if on { cur | f } else { cur & !f };
     set_slot(vm, e, E_FLAGS, num(v as f64));
@@ -594,7 +594,7 @@ pub const GLOBAL_HANDLERS: &[&str] = &[
     "suspend", "timeupdate", "toggle", "volumechange", "waiting", "wheel", "pointerdown", "pointerup", "pointermove",
     "pointerover", "pointerout", "pointerenter", "pointerleave", "pointercancel", "gotpointercapture",
     "lostpointercapture", "animationstart", "animationend", "animationiteration", "transitionend", "transitionstart",
-    "transitionrun", "transitioncancel", "touchstart", "touchend", "touchmove", "touchcancel",
+    "transitionrun", "transitioncancel", // AETHERINPUTKEYPATH (SR1296): no touch handler names: the engine has no touch (Chromium 158 desktop: `'ontouchstart' in window` false)
 ];
 
 pub const WINDOW_HANDLERS: &[&str] = &[
@@ -934,7 +934,7 @@ fn activation_behavior(vm: &mut Vm, a: usize, target: usize, trusted: bool, lega
                     // HTML form submission step 1: a form that is not connected cannot navigate (AETHEREVENTS);
                     // a script-started submission continues to the entry list (AETHERFORMS: `!trusted`).
                     if let Some(f) = super::controls::form_owner(a).filter(|f| dom::is_connected(*f)) {
-                        super::controls::submit_form_with(vm, f, Some(a), !trusted);
+                        if !trusted { super::controls::submit_form_with(vm, f, Some(a), true); } // AETHERFORMSSUBMITROAD (SR1278): a trusted click's submission is the engine's `submit_form` (the ONE road, after its focus move)
                     }
                 }
             }
@@ -962,7 +962,7 @@ fn activation_behavior(vm: &mut Vm, a: usize, target: usize, trusted: bool, lega
                     "reset" => super::controls::reset_form(vm, f),
                     "button" => {}
                     _ if !dom::is_connected(f) => {}
-                    _ => super::controls::submit_form_with(vm, f, Some(a), !trusted),
+                    _ => if !trusted { super::controls::submit_form_with(vm, f, Some(a), true); }, // AETHERFORMSSUBMITROAD (SR1278): a trusted click's submission is the engine's `submit_form`
                 }
             }
             // AETHERAPIS (SR145): HTML §6.12.3 the popover target attribute activation behavior (`popovertarget`).
@@ -1006,7 +1006,7 @@ fn activation_behavior(vm: &mut Vm, a: usize, target: usize, trusted: bool, lega
                 }
                 cur = parent_of(n);
             }
-            synthetic_click(vm, c);
+            if trusted { super::html::focus_update(vm, Some(c)); } synthetic_click(vm, c); // AETHERINPUTCLICKPATH (SR1295): the control focuses before the forwarded click (Chromium 158)
         }
         _ => {}
     }
@@ -1385,7 +1385,7 @@ pub fn pointer_event(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64), button
     ] {
         let _ = vm.create_data_property(init, PropertyKey::from_str(k), num(v));
     }
-    let _ = vm.create_data_property(init, PropertyKey::from_str("pointerType"), s("mouse"));
+    let _ = vm.create_data_property(init, PropertyKey::from_str("pointerType"), s("mouse")); if ty == "pointermove" { move_members(vm, init, ty); } // AETHERINPUTCLICKPATH (SR1295): movementX/Y (tail block)
     let _ = vm.create_data_property(init, PropertyKey::from_str("isPrimary"), Value::Bool(true));
     let rel = match related {
         Some(r) => target_value(vm, TargetKey::Node(r)),
@@ -1419,7 +1419,7 @@ pub fn user_mouse(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64), related: 
     // there is one (boundary events are not fired while captured); a canceled pointerdown suppresses the
     // compatibility mousemove until the release.
     let pid = super::pointer::MOUSE_ID;
-    let n = if ty == "mousemove" {
+    if ty == "mousemove" && synthetic_move() { return false; } let n = if ty == "mousemove" { // AETHERINPUTCLICKPATH (SR1295): a relayout's re-hit dispatches no move events (Chromium's fake move)
         super::pointer::process_pending(vm, pid, client);
         let t = super::pointer::capture_target(pid).unwrap_or(n);
         pointer_event(vm, t, "pointermove", client, -1, super::pointer::buttons(), None);
@@ -1428,7 +1428,7 @@ pub fn user_mouse(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64), related: 
         }
         t
     } else {
-        if super::pointer::capture_target(pid).is_none() {
+        if super::pointer::capture_target(pid).is_none() && boundary_pass() != 2 { // AETHERINPUTCLICKPATH (SR1295): the pointer half belongs to pass 1
             let pty = match ty {
                 "mouseover" => "pointerover",
                 "mouseout" => "pointerout",
@@ -1439,10 +1439,10 @@ pub fn user_mouse(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64), related: 
         }
         n
     };
-    let boundary_pair = matches!(ty, "mouseenter" | "mouseleave");
+    if ty != "mousemove" && boundary_pass() == 1 { return false; } let boundary_pair = matches!(ty, "mouseenter" | "mouseleave"); // AETHERINPUTCLICKPATH (SR1295): the mouse half belongs to pass 2
     let init = vm.new_plain_object();
     let ri = root(vm, Value::Object(init));
-    for (k, v) in [("clientX", client.0), ("clientY", client.1), ("screenX", client.0), ("screenY", client.1)] {
+    move_members(vm, init, ty); for (k, v) in [("clientX", client.0), ("clientY", client.1), ("screenX", client.0), ("screenY", client.1)] { // AETHERINPUTCLICKPATH (SR1295): buttons, movementX/Y (tail block)
         let _ = vm.create_data_property(init, PropertyKey::from_str(k), num(v));
     }
     let rel = match related {
@@ -1477,7 +1477,7 @@ pub fn user_button(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64)) -> bool 
     let n = if ty == "mousedown" {
         super::pointer::process_pending(vm, pid, client);
         let t = super::pointer::capture_target(pid).unwrap_or(n);
-        super::pointer::down(pid, super::pointer::Kind::Mouse, t);
+        super::pointer::down(pid, super::pointer::Kind::Mouse, t); PRESS_AT.with(|p| p.set(Some(t))); // AETHERINPUTCLICKPATH (SR1295): the pointerdown target, one end of the click target
         let (ok, _) = pointer_event(vm, t, "pointerdown", client, 0, super::pointer::buttons(), None);
         if !ok {
             super::pointer::set_prevent_mouse(true);
@@ -1488,7 +1488,7 @@ pub fn user_button(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64)) -> bool 
         super::pointer::up(pid);
         super::pointer::process_pending(vm, pid, client);
         let t = super::pointer::capture_target(pid).unwrap_or(n);
-        pointer_event(vm, t, "pointerup", client, 0, 0, None);
+        RELEASE_AT.with(|p| p.set(Some(t))); pointer_event(vm, t, "pointerup", client, 0, 0, None); // AETHERINPUTCLICKPATH (SR1295): the pointerup target (the captured element under capture), the other end
         let prevented = super::pointer::prevent_mouse();
         super::pointer::set_prevent_mouse(false);
         let ok = if prevented { true } else { mouse_button(vm, t, ty, client) };
@@ -1542,7 +1542,7 @@ fn mouse_button(vm: &mut Vm, n: usize, ty: &str, client: (f64, f64)) -> bool {
     let buttons = if ty == "mousedown" { 1.0 } else { 0.0 };
     let g = Value::Object(vm.realm().global);
     let _ = vm.create_data_property(init, PropertyKey::from_str("view"), g);
-    for (k, v) in [("clientX", client.0), ("clientY", client.1), ("screenX", client.0), ("screenY", client.1), ("button", 0.0), ("buttons", buttons), ("detail", 1.0)] {
+    for (k, v) in [("clientX", client.0), ("clientY", client.1), ("screenX", client.0), ("screenY", client.1), ("button", 0.0), ("buttons", buttons), ("detail", PRESS_DETAIL.with(|d| d.get()) as f64)] { // AETHERINPUTCLICKPATH (SR1295): the press count
         let _ = vm.create_data_property(init, PropertyKey::from_str(k), num(v));
     }
     let e = new_event(vm, "MouseEvent", ty, true, true, Some(init));
@@ -1573,7 +1573,7 @@ pub fn user_key(vm: &mut Vm, focused: Option<usize>, ty: &str, k: &crate::api::u
     let _ = vm.create_data_property(init, PropertyKey::from_str("view"), g);
     let _ = vm.create_data_property(init, PropertyKey::from_str("key"), s(&k.key));
     let _ = vm.create_data_property(init, PropertyKey::from_str("code"), s(&k.code));
-    for (m, v) in [("location", k.location as f64), ("keyCode", k.key_code as f64), ("which", k.key_code as f64), ("charCode", 0.0), ("detail", 0.0)] {
+    for (m, v) in [("location", k.location as f64), ("keyCode", k.key_code as f64), ("which", k.key_code as f64), ("charCode", if ty == "keypress" { k.key_code as f64 } else { 0.0 }), ("detail", 0.0)] { // AETHERINPUTKEYPATH (SR1296): a keypress carries its char code
         let _ = vm.create_data_property(init, PropertyKey::from_str(m), num(v));
     }
     for (m, v) in [("ctrlKey", k.ctrl), ("shiftKey", k.shift), ("altKey", k.alt), ("metaKey", k.meta), ("repeat", false), ("isComposing", false)] {
@@ -1627,8 +1627,8 @@ fn click_with_activation(vm: &mut Vm, n: usize, trusted: bool) -> (bool, bool) {
         super::toplayer::light_dismiss(vm, hit);
     }
     let init = vm.new_plain_object();
-    let _ = vm.create_data_property(init, PropertyKey::from_str("detail"), num(1.0));
-    let e = new_event(vm, "MouseEvent", "click", true, true, Some(init));
+    click_init(vm, init); // AETHERINPUTCLICKPATH (SR1295): the ONE click init (real, keyboard, el.click(), label-forwarded)
+    let e = new_event(vm, "PointerEvent", "click", true, true, Some(init)); // AETHERINPUTCLICKPATH (SR1295): a click is a PointerEvent (Chromium 158)
     set_flag(vm, e, F_COMPOSED, true);
     if !trusted {
         set_flag(vm, e, F_TRUSTED, false);
@@ -2445,7 +2445,7 @@ fn ev_offset(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         let tv = slot(vm, e, E_TARGET);
         if let Some(n) = node_of(vm, &tv).filter(|n| dom::kind(*n) == dom::NK::Element) {
             if let Some(r) = super::cssom::client_rects(n).first() {
-                return Ok(num(c - if axis == "x" { r.0 } else { r.1 }));
+                return Ok(num(c - if axis == "x" { r.0 } else { r.1 } - border_inset(n, &axis))); // AETHERINPUTCLICKPATH (SR1295): from the padding edge
             }
         }
     }
@@ -2464,3 +2464,112 @@ fn rewire_ctor(vm: &mut Vm, i: idl::Iface, c: Obj, name: &str) {
 
 // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the isTrusted getter, the clock floor and the queued details toggles follow the engine running script (named tail block) ----
 pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_cell(&IS_TRUSTED_GETTER, &mut r.is_trusted_getter); super::swap_cell(&LAST_HR, &mut r.last_hr); super::swap_ref(&TOGGLE_PENDING, &mut r.toggle_pending); }
+
+// ---- AETHERINPUTCLICKPATH (LEDGER SR1295): the click's target, init and count, the move members, the boundary passes (named tail block) ----
+thread_local! {
+    /// The press count of the engine's current press (UI Events `detail`), set at the press, read by the engine's own
+    /// mousedown / mouseup / dblclick (`mouse_button`) and by the real click's init only.
+    static PRESS_DETAIL: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+    /// The release point of a real click, set by the engine right before its `click` and TAKEN by that click's init, so a
+    /// click dispatched inside it (el.click(), the label's forwarded click) is not a real one.
+    static CLICK_POINT: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
+    /// The pointerdown / pointerup targets of the engine's mouse, taken by [`click_target`].
+    static PRESS_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static RELEASE_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    /// The delta of the move being dispatched (movementX/Y), taken by its mousemove.
+    static MOVEMENT: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    /// 0: both halves of a boundary event; 1: the pointer half only; 2: the mouse half only (the engine's two passes).
+    static BOUNDARY_PASS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    /// The engine is re-hitting a still pointer after a relayout: no move events.
+    static SYNTH_MOVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn set_press_detail(n: u32) {
+    PRESS_DETAIL.with(|d| d.set(n));
+}
+pub fn set_click_point(p: Option<(f64, f64)>) {
+    CLICK_POINT.with(|c| c.set(p));
+}
+pub fn set_movement(d: (f64, f64)) {
+    MOVEMENT.with(|m| m.set(d));
+}
+pub fn set_boundary_pass(p: u8) {
+    BOUNDARY_PASS.with(|b| b.set(p));
+}
+fn boundary_pass() -> u8 {
+    BOUNDARY_PASS.with(|b| b.get())
+}
+pub fn set_synthetic_move(on: bool) {
+    SYNTH_MOVE.with(|s| s.set(on));
+}
+fn synthetic_move() -> bool {
+    SYNTH_MOVE.with(|s| s.get())
+}
+/// Whether the engine's mouse pointer is captured (Pointer Events §10).
+pub fn captured() -> bool {
+    super::pointer::capture_target(super::pointer::MOUSE_ID).is_some()
+}
+
+/// AETHERINPUTCLICKPATH (SR1295): the target of the click a release at `hit` makes (UI Events §5.3.3.1, Pointer Events §11.3,
+/// as Chromium): the nearest common inclusive element ancestor, over the composed event path, of the pointerdown and
+/// pointerup targets (both the captured element under capture); None — no click — when either left the document; the
+/// release target when no press was recorded (a bare release).
+pub fn click_target(hit: usize) -> Option<usize> {
+    let up = RELEASE_AT.with(|r| r.take()).unwrap_or(hit);
+    let Some(down) = PRESS_AT.with(|p| p.take()) else { return Some(up) };
+    if !dom::is_connected(down) || !dom::is_connected(up) {
+        return None;
+    }
+    let ups = event_path(TargetKey::Node(up), "click", true, None);
+    event_path(TargetKey::Node(down), "click", true, None).into_iter().find_map(|k| match k {
+        TargetKey::Node(n) if dom::kind(n) == dom::NK::Element && ups.contains(&k) => Some(n),
+        _ => None,
+    })
+}
+
+/// AETHERINPUTCLICKPATH (SR1295): the ONE click init (Chromium 158 measured): a real click (the engine's click point) carries
+/// the release point as clientX/Y = screenX/Y, the press count as `detail`, pointerId 1 and pointerType "mouse"; keyboard
+/// activation, el.click() and a click dispatched inside another carry detail 0, pointerId -1, pointerType "" at 0, 0. All:
+/// view, button 0, buttons 0, width / height 1, pressure 0, isPrimary false.
+fn click_init(vm: &mut Vm, init: Obj) {
+    let real = CLICK_POINT.with(|c| c.take());
+    let (x, y) = real.unwrap_or((0.0, 0.0));
+    let g = Value::Object(vm.realm().global);
+    let _ = vm.create_data_property(init, PropertyKey::from_str("view"), g);
+    let detail = if real.is_some() { PRESS_DETAIL.with(|d| d.get()) as f64 } else { 0.0 };
+    let id = if real.is_some() { super::pointer::MOUSE_ID as f64 } else { -1.0 };
+    for (k, v) in [("clientX", x), ("clientY", y), ("screenX", x), ("screenY", y), ("button", 0.0), ("buttons", 0.0), ("detail", detail), ("pointerId", id), ("width", 1.0), ("height", 1.0), ("pressure", 0.0)] {
+        let _ = vm.create_data_property(init, PropertyKey::from_str(k), num(v));
+    }
+    let _ = vm.create_data_property(init, PropertyKey::from_str("pointerType"), s(if real.is_some() { "mouse" } else { "" }));
+    let _ = vm.create_data_property(init, PropertyKey::from_str("isPrimary"), Value::Bool(false));
+}
+
+/// AETHERINPUTCLICKPATH (SR1295): the `dblclick` after a click whose count is 2 (UI Events §5.3.3: a MouseEvent, bubbling,
+/// cancelable, composed, at the click's target and point) through the compatibility mouse event builder.
+pub fn user_dblclick(vm: &mut Vm, n: usize, client: (f64, f64)) {
+    if super::engine_poisoned() {
+        return;
+    }
+    mouse_button(vm, super::toplayer::retarget(n), "dblclick", client);
+}
+
+/// AETHERINPUTCLICKPATH (SR1295): a trusted mouse event's `buttons` (the pointer's pressed state) and a move's
+/// movementX/Y (the delta from the previous dispatched move; the mousemove takes it).
+fn move_members(vm: &mut Vm, init: Obj, ty: &str) {
+    if ty == "mousemove" || ty == "pointermove" {
+        let (dx, dy) = if ty == "mousemove" { MOVEMENT.with(|m| m.take()) } else { MOVEMENT.with(|m| m.get()) };
+        let _ = vm.create_data_property(init, PropertyKey::from_str("movementX"), num(dx));
+        let _ = vm.create_data_property(init, PropertyKey::from_str("movementY"), num(dy));
+    }
+    if ty.starts_with("mouse") {
+        let _ = vm.create_data_property(init, PropertyKey::from_str("buttons"), num(super::pointer::buttons() as f64));
+    }
+}
+
+/// AETHERINPUTCLICKPATH (SR1295): the target's left / top border width (the padding edge's inset from the border box), read
+/// through the computed-style road.
+fn border_inset(n: usize, axis: &str) -> f64 {
+    let v = super::cssom::computed_value(n, if axis == "x" { "border-left-width" } else { "border-top-width" });
+    v.trim().trim_end_matches("px").parse::<f64>().unwrap_or(0.0)
+}

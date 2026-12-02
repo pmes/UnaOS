@@ -679,7 +679,7 @@ fn match_media(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     need(vm, ctx, 1, "Window", "matchMedia")?;
     let q = string(vm, &arg(vm, ctx, 0))?;
     let p = iface("MediaQueryList").unwrap().proto;
-    Ok(Value::Object(host_obj(vm, p, T_MQL, vec![s(&q)])))
+    Ok(Value::Object(mql_new(vm, p, &q))) // AETHERAUDITJSSMALLFIXES (SR1263): a platform EventTarget in the page's other_targets
 }
 
 /// Evaluates a media query list against the page viewport (the environment the cascade uses).
@@ -691,8 +691,8 @@ pub fn media_matches(q: &str) -> bool {
 }
 
 fn mql_matches(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let Some(o) = this_tagged(vm, &ctx.this, T_MQL) else { return vm.throw_type("Illegal invocation") };
-    let q = match slot(vm, o, 0) {
+    let Some(o) = this_mql(vm, &ctx.this) else { return vm.throw_type("Illegal invocation") };
+    let q = match slot(vm, o, 1) {
         Value::String(q) => q.to_rust(),
         _ => String::new(),
     };
@@ -700,8 +700,8 @@ fn mql_matches(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn mql_media(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    let Some(o) = this_tagged(vm, &ctx.this, T_MQL) else { return vm.throw_type("Illegal invocation") };
-    let q = match slot(vm, o, 0) {
+    let Some(o) = this_mql(vm, &ctx.this) else { return vm.throw_type("Illegal invocation") };
+    let q = match slot(vm, o, 1) {
         Value::String(q) => q.to_rust(),
         _ => String::new(),
     };
@@ -713,8 +713,8 @@ fn mql_media(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn mql_listener(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_tagged(vm, &ctx.this, T_MQL);
-    crate::ledger::record_js("MediaQueryList-change-never-fires");
+    let Some(o) = this_mql(vm, &ctx.this) else { return vm.throw_type("Illegal invocation") };
+    let (name, cb) = (callee_str(vm, ctx), arg(vm, ctx, 0)); let f = idl::get(vm, o, &name)?; vm.call(&f, &Value::Object(o), &[s("change"), cb])?; // AETHERAUDITJSSMALLFIXES (SR1263): the legacy pair is add/removeEventListener("change")
     Ok(Value::Undefined)
 }
 
@@ -1018,15 +1018,15 @@ fn history_nav(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 }
 
 fn history_scroll_restoration(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
-    this_history(vm, ctx)?;
-    Ok(s("auto"))
+    let o = this_history(vm, ctx)?; // AETHERCORSPLATFORMFIXES (SR1283): the per-document value the setter keeps in slot 2
+    Ok(s(if matches!(slot(vm, o, 2), Value::Bool(true)) { "manual" } else { "auto" }))
 }
 
 // =================================================================================================
 // Navigator, Screen
 // =================================================================================================
 
-pub const USER_AGENT: &str = "UnaOS Aether/0.1.0";
+pub const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 UnaOS-Aether/0.1.0"; // AETHERAUDITJSSMALLFIXES (SR1263): Chrome's shape, the engine's token last; the ONE string script and every request header send (the Chrome major lives only here)
 
 fn navigator_get(vm: &mut Vm, _ctx: &CallCtx) -> JsResult<Value> {
     let doc = dom::main_doc();
@@ -1040,13 +1040,13 @@ fn nav_str(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let which = callee_str(vm, ctx);
     Ok(s(match which.as_str() {
         "userAgent" => USER_AGENT,
-        "appVersion" => "0.1.0",
+        "appVersion" => &USER_AGENT[8..], // AETHERAUDITJSSMALLFIXES (SR1263): the UA after "Mozilla/", as Chrome
         "appName" => "Netscape",
         "appCodeName" => "Mozilla",
-        "platform" => "UnaOS",
+        "platform" => "Linux x86_64", // AETHERAUDITJSSMALLFIXES (SR1263): what the UA's platform token says
         "product" => "Gecko",
         "productSub" => "20030107",
-        "vendor" => "UnaOS",
+        "vendor" => "Google Inc.", // AETHERAUDITJSSMALLFIXES (SR1263): Chromium's, the vendor a Chrome token implies; `userAgentData` stays undefined (no UA-CH)
         "language" => "en-US",
         _ => "",
     }))
@@ -1548,8 +1548,8 @@ pub fn install(vm: &mut Vm) {
     register_iface("MediaQueryList", mql);
     attr(vm, mql.proto, "matches", mql_matches, None);
     attr(vm, mql.proto, "media", mql_media, None);
-    op(vm, mql.proto, "addListener", 1, mql_listener);
-    op(vm, mql.proto, "removeListener", 1, mql_listener);
+    idl::op_with(vm, mql.proto, "addListener", 1, mql_listener, s("addEventListener"));
+    idl::op_with(vm, mql.proto, "removeListener", 1, mql_listener, s("removeEventListener")); mql_install_events(vm, mql.proto); // AETHERAUDITJSSMALLFIXES (SR1263): onchange and MediaQueryListEvent
 
     // Location
     let loc = interface(vm, "Location", None, None);
@@ -1569,7 +1569,7 @@ pub fn install(vm: &mut Vm) {
     register_iface("History", hist);
     attr(vm, hist.proto, "length", history_length, None);
     attr(vm, hist.proto, "state", history_state, None);
-    attr(vm, hist.proto, "scrollRestoration", history_scroll_restoration, None);
+    attr(vm, hist.proto, "scrollRestoration", history_scroll_restoration, Some(history_scroll_restoration_set)); // AETHERCORSPLATFORMFIXES (SR1283): settable enum
     idl::op_with(vm, hist.proto, "pushState", 2, history_push, s("pushState"));
     idl::op_with(vm, hist.proto, "replaceState", 2, history_push, s("replaceState"));
     for name in ["back", "forward", "go"] {
@@ -1591,7 +1591,7 @@ pub fn install(vm: &mut Vm) {
     attr(vm, nav.proto, "maxTouchPoints", global_zero, None);
     attr(vm, nav.proto, "doNotTrack", global_null, None);
     op(vm, nav.proto, "javaEnabled", 0, global_false);
-    op(vm, nav.proto, "sendBeacon", 1, nav_send_beacon);
+    op(vm, nav.proto, "sendBeacon", 1, nav_send_beacon); install_platform_denials(vm); // AETHERCORSPLATFORMFIXES (SR1283): permissions / Notification / geolocation, present and honestly denied
     let scr = interface(vm, "Screen", None, None);
     register_iface("Screen", scr);
     for name in ["width", "height", "availWidth", "availHeight", "colorDepth", "pixelDepth"] {
@@ -1610,6 +1610,7 @@ pub fn install(vm: &mut Vm) {
     attr_with(vm, dp, "domain", doc_str, Some(doc_domain_set), s("domain"));
     attr(vm, dp, "hidden", doc_hidden, None);
     op(vm, dp, "hasFocus", 0, doc_has_focus);
+    op(vm, dp, "execCommand", 1, exec_command); op(vm, dp, "queryCommandSupported", 1, query_command_supported); op(vm, dp, "queryCommandEnabled", 1, query_command_enabled); // AETHERCONTENTEDITABLEBLOB (SR1271)
     attr(vm, dp, "activeElement", active_element, None);
     attr(vm, dp, "location", doc_location, Some(doc_location_put));
     attr(vm, dp, "dir", doc_dir_get, Some(doc_dir_set));
@@ -1789,7 +1790,7 @@ const SO_FONTS_READY: u8 = 44;
 /// the cascade, so once one has run every face the document can get is registered; `ready`'s resolver runs as the next task
 /// (both drivers run tasks). A no-op once taken, or with no page armed.
 pub fn fontfaceset_settle() {
-    page(|p| if let Some((_, r)) = p.same_object.remove(&(usize::MAX, SO_FONTS_READY)) { p.tasks.push_back(super::Task::Callback(r)) });
+    if crate::fonts::webfont::net_pending() || crate::fonts::webfont::lazy_holds() { return; } page(|p| if let Some((_, r)) = p.same_object.remove(&(usize::MAX, SO_FONTS_READY)) { p.tasks.push_back(super::Task::Callback(r)) }); // AETHERFONTFACENETSOURCE (SR1235): `ready` waits while a script font fetch is in flight; its drain settles it; AETHERFONTFACELAZYLOAD (SR1253): and while a needed face waits for its re-check or the cap
 }
 
 /// AETHERFONTFACESETREADY (SR1218): `__fonts(op, a)`: "arm" roots `ready`'s resolver; "faces" the registered faces; "check"
@@ -1800,7 +1801,7 @@ fn fonts_native(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         if let Value::Object(o) = arg(vm, ctx, 1) { let r = idl::root(vm, Value::Object(o)); page(|p| p.same_object.insert((usize::MAX, SO_FONTS_READY), (o, r))); }
         return Ok(Value::Undefined);
     }
-    if op == "faces" { return Ok(s(&crate::fonts::webfont::faces_json())); }
+    if op == "face-fetch" || op == "face-wait" { return fontface_net_native(vm, ctx, &op); } if op.starts_with("face-") { return fontface_native(vm, ctx, &op); } if op == "faces" { return Ok(s(&crate::fonts::webfont::faces_json())); } // AETHERFONTFACECONSTRUCTOR (SR1225): the FontFace ops (face-n / face-probe / face-set / face-reset)
     let a = { let v = arg(vm, ctx, 1); vm.to_string(&v)?.to_rust() };
     let Some(sel) = crate::canvas::text::parse_font(&a).map(|f| f.sel(None)) else { return Ok(Value::Null) };
     Ok(if op == "check" { Value::Bool(crate::fonts::face(&sel).is_some()) } else { s(&crate::fonts::webfont::matched_json(&crate::fonts::stack(&sel))) })
@@ -1810,7 +1811,7 @@ fn install_font_face_set(vm: &mut Vm) {
     global_op(vm, "__fonts", 2, fonts_native, None);
     let g = vm.realm().global;
     if let Some(p) = vm.heap.get_mut(g).props.get_mut(&PropertyKey::from_str("__fonts")) { p.flags = WC; }
-    if let Err(e) = vm.run_script_str(FONT_FACE_SET) {
+    if let Err(e) = vm.run_script_str(FONT_FACE_SET).and_then(|_| vm.run_script_str(FONT_FACE_CTOR)).and_then(|_| vm.run_script_str(FONT_FACE_NET)) { // AETHERFONTFACECONSTRUCTOR (SR1225): `new FontFace`, add / delete / clear and the load events, after the set
         let m = vm.error_string(&e);
         crate::ledger::record_js(&format!("fontfaceset-prelude-failed:{}", super::clip(&m, 64)));
     }
@@ -1824,10 +1825,10 @@ const FONT_FACE_SET: &str = r#"
     var F = __fonts, TOKEN = {}, loaded = false, res, cache = [null, []];
     var bad = function (m, font) { return new DOMException("Failed to execute '" + m + "' on 'FontFaceSet': Could not resolve '" + font + "' as a font.", 'SyntaxError'); };
     var faces = function () {
-        if (!loaded) { return []; }
+        if (!loaded) { return (F.added || []).slice(); } // AETHERFONTFACECONSTRUCTOR (SR1225): the FontFaces a script added are members while loading too
         var j = F('faces');
         if (j !== cache[0]) { cache = [j, JSON.parse(j).map(function (d) { return Object.freeze({ family: d[0], style: d[1], weight: d[2], status: 'loaded' }); })]; }
-        return cache[1];
+        return cache[1].slice(0, Math.max(0, cache[1].length - F('face-n'))).concat(F.added || []); // AETHERFONTFACECONSTRUCTOR (SR1225): the script faces are listed as their FontFace objects, in set order
     };
     class FontFaceSet extends EventTarget {
         constructor(tok) { if (tok !== TOKEN) { throw new TypeError('Illegal constructor'); } super(); }
@@ -1839,7 +1840,7 @@ const FONT_FACE_SET: &str = r#"
             var r = F('match', String(font));
             if (r === null) { return Promise.reject(bad('load', font)); }
             var all = faces();
-            return Promise.resolve(JSON.parse(r).map(function (i) { return all[i]; }).filter(function (f) { return f !== undefined; }));
+            return Promise.resolve(JSON.parse(r).map(function (i) { return F.pick ? F.pick(all, i) : all[i]; }).filter(function (f) { return f !== undefined; }));
         }
         forEach(cb, thisArg) { var set = this; faces().slice().forEach(function (f) { cb.call(thisArg, f, f, set); }); }
         has(f) { return faces().indexOf(f) >= 0; }
@@ -1854,5 +1855,599 @@ const FONT_FACE_SET: &str = r#"
     F('arm', function () { loaded = true; res(set); });
     Object.defineProperty(globalThis, 'FontFaceSet', { value: FontFaceSet, writable: true, configurable: true, enumerable: false });
     Object.defineProperty(Document.prototype, 'fonts', { get: function () { return set; }, configurable: true, enumerable: true });
+})();
+"#;
+
+// ---- AETHERFONTFACECONSTRUCTOR (LEDGER SR1225): `new FontFace`, `document.fonts.add` / `delete` / `clear` and the load events, over the one @font-face registration fn (named tail block) ----
+
+/// AETHERFONTFACECONSTRUCTOR (SR1225): `__fonts('face-…', a)`: "face-n" how many script faces are registered; "face-probe"
+/// whether the one composed rule `a` registers (1) or not (0); "face-set" the loaded faces the set holds (`a`: a JSON array
+/// of rules, set order) register now and the page lays out again; "face-reset" a new document drops the last one's. Each
+/// goes through `fonts::webfont::script_faces` (the ONE registration fn, `apply_rules`) with `ready`'s resolver held out of
+/// the page so a script-time registration never settles `ready` before the document's cascade.
+fn fontface_native(vm: &mut Vm, ctx: &CallCtx, op: &str) -> JsResult<Value> {
+    let a = { let v = arg(vm, ctx, 1); if matches!(v, Value::Undefined) { String::new() } else { vm.to_string(&v)?.to_rust() } };
+    let css: Vec<String> = match op {
+        "face-set" => serde_json::from_str(&a).unwrap_or_default(),
+        "face-probe" => vec![a],
+        _ => Vec::new(),
+    };
+    let held = page(|p| p.same_object.remove(&(usize::MAX, SO_FONTS_READY)));
+    let n = crate::fonts::webfont::script_faces(op.trim_start_matches("face-"), &css);
+    if let Some(h) = held { page(|p| p.same_object.insert((usize::MAX, SO_FONTS_READY), h)); }
+    if op == "face-set" { super::touch(); }
+    Ok(Value::Number(n as f64))
+}
+
+/// AETHERFONTFACECONSTRUCTOR (SR1225): css-font-loading-3 `FontFace` (§2) and the FontFaceSet's `add` / `delete` / `clear`
+/// and `loading` / `loadingdone` / `loadingerror` (§3). A face is ONE `@font-face` rule text the registry parses, so its
+/// descriptors mean what a rule's mean; a string source is the rule's `src` (`url()` / `local()`), an ArrayBuffer or view
+/// becomes a `data:` URL (the same decode road) and loads at construction (Blink's rule). Text that could leave the rule
+/// (a brace anywhere, a quote / backslash / control in the family, a `;` in a descriptor or outside the source's `url()`)
+/// is refused: status "error", SyntaxError.
+const FONT_FACE_CTOR: &str = r#"
+(function () {
+    var F = __fonts, K = Symbol('FontFace'), KE = Symbol('fontfaces'), added = [], pending = 0, done = [], failed = [];
+    F('face-reset');
+    var syntax = function (m) { return new DOMException("Failed to construct 'FontFace': " + m, 'SyntaxError'); };
+    var familyOk = function (v) { return !/["\\{}\u0000-\u001f\u007f]/.test(v); };
+    var descOk = function (v) { return !/[{};"\\\u0000-\u001f\u007f]/.test(v); };
+    var srcOk = function (v) { return !/[{}]/.test(v) && !/[;\\\u0000-\u001f]/.test(v.replace(/url\([^)]*\)/gi, '').replace(/"[^"\\]*"|'[^'\\]*'/g, '')); };
+    var DESC = { style: 'normal', weight: 'normal', stretch: 'normal', unicodeRange: 'U+0-10FFFF', featureSettings: 'normal', variationSettings: 'normal', display: 'auto', ascentOverride: 'normal', descentOverride: 'normal', lineGapOverride: 'normal' };
+    var isLoaded = function (f) { return f[K].status === 'loaded'; };
+    var rule = function (r) { return '@font-face{font-family:"' + r.family + '";src:' + r.src + ';font-style:' + r.style + ';font-weight:' + r.weight + ';font-stretch:' + r.stretch + ';unicode-range:' + r.unicodeRange + '}'; };
+    var sync = function () { F('face-set', JSON.stringify(added.filter(isLoaded).map(function (f) { return rule(f[K]); }))); };
+    var fire = function (type, list) { var s = document.fonts; if (s) { s.dispatchEvent(new FontFaceSetLoadEvent(type, { fontfaces: list })); } };
+    var started = function (face) {
+        if (added.indexOf(face) < 0 || face[K].counted) { return; }
+        face[K].counted = true;
+        if (pending++ === 0) { Promise.resolve().then(function () { fire('loading', [face]); }); }
+    };
+    var settled = function (face) {
+        if (added.indexOf(face) >= 0 && isLoaded(face)) { sync(); }
+        if (!face[K].counted) { return; }
+        face[K].counted = false;
+        (isLoaded(face) ? done : failed).push(face);
+        if (--pending === 0) {
+            var d = done, f = failed;
+            done = []; failed = [];
+            Promise.resolve().then(function () { fire('loadingdone', d); if (f.length) { fire('loadingerror', f); } });
+        }
+    };
+    var finish = function (face, ok) {
+        var r = face[K];
+        r.status = ok ? 'loaded' : 'error';
+        if (ok) { r.ok(face); } else { r.no(new DOMException('A network error occurred.', 'NetworkError')); }
+        settled(face);
+    };
+    class FontFace {
+        constructor(family, source, descriptors) {
+            var d = descriptors || {}, r = this[K] = { family: String(family), status: 'unloaded', src: null, counted: false }, ok = familyOk(r.family);
+            Object.keys(DESC).forEach(function (k) { r[k] = d[k] === undefined ? DESC[k] : String(d[k]); if (!descOk(r[k])) { ok = false; } });
+            r.loaded = new Promise(function (y, n) { r.ok = y; r.no = n; });
+            r.loaded.catch(function () {});
+            var bytes = source instanceof ArrayBuffer ? new Uint8Array(source) : (ArrayBuffer.isView(source) ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength) : null);
+            if (bytes) {
+                var bin = '';
+                for (var i = 0; i < bytes.length; i += 8192) { bin += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + 8192))); }
+                r.src = 'url(data:font/sfnt;base64,' + btoa(bin) + ')';
+            } else {
+                r.src = String(source);
+                if (!srcOk(r.src)) { ok = false; }
+            }
+            if (!ok) { r.status = 'error'; r.no(syntax('the family, a descriptor or the source could not be parsed.')); return; }
+            if (bytes) { r.status = 'loading'; finish(this, F('face-probe', rule(r)) === 1); }
+        }
+        get status() { return this[K].status; }
+        get loaded() { return this[K].loaded; }
+        get family() { return this[K].family; }
+        set family(v) { v = String(v); if (!familyOk(v)) { throw syntax("'" + v + "' is not a valid family name."); } this[K].family = v; if (added.indexOf(this) >= 0 && isLoaded(this)) { sync(); } }
+        load() {
+            var face = this, r = this[K];
+            if (r.status === 'unloaded') {
+                r.status = 'loading';
+                started(face);
+                Promise.resolve().then(function () { F.net(function () { return rule(r); }, function (ok) { finish(face, ok); }); });
+            }
+            return r.loaded;
+        }
+    }
+    Object.keys(DESC).forEach(function (k) {
+        Object.defineProperty(FontFace.prototype, k, {
+            get: function () { return this[K][k]; },
+            set: function (v) { v = String(v); if (!descOk(v)) { throw syntax("'" + v + "' is not a valid value for '" + k + "'."); } this[K][k] = v; if (added.indexOf(this) >= 0 && isLoaded(this)) { sync(); } },
+            configurable: true, enumerable: true
+        });
+    });
+    Object.defineProperty(FontFace.prototype, Symbol.toStringTag, { value: 'FontFace', configurable: true });
+    class FontFaceSetLoadEvent extends Event {
+        constructor(type, init) { super(type, init); this[KE] = Object.freeze(init && init.fontfaces ? Array.from(init.fontfaces) : []); }
+        get fontfaces() { return this[KE]; }
+    }
+    Object.defineProperty(FontFaceSetLoadEvent.prototype, Symbol.toStringTag, { value: 'FontFaceSetLoadEvent', configurable: true });
+    var P = FontFaceSet.prototype;
+    P.add = function (face) {
+        if (!(face instanceof FontFace)) { throw new TypeError("Failed to execute 'add' on 'FontFaceSet': parameter 1 is not of type 'FontFace'."); }
+        if (added.indexOf(face) < 0) {
+            added.push(face);
+            if (face[K].status === 'loading') { started(face); }
+            if (isLoaded(face)) { sync(); }
+        }
+        return this;
+    };
+    P.delete = function (face) {
+        var i = added.indexOf(face);
+        if (i < 0) { return false; }
+        added.splice(i, 1);
+        if (isLoaded(face)) { sync(); }
+        return true;
+    };
+    P.clear = function () {
+        if (!added.length) { return; }
+        var any = added.some(isLoaded);
+        added.length = 0;
+        if (any) { sync(); }
+    };
+    ['loading', 'loadingdone', 'loadingerror'].forEach(function (t) {
+        var k = Symbol(t);
+        Object.defineProperty(P, 'on' + t, {
+            get: function () { return this[k] || null; },
+            set: function (h) { if (this[k]) { this.removeEventListener(t, this[k]); } this[k] = typeof h === 'function' ? h : null; if (this[k]) { this.addEventListener(t, this[k]); } },
+            configurable: true, enumerable: true
+        });
+    });
+    F.added = added;
+    F.pick = function (all, i) { var css = all.length - added.length; return i < css ? all[i] : added.filter(isLoaded)[i - css]; };
+    Object.defineProperty(globalThis, 'FontFace', { value: FontFace, writable: true, configurable: true, enumerable: false });
+    Object.defineProperty(globalThis, 'FontFaceSetLoadEvent', { value: FontFaceSetLoadEvent, writable: true, configurable: true, enumerable: false });
+})();
+"#;
+
+// ---- AETHERFONTFACENETSOURCE (LEDGER SR1235): a script FontFace's http(s) source stays loading until the off-thread font fetch settles, then re-probes through the one registration (named tail block) ----
+
+/// AETHERFONTFACENETSOURCE (SR1235): the page's `same_object` slot holding the prelude's ONE wake fn while a face waits.
+const SO_FONT_NET: u8 = 45;
+
+/// AETHERFONTFACENETSOURCE (SR1235): `__fonts('face-fetch', rule)`: whether the rule's http(s) source is in flight after asking
+/// (`fonts::webfont::net_fetch`; 0 = stored, failed or none); `__fonts('face-wait', fn)`: roots the wake fn (once) until the
+/// tick's drain queues it.
+fn fontface_net_native(vm: &mut Vm, ctx: &CallCtx, op: &str) -> JsResult<Value> {
+    if op == "face-wait" {
+        if let Value::Object(o) = arg(vm, ctx, 1) {
+            if !page(|p| p.same_object.contains_key(&(usize::MAX, SO_FONT_NET))) { let r = idl::root(vm, Value::Object(o)); page(|p| p.same_object.insert((usize::MAX, SO_FONT_NET), (o, r))); }
+        }
+        return Ok(Value::Undefined);
+    }
+    let a = { let v = arg(vm, ctx, 1); vm.to_string(&v)?.to_rust() };
+    Ok(Value::Number(crate::fonts::webfont::net_fetch(&a) as f64))
+}
+
+/// AETHERFONTFACENETSOURCE (SR1235): the drain's hook (`fonts::webfont::take_net_settled`, VM-free, the engine tick): the wake
+/// fn runs as the next task (each waiting face re-probes); with no fetch left in flight `ready`'s held settle follows it.
+pub fn fontface_net_settled(left: bool) {
+    page(|p| if let Some((_, r)) = p.same_object.remove(&(usize::MAX, SO_FONT_NET)) { p.tasks.push_back(super::Task::Callback(r)) });
+    if !left { fontfaceset_settle(); }
+}
+
+/// AETHERFONTFACENETSOURCE (SR1235): `F.net(css, done)`, load()'s probe: a source that registers now (data:, file:, a buffer,
+/// bytes the loader prefetched) answers at once as SR1225 did, with no fetch; else an http(s) source in flight waits for the
+/// wake and probes again (stored -> loaded; failed, 404, bad data -> error, NetworkError); else it fails.
+const FONT_FACE_NET: &str = r#"
+(function () {
+    var F = __fonts, waiting = [];
+    var wake = function () { var w = waiting; waiting = []; w.forEach(function (f) { f(); }); };
+    F.net = function (css, done) {
+        if (F('face-probe', css()) === 1) { done(true); return; }
+        if (F('face-fetch', css()) > 0) { waiting.push(function () { F.net(css, done); }); F('face-wait', wake); return; }
+        done(false);
+    };
+})();
+"#;
+
+// ---- AETHERIMGDENSITYDPR (LEDGER SR1242): the device pixel ratio read outside script (named tail block) ----
+
+/// AETHERIMGDENSITYDPR (SR1242): the ratio `devicePixelRatio` reports (the tab's zoom, [`set_device_pixel_ratio`]), for a
+/// non-script reader (`images::selection_environment`); the same cell, no second store.
+pub fn device_pixel_ratio() -> f64 {
+    DPR.with(|d| d.get())
+}
+
+// ---- AETHERCONTENTEDITABLEBLOB (LEDGER SR1271): the editing host's edits at the document caret (beforeinput, the DOM change, input) and document.execCommand (named tail block) ----
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): one edit of an editing host's content at the caret (typed text, Backspace, Delete, Enter
+/// and the execCommand editing commands all run [`host_edit`]).
+#[derive(Clone, Copy)]
+pub(crate) enum HostEdit<'a> {
+    Text(&'a str),
+    Backward,
+    Forward,
+    LineBreak,
+}
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): a planned DOM change: splice a Text node (node, offset, removed, inserted), a new Text node
+/// in (parent, before), a `<br>` in (parent, before) after an optional split of (Text, offset), or a removed node.
+enum CePlan {
+    Splice(usize, u32, u32, String),
+    NewText(usize, Option<usize>, String),
+    Br(usize, Option<usize>, Option<(usize, u32)>),
+    Remove(usize),
+}
+
+fn ce_text(n: usize) -> Option<String> {
+    (dom::kind(n) == dom::NK::Text).then(|| with_doc(|d| dom::char_data(d, n)))
+}
+
+fn ce_u16(s: &str) -> u32 {
+    s.encode_utf16().count() as u32
+}
+
+fn ce_sib(n: usize, next: bool) -> Option<usize> {
+    with_doc(|d| (if next { d.next_sibling(html_core::NodeId(n)) } else { d.prev_sibling(html_core::NodeId(n)) }).map(|x| x.0))
+}
+
+fn ce_index(n: usize) -> u32 {
+    dom::parent_of(n).map_or(0, |p| dom::children_of(p).iter().position(|&c| c == n).unwrap_or(0) as u32)
+}
+
+fn ce_host_of(n: usize) -> Option<(usize, bool)> {
+    crate::dom::a11y::focus::editing_host_of(&dom::node_ref(n)).map(|(h, p)| (h.id().0, p))
+}
+
+/// The UTF-16 offset of the grapheme boundary (UAX #29, font_core) before (`back`) or after `off` in `s`; None at the edge.
+fn ce_grapheme(s: &str, off: u32, back: bool) -> Option<u32> {
+    let b = font_core::grapheme::clusters(s).into_iter().map(|(a, _)| ce_u16(&s[..a])).chain(std::iter::once(ce_u16(s)));
+    if back { b.filter(|&x| x < off).last() } else { b.into_iter().find(|&x| x > off) }
+}
+
+/// One grapheme off the near end of the neighbour `k` (a Text node), or `k` itself when it is a `<br>`.
+fn ce_delete_in(k: Option<usize>, back: bool) -> Option<CePlan> {
+    let k = k?;
+    if let Some(t) = ce_text(k) {
+        let len = ce_u16(&t);
+        let g = ce_grapheme(&t, if back { len } else { 0 }, back)?;
+        return Some(if back { CePlan::Splice(k, g, len - g, String::new()) } else { CePlan::Splice(k, 0, g, String::new()) });
+    }
+    with_doc(|d| d.element(html_core::NodeId(k)).is_some_and(|e| e.is_html("br"))).then_some(CePlan::Remove(k))
+}
+
+/// The plan of `edit` at `host`'s caret: the selection's focus when it is in `host`'s editable content (a non-collapsed selection
+/// collapses to it), else the end of `host`. An element point uses its adjacent Text child. None: nothing to do.
+fn ce_plan(host: usize, plain: bool, edit: HostEdit<'_>) -> Option<CePlan> {
+    let (n, off) = match crate::selection::get().map(|s| s.focus) {
+        Some(p) if ce_host_of(p.node).is_some_and(|(h, _)| h == host) => (p.node, p.offset),
+        _ => (host, dom::children_of(host).len() as u32),
+    };
+    let (ep, ei) = if ce_text(n).is_some() { (dom::parent_of(n)?, ce_index(n) as usize) } else { (n, off as usize) };
+    let kids = dom::children_of(ep);
+    let ei = ei.min(kids.len());
+    let tpos = if ce_text(n).is_some() { Some((n, off)) } else {
+        ei.checked_sub(1).and_then(|k| kids.get(k).copied()).and_then(|k| ce_text(k).map(|t| (k, ce_u16(&t)))).or_else(|| kids.get(ei).copied().filter(|&k| ce_text(k).is_some()).map(|k| (k, 0)))
+    };
+    let tlen = tpos.map_or(0, |(t, _)| ce_u16(&ce_text(t).unwrap_or_default()));
+    let edit = match edit { HostEdit::LineBreak if plain => HostEdit::Text("\n"), e => e };
+    match (edit, tpos) {
+        (HostEdit::Text(s), _) if s.replace('\r', "").is_empty() => None,
+        (HostEdit::Text(s), Some((t, o))) => Some(CePlan::Splice(t, o, 0, s.replace('\r', ""))),
+        (HostEdit::Text(s), None) => Some(CePlan::NewText(ep, kids.get(ei).copied(), s.replace('\r', ""))),
+        (HostEdit::LineBreak, Some((t, 0))) => Some(CePlan::Br(dom::parent_of(t)?, Some(t), None)),
+        (HostEdit::LineBreak, Some((t, o))) if o >= tlen => Some(CePlan::Br(dom::parent_of(t)?, ce_sib(t, true), None)),
+        (HostEdit::LineBreak, Some((t, o))) => Some(CePlan::Br(dom::parent_of(t)?, None, Some((t, o)))),
+        (HostEdit::LineBreak, None) => Some(CePlan::Br(ep, kids.get(ei).copied(), None)),
+        (HostEdit::Backward, Some((t, o))) if o > 0 => ce_grapheme(&ce_text(t)?, o, true).map(|g| CePlan::Splice(t, g, o - g, String::new())),
+        (HostEdit::Backward, Some((t, _))) => ce_delete_in(ce_sib(t, false), true),
+        (HostEdit::Backward, None) => ce_delete_in(ei.checked_sub(1).and_then(|k| kids.get(k).copied()), true),
+        (HostEdit::Forward, Some((t, o))) if o < tlen => ce_grapheme(&ce_text(t)?, o, false).map(|g| CePlan::Splice(t, o, g - o, String::new())),
+        (HostEdit::Forward, Some((t, _))) => ce_delete_in(ce_sib(t, true), false),
+        (HostEdit::Forward, None) => ce_delete_in(kids.get(ei).copied(), false),
+    }
+}
+
+/// Runs `plan` through the DOM's own mutators (MutationObserver records, live ranges, restyle); answers the caret after it.
+fn ce_apply(vm: &mut Vm, plan: CePlan) -> (usize, u32) {
+    match plan {
+        CePlan::Splice(t, off, del, ins) => {
+            let _ = dom::replace_data(vm, t, off, del, &ins);
+            (t, off + ce_u16(&ins))
+        }
+        CePlan::NewText(p, before, s) => {
+            let t = dom::create_text(dom::node_document(p), s.clone());
+            dom::insert(vm, t, p, before);
+            (t, ce_u16(&s))
+        }
+        CePlan::Br(p, mut before, split) => {
+            if let Some((t, off)) = split {
+                let u: Vec<u16> = ce_text(t).unwrap_or_default().encode_utf16().collect();
+                let tail = String::from_utf16_lossy(u.get(off as usize..).unwrap_or(&[]));
+                let _ = dom::replace_data(vm, t, off, u32::MAX, "");
+                let nt = dom::create_text(dom::node_document(p), tail);
+                dom::insert(vm, nt, p, ce_sib(t, true));
+                before = Some(nt);
+            }
+            let br = dom::create_element(dom::node_document(p), html_core::Namespace::Html, "br");
+            dom::insert(vm, br, p, before);
+            (p, ce_index(br) + 1)
+        }
+        CePlan::Remove(k) => {
+            let (p, i) = (dom::parent_of(k).unwrap_or(k), ce_index(k));
+            dom::remove(vm, k);
+            (p, i)
+        }
+    }
+}
+
+/// A trusted InputEvent (`beforeinput` cancelable, `input` not; both bubble) at `host`; false when a listener canceled it.
+fn ce_input_event(vm: &mut Vm, host: usize, ty: &str, input_type: &str, data: Option<&str>) -> bool {
+    let init = vm.new_plain_object();
+    let ri = root(vm, Value::Object(init));
+    let _ = vm.create_data_property(init, PropertyKey::from_str("inputType"), s(input_type));
+    let _ = vm.create_data_property(init, PropertyKey::from_str("data"), data.map_or(Value::Null, s));
+    let e = super::events::new_event(vm, "InputEvent", ty, true, ty == "beforeinput", Some(init));
+    let r = root(vm, Value::Object(e));
+    let (ok, _) = super::events::dispatch(vm, e, TargetKey::Node(host));
+    unroot(vm, r);
+    unroot(vm, ri);
+    ok
+}
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): `edit` at editing host `host`'s caret (Input Events: a `user` edit fires `beforeinput`, whose
+/// cancel blocks it; execCommand fires none, as browsers), the DOM change, the collapsed caret after it, then `input` with its
+/// `inputType` and `data`. False when there was nothing to do (no events).
+pub(crate) fn host_edit(vm: &mut Vm, host: usize, plain: bool, edit: HostEdit<'_>, user: bool) -> bool {
+    if ce_plan(host, plain, edit).is_none() {
+        return false;
+    }
+    let (it, data) = match edit {
+        HostEdit::Text(t) => ("insertText", Some(t)),
+        HostEdit::LineBreak => ("insertLineBreak", None),
+        HostEdit::Backward => ("deleteContentBackward", None),
+        HostEdit::Forward => ("deleteContentForward", None),
+    };
+    if user && !ce_input_event(vm, host, "beforeinput", it, data) {
+        return true;
+    }
+    let Some(plan) = ce_plan(host, plain, edit) else { return true }; // a beforeinput listener may have moved the caret or the text
+    let (node, offset) = ce_apply(vm, plan);
+    crate::selection::set(Some(crate::selection::Selection::collapsed(crate::selection::Point { node, offset })));
+    ce_input_event(vm, host, "input", it, data);
+    true
+}
+
+/// The commands [`exec_command`] performs (lowercase).
+const CE_COMMANDS: [&str; 6] = ["inserttext", "delete", "forwarddelete", "insertlinebreak", "insertparagraph", "selectall"];
+
+fn ce_focused_host() -> Option<(usize, bool)> {
+    page(|p| p.focused).and_then(ce_host_of)
+}
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): `document.execCommand(command, showUI, value)` on the focused editing host through the keys'
+/// [`host_edit`]: insertText, delete, forwardDelete, insertLineBreak, insertParagraph (performed as the line break; its new block
+/// is owed) and selectAll (the host's, else the body's, contents). Any other command answers false and is ledgered.
+fn exec_command(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let name = string(vm, &arg(vm, ctx, 0))?;
+    let cmd = name.to_ascii_lowercase();
+    let value = match arg(vm, ctx, 2) { Value::Undefined => String::new(), v => string(vm, &v)? };
+    let host = ce_focused_host();
+    let edit = match cmd.as_str() {
+        "inserttext" => HostEdit::Text(&value),
+        "delete" => HostEdit::Backward,
+        "forwarddelete" => HostEdit::Forward,
+        "insertlinebreak" | "insertparagraph" => HostEdit::LineBreak,
+        "selectall" => {
+            let Some(r) = host.map(|h| h.0).or_else(|| dom::body_of(dom::main_doc())) else { return Ok(Value::Bool(false)) };
+            let end = crate::selection::Point { node: r, offset: dom::children_of(r).len() as u32 };
+            crate::selection::set(Some(crate::selection::Selection { anchor: crate::selection::Point { node: r, offset: 0 }, focus: end }));
+            return Ok(Value::Bool(true));
+        }
+        _ => {
+            crate::ledger::record_dom(&format!("execCommand:{name}"));
+            return Ok(Value::Bool(false));
+        }
+    };
+    Ok(Value::Bool(host.is_some_and(|(h, plain)| host_edit(vm, h, plain, edit, false))))
+}
+
+fn query_command_supported(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let cmd = string(vm, &arg(vm, ctx, 0))?.to_ascii_lowercase();
+    Ok(Value::Bool(CE_COMMANDS.contains(&cmd.as_str())))
+}
+
+fn query_command_enabled(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let cmd = string(vm, &arg(vm, ctx, 0))?.to_ascii_lowercase();
+    Ok(Value::Bool(CE_COMMANDS.contains(&cmd.as_str()) && (cmd == "selectall" || ce_focused_host().is_some())))
+}
+
+// ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): MediaQueryList is a platform EventTarget whose `change` fires on a flip (named tail block) ----
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): a MediaQueryList for `q`: the platform-EventTarget shape (slot 0 the target serial, as
+/// the Performance object and `new EventTarget()`), slot 1 the query, slot 2 its last result; rooted in the page's
+/// `other_targets`, which IS the live-list registry (per engine, cleared with the page state per document).
+fn mql_new(vm: &mut Vm, proto: Obj, q: &str) -> Obj {
+    let id = page(|p| {
+        p.target_serial += 1;
+        p.target_serial
+    });
+    let now = media_matches(q);
+    let o = host_obj(vm, proto, T_ETARGET, vec![num(id as f64), s(q), Value::Bool(now)]);
+    let r = root(vm, Value::Object(o));
+    page(|p| p.other_targets.insert(id, (o, r)));
+    o
+}
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): `this` as a MediaQueryList (a platform EventTarget whose prototype is MediaQueryList's).
+fn this_mql(vm: &Vm, this: &Value) -> Option<Obj> {
+    let o = this_tagged(vm, this, T_ETARGET)?;
+    (vm.heap.get(o).proto == iface("MediaQueryList").map(|i| i.proto)).then_some(o)
+}
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): `onchange` on MediaQueryList and the MediaQueryListEvent interface (`matches` / `media`
+/// read from the event's init; no constructor yet: AETHER-MQL-EVENT-CTOR).
+fn mql_install_events(vm: &mut Vm, mql_proto: Obj) {
+    super::events::install_handlers(vm, mql_proto, &["change"]);
+    let ev = interface(vm, "MediaQueryListEvent", iface("Event"), None);
+    register_iface("MediaQueryListEvent", ev);
+    for m in ["matches", "media"] {
+        attr_with(vm, ev.proto, m, mqle_member, None, s(m));
+    }
+}
+
+fn mqle_member(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let Some(e) = this_tagged(vm, &ctx.this, T_EVENT) else { return vm.throw_type("Illegal invocation") };
+    let name = callee_str(vm, ctx);
+    match slot(vm, e, 6) {
+        Value::Object(init) => idl::get(vm, init, &name),
+        _ => Ok(Value::Undefined),
+    }
+}
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): CSSOM View "evaluate media queries and report changes", called from the engine's ONE
+/// environment-change place (the Resize arm: a window resize and a zoom both arrive there) after the page viewport took
+/// the new size: every live list whose result flipped queues ONE `change` task (run before the next frame's rAF); a list
+/// that did not flip gets nothing. Nothing runs per frame.
+pub fn media_environment_changed(vm: &mut Vm) {
+    let Some(proto) = iface("MediaQueryList").map(|i| i.proto) else { return };
+    let mut lists: Vec<(u32, Obj)> = page(|p| p.other_targets.iter().map(|(id, (o, _))| (*id, *o)).collect());
+    lists.sort_by_key(|l| l.0);
+    for (id, o) in lists {
+        if vm.heap.get(o).proto != Some(proto) {
+            continue;
+        }
+        let q = match slot(vm, o, 1) {
+            Value::String(q) => q.to_rust(),
+            _ => continue,
+        };
+        let now = media_matches(&q);
+        if matches!(slot(vm, o, 2), Value::Bool(was) if was == now) {
+            continue;
+        }
+        set_slot(vm, o, 2, Value::Bool(now));
+        let Ok(media) = idl::get(vm, o, "media") else { continue };
+        let init = vm.new_plain_object();
+        vm.heap.get_mut(init).props.insert(PropertyKey::from_str("matches"), Prop::data(Value::Bool(now), WEC));
+        vm.heap.get_mut(init).props.insert(PropertyKey::from_str("media"), Prop::data(media, WEC));
+        let fp = vm.intr().function_proto;
+        let f = vm.make_native_with("", 0, fire_mql_change, false, Some(fp), vec![num(id as f64), Value::Object(init)]);
+        let r = root(vm, Value::Object(f));
+        page(|p| p.tasks.push_back(super::Task::Callback(r)));
+    }
+}
+
+fn fire_mql_change(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let id = match vm.native_slot(ctx.callee, 0) {
+        Value::Number(n) => n as u32,
+        _ => return Ok(Value::Undefined),
+    };
+    let init = vm.native_slot(ctx.callee, 1).as_object();
+    let e = super::events::new_event(vm, "MediaQueryListEvent", "change", false, false, init);
+    super::events::dispatch(vm, e, TargetKey::Other(id));
+    Ok(Value::Undefined)
+}
+
+// ---- AETHERCORSPLATFORMFIXES (LEDGER SR1283): permissions / Notification / geolocation denials and the scrollRestoration setter (named tail block) ----
+
+/// AETHERCORSPLATFORMFIXES (SR1283): `history.scrollRestoration` set (HTML §7.7.2, a WebIDL enum: `auto` | `manual`, any
+/// other value ignored), kept per document on its History object (slot 2, read by `history_scroll_restoration`). The engine
+/// restores no scroll on traversal yet (AETHER-SCROLL-RESTORATION), so `manual` changes nothing else today.
+fn history_scroll_restoration_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
+    let o = this_history(vm, ctx)?;
+    let v = arg(vm, ctx, 0);
+    let v = vm.to_string(&v)?.to_rust();
+    if v == "auto" || v == "manual" {
+        set_slot(vm, o, 2, Value::Bool(v == "manual"));
+    }
+    Ok(Value::Undefined)
+}
+
+/// AETHERCORSPLATFORMFIXES (SR1283): installs [`PLATFORM_DENIALS`] (from the Navigator install, after EventTarget).
+fn install_platform_denials(vm: &mut Vm) {
+    if let Err(e) = vm.run_script_str(PLATFORM_DENIALS) {
+        let m = vm.error_string(&e);
+        crate::ledger::record_js(&format!("platform-denials-prelude-failed:{}", super::clip(&m, 64)));
+    }
+}
+
+/// AETHERCORSPLATFORMFIXES (SR1283): presence with honest denial, so feature detection and startup code do not throw.
+/// Permissions §5 `navigator.permissions.query({name})` resolves a PermissionStatus (an EventTarget: `name`, `state`,
+/// `onchange`): `denied` for the powers nothing grants (no prompt exists), `granted` for the clipboard (js/clipboard.rs
+/// writes and reads under transient activation), never `prompt`; an unknown or missing name rejects TypeError.
+/// Notifications §2 `Notification`: `permission` `denied`, `maxActions` 0, `requestPermission()` resolves `denied` (and
+/// calls the legacy callback); a constructed one shows nothing and fires `error` in a later task. Geolocation §6
+/// `navigator.geolocation`: `getCurrentPosition` / `watchPosition` call the error callback in a later task with a
+/// GeolocationPositionError `{code: 1 PERMISSION_DENIED}`; `clearWatch` does nothing. One ledger line per API on first use.
+const PLATFORM_DENIALS: &str = r#"
+(function () {
+    var G = globalThis, once = {}, TOKEN = {}, ST = new WeakMap(), watch = 0;
+    var gap = function (w) { if (!once[w]) { once[w] = 1; __ledger(w); } };
+    var hide = function (o, n, v) { Object.defineProperty(o, n, { value: v, writable: true, configurable: true, enumerable: false }); };
+    var later = function (f) { setTimeout(f, 0); };
+    var DENIED = ['geolocation', 'notifications', 'push', 'midi', 'camera', 'microphone', 'background-sync', 'persistent-storage', 'screen-wake-lock', 'storage-access'];
+    var GRANTED = ['clipboard-write', 'clipboard-read'];
+    class PermissionStatus extends EventTarget {
+        constructor(t, name, state) {
+            if (t !== TOKEN) { throw new TypeError('Illegal constructor'); }
+            super();
+            ST.set(this, [name, state]);
+            this.onchange = null;
+        }
+        get name() { return ST.get(this)[0]; }
+        get state() { return ST.get(this)[1]; }
+    }
+    class Permissions {
+        constructor() { throw new TypeError('Illegal constructor'); }
+        query(d) {
+            return new Promise(function (res, rej) {
+                var n = d && typeof d === 'object' && d.name !== undefined ? String(d.name) : undefined;
+                var st = GRANTED.indexOf(n) >= 0 ? 'granted' : DENIED.indexOf(n) >= 0 ? 'denied' : null;
+                if (st === null) { rej(new TypeError("Failed to execute 'query' on 'Permissions': The provided value '" + n + "' is not a valid enum value of type PermissionName.")); return; }
+                gap('permissions-denied-by-engine');
+                res(new PermissionStatus(TOKEN, n, st));
+            });
+        }
+    }
+    class Notification extends EventTarget {
+        constructor(title, options) {
+            if (arguments.length < 1) { throw new TypeError("Failed to construct 'Notification': 1 argument required, but only 0 present."); }
+            super();
+            var o = options || {}, self = this;
+            gap('notification-denied-by-engine');
+            hide(this, 'title', String(title));
+            hide(this, 'body', o.body === undefined ? '' : String(o.body));
+            hide(this, 'tag', o.tag === undefined ? '' : String(o.tag));
+            hide(this, 'data', o.data === undefined ? null : o.data);
+            this.onclick = this.onshow = this.onerror = this.onclose = null;
+            later(function () { var e = new Event('error'); self.dispatchEvent(e); if (typeof self.onerror === 'function') { self.onerror.call(self, e); } });
+        }
+        close() {}
+        static get permission() { gap('notification-denied-by-engine'); return 'denied'; }
+        static get maxActions() { return 0; }
+        static requestPermission(cb) {
+            gap('notification-denied-by-engine');
+            var p = Promise.resolve('denied');
+            if (typeof cb === 'function') { p.then(cb); }
+            return p;
+        }
+    }
+    class GeolocationPositionError {
+        constructor() { throw new TypeError('Illegal constructor'); }
+        get code() { return ST.get(this); }
+        get message() { return 'User denied Geolocation'; }
+    }
+    [GeolocationPositionError, GeolocationPositionError.prototype].forEach(function (o) {
+        Object.defineProperties(o, { PERMISSION_DENIED: { value: 1, enumerable: true }, POSITION_UNAVAILABLE: { value: 2, enumerable: true }, TIMEOUT: { value: 3, enumerable: true } });
+    });
+    var deny = function (ok, err, op) {
+        if (typeof ok !== 'function') { throw new TypeError("Failed to execute '" + op + "' on 'Geolocation': parameter 1 is not of type 'Function'."); }
+        gap('geolocation-denied-by-engine');
+        if (typeof err === 'function') { later(function () { var e = Object.create(GeolocationPositionError.prototype); ST.set(e, 1); err(e); }); }
+    };
+    class Geolocation {
+        constructor() { throw new TypeError('Illegal constructor'); }
+        getCurrentPosition(ok, err) { deny(ok, err, 'getCurrentPosition'); }
+        watchPosition(ok, err) { deny(ok, err, 'watchPosition'); return ++watch; }
+        clearWatch() {}
+    }
+    var perms = Object.create(Permissions.prototype), geo = Object.create(Geolocation.prototype);
+    Object.defineProperty(Navigator.prototype, 'permissions', { get: function () { return perms; }, configurable: true, enumerable: true });
+    Object.defineProperty(Navigator.prototype, 'geolocation', { get: function () { return geo; }, configurable: true, enumerable: true });
+    [PermissionStatus, Permissions, Notification, Geolocation, GeolocationPositionError].forEach(function (C) { hide(G, C.name, C); });
 })();
 "#;

@@ -425,7 +425,7 @@ impl RequestContext {
         });
         if ctx.mode == "no-cors" {
             headers.retain(|(k, v)| {
-                let ok = cors::is_safelisted_request_header(k, v);
+                let ok = k.starts_with(':') || cors::is_safelisted_request_header(k, v); // AETHERCORSPLATFORMFIXES (SR1283): only the two pseudo-fields kept above remain, for the hop to lift (never sent)
                 if !ok {
                     dropped.push(k.to_ascii_lowercase());
                 }

@@ -59,12 +59,12 @@ pub fn shape(sel: &FontSel, text: &str, dir: Direction, ligatures: bool) -> Rc<S
     }) {
         return s;
     }
-    let faces = run_faces(sel, text);
+    super::webfont::lazy_used(sel, text); let faces = run_faces(sel, text); // AETHERFONTFACELAZYLOAD (SR1253): the cache miss records the used family / style / code points (no allocation when no declared family is listed)
     let fonts: Vec<&font_core::Font> = faces.iter().map(|f| &f.font).collect();
     let opts = ShapeOptions { kerning: true, ligatures };
     let mut out = Shaped::default();
     if !fonts.is_empty() {
-        for (fi, g) in shape_fallback(&fonts, text, &opts, dir) {
+        for (fi, g) in if super::webfont::any_ranged(&faces) { super::webfont::shape_ranged(&faces, &fonts, text, &opts, dir) } else { shape_fallback(&fonts, text, &opts, dir) } { // AETHERFONTFACEURANGESHAPING (SR1260): a ranged web face draws only its unicode-range; range-less runs take the existing call
             let face = faces[fi];
             let upem = face.font.units_per_em.max(1) as f32;
             let s = ShapedGlyph {

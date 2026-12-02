@@ -505,8 +505,9 @@ pub fn inner_text_of(el: usize) -> String {
         for c in d.children(n) {
             match d.data(c) {
                 html_core::NodeData::Text(t) => {
+                    if matches!(super::cssom::computed_value(n.0, "visibility").as_str(), "hidden" | "collapse") { continue; } // AETHERAUDITJSSMALLFIXES (SR1263): invisible text is not rendered text
                     if pre {
-                        out.push((t.clone(), 0));
+                        out.push((inner_text_transform(n, t.clone()), 0)); // AETHERTEXTINDENTFIRSTLINE (SR1282): text-transform
                     } else {
                         let mut buf = String::new();
                         let mut ws = false;
@@ -524,12 +525,12 @@ pub fn inner_text_of(el: usize) -> String {
                         if ws {
                             buf.push(' ');
                         }
-                        out.push((buf, 0));
+                        out.push((inner_text_transform(n, buf), 0)); // AETHERTEXTINDENTFIRSTLINE (SR1282): text-transform
                     }
                 }
                 html_core::NodeData::Element(e) => {
                     let tag = e.local.as_str();
-                    if matches!(tag, "script" | "style" | "head" | "template" | "noscript" | "title") || e.attr("hidden").is_some() {
+                    if matches!(tag, "script" | "style" | "head" | "template" | "noscript" | "title") || e.attr("hidden").is_some() || (super::cssom::computed_value(c.0, "display") == "none" && super::cssom::computed_value(n.0, "display") != "none") { // AETHERAUDITJSSMALLFIXES (SR1263): the root of a display:none subtree is not rendered (a not-rendered walk root keeps the markup walk)
                         continue;
                     }
                     if tag == "br" {
@@ -554,7 +555,7 @@ pub fn inner_text_of(el: usize) -> String {
             }
         }
     }
-    with_doc(|d| {
+    let _ = super::cssom::computed_value(el, "display"); with_doc(|d| { // AETHERTEXTINDENTFIRSTLINE (SR1282): the same flush serves text-transform; AETHERAUDITJSSMALLFIXES (SR1263): the style flush runs here, outside the arena borrow (computed_value flushes nothing for a disconnected element); the walk's reads hit it
         let mut items: Vec<(String, u8)> = Vec::new();
         walk(d, NodeId(el), &mut items, false);
         // Collapse: spaces at line starts/ends removed, required line breaks merged (max wins).
@@ -618,7 +619,7 @@ fn inner_text_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn click_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_html(vm, ctx)?;
     let disabled = with_doc(|d| {
-        d.element(NodeId(el)).is_some_and(|e| matches!(e.local.as_str(), "button" | "input" | "select" | "textarea") && e.attr("disabled").is_some())
+        d.element(NodeId(el)).is_some_and(|e| matches!(e.local.as_str(), "button" | "input" | "select" | "textarea" | "option" | "optgroup")) && super::controls::disabled(el) // AETHERFORMSSUBMITROAD (SR1278): `controls::disabled` (fieldset-disabled, a disabled option): script click() does nothing
     });
     if !disabled {
         super::events::synthetic_click(vm, el);
@@ -633,30 +634,14 @@ fn focus_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     if !dom::is_connected(el) || super::toplayer::is_inert(el) {
         return Ok(Value::Undefined);
     }
-    let old = page(|p| p.focused);
-    if old == Some(el) {
-        return Ok(Value::Undefined);
-    }
-    // HTML §6.6.4 "focus update steps" (AETHERDEBT SR93): FocusEvents whose relatedTarget is the
-    // other side of the move — blur/focusout at the old element name the new one, focus/focusin at the
-    // new element name the old one.
-    if let Some(o) = old {
-        page(|p| p.focused = None);
-        super::events::fire_focus(vm, o, "blur", Some(el));
-        super::events::fire_focus(vm, o, "focusout", Some(el));
-    }
-    page(|p| p.focused = Some(el));
-    super::events::fire_focus(vm, el, "focus", old);
-    super::events::fire_focus(vm, el, "focusin", old);
+    focus_update(vm, Some(el)); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): the ONE owner of the focus update steps (tail block); the engine adopts the move
     Ok(Value::Undefined)
 }
 
 fn blur_op(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_html(vm, ctx)?;
     if page(|p| p.focused) == Some(el) {
-        page(|p| p.focused = None);
-        super::events::fire_focus(vm, el, "blur", None);
-        super::events::fire_focus(vm, el, "focusout", None);
+        focus_update(vm, None); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): commit, then blur / focusout (tail block)
     }
     Ok(Value::Undefined)
 }
@@ -981,13 +966,13 @@ pub fn set_checkedness(_vm: &mut Vm, n: usize, v: bool) {
             let root = dom::root_of(n);
             let others: Vec<usize> = with_doc(|d| {
                 d.descendants(NodeId(root))
-                    .filter(|i| i.0 != n && d.element(*i).is_some_and(|e| e.is_html("input") && e.attr("name") == Some(name.as_str())))
+                    .filter(|i| i.0 != n && d.element(*i).is_some_and(|e| e.is_html("input") && e.attr("name") == Some(name.as_str())) && super::controls::form_owner_in(d, i.0) == super::controls::form_owner_in(d, n)) // AETHERINPUTTYPINGFACTS (SR1279): a radio group is the same-name radios with the same form owner (HTML §4.10.5.1.18)
                     .map(|i| i.0)
                     .collect()
             });
             for o in others {
                 if checkable_type(o) == Some("radio") {
-                    page(|p| p.checked.insert(o, false));
+                    page(|p| p.checked.insert(o, false)); crate::css::note_change(page(|p| p.version.wrapping_add(1)), crate::css::Change::Attribute { el: o, name: "checked".into(), old: None, new: None }); // AETHERSELECTCONTROLSTATES (SR1280): the unchecked radio re-cascades too (the version the `touch` below makes)
                 }
             }
         }
@@ -1117,7 +1102,7 @@ fn option_value(o: usize) -> String {
 /// The selected option of a single select (HTML §4.10.7 selectedness: the last selected, else the first
 /// non-disabled option).
 fn selected_option(select: usize) -> Option<usize> {
-    let opts = options_of(select);
+    let opts = options_of(select); if attr_value(select, "multiple").is_some() { return opts.into_iter().find(|&o| option_selected(o)); } // AETHERSELECTCONTROLSTATES (SR1280): a multiple select's value / selectedIndex is its FIRST selected option
     opts.iter().rev().find(|&&o| option_selected(o)).copied().or_else(|| opts.into_iter().find(|&o| attr_value(o, "disabled").is_none()))
 }
 
@@ -1136,7 +1121,7 @@ fn select_value_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         page(|p| p.checked.insert(o, sel));
     }
     super::touch();
-    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); // AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
+    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); note_select_options(el); // AETHERSELECTCONTROLSTATES (SR1280): every option re-cascades (`option:checked`); AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
     Ok(Value::Undefined)
 }
 
@@ -1154,7 +1139,7 @@ fn select_selected_index_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
         page(|p| p.checked.insert(o, k as i32 == i));
     }
     super::touch();
-    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); // AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
+    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); note_select_options(el); // AETHERSELECTCONTROLSTATES (SR1280): every option re-cascades (`option:checked`); AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
     Ok(Value::Undefined)
 }
 
@@ -1221,7 +1206,7 @@ fn option_selected_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     }
     page(|p| p.checked.insert(el, b));
     super::touch();
-    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); // AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
+    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "selected".into(), old: None, new: None }); note_select_options(el); // AETHERSELECTCONTROLSTATES (SR1280): every option re-cascades (`option:checked`); AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
     Ok(Value::Undefined)
 }
 
@@ -1683,8 +1668,8 @@ fn img_complete(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn img_natural(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let which = callee_str(vm, ctx);
-    let src = img_selected_url(el); // AETHERIMGNATURALSRCSET (SR1222): the selected source's image (srcset / sizes / picture), raw size: density correction owed
-    let dims = src.and_then(|u| crate::images::get(&u)).map(|i| (i.width(), i.height()));
+    let (src, d) = (img_selected_url(el), crate::images::img_source_density(&dom::node_ref(el), crate::images::SELECTION_VIEWPORT).map_or(1.0, |(_, d)| d)); // AETHERIMGNATURALSRCSET (SR1222): the selected source's image (srcset / sizes / picture); AETHERIMGDENSITYCORRECTED (SR1229): with its pixel density
+    let dims = src.and_then(|u| crate::images::get(&u)).map(|i| if d.is_finite() && d > 0.0 { ((i.width() as f32 / d).round() as u32, (i.height() as f32 / d).round() as u32) } else { (i.width(), i.height()) }); // AETHERIMGDENSITYCORRECTED (SR1229): HTML density-corrected natural size
     Ok(num(dims.map(|(w, h)| if which == "w" { w } else { h }).unwrap_or(0) as f64))
 }
 
@@ -2053,7 +2038,7 @@ pub fn install(vm: &mut Vm) {
     let svg_graphics = interface(vm, "SVGGraphicsElement", Some(svg), None);
     register_iface("SVGGraphicsElement", svg_graphics);
     let svgsvg = interface(vm, "SVGSVGElement", Some(svg_graphics), None);
-    register_iface("SVGSVGElement", svgsvg);
+    register_iface("SVGSVGElement", svgsvg); super::svg_dom::install(vm); // AETHERSVGDOMGEOMETRY (SR1297): per-tag interfaces and the SVG DOM members
     let mathml = interface(vm, "MathMLElement", Some(element), None);
     register_iface("MathMLElement", mathml);
 
@@ -2247,7 +2232,7 @@ pub fn img_update_data(el: usize) {
         crate::images::get(&abs).is_some()
     } else if crate::images::has(&abs) {
         true
-    } else if abs.starts_with("http://") || abs.starts_with("https://") {
+    } else if abs.starts_with("http://") || abs.starts_with("https://") || abs.starts_with("blob:") { crate::images::unfail(&abs); // AETHERIMGLAZYBROKEN (SR1228): a src / srcset / picture mutation decides a new request: the lazy pass asks again
         if !dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow())) {
             crate::images::request_lazy(&abs);
         }
@@ -2320,8 +2305,209 @@ Object.defineProperty(HTMLImageElement.prototype, 'decode', { writable: true, co
 
 /// AETHERIMGNATURALSRCSET (SR1222): HTML §4.8.4.3: a `loading=lazy` img whose selected http(s) source the lazy pass has
 /// not yet asked (not stored, not in flight) has a current request that is not completely available: the lazy pass's own
-/// ask rule (`AetherEngine::lazy_images_pass`). A lazy img whose fetch FAILED also reads here (no settled-failed record:
-/// owed AETHER-IMG-LAZY-BROKEN, as layout reads it Pending).
+/// ask rule (`AetherEngine::lazy_images_pass`). A lazy img whose fetch settled FAILED does not read here: it is broken,
+/// so complete (AETHERIMGLAZYBROKEN SR1228: `images::failed`, as layout reads it Failed).
 fn img_lazy_unrequested(el: usize, abs: &str) -> bool {
-    (abs.starts_with("http://") || abs.starts_with("https://")) && !crate::images::has(abs) && dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()))
+    (abs.starts_with("http://") || abs.starts_with("https://")) && !crate::images::has(abs) && dom::node_ref(el).as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow())) && !crate::images::failed(abs)
+}
+
+// ---- AETHERIMGENVIRONMENTCHANGE (LEDGER SR1246): HTML §4.8.4.3 "react to environment changes" on a zoom or resize (named tail block) ----
+
+thread_local! {
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): the document (a Weak of its arena: held, its address is never reused) and the
+    /// selection environment its imgs were last re-selected under.
+    static ENV_STAMP: std::cell::RefCell<Option<(std::rc::Weak<std::cell::RefCell<html_core::Document>>, ((f32, f32), f32))>> = const { std::cell::RefCell::new(None) };
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): scans run (the counter tests read).
+    static ENV_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): the engine's viewport or device pixel ratio moved (the Resize arm, after its relayout):
+/// unless the stamp says this document was already re-selected under this environment, ONE scan of its imgs; an img with a
+/// `srcset` or a `<picture>` parent whose WANTED source (`images::img_source_wanted`) is an http(s) url neither stored, in
+/// flight nor settled failed is asked of the one off-thread road with what it shows now recorded (`images::record_env_upgrade`:
+/// it keeps painting until the new one is stored, and [`img_fetch_settled`] then fires its one `load`). A wanted source of
+/// lower density than a stored sibling of its own set is never asked (no downgrade); an art-direction flip keeps showing any
+/// stored candidate of the img (`images::img_stored_fallback`); an img showing nothing takes [`img_update_data`]. A
+/// `loading=lazy` img is asked only when `near` (the lazy pass's test). Answers how many upgrades were asked.
+pub fn img_environment_change(near: &dyn Fn(&crate::dom::NodeRef) -> bool) -> usize {
+    let Some(doc) = super::PAGE.try_with(|p| p.try_borrow().ok().and_then(|p| p.doc.as_ref().map(|d| std::rc::Rc::downgrade(&d.doc)))).ok().flatten() else { return 0 };
+    let env = crate::images::selection_environment();
+    if ENV_STAMP.with(|s| s.borrow().as_ref().is_some_and(|(d, e)| d.ptr_eq(&doc) && *e == env)) {
+        return 0;
+    }
+    ENV_STAMP.with(|s| *s.borrow_mut() = Some((doc, env)));
+    ENV_PASSES.with(|n| n.set(n.get() + 1));
+    let imgs: Vec<usize> = with_doc(|d| (0..d.nodes.len()).filter(|&i| d.element(NodeId(i)).is_some_and(|e| e.is_html("img"))).collect());
+    let base = crate::images::page_base();
+    let mut asked = 0;
+    for el in imgs {
+        let node = dom::node_ref(el);
+        if attr_value(el, "srcset").is_none() && !node.parent().and_then(|p| p.as_element()).is_some_and(|p| p.name.local.as_ref() == "picture") {
+            continue;
+        }
+        let Some(want) = crate::images::img_source_wanted(&node) else { continue };
+        let abs = crate::images::resolve(&base, &want.0);
+        if !(abs.starts_with("http://") || abs.starts_with("https://")) || crate::images::has(&abs) || crate::images::pending(&abs) || crate::images::failed(&abs) {
+            continue;
+        }
+        let shown = match crate::images::img_source_density(&node, crate::images::SELECTION_VIEWPORT) {
+            Some(s) if s.0 != want.0 => {
+                if want.1 <= s.1 {
+                    continue; // the larger decoded candidate stays (a narrower window or a lower zoom never downgrades)
+                }
+                s
+            }
+            _ => match crate::images::img_stored_fallback(&node) {
+                Some(f) => f,
+                None => {
+                    img_update_data(el);
+                    continue;
+                }
+            },
+        };
+        if node.as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow())) && !near(&node) {
+            continue;
+        }
+        crate::images::record_env_upgrade(&abs, shown);
+        crate::images::unfail(&abs);
+        crate::images::request_lazy(&abs);
+        asked += 1;
+    }
+    asked
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): how many environment scans this thread ran.
+pub fn img_environment_passes() -> usize {
+    ENV_PASSES.with(|n| n.get())
+}
+
+// ---- AETHERTEXTCHANGEFOCUSSYNC (LEDGER SR1261): the ONE owner of the focus update steps, with a text control's change commit (named tail block) ----
+
+/// AETHERTEXTCHANGEFOCUSSYNC (SR1261): HTML §6.6.4 "focus update steps" for every road (script `focus()` / `blur()`,
+/// the engine's click / Tab / autofocus `set_focus`): the old element commits its `change` (§4.10.5.5), then hears
+/// blur / focusout naming the new one; the new one hears focus / focusin naming the old one, and a text control
+/// takes its value as the commit baseline. A listener that moves focus again (or removes the target) wins: the
+/// remaining steps of this move are dropped, so no event fires twice. Returns whether `page.focused` moved.
+pub(crate) fn focus_update(vm: &mut Vm, new: Option<usize>) -> bool {
+    let old = page(|p| p.focused);
+    if old == new {
+        return false;
+    }
+    if let Some(o) = old {
+        commit_change(vm, o);
+        if page(|p| p.focused) != Some(o) {
+            return true; // a change listener moved focus: its move stands
+        }
+        page(|p| {
+            p.focused = None;
+            p.change_base = None;
+        });
+        super::events::fire_focus(vm, o, "blur", new);
+        let shifted = page(|p| p.focused).is_some(); // a blur listener moved focus: focusout still fires, naming no target (Blink)
+        super::events::fire_focus(vm, o, "focusout", new.filter(|_| !shifted));
+        if shifted || page(|p| p.focused).is_some() {
+            return true; // the listener's move stands; this one is dropped
+        }
+    }
+    let Some(n) = new.filter(|&n| dom::is_connected(n)) else { return true };
+    let el = dom::node_ref(n);
+    let base = crate::forms::is_text_editable(&el).then(|| crate::forms::control_value(&el));
+    page(|p| {
+        p.focused = Some(n);
+        p.change_base = base.map(|v| (n, v.clone(), v));
+    });
+    super::events::fire_focus(vm, n, "focus", old);
+    if page(|p| p.focused) == Some(n) {
+        super::events::fire_focus(vm, n, "focusin", old);
+    }
+    true
+}
+
+/// AETHERTEXTCHANGEFOCUSSYNC (SR1261): the commit of a focused text control (blur, Enter): one `change` (bubbles, not
+/// cancelable) when the USER's last write is the value and it differs from the value at focus / the last change; a
+/// script `value =` (the value is no longer the user's) and an edit back to the baseline fire none. The baseline moves
+/// to the value either way.
+pub(crate) fn commit_change(vm: &mut Vm, el: usize) {
+    let cur = crate::forms::control_value(&dom::node_ref(el));
+    let fire = page(|p| match p.change_base.as_mut() {
+        Some(b) if b.0 == el => {
+            let fire = cur == b.2 && cur != b.1;
+            b.1 = cur.clone();
+            b.2 = cur.clone();
+            fire
+        }
+        _ => false,
+    });
+    if fire {
+        super::events::fire_simple(vm, super::TargetKey::Node(el), "change", true, false);
+    }
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): innerText applies text-transform (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): HTML's "rendered text" of a text node under element `parent`, its computed
+/// `text-transform` applied (css-text-3 §2.1, as browsers' innerText does): uppercase, lowercase, or capitalize (each
+/// letter after whitespace or at the run's start; the whitespace itself is kept for the innerText collapse).
+fn inner_text_transform(parent: NodeId, s: String) -> String {
+    match super::cssom::computed_value(parent.0, "text-transform").as_str() {
+        "uppercase" => s.to_uppercase(),
+        "lowercase" => s.to_lowercase(),
+        "capitalize" => {
+            let mut out = String::with_capacity(s.len());
+            let mut start = true;
+            for ch in s.chars() {
+                if start && ch.is_alphanumeric() { out.extend(ch.to_uppercase()); } else { out.push(ch); }
+                start = ch.is_whitespace();
+            }
+            out
+        }
+        _ => s,
+    }
+}
+
+// ---- AETHERSELECTCONTROLSTATES (LEDGER SR1280): select picks restyle their options; the native select's arrow keys (named tail block) ----
+
+/// AETHERSELECTCONTROLSTATES (SR1280): records a selectedness change of `sel` and each of its options at the current DOM version
+/// (the caller has `touch`ed), so the scoped restyle re-matches `option:checked` on every option.
+pub(crate) fn note_select_options(sel: usize) {
+    let v = page(|p| p.version);
+    for el in std::iter::once(sel).chain(options_of(sel)) {
+        crate::css::note_change(v, crate::css::Change::Attribute { el, name: "selected".into(), old: None, new: None });
+    }
+}
+
+/// AETHERSELECTCONTROLSTATES (SR1280): a form state change no attribute carries (`indeterminate =`): counts it in the DOM version
+/// and records it, so the restyle sees it (css/mod.rs `restyle_plan`'s `:indeterminate` arm).
+pub(crate) fn note_form_state(el: usize, name: &str) {
+    super::touch();
+    crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el, name: name.into(), old: None, new: None });
+}
+
+/// AETHERSELECTCONTROLSTATES (SR1280): an arrow key on a focused single `<select>` (Chromium's closed menulist on Linux /
+/// Windows): `dir` 1 the next, -1 the previous, `i32::MIN` the first, `i32::MAX` the last ENABLED option (a `disabled`
+/// option or one in a disabled optgroup is skipped). The pick becomes the one selected option and fires `input` then
+/// `change` (both bubble). At an end nothing changes. False (the key is not the select's) for a multiple or disabled select.
+pub(crate) fn select_key_pick(vm: &mut Vm, sel: usize, dir: i32) -> bool {
+    if attr_value(sel, "multiple").is_some() || super::controls::disabled(sel) {
+        return false;
+    }
+    let (opts, cur) = with_doc(|d| (super::controls::list_of_options_in(d, sel), super::controls::selected_options_in(d, sel).first().copied()));
+    let enabled = |o: &&usize| !with_doc(|d| d.element(NodeId(**o)).is_some_and(|e| e.attr("disabled").is_some()) || d.parent_element(NodeId(**o)).and_then(|g| d.element(g)).is_some_and(|g| g.is_html("optgroup") && g.attr("disabled").is_some()));
+    let at = cur.and_then(|c| opts.iter().position(|&o| o == c));
+    let to = match (dir, at) {
+        (i32::MIN, _) | (1, None) => opts.iter().find(enabled),
+        (i32::MAX, _) => opts.iter().rev().find(enabled),
+        (1, Some(i)) => opts[i + 1..].iter().find(enabled),
+        (-1, Some(i)) => opts[..i].iter().rev().find(enabled),
+        _ => None,
+    };
+    let Some(t) = to.copied().filter(|t| Some(*t) != cur) else { return true };
+    for &o in &opts {
+        page(|p| p.checked.insert(o, o == t));
+    }
+    super::touch();
+    note_select_options(sel);
+    super::events::fire_simple(vm, super::TargetKey::Node(sel), "input", true, false);
+    super::events::fire_simple(vm, super::TargetKey::Node(sel), "change", true, false);
+    true
 }

@@ -152,3 +152,6 @@ pub fn install(vm: &mut Vm) {
         vm.heap.get_mut(g).props.insert(PropertyKey::from_str(name), Prop::data(Value::Object(fo), WC));
     }
 }
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the WebDriver queue and permissions follow the engine running script (NEXT stays: the ticket allocator) (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&QUEUE, &mut r.td_queue); super::swap_ref(&PERMISSIONS, &mut r.permissions); }

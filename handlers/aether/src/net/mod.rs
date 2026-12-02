@@ -96,7 +96,7 @@ pub fn set_cookie(url: &str, cookie_str: &str) {
 /// own thread, off the tokio runtime). Pre-wired to the shared jar so those
 /// requests carry — and record — the same cookies as the page load.
 pub fn blocking_client_builder() -> http::blocking::ClientBuilder {
-    http::blocking::ClientBuilder::new().user_agent("UnaOS Aether/0.1.0").cookie_jar(cookie_jar()).cache(http_cache())
+    http::blocking::ClientBuilder::new().user_agent(crate::js::window::USER_AGENT).cookie_jar(cookie_jar()).cache(http_cache())
 }
 
 /// One shared HTTP client: connection pooling (keep-alive connection threads)
@@ -106,7 +106,7 @@ fn client() -> &'static Client {
     static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
     CLIENT.get_or_init(|| {
         Client::builder()
-            .user_agent("UnaOS Aether/0.1.0")
+            .user_agent(crate::js::window::USER_AGENT)
             .cookie_jar(cookie_jar())
             .cache(http_cache())
             .build()
@@ -415,6 +415,8 @@ pub struct Page {
     pub base_url: String,
     pub html: String,
     pub sheets: Vec<String>,
+    /// AETHERPARSERLINKLIVE (SR1241): each CSP-admitted parser `<link rel=stylesheet>` in document order: (fetched url, arrived); `sheets` holds the arrived texts in the same order.
+    pub sheet_urls: Vec<(String, bool)>,
     pub images: Vec<(String, image::RgbaImage)>,
     /// Script sources in DOCUMENT ORDER: inline bodies and fetched external
     /// `src` texts interleaved as they appear (execution order matters).
@@ -717,7 +719,7 @@ pub fn collect_css_image_refs(
 
 /// The text of every `<style>` element in an HTML source (for the font prefetch; the cascade gets the
 /// sheets from the parsed DOM).
-fn inline_style_blocks(html: &str) -> Vec<String> {
+pub(crate) fn inline_style_blocks(html: &str) -> Vec<String> {
     let lower = html.to_ascii_lowercase();
     let mut out = Vec::new();
     let mut i = 0;
@@ -1020,7 +1022,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
         loader.push(Load::Sheet(i, l.url.clone()));
     }
     for css in inline_style_blocks(&html) {
-        for u in crate::fonts::webfont::font_urls(&css, &base) {
+        for u in crate::fonts::webfont::prefetch_font_urls(&css, &base) { // AETHERFONTFACELAZYLOAD (SR1253): range-less or Latin-covering faces only
             if let Some(u) = policy.subresource(&u, "font") {
                 loader.push(Load::Font(u));
             }
@@ -1067,7 +1069,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
                     }
                 }
                 // What the sheet references joins the queue now: its fonts, its images.
-                for u in crate::fonts::webfont::font_urls(&css, &sheet_url) {
+                for u in crate::fonts::webfont::prefetch_font_urls(&css, &sheet_url) { // AETHERFONTFACELAZYLOAD (SR1253): range-less or Latin-covering faces only
                     if let Some(u) = policy.subresource(&u, "font") {
                         loader.push(Load::Font(u));
                     }
@@ -1118,7 +1120,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
         }
     }
     // Sheets in document order (the cascade's order), failures dropped.
-    let sheets: Vec<String> = sheet_texts.into_iter().flatten().collect();
+    let sheet_urls: Vec<(String, bool)> = sheet_links.iter().zip(&sheet_texts).map(|(l, t)| (l.url.clone(), t.is_some())).collect(); let sheets: Vec<String> = sheet_texts.into_iter().flatten().collect();
     let mut scripts = Vec::new();
     let mut script_nodes = Vec::new();
     let mut script_urls = Vec::new();
@@ -1130,7 +1132,7 @@ pub async fn fetch_page(input: &str) -> Result<Page> {
         }
     }
     let favicon = favicon_url(&base, &html);
-    Ok(Page { base_url: base, html, sheets, images, scripts, script_nodes, script_urls, favicon, pdf: None })
+    Ok(Page { base_url: base, html, sheets, sheet_urls, images, scripts, script_nodes, script_urls, favicon, pdf: None })
 }
 
 #[cfg(test)]

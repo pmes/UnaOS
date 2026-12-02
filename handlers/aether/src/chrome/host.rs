@@ -518,6 +518,7 @@ fn fetch_once(url: &str, site: &str, left: Duration) -> Option<(String, Vec<u8>)
 /// part: its live document through the one serializer, at the URL its container's `src` names (resolved against the
 /// parent context's URL as a reference is), else its own URL. Its own resources are not gathered (PAGE-SAVE-FRAMES-DEEP).
 fn frame_parts(engine: &crate::AetherEngine) -> Vec<gneiss_pal::mhtml::Part> {
+    let _pg = crate::js::scope(&engine.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree
     let Some(doc) = engine.document.as_ref() else { return Vec::new() };
     let mut out: Vec<gneiss_pal::mhtml::Part> = Vec::new();
     for c in crate::frames::all() {
@@ -1221,4 +1222,12 @@ pub(crate) fn read_part(url: &str) -> anyhow::Result<Vec<u8>> {
         anyhow::bail!("the file exceeds {} MiB", PART_MAX >> 20);
     }
     Ok(std::fs::read(&path)?)
+}
+
+// ---- AETHERSHEETURLBASE (LEDGER SR1252): PAGESAVECSSURLS's rewrite as the engine's sheet-base pass (named tail block) ----
+
+/// AETHERSHEETURLBASE (SR1252): `css`'s relative URL references made absolute against `base` ([`rewrite_css_urls`] with no saved
+/// files: absolute, `data:` and `#…` refs stay). None: nothing changed.
+pub(crate) fn css_urls_absolute(css: &str, base: &str) -> Option<String> {
+    rewrite_css_urls(css, base, &std::collections::HashMap::new(), "", &mut CssTally::default())
 }

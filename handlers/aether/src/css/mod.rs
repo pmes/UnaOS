@@ -137,10 +137,10 @@ fn ledger_rules(rules: &[css_core::stylesheet::CssRule]) {
                 for sel in &s.selectors.0 {
                     let name = match &sel.pseudo_element {
                         None | Some(PE::Before | PE::After | PE::Marker) => continue,
-                        Some(PE::FirstLine) => "first-line",
+                        Some(PE::FirstLine) => continue, // AETHERTEXTINDENTFIRSTLINE (SR1282): ::first-line is styled (its colour, PseudoStyles slot 5)
                         Some(PE::FirstLetter) => "first-letter",
-                        Some(PE::Placeholder) => "placeholder",
-                        Some(PE::Selection) => "selection",
+                        Some(PE::Placeholder) => continue, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): styled (the pseudo store slot 3, painted by render::placeholder_ink)
+                        Some(PE::Selection) => continue, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): styled (the pseudo store slot 4, painted by render::selection_ink)
                         // AETHERTOP (SR146): `::backdrop` is painted (`top_layer_backdrops`).
                         Some(PE::Backdrop) => continue,
                         Some(PE::FileSelectorButton) => "file-selector-button",
@@ -157,7 +157,7 @@ fn ledger_rules(rules: &[css_core::stylesheet::CssRule]) {
             }
             CssRule::Media(_, inner) | CssRule::Supports(_, inner) | CssRule::LayerBlock(_, inner) => ledger_rules(inner),
             CssRule::LayerStatement(_) => {}
-            CssRule::Import(_) => crate::ledger::record_css("at-rule:@import"),
+            CssRule::Import(_) => {} // AETHERSTYLESHEETIMPORT (SR1244): applied through css_core's resolver (`import_sheets`); a failed fetch ledgers `stylesheet-fetch-failed:`, a cycle / too deep a chain `stylesheet-import-cycle:` / `stylesheet-import-depth:`
             CssRule::FontFace(_) => {}
             CssRule::Keyframes(_) => {} // AETHERSTYLE3 (SR103): run by `anim`
             CssRule::Container(_, inner) => ledger_rules(inner),
@@ -187,11 +187,12 @@ pub fn apply_css(layout_tree: &mut LayoutTree, css: &str) {
 fn cascade_document(
     doc: &html_core::Document,
     rules: &css_core::cascade::RuleSet<'_>,
-    pseudo_rules: &[css_core::cascade::RuleSet<'_>; 3],
+    pseudo_rules: &[css_core::cascade::RuleSet<'_>; 6], // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): + ::placeholder, ::selection; AETHERTEXTINDENTFIRSTLINE (SR1282): + ::first-line
     boxed: &std::collections::HashSet<html_core::NodeId>,
     containers: Option<&ContainerSizes>,
     scope: Option<&Scope<'_>>,
     record: bool,
+    scopes: &[ShadowScope<'_>], // AETHERSHADOWRENDER (SR1262): each shadow tree's rule sets (tail block)
 ) -> (
     std::collections::HashMap<html_core::NodeId, std::rc::Rc<SpecifiedStyle>>,
     std::collections::BTreeMap<String, Vec<css_core::CV>>,
@@ -213,7 +214,7 @@ fn cascade_document(
     let pseudo_kinds = [
         css_core::selectors::PseudoElement::Marker,
         css_core::selectors::PseudoElement::Before,
-        css_core::selectors::PseudoElement::After,
+        css_core::selectors::PseudoElement::After, css_core::selectors::PseudoElement::Placeholder, css_core::selectors::PseudoElement::Selection, css_core::selectors::PseudoElement::FirstLine, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269); AETHERTEXTINDENTFIRSTLINE (SR1282): slot 5
     ];
     let mut root_customs = BTreeMap::new();
     // AETHERSTYLE3C (SR122): each element's resolved declarations (name, value text), kept only when a
@@ -227,7 +228,7 @@ fn cascade_document(
     let mut dirty_sub: std::collections::HashSet<html_core::NodeId> = std::collections::HashSet::new();
     let mut moved_customs: std::collections::HashSet<html_core::NodeId> = std::collections::HashSet::new();
     let mut n_cascaded: u64 = 0;
-    for id in doc.descendants(html_core::Document::ROOT) {
+    for id in style_walk(doc) { // AETHERSHADOWRENDER (SR1262): shadow-including order when the document has shadow trees
         let Some(el) = doc.element(id) else { continue };
         let me_el = crate::dom::El::new(doc, id);
         let filter = doc.parent_element(id).and_then(|p| child_filter.get(&p)).copied().unwrap_or_default();
@@ -309,7 +310,7 @@ fn cascade_document(
             }
             false
         };
-        let applied = css_core::cascade::cascade_contained(rules, &me_el, &inline, None, Some(&filter), Some(&query));
+        let (applied, in_shadow) = scoped_cascade(scopes, doc, id, rules, &me_el, &inline, &filter, &query); // AETHERSHADOWRENDER (SR1262): a shadow element matches its tree's rules only; :host / ::slotted as the inner context
         let mut own_resolved: Option<Vec<(String, String)>> = want_decls
             .then(|| {
                 applied
@@ -321,7 +322,7 @@ fn cascade_document(
             .filter(|v| !v.is_empty());
         child_filter.insert(id, filter.with_element(&me_el));
         // custom properties: inherited from the parent element, overridden by this element's own
-        let parent = doc.parent_element(id).and_then(|p| customs.get(&p)).cloned().unwrap_or_else(|| empty.clone());
+        let parent = style_parent(doc, id).and_then(|p| customs.get(&p)).cloned().unwrap_or_else(|| empty.clone()); // AETHERSHADOWRENDER (SR1262): the flat-tree parent
         let own: Vec<(String, Vec<css_core::CV>)> = applied
             .iter()
             .filter(|a| a.declaration.name.starts_with("--"))
@@ -352,7 +353,7 @@ fn cascade_document(
         // pseudo-element's custom properties inherit from the originating element's.
         let mut ps: PseudoStyles = Default::default();
         for (k, prs) in pseudo_rules.iter().enumerate() {
-            if prs.entries.is_empty() {
+            if prs.entries.is_empty() || in_shadow { // AETHERSHADOWRENDER (SR1262): the document's pseudo-element rules do not reach a shadow tree
                 continue;
             }
             let applied = css_core::cascade::cascade_contained(prs, &me_el, &[], Some(&pseudo_kinds[k]), Some(&filter), Some(&query));
@@ -453,7 +454,7 @@ fn cascade_document(
 
 /// The cascaded styles of an element's ::marker, ::before and ::after (in that order; `None` = no
 /// rule styles it).
-pub(crate) type PseudoStyles = [Option<std::rc::Rc<SpecifiedStyle>>; 3];
+pub(crate) type PseudoStyles = [Option<std::rc::Rc<SpecifiedStyle>>; 6]; // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): [3] ::placeholder, [4] ::selection; AETHERTEXTINDENTFIRSTLINE (SR1282): [5] ::first-line
 
 /// AETHERSTYLE3 (SR103): each query container's names and content-box size, by element, from a first layout.
 pub(crate) struct QueryContainer {
@@ -557,12 +558,12 @@ dialog:modal::backdrop { background-color: rgba(0, 0, 0, 0.1); }\
 thread_local! {
     /// AETHERTOP (SR146): the top layer as the last cascade of the page's document saw it — each element (DOM node)
     /// with its `::backdrop`'s background colour and alpha (None: no backdrop paints — `transparent`, or no rule).
-    static TOP_LAYER_PAINT: std::cell::RefCell<Vec<(html_core::NodeId, Option<((u8, u8, u8), f32)>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TOP_LAYER_PAINT: std::cell::RefCell<Vec<(usize, Vec<(html_core::NodeId, Option<((u8, u8, u8), f32)>)>)>> = const { std::cell::RefCell::new(Vec::new()) }; // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): by document
 }
 
 /// The top layer to paint above the document, in order, each with its `::backdrop` colour (see `TOP_LAYER_PAINT`).
-pub(crate) fn top_layer_paint() -> Vec<(html_core::NodeId, Option<((u8, u8, u8), f32)>)> {
-    TOP_LAYER_PAINT.with(|t| t.borrow().clone())
+pub(crate) fn top_layer_paint(tree: &LayoutTree) -> Vec<(html_core::NodeId, Option<((u8, u8, u8), f32)>)> { // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): the painted tree's document
+    let d = tree.node_map.values().next().and_then(crate::layout::doc_key); TOP_LAYER_PAINT.with(|t| t.borrow().iter().find(|e| Some(e.0) == d).map(|e| e.1.clone()).unwrap_or_default()) // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): that document's list only
 }
 
 /// The `::backdrop` of each top-layer element: its `background-color` (or a `background` that is one colour) from
@@ -653,7 +654,7 @@ pub fn author_declarations(
     vw: f32,
     vh: f32,
 ) -> std::collections::HashMap<html_core::NodeId, Vec<css_core::parser::Declaration>> {
-    let mut all: Vec<String> = sheets.to_vec();
+    let mut all: Vec<String> = sheets_tree_order(doc, root, sheets).into_owned(); // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the same composed list the cascade reads; AETHERSHEETTREEORDER (SR1247): in tree order
     ADOPTED.with(|a| {
         if let Some((d, list)) = a.borrow().as_ref() {
             if d.id() == root {
@@ -664,7 +665,7 @@ pub fn author_declarations(
     let parsed: Vec<css_core::stylesheet::Stylesheet> = all.iter().map(|s| css_core::stylesheet::parse_stylesheet(s)).collect();
     let env = media_environment(vw, vh);
     let supports = |d: &css_core::parser::Declaration| declaration_supported(&d.name, &d.value);
-    let import = |_: &str| -> Option<&css_core::stylesheet::Stylesheet> { None };
+    let (parsed, imports) = import_sheets(Some(doc as *const html_core::Document), &all, parsed); let import = |u: &str| import_find(&imports, u); // AETHERSTYLESHEETIMPORT (SR1244): the leading @imports' sheets, loaded per (document, url), expanded by css_core at their position
     let cond = css_core::cascade::Conditions { env: &env, supports: &supports, import: &import };
     let mut rules = css_core::cascade::RuleSet::new();
     for s in &parsed {
@@ -692,14 +693,14 @@ pub fn apply_stylesheets_scoped(layout_tree: &mut LayoutTree, sheets: &[String],
 }
 
 fn apply_stylesheets_inner(layout_tree: &mut LayoutTree, sheets: &[String], hover: Option<&[html_core::NodeId]>) {
-    let effective = with_adopted(layout_tree, sheets);
+    let linked = with_script_links(layout_tree, sheets); let effective = with_adopted(layout_tree, &linked); // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the document's script-link sheets (tree order) after the caller's, before the adopted
     let sheets: &[String] = &effective;
-    let mut round = apply_stylesheets_with(layout_tree, sheets, None, hover);
+    let mut round = apply_stylesheets_with(layout_tree, sheets, None, hover); let rebuilt = round.containers.is_none() && contents_round(layout_tree, sheets, &mut round, None, true); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): at most one rebuild per apply when the display: contents set moved; with an @container round owed, the set is decided there (against the sizes)
     if let Some(sizes) = round.containers.take() {
         if let Some(root) = layout_tree.node_map.get(&layout_tree.root_node).cloned() {
             let (vw, vh) = layout_tree.viewport;
             *layout_tree = crate::layout::build_tree(&root, vw, vh);
-            round = apply_stylesheets_with(layout_tree, sheets, Some(&sizes), None);
+            round = apply_stylesheets_with(layout_tree, sheets, Some(&sizes), None); contents_round(layout_tree, sheets, &mut round, Some(&sizes), !rebuilt); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a set the @container round moved rebuilds only when the first call did not
         }
     }
     // AETHERSTYLE3 (SR103): transitions start from the style change, animations follow the names, and the
@@ -734,11 +735,11 @@ fn apply_stylesheets_with(
             ledger_rules(&s.rules);
         }
         // css-fonts-4 §4: the document's @font-face faces (AETHERFONT); a changed set bumps the font caches.
-        crate::fonts::webfont::apply_rules(&parsed, &crate::images::page_base());
+        crate::fonts::webfont::apply_rules(&with_imported_faces(tree_doc(layout_tree), sheets, &parsed), &crate::images::page_base()); // AETHERSTYLESHEETIMPORT (SR1244): an imported sheet's @font-face registers too (Borrowed, no walk, without an @import)
     }
     let env = media_environment(vw, vh);
     let supports = |d: &css_core::parser::Declaration| declaration_supported(&d.name, &d.value);
-    let import = |_: &str| -> Option<&css_core::stylesheet::Stylesheet> { None };
+    let (parsed, imports) = import_sheets(tree_doc(layout_tree), sheets, parsed); let import = |u: &str| import_find(&imports, u); // AETHERSTYLESHEETIMPORT (SR1244): the leading @imports' sheets, loaded per (document, url), expanded by css_core at their position
     let cond = css_core::cascade::Conditions { env: &env, supports: &supports, import: &import };
     // AETHERAPIS (SR145): the user-agent rules of the top layer (HTML §15.5.x rendering: a dialog without `open`
     // has no box), at the UA origin so an author rule still wins.
@@ -772,14 +773,14 @@ fn apply_stylesheets_with(
         STYLE_TIMING.with(|t| t.set((t0.elapsed(), std::time::Duration::ZERO)));
         return Round::default();
     };
-    let boxed: std::collections::HashSet<html_core::NodeId> = boxes.keys().copied().collect();
+    let boxed: std::collections::HashSet<html_core::NodeId> = svg_styled(&any, boxes.keys().copied().chain(crate::layout::contents_ids(&any)).collect()); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a contents element has no box but is cascaded; AETHERSVGDOMGEOMETRY (SR1297): an inline svg's unboxed descendants are styled too (css/anim runs their animations)
     // AETHERGEN (SR71): the rules that style ::marker, ::before and ::after, one hashed set each.
-    let pseudo_rules: [css_core::cascade::RuleSet<'_>; 3] = std::array::from_fn(|k| {
+    let pseudo_rules: [css_core::cascade::RuleSet<'_>; 6] = std::array::from_fn(|k| { // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): + ::placeholder, ::selection
         use css_core::selectors::PseudoElement as PE;
         let mut set = css_core::cascade::RuleSet::new();
         for e in &rules.entries {
             let hit = match (&e.selector.pseudo_element, k) {
-                (Some(PE::Marker), 0) | (Some(PE::Before), 1) | (Some(PE::After), 2) => true,
+                (Some(PE::Marker), 0) | (Some(PE::Before), 1) | (Some(PE::After), 2) | (Some(PE::Placeholder), 3) | (Some(PE::Selection), 4) | (Some(PE::FirstLine), 5) => true, // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
                 _ => false,
             };
             if hit {
@@ -828,14 +829,14 @@ fn apply_stylesheets_with(
         _ => None,
     };
     let (styles, root_customs, pseudo_styles, recorded) =
-        any.with_doc(|doc, _| cascade_document(doc, &rules, &pseudo_rules, &boxed, containers, scope.as_ref(), cacheable));
-    drop(scope);
+        any.with_doc(|doc, _| { let sh = shadow_sheets(doc); let sc = shadow_scopes(&sh, &ua, &cond); cascade_document(doc, &rules, &pseudo_rules, &boxed, containers, scope.as_ref(), cacheable, &sc) }); // AETHERSHADOWRENDER (SR1262): shadow sheets parsed once per cascade
+    drop(scope); publish_highlight_pseudos(dk, &pseudo_styles); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
     // AETHERTOP (SR146): the top layer's `::backdrop` colours, read off this cascade's rules when the tree is the
     // page's own document (the top layer is the page's); the painter reads them each frame.
     if hover.is_some() {
         let own = crate::js::page(|p| p.doc.clone()).is_some_and(|d| any.same_document(&d));
         let list = if own { any.with_doc(|doc, _| top_layer_backdrops(doc, &rules)) } else { Vec::new() };
-        TOP_LAYER_PAINT.with(|t| *t.borrow_mut() = list);
+        TOP_LAYER_PAINT.with(|t| { let mut t = t.borrow_mut(); t.retain(|e| Some(e.0) != dk); if let Some(d) = dk { t.push((d, list)); } }); // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): this tree's document only
     }
     if let (Some(els), Some(hover)) = (recorded, hover) {
         STYLE_CACHE.with(|c| {
@@ -895,7 +896,7 @@ fn apply_stylesheets_with(
     // LAYOUTCORE (SR76): the fold onto the boxes, the flex-item auto widths and the static-position fallback
     // are layout_core's `apply_specs` (the same pass AETHER.ELF's cascade ends in).
     let specs: Vec<(taffy::NodeId, std::rc::Rc<SpecifiedStyle>)> = acc.iter().map(|(k, v)| (*k, v.clone())).collect();
-    layout_core::apply_specs(layout_tree, &specs);
+    layout_core::apply_specs(layout_tree, &specs); contents_fold(layout_tree, &any, &boxes, &round_styles); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a contents element's inherited paint reaches its promoted children
     LAST_CASCADE.with(|l| { let mut l = l.borrow_mut(); l.retain(|e| Some(e.0) != dk); if let Some(d) = dk { l.push((d, acc.clone())); } }); // AETHERENGINETHREADSTATEISOLATION (SR1198): by document
     let t1 = std::time::Instant::now();
     // set_style only marks nodes dirty; re-lay out with text measurement.
@@ -1203,10 +1204,11 @@ fn restyle_plan(
                 a.iter().filter(|x| !b.contains(*x)).chain(b.iter().filter(|x| !a.contains(*x))).copied().collect()
             }
             // Custom element definitions change without a recorded DOM change.
-            S::Defined => return None,
+            S::Defined => return None, S::Valid | S::Invalid | S::InRange | S::OutOfRange => return None, // AETHERAUDITJSSMALLFIXES (SR1263): validity flips with a value, a custom error or a descendant control (a form / fieldset) and no recorded change names it: a sheet that USES a validity state cascades whole (this loop walks only the states the sheets use)
             // AETHERTOP (SR146): the top layer changes without a recorded DOM change (a popover shown, a modal
             // dialog opened, the fullscreen element set): its generation says whether anything could have flipped.
             S::PopoverOpen | S::Modal | S::Fullscreen if prev.toplayer_gen != crate::js::toplayer::generation() => return None,
+            S::Indeterminate => changes.iter().filter(|(v, _)| in_span(*v)).filter_map(|(_, c)| match c { Change::Attribute { el, name, .. } if name == "checked" || name == "indeterminate" => Some(NodeId(*el)), _ => None }).collect(), // AETHERSELECTCONTROLSTATES (SR1280): `dom::El::state` answers it from the live flag / radio group: the boxes whose checkedness or flag changed
             // Every other host-driven state is `dom::El::state`'s `html_state` fallback, which answers false for
             // it whatever the document does: nothing can flip it.
             _ => Vec::new(),
@@ -1355,10 +1357,10 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             text_align: 0, text_justify: 0, underline: false, nowrap: false, white_space: 0, list_style: 1, hidden: false, rtl: false, ul_pos: 0, caret: None, ul_offset: None, scheme: None,
         };
         let mut inh: HashMap<html_core::NodeId, Inh> = HashMap::new();
-        for id in doc.descendants(html_core::Document::ROOT) {
+        for id in style_walk(doc) { // AETHERSHADOWRENDER (SR1262): shadow elements report too
             let Some(el) = doc.element(id) else { continue };
             let tag = el.local.as_str();
-            let parent = doc.parent_element(id).and_then(|p| inh.get(&p)).cloned().unwrap_or_else(|| root.clone());
+            let parent = style_parent(doc, id).and_then(|p| inh.get(&p)).cloned().unwrap_or_else(|| root.clone()); // AETHERSHADOWRENDER (SR1262): the flat-tree parent
             let tid = box_of.get(&id).copied();
             let paint = tid.and_then(|t| tree.paint_map.get(&t)).cloned().unwrap_or_default();
             let spec = tid.and_then(|t| last.get(&t)).cloned();
@@ -1393,7 +1395,7 @@ pub fn computed_report(tree: &LayoutTree) -> std::collections::HashMap<html_core
             let st = tid.and_then(|t| tree.taffy.style(t).ok()).cloned();
             let display = match (&st, &spec) {
                 (None, _) => "none",
-                (Some(s), _) if s.display == Display::None => "none",
+                (Some(s), _) if s.display == Display::None => "none", (Some(s), _) if s.display == Display::Grid => if paint.display_kind == Some(2) { "inline-grid" } else { "grid" }, // AETHERLAYOUTGRID (SR1264)
                 _ if paint.flex_container == Some(true) || spec.as_ref().is_some_and(|sp| sp.flex_container == Some(true)) => "flex",
                 _ if crate::layout::is_inline(tag) => "inline",
                 _ => "block",
@@ -1642,7 +1644,7 @@ mod tests {
         assert_eq!(tree.paint_map.get(&first).and_then(|p| p.color), Some((1, 2, 3)));
         let dump = format!("{:?}", crate::ledger::snapshot());
         assert!(!dump.contains("pseudo-element-rule:before"), "{dump}");
-        assert!(dump.contains("pseudo-element-rule:selection"), "{dump}");
+        assert!(!dump.contains("pseudo-element-rule:selection"), "{dump}"); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): ::selection is styled, no longer ledgered
         let css = ".x:-moz-ui-invalid, .y { color: rgb(1, 2, 3); }";
         assert_eq!(color_of(LOWER_HTML, css, "b"), None, "an unknown pseudo-class invalidates the rule");
         let css = ".x:is(:-moz-ui-invalid, .x), .y { color: rgb(1, 2, 3); }";
@@ -1915,7 +1917,7 @@ impl layout_core::css::ProbeSink for SupportsProbe {
 
 /// AETHERCSSSUPPORTSVALUE (SR1048): css-conditional-3 §6.1 `@supports (name: value)` — the name is one this engine
 /// parses ([`property_supported`], SR1039) AND the value parses (`layout_core::css::declaration_parses` under the
-/// engine's own hooks): `(display: grid)` is false, so a page's `not (display: grid)` fallback applies.
+/// engine's own hooks): `(display: ruby)` is false, so a page's `not (display: ruby)` fallback applies (grid answers true, SR1264).
 fn declaration_supported(name: &str, value: &[css_core::CV]) -> bool {
     let name = name.to_ascii_lowercase();
     name.starts_with("--") || property_supported(&name)
@@ -1935,17 +1937,17 @@ mod supports_value_tests {
     fn supports_value_parsed_true() {
         for (n, v) in [
             ("display", "flex"), ("color", "red"), ("width", "10px"), ("color", "inherit"), ("display", "inherit"),
-            ("text-decoration-color", "red"), ("clear", "left"), ("color", "var(--x)"), ("-moz-box-sizing", "border-box"),
+            ("text-decoration-color", "red"), ("clear", "left"), ("color", "var(--x)"), ("-moz-box-sizing", "border-box"), ("display", "grid"), ("display", "inline-grid"), ("DISPLAY", "grid"), // SR1264: grid lays out
         ] {
             assert!(sup(n, v), "@supports ({n}: {v}) answers true");
         }
     }
 
-    /// AETHERCSSSUPPORTSVALUE (SR1048): a value Aether drops answers false (`display: grid`: Chromium true, Aether
-    /// cannot lay it out), as does a bad colour and an unknown name.
+    /// AETHERCSSSUPPORTSVALUE (SR1048): a value Aether drops answers false (`display: ruby`: Aether lays out no ruby;
+    /// `display: grid` answers true since AETHERLAYOUTGRID SR1264), as does a bad colour and an unknown name.
     #[test]
     fn supports_value_dropped_false() {
-        for (n, v) in [("display", "grid"), ("color", "bogus"), ("bogus", "1"), ("DISPLAY", "grid")] {
+        for (n, v) in [("display", "ruby"), ("color", "bogus"), ("bogus", "1"), ("DISPLAY", "ruby")] {
             assert!(!sup(n, v), "@supports ({n}: {v}) answers false");
         }
     }
@@ -1957,15 +1959,15 @@ mod supports_value_tests {
     }
 
     /// AETHERCSSSUPPORTSVALUE (SR1048): the probe never writes the page's ledger; armed: the engine's own
-    /// `apply_declaration` records `display:grid`.
+    /// `apply_declaration` records `display:ruby` (grid lays out since SR1264).
     #[test]
     fn supports_value_probe_leaves_ledger() {
         crate::ledger::reset();
-        assert!(!sup("display", "grid"));
-        assert!(!crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, "display:grid"), "the probe recorded nothing");
+        assert!(!sup("display", "ruby"));
+        assert!(!crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, "display:ruby"), "the probe recorded nothing");
         let mut s = SpecifiedStyle::default();
-        apply_declaration("display", "grid", &mut s);
-        assert!(crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, "display:grid"), "armed: the engine records it");
+        apply_declaration("display", "ruby", &mut s);
+        assert!(crate::ledger::snapshot().contains(crate::ledger::ApiCategory::Css, "display:ruby"), "armed: the engine records it");
         crate::ledger::reset();
     }
 }
@@ -2011,7 +2013,7 @@ fn inset_font_rel(paint: &crate::layout::PaintStyle, side: usize, fs: f32, root_
     if !layout_core::css::is_font_relative(&last.1) {
         return None;
     }
-    let cx = ParseCx { viewport: parse_cx().viewport, font: (fs, root_fs, fs * 0.5, fs * 0.5), container: (None, None) };
+    let cx = ParseCx { viewport: parse_cx().viewport, font: (fs, root_fs, fs * 0.5, fs * 0.5), container: (None, None), ..ParseCx::default() }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the default lh basis
     let s: SpecifiedStyle = layout_core::css::reapply_declarations(std::slice::from_ref(last), &cx);
     [s.inset_top, s.inset_right, s.inset_bottom, s.inset_left][side]
 }
@@ -2049,6 +2051,7 @@ fn forget_dead_cascades(dead: &[usize]) {
     STYLE_CACHE.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
     LAST_CURSORS.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
     LAST_CASCADE.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+    TOP_LAYER_PAINT.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0))); HIGHLIGHT_PSEUDOS.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0))); crate::layout::forget_contents(dead); // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): and the top-layer paint lists; AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the highlight pseudos and contents sets
 }
 
 /// AETHERENGINETHREADSTATEISOLATION (SR1198): the documents each store holds — [CHANGES, STYLE_CACHE, LAST_CURSORS,
@@ -2096,7 +2099,7 @@ pub(crate) fn css_supports(property: &str, value: Option<&str>) -> bool {
 /// `normal`; a zero LENGTH only, so a later `0%` reads its percent). Undeclared (`None` in the cascade) is `normal`.
 fn gap_column(spec: Option<&SpecifiedStyle>, st: Option<&taffy::Style>, paint: &crate::layout::PaintStyle, axis: usize) -> Option<LengthPercentage> {
     let (spec, st) = (spec?, st?);
-    let v = if axis == 0 { st.gap.height } else { st.gap.width };
+    let v = if paint.flex_container == Some(true) { if axis == 0 { st.gap.height } else { st.gap.width } } else if axis == 0 { spec.row_gap.unwrap_or(st.gap.height) } else { spec.column_gap.unwrap_or(st.gap.width) }; // AETHERLAYOUTGAPBREAKFIXES (SR1277): a non-flex / non-grid box keeps its declared gap out of taffy
     let zero_len = matches!(v.expand(), taffy::style::ExpandedLengthPercentage::Length(l) if l == 0.0);
     let normal = if axis == 0 { spec.row_gap.is_none() || spec.row_gap_normal == Some(true) } else { spec.column_gap.is_none() || (zero_len && paint.col_gap == Some(None)) };
     (!normal).then_some(v)
@@ -2146,14 +2149,7 @@ pub(crate) fn box_used(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
     if !layout_core::is_block_level(tree, tid) {
         return false;
     }
-    let mut a = Some(tid);
-    while let Some(n) = a {
-        if tree.taffy.style(n).map_or(true, |s| s.display == Display::None) {
-            return false;
-        }
-        a = tree.taffy.parent(n);
-    }
-    true
+    !in_display_none(tree, tid) // AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): the ancestor walk is its own fn (tail), unchanged
 }
 
 /// AETHERCSSOMPADDINGPERCENTRESOLVED (SR1187): cssom-1 §9: padding-* is a resolved-value-is-used-value property, so
@@ -2205,5 +2201,909 @@ fn inset_used(tree: &LayoutTree, tid: taffy::NodeId, i: usize, ins: &dyn Fn(usiz
             Some([y - l.margin.top - cy, cx + cw - x - l.size.width - l.margin.right, cy + ch - y - l.size.height - l.margin.bottom, x - l.margin.left - cx][i])
         }
         _ => None,
+    }
+}
+
+// ---- AETHERANIMATIONDISPLAYNONESUBTREE (LEDGER SR1230): box_used's display: none ancestor walk as its own fn (named tail block) ----
+
+/// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): `tid` or a taffy ancestor of it is `display: none` (a box without a style
+/// counts as none) — [`box_used`]'s walk, split out unchanged so an inline box can ask it (`anim::sync`'s hidden-subtree
+/// rule); `display: contents` leaves the taffy display at its default and does not hide.
+pub(crate) fn in_display_none(tree: &LayoutTree, tid: taffy::NodeId) -> bool {
+    let mut a = Some(tid);
+    while let Some(n) = a {
+        if tree.taffy.style(n).map_or(true, |s| s.display == Display::None) {
+            return true;
+        }
+        a = tree.taffy.parent(n);
+    }
+    false
+}
+
+// ---- AETHERTOPLAYERCSSOMPERDOCUMENT (LEDGER SR1233): the top-layer paint list keyed by document (named tail block) ----
+
+/// AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): the documents TOP_LAYER_PAINT holds a list for (the sweep test's reader).
+#[cfg(test)]
+pub(crate) fn top_layer_docs() -> usize {
+    TOP_LAYER_PAINT.with(|t| t.borrow().len())
+}
+
+// ---- AETHERSCRIPTINSERTEDSTYLESHEET (LEDGER SR1238): script-inserted <link rel=stylesheet> fetched off-thread, settled in tick, composed in tree order (named tail block) ----
+
+type LinkDoc = std::rc::Weak<std::cell::RefCell<html_core::Document>>;
+
+thread_local! {
+    /// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the in-flight set (request id, document, link, url, preload). The Weak keeps the
+    /// arena's address from naming a later document: a late settle for a document that is gone is dropped.
+    static LINK_PENDING: std::cell::RefCell<Vec<(u64, LinkDoc, usize, String, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The applied script-link sheets (document, link, url, text).
+    static LINKED: std::cell::RefCell<Vec<(LinkDoc, usize, String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The fetched `rel=preload as=style` texts (document, url, text), taken by that url's stylesheet request (no second fetch).
+    static LINK_PRELOADED: std::cell::RefCell<Vec<(LinkDoc, String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): settled fetches (asking engine thread, request id, text; None = refused, failed or
+/// not text/css), pushed by the fetch thread, drained by the asking thread's [`take_script_links_settled`].
+static LINK_DONE: std::sync::Mutex<Vec<(std::thread::ThreadId, u64, Option<String>)>> = std::sync::Mutex::new(Vec::new());
+static LINK_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn same_doc(w: &LinkDoc, a: &crate::dom::Arena) -> bool {
+    std::ptr::eq(w.as_ptr(), std::rc::Rc::as_ptr(a))
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): HTML §4.6.7 `el`'s fetch target now: (absolute href, preload) for a main-document
+/// `<link>` whose rel holds `stylesheet` (not `alternate`, no non-CSS `type`, not `disabled`) or `preload` with `as=style`.
+fn link_target(el: usize) -> Option<(String, bool)> {
+    if !crate::js::dom::in_main_document(el) {
+        return None;
+    }
+    let (rel, href, ty, as_, disabled) = crate::js::dom::with_doc(|d| {
+        let e = d.element(html_core::NodeId(el)).filter(|e| e.is_html("link"))?;
+        Some((e.attr("rel").unwrap_or("").to_ascii_lowercase(), e.attr("href").map(str::to_string), e.attr("type").map(|t| t.trim().to_ascii_lowercase()), e.attr("as").map(|a| a.trim().to_ascii_lowercase()), e.attr("disabled").is_some()))
+    })?;
+    let has = |w: &str| rel.split_ascii_whitespace().any(|t| t == w);
+    let sheet = has("stylesheet") && !has("alternate") && ty.as_deref().is_none_or(|t| t.is_empty() || t == "text/css") && !disabled;
+    let preload = !sheet && has("preload") && as_.as_deref() == Some("style");
+    let href = href.filter(|h| !h.trim().is_empty())?;
+    (sheet || preload).then(|| crate::js::dom::resolve_url(crate::js::dom::node_document(el), &href)).flatten().map(|u| (u, preload))
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): js/dom.rs `insert`'s post-insertion hook: every `<link>` of the inserted subtree.
+pub fn script_link_inserted(n: usize) {
+    let links: Vec<usize> = crate::js::dom::with_doc(|d| std::iter::once(html_core::NodeId(n)).chain(d.descendants(html_core::NodeId(n))).filter(|i| d.element(*i).is_some_and(|e| e.is_html("link"))).map(|i| i.0).collect());
+    for l in links {
+        script_link_update(l);
+    }
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): js/dom.rs `attribute_changed`'s hook: a link's href / rel / as / type / disabled.
+pub fn script_link_mutation(el: usize, local: &str) {
+    if matches!(local, "href" | "rel" | "as" | "type" | "disabled") && crate::js::dom::with_doc(|d| d.element(html_core::NodeId(el)).is_some_and(|e| e.is_html("link"))) {
+        script_link_update(el);
+    }
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): a link that is no longer a sheet drops its rules (a `disabled` one keeps them for
+/// re-enabling; composition skips it); a new target is asked once: a preloaded text settles it without a request, data: /
+/// blob: read locally, http(s) on the shared blocking client (jar + cache) on its own thread with a 30 s timeout.
+fn script_link_update(el: usize) {
+    let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) else { return };
+    let target = link_target(el);
+    if target.as_ref().is_none_or(|t| t.1) && crate::js::dom::attr_value(el, "disabled").is_none() {
+        LINKED.with(|l| l.borrow_mut().retain(|e| !(same_doc(&e.0, &arena) && e.1 == el)));
+    }
+    let Some((url, preload)) = target else { return };
+    if LINKED.with(|l| l.borrow().iter().any(|e| same_doc(&e.0, &arena) && e.1 == el && e.2 == url)) || LINK_PENDING.with(|p| p.borrow().iter().any(|e| same_doc(&e.1, &arena) && e.2 == el && e.3 == url && e.4 == preload)) {
+        return;
+    }
+    let (id, me) = (LINK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed), std::thread::current().id());
+    LINK_PENDING.with(|p| p.borrow_mut().push((id, std::rc::Rc::downgrade(&arena), el, url.clone(), preload)));
+    let done = move |t: Option<String>| LINK_DONE.lock().unwrap().push((me, id, t));
+    let preloaded = if preload { None } else { LINK_PRELOADED.with(|p| { let mut p = p.borrow_mut(); let i = p.iter().position(|e| same_doc(&e.0, &arena) && e.1 == url)?; Some(p.swap_remove(i).2) }) };
+    let Some(u) = crate::security::stylesheet_url(Some(el), &url) else { return done(None) };
+    if preloaded.is_some() {
+        return done(preloaded);
+    }
+    fetch_css_text(u, done)
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): SR1238's one stylesheet fetch, split out of `script_link_update` unchanged so an `@import` asks the same road (data: / blob: locally, http(s) on the shared blocking client, 30 s, 2xx, text/css, 10 MB, UTF-8; anything else answers None).
+fn fetch_css_text(u: String, done: impl FnOnce(Option<String>) + Send + 'static) {
+    if u.starts_with("data:") || u.starts_with("blob:") {
+        return done(crate::js::host::fetch_script_text(&u).ok());
+    }
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return done(None);
+    }
+    std::thread::Builder::new()
+        .name("aether-link-css".into())
+        .spawn(move || {
+            use std::io::Read;
+            let text = (|| -> Option<String> {
+                let client = crate::net::blocking_client_builder().timeout(std::time::Duration::from_secs(30)).build().ok()?;
+                let mut resp = client.get(&u).send().ok()?; note_link_redirect(&u, &resp.url().to_string());
+                let css = resp.headers().get("content-type").is_none_or(|t| t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/css"));
+                if !(200..300).contains(&resp.status().as_u16()) || !css {
+                    return None;
+                }
+                let mut body = Vec::new();
+                resp.read_to_end(&mut body).ok()?;
+                (body.len() <= 10 << 20).then(|| String::from_utf8(body).ok()).flatten()
+            })();
+            if text.is_none() {
+                crate::ledger::record_css(&format!("stylesheet-fetch-failed:{u}"));
+            }
+            done(text)
+        })
+        .ok();
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): the tick drain. A request whose document is gone, or whose link no longer targets
+/// its url (removed, href / rel swapped), is dropped with no event; a sheet (SRI-checked) replaces its link's old one and
+/// fires `load`, a failure drops it and fires `error`; a preload's text waits for its link's `stylesheet`. Answers how many.
+pub fn take_script_links_settled() -> usize {
+    let me = std::thread::current().id();
+    let mine: Vec<(u64, Option<String>)> = {
+        let mut q = LINK_DONE.lock().unwrap();
+        if !q.iter().any(|e| e.0 == me) {
+            return 0;
+        }
+        let (m, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *q).into_iter().partition(|e| e.0 == me);
+        *q = rest;
+        m.into_iter().map(|(_, i, t)| (i, t)).collect()
+    };
+    let page = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone());
+    let mut n = 0;
+    for (id, text) in mine {
+        let Some((_, w, el, url, preload)) = LINK_PENDING.with(|p| { let mut p = p.borrow_mut(); let i = p.iter().position(|e| e.0 == id)?; Some(p.swap_remove(i)) }) else { n += import_settled(id, text); continue };
+        let Some(arena) = page.as_ref().filter(|a| same_doc(&w, a)) else { continue };
+        if link_target(el) != Some((url.clone(), preload)) {
+            continue;
+        }
+        let eligible = crate::security::origin::Origin::of(&crate::js::page_url()).same_origin(&crate::security::origin::Origin::of(&url)) || crate::js::dom::attr_value(el, "crossorigin").is_some();
+        let text = text.filter(|t| crate::js::dom::attr_value(el, "integrity").is_none_or(|i| i.trim().is_empty()) || crate::security::stylesheet_integrity_ok(el, &url, t, eligible));
+        let ok = text.is_some();
+        match text {
+            Some(t) if preload => LINK_PRELOADED.with(|p| p.borrow_mut().push((w, url, t))),
+            Some(t) => { let t = sheet_url_base(t, &url, true); LINKED.with(|l| { let mut l = l.borrow_mut(); l.retain(|e| !(same_doc(&e.0, arena) && e.1 == el)); l.push((w, el, url, t)); }) } // AETHERSHEETURLBASE (SR1252): the sheet text's url()s absolute against the sheet, its images asked
+            None if !preload => LINKED.with(|l| l.borrow_mut().retain(|e| !(same_doc(&e.0, arena) && e.1 == el))),
+            None => {}
+        }
+        link_load_or_hold(el, ok); // AETHERLOADWAITSSTYLESHEETS (SR1250): load / error queued as before, or the load held while the sheet's @imports are in flight
+        n += 1;
+    }
+    LINKED.with(|l| l.borrow_mut().retain(|e| e.0.strong_count() > 0));
+    LINK_PRELOADED.with(|p| p.borrow_mut().retain(|e| e.0.strong_count() > 0));
+    if n > 0 {
+        crate::js::touch();
+    }
+    n
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): `d`'s script-link sheets in the TREE ORDER of their links (a disconnected, disabled
+/// or no-longer-stylesheet link gives nothing; `media` wraps the text in `@media`); empty when no script link settled in `d`.
+fn script_link_sheets(d: &html_core::Document, root: html_core::NodeId) -> Vec<(usize, String)> {
+    let mine: Vec<(usize, String)> = LINKED.with(|l| l.borrow().iter().filter(|e| e.0.upgrade().is_some_and(|a| std::ptr::eq(a.as_ptr() as *const html_core::Document, d))).map(|e| (e.1, e.3.clone())).collect());
+    if mine.is_empty() {
+        return Vec::new();
+    }
+    d.descendants(root)
+        .filter_map(|i| {
+            let (_, text) = mine.iter().find(|m| m.0 == i.0)?;
+            let e = d.element(i).filter(|e| e.attr("disabled").is_none() && e.attr("rel").is_some_and(|r| r.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("stylesheet"))))?;
+            let over = link_om_text(d, i.0, text, e.attr("media")); let text = match &over { Some(None) => return None, Some(Some(t)) => t, None => text }; // AETHERLINKSHEET (SR1254): a link sheet script read and edited (or disabled) paints through the one CSSOM overlay
+            match e.attr("media").map(str::trim).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all")) {
+                Some(m) if m.contains(['{', '}', ';']) => None,
+                Some(m) => Some((i.0, format!("@media {m} {{\n{text}\n}}"))),
+                None => Some((i.0, text.clone())),
+            }
+        })
+        .collect()
+}
+
+/// AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): `sheets` with the tree's document's script-link sheets after them (Borrowed, and
+/// no walk, for every document without one).
+fn with_script_links<'a>(tree: &LayoutTree, sheets: &'a [String]) -> std::borrow::Cow<'a, [String]> {
+    with_page_links(tree.node_map.get(&tree.root_node), sheets) // AETHERPARSERLINKLIVE (SR1241): the body moved into with_page_links (the engine's other sheet readers share it)
+}
+
+// ---- AETHERPARSERLINKLIVE (LEDGER SR1241): parser <link> sheets on the per-link road: shell identity, LINKED seed, load / error, parser preload (named tail block) ----
+
+thread_local! {
+    /// AETHERPARSERLINKLIVE (SR1241): the shell's parser links of the page being loaded (`net::Page::sheet_urls`), taken by that load's seed.
+    static SHELL_LINKS: std::cell::RefCell<Vec<(String, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERPARSERLINKLIVE (SR1241): `AetherEngine::load_page`'s handoff: (fetched url, arrived) per parser stylesheet link.
+pub fn parser_links_from_shell(links: Vec<(String, bool)>) {
+    SHELL_LINKS.with(|s| *s.borrow_mut() = links);
+}
+
+/// AETHERPARSERLINKLIVE (SR1241): after the document's parse, scripts and load: each shell link pairs with the FIRST unpaired
+/// main-document `<link>` (tree order) whose resolved href is its url; an arrived text enters LINKED as a settled script link
+/// would, and the link queues `load` (arrived) or `error` (failed). Pairing is exact or not at all (the arrived count must equal
+/// `external`'s). Every parser `rel=preload as=style` link is asked through [`script_link_update`]. Answers the texts with no
+/// element (they stay positional) and makes them the page's `external_css`.
+pub fn seed_parser_links(external: &[String]) -> Vec<String> {
+    let shell = SHELL_LINKS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) else { return external.to_vec() };
+    let doc = crate::js::dom::main_doc();
+    let links: Vec<usize> = crate::js::dom::with_doc(|d| d.descendants(html_core::NodeId(doc)).filter(|i| d.element(*i).is_some_and(|e| e.is_html("link"))).map(|i| i.0).collect());
+    let href = |l: usize| crate::js::dom::attr_value(l, "href").and_then(|h| crate::js::dom::resolve_url(crate::js::dom::node_document(l), &h));
+    let mut leftover = Vec::new();
+    if shell.is_empty() || shell.iter().filter(|s| s.1).count() != external.len() {
+        leftover = external.to_vec();
+    } else {
+        let (mut used, mut texts, mut queued) = (vec![false; links.len()], external.iter(), false);
+        for (url, ok) in shell {
+            let text = if ok { texts.next().cloned() } else { None };
+            let Some(i) = (0..links.len()).find(|&i| !used[i] && href(links[i]).as_deref() == Some(url.as_str())) else {
+                leftover.extend(text);
+                continue;
+            };
+            used[i] = true;
+            let el = links[i];
+            if let Some(t) = text {
+                let u = link_target(el).map_or(url, |t| t.0);
+                let t = sheet_url_base(t, &u, false); LINKED.with(|l| l.borrow_mut().push((std::rc::Rc::downgrade(&arena), el, u, t))); // AETHERSHEETURLBASE (SR1252): absolute against the sheet; the shell already fetched its images
+            }
+            link_load_or_hold(el, ok); // AETHERLOADWAITSSTYLESHEETS (SR1250): load / error queued as before, or the load held while the sheet's @imports are in flight
+            queued = true;
+        }
+        if queued {
+            crate::js::touch();
+        }
+    }
+    for l in links {
+        if link_target(l).is_some_and(|t| t.1) {
+            script_link_update(l);
+        }
+    }
+    crate::js::page(|p| p.external_css = leftover.clone());
+    leftover
+}
+
+/// AETHERPARSERLINKLIVE (SR1241): `sheets` with `root`'s document's link sheets after them in tree order (Borrowed, and no
+/// walk, for a document without one): the composition (`with_script_links`) and the engine's other sheet readers (the
+/// `:hover` gate, the webfont restore, the kept-tree `@container` check, the `:focus-visible` table) read the same list.
+pub fn with_page_links<'a>(root: Option<&crate::dom::NodeRef>, sheets: &'a [String]) -> std::borrow::Cow<'a, [String]> {
+    let extra = match root {
+        Some(root) if !LINKED.with(|l| l.borrow().is_empty()) => return root.arena().try_borrow().map(|d| sheets_tree_order(&d, root.id(), sheets)).unwrap_or(std::borrow::Cow::Borrowed(sheets)), // AETHERSHEETTREEORDER (SR1247): merged in tree order
+        _ => Vec::new(),
+    };
+    if extra.is_empty() {
+        return std::borrow::Cow::Borrowed(sheets);
+    }
+    let mut v = sheets.to_vec();
+    v.extend(extra);
+    std::borrow::Cow::Owned(v)
+}
+
+// ---- AETHERSTYLESHEETIMPORT (LEDGER SR1244): @import fetched through SR1238's one stylesheet fetch, cached per (document, url), resolved by css_core's cascade (named tail block) ----
+
+type Imported = Vec<(String, css_core::stylesheet::Stylesheet)>;
+
+thread_local! {
+    /// AETHERSTYLESHEETIMPORT (SR1244): the imported-text cache per (document, absolute url) with its request id: None while in
+    /// flight, Some(None) failed, Some(Some(text)) arrived. One request per url per document; a failure is not asked again.
+    static IMPORTED: std::cell::RefCell<Vec<(u64, LinkDoc, String, Option<Option<String>>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): the cascade's tree's document.
+fn tree_doc(tree: &LayoutTree) -> Option<*const html_core::Document> {
+    tree.node_map.get(&tree.root_node).map(|r| r.arena().as_ptr() as *const html_core::Document)
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): a sheet whose leading rules (only @layer statements may precede) hold an @import.
+fn has_import(s: &css_core::stylesheet::Stylesheet) -> bool {
+    use css_core::stylesheet::CssRule;
+    s.rules.iter().take_while(|r| matches!(r, CssRule::Import(_) | CssRule::LayerStatement(_))).any(|r| matches!(r, CssRule::Import(_)))
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): css_core's `Conditions.import`: the loaded sheet of an absolute url.
+fn import_find<'a>(m: &'a [(String, css_core::stylesheet::Stylesheet)], u: &str) -> Option<&'a css_core::stylesheet::Stylesheet> {
+    m.iter().find(|e| e.0 == u).map(|e| &e.1)
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): `parsed` (the sheets of `d`, `sheets`' texts) with every leading @import's url absolute — against
+/// the LINKED link whose text the sheet is, else the document's base — and the loaded imported sheets (each parsed with its own
+/// imports absolute against ITS url). Imports load for the page's own document only; with no @import nothing is walked.
+fn import_sheets(d: Option<*const html_core::Document>, sheets: &[String], mut parsed: Vec<css_core::stylesheet::Stylesheet>) -> (Vec<css_core::stylesheet::Stylesheet>, Imported) {
+    let mut map = Imported::new();
+    if !parsed.iter().any(has_import) {
+        return (parsed, map);
+    }
+    let page = crate::js::page(|p| p.doc.clone()).map(|n| n.arena().clone());
+    let Some(arena) = page.filter(|a| d == Some(a.as_ptr() as *const html_core::Document)) else { return (parsed, map) };
+    for (s, text) in parsed.iter_mut().zip(sheets) {
+        if has_import(s) {
+            let base = LINKED.with(|l| l.borrow().iter().find(|e| same_doc(&e.0, &arena) && e.3 == *text).map(|e| e.2.clone()));
+            let mut chain: Vec<String> = base.iter().cloned().collect();
+            import_walk(&arena, base.as_deref(), s, &mut chain, &mut map);
+        }
+    }
+    (parsed, map)
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): `s`'s imports made absolute against `base` and loaded depth first; an import of a url already on
+/// `chain` (a cycle, a self-import) or past 8 sheets deep is removed and ledgered, so what css_core expands is acyclic.
+fn import_walk(arena: &crate::dom::Arena, base: Option<&str>, s: &mut css_core::stylesheet::Stylesheet, chain: &mut Vec<String>, map: &mut Imported) {
+    s.rules.retain_mut(|r| {
+        let css_core::stylesheet::CssRule::Import(imp) = r else { return true };
+        let abs = match base {
+            Some(b) => html_core::url::Url::parse(b).ok().and_then(|b| b.join(imp.url.trim()).ok()).map(|u| u.to_string()),
+            None => crate::js::dom::resolve_url(crate::js::dom::main_doc(), &imp.url),
+        };
+        let Some(u) = abs else { return false };
+        if chain.contains(&u) || chain.len() >= 8 {
+            crate::ledger::record_css(&format!("stylesheet-import-{}:{u}", if chain.contains(&u) { "cycle" } else { "depth" }));
+            return false;
+        }
+        imp.url = u.clone();
+        if map.iter().all(|e| e.0 != u) {
+            if let Some(text) = import_text(arena, &u) {
+                let mut sub = css_core::stylesheet::parse_stylesheet(&text);
+                chain.push(u.clone());
+                import_walk(arena, Some(&u), &mut sub, chain, map);
+                chain.pop();
+                map.push((u, sub));
+            }
+        }
+        true
+    });
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): `u`'s text when it arrived for this document; a url not asked yet is asked once through SR1238's
+/// fetch (`security::stylesheet_url`, then [`fetch_css_text`]), its answer settling in SR1238's tick drain ([`import_settled`]).
+fn import_text(arena: &crate::dom::Arena, u: &str) -> Option<String> {
+    if let Some(t) = IMPORTED.with(|m| m.borrow().iter().find(|e| same_doc(&e.1, arena) && e.2 == u).map(|e| e.3.clone())) {
+        return t.flatten();
+    }
+    let (id, me) = (LINK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed), std::thread::current().id());
+    IMPORTED.with(|m| m.borrow_mut().push((id, std::rc::Rc::downgrade(arena), u.to_string(), None)));
+    let done = move |t: Option<String>| LINK_DONE.lock().unwrap().push((me, id, t));
+    match crate::security::stylesheet_url(None, u) {
+        Some(v) => fetch_css_text(v, done),
+        None => done(None),
+    }
+    None
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): SR1238's drain hands an id it did not ask: an import's answer. Entries of documents that are gone
+/// are pruned FIRST, so an import still in flight when its document went away finds nothing and is dropped. An arrival forgets the
+/// page's restyle (the sheet texts did not change, so the StyleCache would reuse the cascade) and counts 1 (the tick relayouts).
+fn import_settled(id: u64, text: Option<String>) -> usize {
+    let arrived = IMPORTED.with(|m| {
+        let mut m = m.borrow_mut();
+        m.retain(|e| e.1.strong_count() > 0);
+        let e = m.iter_mut().find(|e| e.0 == id && e.3.is_none())?;
+        let ok = text.is_some();
+        e.3 = Some(text.map(|t| sheet_url_base(t, &e.2, true))); // AETHERSHEETURLBASE (SR1252): an imported sheet's url()s absolute against ITS url, its images asked
+        Some(ok)
+    });
+    link_imports_release(); // AETHERLOADWAITSSTYLESHEETS (SR1250): an import's answer (arrived or failed) may release a link held for its imports
+    if arrived != Some(true) {
+        return 0;
+    }
+    forget_restyle();
+    1
+}
+
+/// AETHERSTYLESHEETIMPORT (SR1244): the sheets `webfont::apply_rules` reads: `parsed` (Borrowed, no walk, without an @import), else
+/// the loaded imported sheets ahead of them (an import applies at its position, before its sheet's own rules).
+fn with_imported_faces<'a>(d: Option<*const html_core::Document>, sheets: &[String], parsed: &'a [css_core::stylesheet::Stylesheet]) -> std::borrow::Cow<'a, [css_core::stylesheet::Stylesheet]> {
+    if !parsed.iter().any(has_import) {
+        return std::borrow::Cow::Borrowed(parsed);
+    }
+    let (own, imported) = import_sheets(d, sheets, parsed.to_vec());
+    std::borrow::Cow::Owned(imported.into_iter().map(|e| e.1).chain(own).collect())
+}
+
+// ---- AETHERSHEETTREEORDER (LEDGER SR1247): one author-sheet list in document tree order (named tail block) ----
+
+thread_local! {
+    /// AETHERSHEETTREEORDER (SR1247): per document, the elements (and text lengths) of the style-element sheets js/cssom.rs's
+    /// collector produced at its last collection, in its order: the ordering key [`sheets_tree_order`] merges link sheets by.
+    static STYLE_ORDER: std::cell::RefCell<Vec<(LinkDoc, Vec<(usize, usize)>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// AETHERSHEETTREEORDER (SR1247): merges that found no matching record and appended the link sheets (tests).
+    #[cfg(test)]
+    static TREE_ORDER_FALLBACKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERSHEETTREEORDER (SR1247): the fallbacks [`sheets_tree_order`] took on this thread (tests).
+#[cfg(test)]
+pub(crate) fn tree_order_fallbacks() -> u64 {
+    TREE_ORDER_FALLBACKS.with(|c| c.get())
+}
+
+/// AETHERSHEETTREEORDER (SR1247): js/cssom.rs `style_element_sheets`' exit: records `keyed`'s elements for `root`'s document and
+/// answers the texts.
+pub(crate) fn note_style_order(root: &crate::dom::NodeRef, keyed: Vec<(usize, String)>) -> Vec<String> {
+    let w = std::rc::Rc::downgrade(root.arena());
+    let order: Vec<(usize, usize)> = keyed.iter().map(|(e, t)| (*e, t.len())).collect();
+    STYLE_ORDER.with(|s| {
+        let mut s = s.borrow_mut();
+        s.retain(|e| e.0.strong_count() > 0 && !e.0.ptr_eq(&w));
+        s.push((w, order));
+    });
+    keyed.into_iter().map(|e| e.1).collect()
+}
+
+/// AETHERSHEETTREEORDER (SR1247): CSSOM "document CSS style sheets": `sheets` (the collector's style-element sheets, then the
+/// positional sheets with no element) and `d`'s link sheets merged in the TREE ORDER of their elements (one stable merge by
+/// `js::dom::precedes`); the positional sheets stay right after the last style-element sheet. Borrowed with no link sheet; with no
+/// record of `d`'s collection matching `sheets` (count and lengths), the link sheets go after `sheets`, as before.
+fn sheets_tree_order<'a>(d: &html_core::Document, root: html_core::NodeId, sheets: &'a [String]) -> std::borrow::Cow<'a, [String]> {
+    let links = script_link_sheets(d, root);
+    if links.is_empty() {
+        return std::borrow::Cow::Borrowed(sheets);
+    }
+    let record = STYLE_ORDER
+        .with(|s| s.borrow().iter().find(|e| e.0.upgrade().is_some_and(|a| std::ptr::eq(a.as_ptr() as *const html_core::Document, d))).map(|e| e.1.clone()))
+        .filter(|r| r.len() <= sheets.len() && r.iter().zip(sheets).all(|((_, n), t)| *n == t.len()));
+    #[cfg(test)]
+    {
+        if record.is_none() {
+            TREE_ORDER_FALLBACKS.with(|c| c.set(c.get() + 1));
+        }
+    }
+    let styles: Vec<usize> = record.map(|r| r.into_iter().map(|e| e.0).collect()).unwrap_or_default();
+    let mut out = Vec::with_capacity(sheets.len() + links.len());
+    let mut li = links.into_iter().peekable();
+    for (i, &el) in styles.iter().enumerate() {
+        while let Some(l) = li.next_if(|l| crate::js::dom::precedes(d, l.0, el)) {
+            out.push(l.1);
+        }
+        out.push(sheets[i].clone());
+    }
+    out.extend(sheets[styles.len()..].iter().cloned());
+    out.extend(li.map(|l| l.1));
+    std::borrow::Cow::Owned(out)
+}
+
+// ---- AETHERLOADWAITSSTYLESHEETS (LEDGER SR1250): the window load's stylesheet arm and a link's load held for its @imports (named tail block) ----
+
+thread_local! {
+    /// AETHERLOADWAITSSTYLESHEETS (SR1250): the links whose sheet arrived but whose @imports are in flight (document, link, url):
+    /// their `load` waits for [`link_imports_release`] (HTML §4.2.4: a sheet is loaded when it and its imports are).
+    static LINK_HELD: std::cell::RefCell<Vec<(LinkDoc, usize, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERLOADWAITSSTYLESHEETS (SR1250): `el` is still a stylesheet link of `url` (connected, not disabled: [`link_target`]) whose
+/// `media` matches the page now (absent, empty or `all` always does): only such a link delays the window's load.
+fn link_blocks(el: usize, url: &str) -> bool {
+    link_target(el).is_some_and(|t| t.0 == url && !t.1) && crate::js::dom::attr_value(el, "media").map(|m| m.trim().to_string()).is_none_or(|m| m.is_empty() || m.eq_ignore_ascii_case("all") || crate::js::window::media_matches(&m))
+}
+
+/// AETHERLOADWAITSSTYLESHEETS (SR1250): js/loader.rs `load_blocked`'s stylesheet fact over the existing lists of the page's document:
+/// the shell's parser links not yet seeded (their load / error is queued by the seed, so the window's load follows them), a
+/// blocking link's request in flight (LINK_PENDING, not a preload), a blocking link held for its imports, or an import in flight.
+pub fn stylesheets_block_load() -> bool {
+    if SHELL_LINKS.with(|s| !s.borrow().is_empty()) {
+        return true;
+    }
+    let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) else { return false };
+    LINK_PENDING.with(|p| p.borrow().iter().filter(|e| same_doc(&e.1, &arena) && !e.4).map(|e| (e.2, e.3.clone())).collect::<Vec<_>>()).into_iter().any(|(el, u)| link_blocks(el, &u))
+        || LINK_HELD.with(|h| h.borrow().iter().filter(|e| same_doc(&e.0, &arena)).map(|e| (e.1, e.2.clone())).collect::<Vec<_>>()).into_iter().any(|(el, u)| link_blocks(el, &u))
+        || IMPORTED.with(|m| m.borrow().iter().any(|e| same_doc(&e.1, &arena) && e.3.is_none()))
+}
+
+/// AETHERLOADWAITSSTYLESHEETS (SR1250): SR1238's settle and SR1241's seed queue `el`'s load / error here: an arrived blocking sheet
+/// with imports in flight is held in LINK_HELD instead; a failed sheet fires `error` at once (a failed import never fails a link).
+fn link_load_or_hold(el: usize, ok: bool) {
+    let arena = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone());
+    if let (true, Some(arena), Some((url, false))) = (ok, arena.as_ref(), link_target(el)) {
+        if link_blocks(el, &url) && link_imports_pending(arena, el) {
+            LINK_HELD.with(|h| h.borrow_mut().push((std::rc::Rc::downgrade(arena), el, url)));
+            return;
+        }
+    }
+    crate::js::page(|p| p.tasks.push_back(crate::js::Task::Event(crate::js::TargetKey::Node(el), (if ok { "load" } else { "error" }).into(), false)));
+}
+
+/// AETHERLOADWAITSSTYLESHEETS (SR1250): whether an import of `el`'s applied sheet, or of a sheet it loaded, is in flight: SR1244's
+/// `import_walk` over the link's text against its url asks every import not asked yet (a nested one once its parent arrived).
+fn link_imports_pending(arena: &crate::dom::Arena, el: usize) -> bool {
+    let Some((url, text)) = LINKED.with(|l| l.borrow().iter().find(|e| same_doc(&e.0, arena) && e.1 == el).map(|e| (e.2.clone(), e.3.clone()))) else { return false };
+    let mut s = css_core::stylesheet::parse_stylesheet(&text);
+    if !has_import(&s) {
+        return false;
+    }
+    let mut map = Imported::new();
+    import_walk(arena, Some(&url), &mut s, &mut vec![url.clone()], &mut map);
+    let flying = |u: &str| IMPORTED.with(|m| m.borrow().iter().any(|e| same_doc(&e.1, arena) && e.2 == u && e.3.is_none()));
+    let pending = |s: &css_core::stylesheet::Stylesheet| s.rules.iter().any(|r| matches!(r, css_core::stylesheet::CssRule::Import(i) if flying(&i.url)));
+    pending(&s) || map.iter().any(|e| pending(&e.1))
+}
+
+/// AETHERLOADWAITSSTYLESHEETS (SR1250): from `import_settled`: each held link of the page's document whose imports have all settled
+/// queues its `load`; one that is no longer a stylesheet link of its url (removed, re-hrefed, disabled) is dropped with no event,
+/// as SR1238's settle drops it; entries of a document that is gone are dropped, of another live document kept.
+fn link_imports_release() {
+    let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) else { return };
+    let held = LINK_HELD.with(|h| std::mem::take(&mut *h.borrow_mut()));
+    let (mut keep, mut fired) = (Vec::new(), false);
+    for (w, el, url) in held {
+        if w.strong_count() == 0 || (same_doc(&w, &arena) && link_target(el) != Some((url.clone(), false))) {
+            continue;
+        }
+        if !same_doc(&w, &arena) || link_imports_pending(&arena, el) {
+            keep.push((w, el, url));
+            continue;
+        }
+        crate::js::page(|p| p.tasks.push_back(crate::js::Task::Event(crate::js::TargetKey::Node(el), "load".into(), false)));
+        fired = true;
+    }
+    LINK_HELD.with(|h| h.borrow_mut().extend(keep));
+    if fired {
+        crate::js::touch();
+    }
+}
+
+// ---- AETHERSHEETURLBASE (LEDGER SR1252): a link / imported sheet's url()s made absolute against THAT sheet's url once, at store time (named tail block) ----
+
+/// AETHERSHEETURLBASE (SR1252): css-values §4.3: `text` (a link or imported sheet fetched from `url`) with every relative url
+/// reference absolute against `url` (chrome/host.rs PAGESAVECSSURLS's one tokenizer walk; absolute, `data:` and `#…` refs, other
+/// strings and comments untouched), so every reader (cascade, painter, webfont, getComputedStyle) sees the sheet's base. With
+/// `fetch` (a sheet the shell never saw), each image ref the shell's own scanner would fetch is asked on the lazy image road.
+pub(crate) fn sheet_url_base(text: String, url: &str, fetch: bool) -> String {
+    let t = crate::chrome::host::css_urls_absolute(&text, url).unwrap_or(text);
+    if fetch {
+        let mut refs = Vec::new();
+        crate::net::collect_css_image_refs(url, &crate::images::page_base(), &t, &mut refs);
+        for (u, _) in refs {
+            if !crate::images::has(&u) && !crate::images::failed(&u) {
+                crate::images::request_lazy(&u);
+            }
+        }
+    }
+    t
+}
+
+// ---- AETHERLINKSHEET (LEDGER SR1254): a link's applied sheet for script (`link.sheet`), its origin-clean flag, its CSSOM overlay (named tail block) ----
+
+/// AETHERLINKSHEET (SR1254): the stylesheet request urls whose response ended on ANOTHER origin (a redirect), pushed by the
+/// fetch thread ([`fetch_css_text`]); deduplicated, at most [`LINK_CROSS_REDIRECTS_MAX`] (the oldest leaves first). Only a
+/// cross-origin redirect writes it.
+static LINK_CROSS_REDIRECTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+const LINK_CROSS_REDIRECTS_MAX: usize = 64;
+
+thread_local! {
+    /// AETHERLINKSHEET (SR1254): the links whose sheet script read (document, link): the only links the composition overlays.
+    static LINK_READ: std::cell::RefCell<Vec<(LinkDoc, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// AETHERLINKSHEET (SR1254): the fetch thread's note of request `u`'s final url `fin`.
+fn note_link_redirect(u: &str, fin: &str) {
+    use crate::security::origin::Origin;
+    if u == fin || Origin::of(u).same_origin(&Origin::of(fin)) {
+        return;
+    }
+    let mut l = LINK_CROSS_REDIRECTS.lock().unwrap();
+    l.retain(|e| e != u);
+    if l.len() >= LINK_CROSS_REDIRECTS_MAX {
+        l.remove(0);
+    }
+    l.push(u.to_string());
+}
+
+/// AETHERLINKSHEET (SR1254): the page's applied LINKED entry for stylesheet link `el`: (url, text).
+fn link_applied(el: usize) -> Option<(String, String)> {
+    let arena = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone())?;
+    LINKED.with(|l| l.borrow().iter().find(|e| same_doc(&e.0, &arena) && e.1 == el).map(|e| (e.2.clone(), e.3.clone())))
+}
+
+/// AETHERLINKSHEET (SR1254): stylesheets.rs `__css_link`: (absolute href, applied text, origin-clean) for connected link `el` of
+/// the page whose rel holds `stylesheet` and whose sheet is applied, else None. CSSOM §6.1 origin-clean: data: / blob: are; else
+/// the page's origin equals the request's (an http link on an https page was upgraded: its https form) and the response did not
+/// end on another origin. A `crossorigin` attribute does not make it clean (no CORS check on the link road). Records the read.
+pub(crate) fn link_sheet_info(el: usize) -> Option<(String, String, bool)> {
+    use crate::security::origin::Origin;
+    let rel = crate::js::dom::attr_value(el, "rel")?;
+    if !crate::js::dom::in_main_document(el) || !rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("stylesheet")) {
+        return None;
+    }
+    let (url, text) = link_applied(el)?;
+    let page = crate::js::page_url();
+    let req = match url.strip_prefix("http://") {
+        Some(rest) if page.starts_with("https://") => format!("https://{rest}"),
+        _ => url.clone(),
+    };
+    let clean = url.starts_with("data:") || url.starts_with("blob:") || (Origin::of(&page).same_origin(&Origin::of(&req)) && !LINK_CROSS_REDIRECTS.lock().unwrap().iter().any(|e| *e == req || *e == url));
+    if let Some(arena) = crate::js::page(|p| p.doc.clone()).map(|d| d.arena().clone()) {
+        LINK_READ.with(|r| {
+            let mut r = r.borrow_mut();
+            r.retain(|e| e.0.strong_count() > 0);
+            if !r.iter().any(|e| same_doc(&e.0, &arena) && e.1 == el) {
+                r.push((std::rc::Rc::downgrade(&arena), el));
+            }
+        });
+    }
+    Some((url, text, clean))
+}
+
+/// AETHERLINKSHEET (SR1254): js/cssom.rs `style_om_publish`'s source for a link owner: its applied text and its `media` trimmed
+/// (None when empty or `all`), as `style_source` reads a style element; None for any element with no applied link sheet.
+pub(crate) fn link_source(el: usize) -> Option<(String, Option<String>)> {
+    let (_, text) = link_applied(el)?;
+    let media = crate::js::dom::attr_value(el, "media").map(|m| m.trim().to_string()).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all"));
+    Some((text, media))
+}
+
+/// AETHERLINKSHEET (SR1254): [`script_link_sheets`]' overlay of link `el` of `d`: None (script never read its sheet: no work),
+/// Some(None) (disabled or every rule deleted: paints nothing), Some(Some(rules)) (the overlaid text, or the applied one).
+fn link_om_text(d: &html_core::Document, el: usize, text: &str, media: Option<&str>) -> Option<Option<String>> {
+    let arena = LINK_READ.with(|r| r.borrow().iter().filter(|e| e.1 == el).find_map(|e| e.0.upgrade().filter(|a| std::ptr::eq(a.as_ptr() as *const html_core::Document, d))))?;
+    let media = media.map(|m| m.trim().to_string()).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("all"));
+    let node = crate::dom::NodeRef { doc: arena, id: html_core::NodeId(el) };
+    let mut om = crate::js::cssom::style_om_overlay(&node);
+    Some(om((el, text.to_string(), media)).map(|r| r.1))
+}
+
+// ---- AETHERSHADOWRENDER (LEDGER SR1262): shadow-tree style scoping (named tail block) ----
+
+/// AETHERSHADOWRENDER (SR1262): the elements a cascade visits: the light tree when the document has no shadow root (one
+/// `shadow::any` lookup), else shadow-including tree order (each host, then its shadow tree, then its light children — a
+/// flat-tree parent is decided before its children; the shadow root fragments are skipped as non-elements).
+fn style_walk(doc: &html_core::Document) -> Box<dyn Iterator<Item = html_core::NodeId> + '_> {
+    if crate::dom::shadow::any(doc) {
+        Box::new(crate::dom::shadow::shadow_including_descendants(doc, html_core::Document::ROOT, false).into_iter())
+    } else {
+        Box::new(doc.descendants(html_core::Document::ROOT))
+    }
+}
+
+/// AETHERSHADOWRENDER (SR1262): the element `id` inherits from (CSS Scoping §2.2, the flat tree): its assigned slot, else its
+/// parent element, else the host when its parent is a shadow root. The parent element when the document has no shadow root.
+fn style_parent(doc: &html_core::Document, id: html_core::NodeId) -> Option<html_core::NodeId> {
+    use crate::dom::shadow;
+    if !shadow::any(doc) {
+        return doc.parent_element(id);
+    }
+    if let Some(slot) = shadow::find_slot(doc, id, false) {
+        return Some(slot);
+    }
+    doc.parent_element(id).or_else(|| doc.parent(id).and_then(|p| shadow::host_of(doc, p)))
+}
+
+/// AETHERSHADOWRENDER (SR1262): one shadow tree's rules: the UA sheet and the tree's `<style>` sheets (`all`), the entries
+/// whose subject is the host (`:host` / `:host(<compound>)`, rewritten to `Selectors::HOST_MARK`), and its `::slotted` entries.
+struct ShadowScope<'a> {
+    host: html_core::NodeId,
+    all: css_core::cascade::RuleSet<'a>,
+    host_rules: css_core::cascade::RuleSet<'a>,
+    slotted: Vec<css_core::cascade::RuleEntry<'a>>,
+}
+
+/// AETHERSHADOWRENDER (SR1262): each connected shadow host with its shadow root's `<style>` sheets (js/cssom.rs
+/// `shadow_style_sheets`), `:host` rewritten, parsed ONCE per cascade (not per element). Empty without shadow roots.
+fn shadow_sheets(doc: &html_core::Document) -> Vec<(html_core::NodeId, Vec<css_core::stylesheet::Stylesheet>)> {
+    use crate::dom::shadow;
+    if !shadow::any(doc) {
+        return Vec::new();
+    }
+    let parse = |t: &String| css_core::stylesheet::parse_stylesheet(&crate::dom::Selectors::host_rewritten(t).unwrap_or_else(|| t.clone()));
+    shadow::shadow_including_descendants(doc, html_core::Document::ROOT, false)
+        .into_iter()
+        .filter_map(|h| shadow::shadow_root_of(doc, h).map(|sr| (h, crate::js::cssom::shadow_style_sheets(doc, sr.root).iter().map(parse).collect())))
+        .collect()
+}
+
+/// AETHERSHADOWRENDER (SR1262): the rule sets of each shadow tree of [`shadow_sheets`], hashed like the document's. A shadow
+/// sheet's `@import` resolves through the document's loaded imports.
+fn shadow_scopes<'a, 'c: 'a>(
+    sheets: &'a [(html_core::NodeId, Vec<css_core::stylesheet::Stylesheet>)],
+    ua: &'a css_core::stylesheet::Stylesheet,
+    cond: &css_core::cascade::Conditions<'c, '_>,
+) -> Vec<ShadowScope<'a>> {
+    use css_core::cascade::{Origin, RuleEntry, RuleSet};
+    use css_core::selectors::{PseudoElement, Simple};
+    let import = |u: &str| -> Option<&'a css_core::stylesheet::Stylesheet> { (cond.import)(u) };
+    let cond = css_core::cascade::Conditions { env: cond.env, supports: cond.supports, import: &import };
+    let on_host = |e: &&RuleEntry<'a>| {
+        e.selector.pseudo_element.is_none()
+            && e.selector.compounds.last().is_some_and(|c| c.iter().any(|s| matches!(s, Simple::Attr { name, .. } if name == crate::dom::Selectors::HOST_MARK)))
+    };
+    let copy = |e: &RuleEntry<'a>| RuleEntry { selector: e.selector, declarations: e.declarations, origin: e.origin, layer: e.layer.clone(), order: e.order, container: e.container.clone() };
+    sheets
+        .iter()
+        .map(|(host, list)| {
+            let mut all = RuleSet::new();
+            all.add_sheet(ua, Origin::UserAgent, &cond);
+            for s in list {
+                all.add_sheet(s, Origin::Author, &cond);
+            }
+            let mut host_rules = RuleSet::new();
+            host_rules.entries = all.entries.iter().filter(on_host).map(copy).collect();
+            let slotted = all.entries.iter().filter(|e| matches!(e.selector.pseudo_element, Some(PseudoElement::Slotted(_)))).map(copy).collect();
+            all.build_index();
+            host_rules.build_index();
+            ShadowScope { host: *host, all, host_rules, slotted }
+        })
+        .collect()
+}
+
+/// AETHERSHADOWRENDER (SR1262): the declarations that apply to element `id`, in cascade order, and whether `id` is in a
+/// shadow tree. No shadow scope: exactly the document match. Else (CSS Scoping §3, Cascade 5 §6.2 context): an element in a
+/// shadow tree matches ONLY its tree's rules (`El::in_tree`; document rules never match inside), a light element the
+/// document's; the INNER context — the element's own shadow tree's `:host` rules (the featureless host) and, for a slotted
+/// node, its slot's tree's `::slotted()` rules (`Selectors::matches_slotted`) — goes first, and a stable sort by origin and
+/// importance keeps it there, so an outer rule wins at equal importance whatever the specificity. Owed: an inner
+/// `!important` over an outer one (AETHER-SHADOW-IMPORTANT-CONTEXT).
+#[allow(clippy::too_many_arguments)]
+fn scoped_cascade<'a>(
+    scopes: &'a [ShadowScope<'a>],
+    doc: &html_core::Document,
+    id: html_core::NodeId,
+    rules: &'a css_core::cascade::RuleSet<'a>,
+    me: &crate::dom::El<'_>,
+    inline: &'a [css_core::parser::Declaration],
+    filter: &css_core::cascade::AncestorFilter,
+    query: &dyn Fn(&css_core::container::ContainerRule) -> bool,
+) -> (Vec<css_core::cascade::Applied<'a>>, bool) {
+    use crate::dom::{shadow, El};
+    use css_core::cascade::{cascade_contained, Applied, Origin};
+    if scopes.is_empty() {
+        return (cascade_contained(rules, me, inline, None, Some(filter), Some(query)), false);
+    }
+    let scope_of = |h: html_core::NodeId| scopes.iter().find(|s| s.host == h);
+    let host = shadow::containing_host(doc, id);
+    let mut out: Vec<Applied<'a>> = Vec::new();
+    if let Some(own) = scope_of(id) {
+        out.extend(cascade_contained(&own.host_rules, &El::in_tree(doc, id, Some(id)), &[], None, None, Some(query)));
+    }
+    if let Some(sc) = shadow::find_slot(doc, id, false).and_then(|s| shadow::containing_host(doc, s)).and_then(scope_of) {
+        for e in &sc.slotted {
+            if crate::dom::Selectors(css_core::selectors::SelectorList(vec![e.selector.clone()])).matches_slotted(doc, id) {
+                out.extend(e.declarations.iter().enumerate().map(|(i, d)| Applied {
+                    declaration: d,
+                    origin: e.origin,
+                    important: d.important,
+                    inline: false,
+                    layer: e.layer.clone(),
+                    specificity: e.selector.specificity,
+                    order: e.order,
+                    index: i as u32,
+                }));
+            }
+        }
+    }
+    out.extend(match host.and_then(scope_of) {
+        Some(t) => cascade_contained(&t.all, &El::in_tree(doc, id, host), inline, None, Some(filter), Some(query)),
+        None => cascade_contained(rules, me, inline, None, Some(filter), Some(query)),
+    });
+    out.sort_by_key(|a| match (a.important, a.origin) {
+        (false, Origin::UserAgent) => 0u8,
+        (false, _) => 1,
+        (true, Origin::UserAgent) => 3,
+        (true, _) => 2,
+    });
+    (out, host.is_some())
+}
+
+// ---- AETHERSVGDOMGEOMETRY (LEDGER SR1297): an inline svg's unboxed descendants in the cascade's styled set (named tail block) ----
+
+/// AETHERSVGDOMGEOMETRY (SR1297): `boxed` plus the element descendants of every boxed `<svg>` (SR1287 boxes none of them: the
+/// svg's rasterizer draws them), so the cascade styles them and css/anim runs their CSS animations; they still get no box.
+/// A page without an inline svg keeps exactly its boxed set.
+fn svg_styled(any: &crate::dom::NodeRef, mut boxed: std::collections::HashSet<html_core::NodeId>) -> std::collections::HashSet<html_core::NodeId> {
+    let svg = |d: &html_core::Document, i: html_core::NodeId| d.element(i).is_some_and(|e| e.ns == html_core::Namespace::Svg && e.local == "svg");
+    let inner: Vec<html_core::NodeId> = any.with_doc(|d, _| boxed.iter().filter(|&&i| svg(d, i)).flat_map(|&s| d.descendants(s).filter(|&i| d.element(i).is_some()).collect::<Vec<_>>()).collect());
+    boxed.extend(inner);
+    boxed
+}
+
+// ---- AETHERPSEUDOPLACEHOLDERSELECTION (LEDGER SR1269): ::placeholder / ::selection paint data and the display: contents round (named tail block) ----
+
+thread_local! {
+    /// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): by document (`layout::doc_key`), the elements whose ::placeholder (0) or
+    /// ::selection (1) a rule styles (the pseudo store's slots 3 / 4); a document with none has no entry, so the painters'
+    /// lookups end on one empty check.
+    static HIGHLIGHT_PSEUDOS: std::cell::RefCell<Vec<(usize, std::collections::HashMap<html_core::NodeId, [Option<std::rc::Rc<SpecifiedStyle>>; 2]>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn publish_highlight_pseudos(dk: Option<usize>, ps: &std::collections::HashMap<html_core::NodeId, PseudoStyles>) {
+    let Some(d) = dk else { return };
+    let m: std::collections::HashMap<_, _> = ps.iter().filter(|(_, p)| p[3].is_some() || p[4].is_some()).map(|(id, p)| (*id, [p[3].clone(), p[4].clone()])).collect();
+    HIGHLIGHT_PSEUDOS.with(|h| {
+        let mut h = h.borrow_mut();
+        h.retain(|e| e.0 != d);
+        if !m.is_empty() {
+            h.push((d, m));
+        }
+    });
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): element `id`'s styled highlight pseudo `k` (0 ::placeholder, 1 ::selection).
+fn highlight_pseudo(n: &crate::dom::NodeRef, id: html_core::NodeId, k: usize) -> Option<std::rc::Rc<SpecifiedStyle>> {
+    HIGHLIGHT_PSEUDOS.with(|h| {
+        let h = h.borrow();
+        if h.is_empty() {
+            return None;
+        }
+        let d = std::rc::Rc::as_ptr(n.arena()) as *const () as usize;
+        h.iter().find(|e| e.0 == d).and_then(|e| e.1.get(&id)).and_then(|p| p[k].clone())
+    })
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the cascaded `::placeholder` of a field `n` (None: the UA's darkGray).
+pub(crate) fn placeholder_style(n: &crate::dom::NodeRef) -> Option<std::rc::Rc<SpecifiedStyle>> {
+    highlight_pseudo(n, n.id(), 0)
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the `::selection` that styles node `n`'s selected text: the nearest inclusive
+/// ancestor element with a ::selection rule (CSS Pseudo 4 §3.6, originating-element inheritance); None: the defaults.
+pub(crate) fn selection_style(n: &crate::dom::NodeRef) -> Option<std::rc::Rc<SpecifiedStyle>> {
+    if HIGHLIGHT_PSEUDOS.with(|h| h.borrow().is_empty()) {
+        return None;
+    }
+    let mut cur = Some(n.clone());
+    while let Some(c) = cur {
+        if c.is_element() {
+            if let Some(s) = highlight_pseudo(&c, c.id(), 1) {
+                return Some(s);
+            }
+        }
+        cur = c.parent();
+    }
+    None
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the elements `styles` computes `display: contents` (true: a replaced / form
+/// element, which computes `none`, css-display-3 App. B).
+fn contents_set(doc: &crate::dom::NodeRef, styles: &std::collections::HashMap<html_core::NodeId, std::rc::Rc<SpecifiedStyle>>) -> std::collections::HashMap<html_core::NodeId, bool> {
+    const REPLACED: [&str; 12] = ["img", "video", "audio", "canvas", "iframe", "embed", "object", "input", "select", "textarea", "meter", "progress"];
+    styles.iter().filter(|(_, s)| s.paint.contents == Some(true))
+        .map(|(id, _)| (*id, doc.with_doc(|d, _| d.element(*id).is_some_and(|e| REPLACED.contains(&e.local.as_str())))))
+        .collect()
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the display: contents round. The box tree is built before the cascade, so
+/// when this cascade's contents set differs from the one the tree was built with, the set is recorded and (with
+/// `rebuild`) the tree is rebuilt and cascaded ONCE more against `sizes` (the @container round's shape); the set that
+/// cascade computes is taken as final and recorded, never looped. Returns whether it rebuilt. `apply_stylesheets_inner`
+/// calls it after the first cascade (rebuild allowed) and after the @container round (rebuild allowed only when the first
+/// call did not; skipped when the @container round is owed, whose sizes the set may depend on): at most ONE rebuild
+/// per apply, three cascades at most (first, container, contents, in either order).
+/// A page with no contents element records an empty set over an empty one: no rebuild.
+fn contents_round(layout_tree: &mut LayoutTree, sheets: &[String], round: &mut Round, sizes: Option<&ContainerSizes>, rebuild: bool) -> bool {
+    let Some(root) = layout_tree.node_map.get(&layout_tree.root_node).cloned() else { return false };
+    if !(crate::layout::set_contents(&root, contents_set(&root, &round.styles)) && rebuild) {
+        return false;
+    }
+    let (vw, vh) = layout_tree.viewport;
+    *layout_tree = crate::layout::build_tree(&root, vw, vh);
+    *round = apply_stylesheets_with(layout_tree, sheets, sizes, None);
+    crate::layout::set_contents(&root, contents_set(&root, &round.styles));
+    true
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a box whose DOM parent chain is contents elements takes their INHERITED paint
+/// (nearest first) for each field its own cascade leaves unset, since render inherits down the BOX tree. The field list
+/// mirrors the render inheritance, `render::inherit_element` (code, not a list: its comment points back here); the rest
+/// of the inherited properties (and a promoted text child, which takes its box parent's values) are owed
+/// (AETHER-DISPLAY-CONTENTS-TEXT-INHERIT).
+fn contents_fold(tree: &mut LayoutTree, any: &crate::dom::NodeRef, boxes: &std::collections::HashMap<html_core::NodeId, Vec<taffy::NodeId>>, styles: &std::collections::HashMap<html_core::NodeId, std::rc::Rc<SpecifiedStyle>>) {
+    if crate::layout::contents_ids(any).is_empty() {
+        return;
+    }
+    for (id, tids) in boxes {
+        let mut chain: Vec<&std::rc::Rc<SpecifiedStyle>> = Vec::new();
+        let mut p = any.with_doc(|d, _| d.parent_element(*id));
+        while let Some(pid) = p.filter(|&q| crate::layout::contents_flag(any, q) == Some(false)) {
+            chain.extend(styles.get(&pid));
+            p = any.with_doc(|d, _| d.parent_element(pid));
+        }
+        let own = styles.get(id).map(|s| &s.paint);
+        for tid in tids.iter().filter(|_| !chain.is_empty()) {
+            let paint = tree.paint_map.entry(*tid).or_default();
+            for q in chain.iter().rev().map(|s| &s.paint) {
+                let free = |f: fn(&crate::layout::PaintStyle) -> bool| own.is_none_or(|o| !f(o));
+                if q.color.is_some() && free(|o| o.color.is_some()) { (paint.color, paint.color_alpha) = (q.color, q.color_alpha); }
+                if q.font_size.is_some() && free(|o| o.font_size.is_some()) { (paint.font_size, paint.font_size_rel) = (q.font_size, q.font_size_rel); }
+                macro_rules! inh { ($($f:ident),*) => { $( if q.$f.is_some() && free(|o| o.$f.is_some()) { paint.$f = q.$f.clone(); } )* } }
+                inh!(weight, italic, family, line_height, text_align, white_space, letter_spacing, word_spacing, text_transform);
+            }
+        }
     }
 }

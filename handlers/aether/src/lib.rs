@@ -62,7 +62,7 @@ pub struct AetherEngine {
     pub pointer: Option<(f64, f64)>, scroll_events: Vec<usize>, scroll_ending: Vec<usize>, wheel_quiet: bool, // AETHERSCROLLEVENTWHEEL (SR1192): the DOM ids owing a `scroll` at the next frame (the document is `js::dom::main_doc`), `fire_scroll_events`
     /// The cursor keyword the shell was last told about, and one it has not been told about yet.
     cursor: String,
-    pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
+    pending_cursor: Option<String>, pending_save: Option<bandy::SMessage>, key_pending: Option<KeyPending>, // PDF4FORMSAVE (SR354): a staged BrowserSave (Ctrl/Cmd+S on a PDF), `take_pending_save`
     /// AETHERSELECT (SR69): the engine's own "button down" flag — motion extends the selection only
     /// while it is set (`pointer_moved`), and release clears it (`pointer_released`).
     button_down: bool,
@@ -70,7 +70,7 @@ pub struct AetherEngine {
     /// selected (a word or block drag keeps it whole on either side).
     sel_drag: Option<SelDrag>,
     /// The last press (when, where, click count) — two presses within 500 ms and 4 px count up.
-    last_press: Option<(std::time::Instant, f64, f64, u8)>,
+    last_press: Option<(std::time::Instant, f64, f64, u8)>, press_detail: u32, hover_epoch: u64, // AETHERINPUTCLICKPATH (SR1295): the press count UI Events `detail` carries (unbounded), the layout epoch the hover path was last hit-tested on
     /// Shift held by the shell's pointer: a press extends the selection instead of starting one.
     pub shift_held: bool,
     /// The selection generation last painted.
@@ -157,10 +157,10 @@ impl AetherEngine {
             hover_path: Vec::new(),
             pointer: None, scroll_events: Vec::new(), scroll_ending: Vec::new(), wheel_quiet: false,
             cursor: "default".to_string(),
-            pending_cursor: None, pending_save: None,
+            pending_cursor: None, pending_save: None, key_pending: None, // AETHERINPUTKEYPATH (SR1296): the key whose keyup is owed (`key_up_after`)
             button_down: false,
             sel_drag: None,
-            last_press: None,
+            last_press: None, press_detail: 0, hover_epoch: 0,
             shift_held: false,
             sel_gen: selection::generation(),
             layout_epoch: 1, holders: (0, Vec::new()), scroll_seen: (0, Vec::new()),
@@ -190,6 +190,7 @@ impl AetherEngine {
     /// Every document the engine holds: the top-level document first, then each nested browsing
     /// context's active document (creation order) — all Document nodes of the page's one arena.
     pub fn documents(&self) -> Vec<crate::dom::NodeRef> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         let Some(doc) = self.document.clone() else { return Vec::new() };
         let mut out = vec![doc.clone()];
         for bc in frames::all() {
@@ -202,6 +203,7 @@ impl AetherEngine {
 
     /// The browsing-context tree as it stands (the top-level traversable first).
     pub fn frame_tree(&self) -> Vec<frames::BrowsingContext> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         frames::all()
     }
 
@@ -255,15 +257,15 @@ impl AetherEngine {
                 }
             }
             let mut lt = layout::build_tree(&snap, w as f32, h as f32);
-            css::apply_stylesheets(&mut lt, &sheets);
+            render::css_image_ask_off(|| crate::fonts::webfont::css_net_off(|| css::apply_stylesheets(&mut lt, &sheets))); // AETHERFONTFACECSSINSERTEDNET (SR1249): a nested frame's snapshot cascade never fetches a font; AETHERLISTSTYLECONTENTIMAGE (SR1258): nor asks a generated image
             let mut pixels = vec![255u8; (w as usize) * (h as usize) * 4];
-            render::render_frame(&lt, &mut pixels, w, h, 0.0, 0.0, &[(0, 0, w, h)]);
+            render::css_image_ask_off(|| render::render_frame(&lt, &mut pixels, w, h, 0.0, 0.0, &[(0, 0, w, h)])); // AETHERCSSIMAGELATEFETCH (SR1257): a nested frame's paint never asks for a missed css image
             frames::clear_aliases();
             frames::set_child_surface(&cnode, frames::ChildSurface { width: w, height: h, pixels: std::rc::Rc::new(pixels) });
         }
         // The nested cascades set their own viewport and @font-face set: the page's come back.
         crate::css::set_viewport(self.width as f32, self.height as f32);
-        let parsed: Vec<css_core::stylesheet::Stylesheet> = self.stylesheets.iter().map(|s| css_core::stylesheet::parse_stylesheet(s)).collect();
+        let parsed: Vec<css_core::stylesheet::Stylesheet> = css::with_page_links(self.document.as_ref(), &self.stylesheets).iter().map(|s| css_core::stylesheet::parse_stylesheet(s)).collect();
         crate::fonts::webfont::apply_rules(&parsed, &crate::images::page_base());
         self.frames_painted = Some(key);
     }
@@ -272,7 +274,7 @@ impl AetherEngine {
     /// the page's stylesheets. The M3 mutation→relayout half-loop.
     pub fn relayout(&mut self) {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
-        crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); let Some(document) = self.document.clone() else { return };
+        crate::css::set_page_scroll(self.document.as_ref(), self.scroll_x, self.scroll_y); let Some(document) = self.document.clone() else { return }; if js::cssom::take_style_dirty() { self.stylesheets = js::cssom::current_sheets(); } // AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): a script changed a style element: re-collect the sheets (StyleCache then cascades whole)
         // A script may have inserted media elements: register them (poster requests queue).
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
         media::scan(&document, &base);
@@ -287,7 +289,7 @@ impl AetherEngine {
         // AETHERPAINTPERF2 (SR132): the new box tree is laid out on the previous one's boxes (`layout::build_tree_kept`):
         // taffy re-lays only the boxes whose style, children or measure inputs moved.
         let kept = self.layout_tree.take();
-        let mut layout_tree = layout::build_tree_kept(&document, self.width as f32, self.height as f32, kept, &self.stylesheets);
+        let mut layout_tree = layout::build_tree_kept(&document, self.width as f32, self.height as f32, kept, &css::with_page_links(Some(&document), &self.stylesheets));
         // AETHERPAINTPERF (SR130): the restyle re-cascades only what the DOM changes since the last one can re-match.
         let hover: Vec<html_core::NodeId> = self.hover_path.iter().map(|n| n.id()).collect();
         css::apply_stylesheets_scoped(&mut layout_tree, &self.stylesheets, &hover);
@@ -387,7 +389,7 @@ impl AetherEngine {
     fn selection_press(&mut self, x: f64, y: f64) {
         let now = std::time::Instant::now();
         let clicks = match self.last_press {
-            Some((t, px, py, n)) if now.duration_since(t) < std::time::Duration::from_millis(500) && (px - x).abs() <= 4.0 && (py - y).abs() <= 4.0 => n % 3 + 1,
+            Some((_, _, _, n)) if self.press_streak(x, y, now) => n % 3 + 1, // AETHERINPUTCLICKPATH (SR1295): the ONE streak rule (tail block)
             _ => 1,
         };
         self.last_press = Some((now, x, y, clicks));
@@ -498,6 +500,7 @@ impl AetherEngine {
 
     /// The selected text, serialized per the HTML `innerText` algorithm (`Selection.toString()`).
     pub fn selected_text(&self) -> String {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         if let Some(p) = &self.pdf { return p.selected_text(); } // PDF4 (SR324)
         match (&self.layout_tree, &self.document) {
             (Some(l), Some(d)) => selection::selection_text(l, d),
@@ -508,6 +511,7 @@ impl AetherEngine {
     /// `BrowserCopy`: the selected text for the shell's clipboard, as `BrowserClipboardSet`; None when
     /// nothing is selected.
     pub fn copy_selection(&self) -> Option<bandy::SMessage> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         let t = self.selected_text();
         (!t.is_empty()).then_some(bandy::SMessage::BrowserClipboardSet(t))
     }
@@ -543,6 +547,7 @@ impl AetherEngine {
 
     /// The page's media elements and what Aether knows of each.
     pub fn media_elements(&self) -> Vec<media::Element> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         media::snapshot()
     }
 
@@ -581,7 +586,7 @@ impl AetherEngine {
                 continue;
             }
             let abs = images::resolve(&base, &src);
-            if !(abs.starts_with("http://") || abs.starts_with("https://")) || images::has(&abs) {
+            if !(abs.starts_with("http://") || abs.starts_with("https://")) || images::has(&abs) || images::failed(&abs) { // AETHERIMGLAZYBROKEN (SR1228): a settled-failed url is not asked again until a new request is decided
                 continue;
             }
             if let Some((_, y, _, h)) = self.box_of(node) {
@@ -604,7 +609,7 @@ impl AetherEngine {
         let y0 = (y as f64 - self.scroll_y).floor().max(0.0) as u32;
         let x1 = ((x + w) as f64 - self.scroll_x).ceil().clamp(0.0, self.width as f64) as u32;
         let y1 = ((y + h) as f64 - self.scroll_y).ceil().clamp(0.0, self.height as f64) as u32;
-        (x1 > x0 && y1 > y0).then_some((x0, y0, x1 - x0, y1 - y0))
+        (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0)) // AETHERTEXTCHANGEFOCUSSYNC (SR1261): lazy — an off-screen box (y0 past y1) no longer underflows (a Tab or script focus damages it)
     }
 
     pub fn surface(&self) -> &[u8] {
@@ -632,7 +637,7 @@ impl AetherEngine {
         if let Some(nav) = js::take_form_submission() {
             self.pending_nav = Some(nav); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
         }
-        self.drain_history_ops();
+        self.drain_history_ops(); self.adopt_script_focus(); self.key_up_flush(); // AETHERINPUTKEYPATH (SR1296): a keyup owed with no Text yet goes out at the tick; AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus move reaches the engine (caret, Tab, typing)
         if js::take_mutated() {
             self.relayout();
         }
@@ -653,11 +658,11 @@ impl AetherEngine {
         }
         if self.js_engine.as_mut().map_or(0, |js| js::animations::poll(&mut js.vm)) > 0 && js::take_mutated() { self.relayout(); } // AETHERANIMATIONEVENTSSAMEFRAME (SR1219): HTML §8.1.7.3 "update animations and send events": the frame's animation events, `ready` and `finish` go out after the scroll steps and the timeline advance, before the rAF callbacks; a handler's write lays out this frame
         if self.js_engine.as_mut().map_or(0, |js| js.drain_raf_once()) > 0 && js::take_mutated() { self.relayout(); } // AETHERSCROLLEVENTRAFTIMING (SR1215): HTML §8.1.7.3: one rAF pass and the observer updates after the scroll steps and the animation update, before paint; a callback's DOM write lays out this frame
-        self.scroll_state_restyle(true); if images::take_lazy_loaded() > 0 {
+        if crate::fonts::webfont::take_net_settled() { crate::js::touch(); } self.scroll_state_restyle(true); if css::take_script_links_settled() > 0 { self.relayout(); } if images::take_lazy_loaded() > 0 { // AETHERSCRIPTINSERTEDSTYLESHEET (SR1238): a settled script link joins the cascade before its load / error task runs next frame; AETHERFONTFACENETSOURCE (SR1235): script font fetches settle into the one byte store; the faces waiting re-probe as the next task
             self.relayout(); // AETHERMEDIA (SR107): a lazy image arrived — its box takes its size
             self.lazy_images_pass();
         }
-        self.sel_changed();
+        self.rehover(); self.sel_changed(); // AETHERINPUTCLICKPATH (SR1295): the frame's relayouts are done: the pointer re-hits what moved under it
         // The focused field's caret blinks: repaint its box when the phase flips.
         if let Some(node) = self.editing_node() {
             let on = (self.caret_epoch.elapsed().as_millis() / CARET_BLINK_MS) % 2 == 0;
@@ -714,7 +719,7 @@ impl AetherEngine {
         loop {
             if let Some(n) = layout.node_map.get(&tid) {
                 if n.is_element() {
-                    return Some((n.clone(), over_text));
+                    return Some((js::svg_dom::hit_into(n.clone(), x, y), over_text)); // AETHERSVGDOMGEOMETRY (SR1297): continued into an inline svg to the shape under the point
                 }
                 if let Some(p) = n.parent().filter(|p| p.is_element()) {
                     return Some((p, over_text));
@@ -739,7 +744,7 @@ impl AetherEngine {
     pub fn pointer_moved(&mut self, x: f64, y: f64) {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         self.selection_pointer_moved(x, y); if self.pdf.is_some() { return self.pdf_hover(x, y); } // AETHERSELECT (SR69): the drag extends while the button is held
-        self.pointer = Some((x, y));
+        js::events::set_movement(self.pointer.map_or((0.0, 0.0), |(px, py)| (x - px, y - py))); self.pointer = Some((x, y)); // AETHERINPUTCLICKPATH (SR1295): movementX/Y = the delta from the previous dispatched move
         let hit = self.hit_test_at(x, y);
         // AETHERFIT (SR189): an inert hit is retargeted (HTML §6.3) BEFORE the hover path, so the boundary events
         // fire once at the modal dialog rather than once per inert element.
@@ -757,7 +762,7 @@ impl AetherEngine {
                 let vm = &mut js_engine.vm;
                 let id = |n: &crate::dom::NodeRef| n.id().0;
                 let (old_t, new_t) = (old_path.first().map(id), new_path.first().map(id));
-                if let Some(o) = old_t {
+                for pass in [1u8, 2] { js::events::set_boundary_pass(pass); if let Some(o) = old_t { // AETHERINPUTCLICKPATH (SR1295): every pointer boundary event, then every mouse one (Chromium's order)
                     js::events::user_mouse(vm, o, "mouseout", client, new_t);
                 }
                 for n in old_path.iter().filter(|n| !new_path.contains(n)) {
@@ -769,10 +774,10 @@ impl AetherEngine {
                 for n in new_path.iter().rev().filter(|n| !old_path.contains(n)) {
                     js::events::user_mouse(vm, id(n), "mouseenter", client, old_t);
                 }
-                mutated = js::take_mutated();
+                } js::events::set_boundary_pass(0); mutated = js::take_mutated(); // AETHERINPUTCLICKPATH (SR1295): the two passes end
             }
             self.apply_hover_chain();
-            if mutated || self.stylesheets.iter().any(|s| s.contains(":hover")) {
+            if mutated || css::with_page_links(self.document.as_ref(), &self.stylesheets).iter().any(|s| s.contains(":hover")) {
                 self.relayout();
                 mutated = false;
             }
@@ -791,7 +796,7 @@ impl AetherEngine {
         if let Some(nav) = js::take_form_submission() {
             self.pending_nav = Some(nav); // AETHERFORMS (SR79): a script-started submission (POST or GET) navigates
         }
-        let cursor = match &target {
+        let _ = self.cursor_image(); let cursor = match &target { // AETHERCSSIMAGESETCURSOR (SR1259): the hover update asks the hovered url cursor (only hovered cursors fetch)
             Some(t) => css::cursor_for(t, hit.as_ref().is_some_and(|(_, text)| *text)),
             None => "default".to_string(),
         };
@@ -824,7 +829,7 @@ impl AetherEngine {
     }
 
     pub fn handle_event(&mut self, event: api::events::Event) {
-        let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
+        let _pg = js::scope(&self.js_engine); self.adopt_script_focus(); if !matches!(event, api::events::Event::Text(_)) { self.key_up_flush(); } // AETHERINPUTKEYPATH (SR1296): an owed keyup goes out before any other event; AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry; AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script focus() / blur() / removal reaches the engine before the event routes
         match event {
             api::events::Event::Scroll(dx, dy) => {
                 if self.wheel_canceled(dx, dy) { return; } // AETHERWHEELEVENTCANCEL (SR1211): a canceled wheel skips the panel and page scroll
@@ -894,35 +899,32 @@ impl AetherEngine {
                 self.surface = vec![255; (w * h * 4) as usize];
                 // Real reflow: media queries and wrap widths depend on the
                 // viewport, so relayout — not just repaint.
-                self.relayout(); self.pdf_refit(); // PDF4-FIT (SR389): re-fit after the arm (a zoom inside it re-enters Resize)
+                self.relayout(); self.pdf_refit(); if js::html::img_environment_change(&|n: &crate::dom::NodeRef| self.box_of(n).is_some_and(|(_, y, _, h)| images::lazy_should_load(y, h, self.scroll_y as f32, self.height as f32))) > 0 { self.relayout(); } if let Some(js) = &mut self.js_engine { js.set_viewport(w as f32, h as f32, (self.scroll_x, self.scroll_y)); js::window::media_environment_changed(&mut js.vm); } // AETHERAUDITJSSMALLFIXES (SR1263): the new viewport reaches script now and every MediaQueryList that flipped queues its `change`; PDF4-FIT (SR389): re-fit after the arm (a zoom inside it re-enters Resize); AETHERIMGENVIRONMENTCHANGE (SR1246): the new environment re-selects (HTML react to environment changes); an upgrade asked lays out what the img keeps showing
             }
             api::events::Event::Text(text) => {
                 // Typed characters land at the caret of the focused text control (input or textarea
                 // alike), replacing the selection.
-                self.insert_text(&text);
+                if self.key_text_take() { self.insert_text(&text); } self.key_up_flush(); // AETHERINPUTKEYPATH (SR1296): a canceled keydown / keypress drops its text; the owed keyup follows the input
             }
             api::events::Event::KeyDown(key) => {
                 media::note_user_activation(); // AETHERMEDIA2 (SR134): a trusted key is a user activation
                 // AETHEREVENTS (SR80): UI Events §5.6 — a trusted `keydown` at the focused element runs
                 // first and a canceled one suppresses the default (editing, activation, scrolling); the
                 // `keyup` follows the default.
-                if self.key_event("keydown", &key) {
-                    self.key_default(key.clone());
-                }
-                self.key_event("keyup", &key);
+                self.key_down_seq(&key); // AETHERINPUTKEYPATH (SR1296): keydown, keypress, the default (`key_down_seq`)
+                self.key_up_after(key); // AETHERINPUTKEYPATH (SR1296): keyup now, or after the shell's Text
             }
             api::events::Event::MouseMove(x, y) => self.pointer_moved(x, y),
             api::events::Event::MouseDown(x, y) => {
                 // AETHEREVENTS (SR80): a trusted `mousedown` first; a canceled one starts no selection.
-                if self.button_event("mousedown", x, y) {
-                    self.selection_press(x, y);
+                let pressed = self.press_begin(x, y); if self.button_event("mousedown", x, y) { // AETHERINPUTCLICKPATH (SR1295): the press count and the pressed element before the dispatch
+                    self.press_focus(pressed); self.selection_press(x, y); // AETHERINPUTCLICKPATH (SR1295): an uncanceled mousedown moves focus (UI Events §5.3.3), before the selection starts
                 }
             }
             api::events::Event::MouseUp(x, y) => {
                 self.pointer_released(); if self.pdf.is_some() { return self.pdf_release(x, y); } // AETHERSELECT (SR69): the drag ends before the click is routed
                 css::note_focus_modality(true); // AETHERGEN (SR71): click focus is pointer-modal
                 let Some(node) = self.hit_test(x, y) else {
-                    self.set_focus(None);
                     crate::dom::a11y::focus::set_starting_point(None);
                     return;
                 };
@@ -930,7 +932,7 @@ impl AetherEngine {
                 // walk) run on the RETARGETED hit — a click on a modal dialog's inert document lands on the dialog
                 // (HTML §6.3). The JS dispatch keeps the raw hit: `user_button` / `click_with_activation` retarget
                 // themselves, and light dismiss (`closedby=any`) needs to know the click fell outside the dialog.
-                let def = retargeted(&node);
+                let mut def = retargeted(&node);
                 crate::dom::a11y::focus::set_starting_point(Some(def.clone())); // AETHERA11Y (SR119): HTML §6.6.3
                 // Script click handlers run first (bubbling); a handled
                 // click still follows links, matching default behavior.
@@ -941,8 +943,8 @@ impl AetherEngine {
                 if let Some(js_engine) = &mut self.js_engine {
                     js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
                     js::events::user_button(&mut js_engine.vm, node.id().0, "mouseup", (x, y)); // AETHEREVENTS (SR80)
-                    js_engine.click(&node);
-                    canceled = js::last_click_canceled();
+                    let off = Self::disabled_hit(&node); if !off { let Some(ct) = js::events::click_target(node.id().0).map(js::dom::node_ref) else { return; }; def = retargeted(&ct); js::events::set_click_point(Some((x, y))); js_engine.click(&ct); if self.press_detail == 2 { js::events::user_dblclick(&mut js_engine.vm, ct.id().0, (x, y)); } } // AETHERINPUTCLICKPATH (SR1295): the click at the common ancestor of press and release (none when one left the document), its point and count, then dblclick; AETHERFORMSSUBMITROAD (SR1278): a hit on or inside a disabled control gets its mouseup but no click (Chromium)
+                    canceled = off || js::last_click_canceled();
                     if js::take_mutated() {
                         self.relayout();
                     }
@@ -957,12 +959,11 @@ impl AetherEngine {
                 // The hit is the DEEPEST box — usually the text run
                 // inside the link or the button — so walk ancestors for
                 // the element whose default action the click runs.
-                let mut cur = Some(def);
+                if self.editable_click(&def) { return; } let mut cur = Some(def); // AETHERCONTENTEDITABLEBLOB (SR1271): a click in an editing host focuses the host (the press placed the caret)
                 while let Some(n) = cur {
                     if let Some(el) = n.as_element() {
                         match el.name.local.as_ref() {
                             "a" => {
-                                self.set_focus(None);
                                 if let Some(href) = el.attributes.borrow().get("href") {
                                     // AETHERDEBT SR93: a `javascript:` URL is the page's — the click's
                                     // activation behavior (js/events.rs follow_hyperlink) already
@@ -987,8 +988,7 @@ impl AetherEngine {
                                         ((x + self.scroll_x - bx as f64).max(0.0) as i32, (y + self.scroll_y - by as f64).max(0.0) as i32)
                                     })
                                     .unwrap_or((0, 0));
-                                self.set_focus(Some(n.clone()));
-                                if forms::is_text_editable(&n) {
+                                if forms::is_text_editable(&n) && self.focused_node.as_ref() == Some(&n) { // AETHERINPUTCLICKPATH (SR1295): focus moved at the mousedown; a prevented one places no caret
                                     // The caret goes where the click landed (the nearest grapheme
                                     // boundary on the painted run).
                                     let at = self.caret_from_point(&n, x, y);
@@ -1028,7 +1028,6 @@ impl AetherEngine {
                     }
                     cur = n.parent();
                 }
-                self.set_focus(None);
             }
         }
     }
@@ -1038,7 +1037,7 @@ impl AetherEngine {
     /// focused element (`api::uievents` maps it to key/code/location/keyCode). Returns false when a
     /// listener canceled it; true when it went unheard or no script runs.
     fn key_event(&mut self, ty: &str, key: &str) -> bool {
-        let Some(k) = api::uievents::key_init(key) else { return true };
+        let Some(k) = api::uievents::key_init(key).map(|k| k.for_event(ty)) else { return true }; // AETHERINPUTKEYPATH (SR1296): keypress / keyup members
         let focused = self.focused_node.as_ref().map(|n| n.id().0);
         let Some(js_engine) = &mut self.js_engine else { return true };
         js_engine.set_viewport(self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
@@ -1072,15 +1071,15 @@ impl AetherEngine {
         }
         // A focused text control takes its editing keys first (forms::edit); the page only
         // scrolls by keyboard when no field holds the keys.
-        if let Some(node) = self.editing_node() {
+        if self.editable_key(&key) { return; } if let Some(node) = self.editing_node() { // AETHERCONTENTEDITABLEBLOB (SR1271): a focused editing host takes its editing keys (after the uncanceled keydown and Tab)
             let multiline = Self::is_textarea(&node);
-            let mut value = forms::control_value(&node);
+            let mut value = forms::control_value(&node); self.typing_sync_in(&node, &value); let edit_was = self.edit; // AETHERINPUTTYPINGFACTS (SR1279): the realm's selection (the owner) into the engine caret; the caret a canceled beforeinput restores
             let before = value.clone(); if let (true, (m, Some(k @ (forms::edit::Key::Up | forms::edit::Key::Down | forms::edit::Key::Home | forms::edit::Key::End)))) = (multiline, forms::edit::parse_key(&key)) { if let Some((to, up, goal)) = self.layout_tree.as_ref().zip(self.control_advancer(&node)).filter(|_| !m.ctrl || matches!(k, forms::edit::Key::Up | forms::edit::Key::Down)).and_then(|(l, adv)| render::textarea_caret_key(l, &node, &adv, &value, forms::edit::snap(&value, self.edit.caret), self.edit.upstream, self.edit.goal_x.map(f32::from_bits), k)) { self.edit.caret = to; self.edit.upstream = up; self.edit.goal_x = goal.map(f32::to_bits); if !m.shift { self.edit.anchor = to; } self.after_edit(&node, false); return; } } // AETHERTEXTAREAWRAPCLICK (SR1209): a textarea's Up / Down move by VISUAL row (SR1206's rows), Shift extends; AETHERTEXTAREAWRAPAFFINITY (SR1213): Home / End by visual row too (Ctrl+Home / End stay the value's), with the caret's affinity and goal x
             match self.edit.key(&mut value, &key, multiline) {
                 forms::edit::Outcome::Edited => {
                     if value != before {
-                        js::set_control_value(&node, value);
-                        self.after_edit(&node, true);
+                        let Some(it) = self.typing_before(&node, Self::typing_key_type(&key), None, edit_was) else { return }; js::set_control_value(&node, value); // AETHERINPUTTYPINGFACTS (SR1279): beforeinput ahead of the mutation; canceled drops the edit
+                        self.after_typing(&node, it, None); // AETHERINPUTTYPINGFACTS (SR1279): the InputEvent `input`
                     } else {
                         self.after_edit(&node, false);
                     }
@@ -1091,7 +1090,7 @@ impl AetherEngine {
                     return;
                 }
                 forms::edit::Outcome::Submit => {
-                    self.implicit_submission(&node);
+                    self.commit_text_change(&node); self.implicit_submission(&node); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): Enter commits `change` before the implicit submission
                     return;
                 }
                 forms::edit::Outcome::Unhandled => {}
@@ -1107,7 +1106,7 @@ impl AetherEngine {
             if (k == Some(forms::edit::Key::Space) && (checkable || button))
                 || (k == Some(forms::edit::Key::Return) && button)
             {
-                self.activate(&node, (0, 0));
+                if k == Some(forms::edit::Key::Return) { self.activate(&node, (0, 0)); } // AETHERINPUTKEYPATH (SR1296): Space activates at its keyup (`key_down_seq` arms it) and does not scroll
                 return;
             }
         }
@@ -1132,12 +1131,12 @@ impl AetherEngine {
             self.damage_node(&old);
         }
         if let Some(n) = &node {
-            self.edit = forms::edit::EditState::at(0);
+            self.edit = forms::edit::EditState::at(0); self.typing_sync_in(n, &forms::control_value(n)); // AETHERINPUTTYPINGFACTS (SR1279): focus restores the control's own selection (0 when never set)
             self.caret_epoch = std::time::Instant::now();
             self.caret_on = true;
             self.damage_node(n);
         }
-        self.focused_node = node;
+        self.focused_node = node; self.focus_sync_script(); // AETHERTEXTCHANGEFOCUSSYNC (SR1261): activeElement and the focus events through the ONE focus update steps
     }
 
     /// AETHERPAINTPERF (SR130): the damage of an animation frame that moved only ink-bounded values on `keys`
@@ -1196,7 +1195,7 @@ impl AetherEngine {
     /// After a key or text changed the focused field (`changed`: its value): the caret restarts its
     /// blink visible, the page hears `input`, and the field repaints.
     fn after_edit(&mut self, node: &crate::dom::NodeRef, changed: bool) {
-        self.caret_epoch = std::time::Instant::now();
+        self.caret_epoch = std::time::Instant::now(); self.typing_sync_out(node); // AETHERINPUTTYPINGFACTS (SR1279): every edit, move and click placement ends here: the engine caret back into the realm's selection
         self.caret_on = true;
         if changed {
             if let Some(js_engine) = &mut self.js_engine {
@@ -1212,10 +1211,10 @@ impl AetherEngine {
     /// Inserts `text` at the focused text control's caret (replacing its selection): line breaks are
     /// stripped in a single-line field and normalized to LF in a textarea; `maxlength` is honored.
     fn insert_text(&mut self, text: &str) {
-        if self.pdf.is_some() { return self.pdf_insert(text); } let Some(node) = self.editing_node() else { return };
+        if self.pdf.is_some() { return self.pdf_insert(text); } if self.editable_insert(text) { return; } let Some(node) = self.editing_node() else { return }; // AETHERCONTENTEDITABLEBLOB (SR1271): typed text into a focused editing host at the document caret
         let multiline = Self::is_textarea(&node);
         let mut ins = forms::edit::sanitize_insert(text, multiline);
-        let mut value = forms::control_value(&node);
+        let mut value = forms::control_value(&node); self.typing_sync_in(&node, &value); // AETHERINPUTTYPINGFACTS (SR1279): the realm's selection (the owner) into the engine caret
         self.edit.clamp(&value);
         let max = node
             .as_element()
@@ -1239,9 +1238,9 @@ impl AetherEngine {
         if ins.is_empty() && !self.edit.has_selection() {
             return;
         }
-        self.edit.insert(&mut value, &ins);
+        if self.typing_before(&node, "insertText", Some(&ins), self.edit).is_none() { return; } self.edit.insert(&mut value, &ins); // AETHERINPUTTYPINGFACTS (SR1279): beforeinput ahead of the insertion; canceled drops it
         js::set_control_value(&node, value);
-        self.after_edit(&node, true);
+        self.after_typing(&node, "insertText", Some(&ins)); // AETHERINPUTTYPINGFACTS (SR1279): the InputEvent `input`
     }
 
     /// Pastes `text` (the shell's `BrowserPaste`, from the platform clipboard) into the focused text
@@ -1255,6 +1254,7 @@ impl AetherEngine {
     /// AETHERAPIS (SR145): text a page wrote through `navigator.clipboard.writeText` since the last call, as the
     /// shell's clipboard signal (the same one AETHERSELECT uses for a selection copy); None when nothing was written.
     pub fn clipboard_written(&self) -> Option<bandy::SMessage> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         crate::js::clipboard::take_written().map(bandy::SMessage::BrowserClipboardSet)
     }
 
@@ -1394,11 +1394,12 @@ impl AetherEngine {
         }
     }
 
-    /// Submits `control`'s form (HTML §4.10.21.3): the cancelable `submit` event at the form, then the
-    /// navigation `forms::build_form_submission` builds, staged for the shell.
+    /// Submits `control`'s form (HTML §4.10.21.3): with script, the ONE road `js::controls::submit_form_with`
+    /// (interactive validation, the first invalid control's focus, the ONE `submit` event; AETHERFORMSSUBMITROAD
+    /// SR1278), then the navigation `forms::build_form_submission` builds, staged for the shell.
     fn submit_form(&mut self, control: &crate::dom::NodeRef, submitter: Option<&crate::dom::NodeRef>, coords: (i32, i32)) {
         let Some(form) = forms::form_owner(submitter.unwrap_or(control)) else { return };
-        if !self.fire_submit(&form) {
+        if !self.user_submit_road(&form, submitter) {
             return;
         }
         let base = self.history.get(self.history_idx).cloned().unwrap_or_default();
@@ -1425,27 +1426,6 @@ impl AetherEngine {
         }
     }
 
-    /// Fires a bubbling, cancelable `submit` at `form`; false when a listener canceled it (a scripted
-    /// form handles its own submission). The script engine's `fire` reports no cancelation, so the
-    /// event is dispatched from script: the form is tagged for one lookup and the tag removed before
-    /// any listener runs.
-    fn fire_submit(&mut self, form: &crate::dom::NodeRef) -> bool {
-        let Some(js_engine) = &mut self.js_engine else { return true };
-        let Some(el) = form.as_element() else { return true };
-        el.attributes.borrow_mut().insert("data-aether-submitting", "1".to_string());
-        let r = js_engine.eval_string(
-            "(function(){var f=document.querySelector('form[data-aether-submitting]');if(!f)return true;\
-             f.removeAttribute('data-aether-submitting');\
-             var e=typeof SubmitEvent==='function'?new SubmitEvent('submit',{bubbles:true,cancelable:true}):new Event('submit',{bubbles:true,cancelable:true});\
-             return f.dispatchEvent(e);})()",
-        );
-        el.attributes.borrow_mut().remove("data-aether-submitting");
-        if js::take_mutated() {
-            self.relayout();
-        }
-        !matches!(r.as_deref(), Ok("false"))
-    }
-
     /// Keyboard page scrolling (no field holds the keys): Space / Shift+Space and Page Down / Page Up
     /// move a page (87.5 % of the viewport), Down / Up a 40 px line, Home / End to the top / bottom —
     /// Chromium's steps, in the engine so every shell gets them.
@@ -1463,11 +1443,11 @@ impl AetherEngine {
             Key::PageUp => -page,
             Key::Down => LINE_STEP,
             Key::Up => -LINE_STEP,
-            Key::Home => -self.scroll_y,
+            Key::Home => -f64::MAX / 4.0, // AETHERINPUTKEYPATH (SR1296): the same clamp at the document top; a focused scroller's top
             Key::End => f64::MAX / 4.0,
             _ => return,
         };
-        self.scroll_without_wheel(0.0, dy);
+        self.key_scroll_focused(dy, matches!(k, Key::Space | Key::PageDown | Key::PageUp)); // AETHERINPUTKEYPATH (SR1296): the focused scroller first
     }
 
     /// Builds the submission of `control`'s form with no submitter (HTML §4.10.21.3 through
@@ -1860,6 +1840,7 @@ impl AetherEngine {
     /// (url, title, mime). Removes that `PlayMedia` from the media outbox, so
     /// a shell uses either this or [`Self::take_media_requests`], not both.
     pub fn take_pending_media(&mut self) -> Option<(String, String, String)> {
+        let _pg = js::scope(&self.js_engine); // AETHERJSREALMSTORESREST2 (SR1232): this engine's frame tree, selection, media and clipboard stores
         media::take_play_request()
     }
 
@@ -1887,6 +1868,7 @@ impl AetherEngine {
         let _pg = js::scope(&self.js_engine); // AETHERJSPAGEPERENGINE (SR1204): this engine's page state for the whole entry
         if let Some(bytes) = page.pdf { return self.load_pdf(&page.base_url, bytes, add_history); } // PDF4 (SR324)
         images::set_page(&page.base_url, page.images);
+        css::parser_links_from_shell(page.sheet_urls); // AETHERPARSERLINKLIVE (SR1241): the shell's parser-link identity, taken by this load's seed
         self.load_impl(
             &page.base_url,
             &page.html,
@@ -1904,7 +1886,8 @@ impl AetherEngine {
         scripts_override: Option<(&[String], &[String])>,
         add_history: bool,
     ) {
-        self.pdf = None; // PDF4 (SR324): every document load drops the PDF (load_pdf sets it after this runs)
+        let _vacant = self.js_engine.is_none().then(js::vacate); // AETHERJSREALMSTORESREST2 (SR1232): a first load's resets below run on an empty realm, not the resident engine's (a drop guard: every exit)
+        self.pdf = None; crate::fonts::webfont::css_net_known(html, external_css); // PDF4 (SR324): every document load drops the PDF (load_pdf sets it after this runs)
         // AETHERCHROME (SR84): the session history is the truth; `history`/`history_idx` mirror it. A
         // new navigation drops the forward entries and appends one of a new document; a traversal or
         // reload (`add_history = false`) re-commits the current entry with the document it now holds.
@@ -1921,7 +1904,7 @@ impl AetherEngine {
         self.find_hits.clear();
         
         // The previous document's media stop; this one's register below.
-        media::reset("Aether Browser"); css::anim::reset(); // AETHERLIVELOOPAUDIT (SR1216): the old document's animations end BEFORE the new one's scripts and first cascade, so its stylesheet animations, load-time el.animate() and before-change styles survive
+        media::reset("Aether Browser"); if self.js_engine.is_some() { css::anim::reset(); } // AETHERLIVELOOPAUDIT (SR1216): the old document's animations end BEFORE the new one's scripts and first cascade, so its stylesheet animations, load-time el.animate() and before-change styles survive; AETHERANIMPERDOCUMENT (SR1237): only this engine's own stores (with no js engine yet the resident stores are another engine's; the new js::Engine starts from a fresh Realm)
         // Nothing of the new document is hovered until the pointer moves over it (SR67).
         self.hover_path.clear();
         crate::dom::El::clear_hover_chain();
@@ -1944,8 +1927,11 @@ impl AetherEngine {
                 }
             }
         }
+        let media_carry = media::take_queued(); // AETHERJSREALMSTORESREST2 (SR1232): the old page's queued media messages (its MediaStops) leave its realm before it is parked
         let (document, mut js_engine) =
             js::loader::load(url, html, pre, (self.width as f32, self.height as f32), external_css.to_vec());
+        media::requeue(media_carry); // AETHERJSREALMSTORESREST2 (SR1232): ... and lead the new realm's outbox, where the per-thread outbox had them
+        let leftover = css::seed_parser_links(external_css); let external_css = &leftover[..]; // AETHERPARSERLINKLIVE (SR1241): parser links join the per-link road (LINKED); only sheets with no element stay positional
         // AETHERSELECT: `getSelection()` answers with the live Selection (window.rs installs a stub).
         js::dom::selection::bind_get_selection(&mut js_engine.vm);
         self.title = "Aether Browser".to_string();
@@ -1976,16 +1962,7 @@ impl AetherEngine {
         // AETHERDEBT SR93: the document's policies (headers + <meta>) are current before the style
         // collection and the media scan consult them, script or not.
         crate::security::sync();
-        let mut sheets: Vec<String> = Vec::new();
-        if let Ok(styles) = document.select("style") {
-            for style_node in styles {
-                let text = style_node.as_node().text_contents();
-                // CSP style-src-elem (nonce / hash): a refused <style> is not applied.
-                if crate::security::style_element_allowed(style_node.as_node().id().0, &text) {
-                    sheets.push(text);
-                }
-            }
-        }
+        let mut sheets: Vec<String> = js::cssom::style_element_sheets(&document); js::cssom::take_style_dirty_quiet(); // AETHERSTYLEELEMENTSCRIPTINSERTED (SR1240): the one style-element collector (CSP style-src-elem gate inside)
         sheets.extend(external_css.iter().cloned());
 
         // Register the page's <video>/<audio> elements: each video's poster request
@@ -2021,7 +1998,7 @@ impl AetherEngine {
                     && forms::input_type(n) != "hidden"
             })
         });
-        self.set_focus(autofocus);
+        { let _pg = js::scope(&self.js_engine); if js::page(|p| p.focused).is_none() { self.set_focus(autofocus); } } // AETHERTEXTCHANGEFOCUSSYNC (SR1261): HTML §6.6.8 — no autofocus once a script moved focus
         // Scripts that ran during the load may already have pushed or replaced entries (a router's
         // boot `replaceState`).
         self.drain_history_ops();
@@ -2036,7 +2013,7 @@ impl AetherEngine {
     /// The paint-side view of the focused text control: caret, selection anchor and blink phase.
     fn focus_paint(&self) -> Option<render::FocusPaint> {
         let node = self.editing_node()?;
-        let mut e = self.edit;
+        let mut e = self.typing_paint_view(&node); // AETHERINPUTTYPINGFACTS (SR1279): a script selection move (select(), setSelectionRange) paints on the next frame
         e.clamp(&forms::control_value(&node));
         Some(render::FocusPaint { node, caret: e.caret, upstream: e.upstream, anchor: e.anchor, caret_visible: self.caret_on })
     }
@@ -2143,7 +2120,7 @@ struct HitLayer {
 }
 
 fn hit_skipped(layout: &layout::LayoutTree, id: taffy::prelude::NodeId) -> bool {
-    layout.paint_map.get(&id).and_then(|p| p.hidden).unwrap_or(false)
+    false // AETHERHITRECTTRANSFORM (SR1266): visibility and pointer-events are the shared predicate's (`hit_ok`); `paint.hidden` (also opacity: 0) skips nothing
         || layout.taffy.style(id).map(|s| s.display == taffy::style::Display::None).unwrap_or(false)
 }
 
@@ -2254,7 +2231,7 @@ fn hit_ifc(cx: &HitCtx, root: taffy::prelude::NodeId, content: (f32, f32), clip:
     for f in &il.frags {
         if let layout::inline::Frag::Box { node, x, y, w, h, .. } = f {
             let r = (content.0 + x, content.1 + y, content.0 + x + w, content.1 + y + h);
-            if cx.inside(r, clip) && !hit_skipped(layout, *node) {
+            if cx.inside(r, clip) && !hit_skipped(layout, *node) && hit_ok(layout, *node) {
                 let d = depth(*node);
                 if best.is_none_or(|(bd, _)| d >= bd) {
                     best = Some((d, *node));
@@ -2273,14 +2250,15 @@ fn hit_context(cx: &HitCtx, node: taffy::prelude::NodeId, parent: (f32, f32), cl
         return None;
     }
     let o = hit_origin(cx, node, parent);
+    let mapped = hit_mapped(cx, node, o); let cx = mapped.as_ref().unwrap_or(cx); // AETHERHITRECTTRANSFORM (SR1266): a transformed context hits the inverse-mapped point
     let mut entries = Vec::new();
     let mut layers = Vec::new();
     let inner = hit_box_entries(cx, node, o, clip, &mut entries);
     hit_collect(cx, node, o, inner, &mut entries, &mut layers);
     layers.sort_by_key(|l| l.z); // stable: equal z keeps tree order
     let hit_entry = |e: &HitEntry| match *e {
-        HitEntry::Box(id, r, c) => cx.inside(r, c).then_some((id, false)),
-        HitEntry::Ifc(id, content, c) => hit_ifc(cx, id, content, c),
+        HitEntry::Box(id, r, c) => (cx.inside(r, c) && hit_ok(cx.layout, id)).then_some((id, false)),
+        HitEntry::Ifc(id, content, c) => hit_ifc(cx, id, content, c).filter(|h| hit_ok(cx.layout, h.0)),
     };
     for l in layers.iter().rev().filter(|l| l.z >= 0) {
         if let Some(h) = hit_context(cx, l.node, l.parent_origin, l.clip) {
@@ -2573,14 +2551,13 @@ impl AetherEngine {
         let (shell, text) = mods.shell_key(key);
         if down {
             media::note_user_activation();
-            if self.key_event("keydown", &shell) {
-                self.key_default(shell.clone());
+            if self.key_down_seq(&shell) { // AETHERINPUTKEYPATH (SR1296): the one key sequence (keydown, keypress, the default, the Space arm)
                 if let Some(t) = text {
                     self.insert_text(&t);
                 }
             }
         } else {
-            self.key_event("keyup", &shell);
+            self.key_up_explicit(shell); // AETHERINPUTKEYPATH (SR1296): keyup and an armed Space activation
         }
     }
 }
@@ -2746,7 +2723,7 @@ impl AetherEngine {
     /// `scroll` event at the next frame). Returns `scroll_by`'s remainder.
     fn scroll_panels(tree: &mut layout::LayoutTree, chain: &[taffy::prelude::NodeId], dx: f32, dy: f32, owed: &mut Vec<usize>) -> (f32, f32) {
         let before: Vec<(f32, f32)> = chain.iter().map(|&c| layout_core::scroll::offset(tree, c)).collect();
-        let rest = layout_core::scroll::scroll_by(tree, chain, dx, dy);
+        let rest = Self::overscroll_scroll_by(tree, chain, dx, dy); // AETHERINPUTKEYPATH (SR1296): overscroll-behavior at the one chaining point
         for (&c, b) in chain.iter().zip(before) {
             if layout_core::scroll::offset(tree, c) != b {
                 if let Some(n) = tree.node_map.get(&c) {
@@ -2921,5 +2898,535 @@ impl AetherEngine {
     fn textarea_click_upstream(&self, node: &crate::dom::NodeRef, y: f64, at: usize) -> bool {
         let (Some((_, by, _, _)), Some(adv), Some(l)) = (self.box_of(node), self.control_advancer(node), self.layout_tree.as_ref()) else { return false };
         render::textarea_upstream_at(l, node, &adv, &forms::control_value(node), at, self.textarea_point_row(&adv, y, by, self.control_insets(node).1))
+    }
+}
+
+// ---- AETHERHITRECTTRANSFORM (LEDGER SR1266): the shared hit predicate and the transformed context's point (named tail block) ----
+
+/// AETHERHITRECTTRANSFORM (SR1266): whether box `id` (asked only once the point is inside it) is a hit target: its element
+/// (a text run's parent element) through `js::cssom::hit_excluded`, the ONE predicate `elementFromPoint` shares
+/// (pointer-events, visibility from the cascade; `opacity: 0` is a target). An anonymous box is a target.
+fn hit_ok(layout: &layout::LayoutTree, id: taffy::prelude::NodeId) -> bool {
+    let Some(n) = layout.node_map.get(&id) else { return true };
+    let el = if n.is_element() { Some(n.clone()) } else { n.parent().filter(|p| p.is_element()) };
+    el.is_none_or(|e| !js::cssom::hit_excluded(e.id().0))
+}
+
+/// AETHERHITRECTTRANSFORM (SR1266): the hit context of a transformed box `node` (border box at document `o`): the point
+/// inverse-mapped through T(o)·M·T(-o), M the painter's matrix (`PaintStyle::transform_matrix` on this engine's tree, so
+/// a running animation's value), so the box and its subtree are hit where they are PAINTED (nested transforms compose
+/// as the contexts recurse). None (the caller's context) for a box with no transform field: no matrix work. A singular
+/// matrix maps the point nowhere.
+fn hit_mapped<'a>(cx: &HitCtx<'a>, node: taffy::prelude::NodeId, o: (f32, f32)) -> Option<HitCtx<'a>> {
+    use layout_core::paint::{mat_apply, mat_invert, mat_mul};
+    let p = cx.layout.paint_map.get(&node).filter(|p| p.transform.as_ref().is_some_and(|t| !t.is_empty()) || p.tf_translate.is_some() || p.tf_rotate.is_some() || p.tf_scale.is_some())?;
+    let l = cx.layout.taffy.layout(node).ok()?;
+    let m = mat_mul(mat_mul([1.0, 0.0, 0.0, 1.0, o.0, o.1], p.transform_matrix(l.size.width, l.size.height)?), [1.0, 0.0, 0.0, 1.0, -o.0, -o.1]);
+    let (px, py) = mat_invert(m).map_or((f32::NAN, f32::NAN), |i| mat_apply(i, cx.px, cx.py));
+    Some(HitCtx { px, py, top: cx.top.clone(), ..*cx })
+}
+
+// ---- AETHERTEXTCHANGEFOCUSSYNC (LEDGER SR1261): the engine's focused node and the page's activeElement move together through ONE focus update road (named tail block) ----
+
+impl AetherEngine {
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): whether `n` is a node of this engine's document (a node of another document,
+    /// an iframe's, never writes this page's activeElement).
+    fn focus_of_page(&self, n: &crate::dom::NodeRef) -> bool {
+        self.document.as_ref().is_some_and(|d| n.same_document(d))
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): a script `focus()` / `blur()` (or removing the focused element) moved
+    /// `document.activeElement`: the engine's focused node follows through `set_focus`, whose focus update then finds the
+    /// page already there and fires nothing (the script road ran the events). No scroll (as pointer focus).
+    fn adopt_script_focus(&mut self) {
+        let _pg = js::scope(&self.js_engine);
+        if self.js_engine.is_none() || self.focused_node.as_ref().is_some_and(|n| !self.focus_of_page(n)) {
+            return;
+        }
+        let page_focus = js::page(|p| p.focused).map(js::dom::node_ref).filter(|n| self.focus_of_page(n));
+        if page_focus != self.focused_node {
+            self.set_focus(page_focus);
+            self.relayout(); // `:focus` / `:focus-within` follow the script's move
+        }
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): `set_focus`'s page half: the focus update steps (`js::html::focus_update`: the
+    /// old text control's `change`, blur / focusout, focus / focusin, activeElement) for the engine's new focused node,
+    /// then the `:focus` restyle; a listener that moved focus again is adopted.
+    fn focus_sync_script(&mut self) {
+        let _pg = js::scope(&self.js_engine);
+        if self.focused_node.as_ref().is_some_and(|n| !self.focus_of_page(n)) {
+            return;
+        }
+        let new = self.focused_node.as_ref().map(|n| n.id().0);
+        let (w, h, scroll) = (self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+        let Some(js_engine) = self.js_engine.as_mut() else { return };
+        js_engine.set_viewport(w, h, scroll);
+        let moved = js::html::focus_update(&mut js_engine.vm, new);
+        let mutated = js::take_mutated();
+        if moved || mutated {
+            self.relayout();
+        }
+        if moved {
+            self.adopt_script_focus();
+        }
+    }
+
+    /// AETHERTEXTCHANGEFOCUSSYNC (SR1261): Enter in a single-line field commits its `change` (before the implicit submission).
+    fn commit_text_change(&mut self, node: &crate::dom::NodeRef) {
+        let _pg = js::scope(&self.js_engine);
+        let Some(js_engine) = self.js_engine.as_mut() else { return };
+        js::html::commit_change(&mut js_engine.vm, node.id().0);
+        if js::take_mutated() {
+            self.relayout();
+        }
+    }
+}
+
+// ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): the url cursor over the hovered element (named tail block) ----
+
+
+// ---- AETHERINPUTTYPINGFACTS (LEDGER SR1279): one selection per text control (the realm's store owns it, the engine caret is its working view), beforeinput / input as InputEvents, the number field's arrow-key step (named tail block) ----
+
+impl AetherEngine {
+    /// AETHERINPUTTYPINGFACTS (SR1279): the engine caret of text control `node` holding `value` as its selection's owner (the
+    /// realm's store: typing, setSelectionRange, select(), a script `value`) says; the engine's own (its affinity and goal x
+    /// kept) while the two agree. Without a script engine the engine caret stands alone.
+    fn typing_view(&self, node: &crate::dom::NodeRef, value: &str) -> forms::edit::EditState {
+        let mut e = self.edit;
+        e.clamp(value);
+        if self.js_engine.is_none() || !forms::is_text_editable(node) {
+            return e;
+        }
+        let (anchor, caret) = js::controls::typing_selection(node.id().0, value);
+        if (e.anchor, e.caret) != (anchor, caret) {
+            e = forms::edit::EditState::at(caret);
+            e.anchor = anchor;
+        }
+        e
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): the realm's selection of `node` into the engine caret (each edit-road entry).
+    fn typing_sync_in(&mut self, node: &crate::dom::NodeRef, value: &str) {
+        self.edit = self.typing_view(node, value);
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): the caret the focus paint draws: the owner's, so a script selection paints next frame.
+    fn typing_paint_view(&self, node: &crate::dom::NodeRef) -> forms::edit::EditState {
+        self.typing_view(node, &forms::control_value(node))
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): the engine caret back into the realm's selection of `node` (where every edit ends).
+    fn typing_sync_out(&mut self, node: &crate::dom::NodeRef) {
+        if self.js_engine.is_some() && forms::is_text_editable(node) {
+            let value = forms::control_value(node);
+            let mut e = self.edit;
+            e.clamp(&value);
+            js::controls::set_typing_selection(node.id().0, &value, e.anchor, e.caret);
+        }
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): the Input Events `inputType` of an edit key (`forms::edit` edits only these keys).
+    fn typing_key_type(key: &str) -> &'static str {
+        let (m, k) = forms::edit::parse_key(key);
+        let word = m.ctrl || m.alt;
+        match k {
+            Some(forms::edit::Key::Backspace) if word => "deleteWordBackward",
+            Some(forms::edit::Key::Backspace) => "deleteContentBackward",
+            Some(forms::edit::Key::Delete) if word => "deleteWordForward",
+            Some(forms::edit::Key::Delete) => "deleteContentForward",
+            _ => "insertLineBreak",
+        }
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): the cancelable `beforeinput` ahead of an edit of `node` (its value and selection still
+    /// the old ones). Canceled: the engine caret goes back to `was` and the edit is dropped (None).
+    fn typing_before(&mut self, node: &crate::dom::NodeRef, it: &'static str, data: Option<&str>, was: forms::edit::EditState) -> Option<&'static str> {
+        let Some(js_engine) = &mut self.js_engine else { return Some(it) };
+        let ok = js::controls::typing_input_event(&mut js_engine.vm, node.id().0, "beforeinput", it, data);
+        if js::take_mutated() {
+            self.relayout();
+        }
+        if ok {
+            return Some(it);
+        }
+        self.edit = was;
+        self.after_edit(node, false);
+        None
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): after a user edit of `node`: its selection is the caret's, its value is the user's,
+    /// the page hears the InputEvent `input`, and the caret takes what the listeners left (a masked field's rewrite and
+    /// setSelectionRange; a script `value` puts it at the end).
+    fn after_typing(&mut self, node: &crate::dom::NodeRef, it: &str, data: Option<&str>) {
+        self.typing_sync_out(node);
+        if let Some(js_engine) = &mut self.js_engine {
+            js::controls::typing_user_edited(node.id().0);
+            js::controls::typing_input_event(&mut js_engine.vm, node.id().0, "input", it, data);
+            if js::take_mutated() {
+                self.relayout();
+            }
+        }
+        self.typing_sync_in(node, &forms::control_value(node));
+        self.after_edit(node, false);
+    }
+
+    /// AETHERINPUTTYPINGFACTS (SR1279): ArrowUp / ArrowDown in number field `node`: one stepUp / stepDown (the IDL methods'
+    /// road) as the user's write (a commit fires `change`, SR1261) and one plain `input`. False without a script engine.
+    pub(crate) fn number_step(&mut self, node: &crate::dom::NodeRef, up: bool) -> bool {
+        let Some(js_engine) = &mut self.js_engine else { return false };
+        if !js::controls::user_step(&mut js_engine.vm, node.id().0, up) {
+            return true;
+        }
+        js::set_control_value(node, forms::control_value(node));
+        js::controls::typing_user_edited(node.id().0);
+        if let Some(js_engine) = &mut self.js_engine {
+            js_engine.fire(node, "input", true);
+        }
+        if js::take_mutated() {
+            self.relayout();
+        }
+        self.typing_sync_in(node, &forms::control_value(node));
+        self.after_edit(node, false);
+        true
+    }
+}
+// ---- AETHERFORMSSUBMITROAD (LEDGER SR1278): a user submission runs the ONE submission road; a disabled control gets no click (named tail block) ----
+
+impl AetherEngine {
+    /// AETHERFORMSSUBMITROAD (SR1278): steps (a)-(c) of a USER submission (a click / Space / Enter / label on a submit
+    /// button, implicit submission), run once, after the engine's own focus move: `js::controls::submit_form_with`
+    /// (re-entrancy, interactive validation, the ONE `submit` SubmitEvent with its submitter). False when the submission
+    /// stops; a blocked one's focus (the first invalid control whose `invalid` was not canceled) is adopted and scrolled into
+    /// view as keyboard focus is (the engine has no validation bubble: the report is the focus and the `invalid` events).
+    /// Without script, true (the no-script engine does not validate: unmoved).
+    fn user_submit_road(&mut self, form: &crate::dom::NodeRef, submitter: Option<&crate::dom::NodeRef>) -> bool {
+        let Some(js_engine) = &mut self.js_engine else { return true };
+        let go = js::controls::submit_form_with(&mut js_engine.vm, form.id().0, submitter.map(|s| s.id().0), false);
+        if js::take_mutated() {
+            self.relayout();
+        }
+        if !go {
+            let before = self.focused_node.clone();
+            self.adopt_script_focus();
+            if self.focused_node != before {
+                if let Some(n) = self.focused_node.clone() {
+                    crate::dom::a11y::focus::scroll_into_view(self, &n);
+                }
+            }
+        }
+        go
+    }
+
+    /// AETHERFORMSSUBMITROAD (SR1278): whether a user's hit `n` is, or is inside, a disabled form control (HTML §4.10.18.5:
+    /// a disabled control gets no click from user interaction; Chromium dispatches none to the control or to a child of
+    /// it, while mousedown / mouseup still arrive). The fieldset rule (not the first legend) is `forms::is_disabled`'s.
+    fn disabled_hit(n: &crate::dom::NodeRef) -> bool {
+        let mut cur = Some(n.clone());
+        while let Some(c) = cur {
+            let control = c.as_element().is_some_and(|e| matches!(e.name.local.as_ref(), "button" | "input" | "select" | "textarea" | "option" | "optgroup"));
+            if control && forms::is_disabled(&c) {
+                return true;
+            }
+            cur = c.parent();
+        }
+        false
+    }
+}
+impl AetherEngine {
+    /// AETHERCSSIMAGESETCURSOR (SR1259): css-ui-4 §5.1: the image and hotspot of the url cursor over the hovered element: the
+    /// nearest element on the hover path whose own `cursor` declared candidates (layout_core `PaintStyle::cursor_urls`; a
+    /// keyword-only cursor, or a link's UA `pointer` as `css::cursor_for` reads it, stops the walk), then its first candidate
+    /// whose image is in the store (a miss is asked once through `render::css_image_res`) and at most 128x128 (browsers'
+    /// cap). None = the keyword `cursor()` stands. Delivery to the shell is owed (AETHER-CURSOR-URL-DELIVER: the bus
+    /// carries a cursor name).
+    pub fn cursor_image(&self) -> Option<(std::rc::Rc<image::RgbaImage>, (u32, u32))> {
+        let _pg = js::scope(&self.js_engine);
+        let tree = self.layout_tree.as_ref()?;
+        let set: Vec<(&crate::dom::NodeRef, &[(String, f32, f32)])> =
+            tree.paint_map.iter().filter_map(|(id, p)| Some((tree.node_map.get(id)?, p.cursor_urls.as_deref()?))).collect();
+        if set.iter().all(|s| s.1.is_empty()) {
+            return None;
+        }
+        let urls = self.hover_path.iter().find_map(|n| match set.iter().find(|s| s.0 == n) {
+            Some(s) => Some(s.1),
+            None => n.as_element().filter(|e| matches!(e.name.local.as_ref(), "a" | "area") && e.attributes.borrow().get("href").is_some()).map(|_| &[][..]),
+        })?;
+        urls.iter().find_map(|(u, x, y)| {
+            let img = render::css_image_res(u)?.0;
+            (img.width() <= 128 && img.height() <= 128).then_some((img, (*x as u32, *y as u32)))
+        })
+    }
+}
+
+// ---- AETHERCONTENTEDITABLEBLOB (LEDGER SR1271): an editing host is a text-entry target — click focus, typed text and the editing keys at the document caret (named tail block) ----
+
+impl AetherEngine {
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): the editing host the engine's focus is in, and its plaintext-only state.
+    fn editable_host(&self) -> Option<(crate::dom::NodeRef, bool)> {
+        self.focused_node.as_ref().and_then(|n| crate::dom::a11y::focus::editing_host_of(n))
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a click whose target is in an editing host focuses the host through the ONE focus road
+    /// (`set_focus`); the press already placed the caret (`press_at`'s collapsed selection) when it hit the host's text, else the
+    /// caret goes to the end of the host (its last Text node's end, where the painter draws it). False: not editable content.
+    fn editable_click(&mut self, n: &crate::dom::NodeRef) -> bool {
+        let Some((host, _)) = crate::dom::a11y::focus::editing_host_of(n) else { return false };
+        self.set_focus(Some(host.clone()));
+        let inside = selection::get().is_some_and(|s| crate::dom::a11y::focus::editing_host_of(&js::dom::node_ref(s.focus.node)).is_some_and(|(h, _)| h == host));
+        if !inside {
+            let (id, kids) = (host.id().0, js::dom::children_of(host.id().0));
+            let end = match kids.last().copied().filter(|&k| js::dom::kind(k) == js::dom::NK::Text) {
+                Some(k) => selection::Point { node: k, offset: js::dom::with_doc(|d| js::dom::char_data(d, k)).encode_utf16().count() as u32 },
+                None => selection::Point { node: id, offset: kids.len() as u32 },
+            };
+            selection::set(Some(selection::Selection::collapsed(end)));
+        }
+        self.editable_done(&host);
+        true
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): typed (or IME-committed) text into the focused editing host. False: no host has focus.
+    fn editable_insert(&mut self, text: &str) -> bool {
+        let Some((host, plain)) = self.editable_host() else { return false };
+        self.editable_run(&host, plain, js::window::HostEdit::Text(text));
+        true
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): the editing keys of a focused host (reached only after an uncanceled `keydown`): Backspace /
+    /// Delete remove a grapheme, Enter breaks the line, Left / Right / Home / End move the caret inside the host; an unmodified
+    /// printable or Space keydown is the host's (its Text event types; the page does not scroll). Ctrl / Alt / Meta pass through.
+    fn editable_key(&mut self, key: &str) -> bool {
+        use forms::edit::Key as K;
+        let Some((host, plain)) = self.editable_host() else { return false };
+        let (m, Some(k)) = forms::edit::parse_key(key) else { return false };
+        if m.ctrl || m.alt || m.meta {
+            return false;
+        }
+        let edit = match k {
+            K::Backspace => js::window::HostEdit::Backward,
+            K::Delete => js::window::HostEdit::Forward,
+            K::Return => js::window::HostEdit::LineBreak,
+            K::Left | K::Right | K::Home | K::End => {
+                let (dir, gran) = match k { K::Left => ("left", "character"), K::Right => ("right", "character"), K::Home => ("backward", "lineboundary"), _ => ("forward", "lineboundary") };
+                let to = selection::get().and_then(|s| js::caret::modify(selection::Selection::collapsed(s.focus), "move", dir, gran));
+                if let Some(to) = to.filter(|t| crate::dom::a11y::focus::editing_host_of(&js::dom::node_ref(t.focus.node)).is_some_and(|(h, _)| h == host)) {
+                    selection::set(Some(to));
+                }
+                self.editable_done(&host);
+                return true;
+            }
+            K::Char(_) | K::Space => return true,
+            _ => return false,
+        };
+        self.editable_run(&host, plain, edit);
+        true
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): one host edit through the page realm (`js::window::host_edit`: beforeinput, the DOM change
+    /// with its mutation records, the caret, input), then the relayout and the caret's repaint.
+    fn editable_run(&mut self, host: &crate::dom::NodeRef, plain: bool, edit: js::window::HostEdit<'_>) {
+        let (w, h, scroll) = (self.width as f32, self.height as f32, (self.scroll_x, self.scroll_y));
+        if let Some(js_engine) = self.js_engine.as_mut() {
+            js_engine.set_viewport(w, h, scroll);
+            js::window::host_edit(&mut js_engine.vm, host.id().0, plain, edit, true);
+        }
+        self.editable_done(host);
+    }
+
+    /// AETHERCONTENTEDITABLEBLOB (SR1271): a host edit or caret move done: relayout what changed, restart the caret blink, repaint.
+    fn editable_done(&mut self, host: &crate::dom::NodeRef) {
+        if js::take_mutated() {
+            self.relayout();
+        }
+        self.after_edit(host, false);
+    }
+}
+
+// ---- AETHERINPUTCLICKPATH (LEDGER SR1295): the press's count and focus, the relayout's hover (named tail block) ----
+impl AetherEngine {
+    /// AETHERINPUTCLICKPATH (SR1295): the ONE click-streak rule (moved here from `selection_press`, which reads it for the
+    /// selection granularity): a press within 500 ms and 4 px of the last one continues its streak.
+    fn press_streak(&self, x: f64, y: f64, now: std::time::Instant) -> bool {
+        self.last_press.is_some_and(|(t, px, py, _)| now.duration_since(t) < std::time::Duration::from_millis(500) && (px - x).abs() <= 4.0 && (py - y).abs() <= 4.0)
+    }
+
+    /// AETHERINPUTCLICKPATH (SR1295): a press begins: its count (UI Events `detail`, unbounded: 1, 2, 3, 4 as Chromium) goes
+    /// to the page's mousedown / mouseup / click / dblclick; returns the element under the press (the mousedown target).
+    fn press_begin(&mut self, x: f64, y: f64) -> Option<crate::dom::NodeRef> {
+        self.press_detail = if self.press_streak(x, y, std::time::Instant::now()) { self.press_detail + 1 } else { 1 };
+        js::events::set_press_detail(self.press_detail);
+        self.hit_test(x, y)
+    }
+
+    /// AETHERINPUTCLICKPATH (SR1295): an uncanceled mousedown's default (UI Events §5.3.3, Chromium's order: mousedown,
+    /// focus, mouseup, click): the pressed element, still in its document, focuses its nearest focusable inclusive ancestor,
+    /// else focus goes to the body; a press inside the focused element finds that element and moves nothing.
+    fn press_focus(&mut self, pressed: Option<crate::dom::NodeRef>) {
+        let Some(n) = pressed.map(|n| retargeted(&n)) else { return };
+        if !n.ancestors().last().is_some_and(|d| d.as_document().is_some()) {
+            return;
+        }
+        let r = crate::dom::a11y::tree::Rendering::of(self);
+        let to = std::iter::once(n.clone()).chain(n.ancestors()).find(|a| crate::dom::a11y::focus::is_focusable(a, &r));
+        css::note_focus_modality(true);
+        self.set_focus(to);
+    }
+
+    /// AETHERINPUTCLICKPATH (SR1295): after the frame's relayouts, when the layout moved since the hover path was hit-tested,
+    /// the pointer re-hits its last position through `pointer_moved` with the page's synthetic-move flag: the boundary events
+    /// and `:hover` follow, no mousemove / pointermove fires (Chromium's fake move). Nothing while the pointer is captured or
+    /// before the first move over this document (SR67: a new document is not hovered until the pointer moves).
+    fn rehover(&mut self) {
+        let Some((x, y)) = self.pointer else { return };
+        if self.hover_epoch == self.layout_epoch || self.hover_path.is_empty() || self.pdf.is_some() || js::events::captured() {
+            self.hover_epoch = self.layout_epoch;
+            return;
+        }
+        js::events::set_synthetic_move(true);
+        self.pointer_moved(x, y);
+        js::events::set_synthetic_move(false);
+        self.hover_epoch = self.layout_epoch;
+    }
+}
+
+// ---- AETHERINPUTKEYPATH (LEDGER SR1296): one key sequence (keydown, keypress, the text, keyup), Space at keyup, the focused scroller and overscroll-behavior (named tail block) ----
+
+/// AETHERINPUTKEYPATH (SR1296): the key of the last `KeyDown` while its keyup is owed. The GTK shell sends `BrowserKey` then,
+/// for an unmodified key whose keyval is a non-control character, `BrowserText` (libs/quartzite/src/platforms/gtk/
+/// image_view.rs): exactly [`api::uievents::text_follows`], so the keyup waits for that Text. The macOS shell
+/// (platforms/macos/image_view.rs `key_down:`) sends a printable key as a bare `BrowserText` (no key events: inserted as
+/// any Text with no owed key) and Return / BackSpace as a bare `BrowserKey` (no Text expected): no pair it sends is split.
+/// A keyup still owed when any other event arrives, or at the tick, goes out then; `drop` (the keydown or keypress was
+/// canceled) dies with it, so a later IME / paste Text is never eaten by a stale cancel.
+struct KeyPending {
+    /// The key whose keyup is owed (None between an automation keydown and its keyup).
+    key: Option<String>,
+    /// The keydown or keypress was canceled: the Text of this key is not inserted.
+    drop: bool,
+    /// The focused control a Space keydown armed: activated after an uncanceled keyup while it keeps focus.
+    activate: Option<crate::dom::NodeRef>,
+}
+
+impl AetherEngine {
+    /// AETHERINPUTKEYPATH (SR1296): a key's down half (UI Events §5.6, as Chromium 158 orders it): `keydown`; `keypress` for
+    /// a key with a char code when keydown was not canceled; the default (editing, activation, scrolling) when neither was
+    /// canceled; a Space on a focused button / checkbox / radio / summary arms its activation for the keyup unless the
+    /// keydown was canceled (a canceled keypress does not disarm it, measured). True when the default ran.
+    fn key_down_seq(&mut self, key: &str) -> bool {
+        let down = self.key_event("keydown", key);
+        let press = down && self.key_press(key);
+        let activate = self.focused_node.clone().filter(|n| down && Self::space_activates(key, n));
+        self.key_pending = Some(KeyPending { key: None, drop: !press, activate });
+        if press {
+            self.key_default(key.to_string());
+        }
+        press
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): the `keypress` of `key` when it has a char code ([`api::uievents::KeyInit::char_code`]);
+    /// false when a listener canceled it.
+    fn key_press(&mut self, key: &str) -> bool {
+        if api::uievents::key_init(key).and_then(|k| k.char_code()).is_none() {
+            return true;
+        }
+        self.key_event("keypress", key)
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): Space on a node that activates at its keyup (a button, checkbox, radio or summary).
+    fn space_activates(key: &str, node: &crate::dom::NodeRef) -> bool {
+        let is_summary = node.as_element().is_some_and(|e| &*e.name.local == "summary");
+        forms::edit::parse_key(key).1 == Some(forms::edit::Key::Space)
+            && (is_summary || matches!(layout::control_kind(node), Some(layout::Control::Checkbox | layout::Control::Radio | layout::Control::Button)))
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): after the down half: the keyup is owed until the shell's Text when one follows
+    /// ([`api::uievents::text_follows`]), else it goes out now.
+    fn key_up_after(&mut self, key: String) {
+        let follows = api::uievents::text_follows(&key);
+        let p = self.key_pending.get_or_insert(KeyPending { key: None, drop: false, activate: None });
+        p.key = Some(key);
+        if !follows {
+            self.key_up_flush();
+        }
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): whether the shell's Text may be inserted: false only for the Text of the key whose
+    /// keyup is owed when its keydown or keypress was canceled. A Text with no owed key (IME, macOS) inserts.
+    fn key_text_take(&mut self) -> bool {
+        !self.key_pending.as_ref().is_some_and(|p| p.key.is_some() && p.drop)
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): the owed keyup (its own modifier released), then an armed Space activation when the
+    /// keyup was not canceled and the armed node still has focus. Nothing owed: nothing happens.
+    fn key_up_flush(&mut self) {
+        if !self.key_pending.as_ref().is_some_and(|p| p.key.is_some()) {
+            return;
+        }
+        let Some(p) = self.key_pending.take() else { return };
+        let ok = self.key_event("keyup", p.key.as_deref().unwrap_or_default());
+        if let Some(n) = p.activate.filter(|n| ok && self.focused_node.as_ref() == Some(n)) {
+            self.activate(&n, (0, 0));
+        }
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): an automation keyup (WebDriver's explicit key release): the same flush.
+    fn key_up_explicit(&mut self, key: String) {
+        self.key_pending.get_or_insert(KeyPending { key: None, drop: false, activate: None }).key = Some(key);
+        self.key_up_flush();
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): keyboard scrolling by `dy` (`page`: a page key, 87.5 % of the scroller's client height, floored as Chromium 158 steps: 87 of 100):
+    /// the focused element's inclusive scroll chain (`layout_core::scroll::scroll_chain`); the first vertically
+    /// scrollable box that can move that way takes the whole step and the rest is dropped (Chromium 158 latches a key
+    /// scroll: PageDown at 190 of 200 leaves the document at 0); a box with `overscroll-behavior-y` contain / none that
+    /// cannot move stops it. No box: the document, without the pointer's wheel chain.
+    fn key_scroll_focused(&mut self, dy: f64, page: bool) {
+        let dy = dy.clamp(-1e7, 1e7);
+        let id = self.focused_node.clone().and_then(|n| self.box_id(&n).map(|(_, id)| id));
+        if let (Some(id), Some(tree)) = (id, self.layout_tree.as_mut()) {
+            for c in layout_core::scroll::scroll_chain(tree, id) {
+                if !layout_core::scroll::user_scrollable(tree, c).1 {
+                    continue;
+                }
+                let d = if page { dy.signum() * (layout_core::scroll::client_rect(tree, c).3 as f64 * PAGE_FRACTION).floor().max(1.0) } else { dy };
+                let (oy, my) = (layout_core::scroll::offset(tree, c).1, layout_core::scroll::max_scroll(tree, c).1);
+                if (d > 0.0 && oy < my - 0.5) || (d < 0.0 && oy > 0.5) {
+                    Self::scroll_panels(tree, &[c], 0.0, d as f32, &mut self.scroll_events);
+                    layout::remember_scroll(tree);
+                    self.damage_rects.push((0, 0, self.width, self.height));
+                    self.needs_repaint = true;
+                    return;
+                }
+                if Self::overscroll_contained(tree, c, true) {
+                    return;
+                }
+            }
+        }
+        let p = self.pointer.take();
+        self.scroll_without_wheel(0.0, dy);
+        self.pointer = p;
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): box `id`'s element computes `overscroll-behavior-y` (`y`) or `-x` to contain or none
+    /// (css-overscroll-1 §3: no scroll chaining past it), through CSSOM's one computed-value road.
+    fn overscroll_contained(tree: &layout::LayoutTree, id: taffy::prelude::NodeId, y: bool) -> bool {
+        let Some(n) = tree.node_map.get(&id) else { return false };
+        let v = js::cssom::computed_value(n.id().0, if y { "overscroll-behavior-y" } else { "overscroll-behavior-x" });
+        matches!(v.as_str(), "contain" | "none")
+    }
+
+    /// AETHERINPUTKEYPATH (SR1296): `layout_core::scroll::scroll_by` over `chain` honouring overscroll-behavior: with no
+    /// contained member it is `scroll_by` unchanged; else each axis scrolls the chain up to and including its first
+    /// contained member and that axis's remainder is 0 (it never reaches the viewport).
+    fn overscroll_scroll_by(tree: &mut layout::LayoutTree, chain: &[taffy::prelude::NodeId], dx: f32, dy: f32) -> (f32, f32) {
+        let cut = |tree: &layout::LayoutTree, y: bool| chain.iter().position(|&c| Self::overscroll_contained(tree, c, y));
+        let (cx, cy) = (cut(tree, false), cut(tree, true));
+        if cx.is_none() && cy.is_none() {
+            return layout_core::scroll::scroll_by(tree, chain, dx, dy);
+        }
+        let (rx, _) = layout_core::scroll::scroll_by(tree, &chain[..cx.map_or(chain.len(), |i| i + 1)], dx, 0.0);
+        let (_, ry) = layout_core::scroll::scroll_by(tree, &chain[..cy.map_or(chain.len(), |i| i + 1)], 0.0, dy);
+        (if cx.is_some() { 0.0 } else { rx }, if cy.is_some() { 0.0 } else { ry })
     }
 }

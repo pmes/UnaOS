@@ -112,7 +112,7 @@ pub struct ChildSurface {
 }
 
 #[derive(Default)]
-struct Tree {
+pub(crate) struct Tree {
     contexts: Vec<BrowsingContext>,
     next: ContextId,
     /// (arena pointer, container id) → the container's painted surface.
@@ -394,3 +394,6 @@ pub fn snapshot(any: &NodeRef, document: usize) -> (NodeRef, Vec<(usize, usize)>
     }
     (NodeRef::from_arena(Rc::new(RefCell::new(dst)), html_core::Document::ROOT), map)
 }
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the browsing-context tree follows the engine running script (named tail block) ----
+pub(crate) fn realm_swap(t: &mut Tree) { crate::js::swap_ref(&TREE, t); }

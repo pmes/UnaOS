@@ -283,6 +283,14 @@ impl Element for El<'_> {
             ElementState::PopoverOpen => is_page_doc(self.doc) && crate::js::toplayer::is_popover_showing(self.id.0),
             ElementState::Modal => is_page_doc(self.doc) && crate::js::toplayer::is_modal(self.id.0),
             ElementState::Fullscreen => is_page_doc(self.doc) && crate::js::fullscreen::element() == Some(self.id.0),
+            ElementState::Checked if is_page_doc(self.doc) => live_checked(self), // AETHERSELECTCONTROLSTATES (SR1280): the live checkedness / selectedness
+            ElementState::Default if submit_button_in(self.doc, self.id) => is_default_button(self), // AETHERSELECTCONTROLSTATES (SR1280): the form's default button
+            ElementState::Indeterminate => live_indeterminate(self), // AETHERSELECTCONTROLSTATES (SR1280): the IDL flag, an unchecked radio group, a value-less progress
+            // AETHERAUDITJSSMALLFIXES (SR1263): the validity states and `:placeholder-shown` read the page's ONE validity computation
+            // and the live control value (js/controls.rs); another arena keeps css_core's attribute answer.
+            ElementState::Valid | ElementState::Invalid if is_page_doc(self.doc) => crate::js::controls::selector_validity(self.id.0).is_some_and(|v| v.0 == (s == ElementState::Valid)),
+            ElementState::InRange | ElementState::OutOfRange if is_page_doc(self.doc) => crate::js::controls::selector_validity(self.id.0).and_then(|v| v.1).is_some_and(|r| r == (s == ElementState::InRange)),
+            ElementState::PlaceholderShown if is_page_doc(self.doc) => crate::js::controls::placeholder_shown(self.id.0),
             _ => html_state(self, s),
         }
     }
@@ -510,4 +518,69 @@ fn rewrite_host(s: &str) -> Option<String> {
         i += 1;
     }
     changed.then_some(out)
+}
+
+// ---- AETHERSHADOWRENDER (LEDGER SR1262): the cascade's door to the `:host` rewrite (named tail block) ----
+
+impl Selectors {
+    /// AETHERSHADOWRENDER (SR1262): a shadow tree's sheet text with `:host` / `:host(<compound>)` rewritten exactly as
+    /// [`Selectors::compile`] rewrites a selector (this module is private to `dom`; the cascade reaches it through the
+    /// re-exported type). None when the text names no `:host`.
+    pub(crate) fn host_rewritten(sheet: &str) -> Option<String> {
+        rewrite_host(sheet)
+    }
+
+    /// AETHERSHADOWRENDER (SR1262): [`HOST_MARK`], the attribute only the in-scope host reports.
+    pub(crate) const HOST_MARK: &'static str = HOST_MARK;
+}
+
+// ---- AETHERSELECTCONTROLSTATES (LEDGER SR1280): :checked / :default / :indeterminate from the live control state (named tail block) ----
+
+/// AETHERSELECTCONTROLSTATES (SR1280): `:checked` (HTML §4.16.3) from the live state: a checkbox / radio's checkedness (the
+/// dirty flag a click or `checked =` set, else the attribute); an option's selectedness as its select shows it
+/// (`controls::selected_options_in`, the `selectedOptions` rule); anything else css_core's attribute answer.
+fn live_checked(el: &El<'_>) -> bool {
+    let doc = el.doc;
+    let ty = el.attr("type").map(|t| t.to_ascii_lowercase());
+    match el.local_name() {
+        "input" if matches!(ty.as_deref(), Some("checkbox" | "radio")) => {
+            crate::js::PAGE.with(|p| p.try_borrow().ok().and_then(|p| p.checked.get(&el.id.0).copied())).unwrap_or_else(|| el.has_attr("checked"))
+        }
+        "option" => {
+            let up = doc.parent_element(el.id);
+            let sel = up.filter(|p| doc.element(*p).is_some_and(|e| e.is_html("optgroup"))).and_then(|g| doc.parent_element(g)).or(up);
+            match sel.filter(|s| doc.element(*s).is_some_and(|e| e.is_html("select"))) {
+                Some(s) => crate::js::controls::selected_options_in(doc, s.0).contains(&el.id.0),
+                None => html_state(el, ElementState::Checked),
+            }
+        }
+        _ => html_state(el, ElementState::Checked),
+    }
+}
+
+/// A submit button (HTML §4.10.18.6): a `<button>` not of type button / reset, an `<input type=submit|image>`.
+fn submit_button_in(doc: &Document, id: NodeId) -> bool {
+    let Some(e) = doc.element(id) else { return false };
+    let ty = e.attr("type").map(|t| t.to_ascii_lowercase());
+    (e.is_html("button") && !matches!(ty.as_deref(), Some("reset" | "button"))) || (e.is_html("input") && matches!(ty.as_deref(), Some("submit" | "image")))
+}
+
+/// `:default` on a submit button: it is its form owner's default button, the first submit button in tree order whose form
+/// owner is that form (`controls::form_owner_in`); a button with no form owner is nobody's default.
+fn is_default_button(el: &El<'_>) -> bool {
+    let doc = el.doc;
+    let Some(form) = crate::js::controls::form_owner_in(doc, el.id.0) else { return false };
+    doc.descendants(Document::ROOT).find(|&n| submit_button_in(doc, n) && crate::js::controls::form_owner_in(doc, n.0) == Some(form)) == Some(el.id)
+}
+
+/// `:indeterminate`: a checkbox whose `indeterminate` IDL flag is set, a radio whose group has no checked radio, a
+/// `<progress>` without a `value`.
+fn live_indeterminate(el: &El<'_>) -> bool {
+    let ty = el.attr("type").map(|t| t.to_ascii_lowercase());
+    match (el.local_name(), ty.as_deref()) {
+        ("progress", _) => !el.has_attr("value"),
+        ("input", Some("checkbox")) => is_page_doc(el.doc) && crate::js::controls::is_indeterminate(el.id.0),
+        ("input", Some("radio")) => is_page_doc(el.doc) && crate::js::controls::checked_radio_in_group(el.id.0).is_none(),
+        _ => false,
+    }
 }

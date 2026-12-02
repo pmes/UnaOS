@@ -321,7 +321,7 @@ pub fn plan_marks(layout: &LayoutTree, root: taffy::NodeId) -> HashMap<usize, Ve
 }
 
 /// The part of each text fragment of the IFC at `root` that the range `sel` covers.
-fn plan_range(layout: &LayoutTree, root: taffy::NodeId, sel: Selection) -> HashMap<usize, FragSel> {
+pub(crate) fn plan_range(layout: &LayoutTree, root: taffy::NodeId, sel: Selection) -> HashMap<usize, FragSel> {
     let mut out = HashMap::new();
     let Some(il) = layout.inline.get(&root) else { return out };
     let Some(doc) = layout.node_map.values().next().map(|n| n.document_node()) else { return out };
@@ -748,4 +748,15 @@ mod tests {
         assert_eq!(byte_to_utf16("a😀b", 5), 3);
         assert_eq!(utf16_to_byte("ab", 9), 2);
     }
+}
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the selection, its order cache and the find marks follow the engine running script (GEN stays: a monotonic repaint cue) (named tail block) ----
+pub(crate) fn realm_swap(sel: &mut Option<Selection>, order: &mut Option<((u64, usize, usize), Rc<Order>)>, marks: &mut Vec<(Point, Point)>) { crate::js::swap_cell(&SEL, sel); crate::js::swap_ref(&ORDER, order); crate::js::swap_ref(&MARKS, marks); }
+
+// ---- AETHERRANGERECTSCARETPOINT (LEDGER SR1284): the x extent of a fragment's selected bytes, shared by the highlight and Range rects (named tail block) ----
+
+/// AETHERRANGERECTSCARETPOINT (SR1284): the pen-relative x extent (x0, x1) of bytes [start, end) of fragment `text` laid
+/// out by `adv` — the ONE geometry the selection highlight (render) and `Range.getClientRects` (js/cssom.rs) both read.
+pub(crate) fn frag_span(adv: &crate::fonts::lines::Advancer, text: &str, start: usize, end: usize) -> (f32, f32) {
+    (caret_x(adv, text, start), caret_x(adv, text, end))
 }

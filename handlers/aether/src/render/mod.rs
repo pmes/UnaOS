@@ -26,12 +26,12 @@ struct Inherited {
     white_space: u8,
     word_break: u8,
     overflow_wrap: u8,
-    letter_spacing: f32, caret_color: Option<(u8, u8, u8, u8)>,
+    letter_spacing: f32, caret_color: Option<(u8, u8, u8, u8)>, accent_color: Option<(u8, u8, u8)>, // SR1268: accent-color (None = auto)
     line_through: bool, overline: bool,
     /// vertical-align super/sub: paint-time baseline shift in px.
     shift_y: f32,
     /// list-style-type in effect (layout::PaintStyle::list_style codes).
-    list_style: u8,
+    list_style: u8, list_image: Option<NodeId>, // AETHERLISTSTYLECONTENTIMAGE (SR1258): the box whose `PaintStyle::list_image` is in effect
     family: u16, // fonts::family_list id
     /// The image-replacement idiom: this subtree's text is off-box, but
     /// its boxes and backgrounds still paint.
@@ -88,6 +88,7 @@ pub struct TextBox {
     pub bottom: f32,
     pub adv: Advancer,
     pub scroll: (i32, i32),
+    pub dom: usize, // AETHERRANGERECTSCARETPOINT (SR1284): the DOM Text node (usize::MAX: none): js/cssom.rs pairs the painted box with the script-side layout's fragment
 }
 
 thread_local! {
@@ -96,7 +97,7 @@ thread_local! {
 
 /// The text fragments the last full frame painted, in paint order (topmost last).
 pub fn text_boxes() -> Vec<TextBox> {
-    TEXT_BOXES.with(|t| t.borrow().clone())
+    index_install(); TEXT_BOXES.with(|t| t.borrow().clone()) // AETHERPAINTINDEXPERENGINE (SR1231): this engine's index
 }
 
 // ---- AETHERPAINTPERF (SR130): the paint index ----------------------------------------------------------
@@ -249,7 +250,7 @@ fn box_inputs(layout: &LayoutTree, id: NodeId) -> Option<String> {
         return None;
     }
     let p = layout.paint_map.get(&id);
-    if p.is_some_and(|p| p.has_bg_url()) {
+    if p.is_some_and(|p| p.has_bg_url() || p.mask_image.is_some() || p.list_image.is_some()) {
         return None;
     }
     let text = n.filter(|n| layout_core::DomNode::is_text(*n)).map(layout_core::DomNode::text);
@@ -271,7 +272,7 @@ fn any_outline(layout: &LayoutTree) -> bool {
 
 /// AETHERPAINTPERF2 (SR132): the engine took the last indexed frame's boxes (`take_snapshot`).
 pub(crate) fn take_snapshot() -> FrameSnap {
-    INDEX.with(|x| std::mem::take(&mut x.borrow_mut().snap))
+    index_install(); INDEX.with(|x| std::mem::take(&mut x.borrow_mut().snap)) // AETHERPAINTINDEXPERENGINE (SR1231): this engine's index
 }
 
 /// AETHERPAINTPERF2 (SR132): reads the paint inputs of the boxes `snap` (the last frame of `layout`) placed on
@@ -384,7 +385,7 @@ pub(crate) fn relayout_damage(
 /// The union of the last frame's subtree ink of `nodes` (boxes it did not paint add nothing), and the scroll
 /// offset that frame painted at; the rect is None when one of them is unbounded.
 pub(crate) fn subtree_ink(nodes: &[NodeId]) -> (Option<Ink>, (i32, i32)) {
-    INDEX.with(|x| {
+    index_install(); INDEX.with(|x| { // AETHERPAINTINDEXPERENGINE (SR1231): this engine's index
         let x = x.borrow();
         let mut acc = INK_NONE;
         for n in nodes {
@@ -491,10 +492,10 @@ fn root_inherited() -> Inherited {
         white_space: 0,
         word_break: 0,
         overflow_wrap: 0,
-        letter_spacing: 0.0, caret_color: None,
+        letter_spacing: 0.0, caret_color: None, accent_color: None,
         line_through: false, overline: false,
         shift_y: 0.0,
-        list_style: 1,
+        list_style: 1, list_image: None,
         family: crate::fonts::STANDARD, // the default standard font (Times New Roman)
         text_hidden: false,
         text_transform: 0,
@@ -699,8 +700,8 @@ fn draw_decorations(
         for (a, b, y, h) in deco_rects(deco.style, x0, x1, underline_top(face, size, &deco, baseline, &m, t), t) { hline(a, b, y, h); }
     }
     if deco.line_through {
-        for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - m.line_through_offset, t) { hline(a, b, y, h); }
-    } if deco.overline { for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - m.overline_offset, t) { hline(a, b, y, h); } }
+        for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - deco.thickness.map_or(m.line_through_offset, |t| -(-(m.overline_offset / 3.0) - t / 2.0 + 0.5).floor()), t) { hline(a, b, y, h); }
+    } if deco.overline { for (a, b, y, h) in deco_rects(deco.style, x0, x1, baseline - m.overline_offset - t, t) { hline(a, b, y, h); } }
 }
 
 /// How one background (or mask) layer maps onto a box: the painted image
@@ -964,7 +965,7 @@ fn draw_text(
 /// The inherited paint state of an element's subtree: font, colour,
 /// decorations, white-space, list style, super/sub shift (CSS 2.2 §6.2,
 /// with the html.css UA defaults by tag).
-fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::PaintStyle, dom_node: &crate::dom::NodeRef, node: NodeId) {
+fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::PaintStyle, dom_node: &crate::dom::NodeRef, node: NodeId) { // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the inherited fields a display: contents parent hands its promoted children are css::contents_fold's list (keep in step)
     if spec.text_shadows.is_some() {
         inherited.text_shadow = Some(node);
     }
@@ -1016,13 +1017,13 @@ fn inherit_element(inherited: &mut Inherited, tag: &str, spec: &crate::layout::P
         .unwrap_or_else(|| layout_core::css::white_space_halves(Some(spec), layout_core::paint::or_tag(Some(spec), layout_core::paint::INHERIT_WHITE_SPACE, inherited.white_space, |w| crate::layout::default_white_space(tag, w))));
     if let Some(v) = spec.word_break { inherited.word_break = v; }
     if let Some(v) = spec.overflow_wrap { inherited.overflow_wrap = v; }
-    if let Some(v) = spec.letter_spacing { inherited.letter_spacing = v; } caret_inherit(inherited, spec);
+    if let Some(v) = spec.letter_spacing { inherited.letter_spacing = v; } caret_inherit(inherited, spec); if let Some(c) = spec.accent_color { inherited.accent_color = c; } // SR1268: accent-color rides Inherited
     inherited.line_through = spec
         .line_through
         .unwrap_or_else(|| crate::layout::default_line_through(tag, false)) || inherited.line_through; inherited.overline = spec.overline.unwrap_or(false) || inherited.overline;
     // html.css list styles: ul disc (circle one level down,
     // square deeper), ol decimal; inherited into the items.
-    inherited.list_style = list_style_of(tag, inherited.list_style, spec, dom_node);
+    inherited.list_style = list_style_of(tag, inherited.list_style, spec, dom_node); if spec.list_image.is_some() { inherited.list_image = Some(node); } // AETHERLISTSTYLECONTENTIMAGE (SR1258)
     // Blink: super raises by parent-size/3 + 1, sub lowers by
     // parent-size/5 + 1.
     match layout_core::default_vertical_align(tag).map(|v| v.0) { // SR1207: the ONE UA vertical-align table
@@ -1078,7 +1079,7 @@ pub(crate) fn is_stacking_context(layout: &LayoutTree, id: NodeId) -> bool {
     if matches!(kind, 3 | 4) || (kind != 0 && z.is_some()) {
         return true;
     }
-    if p.opacity.is_some_and(|o| o < 1.0) {
+    if p.opacity.is_some_and(|o| o < 1.0) || p.isolate == Some(true) || p.stacking_hint() { // SR1299: will-change / contain / mix-blend-mode; SR1268: css-compositing-1 §3.4 isolation: isolate
         return true;
     }
     // css-transforms-1 §3 / css-masking-1 §5: a transform or a clip-path other than none.
@@ -1311,7 +1312,7 @@ fn paint_marker(
 /// with a white tick, or a #0075ff ring around a #0075ff dot.
 #[allow(clippy::too_many_arguments)]
 fn paint_checkable(
-    x: f32, y: f32, w: f32, h: f32, radio: bool, checked: bool,
+    x: f32, y: f32, w: f32, h: f32, radio: bool, checked: bool, accent: Option<(u8, u8, u8)>,
     surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
 ) {
     let mut blend_at = |px: u32, py: u32, c: (u8, u8, u8), a: f32| {
@@ -1324,7 +1325,7 @@ fn paint_checkable(
             blend_px(surface, width, px, py, c, (a * 255.0).round() as u8);
         }
     };
-    let blue = (0, 117, 255);
+    let blue = accent.unwrap_or((0, 117, 255)); // SR1268: accent-color, else Chromium's #0075ff
     let grey = (118, 118, 118);
     let r = if radio { [w.min(h) / 2.0; 4] } else { [2.0; 4] };
     let frame = |c| [Some((1.0, c, 0u8, 1.0)); 4];
@@ -2185,7 +2186,7 @@ fn frame_walk(
     if !index_only {
         dump_layout(layout);
     }
-    TEXT_BOXES.with(|t| t.borrow_mut().clear());
+    index_install(); TEXT_BOXES.with(|t| t.borrow_mut().clear()); // AETHERPAINTINDEXPERENGINE (SR1231): this engine's index
 
     // Clear damaged regions to the CANVAS background: the root element's
     // background, else body's (CSS Backgrounds §2.11.2 — the root/body
@@ -2650,15 +2651,15 @@ fn frame_walk(
                 // painting the raw box would show a solid blob where the
                 // page means an icon glyph.
                 let mask = spec.mask_image.as_ref().map(|url| {
-                    crate::images::get(url).map(|img| {
+                    css_image_res(url).map(|(img, res)| {
                         let g = resolve_bg_geometry(
                             spec.mask_size.as_deref(),
                             spec.mask_position.as_deref(),
                             spec.mask_repeat,
                             bw,
                             bh,
-                            img.width() as f32,
-                            img.height() as f32,
+                            img.width() as f32 / res,
+                            img.height() as f32 / res,
                         );
                         (img, g)
                     })
@@ -2744,21 +2745,21 @@ fn frame_walk(
                                 blend_px(surface, width, x, y, c, (a * 255.0).round() as u8);
                             }
                         };
-                        effects::paint_gradient(g, box_sx, box_sy, bw, bh, width, height, &cover, &mut blend_g);
+                        paint_gradient_layer(g, (layer.size, layer.position, layer.repeat), box_sx, box_sy, bw, bh, width, height, &cover, &mut blend_g);
                     }
                     // background-image paints over the color, under content,
                     // honouring background-size / -position / -repeat (the
                     // sprite-sheet idiom is exactly a positioned no-repeat
                     // layer of an intrinsically-sized sheet).
-                    if let Some(img) = layer.url().and_then(crate::images::get) {
+                    if let Some((img, res)) = layer.url().and_then(css_image_res) {
                         let g = resolve_bg_geometry(
                             layer.size,
                             layer.position,
                             layer.repeat,
                             bw,
                             bh,
-                            img.width() as f32,
-                            img.height() as f32,
+                            img.width() as f32 / res,
+                            img.height() as f32 / res,
                         );
                         for y in y_start..end_y {
                             for x in x_start..end_x {
@@ -2815,7 +2816,7 @@ fn frame_walk(
                 if tag == "img" || image_input {
                     let src = crate::images::img_source(dom_node, crate::images::SELECTION_VIEWPORT); // AETHERMEDIA SR107: <picture>
                     if let Some(img) = src.as_deref().and_then(crate::images::get) {
-                        image_painted = true;
+                        image_painted = true; if !paint_img_object_fit(spec.object_fit, spec.object_position.as_deref(), &img, layout_box, box_sx, box_sy, surface, width, height, damage_rects, clip) {
                         // The painted SPAN clamps to the viewport; the box
                         // ORIGIN must not. Clamping the origin re-anchors a
                         // scrolled-off image to the viewport edge, so it
@@ -2843,7 +2844,7 @@ fn frame_walk(
                                 }
                             }
                         }
-                    } else if tag == "img" { paint_img_alt(layout, node_id, box_sx, box_sy, layout_box, &inherited, surface, width, height, damage_rects, clip); } // AETHERIMGALT (SR681): a failed img paints its alt text
+                    } } else if tag == "img" { paint_img_alt(layout, node_id, box_sx, box_sy, layout_box, &inherited, surface, width, height, damage_rects, clip); } // AETHERIMGALT (SR681): a failed img paints its alt text
                 }
 
                 if tag == "canvas" {
@@ -2875,6 +2876,8 @@ fn frame_walk(
                         }
                     }
                 }
+
+                if tag == "svg" { paint_svg_inline(dom_node, &inherited, layout_box, box_sx, box_sy, surface, width, height, damage_rects, clip); } // AETHERSVGINLINEPAINT (SR1287): the subtree rasterized through images::decode_svg at the content box
 
                 if tag == "video" || tag == "audio" {
                     if let Some(media) = crate::media::paint_for(dom_node) {
@@ -2934,7 +2937,7 @@ fn frame_walk(
                 // Chromium's control theme paints a 1px #767676 frame at the
                 // outer edge of the (2px) UA border; checkboxes and radios
                 // are drawn whole below.
-                let mut border = spec.border.map(|b| layout_core::paint::border_ink(b, spec.currentcolor, inherited.color)).or(if is_control && !checkable && !image_input && !file_input {
+                let mut border = spec.border.filter(|_| !collapse_owned(layout, node_id)).map(|b| layout_core::paint::border_ink(b, spec.currentcolor, inherited.color)).or(if is_control && !checkable && !image_input && !file_input {
                     Some(layout_core::paint::pending_frame(spec.border_pending, inherited.color, layout_core::ua_colours(inherited.scheme).frame)) // SR1058 fold: SR1031's scheme frame is the default side
                 } else {
                     None
@@ -2980,7 +2983,7 @@ fn frame_walk(
                     // checkedness and the `checked` attribute stays the default (HTML §4.10.5.1.15).
                     let checked = crate::forms::checkedness(dom_node);
                     let radio = kind == Some(crate::layout::Control::Radio);
-                    paint_checkable(box_sx, box_sy, bw, bh, radio, checked, surface, width, height, damage_rects, clip);
+                    paint_checkable(box_sx, box_sy, bw, bh, radio, checked, inherited.accent_color, surface, width, height, damage_rects, clip);
                 }
                 if kind == Some(crate::layout::Control::Select) {
                     // The drop-down arrow: Chromium's menulist chevron, pixel for pixel (its ink
@@ -3082,7 +3085,7 @@ fn frame_walk(
                                 .or_else(|| attrs.get("value"))
                                 .filter(|v| !v.is_empty())
                         };
-                        let is_placeholder = shown.is_none();
+                        let is_placeholder = shown.is_none(); let adv = if is_placeholder { placeholder_adv(dom_node, adv) } else { adv }; // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the ::placeholder font
                         let password = attrs.get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("password"));
                         let mut value = shown.or_else(|| attrs.get("placeholder").filter(|_| !is_push_button)).unwrap_or("").to_string();
                         if password && !is_placeholder {
@@ -3091,7 +3094,7 @@ fn frame_walk(
                         drop(attrs);
                         // Field text is black (FieldText), a placeholder
                         // #757575 (html.css ::placeholder darkGray).
-                        let value_color = if is_placeholder { (117, 117, 117) } else { spec.color.unwrap_or_else(|| layout_core::paint::or_tag(Some(&spec), layout_core::paint::INHERIT_COLOR, inherited.color, |_| (0, 0, 0))) };
+                        let (value_color, ph_alpha) = if is_placeholder { placeholder_ink(dom_node) } else { (spec.color.unwrap_or_else(|| layout_core::paint::or_tag(Some(&spec), layout_core::paint::INHERIT_COLOR, inherited.color, |_| (0, 0, 0))), 1.0) }; // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the ::placeholder ink (UA darkGray without a rule)
                         let fs = inherited.font_size;
                         let is_field = kind == Some(crate::layout::Control::Field);
                         let focus = if is_field { focus_of(dom_node) } else { None };
@@ -3144,10 +3147,10 @@ fn frame_walk(
                                 }
                                 if !value.is_empty() {
                                     let mode = crate::fonts::lines::TextMode { white_space: 2, ..Default::default() };
-                                    draw_lines(
+                                    with_ink_alpha(ph_alpha, || draw_lines( // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the ::placeholder alpha (the typed value 1.0)
                                         &value, tx, ty, f32::MAX, &adv, 0.0, value_color, &mode, Deco::default(), &[],
                                         surface, width, height, damage_rects, clip,
-                                    );
+                                    ));
                                 }
                                 if let Some(f) = focus.filter(|f| f.caret_visible) {
                                     let caret = if is_placeholder { 0 } else { f.caret };
@@ -3315,7 +3318,7 @@ fn frame_walk(
                     if let Some(f) = mk.family { sel.family = f; }
                     let fs = mk.size(inherited.font_size);
                     let color = mk.color.unwrap_or(inherited.color);
-                    let draw = !mk.none && (mk.text.is_some() || inherited.list_style != 0);
+                    let draw = !mk.none && (mk.text.is_some() || inherited.list_style != 0 || inherited.list_image.is_some());
                     if let (true, Some(item_face)) = (draw, crate::fonts::face(&inherited.sel())) {
                         let base = match layout.inline.get(&node_id).and_then(|l| l.first_baseline) {
                             Some(b) => content_y + b,
@@ -3327,13 +3330,13 @@ fn frame_walk(
                                 let w = adv.str(t);
                                 draw_shaped(t, &adv, content_x - w, base.round(), color, surface, width, height, damage_rects, clip);
                             }
-                            None => paint_marker(
-                                dom_node, inherited.list_style, content_x, base.round(), &adv,
+                            None => list_image_marker(layout, inherited.list_image,
+                                dom_node, inherited.list_style, content_x + marker_inside_dx(layout, node_id, &adv), base.round(), &adv, // AETHERTEXTINDENTFIRSTLINE (SR1282): an inside bullet
                                 color, surface, width, height, damage_rects, clip,
                             ),
                         }
                     }
-                } else if is_item && inherited.list_style != 0 && !inherited.text_hidden {
+                } else if is_item && (inherited.list_style != 0 || inherited.list_image.is_some()) && !inherited.text_hidden {
                     if let Some(f) = crate::fonts::face(&inherited.sel()) {
                         let fs = inherited.font_size;
                         let base = match layout.inline.get(&node_id).and_then(|l| l.first_baseline) {
@@ -3342,8 +3345,8 @@ fn frame_walk(
                         };
                         // ::marker text is unaffected by the item's letter/word spacing
                         let adv = Advancer::new(inherited.sel(), fs, 0.0).with_dir(inherited.rtl);
-                        paint_marker(
-                            dom_node, inherited.list_style, content_x, base.round(), &adv,
+                        list_image_marker(layout, inherited.list_image,
+                            dom_node, inherited.list_style, content_x + marker_inside_dx(layout, node_id, &adv), base.round(), &adv, // AETHERTEXTINDENTFIRSTLINE (SR1282): an inside bullet
                             inherited.color, surface, width, height, damage_rects, clip,
                         );
                     }
@@ -3368,7 +3371,7 @@ fn frame_walk(
                             word_spacing: inherited.word_spacing,
                             rtl: inherited.rtl,
                             lead: spec_t.and_then(|p| p.ws_lead).unwrap_or(false),
-                            trail: spec_t.and_then(|p| p.ws_trail).unwrap_or(false),
+                            trail: spec_t.and_then(|p| p.ws_trail).unwrap_or(false), ..Default::default() // AETHERLINEBREAKFACTS (SR1281): the non-IFC fallback keeps today's mode for the new fields
                         };
                         let adv = inherited.advancer();
                         if inherited.nowrap && mode.white_space == 0 {
@@ -3628,7 +3631,7 @@ fn frame_walk(
             let vinit = vbuf.clone();
             // AETHERRENDER3 (SR126): a collapsed selection in an editing host of this vertical IFC — the text box
             // holding it (fragment, byte) and, once that box is drawn, its physical caret rect and colour.
-            let vcaret_at = if vmode != 0 { editable_caret(layout, ifc) } else { None };
+            let vcaret_at = editable_caret(layout, ifc); // AETHERCONTENTEDITABLEBLOB (SR1271): a horizontal editing host's caret too (was vertical only)
             let mut vcaret: Option<((f32, f32, f32, f32), (u8, u8, u8))> = None;
             {
             let vdamage = [(0u32, 0u32, vbw, vbh)];
@@ -3742,11 +3745,11 @@ fn frame_walk(
                         if skip.contains(node) {
                             continue;
                         }
-                        let Some(i) = inh.get(node).copied() else { continue };
+                        let Some(i) = inh.get(node).copied().map(|i| first_line_recolour(i, layout, node_id, ifc, *baseline, inherited.color)) else { continue }; // AETHERTEXTINDENTFIRSTLINE (SR1282): the ::first-line colour
                         if i.text_hidden {
                             continue;
                         }
-                        let adv = plaintext_line_adv(i.advancer(), ifc, *baseline, i.rtl, inherited.rtl); // AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): the line's paragraph direction orders its glyphs
+                        let adv = plaintext_line_adv(i.advancer(), ifc, *baseline, i.rtl, inherited.rtl); let cut_own: String; let text: &String = match text_overflow_cut(layout, node_id, ifc, fi, &adv, inherited.rtl) { None => text, Some(None) => continue, Some(Some(s)) => { cut_own = s; &cut_own } }; // AETHERTEXTELLIPSISCLAMP (SR1267): the ellipsis / clamp cut; AETHERBIDIPLAINTEXTPERLINESHAPE (SR1205): the line's paragraph direction orders its glyphs
                         let ox = content_x + x - sx as f32;
                         let by = (exact_content_y + baseline).round() - sy as f32;
                         // The line box the fragment sits on (selection highlights span it, as Blink's do).
@@ -3766,7 +3769,7 @@ fn frame_walk(
                         // (3 em up, 2 em down, 2 em across) and the spacing a selected line break adds.
                         if walk_mode() != 2 {
                             TEXT_BOXES.with(|t| {
-                                t.borrow_mut().push(TextBox { ifc: node_id, frag: fi, node: *node, x: ox + rx, w: fw, top: ltop + ry, bottom: lbot + ry, adv, scroll: (sx, sy) })
+                                t.borrow_mut().push(TextBox { ifc: node_id, frag: fi, node: *node, x: ox + rx, w: fw, top: ltop + ry, bottom: lbot + ry, adv, scroll: (sx, sy), dom: layout.node_map.get(node).map_or(usize::MAX, |n| n.id().0) })
                             });
                         }
                         if walk_mode() == 1 {
@@ -3817,18 +3820,18 @@ fn frame_walk(
                                 // Inverse video: the highlight behind the glyphs (pixel-snapped, the line
                                 // box tall, a space wider when the line break is selected), the selected
                                 // glyphs in the highlight text colour, the rest as they were.
-                                let mut x1 = crate::selection::caret_x(&adv, text, fs.end);
+                                let (hl, hla, hlt) = selection_ink(layout, *node, i.color); let (x0, mut x1) = crate::selection::frag_span(&adv, text, fs.start, fs.end); // AETHERRANGERECTSCARETPOINT (SR1284): the one span Range rects read; AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the ::selection colours
                                 if fs.newline {
                                     x1 += adv.char(' ');
                                 }
-                                let (hx0, hx1) = ((ox + crate::selection::caret_x(&adv, text, fs.start)).round(), (ox + x1).round());
+                                let (hx0, hx1) = ((ox + x0).round(), (ox + x1).round());
                                 let (hy0, hy1) = (ltop, lbot);
                                 let (ax, ay) = (hx0.max(child_clip.0).max(0.0) as u32, hy0.max(child_clip.1).max(0.0) as u32);
                                 let (bx, by1) = ((hx1.min(child_clip.2).max(0.0) as u32).min(width), (hy1.min(child_clip.3).max(0.0) as u32).min(height));
                                 for yy in ay..by1 {
                                     for xx in ax..bx {
                                         if in_damage(xx, yy, damage_rects) {
-                                            blend_px(surface, width, xx, yy, crate::selection::HIGHLIGHT, crate::selection::HIGHLIGHT_ALPHA);
+                                            blend_px(surface, width, xx, yy, hl, hla); // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
                                         }
                                     }
                                 }
@@ -3838,7 +3841,7 @@ fn frame_walk(
                                 for (c, color, shadows) in [
                                     (left, i.color, i.shadows(layout)),
                                     (right, i.color, i.shadows(layout)),
-                                    (mid, crate::selection::HIGHLIGHT_TEXT, &[][..]),
+                                    (mid, hlt, &[][..]), // AETHERPSEUDOPLACEHOLDERSELECTION (SR1269)
                                 ] {
                                     if c.2 > c.0 {
                                         with_ink_alpha(if c == mid { 1.0 } else { i.color_alpha }, || draw_glyph_run(text, ox, by, &adv, color, deco, shadows, surface, width, height, damage_rects, c));
@@ -3864,7 +3867,7 @@ fn frame_walk(
                 }
             }
             }
-            if vmode != 0 {
+            if vmode == 0 { if let Some(((cx, cy, cw, ch), color)) = vcaret { let (x0, y0) = (cx.floor(), cy.floor()); fill_rect(x0, y0, x0 + cw.round().max(1.0), y0 + ch.round().max(1.0), color, 255, surface, width, height, damage_rects, child_clip); } } if vmode != 0 { // AETHERCONTENTEDITABLEBLOB (SR1271): a horizontal caret paints on the page over its glyphs (a vertical one after the staging composite below)
                 for y in 0..vbh as i32 {
                     for x in 0..vbw as i32 {
                         let di = ((y as u32 * vbw + x as u32) * 4) as usize;
@@ -3895,7 +3898,7 @@ fn frame_walk(
             // AETHERSTYLE3 (SR103): a scroll container's children move by its offset, a multicol
             // container's by the column they were balanced into.
             let (shx, shy) = layout_core::scroll::content_shift(layout, node_id);
-            for child in layout.taffy.children(node_id).unwrap_or_default() {
+            for child in floats_last(layout, layout.taffy.children(node_id).unwrap_or_default()) { // AETHERFLOATBFC (SR1292): Appendix E step 5 after step 4
                 if is_layered(layout, child) {
                     continue;
                 }
@@ -3908,7 +3911,7 @@ fn frame_walk(
         }
         // Steps 6-7: z-index auto/0 positioned boxes in tree order, then
         // positive z-index ascending.
-        paint_layers(&layers[split..], surface);
+        paint_collapsed_borders(layout, node_id, current_x - sx as f32, current_y - sy as f32, surface, width, height, damage_rects, clip); paint_layers(&layers[split..], surface);
         finish_round_clip(surface);
         // AETHERSTYLE3 (SR103): css-multicol-1 §4.2 — a column rule midway in each gap between columns that
         // hold content, as tall as the column boxes (painted solid whatever its style).
@@ -3965,7 +3968,7 @@ fn frame_walk(
     });
     // AETHERTOP (SR146): the top layer's boxes (one per element, its first box), in top-layer order, with each
     // element's `::backdrop` colour from the cascade (`css::top_layer_paint`).
-    let top: Vec<(NodeId, Option<((u8, u8, u8), f32)>)> = crate::css::top_layer_paint()
+    let top: Vec<(NodeId, Option<((u8, u8, u8), f32)>)> = crate::css::top_layer_paint(layout) // AETHERTOPLAYERCSSOMPERDOCUMENT (SR1233): the painted tree's document's list
         .into_iter()
         .filter_map(|(dom, backdrop)| top_layer_box(layout, dom).map(|t| (t, backdrop)))
         .collect();
@@ -3994,10 +3997,10 @@ fn frame_walk(
             if let Some((rgb, a)) = backdrop {
                 if walk_mode() != 1 {
                     let alpha = (a * 255.0).round().clamp(0.0, 255.0) as u8;
-                    for &(dx, dy, dw, dh) in damage_rects {
-                        for y in dy..(dy + dh).min(height) {
+                    for (i, &(dx, dy, dw, dh)) in damage_rects.iter().enumerate() { // AETHERTEXTCHANGEFOCUSSYNC (SR1261): each pixel blends ONCE per frame — overlapping damage rects double-tinted the overlap
+                        for y in dy..(dy + dh).min(height) { let covered: Vec<(u32, u32)> = damage_rects[..i].iter().filter(|r| y >= r.1 && y < r.1 + r.3).map(|r| (r.0, r.0 + r.2)).collect(); // the row spans earlier rects already blended (none for the first rect: no allocation)
                             for x in dx..(dx + dw).min(width) {
-                                blend_px(surface, width, x, y, *rgb, alpha);
+                                if !covered.iter().any(|&(a, b)| x >= a && x < b) { blend_px(surface, width, x, y, *rgb, alpha); }
                             }
                         }
                     }
@@ -4743,10 +4746,10 @@ fn wavy_path(x0: f32, x1: f32, y: f32, t: f32) -> Vec<(f32, f32, f32, f32)> {
 /// `baseline`, used thickness `t`. The base is `text-underline-position`: `under` (2) sits below the face's descent
 /// (`fonts::line_metrics`, whole px) by `t`, clear of g / j / p / y; auto and from-font (the face's post table is not
 /// consulted, as `fonts::decoration_metrics` documents: AETHER-CSS-TEXT-UNDERLINE-POSITION-FROM-FONT owed) are the auto
-/// gap `m.underline_offset`. `text-underline-offset` adds its length to that base (Blink's additive form, recalled:
+/// gap `m.underline_offset`. A set `text-underline-offset` replaces the auto gap and counts from the baseline (SR1290, measured in Chromium 158; was recalled:
 /// AETHER-CSS-TEXT-UNDERLINE-GEOMETRY-MEASURE owed); auto adds nothing.
 fn underline_top(face: &Font, size: f32, deco: &Deco, baseline: f32, m: &crate::fonts::DecoMetrics, t: f32) -> f32 {
-    let base = if deco.ul_pos == 2 { baseline + crate::fonts::line_metrics(face, size).1 + t } else { baseline + m.underline_offset };
+    let base = if deco.ul_pos == 2 { baseline + crate::fonts::line_metrics(face, size).1 + t } else if deco.ul_offset.is_some() { baseline } else { baseline + deco.thickness.map_or(m.underline_offset, |t| (t / 2.0).ceil().max(1.0)) }; // SR1290: Chromium 158: a set offset is from the baseline; an explicit thickness sets the auto gap
     base + deco.ul_offset.unwrap_or(0.0)
 }
 
@@ -5501,4 +5504,950 @@ pub fn textarea_upstream_at(layout: &LayoutTree, node: &crate::dom::NodeRef, adv
 /// relative / sticky box and a block-level child still receive the line.
 fn deco_chain_restarts(tag: &str, spec: &crate::layout::PaintStyle) -> bool {
     control_tag(tag) || spec.display_kind == Some(2) || spec.float.is_some_and(|f| f != 0) || matches!(spec.position_kind, Some(2 | 3))
+}
+
+// ---- AETHERPAINTINDEXPERENGINE (LEDGER SR1231): the paint index and text boxes follow the engine installed in js::PAGE (named tail block) ----
+
+/// AETHERPAINTINDEXPERENGINE (SR1231): a document's paint index and text boxes while another document's are resident,
+/// keyed by `layout::doc_key`, with a Weak on its arena (the allocation stays, so the key names no other document while
+/// the entry lives; a dead arena's entry is swept at the next switch).
+type ParkedIndex = (usize, std::rc::Weak<std::cell::RefCell<html_core::Document>>, PaintIndex, Vec<TextBox>);
+
+thread_local! {
+    static INDEX_DOCS: std::cell::RefCell<Vec<ParkedIndex>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Whose state INDEX / TEXT_BOXES hold now (key 0: no document's yet).
+    static INDEX_RESIDENT: std::cell::RefCell<(usize, std::rc::Weak<std::cell::RefCell<html_core::Document>>)> = std::cell::RefCell::new((0, std::rc::Weak::new()));
+}
+
+/// AETHERPAINTINDEXPERENGINE (SR1231): makes INDEX / TEXT_BOXES the state of the document js::PAGE holds (the engine
+/// `js::scope` installed, SR1204). Only on a change of document: the resident state is parked under its key, dead
+/// documents' entries go, and the installed document's comes back (empty when it has none). A single engine never
+/// swaps (its key is constant after its load). No document in js::PAGE (a bare tree painted headless) or PAGE borrowed:
+/// a no-op, the resident state is used as it is. Called only where no INDEX / TEXT_BOXES borrow is held.
+fn index_install() {
+    let Some(doc) = crate::js::PAGE.with(|p| p.try_borrow().ok().and_then(|p| p.doc.clone())) else { return };
+    let Some(k) = crate::layout::doc_key(&doc) else { return };
+    let (cur, cur_w) = INDEX_RESIDENT.with(|r| r.borrow().clone());
+    if k == cur {
+        return;
+    }
+    INDEX_RESIDENT.with(|r| *r.borrow_mut() = (k, std::rc::Rc::downgrade(doc.arena())));
+    if cur == 0 {
+        return; // no document's state yet: it becomes this document's
+    }
+    INDEX_DOCS.with(|d| {
+        let mut d = d.borrow_mut();
+        d.push((cur, cur_w, INDEX.with(|x| std::mem::take(&mut *x.borrow_mut())), TEXT_BOXES.with(|t| std::mem::take(&mut *t.borrow_mut()))));
+        d.retain(|e| e.1.strong_count() > 0);
+        let back = d.iter().position(|e| e.0 == k).map(|i| d.swap_remove(i));
+        let (ix, tb) = back.map(|e| (e.2, e.3)).unwrap_or_default();
+        INDEX.with(|x| *x.borrow_mut() = ix);
+        TEXT_BOXES.with(|t| *t.borrow_mut() = tb);
+    });
+}
+
+/// AETHERPAINTINDEXPERENGINE (SR1231): the keys of the parked documents (the sweep tests' reader).
+#[cfg(test)]
+pub(crate) fn paint_index_docs() -> Vec<usize> {
+    INDEX_DOCS.with(|d| d.borrow().iter().map(|e| e.0).collect())
+}
+
+// ---- AETHERIMGOBJECTFITGRADIENTGEOM (LEDGER SR1265): img object-fit through media::object_fit_rect; gradient layers sized / positioned / tiled by resolve_bg_geometry (named tail block) ----
+
+/// AETHERIMGOBJECTFITGRADIENTGEOM (SR1265): CSS Images 3 §5.5 for `<img>` (`<picture>`, an image input): a non-fill
+/// `object-fit` paints the image at its concrete object size (`media::object_fit_rect`, the media painter's one fit
+/// computation) placed by `object-position` (`resolve_bg_geometry`'s position half: keywords, %, lengths) in the CONTENT
+/// box and clipped to it. False for `fill` / unset: the caller keeps today's stretched border-box blit.
+#[allow(clippy::too_many_arguments)]
+fn paint_img_object_fit(
+    fit: Option<u8>, position: Option<&str>, img: &image::RgbaImage, layout_box: &taffy::Layout, box_sx: f32, box_sy: f32,
+    surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) -> bool {
+    let Some(fit) = fit.filter(|&f| f != 0) else { return false };
+    let (pad, bord) = (layout_box.padding, layout_box.border);
+    let (cx, cy) = (box_sx + pad.left + bord.left, box_sy + pad.top + bord.top);
+    let cw = (layout_box.size.width - pad.left - bord.left - pad.right - bord.right).max(1.0);
+    let ch = (layout_box.size.height - pad.top - bord.top - pad.bottom - bord.bottom).max(1.0);
+    let (iw, ih) = (img.width(), img.height());
+    let (_, _, ow, oh) = crate::media::object_fit_rect(fit, (0.0, 0.0), cw, ch, iw as f32, ih as f32);
+    let g = resolve_bg_geometry(None, Some(position.unwrap_or("50% 50%")), Some(1), cw, ch, ow, oh);
+    let (x0, y0) = (cx.max(0.0) as u32, cy.max(0.0) as u32);
+    let (x1, y1) = (((cx + cw).max(0.0) as u32).min(width), ((cy + ch).max(0.0) as u32).min(height));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if !in_damage(x, y, damage_rects) || !in_clip(x, y, clip) {
+                continue;
+            }
+            let Some((u, v)) = g.sample(x as f32 - cx, y as f32 - cy, iw, ih) else { continue };
+            let [r, gr, b, a] = img.get_pixel(u, v).0;
+            if a > 0 {
+                blend_px(surface, width, x, y, (r, gr, b), a);
+            }
+        }
+    }
+    true
+}
+
+/// SR1265: CSS Images 3 §5.2 default sizing of an image with no natural size or ratio (a gradient): an `auto` or missing
+/// `background-size` component is the positioning area's dimension, so `50%` reads `50% 100%` (resolve_bg_geometry's
+/// one-value branch would keep the area's ratio). None for unset / `auto` / `cover` / `contain` (each is the area).
+fn gradient_layer_size(size: Option<&str>) -> Option<String> {
+    let s = size.map(str::trim).filter(|s| !s.is_empty() && !matches!(*s, "auto" | "cover" | "contain"))?;
+    let c = split_components(s);
+    let fix = |t: Option<&&str>| match t {
+        Some(t) if *t != "auto" => t.to_string(),
+        _ => "100%".to_string(),
+    };
+    Some(format!("{} {}", fix(c.first()), fix(c.get(1))))
+}
+
+#[cfg(test)]
+thread_local! { static GRADIENT_RASTERS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) }; }
+/// SR1265 test hook: the `effects::paint_gradient` calls the gradient layers made since the last reset.
+#[cfg(test)]
+pub(crate) fn gradient_layer_rasters(reset: bool) -> usize {
+    GRADIENT_RASTERS.with(|c| { let n = c.get(); if reset { c.set(0) } n })
+}
+#[cfg(test)]
+fn count_gradient_raster() { GRADIENT_RASTERS.with(|c| c.set(c.get() + 1)); }
+#[cfg(not(test))]
+fn count_gradient_raster() {}
+
+/// SR1265: css-backgrounds-3 §3 for a gradient layer: sized by `background-size` against the area (`gradient_layer_size`),
+/// positioned and tiled by `background-position` / `-repeat` through the url layers' `resolve_bg_geometry`; `cover` (the
+/// box's rounded coverage) clips every tile to the box. A layer that is the whole box is today's one call (the default,
+/// byte-identical); up to 16 visible tiles are one `paint_gradient` each (coverage limited to the tile, so a pixel belongs to
+/// ONE tile); more rasterise ONE tile into a local buffer (no cache across frames) and blit it per pixel.
+#[allow(clippy::too_many_arguments)]
+fn paint_gradient_layer(
+    g: &effects::Gradient, (size, position, repeat): (Option<&str>, Option<&str>, Option<u8>), box_sx: f32, box_sy: f32,
+    bw: f32, bh: f32, width: u32, height: u32, cover: &dyn Fn(f32, f32) -> f32, blend: &mut dyn FnMut(u32, u32, (u8, u8, u8), f32),
+) {
+    let sized = gradient_layer_size(size);
+    let geo = resolve_bg_geometry(sized.as_deref().or(size), position, repeat, bw, bh, bw, bh);
+    if geo.off_x == 0.0 && geo.off_y == 0.0 && geo.w == bw && geo.h == bh {
+        count_gradient_raster();
+        return effects::paint_gradient(g, box_sx, box_sy, bw, bh, width, height, cover, blend);
+    }
+    if geo.w <= 0.01 || geo.h <= 0.01 {
+        return; // §3.9: a zero-size layer is not drawn
+    }
+    let (rx, ry) = (matches!(geo.repeat, 0 | 2), matches!(geo.repeat, 0 | 3));
+    let (vx0, vx1) = (box_sx.max(0.0) - box_sx, (box_sx + bw).min(width as f32) - box_sx);
+    let (vy0, vy1) = (box_sy.max(0.0) - box_sy, (box_sy + bh).min(height as f32) - box_sy);
+    if vx1 <= vx0 || vy1 <= vy0 {
+        return;
+    }
+    let span = |rep: bool, off: f32, t: f32, v0: f32, v1: f32| if rep { (((v0 - off) / t).floor() as i64, ((v1 - off) / t).ceil() as i64) } else { (0, 1) };
+    let ((ix0, ix1), (iy0, iy1)) = (span(rx, geo.off_x, geo.w, vx0, vx1), span(ry, geo.off_y, geo.h, vy0, vy1));
+    let (tw, th) = (geo.w.ceil().max(1.0) as u32, geo.h.ceil().max(1.0) as u32);
+    if (ix1 - ix0) * (iy1 - iy0) <= 16 || tw as u64 * th as u64 > 4_000_000 {
+        for iy in iy0..iy1 {
+            for ix in ix0..ix1 {
+                let (tx, ty) = (box_sx + geo.off_x + ix as f32 * geo.w, box_sy + geo.off_y + iy as f32 * geo.h);
+                let cov = |fx: f32, fy: f32| if fx >= tx && fx < tx + geo.w && fy >= ty && fy < ty + geo.h { cover(fx, fy) } else { 0.0 };
+                count_gradient_raster();
+                effects::paint_gradient(g, tx, ty, geo.w, geo.h, width, height, &cov, blend);
+            }
+        }
+        return;
+    }
+    let mut tile = vec![((0u8, 0u8, 0u8), 0.0f32); (tw * th) as usize];
+    count_gradient_raster();
+    effects::paint_gradient(g, 0.0, 0.0, geo.w, geo.h, tw, th, &|_, _| 1.0, &mut |x, y, c, a| tile[(y * tw + x) as usize] = (c, a));
+    let (sx0, sx1) = ((box_sx + vx0) as u32, ((box_sx + vx1).ceil().max(0.0) as u32).min(width));
+    let (sy0, sy1) = ((box_sy + vy0) as u32, ((box_sy + vy1).ceil().max(0.0) as u32).min(height));
+    for y in sy0..sy1 {
+        for x in sx0..sx1 {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let cov = cover(fx, fy);
+            let (mut u, mut v) = (fx - box_sx - geo.off_x, fy - box_sy - geo.off_y);
+            if cov <= 0.0 || (!rx && (u < 0.0 || u >= geo.w)) || (!ry && (v < 0.0 || v >= geo.h)) {
+                continue;
+            }
+            if rx { u = u.rem_euclid(geo.w); }
+            if ry { v = v.rem_euclid(geo.h); }
+            let (c, a) = tile[((v as u32).min(th - 1) * tw + (u as u32).min(tw - 1)) as usize];
+            blend(x, y, c, a * cov);
+        }
+    }
+}
+
+// ---- AETHERCSSIMAGELATEFETCH (LEDGER SR1257): a background / mask image the painter misses is asked once of the lazy image road (named tail block) ----
+
+thread_local! {
+    /// AETHERCSSIMAGELATEFETCH (SR1257): true while a nested frame's snapshot paints (it never fetches; SR1249's `css_net_off` shape).
+    static CSS_IMAGE_ASK_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// AETHERCSSIMAGELATEFETCH (SR1257): the painter's lookup for a computed `background-image` layer or `mask-image`: the store
+/// (`images::get`), and on a miss the url is asked ONCE of the one lazy image road (`images::request_lazy`: CSP, the
+/// per-(thread, url) in-flight set, the off-thread fetch); its settle relayouts in tick and the next paint shows it.
+pub(crate) fn css_image(url: &str) -> Option<std::rc::Rc<image::RgbaImage>> {
+    let img = crate::images::get(url);
+    if img.is_none() && !CSS_IMAGE_ASK_OFF.with(|o| o.get()) {
+        let abs = crate::images::resolve(&crate::images::page_base(), url);
+        if css_image_should_ask(&abs, cfg!(test)) {
+            crate::images::request_lazy(&abs);
+        }
+    }
+    img
+}
+
+/// AETHERCSSIMAGELATEFETCH (SR1257): the ask decision for a missed absolute url: http(s), not in flight (SR1220), not settled
+/// failed (SR1228). `loopback_only` (true under cfg(test) alone) admits only a loopback host, so no test contacts the network.
+pub(crate) fn css_image_should_ask(abs: &str, loopback_only: bool) -> bool {
+    (abs.starts_with("http://") || abs.starts_with("https://"))
+        && (!loopback_only || abs.starts_with("http://127.0.0.1:") || abs.starts_with("http://localhost:"))
+        && !crate::images::pending(abs)
+        && !crate::images::failed(abs)
+}
+
+/// AETHERCSSIMAGELATEFETCH (SR1257): runs `f` (a nested frame's paint) with the ask held.
+pub(crate) fn css_image_ask_off<R>(f: impl FnOnce() -> R) -> R {
+    let was = CSS_IMAGE_ASK_OFF.with(|o| o.replace(true));
+    let r = f();
+    CSS_IMAGE_ASK_OFF.with(|o| o.set(was));
+    r
+}
+
+// ---- AETHERLISTSTYLECONTENTIMAGE (LEDGER SR1258): the marker paints its list-style-image in the marker slot (named tail block) ----
+
+/// AETHERLISTSTYLECONTENTIMAGE (SR1258): the gap between an outside image marker and the item's content (Blink's kCMarkerPaddingPx).
+const LIST_IMAGE_GAP: f32 = 7.0;
+
+/// AETHERLISTSTYLECONTENTIMAGE (SR1258): css-lists-3 §3.2: the outside marker of a list item whose `list-style-image` (on the
+/// box `from`, inherited as `Inherited::list_image`) is available paints that image at its intrinsic size in `paint_marker`'s
+/// slot (its right edge LIST_IMAGE_GAP before the content edge, its bottom on the first baseline). A missing one is asked once
+/// through SR1257's `css_image`; while it loads, after it failed, or under `none`, the `list-style-type` marker paints.
+#[allow(clippy::too_many_arguments)]
+fn list_image_marker(
+    layout: &LayoutTree, from: Option<NodeId>, li: &crate::dom::NodeRef, style: u8, content_x: f32, baseline: f32, adv: &Advancer,
+    color: (u8, u8, u8), surface: &mut [u8], width: u32, height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    let url = from.and_then(|n| layout.paint_map.get(&n)).and_then(|p| p.list_image.clone()).flatten();
+    let Some(img) = url.as_deref().and_then(css_image) else {
+        if style != 0 {
+            paint_marker(li, style, content_x, baseline, adv, color, surface, width, height, damage_rects, clip);
+        }
+        return;
+    };
+    let x0 = (content_x - LIST_IMAGE_GAP - img.width() as f32).round();
+    let y0 = (baseline - img.height() as f32).round();
+    for (u, v, px) in img.enumerate_pixels() {
+        let (x, y) = (x0 + u as f32, y0 + v as f32);
+        if x < 0.0 || y < 0.0 || x >= width as f32 || y >= height as f32 {
+            continue;
+        }
+        let (x, y, [r, g, b, a]) = (x as u32, y as u32, px.0);
+        if a > 0 && in_damage(x, y, damage_rects) && in_clip(x, y, clip) {
+            blend_px(surface, width, x, y, (r, g, b), a);
+        }
+    }
+}
+
+// ---- AETHERCSSIMAGESETCURSOR (LEDGER SR1259): an image-set layer picks one option for the engine's device pixel ratio (named tail block) ----
+
+/// AETHERCSSIMAGESETCURSOR (SR1259): `css_image` with its resolution: a plain url is (its image, 1); a canonical image-set
+/// string (layout_core `paint::image_set_options`) picks ONE option by srcset's rule (`images::select_candidate_density`, the
+/// engine's `device_pixel_ratio`) among those whose `type()` is absent or decodable (`images::can_decode_type`), and only
+/// that url goes to `css_image` (store, then the one lazy ask). The painter divides the natural size by the resolution
+/// (css-images-4 §2.4: a 200px `2x` tile is 100 CSS px).
+pub(crate) fn css_image_res(url: &str) -> Option<(std::rc::Rc<image::RgbaImage>, f32)> {
+    let Some(opts) = layout_core::paint::image_set_options(url) else {
+        return css_image(url).map(|i| (i, 1.0));
+    };
+    let set: Vec<crate::images::Candidate> = opts
+        .into_iter()
+        .filter(|o| o.1.is_none_or(crate::images::can_decode_type))
+        .map(|(d, _, u)| crate::images::Candidate { url: u.to_string(), width: None, density: Some(d) })
+        .collect();
+    let (u, d) = crate::images::select_candidate_density(&set, 1.0, crate::js::window::device_pixel_ratio() as f32)?;
+    css_image(&u).map(|i| (i, d))
+}
+
+// ---- AETHERSVGINLINEPAINT (LEDGER SR1287): an inline <svg> serialized from a styled copy of its subtree, rasterized by images::decode_svg at its content box, blitted by paint_img_object_fit (named tail block) ----
+
+/// AETHERSVGINLINEPAINT (SR1287): the inherited SVG presentation properties the root takes from its nearest HTML ancestor that
+/// declares each, and every element from its own cascade (with [`SVG_OWN`]), when the page's sheets set any (`svg_page_css`).
+const SVG_INHERITED: [&str; 10] = [
+    "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset",
+];
+/// SR1287: the non-inherited (or not SVG-only) presentation properties read from an element's own cascade.
+const SVG_OWN: [&str; 13] = [
+    "opacity", "display", "visibility", "stop-color", "stop-opacity", "transform", "color", "clip-rule", "font-size", "font-family", "font-weight", "font-style", "text-anchor",
+];
+
+thread_local! {
+    /// SR1287: (svg node, DOM version, CSSOM edits, page, colour, font, box size) -> the raster, so an unchanged icon's repaint
+    /// is one lookup (no serialization); cleared at 512 entries.
+    static SVG_MEMO: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<image::RgbaImage>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+#[cfg(test)]
+thread_local! { static SVG_SERIALIZED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// SR1287 test hook: the inline svg serializations since the last reset.
+#[cfg(test)]
+pub(crate) fn svg_inline_serializations(reset: bool) -> usize {
+    SVG_SERIALIZED.with(|c| { let n = c.get(); if reset { c.set(0) } n })
+}
+#[cfg(test)]
+fn count_svg_serialization() { SVG_SERIALIZED.with(|c| c.set(c.get() + 1)); }
+#[cfg(not(test))]
+fn count_svg_serialization() {}
+
+/// AETHERSVGINLINEPAINT (SR1287): an inline `<svg>`'s replaced content: its subtree serialized ([`svg_inline_markup`]) at the
+/// content box rounded to surface pixels (the engine's surface is CSS px: 1:1), rasterized and cached by
+/// `images::svg_inline_raster`, and blitted by [`paint_img_object_fit`] (`contain`: a box-size raster lands 1:1, a capped one
+/// scales). Memoized per [`SVG_MEMO`] key. Inner shapes have no boxes: a click inside targets the svg (owed AETHER-SVG-HIT-TEST).
+#[allow(clippy::too_many_arguments)]
+fn paint_svg_inline(
+    node: &crate::dom::NodeRef, inh: &Inherited, layout_box: &taffy::Layout, box_sx: f32, box_sy: f32, surface: &mut [u8], width: u32,
+    height: u32, damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    let (pad, bord) = (layout_box.padding, layout_box.border);
+    let cw = (layout_box.size.width - pad.left - pad.right - bord.left - bord.right).round();
+    let ch = (layout_box.size.height - pad.top - pad.bottom - bord.top - bord.bottom).round();
+    if cw < 1.0 || ch < 1.0 {
+        return;
+    }
+    let (w, h) = (cw as u32, ch as u32); svg_note_paint(node, inh); // AETHERSVGDOMGEOMETRY (SR1297): the font the geometry tree's <text> takes
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        let arena = std::rc::Rc::as_ptr(node.arena()) as usize;
+        (arena, node.id().0, crate::js::cssom::svg_css_key(), crate::images::page_base(), inh.color, inh.family, inh.font_size.to_bits(), inh.weight, inh.italic, w, h, svg_live_key(node, true)).hash(&mut hs); // AETHERSVGDOMGEOMETRY (SR1297): animated values and the hover chain inside
+        hs.finish()
+    };
+    let img = match SVG_MEMO.with(|m| m.borrow().get(&key).cloned()) {
+        Some(img) => img,
+        None => {
+            count_svg_serialization();
+            let img = crate::images::svg_inline_raster(&svg_inline_markup(node, inh, w, h), w, h);
+            SVG_MEMO.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.len() >= 512 {
+                    m.clear();
+                }
+                m.insert(key, img.clone());
+            });
+            img
+        }
+    };
+    paint_img_object_fit(Some(1), None, &img, layout_box, box_sx, box_sy, surface, width, height, damage_rects, clip);
+}
+
+/// AETHERSVGINLINEPAINT (SR1287): the svg markup resvg reads: a copy of the subtree in a scratch document ([`svg_copy_styled`],
+/// the page DOM untouched), its root sized `w` x `h` px with `color` = the computed colour (currentColor), the element's font,
+/// the inherited presentation properties of its HTML ancestors, `xmlns` / `xmlns:xlink`; every cross-svg `<use href="#id">`
+/// target (a sprite's `<symbol>`) copied into a leading `<defs>` (16 at most); serialized by html_core's `outer_html`.
+fn svg_inline_markup(node: &crate::dom::NodeRef, inh: &Inherited, w: u32, h: u32) -> String {
+    use html_core::Namespace;
+    let style_sets = |a: &crate::dom::NodeRef| {
+        let Some(e) = a.as_element() else { return false };
+        let v = e.attributes.borrow().get("style").map(str::to_ascii_lowercase);
+        v.is_some_and(|v| crate::js::cssom::svg_sheet_sets(&v))
+    };
+    let css = crate::js::cssom::svg_page_css() || node.ancestors().any(|a| style_sets(&a)); // an ancestor's style attribute (`fill` on a button) reads too
+    let mut scratch = html_core::Document::new();
+    let root = svg_copy_styled(&mut scratch, node, css, true); svg_geom_ids(&mut scratch, root); // AETHERSVGDOMGEOMETRY (SR1297): usvg names every node
+    let mut style = format!("font-size:{}px;font-family:{};font-weight:{};font-style:{}", inh.font_size, svg_font_family(inh.family), inh.weight, if inh.italic { "italic" } else { "normal" });
+    if css {
+        for p in SVG_INHERITED {
+            if let Some(v) = node.ancestors().find_map(|a| crate::js::cssom::svg_cascaded(&a, p).filter(|v| !matches!(v.as_str(), "inherit" | "unset"))) {
+                style.push_str(&format!(";{p}:{v}"));
+            }
+        }
+    }
+    let own = scratch.element(root).and_then(|e| e.attr("style")).unwrap_or("").to_string();
+    let (r, g, b) = inh.color;
+    let attrs = [
+        (Namespace::None, "style", svg_style(&format!("{style};{own}"))),
+        (Namespace::None, "width", w.to_string()),
+        (Namespace::None, "height", h.to_string()),
+        (Namespace::None, "color", format!("rgb({r},{g},{b})")),
+        (Namespace::Xmlns, "xmlns", "http://www.w3.org/2000/svg".to_string()),
+        (Namespace::Xmlns, "xlink", "http://www.w3.org/1999/xlink".to_string()),
+    ];
+    for (ns, local, v) in attrs {
+        svg_set_attr(&mut scratch, root, ns, local, &v);
+    }
+    let (mut defs, mut tried) = (None, Vec::<String>::new());
+    for _ in 0..16 {
+        let want = scratch.descendants(root).find_map(|n| {
+            let e = scratch.element(n).filter(|e| e.local == "use")?;
+            let id = e.attrs.iter().find(|a| a.local == "href" && matches!(a.ns, Namespace::None | Namespace::XLink))?.value.strip_prefix('#')?.to_string();
+            (!tried.contains(&id) && scratch.query_first(root, |d, m| d.element_id(m) == Some(id.as_str())).is_none()).then_some(id)
+        });
+        let Some(id) = want else { break };
+        let target = node.with_doc(|d, _| d.query_first(html_core::Document::ROOT, |d, m| d.element_id(m) == Some(id.as_str())));
+        tried.push(id);
+        let Some(target) = target else { continue };
+        let copy = svg_copy_styled(&mut scratch, &node.node_at(target), css, false);
+        let d = *defs.get_or_insert_with(|| {
+            let d = scratch.create_element(Namespace::Svg, "defs", Vec::new());
+            let first = scratch.first_child(root);
+            scratch.insert_before(root, d, first);
+            d
+        });
+        scratch.append(d, copy);
+    }
+    html_core::serialize::outer_html(&scratch, root, Default::default()).replace("&nbsp;", "&#160;")
+}
+
+/// AETHERSVGINLINEPAINT (SR1287): `orig`'s subtree copied into `scratch` (`dom::import_tree`, pre-order, so the copies zip with
+/// the originals); with `css`, each element's style becomes its own style + its cascaded presentation declarations (page rules
+/// win over attributes, as in CSS). For the svg `root` its own width / height / min / max declarations are dropped (the box
+/// already holds them).
+fn svg_copy_styled(scratch: &mut html_core::Document, orig: &crate::dom::NodeRef, css: bool, root: bool) -> html_core::NodeId {
+    let ids: Vec<html_core::NodeId> = orig.with_doc(|d, id| std::iter::once(id).chain(d.descendants(id)).collect());
+    let decls: Vec<String> = ids
+        .iter()
+        .map(|&i| {
+            let n = orig.node_at(i);
+            let props = if css { SVG_INHERITED.iter().chain(SVG_OWN.iter()).collect::<Vec<_>>() } else { Vec::new() };
+            props.into_iter().filter_map(|p| crate::js::cssom::svg_cascaded(&n, p).map(|v| format!("{p}:{v}"))).collect::<Vec<_>>().join(";") + &svg_anim_decls(&n) // AETHERSVGDOMGEOMETRY (SR1297): the animated opacity / transform
+        })
+        .collect();
+    let copy = orig.with_doc(|d, id| crate::dom::import_tree(scratch, d, id, false));
+    let copies: Vec<html_core::NodeId> = std::iter::once(copy).chain(scratch.descendants(copy)).collect();
+    for (k, (&c, s)) in copies.iter().zip(decls.iter()).enumerate() {
+        let Some(old) = scratch.element(c).map(|e| e.attr("style").unwrap_or("").to_string()) else { continue };
+        let old = if root && k == 0 {
+            old.split(';').filter(|d| !matches!(d.split(':').next().unwrap_or("").trim().to_ascii_lowercase().as_str(), "width" | "height" | "min-width" | "max-width" | "min-height" | "max-height")).collect::<Vec<_>>().join(";")
+        } else {
+            old
+        };
+        if !s.is_empty() || (root && k == 0) {
+            svg_set_attr(scratch, c, html_core::Namespace::None, "style", &svg_style(&format!("{old};{s}")));
+        }
+    }
+    copy
+}
+
+/// SR1287: a style attribute with its empty declarations dropped: resvg's tokenizer (simplecss) stops at the first `;` that
+/// opens no declaration, so `;fill:red` or `a:b;;fill:red` would lose everything after it.
+fn svg_style(s: &str) -> String {
+    s.split(';').map(str::trim).filter(|d| !d.is_empty()).collect::<Vec<_>>().join(";")
+}
+
+/// SR1287: sets (or adds) attribute `ns`:`local` on element `id` of the scratch document.
+fn svg_set_attr(d: &mut html_core::Document, id: html_core::NodeId, ns: html_core::Namespace, local: &str, value: &str) {
+    let Some(e) = d.element_mut(id) else { return };
+    match e.attrs.iter_mut().find(|a| a.ns == ns && a.local == local) {
+        Some(a) => a.value = value.to_string(),
+        None => e.attrs.push(html_core::Attribute { prefix: None, ns, local: local.to_string(), value: value.to_string() }),
+    }
+}
+
+/// SR1287: the element's font-family list for resvg: each named family as the installed family text_host resolves it to, the
+/// generics as keywords (resvg's database maps them: `images::svg_fontdb`).
+fn svg_font_family(id: u16) -> String {
+    let host = crate::fonts::db::db();
+    let list: Vec<crate::fonts::Family> = crate::fonts::family_list(id)
+        .into_iter()
+        .map(|f| match f {
+            crate::fonts::Family::Named(n) => crate::fonts::Family::Named(host.resolve_family(&n).unwrap_or(n)),
+            g => g,
+        })
+        .collect();
+    crate::fonts::serialize_family_list(&list)
+}
+
+// ---- AETHERFLOATBFC (LEDGER SR1292): a block flow paints its floats after its in-flow blocks (named tail block) ----
+
+/// AETHERFLOATBFC (SR1292): CSS 2.2 Appendix E: in a block flow the in-flow blocks' backgrounds (step 4) come before the
+/// floats (step 5), so a float beside a paragraph or card with a background is not painted over. `kids` in tree order,
+/// the block-level floats (`layout_core`'s out-of-flow floats: a float that is not a positioned box) moved last, each
+/// group keeping its order. Lines never cross a float (they are shortened beside it), so a float painted after a later
+/// block's text covers nothing that block draws.
+fn floats_last(layout: &LayoutTree, mut kids: Vec<NodeId>) -> Vec<NodeId> {
+    kids.sort_by_key(|k| layout.paint_map.get(k).is_some_and(|p| p.float.is_some_and(|f| f != 0) && !p.position_kind.is_some_and(|q| q != 0)));
+    kids
+}
+
+// ---- AETHERSVGDOMGEOMETRY (LEDGER SR1297): the geometry script and the pointer read from an inline svg — usvg's tree of the painter's own markup keyed back to DOM nodes, the hit walk, animated values in the raster (named tail block) ----
+
+thread_local! {
+    /// AETHERSVGDOMGEOMETRY (SR1297): outer svg (arena, node) -> the `Inherited` it was last painted with (the font a `<text>`
+    /// bbox takes); 512 at most.
+    static SVG_INH: std::cell::RefCell<std::collections::HashMap<(usize, usize), Inherited>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    /// SR1297: [`svg_geom`]'s key -> the parsed tree and its id -> DOM node map; cleared at 64 entries.
+    #[cfg(feature = "svg")]
+    static SVG_GEOM: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<SvgGeom>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+#[cfg(test)]
+thread_local! { static SVG_GEOM_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// SR1297 test hook: the geometry trees parsed since the last reset.
+#[cfg(test)]
+pub(crate) fn svg_geom_parses(reset: bool) -> usize {
+    SVG_GEOM_PARSES.with(|c| { let n = c.get(); if reset { c.set(0) } n })
+}
+#[cfg(test)]
+fn count_svg_geom_parse() { SVG_GEOM_PARSES.with(|c| c.set(c.get() + 1)); }
+#[cfg(not(test))]
+fn count_svg_geom_parse() {}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): notes the `Inherited` outer svg `node` was painted with.
+fn svg_note_paint(node: &crate::dom::NodeRef, inh: &Inherited) {
+    SVG_INH.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= 512 {
+            m.clear();
+        }
+        m.insert((std::rc::Rc::as_ptr(node.arena()) as usize, node.id().0), *inh);
+    });
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): every id-less element of the scratch copy at `root` gets `id="aether-svg-<k>"` (k = its
+/// pre-order index, the zip [`svg_copy_styled`] keeps with the originals), so usvg names each node; only the scratch copy
+/// carries these ids, never the page DOM.
+fn svg_geom_ids(scratch: &mut html_core::Document, root: html_core::NodeId) {
+    let all: Vec<html_core::NodeId> = std::iter::once(root).chain(scratch.descendants(root)).collect();
+    for (k, c) in all.into_iter().enumerate() {
+        if scratch.element(c).is_some_and(|e| e.attr("id").is_none_or(str::is_empty)) {
+            svg_set_attr(scratch, c, html_core::Namespace::None, "id", &format!("aether-svg-{k}"));
+        }
+    }
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): the outermost `<svg>` of an SVG-namespace element (itself when it is one); None outside svg.
+pub(crate) fn svg_outer(el: &crate::dom::NodeRef) -> Option<crate::dom::NodeRef> {
+    let svgns = |n: &crate::dom::NodeRef| n.with_doc(|d, id| d.element(id).is_some_and(|e| e.ns == html_core::Namespace::Svg));
+    std::iter::once(el.clone()).chain(el.ancestors()).take_while(svgns).filter(|n| n.local_name().as_deref() == Some("svg")).last()
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): what moves an svg's raster and geometry besides the DOM and the sheets: the animated
+/// values of its descendants ([`svg_anim_decls`]) when a CSS animation runs inside it, and the hovered descendants (a
+/// `:hover` rule; cssom's cascade cache is dropped when they change, `svg_hover_sync`) when `hover` (the painter's key; the
+/// geometry's leaves hover out). 0 for a static, unhovered svg.
+fn svg_live_key(svg: &crate::dom::NodeRef, hover: bool) -> u64 {
+    use css_core::matching::Element;
+    use std::hash::{Hash, Hasher};
+    let keys = crate::css::anim::with_timeline(|t| t.keys());
+    let (anim, hovered): (bool, Vec<usize>) = svg.with_doc(|d, root| {
+        let desc: Vec<html_core::NodeId> = d.descendants(root).collect();
+        let hovered = std::iter::once(root).chain(desc.iter().copied()).filter(|&i| hover && d.element(i).is_some() && crate::dom::El::new(d, i).state(css_core::selectors::ElementState::Hover)).map(|i| i.0).collect();
+        (keys.iter().any(|k| desc.contains(k)), hovered)
+    });
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    hovered.hash(&mut hs);
+    if hover {
+        crate::js::cssom::svg_hover_sync(svg.id().0, hs.finish());
+    }
+    if anim {
+        svg.descendants().for_each(|n| svg_anim_decls(&n).hash(&mut hs));
+    }
+    if hovered.is_empty() && !anim { 0 } else { hs.finish() }
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): `n`'s live values for its copy's style: `;opacity:<v>` while an animation runs it and
+/// `;transform:matrix(a b c d e f)` (`cssom::svg_anim_matrix`: the running value, else the CSS `transform`, about its
+/// `transform-origin` in the svg viewport); empty for the outer svg (its box paints its own transform) and for the rest.
+fn svg_anim_decls(n: &crate::dom::NodeRef) -> String {
+    if !crate::js::cssom::svg_in_page(n) || svg_outer(n).is_none_or(|o| o.id() == n.id()) {
+        return String::new();
+    }
+    let mut s = crate::css::anim::applied_value(n.id(), "opacity").map(|v| format!(";opacity:{v}")).unwrap_or_default();
+    if let Some(m) = crate::js::cssom::svg_anim_matrix(n.id().0) {
+        s.push_str(&format!(";transform:matrix({} {} {} {} {} {});transform-origin:0 0", m[0], m[1], m[2], m[3], m[4], m[5])); // the origin is in the matrix: usvg must not apply a copied `transform-origin` again
+    }
+    s
+}
+
+/// SR1297: an outer svg's parsed geometry: usvg's tree of [`svg_inline_markup`] and every element's key (its own id, else
+/// the synthetic id [`svg_geom_ids`] gave its copy) -> the DOM node.
+#[cfg(feature = "svg")]
+struct SvgGeom {
+    tree: resvg::usvg::Tree,
+    ids: std::collections::HashMap<String, crate::dom::NodeRef>,
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): outer svg `svg`'s geometry: its markup as the painter serializes it (the content box from
+/// cssom's layout, the last paint's font else the root's) parsed by `images::svg_tree`, cached in [`SVG_GEOM`] under (node,
+/// `svg_css_key` (DOM version, CSSOM edits), [`svg_live_key`], font, box size): an unchanged svg is parsed once however
+/// often the pointer asks.
+#[cfg(feature = "svg")]
+fn svg_geom(svg: &crate::dom::NodeRef) -> Option<std::rc::Rc<SvgGeom>> {
+    use std::hash::{Hash, Hasher};
+    let (_, _, cw, ch) = crate::js::cssom::svg_content_box(svg.id().0)?;
+    let (w, h) = (cw.round().max(1.0) as u32, ch.round().max(1.0) as u32);
+    let arena = std::rc::Rc::as_ptr(svg.arena()) as usize;
+    let inh = SVG_INH.with(|m| m.borrow().get(&(arena, svg.id().0)).copied()).unwrap_or_else(root_inherited);
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    (arena, svg.id().0, crate::js::cssom::svg_css_key(), svg_live_key(svg, false), inh.family, inh.font_size.to_bits(), w, h).hash(&mut hs);
+    let key = hs.finish();
+    if let Some(g) = SVG_GEOM.with(|m| m.borrow().get(&key).cloned()) {
+        return Some(g);
+    }
+    count_svg_geom_parse();
+    let tree = crate::images::svg_tree(&svg_inline_markup(svg, &inh, w, h))?;
+    let ids = svg
+        .inclusive_descendants()
+        .enumerate()
+        .filter_map(|(k, n)| {
+            let id = n.as_element()?.attributes.borrow().get("id").filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| format!("aether-svg-{k}"));
+            Some((id, n))
+        })
+        .collect();
+    let g = std::rc::Rc::new(SvgGeom { tree, ids });
+    SVG_GEOM.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= 64 {
+            m.clear();
+        }
+        m.insert(key, g.clone());
+    });
+    Some(g)
+}
+
+/// SR1297: `el`'s node in `g`'s tree (None for one usvg dropped: a zero-size shape, `display: none`, defs content).
+#[cfg(feature = "svg")]
+fn svg_find<'a>(g: &'a SvgGeom, el: &crate::dom::NodeRef) -> Option<&'a resvg::usvg::Node> {
+    g.tree.node_by_id(g.ids.iter().find(|(_, n)| n.id() == el.id())?.0)
+}
+
+/// SR1297: the outer svg's viewBox transform as usvg applied it (its `ViewBox` is private): read off a top-level `g` / `use`
+/// group (abs x own⁻¹) or a top-level untransformed node (abs), else the one id-less root group usvg wraps a viewBox in.
+#[cfg(feature = "svg")]
+fn svg_root_ts(g: &SvgGeom, svg: &crate::dom::NodeRef) -> resvg::usvg::Transform {
+    use resvg::usvg::Node;
+    let attr = |n: &crate::dom::NodeRef, a: &str| n.as_element().is_some_and(|e| e.attributes.borrow().get(a).is_some());
+    svg.children()
+        .filter(|c| c.is_element())
+        .find_map(|c| match svg_find(g, &c)? {
+            Node::Group(gr) => gr.transform().invert().map(|i| gr.abs_transform().pre_concat(i)),
+            n => (!attr(&c, "transform")).then(|| n.abs_transform()),
+        })
+        .or_else(|| match g.tree.root().children() {
+            [Node::Group(gr)] if gr.id().is_empty() && attr(svg, "viewBox") => Some(gr.transform()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): element `el`'s geometry from its outer svg's tree, for `js::svg_dom`: `bbox` (getBBox:
+/// user space, fill geometry), `abox` (the fill box in svg content-box px), `ctm` (a..f to the content box; the outer svg:
+/// its viewBox transform), `path` (the flattened outline in user space, a NaN pair opening each subpath), `fill` / `stroke`
+/// (1 when user-space point (`x`, `y`) is inside). None for a node usvg dropped.
+#[cfg(feature = "svg")]
+pub(crate) fn svg_geometry(el: &crate::dom::NodeRef, op: &str, x: f32, y: f32) -> Option<Vec<f64>> {
+    use resvg::usvg::Node;
+    let svg = svg_outer(el)?;
+    let g = svg_geom(&svg)?;
+    let m = |t: resvg::usvg::Transform| [t.sx, t.ky, t.kx, t.sy, t.tx, t.ty].into_iter().map(f64::from).collect::<Vec<_>>();
+    let r = |r: resvg::usvg::Rect| vec![r.x() as f64, r.y() as f64, r.width() as f64, r.height() as f64];
+    if el.id() == svg.id() {
+        return (op == "ctm").then(|| m(svg_root_ts(&g, &svg)));
+    }
+    let n = svg_find(&g, el)?;
+    let path = if let Node::Path(p) = n { Some(p) } else { None };
+    Some(match op {
+        "bbox" => r(n.bounding_box()),
+        "abox" => r(n.abs_bounding_box()),
+        "ctm" => m(n.abs_transform()),
+        "path" => svg_flatten(path?.data()).iter().flat_map(|s| [f32::NAN, f32::NAN].into_iter().chain(s.iter().flat_map(|p| [p.0, p.1]))).map(f64::from).collect(),
+        "fill" => vec![svg_path_hit(path?, (x, y), true, None) as u8 as f64],
+        "stroke" => vec![svg_path_hit(path?, (x, y), false, Some(path?.stroke().map_or(0.5, |s| s.width().get() / 2.0))) as u8 as f64],
+        _ => return None,
+    })
+}
+#[cfg(not(feature = "svg"))]
+pub(crate) fn svg_geometry(_el: &crate::dom::NodeRef, _op: &str, _x: f32, _y: f32) -> Option<Vec<f64>> {
+    None
+}
+
+/// AETHERSVGDOMGEOMETRY (SR1297): the DOM element under content-box point (`x`, `y`) of outer svg `svg`: its tree walked in
+/// reverse paint order; a visible path is hit by its fill (when filled) or its stroke band, text and images by their box; a
+/// hit inside a `use` instance targets the `use`; a target `ok` refuses (`pointer-events: none`) lets the walk go on.
+#[cfg(feature = "svg")]
+pub(crate) fn svg_hit(svg: &crate::dom::NodeRef, x: f32, y: f32, ok: &dyn Fn(&crate::dom::NodeRef) -> bool) -> Option<crate::dom::NodeRef> {
+    let g = svg_geom(svg)?;
+    svg_hit_group(&g, g.tree.root(), (x, y), None, ok)
+}
+#[cfg(not(feature = "svg"))]
+pub(crate) fn svg_hit(_svg: &crate::dom::NodeRef, _x: f32, _y: f32, _ok: &dyn Fn(&crate::dom::NodeRef) -> bool) -> Option<crate::dom::NodeRef> {
+    None
+}
+
+/// SR1297: [`svg_hit`] over group `grp`'s children, `owner` the `use` element whose instance this is.
+#[cfg(feature = "svg")]
+fn svg_hit_group<'a>(g: &'a SvgGeom, grp: &'a resvg::usvg::Group, pt: (f32, f32), owner: Option<&'a crate::dom::NodeRef>, ok: &dyn Fn(&crate::dom::NodeRef) -> bool) -> Option<crate::dom::NodeRef> {
+    use resvg::usvg::Node;
+    for n in grp.children().iter().rev() {
+        let el = g.ids.get(n.id());
+        let b = n.abs_bounding_box();
+        let hit = match n {
+            Node::Group(c) => {
+                match svg_hit_group(g, c, pt, owner.or(el.filter(|e| e.local_name().as_deref() == Some("use"))), ok) {
+                    Some(t) => return Some(t),
+                    None => continue,
+                }
+            }
+            Node::Path(p) => p.is_visible() && p.abs_transform().invert().is_some_and(|i| {
+                let mut q = resvg::usvg::tiny_skia_path::Point::from_xy(pt.0, pt.1);
+                i.map_point(&mut q);
+                svg_path_hit(p, (q.x, q.y), p.fill().is_some(), p.stroke().map(|s| s.width().get() / 2.0))
+            }),
+            Node::Image(i) => i.is_visible() && pt.0 >= b.left() && pt.0 < b.right() && pt.1 >= b.top() && pt.1 < b.bottom(),
+            Node::Text(_) => pt.0 >= b.left() && pt.0 < b.right() && pt.1 >= b.top() && pt.1 < b.bottom(),
+        };
+        if let Some(t) = owner.or(el).filter(|t| hit && ok(*t)) {
+            return Some(t.clone());
+        }
+    }
+    None
+}
+
+/// SR1297: whether path-space point (`x`, `y`) is inside `p`'s fill (its fill rule over the flattened outline) when `fill`, or
+/// within `stroke` (half the width) of its outline.
+#[cfg(feature = "svg")]
+fn svg_path_hit(p: &resvg::usvg::Path, (x, y): (f32, f32), fill: bool, stroke: Option<f32>) -> bool {
+    let segs = svg_flatten(p.data());
+    if fill {
+        let mut w = 0i32;
+        for s in &segs {
+            for (i, &a) in s.iter().enumerate() {
+                let b = s[(i + 1) % s.len()];
+                if (a.1 <= y) != (b.1 <= y) && a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0) > x {
+                    w += if b.1 > a.1 { 1 } else { -1 };
+                }
+            }
+        }
+        let even = p.fill().is_some_and(|f| f.rule() == resvg::usvg::FillRule::EvenOdd);
+        if if even { w % 2 != 0 } else { w != 0 } {
+            return true;
+        }
+    }
+    let dist = |a: (f32, f32), b: (f32, f32)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let l = dx * dx + dy * dy;
+        let t = if l > 0.0 { (((x - a.0) * dx + (y - a.1) * dy) / l).clamp(0.0, 1.0) } else { 0.0 };
+        (a.0 + t * dx - x).hypot(a.1 + t * dy - y)
+    };
+    stroke.is_some_and(|hw| segs.iter().any(|s| s.windows(2).any(|q| dist(q[0], q[1]) <= hw)))
+}
+
+/// SR1297: `p` as polylines, one per subpath (a close returns to its start); curves at 32 segments each.
+#[cfg(feature = "svg")]
+fn svg_flatten(p: &resvg::usvg::tiny_skia_path::Path) -> Vec<Vec<(f32, f32)>> {
+    use resvg::usvg::tiny_skia_path::PathSegment as S;
+    let (mut out, mut cur, mut start): (Vec<Vec<(f32, f32)>>, Vec<(f32, f32)>, (f32, f32)) = (Vec::new(), Vec::new(), (0.0, 0.0));
+    let ts = (1..=32).map(|i| i as f32 / 32.0);
+    for s in p.segments() {
+        let l = cur.last().copied().unwrap_or(start);
+        match s {
+            S::MoveTo(q) => {
+                if cur.len() > 1 {
+                    out.push(std::mem::take(&mut cur));
+                }
+                start = (q.x, q.y);
+                cur = vec![start];
+            }
+            S::LineTo(q) => cur.push((q.x, q.y)),
+            S::QuadTo(c, q) => cur.extend(ts.clone().map(|t| {
+                let u = 1.0 - t;
+                (u * u * l.0 + 2.0 * u * t * c.x + t * t * q.x, u * u * l.1 + 2.0 * u * t * c.y + t * t * q.y)
+            })),
+            S::CubicTo(a, b, q) => cur.extend(ts.clone().map(|t| {
+                let u = 1.0 - t;
+                (u * u * u * l.0 + 3.0 * u * u * t * a.x + 3.0 * u * t * t * b.x + t * t * t * q.x, u * u * u * l.1 + 3.0 * u * u * t * a.y + 3.0 * u * t * t * b.y + t * t * t * q.y)
+            })),
+            S::Close => cur.push(start),
+        }
+    }
+    if cur.len() > 1 {
+        out.push(cur);
+    }
+    out
+}
+
+// ---- AETHERTEXTELLIPSISCLAMP (LEDGER SR1267): text-overflow ellipsis and line-clamp at text paint (named tail block) ----
+
+/// AETHERTEXTELLIPSISCLAMP (SR1267): the IFC root `root`'s cut of text fragment `fi` (`layout_core::inline::text_cut`
+/// over the finished line boxes): None = paint as laid out (every box without `text-overflow: ellipsis` or a line
+/// clamp answers at the first test, nothing measured), Some(None) = not painted, Some(Some(s)) = paint `s` (the kept
+/// prefix and the ellipsis, in the fragment's own font and colour). The ellipsis applies only when the inline axis
+/// does not overflow visibly; it is U+2026 unless every face of the fragment's stack lacks it (every glyph of the
+/// shaper's fallback is .notdef), then "...". An RTL root is not cut (AETHER-TEXT-OVERFLOW-RTL owed). The cut is paint
+/// only: the fragments, the scroll extent and the DOM text stay as laid out.
+fn text_overflow_cut(layout: &LayoutTree, root: NodeId, ifc: &layout_core::inline::InlineLayout, fi: usize, adv: &Advancer, rtl: bool) -> Option<Option<String>> {
+    let p = layout.paint_map.get(&root).filter(|p| p.text_overflow == Some(1) || p.line_clamp.is_some_and(|n| n & !layout_core::css::CLAMP_WEBKIT_BOX != 0))?;
+    let ellipsis = p.text_overflow == Some(1) && p.overflow.is_some_and(|o| o[0] != layout_core::scroll::VISIBLE);
+    let clamp = layout_core::inline::clamp_of(p);
+    if rtl || (!ellipsis && clamp.is_none()) {
+        return None;
+    }
+    let l = layout.taffy.layout(root).ok()?;
+    let cw = l.size.width - l.padding.left - l.padding.right - l.border.left - l.border.right;
+    let ell = if adv.shape("\u{2026}").glyphs.iter().all(|g| g.gid == 0) { "..." } else { "\u{2026}" };
+    match layout_core::inline::text_cut(ifc, fi, cw, ellipsis, clamp, adv.str(ell), &|s| adv.str(s))? {
+        layout_core::inline::TextCut::Hide => Some(None),
+        layout_core::inline::TextCut::Cut(n) => match ifc.frags.get(fi) {
+            Some(layout_core::inline::Frag::Text { text, .. }) => Some(Some(format!("{}{ell}", &text[..n]))),
+            _ => None,
+        },
+    }
+}
+
+// ---- AETHERPSEUDOPLACEHOLDERSELECTION (LEDGER SR1269): the ::placeholder and ::selection inks (named tail block) ----
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): a field's placeholder ink: its `::placeholder` colour (else html.css darkGray
+/// #757575) and alpha (`color` alpha x `opacity`).
+fn placeholder_ink(n: &crate::dom::NodeRef) -> ((u8, u8, u8), f32) {
+    let s = crate::css::placeholder_style(n);
+    let c = s.as_ref().and_then(|s| s.paint.color).unwrap_or((117, 117, 117));
+    (c, s.as_ref().map_or(1.0, |s| s.paint.color_alpha.unwrap_or(1.0) * s.paint.opacity.unwrap_or(1.0)))
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the placeholder's font: `::placeholder` font-style, font-weight and an absolute
+/// font-size over the field's (the line box stays the field's).
+fn placeholder_adv(n: &crate::dom::NodeRef, mut adv: Advancer) -> Advancer {
+    if let Some(s) = crate::css::placeholder_style(n) {
+        if let Some(i) = s.paint.italic { adv.sel.italic = i; }
+        if let Some(w) = s.paint.weight { adv.sel.weight = w.resolve(adv.sel.weight); }
+        if let Some(px) = s.paint.font_size.filter(|_| s.paint.font_size_rel.is_none()) { adv.size = px; }
+    }
+    adv
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the selection's (background, alpha, text colour) for text box `tid`: its
+/// `::selection` (`css::selection_style`, inherited) background (opaque unless its alpha says) and colour (else the
+/// text's own `own`); with no rule the selection.rs defaults.
+fn selection_ink(layout: &LayoutTree, tid: NodeId, own: (u8, u8, u8)) -> ((u8, u8, u8), u8, (u8, u8, u8)) {
+    use crate::selection::{HIGHLIGHT, HIGHLIGHT_ALPHA, HIGHLIGHT_TEXT};
+    match layout.node_map.get(&tid).and_then(crate::css::selection_style) {
+        None => (HIGHLIGHT, HIGHLIGHT_ALPHA, HIGHLIGHT_TEXT),
+        Some(s) => {
+            let (bg, a) = s.paint.background.map_or((HIGHLIGHT, HIGHLIGHT_ALPHA), |b| (b, (s.paint.bg_alpha.unwrap_or(1.0) * 255.0).round() as u8));
+            (bg, a, s.paint.color.unwrap_or(own))
+        }
+    }
+}
+
+// ---- AETHERTABLECOLLAPSEBORDERS (LEDGER SR1274): the collapsed grid lines, painted once per segment centred on the line (named tail block) ----
+
+/// AETHERTABLECOLLAPSEBORDERS (SR1274): whether `id` is a collapsed table or one of its cells, whose borders are the
+/// table's grid lines ([`paint_collapsed_borders`]) and are not stroked by the box. Cost on a page without tables: one
+/// tag test per painted element (the ancestor walk runs for td / th only, at most 3 parents: tr, row group, table).
+fn collapse_owned(layout: &LayoutTree, id: NodeId) -> bool {
+    let grid = |n: NodeId| layout.paint_map.get(&n).is_some_and(|p| p.collapse_grid.is_some());
+    match layout.node_map.get(&id).and_then(|n| n.as_element().map(|e| e.name.local.as_ref().to_string())).as_deref() {
+        Some("table") => grid(id),
+        Some("td" | "th") => {
+            let mut n = layout.taffy.parent(id);
+            for _ in 0..3 {
+                let Some(p) = n else { return false };
+                if layout.paint_map.contains_key(&p) && layout.node_map.get(&p).and_then(|d| d.as_element().map(|e| e.name.local.as_ref() == "table")) == Some(true) {
+                    return grid(p);
+                }
+                n = layout.taffy.parent(p);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// AETHERTABLECOLLAPSEBORDERS (SR1274): a collapsed table's grid lines (CSS 2.2 §17.6.2 and Appendix E: after the cell
+/// backgrounds), each segment ONCE, centred on its line in its winner's width, colour and alpha: `table::CollapseGrid`
+/// holds the winners; the lines sit at the rows' unrounded offsets (taffy rounds the .5 half-border edges of the boxes)
+/// plus the grid's column offsets; a segment reaches half the widest crossing segment past each joint, and the
+/// segments paint in ascending `collapse_rank` so the winning line owns a corner. Dashed / dotted lines through
+/// [`dashes`]; double and the 3D styles paint solid (owed AETHER-TABLE-COLLAPSE-STYLES). (`tx`, `ty`): the table's
+/// border-box origin on screen.
+#[allow(clippy::too_many_arguments)]
+fn paint_collapsed_borders(
+    layout: &LayoutTree, table: NodeId, tx: f32, ty: f32, surface: &mut [u8], width: u32, height: u32,
+    damage_rects: &[(u32, u32, u32, u32)], clip: Clip,
+) {
+    use layout_core::table::{collapse_rank, CollapseEdge};
+    let Some(g) = layout.paint_map.get(&table).and_then(|p| p.collapse_grid.clone()) else { return };
+    if walk_mode() == 1 || g.rows.is_empty() {
+        return;
+    }
+    let (n, nr) = (g.ncols, g.rows.len());
+    // Each row's (x, top, bottom) on screen.
+    let rowbox: Vec<(f32, f32, f32)> = g
+        .rows
+        .iter()
+        .map(|&r| {
+            let (mut x, mut y, mut p) = (tx, ty, Some(r));
+            while let Some(b) = p.filter(|&b| b != table) {
+                let l = layout.taffy.unrounded_layout(b);
+                x += l.location.x;
+                y += l.location.y;
+                p = layout.taffy.parent(b);
+            }
+            (x, y, y + layout.taffy.unrounded_layout(r).size.height)
+        })
+        .collect();
+    let line_y = |r: usize| if r < nr { rowbox[r].1 } else { rowbox[nr - 1].2 };
+    let row_x = |r: usize| rowbox[r.min(nr - 1)].0;
+    let wv = |r: usize, k: usize| if r < nr { g.v[r * (n + 1) + k].map_or(0.0, |e| e.w) } else { 0.0 };
+    let wh = |r: usize, c: usize| if c < n { g.h[r * n + c].map_or(0.0, |e| e.w) } else { 0.0 };
+    let mut segs: Vec<(CollapseEdge, f32, f32, f32, f32)> = Vec::new();
+    for r in 0..nr {
+        for k in 0..=n {
+            let Some(e) = g.v[r * (n + 1) + k] else { continue };
+            let x = row_x(r) + g.cols[k];
+            let joint = |r: usize| wh(r, k).max(if k > 0 { wh(r, k - 1) } else { 0.0 }) / 2.0;
+            segs.push((e, x - e.w / 2.0, line_y(r) - joint(r), x + e.w / 2.0, line_y(r + 1) + joint(r + 1)));
+        }
+    }
+    for r in 0..=nr {
+        for c in 0..n {
+            let Some(e) = g.h[r * n + c] else { continue };
+            let (y, xr) = (line_y(r), row_x(if r < nr { r } else { r - 1 }));
+            let joint = |k: usize| wv(r, k).max(if r > 0 { wv(r - 1, k) } else { 0.0 }) / 2.0;
+            segs.push((e, xr + g.cols[c] - joint(c), y - e.w / 2.0, xr + g.cols[c + 1] + joint(c + 1), y + e.w / 2.0));
+        }
+    }
+    segs.sort_by(|a, b| collapse_rank(&a.0).partial_cmp(&collapse_rank(&b.0)).unwrap_or(std::cmp::Ordering::Equal));
+    let mut inks: std::collections::HashMap<NodeId, Inherited> = std::collections::HashMap::new();
+    for (e, x0, y0, x1, y1) in segs {
+        let Some(spec) = layout.paint_map.get(&e.owner) else { continue };
+        let Some(sides) = spec.border else { continue };
+        let inh = *inks.entry(e.owner).or_insert_with(|| inherited_at(layout, e.owner));
+        let side = e.side as usize;
+        let Some((_, color)) = layout_core::paint::border_ink(sides, spec.currentcolor, inh.color)[side] else { continue };
+        let alpha = (layout_core::css::border_side_alpha_ink(spec, side, inh.color_alpha).clamp(0.0, 1.0) * 255.0).round() as u8;
+        let (x0, y0) = (x0.round(), y0.round());
+        let (x1, y1) = (x1.round().max(x0 + 1.0), y1.round().max(y0 + 1.0));
+        let horizontal = side == 0 || side == 2;
+        let (a, b) = if horizontal { (x0, x1) } else { (y0, y1) };
+        let spans = match e.style {
+            1 => dashes(a, b, 3.0 * e.w, 3.0 * e.w),
+            2 => dashes(a, b, e.w, e.w),
+            _ => vec![(a, b)],
+        };
+        for (s0, s1) in spans {
+            let (s0, s1) = (s0.round(), s1.round());
+            if horizontal {
+                fill_rect(s0, y0, s1, y1, color, alpha, surface, width, height, damage_rects, clip);
+            } else {
+                fill_rect(x0, s0, x1, s1, color, alpha, surface, width, height, damage_rects, clip);
+            }
+        }
+    }
+}
+
+// ---- AETHERTEXTINDENTFIRSTLINE (LEDGER SR1282): the inside bullet's place and the ::first-line colour (named tail block) ----
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): how far right of its outside place an inside bullet is drawn (css-lists-3 §3.1).
+/// `paint_marker` puts a bullet one em left of `content_x`; an inside one starts at the content edge, where layout
+/// (`layout_core::inline::marker_inside`) left its advance before the text. 0 for an outside, text or image marker.
+fn marker_inside_dx(layout: &LayoutTree, node: taffy::NodeId, adv: &Advancer) -> f32 {
+    if layout_core::inline::marker_inside(layout, node) { adv.size } else { 0.0 }
+}
+
+/// AETHERTEXTINDENTFIRSTLINE (SR1282): css-pseudo-4 §2.2 `::first-line { color }` (layout/generated.rs
+/// `first_line_paint`): a text fragment of IFC root `root` on its first line box takes the first-line colour when its
+/// own colour is the root's (inherited through the line; a span with its own colour keeps it). Re-wrap moves the line,
+/// so the recolour follows the layout.
+fn first_line_recolour(mut i: Inherited, layout: &LayoutTree, root: taffy::NodeId, ifc: &layout_core::inline::InlineLayout, baseline: f32, root_color: (u8, u8, u8)) -> Inherited {
+    let Some(c) = layout.paint_map.get(&root).and_then(|p| p.first_line_color) else { return i };
+    if i.color == root_color && ifc.lines.first().is_some_and(|&(t, h, _)| baseline >= t && baseline < t + h) {
+        i.color = c;
+    }
+    i
 }

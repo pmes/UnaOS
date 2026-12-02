@@ -392,26 +392,25 @@ impl layout_core::Host for AetherHost {
                     let px = |n: &str| attrs.get(n).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 0.0);
                     return Some((px("width").unwrap_or(300.0), px("height").unwrap_or(150.0)));
                 }
+                "svg" => return svg_intrinsic(node), // AETHERSVGINLINEPAINT (SR1287): width / height / viewBox, else 300x150
                 _ => {}
             }
         }
         crate::media::intrinsic_size(node)
     }
     fn img_intrinsic(node: &NodeRef) -> Option<(f32, f32)> {
-        crate::images::img_source(node, crate::images::SELECTION_VIEWPORT) // AETHERMEDIA SR107: <picture>
-            .and_then(|s| crate::images::get(&s))
-            .map(|i| (i.width() as f32, i.height() as f32))
+        crate::images::img_density_size(node, crate::images::SELECTION_VIEWPORT) // AETHERMEDIA SR107: <picture>; AETHERIMGDENSITYCORRECTED (SR1229): the selected source's decoded size / its pixel density
     }
     /// AETHERIMGALT (SR681): the page's eager images are fetched and decoded before `images::set_page`, so one absent
     /// from the store has failed (fetch / decode error, refused, over the fetch cap, no source); a `loading=lazy` one
-    /// absent is still pending (`images::request_lazy` installs it later).
+    /// absent is still pending (`images::request_lazy` installs it later) until it settles failed (AETHERIMGLAZYBROKEN SR1228).
     fn img_state(node: &NodeRef) -> layout_core::ImgState {
         let Some(src) = crate::images::img_source(node, crate::images::SELECTION_VIEWPORT) else { return layout_core::ImgState::Failed };
         if crate::images::get(&src).is_some() {
             return layout_core::ImgState::Loaded;
         }
         let lazy = node.as_element().is_some_and(|e| crate::images::is_lazy(&e.attributes.borrow()));
-        if lazy { layout_core::ImgState::Pending } else { layout_core::ImgState::Failed }
+        if lazy && !crate::images::failed(&crate::images::resolve(&crate::images::page_base(), &src)) { layout_core::ImgState::Pending } else { layout_core::ImgState::Failed } // AETHERIMGLAZYBROKEN (SR1228): a settled-failed lazy img is broken: its alt text shows
     }
     fn option_selected(node: &NodeRef) -> Option<bool> {
         crate::js::option_selectedness(node)
@@ -450,7 +449,7 @@ impl layout_core::DomNode for NodeRef {
     }
     fn control_value(&self) -> Option<String> { dir_auto_control_value(self) } // AETHERDIRAUTOINPUTVALUE (SR1199)
     fn children(&self) -> Vec<NodeRef> {
-        NodeRef::children(self).collect()
+        contents_children(self, box_children(self)) // AETHERSHADOWRENDER (SR1262): the flat tree (tail block); AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): display: contents splices (tail block)
     }
     fn parent(&self) -> Option<NodeRef> {
         NodeRef::parent(self)
@@ -510,7 +509,7 @@ fn mode_of(m: &TextMode) -> crate::fonts::lines::TextMode {
         word_spacing: m.word_spacing,
         rtl: m.rtl,
         lead: m.lead,
-        trail: m.trail,
+        trail: m.trail, break_before: m.break_before, hyphens: m.hyphens, tab_size: m.tab_size, line_break: m.line_break, // AETHERLINEBREAKFACTS (SR1281)
     }
 }
 
@@ -663,4 +662,189 @@ pub(crate) fn take_page_scroll() -> Option<(f64, f64)> {
 /// thumb drag held in [`SCROLL_DRAG`] — its scroll has not ended, so the engine's flush owes it no `scrollend` yet.
 pub(crate) fn scroll_in_progress(el: usize) -> bool {
     SCROLL_DRAG.with(|d| d.get()).is_some_and(|(_, n, ..)| n.0 == el) || SMOOTH.with(|s| s.borrow().keys().any(|k| k.1.0 == el)) // SR1190's (document, element) keys, composed at the fold
+}
+
+// ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): the queued script scroll of an element, for the same-task read-back (named tail block) ----
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): the page document's scrolls of `el` queued since the last frame, folded as the frame
+/// will apply them (the last value per axis, the last behaviour); None when none is queued. `scrollTop` / `scrollLeft`
+/// read it back in the same task (js/cssom.rs `element_scroll_now`); the queue itself is untouched.
+pub fn pending_element_scroll(el: html_core::NodeId) -> Option<(Option<f32>, Option<f32>, ScrollBehavior)> {
+    let d = crate::js::page(|p| p.doc.as_ref().and_then(doc_key))?;
+    SCROLL_REQUESTS.with(|r| {
+        r.borrow().iter().filter(|q| q.0 == d && q.1 == el).fold(None, |acc: Option<(Option<f32>, Option<f32>, ScrollBehavior)>, q| {
+            let (x, y) = acc.map(|a| (a.0, a.1)).unwrap_or((None, None));
+            Some((q.2.or(x), q.3.or(y), q.4))
+        })
+    })
+}
+
+// ---- AETHERSHADOWRENDER (LEDGER SR1262): the box tree walks the flat tree (named tail block) ----
+
+thread_local! {
+    /// AETHERSHADOWRENDER (SR1262): the flat-tree child walks [`box_children`] made on this thread (a document with no shadow
+    /// root never makes one).
+    static FLAT_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// AETHERSHADOWRENDER (SR1262): the flat-tree child walks made on this thread (tests).
+#[allow(dead_code)]
+pub(crate) fn flat_walks() -> u64 {
+    FLAT_WALKS.with(|c| c.get())
+}
+
+/// AETHERSHADOWRENDER (SR1262): the children layout_core builds boxes from (CSS Scoping §2.2 the flat tree): a document with no
+/// shadow root keeps its light children (one `shadow::any` lookup); else `shadow::flat_children` (a host's shadow root's
+/// children, a slot's assigned nodes or fallback) with each shadow-tree `<slot>` spliced into its own flat children: the UA
+/// `slot { display: contents }` (layout_core has no `contents`, so a slot generates no box). A host's unassigned light
+/// children get no box.
+fn box_children(n: &NodeRef) -> Vec<NodeRef> {
+    use crate::dom::shadow;
+    if !n.with_doc(|d, _| shadow::any(d)) {
+        return NodeRef::children(n).collect();
+    }
+    FLAT_WALKS.with(|c| c.set(c.get() + 1));
+    let mut out = Vec::new();
+    for c in n.flat_children() {
+        if c.with_doc(|d, id| shadow::is_slot(d, id) && shadow::is_shadow_root(d, shadow::root(d, id))) {
+            out.extend(box_children(&c));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+// ---- AETHERSVGINLINEPAINT (LEDGER SR1287): an inline <svg>'s natural size from width / height / viewBox (named tail block) ----
+
+/// AETHERSVGINLINEPAINT (SR1287): the replaced road's natural size of an inline `<svg>` (CSS Images 3 §4 over SVG 2 §8.2):
+/// `width` / `height` as a number, `Npx` or `Nem` (`%` and other units count as absent); the ratio is the viewBox's, else
+/// width / height. Both given: themselves; one given: the other by the ratio (no ratio: 300 / 150); viewBox only: 300 wide
+/// by the ratio (Chromium fills the container: owed AETHER-SVG-INLINE-RATIO-FILL); nothing: 300x150.
+fn svg_intrinsic(node: &NodeRef) -> Option<(f32, f32)> {
+    let el = node.as_element()?;
+    let (wa, ha, vb) = {
+        let a = el.attributes.borrow();
+        (a.get("width").map(str::to_string), a.get("height").map(str::to_string), a.get("viewBox").map(str::to_string))
+    };
+    let em = std::cell::OnceCell::new();
+    let len = |v: Option<String>| v.and_then(|v| svg_length(&v, || *em.get_or_init(|| svg_font_px(node))));
+    let (w, h) = (len(wa), len(ha));
+    let vb: Vec<f32> = vb.map(|v| v.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|t| t.parse().ok()).collect()).unwrap_or_default();
+    let ratio = (vb.len() == 4 && vb[2] > 0.0 && vb[3] > 0.0).then(|| vb[2] / vb[3]).or(w.zip(h).filter(|p| p.1 > 0.0).map(|(w, h)| w / h));
+    Some(match (w, h, ratio) {
+        (Some(w), Some(h), _) => (w, h),
+        (Some(w), None, Some(r)) => (w, w / r),
+        (Some(w), None, None) => (w, 150.0),
+        (None, Some(h), Some(r)) => (h * r, h),
+        (None, Some(h), None) => (300.0, h),
+        (None, None, Some(r)) => (300.0, 300.0 / r),
+        (None, None, None) => (300.0, 150.0),
+    })
+}
+
+/// SR1287: an svg `width` / `height` value in px: a number, `Npx`, or `Nem` against `em()`; None for `%` / other units.
+fn svg_length(v: &str, em: impl FnOnce() -> f32) -> Option<f32> {
+    let v = v.trim();
+    let n = |t: &str| t.trim().parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+    if let Some(t) = v.strip_suffix("px") { return n(t); }
+    if let Some(t) = v.strip_suffix("em").filter(|t| !t.ends_with('r')) { return n(t).map(|k| k * em()); }
+    n(v)
+}
+
+/// SR1287: the element's font-size for an `em` attribute: the cascaded font-size chain from the root down (`em` / `%`
+/// multiply, an absolute value through `css::parse_font_size`), 16px at the root. One author cascade per DOM version
+/// (cssom's `cascaded_declared` cache), only for an svg whose width / height is in em.
+fn svg_font_px(node: &NodeRef) -> f32 {
+    let mut chain: Vec<NodeRef> = std::iter::once(node.clone()).chain(NodeRef::ancestors(node)).collect();
+    chain.reverse();
+    let mut fs = 16.0f32;
+    for n in chain.iter().filter(|n| n.is_element()) {
+        let Some(v) = crate::js::cssom::svg_cascaded(n, "font-size") else { continue };
+        let v = v.trim();
+        let num = |t: &str| t.trim().parse::<f32>().ok();
+        if let Some(k) = v.strip_suffix("em").filter(|t| !t.ends_with('r')).and_then(num) {
+            fs *= k;
+        } else if let Some(k) = v.strip_suffix('%').and_then(num) {
+            fs *= k / 100.0;
+        } else if let Some(px) = crate::css::parse_font_size(v) {
+            fs = px;
+        }
+    }
+    fs
+}
+
+// ---- AETHERPSEUDOPLACEHOLDERSELECTION (LEDGER SR1269): a `display: contents` element's children are its parent's box children (named tail block) ----
+
+thread_local! {
+    /// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): by document (its arena's address, `doc_key`'s value), the elements whose last
+    /// cascade computed `display: contents` (true: a replaced / form element, which computes `none`, css-display-3 App. B).
+    /// A document with none has no entry, so a page without `contents` pays one empty check per child walk.
+    static CONTENTS: std::cell::RefCell<Vec<(usize, std::collections::HashMap<html_core::NodeId, bool>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn arena_key(n: &NodeRef) -> usize {
+    std::rc::Rc::as_ptr(n.arena()) as *const () as usize
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): records `set` as `n`'s document's contents elements; true when it differs from
+/// the set the document's box tree was built with (the caller's cue to rebuild).
+pub(crate) fn set_contents(n: &NodeRef, set: std::collections::HashMap<html_core::NodeId, bool>) -> bool {
+    let d = arena_key(n);
+    CONTENTS.with(|c| {
+        let mut c = c.borrow_mut();
+        let old = c.iter().position(|e| e.0 == d);
+        if old.map_or(set.is_empty(), |i| c[i].1 == set) {
+            return false;
+        }
+        if let Some(i) = old {
+            c.swap_remove(i);
+        }
+        if !set.is_empty() {
+            c.push((d, set));
+        }
+        true
+    })
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): whether element `id` of `n`'s document is a contents element (Some(true): one
+/// that computes `none`); None otherwise or when no document has one.
+pub(crate) fn contents_flag(n: &NodeRef, id: html_core::NodeId) -> Option<bool> {
+    CONTENTS.with(|c| {
+        let c = c.borrow();
+        if c.is_empty() {
+            return None;
+        }
+        let d = arena_key(n);
+        c.iter().find(|e| e.0 == d).and_then(|e| e.1.get(&id).copied())
+    })
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): `n`'s document's contents elements (cascaded although they have no box).
+pub(crate) fn contents_ids(n: &NodeRef) -> Vec<html_core::NodeId> {
+    let d = arena_key(n);
+    CONTENTS.with(|c| c.borrow().iter().find(|e| e.0 == d).map(|e| e.1.keys().copied().collect()).unwrap_or_default())
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): drops the dead documents' sets (`css::forget_dead_cascades`).
+pub(crate) fn forget_contents(dead: &[usize]) {
+    CONTENTS.with(|c| c.borrow_mut().retain(|e| !dead.contains(&e.0)));
+}
+
+/// AETHERPSEUDOPLACEHOLDERSELECTION (SR1269): the box children: each contents child replaced by ITS box children (through the
+/// same accessor, so nested contents and SR1262's flat tree compose), a replaced / form contents child by none.
+fn contents_children(n: &NodeRef, kids: Vec<NodeRef>) -> Vec<NodeRef> {
+    if CONTENTS.with(|c| c.borrow().is_empty()) {
+        return kids;
+    }
+    let flags: Vec<Option<bool>> = kids.iter().map(|k| if k.is_element() { contents_flag(n, k.id()) } else { None }).collect();
+    let mut out = Vec::with_capacity(kids.len());
+    for (k, f) in kids.into_iter().zip(flags) {
+        match f {
+            None => out.push(k),
+            Some(true) => {}
+            Some(false) => out.extend(layout_core::DomNode::children(&k)),
+        }
+    }
+    out
 }

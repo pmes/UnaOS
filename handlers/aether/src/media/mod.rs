@@ -271,7 +271,7 @@ pub enum Deferred {
 }
 
 #[derive(Default)]
-struct Registry {
+pub(crate) struct Registry {
     elements: Vec<Element>,
     /// Elements whose every `<source>` was refused (the `error` at the last one already fired).
     refused: Vec<NodeRef>,
@@ -1626,3 +1626,10 @@ fn video_resize(e: &mut Element, w: u32, h: u32) -> bool {
     }
     true
 }
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the media registry (elements, outbox) follows the engine running script (named tail block) ----
+pub(crate) fn realm_swap(m: &mut Registry) { crate::js::swap_ref(&MEDIA, m); }
+/// AETHERJSREALMSTORESREST2 (SR1232): the resident realm's queued messages, taken (a navigation carries them to the new realm).
+pub(crate) fn take_queued() -> Vec<SMessage> { MEDIA.with(|m| std::mem::take(&mut m.borrow_mut().outbox)) }
+/// AETHERJSREALMSTORESREST2 (SR1232): `carried` ahead of whatever the resident realm queued since.
+pub(crate) fn requeue(mut carried: Vec<SMessage>) { MEDIA.with(|m| { let mut r = m.borrow_mut(); carried.append(&mut r.outbox); r.outbox = carried; }) }

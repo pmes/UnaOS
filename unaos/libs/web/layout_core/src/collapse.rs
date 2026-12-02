@@ -53,7 +53,7 @@ pub(crate) type Saved = Vec<(NodeId, LengthPercentageAuto, LengthPercentageAuto)
 /// A definite px margin, or None (percent/auto: not collapsible here —
 /// vertical `auto` is 0 in block flow; percentages resolve against a width
 /// this pre-layout pass does not know, so those boxes keep their margins).
-fn px(m: LengthPercentageAuto) -> Option<f32> {
+pub(crate) fn px(m: LengthPercentageAuto) -> Option<f32> { // AETHERFLOATBFC (SR1292): also `tree::float_flow`'s margin reader
     use taffy::style::CompactLength;
     let raw: CompactLength = m.into_raw();
     if raw.tag() == CompactLength::LENGTH_TAG {
@@ -105,7 +105,7 @@ pub(crate) fn in_flow_block_pub<H: Host>(tree: &LayoutTree<H>, id: NodeId, st: &
 /// True when this box is an in-flow block-level participant of its
 /// parent's block formatting context.
 fn in_flow_block<H: Host>(tree: &LayoutTree<H>, id: NodeId, st: &Style) -> bool {
-    if st.display == Display::None || st.position == Position::Absolute {
+    if st.display == Display::None || st.position == Position::Absolute || tree.paint_map.get(&id).and_then(|p| p.float).is_some_and(|f| f != 0) { // AETHERFLOATBFC (SR1292): a float is out of flow (CSS 2.2 §9.5): its margins never join its parent's
         return false;
     }
     match tree.node_map.get(&id) {
@@ -138,7 +138,7 @@ fn walk<H: Host>(
     // Formatting-context roots keep their margins apart from their children.
     let joins_children = bfc_child
         && container
-        && !clipped
+        && !clipped && !crate::inline::is_bfc_root(tree, id) // AETHERFLOATBFC (SR1292): every BFC root (flow-root too) keeps its children's margins inside
         && st.position != Position::Absolute
         && tag.as_deref().is_some_and(|t| t != "html");
 

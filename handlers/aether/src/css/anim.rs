@@ -130,10 +130,11 @@ pub(crate) fn sync(tree: &mut LayoutTree, styles: &HashMap<NodeId, Rc<SpecifiedS
     if any_rules {
         TIMELINE.with(|t| {
             let mut t = t.borrow_mut();
+            let hidden = display_none_subtree(tree, styles); let mut boxes = None; // AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): the animated elements under a display: none ancestor
             for (id, st) in styles {
                 if let Some(old) = prev.get(id) {
                     let specs = st.transition.resolve();
-                    if !specs.is_empty() || !t.keys().is_empty() {
+                    if (!specs.is_empty() || !t.keys().is_empty()) && transition_rendered(tree, st, old, &prev, &mut t, id, specs.is_empty(), now, &mut boxes) { // AETHERTRANSITIONDISPLAYNONERUN (SR1245): none on an element not rendered now or last pass
                         let mut props: Vec<&str> = old.animatable.iter().map(|(p, _)| p.as_str()).collect();
                         for (p, _) in &st.animatable {
                             if !props.contains(&p.as_str()) {
@@ -150,7 +151,7 @@ pub(crate) fn sync(tree: &mut LayoutTree, styles: &HashMap<NodeId, Rc<SpecifiedS
                         }
                     }
                 }
-                let anims = if st.display == Some(taffy::Display::None) { Vec::new() } else { st.animation.resolve() }; // AETHERCSSANIMATIONRESTART (SR1221): its own display: none ends its animations
+                let anims = if st.display == Some(taffy::Display::None) || hidden.contains(id) { Vec::new() } else { st.animation.resolve() }; // AETHERCSSANIMATIONRESTART (SR1221): its own display: none ends its animations; AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): so does an ancestor's
                 KEYFRAMES.with(|k| {
                     let k = k.borrow();
                     t.set_animations(id, &anims, &|n| k.get(n).cloned(), now);
@@ -253,4 +254,98 @@ pub(crate) fn frame(tree: &mut LayoutTree) -> Frame {
 /// dispatches them as TransitionEvent / AnimationEvent ([`take_timed_events`]).
 pub(crate) fn take_events() -> Vec<AnimEvent<NodeId>> {
     Vec::new()
+}
+
+// ---- AETHERANIMATIONDISPLAYNONESUBTREE (LEDGER SR1230): the animated elements a display: none ancestor keeps unrendered (named tail block) ----
+
+/// AETHERANIMATIONDISPLAYNONESUBTREE (SR1230): css-animations-1 §3, an element not being rendered has no running CSS
+/// animations: the elements declaring `animation-name` whose box is in a `display: none` subtree, through
+/// [`super::in_display_none`] (`box_used`'s ancestor walk; `display: contents` does not hide). Asked only for elements
+/// with an animation name: one pass over the boxes plus a walk per animated element.
+fn display_none_subtree(tree: &LayoutTree, styles: &HashMap<NodeId, Rc<SpecifiedStyle>>) -> HashSet<NodeId> {
+    let mut out = HashSet::new();
+    for (&tid, n) in &tree.node_map {
+        let id = n.id();
+        if n.is_element() && !out.contains(&id) && styles.get(&id).is_some_and(|s| s.animation.name.is_some()) && super::in_display_none(tree, tid) {
+            out.insert(id);
+        }
+    }
+    out
+}
+
+// ---- AETHERANIMPERDOCUMENT (LEDGER SR1237): the timeline stores follow the engine running script (named tail block) ----
+
+/// AETHERANIMPERDOCUMENT (SR1237): one engine's animation stores while another engine is resident, parked in its
+/// `js::Realm` and exchanged by `js::realm_swap` at every engine switch (the thread-locals and their call sites stay).
+/// EPOCH stays per thread: the one read-only frame clock every timeline compares against.
+#[derive(Default)]
+pub(crate) struct RealmStores {
+    timeline: Timeline<NodeId>,
+    prev: HashMap<NodeId, Rc<SpecifiedStyle>>,
+    keyframes: HashMap<String, KeyframeSet>,
+    applied: HashSet<(NodeId, String)>,
+    pending: Vec<TimedEvent<NodeId>>,
+    poked: bool,
+}
+
+/// AETHERANIMPERDOCUMENT (SR1237): exchanges the animation thread-locals with `s`.
+pub(crate) fn realm_swap(s: &mut RealmStores) {
+    crate::js::swap_ref(&TIMELINE, &mut s.timeline);
+    crate::js::swap_ref(&PREV, &mut s.prev);
+    crate::js::swap_ref(&KEYFRAMES, &mut s.keyframes);
+    crate::js::swap_ref(&APPLIED, &mut s.applied);
+    crate::js::swap_ref(&PENDING, &mut s.pending);
+    crate::js::swap_cell(&POKED, &mut s.poked);
+}
+
+// ---- AETHERTRANSITIONDISPLAYNONERUN (LEDGER SR1245): no transition on an element not being rendered, or on the pass that shows it (named tail block) ----
+
+/// AETHERTRANSITIONDISPLAYNONERUN (SR1245): css-transitions-1 §3: may `id`'s style change start transitions this pass?
+/// Hidden now (its own or an ancestor's display: none, SR1230's [`super::in_display_none`]): its running transitions are
+/// cancelled (one `transitioncancel` each, never an end) and none starts. Hidden last pass (read from the before-change
+/// styles in `prev` along its box ancestors): no before-change style existed, so none starts. O(1) when it has no
+/// transition specs and nothing runs; `boxes` (element -> box) is built once per pass, on the first element that needs it.
+#[allow(clippy::too_many_arguments)]
+fn transition_rendered(tree: &LayoutTree, st: &SpecifiedStyle, old: &SpecifiedStyle, prev: &HashMap<NodeId, Rc<SpecifiedStyle>>, t: &mut Timeline<NodeId>, id: &NodeId, no_specs: bool, now: f64, boxes: &mut Option<HashMap<NodeId, taffy::NodeId>>) -> bool {
+    let running: Vec<u64> = t.animation_ids(Some(id)).into_iter().filter(|a| t.info(*a, now).is_some_and(|i| i.kind == layout_core::anim::AnimKind::Transition)).collect();
+    if no_specs && running.is_empty() {
+        return true;
+    }
+    let b = boxes.get_or_insert_with(|| tree.node_map.iter().filter(|(_, n)| n.is_element()).map(|(tid, n)| (n.id(), *tid)).collect()).get(id).copied();
+    if st.display == Some(taffy::Display::None) || b.is_some_and(|b| super::in_display_none(tree, b)) {
+        running.into_iter().for_each(|a| { t.cancel(a, now); });
+        return false;
+    }
+    let was = |n: taffy::NodeId| tree.node_map.get(&n).and_then(|n| prev.get(&n.id())).is_some_and(|s| s.display == Some(taffy::Display::None));
+    old.display != Some(taffy::Display::None) && !std::iter::successors(b, |n| tree.taffy.parent(*n)).any(was)
+}
+
+// ---- AETHERSTICKYSCROLLERANIMFILL (LEDGER SR1270): the value the timeline applies now, for getComputedStyle (named tail block) ----
+
+/// AETHERSTICKYSCROLLERANIMFILL (SR1270): the numeric value (a number or length, `layout_core::anim::to_css`) the timeline
+/// applies to `prop` on `el` now, for getComputedStyle's properties outside the layout report (`opacity` ...): the last
+/// effect carrying `prop`, animations (CSS, then script) below transitions as [`sample`] composes them, each through
+/// `Timeline::effect_values` ([`commit_values`]'s road: the same phase / fill / direction / keyframe reads as the frame's
+/// sample), so the delay phase with fill backwards / both answers the first keyframe. None, after one scan of the
+/// timeline's lists, when nothing non-idle runs on `el` (a finished non-filling CSS animation is idle: the cascade
+/// answers), and for a colour, transform or discrete value (their own roads).
+pub(crate) fn applied_value(el: NodeId, prop: &str) -> Option<String> {
+    let now = now_ms();
+    let (anims, trans): (Vec<u64>, Vec<u64>) = TIMELINE.with(|t| {
+        let t = t.borrow();
+        t.animation_ids(Some(&el)).into_iter().partition(|id| t.info(*id, now).is_some_and(|i| i.kind != layout_core::anim::AnimKind::Transition))
+    });
+    if anims.is_empty() && trans.is_empty() {
+        return None;
+    }
+    let cx = parse_cx();
+    PREV.with(|p| {
+        let p = p.borrow();
+        let base = |q: &str| value_of(p.get(&el).map(|s| &**s), q);
+        TIMELINE.with(|t| {
+            let t = t.borrow();
+            anims.iter().chain(trans.iter()).rev().find_map(|id| t.effect_values::<AetherHost>(*id, now, &base, &cx)?.into_iter().find(|(q, _)| q == prop))
+        })
+    })
+    .and_then(|(_, v)| matches!(v, layout_core::anim::AnimValue::Nums(_)).then(|| layout_core::anim::to_css(&v)))
 }

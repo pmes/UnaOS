@@ -20,7 +20,7 @@ struct PageImages {
 
 /// Installs the current page's decoded images (see net::fetch_page).
 pub fn set_page(base_url: &str, images: Vec<(String, image::RgbaImage)>) {
-    STORE.with(|s| {
+    forget_failed(); forget_env_upgrades(); STORE.with(|s| {
         let mut s = s.borrow_mut();
         s.base_url = base_url.to_string();
         s.images = images.into_iter().map(|(k, v)| (k, Rc::new(v))).collect();
@@ -160,7 +160,7 @@ pub fn decode_svg(_bytes: &[u8]) -> Option<image::RgbaImage> {
 /// Rasterizes SVG bytes (see the `svg`-less twin above).
 #[cfg(feature = "svg")]
 pub fn decode_svg(bytes: &[u8]) -> Option<image::RgbaImage> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_data(bytes, &svg_options(bytes)).ok()?; // AETHERSVGINLINEPAINT (SR1287): with the host fonts when the svg has <text>
     let size = tree.size();
     // Cap the raster so a viewBox-huge svg cannot allocate wildly; the
     // renderer scales at paint time anyway.
@@ -186,9 +186,9 @@ pub fn decode_svg(bytes: &[u8]) -> Option<image::RgbaImage> {
     image::RgbaImage::from_raw(w, h, data)
 }
 
-/// The viewport width source selection is made against. Fixed, so the fetch side
-/// (`net::fetch_page`) and the paint side (layout, render) always pick the same candidate and the
-/// store key matches; it is the width Aether's pages are fetched for.
+/// The token callers pass for "the engine's selection viewport": `img_source_density` reads it as the cascade's
+/// viewport ([`selection_environment`], AETHERIMGDENSITYDPR SR1242); the fetch side (`net::fetch_page`, the engine's thread)
+/// and the paint side read the same environment, and a never-fetched pick keeps a stored sibling (`select_kept`).
 pub const SELECTION_VIEWPORT: (f32, f32) = (800.0, 600.0);
 
 /// One image candidate of a `srcset` (HTML §4.8.4.3.10): a url and its descriptor.
@@ -353,35 +353,15 @@ fn media_condition_matches(q: &str, vp: (f32, f32)) -> bool {
 /// descriptors become densities against `source_size`; the smallest density at or above the
 /// ratio wins, else the densest below it. Ties keep the earlier candidate.
 pub fn select_candidate(candidates: &[Candidate], source_size: f32, dpr: f32) -> Option<String> {
-    let mut best: Option<(f32, &str)> = None;
-    for c in candidates {
-        let d = match (c.width, c.density) {
-            (Some(w), _) => w / source_size.max(1.0),
-            (None, Some(x)) => x,
-            (None, None) => 1.0,
-        };
-        let better = match best {
-            None => true,
-            Some((bd, _)) => match (bd >= dpr, d >= dpr) {
-                (true, true) => d < bd,
-                (false, true) => true,
-                (true, false) => false,
-                (false, false) => d > bd,
-            },
-        };
-        if better {
-            best = Some((d, &c.url));
-        }
-    }
-    best.map(|(_, u)| u.to_string())
+    select_candidate_density(candidates, source_size, dpr).map(|(u, _)| u) // AETHERIMGDENSITYCORRECTED (SR1229): the loop is select_candidate_density (file tail)
 }
 
-/// Picks the srcset candidate for the selection viewport at 1x, `sizes` absent (`100vw`):
-/// a width descriptor counts as `w / 800` x. The smallest candidate that covers the viewport
+/// Picks the srcset candidate for the engine's viewport and ratio, `sizes` absent (`100vw`):
+/// a width descriptor counts as `w / <viewport width>` x. The smallest candidate that covers the viewport
 /// wins, else the largest available. Deterministic — the fetch side and the paint side both call
 /// this, so the store key always matches.
 pub fn pick_srcset(srcset: &str) -> Option<String> {
-    select_candidate(&parse_srcset(srcset), source_size(None, SELECTION_VIEWPORT), 1.0)
+    let (vp, dpr) = selection_environment(); select_candidate(&parse_srcset(srcset), source_size(None, vp), dpr) // AETHERIMGDENSITYDPR (SR1242): the engine's viewport and device pixel ratio
 }
 
 /// The source set of one `<img>` or `<source>`: its `srcset` candidates, plus (for an `<img>`) its
@@ -399,14 +379,14 @@ fn source_set(srcset: Option<&str>, src: Option<&str>) -> Vec<Candidate> {
 }
 
 /// The effective source of an <img> from its own attributes: `srcset` (with `sizes`) and `src`,
-/// selected for [`SELECTION_VIEWPORT`] at 1x.
+/// selected for the engine's viewport and device pixel ratio ([`selection_environment`]).
 pub fn effective_img_src(attrs: &crate::dom::Attributes) -> Option<String> {
     let set = source_set(attrs.get("srcset"), attrs.get("src"));
     if set.is_empty() {
         return None;
     }
-    let size = source_size(attrs.get("sizes"), SELECTION_VIEWPORT);
-    select_candidate(&set, size, 1.0)
+    let size = source_size(attrs.get("sizes"), selection_environment().0); // AETHERIMGDENSITYDPR (SR1242): the engine's viewport
+    select_candidate(&set, size, selection_environment().1) // AETHERIMGDENSITYDPR (SR1242): the engine's device pixel ratio
 }
 
 /// Image MIME types `decode_raster` / `decode_svg` take, for a `<picture>`'s `<source type>`:
@@ -429,43 +409,7 @@ pub fn can_decode_type(mime: &str) -> bool {
 /// `srcset` is non-empty, whose `media` matches the viewport and whose `type` (when given) is
 /// decodable supplies the set (with its own `sizes`); else the img's own attributes do.
 pub fn img_source(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<String> {
-    let el = img.as_element()?;
-    if let Some(parent) = img.parent() {
-        if parent.as_element().is_some_and(|p| p.name.local.as_ref() == "picture") {
-            for child in parent.children() {
-                if &child == img {
-                    break;
-                }
-                let Some(c) = child.as_element() else { continue };
-                if c.name.local.as_ref() != "source" {
-                    continue;
-                }
-                let a = c.attributes.borrow();
-                let Some(srcset) = a.get("srcset").filter(|s| !s.trim().is_empty()) else { continue };
-                if let Some(m) = a.get("media").filter(|m| !m.trim().is_empty()) {
-                    if !media_condition_matches(m, vp) {
-                        continue;
-                    }
-                }
-                if let Some(t) = a.get("type").filter(|t| !t.trim().is_empty()) {
-                    if !can_decode_type(t) {
-                        continue;
-                    }
-                }
-                let set = source_set(Some(srcset), None);
-                if set.is_empty() {
-                    continue;
-                }
-                return select_candidate(&set, source_size(a.get("sizes"), vp), 1.0);
-            }
-        }
-    }
-    let a = el.attributes.borrow();
-    let set = source_set(a.get("srcset"), a.get("src"));
-    if set.is_empty() {
-        return None;
-    }
-    select_candidate(&set, source_size(a.get("sizes"), vp), 1.0)
+    img_source_density(img, vp).map(|(u, _)| u) // AETHERIMGDENSITYCORRECTED (SR1229): the walk is img_source_density (file tail)
 }
 
 /// `loading=lazy` on an `<img>` (HTML §2.5.7 lazy loading attribute). The fetch side defers such an
@@ -503,12 +447,12 @@ pub fn request_lazy(abs: &str) {
             return;
         }
     }
-    let key = abs.to_string(); let me = std::thread::current().id();
+    let key = abs.to_string(); let me = std::thread::current().id(); let blob = url.starts_with("blob:").then(|| blob_bytes(&url)); // AETHERCONTENTEDITABLEBLOB (SR1271): a blob: url's bytes come from the store (this realm's origin), decoded on the same off-thread road
     std::thread::Builder::new()
         .name("aether-lazy-img".into())
         .spawn(move || {
             use std::io::Read;
-            let fetched = (|| -> Result<Vec<u8>, String> {
+            let fetched = if let Some(b) = blob { b } else { (|| -> Result<Vec<u8>, String> {
                 let client = crate::net::blocking_client_builder().build().map_err(|e| e.to_string())?;
                 let mut resp = client.get(&url).send().map_err(|e| e.to_string())?;
                 let status = resp.status().as_u16();
@@ -518,7 +462,7 @@ pub fn request_lazy(abs: &str) {
                 let mut body = Vec::new();
                 resp.read_to_end(&mut body).map_err(|e| e.to_string())?;
                 Ok(body)
-            })();
+            })() };
             match fetched {
                 Ok(bytes) => match decode_raster(&bytes).or_else(|| decode_svg(&bytes)) {
                     Some(img) => LAZY_DONE.lock().unwrap().push((me, key, Some(img))),
@@ -542,7 +486,7 @@ pub fn take_lazy_loaded() -> usize {
                 let ok = img.is_some(); if let Some(img) = img { s.images.insert(k.clone(), Rc::new(img)); } settled.push((k, ok));
             }
         });
-        for (k, ok) in settled { crate::js::html::img_fetch_settled(&k, ok); }
+        for (k, ok) in settled { lazy_settled(&k, ok); crate::js::html::img_fetch_settled(&k, ok); env_upgrade_settled(&k, ok); } // AETHERIMGENVIRONMENTCHANGE (SR1246): a stored upgrade leaves the record
     }
     n
 }
@@ -614,4 +558,337 @@ fn take_own_lazy_done() -> Vec<(String, Option<image::RgbaImage>)> {
     let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut *q).into_iter().partition(|e| e.0 == me);
     *q = rest;
     mine.into_iter().map(|(_, k, img)| (k, img)).collect()
+}
+
+// ---- AETHERIMGLAZYBROKEN (LEDGER SR1228): one settled-failed record per (thread, url) beside LAZY_ASKED (named tail block) ----
+
+/// AETHERIMGLAZYBROKEN (SR1228): the urls whose off-thread fetch SETTLED failed (refused, fetch error, undecodable), keyed
+/// as `LAZY_ASKED` is (the asking engine thread, the absolute url). Written at the one settle ([`take_lazy_loaded`]),
+/// cleared by a new request decided on the SR1220 road ([`unfail`], `js::html::img_update_data`) and by this thread's next
+/// page ([`set_page`]). Locked alone: never held with `LAZY_ASKED`, `LAZY_DONE` or the store.
+static LAZY_FAILED: std::sync::Mutex<Option<std::collections::HashSet<(std::thread::ThreadId, String)>>> = std::sync::Mutex::new(None);
+
+/// AETHERIMGLAZYBROKEN (SR1228): `abs` settled failed for this engine thread and no new request was decided since: the lazy
+/// pass does not ask it again, a `loading=lazy` img on it is complete (broken) and layout reads it Failed (alt text).
+pub fn failed(abs: &str) -> bool {
+    LAZY_FAILED.lock().unwrap().as_ref().is_some_and(|f| f.contains(&(std::thread::current().id(), abs.to_string())))
+}
+
+/// AETHERIMGLAZYBROKEN (SR1228): a src / srcset / picture mutation decided a new request for `abs`: drop this thread's
+/// settled-failed record, so the lazy pass asks it again.
+pub fn unfail(abs: &str) {
+    if let Some(f) = LAZY_FAILED.lock().unwrap().as_mut() {
+        f.remove(&(std::thread::current().id(), abs.to_string()));
+    }
+}
+
+/// AETHERIMGLAZYBROKEN (SR1228): the road settled `abs` on this thread: a failure is recorded, a success clears the record.
+fn lazy_settled(abs: &str, ok: bool) {
+    let key = (std::thread::current().id(), abs.to_string());
+    let mut f = LAZY_FAILED.lock().unwrap();
+    if ok {
+        if let Some(f) = f.as_mut() {
+            f.remove(&key);
+        }
+    } else {
+        f.get_or_insert_with(Default::default).insert(key);
+    }
+}
+
+/// AETHERIMGLAZYBROKEN (SR1228): a new page on this engine thread: drop ONLY this thread's records (another engine thread's
+/// page keeps its own).
+fn forget_failed() {
+    let me = std::thread::current().id();
+    if let Some(f) = LAZY_FAILED.lock().unwrap().as_mut() {
+        f.retain(|(t, _)| *t != me);
+    }
+}
+
+// ---- AETHERIMGDENSITYCORRECTED (LEDGER SR1229): the selected candidate's density reaches layout and naturalWidth (named tail block) ----
+
+/// AETHERIMGDENSITYCORRECTED (SR1229): [`select_candidate`]'s ONE selection, answering the chosen url WITH its pixel density
+/// (a width descriptor's `w / source_size`, an x descriptor's `x`, else 1): HTML §4.8.4.3.6 keeps it as the "current pixel
+/// density" the natural size is corrected by.
+pub fn select_candidate_density(candidates: &[Candidate], source_size: f32, dpr: f32) -> Option<(String, f32)> {
+    let mut best: Option<(f32, &str)> = None;
+    for c in candidates {
+        let d = match (c.width, c.density) {
+            (Some(w), _) => w / source_size.max(1.0),
+            (None, Some(x)) => x,
+            (None, None) => 1.0,
+        };
+        let better = match best {
+            None => true,
+            Some((bd, _)) => match (bd >= dpr, d >= dpr) {
+                (true, true) => d < bd,
+                (false, true) => true,
+                (true, false) => false,
+                (false, false) => d > bd,
+            },
+        };
+        if better {
+            best = Some((d, &c.url));
+        }
+    }
+    best.map(|(d, u)| (u.to_string(), d))
+}
+
+/// AETHERIMGDENSITYCORRECTED (SR1229): [`img_source`]'s ONE selection (the `<picture>` walk, then the img's own set), answering
+/// the selected url with its pixel density.
+pub fn img_source_density(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<(String, f32)> {
+    let el = img.as_element()?; let (vp, dpr) = selection_vp(vp); // AETHERIMGDENSITYDPR (SR1242): the SELECTION_VIEWPORT token reads the engine's viewport; the engine's ratio
+    if let Some(parent) = img.parent() {
+        if parent.as_element().is_some_and(|p| p.name.local.as_ref() == "picture") {
+            for child in parent.children() {
+                if &child == img {
+                    break;
+                }
+                let Some(c) = child.as_element() else { continue };
+                if c.name.local.as_ref() != "source" {
+                    continue;
+                }
+                let a = c.attributes.borrow();
+                let Some(srcset) = a.get("srcset").filter(|s| !s.trim().is_empty()) else { continue };
+                if let Some(m) = a.get("media").filter(|m| !m.trim().is_empty()) {
+                    if !media_condition_matches(m, vp) {
+                        continue;
+                    }
+                }
+                if let Some(t) = a.get("type").filter(|t| !t.trim().is_empty()) {
+                    if !can_decode_type(t) {
+                        continue;
+                    }
+                }
+                let set = source_set(Some(srcset), None);
+                if set.is_empty() {
+                    continue;
+                }
+                return select_kept(&set, source_size(a.get("sizes"), vp), dpr); // AETHERIMGDENSITYDPR (SR1242): the engine's ratio; a never-fetched pick keeps a stored sibling
+            }
+        }
+    }
+    let a = el.attributes.borrow();
+    let set = source_set(a.get("srcset"), a.get("src"));
+    if set.is_empty() {
+        return None;
+    }
+    select_kept(&set, source_size(a.get("sizes"), vp), dpr) // AETHERIMGDENSITYDPR (SR1242): the engine's ratio; a never-fetched pick keeps a stored sibling
+}
+
+/// AETHERIMGDENSITYCORRECTED (SR1229): the density-corrected intrinsic size of an `<img>` (HTML §4.8.4.3.6): the selected
+/// source's decoded size divided by its pixel density (a `2x` 6x4 bitmap is 3x2 CSS px); a density that is not a positive
+/// finite number reads as 1. Keyed by the raw selected url, as layout's store read always was.
+pub fn img_density_size(img: &crate::dom::NodeRef, vp: (f32, f32)) -> Option<(f32, f32)> {
+    let (src, d) = img_source_density(img, vp)?;
+    let d = if d.is_finite() && d > 0.0 { d } else { 1.0 };
+    get(&src).map(|i| (i.width() as f32 / d, i.height() as f32 / d))
+}
+
+// ---- AETHERIMGDENSITYDPR (LEDGER SR1242): source selection reads the engine's viewport and device pixel ratio (named tail block) ----
+
+/// AETHERIMGDENSITYDPR (SR1242): THE one accessor of the selection environment: the viewport the cascade resolves `vw` / `vh`
+/// and `@media` against (`css::parse_cx`, recorded at every layout) and the ratio `devicePixelRatio` reports (the tab's zoom,
+/// `js::window::device_pixel_ratio`); a ratio that is not a positive finite number reads 1. No js::scope: both are the
+/// engine thread's cells.
+pub fn selection_environment() -> ((f32, f32), f32) {
+    let dpr = crate::js::window::device_pixel_ratio() as f32;
+    (crate::css::parse_cx().viewport, if dpr.is_finite() && dpr > 0.0 { dpr } else { 1.0 })
+}
+
+/// AETHERIMGDENSITYDPR (SR1242): the [`SELECTION_VIEWPORT`] token reads as the engine's viewport (an explicit other viewport is
+/// kept), with the engine's ratio.
+fn selection_vp(vp: (f32, f32)) -> ((f32, f32), f32) {
+    let (env, dpr) = selection_environment();
+    (if vp == SELECTION_VIEWPORT { env } else { vp }, dpr)
+}
+
+/// AETHERIMGDENSITYDPR (SR1242): [`select_candidate_density`]'s pick, unless it is an http(s) url never fetched (not stored, not
+/// in flight, not settled failed) while a candidate of the SAME set is available (stored, or data:): then the pick among the
+/// available ones. HTML §4.8.4.3.7 keeps an img's current request until a new one is available; with re-selection on an
+/// environment change owed (AETHER-IMG-ENVIRONMENT-CHANGE), a zoom or resize after load keeps showing the stored bitmap.
+fn select_kept(set: &[Candidate], source_size: f32, dpr: f32) -> Option<(String, f32)> {
+    let pick = select_candidate_density(set, source_size, dpr)?;
+    let base = page_base();
+    let abs = resolve(&base, &pick.0);
+    if raw_select() || !(abs.starts_with("http://") || abs.starts_with("https://")) || has(&abs) || pending(&abs) || failed(&abs) { if !raw_select() && !has(&abs) { if let Some(k) = env_kept(&abs) { return Some(k); } } // AETHERIMGENVIRONMENTCHANGE (SR1246): the raw pick under img_source_wanted; an upgrade in flight or settled failed answers what the img was showing
+        return Some(pick);
+    }
+    let avail: Vec<Candidate> = set.iter().filter(|c| { let a = resolve(&base, &c.url); a.starts_with("data:") || has(&a) }).cloned().collect();
+    select_candidate_density(&avail, source_size, dpr).or(Some(pick))
+}
+
+// ---- AETHERIMGENVIRONMENTCHANGE (LEDGER SR1246): an environment change re-selects; the shown candidate stays while the upgrade is in flight (named tail block) ----
+
+thread_local! {
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): the upgrades `js::html::img_environment_change` asked for: the wanted absolute url ->
+    /// the candidate (raw url, density) the img showed when it was asked; [`select_kept`] answers it while the url is in flight
+    /// or settled failed. Bound: keyed by url, so at most the document's distinct candidate urls whatever the number of zoom
+    /// changes; an entry leaves when its fetch settles stored ([`env_upgrade_settled`]), and all at this thread's next page.
+    static ENV_UPGRADE: RefCell<HashMap<String, (String, f32)>> = RefCell::new(HashMap::new());
+    /// AETHERIMGENVIRONMENTCHANGE (SR1246): set only inside [`img_source_wanted`]'s guard: [`select_kept`] answers the raw pick.
+    static RAW_SELECT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn raw_select() -> bool {
+    RAW_SELECT.with(|r| r.get())
+}
+
+fn env_kept(abs: &str) -> Option<(String, f32)> {
+    ENV_UPGRADE.with(|m| m.borrow().get(abs).cloned())
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): the environment pass asks `abs` for an img showing `shown`.
+pub fn record_env_upgrade(abs: &str, shown: (String, f32)) {
+    ENV_UPGRADE.with(|m| m.borrow_mut().insert(abs.to_string(), shown));
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): how many upgrades are recorded (the bound the tests read).
+pub fn env_upgrades() -> usize {
+    ENV_UPGRADE.with(|m| m.borrow().len())
+}
+
+fn forget_env_upgrades() {
+    ENV_UPGRADE.with(|m| m.borrow_mut().clear());
+}
+
+fn env_upgrade_settled(abs: &str, ok: bool) {
+    if ok {
+        ENV_UPGRADE.with(|m| m.borrow_mut().remove(abs));
+    }
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): restores `RAW_SELECT` on every exit, unwinding included.
+struct RawSelectGuard(bool);
+
+impl Drop for RawSelectGuard {
+    fn drop(&mut self) {
+        RAW_SELECT.with(|r| r.set(self.0));
+    }
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): the selection the current environment WANTS for `img` (rule K and recorded upgrades
+/// ignored): [`img_source_density`]'s one walk under the raw switch.
+pub fn img_source_wanted(img: &crate::dom::NodeRef) -> Option<(String, f32)> {
+    let _raw = RawSelectGuard(RAW_SELECT.with(|r| r.replace(true)));
+    img_source_density(img, SELECTION_VIEWPORT)
+}
+
+/// AETHERIMGENVIRONMENTCHANGE (SR1246): the best stored (or data:) candidate of ANY of `img`'s sets — its picture's `<source>`s
+/// in order, then its own — at the current environment: what an art-direction flip keeps showing while the new set's pick loads.
+pub fn img_stored_fallback(img: &crate::dom::NodeRef) -> Option<(String, f32)> {
+    let el = img.as_element()?;
+    let ((vp, dpr), base) = (selection_environment(), page_base());
+    let mut sets: Vec<(Vec<Candidate>, Option<String>)> = Vec::new();
+    if let Some(parent) = img.parent().filter(|p| p.as_element().is_some_and(|p| p.name.local.as_ref() == "picture")) {
+        for child in parent.children() {
+            let Some(c) = child.as_element() else { continue };
+            if c.name.local.as_ref() == "source" {
+                let a = c.attributes.borrow();
+                sets.push((source_set(a.get("srcset"), None), a.get("sizes").map(str::to_string)));
+            }
+        }
+    }
+    let a = el.attributes.borrow();
+    sets.push((source_set(a.get("srcset"), a.get("src")), a.get("sizes").map(str::to_string)));
+    sets.into_iter().find_map(|(set, sizes)| {
+        let avail: Vec<Candidate> = set.into_iter().filter(|c| { let u = resolve(&base, &c.url); u.starts_with("data:") || has(&u) }).collect();
+        select_candidate_density(&avail, source_size(sizes.as_deref(), vp), dpr)
+    })
+}
+
+// ---- AETHERSVGINLINEPAINT (LEDGER SR1287): an inline <svg>'s raster through decode_svg, cached in the page store; resvg's fonts (named tail block) ----
+
+/// AETHERSVGINLINEPAINT (SR1287): the store key prefix of an inline svg raster (never a url: `get` / `has` never meet it).
+const SVG_INLINE_KEY: &str = "aether-svg-inline:";
+/// SR1287: inline rasters kept per document; at the bound the inline entries are dropped (page images kept).
+const SVG_INLINE_MAX: usize = 256;
+
+/// AETHERSVGINLINEPAINT (SR1287): `markup` (a serialized inline svg whose root width / height are the box in px) rasterized by
+/// [`decode_svg`] at that size, cached in the page store under `aether-svg-inline:<hash>:<w>x<h>` (cleared per document by
+/// [`set_page`], bounded by [`SVG_INLINE_MAX`]). A markup resvg refuses (or the `svg` feature off) stores a 1x1 transparent
+/// image, so it is not retried per frame.
+pub fn svg_inline_raster(markup: &str, w: u32, h: u32) -> Rc<image::RgbaImage> {
+    use std::hash::{Hash, Hasher};
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    markup.hash(&mut hs);
+    let key = format!("{SVG_INLINE_KEY}{:016x}:{w}x{h}", hs.finish());
+    if let Some(img) = STORE.with(|s| s.borrow().images.get(&key).cloned()) {
+        return img;
+    }
+    count_svg_inline_raster();
+    let img = Rc::new(decode_svg(markup.as_bytes()).unwrap_or_else(|| image::RgbaImage::new(1, 1)));
+    STORE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.images.keys().filter(|k| k.starts_with(SVG_INLINE_KEY)).count() >= SVG_INLINE_MAX {
+            s.images.retain(|k, _| !k.starts_with(SVG_INLINE_KEY));
+        }
+        s.images.insert(key, img.clone());
+    });
+    img
+}
+
+#[cfg(test)]
+thread_local! { static SVG_INLINE_RASTERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// SR1287 test hook: the inline svg rasterizations since the last reset.
+#[cfg(test)]
+pub(crate) fn svg_inline_rasters(reset: bool) -> usize {
+    SVG_INLINE_RASTERS.with(|c| { let n = c.get(); if reset { c.set(0) } n })
+}
+#[cfg(test)]
+fn count_svg_inline_raster() { SVG_INLINE_RASTERS.with(|c| c.set(c.get() + 1)); }
+#[cfg(not(test))]
+fn count_svg_inline_raster() {}
+
+/// AETHERSVGINLINEPAINT (SR1287): usvg's options for `bytes`: the defaults, and for an svg holding `<text` the host's fonts
+/// ([`svg_fontdb`]) with the standard font (the `serif` generic's installed family) as the default family.
+#[cfg(feature = "svg")]
+fn svg_options(bytes: &[u8]) -> resvg::usvg::Options<'static> {
+    let mut o = resvg::usvg::Options::default();
+    if bytes.windows(5).any(|w| w == b"<text") {
+        let (db, serif) = svg_fontdb();
+        o.fontdb = db;
+        o.font_family = serif;
+    }
+    o
+}
+
+/// AETHERSVGINLINEPAINT (SR1287): resvg's font database, loaded ONCE per process from the files text_host's database
+/// discovered (`fonts::db::db().faces`, fontconfig's directories: the faces the engine's own text uses), with the
+/// serif / sans-serif / monospace generics set to the families text_host resolves them to.
+#[cfg(feature = "svg")]
+fn svg_fontdb() -> (std::sync::Arc<resvg::usvg::fontdb::Database>, String) {
+    static DB: std::sync::OnceLock<(std::sync::Arc<resvg::usvg::fontdb::Database>, String)> = std::sync::OnceLock::new();
+    DB.get_or_init(|| {
+        let host = crate::fonts::db::db();
+        let mut db = resvg::usvg::fontdb::Database::new();
+        let mut seen = std::collections::HashSet::new();
+        for f in host.faces.iter().filter(|f| seen.insert(f.path.clone())) {
+            let _ = db.load_font_file(&f.path);
+        }
+        let fam = |k: &'static str| host.resolve_family(crate::fonts::db::generic_family(k)).unwrap_or_else(|| k.to_string());
+        let serif = fam("serif");
+        db.set_serif_family(serif.clone());
+        db.set_sans_serif_family(fam("sans-serif"));
+        db.set_monospace_family(fam("monospace"));
+        (std::sync::Arc::new(db), serif)
+    })
+    .clone()
+}
+
+// ---- AETHERSVGDOMGEOMETRY (LEDGER SR1297): usvg's tree of an inline svg's markup, the geometry script and the pointer read (named tail block) ----
+
+/// AETHERSVGDOMGEOMETRY (SR1297): `markup` (the painter's serialization, `render::svg_inline_markup`) parsed by usvg with
+/// [`svg_options`] (the host fonts for `<text>`): the tree [`decode_svg`] rasterizes, kept for getBBox, the CTMs and hit tests.
+#[cfg(feature = "svg")]
+pub fn svg_tree(markup: &str) -> Option<resvg::usvg::Tree> {
+    resvg::usvg::Tree::from_data(markup.as_bytes(), &svg_options(markup.as_bytes())).ok()
+}
+
+// ---- AETHERCONTENTEDITABLEBLOB (LEDGER SR1271): a blob: image src resolves through the blob URL store, never the network (named tail block) ----
+
+/// AETHERCONTENTEDITABLEBLOB (SR1271): File API §8.3.4 "resolve a blob URL" for an image request, partitioned by this page's
+/// origin (`api::blobstore`, the store fetch and script loading resolve through): the Blob's bytes for [`request_lazy`]'s
+/// thread to decode as it decodes network bytes (sniffed), or the error a revoked / unknown url settles with.
+fn blob_bytes(url: &str) -> Result<Vec<u8>, String> {
+    crate::api::blobstore::resolve(url, Some(&crate::js::net::page_origin())).map(|e| e.bytes.to_vec()).ok_or_else(|| "revoked or unknown blob URL".to_string())
 }

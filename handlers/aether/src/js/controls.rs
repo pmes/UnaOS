@@ -53,7 +53,7 @@ pub fn reset() {
     INDETERMINATE.with(|s| s.borrow_mut().clear());
     SUBMITTING.with(|s| s.borrow_mut().clear());
     SELECTION.with(|s| s.borrow_mut().clear());
-    CUSTOM.with(|s| s.borrow_mut().clear());
+    CUSTOM.with(|s| s.borrow_mut().clear()); USER_EDITED.with(|s| s.borrow_mut().clear()); // AETHERINPUTTYPINGFACTS (SR1279): the user-edit flags
 }
 
 // ------------------------------------------------------------------------------------------------ element helpers
@@ -578,7 +578,7 @@ pub fn value_of(el: usize) -> String {
 
 /// Sets the dirty value without the setter's cursor move (setRangeText, stepUp).
 fn store_value(el: usize, v: String) {
-    page(|p| p.values.insert(el, v));
+    page(|p| p.values.insert(el, v)); USER_EDITED.with(|s| s.borrow_mut().remove(&el)); // AETHERINPUTTYPINGFACTS (SR1279): a script write: the value is no longer the user's
     super::touch();
     crate::css::note_change(page(|p| p.version), crate::css::Change::Attribute { el: el, name: "value".into(), old: None, new: None }); // AETHERPAINTPERF2 (SR132): form state, which no selector reads (css_core matches the attribute)
 }
@@ -729,7 +729,7 @@ fn indeterminate_get(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 fn indeterminate_set(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
     let el = this_element(vm, ctx)?;
     let b = vm.to_boolean(&arg(vm, ctx, 0));
-    set_indeterminate(el, b);
+    set_indeterminate(el, b); super::html::note_form_state(el, "indeterminate"); // AETHERSELECTCONTROLSTATES (SR1280): `:indeterminate` restyles
     Ok(Value::Undefined)
 }
 
@@ -1090,6 +1090,11 @@ fn step_impl(vm: &mut Vm, ctx: &CallCtx, down: bool) -> JsResult<Value> {
     let ty = input_type(el);
     let a = arg(vm, ctx, 0);
     let n = if a.is_undefined() { 1 } else { vm.to_int32(&a)? } as f64;
+    step_el(vm, el, ty, n, down)
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): stepUp / stepDown by `n` steps of input `el` of type `ty`: the IDL methods' body, which the user's arrow keys share.
+fn step_el(vm: &mut Vm, el: usize, ty: &'static str, n: f64, down: bool) -> JsResult<Value> {
     if !numeric_type(ty) {
         return throw_dom(vm, "InvalidStateError", "This form element is not steppable.");
     }
@@ -1180,7 +1185,7 @@ fn set_selection(el: usize, start: u32, end: u32, dir: u8) {
     let old = selection_of(el);
     SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start, end, dir }));
     if (old.start, old.end, old.dir) != (start, end, dir) {
-        queue_select(el);
+        queue_select(el); super::touch(); // AETHERINPUTTYPINGFACTS (SR1279): the focused control's highlight / caret paints on the next frame
     }
 }
 
@@ -1675,28 +1680,22 @@ impl Flags {
     }
 }
 
-fn pattern_matches(vm: &mut Vm, pattern: &str, value: &str) -> bool {
-    let re = match super::idl::get(vm, vm.realm().global, "RegExp") {
-        Ok(r) => r,
-        Err(_) => return true,
-    };
-    if vm.construct(&re, &[s(pattern), s("v")], None).is_err() {
+/// AETHERAUDITJSSMALLFIXES (SR1263): `pattern` (HTML §4.10.5.3.6) over js_core's RegExp engine itself, with no VM: what
+/// `new RegExp(p, "v")` and `test` run inside (`Compiled::new`, `matcher::search` at the RegExp step limit), so the
+/// selector matcher reads the same answer checkValidity does. An invalid pattern, or a run past the limit (RegExp's
+/// RangeError), imposes no constraint, as before.
+fn pattern_matches(pattern: &str, value: &str) -> bool {
+    use js_core::regexp::{matcher, parser::Flags as ReFlags, Compiled};
+    let v = ReFlags { v: true, ..ReFlags::default() };
+    let units = |t: &str| t.encode_utf16().collect::<Vec<u16>>();
+    if Compiled::new(&units(pattern), v).is_err() {
         return true;
     }
-    let src = format!("^(?:{pattern})$");
-    let Ok(rx) = vm.construct(&re, &[s(&src), s("v")], None) else {
-        // An invalid pattern imposes no constraint.
-        return true;
-    };
-    let Value::Object(rxo) = rx else { return true };
-    let Ok(test) = super::idl::get(vm, rxo, "test") else { return true };
-    match vm.call(&test, &rx, &[s(value)]) {
-        Ok(v) => vm.to_boolean(&v),
-        Err(_) => true,
-    }
+    let Ok(re) = Compiled::new(&units(&format!("^(?:{pattern})$")), v) else { return true };
+    !matches!(matcher::search(&re.prog, &units(value), 0, false, js_core::builtins::regexp::STEP_LIMIT), matcher::MatchResult::NoMatch)
 }
 
-fn flags(vm: &mut Vm, el: usize) -> Flags {
+fn flags(_vm: &mut Vm, el: usize) -> Flags { flags_of(el) } fn flags_of(el: usize) -> Flags { // AETHERAUDITJSSMALLFIXES (SR1263): the ONE validity computation, VM-free so the selector matcher reads it
     if let Some(b) = super::internals::face_flags(el) {
         // ElementInternals.setValidity's flags, in internals::FLAG_NAMES order.
         let bit = |i: u16| b & (1 << i) != 0;
@@ -1736,9 +1735,9 @@ fn flags(vm: &mut Vm, el: usize) -> Flags {
                 if ty == "url" {
                     f.type_mismatch = url::Url::parse(&v).is_err();
                 }
-                if matches!(ty, "text" | "search" | "url" | "tel" | "email" | "password") {
+                if matches!(ty, "text" | "search" | "url" | "tel" | "email" | "password") { (f.too_long, f.too_short) = typing_length_flags(el, &v); // AETHERINPUTTYPINGFACTS (SR1279): maxlength / minlength after a user edit
                     if let Some(p) = attr_value(el, "pattern") {
-                        f.pattern_mismatch = if multiple { v.split(',').any(|x| !pattern_matches(vm, &p, x)) } else { !pattern_matches(vm, &p, &v) };
+                        f.pattern_mismatch = if multiple { v.split(',').any(|x| !pattern_matches(&p, x)) } else { !pattern_matches(&p, &v) };
                     }
                 }
                 if numeric_type(ty) {
@@ -1760,7 +1759,7 @@ fn flags(vm: &mut Vm, el: usize) -> Flags {
                 }
             }
         }
-        "textarea" => f.value_missing = has(el, "required") && mutable(el) && value_of(el).is_empty(),
+        "textarea" => { f.value_missing = has(el, "required") && mutable(el) && value_of(el).is_empty(); (f.too_long, f.too_short) = typing_length_flags(el, &value_of(el)); } // AETHERINPUTTYPINGFACTS (SR1279): maxlength / minlength after a user edit
         "select" => f.value_missing = select_value_missing(el),
         _ => {}
     }
@@ -1857,11 +1856,7 @@ fn set_custom_validity(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
 
 /// "check validity": fires a cancelable `invalid` at an invalid candidate.
 pub fn check_one(vm: &mut Vm, el: usize) -> bool {
-    if barred(el) || flags(vm, el).valid() {
-        return true;
-    }
-    super::events::fire_simple_cancelable(vm, super::TargetKey::Node(el), "invalid");
-    false
+    check_one_handled(vm, el).0 // AETHERFORMSSUBMITROAD (SR1278): the body is `check_one_handled` (tail block), which also says whether `invalid` was canceled
 }
 
 fn check_validity(vm: &mut Vm, ctx: &CallCtx) -> JsResult<Value> {
@@ -2382,7 +2377,7 @@ fn reset_control(vm: &mut Vm, el: usize) -> JsResult<()> {
                 p.checked.remove(&el);
             });
             let l = utf16_len(&value_of(el));
-            SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start: l, end: l, dir: 0 })); if local(el) == "input" && input_type(el) == "file" { set_files(vm, el, Vec::new()); }
+            SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start: l, end: l, dir: 0 })); if local(el) == "input" && input_type(el) == "file" { set_files(vm, el, Vec::new()); } USER_EDITED.with(|s| s.borrow_mut().remove(&el)); // AETHERINPUTTYPINGFACTS (SR1279): a reset value is not the user's
         }
         "select" => {
             for o in select_options(el) {
@@ -2447,11 +2442,12 @@ pub fn submit_form(vm: &mut Vm, el: usize, submitter: Option<usize>) {
 /// "submit" a form from a submitter (§4.10.21.3): nothing for a form that cannot navigate
 /// (disconnected); the "firing submission events" flag around interactive validation and the `submit`
 /// event; then, when `navigate` and the event was not canceled, the entry list and the staged
-/// navigation (`js::forms::navigate`). A user's trusted click passes `navigate: false` — the shell
-/// builds that navigation itself (`AetherEngine::submit_form`).
-pub fn submit_form_with(vm: &mut Vm, el: usize, submitter: Option<usize>, navigate: bool) {
+/// navigation (`js::forms::navigate`). A user's submission passes `navigate: false` — the engine
+/// builds that navigation itself (`AetherEngine::submit_form`). Returns whether the submission continues
+/// (AETHERFORMSSUBMITROAD SR1278: the ONE road for user and script alike).
+pub fn submit_form_with(vm: &mut Vm, el: usize, submitter: Option<usize>, navigate: bool) -> bool {
     if !dom::is_connected(el) || SUBMITTING.with(|f| f.borrow().contains(&el)) {
-        return;
+        return false;
     }
     SUBMITTING.with(|f| f.borrow_mut().insert(el));
     let go = submit_events(vm, el, submitter);
@@ -2459,21 +2455,15 @@ pub fn submit_form_with(vm: &mut Vm, el: usize, submitter: Option<usize>, naviga
     if go && navigate {
         super::forms::navigate(vm, el, submitter);
     }
+    go
 }
 
 /// Validation (unless `novalidate` / `formnovalidate`) and the cancelable `submit` SubmitEvent; true
 /// when the submission continues.
 fn submit_events(vm: &mut Vm, el: usize, submitter: Option<usize>) -> bool {
     let novalidate = submitter.is_some_and(|s| attr_value(s, "formnovalidate").is_some());
-    if !novalidate && attr_value(el, "novalidate").is_none() {
-        let els = with_doc(|d| form_elements_in(d, el));
-        let mut ok = true;
-        for e in els {
-            ok &= check_one(vm, e);
-        }
-        if !ok {
-            return false;
-        }
+    if !novalidate && attr_value(el, "novalidate").is_none() && !interactive_validation(vm, el) {
+        return false; // AETHERFORMSSUBMITROAD (SR1278): interactive validation focuses the first unhandled invalid control (tail block)
     }
     fire_form_event(vm, el, "submit", submitter)
 }
@@ -2666,4 +2656,151 @@ fn set_files(vm: &mut Vm, el: usize, files: Vec<Value>) {
 }
 
 // ---- AETHERJSREALMSTORESPERENGINE (LEDGER SR1208): the file roots and the control maps follow the engine running script (named tail block) ----
-pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FILES, &mut r.files); super::swap_ref(&FILE_NAMES, &mut r.file_names); super::swap_ref(&SELECTION, &mut r.selection); super::swap_ref(&CUSTOM, &mut r.custom); super::swap_ref(&INDETERMINATE, &mut r.indeterminate); }
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&FILES, &mut r.files); super::swap_ref(&FILE_NAMES, &mut r.file_names); super::swap_ref(&SELECTION, &mut r.selection); super::swap_ref(&CUSTOM, &mut r.custom); super::swap_ref(&INDETERMINATE, &mut r.indeterminate); super::swap_ref(&USER_EDITED, &mut r.user_edited); }
+
+// ---- AETHERINPUTTYPINGFACTS (LEDGER SR1279): the user's selection, InputEvents, length constraints and number step on the realm's stores (named tail block) ----
+
+thread_local! {
+    /// AETHERINPUTTYPINGFACTS (SR1279): the controls whose value was last changed by a USER edit (typing, the number step),
+    /// not by script: tooLong / tooShort apply only to these (HTML §4.10.5.1 maxlength / minlength).
+    static USER_EDITED: RefCell<std::collections::HashSet<usize>> = RefCell::new(std::collections::HashSet::new());
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): UTF-16 offset `u` of `value` as a byte offset (a unit inside a surrogate pair rounds up).
+fn typing_byte_at(value: &str, u: u32) -> usize {
+    let mut acc = 0u32;
+    for (i, c) in value.char_indices() {
+        if acc >= u {
+            return i;
+        }
+        acc += c.len_utf16() as u32;
+    }
+    value.len()
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): text control `el`'s selection (the one owner) as the engine caret reads it: (anchor,
+/// caret) byte offsets into `value`; a backward selection's caret is its start.
+pub fn typing_selection(el: usize, value: &str) -> (usize, usize) {
+    let s = selection_of(el);
+    let (a, c) = (typing_byte_at(value, s.start), typing_byte_at(value, s.end));
+    if s.dir == 2 { (c, a) } else { (a, c) }
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): the user put `el`'s selection at engine byte offsets (`anchor`, `caret`) into `value`
+/// (no `select` event: AETHER-INPUT-SELECT-EVENT owed).
+pub fn set_typing_selection(el: usize, value: &str, anchor: usize, caret: usize) {
+    let u = |b: usize| utf16_len(value.get(..b).unwrap_or(value));
+    let (a, c) = (u(anchor), u(caret));
+    let dir = if c < a { 2 } else if c > a { 1 } else { 0 };
+    SELECTION.with(|s| s.borrow_mut().insert(el, Sel { start: a.min(c), end: a.max(c), dir }));
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): a trusted InputEvent `ty` at `el` (Input Events 2: bubbles, composed, `inputType`,
+/// `data`, isComposing false; cancelable for `beforeinput`), the `user_key` shape. False when a listener canceled it.
+pub fn typing_input_event(vm: &mut Vm, el: usize, ty: &str, input_type: &str, data: Option<&str>) -> bool {
+    if super::engine_poisoned() {
+        return true;
+    }
+    let init = vm.new_plain_object();
+    let ri = root(vm, Value::Object(init));
+    let g = Value::Object(vm.realm().global);
+    for (k, v) in [("view", g), ("inputType", s(input_type)), ("data", data.map_or(Value::Null, s)), ("isComposing", Value::Bool(false))] {
+        let _ = vm.create_data_property(init, PropertyKey::from_str(k), v);
+    }
+    let e = super::events::new_event(vm, "InputEvent", ty, true, ty == "beforeinput", Some(init));
+    super::events::set_flag(vm, e, super::events::F_COMPOSED, true);
+    let r = root(vm, Value::Object(e));
+    let (ok, _) = super::events::dispatch(vm, e, super::TargetKey::Node(el));
+    unroot(vm, r);
+    unroot(vm, ri);
+    ok
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): a user edit changed `el`'s value: its length constraints apply.
+pub fn typing_user_edited(el: usize) {
+    USER_EDITED.with(|s| s.borrow_mut().insert(el));
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): (tooLong, tooShort) of `el` holding `v`, only while a user edit is its value; lengths in
+/// UTF-16 code units, an empty value is never too short.
+fn typing_length_flags(el: usize, v: &str) -> (bool, bool) {
+    if !USER_EDITED.with(|s| s.borrow().contains(&el)) {
+        return (false, false);
+    }
+    let len = utf16_len(v);
+    let lim = |a: &str| attr_value(el, a).and_then(|x| x.trim().parse::<u32>().ok());
+    (lim("maxlength").is_some_and(|m| len > m), len > 0 && lim("minlength").is_some_and(|m| len < m))
+}
+
+/// AETHERINPUTTYPINGFACTS (SR1279): the user's ArrowUp / ArrowDown on number input `el`: one stepUp / stepDown through the
+/// IDL methods' `step_el`. True when the value moved.
+pub fn user_step(vm: &mut Vm, el: usize, up: bool) -> bool {
+    let before = value_of(el);
+    let _ = step_el(vm, el, input_type(el), 1.0, !up);
+    value_of(el) != before
+}
+
+// ---- AETHERFORMSSUBMITROAD (LEDGER SR1278): interactive validation of a submission focuses the first unhandled invalid control (named tail block) ----
+
+/// AETHERFORMSSUBMITROAD (SR1278): "check validity" of one candidate: (valid, handled), handled when the cancelable
+/// `invalid` it fired was canceled (an invalid control's listener handled the report). `check_one` is its first half.
+fn check_one_handled(vm: &mut Vm, el: usize) -> (bool, bool) {
+    if barred(el) || flags(vm, el).valid() {
+        return (true, false);
+    }
+    let not_canceled = super::events::fire_simple_cancelable(vm, super::TargetKey::Node(el), "invalid");
+    (false, !not_canceled)
+}
+
+/// AETHERFORMSSUBMITROAD (SR1278): HTML §4.10.20.2 "interactively validate the constraints" of `form`: `invalid` at each
+/// invalid control in tree order; when any is invalid, the first whose `invalid` was not canceled is focused through the
+/// ONE focus road (`html::focus_update`, guarded as `focus()` is: connected, not inert) and the submission aborts. The
+/// engine has no validation bubble (owed AETHER-FORMS-VALIDATION-BUBBLE): the report is that focus and the events.
+fn interactive_validation(vm: &mut Vm, form: usize) -> bool {
+    let els = with_doc(|d| form_elements_in(d, form));
+    let mut ok = true;
+    let mut first = None;
+    for e in els {
+        let (valid, handled) = check_one_handled(vm, e);
+        if !valid && !handled && first.is_none() {
+            first = Some(e);
+        }
+        ok &= valid;
+    }
+    if let Some(f) = first.filter(|f| dom::is_connected(*f) && !super::toplayer::is_inert(*f)) {
+        super::html::focus_update(vm, Some(f));
+    }
+    ok
+}
+
+// ---- AETHERSELECTCONTROLSTATES (LEDGER SR1280): the indeterminate flag's reader for `:indeterminate` (named tail block) ----
+
+/// AETHERSELECTCONTROLSTATES (SR1280): the checkbox's `indeterminate` IDL flag, read by aether's `:indeterminate` (dom/select.rs);
+/// false while the store is borrowed (a cascade never waits on it).
+pub fn is_indeterminate(el: usize) -> bool {
+    INDETERMINATE.with(|s| s.try_borrow().is_ok_and(|s| s.contains(&el)))
+}
+
+// ---- AETHERAUDITJSSMALLFIXES (LEDGER SR1263): the validity pseudo-classes read the ONE validity computation (named tail block) ----
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): what `:valid` / `:invalid` (HTML §4.16.3) and `:in-range` / `:out-of-range` see for `el`:
+/// None when it matches none of them (barred from constraint validation, not a control); else (valid, Some(in range)
+/// for an input of a numeric type with a `min` or `max`). A form or fieldset is invalid while any control it holds is.
+pub(crate) fn selector_validity(el: usize) -> Option<(bool, Option<bool>)> {
+    let ok = |e: usize| barred(e) || flags_of(e).valid();
+    match local(el).as_str() {
+        "form" => return Some((with_doc(|d| form_elements_in(d, el)).into_iter().all(ok), None)),
+        "fieldset" => return Some((with_doc(|d| fieldset_elements_in(d, el)).into_iter().all(ok), None)),
+        _ if barred(el) => return None,
+        _ => {}
+    }
+    let f = flags_of(el);
+    let ranged = local(el) == "input" && numeric_type(input_type(el)) && (has(el, "min") || has(el, "max"));
+    Some((f.valid(), ranged.then_some(!(f.range_underflow || f.range_overflow))))
+}
+
+/// AETHERAUDITJSSMALLFIXES (SR1263): `:placeholder-shown` over the control's value as the user or a script left it (the
+/// dirty value road), not the `value` attribute.
+pub(crate) fn placeholder_shown(el: usize) -> bool {
+    matches!(local(el).as_str(), "input" | "textarea") && has(el, "placeholder") && value_of(el).is_empty()
+}

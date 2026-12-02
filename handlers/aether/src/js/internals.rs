@@ -25,7 +25,7 @@ pub const FLAG_NAMES: [&str; 10] =
     ["valueMissing", "typeMismatch", "patternMismatch", "tooLong", "tooShort", "rangeUnderflow", "rangeOverflow", "stepMismatch", "badInput", "customError"];
 
 #[derive(Default)]
-struct Internals {
+pub(super) struct Internals {
     attached: bool,
     /// Host roots of the submission value and state (None = null).
     value: Option<usize>,
@@ -392,3 +392,6 @@ const PRELUDE: &str = r#"
     });
 })();
 "#;
+
+// ---- AETHERJSREALMSTORESREST2 (LEDGER SR1232): the element internals follow the engine running script (named tail block) ----
+pub(super) fn realm_swap(r: &mut super::Realm) { super::swap_ref(&STATE, &mut r.internals); super::swap_ref(&FACES, &mut r.faces); }
