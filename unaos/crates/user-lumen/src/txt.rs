@@ -72,30 +72,15 @@ impl Why {
 
 /// Read one file whole over SYS_PATH_READ.
 fn read(path: &[u8]) -> Result<Vec<u8>, Why> {
-    let mut v: Vec<u8> = Vec::new();
-    loop {
-        let n = v.len();
-        if n >= FACE_MAX {
-            return Err(Why::Size);
-        }
-        let step = files::next::PATH_IO_MAX;
-        if v.try_reserve(step).is_err() {
-            return Err(Why::Heap);
-        }
-        v.resize(n + step, 0);
-        let r = files::path_read(path, n as u64, &mut v[n..]);
-        if r < 0 {
-            return Err(if n == 0 && r == -38 { Why::NoSurface(r) } else { Why::Absent(r) });
-        }
-        v.truncate(n + r as usize);
-        if (r as usize) < step {
-            break;
-        }
+    // AETHERFACES (SR10252): read WHOLE through font_core's one face reader (a short chunk is not the end).
+    match font_core::ui::read_whole(path, FACE_MAX, files::next::PATH_IO_MAX, &mut |p, off, b| files::path_read(p, off, b)) {
+        Ok(v) if v.is_empty() => Err(Why::Absent(0)),
+        Ok(v) => Ok(v),
+        Err(-34) => Err(Why::Size),
+        Err(-12) => Err(Why::Heap),
+        Err(r) if r == -38 => Err(Why::NoSurface(r)),
+        Err(r) => Err(Why::Absent(r)),
     }
-    if v.is_empty() {
-        return Err(Why::Absent(0));
-    }
-    Ok(v)
 }
 
 /// Load the faces. `Err` = the font8x8 grid.

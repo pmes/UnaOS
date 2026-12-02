@@ -69,12 +69,16 @@ impl Why {
 pub fn load() -> (Txt, Option<Why>) {
     let mut eng = Engine::new(CACHE);
     let none = |w| (Txt { eng: None, mono: false, bytes: 0, faces: 0, sans_face: None, mono_face: None, names: Vec::new() }, Some(w));
-    // A file at or over FACE_MAX is refused, never truncated (read_file stops at the cap).
+    // A face is read WHOLE (font_core::ui::read_whole: a short chunk is not the end); without SYS_PATH_READ, the classic
+    // handle verbs, a file at or over FACE_MAX refused, never truncated (read_file stops at the cap).
     let mut read = |p: &[u8]| -> Result<Vec<u8>, i64> {
-        match crate::sys::read_file(p, FACE_MAX) {
-            Ok((v, _)) if v.len() >= FACE_MAX => Err(una_abi::ERANGE),
-            Ok((v, _)) => Ok(v),
-            Err(e) => Err(e),
+        match font_core::ui::read_whole(p, FACE_MAX, una_abi::PATH_IO_MAX, &mut |p, off, b| crate::sys::path_read(p, off, b)) {
+            Err(e) if e == una_abi::ENOSYS => match crate::sys::read_file(p, FACE_MAX) {
+                Ok((v, _)) if v.len() >= FACE_MAX => Err(una_abi::ERANGE),
+                Ok((v, _)) => Ok(v),
+                Err(e) => Err(e),
+            },
+            r => r,
         }
     };
     match font_core::ui::load_faces(&mut eng, &ROLES, &mut read) {

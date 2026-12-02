@@ -86,7 +86,7 @@ impl Src {
 }
 
 /// `SYS_PATH_READ` once: bytes read (0 = EOF) or -errno.
-fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
+pub fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
     if path.is_empty() || path.len() > PATH_IO_PATH_MAX {
         return una_abi::EINVAL;
     }
