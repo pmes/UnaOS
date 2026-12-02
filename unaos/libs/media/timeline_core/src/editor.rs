@@ -314,6 +314,10 @@ impl EditorState {
                 self.nudge(1);
                 Ok(())
             }
+            _ if step_words(v).is_some() => {
+                self.nudge(step_words(v).unwrap_or(0)); // STRIAKEYRULINGS (SR1305, R134): `prev <n>` / `next <n>` step the playhead n frames (file tail)
+                Ok(())
+            }
             "split" => self.split_at_playhead(),
             "delete" => self.ripple_delete(),
             "undo" => {
@@ -16116,4 +16120,20 @@ impl EditorState {
         tl.validate()?;
         Ok(tl)
     }
+}
+// ---- STRIAKEYRULINGS (LEDGER SR1305, RULINGS R134): the playhead step by a count (named tail block) ----
+// `prev` / `next` step the playhead one frame (one tick; Left / Right on both faces, keys.rs). `prev <n>` / `next <n>`
+// step it n frames through the same [`EditorState::nudge`] (a seek, clamped to the timeline, no commit): Shift+Left /
+// Shift+Right bind `prev 10` / `next 10`. THE verb dispatch both faces call, so the kernel answers the word too.
+
+/// `prev <n>` -> `-n`, `next <n>` -> `n` (n a positive tick count, two words exactly); any other shape is not this verb.
+pub fn step_words(v: &str) -> Option<i64> {
+    let mut w = v.split_ascii_whitespace();
+    let sign = match w.next()? {
+        "prev" => -1,
+        "next" => 1,
+        _ => return None,
+    };
+    let n = w.next()?.parse::<i64>().ok().filter(|&n| n > 0)?;
+    w.next().is_none().then_some(sign * n)
 }

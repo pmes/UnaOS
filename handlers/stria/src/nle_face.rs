@@ -528,7 +528,7 @@ impl Face {
                 self.rate = 1; self.around = None; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek; STRIAMARKKEYSTOGGLE (SR9163): I / O at their mark clear it (through the editor's word since SR9807, editor.rs tail); STRIAMARKKEYUNDONAME (SR9840): one road, so the key clear's undo step is named (file tail)
+            "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "prev 10" | "next 10" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => self.state.verb(act).unwrap_or(Err(EditError::NoClip)), // NLE6KEYS: the ONE dispatch; NLE5DRANGEKEYS (SR735): the export marks; STRIAPANSEEKPT (SR9131): the point seek; STRIAMARKKEYSTOGGLE (SR9163): I / O at their mark clear it (through the editor's word since SR9807, editor.rs tail); STRIAMARKKEYUNDONAME (SR9840): one road, so the key clear's undo step is named (file tail)
             "cancel" => return self.bin_carry_cancel() | self.find_cancel() | (self.drag.take().is_some() || self.drop_track_grab() || self.cancel_export() || self.cancel_loudness() || self.cancel_proxy() || self.cancel_normalize()), // STRIAPROXYOFF (SR915): then a running proxy job (file tail); NLEFACEEXPORT (SR694): a live drag first, else the running export; STRIANORMALIZELUFSMORE (SR9086): else the running clip measure (file tail); STRIAFINDNEXT (SR9225): Escape always clears the stored find text (file tail); STRIABINDRAGCANCELMARKS (SR10039): a live bin carry's monitor back to the reel's kept marks first (file tail); STRIATRACKORDERDRAGESC (SR10005): a held header next (file tail)
             _ => return false,
         };
@@ -1021,7 +1021,7 @@ mod tests {
     }
 
     /// NLE2c M1/M3: dragging a two-clip set onto a neighbour is refused and changes nothing (timeline, undo, set); a legal
-    /// set drag is ONE `move_many`; the arrow keys nudge the set one tick; with nothing selected they say so.
+    /// set drag is ONE `move_many`; b / B nudge the set one tick (R134); with nothing selected they say so.
     #[test]
     fn nle2c_set_move_refused_leaves_state() {
         let mut face = face();
@@ -1042,13 +1042,13 @@ mod tests {
         let want = tl0.move_many(&[(0, 0), (0, 1)], 5).unwrap();
         assert_eq!((&face.state.timeline, face.state.undo_depth()), (&want, 1));
         assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1)]));
-        assert!(key(&mut face, "Right"));
+        assert!(face.on(&SMessage::BrowserText("B".into()))); // STRIAKEYRULINGS (SR1305, R134): b / B nudge (was Right / U+F702 / Left)
         assert_eq!(face.last_error.take().as_deref(), Some("nudge: clips overlap"));
-        assert!(face.on(&SMessage::BrowserText("\u{f702}".into())));
+        assert!(face.on(&SMessage::BrowserText("b".into())));
         assert_eq!(face.state.timeline, want.move_many(&[(0, 0), (0, 1)], -1).unwrap());
         assert_eq!(face.state.undo_depth(), 2);
         face.state.deselect();
-        assert!(key(&mut face, "Left"));
+        assert!(face.on(&SMessage::BrowserText("b".into())));
         assert_eq!(face.last_error.take().as_deref(), Some("nudge: no such clip"));
     }
 
@@ -3604,11 +3604,11 @@ mod striatimecodedisplay_tests {
 }
 
 // ---- STRIANUDGE (LEDGER SR855): the ten-frame nudge and the `at` on the message line (named tail block) ----
-// `nudge-` / `nudge+` (Left / Right) and `nudge-10` / `nudge+10` (Shift+Left / Shift+Right, KEYS only, no button) are
+// `nudge-` / `nudge+` (b / B since R134, SR1305) and `nudge-10` / `nudge+10` (Ctrl+Left / Ctrl+Right since SR1305, KEYS only, no button) are
 // rewritten by `slipslide_word` to timeline_core's `nudge <d>` (THE dispatch: `EditorState::move_set`, ONE commit). A
 // refusal is the message `nudge: <why>` as before; a move puts the primary clip's new `at` on the message line. Owed:
-// NLE-NUDGE-KERNEL (the Player binds no nudge key), NLE-NUDGE-MACSHIFT (AppKit sends Shift+arrow as the plain U+F702 /
-// U+F703 text: one frame there), NLE-NUDGE-DOWORD (stria-view `--do` takes VERBS only).
+// NLE-NUDGE-KERNEL (the Player binds no nudge key), NLE-NUDGE-MACSHIFT (AppKit sends a modified arrow as the plain U+F702 /
+// U+F703 text: a one-frame playhead step there, no Ctrl+arrow nudge by ten), NLE-NUDGE-DOWORD (stria-view `--do` takes VERBS only).
 impl Face {
     /// A `nudge±[10]` word: timeline_core's `nudge <d>`, the message line set either way; `None` for any other word.
     fn nudge_verb(&mut self, v: &str) -> Option<bool> {
