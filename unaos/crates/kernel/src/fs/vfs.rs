@@ -4008,7 +4008,7 @@ impl MountTable {
     /// READSIDE (SR10244, the read half of BUSYKERNEL SR10235): an unreadable stat is the error, never "absent" (it was
     /// read as absent and the create then failed or raced). This is still unlink-then-create: a failure after the unlink
     /// leaves the name empty or cut. [`put_file_said`](Self::put_file_said) tells a caller which; the safe replace is a
-    /// later step (docs/dev/evidence/wave36-seat/SAFE-SAVE-PLAN.md S3), not this one.
+    /// later step (the SAFE-SAVE plan, step S3), not this one.
     pub fn put_file(&self, path: &str, data: &[u8], principal: &str) -> Result<usize, VfsError> {
         self.put_file_said(path, data, principal).map_err(|f| f.err)
     }

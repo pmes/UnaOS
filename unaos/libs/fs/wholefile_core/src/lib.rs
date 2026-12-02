@@ -9,7 +9,7 @@
 //! `vfs_busy`) and its FAT handle (`fs/fat.rs` `FatFs::read_whole`) link it; so does ring 3's one file module
 //! (`unaos/libs/sys/vein_ring3/src/files.rs`: `read_whole*`, `read`, `size`, `stat`). Each caller brings only its I/O (and,
 //! in ring 3, its clock and its errno numbers). Replacing a whole file is NOT here: the save rule the source branches put
-//! beside this one failed review and was left out (docs/dev/evidence/wave36-seat/SAFE-SAVE-PLAN.md, steps S2..S7).
+//! beside this one failed review and was left out (the SAFE-SAVE plan, steps S2..S7).
 //!
 //! The read rules, each a property the host tests pin:
 //! * a whole-file read returns every byte, or a [`Refusal`] — never a part;
