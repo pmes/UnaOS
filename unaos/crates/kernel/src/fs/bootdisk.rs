@@ -1289,17 +1289,18 @@ fn u64le(b: &[u8], o: usize) -> u64 {
 fn unafs_state(_src: BlockSource) -> &'static str {
     #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
     {
-        NATIVE_PROBE.store(2, core::sync::atomic::Ordering::Release); #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::ensure_root_grant() { if crate::install::ahciroot::bind_ssd_root(port) { NATIVE_PROBE.store(1, core::sync::atomic::Ordering::Release); return "present"; } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if crate::fs::unafs::ensure_nvme_root_grant() { if crate::fs::unafs::bind_root_on(crate::drivers::block::BlockHandle::Nvme) { NATIVE_PROBE.store(1, core::sync::atomic::Ordering::Release); return "present"; } } // AHCIROOT (B332) M4: an OURS SSD's UnaFS is `/` whichever disk the kernel was found on
+        probe_note(wholefile_core::presence::Answer::Failed, wholefile_core::presence::Other::No); #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::ensure_root_grant() { if crate::install::ahciroot::bind_ssd_root(port) { probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::No); return "present"; } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if crate::fs::unafs::ensure_nvme_root_grant() { if crate::fs::unafs::bind_root_on(crate::drivers::block::BlockHandle::Nvme) { probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::No); return "present"; } } // AHCIROOT (B332) M4: an OURS SSD's UnaFS is `/` whichever disk the kernel was found on
         let handle = fat::handle_of(_src);
         if let Err(e) = crate::fs::unafs::locate_on(handle) {
-            native_probe_absent(&e); // BUSYACCOUNTS (SR10241): conclusive only for a READ "no volume" with every grant reader conclusive (file tail)
+            native_probe_absent(&e); // READSIDEFIX (SR10249): the boot disk's locate in the ONE absence test's words (file tail)
             return "absent";
         }
         // The disk HAS a volume. Force the shared bind, then ask which disk it settled on.
-        let _ = crate::fs::unafs::bind_now();
+        let bound = crate::fs::unafs::bind_now();
         match crate::fs::unafs::mount_bound_handle() {
-            Some(h) if h == handle => { NATIVE_PROBE.store(1, core::sync::atomic::Ordering::Release); "present" }
-            _ => "present-on-other-handle",
+            Some(h) if h == handle => { probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::No); "present" }
+            Some(_) => { probe_note(wholefile_core::presence::Answer::Read, wholefile_core::presence::Other::Rides); "present-on-other-handle" } // READSIDEFIX (SR10249): another disk's volume holds the shared mount
+            None => { let (a, o) = crate::fs::unafs::boot_disk_unbound(handle, &bound); probe_note(a, o); probe_said(handle, a, o); "present-on-other-handle" } // READSIDEFIX (SR10249): bound nothing — the boot disk's OWN answer, never Global's
         }
     }
     #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
@@ -3180,42 +3181,99 @@ fn walk_met_busy(b0: u32) -> bool {
 // budget, the safe screen holds). The KEYHELD branch of `survey` sits before the busy check: it is covered only because
 // `users::service` returns at `keyboot_hold` before it ever asks the seat — that order is load-bearing.
 
-/// The last bind's native probe: 0 = never ran, 1 = conclusive, 2 = inconclusive (a read failed somewhere).
+/// READSIDEFIX (SR10249): the last bind's native probe, as an `Answer` (0 = never ran, else 1 + the answer's index) and
+/// what stood in the boot disk's way (`Other`, as its index).
 static NATIVE_PROBE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+static NATIVE_OTHER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 /// The last `survey` walk met a busy disk (nothing was cached by it).
 static LAST_WALK_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+const ANSWERS: [wholefile_core::presence::Answer; 7] = {
+    use wholefile_core::presence::Answer::*;
+    [Read, NoDevice, NoVolume, Busy, Failed, Keyed, Foreign]
+};
+const OTHERS: [wholefile_core::presence::Other; 4] = {
+    use wholefile_core::presence::Other::*;
+    [No, Rides, Refused, Policy]
+};
+
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn probe_note(a: wholefile_core::presence::Answer, o: wholefile_core::presence::Other) {
+    use core::sync::atomic::Ordering::Release;
+    let ai = ANSWERS.iter().position(|x| *x == a).unwrap_or(4) as u8;
+    let oi = OTHERS.iter().position(|x| *x == o).unwrap_or(0) as u8;
+    NATIVE_OTHER.store(oi, Release);
+    NATIVE_PROBE.store(ai + 1, Release);
+}
+
+/// The boot disk's volume bound nothing: said once per distinct answer.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn probe_said(h: crate::drivers::block::BlockHandle, a: wholefile_core::presence::Answer, o: wholefile_core::presence::Other) {
+    static SAID: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0xFF);
+    let code = (ANSWERS.iter().position(|x| *x == a).unwrap_or(4) as u8) << 4 | OTHERS.iter().position(|x| *x == o).unwrap_or(0) as u8;
+    if SAID.swap(code, core::sync::atomic::Ordering::Relaxed) != code {
+        serial_println!("[vfs] native volume on the boot disk handle={:?} not bound: answer={:?} in-the-way={:?} (READSIDEFIX: the boot disk's own answer)", h, a, o);
+    }
+}
+
+/// The boot disk's native locate failed: its answer in the ONE absence test's words (absence settles; doubt waits).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
 fn native_probe_absent(e: &crate::fs::unafs::MountError) {
-    let read_none = matches!(e, crate::fs::unafs::MountError::NoVolume | crate::fs::unafs::MountError::NoStorage);
-    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
-    let read_none = read_none && crate::install::ahciroot::absence_conclusive();
-    #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-    let read_none = read_none && crate::fs::unafs::nvme_absence_conclusive();
-    NATIVE_PROBE.store(if read_none { 1 } else { 2 }, core::sync::atomic::Ordering::Release);
+    probe_note(crate::fs::unafs::answer_of(e), wholefile_core::presence::Other::No);
 }
 
-/// Has this boot SETTLED whether `/` is native? (See the block comment above.) A build that cannot bind a native root
-/// is always settled.
-pub fn root_settled() -> bool {
+/// READSIDEFIX (LEDGER SR10249, F2): has this boot decided where the accounts are? ONE pure decision,
+/// `wholefile_core::presence::settle`, over: the last walk met busy; a root found (CACHE) and its disk's native probe; no
+/// root found and that answer current (PENDING at today's fingerprint); the x86 root pass's verdict (bound, or settled
+/// with none after `ROOT_PASS_SETTLE_MS`: until it, "no root yet" WAITS, never escalates); the grant readers (AHCI root,
+/// NVMe root). A decision of "native" while no native root is bound (a grant live whose bind failed) is doubt. A build that
+/// cannot bind a native root is always settled.
+pub fn root_settle() -> wholefile_core::presence::Settle {
     use core::sync::atomic::Ordering::Acquire;
+    use wholefile_core::presence::{settle, RootSeen, Settle, SettleIn, Why};
     if !cfg!(any(target_arch = "aarch64", feature = "unafs")) {
-        return true;
+        return Settle::Settled { native: false };
     }
     if crate::fs::bootfat::sacred() {
-        return true; // a native root bound: the decision is made for the boot
+        return Settle::Settled { native: true }; // a native root bound: the decision is made for the boot
     }
-    if LAST_WALK_BUSY.load(Acquire) {
-        return false;
+    let root = if CACHE.lock().is_some() {
+        match NATIVE_PROBE.load(Acquire) {
+            0 => RootSeen::Unknown,
+            n => RootSeen::Bound { probe: ANSWERS[(n as usize - 1).min(6)], other: OTHERS[(NATIVE_OTHER.load(Acquire) as usize).min(3)] },
+        }
+    } else {
+        let fp = present_fingerprint();
+        if matches!(PENDING.lock().as_ref(), Some((seen, _)) if *seen == fp) { RootSeen::NoneCurrent } else { RootSeen::Unknown }
+    };
+    #[cfg(target_arch = "x86_64")]
+    let pass_verdict = ROOT_PASS.load(Acquire) != 0;
+    #[cfg(not(target_arch = "x86_64"))]
+    let pass_verdict = true; // no root pass on this arch: a current "no root" is the answer
+    #[allow(unused_mut)] // the readers are cfg'd in by the ahciroot / nvme builds
+    let mut readers: [wholefile_core::presence::Answer; 2] = [wholefile_core::presence::Answer::NoDevice; 2];
+    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+    {
+        readers[0] = crate::install::ahciroot::absence_answer();
     }
-    if CACHE.lock().is_some() {
-        return NATIVE_PROBE.load(Acquire) == 1; // a root found: its native probe (`bind` -> `unafs_state`) must have been conclusive
+    #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+    {
+        readers[1] = crate::fs::unafs::nvme_root_answer();
     }
-    let fp = present_fingerprint(); // no root found: settled only when that answer is current (no native probe runs without a root)
-    matches!(PENDING.lock().as_ref(), Some((seen, _)) if *seen == fp)
+    match settle(SettleIn { walk_busy: LAST_WALK_BUSY.load(Acquire), root, pass_verdict, readers: &readers }) {
+        Settle::Settled { native: true } => Settle::Doubt { busy: true, why: Why::SystemDisk }, // native, and no native root bound (yet): ask again
+        d => d,
+    }
 }
 
-/// The wire word for an unsettled root (the accounts UNREADABLE line's `at=`).
-pub fn root_unsettled_why() -> &'static str {
-    if LAST_WALK_BUSY.load(core::sync::atomic::Ordering::Acquire) { "root-walk-busy" } else if NATIVE_PROBE.load(core::sync::atomic::Ordering::Acquire) == 2 { "native-probe" } else { "root-unknown" }
+/// The wire word for an unsettled root (the accounts UNREADABLE line's `at=`, and the screen's cause).
+pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
+    use wholefile_core::presence::Why;
+    match w {
+        Why::Busy => "root-walk-busy",
+        Why::SystemDisk => "system-disk",
+        Why::TwoVolumes => "two-volumes",
+        Why::OtherVolume => "other-volume",
+        Why::DiskDidNotStart => "disk-did-not-start",
+    }
 }

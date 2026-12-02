@@ -662,8 +662,8 @@ pub fn mount_bound_handle() -> Option<block::BlockHandle> { #[cfg(all(target_arc
 /// The successful bind prints the `[unafsbind]` witness: `mount=native` (the native volume's VFS
 /// name of record — vfs.rs mounts `NativeBackend::new("native")`), `handle=` the disk it rode.
 fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86_64", feature = "wc"))] debug_assert!(crate::arch::sched::current_id().map_or(true, |t| !crate::lockowner::held_by(crate::lockowner::UNAFS, t)), "MOUNTSTACK (B846): bind_mount under the MOUNT hold"); // POISON2 (B846) MOUNTSTACK: with the ticket the bind runs BEFORE the masked hold (`prebind`, file tail); a bind under it is a bug. LINE-NEUTRAL append
-    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = mount_on(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = mount_on(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
-    let global_err = match mount_on(block::BlockHandle::Global) {
+    bind_seen_reset(); #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))] if let Some(port) = crate::install::ahciroot::root_port() { if let Ok(fs) = bind_try(block::BlockHandle::Ahci { port }) { return Ok(BoundMount { handle: block::BlockHandle::Ahci { port }, fs }); } } #[cfg(all(target_arch = "x86_64", feature = "nvme"))] if block::nvme_root_grant().is_some() { if let Ok(fs) = bind_try(block::BlockHandle::Nvme) { return Ok(BoundMount { handle: block::BlockHandle::Nvme, fs }); } } // AHCIROOT (B332) M4: the root-granted SSD binds FIRST — SSD root over card root; silent (the UNAFSX86 line names it)
+    let global_err = match bind_try(block::BlockHandle::Global) {
         Ok(fs) => {
             serial_println!(
                 ":: [unafsbind] mount=native handle={} ::",
@@ -676,29 +676,22 @@ fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86
     // Busy taint: the global attempt was refused CONTENTION, not absence — the enclosing
     // `with_unafs_attempt` reads the latch and restarts; do not probe past a maybe-present volume.
     if TXN_BUSY.load(Ordering::Relaxed) {
+        bind_seen(block::BlockHandle::Global, wholefile_core::presence::Answer::Busy); BIND_STOPPED.store(true, Ordering::Relaxed); // READSIDEFIX (SR10249): the walk stopped at Global (busy)
         return Err(global_err);
     }
     // BUSYLEFT (SR10242): a partition the global disk could not READ is not absence either — the volume of record may
     // be on it; probing past it could bind another handle's volume behind it (rule 2's impostor).
-    if matches!(global_err, MountError::Part(PartError::Device(_))) {
-        return Err(global_err);
-    }
-    // Only proven absence admits the probe walk (see the doc's rule 2). `Fs(_)` means a unafs
-    // volume WAS located on Global and refused the mount; `Busy` is handled above.
-    if !matches!(
-        global_err,
-        MountError::NoStorage
-            | MountError::BadSectorSize(_)
-            | MountError::Part(_)
-            | MountError::NoVolume
-    ) {
+    // READSIDEFIX (SR10249): proven absence is the ONE test (`store_absent`) with ONE stated exception, `Fs(_)`: a
+    // volume WAS located on Global and refused the mount (InvalidMagic included), so the walk never probes past it.
+    if !store_absent(&global_err) || matches!(global_err, MountError::Fs(_)) {
+        BIND_STOPPED.store(true, Ordering::Relaxed); // READSIDEFIX (SR10249): the walk stopped at Global
         return Err(global_err);
     }
     for handle in bind_probe_candidates() {
         if !bind_probe_admitted(handle) {
             continue;
         }
-        match mount_on(handle) {
+        match bind_try(handle) {
             Ok(fs) => {
                 serial_println!(
                     ":: [unafsbind] mount=native handle={} ::",
@@ -708,7 +701,7 @@ fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86
             }
             // A probe that hit contention stops the walk untainted-result-first: the latch is set,
             // the enclosing attempt will restart, and the restart re-runs the whole discovery.
-            Err(_) if TXN_BUSY.load(Ordering::Relaxed) => return Err(global_err),
+            Err(_) if TXN_BUSY.load(Ordering::Relaxed) => { bind_seen(handle, wholefile_core::presence::Answer::Busy); BIND_STOPPED.store(true, Ordering::Relaxed); return Err(global_err) }
             Err(_) => {}
         }
     }
@@ -1240,12 +1233,46 @@ fn native_acl_stage_row(
 pub struct AclUnreadable {
     pub busy: bool,
     pub at: &'static str,
+    /// READSIDEFIX (SR10249): the answer in the ONE absence test's words.
+    pub answer: wholefile_core::presence::Answer,
+    /// READSIDEFIX (SR10249): the failure came after the store's volume was LOCATED (a mount the crate refused, the root
+    /// listing, a row): proof the store exists. A busy or a locate/partition error at mount is not.
+    pub located: bool,
 }
 
 impl AclUnreadable {
     fn of(m: &MountError) -> Self {
-        AclUnreadable { busy: matches!(m, MountError::Busy), at: "mount" }
+        let answer = answer_of(m);
+        AclUnreadable { busy: answer == wholefile_core::presence::Answer::Busy, at: "mount", answer, located: matches!(m, MountError::Fs(_)) }
     }
+
+    /// A located volume's read that failed at `at` (the listing, a row, a name).
+    pub const fn failed(at: &'static str) -> Self {
+        AclUnreadable { busy: false, at, answer: wholefile_core::presence::Answer::Failed, located: true }
+    }
+}
+
+/// READSIDEFIX (LEDGER SR10249): a mount failure in the ONE absence test's words — the kernel's four variants here, the
+/// crate's partition and filesystem refusals through `unafs::presence` (host tested there). A block-layer busy that
+/// reached the parser as a device error (outside `with_unafs`, nothing reads the latch) is Busy, never Failed.
+pub fn answer_of(e: &MountError) -> wholefile_core::presence::Answer {
+    use wholefile_core::presence::Answer;
+    match e {
+        MountError::NoStorage => Answer::NoDevice,
+        MountError::BadSectorSize(_) | MountError::NoVolume => Answer::NoVolume,
+        MountError::Busy => Answer::Busy,
+        MountError::Part(PartError::Device(d)) if sector_busy(d) => Answer::Busy,
+        MountError::Part(p) => ::unafs::presence::of_part(p),
+        MountError::Fs(f) => ::unafs::presence::of_fs(f),
+    }
+}
+
+/// READSIDEFIX (SR10249): the words `SdSectorDevice` gives a block-layer `Busy` (`format!("block layer: {e:?}")`).
+const SECTOR_BUSY: &str = "block layer: Busy";
+
+/// READSIDEFIX (SR10249): is this sector error the block layer's busy refusal?
+pub(crate) fn sector_busy(e: &SectorError) -> bool {
+    matches!(e, SectorError::Io(m) if m == SECTOR_BUSY)
 }
 
 /// BUSYLEFT (SR10242): is this mount failure PROOF that no native ACL store exists (so no row can exist)? Only: no
@@ -1254,15 +1281,7 @@ impl AclUnreadable {
 /// whole-volume doubt rule, revert to PUBLIC). Everything else — busy, a device error, a keyed volume before its key,
 /// an incompatible or read-only volume, any nested storage error — is no answer, and the caller holds.
 pub fn store_absent(e: &MountError) -> bool {
-    use ::unafs::superblock::SuperblockError;
-    matches!(
-        e,
-        MountError::NoStorage
-            | MountError::BadSectorSize(_)
-            | MountError::NoVolume
-            | MountError::Part(PartError::NoSignature | PartError::BadGptSignature | PartError::Malformed(_) | PartError::OutOfBounds(_))
-            | MountError::Fs(FileSystemError::Superblock(SuperblockError::InvalidMagic))
-    )
+    wholefile_core::presence::is_absent(answer_of(e)) // READSIDEFIX (SR10249): the ONE absence test (the set is unchanged; it is shared now)
 }
 
 /// K6: read back the ACL row for `(dir_lba, dir_off)`: `Ok(Some)` the row, `Ok(None)` no row (or no native store at
@@ -1284,7 +1303,7 @@ pub fn native_acl_read_on(fs: &mut KernelUnaFS, dir_lba: u64, dir_off: u32) -> R
     let id = match fs.resolve_path(&format!("/{}", fname)) {
         Ok(id) => id,
         Err(ref e) if is_absent(e) => return Ok(None),
-        Err(_) => return Err(AclUnreadable { busy: false, at: "resolve" }),
+        Err(_) => return Err(AclUnreadable::failed("resolve")),
     };
     native_acl_row_of(fs, id, dir_lba, dir_off)
 }
@@ -1293,7 +1312,7 @@ pub fn native_acl_read_on(fs: &mut KernelUnaFS, dir_lba: u64, dir_off: u32) -> R
 /// attribute is `Ok(None)` (public / not an ACL: content that READ, SECURITY's doubt rule). An inode that does not
 /// read is `Err` (BUSYLEFT SR10242). Shared by the single-row read and the scan.
 fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64, dir_lba: u64, dir_off: u32) -> Result<Option<NativeAclRow>, AclUnreadable> {
-    let ino = fs.read_inode(id).map_err(|_| AclUnreadable { busy: false, at: "row" })?;
+    let ino = fs.read_inode(id).map_err(|_| AclUnreadable::failed("row"))?;
     let owner = match ino.attributes.get("owner") {
         Some(AttributeValue::String(s)) => s.as_bytes().to_vec(),
         _ => return Ok(None),
@@ -1351,7 +1370,7 @@ fn acl_key_of(name: &str) -> Option<(u64, u32)> {
     let r = with_unafs_read(|fs| {
         let root = fs.superblock.root_inode;
         let mut out = Vec::new();
-        let entries = fs.ls(root).map_err(|_| AclUnreadable { busy: false, at: "ls" })?;
+        let entries = fs.ls(root).map_err(|_| AclUnreadable::failed("ls"))?;
         for e in entries {
             if e.kind != ::unafs::FileKind::File {
                 continue;
@@ -5063,11 +5082,11 @@ pub fn ensure_nvme_root_grant() -> bool {
     }
     let span = match locate_on(block::BlockHandle::Nvme) {
         Ok(span) => span,
-        Err(MountError::NoVolume) | Err(MountError::BadSectorSize(_)) => {
+        Err(ref e) if store_absent(e) => { // READSIDEFIX (SR10249): the ONE absence test — a blank namespace (no MBR: NoSignature) is absent too
             NVME_ROOT_NONE.store(true, Ordering::Release);
             return false;
         }
-        Err(_) => return false,
+        Err(ref e) => { nvme_answer_note(answer_of(e)); return false } // READSIDEFIX (SR10249): a namespace that is there and did not read
     };
     // A UnaFS block is 8 view sectors; the grant is in the namespace's OWN LBAs (NVME4KN Z31: `nvme_grant_lbas`, file tail).
     let Some((first, last)) = nvme_grant_lbas(&span) else {
@@ -6418,9 +6437,97 @@ pub mod execread {
     }
 }
 
-/// BUSYACCOUNTS (LEDGER SR10241): has the NVMe side answered "no NVMe root" CONCLUSIVELY? Only `NVME_ROOT_NONE` (set from a
-/// `NoVolume`/`BadSectorSize` answer) or the `root-prefer-sdhc` build; "no namespace published yet" or a read error is not.
+/// READSIDEFIX (LEDGER SR10249, F2; was BUSYACCOUNTS' `nvme_absence_conclusive`): the NVMe root grant reader's answer in
+/// the ONE absence test's words. A live grant: Read. `NVME_ROOT_NONE` (absent, cached: no volume, a blank namespace, two
+/// volumes refused) or the `root-prefer-sdhc` build: NoVolume. No namespace published: NoDevice when no controller was
+/// found (`nvme::probe` runs synchronously at PCI init, before any storage pass), Failed when one was found and not
+/// brought up (`nvme::DECLINED`). Otherwise the last locate's answer (Failed until one is recorded).
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-pub fn nvme_absence_conclusive() -> bool {
-    NVME_ROOT_NONE.load(Ordering::Acquire) || cfg!(feature = "root-prefer-sdhc")
+pub fn nvme_root_answer() -> wholefile_core::presence::Answer {
+    use wholefile_core::presence::Answer;
+    if block::nvme_root_grant().is_some() {
+        return Answer::Read;
+    }
+    if NVME_ROOT_NONE.load(Ordering::Acquire) || cfg!(feature = "root-prefer-sdhc") {
+        return Answer::NoVolume;
+    }
+    if block::nvme_info().is_none() {
+        return if crate::drivers::nvme::DECLINED.load(Ordering::Acquire) { Answer::Failed } else { Answer::NoDevice };
+    }
+    match NVME_ANSWER.load(Ordering::Acquire) {
+        1 => Answer::Busy,
+        2 => Answer::Keyed,
+        3 => Answer::Foreign,
+        _ => Answer::Failed,
+    }
+}
+
+/// READSIDEFIX (SR10249): the last NVMe locate that did not read (0 failed, 1 busy, 2 keyed, 3 foreign).
+#[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+static NVME_ANSWER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+#[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+fn nvme_answer_note(a: wholefile_core::presence::Answer) {
+    use wholefile_core::presence::Answer;
+    NVME_ANSWER.store(match a { Answer::Busy => 1, Answer::Keyed => 2, Answer::Foreign => 3, _ => 0 }, Ordering::Release);
+}
+
+// =================================================================================================
+// READSIDEFIX (LEDGER SR10249, F2) — TAIL-APPENDED: what the last bind saw, per handle.
+//
+// `bind_mount` answers ONE error (Global's, when the walk ran) — never the boot disk's when the boot disk is another
+// handle. So each handle it tries leaves its own answer here (`bind_try`), reset at the start of each bind; the walk
+// stopping at Global (busy, a device error, a refused volume) is `BIND_STOPPED`. `bootdisk::unafs_state` reads it when the
+// boot disk carries a volume and the bind bound nothing: no extra mount, no second live instance, nothing per pass.
+// =================================================================================================
+static BIND_SEEN: crate::sync::Mutex<[Option<(block::BlockHandle, wholefile_core::presence::Answer)>; 8]> = crate::sync::Mutex::new([None; 8]);
+static BIND_STOPPED: AtomicBool = AtomicBool::new(false);
+
+fn bind_seen_reset() {
+    crate::arch::without_interrupts(|| *BIND_SEEN.lock() = [None; 8]);
+    BIND_STOPPED.store(false, Ordering::Relaxed);
+}
+
+fn bind_seen(h: block::BlockHandle, a: wholefile_core::presence::Answer) {
+    crate::arch::without_interrupts(|| {
+        let mut t = BIND_SEEN.lock();
+        if let Some(slot) = t.iter_mut().find(|e| e.is_none() || matches!(e, Some((x, _)) if *x == h)) {
+            *slot = Some((h, a));
+        }
+    });
+}
+
+/// `mount_on(h)`, its failure recorded for `h`.
+fn bind_try(h: block::BlockHandle) -> Result<KernelUnaFS, MountError> {
+    mount_on(h).map_err(|e| {
+        bind_seen(h, answer_of(&e));
+        e
+    })
+}
+
+/// READSIDEFIX (SR10249): the boot disk `h` carries a UnaFS volume (`locate_on(h)` read it) and the bind bound nothing
+/// (`bind` = `bind_now()`'s answer). Its own answer, and what stood in its way:
+/// * the bind ran out busy -> Busy;
+/// * `h` was tried -> its answer (an Absent here contradicts the volume just located: Failed);
+/// * `h` is never bound lazily (a SATA / NVMe handle without a root grant) -> `Other::Policy`;
+/// * the walk stopped at Global -> Busy if Global was busy, else `Other::Refused` (Global holds a volume this build refused);
+/// * otherwise (an admitted handle untried, the walk at its end) cannot happen -> Failed.
+pub fn boot_disk_unbound(h: block::BlockHandle, bind: &Result<(), MountError>) -> (wholefile_core::presence::Answer, wholefile_core::presence::Other) {
+    use wholefile_core::presence::{Answer, Other};
+    if matches!(bind, Err(MountError::Busy)) {
+        return (Answer::Busy, Other::No);
+    }
+    let seen = crate::arch::without_interrupts(|| *BIND_SEEN.lock());
+    let of = |x: block::BlockHandle| seen.iter().flatten().find(|(y, _)| *y == x).map(|(_, a)| *a);
+    if let Some(a) = of(h) {
+        return (if wholefile_core::presence::is_absent(a) { Answer::Failed } else { a }, Other::No);
+    }
+    if h != block::BlockHandle::Global && !bind_probe_admitted(h) {
+        return (Answer::Read, Other::Policy);
+    }
+    if BIND_STOPPED.load(Ordering::Relaxed) {
+        return if of(block::BlockHandle::Global) == Some(Answer::Busy) { (Answer::Busy, Other::No) } else { (Answer::Read, Other::Refused) };
+    }
+    debug_assert!(false, "READSIDEFIX: an admitted boot handle was not tried and the bind walk ran to its end");
+    (Answer::Failed, Other::No)
 }

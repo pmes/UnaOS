@@ -1296,7 +1296,7 @@ pub fn service() {
             #[cfg(feature = "loginst")] { crate::tests::register("login-chain", loginst_chain); #[cfg(feature = "unafs")] crate::tests::register("users", homepriv_fixture); crate::tests::source_done(crate::tests::SRC_LOGIN); } // R77 M3 — the loginst fixture chain is a registered test (`tests login-chain`); `tests-at-boot` runs it here, as before. Body: `loginst_chain`, this file's tail. HOMEPRIV (B528): `tests users` (unafs), body at this file's tail.
             #[cfg(not(feature = "loginst"))] crate::tests::source_done(crate::tests::SRC_LOGIN); // no loginst on the flight image: the login source has nothing to register and must not be waited on (boot 17 compile fix)
         }
-        Err(AcctErr::Read { at, why, busy }) => { let first = ACCT_STATE.load(Ordering::Acquire) != 2; acct_on_unread(at, why, busy); if first && ACCT_STATE.load(Ordering::Acquire) == 2 { step.end("store=unreadable"); } } Err(AcctErr::NoVolume(e)) => { // BUSYACCOUNTS (SR10241): a store that is THERE and could not be read — never the no-store Desktop (file tail). LINE-NEUTRAL fold
+        Err(AcctErr::Wait) => { crate::fs::bootstep::open("root-wait", "Waiting for the system disk"); } Err(AcctErr::Read { at, why, busy }) => { let first = ACCT_STATE.load(Ordering::Acquire) != 2; acct_on_unread(at, why, busy); if first && ACCT_STATE.load(Ordering::Acquire) == 2 { step.end("store=unreadable"); } } Err(AcctErr::NoVolume(e)) => { // BUSYACCOUNTS (SR10241): a store that is THERE and could not be read — never the no-store Desktop (file tail). LINE-NEUTRAL fold
             let n = MOUNT_REFUSALS.fetch_add(1, Ordering::Relaxed) + 1;
             if n >= MOUNT_REFUSAL_BOUND {
                 // Said ONCE, so silence is never mistaken for "never ran". TWO verdict forms, and the
@@ -4163,6 +4163,9 @@ enum AcctErr {
     NoVolume(FatError),
     /// The store is there and could not be read (`busy` = the retryable refusal).
     Read { at: &'static str, why: &'static str, busy: bool },
+    /// READSIDEFIX (SR10249, F2): the root is not decided and nothing is wrong (a disk may still come, bounded by the x86
+    /// root pass): no Deferred answer, nothing published, the splash keeps waiting.
+    Wait,
 }
 
 const ACCT_CADENCE_MS: u64 = 1000;
@@ -4187,10 +4190,10 @@ fn acct_present_unread() -> bool {
 }
 
 fn acct_mount_err(e: FatError) -> AcctErr {
-    match e {
-        FatError::NotFat | FatError::NoDisk => AcctErr::NoVolume(e),
-        _ => AcctErr::Read { at: "mount", why: crate::fs::fat::fat_reason(e), busy: e == FatError::Busy },
+    if crate::fs::fat::store_absent(e) {
+        return AcctErr::NoVolume(e); // READSIDEFIX (SR10249): the ONE absence test (no disk, no FAT volume)
     }
+    AcctErr::Read { at: "mount", why: crate::fs::fat::fat_reason(e), busy: e == FatError::Busy }
 }
 
 /// The seat, asked by `try_load` after the FAT copy is latched. On a FAT root (settled, not native) it is the FAT copy;
@@ -4201,8 +4204,10 @@ fn seat_pass() -> Result<(), AcctErr> {
     }
     let _ = crate::shell::vfs_mount_table(); // a fresh bind: the root walk and the native probe are asked again
     if !crate::fs::sysleaf::active() {
-        if !crate::fs::bootdisk::root_settled() {
-            return Err(AcctErr::Read { at: crate::fs::bootdisk::root_unsettled_why(), why: "the root is not decided yet", busy: true });
+        match crate::fs::bootdisk::root_settle() { // READSIDEFIX (SR10249, F2): the ONE settle decision (wholefile_core::presence)
+            wholefile_core::presence::Settle::Settled { .. } => crate::fs::bootstep::close("root-wait", "settled"),
+            wholefile_core::presence::Settle::Wait => return Err(AcctErr::Wait), // disks may still come: nothing published, never the Unreadable screen
+            wholefile_core::presence::Settle::Doubt { busy, why } => return Err(AcctErr::Read { at: crate::fs::bootdisk::settle_word(why), why: "the root is not decided yet", busy }),
         }
         seat_with(&mut TABLE.lock());
         return Ok(());
@@ -4262,6 +4267,7 @@ fn acct_on_unread(at: &'static str, why: &'static str, busy: bool) {
             acct_seen_sample(); // READSIDE (SR10244): the witness watches the waiting passes too (the 30 s no-store wall can fall in them)
         }
         wholefile_core::Phase::Unreadable => {
+            ACCT_CAUSE.store(acct_cause_of(at, why, busy), Ordering::Release); // READSIDEFIX (SR10249): the screen says what is wrong
             if ACCT_STATE.swap(2, Ordering::AcqRel) != 2 {
                 ACCT_UNREAD_T0.store(now, Ordering::Release);
                 serial_println!("[users] accounts UNREADABLE store={} at={} reason={} (no desktop, no first-user form, no account change; asked again every {} ms)", if crate::fs::sysleaf::active() { "unafs" } else { "fat" }, at, why, ACCT_CADENCE_MS);
@@ -4354,4 +4360,36 @@ fn acct_verdict(ms: u64) {
         ":: ACCTBUSY: read={} injected_ms={} unreadable_ms={} passes={} stage_while=unreadable desktop_while={} first_user_while={} past_wall={} recovered=1 -> {} ::",
         k, inj, ms, passes, desk as u8, form as u8, walls as u8, if pass { "PASS" } else { "FAIL" }
     );
+}
+
+// =========================================================================================
+// READSIDEFIX (LEDGER SR10249, F2) — TAIL-APPENDED: the Unreadable screen says what is wrong, in words a person can act on.
+// =========================================================================================
+static ACCT_CAUSE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+fn acct_cause_of(at: &str, why: &str, busy: bool) -> u8 {
+    match at {
+        "two-volumes" => 1,
+        "other-volume" => 2,
+        "disk-did-not-start" => 3,
+        "system-disk" => 4,
+        "parse" | "seat-parse" | "oversize" => 6,
+        _ if busy => 5,
+        _ if why == "damaged" => 6,
+        _ => 7,
+    }
+}
+
+/// The two lines of cause the accounts screen shows (empty when not known).
+pub fn unreadable_cause() -> (&'static [u8], &'static [u8]) {
+    match ACCT_CAUSE.load(core::sync::atomic::Ordering::Acquire) {
+        1 => (b"Two disks hold a system volume. Remove", b"the one you did not start from."),
+        2 => (b"Another disk holds a system volume this", b"build cannot open. Remove it."),
+        3 => (b"A disk did not start.", b""),
+        4 => (b"The system disk could not be read.", b""),
+        5 => (b"The disk is busy.", b""),
+        6 => (b"The accounts file is damaged.", b""),
+        7 => (b"The disk reported a read error.", b""),
+        _ => (b"", b""),
+    }
 }

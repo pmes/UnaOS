@@ -1280,6 +1280,6 @@ pub(crate) fn smart_at(port_ix: usize, page: &mut [u8; SECTOR_BYTES]) -> Result<
 }
 
 /// BUSYACCOUNTS (LEDGER SR10241): ports where a device was SEEN but not brought up this boot (DMA allocation, IDENTIFY,
-/// zero sectors). `install::ahciroot::absence_conclusive` refuses "no AHCI disk registered" as absence while this is
+/// zero sectors). `install::ahciroot::absence_answer` (READSIDEFIX SR10249) refuses "no AHCI disk registered" as absence while this is
 /// non-zero: a disk that did not answer is not a disk that is not there.
 pub static DECLINED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);

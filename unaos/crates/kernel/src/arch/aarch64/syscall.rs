@@ -17839,7 +17839,7 @@ fn acl_install_rows(
             Err(crate::fs::fat::FatError::NotFound) => continue, // name gone -> public
             Err(e) => {
                 let busy = matches!(e, crate::fs::fat::FatError::Busy);
-                return Err(crate::fs::unafs::AclUnreadable { busy, at: "fat-dir" });
+                return Err(crate::fs::unafs::AclUnreadable { busy, at: "fat-dir", answer: crate::fs::fat::answer_of(e), located: true }); // READSIDEFIX (SR10249): rows were scanned: the store exists
             }
         };
         if row.first_cluster != 0 && rde.first_cluster() != 0 && row.first_cluster != rde.first_cluster() {
@@ -27983,7 +27983,7 @@ fn acl_reask() {
         return;
     }
     let r = (|| -> Result<usize, crate::fs::unafs::AclUnreadable> {
-        let fs = crate::fs::fat::mount().map_err(|e| crate::fs::unafs::AclUnreadable { busy: matches!(e, crate::fs::fat::FatError::Busy), at: "fat-mount" })?;
+        let fs = crate::fs::fat::mount().map_err(|e| crate::fs::unafs::AclUnreadable { busy: matches!(e, crate::fs::fat::FatError::Busy), at: "fat-mount", answer: crate::fs::fat::answer_of(e), located: false })?;
         let rows = crate::fs::unafs::native_acl_scan()?;
         let _ns = ns_lock();
         if !acl_held() {

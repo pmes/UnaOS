@@ -4222,5 +4222,8 @@ fn unreadable_paint(px: &mut [u32]) {
     text(px, LX, gy(60), b"The disk that holds the user accounts", theme::text_secondary());
     text(px, LX, gy(84), b"did not answer. UnaOS keeps trying and", theme::text_secondary());
     text(px, LX, gy(108), b"continues by itself when it can read them.", theme::text_secondary());
-    text(px, LX, gy(150), b"No account is created or changed here.", theme::text_secondary());
+    let (c1, c2) = crate::fs::users::unreadable_cause(); // READSIDEFIX (SR10249, F2): what is wrong, when it is known
+    text(px, LX, gy(140), c1, theme::text_primary());
+    text(px, LX, gy(164), c2, theme::text_primary());
+    text(px, LX, gy(198), b"No account is created or changed here.", theme::text_secondary());
 }

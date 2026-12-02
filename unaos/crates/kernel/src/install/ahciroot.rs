@@ -249,13 +249,31 @@ pub fn ahciw_selftest() {
     );
 }
 
-/// BUSYACCOUNTS (LEDGER SR10241): has the AHCI side answered "no SSD root" CONCLUSIVELY? `ROOT_NONE` (every disk read and
-/// judged not ours), no AHCI disk registered at all (`ahci::probe` registers them synchronously from `arch::x86_64::pci`
-/// init, before the storage passes), or the operator's `root-prefer-sdhc` build. A probe that could not be read, or an
-/// installer holding the slot, is not conclusive: the accounts seat then waits (`fs::bootdisk::root_settled`).
-pub fn absence_conclusive() -> bool {
+/// READSIDEFIX (LEDGER SR10249, F2; was BUSYACCOUNTS' `absence_conclusive`): the AHCI root grant reader's answer in the ONE
+/// absence test's words. A live root grant: Read. The `root-prefer-sdhc` build: NoVolume. A SATA disk that was SEEN and did
+/// not come up (`ahci::DECLINED`: DMA, IDENTIFY or a zero size — an ATAPI drive never counts): Failed, before anything else
+/// (it may be the root). Every disk read and none ours (`ROOT_NONE`): NoVolume. No AHCI disk registered (`ahci::probe`
+/// registers them synchronously from PCI init, before the storage passes): NoDevice. An installer holding the slot: Busy.
+/// A disk whose probe could not be read, or an OURS disk whose grant could not be held: Failed.
+pub fn absence_answer() -> wholefile_core::presence::Answer {
+    use wholefile_core::presence::Answer;
     if root_port().is_some() {
-        return false;
+        return Answer::Read;
     }
-    ROOT_NONE.load(Ordering::Acquire) || cfg!(feature = "root-prefer-sdhc") || (crate::drivers::ahci::DECLINED.load(Ordering::Acquire) == 0 && (0..block::MAX_AHCI_DISKS).all(|ix| block::ahci_disk(ix).is_none()))
+    if cfg!(feature = "root-prefer-sdhc") {
+        return Answer::NoVolume;
+    }
+    if crate::drivers::ahci::DECLINED.load(Ordering::Acquire) != 0 {
+        return Answer::Failed;
+    }
+    if ROOT_NONE.load(Ordering::Acquire) {
+        return Answer::NoVolume;
+    }
+    if (0..block::MAX_AHCI_DISKS).all(|ix| block::ahci_disk(ix).is_none()) {
+        return Answer::NoDevice;
+    }
+    if block::ahci_live_grant().is_some() {
+        return Answer::Busy;
+    }
+    Answer::Failed
 }

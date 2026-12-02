@@ -7141,3 +7141,25 @@ pub fn whole_err(r: wholefile_core::Refusal<FatError>) -> FatError {
         wholefile_core::Refusal::Failed { err, .. } => err,
     }
 }
+
+// =================================================================================================
+// READSIDEFIX (LEDGER SR10249) — TAIL-APPENDED: a FAT mount's refusal in the ONE absence test's words
+// (`wholefile_core::presence`): no disk and no FAT volume are absence, busy is busy, a FAT this build does not mount is
+// foreign, everything else a volume that is there and did not read. Used by the accounts store (`users::acct_mount_err`)
+// and the aarch64 native ACL rebuild.
+// =================================================================================================
+pub fn answer_of(e: FatError) -> wholefile_core::presence::Answer {
+    use wholefile_core::presence::Answer;
+    match e {
+        FatError::NoDisk => Answer::NoDevice,
+        FatError::NotFat => Answer::NoVolume,
+        FatError::Busy => Answer::Busy,
+        FatError::Unsupported => Answer::Foreign,
+        _ => Answer::Failed,
+    }
+}
+
+/// The ONE absence test for a FAT store: `presence(answer_of(e)) == Absent`.
+pub fn store_absent(e: FatError) -> bool {
+    wholefile_core::presence::is_absent(answer_of(e))
+}
