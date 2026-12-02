@@ -524,6 +524,7 @@ refs/heads/exec-hubcm                      dcb7ce09 FOLDED-BY-HAND 225660f7     
 refs/heads/exec-hubcycle                   6e65ea14 FOLDED-BY-HAND 37be8643                  2026-08-12
 refs/heads/exec-joinfix                    d84bd04f FOLDED-BY-HAND 86addc5a                  2026-08-12
 refs/heads/exec-keeper                     90998cba IN-FLIGHT      rmbp                      2026-12-01
+refs/heads/exec-keeper-trunk               d63dae47 IN-FLIGHT      rmbp                      2026-12-02
 refs/heads/exec-midbin                     bae14ad4 FOLDED-BY-HAND 95d243c5                  2026-08-12
 refs/heads/exec-net4a                      5e559f9a FOLDED-BY-HAND 935d099a                  2026-08-25
 refs/heads/exec-netdhcp                    4190a736 FOLDED-BY-HAND 1c23485f                  2026-08-25
