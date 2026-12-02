@@ -24,7 +24,7 @@
 // KEYS. Up/Down scroll a line (20 px), the wheel three, PageUp/PageDown (and Space) a window less one line,
 // Home/End (and Cmd/Ctrl+Home/End) the top and the bottom. Esc, or the window's close, exits.
 //
-// WIRE. `:: AETHER: start src=<path|open|none> bytes=<n> font=<dejavu-sans font_kib=<n>|font8x8 font_why=<w>> ::`
+// WIRE. `:: AETHER: start src=<path|open|none> bytes=<n> font=<dejavu-sans font_kib=<n> faces=<n>[ missing=<face>:<absent|read|parse>:<code>,…]|font8x8 font_why=<w>> ::`
 // once, then after the first paint ONE report the kernel's `tests aether` reads at the console seam (aether.rs):
 // `:: AETHER: page <path> -> PASS|FAIL painted=<n> lines=<n> blocks=<n> elements=<n> rules=<n> doc_h=<n> ms=<n> ::`
 // — `painted` the window's pixels that differ from the canvas colour, `lines` the line boxes of the page; PASS when
@@ -814,6 +814,14 @@ pub extern "C" fn _start() -> ! {
     match &why {
         None => {
             l.put(b" font=").put(txt.name()).put(b" font_kib=").dec((txt.bytes / 1024) as i64).put(b" faces=").dec(txt.faces as i64);
+            // AETHERFONT (LEDGER SR10231): a face that did not load is named with its reason, never dropped in silence.
+            let mut first = true;
+            for (k, m) in txt.missing.iter().enumerate() {
+                if let Some(w) = m {
+                    l.put(if first { b" missing=" } else { b"," }).put(txt::Txt::face_name(k)).put(b":").put(w.name()).put(b":").dec(w.code());
+                    first = false;
+                }
+            }
         }
         Some(w) => {
             l.put(b" font=font8x8 font_why=").put(w.name()).put(b" font_code=").dec(w.code());

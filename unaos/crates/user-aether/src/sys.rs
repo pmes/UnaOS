@@ -101,8 +101,14 @@ fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
 
 /// Read a whole file, at most `max` bytes. `Err(code)` is the first surface's refusal (or the second's when
 /// the first is absent).
+///
+/// AETHERFONT (LEDGER SR10231): the end of the file is a ZERO read and nothing else — a short read is followed by the
+/// next one, and a refusal at any offset is `Err`, never the bytes read so far. A storage-busy refusal (-EAGAIN) is
+/// retried, `BUSY_SLEEP_MS` apart for up to `BUSY_WAIT_MS` per file. Before this a mid-file -EIO ended the read
+/// "successfully": a face cut at 128 KiB failed to parse and was dropped, a different one each start.
 pub fn read_file(path: &[u8], max: usize) -> Result<(alloc::vec::Vec<u8>, Src), i64> {
     let mut v: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+    let mut waited = 0u64;
     loop {
         let n = v.len();
         if n >= max {
@@ -115,24 +121,30 @@ pub fn read_file(path: &[u8], max: usize) -> Result<(alloc::vec::Vec<u8>, Src), 
         v.resize(n + step, 0);
         let r = path_read(path, n as u64, &mut v[n..]);
         if r < 0 {
+            v.truncate(n);
             if n == 0 && r == ENOSYS {
                 return read_open(path, max);
             }
-            if n == 0 {
-                return Err(r);
+            if r == una_abi::EAGAIN && waited < BUSY_WAIT_MS {
+                sleep_ms(BUSY_SLEEP_MS);
+                waited += BUSY_SLEEP_MS;
+                continue;
             }
-            v.truncate(n);
-            break;
+            return Err(r);
         }
         v.truncate(n + r as usize);
-        if r == 0 || (r as usize) < step {
+        if r == 0 {
             break;
         }
     }
     Ok((v, Src::Path))
 }
 
-/// The classic handle verbs: SYS_OPEN (read-only) + SYS_READ until short.
+/// AETHERFONT (SR10231): the pause between two asks of a busy volume, and the most a whole-file read waits on it.
+const BUSY_SLEEP_MS: u64 = 5;
+const BUSY_WAIT_MS: u64 = 2000;
+
+/// The classic handle verbs: SYS_OPEN (read-only) + SYS_READ until a zero read (a refusal mid-file is `Err`, SR10231).
 fn read_open(path: &[u8], max: usize) -> Result<(alloc::vec::Vec<u8>, Src), i64> {
     let h = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, 0, 0);
     if h < 0 {
@@ -140,17 +152,23 @@ fn read_open(path: &[u8], max: usize) -> Result<(alloc::vec::Vec<u8>, Src), i64>
     }
     let mut v: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
     let mut buf = [0u8; 4096];
+    let mut err = 0i64;
     while v.len() < max {
         let k = sys(SYS_READ, h as u64, buf.as_mut_ptr() as u64, buf.len() as u64, 0);
         if k <= 0 {
+            err = k;
             break;
         }
         let k = (k as usize).min(max - v.len());
         if v.try_reserve(k).is_err() {
+            err = una_abi::ENOMEM;
             break;
         }
         v.extend_from_slice(&buf[..k]);
     }
     sys(SYS_CLOSE, h as u64, 0, 0, 0);
+    if err < 0 {
+        return Err(err);
+    }
     Ok((v, Src::Open))
 }

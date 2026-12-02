@@ -45,12 +45,19 @@ pub struct Txt {
     /// pdf.rs draws a PDF's unembedded fonts with; None when the face is not on the volume.
     pub sans_face: Option<&'static [u8]>,
     pub mono_face: Option<&'static [u8]>,
+    /// AETHERFONT (LEDGER SR10231): each face after the first that did NOT load, and why — said on the start line
+    /// (`missing=<name>:<why>:<code>`), so a face the engine's fallback stands in for is never silent.
+    pub missing: [Option<Why>; 4],
 }
 
 /// Why no face is drawing (the start line's `font_why=`).
+#[derive(Clone, Copy)]
 pub enum Why {
     Absent(i64),
     Parse,
+    /// AETHERFONT (SR10231): the file is there and the read was refused part-way or before the first byte (an errno
+    /// other than -ENOENT, e.g. -EIO, or -EAGAIN past the retry budget).
+    Read(i64),
 }
 
 impl Why {
@@ -58,11 +65,12 @@ impl Why {
         match self {
             Why::Absent(_) => b"absent",
             Why::Parse => b"parse",
+            Why::Read(_) => b"read",
         }
     }
     pub fn code(&self) -> i64 {
         match self {
-            Why::Absent(e) => *e,
+            Why::Absent(e) | Why::Read(e) => *e,
             Why::Parse => 0,
         }
     }
@@ -75,6 +83,7 @@ pub fn load() -> (Txt, Option<Why>) {
     let mut faces = 0usize;
     let mut dir: Option<&[u8]> = None;
     let mut first_err = Why::Absent(0);
+    let mut missing: [Option<Why>; 4] = [None; 4];
     let (mut sans, mut mono_bytes): (Option<&'static [u8]>, Option<&'static [u8]>) = (None, None); // PDF4KERNEL (B999)
     for (k, &(file, role, bold)) in FACES.iter().enumerate() {
         let mut got: Option<Vec<u8>> = None;
@@ -93,17 +102,20 @@ pub fn load() -> (Txt, Option<Why>) {
                     if k == 0 {
                         first_err = Why::Absent(0);
                     }
+                    missing[k] = Some(Why::Absent(0));
                 }
                 Err(e) => {
+                    let w = if e == una_abi::ENOENT { Why::Absent(e) } else { Why::Read(e) }; // AETHERFONT (SR10231)
                     if k == 0 {
-                        first_err = Why::Absent(e);
+                        first_err = w;
                     }
+                    missing[k] = Some(w);
                 }
             }
         }
         let Some(v) = got else {
             if k == 0 {
-                return (Txt { eng: None, mono: false, bytes: 0, faces: 0, sans_face: None, mono_face: None }, Some(first_err));
+                return (Txt { eng: None, mono: false, bytes: 0, faces: 0, sans_face: None, mono_face: None, missing }, Some(first_err));
             }
             continue; // bold / mono absent: the engine's fallback stack draws them with what is there
         };
@@ -119,13 +131,14 @@ pub fn load() -> (Txt, Option<Why>) {
                 eng.add_face(NAMES[k], role, bold, f);
                 bytes += len;
                 faces += 1;
+                missing[k] = None; // read from a later directory after a miss in an earlier one
             }
-            Err(_) if k == 0 => return (Txt { eng: None, mono: false, bytes: 0, faces: 0, sans_face: None, mono_face: None }, Some(Why::Parse)),
-            Err(_) => {}
+            Err(_) if k == 0 => return (Txt { eng: None, mono: false, bytes: 0, faces: 0, sans_face: None, mono_face: None, missing }, Some(Why::Parse)),
+            Err(_) => missing[k] = Some(Why::Parse),
         }
     }
     let mono = eng.has(Role::Mono);
-    (Txt { eng: Some(eng), mono, bytes, faces, sans_face: sans, mono_face: mono_bytes }, None)
+    (Txt { eng: Some(eng), mono, bytes, faces, sans_face: sans, mono_face: mono_bytes, missing }, None)
 }
 
 impl Txt {
@@ -220,6 +233,11 @@ impl Txt {
                 }
             }
         }
+    }
+
+    /// AETHERFONT (SR10231): the wire name of face `k` (the start line's `missing=`).
+    pub fn face_name(k: usize) -> &'static [u8] {
+        NAMES.get(k).map_or(b"?", |n| n.as_bytes())
     }
 
     pub fn name(&self) -> &'static [u8] {

@@ -30057,7 +30057,7 @@ fn sys_pathio(nr: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> i64 {
         return e;
     }
     let cap = if nr == una_abi::SYS_PATH_READ { (a3 as usize).min(una_abi::PATH_IO_MAX) } else { 0 };
-    match crate::selfdiag::path_fulfil(nr, &inb, &attrsurf_principal(caller_row()), cap) {
+    match pathio_busy_retry(nr, &inb, cap) { // AETHERFONT (LEDGER SR10231): a read the storage refused as busy is retried here, body at the FILE TAIL (LINE-NEUTRAL, code first)
         Ok((out, ret)) => {
             if !out.is_empty() {
                 if let Err(e) = copy_to_user(a2, &out) {
@@ -32609,4 +32609,43 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < SLOT_GEN.len() { SLOT_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+// =================================================================================================
+// AETHERFONT (LEDGER SR10231) — `SYS_PATH_READ` retries a storage-busy refusal in the kernel. A syscall runs IF-masked
+// (SFMASK), so a block claim that meets a preemptible loan holder is told `Busy` at once (WEDGE-8 F3 / Z62: a masked
+// context never waits on a preemptible holder). That refusal reached ring 3 as -EIO (fs/fat.rs `read_sectors` collapsed
+// it to `Io`), and AETHER.ELF read it as the end of a face: a random face dropped per start, the wrong font, nothing said.
+// The fat layer now answers -EAGAIN; here a READ answered -EAGAIN sleeps 2 ms (x86's sleep snapshots and restores IF, see
+// the WINX-1 note above `sys_sleep_ms`: safe inside a syscall, and the holder runs meanwhile) and asks again, until an
+// answer that is not -EAGAIN, 2000 ms, or 1000 tries. A read has no side effect, so the repeat is the same request; a
+// WRITE is never replayed. Witness, the first retried read of the boot, once:
+// `[pathio] read busy -> retried n=<tries> ms=<waited> ok=<0|1> path=<p>`.
+// =================================================================================================
+
+#[cfg(feature = "selfdiag")]
+static PATHIO_BUSY_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// AETHERFONT: `selfdiag::path_fulfil`, with a busy READ retried (see the block above).
+#[cfg(feature = "selfdiag")]
+fn pathio_busy_retry(nr: u64, inb: &[u8], cap: usize) -> Result<(alloc::vec::Vec<u8>, i64), i64> {
+    let who = attrsurf_principal(caller_row());
+    let mut r = crate::selfdiag::path_fulfil(nr, inb, &who, cap);
+    if nr != una_abi::SYS_PATH_READ || !matches!(r, Err(una_abi::EAGAIN)) {
+        return r;
+    }
+    let t0 = crate::arch::ms();
+    let mut n = 0u32;
+    while matches!(r, Err(una_abi::EAGAIN)) && n < 1000 && crate::arch::ms().saturating_sub(t0) < 2000 {
+        crate::arch::sched::sleep_ms(2);
+        n += 1;
+        r = crate::selfdiag::path_fulfil(nr, inb, &who, cap);
+    }
+    if !PATHIO_BUSY_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        let h = una_abi::PATH_IO_HDR_LEN;
+        let plen = if inb.len() >= 2 { u16::from_le_bytes([inb[0], inb[1]]) as usize } else { 0 };
+        let path = inb.get(h..h + plen).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("?");
+        serial_println!("[pathio] read busy -> retried n={} ms={} ok={} path={}", n, crate::arch::ms().saturating_sub(t0), r.is_ok() as u8, path);
+    }
+    r
 }

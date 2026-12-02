@@ -906,7 +906,7 @@ fn read_sectors(source: BlockSource, lba: u64, buf: &mut [u8]) -> Result<(), Fat
         };
         match r {
             Ok(n) if n == take => { #[cfg(all(feature = "fatperf", target_arch = "aarch64"))] crate::fs::fatperf::note_sectors((take / SECTOR_SIZE) as u64); } // FATFIX M2: read funnel #2
-            _ => return Err(FatError::Io), // short read == error, exactly as `read_sector`
+            Err(crate::drivers::block::BlockError::Busy) => return Err(FatError::Busy), _ => return Err(FatError::Io), // short read == error, exactly as `read_sector`. AETHERFONT (SR10231): Busy stays Busy, as `read_sector` keeps it — retryable; it reached ring 3 as -EIO (LINE-NEUTRAL fold, code first)
         }
         off += take;
     }
@@ -4694,7 +4694,7 @@ pub fn fat_reason(e: FatError) -> &'static str {
         FatError::NotFat => "no FAT partition/BPB found",
         FatError::BadChain => "corrupt FAT chain",
         FatError::NotFound => "entry not found",
-        FatError::IsDirectory => "is a directory",
+        FatError::IsDirectory => "is a directory", FatError::Busy => "storage busy", // AETHERFONT (SR10231): the retryable refusal named, never "mount failed"; attrsys::errno_of maps it to -EAGAIN (LINE-NEUTRAL fold)
         _ => "mount failed",
     }
 }

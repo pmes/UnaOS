@@ -70,3 +70,11 @@ REQUIRE :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1
 FORBID :: AETHER: justify -> FAIL
 REQUIRE :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
 FORBID :: AETHER: justify-paint -> FAIL
+
+# --- AETHERFONT (LEDGER SR10231): every Aether start loads all four DejaVu faces whole ---------------------------------
+# A storage-busy refusal of SYS_PATH_READ reached ring 3 as -EIO and user-aether's read_file took it for the end of a face:
+# a face cut short failed to parse and was dropped in silence, a different one each start (font_kib 1403/1434/1760/1769
+# instead of 2095, or font=font8x8 font_why=parse). The start line now names any face that did not load (`missing=`); a
+# start with fewer than four faces, a named miss, or the bitmap grid is a red here.
+REQUIRE :: AETHER: start src=path bytes=\d+ font=dejavu-sans font_kib=\d+ faces=4 ::
+FORBID :: AETHER: start .*(missing=|font=font8x8|faces=[0-3] )
