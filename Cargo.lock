@@ -5239,6 +5239,7 @@ dependencies = [
  "memmap2",
  "thiserror 2.0.21",
  "una-abi",
+ "wholefile_core",
 ]
 
 [[package]]

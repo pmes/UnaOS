@@ -21,6 +21,9 @@ anyhow = { version = "1.0.104", optional = true }
 # CRYPTOCORE's — no_std, zero dependencies, already linked by the kernel. No features: the slot reserves the
 # KDF's memory itself.
 crypto_core = { path = "../../sys/crypto_core" }
+# READSIDEFIX (LEDGER SR10249): `unafs::presence` maps this crate's errors into the ONE absence test's words
+# (`wholefile_core::presence::Answer`); no_std, zero dependencies, already linked by the kernel.
+wholefile_core = { path = "../wholefile_core" }
 memmap2 = { version = "0.9", optional = true }
 
 [features]

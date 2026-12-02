@@ -1,0 +1,10 @@
+READSIDEFIX (SR10249) core mutations (scratch coremut.sh): each edit applied alone to wholefile_core/src/presence.rs or unafs/src/presence.rs, that crate's lib tests run, the file restored. Every one must be RED.
+m1-novolume-is-doubt: rc=101 panics=5 RED
+m2-seen-on-any-doubt: rc=101 panics=1 RED
+m3-hold-ignores-row: rc=101 panics=1 RED
+m4-no-pass-verdict: rc=101 panics=1 RED
+m5-foreign-held: rc=101 panics=3 RED
+m6-nodevice-never-reasked: rc=101 panics=2 RED
+m7-policy-skips-readers: rc=101 panics=1 RED
+m8-outofbounds-is-failed: rc=101 panics=1 RED
+m9-incompat-failed: rc=101 panics=1 RED

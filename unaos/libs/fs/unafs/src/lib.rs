@@ -53,6 +53,7 @@ pub mod maptree;
 pub mod query;
 pub mod readahead;
 pub mod refmap;
+pub mod presence; // READSIDEFIX (SR10249): this crate's errors in the ONE absence test's words
 pub mod root;
 pub mod storage;
 pub mod superblock;

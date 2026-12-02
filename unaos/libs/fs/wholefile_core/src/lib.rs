@@ -22,6 +22,9 @@
 //!   and the source's own error; an allocation that fails is [`Refusal::NoMemory`];
 //! * a busy answer is retried in ONE place, [`retry_busy`], against ONE wall-clock budget and a try cap, with the clock and
 //!   the pause injected (a clock that cannot be read, or a refused pause, ends the retry at once).
+//!
+//! READSIDEFIX (LEDGER SR10249): [`presence`] holds the ONE absence test every store reader decides by (absence is
+//! never a hold; only a real read error, busy or a key on something that exists is doubt), and the two decisions on it.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -30,6 +33,7 @@ extern crate alloc;
 
 mod deferred;
 pub use deferred::{Deferred, Outcome, Phase}; // BUSYACCOUNTS (SR10241): the busy retry for a caller that may not sleep
+pub mod presence; // READSIDEFIX (SR10249): the ONE absence test, the native ACL store's hold, and the accounts seat's settle
 
 use alloc::vec::Vec;
 
