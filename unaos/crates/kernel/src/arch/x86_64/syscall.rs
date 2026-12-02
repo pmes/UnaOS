@@ -15748,19 +15748,19 @@ pub fn u4x_launcher(demo_cpu: usize) {
         serial_println!(":: U4x: no free address-space slot — process-model demo skipped ::");
         U4X_LAUNCH_DONE.store(true, Ordering::Release); // release the U5x gate even on the skip path
         return;
-    };
+    }; let u4x_cpu = fixture_cpu("u4x", demo_cpu); // STOR1MV (SR10247): parent and orphan share one core as before, now from one pool snapshot apart from the launcher. ⚠ SAME-LINE fold.
     crate::arch::sched::spawn_user_in_space(
         "u4x-parent",
         demo.parent,
         demo.sp,
-        demo_cpu,
+        u4x_cpu,
         demo.parent_cr3,
     );
     crate::arch::sched::spawn_user_in_space(
         "u4x-orphan",
         demo.orphan,
         demo.sp,
-        demo_cpu,
+        u4x_cpu,
         demo.orphan_cr3,
     );
 
@@ -15908,7 +15908,7 @@ pub fn u5x_launcher(demo_cpu: usize) {
         U5X_LAUNCH_DONE.store(true, Ordering::Release); // release the U6x gate even on the skip path
         return;
     };
-    crate::arch::sched::spawn_user_in_space("u5x-cap", u5.cap, u5.sp, demo_cpu, u5.cr3);
+    crate::arch::sched::spawn_user_in_space("u5x-cap", u5.cap, u5.sp, fixture_cpu("u5x-cap", demo_cpu), u5.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // 4a. Wait (bounded, yielding) for the fixture to reach its exit, then snapshot the witness.
     let vdeadline = crate::arch::ticks() + 5000;
@@ -16077,7 +16077,7 @@ pub fn u6x_launcher(demo_cpu: usize) {
     U6X_KINDS_OK.store(u6x_kernel_check(u6.slot), Ordering::Release);
     clear_handle_row(u6.slot); // wipe the scratch handles the check planted...
     install_console_cap(u6.slot); // ...then endow the LIVE console cap the fixture prints through.
-    crate::arch::sched::spawn_user_in_space("u6x-spawn", u6.spawn, u6.sp, demo_cpu, u6.cr3);
+    crate::arch::sched::spawn_user_in_space("u6x-spawn", u6.spawn, u6.sp, fixture_cpu("u6x-spawn", demo_cpu), u6.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // 4. Folded verdict: wait (bounded, yielding) for the fixture's exit, then judge. Two children (two
     //    spawns) + the parent complete well under this budget under QEMU.
@@ -16289,7 +16289,7 @@ pub fn u6bx_launcher(demo_cpu: usize) {
             core::ptr::copy_nonoverlapping(src.as_ptr(), dst, plant);
         }
     }
-    crate::arch::sched::spawn_user_in_space("u6bx-file", u6b.file, u6b.sp, demo_cpu, u6b.cr3);
+    crate::arch::sched::spawn_user_in_space("u6bx-file", u6b.file, u6b.sp, fixture_cpu("u6bx-file", demo_cpu), u6b.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // 4a. Wait (bounded, yielding) for the fixture to reach its exit, then snapshot the witness.
     let vdeadline = crate::arch::ticks() + 5000;
@@ -16452,7 +16452,7 @@ pub fn u7x_launcher(demo_cpu: usize) {
     u8x_launcher(demo_cpu);
 }
 
-fn u7x_run(demo_cpu: usize) {
+fn u7x_run(_demo_cpu: usize) {
     // 1. Gate on the U6bx launcher (its verdict printed + its slot freed), bounded + yielding.
     let wdeadline = crate::arch::ticks() + 10_000;
     while !U6BX_LAUNCH_DONE.load(Ordering::Acquire) && crate::arch::ticks() < wdeadline {
@@ -16473,14 +16473,14 @@ fn u7x_run(demo_cpu: usize) {
     // WITCORE: the THIRD non-render core. `worker_cpu` indexes strictly — `None` when the pool is
     // short — because these three cores must be genuinely distinct; a fallback to a shared core
     // would deadlock the GO/SIG sequencing, which is worse than the clean skip below.
-    let Some(parent_cpu) = crate::arch::smp::worker_cpu(2) else {
+    let (Some(child_cpu), Some(parent_cpu)) = fixture_pair("u7x") else { // STOR1MV (SR10247): child and parent from ONE pool snapshot, neither the launcher's (was demo_cpu + worker_cpu(2)). ⚠ SAME-LINE fold.
         // WITCORE: print the MEASURED quantity, not a description of it. "fewer than 3 APs" was true
         // before SCHED-X86 reserved an AP for the renderer; "fewer than 3 cores free of the render
         // core (aps=4)" is worse — self-contradicting to anyone who subtracts, because in the
         // `Exclusive` tier (which every >=3-AP box lands in) the pool excludes the SERVICE core too.
         // The guard is `worker_cpu(2).is_none()`, i.e. `pool < 3`, so print `pool`.
         serial_println!(
-            ":: U7x: placement pool too small (aps={} pool={}, need 3) — transfer demo skipped ::",
+            ":: U7x: placement pool too small (aps={} pool={}, need 2 pool cores apart from the launcher's) — transfer demo skipped ::",
             crate::arch::smp::online_aps().len(),
             crate::arch::smp::worker_pool_len()
         );
@@ -16500,7 +16500,7 @@ fn u7x_run(demo_cpu: usize) {
         return;
     };
     let child_pid =
-        crate::arch::sched::spawn_user_in_space("u7x-child", child.entry, child.sp, demo_cpu, child.cr3);
+        crate::arch::sched::spawn_user_in_space("u7x-child", child.entry, child.sp, child_cpu, child.cr3);
     // Publish the pid->slot map (slot first — the sys_spawn discipline — then the pid, the live key).
     PROCS[pi].slot.store(child.slot + 1, Ordering::Release);
     PROCS[pi].pid.store(child_pid, Ordering::Release);
@@ -17416,7 +17416,7 @@ fn winx_launcher(demo_cpu: usize) {
     serial_println!(
         ":: WINX-1: ring-3 windows — SYS_WIN_CREATE(29)/SYS_WIN_PRESENT(30) + SYS_GETINFO(7)/SYS_SLEEP_MS(5)/SYS_YIELD(4), a ring-3 program paints a compositor window ::"
     );
-    crate::arch::sched::spawn_user_in_space("winx-app", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("winx-app", fix.entry, fix.sp, fixture_cpu("winx-app", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     let vdeadline = crate::arch::ticks() + 10_000;
     while WINX_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
@@ -19086,7 +19086,7 @@ fn dmg_refuse_witness(demo_cpu: usize) {
         );
         return;
     };
-    let owner_cpu = crate::arch::smp::worker_cpu(1).unwrap_or(demo_cpu);
+    let (owner_cpu, probe_cpu) = { let v = fixture_cpus("dmg", 2); (v.first().copied().unwrap_or(crate::arch::smp::worker_cpu(1).unwrap_or(demo_cpu)), v.get(1).copied().unwrap_or(demo_cpu)) }; // STOR1MV (SR10247): one pool snapshot apart from the launcher; sharing stays safe (neither half spins). ⚠ SAME-LINE fold.
     crate::arch::sched::spawn_user_in_space("dmg-owner", owner.entry, owner.sp, owner_cpu, owner.cr3);
 
     let odeadline = crate::arch::ticks() + 5000;
@@ -19130,7 +19130,7 @@ fn dmg_refuse_witness(demo_cpu: usize) {
         // visible only after they are. x86-TSO keeps these stores in program order.
         core::ptr::write_volatile(p, DMG_MAGIC);
     }
-    crate::arch::sched::spawn_user_in_space("dmg-probe", probe.entry, probe.sp, demo_cpu, probe.cr3);
+    crate::arch::sched::spawn_user_in_space("dmg-probe", probe.entry, probe.sp, probe_cpu, probe.cr3);
 
     // 3b. Wait for SWEPT — the prober's "19 probes fired, both my windows are still live, I am
     //     parked". This handshake is what makes step 4 a measurement rather than a race: the prober's
@@ -19791,7 +19791,7 @@ fn sock2_launcher(demo_cpu: usize) {
     serial_println!(
         ":: SOCK-2: ring-3 udp sockets — sys_socket(40)/bind(41)/sendto(42)/recvfrom(43), a datagram round-trip over the persistent smoltcp stack ::"
     );
-    crate::arch::sched::spawn_user_in_space("sock2-udp", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("sock2-udp", fix.entry, fix.sp, fixture_cpu("sock2-udp", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded, yielding) for the fixture's witness exit, then snapshot the witness + kill count.
     let vdeadline = crate::arch::ticks() + 10_000;
@@ -19996,7 +19996,7 @@ fn sock3_launcher(demo_cpu: usize) {
     serial_println!(
         ":: SOCK-3: ring-3 tcp sockets — sys_socket(SOCK_STREAM)/connect(44)/send(45)/recv(46), a byte-stream round-trip over the persistent smoltcp stack ::"
     );
-    crate::arch::sched::spawn_user_in_space("sock3-tcp", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("sock3-tcp", fix.entry, fix.sp, fixture_cpu("sock3-tcp", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded, yielding) for the fixture's witness exit, then snapshot the witness + kill count.
     let vdeadline = crate::arch::ticks() + 10_000;
@@ -20517,7 +20517,7 @@ fn sock4_kernel_check(step: &mut &'static str) -> bool {
 ///      then run `sock4_kernel_check` (the M1 gen-rebind proof). PASS iff both witnesses full AND used AND
 ///      the snapshot held AND cleared AND the kernel check held AND no kill.
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
-fn sock4_launcher(demo_cpu: usize) {
+fn sock4_launcher(_demo_cpu: usize) {
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.swap(true, Ordering::Relaxed) {
         return;
@@ -20532,10 +20532,10 @@ fn sock4_launcher(demo_cpu: usize) {
     // The grantor's dedicated core: a third AP, distinct from the grantee's (`demo_cpu`) and this launcher's
     // (cooperative ring 3 hogs its core while polling, so sharing either would deadlock the sequencing).
     // WITCORE: the THIRD non-render core (see `u7x_run`) — strict, so a short pool skips cleanly.
-    let Some(grantor_cpu) = crate::arch::smp::worker_cpu(2) else {
+    let (Some(grantee_cpu), Some(grantor_cpu)) = fixture_pair("sock4") else { // STOR1MV (SR10247): grantee and grantor from ONE pool snapshot, neither the launcher's (was demo_cpu + worker_cpu(2)). ⚠ SAME-LINE fold.
         // WITCORE: the measured quantity — the pool excludes render AND service (see `u7x_run`).
         serial_println!(
-            ":: SOCK-4: placement pool too small (aps={} pool={}, need 3) — transferable-socket demo skipped ::",
+            ":: SOCK-4: placement pool too small (aps={} pool={}, need 2 pool cores apart from the launcher's) — transferable-socket demo skipped ::",
             crate::arch::smp::online_aps().len(),
             crate::arch::smp::worker_pool_len()
         );
@@ -20557,7 +20557,7 @@ fn sock4_launcher(demo_cpu: usize) {
         "sock4-grantee",
         grantee.entry,
         grantee.sp,
-        demo_cpu,
+        grantee_cpu,
         grantee.cr3,
     );
     PROCS[pi].slot.store(grantee.slot + 1, Ordering::Release); // slot first (the sys_spawn discipline)
@@ -21348,7 +21348,7 @@ fn zeolite_launcher(demo_cpu: usize) {
     serial_println!(
         ":: zeolite: DNS sinkhole (the Pi-hole concept, UnaOS way) — ring-3 resolver binds :53, blocks from a list, forwards the rest ::"
     );
-    crate::arch::sched::spawn_user_in_space("zeolite-resolver", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("zeolite-resolver", fix.entry, fix.sp, fixture_cpu("zeolite-resolver", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     let vdeadline = crate::arch::ticks() + 40_000;
     while ZEOLITE_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
@@ -21443,7 +21443,7 @@ fn u8x_launcher(demo_cpu: usize) {
     serial_println!(
         ":: U8x: revocation trees — derivation ledger + generation-tagged inboxes (revoke chases the subtree) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u8x-tree", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u8x-tree", fix.entry, fix.sp, fixture_cpu("u8x-tree", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded, yielding) for the fixture's witness exit, then snapshot the witness.
     let vdeadline = crate::arch::ticks() + 5000;
@@ -21806,7 +21806,7 @@ fn u9x_launcher(demo_cpu: usize) {
     serial_println!(
         ":: U9x: real File writes — SYS_SEEK + File+CAP_WRITE, staged in-place then flushed to FAT (out of the IF-masked handler) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u9x-write", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u9x-write", fix.entry, fix.sp, fixture_cpu("u9x-write", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded, yielding) for the fixture's witness exit, then snapshot the witness.
     let vdeadline = crate::arch::ticks() + 5000;
@@ -21984,7 +21984,7 @@ fn u10x_run(demo_cpu: usize) {
     serial_println!(
         ":: U10: file growth — File+CAP_WRITE past EOF, staged in-place then GROWN on FAT via fat::write_grow (alloc + zero + chain, dir size last, out of the IF-masked handler) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u10x-grow", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u10x-grow", fix.entry, fix.sp, fixture_cpu("u10x-grow", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     let vdeadline = crate::arch::ticks() + 5000;
     while U10X_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
@@ -22195,7 +22195,7 @@ fn u10cx_run(demo_cpu: usize) {
     serial_println!(
         ":: U10c: file create — O_CREAT|RW of an absent name, written then CREATED on FAT via fat::create_in_root + write_grow (deferred to IF=1) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u10cx-create", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u10cx-create", fix.entry, fix.sp, fixture_cpu("u10cx-create", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     let vdeadline = crate::arch::ticks() + 5000;
     while U10CX_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
@@ -22362,7 +22362,7 @@ fn u10dx_run(demo_cpu: usize) {
     serial_println!(
         ":: U10d: file delete — SYS_UNLINK a created file (name gone + all descriptors invalidated), DELETED on FAT via fat::delete_located (0xE5 + free chain, all copies; deferred to IF=1) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u10dx-delete", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u10dx-delete", fix.entry, fix.sp, fixture_cpu("u10dx-delete", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     let vdeadline = crate::arch::ticks() + 5000;
     while U10DX_DONE.load(Ordering::Acquire) < 1 && crate::arch::ticks() < vdeadline {
@@ -22529,7 +22529,7 @@ fn u11x_launcher(demo_cpu: usize) {
     serial_println!(
         ":: U11x: open-file lifecycle — SYS_CLOSE + generation-tagged file-ids (stale sibling to a reused slot -> -EACCES, no rebind) ::"
     );
-    crate::arch::sched::spawn_user_in_space("u11x-close", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u11x-close", fix.entry, fix.sp, fixture_cpu("u11x-close", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded, yielding) for the fixture's witness exit, then snapshot the witness + kill count.
     let vdeadline = crate::arch::ticks() + 5000;
@@ -22683,7 +22683,7 @@ fn u11m2_phase(srow: usize, demo_cpu: usize, via_teardown: bool, want_done: u32)
     };
     debug_assert!(fix.slot != srow, "u11m2: fixture landed on the held scratch row");
     U11M2_WITNESS.store(0, Ordering::Release);
-    crate::arch::sched::spawn_user_in_space("u11m2-unlink", fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::sched::spawn_user_in_space("u11m2-unlink", fix.entry, fix.sp, fixture_cpu("u11m2-unlink", demo_cpu), fix.cr3); // STOR1MV (SR10247): placed from one pool snapshot apart from the launcher (was demo_cpu, captured before a pump re-home; after it c2 is the SERVICE core). ⚠ SAME-LINE fold.
 
     // Wait (bounded) for the fixture's witness exit, then for its teardown. NOTE: no `wstage_all_free()` in the
     // predicate — the launcher's own `srow` wstage is legitimately live across this whole phase.
@@ -26859,7 +26859,7 @@ fn stor1_name_launcher(demo_cpu: usize) {
     // that task would starve it. Knob-off keeps the byte-identical non-preemptible spawn. The core is
     // a non-render worker when the pool has one (M3's placement rule) and `demo_cpu` otherwise —
     // this fixture never spins on a GO word, so sharing the launcher's core is survivable for it.
-    let cpu = crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu);
+    let cpu = fixture_cpu("stor1-name", crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu)); // STOR1MV (SR10247): apart from the launcher, one pool snapshot. ⚠ SAME-LINE fold.
     if s4_sync_storage() {
         crate::arch::sched::spawn_user_preemptible(
             "stor1-name", f.entry, f.sp, cpu, f.cr3,
@@ -28530,7 +28530,7 @@ fn stor1_wr_launcher(demo_cpu: usize) {
     serial_println!(
         ":: BUSX86-WR: the BANDY-2 write side on x86 — write/rm/mv FULFILLED through the created-name entries, the same ACL and the same functions the direct syscalls call (they answered -ENOSYS through BUSX86 M3) ::"
     );
-    let cpu = crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu);
+    let cpu = fixture_cpu("stor1-wr", crate::arch::smp::worker_cpu(0).unwrap_or(demo_cpu)); // STOR1MV (SR10247): apart from the launcher, one pool snapshot. ⚠ SAME-LINE fold.
     if s4_sync_storage() {
         crate::arch::sched::spawn_user_preemptible(
             "stor1-wr", f.entry, f.sp, cpu, f.cr3,
