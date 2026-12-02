@@ -26195,7 +26195,7 @@ fn busx86_midden_launcher(_demo_cpu: usize) {
         return; // keep the no-storage control path free of demo lines (the standing gate)
     }
     // WITCORE: both from the non-render pool (see `u7x_run`) — strict, so a short pool skips cleanly.
-    let (Some(cpu_m), Some(cpu_o)) = (crate::arch::smp::worker_cpu(0), crate::arch::smp::worker_cpu(2)) else {
+    let (Some(cpu_m), Some(cpu_o)) = busx86_fixture_cpus() else { // STOR1MV (SR10247): two pool cores, neither the launcher's own — see the file tail. ⚠ SAME-LINE fold.
         serial_println!(
             ":: BUSX86-EQ: placement pool too small (aps={} pool={}, need 3) — ring-3 midden skipped ::",
             crate::arch::smp::online_aps().len(),
@@ -32611,27 +32611,48 @@ pub fn slot_gen(row: usize) -> u64 {
     if row < SLOT_GEN.len() { SLOT_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
 }
 
-/// STOR1MV (SR10247, tail-appended so no `panic::Location` above it moves) — the core a STOR1-MV /
-/// STOR2-MV fixture runs on: the first worker-pool core that is NOT the calling launcher's own, else
-/// `worker_cpu(0)`, else `demo_cpu`.
+/// STOR1MV (SR10247, tail-appended so no `panic::Location` above it moves) — the `nth` core of the
+/// worker pool that is NOT the calling task's own core (`None` when the pool is shorter).
 ///
-/// Why: knob-off the fixture is COOPERATIVE ring 3 (IF clear, `spawn_user_in_space`), and the x86
-/// choreography needs it on a core apart from its launcher. The launcher (the u7x chain) is pinned to
-/// the core it was spawned on from the pool of THAT moment; the pump-wedge watchdog later re-homes the
-/// pump and republishes the pool, after which `worker_cpu(0)` can BE the launcher's core. Measured on
-/// the installdemo lane: pool `[c3,c4,c5]` with the launcher on c3, the fixture put on c3, its GO never
-/// written, the run stuck for minutes (`c3=100%*(stor1-mv)`, switch count frozen) and then
-/// `STOR1-MV: rename FAIL [w=0x3f/0x7f] ... entries_gone=false`. The fixture's GO poll now sleeps
-/// (SYS_SLEEP_MS) as well, so a pool of one — where co-location is the only choice — still completes.
-/// One wire line names the placement.
-fn stor_mv_fixture_cpu(name: &str, demo_cpu: usize) -> usize {
+/// Why: knob-off the ladder's ring-3 fixtures are COOPERATIVE (IF clear, `spawn_user_in_space`), and
+/// the x86 choreography needs each on its own core with "the launcher on a third" (`u7x_run`'s header,
+/// the busx86 launcher's doc). The launcher (the u7x chain) is pinned to the core it was spawned on, from
+/// the pool of THAT moment — `worker_cpu(1)`, which is why the busx86 pair took `worker_cpu(0)` and
+/// `worker_cpu(2)`. The pump-wedge watchdog later re-homes the pump and republishes the pool, after which
+/// `worker_cpu(0)` can BE the launcher's core. Measured on the installdemo lane (pool `[c3,c4,c5]`, the
+/// launcher on c3): `[s1mvw] spawn fixture_cpu=3 launcher_cpu=3`, the launcher's 5000-tick wait took
+/// 205032 ticks, the run sat for minutes at `c3=100%*(stor1-mv)` with its switch count frozen and then
+/// printed `STOR1-MV: rename FAIL [w=0x3f/0x7f] ... entries_gone=false`; with STOR fixed, the busx86
+/// pair hung the same way on c3. So the placement asks for the launcher's core to be EXCLUDED rather
+/// than assuming where it is.
+fn worker_cpu_apart(nth: usize) -> Option<usize> {
     let me = crate::arch::percpu::this_cpu().cpu_index as usize;
-    let pool = crate::arch::smp::worker_pool_len();
-    let cpu = (0..pool)
+    (0..crate::arch::smp::worker_pool_len())
         .filter_map(crate::arch::smp::worker_cpu)
-        .find(|&c| c != me)
-        .or_else(|| crate::arch::smp::worker_cpu(0))
-        .unwrap_or(demo_cpu);
-    serial_println!("[stormv] {} fixture=c{} launcher=c{} pool={}", name, cpu, me, pool);
+        .filter(|&c| c != me)
+        .nth(nth)
+}
+
+/// STOR1MV: the core a STOR1-MV / STOR2-MV fixture runs on — `worker_cpu_apart(0)`, else
+/// `worker_cpu(0)`, else `demo_cpu`. The fallback (a pool with no core but the launcher's) is safe
+/// because the fixture's GO poll SLEEPS (SYS_SLEEP_MS) and so gives a co-located launcher the core
+/// (go-red g1: forced co-location, both witnesses PASS). One wire line names the placement.
+fn stor_mv_fixture_cpu(name: &str, demo_cpu: usize) -> usize {
+    let cpu = worker_cpu_apart(0).or_else(|| crate::arch::smp::worker_cpu(0)).unwrap_or(demo_cpu);
+    serial_println!(
+        "[stormv] {} fixture=c{} launcher=c{} pool={}",
+        name, cpu, crate::arch::percpu::this_cpu().cpu_index, crate::arch::smp::worker_pool_len()
+    );
     cpu
+}
+
+/// STOR1MV: the busx86 pair's two cores, `(midden, other)` — both apart from the launcher, STRICT (no
+/// fallback: those fixtures poll with `pause`, so a short pool keeps its clean skip). One wire line.
+fn busx86_fixture_cpus() -> (Option<usize>, Option<usize>) {
+    let (m, o) = (worker_cpu_apart(0), worker_cpu_apart(1));
+    serial_println!(
+        "[stormv] busx86 midden={:?} other={:?} launcher=c{} pool={}",
+        m, o, crate::arch::percpu::this_cpu().cpu_index, crate::arch::smp::worker_pool_len()
+    );
+    (m, o)
 }
