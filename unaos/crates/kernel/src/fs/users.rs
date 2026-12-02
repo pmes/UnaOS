@@ -4259,6 +4259,7 @@ fn acct_on_unread(at: &'static str, why: &'static str, busy: bool) {
     match ph {
         wholefile_core::Phase::Waiting => {
             let _ = ACCT_STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+            acct_seen_sample(); // READSIDE (SR10244): the witness watches the waiting passes too (the 30 s no-store wall can fall in them)
         }
         wholefile_core::Phase::Unreadable => {
             if ACCT_STATE.swap(2, Ordering::AcqRel) != 2 {
@@ -4273,14 +4274,21 @@ fn acct_on_unread(at: &'static str, why: &'static str, busy: bool) {
                 }
             }
             ACCT_UNREAD_PASSES.fetch_add(1, Ordering::Relaxed);
-            if crate::boot::desktop() || desktop_allowed() {
-                ACCT_SEEN_DESKTOP.store(true, Ordering::Release);
-            }
-            if FU_PROMPTS.load(Ordering::Relaxed) != 0 {
-                ACCT_SEEN_FORM.store(true, Ordering::Release);
-            }
+            acct_seen_sample();
         }
         wholefile_core::Phase::Known => {}
+    }
+}
+
+/// The ACCTBUSY witness's two "never while the store cannot be read" terms, sampled on every pass that met it (waiting
+/// or unreadable): a desktop (or one allowed), a first-user form prompt.
+fn acct_seen_sample() {
+    use core::sync::atomic::Ordering;
+    if crate::boot::desktop() || desktop_allowed() {
+        ACCT_SEEN_DESKTOP.store(true, Ordering::Release);
+    }
+    if FU_PROMPTS.load(Ordering::Relaxed) != 0 {
+        ACCT_SEEN_FORM.store(true, Ordering::Release);
     }
 }
 
@@ -4340,7 +4348,7 @@ fn acct_verdict(ms: u64) {
     let desk = ACCT_SEEN_DESKTOP.load(Ordering::Acquire);
     let form = ACCT_SEEN_FORM.load(Ordering::Acquire);
     let passes = ACCT_UNREAD_PASSES.load(Ordering::Relaxed);
-    let walls = crate::arch::ms() >= STAGE_WAIT_MS && ACCT_UNREAD_T0.load(Ordering::Acquire) < STAGE_WAIT_MS; // the old no-store fallback's wall (30 s of boot) lay inside the unreadable stretch, and no desktop came
+    let walls = crate::arch::ms() >= STAGE_WAIT_MS && ACCT_INJECT_T0.load(Ordering::Acquire) < STAGE_WAIT_MS; // the old no-store fallback's wall (30 s of boot) lay inside the injected busy stretch (from its first busy answer to this recovery), and no desktop came. READSIDE (SR10244): measured from the first busy answer, not from the Unreadable stage: on a boot whose accounts service first asks near 30 s the stage starts after the wall, while the wall still falls in the busy stretch
     let pass = !desk && !form && passes > 0 && walls;
     serial_println!(
         ":: ACCTBUSY: read={} injected_ms={} unreadable_ms={} passes={} stage_while=unreadable desktop_while={} first_user_while={} past_wall={} recovered=1 -> {} ::",
