@@ -22,11 +22,19 @@
 //! * Moved whole from `stria::nle_face` (re-exported there under the same names): [`VERBS`], [`KEYS`], the key overlay
 //!   ([`Keymap`], [`parse_keymap`], [`KeymapError`], [`KEYMAP_UNBIND`]), the help rows ([`help_rows`], [`help_rows_with`])
 //!   and the key-word predicates ([`slipslide_word`], [`toptail_key`], [`swap_sync_key`], [`entry_text`]).
+//! * 4b-i (STRIAFACEPRESS, LEDGER SR1306): the pointer PRESS and CLICK order. [`Input::Press`] / [`Input::Click`] enter
+//!   [`press`] / [`click`], which try the face's regions in the host face's order over the state they need, ONE
+//!   [`State`]; every region test is an existing [`crate::view`] call (the drag model). The host answers what the core
+//!   does not hold yet in [`At`]; what the outside must perform comes back as data ([`Pressed`], [`Clicked`],
+//!   [`Effect::Scrub`]). The drag's move / release / the wheel are 4b-ii's, the preview-surface and bin pointer roads 4b-iii's.
 
 use alloc::vec::Vec;
 use alloc::{format, string::{String, ToString}};
 
+use crate::editor::EditorState;
 use crate::keys;
+use crate::view::{self, Drag, DragKind, Grab, Hit, Layout};
+use crate::{EditError, Kind};
 
 /// The modifiers a key or a press arrived with: `Known` bits ([`keys::CTRL`], [`keys::ALT`], [`keys::SHIFT`],
 /// [`keys::META`]) or `Unknown` (the UnaOS input ring carries no modifier field yet, plan A1: a ring byte says which key,
@@ -35,6 +43,16 @@ use crate::keys;
 pub enum Mods {
     Known(u8),
     Unknown,
+}
+
+impl Mods {
+    /// Whether modifier `bit` was held. `Unknown` answers `false` for every bit, so a press from the UnaOS input ring takes
+    /// every unmodified road and none of the modified ones (Shift's add-to-set and ripple trim, Alt's no-snap, Ctrl / Cmd's
+    /// slip, the Shift-gated envelope / opacity / slider skips): a person on UnaOS loses every modified press road today,
+    /// and that is the ring ABI's limit (no modifier field, ONE-STRIA-PLAN A1), never a modifier to guess here.
+    pub fn held(self, bit: u8) -> bool {
+        matches!(self, Mods::Known(b) if b & bit != 0)
+    }
 }
 
 /// A key as a face received it.
@@ -59,9 +77,13 @@ impl KeyIn<'_> {
 }
 
 /// What a face receives (the INPUT seam). 4a dispatches keys; see the module docs for the roads the later steps add.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input<'a> {
     Key(KeyIn<'a>),
+    /// The pointer button went down at `(x, y)` (the face's pixels) with `mods` ([`press`]).
+    Press { x: f64, y: f64, mods: Mods },
+    /// A click at `(x, y)`: a surface that sends no button events, or a press released where it went down ([`click`]).
+    Click { x: f64, y: f64 },
 }
 
 /// What a face asks the outside to do (the EFFECT seam): plain data, never performed inside the core.
@@ -69,6 +91,9 @@ pub enum Input<'a> {
 pub enum Effect {
     /// The audio output follows the transport (the host face's `sync_audio`; the Player's mixer source on UnaOS).
     Sound,
+    /// The frame at the playhead sounds once (a scrub step; the host's `scrub_burst(from)`): `from` is the playhead before
+    /// the step, `i64::MIN` for a click (the host's `click_burst`).
+    Scrub(i64),
 }
 
 /// The road that answers a key's word ([`route`]).
@@ -117,6 +142,7 @@ pub fn word<S: AsRef<str>>(input: &Input, overlay: &Keymap, table: &[(S, &'stati
             }
         }
         Input::Key(KeyIn::Ring(b)) => keys::ring_row(b).map(|r| r.verb),
+        Input::Press { .. } | Input::Click { .. } => None,
     }
 }
 
@@ -289,6 +315,285 @@ pub fn swap_sync_key(act: &str) -> bool {
     matches!(act, "swap-prev sync" | "swap-next sync")
 }
 
+// ---- STRIAFACEPRESS (LEDGER SR1306): FACECORE 4b-i, the pointer press and click order and the state they need ----
+// Transcribed from stria nle_face.rs `Face::press` / `Face::click` (the host face's order at 79eb80c59, moved whole with
+// their region fns); the region tests are the existing view calls. The ORDER is written as data in exactly one place, the
+// precedence table of `facepress_tests` (`PRESS_ORDER`), which `press`'s body must follow: a reorder goes red there.
+
+/// STRIAGRADESLIDER (SR9986): the armed grade value (`None`: off, the default) and the live slider drag (moved from stria
+/// nle_face.rs).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GradeSlider {
+    pub ch: Option<u8>,
+    pub drag: Option<view::GradeDrag>,
+}
+
+/// The face's pointer state (FACECORE 4b-i): what the press and click order read and write. The editor state
+/// ([`EditorState`]) is passed beside it, never copied into it. The defaults are the face's opening state.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct State {
+    /// The live drag ([`view::Drag`]).
+    pub drag: Option<Drag>,
+    /// The last pointer position the surface reported.
+    pub pointer: Option<(f64, f64)>,
+    /// The surface sends button events (its release then stands for a click).
+    pub buttons: bool,
+    /// STRIATRACKSTHREE (SR9038): the header column on / off.
+    pub headers: bool,
+    /// STRIASNAPTOGGLE (SR892): the drag snap default is off (`snap` flips it; Alt at the press inverts it).
+    pub snap_off: bool,
+    /// STRIAROLLMORE (SR954): a trim-handle drag rolls its cut.
+    pub roll_tool: bool,
+    /// STRIARIPPLETHREE (SR9034): a ripple drag runs on every track.
+    pub ripple_all: bool,
+    /// STRIATRACKORDERDRAG (SR9988): the track whose header the button holds.
+    pub track_grab: Option<usize>,
+    /// STRIAGRADESLIDER (SR9986): the armed grade slider and its live drag.
+    pub grade_slider: GradeSlider,
+    /// STRIABINDRAGCANCELMARKS (SR10039): the live source drag began as a bin carry.
+    pub bin_carried: bool,
+}
+
+/// What the host answers for one pointer input, the facts the core does not hold yet: the face's geometry (the host's
+/// layout: its role, view, header column and rows), the audio peaks a snapping press reads its magnets from, whether the
+/// preview has its own Surface (then no source band on this one), and the latched meter under the pointer (the meters
+/// are 4e's state).
+pub struct At<'a> {
+    pub layout: Layout,
+    pub peaks: &'a dyn view::PeakSource,
+    pub split: bool,
+    pub meter: Option<Option<usize>>,
+}
+
+/// The fall-through press (`Drag::begin_with`): what it began against what was there before it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Began {
+    /// A live drag was dropped uncommitted.
+    pub dropped: bool,
+    pub sel: Option<(usize, usize)>,
+    pub set: Vec<(usize, usize)>,
+    pub ph: i64,
+    /// The press began a ruler scrub (seeked at the press).
+    pub scrub: bool,
+}
+
+impl Began {
+    /// The repaint: a drag dropped, or the selection, the set or the playhead moved. Read AFTER [`Began::effect`] is
+    /// performed (the host face read it after its scrub sound).
+    pub fn repaint(&self, ed: &EditorState) -> bool {
+        self.dropped || ed.selection != self.sel || ed.set != self.set || ed.playhead != self.ph
+    }
+    /// A ruler scrub sounds its frame.
+    pub fn effect(&self) -> Option<Effect> {
+        self.scrub.then_some(Effect::Scrub(self.ph))
+    }
+}
+
+/// What a press did ([`press`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pressed {
+    /// Taken; `true`: repaint.
+    Taken(bool),
+    /// The snap-off badge: the word road answers this word (no drag).
+    Verb(&'static str),
+    /// A transition widget picked and its selection refused (taken, repaint; the host writes the refusal).
+    Refused(EditError),
+    /// The fall-through begin.
+    Began(Began),
+}
+
+/// What a click did ([`click`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Clicked {
+    /// A latched meter: the host clears that latch (the meters are 4e's state).
+    Meter(Option<usize>),
+    /// A track header: the editor's `target` word ran (`target off` / `target V<n>` / `target A<n>`).
+    Target(String, Result<(), EditError>),
+    /// A transition widget picked (`Err`: its selection refused).
+    Picked(Result<(), EditError>),
+    /// The ruler, a clip or an empty track spot: the playhead seeked (and a clip selected / the selection cleared).
+    Seeked,
+    /// Nothing under the click: not taken.
+    Missed,
+}
+
+impl Clicked {
+    /// A seeking click sounds its frame.
+    pub fn effect(&self) -> Option<Effect> {
+        matches!(self, Clicked::Seeked).then_some(Effect::Scrub(i64::MIN))
+    }
+}
+
+/// A press: the face's regions tried in the host face's order (the order is the `PRESS_ORDER` table of this module's
+/// tests, its one written form), each region's own view call deciding whether it takes the press. `None`: not a press.
+pub fn press(input: &Input, st: &mut State, ed: &mut EditorState, at: &At) -> Option<Pressed> {
+    let Input::Press { x, y, mods } = *input else { return None };
+    let l = at.layout;
+    st.buttons = true;
+    st.track_grab = None; // STRIATRACKORDERDRAGESC (SR10005): every press drops a stale header hold before any early return
+    st.pointer = Some((x, y));
+    if st.snap_off && view::snap_badge_hit(&l, x, y) { // STRIAKSNAPSHOW (SR9104): the snap-off badge turns snap on, no scrub
+        st.drag = None;
+        return Some(Pressed::Verb("snap"));
+    }
+    let (shift, alt, slip) = (mods.held(keys::SHIFT), mods.held(keys::ALT), mods.held(keys::CTRL) || mods.held(keys::META));
+    ed.magnets = if view::press_nosnap(alt, st.snap_off) { Vec::new() } else { view::magnets_of(ed, at.peaks) }; // STRIASNAPMAGNETAUDIO (SR9989)
+    if let (Some(ch), false) = (st.grade_slider.ch, shift || slip) { // STRIAGRADESLIDER (SR9986): the armed slider on the selected video clip's body
+        if let Some(d) = view::GradeDrag::begin(ed, l, x, y, ch) {
+            st.drag = None;
+            st.grade_slider.drag = Some(d);
+            return Some(Pressed::Taken(true));
+        }
+    }
+    if let Some(d) = Drag::begin_track_gain(ed, l, x, y, shift, slip) { // STRIATRACKGAINDRAGHOSTORDER (SR10043): the gain badge
+        st.drag = Some(d);
+        return Some(Pressed::Taken(true));
+    }
+    if at.meter.is_some() { // a latched meter takes the press (its click clears the latch)
+        return Some(Pressed::Taken(false));
+    }
+    if !at.split && ed.source.is_some() && x >= 0.0 && y >= 0.0 && x < l.w as f64 && y < l.ruler_y as f64 && begin_source(st, ed, l, x, y, mods) { // STRIASOURCEDRAG (SR9081)
+        return Some(Pressed::Taken(true));
+    }
+    if let Some(d) = Drag::begin_transition_edge(ed, l, x, y, view::press_nosnap(alt, st.snap_off)).or_else(|| Drag::begin_xfade_edge(ed, l, x, y, alt)) { // STRIAXFADETHREE (SR9023): else a crossfade bracket's edge
+        st.drag = Some(d);
+        return Some(Pressed::Taken(true));
+    }
+    if let Some(r) = pick_transition(st, ed, l, x, y) {
+        return Some(r.map_or_else(Pressed::Refused, |()| Pressed::Taken(true)));
+    }
+    if !(shift || slip) { // STRIAGAINENVDEL (SR9110) / STRIAOPACITYDRAGDEL (SR9138): Alt turns the point snap off
+        if let Some(mut d) = Drag::begin_gain_env(ed, l, x, y) {
+            d.snap = !alt;
+            st.drag = Some(d);
+            return Some(Pressed::Taken(true));
+        }
+        if let Some(mut d) = Drag::begin_opacity_key(ed, l, x, y) {
+            d.snap = !alt;
+            st.drag = Some(d);
+            return Some(Pressed::Taken(true));
+        }
+    }
+    if st.headers { // STRIATRACKORDERDRAG (SR9988): a header press holds it, no marquee
+        if let Some(row) = l.header_at(x, y) {
+            st.track_grab = Some(row);
+            return Some(Pressed::Taken(st.drag.take().is_some()));
+        }
+    }
+    match Drag::begin_grab(ed, l, x, y, shift, alt, slip) { // STRIAKGAINENV (SR9111): THE ordered list both faces call
+        Some(Grab::Drag(d)) => {
+            st.drag = Some(d);
+            return Some(Pressed::Taken(true));
+        }
+        Some(Grab::Pick(r)) => {
+            st.drag = None;
+            return Some(r.map_or_else(Pressed::Refused, |()| Pressed::Taken(true)));
+        }
+        None => {}
+    }
+    let dropped = st.drag.take().is_some();
+    let (sel, set, ph) = (ed.selection, ed.set.clone(), ed.playhead);
+    let (roll, all) = (st.roll_tool, st.ripple_all);
+    st.drag = Drag::begin_with(ed, l, x, y, shift, view::press_nosnap(alt, st.snap_off), slip).map(|d| d.rolled(ed, roll)).map(|d| d.synced(all)); // STRIAROLLMORE (SR954) / STRIARIPPLETHREE (SR9034)
+    let scrub = match st.drag.filter(|d| d.kind == DragKind::Scrub) {
+        Some(mut d) => { // STRIARULERPRESSSNAP (SR10028): the press seeks the Scrub drag's snapped tick, as the first move would
+            d.update(ed, x, y);
+            st.drag = Some(d);
+            ed.seek(d.scrub_tick().unwrap_or(d.origin_tick));
+            true
+        }
+        None => false,
+    };
+    Some(Pressed::Began(Began { dropped, sel, set, ph, scrub }))
+}
+
+/// A click: a latched meter, a track header (the `target` word), a transition widget, then the ruler / a clip / an empty
+/// track spot (the host face's order). `None`: not a click.
+pub fn click(input: &Input, st: &mut State, ed: &mut EditorState, at: &At) -> Option<Clicked> {
+    let Input::Click { x, y } = *input else { return None };
+    let l = at.layout;
+    if let Some(k) = at.meter {
+        return Some(Clicked::Meter(k));
+    }
+    if let Some(w) = header_word(st, ed, l, x, y) { // STRIATRACKSTHREE (SR9038): a header names the target
+        if let Some(r) = ed.verb(&w) {
+            return Some(Clicked::Target(w, r));
+        }
+    }
+    if let Some(r) = pick_transition(st, ed, l, x, y) {
+        return Some(Clicked::Picked(r));
+    }
+    match l.hit(&ed.timeline, x, y) {
+        Hit::Ruler(t) => {
+            let t = ruler_click_tick(st, ed, l, x, y, t);
+            ed.seek(t);
+        }
+        Hit::Clip(row, idx, t) => {
+            ed.seek(t);
+            let _ = ed.select(row, idx);
+        }
+        Hit::Track(_, t) => {
+            ed.seek(t);
+            ed.deselect();
+        }
+        Hit::None => return Some(Clicked::Missed),
+    }
+    Some(Clicked::Seeked)
+}
+
+/// The source drag at `(x, y)` (a live drag dropped uncommitted): `true` begun; `false` with nothing loaded or off the
+/// source. Every source drag starts as no bin carry (STRIABINDRAGCANCELMARKS SR10039). Shift inserts, Alt turns snap off.
+pub fn begin_source(st: &mut State, ed: &EditorState, l: Layout, x: f64, y: f64, mods: Mods) -> bool {
+    st.bin_carried = false;
+    match Drag::begin_source(ed, l, x, y, mods.held(keys::SHIFT), mods.held(keys::ALT)) {
+        Some(d) => {
+            st.drag = Some(d);
+            true
+        }
+        None => false,
+    }
+}
+
+/// A press or click on a transition's widget selects it (any live drag dropped): `Some(the selection's result)`; anywhere
+/// else the transition selection goes (`None`).
+fn pick_transition(st: &mut State, ed: &mut EditorState, l: Layout, x: f64, y: f64) -> Option<Result<(), EditError>> {
+    match l.transition_at(&ed.timeline, x, y) {
+        Some((t, i)) => {
+            st.drag = None;
+            Some(ed.select_transition(t, i))
+        }
+        None => {
+            ed.transition = None;
+            None
+        }
+    }
+}
+
+/// STRIATRACKSTHREE (SR9038): the target word a click on a header names: `target off` on the target row, else `target V<n>`
+/// / `target A<n>`; `None` with the column off or off it.
+fn header_word(st: &State, ed: &EditorState, l: Layout, x: f64, y: f64) -> Option<String> {
+    if !st.headers {
+        return None;
+    }
+    let row = l.header_at(x, y)?;
+    let tl = &ed.timeline;
+    Some(match ed.target == Some(row) {
+        true => String::from("target off"),
+        false => format!("target {}{}", if tl.tracks.get(row)?.kind == Kind::Video { 'V' } else { 'A' }, tl.track_number(row)?),
+    })
+}
+
+/// STRIARULERCLICKSNAP (SR9965): a bare ruler click's tick snaps as the ruler scrub does; a button surface's ruler press
+/// was a Scrub drag whose release snapped already, so a click reaching here there stays raw.
+fn ruler_click_tick(st: &State, ed: &EditorState, l: Layout, x: f64, y: f64, t: i64) -> i64 {
+    if st.buttons {
+        return t;
+    }
+    let Some(mut d) = Drag::hit_with(ed, l, x, y, false, view::press_nosnap(false, st.snap_off), false) else { return t };
+    d.update(ed, x, y);
+    d.scrub_tick().unwrap_or(t)
+}
+
 // ---- STRIAFACECORE (LEDGER SR1304): the key road's tests, driven over `keys::ROWS` (named tail block) ----
 // Generic over the table: no test names a key by its word, so a ruling that rebinds a row (STRIAKEYRULINGS) moves no test.
 #[cfg(test)]
@@ -427,5 +732,394 @@ mod facecore_tests {
         assert_eq!(word(&ring, &Keymap::default(), KEYS), Some(r.verb));
         assert!(matches!(ring, Input::Key(k) if k.mods() == Mods::Unknown));
         assert!(word(&host(r.host[0]), &Keymap::default(), KEYS).is_some());
+    }
+}
+
+// ---- STRIAFACEPRESS (LEDGER SR1306): the press and click order's tests (named tail block) ----
+// `PRESS_ORDER` is the ONE written form of the press order (the host face's `Face::press` at 79eb80c59, nle_face.rs:422-441):
+// the reference walker below tries the regions in that order and `press` must answer as it does at every swept pixel.
+#[cfg(test)]
+mod facepress_tests {
+    use super::*;
+    use crate::view::{Role, ROW_DEFAULT, ROW_LADDER};
+    use crate::{Clip, SourceId, Timeline, TransitionKind};
+    use alloc::vec;
+
+    /// The face's pressable regions.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Region { SnapBadge, GradeSlider, TrackGain, Meter, Source, Edge, Pick, Envelope, Opacity, Header, Grab, Begin }
+
+    /// THE press order (precedence, first wins), derived from the host face's `Face::press`.
+    const PRESS_ORDER: [Region; 12] = [Region::SnapBadge, Region::GradeSlider, Region::TrackGain, Region::Meter, Region::Source, Region::Edge, Region::Pick, Region::Envelope, Region::Opacity, Region::Header, Region::Grab, Region::Begin];
+
+    struct NoPeaks;
+    impl view::PeakSource for NoPeaks {
+        fn peaks(&self, _src: SourceId) -> Option<&view::Peaks> {
+            None
+        }
+        fn gain_q16(&self, _cdb: i32) -> i64 {
+            1 << 16
+        }
+    }
+
+    /// NLE1's fixture (stria nle_face.rs `synth_fixture`'s timeline): 25 fps, V1 + A1, A[13,23)@0, B[0,10)@10, A[23,33)@25.
+    fn fixture() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        tl
+    }
+
+    /// The host face's geometry at 320x160 (`Face::layout`: one Surface, no wheel view, the default rows, row0 0).
+    fn layout(ed: &EditorState, st: &State) -> Layout {
+        Layout::of_role(Role::Whole, 320, 160, ed).anchor(None, ed.playhead).with_headers(st.headers, ed).with_rows(Role::Whole, ROW_LADDER[ROW_DEFAULT]).with_row0(0)
+    }
+
+    /// One scene: the editor state, the face state and a latched meter rect (`x0, y0, x1, y1`), if any.
+    struct Scene {
+        ed: EditorState,
+        st: State,
+        meter: Option<(f64, f64, f64, f64)>,
+        split: bool,
+    }
+
+    fn scenes() -> Vec<Scene> {
+        let mut out = vec![];
+        let plain = |f: &dyn Fn(&mut EditorState, &mut State)| {
+            let mut ed = EditorState::new(fixture());
+            let mut st = State::default();
+            f(&mut ed, &mut st);
+            Scene { ed, st, meter: None, split: true }
+        };
+        out.push(plain(&|ed, _| {
+            ed.select(0, 1).unwrap();
+            ed.timeline.tracks[1].gain_cdb = -600; // a painted gain badge on A1
+        }));
+        out.push(plain(&|ed, _| {
+            ed.timeline = ed.timeline.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+            ed.select(1, 2).unwrap();
+            ed.seek(28);
+            let _ = ed.verb("env");
+        }));
+        out.push(plain(&|ed, _| {
+            ed.select(0, 2).unwrap();
+            ed.seek(28);
+            let _ = ed.verb("opacity-key");
+        }));
+        out.push(plain(&|ed, st| {
+            st.headers = true;
+            ed.select(0, 0).unwrap();
+        }));
+        out.push(plain(&|ed, st| {
+            st.snap_off = true;
+            ed.select(0, 1).unwrap();
+        }));
+        out.push(plain(&|ed, st| {
+            st.grade_slider.ch = Some(0);
+            ed.select(0, 2).unwrap();
+        }));
+        let mut m = plain(&|ed, _| ed.select(0, 1).unwrap());
+        m.meter = Some((200.0, 84.0, 240.0, 130.0));
+        out.push(m);
+        let mut src = plain(&|ed, _| {
+            ed.load_source(SourceId(0), &[Kind::Video, Kind::Audio]).unwrap();
+        });
+        src.split = false;
+        out.push(src);
+        out
+    }
+
+    fn at_of<'a>(sc: &Scene, p: &'a NoPeaks, l: Layout, x: f64, y: f64) -> At<'a> {
+        let meter = sc.meter.filter(|r| x >= r.0 && x < r.2 && y >= r.1 && y < r.3).map(|_| None);
+        At { layout: l, peaks: p, split: sc.split, meter }
+    }
+
+    /// Region `r`'s own claim on a press (its view call and its writes), `None` when it declines (with its decline's write).
+    fn claim(r: Region, st: &mut State, ed: &mut EditorState, at: &At, x: f64, y: f64, m: Mods) -> Option<Pressed> {
+        let l = at.layout;
+        let (shift, alt, slip) = (m.held(keys::SHIFT), m.held(keys::ALT), m.held(keys::CTRL) || m.held(keys::META));
+        match r {
+            Region::SnapBadge => (st.snap_off && view::snap_badge_hit(&l, x, y)).then(|| {
+                st.drag = None;
+                Pressed::Verb("snap")
+            }),
+            Region::GradeSlider => {
+                let d = view::GradeDrag::begin(ed, l, x, y, st.grade_slider.ch.filter(|_| !(shift || slip))?)?;
+                st.drag = None;
+                st.grade_slider.drag = Some(d);
+                Some(Pressed::Taken(true))
+            }
+            Region::TrackGain => Drag::begin_track_gain(ed, l, x, y, shift, slip).map(|d| {
+                st.drag = Some(d);
+                Pressed::Taken(true)
+            }),
+            Region::Meter => at.meter.map(|_| Pressed::Taken(false)),
+            Region::Source => (!at.split && ed.source.is_some() && x >= 0.0 && y >= 0.0 && x < l.w as f64 && y < l.ruler_y as f64 && begin_source(st, ed, l, x, y, m)).then_some(Pressed::Taken(true)),
+            Region::Edge => Drag::begin_transition_edge(ed, l, x, y, view::press_nosnap(alt, st.snap_off)).or_else(|| Drag::begin_xfade_edge(ed, l, x, y, alt)).map(|d| {
+                st.drag = Some(d);
+                Pressed::Taken(true)
+            }),
+            Region::Pick => pick_transition(st, ed, l, x, y).map(|r| r.map_or_else(Pressed::Refused, |()| Pressed::Taken(true))),
+            Region::Envelope | Region::Opacity => {
+                if shift || slip {
+                    return None;
+                }
+                let mut d = if r == Region::Envelope { Drag::begin_gain_env(ed, l, x, y) } else { Drag::begin_opacity_key(ed, l, x, y) }?;
+                d.snap = !alt;
+                st.drag = Some(d);
+                Some(Pressed::Taken(true))
+            }
+            Region::Header => {
+                let row = l.header_at(x, y).filter(|_| st.headers)?;
+                st.track_grab = Some(row);
+                Some(Pressed::Taken(st.drag.take().is_some()))
+            }
+            Region::Grab => match Drag::begin_grab(ed, l, x, y, shift, alt, slip)? {
+                Grab::Drag(d) => {
+                    st.drag = Some(d);
+                    Some(Pressed::Taken(true))
+                }
+                Grab::Pick(r) => {
+                    st.drag = None;
+                    Some(r.map_or_else(Pressed::Refused, |()| Pressed::Taken(true)))
+                }
+            },
+            Region::Begin => {
+                let dropped = st.drag.take().is_some();
+                let (sel, set, ph) = (ed.selection, ed.set.clone(), ed.playhead);
+                st.drag = Drag::begin_with(ed, l, x, y, shift, view::press_nosnap(alt, st.snap_off), slip).map(|d| d.rolled(ed, st.roll_tool)).map(|d| d.synced(st.ripple_all));
+                let scrub = match st.drag.filter(|d| d.kind == DragKind::Scrub) {
+                    Some(mut d) => {
+                        d.update(ed, x, y);
+                        st.drag = Some(d);
+                        ed.seek(d.scrub_tick().unwrap_or(d.origin_tick));
+                        true
+                    }
+                    None => false,
+                };
+                Some(Pressed::Began(Began { dropped, sel, set, ph, scrub }))
+            }
+        }
+    }
+
+    /// The reference: the press's opening writes, then `PRESS_ORDER` walked (the magnets before the first region after the
+    /// badge), the first region that claims answering. Returns the answering region too.
+    fn reference(st: &mut State, ed: &mut EditorState, at: &At, x: f64, y: f64, m: Mods) -> (Region, Pressed) {
+        st.buttons = true;
+        st.track_grab = None;
+        st.pointer = Some((x, y));
+        let mut magnets = false;
+        for r in PRESS_ORDER {
+            if r != Region::SnapBadge && !magnets {
+                magnets = true;
+                ed.magnets = if view::press_nosnap(m.held(keys::ALT), st.snap_off) { Vec::new() } else { view::magnets_of(ed, at.peaks) };
+            }
+            if let Some(p) = claim(r, st, ed, at, x, y, m) {
+                return (r, p);
+            }
+        }
+        unreachable!("Begin always answers")
+    }
+
+    fn sweep(mut f: impl FnMut(&Scene, f64, f64)) {
+        for sc in scenes() {
+            for yi in 0..80 {
+                for xi in 0..320 {
+                    f(&sc, xi as f64 + 0.5, (yi * 2) as f64 + 0.5);
+                }
+            }
+        }
+    }
+
+    fn press_on(sc: &Scene, x: f64, y: f64, m: Mods) -> (Option<Pressed>, State, EditorState) {
+        let (mut st, mut ed) = (sc.st, sc.ed.clone());
+        let p = NoPeaks;
+        let at = at_of(sc, &p, layout(&ed, &st), x, y);
+        let r = press(&Input::Press { x, y, mods: m }, &mut st, &mut ed, &at);
+        (r, st, ed)
+    }
+
+    /// The press order: at every swept pixel of every scene `press` answers as the reference walking `PRESS_ORDER` does
+    /// (result, face state and editor state); every region but `Grab` answers somewhere (`Drag::begin_grab`'s members are
+    /// all tried earlier in the host's order, so the shared list's own arms are shadowed on this face); and every region but
+    /// the source band and the header column (areas no later region reaches) wins somewhere over a later claimant, so a
+    /// reorder of `press` goes red there.
+    #[test]
+    fn facepress_order_table() {
+        let p = NoPeaks;
+        let mut won: Vec<Region> = vec![];
+        let mut beat: Vec<Region> = vec![];
+        sweep(|sc, x, y| {
+            let m = Mods::Known(0);
+            let (got, gst, ged) = press_on(sc, x, y, m);
+            let (mut st, mut ed) = (sc.st, sc.ed.clone());
+            let at = at_of(sc, &p, layout(&ed, &st), x, y);
+            let (r, want) = reference(&mut st, &mut ed, &at, x, y, m);
+            assert_eq!(got, Some(want), "({x}, {y}) {r:?}");
+            assert_eq!((gst, ged), (st, ed), "({x}, {y}) {r:?}");
+            if !won.contains(&r) {
+                won.push(r);
+            }
+            // Another region later in the order claims this point too (`Begin` when it begins a drag): the winner beat it.
+            let i = PRESS_ORDER.iter().position(|&q| q == r).unwrap();
+            let later = PRESS_ORDER[i + 1..].iter().any(|&q| {
+                let (mut st, mut ed) = (sc.st, sc.ed.clone());
+                st.pointer = Some((x, y));
+                let at = at_of(sc, &p, layout(&ed, &st), x, y);
+                claim(q, &mut st, &mut ed, &at, x, y, m).is_some() && (q != Region::Begin || st.drag.is_some())
+            });
+            if later && !beat.contains(&r) {
+                beat.push(r);
+            }
+        });
+        for r in PRESS_ORDER {
+            assert_eq!(won.contains(&r), r != Region::Grab, "{r:?} answering: {won:?}");
+        }
+        for r in PRESS_ORDER.into_iter().filter(|r| !matches!(r, Region::Source | Region::Header | Region::Grab | Region::Begin)) {
+            assert!(beat.contains(&r), "{r:?} overlaps no later region: {beat:?}");
+        }
+    }
+
+    /// A press whose modifiers are unknown (the UnaOS ring) takes the unmodified road at every swept pixel; Shift, Alt and
+    /// Ctrl each take a different road somewhere (the modified roads the ring never takes).
+    #[test]
+    fn facepress_unknown_mods() {
+        let mut differs = [false; 3];
+        sweep(|sc, x, y| {
+            let plain = press_on(sc, x, y, Mods::Known(0));
+            assert_eq!(press_on(sc, x, y, Mods::Unknown), plain, "({x}, {y})");
+            for (i, bit) in [keys::SHIFT, keys::ALT, keys::CTRL].into_iter().enumerate() {
+                if !differs[i] && press_on(sc, x, y, Mods::Known(bit)) != plain {
+                    differs[i] = true;
+                }
+            }
+        });
+        assert_eq!(differs, [true; 3]);
+    }
+
+    fn drive(ed: &mut EditorState, st: &mut State, (x, y): (f64, f64), to: (f64, f64)) -> Drag {
+        let p = NoPeaks;
+        let at = At { layout: layout(ed, st), peaks: &p, split: true, meter: None };
+        assert!(matches!(press(&Input::Press { x, y, mods: Mods::Known(0) }, st, ed, &at), Some(Pressed::Began(_) | Pressed::Taken(true))));
+        let mut d = st.drag.expect("a drag began");
+        let kind = d.kind;
+        d.update(ed, to.0, to.1);
+        assert_eq!(d.kind, kind);
+        d
+    }
+
+    /// Host `nle2b_drag_trim_is_one_trim` (stria nle_face.rs:842), its numbers: a press at (81, 100) on the selected B's
+    /// in handle is TrimIn; moved to 105 and committed it is `trim_in(0, 1, 3)`, undo 1, playhead 0, selection (0, 1).
+    #[test]
+    fn facepress_drag_trim_as_host() {
+        let tl0 = fixture();
+        let (mut ed, mut st) = (EditorState::new(tl0.clone()), State::default());
+        ed.select(0, 1).unwrap();
+        let d = drive(&mut ed, &mut st, (81.0, 100.0), (105.0, 100.0));
+        assert_eq!(d.kind, DragKind::TrimIn);
+        assert_eq!(ed.timeline, tl0, "nothing commits per move");
+        d.finish(&mut ed).unwrap();
+        assert_eq!(ed.timeline, tl0.trim_in(0, 1, 3).unwrap());
+        assert_eq!((ed.undo_depth(), ed.playhead, ed.selection), (1, 0, Some((0, 1))));
+    }
+
+    /// Host `nle2b_drag_move_is_move_clip` (:874), its numbers: a press on A[23,33)@25 selects (0, 2) and is a Move; +32 /
+    /// +40 px is (delta 4, track 0); committed it is `move_clip(0, 2, 0, 29)`, the selected clip A[23,33)@29, undo 1.
+    #[test]
+    fn facepress_drag_move_as_host() {
+        let tl0 = fixture();
+        let (mut ed, mut st) = (EditorState::new(tl0.clone()), State::default());
+        let (x, y) = layout(&ed, &st).point(0, 28);
+        let d = drive(&mut ed, &mut st, (x, y), (x + 32.0, y + 40.0));
+        assert_eq!((d.kind, ed.selection), (DragKind::Move, Some((0, 2))));
+        assert_eq!((d.delta, d.to_track), (4, 0));
+        d.finish(&mut ed).unwrap();
+        assert_eq!(ed.timeline, tl0.move_clip(0, 2, 0, 29).unwrap());
+        assert_eq!(ed.selected(), Some(Clip::new(SourceId(0), 23, 33, 29)));
+        assert_eq!(ed.undo_depth(), 1);
+    }
+
+    /// Host `nletransitionface_right_edge_drag_is_one_set_dur` (:2446), its numbers: on a 4-tick dissolve at V1's cut 10 a
+    /// press at (110, 113) is TransitionOut and selects (0, 0); at 134 it is (delta 3, no guide); committed it is
+    /// `add_transition(0, 10, Dissolve, 7)`, the transition (0, 0), undo 1; undo restores.
+    #[test]
+    fn facepress_drag_transition_edge_as_host() {
+        let tl0 = fixture().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let (mut ed, mut st) = (EditorState::new(tl0.clone()), State::default());
+        let d = drive(&mut ed, &mut st, (110.0, 113.0), (134.0, 113.0));
+        assert_eq!((d.kind, ed.transition), (DragKind::TransitionOut, Some((0, 0))));
+        assert_eq!((d.delta, d.guide), (3, None));
+        assert_eq!(ed.timeline, tl0, "a move commits nothing");
+        d.finish(&mut ed).unwrap();
+        assert_eq!(ed.timeline, tl0.add_transition(0, 10, TransitionKind::Dissolve, 7).unwrap());
+        assert_eq!((ed.transition, ed.undo_depth()), (Some((0, 0)), 1));
+        assert!(ed.undo());
+        assert_eq!(ed.timeline, tl0);
+    }
+
+    fn click_on(ed: &mut EditorState, st: &mut State, x: f64, y: f64, meter: Option<Option<usize>>) -> Option<Clicked> {
+        let p = NoPeaks;
+        let at = At { layout: layout(ed, st), peaks: &p, split: true, meter };
+        click(&Input::Click { x, y }, st, ed, &at)
+    }
+
+    /// The click order: a latched meter first, then a header names the target, a transition widget is picked, the ruler /
+    /// a clip / an empty track spot seek (a clip selected, the selection cleared), and nothing under the click is missed;
+    /// a seek sounds its frame (`Scrub(i64::MIN)`), no other click does.
+    #[test]
+    fn facepress_click_order() {
+        let tl = fixture().add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
+        let (mut ed, mut st) = (EditorState::new(tl), State::default());
+        let l = layout(&ed, &st);
+        let (cx, cy) = l.point(0, 28);
+        assert_eq!(click_on(&mut ed, &mut st, cx, cy, Some(Some(1))), Some(Clicked::Meter(Some(1))), "the meter latch is first");
+        assert_eq!(ed.selection, None);
+        let got = click_on(&mut ed, &mut st, cx, cy, None).unwrap();
+        assert_eq!((got.clone(), ed.selection, ed.playhead), (Clicked::Seeked, Some((0, 2)), 28));
+        assert_eq!(got.effect(), Some(Effect::Scrub(i64::MIN)));
+        assert_eq!(click_on(&mut ed, &mut st, 100.0, 113.0, None), Some(Clicked::Picked(Ok(()))));
+        assert_eq!(ed.transition, Some((0, 0)));
+        let (tx, ty) = l.point(0, 22); // V1's gap 20..25
+        assert_eq!(click_on(&mut ed, &mut st, tx, ty, None), Some(Clicked::Seeked));
+        assert_eq!((ed.selection, ed.playhead, ed.transition), (None, 22, None));
+        let ry = l.ruler_y as f64 + 1.0;
+        assert_eq!(click_on(&mut ed, &mut st, l.point(0, 5).0, ry, None), Some(Clicked::Seeked));
+        assert_eq!(ed.playhead, 5);
+        st.headers = true;
+        let lh = layout(&ed, &st);
+        let (hx, hy) = (1.0, lh.point(0, 0).1);
+        assert_eq!(lh.header_at(hx, hy), Some(0));
+        let got = click_on(&mut ed, &mut st, hx, hy, None).unwrap();
+        assert!(matches!(&got, Clicked::Target(w, Ok(())) if w == "target V1"), "{got:?}");
+        assert_eq!((ed.target, got.effect()), (Some(0), None));
+        assert!(matches!(click_on(&mut ed, &mut st, hx, hy, None), Some(Clicked::Target(w, Ok(()))) if w == "target off"));
+        assert_eq!(ed.target, None);
+        st.headers = false;
+        let missed = (0..160).flat_map(|y| (0..320).map(move |x| (x as f64 + 0.5, y as f64 + 0.5))).find(|&(x, y)| matches!(l.hit(&ed.timeline, x, y), Hit::None) && l.transition_at(&ed.timeline, x, y).is_none());
+        let (mx, my) = missed.expect("a point over nothing");
+        assert_eq!(click_on(&mut ed, &mut st, mx, my, None), Some(Clicked::Missed));
+    }
+
+    /// The input seam's pointer doors: a ring press carries `Mods::Unknown` and holds no modifier; neither pointer input is
+    /// a key word, a press is no click and a click no press.
+    #[test]
+    fn facepress_input_seam() {
+        let ring = Input::Press { x: 1.0, y: 2.0, mods: Mods::Unknown };
+        assert!([keys::CTRL, keys::ALT, keys::SHIFT, keys::META].iter().all(|&b| !Mods::Unknown.held(b)));
+        assert!(Mods::Known(keys::SHIFT).held(keys::SHIFT) && !Mods::Known(keys::SHIFT).held(keys::ALT));
+        let tap = Input::Click { x: 1.0, y: 2.0 };
+        assert_eq!(word(&ring, &Keymap::default(), KEYS), None);
+        assert_eq!(word(&tap, &Keymap::default(), KEYS), None);
+        let (mut st, mut ed) = (State::default(), EditorState::new(fixture()));
+        let p = NoPeaks;
+        let at = At { layout: layout(&ed, &st), peaks: &p, split: true, meter: None };
+        assert_eq!(click(&ring, &mut st, &mut ed, &at), None);
+        assert_eq!(press(&tap, &mut st, &mut ed, &at), None);
+        assert_eq!(st, State::default());
     }
 }
