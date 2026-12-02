@@ -114,46 +114,66 @@ pub fn saved_text_type(path: &str) -> &'static str {
 }
 
 /// [`type_of`] against a mount table the caller already holds (Quarry asks inside its model lock and
-/// builds the table once per activation).
+/// builds the table once per activation). BUSYLEFT (SR10242): DISPLAY only — when a read fails it answers the name's
+/// type (or octet); a STAMP decides through [`type_of_checked`], never through this.
 pub fn type_of_in(mt: &MountTable, path: &str) -> (String, Source) {
-    let st = mt.stat(path);
-    if let Ok(s) = &st {
-        if matches!(s.kind, NodeKind::Dir) {
-            return (String::from(DIRECTORY), Source::Sniffed);
-        }
+    match type_of_checked(mt, path) {
+        Ok(t) => t,
+        Err(_) => match by_extension(path) {
+            Some(m) => (String::from(m), Source::Extension),
+            None => (String::from(OCTET), Source::Unknown),
+        },
     }
-    if let Ok(AttrValue::Str(m)) = mt.get_attr(path, TYPE_KEY, KERNEL_PRINCIPAL) {
-        if !m.is_empty() {
-            return (m, Source::Attribute);
-        }
+}
+
+/// BUSYLEFT (SR10242): THE type decision, from reads that all succeeded: `Err` when the stat, the `una:type` read
+/// (other than absent / a volume without attributes), the sniff read (or a short one), the ISO/TIFF walk read or the
+/// user-extension table read fails — so a failed read never leads to a type stamped on a file (the extension type
+/// included: a busy sniff used to fall through to it).
+pub fn type_of_checked(mt: &MountTable, path: &str) -> Result<(String, Source), VfsError> {
+    let s = mt.stat(path)?;
+    if matches!(s.kind, NodeKind::Dir) {
+        return Ok((String::from(DIRECTORY), Source::Sniffed));
     }
-    if let Ok(s) = &st {
-        if s.size > 0 {
-            let want = core::cmp::min(s.size, SNIFF_LEN as u64) as usize;
-            if let Ok(head) = mt.read(path, 0, want) {
-                if let Some((m, strong)) = sniff_strength(&head) {
-                    // QUARRY2 (B336): the Markdown/JSON shapes are WEAK (a `# comment` config is not a
-                    // document) — a name the table types otherwise keeps its table type. OPENERS (B379): so is
-                    // every weak shape `sniff_strength` names (a bare frame sync, an ISO head without `ftyp`).
-                    if let (false, Some(e)) = (strong, by_extension(path)) { if e != m { return (String::from(e), Source::Extension); } }
-                    // OPENERS (B379): an ISO-BMFF file's `moov` may lie past the sniff window (after the `mdat`):
-                    // walk the top-level boxes to it so its tracks decide audio/mp4 against video/mp4.
-                    if m == IMAGE_TIFF && s.size > SNIFF_LEN as u64 { return (String::from(tiff_walk(mt, path, s.size).unwrap_or(m)), Source::Sniffed); } // RAWCORE (B444): IFD0's Make may lie past the sniff window
-                    if matches!(m, AUDIO_MP4 | VIDEO_MP4) {
-                        return (String::from(iso_walk(mt, path, s.size).unwrap_or(m)), Source::Sniffed);
-                    }
-                    return (String::from(m), Source::Sniffed);
+    match mt.get_attr(path, TYPE_KEY, KERNEL_PRINCIPAL) {
+        Ok(AttrValue::Str(m)) if !m.is_empty() => return Ok((m, Source::Attribute)),
+        Ok(_) | Err(VfsError::Backend("no-attr")) | Err(VfsError::Unsupported) => {}
+        Err(e) => return Err(e),
+    }
+    if s.size > 0 {
+        let want = core::cmp::min(s.size, SNIFF_LEN as u64) as usize;
+        let head = mt.read(path, 0, want)?;
+        if head.len() != want {
+            return Err(VfsError::Backend("short-read"));
+        }
+        if let Some((m, strong)) = sniff_strength(&head) {
+            // QUARRY2 (B336): the Markdown/JSON shapes are WEAK (a `# comment` config is not a
+            // document) — a name the table types otherwise keeps its table type. OPENERS (B379): so is
+            // every weak shape `sniff_strength` names (a bare frame sync, an ISO head without `ftyp`).
+            if let (false, Some(e)) = (strong, by_extension(path)) {
+                if e != m {
+                    return Ok((String::from(e), Source::Extension));
                 }
             }
+            // RAWCORE (B444): IFD0's Make may lie past the sniff window.
+            if m == IMAGE_TIFF && s.size > SNIFF_LEN as u64 {
+                return Ok((String::from(tiff_walk(mt, path, s.size)?.unwrap_or(m)), Source::Sniffed));
+            }
+            // OPENERS (B379): an ISO-BMFF file's `moov` may lie past the sniff window (after the `mdat`):
+            // walk the top-level boxes to it so its tracks decide audio/mp4 against video/mp4.
+            if matches!(m, AUDIO_MP4 | VIDEO_MP4) {
+                return Ok((String::from(iso_walk(mt, path, s.size)?.unwrap_or(m)), Source::Sniffed));
+            }
+            return Ok((String::from(m), Source::Sniffed));
         }
     }
     if let Some(m) = by_extension(path) {
-        return (String::from(m), Source::Extension);
+        return Ok((String::from(m), Source::Extension));
     }
-    if let Some(m) = by_user_extension_in(mt, path) {
-        return (m, Source::Extension);
+    if let Some(m) = by_user_extension_in(mt, path)? {
+        return Ok((m, Source::Extension));
     }
-    (String::from(OCTET), Source::Unknown)
+    Ok((String::from(OCTET), Source::Unknown))
 }
 
 /// The type of `path` and the leg that decided it.
@@ -188,7 +208,13 @@ pub fn stamp_as(path: &str, mime: &str) -> bool {
 /// Stamp `path` with what the sniff/table says (an attribute already present is kept).
 pub fn stamp(path: &str) -> bool {
     let mt = crate::shell::vfs_mount_table();
-    let (m, src) = type_of_in(&mt, path);
+    let (m, src) = match type_of_checked(&mt, path) {
+        Ok(t) => t,
+        Err(e) => {
+            serial_println!("[filetype] stamp=skip reason=unreadable path={} ({})", path, crate::fs::attrsys::refusal(&e)); // BUSYLEFT (SR10242): no type from a failed read
+            return false;
+        }
+    };
     if src == Source::Attribute {
         return true;
     }
@@ -200,7 +226,13 @@ pub fn stamp(path: &str) -> bool {
 /// stripped (OPENERTRUST B447). Silent when there is nothing to carry or the destination takes no attributes.
 pub fn carry_in(mt: &MountTable, src: &str, dst: &str) {
     for k in [TYPE_KEY, crate::fs::assoc::PREFERRED_KEY] {
-        if let Ok(v) = mt.get_attr(src, k, KERNEL_PRINCIPAL) {
+        let got = mt.get_attr(src, k, KERNEL_PRINCIPAL);
+        if let Err(e) = &got {
+            if !matches!(e, VfsError::Backend("no-attr") | VfsError::Unsupported | VfsError::NoSuchPath) {
+                serial_println!("[filetype] carry=fail reason=unreadable key={} {} -> {} ({})", k, src, dst, crate::fs::attrsys::refusal(e)); // BUSYLEFT (SR10242): the loss is said, never silent
+            }
+        }
+        if let Ok(v) = got {
             // OPENERTRUST (B447): a per-file opener does not cross volumes — a file brought in from a card or another
             // disk does not bring its own program. An unknown storage identity counts as foreign (`same_storage`).
             if k == crate::fs::assoc::PREFERRED_KEY && !matches!(mt.same_volume(src, dst), Ok(true)) {
@@ -238,10 +270,14 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
         console.println(&line);
         serial_println!("[filetype] file {}", line);
         if do_stamp && src != Source::Attribute {
-            let r = match stamp_as_in(&mt, &path, &m) {
-                Ok(true) => "stamped",
-                Ok(false) => "skip (this volume carries no typed attributes, -ENOTSUP)",
-                Err(_) => "failed",
+            let checked = type_of_checked(&mt, &path); // BUSYLEFT (SR10242): the stamp decides only from reads that succeeded
+            let r = match checked {
+                Err(_) => "skip (a read failed: nothing stamped)",
+                Ok((cm, _)) => match stamp_as_in(&mt, &path, &cm) {
+                    Ok(true) => "stamped",
+                    Ok(false) => "skip (this volume carries no typed attributes, -ENOTSUP)",
+                    Err(_) => "failed",
+                },
             };
             console.println(&alloc::format!("file: {}: una:type {}", path, r));
         }
@@ -393,21 +429,25 @@ pub fn selftest() {
 /// per top-level box (at most [`ISO_WALK_BOXES`]), then the `moov` payload whole if it is at most
 /// [`ISO_MOOV_CAP`]; `demux_core::mime::iso_mime` decides. `None` (the head's answer stands) when the walk
 /// breaks. The media (`mdat`) is never read.
-fn iso_walk(mt: &MountTable, path: &str, size: u64) -> Option<&'static str> {
+/// BUSYLEFT (SR10242): `Err` when a box read fails (never the weaker head answer from a failed read).
+fn iso_walk(mt: &MountTable, path: &str, size: u64) -> Result<Option<&'static str>, VfsError> {
     let (mut ftyp, mut moov): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
     let mut off = 0u64;
     for _ in 0..ISO_WALK_BOXES {
         if off + 8 > size {
             break;
         }
-        let hdr = mt.read(path, off, core::cmp::min(16, size - off) as usize).ok()?;
-        let (ty, bsize, hl) = demux_core::mime::iso_box_header(&hdr)?;
-        let end = if bsize == 0 { size } else { off.checked_add(bsize)? };
+        let hdr = mt.read(path, off, core::cmp::min(16, size - off) as usize)?;
+        let Some((ty, bsize, hl)) = demux_core::mime::iso_box_header(&hdr) else { return Ok(None) };
+        let end = if bsize == 0 { size } else {
+            let Some(e) = off.checked_add(bsize) else { return Ok(None) };
+            e
+        };
         let body_len = end.min(size).saturating_sub(off + hl as u64);
         match ty {
-            type_core::ISO_FTYP if body_len <= 1024 => ftyp = mt.read(path, off + hl as u64, body_len as usize).ok(),
+            type_core::ISO_FTYP if body_len <= 1024 => ftyp = Some(mt.read(path, off + hl as u64, body_len as usize)?),
             type_core::ISO_MOOV if body_len <= ISO_MOOV_CAP => {
-                moov = mt.read(path, off + hl as u64, body_len as usize).ok();
+                moov = Some(mt.read(path, off + hl as u64, body_len as usize)?);
                 break;
             }
             type_core::ISO_MOOV => break,
@@ -416,9 +456,9 @@ fn iso_walk(mt: &MountTable, path: &str, size: u64) -> Option<&'static str> {
         off = end;
     }
     if ftyp.is_none() && moov.is_none() {
-        return None;
+        return Ok(None);
     }
-    Some(demux_core::mime::iso_mime(ftyp.as_deref(), moov.as_deref()))
+    Ok(Some(demux_core::mime::iso_mime(ftyp.as_deref(), moov.as_deref())))
 }
 
 /// How many top-level boxes [`iso_walk`] reads past before giving up.
@@ -505,28 +545,37 @@ pub fn openers_witness(dir: &str, names: &[&str]) {
 
 /// RAWCORE (B444): a TIFF's type from a longer head (IFD0's Make string may lie past [`SNIFF_LEN`]):
 /// `image/x-sony-arw` when the make is SONY, else `image/tiff`.
-fn tiff_walk(mt: &MountTable, path: &str, size: u64) -> Option<&'static str> {
-    let head = mt.read(path, 0, core::cmp::min(size, 64 << 10) as usize).ok()?;
-    pixel_core::mime_of(&head)
+fn tiff_walk(mt: &MountTable, path: &str, size: u64) -> Result<Option<&'static str>, VfsError> {
+    let head = mt.read(path, 0, core::cmp::min(size, 64 << 10) as usize)?; // BUSYLEFT (SR10242): a failed read is Err
+    Ok(pixel_core::mime_of(&head))
 }
 
 /// TYPECORE (B450; B423's owed leg) — a name the built-in table does not type, typed by a USER-ADDED extension: the
 /// first FILETYPES object under `type_core::TYPES_DIR` whose `una:extensions` lists it (`setfattr
 /// /system/filetypes/text-plain una:extensions=txt,foo` makes `x.foo` text). Read only on a table miss; `None` when
 /// the registry is absent (a FAT root, before the first login). One `[filetype] ext=user` line when it decides.
-pub fn by_user_extension_in(mt: &MountTable, path: &str) -> Option<String> {
-    let e = ext_of(path)?;
-    if !crate::fs::assoc::registry_readable() { return None; } // FILETYPES2 (B513): unpublished (a stamp miss, the worker's build owed) reads as absent
-    for d in mt.read_dir(type_core::TYPES_DIR).ok()? {
+/// BUSYLEFT (SR10242): `Err` when the registry folder or an entry's list could not be read (never "no user type").
+pub fn by_user_extension_in(mt: &MountTable, path: &str) -> Result<Option<String>, VfsError> {
+    let Some(e) = ext_of(path) else { return Ok(None) };
+    if !crate::fs::assoc::registry_readable() { return Ok(None); } // FILETYPES2 (B513): unpublished (a stamp miss, the worker's build owed) reads as absent
+    let ents = match mt.read_dir(type_core::TYPES_DIR) {
+        Ok(v) => v,
+        Err(VfsError::NoSuchPath | VfsError::NoSuchVolume) => return Ok(None),
+        Err(x) => return Err(x),
+    };
+    for d in ents {
         let Some((t, st)) = type_core::mime_leaf(&d.name) else { continue };
         let obj = alloc::format!("{}/{}", type_core::TYPES_DIR, d.name);
-        if let Ok(AttrValue::Str(list)) = mt.get_attr(&obj, type_core::EXTENSIONS_KEY, KERNEL_PRINCIPAL) {
-            if type_core::ext_in_list(&list, e) {
-                let mime = alloc::format!("{}/{}", t, st);
-                serial_println!("[filetype] ext=user {} -> {} (from {})", e, mime, obj);
-                return Some(mime);
-            }
+        let list = match mt.get_attr(&obj, type_core::EXTENSIONS_KEY, KERNEL_PRINCIPAL) {
+            Ok(AttrValue::Str(l)) => l,
+            Ok(_) | Err(VfsError::Backend("no-attr")) | Err(VfsError::Unsupported) => continue,
+            Err(x) => return Err(x),
+        };
+        if type_core::ext_in_list(&list, e) {
+            let mime = alloc::format!("{}/{}", t, st);
+            serial_println!("[filetype] ext=user {} -> {} (from {})", e, mime, obj);
+            return Ok(Some(mime));
         }
     }
-    None
+    Ok(None)
 }

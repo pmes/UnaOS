@@ -1209,9 +1209,9 @@ fn leg_disk() -> Result<Option<(String, String)>, String> {
                 scratch.trashed = None;
             }
             if !got.eq_ignore_ascii_case(&md) {
-                return Err(alloc::format!("origin of {} read {:?} want {} (store={})", name, got, md, crate::fs::trash::store().name()));
+                return Err(alloc::format!("origin of {} read {:?} want {} (store={})", name, got, md, crate::fs::trash::store_name()));
             }
-            alloc::format!("ok({})", crate::fs::trash::store().name())
+            alloc::format!("ok({})", crate::fs::trash::store_name())
         }
         Err(e) => alloc::format!("skip({})", e),
     };

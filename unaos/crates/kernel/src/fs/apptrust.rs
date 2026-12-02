@@ -141,11 +141,21 @@ pub fn foreign_rows(mt: &MountTable, mime: &str) -> Vec<(Registrant, String)> {
     foreign_rows_by(mime, |p| mt.stat(p).is_ok())
 }
 
-/// The program at `prog` as it is NOW: its volume's fingerprint and its stamp (`-` when it does not stat).
-pub fn bind_of(mt: &MountTable, prog: &str) -> Bind {
-    let vol = mt.volume_id(prog).ok().flatten();
-    let stamp = mt.stat(prog).map(|s| alloc::format!("{}:{}", s.mtime.unwrap_or(0), s.size)).unwrap_or_else(|_| String::from("-"));
-    Bind { vol, stamp }
+/// The program at `prog` as it is NOW: its volume's fingerprint and its stamp (`-` when it does not exist).
+/// BUSYLEFT (SR10242): `Err` when the stat or the volume identity could not be READ — two failed reads bound equal
+/// (`vol=none;stamp=-`), so a stored Open answered for whatever program sits at that path.
+pub fn bind_of(mt: &MountTable, prog: &str) -> Result<Bind, crate::fs::vfs::VfsError> {
+    let vol = match mt.volume_id(prog) {
+        Ok(v) => v,
+        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => None, // no such volume: absent (stamp `-` below), as before
+        Err(e) => return Err(e),
+    };
+    let stamp = match mt.stat(prog) {
+        Ok(s) => alloc::format!("{}:{}", s.mtime.unwrap_or(0), s.size),
+        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => String::from("-"),
+        Err(e) => return Err(e),
+    };
+    Ok(Bind { vol, stamp })
 }
 
 /// REASK (B681): the decision's bind — what the user's `Open` was given to (`vol=<fingerprint>;stamp=<mtime:size>`).
@@ -264,7 +274,13 @@ static PENDING: crate::sync::Mutex<Option<(Ask, bool)>> = crate::sync::Mutex::ne
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 pub fn request(a: Ask) -> bool {
     use crate::video::dialog::{self, Act, Dlg, Icon};
-    let bind = bind_of(&crate::shell::vfs_mount_table(), &a.prog); // APPTRUST2 (B478): what is trusted is bound at the ask
+    let bind = match bind_of(&crate::shell::vfs_mount_table(), &a.prog) { // APPTRUST2 (B478): what is trusted is bound at the ask
+        Ok(b) => b,
+        Err(e) => {
+            serial_println!("[apptrust] open prog={} file={} refused: the program could not be read ({}) — not asked, not opened", a.prog, a.file, crate::fs::attrsys::refusal(&e)); // BUSYLEFT (SR10242): a trust decision fails closed
+            return false;
+        }
+    };
     // REASK (B681, R130 law 2): the user's `Open`, kept in Principia's store, answers before any ask.
     if crate::prefs::decided(crate::prefs::decide::APPTRUST, &a.prog, &bind_word(&bind)).as_deref() == Some("open") {
         if !granted_bound(&a.prog, &bind) {

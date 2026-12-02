@@ -70,8 +70,12 @@ use trash_core::{join, leaf, parent};
 pub struct Mt(pub MountTable);
 
 impl TrashFs for Mt {
-    fn stat(&mut self, path: &str) -> Option<Node> {
-        self.0.stat(path).ok().map(|st| Node { dir: matches!(st.kind, NodeKind::Dir), id: st.id })
+    fn stat(&mut self, path: &str) -> Result<Option<Node>, String> {
+        match self.0.stat(path) {
+            Ok(st) => Ok(Some(Node { dir: matches!(st.kind, NodeKind::Dir), id: st.id })),
+            Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => Ok(None),
+            Err(e) => Err(err_s(e)), // BUSYLEFT (SR10242): unreadable is never "absent"
+        }
     }
     fn mkdir(&mut self, path: &str) -> Result<(), String> {
         self.0.create(path, NodeKind::Dir, P).map(|_| ()).map_err(err_s)
@@ -91,18 +95,20 @@ impl TrashFs for Mt {
         };
         self.0.set_attr(path, key, v, P).map_err(err_s)
     }
-    fn get_attr(&mut self, path: &str, key: &str) -> Option<Attr> {
+    fn get_attr(&mut self, path: &str, key: &str) -> Result<Option<Attr>, String> {
         match self.0.get_attr(path, key, P) {
-            Ok(AttrValue::Str(s)) => Some(Attr::Str(s)),
-            Ok(AttrValue::Int(i)) => Some(Attr::Int(i)),
-            _ => None,
+            Ok(AttrValue::Str(s)) => Ok(Some(Attr::Str(s))),
+            Ok(AttrValue::Int(i)) => Ok(Some(Attr::Int(i))),
+            Ok(_) => Ok(None), // a value of another type is not a Trash record
+            Err(crate::fs::vfs::VfsError::Backend("no-attr") | crate::fs::vfs::VfsError::Unsupported | crate::fs::vfs::VfsError::NoSuchPath) => Ok(None),
+            Err(e) => Err(err_s(e)), // BUSYLEFT (SR10242): an unreadable row is never "no row"
         }
     }
     fn remove_attr(&mut self, path: &str, key: &str) {
         let _ = self.0.remove_attr(path, key, P);
     }
-    fn query(&mut self, q: &str) -> Vec<(u64, String)> {
-        self.0.query(q, P).unwrap_or_default()
+    fn query(&mut self, q: &str) -> Result<Vec<(u64, String)>, String> {
+        self.0.query(q, P).map_err(err_s) // BUSYLEFT (SR10242): a failed query is never an empty Trash
     }
     fn list(&mut self, dir: &str) -> Result<Vec<String>, String> {
         Ok(self.0.read_dir(dir).map_err(err_s)?.into_iter().map(|e| e.name).collect())
@@ -157,12 +163,21 @@ impl TrashFs for Mt {
 
 /// THE one choice (TRASHTIME, now `trash_core::store`): attributes where the home volume gives
 /// objects an identity, else the `.index` fallback.
-pub fn store() -> Store {
+/// BUSYLEFT (SR10242): a home that cannot be stat'ed is `Err`, never the index store.
+pub fn store() -> Result<Store, String> {
     trash_core::store(&mut Mt(mt()), &home_base())
 }
 
+/// The store's word for a line on the wire or a column: `unreadable` when the home could not be stat'ed.
+pub fn store_name() -> &'static str {
+    match store() {
+        Ok(s) => s.name(),
+        Err(_) => "unreadable",
+    }
+}
+
 fn log(op: &str, path: &str, r: &Result<(), String>) {
-    let s = store().name();
+    let s = store_name();
     match r {
         Ok(()) => serial_println!("[trash] store={} op={} path={} ok=1 reason=- core=trash_core", s, op, path),
         Err(e) => serial_println!("[trash] store={} op={} path={} ok=0 reason={} core=trash_core", s, op, path, e),
@@ -213,7 +228,7 @@ pub fn shell_verb(args: &[&str], console: &mut crate::console::Console) {
             for e in &es {
                 console.println(&alloc::format!("{}  <- {}  @{}", e.name, e.orig, e.when));
             }
-            console.println(&alloc::format!("{} item(s) in {} (store={})", es.len(), trash_dir(), store().name()));
+            console.println(&alloc::format!("{} item(s) in {} (store={})", es.len(), trash_dir(), store_name()));
         }
         Some("restore") => match args.get(1) {
             Some(n) => match restore(n) {
@@ -338,7 +353,13 @@ pub fn selftest() {
         return;
     }
     crate::fs::unafstime::selftest(&base);
-    let s = store();
+    let s = match store() {
+        Ok(s) => s,
+        Err(e) => {
+            serial_println!(":: TRASH: base={} reason=store-unreadable({}) -> SKIP ::", base, e);
+            return;
+        }
+    };
     let td = trash_dir();
     let name = "TRASHFX.TXT";
     let moved = "TRASHFX2.TXT";

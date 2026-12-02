@@ -145,6 +145,14 @@ impl<S: SectorDevice + ?Sized> SectorDevice for &mut S {
     }
 }
 
+/// BUSYLEFT (SR10242): a block read refusal as the sector-level error [`PartError::Device`] carries.
+fn storage_to_sector(e: StorageError) -> SectorError {
+    match e {
+        StorageError::OutOfBounds(lba) => SectorError::OutOfBounds(lba),
+        other => SectorError::Io(alloc::format!("{other}")),
+    }
+}
+
 fn map_sector_err(e: SectorError) -> StorageError {
     match e {
         SectorError::OutOfBounds(lba) => StorageError::OutOfBounds(lba),
@@ -664,8 +672,10 @@ pub fn locate_unafs<S: SectorDevice>(
         }
         let mut adapter = BlockAdapter::new(&mut *dev, p.start_lba, block_count);
         let mut buf = alloc::vec![0u8; BLOCK_SIZE as usize];
-        if adapter.read_block(0, &mut buf).is_ok()
-            && buf[0..superblock::MAGIC.len()] == superblock::MAGIC
+        // BUSYLEFT (SR10242): a partition whose block 0 cannot be READ is no answer, never "not UnaFS" — skipping it
+        // made every unreadable volume `Ok(None)` (no volume), and the native ACL store read that as "no rows".
+        adapter.read_block(0, &mut buf).map_err(|e| PartError::Device(storage_to_sector(e)))?;
+        if buf[0..superblock::MAGIC.len()] == superblock::MAGIC
         {
             return Ok(Some(PartitionSpan {
                 base_lba: p.start_lba,

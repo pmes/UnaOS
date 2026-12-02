@@ -678,6 +678,11 @@ fn bind_mount() -> Result<BoundMount, MountError> { #[cfg(all(target_arch = "x86
     if TXN_BUSY.load(Ordering::Relaxed) {
         return Err(global_err);
     }
+    // BUSYLEFT (SR10242): a partition the global disk could not READ is not absence either — the volume of record may
+    // be on it; probing past it could bind another handle's volume behind it (rule 2's impostor).
+    if matches!(global_err, MountError::Part(PartError::Device(_))) {
+        return Err(global_err);
+    }
     // Only proven absence admits the probe walk (see the doc's rule 2). `Fs(_)` means a unafs
     // volume WAS located on Global and refused the mount; `Busy` is handled above.
     if !matches!(
@@ -1057,6 +1062,9 @@ fn acl_file_name(dir_lba: u64, dir_off: u32) -> String {
 /// K6: one ACL row read back from the native attribute volume. Byte strings are the on-disk native
 /// projections; the caller reverses them into principals. `name` is the durable FAT re-resolve key.
 pub struct NativeAclRow {
+    /// BUSYLEFT (SR10242): the row's key — the `(dir_lba, dir_off)` its ACL file is named by.
+    pub dir_lba: u64,
+    pub dir_off: u32,
     pub name: String,
     pub first_cluster: u32,
     pub owner: Vec<u8>,
@@ -1226,32 +1234,73 @@ fn native_acl_stage_row(
     }
 }
 
-/// K6: read back the ACL row for `(dir_lba, dir_off)`, or `None` if there is no row (public) or the
-/// mount fails. The read is pure (no metadata write-back through the coherent mount). Used by the
+/// BUSYLEFT (SR10242): an ACL row read that did not answer — never "no row" (that made an owned file PUBLIC, and a
+/// revoke's disk half skipped its write). `busy`: the storage-busy refusal (re-asked by the caller's `Deferred`).
+#[derive(Clone, Copy, Debug)]
+pub struct AclUnreadable {
+    pub busy: bool,
+    pub at: &'static str,
+}
+
+impl AclUnreadable {
+    fn of(m: &MountError) -> Self {
+        AclUnreadable { busy: matches!(m, MountError::Busy), at: "mount" }
+    }
+}
+
+/// BUSYLEFT (SR10242): is this mount failure PROOF that no native ACL store exists (so no row can exist)? Only: no
+/// block device, a sector size the store cannot have, no valid partition table, every partition's block 0 READ and
+/// none UnaFS, or a superblock without the magic (a torn superblock on a volume whose block 0 carried it: SECURITY's
+/// whole-volume doubt rule, revert to PUBLIC). Everything else — busy, a device error, a keyed volume before its key,
+/// an incompatible or read-only volume, any nested storage error — is no answer, and the caller holds.
+pub fn store_absent(e: &MountError) -> bool {
+    use ::unafs::superblock::SuperblockError;
+    matches!(
+        e,
+        MountError::NoStorage
+            | MountError::BadSectorSize(_)
+            | MountError::NoVolume
+            | MountError::Part(PartError::NoSignature | PartError::BadGptSignature | PartError::Malformed(_) | PartError::OutOfBounds(_))
+            | MountError::Fs(FileSystemError::Superblock(SuperblockError::InvalidMagic))
+    )
+}
+
+/// K6: read back the ACL row for `(dir_lba, dir_off)`: `Ok(Some)` the row, `Ok(None)` no row (or no native store at
+/// all, proven by [`store_absent`]), `Err` the row could not be read (BUSYLEFT SR10242). The read is pure. Used by the
 /// migration read-back verify and by a native single-row lookup.
-#[track_caller] pub fn native_acl_read(dir_lba: u64, dir_off: u32) -> Option<NativeAclRow> {
-    with_unafs_read(|fs| native_acl_read_on(fs, dir_lba, dir_off)).ok().flatten()
+#[track_caller] pub fn native_acl_read(dir_lba: u64, dir_off: u32) -> Result<Option<NativeAclRow>, AclUnreadable> {
+    match with_unafs_read(|fs| native_acl_read_on(fs, dir_lba, dir_off)) {
+        Ok(r) => r,
+        Err(m) if store_absent(&m) => Ok(None),
+        Err(m) => Err(AclUnreadable::of(&m)),
+    }
 }
 
 /// K5B: the body of [`native_acl_read`], against an ALREADY-HELD coherent mount — for callers already
 /// inside their fused `with_unafs` hold (re-entering the non-reentrant MOUNT spinlock would deadlock).
-pub fn native_acl_read_on(fs: &mut KernelUnaFS, dir_lba: u64, dir_off: u32) -> Option<NativeAclRow> {
+/// BUSYLEFT (SR10242): only a missing ACL file is `Ok(None)`; a resolve or inode read that fails is `Err`.
+pub fn native_acl_read_on(fs: &mut KernelUnaFS, dir_lba: u64, dir_off: u32) -> Result<Option<NativeAclRow>, AclUnreadable> {
     let fname = acl_file_name(dir_lba, dir_off);
-    let id = fs.resolve_path(&format!("/{}", fname)).ok()?;
-    native_acl_row_of(fs, id)
+    let id = match fs.resolve_path(&format!("/{}", fname)) {
+        Ok(id) => id,
+        Err(ref e) if is_absent(e) => return Ok(None),
+        Err(_) => return Err(AclUnreadable { busy: false, at: "resolve" }),
+    };
+    native_acl_row_of(fs, id, dir_lba, dir_off)
 }
 
-/// K6: extract a [`NativeAclRow`] from an already-resolved ACL-file inode. A row with no `owner`
-/// attribute yields `None` (public / not an ACL). Shared by the single-row read and the list walk.
-fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
-    let ino = fs.read_inode(id).ok()?;
+/// K6: extract a [`NativeAclRow`] from an already-resolved ACL-file inode. A row with no `owner` / `name`
+/// attribute is `Ok(None)` (public / not an ACL: content that READ, SECURITY's doubt rule). An inode that does not
+/// read is `Err` (BUSYLEFT SR10242). Shared by the single-row read and the scan.
+fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64, dir_lba: u64, dir_off: u32) -> Result<Option<NativeAclRow>, AclUnreadable> {
+    let ino = fs.read_inode(id).map_err(|_| AclUnreadable { busy: false, at: "row" })?;
     let owner = match ino.attributes.get("owner") {
         Some(AttributeValue::String(s)) => s.as_bytes().to_vec(),
-        _ => return None,
+        _ => return Ok(None),
     };
     let name = match ino.attributes.get("name") {
         Some(AttributeValue::String(s)) => s.clone(),
-        _ => return None,
+        _ => return Ok(None),
     };
     let first_cluster = match ino.attributes.get("fc") {
         Some(AttributeValue::Int(v)) => *v as u32,
@@ -1263,7 +1312,14 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
             grants.push((k.as_bytes().to_vec(), rv.as_bytes().to_vec()));
         }
     }
-    Some(NativeAclRow { name, first_cluster, owner, grants })
+    Ok(Some(NativeAclRow { dir_lba, dir_off, name, first_cluster, owner, grants }))
+}
+
+/// BUSYLEFT (SR10242): the key of an ACL file name (`acl-<lba hex>-<off hex>`); `None` = not one of ours.
+fn acl_key_of(name: &str) -> Option<(u64, u32)> {
+    let rest = name.strip_prefix("acl-")?;
+    let (l, o) = rest.split_once('-')?;
+    Some((u64::from_str_radix(l, 16).ok()?, u32::from_str_radix(o, 16).ok()?))
 }
 
 /// K6: clear the ACL row for `(dir_lba, dir_off)` — the `atr_clear_row` native successor. Deletes the
@@ -1282,33 +1338,36 @@ fn native_acl_row_of(fs: &mut KernelUnaFS, id: u64) -> Option<NativeAclRow> {
         Ok(ok) => ok,
         // Media without a unafs volume (or no block device) holds no native row — nothing persisted
         // to clear (benign, like the sidecar's NotFound). Only a real mount/parse failure is an error.
-        Err(MountError::NoVolume | MountError::NoStorage | MountError::BadSectorSize(_)) => true,
+        Err(ref m) if store_absent(m) => true, // BUSYLEFT (SR10242): the one absence test
         Err(_) => false,
     }
 }
 
-/// K6: every ACL row on the volume — the mount-time rebuild source (the `atr_rebuild_into_owned`
-/// native successor reads this and re-resolves each `name` on the FAT volume). Skips non-`acl-` files
-/// and rows without an owner. On a mount error, an empty list (fail-closed: no owners installed).
-#[track_caller] pub fn native_acl_list() -> Vec<NativeAclRow> {
-    with_unafs_read(|fs| {
+/// K6: every ACL row on the volume — the mount-time rebuild source (the native successor of `atr_rebuild_into_owned`
+/// reads this and re-resolves each `name` on the FAT volume). Skips non-`acl-` files and rows without an owner.
+/// BUSYLEFT (SR10242): `Ok(empty)` only when no native store exists ([`store_absent`]); a mount, listing or row read
+/// that fails is `Err` — never an empty list (that installed no owner: every owned file PUBLIC).
+#[track_caller] pub fn native_acl_scan() -> Result<Vec<NativeAclRow>, AclUnreadable> {
+    let r = with_unafs_read(|fs| {
         let root = fs.superblock.root_inode;
         let mut out = Vec::new();
-        let entries = match fs.ls(root) {
-            Ok(e) => e,
-            Err(_) => return out,
-        };
+        let entries = fs.ls(root).map_err(|_| AclUnreadable { busy: false, at: "ls" })?;
         for e in entries {
-            if e.kind != ::unafs::FileKind::File || !e.name.starts_with("acl-") {
+            if e.kind != ::unafs::FileKind::File {
                 continue;
             }
-            if let Some(row) = native_acl_row_of(fs, e.inode_id) {
+            let Some((lba, off)) = acl_key_of(&e.name) else { continue };
+            if let Some(row) = native_acl_row_of(fs, e.inode_id, lba, off)? {
                 out.push(row);
             }
         }
-        out
-    })
-    .unwrap_or_default()
+        Ok(out)
+    });
+    match r {
+        Ok(v) => v,
+        Err(m) if store_absent(&m) => Ok(Vec::new()),
+        Err(m) => Err(AclUnreadable::of(&m)),
+    }
 }
 
 // =====================================================================

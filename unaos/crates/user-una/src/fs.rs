@@ -264,25 +264,34 @@ fn attr_set(path: &str, key: &str, tag: u8, payload: &[u8]) -> Result<(), i64> {
 }
 
 /// RING3RENAME: one typed attribute read (SYS_ATTR_GET): `(tag, payload)`, or `None` when absent / unreadable.
-fn attr_get(path: &str, key: &str) -> Option<(u8, Vec<u8>)> {
+/// BUSYLEFT (SR10242): `Ok(None)` for an absent key (`-ENODATA`), a volume without attributes (`-ENOTSUP`) or an absent
+/// object (`-ENOENT`); any other refusal is `Err(errno)`, never "no attribute".
+fn attr_get(path: &str, key: &str) -> Result<Option<(u8, Vec<u8>)>, i64> {
     let mut req = alloc::vec![0u8; una_abi::ATTR_REQ_HDR_LEN + path.len() + key.len()];
-    let n = una_abi::attr_req_build(path.as_bytes(), key.as_bytes(), &[], &mut req)?;
+    let Some(n) = una_abi::attr_req_build(path.as_bytes(), key.as_bytes(), &[], &mut req) else { return Err(una_abi::EINVAL) };
     let mut out = alloc::vec![0u8; una_abi::ATTR_WIRE_HDR_LEN + una_abi::ATTR_VALUE_MAX];
     let r = sys(una_abi::SYS_ATTR_GET, req.as_ptr() as u64, n as u64, out.as_mut_ptr() as u64, out.len() as u64);
-    if r < 0 {
-        return None;
+    if r == una_abi::ENODATA || r == una_abi::ENOTSUP || r == una_abi::ENOENT {
+        return Ok(None);
     }
-    let (tag, p, _) = una_abi::attr_wire_parse(&out[..(r as usize).min(out.len())]).ok()?;
-    Some((tag, p.to_vec()))
+    if r < 0 {
+        return Err(r);
+    }
+    let Ok((tag, p, _)) = una_abi::attr_wire_parse(&out[..(r as usize).min(out.len())]) else { return Err(una_abi::EIO) };
+    Ok(Some((tag, p.to_vec())))
 }
 
 /// RING3RENAME: every `(id, path)` SYS_QUERY answers for `q` (una-abi's QUERY reply: `[id u64][path_len u16][path]`).
-fn query(q: &str) -> Vec<(u64, String)> {
+/// BUSYLEFT (SR10242): `-ENOTSUP` (a volume without attributes) answers nothing; any other refusal is `Err(errno)`.
+fn query(q: &str) -> Result<Vec<(u64, String)>, i64> {
     let mut out = alloc::vec![0u8; una_abi::ATTR_OUT_MAX];
     let r = sys(una_abi::SYS_QUERY, q.as_ptr() as u64, q.len() as u64, out.as_mut_ptr() as u64, out.len() as u64);
     let mut v = Vec::new();
-    if r <= 0 {
-        return v;
+    if r == 0 || r == una_abi::ENOTSUP {
+        return Ok(v);
+    }
+    if r < 0 {
+        return Err(r);
     }
     let b = &out[..(r as usize).min(out.len())];
     let mut o = 0usize;
@@ -300,7 +309,7 @@ fn query(q: &str) -> Vec<(u64, String)> {
         }
         o += pl;
     }
-    v
+    Ok(v)
 }
 
 /// RING3RENAME: trash_core's I/O seam over this program's doors — the Trash rule itself (where, the collision name,
@@ -308,8 +317,12 @@ fn query(q: &str) -> Vec<(u64, String)> {
 pub struct PathTrash;
 
 impl trash_core::TrashFs for PathTrash {
-    fn stat(&mut self, path: &str) -> Option<trash_core::Node> {
-        stat(path).ok().map(|s| trash_core::Node { dir: s.kind == 1, id: if s.flags & una_abi::STAT_HAS_ID != 0 { Some(s.id) } else { None } })
+    fn stat(&mut self, path: &str) -> Result<Option<trash_core::Node>, String> {
+        match stat(path) {
+            Ok(s) => Ok(Some(trash_core::Node { dir: s.kind == 1, id: if s.flags & una_abi::STAT_HAS_ID != 0 { Some(s.id) } else { None } })),
+            Err(e) if e == una_abi::ENOENT || e == una_abi::ENOTDIR => Ok(None),
+            Err(e) => Err(alloc::format!("stat {} {}", errno_word(e), e)), // BUSYLEFT (SR10242): never "absent"
+        }
     }
     fn mkdir(&mut self, path: &str) -> Result<(), String> {
         mkdir(path).map_err(|e| alloc::format!("mkdir {} {}", errno_word(e), e))
@@ -324,20 +337,21 @@ impl trash_core::TrashFs for PathTrash {
         };
         r.map_err(|e| alloc::format!("attr {} {}", errno_word(e), e))
     }
-    fn get_attr(&mut self, path: &str, key: &str) -> Option<trash_core::Attr> {
-        match attr_get(path, key)? {
-            (una_abi::ATTR_TAG_STR, p) => String::from_utf8(p).ok().map(trash_core::Attr::Str),
-            (una_abi::ATTR_TAG_INT, p) if p.len() == 8 => {
+    fn get_attr(&mut self, path: &str, key: &str) -> Result<Option<trash_core::Attr>, String> {
+        let got = attr_get(path, key).map_err(|e| alloc::format!("attr {} {}", errno_word(e), e))?; // BUSYLEFT (SR10242)
+        Ok(match got {
+            Some((una_abi::ATTR_TAG_STR, p)) => String::from_utf8(p).ok().map(trash_core::Attr::Str),
+            Some((una_abi::ATTR_TAG_INT, p)) if p.len() == 8 => {
                 let mut w = [0u8; 8];
                 w.copy_from_slice(&p);
                 Some(trash_core::Attr::Int(i64::from_le_bytes(w)))
             }
             _ => None,
-        }
+        })
     }
     fn remove_attr(&mut self, _path: &str, _key: &str) {}
-    fn query(&mut self, q: &str) -> Vec<(u64, String)> {
-        query(q)
+    fn query(&mut self, q: &str) -> Result<Vec<(u64, String)>, String> {
+        query(q).map_err(|e| alloc::format!("query {} {}", errno_word(e), e))
     }
     fn list(&mut self, dir: &str) -> Result<Vec<String>, String> {
         list(dir).map(|v| v.into_iter().map(|n| String::from(n.trim_end_matches('/'))).collect()).map_err(|e| alloc::format!("list {} {}", errno_word(e), e))

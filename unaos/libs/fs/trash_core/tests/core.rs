@@ -22,11 +22,14 @@ struct Mem {
     nodes: BTreeMap<String, N>,
     /// BUSYJOIN (SR10237): a path whose read answers an error (busy, I/O) instead of its bytes.
     unreadable: Option<String>,
+    /// BUSYLEFT (SR10242): a path whose stat / attribute read answers an error; `query_fails`: the query does.
+    stat_fails: Option<String>,
+    query_fails: bool,
 }
 
 impl Mem {
     fn new(ids: bool, ci: bool) -> Self {
-        let mut m = Mem { ids, ci, next: 1, nodes: BTreeMap::new(), unreadable: None };
+        let mut m = Mem { ids, ci, next: 1, nodes: BTreeMap::new(), unreadable: None, stat_fails: None, query_fails: false };
         m.put("/", true);
         m.put("/home", true);
         m.put("/home/una", true);
@@ -54,9 +57,12 @@ impl Mem {
 }
 
 impl TrashFs for Mem {
-    fn stat(&mut self, p: &str) -> Option<Node> {
+    fn stat(&mut self, p: &str) -> Result<Option<Node>, String> {
+        if self.stat_fails.as_deref().is_some_and(|f| self.key(f) == self.key(p)) {
+            return Err("storage busy".into());
+        }
         let ids = self.ids;
-        self.nodes.get(&self.key(p)).map(|n| Node { dir: n.dir, id: ids.then_some(n.id) })
+        Ok(self.nodes.get(&self.key(p)).map(|n| Node { dir: n.dir, id: ids.then_some(n.id) }))
     }
     fn mkdir(&mut self, p: &str) -> Result<(), String> {
         if self.has(p) || !self.has(parent(p)) {
@@ -85,8 +91,11 @@ impl TrashFs for Mem {
         self.nodes.get_mut(&key).ok_or("noent")?.attrs.insert(k.into(), v);
         Ok(())
     }
-    fn get_attr(&mut self, p: &str, k: &str) -> Option<Attr> {
-        self.nodes.get(&self.key(p))?.attrs.get(k).cloned()
+    fn get_attr(&mut self, p: &str, k: &str) -> Result<Option<Attr>, String> {
+        if self.stat_fails.as_deref().is_some_and(|f| self.key(f) == self.key(p)) {
+            return Err("storage busy".into());
+        }
+        Ok(self.nodes.get(&self.key(p)).and_then(|n| n.attrs.get(k).cloned()))
     }
     fn remove_attr(&mut self, p: &str, k: &str) {
         let key = self.key(p);
@@ -94,13 +103,16 @@ impl TrashFs for Mem {
             n.attrs.remove(k);
         }
     }
-    fn query(&mut self, q: &str) -> Vec<(u64, String)> {
+    fn query(&mut self, q: &str) -> Result<Vec<(u64, String)>, String> {
         assert_eq!(q, TRASH_QUERY);
-        self.nodes
+        if self.query_fails {
+            return Err("storage busy".into());
+        }
+        Ok(self.nodes
             .iter()
             .filter(|(_, n)| matches!(n.attrs.get(ATTR_KEY_TRASH_ORIGIN), Some(Attr::Str(s)) if !s.is_empty()))
             .map(|(k, n)| (n.id, k.clone()))
-            .collect()
+            .collect())
     }
     fn list(&mut self, d: &str) -> Result<Vec<String>, String> {
         let kd = self.key(d);
@@ -172,7 +184,7 @@ fn keys_are_the_abi_literals() {
 fn attrs_store_trash_rename_restore_empty() {
     let mut m = Mem::new(true, false);
     let id = m.file("/home/una/note.txt", b"keep me");
-    assert_eq!(store(&mut m, H), Store::Attrs);
+    assert_eq!(store(&mut m, H).unwrap(), Store::Attrs);
     assert_eq!(trash(&mut m, &cx(77), "/home/una/note.txt").unwrap(), "note.txt");
     let es = entries(&mut m, H).unwrap();
     assert_eq!(es, vec![Entry { orig: "/home/una/note.txt".into(), name: "note.txt".into(), when: 77, by: "una".into(), id: Some(id) }]);
@@ -183,8 +195,8 @@ fn attrs_store_trash_rename_restore_empty() {
     // a rename inside the Trash keeps it restorable (identity, not name)
     m.rename("/home/una/.Trash/note.txt", "/home/una/.Trash/renamed.txt").unwrap();
     assert_eq!(restore(&mut m, H, "renamed.txt").unwrap(), "/home/una/note.txt");
-    assert_eq!(m.stat("/home/una/note.txt").unwrap().id, Some(id));
-    assert_eq!(m.get_attr("/home/una/note.txt", ATTR_KEY_TRASH_ORIGIN), None);
+    assert_eq!(m.stat("/home/una/note.txt").unwrap().unwrap().id, Some(id));
+    assert_eq!(m.get_attr("/home/una/note.txt", ATTR_KEY_TRASH_ORIGIN), Ok(None));
     assert_eq!(m.read_file("/home/una/note.txt").unwrap().unwrap(), b"keep me");
     assert!(entries(&mut m, H).unwrap().is_empty());
     // collide, empty: the query finds nothing afterwards
@@ -193,7 +205,7 @@ fn attrs_store_trash_rename_restore_empty() {
     assert_eq!(trash(&mut m, &cx(2), "/home/una/note.txt").unwrap(), "note.txt~1");
     assert_eq!(entries(&mut m, H).unwrap().len(), 2);
     assert_eq!(empty(&mut m, H).unwrap(), 2);
-    assert!(m.query(TRASH_QUERY).is_empty() && entries(&mut m, H).unwrap().is_empty());
+    assert!(m.query(TRASH_QUERY).unwrap().is_empty() && entries(&mut m, H).unwrap().is_empty());
 }
 
 #[test]
@@ -210,7 +222,7 @@ fn attrs_store_scoped_to_this_users_trash() {
 fn index_store_fat_shape() {
     let mut m = Mem::new(false, true);
     m.file("/home/una/TRASHFX.TXT", b"trash me");
-    assert_eq!(store(&mut m, H), Store::Index);
+    assert_eq!(store(&mut m, H).unwrap(), Store::Index);
     assert_eq!(trash(&mut m, &cx(9), "/home/una/TRASHFX.TXT").unwrap(), "TRASHFX.TXT");
     let idx = m.read_file("/home/una/.Trash/.index").unwrap().unwrap();
     assert_eq!(idx, b"/home/una/TRASHFX.TXT\tTRASHFX.TXT\t9\n");
@@ -293,4 +305,42 @@ fn restore_with_an_unreadable_index_says_so() {
     m.unreadable = None;
     assert_eq!(m.read_file("/home/una/.Trash/.index").unwrap().unwrap(), b"/home/una/TRASHFX.TXT\tTRASHFX.TXT\t9\n");
     assert_eq!(restore(&mut m, H, "TRASHFX.TXT").unwrap(), "/home/una/TRASHFX.TXT");
+}
+
+/// BUSYLEFT (SR10242): a stat, attribute read or query that fails is never "absent": the store is not chosen from it,
+/// a collision name is not called free, restore never says "not-in-trash", the Trash is never listed empty — and
+/// nothing moves.
+#[test]
+fn unreadable_stat_attr_query_are_never_absent() {
+    // The home cannot be stat'ed: no store is chosen (never the index on a volume with ids).
+    let mut m = Mem::new(true, false);
+    m.file("/home/una/a.txt", b"a");
+    m.stat_fails = Some(H.into());
+    assert!(store(&mut m, H).is_err());
+    assert!(trash(&mut m, &cx(5), "/home/una/a.txt").is_err());
+    assert!(m.has("/home/una/a.txt") && !m.has("/home/una/.Trash"));
+    m.stat_fails = None;
+    // A collision name that cannot be stat'ed is not free: refused, nothing renamed.
+    trash(&mut m, &cx(5), "/home/una/a.txt").unwrap();
+    m.file("/home/una/a.txt", b"second");
+    m.stat_fails = Some("/home/una/.Trash/a.txt".into());
+    assert!(trash(&mut m, &cx(6), "/home/una/a.txt").unwrap_err().contains("busy"));
+    assert!(m.has("/home/una/a.txt"));
+    m.stat_fails = None;
+    // The query fails: the listing is an error, restore is an error (never "not-in-trash").
+    m.query_fails = true;
+    assert!(entries(&mut m, H).unwrap_err().contains("trash query unreadable"));
+    let e = restore(&mut m, H, "a.txt").unwrap_err();
+    assert!(e.contains("unreadable") && !e.contains("not-in-trash"), "{e}");
+    m.query_fails = false;
+    // An origin attribute that cannot be read: the listing is an error, the item is not hidden.
+    m.stat_fails = Some("/home/una/.Trash/a.txt".into());
+    assert!(entries(&mut m, H).is_err());
+    // The original path cannot be stat'ed: restore refuses (never renames onto a name it could not see).
+    m.stat_fails = Some("/home/una/a.txt".into());
+    assert!(restore(&mut m, H, "a.txt").is_err());
+    assert!(m.has("/home/una/.Trash/a.txt"));
+    m.stat_fails = None;
+    m.unlink("/home/una/a.txt").unwrap();
+    assert_eq!(restore(&mut m, H, "a.txt").unwrap(), "/home/una/a.txt");
 }

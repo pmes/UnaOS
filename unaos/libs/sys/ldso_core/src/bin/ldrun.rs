@@ -97,22 +97,27 @@ fn prot_of(p: u32) -> i32 {
 
 impl Space for Host {
     type File = i32;
-    fn open(&mut self, path: &[u8]) -> Option<(i32, u64)> {
+    fn open(&mut self, path: &[u8]) -> Result<Option<(i32, u64)>, String> {
         let mut c = path.to_vec();
         c.push(0);
         let fd = unsafe { open(c.as_ptr(), 0o2000000) }; // O_RDONLY | O_CLOEXEC
         if fd < 0 {
-            return None;
+            // BUSYLEFT (SR10242): absent (ENOENT, ENOTDIR) moves the search on; any other refusal stops it.
+            let e = std::io::Error::last_os_error();
+            return match e.raw_os_error() {
+                Some(2) | Some(20) => Ok(None),
+                _ => Err(format!("{}: {}", String::from_utf8_lossy(path), e)),
+            };
         }
         let mut st = [0u8; 144];
         if unsafe { fstat(fd, st.as_mut_ptr()) } != 0 {
-            return None;
+            return Err(format!("{}: fstat: {}", String::from_utf8_lossy(path), std::io::Error::last_os_error()));
         }
         let mode = u32::from_le_bytes(st[24..28].try_into().unwrap());
         if mode & 0o170000 != 0o100000 {
-            return None;
+            return Ok(None);
         }
-        Some((fd, u64::from_le_bytes(st[48..56].try_into().unwrap())))
+        Ok(Some((fd, u64::from_le_bytes(st[48..56].try_into().unwrap()))))
     }
     fn read_file(&mut self, f: &i32, off: u64, buf: &mut [u8]) -> bool {
         let mut done = 0;

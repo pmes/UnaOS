@@ -2395,11 +2395,11 @@ pub fn kelf_booted_slot() -> Option<u8> {
 fn kelfstage_selftest() {
     use crate::install::abimage::{self, kelfsha};
     use crate::install::abslot;
-    let before = abimage::kelf_record();
+    let before = abimage::kelf_record().ok().flatten(); // BUSYLEFT (SR10242): an unreadable record fails the legs below
     let a_before = before.as_deref().and_then(|r| kelfsha::find(r, kelfsha::SLOT_A));
     let src = alloc::format!("/boot/{}", abslot::ELF);
     let staged = abimage::stage_image(&src);
-    let rec = abimage::kelf_record();
+    let rec = abimage::kelf_record().ok().flatten();
     // The bytes the stage left as KERNEL.NEW, read back whole: the B row must be THEIR sha256 and pass the loader's check.
     let new_bytes = {
         let mt = crate::shell::vfs_mount_table();
@@ -2454,8 +2454,10 @@ fn kelfstage_selftest() {
     let d = abslot::decide(None, Some(abslot::REC_TRIAL));
     let fallback_ok = case_ok == 5 && d.slot == abslot::Slot::Elf && d.why == abslot::Why::Normal;
     let cleaned = abimage::unstage().is_ok();
-    let after = abimage::kelf_record();
+    let after_r = abimage::kelf_record();
+    let after = after_r.clone().ok().flatten();
     let unstaged_ok = cleaned
+        && after_r.is_ok()
         && after.as_deref().map_or(true, |r| kelfsha::find(r, kelfsha::SLOT_B).is_none())
         && after.as_deref().and_then(|r| kelfsha::find(r, kelfsha::SLOT_A)) == a_before;
     serial_println!(
@@ -2469,8 +2471,8 @@ fn kelfstage_selftest() {
     let pass = rows == 2 && rows_ok && promoted_ok && fallback_ok && unstaged_ok && cut.pass();
     let w = |b: bool| if b { "ok" } else { "bad" };
     serial_println!(
-        ":: KELFSTAGE: rows={} promoted_row={} fallback_trial={} cuts={} halts={} healed={}/{} keyed={} -> {} ::",
-        rows, w(rows_ok && promoted_ok), w(fallback_ok && unstaged_ok), cut.cuts, cut.halts, cut.healed, cut.cuts, w(cut.keyed), if pass { "PASS" } else { "FAIL" }
+        ":: KELFSTAGE: rows={} promoted_row={} fallback_trial={} cuts={} halts={} healed={}/{} keyed={} unreadable={} -> {} ::",
+        rows, w(rows_ok && promoted_ok), w(fallback_ok && unstaged_ok), cut.cuts, cut.halts, cut.healed, cut.cuts, w(cut.keyed), w(cut.unreadable), if pass { "PASS" } else { "FAIL" }
     );
 }
 
@@ -3248,6 +3250,8 @@ struct RamEsp {
     torn: bool,
     dead: bool,
     tore: bool,
+    /// BUSYLEFT (SR10242): a name whose stat / read answers an error (storage busy) instead of its bytes.
+    bad: Option<&'static str>,
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
@@ -3276,12 +3280,18 @@ impl RamEsp {
 
 #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
 impl crate::install::abimage::Esp for RamEsp {
-    fn has(&mut self, name: &str) -> bool {
-        self.at(name).is_some()
+    fn has(&mut self, name: &str) -> Result<bool, &'static str> {
+        if self.bad.is_some_and(|b| b.eq_ignore_ascii_case(name)) {
+            return Err("esp-unreadable");
+        }
+        Ok(self.at(name).is_some())
     }
-    fn get(&mut self, name: &str) -> Option<alloc::vec::Vec<u8>> {
+    fn get(&mut self, name: &str) -> Result<Option<alloc::vec::Vec<u8>>, &'static str> {
+        if self.bad.is_some_and(|b| b.eq_ignore_ascii_case(name)) {
+            return Err("esp-unreadable");
+        }
         let max = crate::install::abimage::kelfsha::MAX;
-        self.file(name).map(|b| b[..b.len().min(max)].to_vec())
+        Ok(self.file(name).map(|b| b[..b.len().min(max)].to_vec()))
     }
     fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
         if !self.dead && self.budget == 0 && self.torn {
@@ -3372,12 +3382,14 @@ struct KelfCuts {
     healed: u32,
     keyed: bool,
     done: bool,
+    /// BUSYLEFT (SR10242): an unreadable record or name stops the promotion and the heal with the directory unchanged.
+    unreadable: bool,
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
 impl KelfCuts {
     fn pass(&self) -> bool {
-        self.done && self.cuts > 0 && self.halts == 0 && self.healed == self.cuts && self.keyed
+        self.done && self.cuts > 0 && self.halts == 0 && self.healed == self.cuts && self.keyed && self.unreadable
     }
 }
 
@@ -3417,8 +3429,10 @@ fn kelfstage_cuts() -> KelfCuts {
         torn: false,
         dead: false,
         tore: false,
+        bad: None,
     };
-    let mut out = KelfCuts { cuts: 0, halts: 0, healed: 0, keyed, done: false };
+    let unreadable = kelfstage_unreadable(&seed);
+    let mut out = KelfCuts { cuts: 0, halts: 0, healed: 0, keyed, done: false, unreadable };
     for k in 0..32u32 {
         for tear in [false, true] {
             let mut e = seed.clone();
@@ -8772,4 +8786,31 @@ pub fn root_release(verdict: &str) {
     }
     #[cfg(not(target_arch = "x86_64"))]
     let _ = verdict;
+}
+
+/// BUSYLEFT (SR10242) — `tests kelfstage`'s unreadable leg (file tail): on the passed-trial seed, a stat or read that
+/// fails for KELF.SHA, KELF.SHA.NEW or KERNEL.NEW makes `promote_on`, and for those or KERNEL.ELF makes `heal_on` (on
+/// the torn state: no KERNEL.ELF, KERNEL.NEW present) answer `Err` with the RAM directory byte-identical — never a
+/// promotion without its record, never a heal that renamed on a read it could not make.
+#[cfg(all(target_arch = "x86_64", feature = "installdemo", feature = "ahci"))]
+fn kelfstage_unreadable(seed: &RamEsp) -> bool {
+    use crate::install::abimage::{self, kelfsha};
+    use crate::install::abslot;
+    let names: [&'static str; 4] = [kelfsha::NAME, kelfsha::NEXT, abslot::ELF, abslot::NEW];
+    let mut torn = seed.clone();
+    torn.files.retain(|(n, _)| !n.eq_ignore_ascii_case(abslot::ELF));
+    let mut ok = true;
+    for bad in names {
+        let mut e = seed.clone();
+        e.bad = Some(bad);
+        let p = abimage::promote_on(&mut e);
+        let p_ok = bad == abslot::ELF || (p.is_err() && e.files == seed.files); // the promotion never READS KERNEL.ELF (it renames it): that name is the heal's
+        let mut h = torn.clone();
+        h.bad = Some(bad);
+        let r = abimage::heal_on(&mut h);
+        let h_ok = r.is_err() && h.files == torn.files;
+        serial_println!("[kelfstage] unreadable name={} promote={} heal={} -> {}", bad, if bad == abslot::ELF { "-" } else if p.is_err() { "refused" } else { "RAN" }, if r.is_err() { "refused" } else { "RAN" }, if p_ok && h_ok { "ok" } else { "WRONG" });
+        ok &= p_ok && h_ok;
+    }
+    ok
 }

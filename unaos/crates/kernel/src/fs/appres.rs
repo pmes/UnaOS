@@ -353,7 +353,10 @@ pub fn sight_in(mt: &MountTable, path: &str) -> Option<App> {
     let (volume, root) = crate::fs::apptrust::trust_of(mt, path); // APPTRUST (B467): where it is decides what a sight may write
     serial_println!("[appres] sighted {} volume={} trust={}", path, volume, if root { "root" } else { "foreign" });
     if !root {
-        sight_twin(mt, path, &key); // APPTRUST2 (B478): the root program of the same name is sighted first, so its key never draws the stick's icon
+        if sight_twin(mt, path, &key).is_err() { // APPTRUST2 (B478): the root program of the same name is sighted first, so its key never draws the stick's icon
+            serial_println!("[appres] foreign sight {} deferred: its root twin could not be read", path); // BUSYLEFT (SR10242)
+            return None;
+        }
         let app = match read_block(mt, path) {
             Ok(Some(b)) => app_from_block(&key, path, &stamp, &b, SOURCE_FOREIGN),
             _ => generic_app(&key, path, &stamp, SOURCE_FOREIGN),
@@ -837,14 +840,23 @@ fn by_key<'a>(r: &'a [App], key: &str) -> Option<&'a App> {
 
 /// A foreign sight of `path`: when `/apps/<leaf>` exists and no root sight of `key` is in the memo, sight it first
 /// (a root sight), so the key names the root program from the stick's first appearance.
-fn sight_twin(mt: &MountTable, path: &str, key: &str) {
+/// BUSYLEFT (SR10242): `Err` when the twin could not be read (its stat, or its sight) — the caller makes no foreign
+/// sight this pass (asked again at the next one), so the stick's program never takes the key from a failed read.
+fn sight_twin(mt: &MountTable, path: &str, key: &str) -> Result<(), ()> {
     let leafn = path.rsplit('/').next().unwrap_or(path);
     let twin = alloc::format!("{}/{}", crate::fs::apptrust::APPS_DIR, leafn);
     if twin == path || REG.lock().iter().any(|a| a.key == key && a.source != SOURCE_FOREIGN) {
-        return;
+        return Ok(());
     }
-    if mt.stat(&twin).is_ok() && crate::fs::apptrust::is_root(mt, &twin) {
-        let _ = sight_in(mt, &twin);
+    match mt.stat(&twin) {
+        Ok(st) => {
+            if crate::fs::apptrust::is_root(mt, &twin) && matches!(st.kind, NodeKind::File) && sight_in(mt, &twin).is_none() {
+                return Err(());
+            }
+            Ok(())
+        }
+        Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => Ok(()),
+        Err(_) => Err(()),
     }
 }
 

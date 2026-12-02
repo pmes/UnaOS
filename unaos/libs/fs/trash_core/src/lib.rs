@@ -54,15 +54,19 @@ pub enum Attr {
 
 /// The I/O seam: the volume the Trash lives on, by absolute path.
 pub trait TrashFs {
-    fn stat(&mut self, path: &str) -> Option<Node>;
+    /// `Ok(None)` when the path does not exist, `Err(why)` when it could not be read. BUSYLEFT (SR10242): absent and
+    /// unreadable were one value, so a busy stat chose the index store, called a taken name free, or said "no such path".
+    fn stat(&mut self, path: &str) -> Result<Option<Node>, String>;
     fn mkdir(&mut self, path: &str) -> Result<(), String>;
     fn rename(&mut self, src: &str, dst: &str) -> Result<(), String>;
     fn set_attr(&mut self, path: &str, key: &str, v: Attr) -> Result<(), String>;
-    fn get_attr(&mut self, path: &str, key: &str) -> Option<Attr>;
+    /// `Ok(None)` when the key (or the object) is absent, `Err(why)` when it could not be read (BUSYLEFT SR10242).
+    fn get_attr(&mut self, path: &str, key: &str) -> Result<Option<Attr>, String>;
     /// Absent keys are not an error.
     fn remove_attr(&mut self, path: &str, key: &str);
     /// `(object id, current absolute path)` of every match.
-    fn query(&mut self, q: &str) -> Vec<(u64, String)>;
+    /// `Err(why)` when the query could not be answered: never an empty Trash (BUSYLEFT SR10242).
+    fn query(&mut self, q: &str) -> Result<Vec<(u64, String)>, String>;
     /// The names in `dir` (`.`/`..` may appear; they are skipped).
     fn list(&mut self, dir: &str) -> Result<Vec<String>, String>;
     fn unlink(&mut self, path: &str) -> Result<(), String>;
@@ -179,10 +183,11 @@ pub fn origins(es: &[Entry]) -> Vec<(String, String)> {
 }
 
 /// THE one choice: attributes where the home volume gives objects an identity, else the index.
-pub fn store(fs: &mut impl TrashFs, home: &str) -> Store {
-    match fs.stat(home) {
-        Some(n) if n.id.is_some() => Store::Attrs,
-        _ => Store::Index,
+/// BUSYLEFT (SR10242): a home that could not be stat'ed is `Err`, never the index store.
+pub fn store(fs: &mut impl TrashFs, home: &str) -> Result<Store, String> {
+    match fs.stat(home)? {
+        Some(n) if n.id.is_some() => Ok(Store::Attrs),
+        _ => Ok(Store::Index),
     }
 }
 
@@ -226,8 +231,8 @@ pub fn render_index(es: &[Entry]) -> String {
 /// What the Trash of `home` holds, or why it could not be read (BUSYJOIN SR10237: an unreadable index is said, never
 /// an empty Trash).
 pub fn entries(fs: &mut impl TrashFs, home: &str) -> Result<Vec<Entry>, String> {
-    match store(fs, home) {
-        Store::Attrs => Ok(attr_entries(fs, home)),
+    match store(fs, home)? {
+        Store::Attrs => attr_entries(fs, home),
         Store::Index => {
             let b = fs.read_file(&index_path(home)).map_err(|why| format!("trash index unreadable: {why}"))?.unwrap_or_default();
             Ok(parse_index(core::str::from_utf8(&b).unwrap_or("")))
@@ -235,33 +240,33 @@ pub fn entries(fs: &mut impl TrashFs, home: &str) -> Result<Vec<Entry>, String> 
     }
 }
 
-fn attr_entries(fs: &mut impl TrashFs, home: &str) -> Vec<Entry> {
+fn attr_entries(fs: &mut impl TrashFs, home: &str) -> Result<Vec<Entry>, String> {
     let td = trash_dir(home);
     let ci = fs.case_insensitive();
     let mut v = Vec::new();
-    for (id, path) in fs.query(TRASH_QUERY) {
+    for (id, path) in fs.query(TRASH_QUERY).map_err(|why| format!("trash query unreadable: {why}"))? {
         if !eq(ci, parent(&path), &td) {
             continue; // another user's Trash, or a stamped object moved out by hand
         }
-        let orig = match fs.get_attr(&path, ATTR_KEY_TRASH_ORIGIN) {
+        let orig = match fs.get_attr(&path, ATTR_KEY_TRASH_ORIGIN)? {
             Some(Attr::Str(s)) if !s.is_empty() => s,
             _ => continue,
         };
-        let when = match fs.get_attr(&path, ATTR_KEY_TRASH_TIME) {
+        let when = match fs.get_attr(&path, ATTR_KEY_TRASH_TIME)? {
             Some(Attr::Int(i)) if i > 0 => i as u64,
             _ => 0,
         };
-        let by = match fs.get_attr(&path, ATTR_KEY_TRASH_BY) {
+        let by = match fs.get_attr(&path, ATTR_KEY_TRASH_BY)? {
             Some(Attr::Str(s)) => s,
             _ => String::new(),
         };
         v.push(Entry { orig, name: leaf(&path).to_string(), when, by, id: Some(id) });
     }
-    v
+    Ok(v)
 }
 
 fn ensure_dir(fs: &mut impl TrashFs, path: &str, depth: usize) -> Result<(), String> {
-    match fs.stat(path) {
+    match fs.stat(path)? {
         Some(n) if n.dir => Ok(()),
         Some(_) => Err(format!("{} is a file", leaf(path))),
         None if depth > 16 || path == "/" => Err(format!("cannot create {path}")),
@@ -305,14 +310,14 @@ pub fn trash(fs: &mut impl TrashFs, cx: &Ctx, path: &str) -> Result<String, Stri
     if lf.is_empty() || lf.contains('\t') || lf.contains('\n') {
         return Err("bad-name".into());
     }
-    if fs.stat(path).is_none() {
+    if fs.stat(path)?.is_none() {
         return Err(format!("no such path: {path}"));
     }
     ensure_dir(fs, &td, 0)?;
     let short = fs.short_names(lf);
     let mut name = lf.to_string();
     let mut n = 0u32;
-    while fs.stat(&join(&td, &name)).is_some() {
+    while fs.stat(&join(&td, &name))?.is_some() {
         n += 1;
         if n > 99 {
             return Err("too-many-collisions".into());
@@ -320,7 +325,7 @@ pub fn trash(fs: &mut impl TrashFs, cx: &Ctx, path: &str) -> Result<String, Stri
         name = collision_name(lf, n, short);
     }
     let dst = join(&td, &name);
-    match store(fs, home) {
+    match store(fs, home)? {
         Store::Attrs => {
             // The record goes ON the object first, then the rekeying rename: a failure between the two
             // leaves a stamped object outside the Trash, which the scoped query ignores and the strip
@@ -353,18 +358,18 @@ pub fn restore(fs: &mut impl TrashFs, home: &str, name: &str) -> Result<String, 
     let i = es.iter().position(|e| eq(ci, &e.name, name)).ok_or_else(|| String::from("not-in-trash"))?;
     let orig = es[i].orig.clone();
     let pd = parent(&orig);
-    match fs.stat(pd) {
+    match fs.stat(pd)? {
         Some(n) if n.dir => {}
         _ => return Err(format!("the original folder {pd} is gone")),
     }
-    if fs.stat(&orig).is_some() {
+    if fs.stat(&orig)?.is_some() {
         return Err(format!("{orig} already exists"));
     }
     let cur = join(&trash_dir(home), &es[i].name);
     match es[i].id {
         Some(id) => {
             // The id's CURRENT path, from the query that just named it (renamed items included).
-            if fs.stat(&cur).and_then(|n| n.id) != Some(id) {
+            if fs.stat(&cur)?.and_then(|n| n.id) != Some(id) {
                 return Err("trashed object moved".into());
             }
             fs.rename(&cur, &orig)?;
@@ -380,7 +385,7 @@ pub fn restore(fs: &mut impl TrashFs, home: &str, name: &str) -> Result<String, 
 }
 
 fn delete_tree(fs: &mut impl TrashFs, path: &str, depth: usize) -> Result<(), String> {
-    let n = fs.stat(path).ok_or_else(|| format!("no such path: {path}"))?;
+    let n = fs.stat(path)?.ok_or_else(|| format!("no such path: {path}"))?;
     if !n.dir {
         return fs.unlink(path);
     }
@@ -399,10 +404,10 @@ fn delete_tree(fs: &mut impl TrashFs, path: &str, depth: usize) -> Result<(), St
 /// Unlink everything in the Trash of `home`. Returns how many items were emptied.
 pub fn empty(fs: &mut impl TrashFs, home: &str) -> Result<usize, String> {
     let td = trash_dir(home);
-    if fs.stat(&td).is_none() {
+    if fs.stat(&td)?.is_none() {
         return Ok(0);
     }
-    let s = store(fs, home);
+    let s = store(fs, home)?;
     let ci = fs.case_insensitive();
     let mut n = 0usize;
     for c in fs.list(&td)? {

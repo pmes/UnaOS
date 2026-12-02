@@ -179,3 +179,26 @@ fn sector_device_count_reports_whole_sectors() {
     let dev = MemSectorDevice::with_sectors(100);
     assert_eq!(dev.sector_count(), 100);
 }
+
+/// BUSYLEFT (SR10242): a partition whose block 0 cannot be READ is an error, never "no UnaFS volume" (the native ACL
+/// store read `Ok(None)` as "no rows" and made every owned file public).
+#[test]
+fn locate_refuses_an_unreadable_partition() {
+    struct Failing(MemSectorDevice);
+    impl SectorDevice for Failing {
+        fn read_sector(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), unafs::adapter::SectorError> {
+            if lba >= 34 && lba < 42 {
+                return Err(unafs::adapter::SectorError::Io("storage busy".into()));
+            }
+            self.0.read_sector(lba, buf)
+        }
+        fn write_sector(&mut self, lba: u64, buf: &[u8]) -> Result<(), unafs::adapter::SectorError> {
+            self.0.write_sector(lba, buf)
+        }
+        fn sector_count(&self) -> u64 {
+            self.0.sector_count()
+        }
+    }
+    let mut dev = Failing(gpt_fixture());
+    assert!(matches!(locate_unafs(&mut dev), Err(PartError::Device(_))));
+}

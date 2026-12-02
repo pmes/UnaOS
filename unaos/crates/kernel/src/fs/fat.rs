@@ -1686,11 +1686,15 @@ pub fn mount_source(source: BlockSource) -> Result<FatFs, FatError> {
     //    misread as a classic partition and send us to parse a BPB at the GPT header sector.
     // BUSYKERNEL (SR10235): a candidate that could not be READ is remembered; when nothing mounts, that read error is
     // the answer (Busy first), never "no FAT volume" — a busy probe read as absent sent the stores to an empty start.
-    let mut probe_err: Option<FatError> = None;
+    // BUSYLEFT (SR10242): an unreadable GPT table or candidate is the ANSWER at once — never a fall-through to the MBR
+    // scan or to the next partition (the wrong FAT could become the store the system writes).
     match scan_gpt(dev_blocks, source) {
         Ok(fs) => return Ok(fs),
         Err(FatError::NotFat) => {}
-        Err(e) => probe_err = Some(e),
+        Err(e) => {
+            serial_println!("[fat] probe handle={:?} gpt unreadable ({:?}) -> refused, the MBR scan not tried", handle_of(source), e); // BUSYLEFT (SR10242): said
+            return Err(e);
+        }
     }
 
     // 3) MBR-partitioned — the UnaOS layout of record: partition 1 = ESP (FAT), partition 2 = UnaFS.
@@ -1705,8 +1709,8 @@ pub fn mount_source(source: BlockSource) -> Result<FatFs, FatError> {
         for p in t.iter() {
             let mut pbs = [0u8; SECTOR_SIZE];
             if let Err(e) = read_sector(source, p.start_lba, &mut pbs) {
-                probe_err = worse_probe_err(probe_err, e);
-                continue;
+                serial_println!("[fat] probe handle={:?} mbr slot={} lba={} unreadable ({:?}) -> refused, never the next partition", handle_of(source), p.slot, p.start_lba, e); // BUSYLEFT (SR10242): an unreadable candidate stops the walk (slot order decides which FAT is the volume)
+                return Err(e);
             }
             let range = crate::drivers::block::PartitionRange::new(handle_of(source), &p);
             if let Ok(fs) = parse_bpb(&pbs, p.start_lba, dev_blocks, Some(range), p.slot, source) {
@@ -1716,7 +1720,7 @@ pub fn mount_source(source: BlockSource) -> Result<FatFs, FatError> {
         }
     }
 
-    Err(probe_err.unwrap_or(FatError::NotFat))
+    Err(FatError::NotFat)
 }
 
 /// PARTITION (GR9): which block-layer registry handle a FAT [`BlockSource`] reads through. The two
@@ -2018,12 +2022,11 @@ fn push_unique(out: &mut alloc::vec::Vec<u32>, v: u32) {
 /// if there is no GPT or no FAT partition. Read-only; the scan is bounded (≤128 entries), and only
 /// entry sizes that divide a 512-byte sector (128 / 256) are handled so no entry straddles a read.
 fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
-    let mut probe_err: Option<FatError> = None; // BUSYKERNEL (SR10235): a candidate read error is the answer when none parses
     for (first_lba, sectors) in gpt_volume_spans(dev_blocks, source)? {
         let mut pbs = [0u8; SECTOR_SIZE];
         if let Err(e) = read_sector(source, first_lba, &mut pbs) {
-            probe_err = worse_probe_err(probe_err, e);
-            continue;
+            serial_println!("[fat] probe handle={:?} gpt lba={} unreadable ({:?}) -> refused, never the next partition", handle_of(source), first_lba, e); // BUSYLEFT (SR10242): an unreadable candidate is the answer, never skipped for the next
+            return Err(e);
         }
         // PARTITION (GR9): bounded by the GPT entry's own extent, exactly as the MBR branch is
         // bounded by the primary entry's — a GPT partition is no more entitled to overrun into its
@@ -2038,7 +2041,7 @@ fn scan_gpt(dev_blocks: u64, source: BlockSource) -> Result<FatFs, FatError> {
             return Ok(fs);
         }
     }
-    Err(probe_err.unwrap_or(FatError::NotFat))
+    Err(FatError::NotFat)
 }
 
 /// The candidate volume spans `(first_lba, sector_count)` named by a GUID Partition Table on
@@ -2117,14 +2120,6 @@ fn gpt_volume_spans(dev_blocks: u64, source: BlockSource) -> Result<alloc::vec::
     //
     //
     Ok(out)
-}
-
-/// BUSYKERNEL (SR10235): the probe error that wins when nothing mounts — Busy over any other (it is the retryable one).
-fn worse_probe_err(cur: Option<FatError>, e: FatError) -> Option<FatError> {
-    match cur {
-        Some(FatError::Busy) => Some(FatError::Busy),
-        _ => Some(e),
-    }
 }
 
 impl FatFs {

@@ -209,7 +209,7 @@ pub fn refresh_in(mt: &MountTable, path: &str, force: bool) -> Refresh {
         Ok(AttrValue::Int(m)) if m == mtime && !force => return Refresh::Fresh,
         _ => {}
     }
-    let (mime, src) = ft::type_of_in(mt, path);
+    let Ok((mime, src)) = ft::type_of_checked(mt, path) else { return Refresh::Failed("type-read") }; // BUSYLEFT (SR10242): no type (nor the extension type) stamped from a failed read
     let name = path.rsplit('/').next().unwrap_or(path);
     let Some((head, tail)) = read_for_facts(mt, path, st.size) else { return Refresh::Failed("read") };
     let facts = facts_for(&mime, name, &head, st.size, &tail);

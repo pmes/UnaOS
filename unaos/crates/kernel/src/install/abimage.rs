@@ -72,15 +72,30 @@ fn esp(name: &str) -> String {
     format!("/boot/{}", name)
 }
 
-fn exists(mt: &MountTable, name: &str) -> bool {
-    mt.stat(&esp(name)).is_ok()
+/// BUSYLEFT (SR10242): `Ok(false)` only when the name is absent; a stat that fails is `Err`, never "absent" (heal,
+/// promote and drop decided on it).
+fn exists(mt: &MountTable, name: &str) -> Result<bool, &'static str> {
+    match mt.stat(&esp(name)) {
+        Ok(_) => Ok(true),
+        Err(VfsError::NoSuchPath | VfsError::NoSuchVolume) => Ok(false),
+        Err(_) => Err("esp-unreadable"),
+    }
 }
 
-/// One record off the ESP (`None` = absent or unreadable — the loader reads it the same way).
-fn read_rec(mt: &MountTable, name: &str) -> Option<Vec<u8>> {
-    let p = esp(name);
-    let st = mt.stat(&p).ok()?;
-    mt.read(&p, 0, (st.size as usize).min(abslot::REC_MAX)).ok()
+/// BUSYLEFT (SR10242): one small ESP file whole, through the ONE whole-file reader (`MountTable::read_whole`):
+/// `Ok(None)` absent, `Err` unreadable, short or larger than `max` (the loader reads an oversized record as a prefix;
+/// the kernel refuses it, so it neither promotes nor arms from it — fails closed).
+fn read_small(mt: &MountTable, name: &str, max: usize) -> Result<Option<Vec<u8>>, &'static str> {
+    match mt.read_whole(&esp(name), max) {
+        Ok(b) => Ok(Some(b)),
+        Err(VfsError::NoSuchPath | VfsError::NoSuchVolume) => Ok(None),
+        Err(_) => Err("esp-unreadable"),
+    }
+}
+
+/// One record off the ESP: `Ok(None)` absent, `Err` unreadable (BUSYLEFT SR10242: was one `None`).
+fn read_rec(mt: &MountTable, name: &str) -> Result<Option<Vec<u8>>, &'static str> {
+    read_small(mt, name, abslot::REC_MAX)
 }
 
 /// Replace a whole small file (create, or truncate to 0) and write `bytes`.
@@ -95,7 +110,7 @@ fn put(mt: &MountTable, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
 }
 
 fn drop_file(mt: &MountTable, name: &str) -> Result<(), &'static str> {
-    if !exists(mt, name) {
+    if !exists(mt, name)? {
         return Ok(());
     }
     mt.unlink(&esp(name), KERNEL_PRINCIPAL).map_err(|_| "unlink")
@@ -112,9 +127,10 @@ fn kelf_of(head: &[u8]) -> Option<u64> {
 /// the one sequence runs on the boot FAT ([`Fat`]) and on `tests kelfstage`'s RAM directory, which loses power after N
 /// mutations. `rm` of an absent file is `Ok` and mutates nothing; `mv` onto an existing name is refused (FAT's rule).
 pub(crate) trait Esp {
-    fn has(&mut self, name: &str) -> bool;
-    /// A small record, whole (at most `kelfsha::MAX` bytes); `None` when absent.
-    fn get(&mut self, name: &str) -> Option<Vec<u8>>;
+    /// BUSYLEFT (SR10242): `Err` when the name could not be stat'ed — never "absent".
+    fn has(&mut self, name: &str) -> Result<bool, &'static str>;
+    /// A small record, whole (at most `kelfsha::MAX` bytes); `Ok(None)` when absent, `Err` when unreadable.
+    fn get(&mut self, name: &str) -> Result<Option<Vec<u8>>, &'static str>;
     fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), &'static str>;
     fn mv(&mut self, from: &str, to: &str) -> Result<(), &'static str>;
     fn rm(&mut self, name: &str) -> Result<(), &'static str>;
@@ -124,13 +140,11 @@ pub(crate) trait Esp {
 struct Fat<'a>(&'a MountTable);
 
 impl Esp for Fat<'_> {
-    fn has(&mut self, name: &str) -> bool {
+    fn has(&mut self, name: &str) -> Result<bool, &'static str> {
         exists(self.0, name)
     }
-    fn get(&mut self, name: &str) -> Option<Vec<u8>> {
-        let p = esp(name);
-        let st = self.0.stat(&p).ok()?;
-        self.0.read(&p, 0, (st.size as usize).min(kelfsha::MAX)).ok()
+    fn get(&mut self, name: &str) -> Result<Option<Vec<u8>>, &'static str> {
+        read_small(self.0, name, kelfsha::MAX)
     }
     fn put(&mut self, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
         put(self.0, name, bytes)
@@ -153,15 +167,13 @@ pub struct Staged {
     pub sha: [u8; 32],
 }
 
-/// KELFSTAGE: `KELF.SHA`'s bytes (at most `kelfsha::MAX`); `None` when absent.
-fn read_kelf(mt: &MountTable) -> Option<Vec<u8>> {
-    let p = esp(kelfsha::NAME);
-    let st = mt.stat(&p).ok()?;
-    mt.read(&p, 0, (st.size as usize).min(kelfsha::MAX)).ok()
+/// KELFSTAGE: `KELF.SHA`'s bytes (at most `kelfsha::MAX`); `Ok(None)` when absent, `Err` unreadable (BUSYLEFT SR10242).
+fn read_kelf(mt: &MountTable) -> Result<Option<Vec<u8>>, &'static str> {
+    read_small(mt, kelfsha::NAME, kelfsha::MAX)
 }
 
 /// KELFSTAGE: `KELF.SHA` as the namespace holds it (`tests kelfstage`).
-pub fn kelf_record() -> Option<Vec<u8>> {
+pub fn kelf_record() -> Result<Option<Vec<u8>>, &'static str> {
     read_kelf(&crate::shell::vfs_mount_table())
 }
 
@@ -180,8 +192,9 @@ fn kelf_put_row(mt: &MountTable, slot: u8, row: Option<&[u8]>) -> Result<(), &'s
 /// describe the outgoing image, so the record is removed (`no-record` = `unverified`, never a lockout). The word says
 /// which.
 /// STAGEWINDOW: the heal's path for a torn promotion that wrote no `KELF.SHA.NEW` (a kernel before STAGEWINDOW).
-fn kelf_promote_on<E: Esp>(e: &mut E) -> &'static str {
-    let Some(old) = e.get(kelfsha::NAME) else { return "none" };
+/// BUSYLEFT (SR10242): `old` is the record as read BEFORE the rename (an unreadable record stopped the heal there).
+fn kelf_promote_on<E: Esp>(e: &mut E, old: Option<Vec<u8>>) -> &'static str {
+    let Some(old) = old else { return "none" };
     let mut out = [0u8; kelfsha::MAX];
     match kelfsha::promoted(&old, &mut out) {
         Some(n) => match e.put(kelfsha::NAME, &out[..n]) {
@@ -324,7 +337,13 @@ pub fn unstage() -> Result<(), &'static str> {
 /// `power::prelude`: the user asked for this restart / shut down. Arms the staged image (only when one is staged).
 pub fn note_user_shutdown(action: &str) {
     let mt = crate::shell::vfs_mount_table();
-    let stage = read_rec(&mt, abslot::STAGE);
+    let stage = match read_rec(&mt, abslot::STAGE) {
+        Ok(s) => s,
+        Err(e) => {
+            serial_println!("[update] shutdown record why=user act={} -> not armed: STAGE.REC {} (the current image boots next)", action, e); // BUSYLEFT (SR10242)
+            return;
+        }
+    };
     if !abslot::staged(stage.as_deref()) {
         return;
     }
@@ -339,7 +358,14 @@ pub fn note_user_shutdown(action: &str) {
 /// The boot's DESKTOPBUILT verdict. A PASS on the loader's TRIAL boot of `KERNEL.NEW` promotes it to `KERNEL.ELF`.
 pub fn desktop_built(pass: bool) {
     let mt = crate::shell::vfs_mount_table();
-    if exists(&mt, kelfsha::NEXT) {
+    let next = match exists(&mt, kelfsha::NEXT) {
+        Ok(n) => n,
+        Err(e) => {
+            serial_println!("[update] desktopbuilt: KELF.SHA.NEW {} -> nothing settled or promoted this boot", e); // BUSYLEFT (SR10242)
+            return;
+        }
+    };
+    if next {
         // STAGEWINDOW: a promotion was cut between its record write and its commit — settle it before anything reads it.
         let _unlock = bootfat::fat_unlock(Writer::Updater, "settle KELF.SHA.NEW");
         if bootfat::allows() {
@@ -349,9 +375,14 @@ pub fn desktop_built(pass: bool) {
         }
     }
     settle(&mt);
-    let stage = read_rec(&mt, abslot::STAGE);
+    let (stage, shut) = match (read_rec(&mt, abslot::STAGE), read_rec(&mt, abslot::SHUTDOWN)) {
+        (Ok(a), Ok(b)) => (a, b),
+        _ => {
+            serial_println!("[update] desktopbuilt: a record is unreadable -> not promoted this boot (the next boot asks again)"); // BUSYLEFT (SR10242)
+            return;
+        }
+    };
     let staged = abslot::staged(stage.as_deref());
-    let shut = read_rec(&mt, abslot::SHUTDOWN);
     let trial = shut.as_deref().and_then(|r| abslot::field(r, b"why")) == Some(&b"trial"[..]);
     let booted = crate::tests::kelf_booted_slot();
     if !should_promote(staged, trial, booted) {
@@ -389,15 +420,19 @@ pub(crate) enum Healed {
 /// booted in that state) BEFORE anything overwrites or removes `KERNEL.NEW`, which is then the only kernel; and
 /// (STAGEWINDOW) settle a `KELF.SHA.NEW` the promotion was cut beside.
 pub(crate) fn heal_on<E: Esp>(e: &mut E) -> Result<Healed, &'static str> {
-    let next = e.has(kelfsha::NEXT);
-    if !e.has(abslot::ELF) && e.has(abslot::NEW) {
+    // BUSYLEFT (SR10242): every read before the first mutation; an unreadable name stops the heal with nothing changed.
+    let next = e.has(kelfsha::NEXT)?;
+    let elf = e.has(abslot::ELF)?;
+    let new = e.has(abslot::NEW)?;
+    if !elf && new {
+        let old = if next { None } else { e.get(kelfsha::NAME)? };
         e.mv(abslot::NEW, abslot::ELF).map_err(|_| "heal-rename")?;
         // KELFSTAGE: the record follows the rename. STAGEWINDOW: the next record was written before the renames.
         let k = if next {
             commit_on(e)?;
             "row-A-next"
         } else {
-            kelf_promote_on(e)
+            kelf_promote_on(e, old)
         };
         e.rm(abslot::OLD)?;
         return Ok(Healed::Renamed(k));
@@ -405,7 +440,7 @@ pub(crate) fn heal_on<E: Esp>(e: &mut E) -> Result<Healed, &'static str> {
     if !next {
         return Ok(Healed::Nothing);
     }
-    if e.has(abslot::NEW) {
+    if new {
         e.rm(kelfsha::NEXT)?;
         Ok(Healed::NextDropped)
     } else {
@@ -431,11 +466,12 @@ fn heal(mt: &MountTable) -> Result<(), &'static str> {
 /// The loader reads `KELF.SHA.NEW` as the record while it exists: every cut boots `ok` or `unverified` (the state
 /// table is in the STAGEWINDOW commit; `tests kelfstage` cuts power after every write). Ok carries the record's word.
 pub(crate) fn promote_on<E: Esp>(e: &mut E) -> Result<&'static str, &'static str> {
-    if !e.has(abslot::NEW) {
+    if !e.has(abslot::NEW)? {
         return Err("new-missing");
     }
+    let cur = e.get(kelfsha::NAME)?; // BUSYLEFT (SR10242): an unreadable record stops the promotion before any change (never "no record")
     e.rm(abslot::OLD)?;
-    let word = match e.get(kelfsha::NAME) {
+    let word = match cur {
         None => {
             e.rm(kelfsha::NEXT)?;
             "none"
@@ -445,7 +481,7 @@ pub(crate) fn promote_on<E: Esp>(e: &mut E) -> Result<&'static str, &'static str
             match kelfsha::promoted(&cur, &mut out) {
                 Some(n) => {
                     let next = &out[..n];
-                    if e.put(kelfsha::NEXT, next).is_err() || e.get(kelfsha::NEXT).as_deref() != Some(next) {
+                    if e.put(kelfsha::NEXT, next).is_err() || e.get(kelfsha::NEXT).ok().flatten().as_deref() != Some(next) {
                         let _ = e.rm(kelfsha::NEXT);
                         return Err("kelfsha-next-write");
                     }
@@ -505,8 +541,8 @@ pub fn selftest() {
     let (stage_w, rec_ok, kelf) = match stage_image(&src) {
         Ok(st) => {
             let mt = crate::shell::vfs_mount_table();
-            let rec = read_rec(&mt, abslot::STAGE);
-            let shut = read_rec(&mt, abslot::SHUTDOWN);
+            let rec = read_rec(&mt, abslot::STAGE).ok().flatten(); // fixture: an unreadable record fails the leg
+            let shut = read_rec(&mt, abslot::SHUTDOWN).ok().flatten();
             let r = rec.as_deref();
             let ok = abslot::staged(r)
                 && r.and_then(|r| abslot::field(r, b"kelf")).and_then(abslot::parse_hex) == Some(st.kelf)
@@ -523,7 +559,7 @@ pub fn selftest() {
     verb(&mut |s: &str| said.push_str(s), &[src.as_str()]);
     let verb_ok = {
         let mt = crate::shell::vfs_mount_table();
-        let rec = read_rec(&mt, abslot::STAGE);
+        let rec = read_rec(&mt, abslot::STAGE).ok().flatten(); // fixture: an unreadable record fails the leg
         let r = rec.as_deref();
         let k = r.and_then(|r| abslot::field(r, b"kelf")).and_then(abslot::parse_hex);
         abslot::staged(r) && k.is_some_and(|k| said.contains(&format!("staged kelf={:#x} ", k)))
@@ -602,9 +638,9 @@ pub fn status() -> Status {
         hash_ok: v.hash == unaos_boot_info::KELF_HASH_OK,
         sha: format!("{:02x}{:02x}{:02x}{:02x}", v.sha[0], v.sha[1], v.sha[2], v.sha[3]),
     });
-    let stage = read_rec(&mt, abslot::STAGE);
-    let side = read_rec(&mt, SIDECAR);
-    let shut = read_rec(&mt, abslot::SHUTDOWN);
+    let stage = read_rec(&mt, abslot::STAGE).unwrap_or(None); // display only: an unreadable record shows as none here and writes nothing
+    let side = read_rec(&mt, SIDECAR).unwrap_or(None);
+    let shut = read_rec(&mt, abslot::SHUTDOWN).unwrap_or(None);
     let kelf_of_rec = |r: Option<&[u8]>| r.and_then(|r| abslot::field(r, b"kelf")).and_then(abslot::parse_hex);
     let staged = abslot::staged(stage.as_deref()).then(|| {
         let kelf = kelf_of_rec(stage.as_deref()).unwrap_or(0);
@@ -612,7 +648,7 @@ pub fn status() -> Status {
         let s = if mine { side.as_deref() } else { None };
         StageInfo { kelf, bytes: field_dec(stage.as_deref(), b"bytes").unwrap_or(0), src: field_str(s, b"src"), sha: field_str(s, b"sha"), at: field_dec(s, b"at").unwrap_or(0) }
     });
-    let fell = staged.is_none() && shut.as_deref().and_then(|r| abslot::field(r, b"why")) == Some(&b"fallback"[..]) && exists(&mt, abslot::NEW);
+    let fell = staged.is_none() && shut.as_deref().and_then(|r| abslot::field(r, b"why")) == Some(&b"fallback"[..]) && exists(&mt, abslot::NEW).unwrap_or(false);
     let set_aside = fell.then(|| field_dec(side.as_deref(), b"fell").unwrap_or(0));
     Status { running, staged, set_aside }
 }
@@ -632,12 +668,14 @@ fn boot_n() -> u64 {
 /// At the boot's DESKTOPBUILT verdict: the first boot after the loader's fallback notes which boot it was (`fell=` in
 /// the [`SIDECAR`], once) — the row then says "set aside (boot <n>)" on every later boot. `Some(n)` when it wrote.
 fn settle(mt: &MountTable) -> Option<u64> {
-    let stage = read_rec(mt, abslot::STAGE);
-    let shut = read_rec(mt, abslot::SHUTDOWN);
-    if abslot::staged(stage.as_deref()) || shut.as_deref().and_then(|r| abslot::field(r, b"why")) != Some(&b"fallback"[..]) || !exists(mt, abslot::NEW) {
+    // BUSYLEFT (SR10242): any record unreadable -> nothing written (the provenance note is never rebuilt from nothing).
+    let (Ok(stage), Ok(shut), Ok(new), Ok(side)) = (read_rec(mt, abslot::STAGE), read_rec(mt, abslot::SHUTDOWN), exists(mt, abslot::NEW), read_rec(mt, SIDECAR)) else {
+        serial_println!("[update] set-aside note: a record is unreadable -> not written this boot");
+        return None;
+    };
+    if abslot::staged(stage.as_deref()) || shut.as_deref().and_then(|r| abslot::field(r, b"why")) != Some(&b"fallback"[..]) || !new {
         return None;
     }
-    let side = read_rec(mt, SIDECAR);
     if side.as_deref().and_then(|r| abslot::field(r, b"fell")).is_some() {
         return None;
     }

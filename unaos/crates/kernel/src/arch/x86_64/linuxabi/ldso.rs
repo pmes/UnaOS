@@ -84,15 +84,21 @@ impl KSpace<'_> {
 impl Space for KSpace<'_> {
     type File = Arc<String>;
 
-    fn open(&mut self, path: &[u8]) -> Option<(Arc<String>, u64)> {
-        use crate::fs::vfs::NodeKind;
-        let p = core::str::from_utf8(path).ok()?;
+    /// BUSYLEFT (SR10242): only an ABSENT candidate moves the search on; a stat that fails stops the load (a busy
+    /// `/lib/libX.so` used to load `libX.so` from a later directory).
+    fn open(&mut self, path: &[u8]) -> Result<Option<(Arc<String>, u64)>, String> {
+        use crate::fs::vfs::{NodeKind, VfsError};
+        let Ok(p) = core::str::from_utf8(path) else { return Ok(None) };
         let full = crate::shell::vfs_path(p);
-        let st = crate::shell::vfs_mount_table().stat(&full).ok()?;
+        let st = match crate::shell::vfs_mount_table().stat(&full) {
+            Ok(st) => st,
+            Err(VfsError::NoSuchPath | VfsError::NoSuchVolume | VfsError::NotADirectory) => return Ok(None),
+            Err(e) => return Err(alloc::format!("{}: unreadable ({:?})", full, e)),
+        };
         if matches!(st.kind, NodeKind::Dir) {
-            return None;
+            return Ok(None);
         }
-        Some((Arc::new(full), st.size))
+        Ok(Some((Arc::new(full), st.size)))
     }
 
     fn read_file(&mut self, f: &Arc<String>, off: u64, buf: &mut [u8]) -> bool {

@@ -90,8 +90,10 @@ pub const LOADER_SYMS: [(&[u8], u64); 8] = [
 /// only faulted in where a relocation writes.
 pub trait Space {
     type File: Clone;
-    /// Open `path` for reading: the handle and the file's size.
-    fn open(&mut self, path: &[u8]) -> Option<(Self::File, u64)>;
+    /// Open `path` for reading: `Ok(Some)` the handle and the file's size, `Ok(None)` when nothing usable is there (absent,
+    /// not a file), `Err(why)` when it could not be read. BUSYLEFT (SR10242): a failed read was "absent", so the search
+    /// moved on and loaded a same-named library from a LATER directory.
+    fn open(&mut self, path: &[u8]) -> Result<Option<(Self::File, u64)>, String>;
     /// Read exactly `buf.len()` bytes at `off`.
     fn read_file(&mut self, f: &Self::File, off: u64, buf: &mut [u8]) -> bool;
     /// Reserve `len` bytes (page multiple): first fit, or exactly at `fixed`. The range is inaccessible until mapped.
@@ -593,9 +595,10 @@ impl<F: Clone> Loader<F> {
         self.objs.iter().position(|o| o.soname == name || o.path == name || (!name.contains(&b'/') && basename(&o.path) == name))
     }
 
-    fn find_lib<S: Space<File = F>>(&self, sp: &mut S, name: &[u8], needer: usize) -> Option<(Vec<u8>, F, u64)> {
+    /// BUSYLEFT (SR10242): `Err` at the FIRST candidate that could not be read — the search never continues past it.
+    fn find_lib<S: Space<File = F>>(&self, sp: &mut S, name: &[u8], needer: usize) -> R<Option<(Vec<u8>, F, u64)>> {
         if name.contains(&b'/') {
-            return sp.open(name).map(|(f, n)| (name.to_vec(), f, n));
+            return Ok(sp.open(name)?.map(|(f, n)| (name.to_vec(), f, n)));
         }
         let mut dirs: Vec<Vec<u8>> = Vec::new();
         let expand = |d: &[u8], who: &Obj<F>| -> Vec<u8> {
@@ -638,11 +641,11 @@ impl<F: Clone> Loader<F> {
                 p.push(b'/');
             }
             p.extend_from_slice(name);
-            if let Some((f, size)) = sp.open(&p) {
-                return Some((p, f, size));
+            if let Some((f, size)) = sp.open(&p)? {
+                return Ok(Some((p, f, size)));
             }
         }
-        None
+        Ok(None)
     }
 
     /// Load every `DT_NEEDED` of `from..` breadth-first (new objects join `group`).
@@ -659,7 +662,7 @@ impl<F: Clone> Loader<F> {
                         i
                     }
                     None => {
-                        let (p, f, size) = self.find_lib(sp, &n, q).ok_or_else(|| {
+                        let (p, f, size) = self.find_lib(sp, &n, q)?.ok_or_else(|| {
                             format!("{}: needed {} not found (search: {})", s(&self.objs[q].path), s(&n), self.search_str())
                         })?;
                         let i = self.map_object(sp, &p, f, size)?;
@@ -1106,7 +1109,7 @@ impl<F: Clone> Loader<F> {
     /// Load the program at `path` and everything it needs; relocate; lay out TLS; build the trampoline and its tables.
     /// `gates` = the host runner's (dlopen, dlsym, dlclose, dladdr) functions; `None` = the kernel's syscall gates.
     pub fn load_program<S: Space<File = F>>(&mut self, sp: &mut S, path: &[u8], gates: Option<[u64; 4]>) -> R<Start> {
-        let (f, size) = sp.open(path).ok_or_else(|| format!("{}: cannot open", s(path)))?;
+        let (f, size) = sp.open(path)?.ok_or_else(|| format!("{}: cannot open", s(path)))?;
         let exe = self.map_object(sp, path, f, size)?;
         if exe != 0 {
             return Err(String::from("load_program on a used loader"));
@@ -1223,7 +1226,7 @@ impl<F: Clone> Loader<F> {
         if flags & RTLD_NOLOAD != 0 {
             return Err(format!("{}: not loaded (RTLD_NOLOAD)", s(path)));
         }
-        let (p, f, size) = self.find_lib(sp, path, 0).ok_or_else(|| format!("{}: cannot open shared object file", s(path)))?;
+        let (p, f, size) = self.find_lib(sp, path, 0)?.ok_or_else(|| format!("{}: cannot open shared object file", s(path)))?;
         let first = self.objs.len();
         let root = self.map_object(sp, &p, f, size)?;
         self.objs[root].group = root;
