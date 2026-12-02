@@ -1053,9 +1053,40 @@ pub struct FatBackend {
     /// `APPS/VUG.ELF` on the medium and can never reach above the directory. Set only by
     /// [`FatBackend::rooted`].
     root: String,
+    /// PATHAUTH (LEDGER SR10251): this mount IS the boot FAT (the volume the kernel was found on), so a read by any
+    /// principal but the kernel's follows the boot FAT's posture (`pathauth_core::boot_fat_read`: the kernel-only set,
+    /// the descriptor owner rows, the public trees, a home is its user's) instead of the world-readable mount
+    /// capability. Set only by [`FatBackend::boot_volume`], at the boot mounts.
+    boot: bool,
 }
 
 impl FatBackend {
+    /// PATHAUTH (LEDGER SR10251): mark this mount as the boot FAT (see the `boot` field).
+    pub fn boot_volume(mut self) -> Self {
+        self.boot = true;
+        self
+    }
+
+    /// PATHAUTH (LEDGER SR10251): a read of `rel` on the boot FAT by `principal` (never the kernel's). The volume path
+    /// (every alias of the volume reaches the same one), whether it names a directory, and the descriptor surface's own
+    /// owner-row answer for that principal, into the one pure posture. A refusal says why, once per reason per boot.
+    fn boot_read(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
+        let vol = self.on_volume(rel);
+        let vol = if vol.is_empty() { String::from("/") } else { vol };
+        let is_dir = match self.stat(rel) {
+            Ok(st) => st.kind == NodeKind::Dir,
+            Err(VfsError::NoSuchPath) => false,
+            Err(e) => return Err(e),
+        };
+        let row = crate::fs::pathauth::owner_row(self.source, &vol, principal);
+        let v = pathauth_core::boot_fat_read(&vol, is_dir, principal, row);
+        if v.permitted() {
+            return Ok(());
+        }
+        crate::fs::pathauth::say_refused(&vol, principal, v.reason());
+        Err(VfsError::Denied)
+    }
+
     /// Mount a FAT volume into the VFS with an explicit ACL posture, reading
     /// through the globally-registered block device
     /// ([`Default`](crate::fs::fat::BlockSource::Default) — the SD boot partition
@@ -1067,6 +1098,7 @@ impl FatBackend {
             world_readable,
             source: crate::fs::fat::BlockSource::Default,
             root: String::new(),
+            boot: false,
         }
     }
 
@@ -1091,6 +1123,7 @@ impl FatBackend {
             world_readable: true,
             source: crate::fs::fat::BlockSource::Usb,
             root: String::new(),
+            boot: false,
         }
     }
 
@@ -1412,6 +1445,9 @@ impl VfsBackend for FatBackend {
     }
 
     fn authorize_read(&self, _rel: &str, principal: &str) -> Result<(), VfsError> {
+        if self.boot && principal != KERNEL_PRINCIPAL {
+            return self.boot_read(_rel, principal); // PATHAUTH (SR10251): the boot FAT's posture, not the mount capability
+        }
         // FOREIGN-VOLUME POSTURE (doc §5): no per-file owners. The whole volume
         // shares one mount capability — permit the volume principal, kernel
         // authority always, and everyone iff the mount is world-readable.
@@ -2823,6 +2859,7 @@ impl FatBackend {
             world_readable,
             source,
             root: String::new(),
+            boot: false,
         }
     }
 }
@@ -3280,6 +3317,9 @@ pub fn el0_locate_in(
     create: bool,
     created: &mut bool,
 ) -> Result<(crate::fs::fat::DirEntry, u64, usize), El0LocateError> {
+    if (path.starts_with('/') && pathauth_core::kernel_only(path)) || pathauth_core::kernel_leaf(path.rsplit('/').next().unwrap_or("")) {
+        return Err(el0_kernel_only()); // PATHAUTH (SR10251): the kernel-only set, before any walk or create
+    }
     let (parent, leaf) = el0_walk_from(fs, path, base)?;
     el0_locate_leaf(fs, parent, leaf, create, created)
 }
@@ -3334,8 +3374,20 @@ pub fn el0_locate(
     create: bool,
     created: &mut bool,
 ) -> Result<(crate::fs::fat::DirEntry, u64, usize), El0LocateError> {
+    if pathauth_core::kernel_only(path) {
+        return Err(el0_kernel_only()); // PATHAUTH (SR10251): the accounts file, the ACL store and the HCRON tree, rooted, before any walk or create
+    }
     let (parent, leaf) = el0_walk(fs, path)?;
     el0_locate_leaf(fs, parent, leaf, create, created)
+}
+
+/// PATHAUTH (LEDGER SR10251): the refusal of a name in `pathauth_core::kernel_only` — typed `KernelOwned` where the
+/// variant exists (`login`), else `Invalid` (`-EINVAL`), the spelling VFSOWNED's first cut used.
+fn el0_kernel_only() -> El0LocateError {
+    #[cfg(feature = "login")]
+    return El0LocateError::KernelOwned;
+    #[cfg(not(feature = "login"))]
+    El0LocateError::Invalid
 }
 
 /// DIRNS M2: the leaf half of [`el0_locate`] (kernel-owned refusal, lookup, optional create), split

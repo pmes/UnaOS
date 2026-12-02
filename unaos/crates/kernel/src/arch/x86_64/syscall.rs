@@ -32456,3 +32456,30 @@ pub fn pathwit_owner_row(leaf: &str, set: bool) -> bool {
     }
     true
 }
+
+// =================================================================================================
+// PATHAUTH H2 (LEDGER SR10251) — the boot FAT's owner-row question, asked by `fs::pathauth::owner_row` for
+// `FatBackend::authorize_read` on a boot mount: this arch keys its descriptor owner rows by created NAME
+// (`OWNED_FILES[nameid]`, a root-level `U10_NAMES` entry), so a volume path that is one root-level created name with a
+// row is judged by the descriptor surface's own `owned_access_ok(.., CAP_READ)` for the current slot — and only when
+// that slot's own ATTRSURF principal IS `principal` (the kernel acting for someone holds no slot: refused).
+// =================================================================================================
+pub fn fat_owner_row(source: crate::fs::fat::BlockSource, vol_path: &str, principal: &str) -> pathauth_core::Row {
+    use pathauth_core::Row;
+    let _ = source;
+    let mut c = vol_path.split('/').filter(|c| !c.is_empty());
+    let (Some(leaf), None) = (c.next(), c.next()) else {
+        return Row::None;
+    };
+    let Some(id) = U10_NAMES.iter().position(|n| n.eq_ignore_ascii_case(leaf)) else {
+        return Row::None;
+    };
+    if owned_is_public(id) {
+        return Row::None;
+    }
+    let row = caller_row();
+    if row == SHARED_ROW || attrsurf_principal(row) != principal {
+        return Row::Refuses;
+    }
+    if owned_access_ok(id, row, slot_gen(row), CAP_READ) { Row::Admits } else { Row::Refuses }
+}

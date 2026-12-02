@@ -157,3 +157,36 @@ pub fn write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64
 
 // The core's header length is una-abi's (the core has no dependency to read it from).
 const _: () = assert!(pathauth_core::HDR_LEN == una_abi::PATH_IO_HDR_LEN);
+
+/// PATHAUTH H2: the descriptor owner row of the boot-FAT file at `vol_path`, as the descriptor surface's own check
+/// (each arch's `owned_access_ok`) answers it for `principal` — consulted for the CURRENT task only when that task's
+/// own principal IS `principal`; a row seen on behalf of anyone else refuses. A build with no ring 3 has no rows.
+pub fn owner_row(source: crate::fs::fat::BlockSource, vol_path: &str, principal: &str) -> pathauth_core::Row {
+    #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
+    {
+        return crate::arch::syscall::fat_owner_row(source, vol_path, principal);
+    }
+    #[cfg(not(any(target_arch = "x86_64", feature = "aarch64_el0")))]
+    {
+        let _ = (source, vol_path, principal);
+        pathauth_core::Row::None
+    }
+}
+
+/// PATHAUTH H2: one wire line per refusal reason per boot — `[pathauth] boot-fat read refused path=<p> principal=<who>
+/// reason=<r>`.
+pub fn say_refused(vol_path: &str, principal: &str, reason: &'static str) {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let bit = match reason {
+        "kernel-only" => 1,
+        "owner-row" => 2,
+        "owner-row-unknown" => 4,
+        "another-home" => 8,
+        "unnamed-tree" => 16,
+        _ => 32,
+    };
+    if SAID.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+        serial_println!("[pathauth] boot-fat read refused path={} principal={} reason={}", vol_path, principal, reason);
+    }
+}

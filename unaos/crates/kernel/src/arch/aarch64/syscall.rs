@@ -22644,6 +22644,9 @@ fn bus_ls(text: &mut alloc::vec::Vec<u8>) -> i64 {
 /// (<= 512 B, one chain hop) stays under the ns hold so a concurrent unlink cannot free the
 /// chain mid-read (the F3 bounded-span rule; cat claims no descriptor to defer against).
 fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut alloc::vec::Vec<u8>) -> i64 {
+    if asid != 0 && (pathauth_core::kernel_only(name)) {
+        return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
+    }
     if name.eq_ignore_ascii_case(ATR_NAME) {
         return EACCES; // the kernel owns the ACL store — mirror sys_open's outright deny
     }
@@ -22687,6 +22690,9 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
 /// persist runs AFTER the hold drops (the K5B discipline, exactly like sys_open). A successful
 /// cp's reply body is EMPTY (status 0 is the whole truth — the native error-reply symmetry).
 fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> i64 {
+    if asid != 0 && (pathauth_core::kernel_only(src) || pathauth_core::kernel_only(dst)) {
+        return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
+    }
     if asid != 0 && machine_store_open_refused(dst, O_CREAT, &ppid) { return EACCES; } if src.eq_ignore_ascii_case(ATR_NAME) || dst.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES;
     }
@@ -22781,6 +22787,9 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
 /// invoker. A previously-owned file stays owned by its owner; a public file becomes private to the
 /// writer (the sys_open(O_CREAT) private policy, applied uniformly to create and truncate).
 fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &[u8]) -> i64 {
+    if asid != 0 && (pathauth_core::kernel_only(name)) {
+        return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
+    }
     if asid != 0 && machine_store_open_refused(name, O_CREAT, &ppid) { return EACCES; } if name.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES; // the kernel owns the ACL store — never a writable name
     }
@@ -22908,6 +22917,9 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
 /// the owner row dropped, and the cluster chain freed (or deferred to a concurrent opener's last
 /// close). Errnos mirror sys_unlink/the cat gate: ATR deny / mount / -ENOENT / -EISDIR / -EACCES.
 fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
+    if asid != 0 && (pathauth_core::kernel_only(name)) {
+        return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
+    }
     if name.eq_ignore_ascii_case(ATR_NAME) {
         return EACCES;
     }
@@ -22975,6 +22987,9 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
 /// re-bind failure the stale-named row is cleared (fail-closed against the K1-F2 re-adoption class).
 /// Errnos: ATR deny / mount / -ENOENT (src) / -EISDIR / -EACCES / -EEXIST (dst) / -EINVAL (bad name).
 fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> i64 {
+    if asid != 0 && (pathauth_core::kernel_only(src) || pathauth_core::kernel_only(dst)) {
+        return EACCES; // PATHAUTH (SR10251): the kernel-only set on the bus verbs too
+    }
     if asid != 0 && machine_store_open_refused(dst, O_CREAT, &ppid) { return EACCES; } if src.eq_ignore_ascii_case(ATR_NAME) || dst.eq_ignore_ascii_case(ATR_NAME) { // MACHINESTOREBUSLEAF (rmbp-ledger B1174): a ring-3 destination leaf in the machine store (`SETTINGS`, a squat before the kernel lays the folder) is ROOTACL's refusal through the shared SYS_OPEN verdict (file tail helper). LINE-NEUTRAL append, code first
         return EACCES;
     }
@@ -24693,6 +24708,9 @@ fn open_locate(
     mode: u64,
     created: &mut bool,
 ) -> Result<(crate::fs::fat::DirEntry, u64, usize), i64> {
+    if pathauth_core::kernel_only(name) {
+        return Err(EACCES); // PATHAUTH (SR10251): the accounts file, the ACL store and the HCRON tree, rooted
+    }
     if crate::fs::vfs::el0_path_leaf(name).eq_ignore_ascii_case(ATR_NAME) || kernel_owned_leaf_path(name) { // SECLOGIN M4 — the credential file (USERS.DAT/USERS.NEW) is kernel-owned exactly as the ACL store is: no EL0 open resolves it, wherever in the tree it is named
         return Err(EACCES); // the kernel's own ACL store, wherever it is named (K1 M4's rule, path form)
     }
@@ -27846,4 +27864,51 @@ pub fn slot_gen(row: usize) -> u64 {
 pub fn pathwit_owner_row(leaf: &str, set: bool) -> bool {
     let _ = (leaf, set);
     false
+}
+
+// =================================================================================================
+// PATHAUTH H2 (LEDGER SR10251) — the boot FAT's owner-row question, asked by `fs::pathauth::owner_row` for
+// `FatBackend::authorize_read` on a boot mount: this arch keys its descriptor owner rows by directory slot
+// (`OWNED_FILES`, `(dir_lba, dir_off)` on the descriptor surface's volume, `fat::mount()` = `BlockSource::Default`).
+// With no row on the table nothing is mounted. Otherwise the entry is located exactly as `sys_open` locates it
+// (`el0_locate`), and a row there is judged by the descriptor surface's own `owned_access_ok(.., CAP_READ)` for the
+// current address space — only when its own ATTRSURF principal IS `principal`. Doubt (the volume busy, an I/O error,
+// a refused name) is `Unknown`, which the posture refuses.
+// =================================================================================================
+pub fn fat_owner_row(source: crate::fs::fat::BlockSource, vol_path: &str, principal: &str) -> pathauth_core::Row {
+    use pathauth_core::Row;
+    if source != crate::fs::fat::BlockSource::Default || vol_path.split('/').all(|c| c.is_empty()) {
+        return Row::None;
+    }
+    let any = {
+        let _irq = IrqGuard::mask_save();
+        OWNED_FILES.lock().iter().any(|r| r.dir_lba != 0)
+    };
+    if !any {
+        return Row::None;
+    }
+    let fs = match crate::fs::fat::mount() {
+        Ok(fs) => fs,
+        Err(_) => return Row::Unknown,
+    };
+    let mut created = false;
+    let (lba, off) = match crate::fs::vfs::el0_locate(&fs, vol_path, false, &mut created) {
+        Ok((_de, lba, off)) => (lba, off as u32),
+        Err(crate::fs::vfs::El0LocateError::NotFound) => return Row::None,
+        Err(_) => return Row::Unknown,
+    };
+    let present = {
+        let _irq = IrqGuard::mask_save();
+        OWNED_FILES.lock().iter().any(|r| r.dir_lba == lba && r.dir_off == off)
+    };
+    if !present {
+        return Row::None;
+    }
+    let asid = current_asid();
+    let ppid = current_principal();
+    if asid == 0 || asid as usize >= ASID_GEN.len() || attrsurf_principal_of(&ppid) != principal {
+        return Row::Refuses;
+    }
+    let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
+    if owned_access_ok(lba, off, asid, agen, CAP_READ, ppid) { Row::Admits } else { Row::Refuses }
 }

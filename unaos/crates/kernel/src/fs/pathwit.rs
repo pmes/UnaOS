@@ -24,7 +24,10 @@
 //!   (`/USERS.DAT`, `/HCRON/…`, and on a UnaFS root their copies under `/boot`), and a file carrying another
 //!   program's descriptor owner row (x86: the created-name table's `OTHER.BIN`, owned for the probe by a slot
 //!   generation no caller has).
-//! * controls, which must be SERVED: `trust-read` (the trust roots are public) and `app-read` (a program image).
+//! * `fat-alias` — the same pairing-store sentinel through the boot FAT's `/volumes/boot` alias; `fat-home` — another
+//!   user's file in a boot-FAT home, read by a stranger.
+//! * controls, which must be SERVED: `trust-read` (the trust roots are public), `app-read` (a program image) and
+//!   `fat-home-own` (a home's file read by its own user).
 //! Cleanup is at kernel authority; nothing the probe made survives it.
 
 use alloc::string::String;
@@ -210,6 +213,24 @@ pub fn selftest() {
         let laid = (had_dir || mt.create(hdir, NodeKind::Dir, KERNEL_PRINCIPAL).is_ok()) && mt.put_file(hp, LEAF_BYTES, KERNEL_PRINCIPAL).is_ok();
         if laid {
             must_refuse(&mut t, "fat-hcron", "r", hp, ANON, door(una_abi::SYS_PATH_READ, hp, 0, 0, &[], ANON));
+            let alias = "/volumes/boot/HCRON/PAWIT.DAT";
+            if exists(&mt, alias) {
+                must_refuse(&mut t, "fat-alias", "r", alias, ANON, door(una_abi::SYS_PATH_READ, alias, 0, 0, &[], ANON));
+            }
+        }
+        // A home on the boot FAT is its user's: another user's file, refused to a stranger and served to its owner.
+        let hd = "/HOME/PAWITB";
+        let hf = "/HOME/PAWITB/NOTE.TXT";
+        let had_home = matches!(mt.stat("/HOME"), Ok(st) if st.kind == NodeKind::Dir);
+        let homed = (had_home || mt.create("/HOME", NodeKind::Dir, KERNEL_PRINCIPAL).is_ok()) && mt.create(hd, NodeKind::Dir, KERNEL_PRINCIPAL).is_ok() && mt.put_file(hf, LEAF_BYTES, KERNEL_PRINCIPAL).is_ok();
+        if homed {
+            must_refuse(&mut t, "fat-home", "r", hf, STRANGER, door(una_abi::SYS_PATH_READ, hf, 0, 0, &[], STRANGER));
+            must_serve(&mut t, "fat-home-own", hf, "user:pawitb#4243", door(una_abi::SYS_PATH_READ, hf, 0, 0, &[], "user:pawitb#4243"));
+        }
+        let _ = mt.unlink(hf, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(hd, KERNEL_PRINCIPAL);
+        if !had_home {
+            let _ = mt.remove_dir("/HOME", KERNEL_PRINCIPAL);
         }
         let _ = mt.unlink(hp, KERNEL_PRINCIPAL);
         if !had_dir {

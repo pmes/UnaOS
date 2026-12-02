@@ -117,7 +117,7 @@ pub fn bind_lib(mt: &mut MountTable, src: crate::fs::fat::BlockSource, announce:
     use crate::fs::vfs::{FatBackend, KERNEL_PRINCIPAL};
     mt.mount(
         LIB_POINT,
-        alloc::boxed::Box::new(FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src).rooted(LIB_DIR)),
+        alloc::boxed::Box::new(FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src).boot_volume().rooted(LIB_DIR)),
     );
     if announce {
         serial_println!(

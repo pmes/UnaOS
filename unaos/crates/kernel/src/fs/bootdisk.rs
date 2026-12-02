@@ -1513,7 +1513,7 @@ pub(crate) fn bind_root(
         }
     } #[cfg(all(any(target_arch = "aarch64", feature = "unafs"), feature = "sdwrite"))] if native_root { native_root_mount(mt, src, announce); } // SDWRITE (A60), second finding: the native arm samples the backend it MOUNTS, not the BlockSource. See `native_root_mount` at the file tail.
     if !native_root {
-        let be = FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src);
+        let be = FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src).boot_volume();
         let rw = !be.read_only();
         mt.mount("/", alloc::boxed::Box::new(be));
         if announce {
@@ -1526,13 +1526,13 @@ pub(crate) fn bind_root(
     }
     #[cfg(feature = "unafs")] if announce { unafsx86_witness(src, native_root); } // UNAFSX86 (B298): ONE line naming which root this disk got
 
-    let boot = FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src);
+    let boot = FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src).boot_volume();
     let boot_rw = !boot.read_only();
     mt.mount("/boot", alloc::boxed::Box::new(boot)); let native_root = crate::fs::rootdisk::apps_on_root(native_root); if !native_root { crate::fs::rootdisk::bind_lib(mt, src, announce); } else { crate::fs::bootfat::arm_on(src, announce); if announce { crate::fs::rootdisk::announce_native(src); } } // ROOTDISK2 (B401, R94): on a native root `/apps` and `/lib` are the UnaFS volume's own directories — no FAT mounts, no links
     if !native_root { mt.mount(
         "/apps",
         alloc::boxed::Box::new(
-            FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src)
+            FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src).boot_volume()
                 .rooted(crate::fs::fat::APPS_DIR),
         ),
     ); }
@@ -1620,7 +1620,7 @@ fn bind_data(mt: &mut crate::fs::vfs::MountTable, src: BlockSource, announce: bo
     if state != 1 {
         return;
     }
-    let be = FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src).rooted(DATA_DIR);
+    let be = FatBackend::new_source("boot", KERNEL_PRINCIPAL, true, src).boot_volume().rooted(DATA_DIR);
     // ONE sample, from the backend being mounted — the §1.5 posture rule, not a second derivation.
     let rw = !be.read_only();
     mt.mount(DATA_POINT, alloc::boxed::Box::new(be));
