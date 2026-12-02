@@ -22170,8 +22170,8 @@ pub fn vacate_selftest() {
         (painted, v, (clean, covered))
     };
 
-    let (p1, v1, n1) = leg(&|w, _| { close(w); composite(); }, "close"); // EXITSTACK (SR10239): a close owes its pass; this leg samples glass now, so it runs it
-    let (p2, v2, n2) = leg(&|_, asid| { close_owner(asid); composite(); }, "owner");
+    let (p1, v1, n1) = leg(&|w, _| { close(w); }, "close");
+    let (p2, v2, n2) = leg(&|_, asid| { close_owner(asid); }, "owner");
 
     let ok = p1 && v1 && p2 && v2;
     serial_println!(
@@ -23048,7 +23048,7 @@ fn closeiso_selftest() {
     let base_f = sample(wf) == f_col;
 
     // ── THE CLOSE, then the SHELL RAISE as its own deliberate gesture (see above) ───────────────
-    let closed = close_owner(ASID_APP); composite(); // EXITSTACK (SR10239): a close owes its pass; the samples below read glass now
+    let closed = close_owner(ASID_APP);
     focus_changed(0);
 
     let got_k = sample(wk);
@@ -23359,7 +23359,7 @@ fn retile_selftest() {
     let (bx0, by0) = (before.0 + BORDER(), before.1 + TITLE_H() + BORDER());
     let painted = read(bx0 + 1, by0 + 1) == b_col;
 
-    close(wa); composite(); // EXITSTACK (SR10239): a close owes its pass; the reads below sample glass now
+    close(wa);
 
     let after = info_box(wb).unwrap_or(before);
     let moved = after != before;
@@ -34127,23 +34127,29 @@ pub fn app_mint_restore(owner: u64, note: Option<(u64, u64)>) -> Option<(u64, u6
     prev
 }
 
-// EXITSTACK (rmbp-ledger SR10239) — TAIL-APPENDED. CLOSING A WINDOW DOES NOT PAINT. `close` and `close_owner` used to run
-// a whole composite pass inline (chrome text shaping down to the allocator, measured to 16736 B), and both are reached
-// from process teardown: `sched::exit` on the dying task's own 16 KiB kernel stack with IF=0 and the killed-task reap on
-// an AP stack (SR10238). They free the row, drain, re-tile and queue the vacated boxes as deferred desktop damage exactly
-// as before, then OWE the pass to ONE cell, `CLOSE_PASS_OWED`, which the x86 device-service pass takes ([`pace_service`]'s
-// first line, beside B1129's `close_owed_run`: the usb-pump task, its own 32 KiB stack, IF on, no wm lock) within ~1 ms;
-// the render lane's `service_damage` (DEFER_N, WC-L) stays the backstop. The taker also kicks the window-prefs flusher
-// a masked close left queued (`winmemory::kick_queued`). A build with no such pass (aarch64, x86 without `wc`) composites
-// at once, as before — the `close_owed_host` split. A caller that samples glass right after a close runs `composite()`
-// itself (`vacate_selftest`, `retile_selftest`, `closeiso_selftest`).
+// EXITSTACK (rmbp-ledger SR10239) — TAIL-APPENDED. A CLOSE IN A TEARDOWN DOES NOT PAINT. `close` and `close_owner` used to
+// run a whole composite pass inline (chrome text shaping down to the allocator, measured to 16736 B) on whatever stack was
+// closing, and process teardown reaches both with interrupts masked: `sched::exit` on the dying task's own kernel stack and
+// the killed-task reap in scheduler context on an AP stack (SR10238). They free the row, drain, re-tile and queue the
+// vacated boxes as deferred desktop damage exactly as before; then a MASKED caller owes the pass to ONE cell,
+// `CLOSE_PASS_OWED`, which the x86 device-service pass takes ([`pace_service`]'s first line, beside B1129's
+// `close_owed_run`: the usb-pump task, its own 32 KiB stack, IF on, no wm lock) within ~1 ms, the render lane's
+// `service_damage` (DEFER_N, WC-L) staying the backstop; the taker also kicks the window-prefs flusher a masked close left
+// queued (`winmemory::kick_queued`). An UNMASKED caller (the close disc on the render lane, a menu Quit, a fixture) paints
+// at once as before — a masked caller owes, an unmasked one pays, `zoom::kick`'s and `winmemory::kick_queued`'s rule —
+// so a caller that reads the glass right after its close (or composites again itself) never races the service pass. A
+// build with no such pass (aarch64, x86 without `wc`) composites at once, the `close_owed_host` split.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 static CLOSE_PASS_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// EXITSTACK: owe the repaint of a close to the service pass. `false` = no pass hosts it on this build: composite now.
+/// EXITSTACK: owe the repaint of a masked close to the service pass. `false` = paint now (unmasked caller, or no pass
+/// hosts it on this build).
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 #[inline]
 fn close_pass_owe() -> bool {
+    if !crate::arch::irqs_masked() {
+        return false; // an unmasked caller (the render lane, a fixture, the pump) paints at once, as before
+    }
     CLOSE_PASS_OWED.store(true, core::sync::atomic::Ordering::Release);
     true
 }
