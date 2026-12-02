@@ -4029,19 +4029,23 @@ impl MountTable {
                 // A FAT unlink marks the entry deleted before it frees the chain, so an error can come after the file is
                 // gone: only a stat that still finds it says nothing changed.
                 let still = matches!(self.stat(path), Ok(st) if st.kind != NodeKind::Dir);
-                return Err(self.put_cut(path, e, !still));
+                return Err(self.put_cut(path, e, !still, had));
             }
         }
         let made = self.create(path, NodeKind::File, principal);
         if let Err(e) = made {
-            return Err(self.put_cut(path, e, had));
+            return Err(self.put_cut(path, e, had, had));
         }
-        self.write_all_at(path, 0, data, principal).map_err(|e| self.put_cut(path, e, true))
+        self.write_all_at(path, 0, data, principal).map_err(|e| self.put_cut(path, e, true, had))
     }
 
-    fn put_cut(&self, path: &str, err: VfsError, cut: bool) -> PutFail {
-        if cut {
+    /// READSIDEFIX (SR10249, F5c): the line names what happened — "after the old file was removed" only when there WAS an
+    /// old file (`had`); a NEW file begun and then refused is "may be absent or cut".
+    fn put_cut(&self, path: &str, err: VfsError, cut: bool, had: bool) -> PutFail {
+        if cut && had {
             serial_println!("[vfs] put_file path={} FAILED after the old file was removed ({:?}): the file may be lost or cut", path, err);
+        } else if cut {
+            serial_println!("[vfs] put_file path={} FAILED after a new file was begun ({:?}): it may be absent or cut", path, err);
         }
         PutFail { err, cut }
     }
@@ -4238,8 +4242,15 @@ fn permitted(tid: u64) -> bool {
 
 /// BUSYACCOUNTS (SR10241): claim a free permit slot for `tid` (its hold count reset to 0). `false` when the table is full.
 fn permit_take(tid: u64) -> bool {
+    permit_take_masked(tid, span_entry_masked())
+}
+
+/// READSIDEFIX (SR10249, F5d): `permit_take` with the span's ENTRY interrupt state stated (a re-take after the sleep keeps
+/// the state the span began with).
+fn permit_take_masked(tid: u64, masked: bool) -> bool {
     use core::sync::atomic::Ordering::{AcqRel, Acquire, Release};
     let Some(i) = PERMITS.iter().position(|p| p.compare_exchange(0, tid, AcqRel, Acquire).is_ok()) else { return false };
+    SPAN_MASKED[i].store(masked, Release);
     SPAN_HOLDS[i].store(0, Release);
     PERMITS_LIVE.fetch_add(1, AcqRel);
     true
@@ -4262,8 +4273,41 @@ pub fn permits_free() -> usize {
 
 /// BUSYACCOUNTS (SR10241, D10): live permits (0 = no span anywhere: `sync::Mutex` on aarch64 then counts nothing).
 static PERMITS_LIVE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-/// The `sync::Mutex` guards each permit's task holds (aarch64's held-lock count; x86 asks its registry).
+/// The `sync::Mutex` guards each permit's task holds (aarch64's held-lock count; x86 asks its registry). On aarch64 the
+/// `SpinMutex` locks (NAMESPACE, OWNED_FILES, ...) ARE `sync::Mutex` (`arch/aarch64/syscall.rs:28`
+/// `use crate::sync::Mutex as SpinMutex;`), so they are counted here too.
 static SPAN_HOLDS: [core::sync::atomic::AtomicU32; 16] = [const { core::sync::atomic::AtomicU32::new(0) }; 16];
+/// READSIDEFIX (SR10249, F5d): each permit's interrupt state at the span's entry (aarch64): IRQs masked NOW and not at the
+/// entry means an IRQ mask (an `IrqGuard`, a raw `daifset`) was taken inside the span — never slept under.
+static SPAN_MASKED: [core::sync::atomic::AtomicBool; 16] = [const { core::sync::atomic::AtomicBool::new(false) }; 16];
+
+/// The interrupt state a span begins with (x86: not tracked here — its registry and IF snapshot already decide).
+fn span_entry_masked() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        crate::arch::irqs_masked()
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        false
+    }
+}
+
+/// READSIDEFIX (SR10249, F5d): did the current task mask IRQs inside its pausable span (masked now, not at the entry)?
+fn masked_in_span() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let Some(tid) = crate::arch::sched::current_id() else { return false };
+        match PERMITS.iter().position(|p| p.load(core::sync::atomic::Ordering::Acquire) == tid) {
+            Some(i) => crate::arch::irqs_masked() && !SPAN_MASKED[i].load(core::sync::atomic::Ordering::Acquire),
+            None => false,
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        false
+    }
+}
 
 /// aarch64 `sync::Mutex::lock`/`try_lock`, after the take: count the guard against the current task's permit slot, if
 /// it holds one. Returns the slot (the guard keeps it) or `u16::MAX` (not counted). One relaxed load while no span is live.
@@ -4312,11 +4356,13 @@ pub struct PauseTerms {
     pub preemptoff: bool,
     /// x86: `sync::here_holds` (0 none, 1 a live slot, 2 an untracked hold counted, 3 registry off/unplaceable); aarch64: the guards counted against this task's permit (BUSYACCOUNTS: 0, 1, 2+ capped at 2, 3 = no slot).
     pub holds: u8,
+    /// READSIDEFIX (SR10249, F5d): aarch64 — IRQs were masked inside the span (an `IrqGuard` held): never paused under.
+    pub masked: bool,
 }
 
 impl PauseTerms {
     pub fn may_pause(&self) -> bool {
-        self.permit && self.in_task && !self.preemptoff && self.holds == 0
+        self.permit && self.in_task && !self.preemptoff && self.holds == 0 && !self.masked
     }
 }
 
@@ -4331,7 +4377,7 @@ pub fn pause_terms() -> PauseTerms {
     let holds = span_holds_here(); // BUSYACCOUNTS (SR10241, D10): the guards taken inside this span (was a hard 0)
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
     let holds = 0u8;
-    PauseTerms { permit, in_task, preemptoff, holds }
+    PauseTerms { permit, in_task, preemptoff, holds, masked: masked_in_span() }
 }
 
 /// Sleep about 2 ms if this context may, and say whether it did. x86's sleep snapshots and restores IF (safe inside an
@@ -4342,6 +4388,9 @@ fn busy_pause() -> bool {
         return false;
     }
     let tid = crate::arch::sched::current_id().unwrap_or(0);
+    #[cfg(target_arch = "aarch64")]
+    debug_assert!(span_holds_here() == 0 && !masked_in_span(), "READSIDEFIX: busy_pause about to sleep holding a lock or under an IRQ mask taken in the span");
+    let entry_masked = PERMITS.iter().position(|p| p.load(core::sync::atomic::Ordering::Acquire) == tid).map_or(false, |i| SPAN_MASKED[i].load(core::sync::atomic::Ordering::Acquire)); // READSIDEFIX (SR10249): kept across the re-take
     permit_drop(tid); // BUSYACCOUNTS (SR10241, D10): no permit is held across the sleep, so a task killed in it leaks none
     #[cfg(target_arch = "x86_64")]
     crate::arch::sched::sleep_ms(2);
@@ -4357,7 +4406,7 @@ fn busy_pause() -> bool {
             core::mem::forget(crate::arch::IrqMask::new());
         }
     }
-    let _ = permit_take(tid); // retaken by id after the sleep (none free: the span runs on unpermitted; the next busy is not retried)
+    let _ = permit_take_masked(tid, entry_masked); // retaken by id after the sleep (none free: the span runs on unpermitted; the next busy is not retried)
     true
 }
 

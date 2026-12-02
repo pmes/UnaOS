@@ -506,34 +506,43 @@ fn path_write1(req: &[u8], n: usize) -> i64 {
     retried(&SysPace, || sys(next::SYS_PATH_WRITE, req.as_ptr() as u64, n as u64, 0, 0))
 }
 
+/// The PATH arm of [`append`], its one write injected (`write1` = one SYS_PATH_WRITE of the request, -EAGAIN asked again
+/// by [`path_write1`]). READSIDEFIX (LEDGER SR10249, F5b): every request is OFFSET-ADDRESSED — the first of a create is
+/// TRUNC at 0, each later one is at `offset + done` — so a request replayed after a busy answer (even one whose write had
+/// landed) rewrites the same bytes at the same offset: replay never duplicates or shifts a byte. Callers read for this:
+/// Midden `write_at` (main.rs: history rewrite TRUNC 0, append at `hist_size`, `history -c` TRUNC empty) and Lumen's
+/// history (`append` at `a.hist.size`, the rewrite TRUNC 0, the trash folder's empty marker); none re-reads a size
+/// between a refused call and its retry.
+fn path_append(path: &[u8], offset: u64, create: bool, data: &[u8], req: &mut [u8], write1: &mut dyn FnMut(&[u8]) -> i64) -> i64 {
+    let mut done = 0usize;
+    while done < data.len() || (create && done == 0 && data.is_empty()) {
+        let step = (data.len() - done).min(next::PATH_IO_MAX).min(req.len().saturating_sub(next::PATH_IO_HDR_LEN + path.len()));
+        let first = done == 0 && create;
+        let flags = if first { next::PATH_W_TRUNC | next::PATH_W_MKDIRS } else { 0 };
+        let at = if first { 0 } else { offset + done as u64 };
+        let Some(n) = path_req(path, flags, at, &data[done..done + step], req) else { return una_abi::EINVAL };
+        let r = write1(&req[..n]);
+        if r < 0 {
+            return r;
+        }
+        if r == 0 && step > 0 {
+            return una_abi::EIO;
+        }
+        done += r as usize;
+        if data.is_empty() {
+            break;
+        }
+    }
+    done as i64
+}
+
 /// Write `data` at `offset` (= the current size: an append), creating the file (and, on PATH, its parent
 /// directories) when `create`. Bytes written or -errno. With `create` on PATH the first call is CREATE-OR-TRUNCATE: a
 /// refusal of any later call leaves the file cut (READSIDE SR10244: until the safe replace lands, a caller that rewrites
 /// a whole file this way reports a refusal as "the file may be cut", never as "kept").
 pub fn append(f: Files, path: &[u8], offset: u64, create: bool, data: &[u8], req: &mut [u8]) -> i64 {
     match f {
-        Files::Path => {
-            let mut done = 0usize;
-            while done < data.len() || (create && done == 0 && data.is_empty()) {
-                let step = (data.len() - done).min(next::PATH_IO_MAX).min(req.len().saturating_sub(next::PATH_IO_HDR_LEN + path.len()));
-                let first = done == 0 && create;
-                let flags = if first { next::PATH_W_TRUNC | next::PATH_W_MKDIRS } else { 0 };
-                let at = if first { 0 } else { offset + done as u64 };
-                let Some(n) = path_req(path, flags, at, &data[done..done + step], req) else { return una_abi::EINVAL };
-                let r = path_write1(req, n);
-                if r < 0 {
-                    return r;
-                }
-                if r == 0 && step > 0 {
-                    return una_abi::EIO;
-                }
-                done += r as usize;
-                if data.is_empty() {
-                    break;
-                }
-            }
-            done as i64
-        }
+        Files::Path => path_append(path, offset, create, data, req, &mut |q: &[u8]| path_write1(q, q.len())),
         Files::Open => {
             let mode = 1 | if create { O_CREAT } else { 0 };
             let h = sys(SYS_OPEN, path.as_ptr() as u64, path.len() as u64, mode, 0);
@@ -649,6 +658,70 @@ mod tests {
         assert_eq!(map(wf::Refusal::Failed { at: 0, err: ENOENT }), ENOENT);
         assert_eq!(map(wf::Refusal::Failed { at: 5, err: ENOENT }), EIO); // gone mid-read is not "absent"
         assert_eq!(map(wf::Refusal::Failed { at: 5, err: EAGAIN }), EAGAIN);
+    }
+
+    /// READSIDEFIX (SR10249, F5b): a model volume that applies a SYS_PATH_WRITE request (TRUNC / offset write).
+    fn apply(file: &mut alloc::vec::Vec<u8>, q: &[u8]) -> i64 {
+        let plen = u16::from_le_bytes([q[0], q[1]]) as usize;
+        let flags = u16::from_le_bytes([q[2], q[3]]);
+        let mut o = [0u8; 8];
+        o.copy_from_slice(&q[8..16]);
+        let off = u64::from_le_bytes(o) as usize;
+        let data = &q[next::PATH_IO_HDR_LEN + plen..];
+        if flags & next::PATH_W_TRUNC != 0 {
+            file.clear();
+        }
+        if file.len() < off + data.len() {
+            file.resize(off + data.len(), 0);
+        }
+        file[off..off + data.len()].copy_from_slice(data);
+        data.len() as i64
+    }
+
+    #[test]
+    fn a_replayed_path_write_is_the_same_request_and_never_duplicates() {
+        let data: alloc::vec::Vec<u8> = (0..(next::PATH_IO_MAX * 2 + 100)).map(|i| i as u8).collect();
+        let mut req = alloc::vec![0u8; next::PATH_IO_HDR_LEN + 64 + next::PATH_IO_MAX];
+        // the reference: every request lands once
+        let mut once = alloc::vec::Vec::new();
+        assert_eq!(path_append(b"/h/x", 0, true, &data, &mut req, &mut |q| apply(&mut once, q)), data.len() as i64);
+        assert_eq!(once, data); // the model, independent of the loop: the file is exactly the data
+        // the worst case: every request LANDS and then answers -EAGAIN once; the retry layer replays it
+        let mut file = alloc::vec::Vec::new();
+        let mut seen: alloc::vec::Vec<alloc::vec::Vec<u8>> = alloc::vec::Vec::new();
+        let t = Cell::new(0);
+        let c = Clock { t: &t, pauses: Cell::new(0) };
+        let mut write1 = |q: &[u8]| {
+            let mut first = true;
+            retried(&c, || {
+                let r = apply(&mut file, q);
+                seen.push(q.to_vec());
+                if core::mem::take(&mut first) { EAGAIN } else { r }
+            })
+        };
+        assert_eq!(path_append(b"/h/x", 0, true, &data, &mut req, &mut write1), data.len() as i64);
+        assert_eq!(file, once); // no byte duplicated or shifted
+        for pair in seen.chunks(2) {
+            assert_eq!(pair[0], pair[1]); // the replay is the identical request (same flags, same offset, same bytes)
+        }
+        // an append at a remembered offset, replayed, ends identical too
+        let mut a = once.clone();
+        let mut b = once.clone();
+        let tail = b"tail bytes";
+        let n = once.len() as u64;
+        let _ = path_append(b"/h/x", n, false, tail, &mut req, &mut |q| apply(&mut a, q));
+        let mut again = true;
+        let _ = path_append(b"/h/x", n, false, tail, &mut req, &mut |q| {
+            let r = apply(&mut b, q);
+            if core::mem::take(&mut again) {
+                let _ = apply(&mut b, q); // landed twice (the replay)
+            }
+            r
+        });
+        assert_eq!(a, b);
+        let mut want = once.clone();
+        want.extend_from_slice(tail);
+        assert_eq!(a, want);
     }
 
     #[test]

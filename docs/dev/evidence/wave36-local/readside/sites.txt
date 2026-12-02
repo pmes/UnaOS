@@ -10,7 +10,9 @@ Kernel
    (it was read as absent). An unlink that errs is followed by a stat: still there = nothing changed (cut=false),
    else cut=true (a FAT unlink marks the entry deleted before it frees the chain). A create or write that fails
    after the unlink: cut=true. Every cut=true says on the wire
-   `[vfs] put_file path=<p> FAILED after the old file was removed (<err>): the file may be lost or cut`.
+   `[vfs] put_file path=<p> FAILED after the old file was removed (<err>): the file may be lost or cut`
+   (READSIDEFIX SR10249, F5c: only when there WAS an old file; a NEW file begun and refused says
+   `[vfs] put_file path=<p> FAILED after a new file was begun (<err>): it may be absent or cut`).
    Every put_file caller gets that line (the trash index, bootwit, panicscreen, prefs' put_file_atomic temp and its
    no-rename path, the export, selfdiag's SYS_PATH_WRITE TRUNC). The errno each caller already returned is unchanged
    (busy stays -EAGAIN, a full volume -ENOSPC).
@@ -26,6 +28,16 @@ Kernel
 Ring 3 (L3; the busyapps reader of L2 is unchanged)
 5. vein_ring3 files::append with `create`: documented as create-or-truncate first; a refusal after it leaves the file
    cut. An identical request answered -EAGAIN is asked again on RING3_BUSY_BUDGET (a TRUNC retried rewrites from 0).
+   READSIDEFIX (SR10249, F5b — this was not in the hunk table's added section): the retry is new on this line (L3;
+   `path_write1` = `retried(SysPace, SYS_PATH_WRITE)`), and Midden's `fsio::write_at` (L2/L3) now goes through
+   `files::append`, so Midden's history writes take it too. Kept, because every request is OFFSET-ADDRESSED (TRUNC at 0,
+   each chunk at `offset + done`): a replay after a write that DID land rewrites the same bytes at the same offset, it
+   never appends twice. Callers read: Midden main.rs:486 (trim: TRUNC 0), :536 (append at `hist_size`, TRUNC iff 0),
+   :1262 (`history -c`: TRUNC empty); Lumen main.rs:1378 / :1457 (append at `a.hist.size`, advanced only on success),
+   :1435 (rewrite: TRUNC 0), :1498 (an empty marker). Host test: vein_ring3
+   `a_replayed_path_write_is_the_same_request_and_never_duplicates` (every request landing AND answering -EAGAIN once:
+   the file equals a single landing; each replay is the identical request; an append replayed ends identical);
+   mutation (chunk offset without `done`) red.
 6. user-lumen hist_put_setting (the conversation rewrite): a refused rewrite turns history off for the run and says
    `history: the saved conversation file may be cut (<code>)` in the window, `:: LUMEN: history rewrite-cut code=<c> ::`.
 7. user-midden hist_load (the outgrown-history trim): `:: MIDDEN: history trim refused (the history file may be

@@ -647,3 +647,5 @@ Every hunk of every source commit, classified. Class: read (read side), save (sa
 | L3 | unaos/crates/kernel/src/video/prtscr.rs, wifi/firmware.rs | the two `FatError::NoMemory` match arms (from 73bedbfee, moved forward) | L3 takes the NoMemory variant; without the arms L3 does not compile |
 | L4 9467f77f6 | unaos/scripts/specs/x86-test.spec | `FORBID :: ACCTBUSY: .* -> FAIL` | the ACCTBUSY spec row |
 | 615db2712 | vfs.rs, wholefile_core lib.rs, x86-aether.spec | comments name "the SAFE-SAVE plan", not an untracked path | no dangling path |
+| L3 2f5b6a4db | unaos/libs/sys/vein_ring3/src/files.rs | `append`'s PATH writes go through `path_write1`: an identical SYS_PATH_WRITE asked again on -EAGAIN (`retried`, RING3_BUSY_BUDGET) | added by the re-cut and missing from this table until READSIDEFIX (SR10249, F5e); judged safe and tested there (sites.txt 5) |
+| L2/L3 | unaos/crates/user-midden/src/fsio.rs | `write_at` is `files::append` (so Midden's history writes take the retry above) | the same omission (F5e) |
