@@ -23,7 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
-pub use unafs::fs::{Doubt, FileSystemError, FlipOutcome, Landing, Replaced, Standing};
+pub use unafs::fs::{CommitError, CommitFate, Doubt, FileSystemError, FlipOutcome, Landing, Replaced, Standing};
 pub use unafs::inode::{AttributeValue, FileKind};
 pub use unafs::storage::Error as StorageError;
 pub use unafs::{BLOCK_SIZE, BlockDevice, UnaFS};
@@ -76,6 +76,16 @@ pub struct Dev {
     /// Blocks a reader planned on (block, the bytes the old file holds there): checked after every write.
     pub watch: Vec<(u64, Vec<u8>)>,
     pub watch_bad: u64,
+    /// UNAFSCONTRACT2 (SR10246): a write-back cache — writes land in `cache` (reads see it); a flush that answers Ok
+    /// moves it to the medium (`over`); a cut and `revive` drop it. `false`: write-through (the medium at once).
+    pub write_back: bool,
+    pub cache: HashMap<u64, Vec<u8>>,
+    /// Flushes so far, and the flush fault: `(f, persistent)` = flush number f answers an error (and every later one
+    /// when persistent); the cache is kept.
+    pub flushes: u64,
+    pub flush_fault: Option<(u64, bool)>,
+    /// When the first write fault fires, every flush from then on fails too (a device that stays failed).
+    pub fail_flushes_after_fault: bool,
 }
 
 pub fn io(s: &str) -> StorageError {
@@ -106,16 +116,23 @@ impl Dev {
             reads_at_fault: None,
             watch: Vec::new(),
             watch_bad: 0,
+            write_back: false,
+            cache: HashMap::new(),
+            flushes: 0,
+            flush_fault: None,
+            fail_flushes_after_fault: false,
         }
     }
 
-    /// What is on the medium now, as a healthy device (the remount after the cut).
+    /// What is on the medium now, as a healthy device (the remount after the cut: a write-back cache is lost).
     pub fn medium(&self) -> Dev {
         Dev { over: self.over.clone(), ..Dev::over(self.base.clone(), self.blocks) }
     }
 
     /// Power back on, the same medium, no fault armed (the device a resolve re-reads through).
     pub fn revive(&mut self) {
+        self.cache.clear(); // a power cycle drops a write-back cache
+        self.flush_fault = None;
         self.dead = false;
         self.fault = None;
         self.fault2 = None;
@@ -137,6 +154,14 @@ impl Dev {
         match self.over.get(&id) {
             Some(b) => b,
             None => &self.base[id as usize * BLK..(id as usize + 1) * BLK],
+        }
+    }
+
+    /// What a read sees: the write-back cache first, then the medium.
+    pub fn visible(&self, id: u64) -> &[u8] {
+        match self.cache.get(&id) {
+            Some(b) => b,
+            None => self.peek(id),
         }
     }
 
@@ -172,12 +197,19 @@ impl Dev {
         };
         let lands = !matches!(mode, Some(Mode::ErrBefore) | Some(Mode::CutBefore));
         if lands {
-            let mut block = self.peek(id).to_vec();
+            let mut block = self.visible(id).to_vec();
             land(&mut block, mode == Some(Mode::Torn));
-            self.over.insert(id, block);
-            self.check_watch();
+            if self.write_back {
+                self.cache.insert(id, block);
+            } else {
+                self.over.insert(id, block);
+                self.check_watch();
+            }
         }
         if mode.is_some() {
+            if self.fail_flushes_after_fault && self.flush_fault.is_none() {
+                self.flush_fault = Some((self.flushes, true));
+            }
             self.fired();
             if self.reads_at_fault.is_none() {
                 self.reads_at_fault = Some(self.reads);
@@ -191,6 +223,7 @@ impl Dev {
             }
             Some(_) => {
                 self.dead = true;
+                self.cache.clear(); // the cut loses a write-back cache
                 Err(io("power cut"))
             }
         }
@@ -212,7 +245,7 @@ impl BlockDevice for Dev {
             self.fired();
             return Err(io("read fault"));
         }
-        buf.copy_from_slice(self.peek(id));
+        buf.copy_from_slice(self.visible(id));
         Ok(())
     }
 
@@ -234,7 +267,24 @@ impl BlockDevice for Dev {
     }
 
     fn flush(&mut self) -> Result<(), StorageError> {
-        if self.dead { Err(io("device stopped")) } else { Ok(()) }
+        if self.dead {
+            return Err(io("device stopped"));
+        }
+        let f = self.flushes;
+        self.flushes += 1;
+        if let Some((at, persistent)) = self.flush_fault {
+            if f == at || (persistent && f > at) {
+                self.fired();
+                return Err(io("flush fault"));
+            }
+        }
+        if !self.cache.is_empty() {
+            for (b, bytes) in std::mem::take(&mut self.cache) {
+                self.over.insert(b, bytes);
+            }
+            self.check_watch();
+        }
+        Ok(())
     }
 
     fn write_sector_in_block(&mut self, id: u64, sector: usize, buf: &[u8]) -> Result<(), StorageError> {
@@ -406,18 +456,27 @@ enum Out {
     Fail(FileSystemError, Landing),
 }
 
-fn attempt(fs: &mut UnaFS<Dev>, r: Result<(), FileSystemError>) -> Out {
+fn attempt(r: Result<(), CommitError>) -> Out {
     match r {
         Ok(()) => Out::Landed,
-        Err(e) => Out::Fail(e, fs.last_commit()),
+        Err(e) => fail(e),
+    }
+}
+
+/// A commit call's error as the driver's fate (SR10246: the fate is the call's own answer).
+fn fail(e: CommitError) -> Out {
+    match e.fate {
+        CommitFate::Unknown(d) => Out::Fail(e.cause, Landing::Unknown(d)),
+        CommitFate::NotLanded | CommitFate::Refused => Out::Fail(e.cause, Landing::NotLanded),
     }
 }
 
 /// The kernel's `splitwrite::run` in miniature, on the SR10245 contract — the model FOR-S3.md describes: the op under
 /// autocommit off + `hold_fresh` answers `Staged` (or `RunAgain`, or an error answer, returned as it is); the stage,
-/// write and flip land it; every commit error is read through `last_commit()`: Landed (the read-back holds the new
-/// root) = landed, NotLanded = not landed, Unknown = `Replaced::Unknown` with its doubt (for a version drop's commit,
-/// which never carries the replace, the replace is NotLanded and the instance refuses changes).
+/// write and flip land it; every commit call's fate is its own answer (`stage_answer` / `flip_answer` / `commit_answer`,
+/// SR10246): `Ok` = landed (also a read-back landing), NotLanded = not landed, Unknown = `Replaced::Unknown` with its
+/// doubt (for a version drop's commit, which never carries the replace, the replace is NotLanded and the instance
+/// refuses changes).
 pub fn split_drive<T>(fs: &mut UnaFS<Dev>, mut op: impl FnMut(&mut UnaFS<Dev>) -> Replaced<T>) -> Replaced<T> {
     let (mut again, mut lost) = (None, 0);
     for _ in 0..32 {
@@ -443,29 +502,25 @@ pub fn split_drive<T>(fs: &mut UnaFS<Dev>, mut op: impl FnMut(&mut UnaFS<Dev>) -
             other => return other,
         };
         assert!(fs.has_staged(), "Staged / RunAgain with nothing staged");
-        let out = match fs.stage() {
+        let out = match fs.stage_answer() {
             Ok(Some(st)) => {
                 if st.write_staged(&mut fs.device).is_err() {
                     if fs.holds_staged(&st) {
-                        let r = fs.commit();
-                        attempt(fs, r)
+                        attempt(fs.commit_answer())
                     } else {
                         Out::Lost
                     }
                 } else {
-                    match fs.flip(&st) {
+                    match fs.flip_answer(&st) {
                         Ok(FlipOutcome::Landed) => Out::Landed,
-                        Ok(FlipOutcome::Restage) => {
-                            let r = fs.commit();
-                            attempt(fs, r)
-                        }
+                        Ok(FlipOutcome::Restage) => attempt(fs.commit_answer()),
                         Ok(FlipOutcome::Lost) => Out::Lost,
-                        Err(e) => Out::Fail(e, fs.last_commit()),
+                        Err(e) => fail(e),
                     }
                 }
             }
             Ok(None) => Out::Landed, // the v6 -> v7 migration committed whole
-            Err(e) => Out::Fail(e, fs.last_commit()),
+            Err(e) => fail(e),
         };
         match out {
             Out::Landed | Out::Fail(_, Landing::Landed) => match v {
@@ -658,7 +713,7 @@ pub fn judge(r: &Run, side: Side, t: &mut Tally, what: &str) -> Option<u64> {
             assert!(r.after_slot, "{what}: Unknown though no fault hit at or after a root-slot write");
             assert_eq!(r.standing, Standing::Unknown, "{what}: Unknown answer, standing {:?}", r.standing);
             let want = if side == Side::New { Landing::Landed } else { Landing::NotLanded };
-            assert_eq!(r.resolve_revived, Some(want), "{what}: resolve (power back) disagrees with the remount");
+            assert_eq!(r.resolve_revived, Some(want.clone()), "{what}: resolve (power back) disagrees with the remount");
             assert_eq!(doubt.resolve(&mut r.medium.clone()), want, "{what}: Doubt::resolve on the medium disagrees with the remount");
             if !r.alive {
                 assert!(matches!(r.resolve_now, Some(Landing::Unknown(_))), "{what}: resolve on a stopped device answered {:?}", r.resolve_now);

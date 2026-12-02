@@ -68,7 +68,7 @@ pub use btree::{
 };
 pub use catalog::{CatalogEntry, deserialize_catalog, serialize_catalog};
 pub use fs::{
-    BatchFile, CommitStats, DirEntry, Doubt, GrowReport, Landing, QueryHit, ReclaimEntry, Replaced, SNAPSHOT_CAP, SnapshotEntry,
+    BatchFile, CommitError, CommitFate, CommitStats, DirEntry, Doubt, GrowReport, Landing, QueryHit, ReclaimEntry, Replaced, SNAPSHOT_CAP, SnapshotEntry,
     Standing,
     SnapshotView, Stat, UnaFS, cosine_similarity, grow,
 };

@@ -108,6 +108,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// CoW volumes are never "dirty": a mount always lands on a committed
     /// tree. Kept for API compatibility with pre-K8 callers.
     pub fn is_dirty(&mut self) -> Result<bool, FileSystemError> {
+        self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         Ok(false)
     }
 
@@ -129,6 +130,8 @@ impl<D: BlockDevice> UnaFS<D> {
         // before anything is walked or written (the dry run still reports).
         if repair {
             self.write_gate()?;
+        } else {
+            self.read_gate()?; // UNAFSCONTRACT2 (SR10246): a dry run reads the committed tree only
         }
         let block_count = self.superblock.block_count;
 
@@ -193,51 +196,65 @@ impl<D: BlockDevice> UnaFS<D> {
             return Ok(report);
         }
 
-        // Phase 1: scrub catalog entries pointing at dead inode ids (their
-        // rewrite reshapes the catalog's blocks, hence the re-walk below).
-        if !orphan_inodes.is_empty() {
-            let orphan_set: BTreeSet<u64> = orphan_inodes.iter().copied().collect();
-            report.scrubbed_catalog_entries = self.index_scrub_ids(&orphan_set)?;
-        }
+        // UNAFSCONTRACT2 (SR10246): a repair is a multi-commit op (the name-index rebuild commits on its own, then the
+        // refcount rebuild). Every error after its first change unwinds (no partial rebuild stays in RAM for a later
+        // commit, and on a non-Settled instance the read view is dropped). `Err` with `commits` moved across the call = the
+        // name-index rebuild landed; a new mount and `fsck(true)` finish the repair.
+        let repaired = (|| -> Result<(), FileSystemError> {
+            // Phase 1: scrub catalog entries pointing at dead inode ids (their
+            // rewrite reshapes the catalog's blocks, hence the re-walk below).
+            if !orphan_inodes.is_empty() {
+                let orphan_set: BTreeSet<u64> = orphan_inodes.iter().copied().collect();
+                report.scrubbed_catalog_entries = self.index_scrub_ids(&orphan_set)?;
+            }
 
-        // Phase 1b (v6): restamp parent pointers to what the name tree says.
-        for (child, dir, name) in link_faults {
-            self.relink_inode(child, dir, &name)?;
-        }
+            // Phase 1b (v6): restamp parent pointers to what the name tree says.
+            for (child, dir, name) in link_faults {
+                self.relink_inode(child, dir, &name)?;
+            }
 
-        // Phase 1c (NAMEINDEX B432): a ready name index that disagrees with the
-        // names is rebuilt (one commit of its own; the refcount rebuild below re-walks after it).
-        if !names.missing.is_empty() || !names.stale.is_empty() {
-            self.reindex_names()?; // its own commit: a consistent root either side
-        }
+            // Phase 1c (NAMEINDEX B432): a ready name index that disagrees with the
+            // names is rebuilt (one commit of its own; the refcount rebuild below re-walks after it).
+            if !names.missing.is_empty() || !names.stale.is_empty() {
+                self.reindex_names()?; // its own commit: a consistent root either side
+                if self.standing() != crate::fs::Standing::Settled {
+                    // UNAFSCONTRACT2 (SR10246): that commit landed by read-back and the reload failed: nothing more on this RAM.
+                    return Err(FileSystemError::MustRemount);
+                }
+            }
 
-        // Phase 1d (FILEVERSIONS B714): the ledger rewritten from the rings (before the refcount rebuild,
-        // which re-walks after it — the rewrite moves the reclaim inode's block).
-        if ledger_stale {
-            self.version_ledger_rebuild(&census)?;
-        }
-        // VERSIONSCOMPAT (SR154): a volume that holds versions carries the ROCOMPAT `versions` bit (one
-        // written by B714 before the flag existed gets it here; the commit below persists it). Never cleared.
-        if census.versions > 0 {
-            self.mark_rocompat(crate::root::ROOT_FLAG_VERSIONS);
-        }
+            // Phase 1d (FILEVERSIONS B714): the ledger rewritten from the rings (before the refcount rebuild,
+            // which re-walks after it — the rewrite moves the reclaim inode's block).
+            if ledger_stale {
+                self.version_ledger_rebuild(&census)?;
+            }
+            // VERSIONSCOMPAT (SR154): a volume that holds versions carries the ROCOMPAT `versions` bit (one
+            // written by B714 before the flag existed gets it here; the commit below persists it). Never cleared.
+            if census.versions > 0 {
+                self.mark_rocompat(crate::root::ROOT_FLAG_VERSIONS);
+            }
 
-        // Phase 2: re-walk and rebuild the refcount map to the computed
-        // truth. K8b: a block's true refcount is the NUMBER of referencing
-        // roots — the live tree plus every retained snapshot that reaches it —
-        // so the rebuild counts multiplicities, not a flat 1 (a flat rebuild
-        // would under-count shared blocks and a later snapshot drop could then
-        // free a block another root still lives on).
-        let count_map = self.reachability_counts()?;
-        // UNAFSMAP: leaf by leaf, touching (and pinning) only the leaves whose
-        // counts differ from the truth — no 4 B/block vector.
-        let reclaimed = {
-            let (rm, dev) = self.refmap_and_device();
-            rm.rebuild_from(dev, &count_map)?
-        };
-        report.reclaimed_blocks = reclaimed;
-        self.commit()?;
-
+            // Phase 2: re-walk and rebuild the refcount map to the computed
+            // truth. K8b: a block's true refcount is the NUMBER of referencing
+            // roots — the live tree plus every retained snapshot that reaches it —
+            // so the rebuild counts multiplicities, not a flat 1 (a flat rebuild
+            // would under-count shared blocks and a later snapshot drop could then
+            // free a block another root still lives on).
+            let count_map = self.reachability_counts()?;
+            // UNAFSMAP: leaf by leaf, touching (and pinning) only the leaves whose
+            // counts differ from the truth — no 4 B/block vector.
+            let reclaimed = {
+                let (rm, dev) = self.refmap_and_device();
+                rm.rebuild_from(dev, &count_map)?
+            };
+            report.reclaimed_blocks = reclaimed;
+            self.commit()?;
+            Ok(())
+        })();
+        if let Err(e) = repaired {
+            self.txn_unwind_pub();
+            return Err(e);
+        }
         Ok(report)
     }
 

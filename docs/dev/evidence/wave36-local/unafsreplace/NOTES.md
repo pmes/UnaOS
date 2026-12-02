@@ -137,3 +137,66 @@ the file restored, `cmp` against the saved original equal)
 - 98 of 98 kernel cfg legs rc=0; GATE-BRACES balanced; userspace x86_64 (15 crates) and aarch64 (11) OK; host suites green (root workspace 20 crates, kernel workspace net and rast); gates 23 of 25 green.
 - Every red is one the brief names as inherited: GATE-FAMILY (+current +release +sample), GATE-ROOTS (crates/user-linux-rust), gates `status` and `deps`.
 - GATE-HOSTTESTS was green on this run (the inherited download and "Text file busy" reds did not fire).
+
+# UNAFSCONTRACT2 (LEDGER SR10246) — the result contract the second S2 review failed, on exec-unafsreplace at d5c16dc43
+
+## Why
+- The second independent review (scratch/fold/NOTES.txt "S2 SECOND REVIEW"; scratch/unafsreview2/NOTES.txt, zz_review2.rs) found that the verbs held under every run and the contract did not: a caller could still be told something false.
+- Its seven defects: r5 a failed flush after an Ok slot write read back from a write-back cache as Landed (the old file after a cut); r2/r2b a late `Doubt::resolve` answered Landed for another commit with an equal root record; r9 a read-back-landed commit did not move `commit_stats().commits` (the kernel's restart fence); r7 reads on a Poisoned or Unknown instance showed a tree that did not land; r4 a write that errors and lands later made NotLanded false, with the assumption unstated; r8 eight entry points answered `NoSpace` and `reclaim_drain` Ok on a Poisoned instance; r10/r14 `last_commit()` started Landed and could name another operation's commit.
+
+## Design and measure
+- `contract2-design.md` here (the scratch copy is scratch/unafscontract2/design.md).
+- One independent read-only agent measured it against the code and the reviewer's notes, asked specifically for a NEW way a caller could be told something false.
+- Round 1 FAIL (refusing reads would make the unchanged kernel fold `MustRemount` into "no such path"; `commit_answer` on a non-Settled entry; grow, flip after a read-back landing, the fence and SD are half closed).
+- Round 2 FAIL (grow's stop against the Result-op rule; a mid-op `NoSpace` from a poisoned allocator; the read view's invariant and fields; `migrate_pending`).
+- Round 3 FAIL (the Err clause with a landed version drop; grow's wording on v6; `fsck(true)` as a second mid-op exit).
+- Round 4 FAIL (the precedence of `MustRemount` over a drop commit's own error).
+- Round 5 `MEASURE: PASS`, no remaining findings.
+- Every finding was fixed in the design before the first edit to the tree (sections 11 to 14).
+
+## What was built (the crate; no kernel file; no record, field, flag or stamp)
+- The device contract (W, F, E, R) on `BlockDevice` (`src/storage.rs`) and on `Doubt` (`src/fs.rs`), cited by `Landing`, `Replaced`, BP-storage-29 and unafs-records.md.
+- `Doubt` carries the commit's identity (`Written`: the (block, digest) of every tree block the instance wrote for the transaction, recorded at `write_fresh`, `hold_block`'s spill, `DeviceStore::write`, `commit_stage`, and the staged blocks in `flip`); `Doubt::resolve` = flush, `read_active`, old -> NotLanded, new -> every identity block must read back, else Unknown.
+- `commit_flip` counts `slot_writes_issued` before the slot write; Landed only after the flush after it returned Ok.
+- `txn_unwind` settles the armed doubt through `resolve`; a Landed settlement sets the root and counts the commit before the reload, keeps `unwinds` when the reload worked (a staged commit's flip answers Landed), and the call answers Ok.
+- `commit_answer`, `stage_answer`, `flip_answer` -> `CommitError { cause, fate: NotLanded / Unknown(doubt) / Refused }`; `commit`, `stage`, `flip` are those with `map_err`; `last_commit` removed.
+- `read_gate`: the read view on a non-Settled instance (flush, `load_committed`, the same fields the unwind installs, refmap poisoned); any unwind on a non-Settled instance drops it; `inode_block` answers None before it.
+- `write_gate` first in every public mutating entry point (the eight the review named, `reclaim_drain`, `snapshot_drop`, `snapshot_drop_enqueue`, `grow`, `grow_interrupted_before_superblock`); `fsck(false)` takes `read_gate`.
+- `grow` re-runs itself after a read-back-landed GROW commit; `fsck(true)` stops unless Settled after `reindex_names` and unwinds on every error after its first change; `nospace_room` returns `MustRemount` on every non-Settled exit and a failed drop's own error while Settled; `migrate_pending` follows the reload and clears only when the migration finished.
+
+## Host tests (`contract2-host-tests.txt`)
+- `cargo test -p unafs --no-fail-fast` (debug): before 310 passed / 0 failed / 1 ignored (40 result lines, rc=0); after 336 / 0 / 1 (44 result lines, rc=0).
+- Every test that passed before passes after; 26 new.
+- New files: `tests/replace_review2.rs` (20: the reviewer's r2..r14 adapted, r2c, r7b, r12b, r15, grow), `tests/replace_cache.rs` (3), `tests/contract_api.rs` (3).
+
+## The enumerations (`contract2-enumeration.txt`; release, `--nocapture`; every run judged against the remount of the medium taken after a cut)
+- `replace_logic` (the 48 cases): write faults 54,930 runs (Landed 11,056, NotLanded 43,730, Unknown 144: resolved new 48, old 96); read faults 673 (NotLanded 673); a write fault then every later read failing 55,296 (Landed 192, NotLanded 44,240, Unknown 10,864: resolved new 10,816, old 48).
+- The write+read count grew from 44,576 (SR10245) because a resolve now reads the identity blocks too; a failed identity read is Unknown (the conservative answer), resolved through the revived device to the medium's side.
+- `replace_review` (the first review's enumerations): 43,839 runs (Landed 9,618, NotLanded 33,942, Unknown 279).
+- `replace_review2`: r12 v6 every fault 440 (Landed 82, NotLanded 322, Unknown 36); r13 full versioned volume 660 (Landed 88, NotLanded 546, Unknown 26).
+- `replace_cache`, the replace verbs (5 cases x autocommit and split, every write k x 5 modes, every write k ErrBefore/ErrAfter with later flushes failing, every flush f failing once and from f on): write-through 1,026 (Landed 215, NotLanded 751, Unknown 60: resolved new 30, old 30); write-back 1,026 (Landed 215, NotLanded 751, Unknown 60: resolved new 0, old 60).
+- `replace_cache`, the Result ops (create_file, write_data, set_attribute, rename, unlink, truncate_data; both devices): 1,122 runs (Ok 132, Err with the op's doubt 72, Err not landed 918), each by the Result-op rule.
+- In all 157,890 judged replace runs: Landed 21,466, NotLanded 124,955, Unknown 11,469.
+- `contract_api`: 91 public fns classified (Mutate 38, Read 22, Accessor 19, Config 6, Lifecycle 5, Resolve 1); 152 mutate calls on Poisoned and Unknown instances, autocommit on and off, each `MustRemount` with zero reads and zero writes; 46 reads each equal to a new mount's answer, and `MustRemount` on a stopped device.
+- The reviewer's cases: r2 and r2b (records equal in every field) resolve Unknown; r4 Drain -> Landed and true, Fail -> Unknown, Lie (outside the contract) -> NotLanded and the late landing makes it false, recorded as the assumption's price; r5 write-back with every flush failing once or from then on: no Landed with the old file after the cut; r7 reads show the medium's tree; r9 a read-back landing moves `commits` and `slot_writes_issued`; r14 12 runs, each NotLanded with the old file and `commits` moved by the drop only; r15 a third valid record is Unknown in the instance and late.
+
+## Mutations (`mutations-contract2-red.txt`; five contract binaries in release, files restored and compared byte-equal)
+- MA Landed on a failed flush (`commit_flip` ignores its flush error): 3 red (r5, the write-back replace enumeration, the Result ops).
+- MA2 `resolve` reads back without its flush: 4 red (r4, r5, the write-back enumeration, the Result ops).
+- MB `resolve` compares only the root record fields: 2 red (r2, r2b).
+- MC reads on a Poisoned instance from RAM (no read view): 3 red (the API read test, r7, r7b).
+- MD `name_index_mark` without `write_gate`: 2 red (the API mutate test, r8).
+- ME `slot_writes_issued` counted after the slot write returned Ok: 1 red (r9).
+- MF a valid record that is neither old nor new taken as NotLanded: 2 red (r15, r3).
+
+## For S3
+- `FOR-S3.md` here, rewritten whole: the device contract with what SD, AHCI and NVMe must do; the restart fence rule (`slot_writes_issued` unmoved and Settled); the autocommit path and the split path; discard inside the same hold after a resolve through the instance's device; Busy cases; the person's words.
+
+## What stays an assumption for the kernel step
+- The device contract. SD breaks E and F on a CMD24 DATA_DONE or programming-busy timeout until S3 changes its flush or its failure mode; until then NotLanded and the read view can be wrong on SD after such a timeout.
+- The restart fence still uses `commits` (counts read-back landings now) and not `slot_writes_issued`; a Busy after an N2 or Unknown slot write still discards the instance and reruns the closure until S3.
+- The kernel does not yet discard a non-Settled instance; its reads take the read view or answer `MustRemount`, which fs/vfs.rs folds into NoSuchPath.
+- The identity digest is 64 bits and not cryptographic: a different block content matches with probability about 2^-64 for data not crafted against it.
+
+## The LEDGER row's gate
+- `unaos/scripts/ledger-check.sh` reads SR10246: with its status set to a bogus word for one run it printed `docs/dev/LEDGER.md:2114: SR10246 status `bogusword — probe` does not begin with one of open · fixed-unflown · flown · landed · dropped`; restored, no finding names SR10243, SR10245 or SR10246 (the only line naming one is GATE-BRANCH's census of this executor branch's tip, `exec-unafsreplace d5c16dc43 ... UNREGISTERED`, inherited: an executor branch closes only by a fold line).

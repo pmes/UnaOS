@@ -129,6 +129,19 @@ impl VolumeCipher {
 ///
 /// This trait abstracts over physical disks, memory buffers, or network stores.
 /// Implementations must enforce `BLOCK_SIZE` alignment.
+///
+/// THE DEVICE CONTRACT (UNAFSCONTRACT2, LEDGER SR10246). Every answer UnaFS gives about the medium (a commit's `Ok`,
+/// `Replaced::Landed` / `NotLanded`, `Doubt::resolve`) is true only for a device that keeps these four clauses; the crate
+/// cannot check them:
+/// * W — a write that returns Ok is returned by later reads (through any device on the medium after a flush that returned
+///   Ok); before such a flush it may live only in a volatile cache.
+/// * F — `flush` returns Ok only when every write issued before it that returned Ok is on the medium, AND every write
+///   issued before it that returned an error is on the medium or will never reach it.
+/// * E — a write that returns an error either did not and will not reach the medium, or the device must be treated as
+///   failed (every later flush, read and write answers an error) until it is reset. A write that errors and lands after
+///   a flush that answered Ok breaks the contract (a controller that timed a command out and did not stop it).
+/// * R — a read returns what the medium (or the device's own cache of writes that returned Ok) holds; an error is an
+///   error, never other bytes (a read-ahead window filled before another device wrote the medium breaks it).
 pub trait BlockDevice {
     /// Read a block from the device.
     ///

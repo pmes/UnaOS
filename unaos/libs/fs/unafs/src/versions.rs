@@ -299,6 +299,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// FILEVERSIONS (B714): the volume's version ledger.
     pub fn version_ledger(&mut self) -> Result<Ledger, FileSystemError> {
+        self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let inode = self.read_inode(RECLAIM_INODE_ID)?;
         decode_ledger(&inode.versions)
     }
@@ -316,6 +317,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// FILEVERSIONS (B714): a file's versions, NEWEST first (`n` = 0 is the contents the last replacing
     /// write overwrote).
     pub fn versions(&mut self, inode_id: u64) -> Result<Vec<VersionInfo>, FileSystemError> {
+        self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let inode = self.read_inode(inode_id)?;
         let ring = decode_ring(&inode.versions)?;
         Ok(ring
@@ -329,6 +331,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// FILEVERSIONS (B714): read `length` bytes at `offset` of version `n` (0 = newest) — the same bounded
     /// extent reader a live read uses. `NotFound` past the ring.
     pub fn read_version(&mut self, inode_id: u64, n: usize, offset: u64, length: u64) -> Result<Vec<u8>, FileSystemError> {
+        self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let inode = self.read_inode(inode_id)?;
         let ring = decode_ring(&inode.versions)?;
         let i = ring.len().checked_sub(1).and_then(|l| l.checked_sub(n)).ok_or(FileSystemError::NotFound)?; // n = usize::MAX is NotFound, never an overflow
@@ -342,6 +345,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// written; the inode is rewritten (mtime = now). The restored version stays in the ring. One
     /// transaction. `NotFound` past the ring or on a non-file.
     pub fn restore_version(&mut self, inode_id: u64, n: usize) -> Result<(), FileSystemError> {
+        self.write_gate()?; // UNAFSCONTRACT2 (SR10246): refused before any I/O on a non-Settled instance
         let mut inode = self.read_inode(inode_id)?;
         if inode.kind != FileKind::File {
             return Err(FileSystemError::NotFound);
@@ -504,6 +508,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// FILEVERSIONS (B714): count the versions off the inodes themselves (fsck) — every allocated inode's
     /// ring, and the ledger rows those rings imply.
     pub fn version_census(&mut self) -> Result<VersionCensus, FileSystemError> {
+        self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let mut c = VersionCensus::default();
         let ids: Vec<u64> = (1..self.imap.len() as u64).filter(|&id| self.imap[id as usize] != 0).collect();
         for id in ids {

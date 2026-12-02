@@ -522,8 +522,12 @@ staged nothing (a missing name, a taken name) unwinds nothing. As with `create_f
 auto-commit off the unwind discards everything staged since the last commit. UNAFSCONTRACT (LEDGER SR10245): the
 unwind also restores the ROCOMPAT word of the root the instance holds as committed (a version kept by the failed
 transaction no longer leaves its `versions` bit for the next unrelated commit); an unwind whose reload fails leaves the
-instance `Poisoned` (`UnaFS::standing`), and every change on it answers `FileSystemError::MustRemount` until a new mount
-(before SR10245 it answered `NoSpace` and a later unwind that read could clear it). Proofs:
+instance `Poisoned` (`UnaFS::standing`), and every public mutating entry point on it answers
+`FileSystemError::MustRemount` until a new mount (before SR10245 it answered `NoSpace` and a later unwind that read could
+clear it; SR10245 still left eight entry points answering `NoSpace` and `reclaim_drain` answering Ok, closed by
+UNAFSCONTRACT2, LEDGER SR10246, with `tests/contract_api.rs` deriving the public API from the source). A non-Settled
+instance's fallible reads first install a read view (a flush that answers Ok, then the committed root reloaded from the
+medium) or answer `MustRemount`. Proofs:
 `tests/reserve_logic.rs` (`failed_write_unwinds_to_committed_maps`,
 `full_volume_still_deletes_renames_truncates`).
 
@@ -545,23 +549,34 @@ and fsck's such an image clean: `docs/dev/evidence/wave36-local/unafsreplace/`).
   versioning on, after the oldest versions were dropped when they could make the room, each drop its own commit).
 * The answer (UNAFSCONTRACT, LEDGER SR10245) is `unafs::fs::Replaced<T>`, not a `Result` (`T` is `()` for
   `replace_data`, the new inode id for `replace_fresh`):
-  * `Landed(T)`: autocommit on, the new tree is the committed root on the medium — the root-slot write and its flush
-    returned Ok, or after a failed slot write the root slots read back hold exactly the new record (the instance then
-    reloaded that root).
+  * `Landed(T)`: autocommit on, the new tree is the committed root on the medium, durably — the root-slot write and the
+    flush after it returned Ok, or after a failed slot write (or a failed flush) a later flush returned Ok and the
+    read-back holds exactly this commit's tree: the active record and every block of the commit's identity (SR10246).
   * `Staged(T)`: autocommit off — the replace is in the instance's open transaction (the caller's, or a split driver's);
-    nothing of it is on the medium until that transaction's commit lands (`UnaFS::last_commit` after `commit` / `stage`
-    / `flip` tells).
+    nothing of it is on the medium until that transaction's commit lands (that commit call's own answer tells:
+    `commit_answer` / `stage_answer` / `flip_answer`; `last_commit` is removed by SR10246).
   * `RunAgain`: split op on a full versioned volume — the OLDEST version on the volume was dropped instead and that drop
     is what is staged; nothing of the replace; the driver lands the drop and runs the replace again. Never an id 0.
-  * `NotLanded { cause, unwound }`: the replace is not on the medium — no root-slot write was issued for it, or the slots
-    read back hold the root before it. `unwound = true`: the instance's open transaction was discarded to the committed
+  * `NotLanded { cause, unwound }`: the replace is not on the medium — no root-slot write was issued for it (N1), or
+    after a failed one a flush returned Ok and the slots hold the root before it (N2). `unwound = true`: the instance's open transaction was discarded to the committed
     root; inside a caller's open transaction that is the caller's whole transaction. `unwound = false`: a refusal that
     staged nothing.
-  * `Unknown { cause, doubt }`: the replace's root-slot write was issued and failed and the slots could not be read back;
-    the medium holds the old tree or the new. The instance is `Unknown` (`UnaFS::standing`) and refuses every change
-    (`MustRemount`); `Doubt::resolve(device)` (or `UnaFS::resolve`) re-reads the root slots (`root::read_active`) and
-    answers `Landed`, `NotLanded`, or `Unknown` again while the medium cannot be read. Exact only while no other commit
-    has landed on the volume since the doubt.
+  * `Unknown { cause, doubt }`: the replace's root-slot write was issued and failed (or its flush did) and the medium
+    could not be settled; it holds the old tree or the new. The instance is `Unknown` (`UnaFS::standing`) and refuses
+    every change (`MustRemount`); `Doubt::resolve(device)` (or `UnaFS::resolve`) flushes, reads the root slots
+    (`root::read_active`) and the commit's identity, and answers `Landed`, `NotLanded`, or `Unknown`; run after other
+    commits landed it answers `Unknown`, never a wrong certainty (SR10246).
+* THE DEVICE CONTRACT (UNAFSCONTRACT2, LEDGER SR10246; stated on `BlockDevice` and `Doubt`): W a write that returns Ok
+  is read back, durable after a flush that returns Ok; F a flush returns Ok only when every earlier Ok write is on the
+  medium and every earlier errored write is on it or never will be; E a write that errors did not and will not land,
+  or the device answers errors to every later call until reset; R a read returns the medium or the device's own cache
+  of Ok writes. Every answer about the medium holds only under it.
+* The Result ops (SR10246): `Ok` = every commit that carried the op's changes landed; `Err` with `standing()` Unknown
+  and a cause that is not `MustRemount` = `doubt()` is the commit that carried them; any other `Err` = no commit
+  carrying them landed, and `CommitStats::commits` moved across the call iff a commit that does not carry them landed
+  (a version drop, the v6 -> v7 migration). `grow` and `fsck(true)` are multi-commit ops: `Err` with `commits` moved =
+  a commit of theirs landed; a new mount and the op again finish it. `CommitStats::slot_writes_issued` counts every
+  root-slot write before it is called.
 * `keep_version` on `replace_data`: one version of the replaced contents, subject to the volume bound below — the bound
   drops the oldest versions ANYWHERE first, so a save can drop other files' oldest versions, and a kept version larger
   than the bound by itself is dropped at once. On a full volume with versioning on, `nospace_room` drops the oldest

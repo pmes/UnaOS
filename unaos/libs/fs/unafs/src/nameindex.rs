@@ -195,6 +195,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// Is this volume's name index complete (the marker is present)?
     pub fn name_index_ready(&mut self) -> Result<bool, FileSystemError> {
+        self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let Some(rec) = self.catalog_record()? else {
             return Ok(false);
         };
@@ -225,6 +226,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// `(next id, names indexed, done)`. Does NOT mark: the caller runs
     /// [`name_index_mark`](Self::name_index_mark) once `done`.
     pub fn name_index_build_step(&mut self, from: u64, max: usize) -> Result<(u64, usize, bool), FileSystemError> {
+        self.write_gate()?; // UNAFSCONTRACT2 (SR10246): refused before any I/O on a non-Settled instance
         if !self.superblock.indexed() {
             return Ok((from, 0, true));
         }
@@ -258,6 +260,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// Stamp the readiness marker (one transaction).
     pub fn name_index_mark(&mut self) -> Result<(), FileSystemError> {
+        self.write_gate()?; // UNAFSCONTRACT2 (SR10246): refused before any I/O on a non-Settled instance
         self.name_index_mark_inner()?;
         self.maybe_commit()
     }
@@ -283,12 +286,14 @@ impl<D: BlockDevice> UnaFS<D> {
 
     /// The `una:fsname` keys in the ordered tree (`tests nameindex`'s `names=`; leaf reads only).
     pub fn name_index_count(&mut self) -> Result<usize, FileSystemError> {
+        self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         Ok(self.name_keys_on_disk()?.len())
     }
 
     /// Host `unafs reindex` / fsck repair: drop every name fact and the marker,
     /// rebuild from every inode, mark — ONE transaction. Returns the names indexed.
     pub fn reindex_names(&mut self) -> Result<usize, FileSystemError> {
+        self.write_gate()?; // UNAFSCONTRACT2 (SR10246): refused before any I/O on a non-Settled instance
         if !self.superblock.indexed() {
             return Ok(0);
         }
@@ -311,6 +316,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Drop every name fact and the marker (one transaction): the volume then
     /// reads as un-indexed until a build marks it. Returns the facts dropped.
     pub fn name_index_drop(&mut self) -> Result<usize, FileSystemError> {
+        self.write_gate()?; // UNAFSCONTRACT2 (SR10246): refused before any I/O on a non-Settled instance
         let n = self.name_index_drop_inner()?;
         self.maybe_commit()?;
         Ok(n)
@@ -361,6 +367,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// fsck's name-index check: the facts every named inode calls for against
     /// the ordered tree's `una:fsname` keys. Read-only.
     pub fn name_index_check(&mut self) -> Result<NameIndexCheck, FileSystemError> {
+        self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let mut out = NameIndexCheck::default();
         if !self.superblock.indexed() || !self.name_index_ready()? {
             return Ok(out);
@@ -412,6 +419,7 @@ impl<D: BlockDevice> UnaFS<D> {
     /// the real name; paths by parent pointers. An unready volume answers
     /// `indexed: false` and no hits (the caller names the source).
     pub fn find_names(&mut self, prefix: &str, limit: usize) -> Result<NameFind, FileSystemError> {
+        self.read_gate()?; // UNAFSCONTRACT2 (SR10246): the committed tree only
         let mut out = NameFind::default();
         if !self.superblock.indexed() || !self.name_index_ready()? {
             return Ok(out);

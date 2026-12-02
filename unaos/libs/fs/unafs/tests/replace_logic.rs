@@ -552,7 +552,7 @@ fn a_kept_version_larger_than_the_bound_is_dropped_at_once_and_drops_older_ones_
 fn a_v6_volume_whose_first_commit_is_a_replace_answers_landed_when_the_second_migration_commit_fails() {
     // On a v6 volume the first commit migrates the maps: commit 1 (MIGRATE root) carries everything staged — the
     // replace — then block 0, then commit 2. A failure at commit 2's slot write must not turn the answer into NotLanded:
-    // the replace is on the medium (`last_commit` is monotone within one commit call).
+    // the replace is on the medium (a commit call's answer is Landed once any of its commits landed).
     clock();
     let mut fs = UnaFS::format_with_version(Dev::blank(4096), 0, unafs::superblock::VERSION_INDEXED).unwrap();
     let root = fs.superblock.root_inode;

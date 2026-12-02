@@ -132,19 +132,16 @@ fn small_vol(blocks: u64) -> UnaFS<Dev> {
     UnaFS::format(Dev::blank(blocks), 0).expect("format")
 }
 
-/// A caller's own transaction around `f` (autocommit off), ended by the caller's commit: the commit's fate read through
-/// `last_commit()`.
+/// A caller's own transaction around `f` (autocommit off), ended by the caller's commit: the commit's fate is its own
+/// answer (`commit_answer`, SR10246).
 fn caller_txn(fs: &mut UnaFS<Dev>, f: impl FnOnce(&mut UnaFS<Dev>) -> Replaced<u64>) -> Replaced<u64> {
     fs.set_autocommit(false);
     let a = f(fs);
     let out = match a {
-        Replaced::Staged(n) => match fs.commit() {
+        Replaced::Staged(n) => match fs.commit_answer() {
             Ok(()) => Replaced::Landed(n),
-            Err(cause) => match fs.last_commit() {
-                Landing::Landed => Replaced::Landed(n),
-                Landing::NotLanded => Replaced::NotLanded { cause, unwound: true },
-                Landing::Unknown(doubt) => Replaced::Unknown { cause, doubt },
-            },
+            Err(CommitError { cause, fate: CommitFate::Unknown(doubt) }) => Replaced::Unknown { cause, doubt },
+            Err(CommitError { cause, .. }) => Replaced::NotLanded { cause, unwound: true },
         },
         other => other,
     };
@@ -281,8 +278,7 @@ fn review_caller_open_transaction() {
     let m = UnaFS::mount(fs.device.medium()).unwrap();
     assert_eq!(m.root_generation(), sc.gen0, "Staged: nothing on the medium");
     drop(m);
-    fs.commit().unwrap();
-    assert_eq!(fs.last_commit(), Landing::Landed);
+    assert!(fs.commit_answer().is_ok(), "the caller's commit lands");
     let mut m = UnaFS::mount(fs.device.medium()).unwrap();
     assert!(data_of(&mut m, id) == pattern(50, BLK), "the caller's commit lands it");
 
