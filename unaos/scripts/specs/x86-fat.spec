@@ -15,6 +15,7 @@ REQUIRE U2-0c: canonical-rcx guard refuses
 REQUIRE U1a: user exited ok
 REQUIRE U1b: fault isolation.*-> PASS
 REQUIRE U2-0a: TF\+SYSCALL survived -> PASS
+REQUIRE U2-0b: ring-3 #DB kill ran its teardown on the task slab -> PASS
 REQUIRE U3: per-process CR3 isolation
 REQUIRE U3.5: ring-3 preemption.*-> PASS
 REQUIRE U2: loaded program exited ok -> PASS
@@ -230,7 +231,9 @@ FORBID \[hcron\] flush -> .* GIVING UP
 # --- would only be able to disagree with it.
 REQUIRE :: WINX-8: VUG\.ELF end-to-end — loaded \(entry 0x[0-9a-fA-F]+\) \+ windowed \+ [0-9]+ presents with 2 ring-3 thread\(s\), killed \+ row reaped by the kill \(free [0-9]+->[0-9]+/[0-9]+, exited [0-9]+->[0-9]+\), teardown clean -> PASS ::
 # --- And the narrow FORBID on ring-3 kills. U1b's three DELIBERATE fault-isolation tasks
-# --- (`u1b-wild-write`, `u1b-code-write`, `u1b-stack-exec`) are the only legitimate emitters in a
+# --- (`u1b-wild-write`, `u1b-code-write`, `u1b-stack-exec`; and since EXITSTACK SR10239 `u1b-tf-ring3`, the
+# --- U2-0b ring-3 single-step killed from the #DB IST, named into the family so this FORBID stands unchanged)
+# --- are the only legitimate emitters in a
 # --- green run — measured 3/3, no others, on both x86 legs — so they are excluded by name prefix
 # --- and everything else convicts. RX-FINALPAGE's refused clone faults at LOAD time
 # --- (`:: elf: REFUSED rx-crosses-final-window-page ... ::`), never in ring 3, so it contributes

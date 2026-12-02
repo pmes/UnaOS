@@ -380,6 +380,18 @@ unaos_user_tf_syscall:
     syscall                                 // -> #DB at the SYSCALL-entry stub (CPL 0)
 1:  jmp 1b                                  // sys_exit never returns; spin as a guard
 
+    // U2-0b fixture (EXITSTACK SR10239) — arm RFLAGS.TF in ring 3 and execute ONE ordinary instruction: the
+    // single-step #DB is delivered at CPL 3, on the dedicated #DB IST, and the task is killed there. The kill must
+    // run its teardown on the task's own slab, never on the 8 KiB IST (`interrupts::ring3_fault_kill`).
+    .balign 16
+    .globl unaos_user_tf_ring3
+unaos_user_tf_ring3:
+    pushfq
+    or qword ptr [rsp], 0x100               // set RFLAGS.TF (bit 8)
+    popfq                                   // TF armed; the trap follows the next instruction
+    nop                                     // -> #DB at CPL 3 (IST) -> kill
+1:  jmp 1b
+
     // U3 fixture — read this process's PRIVATE data-page sentinel and write it to a readback slot,
     // then exit. `lea r8,[rip+blob_start]` = USER_BASE (the blob is loaded at USER_BASE), so
     // [r8+0x1000] is the data page. Under a per-process CR3 that VA hits THIS process's private
@@ -426,6 +438,7 @@ unsafe extern "C" {
     static unaos_user_code_write: u8;
     static unaos_user_stack_exec: u8;
     static unaos_user_tf_syscall: u8;
+    static unaos_user_tf_ring3: u8;
     static unaos_user_u3_reader: u8;
     static unaos_user_u3_5_spinner: u8;
 }
@@ -2283,6 +2296,8 @@ static DR7_LOGGED: AtomicBool = AtomicBool::new(false);
 /// (the kernel was never halted — the DoS the #DB IST wiring closes).
 static U2_0A_EXITED_OK: AtomicU32 = AtomicU32::new(0);
 static U2_0A_KILLED: AtomicU32 = AtomicU32::new(0);
+/// U2-0b (EXITSTACK SR10239): the ring-3 single-step fixture killed (its expected end).
+static U2_0B_KILLED: AtomicU32 = AtomicU32::new(0);
 /// U2: the loaded-from-FAT HELLO.BIN program terminating. `OK` = `sys_exit(0)`; `ERR` = a nonzero
 /// exit (a FAIL). A kill (untrusted bytes faulting) leaves both 0 — the verdict times out to FAIL.
 static U2_EXITED_OK: AtomicU32 = AtomicU32::new(0);
@@ -2328,6 +2343,10 @@ pub fn record_ring3_kill(name: &str, vec: u8, err: u64, cr2: u64) { #[cfg(featur
     // not a U1b "unexpected" kill — the fixture "survived" the same way (the kernel is not halted).
     if name == "u2-tf-syscall" {
         U2_0A_KILLED.fetch_add(1, Ordering::AcqRel);
+        return;
+    }
+    if name == "u1b-tf-ring3" {
+        U2_0B_KILLED.fetch_add(1, Ordering::AcqRel); // U2-0b (EXITSTACK SR10239): the expected kill, off the U1b counter
         return;
     }
     // U4x: a killed process-model task (a spawned CHILD, the PARENT, or the ORPHAN). Off the U1b
@@ -10399,6 +10418,8 @@ pub struct UserDemo {
     pub stack_exec: u64,
     /// U2 Part-0a: the TF+SYSCALL DoS fixture (arms `RFLAGS.TF` then `syscall`).
     pub tf_syscall: u64,
+    /// U2-0b (EXITSTACK SR10239): a ring-3 single-step, killed from the #DB IST.
+    pub tf_ring3: u64,
 }
 
 /// Map the ring-3 window at USER_BASE (4 fresh 4 KiB pages: code ring3-RX / data + 2 stack RW+NX),
@@ -10479,6 +10500,7 @@ pub fn setup() -> UserDemo {
         code_write: entry_va(&raw const unaos_user_code_write),
         stack_exec: entry_va(&raw const unaos_user_stack_exec),
         tf_syscall: entry_va(&raw const unaos_user_tf_syscall),
+        tf_ring3: entry_va(&raw const unaos_user_tf_ring3),
     }
 }
 
@@ -10880,6 +10902,22 @@ pub fn await_u2_0a_verdict() {
             resumed, exited, killed
         );
     }
+}
+
+/// U2-0b (EXITSTACK SR10239): a ring-3 program single-stepped itself; the #DB arrives on the 8 KiB #DB IST and the kill
+/// must move onto the task's own slab before its teardown (`interrupts::ring3_fault_kill`). PASS = killed once and the
+/// move counted once (`interrupts::db_kill_moved`); bounded on the tick clock like U2-0a.
+pub fn await_u2_0b_verdict() {
+    let deadline = crate::arch::ticks() + 2000;
+    while U2_0B_KILLED.load(Ordering::Acquire) == 0 && crate::arch::ticks() < deadline {
+        core::hint::spin_loop();
+    }
+    let killed = U2_0B_KILLED.load(Ordering::Acquire);
+    let moved = crate::arch::interrupts::db_kill_moved();
+    serial_println!(
+        ":: U2-0b: ring-3 #DB kill ran its teardown on the task slab -> {} (killed={} moved={}) ::",
+        if killed == 1 && moved == 1 { "PASS" } else { "FAIL" }, killed, moved
+    );
 }
 
 /// U2: load a ring-3 program from the FAT volume and run it. ONE-SHOT, fired from the main loop once

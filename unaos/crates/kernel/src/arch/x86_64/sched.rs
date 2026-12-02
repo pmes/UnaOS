@@ -2724,7 +2724,7 @@ fn spawn_user_inner(
     let target_cpu = pick_cpu(target_cpu, !preemptible, name);
     assert!(target_cpu < MAX_CPUS, "spawn_user: target_cpu out of range");
     // RENDSTACK: guard span below the usable stack, same shape as `spawn_inner`'s.
-    let mut stack: Box<[u8]> = alloc::vec![0u8; TASK_STACK_SIZE + STACK_GUARD].into_boxed_slice();
+    let mut stack: Box<[u8]> = alloc::vec![0u8; USER_STACK_SIZE + STACK_GUARD].into_boxed_slice(); // EXITSTACK (SR10239): a ring-3 task's kernel stack is right-sized (file tail)
     paint_stack(&mut stack); super::stackguard::arm(stack.as_ptr() as u64, stack.len(), name); // SMALLFIX M6 (STACKGUARD): the guard page goes NOT-PRESENT after the paint. ⚠ SAME-LINE fold, line-neutral.
     let ctx_rsp = build_initial_frame(&mut stack[STACK_GUARD..], user_task_trampoline);
     let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_user_task(id, name);
@@ -2979,7 +2979,7 @@ pub fn spawn_user_thread(
     done.init(); // reserve the waiter list BEFORE the thread can run + post (alloc-free park)
 
     // RENDSTACK: guard span below the usable stack, same shape as `spawn_inner`'s.
-    let mut stack: Box<[u8]> = alloc::vec![0u8; TASK_STACK_SIZE + STACK_GUARD].into_boxed_slice();
+    let mut stack: Box<[u8]> = alloc::vec![0u8; USER_STACK_SIZE + STACK_GUARD].into_boxed_slice(); // EXITSTACK (SR10239): a ring-3 task's kernel stack is right-sized (file tail)
     paint_stack(&mut stack); super::stackguard::arm(stack.as_ptr() as u64, stack.len(), name); // SMALLFIX M6 (STACKGUARD): the guard page goes NOT-PRESENT after the paint. ⚠ SAME-LINE fold, line-neutral.
     let ctx_rsp = build_initial_frame(&mut stack[STACK_GUARD..], user_task_trampoline);
     let id = NEXT_TID.fetch_add(1, Ordering::Relaxed); crate::prof::note_thread(id, name);
@@ -3727,7 +3727,7 @@ pub fn exit() -> ! {
             crate::arch::memory::restore_kernel_cr3();
             // VUGSPREAD: keep the `cr3_live` shadow honest across a teardown restore — see `SchedCpu::cr3_live`.
             SCHED[cpu].cr3_live.store(crate::arch::memory::kernel_cr3(), Ordering::Relaxed);
-            user_space_release(user_cr3, (*raw).id);
+            let probe = super::stackguard::exit_room_begin(); user_space_release(user_cr3, (*raw).id); if let Some(p) = probe { super::stackguard::exit_room_end(&p, (*raw).id, (*raw).name); } // EXITSTACK (SR10239): the teardown's own depth on this slab, `[stack] exit-room` past three quarters (stackguard.rs tail). LINE-NEUTRAL fold, code first
         }
         // DRAINRESCUE — release any window-manager drain barrier this task raised and can no longer
         // lower. `exit()` is this arch's single voluntary terminus (kernel trampoline return,
@@ -10619,3 +10619,16 @@ fn hid_wait_tick(cpu: usize, raw: *const Task) {
         (t.name, t.id)
     });
 }
+
+// ── EXITSTACK (rmbp-ledger SR10239) — TAIL-APPENDED: the ring-3 task's kernel stack ───────────────────────────────────
+// A ring-3 task's kernel stack carries its syscalls — SYS_WIN_CREATE and SYS_WIN_PRESENT composite the panel on it with
+// IF=0 (the first composite of a new window shapes its chrome text) — and its own teardown in `exit`. Measured on the
+// aether lane with a repaint-and-scan witness (docs/dev/evidence/wave36-local/exitstack/): `winx-app`'s lifetime high
+// 15936 of 16384 on the base (448 B left), and in both runs after the close pass moved off the teardown its
+// SYS_WIN_CREATE went past the usable floor into the guard absorber (`:: STACK: task=winx-app overflow guard hit ...
+// entered ::`) — one more chrome glyph from an OVERFLOW halt of a program that only opened a window. The same chain
+// runs on the 32 KiB render and usb-pump stacks. So ring-3 tasks take a right-sized stack, RENDSTACK's road (one path
+// class, its measurement beside it); TASK_STACK_SIZE (kernel tasks) is untouched. Cost: 16 KiB of heap per live ring-3
+// task or thread. On 32 KiB (run a3) the deepest ring-3 lifetime high read 16448 of 32768 (`winx-app`, 64 B past the old
+// size: the dip measured), the teardown 6272.
+const USER_STACK_SIZE: usize = 32 * 1024;

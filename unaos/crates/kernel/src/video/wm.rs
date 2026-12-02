@@ -1941,7 +1941,7 @@ fn pace_admit(id: WinId, exempt: bool) -> bool {
 /// bounded scan of [`MAX_WINDOWS`] stamps, no locks.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 pub fn pace_service() {
-    use core::sync::atomic::Ordering::Relaxed; gesture_service(); close_owed_run(); veil_rebuild_run(); // VEIL-HELD-REPREF (B1135): a held login field's in-place rebuild after a pref move, one bounded slice per pass (file tail). CONTINUE-CLOSE-DRAIN (B1129): the login row the session press hid is closed here, off the press (file tail). PINCHZOOM (B735): a three-finger swipe the trackpad latched is acted on here, ahead of the pacer's early return (one relaxed load when none). LINE-NEUTRAL fold, code first
+    use core::sync::atomic::Ordering::Relaxed; gesture_service(); close_owed_run(); close_pass_run(); veil_rebuild_run(); // EXITSTACK (SR10239): the repaint a window close owes, here on the service pass (file tail). // VEIL-HELD-REPREF (B1135): a held login field's in-place rebuild after a pref move, one bounded slice per pass (file tail). CONTINUE-CLOSE-DRAIN (B1129): the login row the session press hid is closed here, off the press (file tail). PINCHZOOM (B735): a three-finger swipe the trackpad latched is acted on here, ahead of the pacer's early return (one relaxed load when none). LINE-NEUTRAL fold, code first
     if !PACE_PENDING_ANY.swap(false, Relaxed) {
         return;
     }
@@ -2688,7 +2688,7 @@ pub fn close(id: WinId) -> bool {
     // down for nothing, so there is no bracket left to close; a `cursor::repaint()` on this line
     // would be an unbracketed whole-sprite cycle. `drain_deferred`'s masked handback and
     // `composite`'s tail own the sprite through the publish. See [`erase`].
-    composite(); winid_close_hooks_run(id, close_hooks); // WMCLOSEHOOK (rmbp-ledger B1038): an owner whose cell the WINID teardown cleared above (a close behind its back: the furniture disc, `close_all_furniture`, a Log Out) is told HERE — after the row was cleared under TABLE and the drain returned, with no wm lock held — by running its registered close-free (fns at this file's tail). LINE-NEUTRAL append, code first
+    if !close_pass_owe() { composite(); } winid_close_hooks_run(id, close_hooks); // WMCLOSEHOOK (rmbp-ledger B1038): an owner whose cell the WINID teardown cleared above (a close behind its back: the furniture disc, `close_all_furniture`, a Log Out) is told HERE — after the row was cleared under TABLE and the drain returned, with no wm lock held — by running its registered close-free (fns at this file's tail). LINE-NEUTRAL append, code first
     true
 }
 
@@ -2821,7 +2821,7 @@ pub fn close_owner(owner_asid: u64) -> usize {
     // down for nothing, so there is no bracket left to close; a `cursor::repaint()` on this line
     // would be an unbracketed whole-sprite cycle. `drain_deferred`'s masked handback and
     // `composite`'s tail own the sprite through the publish. See [`erase`].
-    composite();
+    if !close_pass_owe() { composite(); }
     n
 }
 
@@ -22170,8 +22170,8 @@ pub fn vacate_selftest() {
         (painted, v, (clean, covered))
     };
 
-    let (p1, v1, n1) = leg(&|w, _| { close(w); }, "close");
-    let (p2, v2, n2) = leg(&|_, asid| { close_owner(asid); }, "owner");
+    let (p1, v1, n1) = leg(&|w, _| { close(w); composite(); }, "close"); // EXITSTACK (SR10239): a close owes its pass; this leg samples glass now, so it runs it
+    let (p2, v2, n2) = leg(&|_, asid| { close_owner(asid); composite(); }, "owner");
 
     let ok = p1 && v1 && p2 && v2;
     serial_println!(
@@ -23048,7 +23048,7 @@ fn closeiso_selftest() {
     let base_f = sample(wf) == f_col;
 
     // ── THE CLOSE, then the SHELL RAISE as its own deliberate gesture (see above) ───────────────
-    let closed = close_owner(ASID_APP);
+    let closed = close_owner(ASID_APP); composite(); // EXITSTACK (SR10239): a close owes its pass; the samples below read glass now
     focus_changed(0);
 
     let got_k = sample(wk);
@@ -23359,7 +23359,7 @@ fn retile_selftest() {
     let (bx0, by0) = (before.0 + BORDER(), before.1 + TITLE_H() + BORDER());
     let painted = read(bx0 + 1, by0 + 1) == b_col;
 
-    close(wa);
+    close(wa); composite(); // EXITSTACK (SR10239): a close owes its pass; the reads below sample glass now
 
     let after = info_box(wb).unwrap_or(before);
     let moved = after != before;
@@ -34125,4 +34125,42 @@ pub fn app_mint_restore(owner: u64, note: Option<(u64, u64)>) -> Option<(u64, u6
         t.push((owner, g, m));
     }
     prev
+}
+
+// EXITSTACK (rmbp-ledger SR10239) — TAIL-APPENDED. CLOSING A WINDOW DOES NOT PAINT. `close` and `close_owner` used to run
+// a whole composite pass inline (chrome text shaping down to the allocator, measured to 16736 B), and both are reached
+// from process teardown: `sched::exit` on the dying task's own 16 KiB kernel stack with IF=0 and the killed-task reap on
+// an AP stack (SR10238). They free the row, drain, re-tile and queue the vacated boxes as deferred desktop damage exactly
+// as before, then OWE the pass to ONE cell, `CLOSE_PASS_OWED`, which the x86 device-service pass takes ([`pace_service`]'s
+// first line, beside B1129's `close_owed_run`: the usb-pump task, its own 32 KiB stack, IF on, no wm lock) within ~1 ms;
+// the render lane's `service_damage` (DEFER_N, WC-L) stays the backstop. The taker also kicks the window-prefs flusher
+// a masked close left queued (`winmemory::kick_queued`). A build with no such pass (aarch64, x86 without `wc`) composites
+// at once, as before — the `close_owed_host` split. A caller that samples glass right after a close runs `composite()`
+// itself (`vacate_selftest`, `retile_selftest`, `closeiso_selftest`).
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+static CLOSE_PASS_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// EXITSTACK: owe the repaint of a close to the service pass. `false` = no pass hosts it on this build: composite now.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+#[inline]
+fn close_pass_owe() -> bool {
+    CLOSE_PASS_OWED.store(true, core::sync::atomic::Ordering::Release);
+    true
+}
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+#[inline(always)]
+fn close_pass_owe() -> bool {
+    false
+}
+
+/// EXITSTACK: the service pass's taker. One relaxed load when nothing is owed; otherwise the pass (claimed before it
+/// runs, so a close during it owes another) and the prefs flusher kick.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+fn close_pass_run() {
+    use core::sync::atomic::Ordering::{AcqRel, Relaxed};
+    if !CLOSE_PASS_OWED.load(Relaxed) || !CLOSE_PASS_OWED.swap(false, AcqRel) {
+        return;
+    }
+    composite();
+    winmemory::kick_queued();
 }

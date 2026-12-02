@@ -960,7 +960,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 // accounting can't perturb the U1b split; BSP-quiet verdict, kernel alive after.
                 serial_println!(":: U2-0a: TF+SYSCALL DoS fixture on core {} ::", cpu);
                 unaos_kernel::arch::sched::spawn_user("u2-tf-syscall", demo.tf_syscall, demo.sp, cpu);
-                unaos_kernel::arch::syscall::await_u2_0a_verdict();
+                unaos_kernel::arch::syscall::await_u2_0a_verdict(); unaos_kernel::arch::sched::spawn_user("u1b-tf-ring3", demo.tf_ring3, demo.sp, cpu); unaos_kernel::arch::syscall::await_u2_0b_verdict(); // U2-0b (EXITSTACK SR10239): a ring-3 single-step killed from the #DB IST must tear down on its own slab (interrupts.rs `ring3_fault_kill`). LINE-NEUTRAL fold, code first
 
                 // U3: per-process address spaces (CR3) — the x86 mirror of aarch64 M6d. First the
                 // deterministic kernel isolation probe (two slots, same VA, distinct sentinels, swap
