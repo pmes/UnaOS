@@ -250,21 +250,21 @@ pub fn ahciw_selftest() {
 }
 
 /// READSIDEFIX (LEDGER SR10249, F2; was BUSYACCOUNTS' `absence_conclusive`): the AHCI root grant reader's answer in the ONE
-/// absence test's words. A live root grant: Read. The `root-prefer-sdhc` build: NoVolume. A SATA disk that was SEEN and did
-/// not come up (`ahci::DECLINED`: DMA, IDENTIFY or a zero size — an ATAPI drive never counts): Failed, before anything else
+/// absence test's words. A live root grant: the bind's own answer on that port (READSIDEFIX D2). The `root-prefer-sdhc` build: NoVolume. A SATA disk that was SEEN and did
+/// not come up (`ahci::DECLINED`: DMA, IDENTIFY or a zero size — an ATAPI drive never counts): NotStarted, before anything else
 /// (it may be the root). Every disk read and none ours (`ROOT_NONE`): NoVolume. No AHCI disk registered (`ahci::probe`
 /// registers them synchronously from PCI init, before the storage passes): NoDevice. An installer holding the slot: Busy.
 /// A disk whose probe could not be read, or an OURS disk whose grant could not be held: Failed.
 pub fn absence_answer() -> wholefile_core::presence::Answer {
     use wholefile_core::presence::Answer;
-    if root_port().is_some() {
-        return Answer::Read;
+    if let Some(port) = root_port() {
+        return crate::fs::unafs::granted_answer(BlockHandle::Ahci { port }); // READSIDEFIX (SR10249, D2): the bind's own answer, never "Read" for a grant alone
     }
     if cfg!(feature = "root-prefer-sdhc") {
         return Answer::NoVolume;
     }
     if crate::drivers::ahci::DECLINED.load(Ordering::Acquire) != 0 {
-        return Answer::Failed;
+        return Answer::NotStarted;
     }
     if ROOT_NONE.load(Ordering::Acquire) {
         return Answer::NoVolume;

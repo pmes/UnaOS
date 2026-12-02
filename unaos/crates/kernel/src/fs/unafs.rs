@@ -5090,9 +5090,10 @@ pub fn ensure_nvme_root_grant() -> bool {
     };
     // A UnaFS block is 8 view sectors; the grant is in the namespace's OWN LBAs (NVME4KN Z31: `nvme_grant_lbas`, file tail).
     let Some((first, last)) = nvme_grant_lbas(&span) else {
+        nvme_answer_note(wholefile_core::presence::Answer::Foreign); // READSIDEFIX (SR10249, D2): a volume laid out where this build cannot address a grant (4Kn misaligned): this build cannot open it
         return false;
     };
-    if !nvme_root_one(&span) { return false; } block::hold_nvme_root_grant(first, last) // NVMEROOTONE (zenbook-ledger Z22): a namespace with a second UnaFS volume gets no grant (body at the file tail; LINE-NEUTRAL fold)
+    if !nvme_root_one(&span) { if !NVME_ROOT_NONE.load(Ordering::Acquire) { nvme_answer_note(wholefile_core::presence::Answer::Failed); } return false; } if block::hold_nvme_root_grant(first, last) { true } else { nvme_answer_note(wholefile_core::presence::Answer::Busy); false } // READSIDEFIX (SR10249, D2): the second-volume read that failed is a read error; a hold refused (the slot held) is busy, asked again. NVMEROOTONE (zenbook-ledger Z22): a namespace with a second UnaFS volume gets no grant (body at the file tail; LINE-NEUTRAL fold)
 }
 
 /// NVMEBOOT: make the shared UnaFS mount ride `want` — drop a mount bound elsewhere (an earlier lazy bind),
@@ -6446,30 +6447,33 @@ pub mod execread {
 pub fn nvme_root_answer() -> wholefile_core::presence::Answer {
     use wholefile_core::presence::Answer;
     if block::nvme_root_grant().is_some() {
-        return Answer::Read;
+        return granted_answer(block::BlockHandle::Nvme); // READSIDEFIX (SR10249, D2): the bind's own answer, never "Read" for a grant alone
     }
     if NVME_ROOT_NONE.load(Ordering::Acquire) || cfg!(feature = "root-prefer-sdhc") {
         return Answer::NoVolume;
     }
     if block::nvme_info().is_none() {
-        return if crate::drivers::nvme::DECLINED.load(Ordering::Acquire) { Answer::Failed } else { Answer::NoDevice };
+        return if crate::drivers::nvme::DECLINED.load(Ordering::Acquire) { Answer::NotStarted } else { Answer::NoDevice };
     }
     match NVME_ANSWER.load(Ordering::Acquire) {
         1 => Answer::Busy,
         2 => Answer::Keyed,
         3 => Answer::Foreign,
-        _ => Answer::Failed,
+        4 => Answer::Damaged,
+        5 => Answer::Failed,
+        _ => Answer::Busy, // nothing recorded yet: the grant is still being asked for
     }
 }
 
-/// READSIDEFIX (SR10249): the last NVMe locate that did not read (0 failed, 1 busy, 2 keyed, 3 foreign).
+/// READSIDEFIX (SR10249): the last NVMe grant attempt that did not end in a grant (0 none yet, 1 busy, 2 keyed, 3 foreign —
+/// incl. a layout this build cannot address, 4 damaged, 5 a read error).
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
 static NVME_ANSWER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
 #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
 fn nvme_answer_note(a: wholefile_core::presence::Answer) {
     use wholefile_core::presence::Answer;
-    NVME_ANSWER.store(match a { Answer::Busy => 1, Answer::Keyed => 2, Answer::Foreign => 3, _ => 0 }, Ordering::Release);
+    NVME_ANSWER.store(match a { Answer::Busy => 1, Answer::Keyed => 2, Answer::Foreign => 3, Answer::Damaged => 4, _ => 5 }, Ordering::Release);
 }
 
 // =================================================================================================
@@ -6495,6 +6499,25 @@ fn bind_seen(h: block::BlockHandle, a: wholefile_core::presence::Answer) {
             *slot = Some((h, a));
         }
     });
+}
+
+/// READSIDEFIX (SR10249, D2): the answer the last bind recorded for `h` (`None`: `h` was not tried, or it bound).
+pub fn bind_answer_of(h: block::BlockHandle) -> Option<wholefile_core::presence::Answer> {
+    let seen = crate::arch::without_interrupts(|| *BIND_SEEN.lock());
+    seen.iter().flatten().find(|(y, _)| *y == h).map(|(_, a)| *a)
+}
+
+/// READSIDEFIX (SR10249, D2): a root GRANT reader's answer once its grant is live — the BIND's own answer: bound on `h`
+/// -> Read; else what the bind recorded for `h` (Foreign, Damaged, Failed, Keyed, Busy); nothing recorded yet -> Busy.
+pub fn granted_answer(h: block::BlockHandle) -> wholefile_core::presence::Answer {
+    if mount_bound_handle() == Some(h) {
+        return wholefile_core::presence::Answer::Read;
+    }
+    match bind_answer_of(h) {
+        Some(a) if wholefile_core::presence::is_absent(a) => wholefile_core::presence::Answer::Failed, // a granted volume answered "none": contradicts its grant
+        Some(a) => a,
+        None => wholefile_core::presence::Answer::Busy,
+    }
 }
 
 /// `mount_on(h)`, its failure recorded for `h`.
