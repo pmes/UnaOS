@@ -2811,3 +2811,54 @@ sync.rs removed -> exit 2, `LOCKTYPE: NO VERDICT — unaos/crates/kernel/src/syn
 **What it does not do.** It reads type paths, not behaviour: a lock built by hand on atomics (a CAS gate such as
 `COMP_GATE`) is not a `spin` type and passes, and a raw lock reached through a type alias defined OUTSIDE the kernel
 src (a dependency re-export) is not seen. `spin::Once` stays unregistered by design.
+
+## GATE-ONEFACE — an app's behaviour has one home, its face core (SR1302, 2026-12-02)
+
+**The hole.** BP-shape-2 / BP-handlers-4 / R104: a capability both faces need is ONE `no_std` core that the host
+handler and the UnaOS face both link. Stria's editor broke it with every gate green: its key table, help rows and note
+wording were written a second time in the kernel's `video/vplay.rs` (EDIT_KEYS, TRANSPORT_KEYS, JUMP_WORDS, the help
+rows, the `edit_*_note` family) beside the host face `handlers/stria/src/nle_face.rs`, and the two drifted (`(` / `)`
+nudge against roll, `A`, `E`; `docs/dev/evidence/wave36-seat/ONE-STRIA-PLAN.md`). GATE-CHARTER reads that a CHARTER
+line exists, never that it is true; GATE-ARCH, GATE-ATTRKEYS, GATE-VERBS and GATE-FAMILY each read something else.
+Aether has the same shape in its two painters (`handlers/aether/src/render/` and `unaos/crates/user-aether/src/paint.rs`).
+
+**The gate.** `python3 unaos/scripts/oneface-check.py <unaos dir>`, the `gates` row `oneface`. The registry
+`unaos/scripts/oneface.registry` names each app: its core (`unaos/libs/media/timeline_core` for Stria; `owed` for
+Aether, the paint core of QUEUE.md 2026-12-01), the CODEX name its kernel files charter, its paths outside the kernel
+(`scope`), the face modules the kernel may not name (`face`: `nle_face`, `handlers/stria`, `handlers/aether`), and its
+WORDS, one row per feature with aliases: `distinct` (the kernel census at the row's landing found the name declared
+nowhere else, so it reds in ANY kernel file) or `word` (a generic name: `KEYS` is also declared by four untied kernel
+files, `help_key` by fnrow.rs, `marker` by logts.rs; it reds only in a kernel file tied to the app by its CHARTER or by
+naming the core crate). A declaration is `const NAME:`, `static NAME:` or `fn name` in CODE (comments and strings
+stripped by `tools/neutral-check.py`'s `lex`, imported). Rule 1: the kernel declares no word of an app (as above) and
+names no face module in code or in a string (`#[path]`): `oneface|<file>|<NAME>`, `oneface|<file>|face:<face>`. Rule 2:
+in an app's scope only its core declares its words; with an `owed` core a feature may live in ONE crate, and declared in
+two or more every declaration is a finding. Today's 31 findings (Stria 19: vplay.rs 17, nle_face.rs 2; Aether 12, six
+features in each painter) are `unaos/scripts/oneface.baseline`, each row naming the plan step that removes it,
+SHRINK-ONLY: a NEW key reds, a baseline row whose finding is gone reds as STALE. The summary prints the count per app:
+`ONEFACE: apps=2 stria=19 aether=12 files=671 kernel_decls=36104 findings=31 baseline=31 new=0 stale=0 -> PASS`.
+
+**Controls (exit 2, `ONEFACE: NO VERDICT — …`).** The lexer imports; the registry parses (every app has a core, a
+charter, a scope and a word; every scope path and a non-owed core exist); the kernel scope enumerates >= 200 files and
+>= 1000 declarations are read in it (443 and 36104 at 99a98dab6: a broken declaration pattern reads none); the
+baseline parses. `--selftest` runs first and needs no temp dir (an in-memory fixture): red on a tied kernel EDIT_KEYS,
+an untied kernel EDIT_KEYS (`distinct`), a tied kernel KEYS (`word`), a note fn in a file naming timeline_core,
+`nle_face` in code, `handlers/stria` in a `#[path]`, a second KEYS in handlers/stria, an owed-core feature in two crates;
+green on the token in a comment and in a string, an untied kernel KEYS, the core's own KEYS, an owed-core feature in one
+crate; four bad registries refused. Ignoring the `distinct` flag (a mutation of the scan) fails the selftest by name.
+
+**Go-red (measured GATEONEFACE at 99a98dab6 + the arc, on a `git ls-files` scratch copy).** The `_gates_plant` row
+(`//! CHARTER: Stria — fulfiller` + `const EDIT_KEYS: [(u8, &str); 1] = [(0, "split")];` as a kernel `video/` file) ->
+exit 1, `ONEFACE: NEW   oneface|unaos/crates/kernel/src/video/zz_plant.rs|EDIT_KEYS`, summary `stria=20 … findings=32
+baseline=31 new=1 stale=0 -> FAIL`; the same table under `CHARTER: Kernel — wm` -> exit 1, the same NEW line (distinct);
+`pub const KEYS` in `handlers/stria/src/zz_plant.rs` -> exit 1 `NEW   oneface|handlers/stria/src/zz_plant.rs|KEYS`; the
+JUMP_WORDS baseline row deleted -> exit 1 `NEW   …vplay.rs|JUMP_WORDS`; a row for a gone site -> exit 1 `STALE
+…|edit_gone_note`; the `stria | core` row dropped -> exit 2 `NO VERDICT — registry: stria has no `core` row`; restored
+-> exit 0.
+
+**What it does not do.** It does not catch a table copied under a new name outside the registry: the registry is the
+vocabulary, and a renamed copy is a registry row the gate cannot write for itself. It does not catch a capability built
+in ONE face only with no counterpart: absence is not duplication (the day this gate was ordered, 4225 host-only browser
+lines against 0 in the ring-3 app would have produced no finding). Owed ONEFACE-ABSENCE: a mechanical rule needs a
+declared map from each face's entry points to the core and a census of the host face's features with no core or
+ring-3 counterpart, held to a shrink-only baseline like this one.
