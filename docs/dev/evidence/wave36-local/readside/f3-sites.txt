@@ -1,0 +1,44 @@
+READSIDEFIX (LEDGER SR10249) F3 — every site judged for the shape "create or truncate decided by a failed stat, open,
+exists or read" (a probe error read as "absent" lets a create-or-truncate empty a file that is there). Read at
+exec-readside 7c63df7d8. Search: every SYS_PATH_WRITE TRUNC / files::append(create) / write_file / mkdir / O_CREAT call in
+unaos/crates/user-*/src, every MountTable create / put_file / truncate / unlink-then-create in the kernel's shell and
+file verbs (shell.rs, fs/*.rs), and every `exists`/`stat(..).is_ok()/is_err()` that guards one.
+
+FIXED
+  user-una/src/tree.rs Tree::new_file   `if stat(&p).is_ok() { EEXIST } else { write_file(&p, &[]) }` — write_file is
+                                        TRUNC: a stat error emptied the existing file. Now `free_name`: the shared
+                                        `vein_ring3::files::exists`; Ok(false) (ENOENT only) creates; Ok(true) or EISDIR is
+                                        "already exists"; any other errno: nothing created, the status line says "could not
+                                        tell whether <name> exists (<errno>); nothing was created", wire `why=exists-unknown`.
+  user-una/src/tree.rs Tree::new_dir    same shape: mkdir writes `<dir>/.keep` with TRUNC|MKDIRS then unlinks it, so a stat
+                                        error on an existing folder truncated and REMOVED a user's `.keep`. Same fix.
+  kernel fs/trash.rs Mt::append_file    `stat Err(_) => create` — not destructive (both volumes refuse a create over an
+                                        existing name), but an unreadable stat was reported as a create failure; now only
+                                        `NoSuchPath` creates, any other error is returned as itself.
+
+JUDGED, NO CHANGE (the decision already reads only a true absence, or nothing is decided by a probe)
+  kernel shell.rs fs_touch               stat: Ok -> nothing; NoSuchPath -> create; other -> refused.
+  kernel shell.rs fs_write               put_file (its stat reads only NoSuchPath as absent: READSIDE L1).
+  kernel shell.rs fs_append              stat: NoSuchPath -> create; other -> refused.
+  kernel shell.rs cp (file)              stat: Ok -> EEXIST or -f unlink; NoSuchPath -> create; other -> refused.
+  kernel shell.rs cp_tree                create (refuses an existing name), never truncates.
+  kernel shell.rs fetch                  unconditional unlink + create: an overwrite by request, not probe-decided.
+  kernel fs/vfs.rs put_file_said         stat NoSuchPath only (READSIDE L1).
+  kernel fs/vfs.rs put_file_atomic       unlink error + `stat(path).is_ok()` keeps the old; a stat error proceeds to a
+                                         rename that refuses an existing target: never destroys the old file.
+  kernel fs/bootlog.rs                   writes its own numbered log (create, write, truncate to the written length).
+  kernel fs/appres.rs, rootacl.rs        `stat().is_err() && create(Dir)`: a directory create refuses an existing name.
+  kernel fs/sysleaf.rs write             temp + read back + swap; reads via the one `stat_absent` classifier.
+  user-midden main.rs:486 / :536 / :1262 history rewrite, append at hist_size, `history -c`: decided by the user's
+                                         command or by the size the app wrote, not by a failed probe.
+  user-lumen main.rs:1378/1435/1457/1498 history append/rewrite at its own size; the trash marker is an app file.
+  user-lumen hist_exists (:1544, :1763)  Err is "could not be read", never a free number (SR10236).
+  user-aether chrome.rs:887 unique_name  Err ends the search and refuses the download (SR10236).
+  user-aether store.rs write (chrome.rs:389/399/902) TRUNC of the app's bookmarks / visits (the whole in-memory list, a
+                                         save by design) and of a download whose name `unique_name` chose (row above).
+  user-holocron main.rs:254 write_all    TRUNC of the keyring / a secret file by the person's own init or save; the store's
+                                         reads map only ENOENT to None (holocron_core decides create vs replace from them).
+  user-diag main.rs:136 / :574 / :617    writes its own records / the patch temp `~dgn`, never a user file decided by a probe.
+  user-abiprobe, user-blob               O_CREAT of their own fixture names.
+  user-una editor.rs:246 save            the person's Save: the TRUNC replace is the save itself (sites.txt), not probe-decided.
+  user-una fs.rs:328 Vault::mkdir        called by trash_core only after its `stat` answered absent (ENOENT/ENOTDIR only).

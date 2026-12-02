@@ -143,10 +143,11 @@ impl TrashFs for Mt {
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         let off = match self.0.stat(path) {
             Ok(st) => st.size,
-            Err(_) => {
+            Err(crate::fs::vfs::VfsError::NoSuchPath) => { // READSIDEFIX (SR10249, F3): only a true absence creates
                 self.0.create(path, NodeKind::File, P).map_err(err_s)?;
                 0
             }
+            Err(e) => return Err(err_s(e)), // an unreadable stat is the error, never "absent"
         };
         self.0.write_all_at(path, off, bytes, P).map(|_| ()).map_err(err_s) // VFSPUTREST (rmbp-ledger B969): the append completes or says `short-write`
     }

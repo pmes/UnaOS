@@ -137,6 +137,44 @@ fn parent(path: &str) -> String {
 }
 
 /// `:: UNA: tree op=<op> path=<p> [to=<p> via=rename] rc=<r> [why=<w>] ::`
+/// READSIDEFIX (LEDGER SR10249, F3): why a new file or folder was not made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewErr {
+    /// The name is taken (a file or a folder is there).
+    Exists,
+    /// Whether the name is taken could not be read (the errno): nothing was created, nothing was touched.
+    Unknown(i64),
+    /// The create itself was refused (the errno).
+    Make(i64),
+}
+
+impl NewErr {
+    pub fn errno(self) -> i64 {
+        match self {
+            NewErr::Exists => una_abi::EEXIST,
+            NewErr::Unknown(e) | NewErr::Make(e) => e,
+        }
+    }
+    fn why(self) -> Option<&'static str> {
+        match self {
+            NewErr::Unknown(_) => Some("exists-unknown"),
+            _ => None,
+        }
+    }
+}
+
+/// READSIDEFIX (LEDGER SR10249, F3): may a new name be made at `p`? Only when the shared reader says it is ABSENT
+/// (`vein_ring3::files::exists`: `Ok(false)` only for ENOENT). A create here is create-or-truncate, so a stat that merely
+/// FAILED (busy, an I/O error) must never be read as "free": that emptied an existing file.
+fn free_name(p: &str) -> Result<(), NewErr> {
+    match vein_ring3::files::exists(vein_ring3::files::Files::Path, p.as_bytes()) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(NewErr::Exists),
+        Err(e) if e == una_abi::EISDIR => Err(NewErr::Exists), // a folder answers the one-byte read with EISDIR: taken
+        Err(e) => Err(NewErr::Unknown(e)),
+    }
+}
+
 fn op_wire(op: &str, path: &str, to: Option<&str>, rc: i64, why: Option<&str>) {
     let mut l = Line::new(b":: UNA: tree op=");
     l.put(op.as_bytes()).put(b" path=").put(path.as_bytes());
@@ -237,26 +275,26 @@ impl Tree {
     }
 
     /// UNAIDE2: an empty file `name` in `dir` (one PATH_W_TRUNC write with no data). The new path, or -errno.
-    pub fn new_file(&mut self, dir: &str, name: &str) -> Result<String, i64> {
+    pub fn new_file(&mut self, dir: &str, name: &str) -> Result<String, NewErr> {
         if !name_ok(name) {
-            return Err(una_abi::EINVAL);
+            return Err(NewErr::Make(una_abi::EINVAL));
         }
         let p = join(dir, name);
-        let r = if stat(&p).is_ok() { Err(una_abi::EEXIST) } else { write_file(&p, &[]).map(|_| ()) };
-        op_wire("newfile", &p, None, r.err().unwrap_or(0), None);
+        let r = free_name(&p).and_then(|()| write_file(&p, &[]).map(|_| ()).map_err(NewErr::Make));
+        op_wire("newfile", &p, None, r.err().map_or(0, NewErr::errno), r.err().and_then(NewErr::why));
         r?;
         self.rebuild(Some(&p));
         Ok(p)
     }
 
     /// UNAIDE2: an empty folder `name` in `dir` (fs::mkdir). The new path, or -errno.
-    pub fn new_dir(&mut self, dir: &str, name: &str) -> Result<String, i64> {
+    pub fn new_dir(&mut self, dir: &str, name: &str) -> Result<String, NewErr> {
         if !name_ok(name) {
-            return Err(una_abi::EINVAL);
+            return Err(NewErr::Make(una_abi::EINVAL));
         }
         let p = join(dir, name);
-        let r = if stat(&p).is_ok() { Err(una_abi::EEXIST) } else { mkdir(&p) };
-        op_wire("newdir", &p, None, r.err().unwrap_or(0), None);
+        let r = free_name(&p).and_then(|()| mkdir(&p).map_err(NewErr::Make));
+        op_wire("newdir", &p, None, r.err().map_or(0, NewErr::errno), r.err().and_then(NewErr::why));
         r?;
         self.rebuild(Some(&p));
         Ok(p)
