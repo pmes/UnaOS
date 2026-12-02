@@ -1,0 +1,18 @@
+== capture g1 (d63dae472b97ae8c0bd284df2a1fbd25bbaabf61 + uncommitted diff (witness/go-red)); 08:56:42 up 1 day, 14:20,  1 user,  load average: 4.04, 4.29, 4.72
+wall=900.8
+completion=truncated
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xc42700 pg=3139
+:: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+[pump] census why=wedge cores=1 c0=- c1=- c2=- c3=- c4=33 c5=- c6=- c7=- pump=16@cpu5 (SETTERWEDGE B553: what each core runs, and the lock it spins on)
+:: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+[task] terminate id=54 name=stor1-name cause=exit freed_kb=0 windows=0
+:: STOR1-MV: rename — SYS_RENAME(src_name, dst_name), the ABI matched from the Pi's bus `mv` (two names, owner-only, create-new-only) so one program is written once for both arches ::
+[stormv] stor1-mv fixture=c3 launcher=c3 pool=3
+[task] terminate id=55 name=stor1-mv cause=exit freed_kb=0 windows=0
+:: STOR1-MV: rename (stor1-mv) — a created file MOVES: rename OK, old name -ENOENT, new name byte-exact; -EEXIST on a live target leaves the source untouched; an OPEN source is renamed and its vacated name is then -ENOENT (STOR-2); owner-only (a foreign row renaming an owned file is -EACCES, its owner is 0) :: PASS [w=0x7f/0x7f] ::
+:: STOR2-MV: rename with the source OPEN — the x86 -EBUSY divergence retired by irqstorage::submit_rename over fat::rename_entry; the descriptor follows the file (knob-off: namespace only) ::
+[stormv] stor2-mv fixture=c3 launcher=c3 pool=3
+[task] terminate id=56 name=stor2-mv cause=exit freed_kb=0 windows=0
+:: STOR2-MV: rename-while-open (stor2-mv) — SYS_RENAME of an OPEN file returns 0, the old name is -ENOENT while the descriptor lives, writes through the old handle land in the renamed file, the vacated name re-creates as a different file, the renamed file reads back A||B after close; a release in flight answers -EBUSY and changes nothing (knob-off) :: PASS [w=0x7f/0x7f] ::
+[task] terminate id=57 name=stor1-wr cause=exit freed_kb=0 windows=0
+:: BUSX86-EQ: ring-3 midden — the equivalence witness proper: the bus's answer against the DIRECT syscall's, same principal, same names (the kernel-side stamp witness deliberately claims none of this) ::

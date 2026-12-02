@@ -1,0 +1,59 @@
+serial-w1.log | d63dae47-d819310 | truncated | 638.3 | stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spin_lines=0 marker=0
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c3 worker=[c2,c4,c5] xhci=[c2,c4] tier=exclusive pool=3 sched=all-cores ::
+serial-w2.log | d63dae47-d819310 | truncated | 900.6 | stor1=0P/1F stor2=0P/1F busx86eq=0P/0F spin_lines=81 marker=0
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+serial-g1.log | d63dae47-db2aa4c | truncated | 900.8 | stor1=1P/0F stor2=1P/0F busx86eq=0P/0F spin_lines=0 marker=0
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+    [stormv] stor1-mv fixture=c3 launcher=c3 pool=3
+    [stormv] stor2-mv fixture=c3 launcher=c3 pool=3
+serial-f1.log | fd08fb35 | complete | 1200.6 | stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spin_lines=0 marker=1
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+    [stormv] stor1-mv fixture=c4 launcher=c3 pool=3
+    [stormv] stor2-mv fixture=c4 launcher=c3 pool=3
+    [stormv] busx86 midden=Some(4) other=Some(5) launcher=c3 pool=3
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c3 worker=[c2,c4,c5] xhci=[c2,c4] tier=exclusive pool=3 sched=all-cores ::
+serial-f2.log | fd08fb35 | complete | 1200.7 | stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spin_lines=0 marker=1
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+    [stormv] stor1-mv fixture=c4 launcher=c3 pool=3
+    [stormv] stor2-mv fixture=c4 launcher=c3 pool=3
+    [stormv] busx86 midden=Some(4) other=Some(5) launcher=c3 pool=3
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c3 worker=[c2,c4,c5] xhci=[c2,c4] tier=exclusive pool=3 sched=all-cores ::
+serial-f3.log | fd08fb35 | complete | 1200.9 | stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spin_lines=0 marker=1
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+    [stormv] stor1-mv fixture=c4 launcher=c3 pool=3
+    [stormv] stor2-mv fixture=c4 launcher=c3 pool=3
+    [stormv] busx86 midden=Some(4) other=Some(5) launcher=c3 pool=3
+serial-f4.log | fd08fb35 | complete | 1201.0 | stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spin_lines=0 marker=1
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+    [stormv] stor1-mv fixture=c4 launcher=c3 pool=3
+    [stormv] stor2-mv fixture=c4 launcher=c3 pool=3
+    [stormv] busx86 midden=Some(4) other=Some(5) launcher=c3 pool=3
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c3 worker=[c2,c4,c5] xhci=[c2,c4] tier=exclusive pool=3 sched=all-cores ::
+serial-inst-b1.log | d63dae47 | truncated | 640.7 | stor1=0P/0F stor2=0P/0F busx86eq=0P/0F spin_lines=39 marker=0
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+serial-inst-b2.log | d63dae47 | truncated | 630.5 | stor1=0P/0F stor2=0P/0F busx86eq=0P/0F spin_lines=37 marker=0
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+serial-inst-b3.log | d63dae47 | truncated | 618.1 | stor1=0P/0F stor2=0P/0F busx86eq=0P/0F spin_lines=22 marker=0
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+serial-inst-t1.log | 615db271 | truncated | 640.3 | stor1=0P/1F stor2=0P/0F busx86eq=0P/0F spin_lines=45 marker=0
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+serial-kb.log | 3a665d66 | complete | 644.5 | stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spin_lines=0 marker=1
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c3 worker=[c2,c4,c5] xhci=[c2,c4] tier=exclusive pool=3 sched=all-cores ::
+serial-k4.log | fff088d3-dbfb973 | complete | 600.6 | stor1=1P/0F stor2=1P/0F busx86eq=1P/0F spin_lines=0 marker=1
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c5 worker=[c2,c3,c4] xhci=[c2,c3] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c2 worker=[c3,c4,c5] xhci=[c3,c4] tier=exclusive pool=3 sched=all-cores ::
+    :: SCHED-X86 PLACE: aps=5 rsvc=c1 svc=c3 worker=[c2,c4,c5] xhci=[c2,c4] tier=exclusive pool=3 sched=all-cores ::

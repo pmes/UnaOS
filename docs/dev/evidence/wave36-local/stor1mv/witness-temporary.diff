@@ -1,0 +1,54 @@
+diff --git a/unaos/crates/kernel/src/arch/x86_64/syscall.rs b/unaos/crates/kernel/src/arch/x86_64/syscall.rs
+index cce0ae82e..dc608112b 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/syscall.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/syscall.rs
+@@ -27494,6 +27494,7 @@ unaos_user_stor1_mv:
+     jnz .Lmv_p1
+     jmp .Lmv_done
+ .Lmv_go1:
++    mov qword ptr [r15 + 0x2070], rcx       // S1MVW witness: poll budget left when GO landed
+     mov rax, 11
+     lea rdi, [rip + .Lmv_n3]
+     mov rsi, 9
+@@ -27635,6 +27636,8 @@ fn stor1_mv_launcher(demo_cpu: usize) {
+     } else {
+         crate::arch::sched::spawn_user_in_space("stor1-mv", f.entry, f.sp, cpu, f.cr3);
+     }
++    let w_t0 = crate::arch::ticks();
++    serial_println!("[s1mvw] spawn fixture_cpu={} launcher_cpu={} s4={} pool=[{:?},{:?},{:?}] demo_cpu={}", cpu, crate::arch::percpu::this_cpu().cpu_index, s4_sync_storage(), crate::arch::smp::worker_cpu(0), crate::arch::smp::worker_cpu(1), crate::arch::smp::worker_cpu(2), demo_cpu);
+     // The one handshake: SIG 1 means "I unlinked one file; drain before I unlink the second". The
+     // U10 deferred-op queue is ONE deep and its overflow is a DROPPED acknowledged mutation, which
+     // BUSX86 M3 measured rather than feared — so the drain is choreographed, not hoped for.
+@@ -27644,6 +27647,7 @@ fn stor1_mv_launcher(demo_cpu: usize) {
+         crate::arch::sched::yield_now();
+     }
+     let handshook = s1n_read(f.slot, S1MV_SIG_OFF) >= 1;
++    serial_println!("[s1mvw] d1 sig={} waited_ticks={} rc_u2_unlink={}", s1n_read(f.slot, S1MV_SIG_OFF), crate::arch::ticks() - w_t0, s1n_read(f.slot, 0x2058) as i64);
+     if let Ok(fs) = crate::fs::fat::mount() {
+         while u10_flush_drain_one(&fs).is_some() {
+             replayed += 1;
+@@ -27655,6 +27659,7 @@ fn stor1_mv_launcher(demo_cpu: usize) {
+         crate::arch::sched::yield_now();
+     }
+     let signalled = s1n_read(f.slot, S1MV_SIG_OFF) >= 2;
++    serial_println!("[s1mvw] d2 sig={} waited_ticks={} rc_u3_unlink={} poll_left={:#x} replayed={}", s1n_read(f.slot, S1MV_SIG_OFF), crate::arch::ticks() - w_t0, s1n_read(f.slot, 0x2068) as i64, s1n_read(f.slot, 0x2070), replayed);
+     let sealed = s1n_read(f.slot, S1MV_SEAL_OFF) == S1MV_SEAL;
+     let w = s1n_read(f.slot, S1MV_W_OFF);
+     let mut rc = [0i64; 12];
+@@ -29247,6 +29252,8 @@ fn stor2_mv_launcher(demo_cpu: usize) {
+     } else {
+         crate::arch::sched::spawn_user_in_space("stor2-mv", f.entry, f.sp, cpu, f.cr3);
+     }
++    let w_t0 = crate::arch::ticks();
++    serial_println!("[s2mvw] spawn fixture_cpu={} launcher_cpu={} s4={}", cpu, crate::arch::percpu::this_cpu().cpu_index, s4_sync_storage());
+     let mut replayed = 0u32;
+     let d1 = crate::arch::ticks() + 5000;
+     while s1n_read(f.slot, S2MV_SIG_OFF) < 1 && crate::arch::ticks() < d1 {
+@@ -29264,6 +29271,7 @@ fn stor2_mv_launcher(demo_cpu: usize) {
+         crate::arch::sched::yield_now();
+     }
+     let signalled = s1n_read(f.slot, S2MV_SIG_OFF) >= 2;
++    serial_println!("[s2mvw] d2 sig={} waited_ticks={}", s1n_read(f.slot, S2MV_SIG_OFF), crate::arch::ticks() - w_t0);
+     let sealed = s1n_read(f.slot, S2MV_SEAL_OFF) == S2MV_SEAL;
+     let w = s1n_read(f.slot, S2MV_W_OFF); LFNMV_SYSRC.store(s1n_read(f.slot, LFNMV_RC_OFF) as i64, Ordering::Release); // LFNMV: the long-name leg's rc, read before the slot is freed
+     let mut rc = [0i64; 11];
