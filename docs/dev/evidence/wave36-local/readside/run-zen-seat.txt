@@ -1,0 +1,46 @@
+READSIDEFIX (SR10249, second review) — the zenbook native-root lane with the accounts SEAT injected busy (UNAOS_ACCTBUSY=seat:35000; the lane's first-pass environment entered directly so its scrub does not drop the knob: scratch runs/zen-seat.sh), tip a2db3b6f9.
+  Wed Dec  2 23:18:52 UTC 2026
+   16:18:52 up 1 day, 21:43,  1 user,  load average: 11.41, 8.97, 6.80
+  454973 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,id
+  476188 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,id
+  Wed Dec  2 23:26:24 UTC 2026
+   16:26:24 up 1 day, 21:50,  1 user,  load average: 4.44, 6.78, 6.76
+⚡ accounts busy injection: seat:35000 (witness QEMU builds only; never media)
+[0;36m⚡ UNAFSLANEQEMU: native root — fresh lay nvme_disk=target/zenbook-lane-card.img kernel=35d56ac0d8495c2910decbd15f666eb1fc539ddb11146ff9879c53c0843726e3 lba=512[0m
+[0;33m⚡ test: completion verdict 'truncated' after a fastcap wall of 221.8s — see the verdict below.[0m
+rc=1
+awk index() lines:
+  [23:21:59Z] [keyboot] root=unkeyed hold=none
+  [23:21:59Z] [users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)
+  [23:21:59Z] [vfs] root = boot volume serial=0x7f4a9b4a source=nvme match=/KERNEL.ELF sha=a2db3b6f unafs=present matches=1 home=- files=1 aliased=- window_off=0x3a80b6c0 window_len=4096 file_off=0x2966c0 candidates=3 disks=global=a
+  [23:21:59Z] [vfs] root = boot volume serial=0x7f4a9b4a source=nvme match=/KERNEL.ELF sha=a2db3b6f unafs=present matches=1 home=- files=1 aliased=- window_off=0x3a80b6c0 window_len=4096 file_off=0x2966c0 candidates=3 disks=global=a
+  [23:21:59Z] [acctbusy] armed read=seat ms=35000 (witness injection: the accounts read answers busy)
+  [23:22:01Z] [users] store pinned via=sdhc ladder=global -> stays (STOREMOVE B530: the ladder moved after the first load; the store does not)
+  [23:22:01Z] [users] accounts UNREADABLE store=unafs at=seat reason=storage busy (no desktop, no first-user form, no account change; asked again every 1000 ms)
+  [23:22:01Z] [users] stage-resolve sub=stage-witness why=store-unreadable at_ms=3750
+  [23:22:01Z] :: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+  [23:22:01Z] [users] stage-resolve sub=published why=store-unreadable at_ms=3752
+  [23:22:01Z] [login] installer: stage=unreadable (R77: BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking)
+  [23:22:01Z] [login] accounts screen open state=unreadable cause="The disk is busy." (no form, no desktop; it closes by itself when the store reads)
+  [23:22:34Z] [users] seat store=unafs:/system/USERS.DAT src=fresh users=0 (the first save writes it; FAT copy untouched, R99) ::
+  [23:22:34Z] [users] accounts readable after 33006 ms (no reboot); the stage is read from the store now
+  [23:22:34Z] :: ACCTBUSY: read=seat injected_ms=35000 unreadable_ms=33006 passes=33 stage_while=unreadable desktop_while=0 first_user_while=0 past_wall=1 recovered=1 -> PASS ::
+  [23:22:34Z] [users] stage-resolve sub=store-read why=store-loaded stage=installer users=0 at_ms=36761
+  [23:22:34Z] [users] stage-resolve sub=stage-witness why=store-loaded at_ms=36761
+  [23:22:34Z] :: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+  [23:22:34Z] [users] stage-resolve sub=published why=store-loaded at_ms=36761
+  [23:22:34Z] [login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+  [23:22:34Z] [users] stage-resolve sub=create-user-form at_ms=36762
+  [23:22:34Z] [login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+  [23:22:34Z] [users] stage-resolve sub=done why=store-loaded at_ms=36792
+  [23:22:42Z] [users] home=/home/una created volume=unafs
+
+Reading: on the native seat (/system/USERS.DAT), the read injected busy for 35 s: the Unreadable stage and screen with the cause on the wire (cause="The disk is busy."), no desktop and no first-user form while unreadable, PAST the 30 s no-store wall (ACCTBUSY desktop_while=0 first_user_while=0 past_wall=1), readable again after 33006 ms with no reboot, then the first-user form (a fresh native store). This is the D1 shape on a native root: no desktop without a login at the wall.
+
+Also run (zen2): the same lane again to boot the card a second time: UNAFSLANEQEMU reported `reuse` but the boot read root=unkeyed users=0 (the card is attached as a copy); recorded so nobody reads it as a second boot.
+  [23:14:40Z] [keyboot] root=unkeyed hold=none
+  [23:14:40Z] [users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)
+  [23:14:40Z] [vfs] root = boot volume serial=0x336b1b16 source=nvme match=/KERNEL.ELF sha=a2db3b6f unafs=present matches=1 home=- files=1 aliased=- window_off=0x3a8529c0 window_len=4096 file_off=0x2999
+  [23:14:40Z] [vfs] root = boot volume serial=0x336b1b16 source=nvme match=/KERNEL.ELF sha=a2db3b6f unafs=present matches=1 home=- files=1 aliased=- window_off=0x3a8529c0 window_len=4096 file_off=0x2999
+  [23:14:40Z] [users] seat store=unafs:/system/USERS.DAT src=fresh users=0 (the first save writes it; FAT copy untouched, R99) ::
+  [23:14:42Z] [users] stage-resolve sub=store-read why=store-loaded stage=installer users=0 at_ms=3354

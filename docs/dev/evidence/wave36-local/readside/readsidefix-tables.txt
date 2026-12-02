@@ -43,3 +43,37 @@ Also found and fixed by this arc's own run (030a60458): a store READ at 2.9 s wh
 load took the 30 s no-store wall (`stage=desktop why=no-store`) and would have skipped the first-user form
 (run-login-l3); a read store now always waits for its own stage. Not reproduced on a loaded rerun (run-login-l4 resolved
 before the wall): shown by the before-capture and the code, not by an after-capture under the same load.
+
+== SECOND REVIEW (D1..D6, H3) — rows added; each backed by a test of the pure decision (wholefile_core::presence; test name in brackets)
+
+F1 (aarch64 ACL) — changed row
+| incompatible native volume (unknown INCOMPAT / version) | Foreign | HELD FOR THE BOOT, not re-asked (D4: on doubt no access, never public) | FAT files with no row in RAM (-EIO); new names, known owners, other volumes not | apps cannot open files whose owner is unknown on that boot; the wire says why | host [a_read_only_volume_reads_and_a_foreign_one_is_held_for_the_boot_not_re_asked], compile |
+
+F2 (accounts seat) — new and changed rows
+| boot shape | person sees | test |
+|---|---|---|
+| granted root (SSD/NVMe) whose volume this build cannot open (D2: a newer UnaOS on the disk, an older stick booted) | Unreadable: "A disk holds a system volume this build cannot open." for that boot (stated fail-closed trade: never the first-user form over the newer accounts) | [grant_readers_carry_their_own_answer] |
+| granted root damaged | Unreadable: "A disk's system volume is damaged." | [grant_readers_carry_their_own_answer] |
+| granted root with a read error | Unreadable: "A disk reported a read error." | [grant_readers_carry_their_own_answer] |
+| NVMe grant misaligned (4Kn layout this build cannot address) | Unreadable: "A disk holds a system volume this build cannot open." | [grant_readers_carry_their_own_answer] (Foreign) |
+| NVMe grant hold refused | Waiting (busy), asked again | [grant_readers_carry_their_own_answer] (Busy) |
+| declined SATA port / NVMe controller not brought up | Unreadable: "A disk did not start." (NotStarted only) | [grant_readers_carry_their_own_answer], [every_cause_string_is_true] |
+| boot disk's native volume this build cannot open (D4) | Unreadable: "This build of UnaOS cannot open the system disk." — never the FAT seat | [the_boot_disks_volume_that_did_not_bind_says_what_it_is] |
+| boot disk carries a native volume this build does not open (no grant, two volumes, other partition type, prefer-sdhc) | Unreadable: "This disk's system volume is not opened by this build." — never the first-user form over its accounts (fail closed; a stick boot recovers) | [the_boot_disks_volume_that_did_not_bind_says_what_it_is] |
+| another disk's volume stopped the bind: keyed / damaged / cannot open / busy | "Another disk holds a locked / damaged / ... system volume. Remove it." / Waiting | [the_boot_disks_volume_that_did_not_bind_says_what_it_is], [every_cause_string_is_true] |
+| a grant live, the root not bound yet | Waiting, then "The system disk is being opened." (never "could not be read") | kernel root_settle (Binding); words table |
+| no root found, root pass verdict, a native SSD/NVMe holds the accounts (D6) | the readers are consulted: native -> the native seat; their doubt -> the screen with its cause; never the FAT seat over them | [no_root_yet_waits_for_the_root_pass_then_consults_the_readers_or_says_it_is_still_looking] |
+| root still Unknown after the root pass (always on aarch64) | Waiting, then "Still looking for the system disk." — Wait is bounded | [no_root_yet_...], [aarch64_root_disk_late_and_on_another_disk_than_the_store] |
+| aarch64: root disk late, and on another disk than the store disk | Waiting / "Still looking", never the FAT seat; the native probe decides once it binds | [aarch64_root_disk_late_and_on_another_disk_than_the_store] |
+| keyed root the probe missed (its slot read failed) (D3) | nothing latched; asked again every second; the unlock form opens when the slot reads (Unreadable screen taken down) | kernel keyboot_hold (Undecided -> Deferred); compile only |
+| empty store on a read-only FAT seat (AHCIBOOT, NVMe FAT, Default slot held this pass) | Unreadable: "The disk that holds the accounts is read-only here.", asked again; the form opens when the seat can save | [the_first_user_form_only_over_accounts_read_empty_on_a_seat_that_saves] |
+| NVMe-only machine (H3) | the store is ready (NVMe rung); native root -> /system/USERS.DAT; FAT seat on the read-only NVMe -> the row above | usersready fixture (kernel); compile |
+
+The walls (D1) — every publisher of a Desktop with no login or the first-user form
+| wall / fallback | may it fire while accounts may exist unread? | test |
+|---|---|---|
+| desktop_allowed 30 s no-store wall | no: may_publish_no_store (FAT store absent AND accounts Unasked AND no native root AND settled not-native) | [the_no_store_desktop_never_fires_while_accounts_may_exist] |
+| MOUNT_REFUSAL_BOUND (4096 NotFat/NoDisk, R77) | no: the same gate; and no FAT store now asks the seat first (native bound -> native seat; Wait -> Wait; Doubt -> the screen) | same |
+| stage_resolve -> the first-user form | only after try_load succeeded (accounts read) AND the seat can save | [the_first_user_form_only_over_accounts_read_empty_on_a_seat_that_saves] |
+| the seat waiting (Wait) | marks "waiting" (ACCT_STATE 1): the wall refuses | [the_no_store_desktop_never_fires_while_accounts_may_exist] (Waiting) |
+Other Desktop publishes follow a session opened at the login form (login.rs installer_desktop_ignite) or are the sessionwedge test verb (read by the second measure).

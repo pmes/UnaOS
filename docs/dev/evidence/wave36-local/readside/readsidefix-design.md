@@ -273,3 +273,77 @@ Residuals the measure named, stated: (R1, fails closed) `seen` lasts the boot: p
 plugging a different disk with no native volume holds the store until reboot. (R2, fails open, narrow) a
 `MountError::Busy` from `with_unafs` after the volume mounted is marked `located=false`; a store answering that, then
 one flaky "no volume", releases to NoStore.
+
+# ADDENDUM — the second review (scratch/fold/NOTES.txt "READSIDE SECOND REVIEW", D1..D6, H3), at 3ef602173
+
+## ALIGN (unchanged root, three additions)
+The ONE absence test stays `wholefile_core::presence::presence`. Additions to the pure core, each tested:
+1. `Answer` gains `Damaged` (a structure that read and is corrupt: CorruptVolume, geometry, codec, a bad FAT chain) and
+   `NotStarted` (a device seen and not brought up: AHCI DECLINED, NVMe DECLINED). Both are Doubt. `Failed` is now only a
+   read error. `Foreign` keeps "this build cannot open it" (unknown INCOMPAT/version, an unsupported FAT, a grant whose
+   layout this build cannot address).
+2. **Foreign is HELD, never public, never re-asked** (D4, the seat's decision): `AclStore` Foreign -> `held() == true`,
+   `ask_due == false`; the `[acl]` line says files without a row are refused for this boot and why. `settle`: a Foreign
+   boot-disk probe or grant reader is `Doubt { Foreign }` (Unreadable screen, "written by a newer UnaOS"), never the
+   FAT seat. SECURITY.md says this is the seat's decision.
+3. `Why` carries the `Answer` it came from: `SystemDisk(Answer)`, `Reader(Answer)`, `OtherVolume(Answer)`,
+   `TwoVolumes`, `Store(Answer)` (the accounts store's own read), `StoreDamaged`, `Binding` (a grant live and the root
+   not bound yet). ONE pure `words(Why) -> (&str, &str)` gives the screen's two lines; a table test asserts every
+   (state, string) pair (D5): keyed -> "needs its key"; cannot open -> Foreign only; did not start -> NotStarted only;
+   read error -> Failed only; damaged -> Damaged only; busy -> Busy only.
+4. **The walls** (D1): ONE pure `may_publish_no_store(NoStoreIn { wall: Wall, fat_store: Answer, accounts: Accounts,
+   settle: Settle, native_bound: bool }) -> bool`. `Accounts = Unasked | Waiting | Unreadable | Known`. True ONLY when
+   the FAT store is Absent, accounts are Unasked (nothing found, nothing waiting), no native root is bound, and the seat
+   is `Settled { native: false }`. Every Desktop/no-store publisher calls it: `desktop_allowed`'s 30 s wall and the
+   `MOUNT_REFUSAL_BOUND` (R77 NotFat/NoDisk) path. The first-user form is opened only by `stage_resolve` after a
+   SUCCESSFUL read of the seat (try_load Ok) — stated and tested as `may_open_first_user(Accounts::Known, users==0)`.
+   Kernel: `AcctErr::Wait` sets ACCT_STATE "waiting" (it was never set: the D1 regression).
+
+## D2 — grant readers carry the bind's own answer
+AHCI `absence_answer` / NVMe `nvme_root_answer`: a live grant is no longer "Read". With the grant live: the root bound
+on that handle -> Read; else the answer `bind_try` recorded for that handle (Foreign / Damaged / Failed / Keyed / Busy);
+no record yet -> Busy ("binding"). NVMe grant not made: `nvme_grant_lbas` None (4Kn misaligned) -> Foreign (a layout this
+build cannot address) recorded in NVME_ANSWER; `hold_nvme_root_grant` refused -> Busy; nothing left at 0 meaning Failed.
+
+## D3 — keyboot probe never latches PASS on a failed read
+`keyboot_probe` -> `KbProbe { Keyed(h), Unkeyed(h), NoRoot, Undecided(Answer) }`: a locate that is absent skips the
+handle; a locate busy/failed, or a slot read that failed, is Undecided. `keyboot_hold`: Keyed/Unkeyed/NoRoot latch as
+before; Undecided latches NOTHING, is paced by a `Deferred` (busy: hold inside the budget; after it, or a read error:
+the boot goes on and the probe is asked again every second); a later Keyed takes the Unreadable screen down and opens
+the unlock form.
+
+## H3 — the store ladder's NVMe rung
+`store_ready_from(global, sdhc, ahci, nvme)` / `store_via_from(.., nvme)`: Global > Sdhc > Ahci > Nvme; `StoreVia::Nvme`
+mounts `fat::BlockSource::Nvme` (read-only FAT: on an NVMe native root the seat is /system/USERS.DAT). Also R77 on a
+native root: when the FAT store rung answers absent but a native root is bound (`sysleaf::active`), the FAT copy is
+taken as empty and the seat is read (it was the no-store Desktop).
+
+## D6 — new rows (each a pure test): granted root Foreign / damaged / misaligned; Wait against each wall; NoneCurrent +
+pass verdict with a grant reader holding the accounts (consulted: readers run in NoneCurrent too); aarch64 root disk late
+and on another disk than the store; a keyed root the probe missed (Undecided -> re-asked).
+
+## ADDENDUM, measure 1 answered
+1. `Other::Policy` (a native volume on the boot disk this build does not bind: no root grant, two volumes, a beside
+   partition of another type, root-prefer-sdhc) is `Doubt { NotOpened }`, never the FAT seat: "This disk's system volume
+   is not opened by this build." (fails closed: a person never becomes administrator over accounts this build did not read).
+2. D2's named shape (a newer UnaOS on the internal disk, an older stick booted): the chosen trade, stated in the tables and
+   SECURITY: the Unreadable screen with "This build of UnaOS cannot open the system disk." for that boot — never the first-
+   user form over the newer accounts. Boot the newer medium. (Fails closed by the seat's decision.)
+3. A read-only store seat: `may_open_first_user(accounts, users, writable)`: Known, 0 users AND the seat writable. A FAT seat
+   on a read-only rung (AHCIBOOT, NVMe FAT: their write veto) with no users is the Unreadable screen "The disk that holds the
+   accounts is read-only here.", never a form that cannot save (pre-existing on AHCI; H3 does not copy it to NVMe).
+4. `RootSeen::Unknown` honours the pass verdict: before it, Wait; after it (and always on aarch64), `Doubt { busy: true,
+   Searching }` ("Still looking for the system disk."): Waiting inside the busy budget, then the screen with that cause, which
+   closes by itself when the root settles. Wait is therefore bounded on every arch.
+5. No FAT store: `try_load` asks the seat decision before answering NoVolume: Doubt -> `AcctErr::Read` (the Unreadable screen
+   with the seat's cause), Wait -> `AcctErr::Wait`, native root bound -> the FAT copy is empty and the native seat is read,
+   `Settled { native: false }` -> NoVolume (R77's no-store rule, through `may_publish_no_store`).
+6. Words: Foreign is neutral ("This build of UnaOS cannot open the system disk." / for the store: "The accounts disk uses a
+   format this build cannot open."); an over-long or directory store file is `Store(Damaged)`; `Leaf::Error` words map
+   busy->Busy, damaged/oversize->Damaged, read/owner->Failed; Keyed with no form: "The system disk is locked and its unlock
+   form could not be opened." Each (state, string) pair in the table test.
+
+## ADDENDUM MEASURE: PASS (second pass). Taken into the cut: the writable term is asked EVERY pass (a read-only seat is
+`AcctErr::Read { StoreReadOnly }` handed to the Deferred, re-asked every second, the screen closes when the seat becomes
+writable); writability comes from the SEAT (native seat: writable; FAT seat: the store volume's write veto), never from the
+FAT copy's veto on a native root. The aarch64 lane should confirm no `Searching` UNREADABLE line on a healthy boot (QUEUE).

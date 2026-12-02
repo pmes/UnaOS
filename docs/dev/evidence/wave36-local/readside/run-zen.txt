@@ -1,0 +1,94 @@
+READSIDEFIX (SR10249, second review) — `./arroyo test-zenbook` (the Zenbook line booted as zenbook_um5606w, NATIVE root on the NVMe card laid by esp_x86_unafs_card, fresh FAT card, the first-user form typed) on the tip (a2db3b6f9) and on the BASE d63dae472.
+
+== base
+  Wed Dec  2 23:06:11 UTC 2026
+   16:06:11 up 1 day, 21:30,  1 user,  load average: 3.35, 5.88, 4.90
+  408136 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,id
+  Wed Dec  2 23:13:54 UTC 2026
+   16:13:54 up 1 day, 21:38,  1 user,  load average: 3.68, 5.40, 5.31
+[0;36m⚡ UNAFSLANEQEMU: native root — fresh lay nvme_disk=target/zenbook-lane-card.img kernel=ecc93a19ee4ea27d8631727f650d2a16a2d135b6f4219c1148de74dcf9fb4924 lba=512[0m
+[0;33m⚡ test: completion verdict 'truncated' after a fastcap wall of 220.1s — see the verdict below.[0m
+ZENBOOKLANE:   [typist] connected :4470; waiting up to 219s for '[login] installer: first-user form open'
+ZENBOOKLANE:   [typist] form open at +6.8s; settling 4s
+ZENBOOKLANE:   [typist] typed name + Tab + password + Tab + retype + Enter (32 keys) at +14.6s
+ZENBOOKLANE:   [typist] the screen took a key
+ZENBOOKLANE:   [typist] waiting up to 219s for ':: BOOTLIST: ran='
+ZENBOOKLANE:   [typist] ':: BOOTLIST: ran=' not seen in 219s — nothing typed
+rc=1
+  awk index() lines:
+    [23:10:04Z] [keyboot] root=unkeyed hold=none
+    [23:10:04Z] [users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)
+    [23:10:04Z] [vfs] root = boot volume serial=0x52d75075 source=nvme match=/KERNEL.ELF sha=d63dae47 unafs=present matches=1 home=- files=1 aliased=- window_off=0x3a865410 window_len=4096 file_off=0x296410 candidates=3 disks=global=a
+    [23:10:04Z] [vfs] root = boot volume serial=0x52d75075 source=nvme match=/KERNEL.ELF sha=d63dae47 unafs=present matches=1 home=- files=1 aliased=- window_off=0x3a865410 window_len=4096 file_off=0x296410 candidates=3 disks=global=a
+    [23:10:04Z] [users] seat store=unafs:/system/USERS.DAT src=fresh users=0 (the first save writes it; FAT copy untouched, R99) ::
+    [23:10:06Z] [users] stage-resolve sub=store-read why=store-loaded stage=installer users=0 at_ms=3217
+    [23:10:06Z] [users] stage-resolve sub=stage-witness why=store-loaded at_ms=3218
+    [23:10:06Z] :: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+    [23:10:06Z] [users] stage-resolve sub=published why=store-loaded at_ms=3219
+    [23:10:06Z] [login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+    [23:10:06Z] [users] stage-resolve sub=create-user-form at_ms=3219
+    [23:10:06Z] [login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+    [23:10:06Z] [users] stage-resolve sub=done why=store-loaded at_ms=3281
+    [23:10:06Z] [users] store pinned via=sdhc ladder=global -> stays (STOREMOVE B530: the ladder moved after the first load; the store does not)
+    [23:10:14Z] [users] home=/home/una created volume=unafs
+    [23:10:14Z] [users] adduser user=una id=13136523 home=/home/una created=true password=unset (R63/R65: root added it; the password is chosen at the first login, never on the line)
+    [23:10:14Z] [users] role user=una role=admin (R100: the first user is the administrator)
+    [23:10:14Z] [users] kdf calibrated iters=95238 ms=250 (probe=8000 took 21 ms; target 250 ms; floor 10000)
+    [23:10:14Z] [users] password set user=una first=true (LOGIN14/R65: chosen at the keyboard, never on the line or the wire)
+    [23:10:15Z] [keyboot] root keyed user=una handle=Nvme kdf=argon2id m=49152KiB t=3 p=4 seal_ms=950 words=held-for-the-glass (shown once there; never on the wire)
+    [23:10:15Z] [login] installer: create-user user=una id=13136523 home_created=true
+    [23:10:15Z] [users] home=/home/una exists volume=unafs
+    [23:10:15Z] [users] login ok user=una id=13136523 principal=user:una#13136523
+    [23:10:16Z] [login] session open user=una role=admin (R100: the first user is the administrator; root is locked)
+    [23:10:16Z] [login] recovery words shown (KEYBOOT: 24 words, once, on the glass only; Continue: a click, or Enter/Space after 2 s; the pointer held visible)
+
+== tip
+  Wed Dec  2 22:58:12 UTC 2026
+   15:58:12 up 1 day, 21:22,  1 user,  load average: 1.90, 2.22, 2.93
+  a2db3b6f917f6ac96d824e3c8407e0f4ca62af14
+  0
+  Wed Dec  2 23:05:47 UTC 2026
+   16:05:47 up 1 day, 21:30,  1 user,  load average: 3.84, 6.18, 4.97
+[0;36m⚡ UNAFSLANEQEMU: native root — fresh lay nvme_disk=target/zenbook-lane-card.img kernel=5f83344043575ba1ece2c857cbc878a9edda26354eb089c763af93ccad9b9ad0 lba=512[0m
+[0;33m⚡ test: completion verdict 'truncated' after a fastcap wall of 220.8s — see the verdict below.[0m
+ZENBOOKLANE:   [typist] connected :4470; waiting up to 219s for '[login] installer: first-user form open'
+ZENBOOKLANE:   [typist] form open at +9.3s; settling 4s
+ZENBOOKLANE:   [typist] typed name + Tab + password + Tab + retype + Enter (32 keys) at +17.1s
+ZENBOOKLANE:   [typist] the screen took a key
+ZENBOOKLANE:   [typist] waiting up to 219s for ':: BOOTLIST: ran='
+ZENBOOKLANE:   [typist] ':: BOOTLIST: ran=' not seen in 219s — nothing typed
+rc=1
+  awk index() lines:
+    [23:01:55Z] [keyboot] root=unkeyed hold=none
+    [23:01:55Z] [users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)
+    [23:01:55Z] [vfs] root = boot volume serial=0x336b1b16 source=nvme match=/KERNEL.ELF sha=a2db3b6f unafs=present matches=1 home=- files=1 aliased=- window_off=0x3a8529c0 window_len=4096 file_off=0x2999c0 candidates=3 disks=global=a
+    [23:01:55Z] [vfs] root = boot volume serial=0x336b1b16 source=nvme match=/KERNEL.ELF sha=a2db3b6f unafs=present matches=1 home=- files=1 aliased=- window_off=0x3a8529c0 window_len=4096 file_off=0x2999c0 candidates=3 disks=global=a
+    [23:01:55Z] [users] seat store=unafs:/system/USERS.DAT src=fresh users=0 (the first save writes it; FAT copy untouched, R99) ::
+    [23:01:57Z] [users] stage-resolve sub=store-read why=store-loaded stage=installer users=0 at_ms=4243
+    [23:01:57Z] [users] stage-resolve sub=stage-witness why=store-loaded at_ms=4243
+    [23:01:57Z] :: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+    [23:01:57Z] [users] stage-resolve sub=published why=store-loaded at_ms=4246
+    [23:01:57Z] [login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+    [23:01:57Z] [users] stage-resolve sub=create-user-form at_ms=4247
+    [23:01:57Z] [login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+    [23:01:57Z] [users] stage-resolve sub=done why=store-loaded at_ms=4337
+    [23:01:57Z] [users] store pinned via=sdhc ladder=global -> stays (STOREMOVE B530: the ladder moved after the first load; the store does not)
+    [23:02:05Z] [users] home=/home/una created volume=unafs
+    [23:02:05Z] [users] adduser user=una id=15027840 home=/home/una created=true password=unset (R63/R65: root added it; the password is chosen at the first login, never on the line)
+    [23:02:05Z] [users] role user=una role=admin (R100: the first user is the administrator)
+    [23:02:05Z] [users] kdf calibrated iters=21739 ms=250 (probe=2000 took 23 ms; target 250 ms; floor 10000)
+    [23:02:05Z] [users] password set user=una first=true (LOGIN14/R65: chosen at the keyboard, never on the line or the wire)
+    [23:02:06Z] [keyboot] root keyed user=una handle=Nvme kdf=argon2id m=49152KiB t=3 p=4 seal_ms=1187 words=held-for-the-glass (shown once there; never on the wire)
+    [23:02:06Z] [login] installer: create-user user=una id=15027840 home_created=true
+    [23:02:06Z] [users] home=/home/una exists volume=unafs
+    [23:02:06Z] [users] login ok user=una id=15027840 principal=user:una#15027840
+    [23:02:07Z] [login] session open user=una role=admin (R100: the first user is the administrator; root is locked)
+    [23:02:07Z] [login] recovery words shown (KEYBOOT: 24 words, once, on the glass only; Continue: a click, or Enter/Space after 2 s; the pointer held visible)
+
+FAIL lines (digits masked): base 2 tip 2; new on tip:
+gone on tip:
+both:
+  :: USBSTOR: boot_medium_kept=N stick_at_boot=N pw_write=none mounted=- hotplug=- -> FAIL :: reason=unmountable-disk refused=N ::
+  :: WCPAR: cores=N workers=N bands=N pass_us=N serial_us=N speedup_pct=N load=idle late=N -> FAIL ::
+
+Reading: on a NATIVE NVMe root, first boot: `[users] seat store=unafs:/system/USERS.DAT src=fresh users=0` -> stage=installer -> the first-user form -> una created (role admin, password set) -> `[keyboot] root keyed user=una handle=Nvme` -> session open -> the recovery-words screen; the same on base and tip. The typist never presses Continue on the words screen, so `[desktop] built` and the typed tests never come on EITHER tree (QUEUE ZENBOOKLANE-WORDS). A second boot of the same card cannot be arranged in this lane (its card is attached as a copy: run zen2, `reuse` then root=unkeyed users=0 again, recorded in run-zen-seat.txt's notes); so the login on a native root and the keyed root's unlock form are NOT shown. usersready's NVMe-rung check printed no `nvme rung MISSING` line (tip).
