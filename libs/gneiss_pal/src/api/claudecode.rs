@@ -826,7 +826,6 @@ pub fn resolve_bin(bin: &str, path_var: Option<&std::ffi::OsStr>) -> Option<Path
 mod tests {
     use super::*;
     use futures_util::StreamExt;
-    use std::os::unix::fs::PermissionsExt;
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claudecode").join(name)
@@ -1040,8 +1039,7 @@ mod tests {
                  printf '%s' \"${{CLAUDE_CODE_SESSION_ID-unset}}\" > \"$D/sessvar.$n\"\n{body}\n"
             );
             let bin = dir.join("claude");
-            std::fs::write(&bin, script).unwrap();
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_script(&bin, &script);
             Fake { dir }
         }
 
@@ -1074,6 +1072,24 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    /// Writes an executable script so this process never holds a write descriptor to it. The tests run in
+    /// parallel threads and each spawns a fake `claude`: a fork in one thread between another thread's open
+    /// of its script for writing and the close copies that descriptor into the child until the child's exec,
+    /// and exec of a file open for writing anywhere fails ETXTBSY ("could not start `claude`: Text file busy",
+    /// GATE-HOSTTESTS on 2026-12-01). A child shell writes the file and marks it executable; its descriptors
+    /// are its own, so no fork of this process can carry one.
+    fn write_script(bin: &std::path::Path, script: &str) {
+        use std::io::Write;
+        let mut w = std::process::Command::new("sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(bin)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        w.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+        assert!(w.wait().unwrap().success(), "writing {} failed", bin.display());
     }
 
     async fn collect(p: &ClaudeCodeProvider, r: &ChatRequest) -> Vec<Result<ChatDelta, ProviderError>> {
