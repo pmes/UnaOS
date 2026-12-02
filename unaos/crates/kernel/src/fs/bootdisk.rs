@@ -596,7 +596,7 @@ pub fn survey() -> Survey {
         }
     }
     // The walk runs OUTSIDE both locks (see [`CACHE`]): a long disk read never holds one.
-    if let Some(v) = keyheld_take(&fp) { return v; } let v = walk_and_witness(); if keyboot_locked() { keyheld_put(&fp, &v); return v; } // UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
+    if let Some(v) = keyheld_take(&fp) { return v; } let b0 = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed); let v = walk_and_witness(); if keyboot_locked() { keyheld_put(&fp, &v); return v; } if walk_met_busy(b0) { return v; } // BUSYJOIN (SR10237): a walk that met a Busy disk is cached NOWHERE (neither CACHE nor PENDING): a busy probe is not "not a root", and the next call walks again. UNLOCKSTACK (B1092): while locked the walk's answer is HELD (KEYHELD, file tail) so every caller is answered from one walk, not one per caller. KEYBOOT (B688): while the keyed root is locked (the unlock hold) no answer is cached, neither CACHE nor PENDING — the root binds after the unlock (LINE-NEUTRAL append, before this comment; body at the tail)
     if v.root.is_some() {
         *PENDING.lock() = None;
         *CACHE.lock() = Some(v.clone()); crate::bootpace::record_once(&ROOT_BIND_STAMP, "root-bind"); // BOOTSLOW (rmbp-ledger B201): the BPACE `root-bind` rung — the instant the boot first HAS a root, stamped where the answer is cached and nowhere else, so every caller (the root pass, a verb, a fixture) reports the same moment. `record_once` because two walks can race to this line. ⚠ LINE-NEUTRAL fold, statement BEFORE the comment; the latch and the root pass are at this file's tail.
@@ -967,7 +967,7 @@ fn walk_and_witness() -> Survey {
         if fat::source_present(*src) {
             any_disk = true;
         }
-        let Ok(fs) = fat::mount_source(*src) else { continue };
+        let fs = match fat::mount_source(*src) { Ok(fs) => fs, Err(e) => { walk_busy(&e); continue } }; // BUSYJOIN (SR10237): a probe answered Busy is counted (`survey` caches no walk that met one)
         let vol_id = fs.volume_fingerprint().0;
         // DEDUPE BY DEVICE, before the walk and before the mount: on the tegra build one card is
         // published under BOTH `Default` and `Usb` (module docs §"One disk can wear two names").
@@ -987,7 +987,7 @@ fn walk_and_witness() -> Survey {
         }
         unafs.push(unafs_present(*src));
         let mut hits: Vec<Hit> = Vec::new();
-        if let Ok(rows) = fs.read_root() {
+        if let Ok(rows) = fs.read_root().map_err(|e| walk_busy(&e)) {
             if !walk_rows(&fs, "", 0, &rows, &mut budget, &mut candidates, &mut hits) {
                 cap_hit = true;
             }
@@ -1119,7 +1119,7 @@ fn walk_rows(
             if depth + 1 >= MAX_DEPTH {
                 continue;
             }
-            let Ok(sub) = fs.read_dir(de.first_cluster()) else { continue };
+            let Ok(sub) = fs.read_dir(de.first_cluster()).map_err(|e| walk_busy(&e)) else { continue };
             if !walk_rows(fs, &path, depth + 1, &sub, budget, candidates, hits) {
                 return false;
             }
@@ -1156,7 +1156,7 @@ fn window_offset_in(fs: &FatFs, de: &DirEntry) -> Option<u32> {
 /// address to a file offset on both shapes.
 fn offset_of(fs: &FatFs, de: &DirEntry, addr: usize, len: usize) -> Option<u32> {
     let mut head: Vec<u8> = Vec::new();
-    fs.read_at(de.first_cluster(), de.size, 0, &mut head, 64).ok()?;
+    fs.read_at(de.first_cluster(), de.size, 0, &mut head, 64).map_err(|e| walk_busy(&e)).ok()?;
     if head.len() < 64 {
         return None;
     }
@@ -1198,7 +1198,7 @@ fn offset_of(fs: &FatFs, de: &DirEntry, addr: usize, len: usize) -> Option<u32> 
         &mut phdrs,
         usize::try_from(table_len).ok()?,
     )
-    .ok()?;
+    .map_err(|e| walk_busy(&e)).ok()?;
     if (phdrs.len() as u64) < table_len {
         return None;
     }
@@ -1236,7 +1236,7 @@ fn offset_of(fs: &FatFs, de: &DirEntry, addr: usize, len: usize) -> Option<u32> 
 /// Read the window out of the file and compare it, byte for byte, with the window in RAM.
 fn compare_window(fs: &FatFs, de: &DirEntry, file_off: u32) -> bool {
     let mut buf: Vec<u8> = Vec::new();
-    if fs.read_at(de.first_cluster(), de.size, file_off, &mut buf, WINDOW).is_err() {
+    if fs.read_at(de.first_cluster(), de.size, file_off, &mut buf, WINDOW).map_err(|e| walk_busy(&e)).is_err() {
         return false;
     }
     buf.len() == WINDOW && buf.as_slice() == window_mem()
@@ -1253,7 +1253,7 @@ fn compare_window(fs: &FatFs, de: &DirEntry, file_off: u32) -> bool {
 fn compare_stamp(fs: &FatFs, de: &DirEntry) -> bool {
     let Some(off) = offset_of(fs, de, stamp_addr(), STAMP_LEN) else { return false };
     let mut buf: Vec<u8> = Vec::new();
-    if fs.read_at(de.first_cluster(), de.size, off, &mut buf, STAMP_LEN).is_err() {
+    if fs.read_at(de.first_cluster(), de.size, off, &mut buf, STAMP_LEN).map_err(|e| walk_busy(&e)).is_err() {
         return false;
     }
     buf.len() == STAMP_LEN && buf.as_slice() == stamp_mem()
@@ -3138,4 +3138,34 @@ fn keyheld_unafs(src: BlockSource) -> &'static str {
     KEYHELD_SET.store(true, core::sync::atomic::Ordering::Release);
     *KEYHELD_UNAFS.lock() = Some((src, w));
     w
+}
+
+// ── BUSYJOIN (LEDGER SR10237) — TAIL-APPENDED: a busy disk is not "not a root" ───────────────────────────────────────
+// The walk skipped a disk whose mount probe, root or subdirectory read, or candidate read answered `FatError::Busy` (a
+// masked claim meeting another holder: transient by design) and `survey` then cached the walk: "no root" in PENDING until
+// the set of present disks changed, or a root bound to a LATER disk carrying this kernel in CACHE for the whole boot. Every
+// such read now passes its error through `walk_busy`, which counts a Busy (only Busy: a permanent Io or BadChain must not
+// force a re-walk on every verb), and `survey` caches nothing from a walk during which the count moved. A count moved by
+// a concurrent walk only costs one more walk (the safe direction). Wire, once per boot:
+// `[vfs] root survey met a busy disk n=<busy reads> -> not cached (walked again on the next call)`.
+static WALK_BUSY: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static WALK_BUSY_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Count `e` when it is a Busy answer (the walk's reads call this on every error).
+fn walk_busy(e: &fat::FatError) {
+    if *e == fat::FatError::Busy {
+        WALK_BUSY.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Did a Busy answer land since `b0` (the count read before the walk)? Says so once per boot.
+fn walk_met_busy(b0: u32) -> bool {
+    let n = WALK_BUSY.load(core::sync::atomic::Ordering::Relaxed).wrapping_sub(b0);
+    if n == 0 {
+        return false;
+    }
+    if !WALK_BUSY_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
+        serial_println!("[vfs] root survey met a busy disk n={} -> not cached (walked again on the next call)", n);
+    }
+    true
 }

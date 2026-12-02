@@ -140,7 +140,7 @@ fn dec(mut v: u64, out: &mut [u8]) -> usize {
 }
 
 /// A trust file whole through [`crate::files::read_whole`] (SYS_PATH_READ, the handle verbs only on `-ENOSYS`; busy
-/// asked again within `files::BUSY_BUDGET_MS`): its refusal named as a [`TrustFail`].
+/// as the joined rule says, BUSYJOIN SR10237): its refusal named as a [`TrustFail`].
 fn read_file(path: &str, max: usize) -> Result<Vec<u8>, TrustFail> {
     crate::files::read_whole(path.as_bytes(), max).map_err(fail_of)
 }

@@ -38,8 +38,8 @@ fn session() -> (&'static str, KeyState) {
         None => KeyState::None,
         Some(path) => {
             let mut out = alloc::vec::Vec::new();
-            if crate::fs::attrsys::do_stat(path.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL, &mut out) != 0 || out.len() < 8 {
-                KeyState::None
+            let r = crate::fs::attrsys::do_stat(path.as_bytes(), crate::fs::vfs::KERNEL_PRINCIPAL, &mut out);
+            if r == una_abi::ENOENT || r == una_abi::ENOTDIR { KeyState::None } else if r != 0 || out.len() < 8 { KeyState::Unreadable // BUSYJOIN (SR10237): only an absent key file is "no key"; a stat that failed (busy, I/O) or a short record is "unreadable" (vein_core prefs.rs), never "set vein.key_file"
             } else if u32::from_le_bytes([out[4], out[5], out[6], out[7]]) & una_abi::STAT_HAS_ID != 0 {
                 KeyState::UnaFs
             } else {

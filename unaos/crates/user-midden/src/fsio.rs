@@ -57,20 +57,6 @@ pub fn resolve(cwd: &str, p: &str) -> String {
     out
 }
 
-fn path_req(path: &str, flags: u16, offset: u64, data: &[u8]) -> Option<Vec<u8>> {
-    let p = path.as_bytes();
-    if p.is_empty() || p.len() > una_abi::PATH_IO_PATH_MAX || data.len() > una_abi::PATH_IO_MAX {
-        return None;
-    }
-    let mut r = alloc::vec![0u8; una_abi::PATH_IO_HDR_LEN + p.len() + data.len()];
-    r[0..2].copy_from_slice(&(p.len() as u16).to_le_bytes());
-    r[2..4].copy_from_slice(&flags.to_le_bytes());
-    r[8..16].copy_from_slice(&offset.to_le_bytes());
-    r[16..16 + p.len()].copy_from_slice(p);
-    r[16 + p.len()..].copy_from_slice(data);
-    Some(r)
-}
-
 /// A directory's entry names (a directory keeps its trailing `/`): the whole listing (`vein_ring3::files::list_whole`,
 /// over CAT_MAX is `-E2BIG`, never a cut listing — BUSYAPPS SR10236).
 pub fn list(path: &str) -> Result<Vec<String>, i64> {
@@ -98,26 +84,13 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, i64> {
 }
 
 /// `data` written at `offset` of `path` (the file must exist and `offset <= size`), or — with `create` — the file
-/// created-or-truncated first (offset 0, missing parents made). Chunked at PATH_IO_MAX. Bytes written or -errno.
+/// created-or-truncated first (offset 0, missing parents made). Bytes written or -errno. BUSYJOIN (SR10237): the ONE ring-3
+/// append (`vein_ring3::files::append`: a short answer continued, a zero answer `-EIO`); before, a short answer was
+/// counted as the whole chunk. With `create` a refusal after the first call leaves the file cut (READSIDE SR10244: the
+/// caller says so; the safe replace is a later step).
 pub fn write_at(path: &str, offset: u64, create: bool, data: &[u8]) -> i64 {
-    let mut done = 0usize;
-    loop {
-        let n = (data.len() - done).min(una_abi::PATH_IO_MAX);
-        let first = done == 0;
-        let flags = if first && create { una_abi::PATH_W_TRUNC | una_abi::PATH_W_MKDIRS } else { 0 };
-        let off = if first && create { 0 } else { offset + done as u64 };
-        let Some(req) = path_req(path, flags, off, &data[done..done + n]) else {
-            return una_abi::EINVAL;
-        };
-        let r = sys(una_abi::SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
-        if r < 0 {
-            return r;
-        }
-        done += n;
-        if done >= data.len() {
-            return done as i64;
-        }
-    }
+    let mut req = alloc::vec![0u8; una_abi::PATH_IO_HDR_LEN + una_abi::PATH_IO_PATH_MAX + una_abi::PATH_IO_MAX];
+    files::append(files::Files::Path, path.as_bytes(), offset, create, data, &mut req)
 }
 
 /// RING3EXEC (B521): `SYS_SPAWN_PATH(path, len, argv, argc)` — the argv descriptors point at the words in place.

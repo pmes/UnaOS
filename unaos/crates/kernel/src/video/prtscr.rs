@@ -804,7 +804,7 @@ fn fat_errno(e: FatError) -> &'static str {
         FatError::BadChain => "-EIO",
         FatError::NoSpace => "-ENOSPC",
         FatError::OutOfVolume => "-EIO",
-        FatError::Busy => "-EAGAIN",
+        FatError::Busy => "-EAGAIN", FatError::NoMemory => "-ENOMEM", // BUSYACCOUNTS (SR10241)
     }
 }
 

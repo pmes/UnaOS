@@ -128,10 +128,16 @@ impl<D: BlockDevice> TrashFs for Vault<'_, D> {
         let (pid, n) = self.at(path)?;
         self.0.rmdir(pid, &n).map(|_| ()).map_err(e)
     }
-    fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
-        let id = self.0.resolve_path(path).ok()?;
-        let size = self.0.read_inode(id).ok()?.size;
-        self.0.read_data(id, 0, size).ok()
+    /// BUSYJOIN (SR10237): `Ok(None)` only when the path names nothing (`NotFound`, or a path through a file); a
+    /// resolve, inode or data read that fails is the error trash_core hands the person — never "absent".
+    fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        let id = match self.0.resolve_path(path) {
+            Ok(id) => id,
+            Err(unafs::fs::FileSystemError::NotFound | unafs::fs::FileSystemError::RootMissing | unafs::fs::FileSystemError::NotADirectory) => return Ok(None), // READSIDE (SR10244): `resolve_path`'s miss is `RootMissing`
+            Err(x) => return Err(e(x)),
+        };
+        let size = self.0.read_inode(id).map_err(e)?.size;
+        self.0.read_data(id, 0, size).map(Some).map_err(e)
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         if self.0.resolve_path(path).is_ok() {
@@ -180,7 +186,7 @@ impl<D: BlockDevice + Send> TrashStore for VaultTrash<D> {
 
     fn items(&mut self) -> Result<Vec<TrashItem>, String> {
         let home = self.home();
-        Ok(trash_core::entries(&mut Vault(&mut self.fs), &home)
+        Ok(trash_core::entries(&mut Vault(&mut self.fs), &home)?
             .into_iter()
             .map(|x| TrashItem { id: x.id.unwrap_or(0), name: x.name, origin: x.orig, when: x.when as i64, by: x.by })
             .collect())

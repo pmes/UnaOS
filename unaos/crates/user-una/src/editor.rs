@@ -253,7 +253,7 @@ impl Editor {
             }
             Err(e) => {
                 self.saved = false;
-                self.msg = alloc::format!("save: {} {}", errno_word(e), e);
+                self.msg = alloc::format!("save: {} {} (the file on disk may be cut; your text is still here)", errno_word(e), e); // READSIDE (SR10244): create-or-truncate plus appends, never "kept"; the safe replace is a later step
                 l.put(b" rc=").dec(e).put(b" ::");
             }
         }

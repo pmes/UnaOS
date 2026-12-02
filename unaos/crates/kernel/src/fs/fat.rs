@@ -98,7 +98,7 @@ pub enum FatError {
     /// lock (that wait is the F3 deadlock), and an unmasked one already waited its bounded budget.
     /// The RMW wrappers ([`with_fat_lock_src`]/[`with_dir_lock_src`]) retry it OUTSIDE the masked
     /// span; exhaustion surfaces as `-EAGAIN` — the caller may retry, nothing was mutated.
-    Busy,
+    Busy, NoMemory, // BUSYACCOUNTS (SR10241): the buffer for a whole-file read could not be allocated — retryable, never "unsupported"/"oversize". LINE-NEUTRAL fold
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4711,7 +4711,7 @@ pub fn fat_reason(e: FatError) -> &'static str {
         FatError::NotFat => "no FAT partition/BPB found",
         FatError::BadChain => "corrupt FAT chain",
         FatError::NotFound => "entry not found",
-        FatError::IsDirectory => "is a directory", FatError::Busy => "storage busy", // AETHERFONT (SR10231): the retryable refusal named, never "mount failed"; attrsys::errno_of maps it to -EAGAIN (LINE-NEUTRAL fold)
+        FatError::IsDirectory => "is a directory", FatError::Busy => "storage busy", FatError::NoMemory => "no memory to hold it", // AETHERFONT (SR10231): the retryable refusal named, never "mount failed"; attrsys::errno_of maps it to -EAGAIN (LINE-NEUTRAL fold)
         _ => "mount failed",
     }
 }
@@ -7141,7 +7141,7 @@ impl FatFs {
 /// or long answer is `Io`, the source's own error passes through (Busy stays Busy).
 pub fn whole_err(r: wholefile_core::Refusal<FatError>) -> FatError {
     match r {
-        wholefile_core::Refusal::TooBig { .. } => FatError::Unsupported,
+        wholefile_core::Refusal::TooBig { .. } => FatError::Unsupported, wholefile_core::Refusal::NoMemory { .. } => FatError::NoMemory, // BUSYACCOUNTS (SR10241): no room to hold it is a retryable refusal (was Unsupported = "oversize": users.rs seeded an empty store from it)
         wholefile_core::Refusal::Short { .. } | wholefile_core::Refusal::Long { .. } => FatError::Io,
         wholefile_core::Refusal::Failed { err, .. } => err,
     }

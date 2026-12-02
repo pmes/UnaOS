@@ -565,7 +565,13 @@ pub fn loaded(app: &mut App, page: &Page, read: bool) {
     app.ch.strip.update(id, Some(&title), Some(&url), Some(false));
     if read && !url.is_empty() {
         store::visit(&mut app.ch.visits, &url, &title);
-        let _ = app.ch.save_visits();
+        let rc = app.ch.save_visits();
+        if rc < 0 && app.ch.visits_load == 0 {
+            // READSIDE (SR10244): a refused write is create-or-truncate plus appends: said, never "kept".
+            let mut l = Line::new(b":: AETHER: history not saved code=");
+            l.dec(rc).put(b" (history.tsv may be cut until the next visit) ::");
+            l.wire();
+        }
     }
     app.ch.url = url;
     app.dirty = true;
@@ -821,7 +827,13 @@ fn bookmark(app: &mut App, page: &Page) {
     l.dec(on as i64).put(b" n=").dec(app.ch.bookmarks.items().len() as i64).put(b" saved=").dec(rc).put(b" ::");
     l.wire();
     if rc < 0 {
-        app.flash(alloc::format!("bookmarks not saved: the file could not be read or written ({})", rc)); // SR10236
+        // SR10236: an unread file is never written. READSIDE (SR10244): a refused WRITE is create-or-truncate plus appends
+        // (the safe replace is a later step), so the file may be cut; the next save rewrites it whole from memory.
+        if app.ch.bm_load != 0 {
+            app.flash(alloc::format!("bookmarks not saved: the file could not be read ({})", rc));
+        } else {
+            app.flash(alloc::format!("bookmarks not saved ({}): the bookmarks file may be cut until the next save", rc));
+        }
         return;
     }
     app.flash(String::from(if on { "bookmarked" } else { "bookmark removed" }));
@@ -895,14 +907,14 @@ pub fn download(app: &mut App, path: &str, how: &[u8]) {
     if rc >= 0 {
         d.received = bytes.len() as u64;
     } else {
-        d.error = Some(alloc::format!("write refused ({})", rc));
+        d.error = Some(alloc::format!("write refused ({}); the file on the Desktop may be cut", rc)); // READSIDE (SR10244)
     }
     app.ch.downloads.upsert(d);
     l.put(if rc >= 0 { b"PASS" as &[u8] } else { b"FAIL reason=write-refused" }).put(b" how=").put(how);
     l.put(b" name=").put(cut(name.as_bytes(), 48)).put(b" bytes=").dec(bytes.len() as i64).put(b" to=").put(cut(to.as_bytes(), 72)).put(b" rc=").dec(rc);
     l.put(b" ::");
     l.wire();
-    app.flash(if rc >= 0 { alloc::format!("saved {} to Desktop", name) } else { alloc::format!("download refused ({})", rc) });
+    app.flash(if rc >= 0 { alloc::format!("saved {} to Desktop", name) } else { alloc::format!("download refused ({}); {} may be cut", rc, name) });
 }
 
 // ---- the omnibox ----------------------------------------------------------------------------------------------

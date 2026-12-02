@@ -117,13 +117,13 @@ impl TrashFs for Mt {
     /// first error and handed the part over, and `restore` wrote the remainder back: the other rows were lost. An
     /// unreadable index is said and answered `None`; trash_core then finds no row and `restore` refuses before any
     /// write (the trait cannot carry the error: libs/fs/trash_core, owed there).
-    fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
+    fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String> { // BUSYJOIN (SR10237): the trait carries the error now (trash_core): `restore` says "trash index unreadable", never "not-in-trash"
         match self.0.read_whole(path, INDEX_MAX) {
-            Ok(b) => Some(b),
-            Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => None,
+            Ok(b) => Ok(Some(b)),
+            Err(crate::fs::vfs::VfsError::NoSuchPath | crate::fs::vfs::VfsError::NoSuchVolume) => Ok(None),
             Err(e) => {
                 serial_println!("[trash] index unreadable path={} reason={:?} (no index write this call)", path, e);
-                None
+                Err(alloc::format!("{:?}", e))
             }
         }
     }
@@ -171,7 +171,7 @@ fn log(op: &str, path: &str, r: &Result<(), String>) {
 
 /// What the Trash holds. Empty when there is nothing.
 pub fn entries() -> Vec<Entry> {
-    trash_core::entries(&mut Mt(mt()), &home_base())
+    trash_core::entries(&mut Mt(mt()), &home_base()).unwrap_or_default() // BUSYJOIN (SR10237): an unreadable index was said once on the wire by `read_file` (`[trash] index unreadable`); the display lists show nothing for it, `restore` tells the person
 }
 
 /// How many items the Trash holds.

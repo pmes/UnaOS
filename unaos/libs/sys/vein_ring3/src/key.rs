@@ -12,7 +12,7 @@ use vein_core::prefs::KeyState;
 /// Read the key at `path` into `buf`. `(state, bytes)`; bytes > 0 only for [`KeyState::UnaFs`].
 ///
 /// BUSYAPPS (LEDGER SR10236): the key is read WHOLE through the one ring-3 reader ([`crate::files::read_whole_into`]:
-/// SYS_PATH_READ, the handle verbs only on `-ENOSYS`, busy asked again within `files::BUSY_BUDGET_MS`), so a key under a
+/// SYS_PATH_READ, the handle verbs only on `-ENOSYS`, busy as the joined rule says: BUSYJOIN SR10237), so a key under a
 /// long home path is readable too (SYS_OPEN's 40-byte name cap no longer applies). `-ENOENT` (no file) and an empty file
 /// are [`KeyState::None`]; any other refusal of the stat or the read, or a file larger than `buf`, is
 /// [`KeyState::Unreadable`] — never "no key configured" and never the bytes read so far (before, a stat or open refusal

@@ -67,8 +67,9 @@ pub trait TrashFs {
     fn list(&mut self, dir: &str) -> Result<Vec<String>, String>;
     fn unlink(&mut self, path: &str) -> Result<(), String>;
     fn rmdir(&mut self, path: &str) -> Result<(), String>;
-    /// The whole file, or `None` when it does not exist.
-    fn read_file(&mut self, path: &str) -> Option<Vec<u8>>;
+    /// The whole file, `Ok(None)` when it does not exist, or `Err(why)` when it could not be read. BUSYJOIN (SR10237):
+    /// absent and unreadable were one value (`None`), so `restore` told a person "not-in-trash" for an unreadable index.
+    fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String>;
     /// Replace the file's contents (create it when absent).
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>;
     /// Append to the file (create it when absent).
@@ -222,13 +223,14 @@ pub fn render_index(es: &[Entry]) -> String {
     s
 }
 
-/// What the Trash of `home` holds.
-pub fn entries(fs: &mut impl TrashFs, home: &str) -> Vec<Entry> {
+/// What the Trash of `home` holds, or why it could not be read (BUSYJOIN SR10237: an unreadable index is said, never
+/// an empty Trash).
+pub fn entries(fs: &mut impl TrashFs, home: &str) -> Result<Vec<Entry>, String> {
     match store(fs, home) {
-        Store::Attrs => attr_entries(fs, home),
+        Store::Attrs => Ok(attr_entries(fs, home)),
         Store::Index => {
-            let b = fs.read_file(&index_path(home)).unwrap_or_default();
-            parse_index(core::str::from_utf8(&b).unwrap_or(""))
+            let b = fs.read_file(&index_path(home)).map_err(|why| format!("trash index unreadable: {why}"))?.unwrap_or_default();
+            Ok(parse_index(core::str::from_utf8(&b).unwrap_or("")))
         }
     }
 }
@@ -347,7 +349,7 @@ pub fn trash(fs: &mut impl TrashFs, cx: &Ctx, path: &str) -> Result<String, Stri
 /// Move the trashed `name` back to its original path. Returns that path.
 pub fn restore(fs: &mut impl TrashFs, home: &str, name: &str) -> Result<String, String> {
     let ci = fs.case_insensitive();
-    let mut es = entries(fs, home);
+    let mut es = entries(fs, home)?;
     let i = es.iter().position(|e| eq(ci, &e.name, name)).ok_or_else(|| String::from("not-in-trash"))?;
     let orig = es[i].orig.clone();
     let pd = parent(&orig);

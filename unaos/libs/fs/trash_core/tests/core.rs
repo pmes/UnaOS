@@ -20,11 +20,13 @@ struct Mem {
     ci: bool,
     next: u64,
     nodes: BTreeMap<String, N>,
+    /// BUSYJOIN (SR10237): a path whose read answers an error (busy, I/O) instead of its bytes.
+    unreadable: Option<String>,
 }
 
 impl Mem {
     fn new(ids: bool, ci: bool) -> Self {
-        let mut m = Mem { ids, ci, next: 1, nodes: BTreeMap::new() };
+        let mut m = Mem { ids, ci, next: 1, nodes: BTreeMap::new(), unreadable: None };
         m.put("/", true);
         m.put("/home", true);
         m.put("/home/una", true);
@@ -120,8 +122,11 @@ impl TrashFs for Mem {
         }
         self.unlink(p)
     }
-    fn read_file(&mut self, p: &str) -> Option<Vec<u8>> {
-        self.nodes.get(&self.key(p)).map(|n| n.data.clone())
+    fn read_file(&mut self, p: &str) -> Result<Option<Vec<u8>>, String> {
+        if self.unreadable.as_deref() == Some(p) {
+            return Err("storage busy".into());
+        }
+        Ok(self.nodes.get(&self.key(p)).map(|n| n.data.clone()))
     }
     fn write_file(&mut self, p: &str, b: &[u8]) -> Result<(), String> {
         if !self.has(p) {
@@ -169,7 +174,7 @@ fn attrs_store_trash_rename_restore_empty() {
     let id = m.file("/home/una/note.txt", b"keep me");
     assert_eq!(store(&mut m, H), Store::Attrs);
     assert_eq!(trash(&mut m, &cx(77), "/home/una/note.txt").unwrap(), "note.txt");
-    let es = entries(&mut m, H);
+    let es = entries(&mut m, H).unwrap();
     assert_eq!(es, vec![Entry { orig: "/home/una/note.txt".into(), name: "note.txt".into(), when: 77, by: "una".into(), id: Some(id) }]);
     assert!(!m.has("/home/una/note.txt") && !m.has("/home/una/.Trash/.index"), "no index on the attrs store");
     // QUERYFOLDER
@@ -180,15 +185,15 @@ fn attrs_store_trash_rename_restore_empty() {
     assert_eq!(restore(&mut m, H, "renamed.txt").unwrap(), "/home/una/note.txt");
     assert_eq!(m.stat("/home/una/note.txt").unwrap().id, Some(id));
     assert_eq!(m.get_attr("/home/una/note.txt", ATTR_KEY_TRASH_ORIGIN), None);
-    assert_eq!(m.read_file("/home/una/note.txt").unwrap(), b"keep me");
-    assert!(entries(&mut m, H).is_empty());
+    assert_eq!(m.read_file("/home/una/note.txt").unwrap().unwrap(), b"keep me");
+    assert!(entries(&mut m, H).unwrap().is_empty());
     // collide, empty: the query finds nothing afterwards
     trash(&mut m, &cx(1), "/home/una/note.txt").unwrap();
     m.file("/home/una/note.txt", b"");
     assert_eq!(trash(&mut m, &cx(2), "/home/una/note.txt").unwrap(), "note.txt~1");
-    assert_eq!(entries(&mut m, H).len(), 2);
+    assert_eq!(entries(&mut m, H).unwrap().len(), 2);
     assert_eq!(empty(&mut m, H).unwrap(), 2);
-    assert!(m.query(TRASH_QUERY).is_empty() && entries(&mut m, H).is_empty());
+    assert!(m.query(TRASH_QUERY).is_empty() && entries(&mut m, H).unwrap().is_empty());
 }
 
 #[test]
@@ -197,8 +202,8 @@ fn attrs_store_scoped_to_this_users_trash() {
     m.put("/home/bob", true);
     m.file("/home/bob/x", b"");
     trash(&mut m, &Ctx { home: "/home/bob", user: "bob", now: 5 }, "/home/bob/x").unwrap();
-    assert!(entries(&mut m, H).is_empty());
-    assert_eq!(entries(&mut m, "/home/bob").len(), 1);
+    assert!(entries(&mut m, H).unwrap().is_empty());
+    assert_eq!(entries(&mut m, "/home/bob").unwrap().len(), 1);
 }
 
 #[test]
@@ -207,22 +212,22 @@ fn index_store_fat_shape() {
     m.file("/home/una/TRASHFX.TXT", b"trash me");
     assert_eq!(store(&mut m, H), Store::Index);
     assert_eq!(trash(&mut m, &cx(9), "/home/una/TRASHFX.TXT").unwrap(), "TRASHFX.TXT");
-    let idx = m.read_file("/home/una/.Trash/.index").unwrap();
+    let idx = m.read_file("/home/una/.Trash/.index").unwrap().unwrap();
     assert_eq!(idx, b"/home/una/TRASHFX.TXT\tTRASHFX.TXT\t9\n");
     // case folding on the restore name
     assert_eq!(restore(&mut m, H, "trashfx.txt").unwrap(), "/home/una/TRASHFX.TXT");
-    assert!(entries(&mut m, H).is_empty());
+    assert!(entries(&mut m, H).unwrap().is_empty());
     // the 8.3 collision name (TESTFIX3)
     trash(&mut m, &cx(1), "/home/una/TRASHFX.TXT").unwrap();
     m.file("/home/una/TRASHFX.TXT", b"");
     assert_eq!(trash(&mut m, &cx(2), "/home/una/TRASHFX.TXT").unwrap(), "TRASHF~1.TXT");
-    assert_eq!(entries(&mut m, H).len(), 2);
+    assert_eq!(entries(&mut m, H).unwrap().len(), 2);
     // empty skips (and rewrites) the index, deletes a folder tree
     m.put("/home/una/dir", true);
     m.file("/home/una/dir/a", b"");
     trash(&mut m, &cx(3), "/home/una/dir").unwrap();
     assert_eq!(empty(&mut m, H).unwrap(), 3);
-    assert_eq!(m.read_file("/home/una/.Trash/.index").unwrap(), b"");
+    assert_eq!(m.read_file("/home/una/.Trash/.index").unwrap().unwrap(), b"");
     assert_eq!(m.list("/home/una/.Trash").unwrap().len(), 3); // . .. .index
 }
 
@@ -271,4 +276,21 @@ fn restore_refuses_occupied_or_gone_origin() {
     assert!(restore(&mut m, H, "g").unwrap_err().contains("already exists"));
     m.unlink("/home/una/d").unwrap();
     assert!(restore(&mut m, H, "f").unwrap_err().contains("is gone"));
+}
+
+/// BUSYJOIN (SR10237): an index that cannot be read is said by name — never "not-in-trash", never an empty Trash — and
+/// nothing is moved or rewritten.
+#[test]
+fn restore_with_an_unreadable_index_says_so() {
+    let mut m = Mem::new(false, true);
+    m.file("/home/una/TRASHFX.TXT", b"trash me");
+    trash(&mut m, &cx(9), "/home/una/TRASHFX.TXT").unwrap();
+    m.unreadable = Some("/home/una/.Trash/.index".into());
+    let e = restore(&mut m, H, "TRASHFX.TXT").unwrap_err();
+    assert!(e.contains("trash index unreadable") && e.contains("storage busy"), "{e}");
+    assert!(entries(&mut m, H).unwrap_err().contains("trash index unreadable"));
+    assert!(m.has("/home/una/.Trash/TRASHFX.TXT") && !m.has("/home/una/TRASHFX.TXT"));
+    m.unreadable = None;
+    assert_eq!(m.read_file("/home/una/.Trash/.index").unwrap().unwrap(), b"/home/una/TRASHFX.TXT\tTRASHFX.TXT\t9\n");
+    assert_eq!(restore(&mut m, H, "TRASHFX.TXT").unwrap(), "/home/una/TRASHFX.TXT");
 }

@@ -136,7 +136,8 @@ pub fn read_file(path: &str, max: usize, strict: bool) -> Result<Vec<u8>, i64> {
 }
 
 /// Write `data` as the whole file at `path`: the first request truncates (or creates) it, each later one
-/// writes its chunk at its offset. Bytes written, or the first -errno.
+/// writes its chunk at its offset. Bytes written, or the first -errno. READSIDE (SR10244): after any refusal the file may
+/// be cut; every caller says so (the safe replace is a later step).
 pub fn write_file(path: &str, data: &[u8]) -> Result<usize, i64> {
     let mut done = 0usize;
     loop {
@@ -347,11 +348,16 @@ impl trash_core::TrashFs for PathTrash {
     fn rmdir(&mut self, path: &str) -> Result<(), String> {
         Err(alloc::format!("rmdir {}: ring 3 has no directory-removal door", path))
     }
-    fn read_file(&mut self, path: &str) -> Option<Vec<u8>> {
-        read_file(path, CAT_MAX, true).ok()
+    /// BUSYJOIN (SR10237): absent (`-ENOENT`) is `Ok(None)`; any other refusal is the error trash_core hands the person.
+    fn read_file(&mut self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        match read_file(path, CAT_MAX, true) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e == una_abi::ENOENT => Ok(None),
+            Err(e) => Err(alloc::format!("read {} {}", errno_word(e), e)),
+        }
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {}", errno_word(e), e))
+        write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {} (the index may be cut)", errno_word(e), e)) // READSIDE (SR10244): never "kept"
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         // BUSYAPPS (SR10236): only an ABSENT index starts empty; any other refusal writes nothing (before, a busy read

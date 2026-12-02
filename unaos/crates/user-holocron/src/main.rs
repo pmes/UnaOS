@@ -256,6 +256,11 @@ fn write_all(path: &str, data: &[u8]) -> Result<(), StoreError> {
         let r = sys(SYS_PATH_WRITE, req.as_ptr() as u64, req.len() as u64, 0, 0);
         holocron_core::zero::wipe(&mut req);
         if r < 0 || (r == 0 && step > 0) {
+            // READSIDE (SR10244): the first call truncates (the safe replace is a later step), so a refusal at any step
+            // may leave this store file cut: said on the wire, never "kept".
+            let mut l = Line::new(b":: HOLOCRON: save refused code=");
+            l.dec(if r < 0 { r } else { una_abi::EIO }).put(b" at=").dec(done as i64).put(b" (the store file may be cut) ::");
+            l.wire();
             return Err(StoreError);
         }
         done += r as usize;

@@ -4194,7 +4194,7 @@ pub fn is_busy(e: &VfsError) -> bool {
 fn vfs_busy<T>(op: &'static str, path: &str, mut f: impl FnMut() -> Result<T, VfsError>) -> Result<T, VfsError> {
     use core::sync::atomic::Ordering::Relaxed;
     let injected = core::cell::Cell::new(false); // the fixture's own busy answers never take the once-lines below: they are for a REAL busy
-    let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, crate::arch::ms, busy_pause, is_busy, || {
+    let r = wholefile_core::retry_busy(wholefile_core::BUSY_BUDGET, || Some(crate::arch::ms()), busy_pause, is_busy, || {
         if inject_hit(path) {
             injected.set(true);
             return Err(STORAGE_BUSY);
@@ -4303,7 +4303,7 @@ impl MountTable {
         let mut src = wholefile_core::FnSource(|off: u64, len: usize| self.read(path, off, len));
         let chunk = (st.size as usize).max(1);
         wholefile_core::read_whole(&mut src, st.size, max, chunk).map_err(|r| match r {
-            wholefile_core::Refusal::TooBig { .. } => VfsError::Backend("too-big"),
+            wholefile_core::Refusal::TooBig { .. } => VfsError::Backend("too-big"), wholefile_core::Refusal::NoMemory { .. } => VfsError::Backend("no-memory"), // BUSYJOIN (SR10237): the allocation refusal the joined rule names
             wholefile_core::Refusal::Short { .. } | wholefile_core::Refusal::Long { .. } => VfsError::Backend("short-read"),
             wholefile_core::Refusal::Failed { err, .. } => err,
         })

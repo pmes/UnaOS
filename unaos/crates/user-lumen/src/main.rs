@@ -1434,7 +1434,14 @@ fn hist_put_setting(s: Setting, v: &[u8]) {
         };
         let w = files::append(a.hist.f, path, 0, true, &out[..n], req);
         if w != n as i64 {
-            hist_fail(b"rewrite", if w < 0 { w } else { una_abi::EIO });
+            // READSIDE (SR10244): the rewrite is create-or-truncate plus appends (the safe replace is a later step), so a
+            // refusal here can leave the saved conversation CUT: said so, never "kept"; history writing is off for the run
+            // (this window's size no longer names the file's end).
+            let code = if w < 0 { w } else { una_abi::EIO };
+            hist_off(b"rewrite-cut", code);
+            let mut l = Line::new(b"history: the saved conversation file may be cut (");
+            l.dec(code).put(b")");
+            app().note(l.s());
             return;
         }
         a.hist.size = n as u64;

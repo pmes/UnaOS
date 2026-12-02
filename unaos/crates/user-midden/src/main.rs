@@ -294,6 +294,8 @@ struct App {
     hist_path: Option<String>,
     hist_size: u64,
     hist_err: i64,
+    /// READSIDE (SR10244): the outgrown-file trim (create-or-truncate plus appends) was refused part way: the file may be cut.
+    hist_cut: bool,
     home: String,
     cwd: String,
     oldpwd: String,
@@ -336,6 +338,7 @@ impl App {
             hist_path: None,
             hist_size: 0,
             hist_err: 0,
+            hist_cut: false,
             cwd: home.clone(),
             oldpwd: home.clone(),
             home,
@@ -482,7 +485,11 @@ impl App {
                             }
                             let r = write_at(&path, 0, true, kept.as_bytes());
                             if r < 0 {
+                                // READSIDE (SR10244): a refusal after the truncate leaves the file cut (the safe replace is a
+                                // later step): said, never "kept"; the history stays in memory and the file is not written.
                                 err = r;
+                                self.hist_cut = true;
+                                Line::new(b":: MIDDEN: history trim refused (the history file may be cut) ::").wire();
                             } else {
                                 self.hist_size = kept.len() as u64;
                             }
@@ -1268,7 +1275,8 @@ impl App {
                     self.say(Tone::Out, &l);
                 }
                 if self.hist_err != 0 {
-                    let m = alloc::format!("(the history file is not being written: {} {})", self.hist_err, errno_text(self.hist_err));
+                    let cut = if self.hist_cut { "; its trim was refused part way and the file may be cut" } else { "" };
+                    let m = alloc::format!("(the history file is not being written: {} {}{})", self.hist_err, errno_text(self.hist_err), cut);
                     self.say(Tone::Echo, &m);
                 }
             }

@@ -547,7 +547,9 @@ pub extern "C" fn _start() -> ! {
 }
 
 /// Resolve every hunk of every file, then stream each to `<file>~dgn`, copy it back, unlink the temp.
-/// Returns the files patched, or the refusal and the file's index (nothing written on a refusal).
+/// Returns the files patched, or the refusal and the file's index. A refusal before the copy-back writes nothing to the
+/// original; a refusal DURING the copy-back (create-or-truncate plus appends: the safe replace is a later step) may leave
+/// the original cut, and is said with where the whole patched copy is (`<file>~dgn`, kept) — READSIDE SR10244.
 fn apply_patch(req: &mut [u8], outb: &mut [u8; PATH_IO_MAX], scratch: &mut [u8], root: &str, patch: &diff::Patch<'_>) -> Result<usize, (diff::Refuse, usize)> {
     let mut spans = [Span::default(); diff::MAX_HUNKS];
     let mut base = 0usize;
@@ -603,15 +605,18 @@ fn apply_patch(req: &mut [u8], outb: &mut [u8; PATH_IO_MAX], scratch: &mut [u8],
         while pos < total || first {
             let k = pread(tp, pos, &mut outb[..]);
             if k < 0 {
+                copyback_cut(fp, tp, k, first);
                 return Err((diff::Refuse::Io(k), fi));
             }
             // BUSYAPPS (SR10236): the temp ending before `total` is a cut read, refused — the original is not left
             // truncated at `pos` as if the copy were done (the temp `~dgn` stays: it is unlinked only on success).
             if k == 0 && pos < total {
+                copyback_cut(fp, tp, una_abi::EIO, first);
                 return Err((diff::Refuse::Io(una_abi::EIO), fi));
             }
             let r = pwrite1(req, fp, if first { PATH_W_TRUNC } else { 0 }, pos, &outb[..k as usize]);
             if r < 0 {
+                copyback_cut(fp, tp, r, false);
                 return Err((diff::Refuse::Io(r), fi));
             }
             first = false;
@@ -625,6 +630,19 @@ fn apply_patch(req: &mut [u8], outb: &mut [u8; PATH_IO_MAX], scratch: &mut [u8],
         done += 1;
     }
     Ok(done)
+}
+
+/// READSIDE (SR10244): a copy-back refused after the original's first write (`untouched` false) may have left the original
+/// cut: said on the wire with where the whole patched copy is, never "nothing written".
+fn copyback_cut(orig: &str, temp: &str, code: i64, untouched: bool) {
+    if untouched {
+        return;
+    }
+    let mut b = [0u8; 600];
+    let mut o = Out::new(&mut b);
+    o.s(":: SELFDIAG: copy-back refused err=-").dec(code.unsigned_abs()).s(" path=").s(orig).s(" (the original may be cut; the whole patched copy is ").s(temp).s(") ::\n");
+    let n = o.len();
+    write(&b[..n]);
 }
 
 #[panic_handler]

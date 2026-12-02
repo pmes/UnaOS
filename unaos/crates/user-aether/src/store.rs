@@ -63,7 +63,8 @@ pub fn exists(path: &str) -> Result<bool, i64> {
 }
 
 /// Write `data` as the whole of `path` (created with its parents, or truncated): bytes written, or the first
-/// refusal.
+/// refusal. READSIDE (SR10244): the first call truncates, so after ANY refusal the file may be cut (or absent); every
+/// caller says so. The safe replace is a later step.
 pub fn write(path: &str, data: &[u8]) -> i64 {
     if path.is_empty() || path.len() > PATH_IO_PATH_MAX {
         return una_abi::EINVAL;

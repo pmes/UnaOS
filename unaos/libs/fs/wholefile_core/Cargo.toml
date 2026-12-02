@@ -3,8 +3,9 @@ name = "wholefile_core"
 version = "0.1.0"
 edition = "2024"
 license = "LGPL-3.0-or-later"
-description = "The one whole-file read and the one storage-busy retry rule, shared by the kernel's mount table and FAT handle."
+description = "The one whole-file read and storage-busy retry rule, shared by the kernel's mount table and FAT handle and ring 3's vein_ring3::files."
 
 # BUSYKERNEL (LEDGER SR10235): the trash_core shape — `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, zero
 # dependencies, a member of the ROOT host workspace (its host tests run in GATE-HOSTTESTS) and a path dep of the kernel.
+# BUSYJOIN (LEDGER SR10237): also a path dep of unaos/libs/sys/vein_ring3 (ring 3's one file module): ONE home for the read rule.
 [dependencies]
