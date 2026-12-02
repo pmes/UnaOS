@@ -1,0 +1,44 @@
+== run f3 ==
+-- tree: HEAD d46b5571766474f21985254823109848fb0e4444; git diff at run start: 0 lines --
+-- machine load (uptime at start, at end; any qemu running listed under the first line) --
+ 16:52:32 up 22:16,  1 user,  load average: 0.66, 1.00, 1.39
+ 17:08:48 up 22:33,  1 user,  load average: 1.08, 1.04, 1.23
+-- banner --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit (the x86 lane carries standing unrelated FAIL lines on the base; completion is read from the sidecar) --
+rc=1
+-- sidecar serial-f3.log.run --
+mode=full
+completion_at=-
+grace=20
+wall=900.6
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/apstack/unaos/scripts/specs/x86-test.spec
+sha=d46b5571
+label=test
+completion=complete
+complete_line=6121
+artifact=/home/pmes/src/github.com/pmes/exec/apstack/unaos/target/x86_64_esp
+log_bytes=975699
+log_sha256=a2e264b69e1079ca1e2101a70fd2f894a475fd00bbbfaa55939ffb01420d49cb
+-- awk: KELF, [stack] room kind=ap, [stack] OVERFLOW, [stack] ap-room, KERNEL PANIC, [apstk] grow (witness runs, not idle) --
+108: [ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xd84178 pg=3461
+672: [stack] room kind=ap1 high=4064 of 65536 left=61472 guard=0x3ca33000
+674: [stack] room kind=ap2 high=3184 of 65536 left=62352 guard=0x3ca44000
+676: [stack] room kind=ap3 high=3184 of 65536 left=62352 guard=0x3ca55000
+678: [stack] room kind=ap4 high=3184 of 65536 left=62352 guard=0x3ca66000
+679: [stack] room kind=ap5 high=3184 of 65536 left=62352 guard=0x3ca77000
+840: [stack] OVERFLOW task=lockreg-guard stack=0x3678258..0x367c258 fault=0x3677ef8 rip=0x3c5494d6 via=df -> task halted
+-- killed-task reaps: awk '[task] terminate' with cause=kill --
+293: [task] terminate id=9 name=- cause=kill freed_kb=0 windows=0
+1881: [task] terminate id=40 name=aether cause=kill freed_kb=10232 windows=1
+2668: [task] terminate id=80 name=aether cause=kill freed_kb=4224 windows=1
+2945: [task] terminate id=82 name=VUG cause=kill freed_kb=0 windows=1
+3727: [task] terminate id=103 name=STAT cause=kill freed_kb=0 windows=1
+3823: [task] terminate id=111 name=VUG cause=kill freed_kb=0 windows=1
+3844: [task] terminate id=112 name=PULSE cause=kill freed_kb=0 windows=1
+5572: [task] terminate id=166 name=STAT cause=kill freed_kb=0 windows=1
+5583: [task] terminate id=167 name=- cause=kill freed_kb=0 windows=1
+5902: [task] terminate id=179 name=aether cause=kill freed_kb=11632 windows=1
+-- completion line 6121 --
+6121: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::

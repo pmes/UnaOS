@@ -1,0 +1,113 @@
+diff --git a/unaos/crates/kernel/src/arch/x86_64/sched.rs b/unaos/crates/kernel/src/arch/x86_64/sched.rs
+index 86f507378..f06f281b3 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/sched.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/sched.rs
+@@ -6502,8 +6502,8 @@ fn run() -> ! {
+                     // Frees the stack; for a joinable task this also drops its `done_sem` Arc clone
+                     // (possibly the last, freeing the join-sem) — sound: the trampoline already
+                     // posted it, no lock is held here, and the heap lock is innermost.
+-                    STATE_FINISHED => drop(task),
+-                    STATE_BLOCKED => park_blocked(cpu, park, task),
++                    STATE_FINISHED => { let (wt, wn) = (task.id, task.name); drop(task); super::stackguard::apstk_note("finished", wt, wn, 0); }
++                    STATE_BLOCKED => { let (wt, wn, wr) = (task.id, task.name, super::stackguard::apstk_rsp()); park_blocked(cpu, park, task); super::stackguard::apstk_note("blocked", wt, wn, wr); }
+                     _ => {
+                         // READY (yielded or preempted). U3.5: a preemptible never-yielding task whose
+                         // KillSwitch has been requested is REAPED here instead of requeued — the only
+@@ -6514,7 +6514,9 @@ fn run() -> ! {
+                         debug_assert_eq!(park, PARK_NONE, "non-blocked task carried a park action");
+                         let reap = task_kill_armed(&task);
+                         if reap {
++                            let (wt, wn, wr) = (task.id, task.name, super::stackguard::apstk_rsp());
+                             reap_killed(task);
++                            super::stackguard::apstk_note("reap-ready", wt, wn, wr);
+                         } else {
+                             // Rotate to the back of its (decayed) effective level: `requeue` steps the
+                             // transient promotion down by one toward base rather than re-basing, so a
+@@ -6552,6 +6554,7 @@ fn run() -> ! {
+                 if try_steal(cpu) {
+                     continue;
+                 }
++                super::stackguard::apstk_tick();
+                 // Nothing to run: sleep until an interrupt (timer or a `spawn`/wake IPI). The `sti;
+                 // hlt` pair is atomic — an interrupt latched before the `sti` still fires and
+                 // returns past the `hlt`, so a wake that arrived in the empty-check window is not
+diff --git a/unaos/crates/kernel/src/arch/x86_64/smp.rs b/unaos/crates/kernel/src/arch/x86_64/smp.rs
+index 13a63c6c5..82637fca6 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/smp.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/smp.rs
+@@ -33,7 +33,7 @@ pub(super) const TRAMPOLINE_ADDR: usize = 0x8000;
+ const SIPI_VECTOR: u8 = (TRAMPOLINE_ADDR >> 12) as u8;
+ 
+ /// Per-AP kernel stack size (the BSP keeps its UEFI boot stack; only APs need new ones).
+-const AP_STACK_SIZE: usize = 4096 * 4; // 16 KiB
++const AP_STACK_SIZE: usize = 4096 * 16; // APSTACK WITNESS (temporary): 64 KiB so the deep chain is measured, not fatal
+ 
+ /// 16-byte-aligned AP kernel stacks in `.bss`, one per logical CPU (index 0 / the BSP is unused).
+ /// Static, not heap: APs touch no shared allocator state during bring-up.
+diff --git a/unaos/crates/kernel/src/arch/x86_64/stackguard.rs b/unaos/crates/kernel/src/arch/x86_64/stackguard.rs
+index 230072e07..2d2a4c943 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/stackguard.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/stackguard.rs
+@@ -751,3 +751,62 @@ pub fn nmi_catch_up(rip: u64, rflags: u64) {
+     }
+     tlb_catch_up(cpu);
+ }
++
++// ── APSTACK WITNESS (temporary, SR10238 measurement; not for commit) ─────────────────────────────────
++static APSTK_HIGH: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
++static APSTK_LAST_MS: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
++/// After a scheduler-context step on an AP: if this AP's painted high mark grew, say so with the site.
++pub fn apstk_note(site: &'static str, tid: u64, name: &'static str, entry_rsp: u64) {
++    let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
++    if cpu == 0 || cpu >= MAX_CPUS {
++        return;
++    }
++    let Some((_, lo, top)) = super::smp::ap_guard_bounds(cpu) else { return };
++    let h = high_mark(lo, top).unwrap_or(top - lo);
++    let prev = APSTK_HIGH[cpu].load(Ordering::Relaxed);
++    if h > prev {
++        APSTK_HIGH[cpu].store(h, Ordering::Relaxed);
++        let used = if entry_rsp > lo && entry_rsp <= top { top - entry_rsp } else { 0 };
++        serial_println!("[apstk] grow cpu={} high={} of {} was={} site={} tid={} name={} entry_used={}", cpu, h, top - lo, prev, site, tid, name, used);
++        if h > 9000 && site != "idle" {
++            // Stale frames of the deepest excursion: every qword from the low-water mark up that points into text.
++            let r = apstk_note as usize as u64;
++            let mut a = (top - h) & !7;
++            let mut n = 0;
++            let mut line = [0i64; 8];
++            let mut k = 0;
++            while a < top && n < 480 {
++                let v = unsafe { core::ptr::read_volatile(a as *const u64) };
++                if v > r.wrapping_sub(0x80_0000) && v < r + 0x80_0000 {
++                    line[k] = v as i64 - r as i64;
++                    k += 1;
++                    n += 1;
++                    if k == 8 {
++                        serial_println!("[apstk] frames cpu={} ref={:#x} depth={} {:#x} {:#x} {:#x} {:#x} {:#x} {:#x} {:#x} {:#x}", cpu, r, top - a, line[0], line[1], line[2], line[3], line[4], line[5], line[6], line[7]);
++                        k = 0;
++                    }
++                }
++                a += 8;
++            }
++        }
++    }
++}
++/// Idle-arm sampler: at most once a second per AP.
++pub fn apstk_tick() {
++    let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
++    if cpu == 0 || cpu >= MAX_CPUS {
++        return;
++    }
++    let now = crate::arch::ms();
++    if now.wrapping_sub(APSTK_LAST_MS[cpu].load(Ordering::Relaxed)) < 1000 {
++        return;
++    }
++    APSTK_LAST_MS[cpu].store(now, Ordering::Relaxed);
++    apstk_note("idle", 0, "-", 0);
++}
++#[inline(always)]
++pub fn apstk_rsp() -> u64 {
++    let sp: u64;
++    unsafe { core::arch::asm!("mov {}, rsp", out(reg) sp, options(nomem, nostack, preserves_flags)) };
++    sp
++}
