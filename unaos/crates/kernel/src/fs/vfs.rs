@@ -4387,7 +4387,7 @@ impl MountTable {
 fn native_miss(e: ::unafs::fs::FileSystemError) -> VfsError {
     match e {
         ::unafs::fs::FileSystemError::NotFound | ::unafs::fs::FileSystemError::RootMissing | ::unafs::fs::FileSystemError::NotADirectory => VfsError::NoSuchPath, // READSIDE (SR10244): `resolve_path` answers a missing name `RootMissing` (fs/unafs.rs `is_absent` knows it), a path through a file names nothing
-        _ => VfsError::Backend("unafs-read"),
+        ::unafs::fs::FileSystemError::CorruptVolume(_) => VfsError::Backend("unafs-damaged"), _ => VfsError::Backend("unafs-read"), // READSIDEFIX (SR10249, F4): the crate's lookup calls a name whose inode is not in the map damage; said as damage (sysleaf's word `damaged`, the accounts screen's cause), never absence
     }
 }
 

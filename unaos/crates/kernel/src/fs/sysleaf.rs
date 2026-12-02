@@ -102,7 +102,7 @@ pub fn stat_absent(e: &crate::fs::vfs::VfsError) -> bool {
 
 /// The wire word for a read error: `busy` for the retryable refusal, else `read`.
 fn read_word(e: &crate::fs::vfs::VfsError) -> &'static str {
-    if crate::fs::vfs::is_busy(e) { "busy" } else { "read" }
+    if crate::fs::vfs::is_busy(e) { "busy" } else if *e == crate::fs::vfs::VfsError::Backend("unafs-damaged") { "damaged" } else { "read" } // READSIDEFIX (SR10249, F4)
 }
 
 /// Remove `/system/<leaf>` at kernel authority. Absent is success.

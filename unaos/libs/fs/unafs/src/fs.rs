@@ -2687,6 +2687,12 @@ impl<D: BlockDevice> UnaFS<D> {
                 .into_iter()
                 .find(|e| e.name == part)
                 .ok_or(FileSystemError::RootMissing)?;
+            // READSIDEFIX (LEDGER SR10249, F4): a name that EXISTS in its directory and names an inode the map does not
+            // hold is DAMAGE, never absence — read later it would be `NotFound` and every caller (the kernel's
+            // `native_miss`, `/system/USERS.DAT`) would take it for "no such file". Decided here, the one lookup.
+            if imap.get(entry.inode_id as usize).copied().unwrap_or(0) == 0 {
+                return Err(FileSystemError::CorruptVolume("directory entry names an inode not in the map"));
+            }
             current_id = entry.inode_id;
         }
 
@@ -4672,3 +4678,43 @@ impl<D: BlockDevice> UnaFS<D> {
 
 // QUARRY3 (rmbp-ledger B413)'s name search walk is gone: `find_names` is ONE range scan over the name
 // index (NAMEINDEX B432, `nameindex.rs`).
+
+#[cfg(test)]
+mod dangling_entry {
+    //! READSIDEFIX (LEDGER SR10249, F4): a directory entry whose inode is not in the map is damage, not absence.
+    use super::*;
+    use crate::storage::MemDevice;
+
+    fn volume() -> UnaFS<MemDevice> {
+        let mut dev = MemDevice::new();
+        let blocks = 16 * 1024 * 1024 / BLOCK_SIZE;
+        dev.write_block(blocks - 1, &alloc::vec![0u8; BLOCK_SIZE as usize]).unwrap();
+        UnaFS::format(dev, 16).unwrap()
+    }
+
+    #[test]
+    fn an_entry_whose_inode_is_not_in_the_map_is_corrupt_not_absent() {
+        let mut fs = volume();
+        let root = fs.superblock.root_inode;
+        let sys = fs.mkdir(root, "system".into()).unwrap();
+        let f = fs.create_file(sys, "USERS.DAT".into()).unwrap();
+        fs.commit().unwrap();
+        assert_eq!(fs.resolve_path("/system/USERS.DAT").unwrap(), f);
+        // build the damaged volume: the entry stays, its inode leaves the map; committed and mounted fresh
+        fs.imap_clear(f);
+        fs.commit().unwrap();
+        let mut back = UnaFS::mount(fs.device.clone()).unwrap();
+        assert!(matches!(back.resolve_path("/system/USERS.DAT"), Err(FileSystemError::CorruptVolume(_))));
+        // a true miss is still absence
+        assert!(matches!(back.resolve_path("/system/NOPE.DAT"), Err(FileSystemError::RootMissing)));
+        // an intermediate directory with no inode is damage too
+        let mut fs = volume();
+        let root = fs.superblock.root_inode;
+        let sys = fs.mkdir(root, "system".into()).unwrap();
+        let _ = fs.create_file(sys, "USERS.DAT".into()).unwrap();
+        fs.commit().unwrap();
+        fs.imap_clear(sys);
+        fs.commit().unwrap();
+        assert!(matches!(fs.resolve_path("/system/USERS.DAT"), Err(FileSystemError::CorruptVolume(_))));
+    }
+}
