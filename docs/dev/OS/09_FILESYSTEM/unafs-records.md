@@ -451,7 +451,8 @@ versions, the sum of `kept` the volume's version cost.
 
 **Rules** (`unafs::fs::versions`, policy on via `UnaFS::set_versioning`; the kernel's bound mount and
 `tools/unafs` set it):
-* A version is made by `write_data` starting below the old size, by `truncate_data` shrinking, and by
+* A version is made by `write_data` starting below the old size, by `truncate_data` shrinking, by
+  `replace_data` with `keep_version` (of the whole replaced contents; whatever the versioning flag says), and by
   `restore_version` (of the current contents; their references MOVE to the version, the live file takes
   new references on the restored blocks — no data block is written). Appends make none. File inodes only.
 * Per file at most 8 (the oldest is dropped, its references released). Per volume: past 10 % of the
@@ -500,7 +501,8 @@ last block could refuse the delete that would empty it. The allocator keeps a RE
 
 * `refmap::reserve_for(block_count)` = 2 % of the volume, at least 64 and at most 4096 blocks, and never
   more than an eighth of a toy volume (under 512 blocks).
-* A DATA block (the bytes of a file, `write_data`: the only caller of `RefMap::allocate_data`) is refused
+* A DATA block (the bytes of a file: `write_data`, and the contents `replace_data` / `replace_fresh` write — the
+  callers of `RefMap::allocate_data`) is refused
   while the current view's free count is at or below the reserve. Every other allocation (inodes,
   directory records, the catalog and its B+trees, spill blocks, the reclaim queue, the snapshot index,
   the maps, a truncate's tail CoW) may spend the reserve to zero.
@@ -512,10 +514,34 @@ last block could refuse the delete that would empty it. The allocator keeps a RE
   own count. `tools/unafs stat` prints `volume blocks= free= reserve=`.
 
 A failed public mutation (`write_data`, `truncate_data`, `create_inode`, `mkdir`, `create_file`,
-`set_attribute`, `remove_attribute`, `set_times`, `unlink`, `rmdir`, `rename`) that changed a count or
+`set_attribute`, `remove_attribute`, `set_times`, `unlink`, `rmdir`, `rename`, `replace_data`, `replace_fresh`)
+that changed a count or
 took an inode id is unwound to the committed root (`txn_unwind`, the reload `create_files_batch`,
 `snapshot_create` and the commit already used), so no later commit persists half of it. A refusal that
 staged nothing (a missing name, a taken name) unwinds nothing. As with `create_files_batch`, with
 auto-commit off the unwind discards everything staged since the last commit. Proofs:
 `tests/reserve_logic.rs` (`failed_write_unwinds_to_committed_maps`,
 `full_volume_still_deletes_renames_truncates`).
+
+## The whole-file replace (UNAFSREPLACE, LEDGER SR10243; SAFE-SAVE-PLAN step S2)
+
+No record changes: the two verbs write only through the encoders above (§R6 inode, §R9 directory list, §R11 catalog,
+§R17 versions), so a volume they wrote reads on every build that reads v7 (`tools/unafs` built before them reads
+and fsck's such an image clean: `docs/dev/evidence/wave36-local/unafsreplace/`).
+
+* `UnaFS::replace_data(inode, data, keep_version)`: ONE transaction — the new contents written to fresh DATA blocks,
+  the old ones released in RAM, the inode rewritten (same id, same attributes, same names); never through
+  `write_data`'s chunking entry. `keep_version` keeps the replaced contents as one version (an empty file keeps none).
+* `UnaFS::replace_fresh(parent, name, attributes, data)`: ONE transaction — a new file inode with the attributes in
+  its first write, its contents, the index facts, the ONE directory record naming `name` rewritten to the new id, then
+  the old inode (if any) released exactly as `unlink` releases one (`release_inode`, shared with `unlink`).
+* The commit is the one root-slot write (§R12): a cut or a failed write before it leaves the old tree, at or after it
+  the new one (a torn slot falls back to the old). Room: the old contents keep their blocks until the flip, so the
+  whole new contents need free data blocks; a full volume answers `NoSpace` with the committed tree unchanged (with
+  versioning on, after the oldest versions were dropped when they could make the room, each drop its own commit).
+* `Ok` = landed. `Err` = not landed, except an error at or after the root-slot write: the instance reloads the medium
+  and `root_generation()` moves when the new root is there; a device that stopped leaves the caller unsure.
+
+Proof: `unaos/libs/fs/unafs/tests/replace_logic.rs` — for each verb and a spread of sizes (empty, one block, several,
+over the 4 MiB chunk threshold; growing, shrinking, equal), under autocommit and the kernel's split path, every write
+k of the op failed five ways (refused, landed-then-error, cut before, cut after, torn), each remounted and checked.

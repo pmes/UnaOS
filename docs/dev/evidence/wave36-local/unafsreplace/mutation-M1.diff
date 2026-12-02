@@ -1,0 +1,8 @@
+2339,2342d2338
+<         // THE WRITE first: fresh DATA blocks (refused at the reserve), never chunked.
+<         let chunks = self.allocate_and_write_extents_as(data, true)?;
+<         // THE TRUNCATE after it, in RAM: the old blocks released — no commit between (K8a keeps them unallocatable
+<         // until the flip, so the order inside the transaction is free; writing first keeps the reserve check exact).
+2349a2346,2347
+>         { let mut e = inode.clone(); e.chunks = Vec::new(); e.size = 0; self.write_inode(&e)?; self.commit()?; } // MUTATION M1: the truncate committed before the write
+>         let chunks = self.allocate_and_write_extents_as(data, true)?;

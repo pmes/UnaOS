@@ -1,0 +1,31 @@
+# cargo test -p unafs --no-fail-fast, CARGO_TARGET_DIR=exec/target-unafsreplace
+## before (d63dae472, clean tree)
+passed=276 failed=0 ignored=1
+result lines: 38
+rc=0
+## after (the change)
+passed=290 failed=0 ignored=1
+result lines: 39
+rc=0
+tests ok before and not ok after: 0
+tests new after: 14
+test a_full_versioned_volume_spends_old_versions_then_replaces ... ok
+test a_full_volume_refuses_honestly_and_keeps_the_old_file ... ok
+test a_reader_planned_on_the_old_root_reads_old_until_the_generation_moves ... ok
+test each_replace_is_one_commit_and_writes_nothing_under_the_split_op ... ok
+test images_for_an_older_build ... ok
+test refusals_change_nothing ... ok
+test replace_data_big_autocommit ... ok
+test replace_data_big_split ... ok
+test replace_data_small_autocommit ... ok
+test replace_data_small_split ... ok
+test replace_fresh_big_autocommit ... ok
+test replace_fresh_big_split ... ok
+test replace_fresh_small_autocommit ... ok
+test replace_fresh_small_split ... ok
+## replace_logic with --nocapture
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 106.00s
+[replace] reader verb=Data { keep: false } path=Auto stale_plan_blocks_reused_by_second=0
+[replace] reader verb=Fresh path=Auto stale_plan_blocks_reused_by_second=41
+[replace] reader verb=Data { keep: false } path=Split stale_plan_blocks_reused_by_second=0
+[replace] reader verb=Fresh path=Split stale_plan_blocks_reused_by_second=21

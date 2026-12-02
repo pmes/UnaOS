@@ -2284,6 +2284,188 @@ impl<D: BlockDevice> UnaFS<D> {
         self.maybe_commit()
     }
 
+    /// UNAFSREPLACE (SR10243, SAFE-SAVE-PLAN S2): make `data` the WHOLE contents of file `inode_id` in ONE transaction —
+    /// one commit, or inside a split op one staged commit. The inode keeps its id, its attributes (`owner`, `grants:*`,
+    /// every other row), its index facts and every name; only its extents, size, times and (kept) versions change. A
+    /// power cut or a failed write at any point leaves the old contents or the new, whole (host proof:
+    /// `tests/replace_logic.rs`).
+    ///
+    /// `keep_version`: the replaced contents become ONE version of the file (decided here, whatever
+    /// [`set_versioning`](Self::set_versioning) says; an empty file keeps none; the ring of 8 and the 10 % volume bound
+    /// apply as to any version; it sets the ROCOMPAT `VERSIONS` bit like every kept version). `false`: no new version
+    /// (the file's existing versions stay).
+    ///
+    /// Room: until the commit the old contents still hold their blocks (K8a), so the new contents need free DATA blocks
+    /// of their own (refused at the metadata reserve). A full volume answers `NoSpace` with the committed tree unchanged;
+    /// with versioning on it first drops the oldest versions anywhere when they can make the room, as
+    /// [`write_data`](Self::write_data) does (each drop its own commit; in a split op the drop is returned staged with
+    /// [`take_again`](Self::take_again) set and the replace runs again).
+    ///
+    /// The result: `Ok` = landed. `Err` = not landed, EXCEPT an error at or after the root-slot write: then this
+    /// instance reloaded what the medium holds and [`root_generation`](Self::root_generation) moved when the new root is
+    /// there; when the device stopped, the instance cannot tell.
+    ///
+    /// Never chunked (it does not go through `write_data`'s chunking entry): a `truncate_data` + `write_data` pair on an
+    /// EMPTY file would chunk a split write over 4 MiB, because the truncate stages nothing. Refusals: `NotFound` (no
+    /// such inode, or not a file), `IsADirectory`.
+    pub fn replace_data(&mut self, inode_id: u64, data: &[u8], keep_version: bool) -> Result<(), FileSystemError> {
+        self.txn_guard(|fs| fs.replace_data_staged(inode_id, data, keep_version))
+    }
+
+    fn replace_data_staged(&mut self, inode_id: u64, data: &[u8], keep_version: bool) -> Result<(), FileSystemError> {
+        self.chunk = None; // a driver's chunk cursor never outlives into a replace
+        let need = (data.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(2);
+        self.nospace_room(need, |fs| {
+            fs.replace_data_once(inode_id, data, keep_version)?;
+            fs.maybe_commit()
+        })
+    }
+
+    fn replace_data_once(&mut self, inode_id: u64, data: &[u8], keep_version: bool) -> Result<(), FileSystemError> {
+        let mut inode = self.read_inode(inode_id)?;
+        match inode.kind {
+            FileKind::File => {}
+            FileKind::Directory => return Err(FileSystemError::IsADirectory),
+            _ => return Err(FileSystemError::NotFound),
+        }
+        let new_size = data.len() as u64;
+        if new_size > self.volume_bytes() {
+            return Err(FileSystemError::NoSpace);
+        }
+        let map = self.file_block_map(&inode, inode.size.div_ceil(BLOCK_SIZE))?;
+        // The version's references are taken before anything is released (as `write_data_inner`).
+        let keep = keep_version && (inode.size > 0 || !inode.chunks.is_empty());
+        let held = if keep { Some(self.version_hold(&inode)) } else { None };
+        // THE WRITE first: fresh DATA blocks (refused at the reserve), never chunked.
+        let chunks = self.allocate_and_write_extents_as(data, true)?;
+        // THE TRUNCATE after it, in RAM: the old blocks released — no commit between (K8a keeps them unallocatable
+        // until the flip, so the order inside the transaction is free; writing first keeps the reserve check exact).
+        let mut released = 0u64;
+        for pb in map {
+            if pb != 0 {
+                self.free_block(pb);
+                released += 1;
+            }
+        }
+        inode.chunks = chunks;
+        inode.size = new_size;
+        stamp_data(&mut inode);
+        if let Some(h) = held {
+            self.version_keep(&mut inode, h, released)?;
+        }
+        self.write_inode(&inode)?;
+        if keep {
+            self.versions_bound()?;
+        }
+        Ok(())
+    }
+
+    /// UNAFSREPLACE (SR10243, SAFE-SAVE-PLAN S2): in ONE transaction, a NEW file inode with `attributes` folded into its
+    /// first write (its `owner` row exists before any byte of data), filled with `data`, and the entry `name` in
+    /// `parent_id` pointed at it. When `name` existed, its old inode is released exactly as [`unlink`](Self::unlink)
+    /// releases one (its data, spilled attributes, versions, index facts; its id is never reused) AFTER the new link
+    /// is written; when it did not, this is create-with-contents and the file is never visible empty. A power cut or a
+    /// failed write at any point leaves the old link with the old inode or the new link with the new inode — never
+    /// neither, never both (host proof: `tests/replace_logic.rs`). Returns the new inode id (`0` only when a split op
+    /// returned early for a version drop, [`take_again`](Self::take_again) `Some`: the driver lands it and runs again).
+    ///
+    /// Room and result as [`replace_data`](Self::replace_data). Refusals: `NotADirectory` (the parent),
+    /// `IsADirectory` (`name` is a directory). Not a rename: the new contents come from `data`.
+    pub fn replace_fresh(
+        &mut self,
+        parent_id: u64,
+        name: &str,
+        attributes: &BTreeMap<String, AttributeValue>,
+        data: &[u8],
+    ) -> Result<u64, FileSystemError> {
+        let id = self.txn_guard(|fs| fs.replace_fresh_staged(parent_id, name, attributes, data))?;
+        #[cfg(feature = "std")]
+        {
+            if id != 0 {
+                let msg = SMessage::FileEvent { path: format!("inode:{}", id), event: format!("Replaced:{}", name) };
+                let _ = self.publish("system/fs/change", msg);
+            }
+        }
+        Ok(id)
+    }
+
+    fn replace_fresh_staged(
+        &mut self,
+        parent_id: u64,
+        name: &str,
+        attributes: &BTreeMap<String, AttributeValue>,
+        data: &[u8],
+    ) -> Result<u64, FileSystemError> {
+        self.chunk = None; // a driver's chunk cursor never outlives into a replace
+        let need = (data.len() as u64).div_ceil(BLOCK_SIZE).saturating_add(3);
+        let mut id = 0u64;
+        self.nospace_room(need, |fs| {
+            id = fs.replace_fresh_once(parent_id, name, attributes, data)?;
+            fs.maybe_commit()
+        })?;
+        Ok(id)
+    }
+
+    fn replace_fresh_once(
+        &mut self,
+        parent_id: u64,
+        name: &str,
+        attributes: &BTreeMap<String, AttributeValue>,
+        data: &[u8],
+    ) -> Result<u64, FileSystemError> {
+        let parent = self.read_inode(parent_id)?;
+        if parent.kind != FileKind::Directory {
+            return Err(FileSystemError::NotADirectory);
+        }
+        let mut entries = if parent.size > 0 { self.ls(parent_id)? } else { Vec::new() };
+        let old = entries.iter().position(|e| e.name == name);
+        if let Some(pos) = old {
+            if entries[pos].kind == FileKind::Directory {
+                return Err(FileSystemError::IsADirectory);
+            }
+        }
+        // 1. The new inode, its attributes in its FIRST write (before any data block exists).
+        let mut facts: Vec<IndexFact> = Vec::new();
+        let new_id = self.create_file_with_attrs_inner(attributes, parent_id, name, &mut facts)?;
+        facts.extend(self.name_facts(new_id, name)); // NAMEINDEX (B432)
+        // 2. Its contents (data blocks; no version: the inode is empty).
+        if !data.is_empty() {
+            self.write_data_inner(new_id, 0, data)?;
+        }
+        // 3. The index: the old inode's facts out, the new one's in.
+        let old_inode = match old {
+            Some(pos) => {
+                let old_id = entries[pos].inode_id;
+                let inode = self.read_inode(old_id)?;
+                Some((inode, old_id))
+            }
+            None => None,
+        };
+        let removes = match &old_inode {
+            Some((inode, old_id)) => self.unlink_facts(inode, *old_id, name)?,
+            None => Vec::new(),
+        };
+        self.index_apply(&removes, &facts)?;
+        // 4. THE LINK: the one directory record naming `name` rewritten once.
+        match old {
+            Some(pos) => {
+                entries[pos].inode_id = new_id;
+                entries[pos].kind = FileKind::File;
+            }
+            None => {
+                entries.push(DirEntry { name: String::from(name), inode_id: new_id, kind: FileKind::File });
+                entries.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+        }
+        let dir_data = crate::codec::serialize(&entries)?;
+        self.rewrite_data_inner(parent_id, &dir_data)?;
+        // 5. The old inode released AFTER the link, exactly as `unlink` releases one; same transaction.
+        if let Some((inode, old_id)) = old_inode {
+            self.release_inode(&inode, old_id)?;
+        }
+        Ok(new_id)
+    }
+
     /// Read data from an Inode.
     pub fn read_data(
         &mut self,
@@ -2880,8 +3062,7 @@ impl<D: BlockDevice> UnaFS<D> {
         let inode = self.read_inode(inode_id)?;
 
         // 1. Scrub the attribute index (by the inode's own keys) and the name index.
-        let mut removes = self.facts_of(&inode)?;
-        removes.extend(self.name_facts(inode_id, name)); // NAMEINDEX (B432)
+        let removes = self.unlink_facts(&inode, inode_id, name)?;
         self.index_apply(&removes, &[])?;
 
         // 2. Unhook the name.
@@ -2891,21 +3072,7 @@ impl<D: BlockDevice> UnaFS<D> {
 
         // 3. Release everything the inode owned. The frozen view keeps the
         //    old tree intact until the flip.
-        for extents in inode.large_attributes.values() {
-            self.decref_extents(extents);
-        }
-        self.decref_extents(&inode.chunks);
-        self.versions_release(&inode)?; // FILEVERSIONS (B714): its versions go with it (the ring's storage goes with the inode block below)
-        let pb = self.imap.get(inode_id as usize).copied().unwrap_or(0);
-        if pb != 0 {
-            // Release the inode's indirect (extent-spill) blocks before the
-            // inode block itself — otherwise a spilled file's overflow storage
-            // would leak on unlink.
-            let index = self.inode_index_extents_at(pb)?;
-            self.decref_extents(&index);
-            self.free_block(pb);
-        }
-        self.imap_clear(inode_id);
+        self.release_inode(&inode, inode_id)?;
 
         self.maybe_commit()?;
 
@@ -2919,6 +3086,37 @@ impl<D: BlockDevice> UnaFS<D> {
         }
 
         Ok(inode_id)
+    }
+
+    /// UNAFSREPLACE (SR10243): `unlink`'s step 1 — the index facts a named inode takes with it (its attribute facts and
+    /// the name's facts). Shared by [`unlink`](Self::unlink) and [`replace_fresh`](Self::replace_fresh).
+    fn unlink_facts(&mut self, inode: &Inode, inode_id: u64, name: &str) -> Result<Vec<IndexFact>, FileSystemError> {
+        let mut removes = self.facts_of(inode)?;
+        removes.extend(self.name_facts(inode_id, name)); // NAMEINDEX (B432)
+        Ok(removes)
+    }
+
+    /// UNAFSREPLACE (SR10243): `unlink`'s step 3, moved here verbatim — release everything the inode owned (its spilled
+    /// attributes, its data, its versions, its spill index, its inode block) and clear its inode-map slot. Stages only;
+    /// the frozen view keeps the committed tree's blocks until the flip. Shared by [`unlink`](Self::unlink) and
+    /// [`replace_fresh`](Self::replace_fresh), so a replaced inode is released exactly as an unlinked one.
+    fn release_inode(&mut self, inode: &Inode, inode_id: u64) -> Result<(), FileSystemError> {
+        for extents in inode.large_attributes.values() {
+            self.decref_extents(extents);
+        }
+        self.decref_extents(&inode.chunks);
+        self.versions_release(inode)?; // FILEVERSIONS (B714): its versions go with it (the ring's storage goes with the inode block below)
+        let pb = self.imap.get(inode_id as usize).copied().unwrap_or(0);
+        if pb != 0 {
+            // Release the inode's indirect (extent-spill) blocks before the
+            // inode block itself — otherwise a spilled file's overflow storage
+            // would leak on unlink.
+            let index = self.inode_index_extents_at(pb)?;
+            self.decref_extents(&index);
+            self.free_block(pb);
+        }
+        self.imap_clear(inode_id);
+        Ok(())
     }
 
     /// RMDIR (SO18): remove the EMPTY directory `name` from directory
@@ -3694,12 +3892,19 @@ impl<D: BlockDevice> UnaFS<D> {
     /// Write `data` to freshly allocated extents (always fresh — this IS the
     /// CoW allocation primitive), coalescing contiguous runs.
     fn allocate_and_write_extents(&mut self, data: &[u8]) -> Result<ExtentList, FileSystemError> {
+        self.allocate_and_write_extents_as(data, false)
+    }
+
+    /// UNAFSREPLACE (SR10243): [`allocate_and_write_extents`](Self::allocate_and_write_extents) with the block class
+    /// named — `file_data` = a file's contents (`alloc_data_block`, refused at the metadata reserve, DISKRESERVE SR152),
+    /// else metadata (`alloc_block`, as every existing caller).
+    fn allocate_and_write_extents_as(&mut self, data: &[u8], file_data: bool) -> Result<ExtentList, FileSystemError> {
         let mut extents: ExtentList = Vec::new();
         let mut data_written = 0;
         let mut current_logical = 0;
 
         while data_written < data.len() {
-            let block_id = self.alloc_block()?;
+            let block_id = if file_data { self.alloc_data_block()? } else { self.alloc_block()? };
             let to_write = core::cmp::min(BLOCK_SIZE as usize, data.len() - data_written);
 
             let mut block = alloc::vec![0u8; BLOCK_SIZE as usize];

@@ -1,0 +1,5 @@
+2429c2429,2430
+<         let new_id = self.create_file_with_attrs_inner(attributes, parent_id, name, &mut facts)?;
+---
+>         let new_id = self.create_file_with_attrs_inner(&BTreeMap::new(), parent_id, name, &mut facts)?; // MUTATION M4: no owner row
+>         let _ = attributes;

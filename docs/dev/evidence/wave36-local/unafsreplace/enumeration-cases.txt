@@ -1,0 +1,48 @@
+[replace] case=data 1blk->1blk verb=Data { keep: true } path=Auto N=8 runs=45 old=38 new=7 err_landed=1 unsure_new=1 unsure_old=23
+[replace] case=data 1blk->1blk verb=Data { keep: true } path=Split N=8 runs=45 old=24 new=21 err_landed=1 unsure_new=1 unsure_old=23
+[replace] case=data 1blk->3blk nokeep verb=Data { keep: false } path=Auto N=10 runs=55 old=48 new=7 err_landed=1 unsure_new=1 unsure_old=29
+[replace] case=data 1blk->3blk nokeep verb=Data { keep: false } path=Split N=10 runs=55 old=30 new=25 err_landed=1 unsure_new=1 unsure_old=29
+[replace] case=data 1blk->3blk verb=Data { keep: true } path=Auto N=11 runs=60 old=53 new=7 err_landed=1 unsure_new=1 unsure_old=32
+[replace] case=data 1blk->3blk verb=Data { keep: true } path=Split N=11 runs=60 old=33 new=27 err_landed=1 unsure_new=1 unsure_old=32
+[replace] case=data 1blk->empty verb=Data { keep: true } path=Auto N=7 runs=40 old=33 new=7 err_landed=1 unsure_new=1 unsure_old=20
+[replace] case=data 1blk->empty verb=Data { keep: true } path=Split N=7 runs=40 old=21 new=19 err_landed=1 unsure_new=1 unsure_old=20
+[replace] case=data 3blk->1blk nokeep verb=Data { keep: false } path=Auto N=7 runs=40 old=33 new=7 err_landed=1 unsure_new=1 unsure_old=20
+[replace] case=data 3blk->1blk nokeep verb=Data { keep: false } path=Split N=7 runs=40 old=21 new=19 err_landed=1 unsure_new=1 unsure_old=20
+[replace] case=data 3blk->1blk verb=Data { keep: true } path=Auto N=8 runs=45 old=38 new=7 err_landed=1 unsure_new=1 unsure_old=23
+[replace] case=data 3blk->1blk verb=Data { keep: true } path=Split N=8 runs=45 old=24 new=21 err_landed=1 unsure_new=1 unsure_old=23
+[replace] case=data 3blk->3blk verb=Data { keep: true } path=Auto N=11 runs=60 old=53 new=7 err_landed=1 unsure_new=1 unsure_old=32
+[replace] case=data 3blk->3blk verb=Data { keep: true } path=Split N=11 runs=60 old=33 new=27 err_landed=1 unsure_new=1 unsure_old=32
+[replace] case=data 3blk->big verb=Data { keep: true } path=Auto N=1034 runs=5175 old=5168 new=7 err_landed=1 unsure_new=1 unsure_old=3101
+[replace] case=data 3blk->big verb=Data { keep: true } path=Split N=1034 runs=5175 old=3102 new=2073 err_landed=1 unsure_new=1 unsure_old=3101
+[replace] case=data big->3blk verb=Data { keep: true } path=Auto N=12 runs=65 old=58 new=7 err_landed=1 unsure_new=1 unsure_old=35
+[replace] case=data big->3blk verb=Data { keep: true } path=Split N=12 runs=65 old=36 new=29 err_landed=1 unsure_new=1 unsure_old=35
+[replace] case=data empty->1blk verb=Data { keep: true } path=Auto N=7 runs=40 old=33 new=7 err_landed=1 unsure_new=1 unsure_old=20
+[replace] case=data empty->1blk verb=Data { keep: true } path=Split N=7 runs=40 old=21 new=19 err_landed=1 unsure_new=1 unsure_old=20
+[replace] case=data empty->big nokeep verb=Data { keep: false } path=Auto N=1033 runs=5170 old=5163 new=7 err_landed=1 unsure_new=1 unsure_old=3098
+[replace] case=data empty->big nokeep verb=Data { keep: false } path=Split N=1033 runs=5170 old=3099 new=2071 err_landed=1 unsure_new=1 unsure_old=3098
+[replace] case=data empty->big verb=Data { keep: true } path=Auto N=1033 runs=5170 old=5163 new=7 err_landed=1 unsure_new=1 unsure_old=3098
+[replace] case=data empty->big verb=Data { keep: true } path=Split N=1033 runs=5170 old=3099 new=2071 err_landed=1 unsure_new=1 unsure_old=3098
+[replace] case=fresh 1blk->1blk verb=Fresh path=Auto N=27 runs=140 old=133 new=7 err_landed=1 unsure_new=1 unsure_old=80
+[replace] case=fresh 1blk->1blk verb=Fresh path=Split N=14 runs=75 old=42 new=33 err_landed=1 unsure_new=1 unsure_old=41
+[replace] case=fresh 1blk->3blk verb=Fresh path=Auto N=30 runs=155 old=148 new=7 err_landed=1 unsure_new=1 unsure_old=89
+[replace] case=fresh 1blk->3blk verb=Fresh path=Split N=17 runs=90 old=51 new=39 err_landed=1 unsure_new=1 unsure_old=50
+[replace] case=fresh 1blk->empty verb=Fresh path=Auto N=25 runs=130 old=123 new=7 err_landed=1 unsure_new=1 unsure_old=74
+[replace] case=fresh 1blk->empty verb=Fresh path=Split N=13 runs=70 old=39 new=31 err_landed=1 unsure_new=1 unsure_old=38
+[replace] case=fresh 3blk->1blk verb=Fresh path=Auto N=27 runs=140 old=133 new=7 err_landed=1 unsure_new=1 unsure_old=80
+[replace] case=fresh 3blk->1blk verb=Fresh path=Split N=14 runs=75 old=42 new=33 err_landed=1 unsure_new=1 unsure_old=41
+[replace] case=fresh 3blk->3blk verb=Fresh path=Auto N=30 runs=155 old=148 new=7 err_landed=1 unsure_new=1 unsure_old=89
+[replace] case=fresh 3blk->3blk verb=Fresh path=Split N=17 runs=90 old=51 new=39 err_landed=1 unsure_new=1 unsure_old=50
+[replace] case=fresh 3blk->big verb=Fresh path=Auto N=1053 runs=5270 old=5263 new=7 err_landed=1 unsure_new=1 unsure_old=3158
+[replace] case=fresh 3blk->big verb=Fresh path=Split N=1040 runs=5205 old=3120 new=2085 err_landed=1 unsure_new=1 unsure_old=3119
+[replace] case=fresh absent->1blk verb=Fresh path=Auto N=18 runs=95 old=88 new=7 err_landed=1 unsure_new=1 unsure_old=53
+[replace] case=fresh absent->1blk verb=Fresh path=Split N=13 runs=70 old=39 new=31 err_landed=1 unsure_new=1 unsure_old=38
+[replace] case=fresh absent->3blk verb=Fresh path=Auto N=21 runs=110 old=103 new=7 err_landed=1 unsure_new=1 unsure_old=62
+[replace] case=fresh absent->3blk verb=Fresh path=Split N=16 runs=85 old=48 new=37 err_landed=1 unsure_new=1 unsure_old=47
+[replace] case=fresh absent->big verb=Fresh path=Auto N=1044 runs=5225 old=5218 new=7 err_landed=1 unsure_new=1 unsure_old=3131
+[replace] case=fresh absent->big verb=Fresh path=Split N=1039 runs=5200 old=3117 new=2083 err_landed=1 unsure_new=1 unsure_old=3116
+[replace] case=fresh absent->empty verb=Fresh path=Auto N=16 runs=85 old=78 new=7 err_landed=1 unsure_new=1 unsure_old=47
+[replace] case=fresh absent->empty verb=Fresh path=Split N=12 runs=65 old=36 new=29 err_landed=1 unsure_new=1 unsure_old=35
+[replace] case=fresh big->3blk verb=Fresh path=Auto N=31 runs=160 old=153 new=7 err_landed=1 unsure_new=1 unsure_old=92
+[replace] case=fresh big->3blk verb=Fresh path=Split N=18 runs=95 old=54 new=41 err_landed=1 unsure_new=1 unsure_old=53
+[replace] case=fresh empty->1blk verb=Fresh path=Auto N=27 runs=140 old=133 new=7 err_landed=1 unsure_new=1 unsure_old=80
+[replace] case=fresh empty->1blk verb=Fresh path=Split N=14 runs=75 old=42 new=33 err_landed=1 unsure_new=1 unsure_old=41

@@ -1,0 +1,36 @@
+== M1
+test a_reader_planned_on_the_old_root_reads_old_until_the_generation_moves ... FAILED
+test each_replace_is_one_commit_and_writes_nothing_under_the_split_op ... FAILED
+test a_full_versioned_volume_spends_old_versions_then_replaces ... FAILED
+test a_full_volume_refuses_honestly_and_keeps_the_old_file ... FAILED
+test replace_data_small_split ... FAILED
+test replace_data_small_autocommit ... FAILED
+test replace_data_big_autocommit ... FAILED
+test replace_data_big_split ... FAILED
+assertion `left == right` failed: Data { keep: false } Auto: the old blocks changed under the first replace
+assertion `left == right` failed: Data { keep: true }: the split op wrote to the medium
+assertion `left == right` failed: Auto: the old version paid for the room, none kept
+assertion `left == right` failed: Auto: nothing committed
+data empty->1blk Split k=5/13 ErrAfter: generation 19 is neither the old 18 nor the new 20; doc.txt holds 0 bytes, empty
+data empty->1blk Auto k=5/13 ErrAfter: generation 19 is neither the old 18 nor the new 20; doc.txt holds 0 bytes, empty
+data empty->big nokeep Auto k=5/1039 ErrAfter: generation 19 is neither the old 18 nor the new 20; doc.txt holds 0 bytes, empty
+data empty->big nokeep Split k=5/1039 ErrAfter: generation 19 is neither the old 18 nor the new 20; doc.txt holds 0 bytes, empty
+== M2
+test replace_data_big_split ... FAILED
+data empty->big nokeep Split k=1030/2065 ErrAfter: generation 19 is neither the old 18 nor the new 20; doc.txt holds 4194304 bytes, a prefix of the new bytes
+== M3
+test a_reader_planned_on_the_old_root_reads_old_until_the_generation_moves ... FAILED
+test replace_fresh_small_autocommit ... FAILED
+test replace_fresh_big_autocommit ... FAILED
+assertion `left == right` failed: Fresh Auto: the old blocks changed under the first replace
+fresh empty->1blk Auto k=26/34 ErrAfter: generation 19 is neither the old 18 nor the new 20; doc.txt holds the name is absent
+assertion `left == right` failed: fresh 3blk->big clean: a block of the old file changed while the op ran
+== M4
+test replace_fresh_big_split ... FAILED
+test replace_fresh_small_autocommit ... FAILED
+test replace_fresh_small_split ... FAILED
+test replace_fresh_big_autocommit ... FAILED
+assertion `left == right` failed: fresh absent->big clean: the fresh inode's rows
+assertion `left == right` failed: fresh absent->empty clean: the fresh inode's rows
+assertion `left == right` failed: fresh absent->empty clean: the fresh inode's rows
+assertion `left == right` failed: fresh absent->big clean: the fresh inode's rows
