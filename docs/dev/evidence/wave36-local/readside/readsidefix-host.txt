@@ -1,0 +1,50 @@
+READSIDEFIX (SR10249) host suites, --no-fail-fast, each to its end (cargo test -j4 -p <pkg>), in the exec-readside worktree at f8aeb63b3 (code; the later 030a60458 changes only kernel fs/users.rs and video/login.rs, which no host suite builds), CARGO_TARGET_DIR=/home/pmes/src/github.com/pmes/exec/target-readside.
+
+== the crates this fix touched (or that build on them)
+wholefile_core passed 44 failed 0 running 44 testlines 44 WHOLE
+vein_ring3 passed 22 failed 0 running 22 testlines 22 WHOLE
+vein_core passed 57 failed 0 running 57 testlines 57 WHOLE
+trash_core passed 10 failed 0 running 10 testlines 10 WHOLE
+matrix passed 57 failed 0 running 57 testlines 57 WHOLE
+unafs passed 280 failed 0 running 281 testlines 281 WHOLE
+ldso_core passed 8 failed 0 running 8 testlines 8 WHOLE
+unafs-cli passed 4 failed 0 running 4 testlines 4 WHOLE
+
+== the seat-line packages
+layout_core passed 445 failed 0 running 445 testlines 445 WHOLE
+h264enc_core passed 144 failed 0 running 144 testlines 144 WHOLE
+hevc_core passed 182 failed 0 running 182 testlines 182 WHOLE
+doc_core passed 77 failed 0 running 77 testlines 77 WHOLE
+midden_core passed 42 failed 0 running 42 testlines 42 WHOLE
+palette_core passed 0 failed 0 running 0 testlines 0 WHOLE
+
+== the united line's Stria suites
+timeline_core rc=0 passed 1613 failed 0
+stria nle rc=0 passed 1394 failed 0
+stria-view rc=0 passed 391 failed 0
+nle cli rc=0 passed 60 failed 0
+stria nle_export rc=0 passed 41 failed 0
+stria media rc=0 passed 54 failed 0
+stria doc rc=0 passed 0 failed 0
+av1_core rc=0 passed 50 failed 0
+
+== FIRST PASS HAD STALE-PATH FAILURES, NOT CODE: css_core 3, text_host 54, stria lib 2, demux_core 2, stria audio 3 all panicked NotFound on fixture paths. The shared target dir held test binaries built from the removed throwaway worktree exec/readside-chk (cargo hashes path deps workspace-relative, so the units looked fresh; env!("CARGO_MANIFEST_DIR") was baked as .../readside-chk/..., e.g. LC_ALL=C grep -a -o in target-readside/debug/build/css_core/d12792dec5cffe65/out/oracle-d12792dec5cffe65 finds /home/pmes/src/github.com/pmes/exec/readside-chk/unaos/libs/web/css_core). cargo clean -p stria -p demux_core -p text_host -p css_core -p aether, then re-run:
+csscore rc=0 passed 17 failed 0 running 17 testlines 17 WHOLE
+texthost rc=101 passed 85 failed 1 running 86 testlines 86 WHOLE
+aether rc=101 passed 1390 failed 7 running 1398 testlines 1398 WHOLE
+strialib rc=0 passed 308 failed 0 running 308 testlines 308 WHOLE
+demux rc=0 passed 78 failed 0 running 78 testlines 78 WHOLE
+striaaudio rc=0 passed 7 failed 0 running 7 testlines 7 WHOLE
+RERUNDONE
+
+failing names now (aether 7, text_host 1) = the 8 known font-environment names (diff against READSIDE host-tests.txt's list empty):
+  db::tests::resolution_and_fallback_vs_fontconfig
+  engine_tests::tests::aethersee_text_is_measured_with_the_face_it_is_painted_with
+  engine_tests::tests::color_scheme_light_twins
+  engine_tests::tests::color_scheme_meta_author_root_wins
+  engine_tests::tests::color_scheme_normal_resets_under_dark
+  engine_tests::tests::cssom_minmax_used_shrink_parent_kept
+  engine_tests::tests::submit_caption_paints
+  text_widths_vs_chromium_frozen
+
+Stria: zero failing (timeline_core, nle, stria-view, lib, nle cli, nle_export, demux_core, media, audio, doc, av1_core).

@@ -1,0 +1,70 @@
+READSIDEFIX (SR10249) capture login-l3 — the x86 login lane on a fresh card, code f8aeb63b3 (BEFORE 030a60458)
+command: env: UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD f8aeb63b3116dd0a45085e3467674b095bb11a49; git status --short lines: 2
+load and other QEMU at start, then the end:
+  Wed Dec  2 17:36:43 UTC 2026
+   10:36:43 up 1 day, 16:01,  1 user,  load average: 6.71, 7.09, 7.44
+  qemu at start:
+  3774593 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,i
+  Wed Dec  2 17:43:50 UTC 2026
+   10:43:50 up 1 day, 16:08,  1 user,  load average: 7.05, 10.23, 9.13
+arroyo: rc=1
+sidecar:
+  mode=full
+  completion_at=-
+  grace=20
+  wall=301.0
+  cap=300
+  spec=/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/specs/x86-test.spec
+  sha=f8aeb63b-d2597c0
+  label=test
+  completion=complete
+  complete_line=2718
+  artifact=/home/pmes/src/github.com/pmes/exec/readside/unaos/target/x86_64_esp
+  log_bytes=406221
+  log_sha256=dae821a3f64288ab1bf80a300349fad30d28f8d073e8530f10975e041fd01fcf
+lines in capture: 4149
+awk lines (index() on each of: [users] load [users] seat [users] store :: FIRSTBOOT: :: FIRSTUSER: stage-resolve accounts UNREADABLE state=unreadable root-wait [vfs] root-pass :: BUSYREAD: PANIC stack overflow), in order:
+[users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)
+[users] load volume=el0-fat(rw) via=sdhc src=none users=0 (fresh store) next_uid=15342086
+[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+:: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+:: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+[vfs] root-pass HOLD probe=witness-fixture at=6214ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+[vfs] root-pass HOLD probe=tests-root at=6543ms :: BOOTSLOW: this probe does not serve the root and waits for the root pass's verdict ::
+[users] stage-resolve sub=stage-witness why=no-store at_ms=46673
+:: FIRSTBOOT: stage=desktop root=locked users=1 desktop_ignited=true why=no-store -> coherent ::
+[users] stage-resolve sub=published why=no-store at_ms=46676
+[users] stage-resolve sub=desktop-build why=no-store at_ms=46677
+[boot] step=stage-resolve waited_ms=43690 for=console console=absent bound_ms=8000
+[boot] step=stage-resolve begin at_ms=46683 budget_ms=927
+[users] stage-resolve sub=store-read why=store-loaded stage=desktop users=1 at_ms=46686
+[users] stage-resolve sub=login-screen at_ms=46689
+:: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=users+power migrated=0 at=login-window -> FAIL ::
+[users] stage-resolve sub=done why=store-loaded at_ms=46708
+[boot] step=stage-resolve end ms=26 budget_ms=927 over=0 blocks_read=0 blocks_written=0 cmds=0 login-screen
+[vfs] root-pass NONE reason=kernel-not-found-on-any-volume waited=64140ms threshold=30000ms pass=2 held=witness-fixture,tests-root disks=global=absent usb=absent sdhc=present tegra-sd=unbuilt :: BOOTSLOW: settled without a root; the held probes are released and a disk that arrives later still roots the OS through the ordinary survey ::
+:: BUSYREAD: -> SKIP reason=no-root ::
+[vfs] root-pass fixture n=1 held_ms=1200 at=70362ms verdict=none :: BOOTSLOW: a synthetic probe that does not serve the root; bound is the ordering; a pending verdict is a probe that ran ahead of the root ::
+
+spec replay: python3 unaos/scripts/mbench.py --replay <capture> --spec unaos/scripts/specs/x86-test.spec
+  ❌ FORBID hit @ line 745: :: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+  ❌ FORBID hit @ line 745: :: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+  ❌ FORBID hit @ line 789: :: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+  ✅ REQUIRE    :: SDHCPOST: posture (sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=rw reason=none|sdw-ro=1 wp-pin=unread write-path=unread -> sdhc=ro reason=opt-out)
+  ✅ REQUIRE    :: SDHCBLK: FAT mounted READ-(WRITE|ONLY) on the internal SD card
+  ✅ REQUIRE    :: SDHC4C: tally fat-mutations-on-sdhc=[0-9]+ permits=[0-9]+ refusals=[0-9]+ (sectors=[0-9]+ armed=1 posture=rw|cmd24=[0-9]+ armed=1 ::)
+  ❌ FORBID*    -> FAIL
+       56 hit(s), first @ line 745: :: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+  ❌ FORBID*    FAIL ::
+       39 hit(s), first @ line 745: :: FIRSTUSER: flow=mac first_user=none role=NONE root=locked prompts=0 login_window=none migrated=0 at=tests -> FAIL ::
+  ❌ FORBID*    PANIC
+       1 hit(s), first @ line 789: :: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+  ✅ FORBID*    -> FLICKER
+  ✅ FORBID     :: SDHCPOST: posture sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=ro
+  ◦ FORBID     :: ACCTBUSY: .* -> FAIL
+  ❌ MBENCH FAIL — 3/3 required witnesses, 96 forbidden hit(s), 4149 lines scanned, 1 unreachable FORBID(s) [full wall 301.0s]
+  (* = default FORBID, always on)
+rc=1
+
+Reading: THE DEFECT THIS RUN FOUND (fixed in 030a60458): the store was read at 2.9 s (users=0, fresh), stage-resolve began only at 46.7 s (waited 43.7 s for the console, load average ~10), and desktop_allowed's 30 s no-store wall published 'FIRSTBOOT: stage=desktop ... why=no-store' first — a machine with no accounts would have skipped its first-user form. The other forbidden hits are this lane's inherited fixtures (the same families on READSIDE's n2: FIRSTUSER at=tests, PANICSCREEN, BEZEL, BRIGHT*, CONSOLEPICK, DOCKGONE, HELPVERB, I8042, PREFS-FIXTURE). BUSYREAD SKIP reason=no-root: the root pass settled none at 64 s before the USB stick enumerated (F5a). The seat on this unafs-unbuilt image is settled by cfg (no native store can exist).

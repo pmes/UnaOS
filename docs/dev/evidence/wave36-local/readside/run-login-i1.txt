@@ -1,0 +1,59 @@
+READSIDEFIX (SR10249) capture login-i1 — the x86 login lane with UNAOS_ACCTBUSY=fat:35000 (the FAT accounts copy injected busy for 35 s), code 030a60458
+command: env: UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_ACCTBUSY=fat:35000 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD 030a6045887294c5f90accc7897e41fc4a6e47b6; git status --short lines: 0
+load and other QEMU at start, then the end:
+  Wed Dec  2 18:04:54 UTC 2026
+   11:04:54 up 1 day, 16:29,  1 user,  load average: 5.10, 6.89, 8.88
+  qemu at start:
+  Wed Dec  2 18:11:44 UTC 2026
+   11:11:44 up 1 day, 16:36,  1 user,  load average: 5.32, 5.74, 7.66
+arroyo: rc=1
+sidecar:
+  mode=full
+  completion_at=-
+  grace=20
+  wall=300.9
+  cap=300
+  spec=/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/specs/x86-test.spec
+  sha=030a6045
+  label=test
+  completion=complete
+  complete_line=3154
+  artifact=/home/pmes/src/github.com/pmes/exec/readside/unaos/target/x86_64_esp
+  log_bytes=400408
+  log_sha256=2a6409e803670df97eeea22c03c1a410fb7ec29e7735cf4e7444817379aed8fd
+lines in capture: 4178
+awk lines (index() on each of: [acctbusy] :: ACCTBUSY: accounts UNREADABLE state=unreadable accounts readable accounts screen closed [users] load [users] seat :: FIRSTBOOT: PANIC stack overflow), in order:
+[acctbusy] armed read=fat ms=35000 (witness injection: the accounts read answers busy)
+:: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+[users] accounts UNREADABLE store=fat at=read reason=storage busy (no desktop, no first-user form, no account change; asked again every 1000 ms)
+:: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+[login] accounts screen open state=unreadable cause="The disk is busy." (no form, no desktop; it closes by itself when the store reads)
+[users] load volume=el0-fat(rw) via=sdhc src=none users=0 (fresh store) next_uid=13742601
+[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+[login] accounts screen closed (the store reads again)
+[users] accounts readable after 10104 ms (no reboot); the stage is read from the store now
+:: ACCTBUSY: read=fat injected_ms=35000 unreadable_ms=10104 passes=6 stage_while=unreadable desktop_while=0 first_user_while=0 past_wall=1 recovered=1 -> PASS ::
+:: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+
+spec replay: python3 unaos/scripts/mbench.py --replay <capture> --spec unaos/scripts/specs/x86-test.spec
+  ❌ FORBID hit @ line 782: :: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+  ❌ FORBID hit @ line 910: :: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+  ❌ FORBID hit @ line 910: :: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+  ✅ REQUIRE    :: SDHCPOST: posture (sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=rw reason=none|sdw-ro=1 wp-pin=unread write-path=unread -> sdhc=ro reason=opt-out)
+  ✅ REQUIRE    :: SDHCBLK: FAT mounted READ-(WRITE|ONLY) on the internal SD card
+  ✅ REQUIRE    :: SDHC4C: tally fat-mutations-on-sdhc=[0-9]+ permits=[0-9]+ refusals=[0-9]+ (sectors=[0-9]+ armed=1 posture=rw|cmd24=[0-9]+ armed=1 ::)
+  ❌ FORBID*    -> FAIL
+       48 hit(s), first @ line 910: :: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+  ❌ FORBID*    FAIL ::
+       34 hit(s), first @ line 910: :: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+  ❌ FORBID*    PANIC
+       1 hit(s), first @ line 782: :: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+  ✅ FORBID*    -> FLICKER
+  ✅ FORBID     :: SDHCPOST: posture sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=ro
+  ✅ FORBID     :: ACCTBUSY: .* -> FAIL
+  ❌ MBENCH FAIL — 3/3 required witnesses, 83 forbidden hit(s), 4178 lines scanned [full wall 300.9s]
+  (* = default FORBID, always on)
+rc=1
+
+Reading: the store injected busy is the Unreadable screen WITH its cause on the wire (cause="The disk is busy."), no desktop and no first-user form while unreadable (ACCTBUSY desktop_while=0 first_user_while=0), readable again after 10104 ms with no reboot, and then — a fresh card, no accounts — the stage is installer (stage=installer users=0: the first-user form). The forbidden hits are the lane's inherited fixtures.

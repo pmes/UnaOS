@@ -1,0 +1,45 @@
+READSIDEFIX (LEDGER SR10249) — the boot-shape tables: what a person sees, and how each row is shown.
+"host" = a host test of the pure decision (wholefile_core::presence; unafs::presence); "QEMU x86" = a capture in this
+directory; "compile" = compile-checked only. NOTHING on aarch64 has run.
+
+F1 — the aarch64 native ACL store (owner rows of FAT files), state and what is refused
+| boot shape | answer | state | refused | person sees | shown by |
+|---|---|---|---|---|---|
+| FAT root + a native store that reads | Read | Rows | nothing beyond each owner's own rows | normal | host; compile |
+| no native volume, or no FAT volume (QEMU aarch64 usb.img with no FAT; a Pi card with only FAT) | NoVolume | NoStore | nothing | normal, no hold line | host; compile |
+| no block device at the launcher (a USB disk that registers late) | NoDevice | owed; rebuilt at the first ACL syscall after the device appears | nothing | normal | host; compile |
+| first ask busy (the xHCI loan), the disk has no native volume | Busy, then NoVolume | Held (Waiting), then NoStore | briefly: FAT files with no row | normal after the next ask | host (m2 red); compile |
+| read-only native volume (unknown ROCOMPAT) | Read (the crate mounts read-only) | Rows | nothing | normal | host; compile |
+| incompatible native volume (unknown INCOMPAT / version) | Foreign | Foreign, said | nothing; FAILS OPEN BY ORDER (QUEUE ACL-FOREIGN) | normal; owned files public that boot | host; compile |
+| keyed native volume, no key yet | Keyed | Held, re-asked | FAT files with no row in RAM (-EIO) | those files refuse until unlock; new names, known owners, other volumes work | host; compile |
+| a real I/O error on a located store | Failed | Held, re-asked every 1 s, ends by itself | same | same | host; compile |
+| a held store that later reads "no volume" | Failed (seen) | stays Held | same | same | host |
+| every path on another volume (native /home, /volumes/X) | — | any | never | normal | host (hold_refuses); compile |
+
+F2 — the accounts seat (both arches)
+| boot shape | no accounts yet | accounts exist | Unreadable screen only when | shown by |
+|---|---|---|---|---|
+| FAT root, no native volume | first-user form | login screen | — | QEMU x86: run-login-i1 (stage=installer after recovery, unafs-unbuilt image), run-twoboot boot 1 (the image line, unafs+ahciroot: `[login] installer: first-user form open`, typed, desktop built) and boot 2 (login screen); host |
+| FAT root, partition sector rejected by the UnaFS parser (superfloppy, installer stick) | first-user form / installer stage | login screen | — | host (unafs::presence + settle) |
+| FAT root + native volume on the same disk | first-user form (fresh /system/USERS.DAT) | login screen | it cannot be read | host |
+| native root | first-user form | login screen | /system/USERS.DAT cannot be read | host |
+| nvme build, no NVMe controller | first-user form | login screen | — | host; compile (nvme leg) |
+| nvme build, blank namespace | first-user form | login screen | — | host; compile |
+| nvme build, controller found and not brought up | Unreadable: "A disk did not start." | same | (a disk exists and did not start) | host; compile |
+| ahciroot build, ATAPI drive (never declined) | first-user form | login screen | — | host; compile |
+| ahciroot build, a declined SATA port | Unreadable: "A disk did not start." | same | (doubt) | host; compile |
+| ahciroot build, an SSD whose probe could not be read | Unreadable: "A disk did not start." | same | (doubt) | host; compile |
+| AHCIBOOT / NVMe FAT root with a UnaFS partition, no root grant | first-user form on the FAT store (said) | the FAT store's accounts | a grant reader in doubt | host; compile |
+| boot disk's volume bound nothing: busy | waits (Waiting), then binds | same | busy past 2 s: "The disk is busy." | host; compile |
+| boot disk's volume bound nothing: foreign | first-user form on the FAT store (said) | the FAT copy's | — | host; compile |
+| boot disk's volume bound nothing: corrupt / I/O | Unreadable: "The system disk could not be read." | same | (doubt) | host; compile |
+| another disk's volume rides the mount (Pi USB boot + UnaFS card) | Unreadable: "Two disks hold a system volume. Remove the one you did not start from." | same | (doubt) | host; compile |
+| Global holds a volume this build refuses and stopped the bind (Pi USB boot + old/keyed card) | Unreadable: "Another disk holds a system volume this build cannot open. Remove it." | same | (doubt) | host; compile |
+| root disk appears late, x86 unafs build | waits (no screen) until the root pass verdict, then the form | login screen | — | host; compile. RESIDUAL: after the 30 s settle the seat is latched (QUEUE) |
+| root disk appears late, x86 build without unafs | first-user form | login screen if the accounts are on the pinned store | — | QEMU x86 login lane; RESIDUAL STOREMOVE-EARLY-PIN (QUEUE) |
+| store there, unreadable (busy past 2 s, I/O, bad image, damaged name) | Unreadable with the cause | same, never the form | — | QEMU x86 run-login-i1 (UNAOS_ACCTBUSY: `cause="The disk is busy."`, no desktop, no form, readable after 10104 ms, no reboot); host |
+
+Also found and fixed by this arc's own run (030a60458): a store READ at 2.9 s whose stage-resolve began at 46.7 s under
+load took the 30 s no-store wall (`stage=desktop why=no-store`) and would have skipped the first-user form
+(run-login-l3); a read store now always waits for its own stage. Not reproduced on a loaded rerun (run-login-l4 resolved
+before the wall): shown by the before-capture and the code, not by an after-capture under the same load.
