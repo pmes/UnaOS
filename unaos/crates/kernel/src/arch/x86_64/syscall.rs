@@ -440,7 +440,7 @@ unsafe extern "C" {
 // The SYSCALL/SYSRET contract this relies on: the C dispatcher preserves the callee-saved GPRs
 // (rbx/rbp/r12-r15) across a syscall (and `switch_context` preserves them across the sys_wait BLOCK),
 // so the parent safely accumulates its two handles + two statuses in r12-r15 across four syscalls;
-// the sysret tail scrubs only rdi/rsi/rdx/r8-r10, never r12-r15 or rax (the return value).
+// only rax (the return value), rcx and r11 change across a syscall: the entry stub restores everything else (B367).
 //
 // PARENT (`u4x-parent`): the capability — a spawner reaps MULTIPLE children BY HANDLE. Two `SYS_SPAWN`s
 // (two handle indices in r12/r13), two `SYS_WAIT`s (two statuses in r14/r15), then `sys_exit(status)`
@@ -828,10 +828,10 @@ unsafe extern "C" {
 // the fixtures merely poll it.
 //
 // SEQUENCING (the x86 divergence from pi4's SYS_YIELD-cooperative co-location): x86 ring 3 is
-// IF-masked/cooperative and has no yield syscall, so a polling fixture HOGS its core. Each fixture
-// therefore runs on its OWN dedicated AP (the launcher on a third), and the polls are plain bounded
-// spins: GO polls are pure user-memory loads (+`pause`); RECV polls re-issue the syscall until it stops
-// returning -EAGAIN. Budgets are generous but finite — an exhausted budget falls through to the witness
+// IF-masked/cooperative, so a fixture that polls WITHOUT entering the kernel hogs its core (SYS_YIELD and
+// SYS_SLEEP_MS exist since WINX-1; the old "no yield syscall" premise was false). Each fixture runs on its
+// OWN core from one pool snapshot (the launcher on a third), and every GO / RECV wait SLEEPS — SYS_SLEEP_MS(1)
+// per poll (STOR1MV, SR10247), never a `pause` spin. Budgets are generous but finite — an exhausted budget falls through to the witness
 // exit, so the verdict FAILs honestly instead of wedging the core forever.
 //
 // PARENT (`u7x-parent`, pre-endowed: U7X_DEST_IDX = a Child handle naming the child fixture;
@@ -2188,8 +2188,8 @@ core::arch::global_asm!(
     // which is what a userspace SysV caller would use for a fourth argument anyway, and is the
     // conventional choice precisely because `SYSCALL` itself destroys `rcx`. Move it to `r8` (the 5th
     // C argument register) BEFORE the shuffle below, so nothing in the shuffle can clobber it. `r8`
-    // was previously untouched here and is scrubbed on the way out with the other caller-saved
-    // registers, so the return half is unchanged.
+    // was previously untouched here; the user's own r8 is popped back on the way out with the other
+    // argument registers (B367), so the return half is unchanged.
     // LINUXABI/LINUXABI2: park r8 (the Linux 5th arg) and push the six callee-saved GPRs so fork can
     // copy them (`FORK_REGS`). Unconditional: `global_asm!` takes string literals only, so the knob
     // cannot gate these lines (the percpu.rs macros exist for the record; cfg cannot reach in here).
@@ -16366,9 +16366,9 @@ pub fn u6bx_probe_once() {
 // U7x: cross-process transfer — the two-fixture demo (parent delegates, child receives + uses,
 // sender revokes) and the gated launcher/verdict. The aarch64 u7_launcher twin, with one structural
 // x86 divergence: pi4 co-locates both fixtures on one core and sequences them with SYS_YIELD; x86
-// ring 3 is IF-masked/cooperative with no yield syscall, so a polling fixture HOGS its core — each
-// fixture therefore gets its OWN dedicated AP (the launcher on a third), and the polls are bounded
-// spins (see the blob header). Needs 3 online APs; fewer skips cleanly.
+// ring 3 is IF-masked/cooperative (SYS_YIELD and SYS_SLEEP_MS do exist, since WINX-1), so each fixture gets
+// its OWN core from one pool snapshot (the launcher on a third) and every wait SLEEPS rather than spins
+// (see the blob header; STOR1MV, SR10247). Needs 2 pool cores apart from the launcher's; fewer skips cleanly.
 // =============================================================================================
 
 /// One U7x fixture's run parameters (the `U6bxDemo` shape, twice): the ring-3 entry VA, initial user rsp,
@@ -17985,9 +17985,9 @@ fn winx3_launcher(_demo_cpu: usize) {
 // The same stack carve `user-vug` uses, so this fixture and the shipped program agree about the one
 // piece of the ABI a program chooses for itself.
 //
-// Callee-saved registers survive syscalls (the C dispatcher preserves them; the sysret tail scrubs only
-// rdi/rsi/rdx/r8/r9/r10), so the witness accumulator and the handles live in r12-r15/rbx/rbp. The poll
-// budget in particular MUST be callee-saved — r8 would be scrubbed to 0 by the first syscall's return.
+// Callee-saved registers survive syscalls (the entry stub saves and restores them, and since B367 the user's
+// argument registers too; only rax, rcx and r11 change), so the witness accumulator and the handles live in
+// r12-r15/rbx/rbp. The poll budget must not sit in rax/rcx/r11, which every syscall overwrites.
 //
 // Witness bits (accumulated in r12, conveyed as the exit status):
 //   bit0 SYS_WIN_CREATE ok · bit1 thread A spawned · bit2 thread B spawned · bit3 the futex barrier
@@ -18109,7 +18109,7 @@ unaos_user_winx7:
     or r12, 16
 40:
     // (4) SYS_INPUT_POLL until the launcher's injected event arrives, or the budget is spent. The
-    //     budget lives in rbp because it must SURVIVE the syscall — the sysret tail scrubs r8-r10.
+    //     budget lives in rbp because it must SURVIVE the syscall (rax, rcx and r11 do not).
     mov rbp, 2000000
 50: mov rax, 27
     syscall
@@ -18747,7 +18747,7 @@ const DMG_EXPECT: u64 = {
 // `SYS_EXIT` arm (x86 has no `SYS_REPORT`).
 //
 // REGISTER DISCIPLINE, and it is load-bearing: `syscall` destroys RCX and R11 in HARDWARE, and this
-// kernel's sysret tail additionally scrubs rdi/rsi/rdx/r8-r10. Only rbx, rbp, r12-r15 (and rsp) survive
+// kernel's entry stub restores everything else (B367); this blob still keeps its live values in rbx, rbp, r12-r15 (and rsp), which survive
 // a syscall here — the same set WINX-1 and the U7x pair rely on. So every value that must live across a
 // probe is in r12-r15, and rcx/rdx/rdi/rsi are recomputed inside each iteration.
 //
@@ -19635,7 +19635,7 @@ fn winx_slot_has_window(s: usize) -> bool {
 //   FROM 10.0.2.3:53. ALL = 0x1F. It LOOPS sendto+recvfrom (up to 16 rounds) so a reply stolen by the
 //   BSP's hand-rolled `service_net` poll (the fixture runs on an AP) is retried — each recvfrom's own
 //   IF-masked bounded pump is where a fresh reply is captured. The callee-saved r12-r15 survive syscalls
-//   (the C dispatcher preserves them; the sysret tail scrubs only rdi/rsi/rdx/r8-r10).
+//   (the C dispatcher preserves them; only rax/rcx/r11 change across a syscall — the entry stub restores the rest, B367).
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 core::arch::global_asm!(
     r#"
@@ -19839,7 +19839,7 @@ fn sock2_launcher(demo_cpu: usize) {
 //   bit0 socket ok · bit1 connect ESTABLISHED · bit2 send ok · bit3 recv returned stream bytes ·
 //   bit4 the reply is a real (>= 12-byte) DNS-over-TCP frame. ALL = 0x1F. connect POLLS on -EINPROGRESS
 //   and recv POLLS on -EAGAIN (both bounded) — the non-blocking ring-3 model. Callee-saved r12-r15
-//   survive syscalls (the C dispatcher preserves them; the sysret tail scrubs only rdi/rsi/rdx/r8-r10).
+//   survive syscalls (the C dispatcher preserves them; only rax/rcx/r11 change across a syscall, B367).
 #[cfg(all(feature = "smolnet", target_arch = "x86_64"))]
 core::arch::global_asm!(
     r#"
@@ -20042,8 +20042,8 @@ fn sock3_launcher(demo_cpu: usize) {
 // register + inline-data only, apart from the GRANTEE's stores to its OWN RW pages (the recvfrom buffer at
 // window +0x1000 and the USED word at +0x3008). The GO words at +0x3000 in each slot are written ONLY by
 // the launcher (through the slot backing); the fixtures poll them. SEQUENCING mirrors U7x (x86 ring 3 is
-// IF-masked/cooperative, no yield syscall): each fixture runs on its OWN dedicated AP, the launcher on a
-// third, and the polls are bounded spins (an exhausted budget falls through to the witness exit — the
+// IF-masked/cooperative; SYS_YIELD and SYS_SLEEP_MS exist since WINX-1): each fixture runs on its OWN core, the
+// launcher on a third, and every wait SLEEPS, bounded (STOR1MV; an exhausted budget falls through to the witness exit — the
 // verdict FAILs honestly rather than wedging the core).
 //
 // GRANTOR (`sock4-grantor`, pre-endowed at idx 2 with a Child handle naming the grantee): (0) mint a UDP
@@ -25777,7 +25777,7 @@ unaos_user_busxm_other:
     // across the real ring-3 syscall boundary: magic/version, kind == REPLY, verb and corr ECHOED, the
     // RESERVED KERNEL principal (kind 4, len 0, value zero — the 32 bytes the frozen goldens pin), and
     // frame length == BUS_HDR_LEN + body_len exactly. rbx/rbp/r12/r13/r14 are the caller's and are
-    // saved: only those survive a syscall on this arch (the entry stub scrubs rdi/rsi/rdx/r8/r9/r10).
+    // saved: they survive a syscall on this arch (only rax, rcx and r11 change; the entry stub restores the rest, B367).
     .balign 16
 .Lbxm_bus_call:
     push rbx
