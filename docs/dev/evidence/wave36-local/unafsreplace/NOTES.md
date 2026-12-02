@@ -258,3 +258,20 @@ the file restored, `cmp` against the saved original equal)
 - The earlier passes' 22 (A1-A8, P6-P8, R1 ported, R3-R5, MA, MA2, MB-MF): all red.
 - This arc's C1-C7: all red (C1 by the gate's FORBIDDEN list; C2 and C3 by x6 and r2/r2b; C4 by r9; C5 by x1; C6 by x1b; C7 by the split enumerations).
 - The D6 planted shapes (an impl with extra bounds, a where clause, `pub unsafe fn`, `pub const fn`, an impl in src/query.rs, an impl through the `FileSystem` alias, a `pub` field): each red by `every_public_fn_is_classified`; the control (`pub(crate) fn`) green.
+
+## Host tests (`contract3-host-tests.txt`)
+- `cargo test -p unafs --no-fail-fast` (debug, to its end): before (ab81964f8) 336 passed / 0 failed / 1 ignored (44 result lines, rc=0); after (211ecbe09) 353 / 0 / 2 ignored (45 result lines, rc=0); every test that passed before passes after; 17 new; the new ignored one is the digest bench.
+- `cargo test -p unafs-cli --no-fail-fast`: 4 / 0 before and after (rc=0).
+
+## `./arroyo check` (`contract3-arroyo-check.txt`)
+- `cd unaos && CARGO_BUILD_JOBS=4 ./arroyo check`, whole, to its end, at 211ecbe09 with a clean tree: rc=1.
+- 98 of 98 kernel cfg legs green; GATE-BRACES balanced (516 files); userspace x86_64 (15 crates) and aarch64 (11) OK; host suites, kernel workspace (net, rast) green; gates 23 of 25 green.
+- Every red is one the brief names as inherited: GATE-HOSTTESTS (one root-workspace test, gneiss_pal `api::claudecode::tests::the_second_turn_resumes_the_same_cli_session`, "Text file busy (os error 26)"), GATE-FAMILY (+current +release +sample), GATE-ROOTS (crates/user-linux-rust), gates `status` and `deps`.
+
+## The LEDGER row's gate
+- `unaos/scripts/ledger-check.sh` reads SR10250: with its status set to a bogus word for one run it printed `docs/dev/LEDGER.md:2115: SR10250 status `bogusword — probe — built and host-teste` does not begin with one of open · fixed-unflown · flown · landed · dropped`; restored (the file copied back and compared), no finding names SR10243, SR10245, SR10246 or SR10250 (the one line naming this branch is GATE-BRANCH's census of its tip, inherited: an executor branch closes only by a fold line).
+
+## What stays an assumption for the kernel step
+- The device contract: today the Pi, the rMBP card, the Orin and USB break it on the paths FOR-S3 section 1 names (the Orin also W); their fixes need metal.
+- S (a sector lands whole or not) for crash consistency.
+- The fence, the discard on the standing, the answer mapping on every mutating path, and the NoSuchPath fold are S3's (FOR-S3 sections 3 to 6).
