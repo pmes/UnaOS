@@ -1,0 +1,22 @@
+# builder package-only, host script dirs unreachable: env -u UNAOS_FONT_DIRS UNAOS_SCRIPT_FONT_HOST_DIRS=<empty scratch dir> UNAOS_PACKAGE_ONLY=1 cargo run --release (in unaos/builder at 2499b1874)
+   FONTS: ui inter <- fonts/inter/InterVariable.ttf 879708 B sha256=4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf pin=MATCH licence=fonts/inter/LICENSE
+   FONTS: ui jetbrains-mono <- fonts/jetbrains-mono/JetBrainsMono-Variable.ttf 303144 B sha256=662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016 pin=MATCH licence=fonts/jetbrains-mono/LICENSE
+   FONTS: ui noto-sans <- fonts/noto-sans/NotoSans-Variable.ttf 712460 B sha256=fb53504de62e767a54695416123d68d67f71c9b69722175184ad56e7dd13547b pin=MATCH licence=fonts/noto-sans/LICENSE
+   FONTS: script faces (optional, R85 item 12) staged=0/5 searched=[/home/pmes/src/github.com/pmes/exec/scratch/aetherfaces/empty-hostdirs] (UNAOS_SCRIPT_FONT_HOST_DIRS): none; absent: noto-arabic(not-found), noto-hebrew(not-found), noto-devanagari(not-found), noto-thai(not-found), noto-cjk(not-found)
+   FONTS: staged 3 face(s) into /home/pmes/src/github.com/pmes/exec/aetherfaces/unaos/target/x86_64_esp/system/fonts: InterVariable.ttf, JetBrainsMono-Variable.ttf, NotoSans-Variable.ttf
+   FONTS: ui inter <- fonts/inter/InterVariable.ttf 879708 B sha256=4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf pin=MATCH licence=fonts/inter/LICENSE
+   FONTS: ui jetbrains-mono <- fonts/jetbrains-mono/JetBrainsMono-Variable.ttf 303144 B sha256=662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016 pin=MATCH licence=fonts/jetbrains-mono/LICENSE
+   FONTS: ui noto-sans <- fonts/noto-sans/NotoSans-Variable.ttf 712460 B sha256=fb53504de62e767a54695416123d68d67f71c9b69722175184ad56e7dd13547b pin=MATCH licence=fonts/noto-sans/LICENSE
+   FONTS: script faces (optional, R85 item 12) staged=0/5 searched=[/home/pmes/src/github.com/pmes/exec/scratch/aetherfaces/empty-hostdirs] (UNAOS_SCRIPT_FONT_HOST_DIRS): none; absent: noto-arabic(not-found), noto-hebrew(not-found), noto-devanagari(not-found), noto-thai(not-found), noto-cjk(not-found)
+   FONTS: staged 3 face(s) into /home/pmes/src/github.com/pmes/exec/aetherfaces/unaos/target/x86_64_data/system/fonts: InterVariable.ttf, JetBrainsMono-Variable.ttf, NotoSans-Variable.ttf
+rc=0
+
+# UI rows (file bytes sha256) — default build (tip3) vs host-unreachable build:
+68edc7c982a3dacc966882f0f4894bdfd1d4d12df287cc60b0bd52248b137e89  -
+  InterVariable.ttf 879708 4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf
+  JetBrainsMono-Variable.ttf 303144 662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016
+  NotoSans-Variable.ttf 712460 fb53504de62e767a54695416123d68d67f71c9b69722175184ad56e7dd13547b
+68edc7c982a3dacc966882f0f4894bdfd1d4d12df287cc60b0bd52248b137e89  -
+  InterVariable.ttf 879708 4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf
+  JetBrainsMono-Variable.ttf 303144 662a196d58f1183bf2d77428b6d5283fe3f45161ab021bea4036bc98e5cac016
+  NotoSans-Variable.ttf 712460 fb53504de62e767a54695416123d68d67f71c9b69722175184ad56e7dd13547b

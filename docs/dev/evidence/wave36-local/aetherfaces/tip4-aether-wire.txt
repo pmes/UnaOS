@@ -1,0 +1,81 @@
+# tip4 capture (2499b1874, the same tree as tip3): UNAOS_WC=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xbad00c pg=2990
+:: AETHER: start src=path bytes=3296 font=inter font_kib=2376 faces=7 face_names=inter+jetbrains-mono+noto-sans+noto-arabic+noto-hebrew+noto-devanagari+noto-thai ::
+:: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+:: AETHER: justify -> PASS lines=2 right=190.39 box=190.00 gaps=5 gap=2.86 spread=0.73 last_gaps=0 last_max=0.00 each=2.74,2.71,3.45,2.71,3.07 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=189 box_r=190 ul_holes=0 ul=0..189 find_holes=0 find=25..88 plain=0..47 plain_ink=47 ::
+:: AETHER: families -> PASS str=Hamburgefonstiv px=16 serif=serif:sans:inter:128.96 sans-serif=sans:sans:inter:128.96 monospace=mono:mono:jetbrains-mono:144.00 serif_face=owed ::
+:: AETHER: families-named -> PASS times=serif:sans:inter:128.96 arial=sans:sans:inter:128.96 courier=mono:mono:jetbrains-mono:144.00 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13194 lines=56 blocks=21 elements=43 rules=15 doc_h=942 ms=712 start_ms=1015 heap_kib=4565 ::
+:: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+:: AETHER: focus -> PASS href=keys.html at=46,112,131 ::
+:: AETHER: hover -> PASS href=keys.html ::
+:: AETHER: select -> PASS chars=12 ::
+:: AETHER: clip -> FAIL reason=refused set=-13 chars=12 ::
+:: AETHER: nav -> PASS how=click path=/system/doc/keys.html lines=83 hist=2/2 ::
+:: AETHER: nav -> PASS how=newtab path=/aether:newtab lines=13 hist=1/1 ::
+:: AETHER: tab -> PASS how=new tabs=2 active=2 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/welcome.html ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/welcome.html lines=56 hist=2/2 ::
+:: AETHER: find -> PASS hits=3 cur=2 ::
+:: AETHER: nav -> PASS how=back path=/aether:newtab lines=13 hist=1/2 ::
+:: AETHER: zoom -> PASS pct=110 w=261 h=210 ::
+:: AETHER: tab -> PASS how=close tabs=1 active=1 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/panel.html ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/panel.html lines=4 hist=3/3 ::
+:: AETHER: focus -> PASS href=keys.html at=1,254,78 ::
+:: AETHER: hover -> PASS href=keys.html ::
+:: AETHER: wheel -> PASS panel=60 page=0 ink=190 ptop=150 leak=0 ::
+:: AETHER: wheel -> PASS panel=-1 page=60 ink=130 ptop=-1 leak=0 ::
+:: AETHERPANEL: w1=Some("PASS panel=60 page=0 ink=190 ptop=150 leak=0") w2=Some("PASS panel=-1 page=60 ink=130 ptop=-1 leak=0") -> FAIL ::
+:: AETHER: omnibox -> PASS how=enter kind=url text=https://example.org ::
+:: AETHER: net url=https://example.org/ status=0 bytes=0 ms=3 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-38 ::
+:: AETHER: nav -> FAIL reason=no-page code=-38 how=omnibox path=https://example.org/ lines=6 hist=4/4 ::
+:: AETHERNET: drive=SKIP(no-server) reason=no-kernel-served-page (x86: no in-kernel HTTP responder, no ring-3 loopback) proof=aether-url-on-a-networked-boot ::
+:: AETHERNET: omnibox=SKIP(no-server) text=https://example.org routed=url proof=aether-omnibox-on-a-networked-boot ::
+:: AETHERPDF: tail=None -> FAIL ::
+:: AETHERAPP: image=/apps/AETHER.ELF window=elf painted=13194 lines=56 hover=1 nav=1 select=12 tab=1 url=1 back=1 find=3 -> PASS ::
+:: AETHER: start src=path bytes=3296 font=inter font_kib=2376 faces=7 face_names=inter+jetbrains-mono+noto-sans+noto-arabic+noto-hebrew+noto-devanagari+noto-thai ::
+:: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+:: AETHER: justify -> PASS lines=2 right=190.39 box=190.00 gaps=5 gap=2.86 spread=0.73 last_gaps=0 last_max=0.00 each=2.74,2.71,3.45,2.71,3.07 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=189 box_r=190 ul_holes=0 ul=0..189 find_holes=0 find=25..88 plain=0..47 plain_ink=47 ::
+:: AETHER: families -> PASS str=Hamburgefonstiv px=16 serif=serif:sans:inter:128.96 sans-serif=sans:sans:inter:128.96 monospace=mono:mono:jetbrains-mono:144.00 serif_face=owed ::
+:: AETHER: families-named -> PASS times=serif:sans:inter:128.96 arial=sans:sans:inter:128.96 courier=mono:mono:jetbrains-mono:144.00 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13194 lines=56 blocks=21 elements=43 rules=15 doc_h=942 ms=754 start_ms=806 heap_kib=4565 ::
+:: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+
+# where the drive's tab-close step and the boot's window-storm fixtures fall in each capture (line numbers, awk index()):
+base aether_start=1743 tab_close=1827 pdf_omnibox=1828 wintitle_secondtenant=2134
+tip1 aether_start=1765 tab_close=2285 pdf_omnibox=2635 wintitle_secondtenant=2134
+tip2 aether_start=1761 tab_close=2094 pdf_omnibox=none wintitle_secondtenant=2143
+tip3 aether_start=1764 tab_close=2117 pdf_omnibox=none wintitle_secondtenant=2137
+tip4 aether_start=1757 tab_close=2167 pdf_omnibox=none wintitle_secondtenant=2126
+
+# mbench (spec at 2499b1874):
+════════════ MBENCH VERDICT — x86-aether.spec vs /home/pmes/src/github.com/pmes/exec/scratch/aetherfaces/tip4-aether-serial.log ════════════
+  ❌ REQUIRE    :: AETHER: pdf -> PASS pages=2 page=1/2 dpi=
+  ❌ REQUIRE    :: AETHERPDF: tail=.* -> PASS ::
+  ✅ REQUIRE    :: AETHERAPP: image=/apps/AETHER\.ELF window=elf .* tab=1 url=1 back=1 find=[1-9]\d* -> PASS ::
+  ✅ REQUIRE    :: AETHER: wheel -> PASS panel=60 page=0 ink=
+  ❌ REQUIRE    :: AETHERPANEL: w1=.* -> PASS ::
+  ✅ REQUIRE    :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+  ✅ REQUIRE    :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+  ✅ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
+  ✅ REQUIRE    :: AETHER: start src=\S+ bytes=\d+ font=inter font_kib=\d+ faces=\d+ face_names=inter\+jetbrains-mono\+noto-sans
+  ✅ REQUIRE    :: AETHER: families -> PASS str=Hamburgefonstiv px=16 serif=serif:\w+:[\w-]+:\d+\.\d\d sans-serif=sans:sans:inter:\d+\.\d\d monospace=mono:mono:jetbrains-mono:\d+\.\d\d serif_face=\S+ ::
+  ✅ REQUIRE    :: AETHER: families-named -> PASS times=serif:\w+:[\w-]+:\d+\.\d\d arial=sans:sans:inter:\d+\.\d\d courier=mono:mono:jetbrains-mono:\d+\.\d\d ::
+  ❌ FORBID*    -> FAIL
+  ❌ FORBID*    FAIL ::
+  ✅ FORBID*    PANIC
+  ✅ FORBID*    -> FLICKER
+  ❌ FORBID     :: AETHERPDF: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHERAPP: .* -> (FAIL|SKIP) ::
+  ❌ FORBID     :: AETHERPANEL: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHER: radius -> FAIL
+  ✅ FORBID     :: AETHER: justify -> FAIL
+  ✅ FORBID     :: AETHER: justify-paint -> FAIL
+  ✅ FORBID     :: AETHER: families(-named)? -> FAIL
+  ❌ MBENCH FAIL — 9/12 required witnesses, 98 forbidden hit(s), 6519 lines scanned [mode unknown: no run sidecar]

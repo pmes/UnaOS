@@ -1,0 +1,60 @@
+# tip2 capture: UNAOS_WC=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 (serial lines selected with awk index(), unedited)
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xbad00c pg=2990
+:: AETHER: start src=path bytes=3296 font=inter font_kib=2080 faces=6 face_names=inter+noto-sans+noto-arabic+noto-hebrew+noto-devanagari+noto-thai ::
+:: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+:: AETHER: justify -> PASS lines=2 right=190.39 box=190.00 gaps=5 gap=2.86 spread=0.73 last_gaps=0 last_max=0.00 each=2.74,2.71,3.45,2.71,3.07 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=189 box_r=190 ul_holes=0 ul=0..189 find_holes=0 find=25..88 plain=0..47 plain_ink=47 ::
+:: AETHER: families -> FAIL reason=drew,mono-same str=Hamburgefonstiv px=16 serif=serif:sans:inter:128.96 sans-serif=sans:sans:inter:128.96 monospace=mono:sans:inter:128.96 serif_face=owed ::
+:: AETHER: families-named -> FAIL times=serif:sans:inter:128.96 arial=sans:sans:inter:128.96 courier=mono:sans:inter:128.96 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13446 lines=56 blocks=21 elements=43 rules=15 doc_h=942 ms=606 start_ms=812 heap_kib=4045 ::
+:: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/welcome.html ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/panel.html ::
+:: AETHER: wheel -> PASS panel=60 page=0 ink=190 ptop=150 leak=0 ::
+:: AETHER: wheel -> PASS panel=60 page=60 ink=130 ptop=90 leak=0 ::
+:: AETHERPDF: tail=None -> FAIL ::
+:: AETHERAPP: image=/apps/AETHER.ELF window=elf painted=13446 lines=56 hover=1 nav=1 select=12 tab=1 url=1 back=1 find=3 -> PASS ::
+[kfont] load dir=/system/fonts faces=7/8 fallback=none scripts_missing=noto-cjk font_kib=2376 cache_kib=2048 ppi=0 scale=1.0 cell=7x16 grid=182x50 panel=1280x800 font=sans font_size=13 body=jetbrains-mono-11.50 chrome=inter-16.25 ui=inter-13.00 console=jetbrains-mono-11.50 ms=53
+[font] face=Inter file=InterVariable.ttf axes=opsz:14-32,wght:100-900 ui=13.00 wght=400.0 opsz=14.0 bold_wght=600 mono=jetbrains-mono chain=inter>noto-sans>font8x8 title=20.0/26@600 look=una base_pt=13 features=kern,liga,calt+tnum,zero,ss01,ss02,cv01,cv05,cv08,case-on-request atlases=per-role reason=ok
+[kfont] resident path=/system/fonts/InterVariable.ttf kib=859 -> served-from-memory
+[kfont] resident path=/system/fonts/JetBrainsMono-Variable.ttf kib=296 -> served-from-memory
+[kfont] resident path=/system/fonts/NotoSans-Variable.ttf kib=695 -> served-from-memory
+[kfont] resident path=/system/fonts/NotoSansArabic-Regular.ttf kib=238 -> served-from-memory
+[kfont] resident path=/system/fonts/NotoSansHebrew-Regular.ttf kib=26 -> served-from-memory
+[kfont] resident path=/system/fonts/NotoSansDevanagari-Regular.ttf kib=223 -> served-from-memory
+[kfont] resident path=/system/fonts/NotoSansThai-Regular.ttf kib=36 -> served-from-memory
+:: AETHER: start src=path bytes=3296 font=inter font_kib=2376 faces=7 face_names=inter+jetbrains-mono+noto-sans+noto-arabic+noto-hebrew+noto-devanagari+noto-thai ::
+:: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+:: AETHER: justify -> PASS lines=2 right=190.39 box=190.00 gaps=5 gap=2.86 spread=0.73 last_gaps=0 last_max=0.00 each=2.74,2.71,3.45,2.71,3.07 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=189 box_r=190 ul_holes=0 ul=0..189 find_holes=0 find=25..88 plain=0..47 plain_ink=47 ::
+:: AETHER: families -> PASS str=Hamburgefonstiv px=16 serif=serif:sans:inter:128.96 sans-serif=sans:sans:inter:128.96 monospace=mono:mono:jetbrains-mono:144.00 serif_face=owed ::
+:: AETHER: families-named -> PASS times=serif:sans:inter:128.96 arial=sans:sans:inter:128.96 courier=mono:mono:jetbrains-mono:144.00 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13194 lines=56 blocks=21 elements=43 rules=15 doc_h=942 ms=824 start_ms=874 heap_kib=4565 ::
+:: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+
+# mbench --replay --spec scripts/specs/x86-aether.spec (spec as of 2499b1874):
+════════════ MBENCH VERDICT — x86-aether.spec vs /home/pmes/src/github.com/pmes/exec/scratch/aetherfaces/tip2-aether-serial.log ════════════
+  ❌ REQUIRE    :: AETHER: pdf -> PASS pages=2 page=1/2 dpi=
+  ❌ REQUIRE    :: AETHERPDF: tail=.* -> PASS ::
+  ✅ REQUIRE    :: AETHERAPP: image=/apps/AETHER\.ELF window=elf .* tab=1 url=1 back=1 find=[1-9]\d* -> PASS ::
+  ✅ REQUIRE    :: AETHER: wheel -> PASS panel=60 page=0 ink=
+  ✅ REQUIRE    :: AETHERPANEL: w1=.* -> PASS ::
+  ✅ REQUIRE    :: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+  ✅ REQUIRE    :: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+  ✅ REQUIRE    :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1-9]\d* gap=[1-9]\d*\.\d\d spread=[01]\.\d\d last_gaps=\d+ last_max=0\.0[0-4] each=\d
+  ✅ REQUIRE    :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
+  ✅ REQUIRE    :: AETHER: start src=\S+ bytes=\d+ font=inter font_kib=\d+ faces=\d+ face_names=inter\+jetbrains-mono\+noto-sans
+  ✅ REQUIRE    :: AETHER: families -> PASS str=Hamburgefonstiv px=16 serif=serif:\w+:[\w-]+:\d+\.\d\d sans-serif=sans:sans:inter:\d+\.\d\d monospace=mono:mono:jetbrains-mono:\d+\.\d\d serif_face=\S+ ::
+  ✅ REQUIRE    :: AETHER: families-named -> PASS times=serif:\w+:[\w-]+:\d+\.\d\d arial=sans:sans:inter:\d+\.\d\d courier=mono:mono:jetbrains-mono:\d+\.\d\d ::
+  ❌ FORBID*    -> FAIL
+  ❌ FORBID*    FAIL ::
+  ✅ FORBID*    PANIC
+  ✅ FORBID*    -> FLICKER
+  ❌ FORBID     :: AETHERPDF: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHERAPP: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHERPANEL: .* -> (FAIL|SKIP) ::
+  ✅ FORBID     :: AETHER: radius -> FAIL
+  ✅ FORBID     :: AETHER: justify -> FAIL
+  ✅ FORBID     :: AETHER: justify-paint -> FAIL
+  ❌ FORBID     :: AETHER: families(-named)? -> FAIL
+  ❌ MBENCH FAIL — 10/12 required witnesses, 100 forbidden hit(s), 6562 lines scanned [full wall 306.0s]

@@ -1,0 +1,9 @@
+MUTATION serif-arm rc=101 test family_lists ... FAILED test generic_keywords_and_roles ... FAILED test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s 
+MUTATION dejavu-row rc=101 test role_table_roles ... FAILED test role_table_vendored_rows_are_the_repo ... FAILED test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s 
+MUTATION script-vendored rc=101 test role_table_roles ... FAILED test role_table_vendored_rows_are_the_repo ... FAILED test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s 
+MUTATION draw-role-identity rc=101 test draw_role_stand_in ... FAILED test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s 
+MUTATION no-ttc-skip rc=101 test ring3_loader ... FAILED test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s 
+MUTATION first-entry-only rc=101 test family_lists ... FAILED test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s 
+MUTATION loader-skips-sfnt_whole rc=101 test short_read_refused ... FAILED test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s 
+MUTATION read_whole-short-is-eof rc=101 test read_whole_short_chunks ... FAILED test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s 
+MUTATION builder-skips-missing-required rc=101 test kernelfont_tests::missing_vendored_face_refuses_the_build ... FAILED test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.02s 

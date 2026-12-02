@@ -1,0 +1,39 @@
+# fc-query charsets: DejaVu Sans (host /usr/share/fonts, measured, not copied) vs the three vendored faces + the four Noto script faces
+inter 2851 noto-sans 2963 jbm 1362 vendored union 4453 dejavu-sans 5918 scripts 1631
+dejavu-sans codepoints no vendored or script face covers: 2566
+[('CANADIAN', 404), ('BRAILLE', 256), ('GEORGIAN', 119), ('DOMINO', 100), ('?', 96), ('ARMENIAN', 91), ('TETRAGRAM', 81), ('ARABIC', 74), ('MATHEMATICAL', 72), ('LAO', 65), ('HEXAGRAM', 64), ('PLAYING', 59), ('TIFINAGH', 55), ('NKO', 54), ('LISU', 48), ('WHITE', 42), ('BLACK', 42), ('OLD', 35), ('HEAVY', 35), ('OGHAM', 29), ('LEFTWARDS', 22), ('DINGBAT', 21), ('LESS-THAN', 18), ('GREATER-THAN', 18), ('RIGHTWARDS', 16)]
+Arrows: dejavu=112 vendored=43 lost=69
+Math Operators: dejavu=256 vendored=119 lost=137
+Misc Technical: dejavu=65 vendored=119 lost=20
+Box Drawing: dejavu=128 vendored=128 lost=0
+Block Elements: dejavu=32 vendored=32 lost=0
+Geometric Shapes: dejavu=96 vendored=44 lost=52
+Misc Symbols: dejavu=189 vendored=13 lost=176
+Dingbats: dejavu=174 vendored=23 lost=151
+Armenian: dejavu=86 vendored=0 lost=86
+Georgian: dejavu=83 vendored=1 lost=82
+Hebrew: dejavu=54 vendored=0 lost=0
+Arabic: dejavu=165 vendored=0 lost=0
+Braille: dejavu=256 vendored=0 lost=256
+
+# non-ASCII characters inside string literals of unaos/crates/kernel/src{,/video}/*.rs and unaos/crates/user-*/src/*.rs not covered by the vendored faces:
+U+05D5 ו HEBREW LETTER VAV dejavu=y n=1 e.g. crates/kernel/src/video/text.rs:947
+U+05DC ל HEBREW LETTER LAMED dejavu=y n=1 e.g. crates/kernel/src/video/text.rs:947
+U+05DD ם HEBREW LETTER FINAL MEM dejavu=y n=1 e.g. crates/kernel/src/video/text.rs:947
+U+05E9 ש HEBREW LETTER SHIN dejavu=y n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0627 ا ARABIC LETTER ALEF dejavu=y n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0628 ب ARABIC LETTER BEH dejavu=y n=1 e.g. crates/kernel/src/video/text.rs:947
+U+062D ح ARABIC LETTER HAH dejavu=y n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0631 ر ARABIC LETTER REH dejavu=y n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0645 م ARABIC LETTER MEEM dejavu=y n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0924 त DEVANAGARI LETTER TA dejavu=n n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0928 न DEVANAGARI LETTER NA dejavu=n n=1 e.g. crates/kernel/src/video/text.rs:947
+U+092E म DEVANAGARI LETTER MA dejavu=n n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0938 स DEVANAGARI LETTER SA dejavu=n n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0947 े DEVANAGARI VOWEL SIGN E dejavu=n n=1 e.g. crates/kernel/src/video/text.rs:947
+U+094D ् DEVANAGARI SIGN VIRAMA dejavu=n n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0E14 ด THAI CHARACTER DO DEK dejavu=n n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0E27 ว THAI CHARACTER WO WAEN dejavu=n n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0E2A ส THAI CHARACTER SO SUA dejavu=n n=2 e.g. crates/kernel/src/video/text.rs:947
+U+0E31 ั THAI CHARACTER MAI HAN-AKAT dejavu=n n=1 e.g. crates/kernel/src/video/text.rs:947
+U+0E35 ี THAI CHARACTER SARA II dejavu=n n=1 e.g. crates/kernel/src/video/text.rs:947

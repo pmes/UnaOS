@@ -1,0 +1,20 @@
+# base app lane: UNAOS_WC=1 UNAOS_MIDDEN=1 UNAOS_UNA=1 UNAOS_LUMEN=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 (awk index() selection, unedited)
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xc2da88 pg=3118
+:: MIDDENAPP: reason=MIDDEN.ELF-not-on-the-volume ::
+:: MIDDENAPP: image=/apps/MIDDEN.ELF window=bad lines=0 plan=none run=unrun drives=unrun -> SKIP ::
+:: UNAAPP: reason=UNA.ELF-not-on-the-volume ::
+:: UNAAPP: image=/apps/UNA.ELF window=bad panes=0 lines=0 saved=skip highlight=0 ide=skip run=skip -> SKIP ::
+:: MIDDEN: start window=0 font=dejavu-mono font_kib=335 facts=ring3 cwd=/ ::
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xc2da88 pg=3118
+:: MIDDENAPP: reason=MIDDEN.ELF-not-on-the-volume ::
+:: MIDDENAPP: image=/apps/MIDDEN.ELF window=bad lines=0 plan=none run=unrun drives=unrun -> SKIP ::
+:: UNAAPP: reason=UNA.ELF-not-on-the-volume ::
+:: UNAAPP: image=/apps/UNA.ELF window=bad panes=0 lines=0 saved=skip highlight=0 ide=skip run=skip -> SKIP ::
+:: MIDDEN: start window=0 font=font8x8 font_why=absent font_code=-5 facts=ring3 cwd=/ ::
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xc2da88 pg=3118
+:: MIDDENAPP: reason=MIDDEN.ELF-not-on-the-volume ::
+:: MIDDENAPP: image=/apps/MIDDEN.ELF window=bad lines=0 plan=none run=unrun drives=unrun -> SKIP ::
+:: UNAAPP: reason=UNA.ELF-not-on-the-volume ::
+:: UNAAPP: image=/apps/UNA.ELF window=bad panes=0 lines=0 saved=skip highlight=0 ide=skip run=skip -> SKIP ::
+:: MIDDEN: start window=0 font=font8x8 font_why=absent font_code=-5 facts=ring3 cwd=/ ::
+rc=1
