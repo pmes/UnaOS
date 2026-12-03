@@ -1,0 +1,24 @@
+[r4 sticky] read fault at read 0: first=Ok(NotLanded("Storage(Io(\"r4: read fault\")) unwound=false")) standing=Settled; then on the healthy device 4 replaces=["Ok(Landed)", "Ok(Landed)", "Ok(Landed)", "Ok(Landed)"] create_file=Ok(7) write_data=Ok(()) (device reads 25, writes 47 during them)
+[r4 sticky] read fault at read 1: first=Ok(NotLanded("Storage(Io(\"refcount map leaf unreadable\")) unwound=false")) standing=Settled; then on the healthy device 4 replaces=["Ok(NotLanded(\"Storage(Io(\\\"refcount map leaf unreadable\\\")) unwound=false\"))", "Ok(NotLanded(\"Storage(Io(\\\"refcount map leaf unreadable\\\")) unwound=false\"))", "Ok(NotLanded(\"Storage(Io(\\\"refcount map leaf unrea
+[r4 sticky] read fault at read 2: first=Ok(NotLanded("Storage(Io(\"r4: read fault\")) unwound=true")) standing=Settled; then on the healthy device 4 replaces=["Ok(Landed)", "Ok(Landed)", "Ok(Landed)", "Ok(Landed)"] create_file=Ok(7) write_data=Ok(()) (device reads 25, writes 47 during them)
+[r4 sticky] read fault at read 3: first=Ok(Landed) standing=Settled; then on the healthy device 4 replaces=["Ok(Landed)", "Ok(Landed)", "Ok(Landed)", "Ok(Landed)"] create_file=Ok(7) write_data=Ok(()) (device reads 24, writes 47 during them)
+[r4 sticky] read fault at read 4: first=Ok(Landed) standing=Settled; then on the healthy device 4 replaces=["Ok(Landed)", "Ok(Landed)", "Ok(Landed)", "Ok(Landed)"] create_file=Ok(7) write_data=Ok(()) (device reads 24, writes 47 during them)
+[r4 sticky] read fault at read 5: first=Ok(Landed) standing=Settled; then on the healthy device 4 replaces=["Ok(Landed)", "Ok(Landed)", "Ok(Landed)", "Ok(Landed)"] create_file=Ok(7) write_data=Ok(()) (device reads 24, writes 47 during them)
+[r4 sticky] read fault at read 6: first=Ok(Landed) standing=Settled; then on the healthy device 4 replaces=["Ok(Landed)", "Ok(Landed)", "Ok(Landed)", "Ok(Landed)"] create_file=Ok(7) write_data=Ok(()) (device reads 24, writes 47 during them)
+[r4 sticky] read fault at read 7: first=Ok(Landed) standing=Settled; then on the healthy device 4 replaces=["Ok(Landed)", "Ok(Landed)", "Ok(Landed)", "Ok(Landed)"] create_file=Ok(7) write_data=Ok(()) (device reads 24, writes 47 during them)
+test r4_settled_instance_refuses_after_one_read_fault ... FAILED
+[r4 census] small/data/auto through=false rmw=false: writes=7 flushes=2 reads=6 slot_writes=[6] trace=[]
+[r4 wrong-device] own device: resolve=Landed, a fresh mount sees New; the older copy: resolve="NotLanded"
+test r4_doubt_resolved_through_an_older_copy_of_the_volume ... FAILED
+[r4 census] v6/data/auto through=true rmw=false: writes=9 flushes=5 reads=6 slot_writes=[6, 8] trace=[]
+[r4 v6] write 0 (slot writes [6, 8]) answers Err with other bytes on the medium: verb=NotLanded("Storage(Io(\"r4: write fault (garbage)\")) unwound=true") standing=Settled commits=0 fresh mount sees Old
+[r4 v6] write 1 (slot writes [6, 8]) answers Err with other bytes on the medium: verb=NotLanded("Storage(Io(\"r4: write fault (garbage)\")) unwound=true") standing=Settled commits=0 fresh mount sees Old
+[r4 v6] write 2 (slot writes [6, 8]) answers Err with other bytes on the medium: verb=NotLanded("Storage(Io(\"r4: write fault (garbage)\")) unwound=true") standing=Settled commits=0 fresh mount sees Old
+[r4 v6] write 3 (slot writes [6, 8]) answers Err with other bytes on the medium: verb=NotLanded("Storage(Io(\"r4: write fault (garbage)\")) unwound=true") standing=Settled commits=0 fresh mount sees Old
+[r4 v6] write 4 (slot writes [6, 8]) answers Err with other bytes on the medium: verb=NotLanded("Storage(Io(\"r4: write fault (garbage)\")) unwound=true") standing=Settled commits=0 fresh mount sees Old
+[r4 v6] write 5 (slot writes [6, 8]) answers Err with other bytes on the medium: verb=NotLanded("Storage(Io(\"r4: write fault (garbage)\")) unwound=true") standing=Settled commits=0 fresh mount sees Old
+[r4 v6] write 6 (slot writes [6, 8]) answers Err with other bytes on the medium: verb=NotLanded("Storage(Io(\"r4: write fault (garbage)\")) unwound=true") standing=Settled commits=0 fresh mount sees Old
+[r4 v6] write 7 (slot writes [6, 8]) answers Err with other bytes on the medium: verb=Landed standing=Settled commits=1 fresh mount sees NoMount("Superblock(InvalidMagic)")
+[r4 v6] write 8 (slot writes [6, 8]) answers Err with other bytes on the medium: verb=Landed standing=Settled commits=1 fresh mount sees New
+test r4_v6_landed_then_block0_holds_other_bytes ... FAILED
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.21s

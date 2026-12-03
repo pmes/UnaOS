@@ -1,0 +1,9 @@
+== G1-inherent-pub-fn-hands-out-the-pending-doubt: rc=101 failed: every_public_fn_is_classified result:  compile-error: 2
+== G2-assoc-fn-on-Doubt-reads-the-instance: rc=0 failed:  compile-error: 0
+== G3-trait-impl-for-another-type-hands-out-the-doubt: rc=0 failed:  compile-error: 0
+== G4-test-device-under-debug-assertions-too: rc=101 failed: test_device_mut_is_behind_a_non_default_feature result:  compile-error: 2
+== G5-test-device-pulled-in-by-std: rc=0 failed:  compile-error: 0
+== G6-method-on-StagedCommit-writes-the-root-slot: rc=0 failed:  compile-error: 0
+== G7-free-fn-in-another-module-returns-the-standing-as-settled: rc=101 failed: every_public_fn_is_classified result:  compile-error: 2
+restored
+ALLDONE

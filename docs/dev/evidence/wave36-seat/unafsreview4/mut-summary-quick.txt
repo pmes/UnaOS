@@ -1,0 +1,35 @@
+restored
+== M0: rc=0 failed tests: 0 :: 
+applied M1-no-flush-before-readback
+== M1-no-flush-before-readback: rc=101 failed tests: 8 :: replace_verbs_write_back_every_write_and_flush result_ops_write_through_and_write_back_every_write_and_flush result: r4_a_write_that_lands_after_its_error_under_the_device_contract 
+applied M2-landed-without-post-slot-flush
+== M2-landed-without-post-slot-flush: rc=101 failed tests: 8 :: replace_verbs_write_back_every_write_and_flush result_ops_write_through_and_write_back_every_write_and_flush result: r5_a_failed_flush_on_a_write_back_device_is_never_landed_by_the_cache 
+applied M3-verb-answers-the-instances-pending-doubt
+== M3-verb-answers-the-instances-pending-doubt: rc=101 failed tests: 6 :: every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io result: r13_full_volume_drop_commit_faults result: 
+applied M4-resolve-compares-generation-only
+== M4-resolve-compares-generation-only: rc=101 failed tests: 2 :: r15_a_valid_record_that_is_neither_old_nor_new_is_unknown result: 
+applied M5-latch-never-latches
+== M5-latch-never-latches: rc=101 failed tests: 3 :: x1b_file_device_latches_its_first_write_or_flush_error_for_the_file x1_a_flush_that_fails_and_forgets_is_out_of_contract_and_the_latch_closes_it result: 
+applied M6-barrier-flush-error-swallowed
+== M6-barrier-flush-error-swallowed: rc=0 failed tests: 0 :: 
+applied M7-post-slot-flush-error-swallowed
+== M7-post-slot-flush-error-swallowed: rc=101 failed tests: 8 :: replace_verbs_write_back_every_write_and_flush result_ops_write_through_and_write_back_every_write_and_flush result: r5_a_failed_flush_on_a_write_back_device_is_never_landed_by_the_cache 
+applied M8-answer-ignores-call-landed
+== M8-answer-ignores-call-landed: rc=101 failed tests: 7 :: a_v6_volume_whose_first_commit_is_a_replace_answers_landed_when_the_second_migration_commit_fails result: r12_v6_volume_replace_every_fault result: 
+applied M9-read-view-without-flush
+== M9-read-view-without-flush: rc=101 failed tests: 2 :: x10_read_view_never_serves_an_unflushed_slot_from_the_cache result: 
+applied M10-slot-writes-counted-after-the-write
+== M10-slot-writes-counted-after-the-write: rc=101 failed tests: 2 :: r9_commits_count_every_landed_commit_and_issued_counts_every_slot_write result: 
+applied M11-missing-identity-reads-as-match
+== M11-missing-identity-reads-as-match: rc=0 failed tests: 0 :: 
+applied M12-write-staged-flush-error-swallowed
+applied M12-write-staged-flush-error-swallowed
+== M12-write-staged-flush-error-swallowed: rc=0 failed tests: 0 :: 
+applied M13-file-registry-not-consulted
+== M13-file-registry-not-consulted: rc=101 failed tests: 2 :: x1b_file_device_latches_its_first_write_or_flush_error_for_the_file result: 
+applied M14-drop-commit-doubt-keeps-its-cause
+== M14-drop-commit-doubt-keeps-its-cause: rc=0 failed tests: 0 :: 
+applied M15-unknown-instance-reloads-and-stays-settled
+== M15-unknown-instance-reloads-and-stays-settled: rc=101 failed tests: 46 :: every_read_on_a_non_settled_instance_answers_the_committed_tree every_mutating_entry_point_refuses_on_a_non_settled_instance_before_any_io result: result_ops_write_through_and_write_back_every_write_and_flush 
+applied M16-identity-skips-held-blocks
+== M16-identity-skips-held-blocks: rc=0 failed tests: 0 :: 
