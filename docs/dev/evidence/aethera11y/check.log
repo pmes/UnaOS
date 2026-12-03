@@ -1,3 +1,4 @@
+# host-log: cargo check -p aether --tests @ ba9933f8
 # AETHERA11Y (SR119) compile record — the one compile per commit (R107)
 # check1 (b7800478): CARGO_TARGET_DIR=/root/unaos-bench/scratch/cloud/wave28/target cargo check -p aether -p prefs_core -p css_core --tests
 # check2 (db3770c1), check3 (02b3a26b), check4 (ba9933f8): CARGO_TARGET_DIR=/root/unaos-bench/scratch/cloud/wave28/target cargo check -p aether --tests

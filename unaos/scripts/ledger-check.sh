@@ -20,8 +20,12 @@
 #   * shas: every 7–8 hex token that `git cat-file -e` recognises as a commit is fine; one that does
 #     not exist is RED. A `fixed-unflown` / `flown` / `landed` row's shas must be ancestors of some head
 #     in {hw-rmbp, hw-jetson, hw-pi4, main, origin/hw-*, origin/main} — a fix nobody can fetch is not fixed.
+#     (SR1314) An ALL-DECIMAL token is a sha only if it resolves to a commit; `sha:<hex>` always counts; a
+#     shallow clone's missing sha or "not an ancestor", and a "not an ancestor" for a row whose track head
+#     is absent from this clone, are NO VERDICT — printed, counted, exit 2, never a pass.
 #   * evidence: any `unaos-bench/scratch` path in a row is RED (evidence outside git); every
-#     `docs/...` path in a row must exist in the tree.
+#     `docs/...` path in a row must exist in the tree (EVIDENCE_REG: a never-committed path, registered).
+#     Every evidence *.log carries a boot anchor, or line 1 `# host-log: <command> @ <sha>`, or a HOSTLOG_REG row.
 #   * Prose stays GREEN: ids and paths OUTSIDE a ledger table are never judged.
 #
 # CONTRACT, SECOND CUT (rmbp 20, 2026-09-15, LEDGERGATES — LEDGER SR13/SR11/SR12 + LAWS §3 Queues):
@@ -104,6 +108,26 @@ FIELDCOUNT_REG = {
 }
 fc_seen = set()
 registered = []
+# EVIDENCE THAT WAS NEVER COMMITTED (LEDGERGATE SR1314, rule 4). A row may cite a file that exists on no ref and in
+# no object store anywhere — the row itself says so — and "evidence path … does not exist in the tree" can then
+# never clear. Same falsifiable shape as FIELDCOUNT_REG, keyed on `<ledger>:<id>:<path>` and carrying its reason:
+# PRINTED every run as NOT a finding (a never-committed file cannot reach zero by construction), and RED as stale
+# the moment the path EXISTS in the tree or the row stops citing it.
+EVIDENCE_REG = {
+    "docs/dev/LEDGER.md:SR37:docs/dev/evidence/host-1004/DOCSYNC.md":
+        "never committed; searched every ref and the object store of both seats' clones 2026-12-03",
+}
+ev_seen, ev_registered = set(), []
+def evidence_verdict(key, exists, reg=None):
+    """-> ok · red-missing · registered · stale-exists (shared by the scan and the fixtures)."""
+    reg = EVIDENCE_REG if reg is None else reg
+    if exists:
+        return "stale-exists" if key in reg else "ok"
+    return "registered" if key in reg else "red-missing"
+def evidence_uncited(seen, files, reg=None):
+    """Registered keys whose ledger is in this tree but no row cites the path any more: stale."""
+    reg = EVIDENCE_REG if reg is None else reg
+    return [k for k in reg if k not in seen and k.split(":")[0] in files]
 FETCHED = ("fixed-unflown", "flown", "landed")
 files = [p for p in ["docs/dev/LEDGER.md"] + sorted(glob.glob("docs/dev/OS/*-ledger.md")) if os.path.exists(p)]
 skipped = [p for p in ["docs/dev/LEDGER.md"] if not os.path.exists(p)]
@@ -168,19 +192,94 @@ def col(hdr, name):
         if h.startswith(name): return k
     return None
 
-def sha_exists(s):
-    return subprocess.run(["git", "cat-file", "-e", s + "^{commit}"], capture_output=True).returncode == 0
-def heads():
-    out = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/hw-*", "refs/heads/main",
-                          "refs/remotes/origin/hw-*", "refs/remotes/origin/main"], capture_output=True, text=True).stdout.split()
-    return out
+# The git helpers take an optional repo dir (LEDGERGATE SR1314) so the self-test fixtures below run THE SAME code
+# against a throwaway repo; the main loop calls them with no dir (this tree).
+def _git(args, cwd=None, **kw):
+    return subprocess.run(["git"] + (["-C", cwd] if cwd else []) + args, capture_output=True, **kw)
+def sha_exists(s, cwd=None):
+    return _git(["cat-file", "-e", s + "^{commit}"], cwd).returncode == 0
+def heads(cwd=None):
+    return _git(["for-each-ref", "--format=%(refname:short)", "refs/heads/hw-*", "refs/heads/main",
+                 "refs/remotes/origin/hw-*", "refs/remotes/origin/main"], cwd, text=True).stdout.split()
+def _shallow(cwd=None):
+    return _git(["rev-parse", "--is-shallow-repository"], cwd, text=True).stdout.strip() == "true"
 HEADS = heads()
 # GATEREVIEW F11: in a shallow clone `cat-file -e` fails for every sha past the cut — 218 of 384 reds on a depth-50
 # container were that. A missing sha there is NO VERDICT, counted and said, never a red and never a pass.
-SHALLOW = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], capture_output=True, text=True).stdout.strip() == "true"
+SHALLOW = _shallow()
 SHALLOW_SKIP = set()
-def reachable(s):
-    return any(subprocess.run(["git", "merge-base", "--is-ancestor", s, h], capture_output=True).returncode == 0 for h in HEADS)
+def reachable(s, hs=None, cwd=None):
+    return any(_git(["merge-base", "--is-ancestor", s, h], cwd).returncode == 0 for h in (HEADS if hs is None else hs))
+
+# ── THE SHA CANDIDATES (LEDGERGATE SR1314, rule 1) ──────────────────────────────────────────────
+# An ALL-DECIMAL 7-8 char token is a plain number in prose far more often than a short sha: the bench's full
+# clone printed 61 "names sha <digits> which is not a commit" findings, every one a count, a byte size or a
+# date written without separators. A token is therefore a sha CANDIDATE when:
+#   * it is prefixed `sha:` (author-forced: ALWAYS judged, digits or not — the one way to make a row insist);
+#   * it carries any other `label:` -> an author-declared artifact digest, never a commit (unchanged, below);
+#   * it is all digits -> only if it RESOLVES to a commit object (`git cat-file -e <tok>^{commit}`);
+#   * it has at least one a-f letter -> always (unchanged).
+# THE FALSE NEGATIVE THIS BUYS, stated where the rule is: an all-decimal short sha of a commit that is NOT in this
+# clone (unfetched, or a typo of a real one) now reads as a number and is not judged, where it used to be RED (full
+# clone) or NO VERDICT (shallow). (10/16)^7 = 3.7% of abbreviations are all-decimal; the count of tokens read as
+# numbers is printed every run (`SHA TOKENS`); and `sha:<hex>` forces the check. The other direction — a number that
+# happens to resolve to a commit (~commits/16^7 per token) — is judged like any sha, visibly.
+SHA_TOKEN = re.compile(r"(?<![0-9A-Za-z])([0-9a-f]{7,8})(?![0-9A-Za-z])")
+SHA_LABEL = re.compile(r"(?<![A-Za-z0-9_-])([A-Za-z][A-Za-z0-9_-]*):$")
+NUMBERS = set()
+def sha_candidates(rowtext, cwd=None):
+    """(the set of tokens to judge as commits, the set of all-decimal tokens read as numbers)."""
+    cand, nums = set(), set()
+    for m in SHA_TOKEN.finditer(rowtext):
+        tok = m.group(1)
+        lab = SHA_LABEL.search(rowtext[max(0, m.start() - 24):m.start()])
+        if lab and lab.group(1) == "sha":
+            cand.add(tok)          # author-forced
+        elif lab:
+            continue               # author-declared artifact digest, not a commit
+        elif tok.isdigit() and not sha_exists(tok, cwd):
+            nums.add(tok)          # a number in prose
+        else:
+            cand.add(tok)
+    return cand, nums
+
+# ── ANCESTRY IS ONLY PROVABLE IN A WHOLE HISTORY (LEDGERGATE SR1314, rule 2) ───────────────────
+# `merge-base --is-ancestor` answers "no" in a shallow clone whenever the path from a cited sha to a track head runs
+# through a commit past the shallow cut: the bench measured 266 "not an ancestor of any track head" findings in a
+# shallow clone that its full clone shows were ALL fine. So in a shallow clone a NEGATIVE ancestry answer is NO
+# VERDICT (counted, printed, exit 2 at worst — never a pass); a POSITIVE answer still counts, because a path that is
+# present proves itself. The same honesty for a clone that LACKS a track head: a row of track X whose sha is on no
+# present head cannot be called unfetchable when the head it would be on is not in this clone. The row's track is
+# its owner's first word, else its ledger file's `<seat>-ledger.md` prefix; zenbook and shared-gate rows have no
+# track branch and keep the any-head rule.
+TRACK_REF = {"rmbp": "hw-rmbp", "orin": "hw-jetson", "pi": "hw-pi4"}
+def row_track(path, owner_cell):
+    w = re.sub(r"[*_`]", "", owner_cell or "").strip().split()
+    if w and w[0].strip(",;") in TRACK_REF:
+        return w[0].strip(",;")
+    m = re.match(r"docs/dev/OS/([a-z0-9]+)-ledger\.md$", path)
+    return m.group(1) if m and m.group(1) in TRACK_REF else None
+def track_present(track, hs=None):
+    hs = HEADS if hs is None else hs
+    return TRACK_REF[track] in hs or "origin/" + TRACK_REF[track] in hs
+
+def judge_sha(s, status_head, track=None, cwd=None, hs=None, shallow=None):
+    """THE ONE sha decision, shared by the row scan and the self-test fixtures. Returns one of
+    ok · red-missing · red-unreached · nv-shallow-missing · nv-shallow-unreached · nv-trackhead."""
+    hs = HEADS if hs is None else hs
+    shallow = SHALLOW if shallow is None else shallow
+    if not sha_exists(s, cwd):
+        return "nv-shallow-missing" if shallow else "red-missing"
+    if status_head in FETCHED and not reachable(s, hs, cwd):
+        if shallow:
+            return "nv-shallow-unreached"
+        if track and not track_present(track, hs):
+            return "nv-trackhead"
+        return "red-unreached"
+    return "ok"
+SHALLOW_ANC = set()    # (where, rid, sha): a shallow clone's "not an ancestor"
+SHALLOW_HOST = set()   # (log, sha): a host-log header sha not in a shallow clone (rule 3)
+TRACK_NV = {}          # track -> {(where, rid, sha)}: "not an ancestor" while that track's head is absent
 
 # STRICT — WIRED, NOT REMEMBERED (pi 7, 2026-09-06, turning rmbp 13's own criterion back on it).
 # The deferral above is only honest if something forces the deferred refs to resolve SOMEWHERE, and
@@ -485,8 +584,17 @@ for path in files:
             if "unaos-bench/scratch" in rowtext:
                 red.append(f"{where}: {rid} cites evidence outside git (unaos-bench/scratch)")
             for dp in re.findall(r"`?(docs/[A-Za-z0-9_./-]+\.md)", rowtext):
-                if not os.path.exists(dp):
+                _ek = f"{path}:{rid}:{dp}"
+                _v = evidence_verdict(_ek, os.path.exists(dp))
+                if _v == "red-missing":
                     red.append(f"{where}: {rid} evidence path {dp} does not exist in the tree")
+                elif _v == "registered":
+                    if _ek not in ev_seen:     # a row citing the path four times is ONE registration
+                        ev_registered.append(f"{where}: {rid} evidence path {dp} REGISTERED — {EVIDENCE_REG[_ek]}")
+                    ev_seen.add(_ek)
+                elif _v == "stale-exists":
+                    ev_seen.add(_ek)
+                    red.append(f"stale evidence registration {_ek} — the path exists in the tree now; delete the entry")
             # ARTIFACT DIGESTS ARE NOT COMMITS, and a row legitimately cites them: a BLOB sha
             # (`git rev-parse <commit>:<path>`), an objcopy/sha256 of a built image, a kernel8.img
             # digest. Two reddened this gate in one session and both "fixes" were to damage the
@@ -503,28 +611,98 @@ for path in files:
             # from set(findall) to finditer to add the escape silently dropped that dedup and a
             # row citing one bad sha twice reported it twice -- duplicate findings are how a gate
             # teaches people to skim its output.
-            bare = set()
-            for m in re.finditer(r"(?<![0-9A-Za-z])([0-9a-f]{7,8})(?![0-9A-Za-z])", rowtext):
-                if re.search(r"[A-Za-z][A-Za-z0-9_-]*:$", rowtext[max(0, m.start() - 24):m.start()]):
-                    continue   # author-declared artifact digest, not a commit
-                bare.add(m.group(1))
+            # The candidates and the verdict are sha_candidates() and judge_sha() above (SR1314): one decision
+            # for this scan and for the self-test fixtures.
+            bare, _nums = sha_candidates(rowtext)
+            NUMBERS |= _nums
+            _track = row_track(path, cells[ow] if ow is not None and ow < len(cells) else "")
             for s in sorted(bare):
-                if not sha_exists(s) and SHALLOW:
+                _v = judge_sha(s, head, _track)
+                if _v == "nv-shallow-missing":
                     SHALLOW_SKIP.add(s)
-                elif not sha_exists(s):
+                elif _v == "nv-shallow-unreached":
+                    SHALLOW_ANC.add((where, rid, s))
+                elif _v == "nv-trackhead":
+                    TRACK_NV.setdefault(_track, set()).add((where, rid, s))
+                elif _v == "red-missing":
                     red.append(f"{where}: {rid} names sha {s} which is not a commit in this repo")
-                elif head in FETCHED and not reachable(s):
+                elif _v == "red-unreached":
                     red.append(f"{where}: {rid} is `{head}` but sha {s} is not an ancestor of any track head")
 
 # Evidence excerpts (pi 6, 2026-09-05): a serial capture is append-only across many boots, so an excerpt
 # without its BOOT ANCHOR is unidentifiable. Every *.log under docs/dev/evidence must carry one:
 # aarch64 `size 0x…` (the loader's kernel8 size line), x86 `img=[…` (the WXN mapped span), or the Orin's
 # UEFI loader identity `KELF min=0x… max=0x…` (orin 13, 2026-09-05 — the Orin has no kernel8 size line).
+# LEDGERGATE (SR1314, rule 3) adds exactly two x86 lines, each because it NAMES THE IMAGE, the test `KELF min=` passed:
+#   * `:: WXN-M3B: xseg=[0x…,0x…)` (unaos/crates/kernel/src/arch/x86_64/memory.rs, every WXN-M3B arm) — the
+#     executable extent of the MAPPED RUNNING IMAGE, the same object as `img=[` (WXN-x86) one stage later. Flight
+#     logs from flight 21 on carry it where `img=[` is gone.
+#   * `[vfs] root = boot volume serial=0x… source=… match=<path> sha=<stamp>` (unaos/crates/kernel/src/fs/bootdisk.rs,
+#     the root witness) — `sha=` is BUILD_SHA, the build's UNAOS_GIT_SHA stamp that the root match itself compares, so
+#     it names the image by its source commit. Keyed on the kernel's FORMAT (`match={}`), not on one path: the Pi's
+#     QEMU capture carries `match=/KERNEL8.IMG sha=6742b1fe` (pikernel8test-1013/serial-pi.log). `sha=unstamped`
+#     and an all-zero stamp name nothing and never count; `[vfs] root-pass BOUND … match=… at=` carries no sha.
+# A log that is NOT a serial capture has no boot to anchor: it says so on LINE 1, `# host-log: <command> @ <sha>`,
+# and the sha is judged (not a commit: RED; past a shallow cut: NO VERDICT). A host log whose command or commit
+# cannot be recovered from the file or its citing row sits on HOSTLOG_REG with its reason — FIELDCOUNT_REG's shape:
+# printed every run, and RED as stale when the file is gone or now carries an anchor or a header.
+BOOT_ANCHOR = re.compile(
+    r"size 0x[0-9a-fA-F]+|img=\[0x[0-9a-fA-F]+|KELF min=0x[0-9a-fA-F]+ max=0x[0-9a-fA-F]+"
+    r"|WXN-M3B: xseg=\[0x[0-9A-Fa-f]+,0x[0-9A-Fa-f]+\)"
+    r"|\[vfs\] root = boot volume serial=0x[0-9a-fA-F]+ source=\S+ match=\S+ sha=(?!0+(?![0-9a-f]))[0-9a-f]{7,40}(?![0-9A-Za-z])")
+HOSTLOG_HDR = re.compile(r"^# host-log: (\S.*?) @ ([0-9a-f]{7,40})\s*$")
+HOSTLOG_REG = {
+    # "<log path>": "<why its command and commit cannot be recovered>" — registered 2026-12-03 by LEDGERGATE (SR1314)
+    "docs/dev/evidence/aetherdevtools/check.log":
+        "a host cargo log; it names only the CUT 25d8c447 and the compile was of the branch's edits on top of it — "
+        "no file or row names the commit the command ran on",
+    "docs/dev/evidence/aetherdevtools2/check.log":
+        "a host cargo log cited by no row; cargo output only — no file or row names the command's commit",
+    "docs/dev/evidence/h264core/check.log":
+        "a host cargo log; H264CORE.md says it is the last run of the series and the series' last commit is named nowhere",
+    "docs/dev/evidence/vp9core/check.log":
+        "a host cargo log; row SR116's only sha 7af171f2 is AETHERDEVTOOLS2's fold, not VP9CORE's — the command's commit is named nowhere",
+}
+def anchor_verdict(path, body, cwd=None, shallow=None, reg=None):
+    """THE ONE anchor decision, shared by the scan and the fixtures. -> (verdict, sha|None):
+    anchored · host · host-nv · host-red · registered · red · stale (a registered log that no longer needs it)."""
+    shallow = SHALLOW if shallow is None else shallow
+    reg = HOSTLOG_REG if reg is None else reg
+    v, s = "red", None
+    if BOOT_ANCHOR.search(body):
+        v = "anchored"
+    else:
+        m = HOSTLOG_HDR.match(body.split("\n", 1)[0])
+        if m:
+            s = m.group(2)
+            v = "host" if sha_exists(s, cwd) else ("host-nv" if shallow else "host-red")
+        elif path in reg:
+            v = "registered"
+    if path in reg and v != "registered":
+        return "stale", v
+    return v, s
+hostlog_seen, hostlog_registered = set(), []
 for lg in sorted(glob.glob("docs/dev/evidence/**/*.log", recursive=True)):
     try: body = open(lg, errors="replace").read()
     except OSError: body = ""
-    if not re.search(r"size 0x[0-9a-fA-F]+|img=\[0x[0-9a-fA-F]+|KELF min=0x[0-9a-fA-F]+ max=0x[0-9a-fA-F]+", body):
-        red.append(f"{lg}: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable")
+    _v, _s = anchor_verdict(lg, body)
+    if lg in HOSTLOG_REG:
+        hostlog_seen.add(lg)
+    if _v == "red":
+        red.append(f"{lg}: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…`, `KELF min=0x… max=0x…`, "
+                   f"`WXN-M3B: xseg=[…` or `[vfs] root = boot volume … match=… sha=…`) — unidentifiable; a log that is "
+                   f"not a serial capture says so on line 1: `# host-log: <command> @ <sha>`")
+    elif _v == "host-red":
+        red.append(f"{lg}: host-log header names sha {_s} which is not a commit in this repo")
+    elif _v == "host-nv":
+        SHALLOW_HOST.add((lg, _s))
+    elif _v == "registered":
+        hostlog_registered.append(f"{lg}: REGISTERED — {HOSTLOG_REG[lg]}")
+    elif _v == "stale":
+        red.append(f"stale host-log registration {lg} — it is now `{_s}` (an anchor or a host-log header); delete the entry")
+for _k in HOSTLOG_REG:
+    if _k not in hostlog_seen:
+        red.append(f"stale host-log registration {_k} — the file is not in this tree; delete the entry")
 
 # RULINGS.md (pi 6, 2026-09-05): rulings get reversed (the cube, EVAC); an append-only quote file lets a
 # reader find only the dead one. Every R-row carries status ∈ {live, superseded, retracted} and, when
@@ -885,6 +1063,123 @@ if _tail_bad("| A1 | item | rmbp | flies | open | ev | closed by 1234abcd |"):
     _CTL.append("TRAILING TEXT: a well-formed row was reported")
 if _tail_bad("prose about A1 that ends without a pipe"):
     _CTL.append("TRAILING TEXT: a PARAGRAPH was judged; prose is never a row")
+
+# LEDGERGATE (SR1314) FIXTURES: every relaxed rule has a CONTROL (the relaxed case passes) and a PLANT (the rule
+# still fires), run through the SAME functions the scan uses, against a throwaway repo built here every run:
+#   main c1 -> c2, hw-rmbp = c2, side = c3 off c1, dec = a commit off c1 whose 7-char abbreviation is all digits;
+#   B = a full clone, C = a `--depth 1 --no-single-branch` (shallow) clone of it.
+# Built under the tree's own unaos/target/gates-tmp (the dir this script already pins for the firmware census;
+# never /tmp) and removed on every path. A repo that cannot be built is a failed control: exit 2, no verdict.
+import tempfile, shutil
+def _fx(cond, what):
+    if not cond:
+        _CTL.append(what)
+_fxbase = os.path.join(root, "unaos", "target", "gates-tmp")
+_fxd = None
+try:
+    os.makedirs(_fxbase, exist_ok=True)
+    _fxd = tempfile.mkdtemp(prefix="ledgerfx.", dir=_fxbase)
+    _fxenv = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                  GIT_AUTHOR_NAME="ledgerfx", GIT_AUTHOR_EMAIL="ledgerfx@invalid",
+                  GIT_COMMITTER_NAME="ledgerfx", GIT_COMMITTER_EMAIL="ledgerfx@invalid")
+    def _g(*a, cwd=None, inp=None):
+        r = subprocess.run(["git"] + list(a), cwd=cwd, env=_fxenv, input=inp, capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError(f"git {' '.join(a[:2])}: {r.stderr.strip()[:160]}")
+        return r.stdout.strip()
+    _A = os.path.join(_fxd, "A"); _B = os.path.join(_fxd, "B"); _C = os.path.join(_fxd, "C")
+    _g("init", "-q", "-b", "main", _A)
+    _T = _g("mktree", cwd=_A, inp="")
+    _c1 = _g("commit-tree", _T, "-m", "c1", cwd=_A)
+    _c2 = _g("commit-tree", _T, "-p", _c1, "-m", "c2", cwd=_A)
+    _c3 = _g("commit-tree", _T, "-p", _c1, "-m", "c3", cwd=_A)
+    _dec = None
+    for _i in range(4000):          # (10/16)^7: about one try in 27
+        _d = _g("commit-tree", _T, "-p", _c1, "-m", f"dec {_i}", cwd=_A)
+        if _d[:7].isdigit():
+            _dec = _d; break
+    if _dec is None:
+        raise RuntimeError("no all-decimal commit abbreviation in 4000 tries")
+    for _ref, _sha in (("main", _c2), ("hw-rmbp", _c2), ("side", _c3), ("dec", _dec)):
+        _g("update-ref", f"refs/heads/{_ref}", _sha, cwd=_A)
+    _g("clone", "-q", "--no-local", "file://" + _A, _B)
+    _g("clone", "-q", "--depth", "1", "--no-single-branch", "file://" + _A, _C)
+    _hB = heads(_B)
+    _fx(_shallow(_C) and not _shallow(_B), "FIXTURE: the shallow / full clone pair did not come out shallow / full")
+    _fx("origin/hw-rmbp" in _hB, "FIXTURE: the full clone has no origin/hw-rmbp head")
+    _d7 = _dec[:7]
+    # RULE 1 — an all-decimal token is a sha only if it resolves; `sha:` forces; a-f tokens unchanged.
+    _cand, _nums = sha_candidates("moved 1234567 bytes in 2026120 ms", _B)
+    _fx(not _cand and _nums == {"1234567", "2026120"}, "RULE 1 CONTROL: a plain number in prose was read as a sha")
+    _cand, _ = sha_candidates(f"fixed in {_d7}", _B)
+    _fx(_cand == {_d7} and judge_sha(_d7, "flown", None, _B, _hB, False) == "red-unreached",
+        "RULE 1 PLANT: a real all-decimal commit on no head was not judged")
+    _cand, _ = sha_candidates("closed by deadbee1", _B)
+    _fx(_cand == {"deadbee1"} and judge_sha("deadbee1", "open", None, _B, _hB, False) == "red-missing",
+        "RULE 1 PLANT: a hex token that is no object (deadbee1) did not red")
+    _cand, _ = sha_candidates("pinned sha:1234567 here", _B)
+    _fx(_cand == {"1234567"} and judge_sha("1234567", "open", None, _B, _hB, False) == "red-missing",
+        "RULE 1 PLANT: a `sha:`-forced all-decimal token was not judged")
+    _cand, _nums = sha_candidates("image sha256:1234567 and blob:deadbee1", _B)
+    _fx(not _cand and not _nums, "RULE 1 CONTROL: a labelled artifact digest was judged")
+    # RULE 2 — a shallow clone's "not an ancestor" is NO VERDICT; a positive answer counts; the full clone reds.
+    _hC = heads(_C)
+    _fx(judge_sha(_c3, "flown", "rmbp", _C, _hC, True) == "nv-shallow-unreached",
+        "RULE 2 CONTROL: a shallow clone's 'not an ancestor' was not NO VERDICT")
+    _fx(judge_sha(_c2, "flown", "rmbp", _C, _hC, True) == "ok",
+        "RULE 2 CONTROL: a shallow clone's positive ancestry answer did not count")
+    _fx(judge_sha(_c1, "flown", "rmbp", _C, _hC, True) == "nv-shallow-missing",
+        "RULE 2 CONTROL: a sha past the shallow cut was not NO VERDICT")
+    _fx(judge_sha(_c3, "flown", "rmbp", _B, _hB, False) == "red-unreached",
+        "RULE 2 PLANT: the full clone did not red a sha on no track head")
+    # RULE 2b — a missing track head is NO VERDICT for rows of that track, and only for them.
+    _hBx = [h for h in _hB if not h.endswith("hw-rmbp")]
+    _fx(judge_sha(_c3, "flown", "rmbp", _B, _hBx, False) == "nv-trackhead",
+        "RULE 2b CONTROL: a row whose track head is absent was not NO VERDICT")
+    _fx(judge_sha(_c3, "flown", None, _B, _hBx, False) == "red-unreached",
+        "RULE 2b PLANT: a row with no track was excused by an absent track head")
+    _fx(judge_sha(_c2, "flown", "rmbp", _B, _hBx, False) == "ok",
+        "RULE 2b CONTROL: a sha on a present head was not ok")
+    _fx(row_track("docs/dev/LEDGER.md", "rmbp (Stria)") == "rmbp" and row_track("docs/dev/OS/orin-ledger.md", "shared")
+        == "orin" and row_track("docs/dev/OS/zenbook-ledger.md", "zenbook") is None, "RULE 2b: row_track mapped a row wrongly")
+    # RULE 3 — the two newer x86 identity lines anchor; a host log declares itself on line 1; a stamp that names
+    # nothing never anchors.
+    _root = "[1:2Z] [vfs] root = boot volume serial=0x3ae71168 source=sdhc match=/KERNEL.ELF sha={} unafs=present ::\n"
+    _fx(anchor_verdict("x.log", "[ ?ms] :: WXN-M3B: xseg=[0x78E10000,0x79380000) xpages=1392 armed=0 ::\n",
+                       _B, False, {})[0] == "anchored", "RULE 3 CONTROL: the WXN-M3B xseg span did not anchor")
+    _fx(anchor_verdict("x.log", _root.format("a704f79f"), _B, False, {})[0] == "anchored",
+        "RULE 3 CONTROL: the [vfs] root match= sha= line did not anchor")
+    _fx(anchor_verdict("x.log", _root.format("unstamped"), _B, False, {})[0] == "red",
+        "RULE 3 PLANT: sha=unstamped anchored")
+    _fx(anchor_verdict("x.log", _root.format("0000000"), _B, False, {})[0] == "red",
+        "RULE 3 PLANT: an all-zero stamp anchored")
+    _fx(anchor_verdict("x.log", "[1:2Z] [vfs] root-pass BOUND source=sdhc match=/KERNEL.ELF at=4241ms pass=1\n",
+                       _B, False, {})[0] == "red", "RULE 3 PLANT: a root-pass line with no sha anchored")
+    _fx(anchor_verdict("x.log", f"# host-log: cargo check -p x @ {_c2[:9]}\n   Compiling x\n", _B, False, {})[0] == "host",
+        "RULE 3 CONTROL: a host-log header naming a real commit was not accepted")
+    _fx(anchor_verdict("x.log", "# host-log: cargo check -p x @ deadbee1\n", _B, False, {})[0] == "host-red",
+        "RULE 3 PLANT: a host-log header naming no commit did not red")
+    _fx(anchor_verdict("x.log", f"# host-log: cargo check -p x @ {_c1[:9]}\n", _C, True, {})[0] == "host-nv",
+        "RULE 3 CONTROL: a host-log sha past a shallow cut was not NO VERDICT")
+    _fx(anchor_verdict("x.log", "   Compiling x\n# host-log: cargo check @ " + _c2[:9] + "\n", _B, False, {})[0] == "red",
+        "RULE 3 PLANT: a host-log header below line 1 was accepted")
+    _fx(anchor_verdict("x.log", "   Compiling x\n", _B, False, {"x.log": "why"})[0] == "registered",
+        "RULE 3 CONTROL: a registered host log was not printed as registered")
+    _fx(anchor_verdict("x.log", "size 0x1234\n", _B, False, {"x.log": "why"})[0] == "stale",
+        "RULE 3 PLANT: a registered log that now carries an anchor was not stale")
+    # RULE 4 — a registered never-committed path is printed, not red; the registry goes stale both ways.
+    _rk = "docs/dev/LEDGER.md:SR9:docs/dev/evidence/nowhere/X.md"
+    _fx(evidence_verdict(_rk, False, {_rk: "why"}) == "registered", "RULE 4 CONTROL: a registered missing path was not registered")
+    _fx(evidence_verdict(_rk, True, {_rk: "why"}) == "stale-exists", "RULE 4 PLANT: a registered path that exists was not stale")
+    _fx(evidence_verdict(_rk, False, {}) == "red-missing", "RULE 4 PLANT: an unregistered missing path did not red")
+    _fx(evidence_uncited(set(), ["docs/dev/LEDGER.md"], {_rk: "why"}) == [_rk]
+        and evidence_uncited({_rk}, ["docs/dev/LEDGER.md"], {_rk: "why"}) == [],
+        "RULE 4 PLANT: a registration no row cites was not stale")
+except Exception as _e:
+    _CTL.append(f"FIXTURE: the self-test repo could not be built or judged ({_e})")
+finally:
+    if _fxd:
+        shutil.rmtree(_fxd, ignore_errors=True)
 if _CTL:
     for _c in _CTL:
         say("NO VERDICT — control failed: " + _c)
@@ -979,6 +1274,9 @@ for _k, _why in DEFERRAL_REG.items():
     if _k not in def_seen and _k.split(":")[0] in files:
         red.append(f"stale deferral registration {_k} — that row no longer defers; delete the entry ({_why})")
 
+for _k in evidence_uncited(ev_seen, files):
+    red.append(f"stale evidence registration {_k} — no row cites that path any more; delete the entry ({EVIDENCE_REG[_k]})")
+
 for p in skipped: say(f"SKIP {p} — not in this tree (arrives at the trunk sync)")
 if rows_seen == 0:
     say("NO VERDICT — no ledger rows found in", files or "(no ledger files)"); sys.exit(2)
@@ -1004,6 +1302,14 @@ say(f"FOLD SHAPES — STATE-line uniqueness over {len(QUEUES)} queue file(s): {s
 if registered:
     say(f"FIELD COUNT — {len(registered)} registered exception(s); NOT findings, and each must reach zero:")
     for r in registered: detail(r)
+if ev_registered:
+    say(f"EVIDENCE — {len(ev_registered)} registered never-committed path(s); NOT findings, and not owed to zero "
+        f"(a file that was never committed cannot arrive; SR1314):")
+    for r in ev_registered: detail(r)
+if hostlog_registered:
+    say(f"HOST LOGS — {len(hostlog_registered)} registered host log(s) with no recoverable `# host-log:` header; "
+        f"NOT findings, each must reach zero (SR1314):")
+    for r in hostlog_registered: detail(r)
 if queue_registered:
     _byf = {}
     for (fp, cid), (n, ln) in sorted(queue_registered.items()):
@@ -1024,8 +1330,24 @@ if deferred:
 # three identical findings, and duplicate findings are how a gate teaches people to skim its output.
 # Order-preserving so the first occurrence still reads in file order.
 red = list(dict.fromkeys(red))
-if SHALLOW_SKIP:
-    say(f"SHALLOW CLONE — {len(SHALLOW_SKIP)} cited sha(s) not in this clone: NO VERDICT on them (unshallow to judge them); NOT a pass")
+say(f"SHA TOKENS — {len(NUMBERS)} distinct all-decimal token(s) resolve to no commit and were read as numbers, "
+    f"not shas (SR1314; write `sha:<hex>` to force the check)")
+if SHALLOW_SKIP or SHALLOW_ANC or SHALLOW_HOST:
+    say(f"SHALLOW CLONE — {len(SHALLOW_SKIP)} cited sha(s) not in this clone, {len(SHALLOW_ANC)} \"not an ancestor\" "
+        f"answer(s) over {len({_s for _w, _r, _s in SHALLOW_ANC})} sha(s) (a shallow history cannot prove non-ancestry; "
+        f"a positive answer still counts) and {len(SHALLOW_HOST)} host-log header sha(s): NO VERDICT on them "
+        f"(unshallow to judge them); NOT a pass")
+# THE TRACK HEADS, printed every run (SR1314): which ref stands for each track here, and a MISSING one named with
+# the NO VERDICT it caused — never silence, never a red.
+say("TRACK HEADS — " + " · ".join(
+    f"{_b}: " + (", ".join(_h for _h in HEADS if _h in (_b, "origin/" + _b)) if track_present(_t) else
+                 f"MISSING (no {_b} or origin/{_b} ref) — {len(TRACK_NV.get(_t, ()))} row-sha ancestry answer(s) of "
+                 f"that track NO VERDICT")
+    for _t, _b in TRACK_REF.items()))
+NV_COUNTS = (len(SHALLOW_SKIP) + len(SHALLOW_HOST), len(SHALLOW_ANC), sum(len(v) for v in TRACK_NV.values()))
+if any(NV_COUNTS):
+    say(f"NO VERDICT — shallow-missing {NV_COUNTS[0]} · shallow-unreached {NV_COUNTS[1]} · track-head-missing "
+        f"{NV_COUNTS[2]}: these were not judged, so this run cannot pass (exit 2 when nothing is red)")
 deferred = list(dict.fromkeys(deferred))
 def _notation_note():
     # LAST line of either verdict: the escape is only honest if its use is COUNTED and said out loud.
@@ -1038,8 +1360,8 @@ if red:
     for r in red: detail(r)
     _notation_note()
     sys.exit(1)
-if SHALLOW_SKIP:
-    sys.exit(2)  # GATEREVIEW F11: no red, but the shas were not judged — no verdict, never OK
+if any(NV_COUNTS):
+    sys.exit(2)  # GATEREVIEW F11, widened by SR1314: no red, but something was not judged — no verdict, never OK
 _defnote = f", {len(deferred)} cross-branch ref(s) deferred" if deferred else ""
 say(f"OK — {rows_seen} rows in {len(files)} ledger file(s) + RULINGS + {len(QUEUES)} queue file(s): ids unique, field counts match their header, absence claims name an enumeration (lexical sampler — see the header), status ∈ enum, owners known, cross-refs resolve{_defnote}, every deferral names an owner and an expiry, shas exist, evidence in git and anchored, rulings live or superseded-by a real R<n>, no conflict markers, every queue citation resolves, one STATE line per claim, every ledger row ends at its final pipe, no row lost at a fold")
 _notation_note()
@@ -1125,3 +1447,17 @@ exit "$rc"
 #   (X86BIND + AHCIFLY at fb29c268, AHCIWRITE at a84c8f32), 0 false. The wide rule -> 6, 3 of them
 #   rewords; dropped, and the numbers are in _row_losses.
 #   `git show 754f9107:docs/dev/OS/rmbp-ledger.md | sed -n '21p;123p'` is A1/B89 with the tail.
+#
+# GO-RED PROOF, FOURTH CUT (LEDGERGATE SR1314, 2026-12-03). The four relaxations carry their controls and plants IN
+# the `_CTL` block (every run, a throwaway repo under unaos/target/gates-tmp; a misfire is exit 2). Each was proven
+# to fire by mutating a COPY of this script and running it on a scratch root, one mutation at a time:
+#   rule 1   decimal always a candidate          -> "RULE 1 CONTROL: a plain number in prose was read as a sha"
+#            the `sha:` force removed            -> "RULE 1 PLANT: a `sha:`-forced all-decimal token was not judged"
+#   rule 2   shallow negative answer reds        -> "RULE 2 CONTROL: a shallow clone's 'not an ancestor' was not NO VERDICT"
+#            the track-head arm removed          -> "RULE 2b CONTROL: a row whose track head is absent was not NO VERDICT"
+#   rule 3   the all-zero stamp guard removed    -> "RULE 3 PLANT: an all-zero stamp anchored"
+#            the xseg alternative removed        -> "RULE 3 CONTROL: the WXN-M3B xseg span did not anchor"
+#            the header searched anywhere        -> "RULE 3 CONTROL: a host-log header naming a real commit was not accepted"
+#   rule 4   a registered existing path is ok    -> "RULE 4 PLANT: a registered path that exists was not stale"
+# The finding lists before and after each rule, on this shallow clone at 8b405f261, are in
+# docs/dev/evidence/wave36-seat/ledgergate/.

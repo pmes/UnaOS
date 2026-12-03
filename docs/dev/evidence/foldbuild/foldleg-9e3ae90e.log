@@ -1,3 +1,4 @@
+# host-log: ./arroyo foldleg @ 9e3ae90e
 FOLDLEG: tree=/root/unaos-bench/scratch/cloud/foldbuild/wt-9e3ae90e/unaos line=/home/user/exec/foldbuild/unaos/scripts/image-line.env @untracked knobs=44 caller_knobs_cleared=0 skipped=UNAOS_WIFI_FW_PATH (media-only: no compile reads it — arroyo stages it onto the card)
 FOLDLEG: note — this tree's builder predates --build-only; ran with UNAOS_PACKAGE_ONLY=1 UNAOS_TESTF=0 UNAOS_NOSRC=1 (no QEMU, no fetch)
 ⚡ kernel features: witness,selfhost,wcg-paygo,wcdvalve,logts,ehcihid,kbdwit,smc,sdw,sdhcblk,bt,btc,login,installdemo,smolnet,wifi,wifi2,wifi3,wifi4,nvidia-kepler,nvidia-kepler-takeover,noaspm,wc,nvidia-kepler-vblank,deadman,instgui,linuxabi,busreg,lumen,netring3,selfdiag,lidsleep,videoplayer,intel-ivb,unaos_ivb,gen7,gen7r8,gen7blit,gmux_igd,beam,quarry,facet,sdwrite,ftdirx,usbnet,ahci,ahci-write,unafs,hda,hda-tone,ioapic

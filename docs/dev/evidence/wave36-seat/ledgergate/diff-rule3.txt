@@ -1,0 +1,44 @@
+211,251c211
+< docs/dev/evidence/aethera11y/check.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/aetherdevtools/check.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/aetherdevtools2/check.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/armvirt-1013/build.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/foldbuild/foldleg-9e3ae90e.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/h264core/check.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/pikernel8test-1013/run1-build.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/pikernel8test-1013/run2-build.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/pikernel8test-1013/serial-pi.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight21/f21-boots.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight22/f22-boots.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight23/f23-boots.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight24/f24-boots.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight25/f25-boots.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight26/f26-boot.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight26/f26-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight26/f26-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight27/f27-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight28/f28-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight29/f29-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight30/f30-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight31/f31-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight31/f31-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight32/f32-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight32/f32-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight33/f33-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight33/f33-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight34/f34-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight34/f34-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight35/f35-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight35/f35-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight35/f35-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight36/f36-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight36/f36-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight36/f36-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight37/f37-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight37/f37-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight39/f39-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight39/f39-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/rmbp-0915/flight39/f39-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+< docs/dev/evidence/vp9core/check.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+---
+> docs/dev/evidence/rmbp-0915/flight39/f39-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…`, `KELF min=0x… max=0x…`, `WXN-M3B: xseg=[…` or `[vfs] root = boot volume … match=… sha=…`) — unidentifiable; a log that is not a serial capture says so on line 1: `# host-log: <command> @ <sha>`
