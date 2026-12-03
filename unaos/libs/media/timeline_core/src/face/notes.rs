@@ -10,7 +10,7 @@
 
 use alloc::string::String;
 
-use crate::editor::EditorState;
+use crate::editor::{self, EditorState};
 use crate::view::TcUnit;
 use crate::{Clip, Timeline};
 
@@ -307,6 +307,474 @@ pub fn grade_slider_live(g: crate::Grade) -> String {
     format!("{} ..", grade_slider_line(g))
 }
 
+// ---- 4c-v-b (SR1321): the edit and word notes, the refusals and the readings ----
+
+use alloc::vec::Vec;
+
+/// The plural `s` of a count (`1 clip`, `2 clips`).
+fn s(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+/// STRIAGAPSNOTE: track `t`'s label `V<n>` / `A<n>` (the number within its kind; 1 when unknown).
+pub fn gaps_note_label(tl: &Timeline, track: usize) -> String {
+    let k = if tl.tracks.get(track).is_some_and(|t| t.kind == crate::Kind::Video) { "V" } else { "A" };
+    format!("{k}{}", tl.track_number(track).unwrap_or(1))
+}
+
+/// STRIAGAPSTHREE (SR9028): a close-gaps word's success line when it removed fades: `<word>: closed <g> gap(s), removed <f>
+/// fade(s)`; `None` when it removed none (the word says nothing then).
+pub fn close_gaps_note(word: &str, gaps: usize, gone: usize) -> Option<String> {
+    (gone > 0).then(|| format!("{word}: closed {gaps} gap{}, removed {gone} fade{}", s(gaps), s(gone)))
+}
+
+/// STRIAGAPSALLTRACKS (SR929): `close-gaps all`'s refusal, naming the refusing track (`V<n>: ` / `A<n>: `) when the
+/// all-track close names one.
+pub fn close_gaps_all_refusal(tl: &Timeline, e: &EditError) -> String {
+    let name = match tl.close_gaps_all() {
+        Err((t, _)) => {
+            let kind = tl.tracks[t].kind;
+            let n = tl.tracks[..=t].iter().filter(|k| k.kind == kind).count();
+            format!("{}{n}: ", if kind == crate::Kind::Video { 'V' } else { 'A' })
+        }
+        Ok(_) => String::new(),
+    };
+    format!("close-gaps all: {name}{e}")
+}
+
+/// STRIAGAPSTHREE: `close-gaps keep`'s line while gaps were kept: `close-gaps keep: closed <c> gap(s), kept <k>`.
+pub fn close_gaps_keep_note(closed: usize, kept: usize) -> Option<String> {
+    (kept > 0).then(|| format!("close-gaps keep: closed {closed} gap{}, kept {kept}", s(closed)))
+}
+
+/// STRIAGAPSKEEPALL: the forms `close-gaps keep` takes.
+pub const GAPS_KEEP_FORMS: &str = "close-gaps keep, close-gaps keep all or close-gaps keep sync";
+
+/// STRIAGAPSKEEPALL: `close-gaps keep <other>`'s refusal.
+pub fn close_gaps_keep_forms_refusal() -> String {
+    format!("close-gaps keep: say {GAPS_KEEP_FORMS}")
+}
+
+/// STRIAGAPSKEEPALL: `close-gaps keep all|sync`'s line while gaps were kept: `<word>: closed <c> gap(s), kept <k> gap(s)`.
+pub fn close_gaps_keep_all_note(word: &str, closed: usize, kept: usize) -> Option<String> {
+    (kept > 0).then(|| format!("{word}: closed {closed} gap{}, kept {kept} gap{}", s(closed), s(kept)))
+}
+
+/// STRIAGAPSKEEPALL: `close-gaps keep all|sync`'s refusal (`keep all` names the refusing track).
+pub fn close_gaps_keep_all_refusal(tl: &Timeline, sync: bool, word: &str, e: &EditError) -> String {
+    let name = match (sync, tl.close_gaps_keep_all()) {
+        (false, Err((t, _))) => tl.track_name(t).map_or(String::new(), |n| format!("{n}: ")),
+        _ => String::new(),
+    };
+    format!("{word}: {name}{e}")
+}
+
+/// STRIAMARKSGOTO (SR9388): `marks: <in> .. <out>` (`unset` for a missing mark).
+pub fn marks_note(marks: (Option<i64>, Option<i64>), fps: Option<u32>) -> String {
+    let one = |m: Option<i64>| super::info::mark_text(m, fps);
+    format!("marks: {} .. {}", one(marks.0), one(marks.1))
+}
+
+/// STRIAEXPORTMARKER: an export line named for its marker: `export: <marker>: <rest>`.
+pub fn marker_line(line: String, marker: Option<&str>) -> String {
+    let named = marker.and_then(|m| line.strip_prefix("export: ").map(|rest| format!("export: {m}: {rest}")));
+    named.unwrap_or(line)
+}
+
+/// STRIAMARKSELECTIONNOTE (SR9333): a mark word's span `<word>: <in> .. <out>` (the marks it set; an unset side empty).
+pub fn mark_span_note(tl: &Timeline, v: &str) -> String {
+    let (a, b) = tl.marks;
+    let (a, b) = (a.map_or_else(String::new, |t| editor::jump_tc(tl, t)), b.map_or_else(String::new, |t| editor::jump_tc(tl, t)));
+    format!("{v}: {a} .. {b}")
+}
+
+/// STRIASYNCMARKERS: the markers a sync word moved: `, 1 marker moved` / `, <k> markers moved`, nothing for none.
+pub fn sync_markers_note(mk: &Result<usize, (crate::Marker, crate::Marker, i64)>) -> String {
+    match mk {
+        Ok(0) | Err(_) => String::new(),
+        Ok(1) => ", 1 marker moved".to_string(),
+        Ok(k) => format!(", {k} markers moved"),
+    }
+}
+
+/// STRIASELECTIONNOTELABEL (SR9843): a track's label (`Timeline::track_label`).
+pub fn selection_label(tl: &Timeline, track: usize) -> String {
+    tl.track_label(track)
+}
+
+/// STRIACHANGEDNOTE: a track's label `V<n>` / `A<n>`, `?` for no such track.
+pub fn changed_label(tl: &Timeline, i: usize) -> String {
+    match (tl.tracks.get(i), tl.track_number(i)) {
+        (Some(t), Some(n)) => format!("{}{n}", if t.kind == crate::Kind::Video { "V" } else { "A" }),
+        _ => "?".to_string(),
+    }
+}
+
+/// STRIAGAPSLINKSPLIT: a close-gaps word refused because it would split a linked pair: `<word>: <track> clip <n>: <e>; use
+/// gap-close-sync`; `None` for any other refusal.
+pub fn link_split_text(tl: &Timeline, v: &str, e: EditError) -> Option<String> {
+    if e != EditError::LinkSplit {
+        return None;
+    }
+    let (t, i) = tl.close_gaps_tracks_split()?;
+    Some(format!("{v}: {} clip {}: {e}; use gap-close-sync", tl.track_label(t), i + 1))
+}
+
+/// STRIASELECTSAMEFAMILY (SR9503): `select-same-attrs ...`'s line, `<the words>: <n> clips selected` (a success holds the
+/// primary and at least one match, so the count is never 1); `None` for any other word.
+pub fn select_same_note(st: &EditorState, v: &str) -> Option<String> {
+    if v.split_ascii_whitespace().next() != Some("select-same-attrs") {
+        return None;
+    }
+    Some(format!("{}: {} clips selected", v.split_ascii_whitespace().collect::<Vec<_>>().join(" "), st.set.len()))
+}
+
+/// STRIASELECTIONNOTE (SR9421): the `selection` word's note: `selection: 1 clip on <track>, <a> .. <b>`, `selection: <n>
+/// clips on <k> track(s), <a> .. <b>`, then `, <g> linked`; `selection: none`.
+pub fn selection_note(st: &EditorState) -> String {
+    let tl = &st.timeline;
+    let clips: Vec<(usize, Clip)> = st.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, *c))).collect();
+    match (clips.iter().map(|(_, c)| c.at).min(), clips.iter().map(|(_, c)| c.end()).max()) {
+        (Some(a), Some(b)) => {
+            let span = format!("{} .. {}", editor::jump_tc(tl, a), editor::jump_tc(tl, b));
+            let mut tracks: Vec<usize> = clips.iter().map(|&(t, _)| t).collect();
+            tracks.dedup();
+            let head = if clips.len() == 1 {
+                format!("selection: 1 clip on {}, {span}", selection_label(tl, clips[0].0))
+            } else {
+                let k = tracks.len();
+                format!("selection: {} clips on {k} track{}, {span}", clips.len(), s(k))
+            };
+            match st.linked_count() {
+                0 => head,
+                g => format!("{head}, {g} linked"),
+            }
+        }
+        _ => String::from("selection: none"),
+    }
+}
+
+/// STRIALINKNOTE (SR9394): a link word's note: `<word>: <n> clip(s) selected, <k> linked` (`unlink`: `<before> unlinked`,
+/// `before` read before the word).
+pub fn link_note(st: &EditorState, v: &str, before: usize) -> String {
+    let n = st.set.len();
+    format!("{v}: {n} clip{} selected, {}", s(n), if before > 0 { format!("{before} unlinked") } else { format!("{} linked", st.linked_count()) })
+}
+
+/// STRIACLIPBOARDNOTE (SR9501): a clipboard entry's track as it stands now: `V<n>` / `A<n>`, `?` once it is gone or of
+/// another kind.
+pub fn clipboard_track(tl: &Timeline, track: usize, kind: crate::Kind) -> String {
+    match (tl.tracks.get(track), tl.track_number(track)) {
+        (Some(tr), Some(n)) if tr.kind == kind => format!("{}{n}", if kind == crate::Kind::Video { "V" } else { "A" }),
+        _ => String::from("?"),
+    }
+}
+
+/// STRIACLIPBOARDNOTE (SR9501): `clipboard-info: <n> clip(s) from <tracks>, <length>`, `clipboard-info: empty`.
+pub fn clipboard_note(st: &EditorState) -> String {
+    let tl = &st.timeline;
+    let clip = &st.clipboard;
+    match (clip.iter().map(|e| e.2.at).min(), clip.iter().map(|e| e.2.end()).max()) {
+        (Some(a), Some(b)) => {
+            let mut idx: Vec<(usize, crate::Kind)> = clip.iter().enumerate().map(|(i, e)| (st.clipboard_track_now(i).unwrap_or(usize::MAX), e.1)).collect();
+            idx.sort_by_key(|e| e.0);
+            idx.dedup_by_key(|e| e.0);
+            let labels: Vec<String> = idx.iter().map(|&(t, k)| clipboard_track(tl, t, k)).collect();
+            let tracks = match labels.split_last() {
+                Some((last, [])) => last.clone(),
+                Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+                None => String::new(),
+            };
+            let n = clip.len();
+            format!("clipboard-info: {n} {} from {tracks}, {}", if n == 1 { "clip" } else { "clips" }, editor::jump_tc(tl, b - a))
+        }
+        _ => String::from("clipboard-info: empty"),
+    }
+}
+
+/// STRIATRANSSTEPNOTEFOLD (SR9901): a transition length `<tc> (<n> ticks)`, `<n> ticks` without a frame rate.
+pub fn transition_len_phrase(tl: &Timeline, n: i64) -> String {
+    match tl.fps() {
+        Some(f) => format!("{} ({n} ticks)", crate::edl::timecode(n, f)),
+        None => format!("{n} ticks"),
+    }
+}
+
+/// STRIATRANSITIONSTEP: the selected transition's length after a `dur-` / `dur+` step, `transition: <length>`.
+pub fn transition_note(st: &EditorState) -> Option<String> {
+    let n = st.selected_transition()?.dur;
+    Some(format!("transition: {}", transition_len_phrase(&st.timeline, n)))
+}
+
+/// STRIATRANSKINDWORDSWAP (SR9883): a transition kind's code (`edl::kind_code`).
+pub fn transition_kind_label(k: crate::TransitionKind) -> String {
+    crate::edl::kind_code(k)
+}
+
+/// STRIATRANSITIONLIST: the track `transition-list` reads: the selected transition's, the selection's, the highest video.
+pub fn transition_list_track(st: &EditorState) -> Result<usize, EditError> {
+    let last_video = st.timeline.tracks.iter().rposition(|tr| tr.kind == crate::Kind::Video);
+    st.transition.map(|(t, _)| t).or(st.selection.map(|(t, _)| t)).or(last_video).ok_or(EditError::NoTrack)
+}
+
+/// STRIATRANSITIONLIST (SR9478): `transition-list: <track>: <items>` (five around the selected one, `[..]` marking it, `..`
+/// where more lie, `; <n> transitions` past five), or `transition-list: no transition on <track>`.
+pub fn transition_list_line(st: &EditorState) -> Result<String, EditError> {
+    use super::info::{transition_info_label, transition_info_more, transition_info_tc};
+    let tl = &st.timeline;
+    let t = transition_list_track(st)?;
+    let tr = tl.tracks.get(t).ok_or(EditError::NoTrack)?;
+    let label = transition_info_label(tl, t);
+    let n = tr.transitions.len();
+    if n == 0 {
+        return Ok(format!("transition-list: no transition on {label}"));
+    }
+    let sel = st.transition.filter(|&(st_t, i)| st_t == t && i < n).map(|(_, i)| i);
+    let start = sel.map_or(0, |x| x.saturating_sub(2).min(n.saturating_sub(5)));
+    let end = (start + 5).min(n);
+    let items: Vec<String> = (start..end)
+        .map(|i| {
+            let x = &tr.transitions[i];
+            let item = format!("{}{} {}", crate::edl::kind_code(x.kind), transition_info_more(tl, t, x).0, transition_info_tc(tl, x.at));
+            if sel == Some(i) { format!("[{item}]") } else { item }
+        })
+        .collect();
+    let (pre, post) = (if start > 0 { ".. " } else { "" }, if end < n { " .." } else { "" });
+    let count = if n > 5 { format!("; {n} transition{}", s(n)) } else { String::new() };
+    Ok(format!("transition-list: {label}: {pre}{}{post}{count}", items.join(", ")))
+}
+
+/// STRIATRANSITIONS: `transitions: <n> (<k> <kind>, ...)` by kind in code order, `transitions: none`.
+pub fn transitions_line(st: &EditorState) -> String {
+    let tl = &st.timeline;
+    let all = st.transitions_in_order();
+    if all.is_empty() {
+        return String::from("transitions: none");
+    }
+    let mut kinds: Vec<(u32, String, usize)> = Vec::new();
+    for &(_, t, i) in &all {
+        let Some(x) = tl.tracks.get(t).and_then(|tr| tr.transitions.get(i)) else { continue };
+        let key = match x.kind {
+            crate::TransitionKind::Dissolve => 0u32,
+            crate::TransitionKind::Wipe(d) => 1 + d.code() as u32,
+        };
+        match kinds.iter_mut().find(|k| k.0 == key) {
+            Some(k) => k.2 += 1,
+            None => kinds.push((key, transition_kind_label(x.kind), 1)),
+        }
+    }
+    kinds.sort_by_key(|k| k.0);
+    let parts: Vec<String> = kinds.iter().map(|(_, l, n)| format!("{n} {l}")).collect();
+    format!("transitions: {} ({})", all.len(), parts.join(", "))
+}
+
+/// STRIATRANSITIONSTEPMORE (SR9310): the selected transition's line after a seek onto it: `transition: <kind>[ from|to
+/// black] <length> on <track>`.
+pub fn transition_seek_line(st: &EditorState) -> Option<String> {
+    let (t, _) = st.transition?;
+    let x = st.selected_transition()?;
+    let tl = &st.timeline;
+    let kind = transition_kind_label(x.kind);
+    let black = if x.from_black { " from black" } else if x.to_black { " to black" } else { "" };
+    let len = transition_len_phrase(tl, x.dur);
+    let ch = if tl.tracks.get(t)?.kind == crate::Kind::Video { "V" } else { "A" };
+    Some(format!("transition: {kind}{black} {len} on {ch}{}", tl.track_number(t)?))
+}
+
+/// STRIARAZORALLLOCK (SR9820): `, <k> locked track(s) skipped`, nothing at 0.
+pub fn razor_skip_note(k: usize) -> String {
+    if k == 0 { String::new() } else { format!(", {k} locked track{} skipped", s(k)) }
+}
+
+/// STRIARAZORALLLOCK (SR9820): a razor word refused: every track to cut locked names the count and the place, else
+/// `<word>: <e>`.
+pub fn razor_locked_text(v: &str, e: EditError, k: usize) -> String {
+    if e != EditError::Locked || k == 0 {
+        return format!("{v}: {e}");
+    }
+    let place = if v == "split-marks" { "the in or out mark" } else { "the playhead" };
+    format!("{v}: {k} locked track{} under {place}, nothing else to cut", s(k))
+}
+
+/// STRIARAZORNOTE (SR9469): a razor word's success line, `<word>: <n> clip(s) split[, <k> locked track(s) skipped]`.
+pub fn razor_note(v: &str, n: usize, k: usize) -> String {
+    format!("{v}: {n} clip{} split{}", s(n), razor_skip_note(k))
+}
+
+/// STRIASPLITMARKSNOTE (SR9493): a razor word with no clip to cut.
+pub fn razor_no_clip(v: &str) -> String {
+    match v {
+        "split-all" => "split-all: no clip under the playhead",
+        "split-sel" => "split-sel: no selected clip under the playhead",
+        _ => "split-marks: no clip under the in or out mark",
+    }
+    .to_string()
+}
+
+/// STRIASTRADDLE: `, <n> straddling kept`, nothing at 0.
+pub fn straddle_note(n: usize) -> String {
+    if n == 0 { String::new() } else { format!(", {n} straddling kept") }
+}
+
+/// STRIATITLE: the text a `title [<text>]` word lays (`Title` when blank); `None` for any other word.
+pub fn title_text(v: &str) -> Option<&str> {
+    if v == "title" {
+        return Some("Title");
+    }
+    let t = v.strip_prefix("title ")?.trim();
+    Some(if t.is_empty() { "Title" } else { t })
+}
+
+/// STRIATITLEINKFIELD: the entry line's seed for a title's ink, `title-style ink=<ink>`.
+pub fn title_ink_line(st: crate::TitleStyle) -> String {
+    format!("title-style ink={}", st.words().rsplit(' ').next().unwrap_or(""))
+}
+
+/// STRIATITLESIZEFIELD: the entry line's seed for a title's size and alignment.
+pub fn title_size_line(st: crate::TitleStyle) -> String {
+    let words = st.words();
+    let mut w = words.split(' ');
+    let (size, align) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
+    format!("title-style size={size} align={align}")
+}
+
+/// STRIAXFORMPRESETS (SR938): a clip's placement `pip: x <x> y <y> scale <s>`.
+pub fn placement_note(c: &Clip) -> String {
+    format!("pip: x {} y {} scale {}", c.xform.x, c.xform.y, c.xform.s)
+}
+
+/// STRIANUDGE: the nudged clip's start, `nudge: at <tick> (<tc>)` / `nudge: <n> clips, at <tick> (<tc>)`.
+pub fn nudge_line(st: &EditorState) -> Option<String> {
+    let c = st.selected()?;
+    let tc = crate::edl::timecode(c.at, st.timeline.fps().unwrap_or(25));
+    Some(match st.set.len() {
+        n if n > 1 => format!("nudge: {n} clips, at {} ({tc})", c.at),
+        _ => format!("nudge: at {} ({tc})", c.at),
+    })
+}
+
+/// STRIATRACKLIST (SR9487): the track list, video top-down then audio, eight at most: `<label> <n> clip(s)` / `<label>
+/// empty`, `[..]` around `sel`, ` ..; <n> tracks` past eight; `no track`.
+pub fn track_list_line(tl: &Timeline, sel: Option<usize>) -> String {
+    use super::info::{track_info_count, track_info_label};
+    let n = tl.tracks.len();
+    if n == 0 {
+        return "no track".to_string();
+    }
+    let video = (0..n).rev().filter(|&t| tl.tracks[t].kind == crate::Kind::Video);
+    let audio = (0..n).filter(|&t| tl.tracks[t].kind != crate::Kind::Video);
+    let items: Vec<String> = video
+        .chain(audio)
+        .take(8)
+        .map(|t| {
+            let label = track_info_label(tl, t);
+            let label = if sel == Some(t) { format!("[{label}]") } else { label };
+            match tl.tracks[t].clips.len() {
+                0 => format!("{label} empty"),
+                c => format!("{label} {}", track_info_count(c, "clip")),
+            }
+        })
+        .collect();
+    let more = if n > 8 { format!(" ..; {}", track_info_count(n, "track")) } else { String::new() };
+    format!("{}{more}", items.join(", "))
+}
+
+/// Every track's label, in track order.
+pub fn track_labels(tl: &Timeline) -> Vec<String> {
+    (0..tl.tracks.len()).map(|t| tl.track_label(t)).collect()
+}
+
+/// STRIAUNDOCOUNT: `<n> back, <m> forward`.
+pub fn depths_text(st: &EditorState) -> String {
+    format!("{} back, {} forward", st.undo_depth(), st.redo_depth())
+}
+
+/// STRIARETITLE: the entry line's seed to retitle, `retitle <text>` (a newline as `\n`).
+pub fn retitle_line(text: &str) -> String {
+    format!("retitle {}", text.replace('\n', "\\n"))
+}
+
+/// STRIAGOTO: a tick as the goto notes word it, `<tc> (tick <t>)`, `tick <t>` without a frame rate.
+pub fn tick_words(tl: &Timeline, t: i64) -> String {
+    match tl.fps() {
+        Some(fps) => format!("{} (tick {t})", crate::edl::timecode(t, fps)),
+        None => format!("tick {t}"),
+    }
+}
+
+/// STRIAGOTO: a goto word's answer: `Note("<word>: <tick words>")`, refused `<word>: <e>`.
+pub fn goto_said(tl: &Timeline, word: &str, r: Result<i64, EditError>) -> Said {
+    match r {
+        Ok(t) => Said::Note(format!("{word}: {}", tick_words(tl, t))),
+        Err(e) => Said::Error(format!("{word}: {e}")),
+    }
+}
+
+/// STRIAMARKSGOTO (SR9388): `goto-in` / `goto-out`'s line at the playhead `ph`, naming a mark past the programme's end.
+pub fn goto_mark_note(v: &str, marks: (Option<i64>, Option<i64>), ph: i64, fps: Option<u32>) -> String {
+    use super::info::mark_text;
+    let m = if v == "goto-in" { marks.0 } else { marks.1 };
+    match m {
+        Some(t) if t != ph => format!("{v}: {} (the mark {} is past the programme end)", mark_text(Some(ph), fps), mark_text(m, fps)),
+        _ => format!("{v}: {}", mark_text(Some(ph), fps)),
+    }
+}
+
+/// STRIASEQFACEDIALOG: the Seq File offer's run line (the run count and file count are the face's scan).
+pub const SEQ_OFFER_AGAIN: &str = "Seq File again: the next";
+
+/// STRIASEQFACEDIALOG: `1 run, <n> file(s)` / `run <i> of <n> runs, <f> file(s); Seq File again: the next`.
+pub fn seq_offer_text(i: usize, n: usize, files: u64) -> String {
+    let f = format!("{files} file{}", if files == 1 { "" } else { "s" });
+    if n <= 1 {
+        format!("1 run, {f}")
+    } else {
+        format!("run {} of {n} runs, {f}; {SEQ_OFFER_AGAIN}", i + 1)
+    }
+}
+
+/// STRIAROLLMORE (SR954): the roll tool's standing line.
+pub const ROLL_TOOL_NOTE: &str = "roll tool: drag a clip edge to roll its cut";
+/// STRIARIPPLETHREE (SR9034): the ripple-all tool's standing line.
+pub const RIPPLE_ALL_NOTE: &str = "ripple all: a shift-drag on a clip edge ripples every track";
+
+/// The standing tool line while the roll tool is on.
+pub fn roll_tool_note(st: &super::State) -> Option<String> {
+    st.roll_tool.then(|| ROLL_TOOL_NOTE.to_string())
+}
+
+/// The standing tool line while ripple-all is on.
+pub fn ripple_all_note(st: &super::State) -> Option<String> {
+    st.ripple_all.then(|| RIPPLE_ALL_NOTE.to_string())
+}
+
+/// STRIAPLAYNOPICTURE: `play: <reel> has no picture` (`the source` when the reel is gone).
+pub fn no_picture_note(tl: &Timeline, src: crate::SourceId) -> String {
+    let reel = tl.source(src).map_or_else(|| String::from("the source"), |s| s.reel.clone());
+    format!("play: {reel} has no picture")
+}
+
+/// STRIASAVENOTE (SR9508): the save's line: `save: <name><holds>` after a change, `save: <name>, nothing changed`, then
+/// `; <the note the save wrote>`.
+pub fn save_note(name: &str, holds: &str, changed: bool, keep: Option<String>) -> String {
+    let line = if changed { format!("save: {name}{holds}") } else { format!("save: {name}, nothing changed") };
+    match keep {
+        Some(k) => format!("{line}; {k}"),
+        None => line,
+    }
+}
+
+/// STRIAAUTOSAVEKEEP: the kept older autosave, `autosave: kept the older autosave as <name>` (the file name is the face's).
+pub fn autosave_kept_note(name: &str) -> String {
+    format!("autosave: kept the older autosave as {name}")
+}
+
+/// STRIAXFORMKEYS (SR9049) / STRIAXFORMKEYSEASE (SR9070): the selected clip's placement at the playhead, `pip: x <x> y <y>
+/// scale <s>`, then ` keys <n>` when keyed and ` ease <ease>` when not linear.
+pub fn xform_line(st: &EditorState) -> Option<String> {
+    st.selected().map(|c| (c.xform_at(st.playhead), c.xkeys.len(), c.xkeys.ease())).map(|(xf, n, e)| format!("pip: x {} y {} scale {}{}{}", xf.x, xf.y, xf.s, if n > 0 { format!(" keys {n}") } else { String::new() }, if e != crate::Ease::Linear { format!(" ease {}", e.name()) } else { String::new() }))
+}
+
 #[cfg(test)]
 mod facenotes_clear_tests {
     use super::*;
@@ -483,5 +951,112 @@ mod facenotes_outcome_tests {
             assert!(!s.is_empty());
             assert_eq!(s, crate::view::note_ticks(t));
         }
+    }
+}
+
+#[cfg(test)]
+mod facenotes_edit_tests {
+    use super::*;
+    use crate::{Kind, TransitionKind};
+    use alloc::vec;
+
+    /// The host's `synth_fixture` timeline (stria::nle_face).
+    fn synth() -> Timeline {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        let b = tl.add_source("B", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        for t in 0..2 {
+            tl.tracks[t].clips = vec![Clip::new(a, 13, 23, 0), Clip::new(b, 0, 10, 10), Clip::new(a, 23, 33, 25)];
+        }
+        tl
+    }
+
+    /// HOST ORACLE TABLE (commit 3): the edit and word notes' strings as the host suite asserts them, rows named by host
+    /// test (tests/nle.rs), scenes rebuilt on a Timeline / EditorState with the host's numbers.
+    #[test]
+    fn facenotes_edit_host_table() {
+        let mut rows: Vec<(&str, String, &str)> = Vec::new();
+        rows.push(("striagapsblack_face_names_the_removed_fades", close_gaps_note("close-gaps", 1, 1).unwrap(), "close-gaps: closed 1 gap, removed 1 fade"));
+        rows.push(("striagapsalltracks_face_closes_every_track", close_gaps_note("close-gaps all", 2, 1).unwrap(), "close-gaps all: closed 2 gaps, removed 1 fade"));
+        rows.push(("striagapsmore_face_close_all_and_sync", close_gaps_note("close-gaps sync", 1, 2).unwrap(), "close-gaps sync: closed 1 gap, removed 2 fades"));
+        rows.push(("striagapsthree_note_keep_and_close_sync", close_gaps_keep_note(0, 1).unwrap(), "close-gaps keep: closed 0 gaps, kept 1"));
+        rows.push(("striaautosavecap_declined_autosave_kept_on_first_write", autosave_kept_note("cut.autosave.1.edl"), "autosave: kept the older autosave as cut.autosave.1.edl"));
+        let holds = super::super::info::doc_info_holds(&{
+            let mut t = synth();
+            t.tracks[0].clips.push(Clip::new(t.sources[0].id, 0, 1, 34));
+            t.tracks[0].clips.truncate(4);
+            t
+        });
+        rows.push(("striaautosavecap_declined_autosave_kept_on_save", save_note("cut.edl", &holds, true, Some(autosave_kept_note("cut.autosave.1.edl"))), "save: cut.edl, 7 clips on 2 tracks, ends at 00:00:01:10; autosave: kept the older autosave as cut.autosave.1.edl"));
+        let mut st = EditorState::new(synth().add_transition(0, 10, TransitionKind::Dissolve, 6).unwrap());
+        st.transition = Some((0, 0));
+        rows.push(("striatransitionnext_length_note_on_message_row", transition_note(&st).unwrap(), "transition: 00:00:00:06 (6 ticks)"));
+        let mut st5 = EditorState::new(synth().add_transition(0, 10, TransitionKind::Dissolve, 5).unwrap());
+        st5.transition = Some((0, 0));
+        rows.push(("striaselecttransitions_note_names_kind_length_track", transition_seek_line(&st5).unwrap(), "transition: D 00:00:00:05 (5 ticks) on V1"));
+        rows.push(("striagotoedit_face_note_and_refusal", match goto_said(&synth(), "goto-edit", Ok(16)) { Said::Note(n) => n, Said::Error(e) => e }, "goto-edit: 00:00:00:16 (tick 16)"));
+        rows.push(("striamarksnudge_words_note_timecode", marks_note((Some(6), Some(15)), Some(25)), "marks: 00:00:00:06 .. 00:00:00:15"));
+        rows.push(("striamarksgoto_words_note", goto_mark_note("goto-in", (Some(5), None), 5, Some(25)), "goto-in: 00:00:00:05"));
+        let mut two = EditorState::new(synth());
+        two.select(0, 0).unwrap();
+        two.select_add(1, 0).unwrap();
+        rows.push(("strialinknote_face_notes", link_note(&two, "unlink", 2), "unlink: 2 clips selected, 2 unlinked"));
+        rows.push(("striaselectionnote_face_note", selection_note(&EditorState::new(synth())), "selection: none"));
+        let mut vv = synth();
+        vv.add_track(Kind::Video);
+        rows.push(("striamovehopnote_notes_name_the_landing_track", move_note("clips-up", &vv, &[(2, 0)]), "clips-up: 1 clip to V2"));
+        rows.push(("striarazornote_face_notes", razor_no_clip("split-all"), "split-all: no clip under the playhead"));
+        rows.push(("striatransitionlist_face_lists", transition_list_line(&EditorState::new(synth())).unwrap(), "transition-list: no transition on V1"));
+        let mut five = EditorState::new(synth());
+        five.set = vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)];
+        rows.push(("striaselectsameattrs_face_word", select_same_note(&five, "select-same-attrs").unwrap(), "select-same-attrs: 5 clips selected"));
+        rows.push(("striatracklist_face_word", format!("track-list: {}", track_list_line(&synth(), None)), "track-list: V1 3 clips, A1 3 clips"));
+        let mut nu = synth();
+        nu.tracks[0].clips[2].at = 35;
+        let mut stn = EditorState::new(nu);
+        stn.select(0, 2).unwrap();
+        rows.push(("strianudge_shift_arrows_step_ten_through_one_commit", nudge_line(&stn).unwrap(), "nudge: at 35 (00:00:01:10)"));
+        let mut c = synth().tracks[0].clips[0];
+        c.xform = crate::Xform { x: 725, y: 25, s: 250 };
+        rows.push(("striaxformpresets_face_presets_and_placement_line", placement_note(&c), "pip: x 725 y 25 scale 250"));
+        for (name, got, want) in &rows {
+            assert_eq!(got, want, "{name}");
+        }
+        assert_eq!(rows.len(), 20);
+    }
+
+    /// THE NO-FACTS FACE (commit 3): these notes ask no platform fact (a file name is handed in as text); on an EMPTY
+    /// editor each answers a whole sentence, never empty, never a panic (a line with nothing to say answers `None`, as the
+    /// host's did).
+    #[test]
+    fn facenotes_edit_no_facts() {
+        let st = EditorState::new(Timeline::new(25));
+        let lines = [
+            selection_note(&st),
+            clipboard_note(&st),
+            transitions_line(&st),
+            transition_list_line(&st).map_or_else(|e| crate::editor::refusal_note("transition-list", &e), |l| l),
+            format!("track-list: {}", track_list_line(&st.timeline, None)),
+            marks_note(st.timeline.marks, st.timeline.fps()),
+            depths_text(&st),
+            mark_span_note(&st.timeline, "mark-clip"),
+        ];
+        let want = [
+            "selection: none",
+            "clipboard-info: empty",
+            "transitions: none",
+            "transition-list: no such track",
+            "track-list: no track",
+            "marks: unset .. unset",
+            "0 back, 0 forward",
+            "mark-clip:  .. ",
+        ];
+        for (got, want) in lines.iter().zip(want) {
+            assert!(!got.is_empty());
+            assert_eq!(got, want);
+        }
+        assert_eq!((nudge_line(&st), transition_note(&st), transition_seek_line(&st)), (None, None, None));
     }
 }

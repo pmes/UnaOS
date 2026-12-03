@@ -1,0 +1,21 @@
+GO-RED commit 3 host table: select_same_note's plural dropped
+  mutation in unaos/libs/media/timeline_core/src/face/notes.rs: 'Some(format!("{}: {} clips selected", v.split_ascii_whitespace()' -> 'Some(format!("{}: {} clip selected", v.split_ascii_whitespace()'
+  sha256 before 248db8a28e76776fc7ea8bbf392aea2fd2708e064af5c545fd02835fd67fa14f
+  test face::notes::facenotes_edit_tests::facenotes_edit_no_facts ... ok
+  test face::notes::facenotes_edit_tests::facenotes_edit_host_table ... FAILED
+  thread 'face::notes::facenotes_edit_tests::facenotes_edit_host_table' (12797) panicked at unaos/libs/media/timeline_core/src/face/notes.rs:1025:13:
+  test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.13s
+  error: test failed, to rerun pass `-p timeline_core --lib`
+  rc=101
+  restored sha256 248db8a28e76776fc7ea8bbf392aea2fd2708e064af5c545fd02835fd67fa14f equal=yes
+GO-RED commit 3 NoFacts table: selection's empty answer
+  mutation in unaos/libs/media/timeline_core/src/face/notes.rs: '        _ => String::from("selection: none"),' -> '        _ => String::new(),'
+  sha256 before 248db8a28e76776fc7ea8bbf392aea2fd2708e064af5c545fd02835fd67fa14f
+  test face::notes::facenotes_edit_tests::facenotes_edit_no_facts ... FAILED
+  test face::notes::facenotes_edit_tests::facenotes_edit_host_table ... FAILED
+  thread 'face::notes::facenotes_edit_tests::facenotes_edit_no_facts' (13262) panicked at unaos/libs/media/timeline_core/src/face/notes.rs:1057:13:
+  thread 'face::notes::facenotes_edit_tests::facenotes_edit_host_table' (13261) panicked at unaos/libs/media/timeline_core/src/face/notes.rs:1025:13:
+  test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 828 filtered out; finished in 0.21s
+  error: test failed, to rerun pass `-p timeline_core --lib`
+  rc=101
+  restored sha256 248db8a28e76776fc7ea8bbf392aea2fd2708e064af5c545fd02835fd67fa14f equal=yes
