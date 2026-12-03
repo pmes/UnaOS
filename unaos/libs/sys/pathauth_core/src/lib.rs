@@ -205,6 +205,19 @@ pub fn boot_fat_read(vol_path: &str, is_dir: bool, principal: &str, row: Row) ->
     Verdict::Deny("unnamed-tree")
 }
 
+/// Does [`boot_fat_read`]'s verdict for a principal with no owner row depend on `is_dir`? Only for a root-level entry the
+/// named classes do not decide (a root-level FILE is public, a root-level DIRECTORY is the kernel's). The caller asks the
+/// volume for the kind only then, so the common reads (`/system/…`, `/apps/…`, a home) cost no extra walk.
+pub fn needs_kind(vol_path: &str) -> bool {
+    let mut it = comps(vol_path);
+    let (Some(first), None) = (it.next(), it.next()) else {
+        return false;
+    };
+    !(kernel_only(vol_path)
+        || first.eq_ignore_ascii_case(HOME_DIR)
+        || PUBLIC_TREES.iter().any(|t| t.eq_ignore_ascii_case(first)))
+}
+
 /// May any principal be served the kernel-resident copy of the face at `path` (LUMENFAST)? Only a face under the
 /// public system font trees: `/system/fonts/<leaf>` on the root, `/boot/system/fonts/<leaf>` beside it.
 pub fn public_face(path: &str) -> bool {
@@ -295,6 +308,20 @@ mod tests {
         assert!(!r("/overlays/a.dtbo", false, ANON, Row::None));
         assert!(!r("relative", false, ANON, Row::None));
         assert!(!r("/SYSTEM/../HCRON/X", false, ANON, Row::None));
+    }
+
+    #[test]
+    fn kind_asked_only_where_it_decides() {
+        for p in ["/KERNEL.ELF", "/VAR", "/overlays"] {
+            assert!(needs_kind(p), "{p}");
+        }
+        for p in ["/", "/SYSTEM", "/system/fonts/a.ttf", "/APPS/X.ELF", "/HOME", "/HOME/UNA/x", "/USERS.DAT", "/HCRON", "/VAR/log"] {
+            assert!(!needs_kind(p), "{p}");
+        }
+        // where it is not asked, the verdict must not depend on it
+        for p in ["/", "/SYSTEM", "/system/fonts/a.ttf", "/HOME", "/USERS.DAT", "/VAR/log"] {
+            assert_eq!(boot_fat_read(p, true, ANON, Row::None), boot_fat_read(p, false, ANON, Row::None), "{p}");
+        }
     }
 
     #[test]

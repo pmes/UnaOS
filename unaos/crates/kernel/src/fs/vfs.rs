@@ -1073,10 +1073,14 @@ impl FatBackend {
     fn boot_read(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
         let vol = self.on_volume(rel);
         let vol = if vol.is_empty() { String::from("/") } else { vol };
-        let is_dir = match self.stat(rel) {
-            Ok(st) => st.kind == NodeKind::Dir,
-            Err(VfsError::NoSuchPath) => false,
-            Err(e) => return Err(e),
+        let is_dir = if !pathauth_core::needs_kind(&vol) {
+            false // the verdict does not depend on it: no extra walk on the common reads
+        } else {
+            match self.stat(rel) {
+                Ok(st) => st.kind == NodeKind::Dir,
+                Err(VfsError::NoSuchPath) => false,
+                Err(e) => return Err(e),
+            }
         };
         let row = crate::fs::pathauth::owner_row(self.source, &vol, principal);
         let v = pathauth_core::boot_fat_read(&vol, is_dir, principal, row);

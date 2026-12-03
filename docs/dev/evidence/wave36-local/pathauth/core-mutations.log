@@ -9,3 +9,4 @@ M8-face-anydir rc=0 failed= panics=0
 M8b-face-anydir rc=101 panics=1
 M9-boot-prefix-any rc=101 panics=1
 UNMUTATED rc=0
+M10-needs-kind-kernel-only-dropped rc=101
