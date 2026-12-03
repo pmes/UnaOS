@@ -1984,7 +1984,8 @@ struct Edit {
     fit: Option<(bool, (u32, u32), Option<(i64, i64)>)>, // STRIAZOOMFITTHREE (SR9040): the last fit (sel, scale, view), the kernel's `Face.zoom_fit` (file tail)
     face: timeline_core::face::State, // ONEKEYSKERNEL (SR10254): the face core's pointer state (the live drag, snap default, roll tool), the host's `Face.core`; was the DRAG / ROLL_TOOL statics and `snap_off`
     y0: usize, // ONEKEYSKERNEL (SR10254): the band's top row in the Player's surface at the press (the drag's y origin) (file tail)
-    help: timeline_core::face::HelpTable, // STRIAUNITEDK (SR10259, on SR1312): the help's rows, built once per open EDL by [`ring_table`], read per paint (file tail)
+    help_table: timeline_core::face::HelpTable, // STRIAUNITEDK (SR10259, on SR1312): the help's rows, built once per open EDL by [`ring_table`], read per paint (file tail)
+    hs: timeline_core::face::HelpState, // STRIAUNITEDK part 2 (SR10259, on SR1316): the help overlay's state (shown, the query), timeline_core::face's; was the HELP_SHOWN static (file tail)
 }
 
 static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
@@ -2000,7 +2001,7 @@ fn edit_seed(jid: u32, path: &str, st: timeline_core::editor::EditorState) -> ti
         return timeline_core::editor::EditorState::new(e.st.timeline.clone());
     }
     let fresh = timeline_core::editor::EditorState::new(st.timeline.clone());
-    *g = Some(Edit { path: String::from(path), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help: ring_table() }); shuttle_close(); // STRIAKSHUTTLE (SR9061): a fresh EDL opens at 1x (file tail)
+    *g = Some(Edit { path: String::from(path), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default() }); shuttle_close(); // STRIAKSHUTTLE (SR9061): a fresh EDL opens at 1x (file tail)
     fresh
 }
 
@@ -2012,8 +2013,75 @@ pub fn edit_live(path: &str) -> bool {
 /// The editor word a key byte names: ONEKEYSKERNEL (LEDGER SR10254) timeline_core's ONE key road, `face::word` on a ring
 /// byte (the ONE table `timeline_core::keys` ROWS through its ring door: the rows this face answers). player.rs `edit_post`
 /// asks it at router depth (an empty overlay allocates nothing; a scan of ROWS, as the byte table's scan was).
+///
+/// STRIAUNITEDK part 2 (SR10259): while the face's typing roads are up (the help shows: SR1316's `help_input` types its
+/// query), any non-zero byte is answered [`TYPING`] so player.rs's door posts it: Return, BackSpace, Tab and the unbound
+/// punctuation name no word but the typing roads take them. [`TYPING`] is the door's yes and nothing else; no road reads it
+/// ([`edit_key`] asks [`ring_word`]). `EDIT` is try-locked (router depth); busy is no, as [`edit_live`]. Owed
+/// NLE-KERNEL-TYPING-DOOR: player.rs `edit_post` asks a predicate of its own (`vplay::edit_takes`), and this goes.
 pub fn edit_verb(b: u8) -> Option<&'static str> {
+    ring_word(b).or_else(|| (b != 0 && EDIT.try_lock().is_some_and(|g| g.as_ref().is_some_and(edit_typing))).then_some(TYPING))
+}
+
+/// [`edit_verb`]'s yes for a byte the face's typing roads take (never a word: no road reads it).
+const TYPING: &str = "typing";
+
+/// The face's typing roads are up: the help shows (STRIAUNITEDK part 2).
+fn edit_typing(e: &Edit) -> bool {
+    e.hs.shown
+}
+
+/// The word a ring byte names: timeline_core's ONE key road, `face::word` through its ring door.
+fn ring_word(b: u8) -> Option<&'static str> {
     timeline_core::face::word(&timeline_core::face::Input::Key(timeline_core::face::KeyIn::Ring(b)), &timeline_core::face::Keymap::default(), timeline_core::face::KEYS)
+}
+
+/// What the input walk ([`face_walk`]) left for the caller (STRIAUNITEDK part 2): the input was answered (the seek door's
+/// answer), or it reaches the band (a key's word road, a press's `face::press`, a release's `face::release`).
+enum Next {
+    Done(Option<u64>),
+    Band,
+}
+
+/// THE input walk (STRIAUNITEDK part 2, SR10259): timeline_core's ONE input order, `face::dispatch` over `face::ORDER`, each
+/// row answered by this face, no wildcard. The rows this face has no road for answer nothing: one surface (no leave, no
+/// other Surface), no source monitor, no bin, no split preview, no preview meter, no picture drags (the band is
+/// `Role::Tracks`). `Takes` is the core's. `Rest` is the face's typing roads; `Band` hands the input on.
+fn face_walk(e: &mut Edit, ev: &timeline_core::face::Event) -> Next {
+    use timeline_core::face::Road;
+    let mut next = Next::Done(None);
+    timeline_core::face::dispatch(ev, |road| match road {
+        Road::Leave | Road::StaleGrab | Road::SourceScrub | Road::SourceRuler | Road::SourceDrag | Road::XformSplit | Road::Bin | Road::PreviewMeter | Road::Crop | Road::Xform | Road::PreviewHistory | Road::Takes => None,
+        Road::HistoryPick => None,
+        Road::Rest => face_rest(e, ev),
+        Road::Band => {
+            next = Next::Band;
+            Some(true)
+        }
+    });
+    next
+}
+
+/// The walk's `Rest` row (STRIAUNITEDK part 2): the help's typing and pointer (SR1316 `face::help_input`), performed: a
+/// repaint, a refused character's note on the band. `None`: go on.
+fn face_rest(e: &mut Edit, ev: &timeline_core::face::Event) -> Option<bool> {
+    use timeline_core::face::HelpAct;
+    let q0 = e.hs.query.clone();
+    match timeline_core::face::help_input(ev, &mut e.face, &mut e.hs, &e.help_table)? {
+        HelpAct::Taken(r) => {
+            if r {
+                BAND_DIRTY.store(true, Ordering::Release);
+            }
+            if r && (q0 != e.hs.query || !e.hs.shown) {
+                serial_println!("[nle] help input shown={} query={} rows={}", e.hs.shown as u8, e.hs.query.as_deref().unwrap_or("-"), e.hs.rows(&e.help_table).len());
+            }
+        }
+        HelpAct::Refused(note) => {
+            band_note_set(note);
+            BAND_DIRTY.store(true, Ordering::Release);
+        }
+    }
+    Some(true)
 }
 
 /// The output tick shown at `ms`: STRIAUNITEDK (SR10259) timeline_core's ONE inverse of the job's stamp
@@ -2032,13 +2100,22 @@ fn seek_ms(tb: timeline_core::Timebase, t: i64) -> u64 {
 /// saved back when the timeline changed. `Some(ms)`: the playhead to restart the job at (the seek door); `None`: refused,
 /// unchanged, or no EDL open at `path`.
 pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
-    use timeline_core::face::Route;
-    let verb = edit_verb(b)?;
-    let route = timeline_core::face::route(verb, HELP_SHOWN.load(Ordering::Acquire))?; // STRIAUNITEDK (SR10259): the core's ONE order, the host `Face::key`'s: the help answers first (any key dismisses it), then the key's road; `None`: not taken
+    use timeline_core::face::{Event, Input, KeyIn, Route, Surfaces};
+    let ev = Event { input: Some(Input::Key(KeyIn::Ring(b))), from: Surfaces::default() };
+    let shown = {
+        let mut g = EDIT.lock();
+        let e = g.as_mut().filter(|e| e.path == path)?;
+        match face_walk(e, &ev) { // STRIAUNITEDK part 2 (SR10259): the core's ONE input order first (the help's typing, SR1316)
+            Next::Done(r) => return r,
+            Next::Band => e.hs.shown,
+        }
+    };
+    let verb = ring_word(b)?;
+    let route = timeline_core::face::route(verb, shown)?; // STRIAUNITEDK (SR10259): the core's ONE order, the host `Face::key`'s: the help answers first (a key it did not type dismisses it), then the key's road; `None`: not taken
     let effects = route.effects();
     let verb = match route { // every road the core answers, no wildcard
-        Route::Dismiss => return help_hide(verb),
-        Route::Verb("help") => return help_show(),
+        Route::Dismiss => return help_hidden(path, verb),
+        Route::Verb("help") => return help_toggled(path),
         Route::Shuttle(w) => { let r = shuttle_key(path, w, ms); effects.iter().for_each(|e| edit_effect(Some(*e))); return r; } // STRIAKSHUTTLE (SR9061): J / K / L are transport, not an edit (file tail)
         Route::Stop => { let r = shuttle_key(path, "stop", ms); effects.iter().for_each(|e| edit_effect(Some(*e))); return r; }
         Route::Entry(_) | Route::Cancel => return None, // this face has no entry line, and the ring door answers no `enter` / Escape row (`Faces::Host`)
@@ -2092,7 +2169,7 @@ pub fn edit_timeline() -> Option<timeline_core::Timeline> {
 
 /// The Player closed: its editor state goes (a later open of the same EDL reads the saved file afresh).
 pub fn edit_close() {
-    *EDIT.lock() = None; SCRUB_WANT.store(i64::MIN, Ordering::Release); BAND_DIRTY.store(false, Ordering::Release); HELP_SHOWN.store(false, Ordering::Release); thumbs_close(); shuttle_close(); meter_clear(); band_note_clear(); SEQ_KEPT.lock().clear(); // STRIAKROLL (LEDGER SR9003): the tool goes with the face. STRIAKTHUMBS (LEDGER SR9019): the stills go too. STRIAKSHUTTLE (SR9061): the Player closed, 1x (file tail). STRIAKMETER (SR9058): holds and latches go with the editor state (file tail). STRIAKINSERTALL (SR9090): the note goes with the editor state; STRIAKSEQSOUND (LEDGER SR9103): the Player's kept sequence frames go with it (file tail); NLE6DRAGSNAP (rmbp-ledger B977): no band to repaint (file tail)
+    *EDIT.lock() = None; SCRUB_WANT.store(i64::MIN, Ordering::Release); BAND_DIRTY.store(false, Ordering::Release); thumbs_close(); shuttle_close(); meter_clear(); band_note_clear(); SEQ_KEPT.lock().clear(); // STRIAKROLL (LEDGER SR9003): the tool goes with the face. STRIAKTHUMBS (LEDGER SR9019): the stills go too. STRIAKSHUTTLE (SR9061): the Player closed, 1x (file tail). STRIAKMETER (SR9058): holds and latches go with the editor state (file tail). STRIAKINSERTALL (SR9090): the note goes with the editor state; STRIAKSEQSOUND (LEDGER SR9103): the Player's kept sequence frames go with it (file tail); NLE6DRAGSNAP (rmbp-ledger B977): no band to repaint (file tail)
 }
 
 /// The present's view band: with an editor state for the live job's EDL, timeline_core's track view (`Role::Tracks`, the
@@ -2119,7 +2196,7 @@ fn view_band(dst: &mut [u32], w: usize, vh: usize, pts_ms: Option<u64>) -> usize
     let drag = e.face.drag; // ONEKEYSKERNEL (SR10254): the live drag is the face core's state
     let shown = drag.as_ref().and_then(|d| d.shown(&e.st));
     let st = shown.as_ref().unwrap_or(&e.st);
-    let th = thumbs_band(&live, l); let px = pack(&help_over(band_meters(band_note_paint(view::paint_snap_badge(view::paint_drag(band_tc(view_stack(view::paint_in(st, l, view::Order::Rgba, Some(&mut lab as &mut dyn view::Text), None, th.as_deref().and_then(|t| t.as_ref()).map(|t| t as &dyn view::PeakSource)), l, st), l, st, &mut lab), l, view::Order::Rgba, drag.as_ref()), l, view::Order::Rgba, e.face.snap_off), l), l, pts_ms.is_some(), e.st.timeline.fps()), l, &e.help)); drop(th);   // STRIAKTC (SR9018): the playhead timecode at the ruler's right end, under the drag guide (file tail) // STRIAKTHUMBS (LEDGER SR9019): the Player's stills through the painter's thumb hook, the layout recorded for the job's want (file tail) // STRIAHELPTHREE (LEDGER SR9043): the keys help over the band, nothing while hidden (file tail) // STRIAKMETER (SR9058): the level meters over the band, timeline_core's strip (file tail) // STRIAKINSERTALL (SR9090): the band's note in the ruler row, nothing without one (file tail) // STRIAKSNAPSHOW (SR9104): the snap-off badge, the host's painter (file tail) // STRIAKSTACKPAINT (SR9143): the stack's layer badges, the host's painter (file tail)
+    let th = thumbs_band(&live, l); let px = pack(&help_over(band_meters(band_note_paint(view::paint_snap_badge(view::paint_drag(band_tc(view_stack(view::paint_in(st, l, view::Order::Rgba, Some(&mut lab as &mut dyn view::Text), None, th.as_deref().and_then(|t| t.as_ref()).map(|t| t as &dyn view::PeakSource)), l, st), l, st, &mut lab), l, view::Order::Rgba, drag.as_ref()), l, view::Order::Rgba, e.face.snap_off), l), l, pts_ms.is_some(), e.st.timeline.fps()), l, &e.help_table, &e.hs)); drop(th);   // STRIAKTC (SR9018): the playhead timecode at the ruler's right end, under the drag guide (file tail) // STRIAKTHUMBS (LEDGER SR9019): the Player's stills through the painter's thumb hook, the layout recorded for the job's want (file tail) // STRIAHELPTHREE (LEDGER SR9043): the keys help over the band, nothing while hidden (file tail) // STRIAKMETER (SR9058): the level meters over the band, timeline_core's strip (file tail) // STRIAKINSERTALL (SR9090): the band's note in the ruler row, nothing without one (file tail) // STRIAKSNAPSHOW (SR9104): the snap-off badge, the host's painter (file tail) // STRIAKSTACKPAINT (SR9143): the stack's layer badges, the host's painter (file tail)
     let y0 = vh - band; band_note(&live, y0, l); // NLE6FACEDRAG (rmbp-ledger B975): the layout painted is the layout a press hits (file tail)
     dst[y0 * w..vh * w].copy_from_slice(&px);
     if !e.said {
@@ -2431,6 +2508,11 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
     band_note_clear(); // STRIAKINSERTALL (SR9090): a band press ends the band's note (it marks BAND_DIRTY: the band repaints)
     let Some(mut g) = EDIT.try_lock() else { return false };
     let Some(e) = g.as_mut().filter(|e| e.path == path) else { return false };
+    let input = Input::Press { x: x as f64, y: (y - y0) as f64, mods: press_mods() };
+    match face_walk(e, &timeline_core::face::Event { input: Some(input), from: timeline_core::face::Surfaces::default() }) { // STRIAUNITEDK part 2 (SR10259): the core's ONE input order first (the help takes a press while it shows, SR1316)
+        Next::Done(_) => return true,
+        Next::Band => {}
+    }
     let th = THUMBS.try_lock();
     let kt = th.as_ref().and_then(|t| t.as_ref()).filter(|t| t.path == path);
     let peaks: &dyn timeline_core::view::PeakSource = match kt {
@@ -2438,7 +2520,6 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
         None => &NoPeaks,
     };
     let at = timeline_core::face::At { layout: l, peaks, split: true, meter: None };
-    let input = Input::Press { x: x as f64, y: (y - y0) as f64, mods: press_mods() };
     let Some(p) = timeline_core::face::press(&input, &mut e.face, &mut e.st, &at) else { return false };
     drop(th);
     let plan = timeline_core::face::perform::pressed(&p, &e.st); // STRIAUNITEDK (SR10259): what the press asks of the face is the core's plan
@@ -2505,9 +2586,14 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
         return None;
     };
     let (px, py) = e.face.pointer.unwrap_or((0.0, 0.0));
+    let input = Input::Release { x: px, y: py, mods: press_mods() };
+    match face_walk(e, &timeline_core::face::Event { input: Some(input), from: timeline_core::face::Surfaces::default() }) { // STRIAUNITEDK part 2 (SR10259): the core's ONE input order first (a release dismisses a shown help, SR1316)
+        Next::Done(r) => return r,
+        Next::Band => {}
+    }
     let peaks = NoPeaks;
     let at = timeline_core::face::At { layout: l, peaks: &peaks, split: true, meter: None };
-    let r = timeline_core::face::release(&Input::Release { x: px, y: py, mods: press_mods() }, &mut e.face, &mut e.st, &at)?; // STRIAFACEBINB (SR1310): the release carries the modifier facts (the bin release reads them; the band release reads none)
+    let r = timeline_core::face::release(&input, &mut e.face, &mut e.st, &at)?; // STRIAFACEBINB (SR1310): the release carries the modifier facts (the bin release reads them; the band release reads none)
     release_arm(path, g, r.arm)
 }
 
@@ -3570,8 +3656,10 @@ fn thumbs_close() {
 }
 // ---- STRIAHELPTHREE (LEDGER SR9043): the kernel face's keys help (named tail block) ----
 // handlers.md §5 NLE5b's NLE5D-KEYS-HELP-KERNEL. ONEKEYSKERNEL (LEDGER SR10254): `?` is the ONE table's `help` row and the
-// help's road is timeline_core's `face::route` ([`edit_key`]'s match: [`help_show`], [`help_hide`]): `help` toggles [`HELP_SHOWN`]; while it shows any key only
-// hides it and is NOT applied (the host's SR744 rule, decided in the core). Space and Left / Right are player.rs
+// help's road is timeline_core's `face::route` ([`edit_key`]'s match: [`help_toggled`], [`help_hidden`]): `help` toggles the
+// `Edit`'s `face::HelpState` (STRIAUNITEDK part 2, SR1316; was the HELP_SHOWN static); while it shows, `face::help_input`
+// ([`face_rest`]) types its query (a character narrows, BackSpace widens, Return or a chord dismisses; a band press is taken and
+// its release dismisses) and any other key only hides it and is NOT applied (the host's SR744 rule, decided in the core). Space and Left / Right are player.rs
 // `key_route`'s, taken before `edit_post`. THE band paint ([`view_band`]) lays [`help_over`] on the band's canvas: hidden,
 // the pixels go back untouched; shown, the band (`ruler_y..h`) filled `view::BG` and the held table's rows (timeline_core
 // `face::HelpTable::ring`, built once per open EDL by [`ring_table`]: the ONE table's rows this face answers and receives,
@@ -3579,9 +3667,6 @@ fn thumbs_close() {
 // measures), the host's pad and gaps, the last line `...` when rows remain. A toggle marks [`BAND_DIRTY`]: no job restart,
 // no save, no undo step. Wire: `[nle] edit help shown=1 rows=<n> cols=<n> at=<tick>`, `[nle] edit help shown=0`, `[nle]
 // edit <verb> not applied (help hidden)` (`?` while shown is a dismiss in the core's order, so it prints this line).
-
-/// The Player's keys help shows over the view band.
-static HELP_SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// The help's inset from the band's top and left (px; the host's).
 const HELP_PAD: usize = 4;
@@ -3592,23 +3677,25 @@ const HELP_COL_GAP: usize = 16;
 /// One help line: the `Face::Body` cell's height (px).
 const HELP_PITCH: usize = 16;
 
-/// `face::route`'s `Route::Verb("help")`, performed (STRIAUNITEDK SR10259: [`edit_key`]'s match on the core's route):
-/// the help shows, the band is marked for the pass's repaint. Nothing to save or seek.
-fn help_show() -> Option<u64> {
-    HELP_SHOWN.store(true, Ordering::Release);
+/// `face::route`'s `Route::Verb("help")`, performed (STRIAUNITEDK SR10259: [`edit_key`]'s match on the core's route;
+/// part 2, SR1316: `HelpState::toggle`, the query goes): the band is marked for the pass's repaint. Nothing to save or seek.
+fn help_toggled(path: &str) -> Option<u64> {
+    let mut g = EDIT.lock();
+    let e = g.as_mut().filter(|e| e.path == path)?;
+    e.hs.toggle();
     BAND_DIRTY.store(true, Ordering::Release);
-    let (n, cols, at) = EDIT.try_lock().and_then(|g| g.as_ref().map(|e| {
-        let rows = e.help.rows();
-        let cols = BAND.try_lock().and_then(|b| b.as_ref().map(|n| n.2)).map_or(0, |l| help_cols(rows, l).2.len());
-        (rows.len(), cols, e.st.playhead)
-    })).unwrap_or((0, 0, 0));
-    serial_println!("[nle] edit help shown=1 rows={} cols={} at={}", n, cols, at);
+    let rows = e.hs.rows(&e.help_table);
+    let cols = BAND.try_lock().and_then(|b| b.as_ref().map(|n| n.2)).map_or(0, |l| help_cols(&rows, l, 0).2.len());
+    serial_println!("[nle] edit help shown={} rows={} cols={} at={}", e.hs.shown as u8, rows.len(), cols, e.st.playhead);
     None
 }
 
-/// `face::route`'s `Route::Dismiss` (the help shows: the key `verb` only hides it), performed. Nothing to save or seek.
-fn help_hide(verb: &str) -> Option<u64> {
-    HELP_SHOWN.store(false, Ordering::Release);
+/// `face::route`'s `Route::Dismiss` (the help shows: the key `verb` only hides it), performed through `HelpState::hide`
+/// (SR1316). Nothing to save or seek.
+fn help_hidden(path: &str, verb: &str) -> Option<u64> {
+    let mut g = EDIT.lock();
+    let e = g.as_mut().filter(|e| e.path == path)?;
+    e.hs.hide();
     BAND_DIRTY.store(true, Ordering::Release);
     serial_println!("[nle] edit {} not applied (help hidden)", verb);
     None
@@ -3643,10 +3730,11 @@ fn help_w(s: &str) -> usize {
     super::text::draw_with(s.as_bytes(), false, super::text::Face::Body, 0, 0, 1 << 20, 0, &mut |_: isize, _: isize, _: u8| {})
 }
 
-/// The help's columns over the band `l`: `(the first line's top, lines per column, [(first row, keys width, verb width)],
-/// rows left over)`; as many columns as the width holds, at least one.
-fn help_cols(rows: &[(String, &'static str)], l: timeline_core::view::Layout) -> (usize, usize, Vec<(usize, usize, usize)>, bool) {
-    let top = l.ruler_y as usize + HELP_PAD;
+/// The help's columns over the band `l`, starting `lead` px below the band's first line (the query line's pitch while one is
+/// set): `(the first line's top, lines per column, [(first row, keys width, verb width)], rows left over)`; as many columns
+/// as the width holds, at least one.
+fn help_cols(rows: &[(String, &'static str)], l: timeline_core::view::Layout, lead: usize) -> (usize, usize, Vec<(usize, usize, usize)>, bool) {
+    let top = l.ruler_y as usize + HELP_PAD + lead;
     let per = (l.h as usize).saturating_sub(top) / HELP_PITCH;
     let mut cols: Vec<(usize, usize, usize)> = Vec::new();
     if per == 0 {
@@ -3668,20 +3756,25 @@ fn help_cols(rows: &[(String, &'static str)], l: timeline_core::view::Layout) ->
 }
 
 /// The help over the band's painted canvas `px` (layout `l`): untouched while hidden or with no line's room; shown, the
-/// band filled `view::BG` and the held table's rows ([`ring_table`]) in [`help_cols`] through [`ViewLabels`].
-fn help_over(px: Vec<u8>, l: timeline_core::view::Layout, help: &timeline_core::face::HelpTable) -> Vec<u8> {
+/// band filled `view::BG`, the query line on its first line (SR1316 `HelpState::query_line`, the host's `paint_help_query`)
+/// and the state's rows (`HelpState::rows` over the held table, [`ring_table`]) in [`help_cols`] through [`ViewLabels`].
+fn help_over(px: Vec<u8>, l: timeline_core::view::Layout, help: &timeline_core::face::HelpTable, hs: &timeline_core::face::HelpState) -> Vec<u8> {
     use timeline_core::view;
-    if !HELP_SHOWN.load(Ordering::Acquire) || l.ruler_y >= l.h {
+    if !hs.shown || l.ruler_y >= l.h {
         return px;
     }
-    let rows = help.rows();
-    let (top, per, cols, cut) = help_cols(rows, l);
+    let rows = hs.rows(help);
+    let query = hs.query_line();
+    let (top, per, cols, cut) = help_cols(&rows, l, if query.is_some() { HELP_PITCH } else { 0 });
     if per == 0 {
         return px;
     }
     let mut c = view::Canvas { w: l.w, h: l.h, order: view::Order::Rgba, px };
     c.rect(0, l.ruler_y as i64, l.w as i64, l.h as i64, view::BG);
     let mut lab = ViewLabels(0);
+    if let Some(q) = query {
+        view::Text::text(&mut lab, &mut c, &q, HELP_PAD as f32, (l.ruler_y as usize + HELP_PAD) as f32 + LABEL_RISE, (HELP_PAD as i32, l.w as i32));
+    }
     let mut x = HELP_PAD;
     for (ci, &(first, kw, pw)) in cols.iter().enumerate() {
         let end = (first + per).min(rows.len());
@@ -5383,11 +5476,12 @@ fn cell_label(s: &str) -> alloc::borrow::Cow<'_, str> {
 // guarded: `register` -> `register_root` is owed there). This fixture witnesses the roads this arc changed with no Player
 // and no job: it is held to the root pass's verdict (`tests::register_root`, ROOTHOLD SR9860), registered from the desktop
 // pass (quarry/live.rs, beside `player::service`), seeds the editor state with a 30000/1001 EDL written to the root, and
-// drives the real kernel doors: (1) `r` through [`edit_key`] while the help shows only hides it (the core's route first);
+// drives the real kernel doors: (1) the help through [`edit_key`] / [`edit_press`] / [`edit_drag_end`] (STRIAUNITEDK part 2:
+// SR1316's `face::help_input` types its query, the core's route dismisses, a band press and release dismiss);
 // (2) a still press / release at tick 1 through [`edit_press`] / [`edit_drag_end`] returns the seek ms that reads back tick 1,
 // and a key at that ms acts at tick 1; (3) `l` four times reaches the core's `SHUTTLE_MAX`; (4) a ruler press and a move post
 // a scrub step that [`edit_scrub_step`] gives the pass; (5) an envelope point removed by the core, handed to [`release_arm`]
-// as `EnvDel`, saves the EDL and returns the seek ms. Wire: `[nleplan] <leg> ...`, `:: NLEPLAN: route= seek= shuttle= scrub=
+// as `EnvDel`, saves the EDL and returns the seek ms. Wire: `[nleplan] <leg> ...`, `:: NLEPLAN: help= seek= shuttle= scrub=
 // point= -> PASS|FAIL ::`. The editor state is cleared at the end.
 
 /// STRIAUNITEDK (SR10259): register `tests nleplan` (once; the desktop pass calls this).
@@ -5431,21 +5525,39 @@ fn nleplan_fixture() {
     let rows = tl.tracks.len() as u32;
     let st = timeline_core::editor::EditorState::new(tl);
     let l = view::Layout::of_role(view::Role::Tracks, 640, view::RULER_H + rows * view::ROW_H, &st);
-    *EDIT.lock() = Some(Edit { path: path.clone(), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help: ring_table() });
+    *EDIT.lock() = Some(Edit { path: path.clone(), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default() });
     band_note(&path, 0, l);
     serial_println!("[nleplan] open path={} tb={}/{} band={}x{}", path, tb.num, tb.den, l.w, l.h);
 
-    // (1) `?` opens the help from the table held in `Edit` (SR1312's HelpTable, built at the open); then the core's route
-    // first: `r` under the help only hides it
+    // (1) the help (STRIAUNITEDK part 2, SR1316's HelpState in `Edit`): `?` shows the held table's rows; `z` narrows the
+    // query (the core's typing), BackSpace widens it; `?` dismisses through the core's route; a band press is taken while it
+    // shows and its release dismisses; Return dismisses; `r` under the help types, never toggles the roll tool
+    let hs = || EDIT.lock().as_ref().map_or((false, None, 0, 0), |e| (e.hs.shown, e.hs.query.clone(), e.hs.rows(&e.help_table).len(), e.help_table.rows().len()));
     let q = edit_key(&path, b'?', 0);
-    let held = EDIT.lock().as_ref().map_or(0, |e| e.help.rows().len());
-    let opened = q.is_none() && HELP_SHOWN.load(Ordering::Acquire) && held > 0;
-    serial_println!("[nleplan] help key=? shown={} held_rows={}", HELP_SHOWN.load(Ordering::Acquire) as u8, held);
-    HELP_SHOWN.store(true, Ordering::Release);
-    let r = edit_key(&path, b'r', 0);
+    let (shown1, _, all, held) = hs();
+    let _ = edit_key(&path, b'z', 0);
+    let (shown2, query2, narrow, _) = hs();
+    let _ = edit_key(&path, 0x08, 0);
+    let (_, query3, wide, _) = hs();
+    let _ = edit_key(&path, b'r', 0);
     let roll = EDIT.lock().as_ref().is_some_and(|e| e.face.roll_tool);
-    let route = opened && r.is_none() && !HELP_SHOWN.load(Ordering::Acquire) && !roll;
-    serial_println!("[nleplan] route help=shown key=r dismissed={} roll_tool={}", !HELP_SHOWN.load(Ordering::Acquire) as u8, roll as u8);
+    let _ = edit_key(&path, 0x08, 0);
+    let _ = edit_key(&path, b'?', 0);
+    let (shown4, ..) = hs();
+    serial_println!("[nleplan] help key=? shown={} rows={} held_rows={} z: shown={} query={} rows={} backspace: query={} rows={} r: roll_tool={} ?: shown={}", shown1 as u8, all, held, shown2 as u8, query2.as_deref().unwrap_or("-"), narrow, query3.as_deref().unwrap_or("-"), wide, roll as u8, shown4 as u8);
+    let _ = edit_key(&path, b'?', 0);
+    let (bx, by) = l.point(0, 1);
+    let took = edit_press(&path, bx as usize, by as usize);
+    let (shown5, ..) = hs();
+    let rel = edit_drag_end(&path);
+    let (shown6, ..) = hs();
+    let _ = edit_key(&path, b'?', 0);
+    let (shown7, ..) = hs();
+    let _ = edit_key(&path, 0x0A, 0);
+    let (shown8, ..) = hs();
+    let moved = EDIT.lock().as_ref().map_or(-1, |e| e.st.playhead);
+    serial_println!("[nleplan] help press: taken={} shown={} release: shown={} seek={} return: shown_before={} shown_after={} playhead={}", took as u8, shown5 as u8, shown6 as u8, rel.is_some() as u8, shown7 as u8, shown8 as u8, moved);
+    let help = q.is_none() && shown1 && all == held && held > 0 && shown2 && query2.as_deref() == Some("z") && narrow > 0 && narrow < all && query3.is_none() && wide == all && !roll && !shown4 && took && shown5 && !shown6 && rel.is_none() && shown7 && !shown8 && moved == 0;
 
     // (2) a still press at tick 1 is a click; its seek ms reads back tick 1, and a key there acts at tick 1
     let (x, y) = l.point(0, 1);
@@ -5502,6 +5614,6 @@ fn nleplan_fixture() {
         }
     };
     edit_close();
-    let ok = route && seek && shuttle && scrub && point;
-    serial_println!(":: NLEPLAN: route={} seek={} shuttle={} scrub={} point={} -> {} ::", route as u8, seek as u8, shuttle as u8, scrub as u8, point as u8, if ok { "PASS" } else { "FAIL" });
+    let ok = help && seek && shuttle && scrub && point;
+    serial_println!(":: NLEPLAN: help={} seek={} shuttle={} scrub={} point={} -> {} ::", help as u8, seek as u8, shuttle as u8, scrub as u8, point as u8, if ok { "PASS" } else { "FAIL" });
 }
