@@ -4101,7 +4101,7 @@ fn acct_verdict(ms: u64) {
     let desk = ACCT_SEEN_DESKTOP.load(Ordering::Acquire);
     let form = ACCT_SEEN_FORM.load(Ordering::Acquire);
     let passes = ACCT_UNREAD_PASSES.load(Ordering::Relaxed);
-    let walls = crate::arch::ms() >= STAGE_WAIT_MS && ACCT_INJECT_T0.load(Ordering::Acquire) < STAGE_WAIT_MS; // the old no-store fallback's wall (30 s of boot) lay inside the injected busy stretch (from its first busy answer to this recovery), and no desktop came. READSIDE (SR10244): measured from the first busy answer, not from the Unreadable stage: on a boot whose accounts service first asks near 30 s the stage starts after the wall, while the wall still falls in the busy stretch
+    let walls = crate::arch::ms() >= STAGE_WAIT_MS; // READSIDE3 (SR10256): the 30 s no-store wall the old term watched is gone (the seat machine publishes R77's desktop only when it is settled that no store exists); the term now says the unreadable stretch ended past 30 s of boot (the root pass's verdict), with no desktop and no form in it — an injection armed after 30 s (the service's first ask under load) no longer reads FAIL for a wall that cannot fall
     let pass = !desk && !form && passes > 0 && walls;
     serial_println!(
         ":: ACCTBUSY: read={} injected_ms={} unreadable_ms={} passes={} stage_while=unreadable desktop_while={} first_user_while={} past_wall={} recovered=1 -> {} ::",
