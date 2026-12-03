@@ -464,6 +464,12 @@ pub enum PublishNew<En> {
 ///   wrote, the short slot and the run's slots in its sector are free, and no live entry carries the
 ///   same 11-byte short field; then it writes the short entry's sector ONCE (those in-sector slots and
 ///   the short entry naming `first` and `size`). Held by `tamper` (Disturbed) and `steal` (NoRoom).
+/// * PUBLISH USES THE STAGE'S CHOICE: the short entry goes in the slot the `Staged` token records. An
+///   implementation never re-runs its slot choice at the publish: the stage's own writes (its spacer,
+///   its components) changed the directory the choice was made on, so a second choice can differ or
+///   find no room and answer a false `NoRoom` for a name that has its run. "Free" in the clause above
+///   means the recorded slots, read back. Found by the bench's kernel implementation, where a spacer
+///   in another sector made the re-run answer dir-full on a first save.
 /// * NEVER the deferred SD `PEND` path (`fs/fat.rs` `publish_dirent`): a deferred commit is not a
 ///   commit.
 /// * Every method may answer [`Fault::Busy`], and a Busy call MUTATED NOTHING. Any other Err from
