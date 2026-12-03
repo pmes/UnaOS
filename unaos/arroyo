@@ -10709,13 +10709,13 @@ test_zenbook() {
     local secs="${1:-219}"   # UNAFSLANEQEMU (Z102): 213 -> 219 s, the typed `tests unafs` costs 5.57 s by the Z55 formula (4 s settle + 11 keys x 0.12 + 0.25 poll). WIFILEAVEBUILD (Z75): 206 -> 213 s, the typed `tests wifileave` (Z68) costs 6.17 s by the Z55 formula (4 s settle + 16 keys x 0.12 + 0.25 poll = 4 + 1.92 + 0.25). MT7925S10 (Z55): 200 -> 206 s, the typed `tests wpa2` costs 5.6 s (4 s settle + 11 keys x 0.12 + 0.25 poll). ZENBOOKSPECPINS (Z54): 180 -> 200 s, the three typed verbs added below cost 18.15 s (3 x 4 s settle + 45 keys x 0.12 s + 3 x 0.25 s poll)
     if [ -z "${UNAOS_ZENBOOKLANE:-}" ]; then
         local _zk="" _zv
-        for _zv in $(compgen -e); do case "$_zv" in UNAOS_QEMU_MACHINE|UNAOS_QMP_PORT|UNAOS_NVME_4K|UNAOS_NVME_DISK) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
+        for _zv in $(compgen -e); do case "$_zv" in UNAOS_QEMU_MACHINE|UNAOS_QMP_PORT|UNAOS_NVME_4K|UNAOS_NVME_DISK|UNAOS_ZENBOOK_BOOT2) ;; UNAOS_*) _zk="${_zk} ${_zv#UNAOS_}"; unset "$_zv" ;; esac; done
         echo -e "${COLOR_CYAN}⚡ test-zenbook: line=scripts/image-line-zenbook.env (minus [media]) scrubbed=[${_zk# }] platform=zenbook_um5606w${COLOR_RESET}"
         set -a; . <(awk '!index($0, "# [media]")' "$WORKSPACE_DIR/scripts/image-line-zenbook.env") || exit 1; set +a
         exec env UNAOS_ZENBOOKLANE=1 UNAOS_PLATFORM=zenbook_um5606w UNAOS_CENSUS=1 UNAOS_USBSERIAL=1 "$0" test-zenbook "$secs"
     fi
     echo -e "${COLOR_CYAN}⚡ ZENBOOKLANE: the Zenbook line as zenbook_um5606w on a fresh card, the first-user form typed, then twelve typed verbs (${secs}s wall, spec ${X86_ZENBOOK_SPEC#${WORKSPACE_DIR}/})${COLOR_RESET}"
-    rm -f "${WORKSPACE_DIR}/target/sdcard.img"; zenbook_bootlist_carry; zenbook_unafs_root   # ZENBOOKLANELIST (Z19): the lane's own list, staged by the ONE stager, carried onto the ESP by the builder. UNAFSLANEQEMU (Z102): then the lane's native NVMe root, laid over this lane's own ESP (after the carry, so the lane list rides onto p1)
+    rm -f "${WORKSPACE_DIR}/target/sdcard.img"; zenbook_bootlist_carry; zenbook_boot2_card; zenbook_unafs_root   # READSIDE3 (SR10256): UNAOS_ZENBOOK_BOOT2=1 boots the card boot 1 WROTE (zenbook_boot2_card, below). ZENBOOKLANELIST (Z19): the lane's own list, staged by the ONE stager, carried onto the ESP by the builder. UNAFSLANEQEMU (Z102): then the lane's native NVMe root, laid over this lane's own ESP (after the carry, so the lane list rides onto p1)
     X86_TEST_SPEC="$X86_ZENBOOK_SPEC"
     build_selfbuild_x86() { echo "   ZENBOOKLANE: SELFBUILD staging not entered (build_selfbuild_x86 stubbed, as the twoboot arm does)"; }
     zenbook_lane_typed "$secs"   # ZENBOOKLANETYPED (Z16): the typist + test_x86_64; its rc is this verb's
@@ -10729,7 +10729,18 @@ zenbook_lane_typed() { # $1 = the wall (s)
     export UNAOS_QEMU_EXTRA="${UNAOS_QEMU_EXTRA:-} -qmp tcp:127.0.0.1:${zport},server,nowait"
     . "${WORKSPACE_DIR}/scripts/typist.sh"
     TYPIST_PORT="$zport" TYPIST_LOG="$SERIAL_LOG"
-    local -a zph=("$FIRSTUSER_PHASE")
+    local -a zph=("$FIRSTUSER_PHASE" "[login] recovery words shown|Continue on the recovery words (Enter after the dwell)|ret")   # READSIDE3 (SR10256): ZENBOOKLANE-WORDS — the keyed root's words screen is dismissed, so the lane reaches the desktop
+    if [ -n "${UNAOS_ZENBOOK_BOOT2:-}" ]; then   # READSIDE3 (SR10256): boot 2 — the keyed root's unlock form, then the login screen, typed (twoboot's boot-4 phases)
+        zph=("[keyboot] unlock form up kdf_pending=1|the root's password + Enter|t:correct-horse ret" \
+             "modal=true power_row=1|name + Tab + password + Enter|t:una tab t:correct-horse ret|[users] login ok user=una")
+        mkdir -p "${WORKSPACE_DIR}/target"; rm -f "$tlog"
+        typist_start "$tlog" "$secs" "${zph[@]}"
+        echo -e "${COLOR_CYAN}⚡ ZENBOOKLANE boot 2: typist armed on QMP :${zport} — the unlock form, then the login screen (transcript ${tlog#${WORKSPACE_DIR}/})${COLOR_RESET}"
+        test_x86_64 "$secs" || rc=$?
+        wait "$typist" 2>/dev/null || true
+        awk '/^\[typist\]/ { print "ZENBOOKLANE:   " $0 }' "$tlog" 2>/dev/null || true
+        return "$rc"
+    fi
     prev=":: BOOTLIST: ran="   # ZENBOOKLANELIST (Z19): held on the lane list's light summary (it runs at [desktop] built), so no typed `tests` meets a list fixture's RUNNING (`:: TESTS: already running — refused ::`)
     for v in platform:PLATFORM ec:EC nvme:NVME i8042:I8042 dwi2c:DWI2C hdacensus:HDACENSUS gopshot:GOPSHOT eclid:ECLID suspend:SUSPEND ecqnames:ECQNAMES dwi2cacpi:DWI2CFAST wpa2:WPA2KAT wifileave:WIFILEAVE unafs:UNAFSX86-T bootlist:BOOTLIST; do   # UNAFSLANEQEMU (Z102): unafs typed before bootlist on the native NVMe root (COMPLETE unchanged). ZENBOOKFLIGHTLIST (Z33): hdacensus, gopshot, eclid typed before bootlist (COMPLETE unchanged). ZENBOOKSPECPINS (Z54): suspend, ecqnames, dwi2cacpi (held on DWI2CFAST, its last of three verdicts), each pinned by x86-zenbook.spec §9. SPECCOV (zenbook-ledger Z58): this lane's marker, equal to the loop's own verbs — SPEC-COVERAGE: x86-zenbook.spec platform ec nvme i8042 dwi2c hdacensus gopshot eclid suspend ecqnames dwi2cacpi bootlist wpa2 wifileave unafs
         local done_mark=":: ${v#*:}: "; [ "${v%%:*}" = bootlist ] && done_mark=":: BOOTLIST: probe"
@@ -10769,6 +10780,17 @@ zenbook_bootlist_carry() {
 # the one disk carrying this kernel, so `/` binds `src=nvme`. ZENBOOKLANE-CARDCOST (the seat's MEASURE condition): the card
 # builder is stubbed for the esp_x86 call (test_zenbook's build_selfbuild_x86 idiom) and run only when the stamp beside the
 # lane card (the kernel.elf sha256 it was laid from + the LBA size) differs from this build's, so repeated runs lay it once.
+# READSIDE3 (SR10256): boot 2 ON THE CARD BOOT 1 WROTE. The builder leaves the NVMe card the last lane wrote at
+# target/nvmefixture.img; with UNAOS_ZENBOOK_BOOT2=1 it is copied over target/zenbook-lane-card.img and the card's .sha
+# stamp is kept, so zenbook_unafs_root reuses it (the same kernel) instead of laying a fresh one.
+zenbook_boot2_card() {
+    [ -n "${UNAOS_ZENBOOK_BOOT2:-}" ] || return 0
+    local w="${WORKSPACE_DIR}/target/nvmefixture.img" card="${WORKSPACE_DIR}/target/zenbook-lane-card.img"
+    [ -f "$w" ] && [ -f "${card}.sha" ] || { echo -e "${COLOR_RED}✖ ZENBOOKLANE boot 2: no boot-1 card (target/nvmefixture.img) or no stamp (${card#${WORKSPACE_DIR}/}.sha) — run boot 1 first. rc=1${COLOR_RESET}"; exit 1; }
+    cp --sparse=always "$w" "$card" || exit 1
+    echo -e "${COLOR_CYAN}⚡ ZENBOOKLANE boot 2: boot 1's written card $(sha256_of "$card" | cut -c1-16) over ${card#${WORKSPACE_DIR}/} (stamp kept: $(cat "${card}.sha"))${COLOR_RESET}"
+}
+
 zenbook_unafs_root() {
     local card="${WORKSPACE_DIR}/target/zenbook-lane-card.img" laid="${WORKSPACE_DIR}/target/unaos-x86-card.img" real want how
     real="$(declare -f esp_x86_unafs_card)"; esp_x86_unafs_card() { echo "   UNAFSLANEQEMU: card step deferred to zenbook_unafs_root (the stamp decides reuse or a fresh lay)"; }

@@ -3209,49 +3209,6 @@ fn native_probe_absent(e: &crate::fs::unafs::MountError) {
     probe_note(crate::fs::unafs::answer_of(e), wholefile_core::presence::Other::No);
 }
 
-/// READSIDEFIX (LEDGER SR10249, F2): has this boot decided where the accounts are? ONE pure decision,
-/// `wholefile_core::presence::settle`, over: the last walk met busy; a root found (CACHE) and its disk's native probe; no
-/// root found and that answer current (PENDING at today's fingerprint); the x86 root pass's verdict (bound, or settled
-/// with none after `ROOT_PASS_SETTLE_MS`: until it, "no root yet" WAITS, never escalates); the grant readers (AHCI root,
-/// NVMe root). A decision of "native" while no native root is bound (a grant live whose bind failed) is doubt. A build that
-/// cannot bind a native root is always settled.
-pub fn root_settle() -> wholefile_core::presence::Settle {
-    use core::sync::atomic::Ordering::Acquire;
-    use wholefile_core::presence::{settle, RootSeen, Settle, SettleIn, Why};
-    if !cfg!(any(target_arch = "aarch64", feature = "unafs")) {
-        return Settle::Settled { native: false };
-    }
-    if crate::fs::bootfat::sacred() {
-        return Settle::Settled { native: true }; // a native root bound: the decision is made for the boot
-    }
-    let root = if CACHE.lock().is_some() {
-        match *NATIVE_PROBE.lock() {
-            None => RootSeen::Unknown,
-            Some((probe, other)) => RootSeen::Bound { probe, other },
-        }
-    } else {
-        let fp = present_fingerprint();
-        if matches!(PENDING.lock().as_ref(), Some((seen, _)) if *seen == fp) { RootSeen::NoneCurrent } else { RootSeen::Unknown }
-    };
-    #[cfg(target_arch = "x86_64")]
-    let pass_verdict = ROOT_PASS.load(Acquire) != 0;
-    #[cfg(not(target_arch = "x86_64"))]
-    let pass_verdict = true; // no root pass on this arch: a current "no root" is the answer
-    #[allow(unused_mut)] // the readers are cfg'd in by the ahciroot / nvme builds
-    let mut readers: [wholefile_core::presence::Answer; 2] = [wholefile_core::presence::Answer::NoDevice; 2];
-    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
-    {
-        readers[0] = crate::install::ahciroot::absence_answer();
-    }
-    #[cfg(all(target_arch = "x86_64", feature = "nvme", feature = "unafs"))] // the NVMe root reader lives in fs::unafs (an nvme build without unafs has no native root to read)
-    {
-        readers[1] = crate::fs::unafs::nvme_root_answer();
-    }
-    match settle(SettleIn { walk_busy: LAST_WALK_BUSY.load(Acquire), root, pass_verdict, readers: &readers }) {
-        Settle::Settled { native: true } => Settle::Doubt { busy: true, why: Why::Binding }, // native, and no native root bound (yet): ask again (D5: "being opened", never "could not be read")
-        d => d,
-    }
-}
 
 /// The wire word for an unsettled root (the accounts UNREADABLE line's `at=`, and the screen's cause).
 pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
@@ -3267,5 +3224,65 @@ pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
         Why::Binding => "root-binding",
         Why::Store(_) => "store",
         Why::StoreReadOnly => "store-read-only",
+        Why::Unasked => "reader-unasked",
+        Why::StoreGone => "store-gone",
+        Why::StoreOther => "store-other",
+        Why::NoSystemVolume => "no-system-volume",
+        Why::NativeReadOnly => "native-read-only",
     }
+}
+
+// =================================================================================================
+// READSIDE3 (LEDGER SR10256) — TAIL-APPENDED: what the root walk found, as DATA for `wholefile_core::seat` (no decision:
+// `root_settle`'s `settle` call is the machine's now).
+// =================================================================================================
+
+/// The store-ladder rung a FAT root's source is on (Global 0, Sdhc 1, Ahci 2, Nvme 3); `None` for a source no rung
+/// mounts (a second USB registry disk). The first USB disk is the global slot on every bench that has one.
+fn rung_of(src: BlockSource) -> Option<u8> {
+    #[allow(unreachable_patterns)]
+    match src {
+        BlockSource::Default | BlockSource::Usb => Some(0),
+        #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
+        BlockSource::Sdhc => Some(1),
+        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+        BlockSource::Ahci(_) => Some(2),
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        BlockSource::Nvme => Some(3),
+        _ => None,
+    }
+}
+
+/// READSIDE3: (the last walk met busy, the root as seen, the root pass's verdict, the found root's rung). Call after a
+/// fresh bind (`shell::vfs_mount_table`). No disk registered at all: the walk is current and found nothing.
+pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, bool, Option<u8>) {
+    use core::sync::atomic::Ordering::Acquire;
+    #[allow(unused_imports)]
+    use wholefile_core::presence::{Answer, Other, RootSeen};
+    let found = CACHE.lock().as_ref().and_then(|s| s.root.as_ref().map(|f| f.source));
+    let root = match found {
+        Some(_) => {
+            #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+            {
+                match *NATIVE_PROBE.lock() {
+                    None => RootSeen::Unknown,
+                    Some((probe, other)) => RootSeen::Bound { probe, other },
+                }
+            }
+            #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+            {
+                RootSeen::Bound { probe: Answer::NoVolume, other: Other::No } // no native volume can be bound by this build
+            }
+        }
+        None => {
+            let fp = present_fingerprint();
+            let none_present = !fat::live_sources().into_iter().any(fat::source_present);
+            if none_present || matches!(PENDING.lock().as_ref(), Some((seen, _)) if *seen == fp) { RootSeen::NoneCurrent } else { RootSeen::Unknown }
+        }
+    };
+    #[cfg(target_arch = "x86_64")]
+    let pass = ROOT_PASS.load(Acquire) != 0;
+    #[cfg(not(target_arch = "x86_64"))]
+    let pass = true; // no root pass on this arch
+    (LAST_WALK_BUSY.load(Acquire), root, pass, found.and_then(rung_of))
 }

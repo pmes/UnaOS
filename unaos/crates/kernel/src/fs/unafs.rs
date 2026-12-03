@@ -3500,42 +3500,7 @@ fn keyboot_candidates() -> Vec<block::BlockHandle> {
     v
 }
 
-/// KEYBOOT: what the probe of the root candidates read.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum KbProbe {
-    /// The first candidate carrying a UnaFS volume is keyed (a slot this build cannot parse counts as keyed: the mount
-    /// refuses it too).
-    Keyed(block::BlockHandle),
-    /// It carries a volume with no key slot.
-    Unkeyed(block::BlockHandle),
-    /// No candidate carries a UnaFS volume (every locate answered absent).
-    NoRoot,
-    /// READSIDEFIX (SR10249, D3): a candidate could not be READ (its locate busy or failed, or its slot sectors): nothing
-    /// may be latched for the boot — the hold is undecided and asked again.
-    Undecided(wholefile_core::presence::Answer),
-}
 
-/// KEYBOOT: the root candidate and whether it is keyed. Reads the partition table and sectors 0..2 of the volume; mounts
-/// nothing. READSIDEFIX (SR10249, D3): a failed or busy read is `Undecided`, never "unkeyed" and never "skip this disk".
-pub fn keyboot_probe() -> KbProbe {
-    for h in keyboot_candidates() {
-        let span = match locate_on(h) {
-            Ok(span) => span,
-            Err(ref e) if store_absent(e) => continue,
-            Err(ref e) => return KbProbe::Undecided(answer_of(e)),
-        };
-        let mut b = [0u8; 1024];
-        let r = handle_read(h, span.base_lba, &mut b[..512]).and_then(|_| handle_read(h, span.base_lba + 1, &mut b[512..]));
-        if let Err(e) = r {
-            return KbProbe::Undecided(if matches!(e, block::BlockError::Busy) { wholefile_core::presence::Answer::Busy } else { wholefile_core::presence::Answer::Failed });
-        }
-        let keyed = !matches!(::unafs::KeySlot::parse(&b), Ok(None));
-        kb_masked(|| *KB_HANDLE.lock() = Some(h)); // crawl B 7: IRQ-masked, as `keyboot_mount` takes it inside the masked MOUNT hold (a holder preempted here would deadlock it)
-        KB_KEYED.store(keyed, Ordering::Release);
-        return if keyed { KbProbe::Keyed(h) } else { KbProbe::Unkeyed(h) };
-    }
-    KbProbe::NoRoot
-}
 
 // KEYBOOT2 (rmbp-ledger B810) — the unlock SPLIT IN PLACE (it was `unlock_root`, one fn on the login worker). FLIGHT 37
 // §6: Enter on the metal form hung the machine twice. The boot's FIRST mount (`locate_on`, the first
@@ -6457,32 +6422,6 @@ pub mod execread {
     }
 }
 
-/// READSIDEFIX (LEDGER SR10249, F2; was BUSYACCOUNTS' `nvme_absence_conclusive`): the NVMe root grant reader's answer in
-/// the ONE absence test's words. A live grant: Read. `NVME_ROOT_NONE` (absent, cached: no volume, a blank namespace, two
-/// volumes refused) or the `root-prefer-sdhc` build: NoVolume. No namespace published: NoDevice when no controller was
-/// found (`nvme::probe` runs synchronously at PCI init, before any storage pass), Failed when one was found and not
-/// brought up (`nvme::DECLINED`). Otherwise the last locate's answer (Failed until one is recorded).
-#[cfg(all(target_arch = "x86_64", feature = "nvme"))]
-pub fn nvme_root_answer() -> wholefile_core::presence::Answer {
-    use wholefile_core::presence::Answer;
-    if block::nvme_root_grant().is_some() {
-        return granted_answer(block::BlockHandle::Nvme); // READSIDEFIX (SR10249, D2): the bind's own answer, never "Read" for a grant alone
-    }
-    if NVME_ROOT_NONE.load(Ordering::Acquire) || cfg!(feature = "root-prefer-sdhc") {
-        return Answer::NoVolume;
-    }
-    if block::nvme_info().is_none() {
-        return if crate::drivers::nvme::DECLINED.load(Ordering::Acquire) { Answer::NotStarted } else { Answer::NoDevice };
-    }
-    match NVME_ANSWER.load(Ordering::Acquire) {
-        1 => Answer::Busy,
-        2 => Answer::Keyed,
-        3 => Answer::Foreign,
-        4 => Answer::Damaged,
-        5 => Answer::Failed,
-        _ => Answer::Busy, // nothing recorded yet: the grant is still being asked for
-    }
-}
 
 /// READSIDEFIX (SR10249): the last NVMe grant attempt that did not end in a grant (0 none yet, 1 busy, 2 keyed, 3 foreign —
 /// incl. a layout this build cannot address, 4 damaged, 5 a read error).
@@ -6572,4 +6511,94 @@ pub fn boot_disk_unbound(h: block::BlockHandle, bind: &Result<(), MountError>) -
     }
     debug_assert!(false, "READSIDEFIX: an admitted boot handle was not tried and the bind walk ran to its end");
     (Answer::Failed, Other::No)
+}
+
+// =================================================================================================
+// READSIDE3 (LEDGER SR10256) — TAIL-APPENDED: the device half of the key probe and of the NVMe root reader. The DECISION
+// is `wholefile_core::seat` (`key_of`, `Seat::step`); these only ask the disks and report each answer.
+// =================================================================================================
+
+/// The key probe, per candidate in the bind's order (no fold here: `wholefile_core::seat::key_of` folds). Mounts nothing.
+pub fn keyboot_cands() -> ([wholefile_core::seat::KeyCand; wholefile_core::seat::KEY_CANDS], [Option<block::BlockHandle>; wholefile_core::seat::KEY_CANDS]) {
+    use wholefile_core::presence::Answer;
+    use wholefile_core::seat::KeyCand;
+    let mut c = [KeyCand::Absent; wholefile_core::seat::KEY_CANDS];
+    let mut hs = [None; wholefile_core::seat::KEY_CANDS];
+    for (i, h) in keyboot_candidates().into_iter().take(wholefile_core::seat::KEY_CANDS).enumerate() {
+        hs[i] = Some(h);
+        let span = match locate_on(h) {
+            Ok(span) => span,
+            Err(ref e) if store_absent(e) => continue,
+            Err(ref e) => {
+                c[i] = KeyCand::Undecided(answer_of(e));
+                continue;
+            }
+        };
+        let mut b = [0u8; 1024];
+        let r = handle_read(h, span.base_lba, &mut b[..512]).and_then(|_| handle_read(h, span.base_lba + 1, &mut b[512..]));
+        c[i] = match r {
+            Err(block::BlockError::Busy) => KeyCand::Undecided(Answer::Busy),
+            Err(_) => KeyCand::Undecided(Answer::Failed),
+            Ok(_) => {
+                if matches!(::unafs::KeySlot::parse(&b), Ok(None)) {
+                    KeyCand::Unkeyed
+                } else {
+                    KeyCand::Keyed
+                }
+            }
+        };
+    }
+    (c, hs)
+}
+
+/// READSIDE3: the unlock form opens candidate `h` (the machine chose it): the handle the unlock binds.
+pub fn keyboot_take(h: block::BlockHandle) {
+    kb_masked(|| *KB_HANDLE.lock() = Some(h));
+    KB_KEYED.store(true, Ordering::Release);
+}
+
+/// READSIDE3 (review3 finding 2/3c): the NVMe root reader, asked AFRESH: the grant re-asked; with the grant live and the
+/// shared mount not on the namespace, the bind attempted THIS pass; then the bind's own answer. `None` = could not be
+/// asked this pass (never a guessed busy).
+#[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+pub fn nvme_reader_answer() -> Option<wholefile_core::presence::Answer> {
+    use wholefile_core::presence::Answer;
+    if ensure_nvme_root_grant() {
+        if mount_bound_handle() != Some(block::BlockHandle::Nvme) {
+            let _ = bind_root_on(block::BlockHandle::Nvme);
+        }
+        return granted_answer_opt(block::BlockHandle::Nvme);
+    }
+    if NVME_ROOT_NONE.load(Ordering::Acquire) || cfg!(feature = "root-prefer-sdhc") {
+        return Some(Answer::NoVolume);
+    }
+    if block::nvme_info().is_none() {
+        return Some(if crate::drivers::nvme::DECLINED.load(Ordering::Acquire) { Answer::NotStarted } else { Answer::NoDevice });
+    }
+    match NVME_ANSWER.load(Ordering::Acquire) {
+        1 => Some(Answer::Busy),
+        2 => Some(Answer::Keyed),
+        3 => Some(Answer::Foreign),
+        4 => Some(Answer::Damaged),
+        5 => Some(Answer::Failed),
+        _ => None, // nothing recorded by the grant just asked: not asked, never "busy" (review3 3c)
+    }
+}
+
+/// READSIDE3: `granted_answer`, with "nothing recorded" as not-asked.
+#[cfg(all(target_arch = "x86_64", any(feature = "ahciroot", feature = "nvme")))]
+pub fn granted_answer_opt(h: block::BlockHandle) -> Option<wholefile_core::presence::Answer> {
+    if mount_bound_handle() == Some(h) {
+        return Some(wholefile_core::presence::Answer::Read);
+    }
+    match bind_answer_of(h) {
+        Some(a) if wholefile_core::presence::is_absent(a) => Some(wholefile_core::presence::Answer::Failed),
+        Some(a) => Some(a),
+        None => None,
+    }
+}
+
+/// READSIDE3 (review3 finding 4): the bound native root mounts read-only in this build (a newer ROCOMPAT volume).
+pub fn root_read_only() -> bool {
+    with_unafs_read(|fs| fs.read_only()).unwrap_or(false)
 }

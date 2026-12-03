@@ -4203,7 +4203,8 @@ fn veil_reduce_boot() {
 pub fn open_unreadable() {
     open_as(State::Unreadable);
     let (c1, c2) = crate::fs::users::unreadable_cause(); // READSIDEFIX (SR10249): the cause the screen shows, on the wire too
-    serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" (no form, no desktop; it closes by itself when the store reads)", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""));
+    let act = crate::fs::users::unreadable_text().filter(|t| !t.keeps_trying).map(|t| t.action); // READSIDE3 (SR10256): the action a lasting cause gives, on the wire too
+    serial_println!("[login] accounts screen open state=unreadable cause=\"{}{}{}\" action=\"{}{}{}\" (no form, no desktop; it closes by itself when the store reads)", core::str::from_utf8(c1).unwrap_or(""), if c2.is_empty() { "" } else { " " }, core::str::from_utf8(c2).unwrap_or(""), act.map_or("", |a| a.0), if act.map_or(true, |a| a.1.is_empty()) { "" } else { " " }, act.map_or("", |a| a.1));
     repaint();
 }
 
@@ -4218,13 +4219,24 @@ pub fn close_unreadable() {
 }
 
 fn unreadable_paint(px: &mut [u32]) {
-    text(px, LX, gy(14), b"Accounts cannot be read", theme::text_primary());
+    // READSIDE3 (SR10256): every line from `wholefile_core::seat::screen_text` (one table, true for the cause shown): the
+    // "continues by itself" sentence only for a cause that can end by itself; a lasting cause says what to do instead.
+    let t = crate::fs::users::unreadable_text();
+    let title: &[u8] = t.map_or(b"Accounts cannot be read", |t| t.title.as_bytes());
+    text(px, LX, gy(14), title, theme::text_primary());
     craft_rule(px, LX, gy(36), W - 2 * LX);
-    text(px, LX, gy(60), b"The disk that holds the user accounts", theme::text_secondary());
-    text(px, LX, gy(84), b"did not answer. UnaOS keeps trying and", theme::text_secondary());
-    text(px, LX, gy(108), b"continues by itself when it can read them.", theme::text_secondary());
-    let (c1, c2) = crate::fs::users::unreadable_cause(); // READSIDEFIX (SR10249, F2): what is wrong, when it is known
-    text(px, LX, gy(140), c1, theme::text_primary());
-    text(px, LX, gy(164), c2, theme::text_primary());
+    let (c1, c2) = crate::fs::users::unreadable_cause();
+    text(px, LX, gy(60), c1, theme::text_primary());
+    text(px, LX, gy(84), c2, theme::text_primary());
+    match t {
+        Some(t) if !t.keeps_trying => {
+            text(px, LX, gy(116), t.action.0.as_bytes(), theme::text_secondary());
+            text(px, LX, gy(140), t.action.1.as_bytes(), theme::text_secondary());
+        }
+        _ => {
+            text(px, LX, gy(116), b"UnaOS keeps trying and continues by", theme::text_secondary());
+            text(px, LX, gy(140), b"itself when it can read them.", theme::text_secondary());
+        }
+    }
     text(px, LX, gy(198), b"No account is created or changed here.", theme::text_secondary());
 }

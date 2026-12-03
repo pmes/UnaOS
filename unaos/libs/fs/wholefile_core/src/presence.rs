@@ -21,7 +21,7 @@
 use crate::{Deferred, Outcome, Phase, BUSY_BUDGET};
 
 /// What one probe of a store answered, in the words the decision needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Answer {
     /// The probe read what it looked for (a read-only volume that mounts read-only is `Read`).
     Read,
@@ -223,7 +223,7 @@ impl Default for AclStore {
 // ── the accounts seat: is the root decided? ──────────────────────────────────────────────────────────────────────────
 
 /// What the boot knows of its root when the accounts seat asks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RootSeen {
     /// A root was found (the disk with this kernel on it): the native probe of that disk answered `probe`; `other` says
     /// whether something stands in the way.
@@ -235,7 +235,7 @@ pub enum RootSeen {
 }
 
 /// What stands in the way of the boot disk's volume.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Other {
     /// Nothing.
     No,
@@ -249,7 +249,7 @@ pub enum Other {
 }
 
 /// Why the seat cannot be decided — each the screen's cause, said by [`words`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Why {
     /// A disk answered busy during the root walk.
     Busy,
@@ -271,10 +271,20 @@ pub enum Why {
     Store(Answer),
     /// The accounts store has no users and its volume is read-only here: the first-user form could not save.
     StoreReadOnly,
+    /// READSIDE3 (SR10256): a root grant reader could not be asked for longer than the busy budget.
+    Unasked,
+    /// READSIDE3: the store's FAT volume was read this boot and now answers "no volume".
+    StoreGone,
+    /// READSIDE3: the accounts file did not read for a reason that is not an I/O error, busy or damage.
+    StoreOther,
+    /// READSIDE3: no users, and the only place to keep them is an internal disk's boot FAT (sacred, R99): no system volume.
+    NoSystemVolume,
+    /// READSIDE3: a native root with no users that this build mounts read-only (a newer ROCOMPAT volume).
+    NativeReadOnly,
 }
 
 /// The seat's decision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Settle {
     /// Decided. `native`: `/` is the native volume (a grant reader or the boot disk holds it).
     Settled { native: bool },
@@ -352,10 +362,15 @@ pub fn words(w: Why) -> (&'static str, &'static str) {
     match w {
         Why::Busy => ("The disk is busy.", ""),
         Why::Searching => ("Still looking for the system disk.", ""),
-        Why::NotOpened => ("This disk's system volume is not opened", "by this build."),
+        Why::NotOpened => ("This build does not open this disk's", "system volume."),
         Why::TwoVolumes => ("Two disks hold a system volume. Remove", "the one you did not boot from."),
         Why::Binding => ("The system disk is being opened.", ""),
-        Why::StoreReadOnly => ("The disk that holds the accounts is", "read-only here."),
+        Why::StoreReadOnly => ("The disk that holds the accounts", "cannot be written here."),
+        Why::Unasked => ("A disk did not answer when it was", "asked."),
+        Why::StoreGone => ("The disk that holds the accounts", "stopped answering."),
+        Why::StoreOther => ("The accounts could not be read.", ""),
+        Why::NoSystemVolume => ("This disk has no UnaOS system volume", "to keep accounts on."),
+        Why::NativeReadOnly => ("The system disk opens read-only in", "this build."),
         Why::SystemDisk(a) => match a {
             Busy => ("The system disk is busy.", ""),
             Failed => ("The system disk reported a read error.", ""),
@@ -607,7 +622,7 @@ mod tests {
     #[test]
     fn every_cause_string_is_true() {
         let mut causes: alloc::vec::Vec<(Why, Option<Answer>)> = alloc::vec::Vec::new();
-        for w in [Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::Binding, Why::StoreReadOnly] {
+        for w in [Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly] {
             causes.push((w, None));
         }
         for a in ANSWERS {
@@ -639,8 +654,8 @@ mod tests {
             if t.contains("cannot open") {
                 assert!(is(Answer::Foreign), "{:?}", w);
             }
-            if t.contains("read-only") {
-                assert_eq!(w, Why::StoreReadOnly);
+            if t.contains("read-only") || t.contains("cannot be written") {
+                assert!(matches!(w, Why::StoreReadOnly | Why::NativeReadOnly), "{:?}", w);
             }
         }
     }

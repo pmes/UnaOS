@@ -555,39 +555,6 @@ pub fn load_once() -> bool {
     acct_known() // BUSYACCOUNTS (SR10241): a pure query — only `service`, paced by the one `Deferred`, asks the store
 }
 
-/// The read behind [`service`]: the FAT store (latched once read), then the seat. `Ok` only when both are known.
-fn try_load() -> Result<(), AcctErr> {
-    if !TABLE.lock().loaded {
-        let Some(fs) = store_or_seat()? else { return no_fat_store_seat() }; // READSIDEFIX (SR10249, D1/H3): no FAT store: the seat decides (file tail)
-        store_pin(&fs); let veto = if fs.write_veto().is_some() { "ro" } else { "rw" }; let via = store_via().name(); // STOREMOVE (B530): the first load pins the store's volume for the boot. LOGIN16 (B217): the load line names the ladder rung the volume mounted through
-        let (src, img) = match read_root_file(&fs, USERS_FILE).and_then(|d| match d { Some(b) => Ok(("dat", Some(b))), None => read_root_file(&fs, USERS_TMP_FILE).map(|t| match t { Some(b) => ("new", Some(b)), None => ("none", None) }) }) {
-            Ok(v) => v,
-            Err(FatError::Unsupported) => return Err(AcctErr::Read { at: "oversize", why: "not an image of ours (over-long or a directory)", busy: false }), // BUSYACCOUNTS (SR10241): never an empty store
-            Err(e) => return Err(AcctErr::Read { at: "read", why: crate::fs::fat::fat_reason(e), busy: e == FatError::Busy }), // BUSYKERNEL/BUSYACCOUNTS: nothing taken, nothing latched
-        };
-        let parsed = match &img { Some(b) => Some(parse_image(b).map_err(|e| AcctErr::Read { at: "parse", why: users_reason(e), busy: false })?), None => None }; // BUSYACCOUNTS (SR10241): a refused image is unreadable, never an empty store the first-user form writes over
-        let mut t = TABLE.lock();
-        match parsed {
-            None => {
-                t.next_uid = fresh_uid_base();
-                crate::bootlog_println!("[users] load volume=el0-fat({}) via={} src=none users=0 (fresh store) next_uid={}", veto, via, t.next_uid);
-            }
-            Some(p) => {
-                t.seq = p.seq;
-                t.count = p.count;
-                t.rows = p.rows;
-                t.next_uid = p.next_uid;
-                crate::bootlog_println!(
-                    "[users] load volume=el0-fat({}) via={} src={} users={} seq={} ver={} next_uid={} legacy_rows={}",
-                    veto, via, src, p.count, p.seq, p.ver, p.next_uid,
-                    (0..p.count as usize).filter(|&i| p.rows[i].kdf == KDF_LEGACY).count()
-                );
-            }
-        }
-        t.loaded = true;
-    }
-    seat_pass().and_then(|()| seat_can_save()) // READSIDEFIX (SR10249): an empty store on a seat that cannot save is the Unreadable screen, asked again (file tail)
-}
 
 // BUSYACCOUNTS (LEDGER SR10241) — why the load reads as it does (this block keeps the lines below where they were:
 // panic Locations in this file are line-pinned, LINE-NEUTRAL):
@@ -1269,63 +1236,14 @@ pub fn service() {
     // one load and prints nothing. (The VFS mount table is deliberately NOT consulted here at all —
     // LEDGER SO33: `bootdisk::bind` caches its first survey for the boot, and an early call would latch
     // an EMPTY root for every later caller, the shell's own verbs included.)
-    if !store_ready() { crate::fs::bootstep::open("store-wait", "Waiting for the disk"); return; } crate::fs::bootstep::close("store-wait", "ready"); if keyboot_hold() { return; } // KEYBOOT (B688): a keyed root holds the boot HERE, at the unlock form, before users-load and the root bind (LINE-NEUTRAL append, before this comment; body at the tail). SPLASHSTALL (B510): the splash up and the store not yet answering is a step too. LOGIN15 (rmbp-ledger B213, flight 13 §1): readiness is "a store volume can mount", NOT the global slot — on the rMBP nothing sets BLOCK_DEVICE (SDHC and AHCI register beside it) and this guard held the whole LOGIN chain shut for two flights; `store_ready` is at this file's tail with its fixture.
-    #[cfg(feature = "witness")] usersready_fixture(); // LOGIN15: the pure predicate against the three shapes (rMBP, QEMU, none) and the OLD guard as the go-red — once, on the first ready pass.
-    // The block registry answers before the volume is quietly mountable: the moment a stick registers,
-    // the driver loan is still held by the enumeration pump and `fat::mount()` answers `Busy` (measured on
-    // QEMU virt, gate-4 capture: the first pass after `MISSION SUCCESS` refused). So the mount is RETRIED
-    // across passes and only a BOUND of refusals is a verdict — the `HCRON_DEFER_STUCK` idiom, and the
-    // last error is named so the line says which refusal it was.
-    if !acct_due() { return; } let step = crate::fs::bootstep::begin("users-load", "Reading the volume"); // BUSYACCOUNTS (SR10241): the ONE asker, paced by the one Deferred (every pass while waiting, every 1000 ms once unreadable). // BOOT80 (B350): the boot's own line for this step. SPLASHSTALL (B510): the Mac's words
-    match try_load() {
-        Ok(()) => {
-            acct_on_known(); step.end(&alloc::format!("store=fat via={} users={}", store_via().name(), count())); // BUSYACCOUNTS (SR10241): known — a store that was unreadable recovers here (screen down, stage from the real store)
-            #[cfg(all(feature = "loginst", feature = "tests-at-boot"))]
-            LOGINST_LIVE.store(true, Ordering::Release); // LOGINORDER (B206): the chain is live from here to the end of this arm — the desktop press battery waits for it
-            SERVICED.store(true, Ordering::Relaxed);
-            root_credential_ignition(); boot80_root_and_seed(); // BOOT80 (B350): root-mount + assoc-seed, each a named step. FILETYPE (B307): the type database is written on the first boot of an attribute-bearing root (idempotent; FAT says source=builtin). LOGIN14 (R65): root's row, and the set-password screen if its password is not chosen yet
-            #[cfg(feature = "loginst")]
-            { login_rootpw_fixture(); login_bootroot_fixture(); login_adduser_fixture(); login_usermgmt_root_fixture(); login_rootout_fixture(); login_usermgmt_fixture(); login_fixture(); login_hard_fixture(); login_ident_fixture(); login_end_fixture(); login_kown_fixture(); login_rand_fixture(); } // SECLOGIN M1/M2/M3/M4/M5 — PWHARD's own leg, chained here because it needs `una` in the store and the session CLOSED (login_fixture leaves it closed). ONE braced block, because the `#[cfg]` above governs exactly one statement (x86-mix-2, the loginst-off leg, caught the unbraced form).
-            #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-            crate::video::strip::login_press_fixture(b"una", b"correct-horse"); // SO36/SO44 — the INPUT GATE. Here, BEFORE the screen fixture, because it needs three things this point in `service` guarantees: the panel real (the fixture mints a stand-in `wm` row to be the window behind), `una` already in the store (`login_fixture` above created it), and the screen DOWN — which it does not assume: it measures `screen_press` at its own point first and REDS if that reads true, so a boot that had the screen up here goes loud instead of quietly passing. It puts the boot back where it found it: row closed, screen down, no session.
-            #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-            crate::video::crystal::login::screen_fixture(b"una", b"correct-horse", b"wrong-horse", crate::video::crystal::logout_row_fire, screen_press_via_router, screen_press_route_name()); #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] crate::video::crystal::login::lock_fixture(b"una", b"correct-horse", b"wrong-horse"); #[cfg(feature = "loginst")] LOGINST_LIVE.store(false, Ordering::Release); // LOGINORDER (B206): the chain is over; the press battery may run. ⚠ SAME-LINE fold. // LOGIN M4 — the Log Out route under test is the CRYSTAL MENU'S ROW (`crystal::logout_row_fire`), not the screen's own reopen; M3's `logout_direct` retires with it. LOGINFLOW M1 — and the PRESS route under test is the arch's LIVE ROUTER (`screen_press_via_router`, this file's tail), handed in for exactly the reason the logout route is: a fixture that called `press_swallow` itself would stay green on a tree whose router gate had been deleted — B121's lesson one band over. The seam's NAME travels with it, so the verdict line says which entry was driven rather than leaving the reader to infer it from the arch.
-        #[cfg(all(feature = "loginst", feature = "tests-at-boot"))] LOGINST_LIVE.store(true, Ordering::Release); // LOGINFLOW2 — boot 2's screen is up from the resolution to the fixtures below; the press battery waits (the chain's tail drops it)
-        #[cfg(all(feature = "unafs", not(feature = "loginst")))] crate::tests::register("users", homepriv_fixture); #[cfg(all(target_arch = "x86_64", feature = "login", not(feature = "loginst")))] { if !resolve_wait_over() { return; } } resolve_tail(); // SMALLFIX10 (B539 item 1): `tests users` registered on the image line (login+unafs, no loginst) BEFORE the resolve wait's early return, which skips the load arm's tail on every boot that waits for the console (f31: waited_ms=2144). // RESOLVEHANG2 (B531): stage-resolve WAITS for the FTDI console or RESOLVE_WAIT_MS — across PASSES (this pass is the one that brings the FTDI up: `service_ftdi` runs ahead of this call in the same loop, main.rs BOOTPACE CONSOLE-FIRST), so a hang in the step is on the live wire. SPLASHSTALL (B510): "Starting" is the step's own words now, and the stretch from the stage to the first painted screen is its own step (`splash::hold_release` ends it). BOOT80 (B350). FIRSTBOOT (R77): the stage, from the loaded store AFTER the loginst chain (a Desktop-stage store there); the desktop tenants wait on it
-            #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] { crate::tests::register("boot2-login", boot2_login_entry); crate::tests::register("logout", logout_entry); } // LOGINFLOW2 M1/M2 — boot 2's login through the screen (BEFORE the chain's second pass: it needs the screen up), then LOGOUTUI M4
-            #[cfg(feature = "loginst")] { crate::tests::register("login-chain", loginst_chain); #[cfg(feature = "unafs")] crate::tests::register("users", homepriv_fixture); crate::tests::source_done(crate::tests::SRC_LOGIN); } // R77 M3 — the loginst fixture chain is a registered test (`tests login-chain`); `tests-at-boot` runs it here, as before. Body: `loginst_chain`, this file's tail. HOMEPRIV (B528): `tests users` (unafs), body at this file's tail.
-            #[cfg(not(feature = "loginst"))] crate::tests::source_done(crate::tests::SRC_LOGIN); // no loginst on the flight image: the login source has nothing to register and must not be waited on (boot 17 compile fix)
-        }
-        Err(AcctErr::Wait) => { let _ = ACCT_STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire); crate::fs::bootstep::open("root-wait", "Waiting for the system disk"); } Err(AcctErr::Read { at, why, busy }) => { let first = ACCT_STATE.load(Ordering::Acquire) != 2; acct_on_unread(at, why, busy); if first && ACCT_STATE.load(Ordering::Acquire) == 2 { step.end("store=unreadable"); } } Err(AcctErr::NoVolume(e)) => { // BUSYACCOUNTS (SR10241): a store that is THERE and could not be read — never the no-store Desktop (file tail). LINE-NEUTRAL fold // READSIDEFIX (SR10249, D1): the Wait arm marks the seat "waiting" — the no-store wall never fires over it
-            let n = MOUNT_REFUSALS.fetch_add(1, Ordering::Relaxed) + 1;
-            if n >= MOUNT_REFUSAL_BOUND && no_store_allowed() { // READSIDEFIX (SR10249, D1): R77's no-store Desktop only through the ONE gate
-                // Said ONCE, so silence is never mistaken for "never ran". TWO verdict forms, and the
-                // difference is what the harness carries, not what the kernel did: `NotFat`/`NoDisk` after the
-                // bound means NO FAT VOLUME IS PRESENT AT ALL — true of QEMU virt's aarch64 default `usb.img`
-                // (a raw signed pattern image; `UNAOS_FATIMG=sf` gives it one; the x86 default carries a FAT32 volume since DEFAULTMEDIUM instead) — that is SKIPPED, a non-forbid, because a
-                // leg red for a disk the harness never attached is wrong-strict. Any other refusal on a
-                // registered disk (`Io`, `BadChain`, `Unsupported`, …) IS a defect and takes the FAIL form.
-                SERVICED.store(true, Ordering::Relaxed); step.end(&alloc::format!("store=none passes={}", n)); // SPLASHSTALL (B510): the retried step ends with its verdict, never left live
-                stage_no_store(); // FIRSTBOOT (R77): no store to install into — the machine is a Desktop
-                #[cfg(feature = "loginst")]
-                crate::tests::source_done(crate::tests::SRC_LOGIN); // R77 M3 — nothing will register on a boot with no store
-                serial_println!("[users] el0-fat volume did not mount after {} passes — last={:?} — store unavailable this boot", n, e);
-                #[cfg(feature = "loginst")]
-                if matches!(e, FatError::NotFat | FatError::NoDisk) {
-                    serial_println!(":: LOGIN: users+session -> SKIPPED — no FAT volume in this harness (last={:?}; UNAOS_FATIMG=sf attaches one) ::", e);
-                } else {
-                    serial_println!(":: LOGIN: users+session -> FAIL — el0-fat volume did not mount (last={:?}) ::", e);
-                }
-            }
-        }
+    if store_ready() {
+        #[cfg(feature = "witness")] usersready_fixture(); // LOGIN15: the pure predicate against the three shapes (rMBP, QEMU, none) and the OLD guard as the go-red — once, on the first ready pass.
     }
+    seat_service(); // READSIDE3 (SR10256): THE decision is `wholefile_core::seat`; this pass feeds it and does what it says (file tail)
 }
 
-/// Mount refusals seen by [`service`] since storage registered; the bound is the verdict.
-static MOUNT_REFUSALS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0); static RESOLVE_WAIT_T0: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); #[cfg(all(target_arch = "x86_64", feature = "login", not(feature = "loginst")))] const RESOLVE_WAIT_MS: u64 = 8000; pub fn resolve_waiting() -> bool { RESOLVE_WAIT_T0.load(core::sync::atomic::Ordering::Acquire) != 0 } #[cfg(all(target_arch = "x86_64", feature = "login", not(feature = "loginst")))] fn resolve_wait_over() -> bool { use core::sync::atomic::Ordering::{Acquire, Release}; let now = crate::arch::ms().max(1); let t0 = match RESOLVE_WAIT_T0.load(Acquire) { 0 => { RESOLVE_WAIT_T0.store(now, Release); now } t => t }; let up = crate::drivers::xhci::ftdi::is_live(); if !up && now.saturating_sub(t0) < RESOLVE_WAIT_MS { return false; } RESOLVE_WAIT_T0.store(0, Release); serial_println!("[boot] step=stage-resolve waited_ms={} for=console console={} bound_ms={}", now.saturating_sub(t0), if up { "up" } else { "absent" }, RESOLVE_WAIT_MS); true } fn resolve_tail() { let st = crate::fs::bootstep::begin("stage-resolve", "Resolving the session"); stage_resolve("store-loaded"); st.end(stage_name()); crate::fs::bootstep::open("first-screen", "Preparing the screen"); } // RESOLVEHANG2 (B531): `RESOLVE_WAIT_T0` = when the wait began (0 = none); `resolve_waiting` holds the splash's 5 s bound (splash.rs `hold_service`); `resolve_tail` is the load arm's stage-resolve block, moved verbatim
-/// Passes of refusal before [`service`] gives up for the boot. Each pass is one main-loop iteration; on
-/// QEMU virt the loan clears within a handful of passes, so 4096 is a wall, not a wait.
-const MOUNT_REFUSAL_BOUND: u32 = 4096;
+/// RESOLVEHANG2 (B531): when the stage-resolve wait for the console began (0 = none). READSIDE3 (SR10256): the 4096-refusal bound that stood beside it is gone (the seat machine decides).
+static RESOLVE_WAIT_T0: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); #[cfg(all(target_arch = "x86_64", feature = "login", not(feature = "loginst")))] const RESOLVE_WAIT_MS: u64 = 8000; pub fn resolve_waiting() -> bool { RESOLVE_WAIT_T0.load(core::sync::atomic::Ordering::Acquire) != 0 } #[cfg(all(target_arch = "x86_64", feature = "login", not(feature = "loginst")))] fn resolve_wait_over() -> bool { use core::sync::atomic::Ordering::{Acquire, Release}; let now = crate::arch::ms().max(1); let t0 = match RESOLVE_WAIT_T0.load(Acquire) { 0 => { RESOLVE_WAIT_T0.store(now, Release); now } t => t }; let up = crate::drivers::xhci::ftdi::is_live(); if !up && now.saturating_sub(t0) < RESOLVE_WAIT_MS { return false; } RESOLVE_WAIT_T0.store(0, Release); serial_println!("[boot] step=stage-resolve waited_ms={} for=console console={} bound_ms={}", now.saturating_sub(t0), if up { "up" } else { "absent" }, RESOLVE_WAIT_MS); true } fn resolve_tail() { let st = crate::fs::bootstep::begin("stage-resolve", "Resolving the session"); stage_resolve("store-loaded"); st.end(stage_name()); crate::fs::bootstep::open("first-screen", "Preparing the screen"); } // RESOLVEHANG2 (B531): `RESOLVE_WAIT_T0` = when the wait began (0 = none); `resolve_waiting` holds the splash's 5 s bound (splash.rs `hold_service`); `resolve_tail` is the load arm's stage-resolve block, moved verbatim
 
 /// LOGIN fixture (`loginst` — a BOOT-TIME WRITE: user `una` with a KNOWN password) — the one QEMU-hosted proof the executor brief names for this milestone:
 /// create a user, verify ok, wrong password refused, login opens the session under `user:<name>`,
@@ -2754,7 +2672,7 @@ fn usersready_fixture() { if crate::tests::defer("usersready", usersready_fixtur
 
 /// The ladder rung the users store mounts from. `None` is "nowhere to ask" — `store_ready` false.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum StoreVia { Global, Sdhc, Ahci, Nvme, None } static STORE_PIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0); static STORE_PIN_FP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); static STORE_MOVE_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false); fn store_fp(fs: &FatFs) -> u64 { let (id, n) = fs.volume_fingerprint(); ((id as u64) << 32) | n as u64 } fn store_pin_via() -> Option<StoreVia> { match STORE_PIN.load(core::sync::atomic::Ordering::Acquire) { 1 => Some(StoreVia::Global), 2 => Some(StoreVia::Sdhc), 3 => Some(StoreVia::Ahci), 4 => Some(StoreVia::Nvme), _ => None } } fn store_pin(fs: &FatFs) { use core::sync::atomic::Ordering::{Acquire, Release}; if STORE_PIN.load(Acquire) != 0 { return; } let v = store_via_ladder(); let code = match v { StoreVia::Global => 1, StoreVia::Sdhc => 2, StoreVia::Ahci => 3, StoreVia::Nvme => 4, StoreVia::None => return }; STORE_PIN_FP.store(store_fp(fs), Release); STORE_PIN.store(code, Release); serial_println!("[users] store pinned via={} vol={:#x} (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)", v.name(), store_fp(fs)); } fn store_pin_holds(fs: &FatFs) -> bool { let want = STORE_PIN_FP.load(core::sync::atomic::Ordering::Acquire); let got = store_fp(fs); if want == 0 || got == want { return true; } let pin = store_pin_via().map_or("none", |v| v.name()); serial_println!("[users] store={}:{:#x} write-to={}:{:#x} -> refused (STOREMOVE B530: the store's volume is pinned at its first load; ladder={})", pin, want, pin, got, store_via_ladder().name()); false } // STOREMOVE (rmbp-ledger B530): the store's rung AND volume (FAT serial + cluster count) pinned at the first load (`try_load`), read by every later `store_via`; a mount on the pinned rung that finds ANOTHER volume is refused by name
+pub enum StoreVia { Global, Sdhc, Ahci, Nvme, None } static STORE_PIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0); static STORE_PIN_FP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); static STORE_MOVE_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false); fn store_fp(fs: &FatFs) -> u64 { let (id, n) = fs.volume_fingerprint(); ((id as u64) << 32) | n as u64 } fn store_pin_via() -> Option<StoreVia> { match STORE_PIN.load(core::sync::atomic::Ordering::Acquire) { 1 => Some(StoreVia::Global), 2 => Some(StoreVia::Sdhc), 3 => Some(StoreVia::Ahci), 4 => Some(StoreVia::Nvme), _ => None } } fn store_pin_holds(fs: &FatFs) -> bool { let want = STORE_PIN_FP.load(core::sync::atomic::Ordering::Acquire); let got = store_fp(fs); if want == 0 || got == want { return true; } let pin = store_pin_via().map_or("none", |v| v.name()); serial_println!("[users] store={}:{:#x} write-to={}:{:#x} -> refused (STOREMOVE B530: the store's volume is pinned at its first load; ladder={})", pin, want, pin, got, store_via_ladder().name()); false } // STOREMOVE (rmbp-ledger B530): the store's rung AND volume (FAT serial + cluster count) pinned at the first load (`try_load`), read by every later `store_via`; a mount on the pinned rung that finds ANOTHER volume is refused by name
 
 impl StoreVia {
     pub fn name(self) -> &'static str {
@@ -3032,10 +2950,7 @@ pub fn stage_resolved() -> bool {
 /// installer to run: the stage resolves to Desktop, said once.
 pub fn desktop_allowed() -> bool {
     if !stage_resolved() {
-        if stage_wait_pending() || acct_present_unread() || acct_known() || !no_store_allowed() { // READSIDEFIX (SR10249, D1): the ONE gate (wholefile_core::presence::may_publish_no_store) // READSIDEFIX (SR10249): a store READ (acct_known) is never "no store" either — its stage comes from stage-resolve, however late (measured: run-login-l3, the wall fell at 46 s under load and a fresh store skipped its first-user form). BUSYACCOUNTS (SR10241): a store that is THERE but not read yet is never "no store" — the fallback below is for a machine where no store volume answers. // HOLDSTAGE (B1093): the bound waits while the KEYBOOT hold is open (the store is behind the key) and re-arms from its release; no hold, no release: `ms < STAGE_WAIT_MS` as before (body at the tail)
-            return false;
-        }
-        stage_publish(BootStage::Desktop, "no-store");
+        return false; // READSIDE3 (SR10256): only the seat machine publishes a stage (no wall here: R77's no-store Desktop is `Seat::step`'s, through `presence::may_publish_no_store`)
     }
     crate::boot::desktop() // INSTALLBARE (R86): the LOGIN SCREEN is not the Desktop either — the one phase gate answers
 }
@@ -3090,7 +3005,7 @@ fn stage_publish(st: BootStage, why: &str) {
 /// Read the stage from the store and publish it; open the create-user form when that is the stage.
 /// Called once at the end of [`service`]'s load arm (after the `loginst` chain), and by the advance below.
 pub fn stage_resolve(why: &str) {
-    let st = stage_of_store(); crate::fs::bootstep::witness("store-read"); if !crate::boot::session_fold() { serial_println!("[users] stage-resolve sub=store-read why={} stage={} users={} at_ms={}", why, st.word(), user_count(), crate::arch::ms()); } // CONTINUEREST (B1121): folds on the session press. RESOLVEHANG (B524): the hang names its sub-step on the wire (store-read, stage-witness, published, desktop-build, login-screen, create-user-form, done). SPLASHSTALL (B510): the OVER line's `last=` (stage-resolve's sub-stages, here and in `stage_publish`)
+    let st = if why == "store-loaded" { seat_stage_now() } else { stage_of_store() }; crate::fs::bootstep::witness("store-read"); // READSIDE3 (SR10256): at boot the stage is the seat machine's, from the store as it stands after the last write (`Seat::after_writes`); the form's own advance (`user-created`) reads the store if !crate::boot::session_fold() { serial_println!("[users] stage-resolve sub=store-read why={} stage={} users={} at_ms={}", why, st.word(), user_count(), crate::arch::ms()); } // CONTINUEREST (B1121): folds on the session press. RESOLVEHANG (B524): the hang names its sub-step on the wire (store-read, stage-witness, published, desktop-build, login-screen, create-user-form, done). SPLASHSTALL (B510): the OVER line's `last=` (stage-resolve's sub-stages, here and in `stage_publish`)
     // LOGINFLOW2 M1 — BOOT 2: a store with root's password AND users resolves to the LOGIN SCREEN, over an empty desktop (R64/R65;
     // R77 "root is not the assumed login"). `user-created` is the installer's own advance (the form already logged that user in).
     let boot2 = st == BootStage::Desktop && why == "store-loaded" && user_count() > 0;
@@ -3616,41 +3531,6 @@ fn seat_with(t: &mut Table) -> u8 {
     SEAT_FAT
 }
 
-/// BUSYACCOUNTS (SR10241): the native seat's APPLY, under `TABLE`, from the image `seat_read` took OUTSIDE it.
-/// `Some(image)`: adopted when it parses, else UNREADABLE (never written over). `None` (no leaf, or a refused foreign
-/// leaf): the FAT-loaded table migrates once (BOOTFATSEAM), or a fresh store waits for its first save.
-fn seat_apply(t: &mut Table, img: Option<alloc::vec::Vec<u8>>) -> Result<(), AcctErr> {
-    use core::sync::atomic::Ordering;
-    if SEAT.load(Ordering::Acquire) != SEAT_UNKNOWN {
-        return Ok(());
-    }
-    if let Some(b) = img {
-        let p = parse_image(&b).map_err(|e| AcctErr::Read { at: "seat-parse", why: users_reason(e), busy: false })?;
-        t.seq = p.seq;
-        t.count = p.count;
-        t.rows = p.rows;
-        t.next_uid = p.next_uid;
-        SEAT.store(SEAT_UNAFS, Ordering::Release);
-        SEAT_SRC.store(1, Ordering::Relaxed);
-        serial_println!("[users] seat store=unafs:/system/USERS.DAT src=unafs users={} seq={} (FAT copy read-only: installer bare-boot path, R99) ::", p.count, p.seq);
-        return Ok(());
-    }
-    SEAT.store(SEAT_UNAFS, Ordering::Release);
-    // The migration: the table the FAT load adopted goes to UnaFS once. A fresh store (no rows) writes nothing.
-    if t.count == 0 {
-        SEAT_SRC.store(3, Ordering::Relaxed);
-        serial_println!("[users] seat store=unafs:/system/USERS.DAT src=fresh users=0 (the first save writes it; FAT copy untouched, R99) ::");
-        return Ok(());
-    }
-    let r = flush_unafs(t);
-    SEAT_SRC.store(2, Ordering::Relaxed);
-    serial_println!(
-        "[users] migrate USERS.DAT fat -> unafs:/system/USERS.DAT users={} -> {}; the FAT copy stays read-only for the installer's bare-boot path (R99) ::",
-        t.count,
-        if r.is_ok() { "ok" } else { "FAILED (kept in RAM; the next save retries)" }
-    );
-    Ok(())
-}
 // BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
 // BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
 // BUSYACCOUNTS (SR10241): LINE-NEUTRAL pad (panic Locations below stay put)
@@ -3881,7 +3761,9 @@ const KB_HELD: u8 = 2;
 #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
 const KB_OPENED: u8 = 3;
 /// KEYBOOT: 0 unprobed, [`KB_PASS`] (unkeyed or no root: no hold), [`KB_HELD`], [`KB_OPENED`].
+#[allow(dead_code)] // READSIDE3: read only by the builds that compile the unlock form
 static KB_HOLD: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+#[allow(dead_code)] // READSIDE3: read only by the builds that compile the unlock form
 static KB_HOLD_T0: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 /// KEYBOOT: the recovery words of the slot this boot wrote, until the screen takes them (once).
 #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
@@ -3894,57 +3776,6 @@ pub fn keyboot_words_taken() -> u32 {
     KB_WORDS_TAKEN.load(core::sync::atomic::Ordering::Relaxed)
 }
 
-/// KEYBOOT: `true` while the boot holds at the unlock form (the root is keyed and not opened yet). The first
-/// call probes the root and opens the form; a pass after `unafs::unlock_root` bound the root releases the hold.
-pub fn keyboot_hold() -> bool {
-    #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-    {
-        use core::sync::atomic::Ordering::{Acquire, Release};
-        match KB_HOLD.load(Acquire) {
-            KB_PASS | KB_OPENED => return false,
-            KB_HELD => {
-                if !crate::fs::unafs::root_unlocked() {
-                    return true;
-                }
-                KB_HOLD.store(KB_OPENED, Release); KB_HOLD_END.store(crate::arch::ms().max(1), Release); // HOLDSTAGE (B1093): the no-store bound re-arms from the release (LINE-NEUTRAL append; the static at the tail)
-                serial_println!(
-                    "[keyboot] hold released held_ms={} (the root is bound with its key; the boot goes on: users-load, root-mount, stage-resolve)",
-                    crate::arch::ms().saturating_sub(KB_HOLD_T0.load(Acquire))
-                );
-                return false;
-            }
-            _ => {}
-        }
-        if !KB_PROBE_PACE.lock().due(crate::arch::ms()) {
-            return false; // READSIDEFIX (SR10249, D3): an undecided probe is asked again on the pacing; the boot goes on meanwhile
-        }
-        match crate::fs::unafs::keyboot_probe() {
-            crate::fs::unafs::KbProbe::Keyed(_) => {
-                KB_HOLD_T0.store(crate::arch::ms(), Release);
-                KB_HOLD.store(KB_HELD, Release);
-                serial_println!("[keyboot] hold OPEN root=keyed (the unlock form is up; nothing binds the root until its password or its recovery words open it)");
-                crate::video::crystal::login::close_unreadable(); // READSIDEFIX (SR10249, D3): a probe that read only now: the key form replaces the Unreadable screen
-                crate::video::crystal::login::open_unlock(); keyboot_form_up(); // KEYBOOT3 (B856): the wire before the KDF (tail). LINE-NEUTRAL
-                true
-            }
-            crate::fs::unafs::KbProbe::Undecided(a) => {
-                // READSIDEFIX (SR10249, D3): nothing latched — a keyed root must still get its form when its slot reads
-                let ph = KB_PROBE_PACE.lock().answer(crate::arch::ms(), if a == wholefile_core::presence::Answer::Busy { wholefile_core::Outcome::Busy } else { wholefile_core::Outcome::Error });
-                if !KB_UNDECIDED_SAID.swap(true, core::sync::atomic::Ordering::Relaxed) {
-                    serial_println!("[keyboot] probe undecided answer={:?} -> nothing latched; asked again every 1000 ms", a);
-                }
-                ph == wholefile_core::Phase::Waiting // a busy inside the budget holds the boot here; past it, or an error, the boot goes on
-            }
-            found => {
-                KB_HOLD.store(KB_PASS, Release);
-                serial_println!("[keyboot] root={} hold=none", if matches!(found, crate::fs::unafs::KbProbe::Unkeyed(_)) { "unkeyed" } else { "none" });
-                false
-            }
-        }
-    }
-    #[cfg(not(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
-    false
-}
 
 /// KEYBOOT: the first administrator's password keys the bound native root (see the section head). Every refusal is
 /// one `[keyboot] root not keyed reason=` line and leaves the volume as it was.
@@ -4097,9 +3928,8 @@ fn keyboot_form_up() {
 // no hold -> `ms < STAGE_WAIT_MS` as before. The resolution on bind is the existing path (keyboot_hold -> KB_OPENED ->
 // try_load -> resolve_tail). `stage_witness` calls a no-store after a hold `incoherent` ([`no_store_coherent`]).
 /// HOLDSTAGE: when the KEYBOOT hold released (ms, `max(1)`); 0 = no release this boot.
+#[allow(dead_code)] // READSIDE3: read only by the builds that compile the unlock form
 static KB_HOLD_END: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-/// HOLDSTAGE: the `stage-resolve held` line is said once.
-static HOLD_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// HOLDSTAGE: PURE — the keyed root's unlock hold is open (`KB_HELD`). Never probes, never opens the form (that is
 /// [`keyboot_hold`]'s, on the service pass); `false` in a build without the hold.
@@ -4134,20 +3964,6 @@ pub fn no_store_coherent(was_held: bool) -> bool {
     !was_held
 }
 
-/// HOLDSTAGE: [`desktop_allowed`]'s bounded wait over the live atomics; says `stage-resolve held` once when the old bound
-/// would have published `no-store` under the hold.
-fn stage_wait_pending() -> bool {
-    use core::sync::atomic::Ordering::{Acquire, AcqRel};
-    let now = crate::arch::ms();
-    let held = keyboot_held();
-    if held && now >= STAGE_WAIT_MS && !HOLD_SAID.swap(true, AcqRel) {
-        serial_println!(
-            "[users] stage-resolve held why=keyboot-hold at_ms={} held_ms={} (the root is keyed and unbound: the store is behind the key; no-store is not read while the unlock form is up)",
-            now, now.saturating_sub(KB_HOLD_T0.load(Acquire))
-        );
-    }
-    stage_wait_at(now, held, KB_HOLD_END.load(Acquire))
-}
 
 // ── SR9675 (L2, check leg `arm-pi`): KEYBOOT's seal call carries `keyring`'s own cfg ─────────────────────────────────
 // `crate::keyring` is `#[cfg(feature = "lumen")]` (lib.rs; holocron_core is a `lumen` dependency), and
@@ -4178,17 +3994,6 @@ fn keyboot_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Option<Result<(::un
 // takes the screen down and resolves the stage from the REAL store, with no reboot.
 // =========================================================================================
 
-/// Why an accounts read did not complete.
-#[derive(Clone, Copy, Debug)]
-enum AcctErr {
-    /// No FAT volume at all (`NotFat` / `NoDisk` at mount): the R77 no-store rule.
-    NoVolume(FatError),
-    /// The store is there and could not be read (`busy` = the retryable refusal).
-    Read { at: &'static str, why: &'static str, busy: bool },
-    /// READSIDEFIX (SR10249, F2): the root is not decided and nothing is wrong (a disk may still come, bounded by the x86
-    /// root pass): no Deferred answer, nothing published, the splash keeps waiting.
-    Wait,
-}
 
 const ACCT_CADENCE_MS: u64 = 1000;
 static ACCT: crate::sync::Mutex<wholefile_core::Deferred> = crate::sync::Mutex::new(wholefile_core::Deferred::new(wholefile_core::BUSY_BUDGET, ACCT_CADENCE_MS));
@@ -4206,61 +4011,10 @@ pub fn acct_known() -> bool {
     ACCT_STATE.load(core::sync::atomic::Ordering::Acquire) == 3
 }
 
-/// The store is present but not yet read (waiting, or unreadable): the no-store Desktop fallback is refused.
-fn acct_present_unread() -> bool {
-    matches!(ACCT_STATE.load(core::sync::atomic::Ordering::Acquire), 1 | 2)
-}
 
-fn acct_mount_err(e: FatError) -> AcctErr {
-    if crate::fs::fat::store_absent(e) {
-        return AcctErr::NoVolume(e); // READSIDEFIX (SR10249): the ONE absence test (no disk, no FAT volume)
-    }
-    AcctErr::Read { at: "mount", why: crate::fs::fat::fat_reason(e), busy: e == FatError::Busy }
-}
 
-/// The seat, asked by `try_load` after the FAT copy is latched. On a FAT root (settled, not native) it is the FAT copy;
-/// on a native root `/system/USERS.DAT` is read OUTSIDE `TABLE` and applied under it. An unsettled root is busy.
-fn seat_pass() -> Result<(), AcctErr> {
-    if SEAT.load(core::sync::atomic::Ordering::Acquire) != SEAT_UNKNOWN {
-        return Ok(());
-    }
-    let _ = crate::shell::vfs_mount_table(); // a fresh bind: the root walk and the native probe are asked again
-    if !crate::fs::sysleaf::active() {
-        match crate::fs::bootdisk::root_settle() { // READSIDEFIX (SR10249, F2): the ONE settle decision (wholefile_core::presence)
-            wholefile_core::presence::Settle::Settled { .. } => crate::fs::bootstep::close("root-wait", "settled"),
-            wholefile_core::presence::Settle::Wait => return Err(AcctErr::Wait), // disks may still come: nothing published, never the Unreadable screen
-            wholefile_core::presence::Settle::Doubt { busy, why } => return Err(seat_doubt(busy, why)),
-        }
-        seat_with(&mut TABLE.lock());
-        return Ok(());
-    }
-    let img = seat_read()?;
-    seat_apply(&mut TABLE.lock(), img)
-}
 
-/// `/system/USERS.DAT`, then the interrupted swap's temp, at kernel authority — no lock held.
-fn seat_read() -> Result<Option<alloc::vec::Vec<u8>>, AcctErr> {
-    use crate::fs::sysleaf::{self, Leaf};
-    if let Some(e) = acct_inject("seat") {
-        return Err(e);
-    }
-    match sysleaf::read(USERS_FILE, USERS_IMAGE_MAX) {
-        Leaf::Kernel(b) => return Ok(Some(b)),
-        Leaf::Foreign => serial_println!("[users] /system/USERS.DAT REFUSED reason=not-kernel-owned (never adopted; replaced by the kernel's own) ::"),
-        Leaf::Error(w) => return Err(AcctErr::Read { at: "seat", why: w, busy: w == "busy" }),
-        Leaf::Absent => {}
-    }
-    match sysleaf::read(USERS_TMP_FILE, USERS_IMAGE_MAX) {
-        Leaf::Kernel(b) => Ok(Some(b)), // the interrupted swap's temp, exactly as the FAT load adopts USERS.NEW
-        Leaf::Error(w) => Err(AcctErr::Read { at: "seat-tmp", why: w, busy: w == "busy" }),
-        _ => Ok(None),
-    }
-}
 
-/// `service`'s pacing: may it ask the store on this pass?
-fn acct_due() -> bool {
-    ACCT.lock().due(crate::arch::ms())
-}
 
 /// `service`'s Ok arm, first: the read succeeded. A store that WAS unreadable recovers here.
 fn acct_on_known() {
@@ -4278,35 +4032,6 @@ fn acct_on_known() {
     }
 }
 
-/// `service`'s Err arm for a store that is there: the one `Deferred` decides Waiting or Unreadable.
-fn acct_on_unread(at: &'static str, why: &'static str, busy: bool) {
-    use core::sync::atomic::Ordering;
-    let now = crate::arch::ms();
-    let ph = ACCT.lock().answer(now, if busy { wholefile_core::Outcome::Busy } else { wholefile_core::Outcome::Error });
-    match ph {
-        wholefile_core::Phase::Waiting => {
-            let _ = ACCT_STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
-            acct_seen_sample(); // READSIDE (SR10244): the witness watches the waiting passes too (the 30 s no-store wall can fall in them)
-        }
-        wholefile_core::Phase::Unreadable => {
-            *ACCT_CAUSE.lock() = Some(acct_cause_of(at, why, busy)); // READSIDEFIX (SR10249): the screen says what is wrong, in the pure decision's words
-            if ACCT_STATE.swap(2, Ordering::AcqRel) != 2 {
-                ACCT_UNREAD_T0.store(now, Ordering::Release);
-                serial_println!("[users] accounts UNREADABLE store={} at={} reason={} (no desktop, no first-user form, no account change; asked again every {} ms)", if crate::fs::sysleaf::active() { "unafs" } else { "fat" }, at, why, ACCT_CADENCE_MS);
-                stage_publish(BootStage::Unreadable, "store-unreadable");
-                if DESKTOP_IGNITED.load(Ordering::Acquire) {
-                    screen_unreadable();
-                } else {
-                    ACCT_UNREAD_PENDING.store(true, Ordering::Release);
-                    serial_println!("[login] accounts: unreadable screen deferred to the glass (its window needs the surface)");
-                }
-            }
-            ACCT_UNREAD_PASSES.fetch_add(1, Ordering::Relaxed);
-            acct_seen_sample();
-        }
-        wholefile_core::Phase::Known => {}
-    }
-}
 
 /// The ACCTBUSY witness's two "never while the store cannot be read" terms, sampled on every pass that met it (waiting
 /// or unreadable): a desktop (or one allowed), a first-user form prompt.
@@ -4347,7 +4072,7 @@ fn acct_inject_spec() -> Option<(&'static str, u64)> {
 }
 
 /// `Some(busy)` while the injection for `kind` is live.
-fn acct_inject(kind: &str) -> Option<AcctErr> {
+fn acct_inject(kind: &str) -> Option<()> {
     use core::sync::atomic::Ordering;
     let (k, ms) = acct_inject_spec()?;
     if k != kind {
@@ -4361,7 +4086,7 @@ fn acct_inject(kind: &str) -> Option<AcctErr> {
         }
         Err(t) => t,
     };
-    if now.saturating_sub(t0) < ms { Some(AcctErr::Read { at: if kind == "fat" { "read" } else { "seat" }, why: "storage busy", busy: true }) } else { None }
+    if now.saturating_sub(t0) < ms { Some(()) } else { None }
 }
 
 /// The FAT copy's injection point (`read_root_file`).
@@ -4388,38 +4113,8 @@ fn acct_verdict(ms: u64) {
 // READSIDEFIX (LEDGER SR10249, F2) — TAIL-APPENDED: the Unreadable screen says what is wrong, in words a person can act on.
 // =========================================================================================
 static ACCT_CAUSE: crate::sync::Mutex<Option<wholefile_core::presence::Why>> = crate::sync::Mutex::new(None);
-/// READSIDEFIX (SR10249, D5): the seat's own cause, set by `seat_pass` / `try_load` just before they answer a seat doubt.
-static SEAT_WHY: crate::sync::Mutex<Option<wholefile_core::presence::Why>> = crate::sync::Mutex::new(None);
 
-fn seat_doubt(busy: bool, why: wholefile_core::presence::Why) -> AcctErr {
-    *SEAT_WHY.lock() = Some(why);
-    AcctErr::Read { at: crate::fs::bootdisk::settle_word(why), why: "the root is not decided yet", busy }
-}
 
-/// READSIDEFIX (SR10249, D5): the cause in the pure decision's words (`wholefile_core::presence::words`, table-tested
-/// there). A seat doubt carries its own `Why`; a store read maps its reason to the Answer it is: busy -> Busy, a refused
-/// image / an over-long entry / a bad chain / `damaged` -> Damaged, an unsupported FAT -> Foreign, else a read error.
-fn acct_cause_of(at: &str, why: &str, busy: bool) -> wholefile_core::presence::Why {
-    use wholefile_core::presence::{Answer, Why};
-    if let Some(w) = SEAT_WHY.lock().take() {
-        if at == crate::fs::bootdisk::settle_word(w) {
-            return w;
-        }
-    }
-    if at == "store-read-only" {
-        return Why::StoreReadOnly;
-    }
-    let a = if busy {
-        Answer::Busy
-    } else if matches!(at, "parse" | "seat-parse" | "oversize") || matches!(why, "damaged" | "oversize" | "corrupt FAT chain") {
-        Answer::Damaged
-    } else if why == "unsupported sector geometry" {
-        Answer::Foreign
-    } else {
-        Answer::Failed
-    };
-    Why::Store(a)
-}
 
 /// The two lines of cause the accounts screen shows (empty when not known).
 pub fn unreadable_cause() -> (&'static [u8], &'static [u8]) {
@@ -4432,112 +4127,467 @@ pub fn unreadable_cause() -> (&'static [u8], &'static [u8]) {
     }
 }
 
-/// READSIDEFIX (SR10249, D1): the accounts state in the pure decision's words.
-fn accounts_now() -> wholefile_core::presence::Accounts {
-    use wholefile_core::presence::Accounts;
-    match ACCT_STATE.load(core::sync::atomic::Ordering::Acquire) {
-        1 => Accounts::Waiting,
-        2 => Accounts::Unreadable,
-        3 => Accounts::Known,
-        _ => Accounts::Unasked,
-    }
-}
 
-/// READSIDEFIX (SR10249, D1): the FAT store rung's last answer (no rung: NoDevice) — the wall's input.
-static FAT_STORE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
-fn fat_store_note(a: wholefile_core::presence::Answer) {
-    let i = wholefile_core::presence::ANSWERS.iter().position(|x| *x == a).unwrap_or(4) as u8;
-    FAT_STORE.store(i + 1, core::sync::atomic::Ordering::Release);
-}
 
-fn fat_store_answer() -> wholefile_core::presence::Answer {
-    match FAT_STORE.load(core::sync::atomic::Ordering::Acquire) {
-        0 => wholefile_core::presence::Answer::NoDevice,
-        n => wholefile_core::presence::ANSWERS[(n as usize - 1).min(8)],
-    }
-}
 
-/// READSIDEFIX (SR10249, D1): THE gate every no-store Desktop publisher asks (`wholefile_core::presence::may_publish_no_store`).
-fn no_store_allowed() -> bool {
-    wholefile_core::presence::may_publish_no_store(wholefile_core::presence::NoStoreIn {
-        fat_store: fat_store_answer(),
-        accounts: accounts_now(),
-        settle: crate::fs::bootdisk::root_settle(),
-        native_bound: crate::fs::sysleaf::active(),
-    })
-}
 
-/// READSIDEFIX (SR10249, H3 / measure 2): the seat can save (asked every pass): a native seat can; a FAT seat asks its
-/// store volume's write veto now (an AHCI / NVMe FAT, a Default slot held this pass).
-fn seat_writable() -> bool {
-    if SEAT.load(core::sync::atomic::Ordering::Acquire) == SEAT_UNAFS {
-        return true;
-    }
-    store_mount().map(|fs| fs.write_veto().is_none()).unwrap_or(false)
-}
 
 // =========================================================================================
 // READSIDEFIX (LEDGER SR10249, D1 / H3) — TAIL-APPENDED: no FAT store is not "no accounts".
 // =========================================================================================
 
-/// The FAT store rung, or — when it is ABSENT — the seat's answer: a native root bound reads its /system/USERS.DAT over an
-/// empty FAT copy (`Ok(None)`); a seat still waiting waits; a seat in doubt is the Unreadable screen with its cause; only a
-/// seat settled as not native is R77's no-store answer (`NoVolume`, which still passes the ONE gate before any Desktop).
-fn store_or_seat() -> Result<Option<FatFs>, AcctErr> {
-    use wholefile_core::presence::{Answer, Settle, Why};
-    match store_mount() {
+
+
+
+
+// =========================================================================================
+// READSIDE3 (LEDGER SR10256) — TAIL-APPENDED: the THIN FEEDER of `wholefile_core::seat`, the one machine that decides what
+// the boot shows. Each pass: ask the probes the last `Out` asked for (afresh), `Seat::step`, print the trace (witness
+// builds), do what `Out` says. No decision about what to show is made here: device calls, adopting the image the machine
+// named, and painting.
+// =========================================================================================
+use wholefile_core::seat as seatm;
+
+static SEAT_M: Mutex<seatm::Seat> = Mutex::new(seatm::Seat::new());
+static SEAT_ASKS: Mutex<seatm::Asks> = Mutex::new(seatm::Seat::FIRST_ASKS);
+/// The images read this pass (rungs 0..4, native 4): the one the machine adopts is taken from here.
+static SEAT_IMG: Mutex<[Option<alloc::vec::Vec<u8>>; 5]> = Mutex::new([None, None, None, None, None]);
+/// The key candidates' handles of the last key ask.
+#[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+static SEAT_KH: Mutex<[Option<crate::drivers::block::BlockHandle>; seatm::KEY_CANDS]> = Mutex::new([None; seatm::KEY_CANDS]);
+static SEAT_SHOWN: Mutex<Option<seatm::Screen>> = Mutex::new(None);
+/// The found root's rung and each rung's write posture, from the last store ask.
+static SEAT_ROOT_RUNG: Mutex<Option<usize>> = Mutex::new(None);
+static SEAT_RW: Mutex<[bool; 4]> = Mutex::new([false; 4]);
+
+/// The FAT copy's load line (the shape the login specs pin): the rung, its posture, what it held.
+fn load_line(i: usize, img: Option<&[u8]>, fresh_uid: u32) {
+    let veto = if SEAT_RW.lock()[i] { "rw" } else { "ro" };
+    let via = [StoreVia::Global, StoreVia::Sdhc, StoreVia::Ahci, StoreVia::Nvme][i].name();
+    match img.and_then(|b| parse_image(b).ok()) {
+        None => crate::bootlog_println!("[users] load volume=el0-fat({}) via={} src=none users=0 (fresh store) next_uid={}", veto, via, fresh_uid),
+        Some(p) => crate::bootlog_println!(
+            "[users] load volume=el0-fat({}) via={} src=dat users={} seq={} ver={} next_uid={} legacy_rows={}",
+            veto, via, p.count, p.seq, p.ver, p.next_uid,
+            (0..p.count as usize).filter(|&i| p.rows[i].kdf == KDF_LEGACY).count()
+        ),
+    }
+}
+/// The rungs' answers of the last store ask (the Desktop arm's SKIPPED/FAIL verdict reads them).
+static SEAT_RUNGS: Mutex<[wholefile_core::presence::Answer; 4]> = Mutex::new([wholefile_core::presence::Answer::NoDevice; 4]);
+#[cfg(feature = "witness")]
+static SEAT_TRACE_LAST: Mutex<Option<alloc::string::String>> = Mutex::new(None);
+
+/// The rows of a parsed image that are not root's (the `user_count` rule).
+fn nonroot(p: &Parsed) -> u8 {
+    (0..p.count as usize).filter(|&i| p.rows[i].name() != ROOT_NAME).count().min(255) as u8
+}
+
+fn file_of_image(b: &[u8]) -> seatm::File {
+    match parse_image(b) {
+        Ok(p) => seatm::File::Users(nonroot(&p)),
+        Err(_) => seatm::File::Bad(wholefile_core::presence::Answer::Damaged),
+    }
+}
+
+/// review3 3(d): a FAT read error in the words that are true for it.
+fn fat_file_err(e: FatError) -> seatm::File {
+    use wholefile_core::presence::Answer;
+    match e {
+        FatError::Busy => seatm::File::Bad(Answer::Busy),
+        FatError::Io => seatm::File::Bad(Answer::Failed),
+        FatError::BadChain | FatError::OutOfVolume | FatError::Unsupported => seatm::File::Bad(Answer::Damaged),
+        _ => seatm::File::Other,
+    }
+}
+
+/// The FAT source of rung `i` when its registry holds a disk.
+fn rung_source(i: usize) -> Option<crate::fs::fat::BlockSource> {
+    match i {
+        0 if crate::drivers::block::info().is_some() => Some(crate::fs::fat::BlockSource::Default),
+        #[cfg(all(target_arch = "x86_64", feature = "sdhcblk"))]
+        1 if sdhc_registered() => Some(crate::fs::fat::BlockSource::Sdhc),
+        #[cfg(all(target_arch = "x86_64", feature = "ahci"))]
+        2 if ahci_registered() > 0 => crate::drivers::block::ahci_port_at(0).map(crate::fs::fat::BlockSource::Ahci),
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        3 if nvme_registered() => Some(crate::fs::fat::BlockSource::Nvme),
+        _ => None,
+    }
+}
+
+fn rung_probe(i: usize) -> (seatm::Rung, Option<alloc::vec::Vec<u8>>) {
+    use wholefile_core::presence::Answer;
+    let kind = if i >= 2 { seatm::RungKind::InternalBoot } else { seatm::RungKind::Removable };
+    let Some(src) = rung_source(i) else { return (seatm::Rung { kind, ..seatm::Rung::NONE }, None) };
+    match crate::fs::fat::mount_source(src) {
+        Err(e) => (seatm::Rung { mount: crate::fs::fat::answer_of(e), kind, ..seatm::Rung::NONE }, None),
         Ok(fs) => {
-            fat_store_note(Answer::Read);
-            Ok(Some(fs))
-        }
-        Err(e) => {
-            fat_store_note(crate::fs::fat::answer_of(e));
-            if !crate::fs::fat::store_absent(e) {
-                return Err(acct_mount_err(e));
-            }
-            let _ = crate::shell::vfs_mount_table(); // the root walk and the native probe, asked now
-            if crate::fs::sysleaf::active() {
-                return Ok(None);
-            }
-            match crate::fs::bootdisk::root_settle() {
-                Settle::Settled { native: false } => Err(AcctErr::NoVolume(e)),
-                Settle::Settled { native: true } => Err(seat_doubt(true, Why::Binding)),
-                Settle::Wait => Err(AcctErr::Wait),
-                Settle::Doubt { busy, why } => Err(seat_doubt(busy, why)),
-            }
+            let writable = fs.write_veto().is_none();
+            let r = read_root_file(&fs, USERS_FILE).and_then(|d| match d {
+                Some(b) => Ok(Some(b)),
+                None => read_root_file(&fs, USERS_TMP_FILE),
+            });
+            let (file, img) = match r {
+                Ok(None) => (seatm::File::Absent, None),
+                Ok(Some(b)) => (file_of_image(&b), Some(b)),
+                Err(e) => (fat_file_err(e), None),
+            };
+            (seatm::Rung { mount: Answer::Read, file, writable, kind }, img)
         }
     }
 }
 
-/// A native root with no FAT store: the FAT copy is empty (latched as read), then the native seat is read.
-fn no_fat_store_seat() -> Result<(), AcctErr> {
+fn leaf_err(w: &str) -> seatm::File {
+    use wholefile_core::presence::Answer;
+    match w {
+        "busy" => seatm::File::Bad(Answer::Busy),
+        "damaged" | "oversize" => seatm::File::Bad(Answer::Damaged),
+        "read" | "owner" => seatm::File::Bad(Answer::Failed),
+        _ => seatm::File::Other,
+    }
+}
+
+/// The native seat: `/system/USERS.DAT`, then the interrupted swap's temp, at kernel authority. A leaf not owned by the
+/// kernel is ABSENT (never adopted) — its safety depends on the path-syscall wall (exec-pathauth): stated, not fixed here.
+fn native_probe() -> (seatm::Native, Option<alloc::vec::Vec<u8>>) {
+    use crate::fs::sysleaf::{self, Leaf};
+    if !sysleaf::active() {
+        return (seatm::Native::NONE, None);
+    }
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    let writable = !crate::fs::unafs::root_read_only();
+    #[cfg(not(any(target_arch = "aarch64", feature = "unafs")))]
+    let writable = true;
+    let n = |leaf| seatm::Native { bound: true, leaf, writable };
+    if acct_inject("seat").is_some() {
+        return (n(seatm::File::Bad(wholefile_core::presence::Answer::Busy)), None);
+    }
+    for f in [USERS_FILE, USERS_TMP_FILE] {
+        match sysleaf::read(f, USERS_IMAGE_MAX) {
+            Leaf::Kernel(b) => return (n(file_of_image(&b)), Some(b)),
+            Leaf::Error(w) => return (n(leaf_err(w)), None),
+            Leaf::Foreign => serial_println!("[users] /system/{} REFUSED reason=not-kernel-owned (never adopted; read as absent) ::", f),
+            Leaf::Absent => {}
+        }
+    }
+    (n(seatm::File::Absent), None)
+}
+
+/// One accounts ask: every probe asked afresh.
+fn store_probe() -> seatm::Store {
+    use wholefile_core::presence::Answer;
+    let _ = crate::shell::vfs_mount_table(); // a fresh bind: the root walk and the boot disk's native probe
+    #[allow(unused_mut)]
+    let mut readers = [seatm::Probe::Got(Answer::NoDevice); 2];
+    #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
     {
-        let mut t = TABLE.lock();
-        if !t.loaded {
-            t.next_uid = fresh_uid_base();
-            t.loaded = true;
-            crate::bootlog_println!("[users] load volume=none (no FAT store rung; a native root is bound: its /system/USERS.DAT is the seat) users=0");
+        readers[0] = crate::install::ahciroot::reader_answer().map_or(seatm::Probe::NotAsked, seatm::Probe::Got);
+    }
+    #[cfg(all(target_arch = "x86_64", feature = "nvme", feature = "unafs"))]
+    {
+        readers[1] = crate::fs::unafs::nvme_reader_answer().map_or(seatm::Probe::NotAsked, seatm::Probe::Got);
+    }
+    let (walk_busy, root, root_pass, root_rung) = crate::fs::bootdisk::root_seen();
+    let mut rungs = [seatm::Rung::NONE; 4];
+    let mut imgs: [Option<alloc::vec::Vec<u8>>; 5] = [None, None, None, None, None];
+    for i in 0..4 {
+        let (r, b) = rung_probe(i);
+        rungs[i] = r;
+        imgs[i] = b;
+    }
+    let (native, nb) = native_probe();
+    imgs[4] = nb;
+    *SEAT_IMG.lock() = imgs;
+    *SEAT_RUNGS.lock() = [rungs[0].mount, rungs[1].mount, rungs[2].mount, rungs[3].mount];
+    *SEAT_RW.lock() = [rungs[0].writable, rungs[1].writable, rungs[2].writable, rungs[3].writable];
+    *SEAT_ROOT_RUNG.lock() = root_rung.map(|i| i as usize);
+    seatm::Store { walk_busy, root, root_pass, root_rung, native_capable: cfg!(any(target_arch = "aarch64", feature = "unafs")), readers, rungs, native }
+}
+
+/// The key probe: per candidate. A build with no unlock form reports no candidate it could unlock (a keyed root then
+/// reads as the system disk "locked and its unlock form could not be opened", as before).
+fn key_probe() -> [seatm::KeyCand; seatm::KEY_CANDS] {
+    #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    {
+        let (c, h) = crate::fs::unafs::keyboot_cands();
+        *SEAT_KH.lock() = h;
+        return c;
+    }
+    #[allow(unreachable_code)]
+    [seatm::KeyCand::Absent; seatm::KEY_CANDS]
+}
+
+/// KEYBOOT's once-line for a root that holds no key (the fold is the core's `key_of`; this only says it).
+fn key_said(c: &[seatm::KeyCand]) {
+    #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    {
+        use core::sync::atomic::Ordering::{Acquire, Release};
+        if KB_HOLD.load(Acquire) == 0 && seatm::key_of(c) == seatm::KeyFold::Passed {
+            KB_HOLD.store(KB_PASS, Release);
+            serial_println!("[keyboot] root={} hold=none", if c.contains(&seatm::KeyCand::Unkeyed) { "unkeyed" } else { "none" });
         }
     }
-    seat_pass().and_then(|()| seat_can_save())
+    let _ = c;
 }
 
-/// `wholefile_core::presence::may_open_first_user`'s writable term, asked on every pass: an EMPTY store on a seat that
-/// cannot save (a read-only FAT rung) is the Unreadable screen ("read-only here"), re-asked by the one Deferred, so the
-/// same seat that becomes writable later opens the first-user form then. A store with users is never refused here.
-fn seat_can_save() -> Result<(), AcctErr> {
-    if TABLE.lock().count != 0 {
-        return Ok(());
+fn seat_unlocked() -> bool {
+    #[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+    {
+        return crate::fs::unafs::root_unlocked();
     }
-    if wholefile_core::presence::may_open_first_user(wholefile_core::presence::Accounts::Known, 0, seat_writable()) {
-        return Ok(());
-    }
-    Err(AcctErr::Read { at: "store-read-only", why: "the seat cannot save", busy: false })
+    #[allow(unreachable_code)]
+    false
 }
 
-/// READSIDEFIX (SR10249, D3): the keyboot probe's pacing while it is undecided (the one Deferred), and its once-line.
-#[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-static KB_PROBE_PACE: crate::sync::Mutex<wholefile_core::Deferred> = crate::sync::Mutex::new(wholefile_core::Deferred::new(wholefile_core::BUSY_BUDGET, 1000));
-#[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-static KB_UNDECIDED_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+fn trace(p: &seatm::Pass, out: &seatm::Out) {
+    #[cfg(feature = "witness")]
+    {
+        let line = seatm::trace::encode(p, out);
+        let tail = line.split_once(' ').map(|x| x.1).unwrap_or("");
+        let mut last = SEAT_TRACE_LAST.lock();
+        if last.as_deref() != Some(tail) {
+            *last = Some(alloc::string::String::from(tail));
+            drop(last);
+            serial_println!("[seat] {}", line);
+        }
+    }
+    #[cfg(not(feature = "witness"))]
+    let _ = (p, out);
+}
+
+/// THE accounts pass (`service` until the boot's screen is published).
+fn seat_service() {
+    let asks = *SEAT_ASKS.lock();
+    let pass = seatm::Pass {
+        now: crate::arch::ms(),
+        disks: store_ready(),
+        unlocked: seat_unlocked(),
+        key: if asks.key { seatm::Probe::Got(key_probe()) } else { seatm::Probe::NotAsked },
+        store: if asks.store { seatm::Probe::Got(store_probe()) } else { seatm::Probe::NotAsked },
+    };
+    let out = SEAT_M.lock().step(&pass);
+    trace(&pass, &out);
+    if let seatm::Probe::Got(c) = pass.key {
+        key_said(&c);
+    }
+    *SEAT_ASKS.lock() = out.asks;
+    seat_act(&out);
+}
+
+/// Do what the machine said.
+fn seat_act(out: &seatm::Out) {
+    use core::sync::atomic::Ordering;
+    use seatm::Screen;
+    let prev = SEAT_SHOWN.lock().replace(out.screen);
+    if prev == Some(out.screen) && !out.screen.terminal() {
+        return;
+    }
+    // leaving the accounts screen or the splash words
+    if let Some(Screen::Unreadable(_)) = prev {
+        if !matches!(out.screen, Screen::Unreadable(_)) {
+            #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
+            crate::video::crystal::login::close_unreadable();
+            ACCT_UNREAD_PENDING.store(false, Ordering::Release);
+        }
+    }
+    match out.screen {
+        Screen::Splash(w) => {
+            let _ = ACCT_STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+            match w {
+                seatm::Wait::Disk => crate::fs::bootstep::open("store-wait", "Waiting for the disk"),
+                seatm::Wait::SystemDisk => crate::fs::bootstep::open("root-wait", "Waiting for the system disk"),
+                seatm::Wait::Accounts => crate::fs::bootstep::open("users-load", "Reading the volume"),
+            }
+            acct_seen_sample();
+        }
+        Screen::Unlock(i) => seat_unlock(i),
+        Screen::Unreadable(why) => {
+            *ACCT_CAUSE.lock() = Some(why);
+            let now = crate::arch::ms();
+            if ACCT_STATE.swap(2, Ordering::AcqRel) != 2 {
+                ACCT_UNREAD_T0.store(now, Ordering::Release);
+                serial_println!("[users] accounts UNREADABLE store={} at={} (no desktop, no first-user form, no account change; asked again every {} ms)", if crate::fs::sysleaf::active() { "unafs" } else { "fat" }, crate::fs::bootdisk::settle_word(why), ACCT_CADENCE_MS);
+                stage_publish(BootStage::Unreadable, "store-unreadable");
+            } else {
+                serial_println!("[users] accounts UNREADABLE cause now at={}", crate::fs::bootdisk::settle_word(why));
+            }
+            if DESKTOP_IGNITED.load(Ordering::Acquire) {
+                screen_unreadable();
+            } else {
+                ACCT_UNREAD_PENDING.store(true, Ordering::Release);
+            }
+            ACCT_UNREAD_PASSES.fetch_add(1, Ordering::Relaxed);
+            acct_seen_sample();
+        }
+        Screen::Login | Screen::FirstUser => {
+            if prev.map_or(false, |p| p.terminal()) {
+                return;
+            }
+            seat_adopt(out);
+            seat_published();
+        }
+        Screen::Desktop => {
+            if prev == Some(Screen::Desktop) {
+                return;
+            }
+            seat_desktop();
+        }
+    }
+}
+
+/// The unlock form for key candidate `i` (the machine chose it), once.
+fn seat_unlock(i: u8) {
+    #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    {
+        use core::sync::atomic::Ordering::Release;
+        if let Some(h) = SEAT_KH.lock()[i as usize] {
+            crate::fs::unafs::keyboot_take(h);
+        }
+        KB_HOLD_T0.store(crate::arch::ms(), Release);
+        KB_HOLD.store(KB_HELD, Release);
+        serial_println!("[keyboot] hold OPEN root=keyed cand={} (the unlock form is up; nothing binds the root until its password or its recovery words open it)", i);
+        crate::video::crystal::login::close_unreadable();
+        crate::video::crystal::login::open_unlock();
+        keyboot_form_up();
+    }
+    #[cfg(not(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware")))))]
+    let _ = i;
+}
+
+/// Adopt the image the machine named into TABLE and seat it; the migration if it said so. The machine has published the
+/// seat: writing is allowed from here (`out.may_write`).
+fn seat_adopt(out: &seatm::Out) {
+    use core::sync::atomic::Ordering;
+    debug_assert!(out.may_write);
+    // the keyed root was opened: say the hold's release (KEYBOOT's line)
+    #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc", feature = "unafs"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    if KB_HOLD.load(Ordering::Acquire) == KB_HELD {
+        KB_HOLD.store(KB_OPENED, Ordering::Release);
+        KB_HOLD_END.store(crate::arch::ms().max(1), Ordering::Release);
+        serial_println!("[keyboot] hold released held_ms={} (the root is bound with its key; the boot goes on: users-load, root-mount, stage-resolve)", crate::arch::ms().saturating_sub(KB_HOLD_T0.load(Ordering::Acquire)));
+    }
+    let imgs = core::mem::replace(&mut *SEAT_IMG.lock(), [None, None, None, None, None]);
+    let (img, native, rung) = match out.adopt {
+        seatm::Adopt::Native => (imgs[4].clone(), true, None),
+        seatm::Adopt::Rung(i) => (imgs[i as usize].clone(), crate::fs::sysleaf::active(), Some(i as usize)),
+        seatm::Adopt::None => (None, crate::fs::sysleaf::active(), None),
+    };
+    let mut t = TABLE.lock();
+    match img.as_ref().and_then(|b| parse_image(b).ok()) {
+        Some(p) => {
+            t.seq = p.seq;
+            t.count = p.count;
+            t.rows = p.rows;
+            t.next_uid = p.next_uid;
+        }
+        None => t.next_uid = fresh_uid_base(),
+    }
+    t.loaded = true;
+    let via = match rung {
+        Some(0) => StoreVia::Global,
+        Some(1) => StoreVia::Sdhc,
+        Some(2) => StoreVia::Ahci,
+        Some(3) => StoreVia::Nvme,
+        _ => StoreVia::None,
+    };
+    if let Some(i) = rung {
+        if let Some(fs) = rung_source(i).and_then(|s| crate::fs::fat::mount_source(s).ok()) {
+            store_pin_at(via, &fs);
+        }
+    }
+    let ri = rung.or(*SEAT_ROOT_RUNG.lock()).filter(|i| *i < 4);
+    match (ri, out.adopt) {
+        (Some(i), _) if out.adopt != seatm::Adopt::Native || imgs[i].is_some() => load_line(i, imgs[i].as_deref(), t.next_uid),
+        (None, seatm::Adopt::Native) => crate::bootlog_println!("[users] load volume=none (no FAT store rung; a native root is bound: its /system/USERS.DAT is the seat) users=0"),
+        _ => {}
+    }
+    if native {
+        SEAT.store(SEAT_UNAFS, Ordering::Release);
+        SEAT_SRC.store(if out.adopt == seatm::Adopt::Native { 1 } else if out.migrate { 2 } else { 3 }, Ordering::Relaxed);
+        serial_println!("[users] seat store=unafs:/system/USERS.DAT src={} users={} (FAT copy read-only: installer bare-boot path, R99) ::", match out.adopt { seatm::Adopt::Native => "unafs", seatm::Adopt::Rung(_) => "fat", _ => "fresh" }, t.count);
+        if out.migrate {
+            let r = flush_unafs(&mut t);
+            serial_println!("[users] migrate USERS.DAT fat -> unafs:/system/USERS.DAT users={} -> {} ::", t.count, if r.is_ok() { "ok" } else { "FAILED (kept in RAM; the next save retries)" });
+        }
+    } else {
+        SEAT.store(SEAT_FAT, Ordering::Release);
+        serial_println!("[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::");
+    }
+}
+
+/// Pin the store to the rung the machine chose (STOREMOVE: every later mount asks this rung and this volume).
+fn store_pin_at(via: StoreVia, fs: &FatFs) {
+    use core::sync::atomic::Ordering::{Acquire, Release};
+    if STORE_PIN.load(Acquire) != 0 {
+        return;
+    }
+    let code = match via {
+        StoreVia::Global => 1,
+        StoreVia::Sdhc => 2,
+        StoreVia::Ahci => 3,
+        StoreVia::Nvme => 4,
+        StoreVia::None => return,
+    };
+    STORE_PIN_FP.store(store_fp(fs), Release);
+    STORE_PIN.store(code, Release);
+    serial_println!("[users] store pinned via={} vol={:#x} (STOREMOVE B530: chosen by the seat machine; every later mount asks this rung and this volume)", via.name(), store_fp(fs));
+}
+
+/// The pass after the post-read writes: the published screen from the store as it stands now (`Seat::after_writes`).
+fn seat_stage_now() -> BootStage {
+    let users = user_count() as u32;
+    let s = SEAT_M.lock().after_writes(users);
+    serial_println!("[seat] after-writes users={} screen={:?}", users, s);
+    match s {
+        seatm::Screen::Login | seatm::Screen::Desktop => BootStage::Desktop,
+        seatm::Screen::Unreadable(_) => BootStage::Unreadable,
+        _ => BootStage::Installer,
+    }
+}
+
+/// R77 with no store anywhere: the Desktop, and the test lane's verdict line.
+fn seat_desktop() {
+    use core::sync::atomic::Ordering;
+    SERVICED.store(true, Ordering::Relaxed);
+    let rungs = *SEAT_RUNGS.lock();
+    crate::fs::bootstep::close("users-load", "store=none");
+    stage_no_store();
+    #[cfg(feature = "loginst")]
+    crate::tests::source_done(crate::tests::SRC_LOGIN);
+    serial_println!("[users] no accounts store on any disk (rungs={:?}) — store unavailable this boot (R77: the desktop)", rungs);
+    #[cfg(feature = "loginst")]
+    if rungs.iter().all(|a| wholefile_core::presence::is_absent(*a)) {
+        serial_println!(":: LOGIN: users+session -> SKIPPED — no FAT volume in this harness (last={:?}; UNAOS_FATIMG=sf attaches one) ::", rungs);
+    } else {
+        serial_println!(":: LOGIN: users+session -> FAIL — el0-fat volume did not mount (last={:?}) ::", rungs);
+    }
+}
+
+/// READSIDE3 (SR10256): the boot's screen is published as Login or FirstUser (the machine's Out): the arm that followed a
+/// successful read before — the store is adopted and seated (`seat_adopt`), so writes are allowed from here.
+fn seat_published() {
+    use core::sync::atomic::Ordering;
+    acct_on_known(); crate::fs::bootstep::close("users-load", &alloc::format!("store={} via={} users={}", seat_word(), store_via().name(), count())); // BUSYACCOUNTS (SR10241): known — a store that was unreadable recovers here (screen down, stage from the real store)
+    #[cfg(all(feature = "loginst", feature = "tests-at-boot"))]
+    LOGINST_LIVE.store(true, Ordering::Release); // LOGINORDER (B206): the chain is live from here to the end of this arm — the desktop press battery waits for it
+    SERVICED.store(true, Ordering::Relaxed);
+    root_credential_ignition(); boot80_root_and_seed(); // BOOT80 (B350): root-mount + assoc-seed, each a named step. FILETYPE (B307): the type database is written on the first boot of an attribute-bearing root (idempotent; FAT says source=builtin). LOGIN14 (R65): root's row, and the set-password screen if its password is not chosen yet
+    #[cfg(feature = "loginst")]
+    { login_rootpw_fixture(); login_bootroot_fixture(); login_adduser_fixture(); login_usermgmt_root_fixture(); login_rootout_fixture(); login_usermgmt_fixture(); login_fixture(); login_hard_fixture(); login_ident_fixture(); login_end_fixture(); login_kown_fixture(); login_rand_fixture(); } // SECLOGIN M1/M2/M3/M4/M5 — PWHARD's own leg, chained here because it needs `una` in the store and the session CLOSED (login_fixture leaves it closed). ONE braced block, because the `#[cfg]` above governs exactly one statement (x86-mix-2, the loginst-off leg, caught the unbraced form).
+    #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    crate::video::strip::login_press_fixture(b"una", b"correct-horse"); // SO36/SO44 — the INPUT GATE. Here, BEFORE the screen fixture, because it needs three things this point in `service` guarantees: the panel real (the fixture mints a stand-in `wm` row to be the window behind), `una` already in the store (`login_fixture` above created it), and the screen DOWN — which it does not assume: it measures `screen_press` at its own point first and REDS if that reads true, so a boot that had the screen up here goes loud instead of quietly passing. It puts the boot back where it found it: row closed, screen down, no session.
+    #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
+    crate::video::crystal::login::screen_fixture(b"una", b"correct-horse", b"wrong-horse", crate::video::crystal::logout_row_fire, screen_press_via_router, screen_press_route_name()); #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] crate::video::crystal::login::lock_fixture(b"una", b"correct-horse", b"wrong-horse"); #[cfg(feature = "loginst")] LOGINST_LIVE.store(false, Ordering::Release); // LOGINORDER (B206): the chain is over; the press battery may run. ⚠ SAME-LINE fold. // LOGIN M4 — the Log Out route under test is the CRYSTAL MENU'S ROW (`crystal::logout_row_fire`), not the screen's own reopen; M3's `logout_direct` retires with it. LOGINFLOW M1 — and the PRESS route under test is the arch's LIVE ROUTER (`screen_press_via_router`, this file's tail), handed in for exactly the reason the logout route is: a fixture that called `press_swallow` itself would stay green on a tree whose router gate had been deleted — B121's lesson one band over. The seam's NAME travels with it, so the verdict line says which entry was driven rather than leaving the reader to infer it from the arch.
+#[cfg(all(feature = "loginst", feature = "tests-at-boot"))] LOGINST_LIVE.store(true, Ordering::Release); // LOGINFLOW2 — boot 2's screen is up from the resolution to the fixtures below; the press battery waits (the chain's tail drops it)
+#[cfg(all(feature = "unafs", not(feature = "loginst")))] crate::tests::register("users", homepriv_fixture); #[cfg(all(target_arch = "x86_64", feature = "login", not(feature = "loginst")))] { if !resolve_wait_over() { return; } } resolve_tail(); // SMALLFIX10 (B539 item 1): `tests users` registered on the image line (login+unafs, no loginst) BEFORE the resolve wait's early return, which skips the load arm's tail on every boot that waits for the console (f31: waited_ms=2144). // RESOLVEHANG2 (B531): stage-resolve WAITS for the FTDI console or RESOLVE_WAIT_MS — across PASSES (this pass is the one that brings the FTDI up: `service_ftdi` runs ahead of this call in the same loop, main.rs BOOTPACE CONSOLE-FIRST), so a hang in the step is on the live wire. SPLASHSTALL (B510): "Starting" is the step's own words now, and the stretch from the stage to the first painted screen is its own step (`splash::hold_release` ends it). BOOT80 (B350). FIRSTBOOT (R77): the stage, from the loaded store AFTER the loginst chain (a Desktop-stage store there); the desktop tenants wait on it
+    #[cfg(all(feature = "loginst", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] { crate::tests::register("boot2-login", boot2_login_entry); crate::tests::register("logout", logout_entry); } // LOGINFLOW2 M1/M2 — boot 2's login through the screen (BEFORE the chain's second pass: it needs the screen up), then LOGOUTUI M4
+    #[cfg(feature = "loginst")] { crate::tests::register("login-chain", loginst_chain); #[cfg(feature = "unafs")] crate::tests::register("users", homepriv_fixture); crate::tests::source_done(crate::tests::SRC_LOGIN); } // R77 M3 — the loginst fixture chain is a registered test (`tests login-chain`); `tests-at-boot` runs it here, as before. Body: `loginst_chain`, this file's tail. HOMEPRIV (B528): `tests users` (unafs), body at this file's tail.
+    #[cfg(not(feature = "loginst"))] crate::tests::source_done(crate::tests::SRC_LOGIN); // no loginst on the flight image: the login source has nothing to register and must not be waited on (boot 17 compile fix)
+}
+
+/// READSIDE3 (SR10256): what the accounts screen says for the cause the machine published (`wholefile_core::seat::
+/// screen_text`, one table): title, cause, action, and whether UnaOS keeps trying by itself.
+pub fn unreadable_text() -> Option<wholefile_core::seat::Text> {
+    (*ACCT_CAUSE.lock()).map(wholefile_core::seat::screen_text)
+}

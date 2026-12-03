@@ -104,7 +104,7 @@ pub fn ensure_root_grant() -> Option<u8> {
             ROOT_PORT.store(d.port as u16 + 1, Ordering::Release);
             return Some(d.port);
         }
-        unread = true; // BUSYACCOUNTS (SR10241): an OURS disk whose grant could not be held is not "none ours"
+        unread = true; HOLD_REFUSED.store(true, Ordering::Release); // BUSYACCOUNTS (SR10241): an OURS disk whose grant could not be held is not "none ours". READSIDE3 (SR10256): remembered as a refused hold (busy), never a read error
     }
     if seen > 0 && !unread {
         ROOT_NONE.store(true, Ordering::Release); // DONGLEBOOT (B658): walked, none ours — remembered until an install writes one
@@ -249,31 +249,39 @@ pub fn ahciw_selftest() {
     );
 }
 
-/// READSIDEFIX (LEDGER SR10249, F2; was BUSYACCOUNTS' `absence_conclusive`): the AHCI root grant reader's answer in the ONE
-/// absence test's words. A live root grant: the bind's own answer on that port (READSIDEFIX D2). The `root-prefer-sdhc` build: NoVolume. A SATA disk that was SEEN and did
-/// not come up (`ahci::DECLINED`: DMA, IDENTIFY or a zero size — an ATAPI drive never counts): NotStarted, before anything else
-/// (it may be the root). Every disk read and none ours (`ROOT_NONE`): NoVolume. No AHCI disk registered (`ahci::probe`
-/// registers them synchronously from PCI init, before the storage passes): NoDevice. An installer holding the slot: Busy.
-/// A disk whose probe could not be read, or an OURS disk whose grant could not be held: Failed.
-pub fn absence_answer() -> wholefile_core::presence::Answer {
+
+// =================================================================================================
+// READSIDE3 (LEDGER SR10256) — TAIL-APPENDED: the SATA root reader, asked AFRESH (review3 findings 2 and 3b).
+// =================================================================================================
+/// The last grant walk found an OURS disk whose grant hold was refused (the slot held elsewhere): busy, not a read error.
+static HOLD_REFUSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The SATA root reader for `wholefile_core::seat`: the grant re-asked; with the grant live and the shared mount not on
+/// that port, the bind attempted THIS pass; then the bind's own answer. `None` = could not be asked this pass.
+pub fn reader_answer() -> Option<wholefile_core::presence::Answer> {
     use wholefile_core::presence::Answer;
-    if let Some(port) = root_port() {
-        return crate::fs::unafs::granted_answer(BlockHandle::Ahci { port }); // READSIDEFIX (SR10249, D2): the bind's own answer, never "Read" for a grant alone
+    HOLD_REFUSED.store(false, Ordering::Release);
+    if let Some(port) = ensure_root_grant() {
+        let h = BlockHandle::Ahci { port };
+        if crate::fs::unafs::mount_bound_handle() != Some(h) {
+            let _ = bind_ssd_root(port);
+        }
+        return crate::fs::unafs::granted_answer_opt(h);
     }
     if cfg!(feature = "root-prefer-sdhc") {
-        return Answer::NoVolume;
+        return Some(Answer::NoVolume);
     }
     if crate::drivers::ahci::DECLINED.load(Ordering::Acquire) != 0 {
-        return Answer::NotStarted;
+        return Some(Answer::NotStarted);
     }
     if ROOT_NONE.load(Ordering::Acquire) {
-        return Answer::NoVolume;
+        return Some(Answer::NoVolume);
     }
     if (0..block::MAX_AHCI_DISKS).all(|ix| block::ahci_disk(ix).is_none()) {
-        return Answer::NoDevice;
+        return Some(Answer::NoDevice);
     }
-    if block::ahci_live_grant().is_some() {
-        return Answer::Busy;
+    if block::ahci_live_grant().is_some() || HOLD_REFUSED.load(Ordering::Acquire) {
+        return Some(Answer::Busy); // an installer or a test holds the slot: transient
     }
-    Answer::Failed
+    Some(Answer::Failed) // a disk whose partition probe could not be read
 }

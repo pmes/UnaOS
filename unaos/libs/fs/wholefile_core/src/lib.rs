@@ -33,6 +33,7 @@ extern crate alloc;
 
 mod deferred;
 pub use deferred::{Deferred, Outcome, Phase}; // BUSYACCOUNTS (SR10241): the busy retry for a caller that may not sleep
+pub mod seat; // READSIDE3 (SR10256): THE boot's accounts decision, one pure machine (enumerated in its tests)
 pub mod presence; // READSIDEFIX (SR10249): the ONE absence test, the native ACL store's hold, and the accounts seat's settle
 
 use alloc::vec::Vec;
