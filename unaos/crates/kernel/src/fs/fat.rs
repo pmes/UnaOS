@@ -593,7 +593,7 @@ fn u32le(b: &[u8], off: usize) -> u32 {
 /// **It is READ-ONLY, unconditionally, in this arc**: [`write_sector`] and [`write_sectors`] refuse it with
 /// a one-shot witness. That is the same blanket refusal PIUSB-27 shipped for `Usb`, and it is here for the
 /// reason set out at length in `flight_recorder.rs` §SINGLE FAT WRITER — [`with_fat_lock`] / [`with_dir_lock`]
-/// are INERT on x86, so a second FAT/directory MUTATOR on this target is a proven corruption generator
+/// were INERT on x86 when this was written (real since FATREPLACE R12/R14), so a second MUTATOR there was a proven corruption generator
 /// (A/B-measured cross-linked chains and stolen delete-witness snapshots), and adding a second mountable
 /// volume must not quietly recreate it. As a READER a `Sdhc` mount cannot interact with anything: it is a
 /// separate by-value `FatFs` sharing no state with the boot volume's mount, and the one cross-volume global
@@ -816,7 +816,7 @@ fn read_sector(source: BlockSource, lba: u64, buf: &mut [u8; SECTOR_SIZE]) -> Re
 /// USB-WRITE (supersedes PIUSB-27's blanket refusal): a `Usb`-sourced volume routes to the verified
 /// BOT WRITE(10) path (`write_block_usb`, MISSION-gated with an RMW+restore witness); any source
 /// without a verified write path would still be refused here.
-fn write_sector(source: BlockSource, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sector", lba)?; let fx = replace::fx::take(source); if fx & 0x7f == 1 { return Err(FatError::Io); } if fx & 0x7f == 4 { return Err(FatError::Busy); } /* FATREPLACE (SR10253): `tests replace`'s write-fault hook, witness builds only (a constant 0 otherwise) */ // BOOTFATSEAM (B453, R99): the one place every FAT write passes refuses the sacred boot FAT unless `fat_unlock` is held
+fn write_sector(source: BlockSource, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sector", lba)?; let fx = replace::fx::take(source, lba); if fx & 0x7f == 1 { return Err(FatError::Io); } if fx & 0x7f == 4 { return Err(FatError::Busy); } /* FATREPLACE (SR10253): `tests replace`'s write-fault hook, witness builds only (a constant 0 otherwise) */ // BOOTFATSEAM (B453, R99): the one place every FAT write passes refuses the sacred boot FAT unless `fat_unlock` is held
     // SDHC-4c: the internal SD card admits a write ONLY inside the reserved extent. Checked BEFORE
     // the block call, so a refused write issues no CMD24 and takes no card lock, however the volume
     // was mounted. Unarmed (the default, and every failure of the reserve pass) => refuses exactly
@@ -917,7 +917,7 @@ fn read_sectors(source: BlockSource, lba: u64, buf: &mut [u8]) -> Result<(), Fat
 /// `MAX_BLOCKS_PER_OP`. The write twin of [`read_sectors`], with the same whole-sector precondition.
 /// Callers reach this ONLY for spans they have proven are fully covered by `buf`, which is what
 /// makes it sound to issue the write with no preceding read.
-fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sectors", lba)?; let fx = replace::fx::take(source); if fx & 0x7f == 1 || fx & 0x7f == 4 { return Err(FatError::Io); } /* FATREPLACE (SR10253): the write-fault hook, as `write_sector` (a run answers Io, as its Busy already did) */ // BOOTFATSEAM (B453, R99): see `write_sector`
+fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sectors", lba)?; let fx = replace::fx::take(source, lba); if fx & 0x7f == 1 || fx & 0x7f == 4 { return Err(FatError::Io); } /* FATREPLACE (SR10253): the write-fault hook, as `write_sector` (a run answers Io, as its Busy already did) */ // BOOTFATSEAM (B453, R99): see `write_sector`
     if buf.is_empty() || buf.len() % SECTOR_SIZE != 0 {
         return Err(FatError::Io);
     }
@@ -1030,11 +1030,11 @@ fn with_fat_lock<R>(f: impl FnOnce() -> R) -> R {
     })
 }
 
-/// Non-aarch64 (x86): the FAT-mutation lock is inert — see [`FAT_MUTATION`] for why masking IRQs across the
-/// x86 `hlt`-driven xHCI FAT path would hang. Byte-identical to the pre-F2 behaviour (a zero-cost passthrough).
+/// Non-aarch64 (x86): the FAT-mutation lock — a passthrough until FATREPLACE R12, REAL since (preempt-off, never IRQ-masked:
+/// see [`FAT_MUTATION`] for why masking across the x86 `hlt`-driven xHCI FAT path would hang). The rule at the end of this doc.
 ///
 /// ⚠ THE X86 INVARIANT, STATED HONESTLY (2026-07-26; ROSTER AUDITED 2026-07-27; row 9 added 2026-08-21 — see the block below).
-/// Because this is a passthrough, x86 has NO in-`fat.rs` serialization of FAT/directory mutation. What keeps
+/// (Written when this was a passthrough; since R12/R14 both locks serialize each RMW, but a writer's LOCATED facts are not.) What keeps
 /// the volume consistent is a discipline held ABOVE `fat.rs`, by its callers. That discipline is now written
 /// down as a ROSTER, because it is caller-side and therefore only as good as the next caller added to it.
 ///
@@ -1102,7 +1102,7 @@ fn with_fat_lock<R>(f: impl FnOnce() -> R) -> R {
     let h = crate::arch::sched::preemptoff::hold(); let r = { let _guard = FAT_MUTATION.lock(); f() }; crate::arch::sched::preemptoff::put(h); r // FATREPLACE R12: the real x86 FAT lock (see the rule above)
 }
 
-/// Witness-build x86 [`with_fat_lock`]: the passthrough PLUS the roster tripwire (see
+/// Witness-build x86 [`with_fat_lock`]: the real R12 lock PLUS the roster tripwire (see
 /// [`x86_rmw_tripwire`]). Behaviourally identical — it only counts.
 #[cfg(all(not(target_arch = "aarch64"), feature = "witness"))]
 #[inline]
@@ -1110,46 +1110,46 @@ fn with_fat_lock<R>(f: impl FnOnce() -> R) -> R {
     let h = crate::arch::sched::preemptoff::hold(); let r = { let _guard = FAT_MUTATION.lock(); x86_rmw_tripwire(&FAT_RMW_INFLIGHT, &FAT_RMW_OVERLAPS, "FAT-table", f) }; crate::arch::sched::preemptoff::put(h); r // FATREPLACE R12: the real lock, the tripwire inside it
 }
 
-/// F3-M2: the DIRECTORY-sector mutation lock — the twin of [`FAT_MUTATION`] for the three directory-sector
-/// read-modify-writes ([`FatFs::write_dir_entry_fields`], [`FatFs::mark_dir_deleted`], and
-/// [`FatFs::create_in_root`]'s slot write). Each was a bare `read_sector -> modify -> write_sector` of a
-/// directory sector with no serialization, so two cores RMW-ing entries in the SAME directory sector could
-/// lose an update (e.g. a grow's size-publish resurrecting a racing delete's `0xE5`). One lock for the FAT and
-/// one for directories is deliberate: they guard DISJOINT sectors and the two are never nested. Same arch
-/// reasoning as `FAT_MUTATION` (aarch64-only; the x86 FAT path `hlt`-waits, masking across it would hang).
-#[cfg(target_arch = "aarch64")]
+/// F3-M2: the DIRECTORY-sector mutation lock — the twin of [`FAT_MUTATION`] for EVERY directory-sector read-modify-write
+/// in this file (the thirteen `with_dir_lock_src` bodies, the PEND paths since FATREPLACE R14, and the swap's
+/// read-back before its free). FATREPLACE R14 (SR10253) made it REAL ON BOTH ARCHES: x86 had it as a passthrough,
+/// so a direct writer's RMW could erase a swap's publish. Since R14 every directory write ALSO re-checks, under
+/// this lock, the bytes it overwrites (`Stale` when they moved): the lock orders RMWs, the compare stops located
+/// facts from landing late. One lock for the FAT and one for directories: a dir body never takes the FAT lock (the
+/// fixture's `nametie_cb`, inside claim_run's FAT hold, is the one FAT -> DIR edge, single-task by construction).
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 static DIR_MUTATION: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
 
-/// Run `f` under the directory-sector mutation lock (aarch64), or unchanged (other arches). Same IRQ-masked,
-/// non-preemptible discipline as [`with_fat_lock`] (see its doc for the deadlock reasoning). LOCK SPAN: only
-/// a single directory-sector RMW (one read + one write) — never a directory SCAN (`find_free_root_slot` /
-/// `find_located` stay outside; the F3-M3 namespace lock serializes those sequences). USBFALL F2: "one bounded
-/// POLLED read + one write" holds for [`BlockSource::Default`] only — on a `Usb` source the same span rides the
-/// BOT deadline with `wfi` under masked IRQs. See [`with_fat_lock`]'s LOCK SPAN paragraph for the per-source
-/// statement; call sites take this lock through [`with_dir_lock_src`], which carries the source.
+/// Run `f` under the directory-sector lock, both arches: this CPU preempt-off (interrupts as the caller had them,
+/// never masked here), then RE-ENTRANT BY OWNER (`replace::me()`: the task id, or `cpu | 1<<63` outside a task;
+/// ids are monotonic, so a dead holder's id never matches). THE NEST RULE: a nested holder (same owner) runs only
+/// BEFORE the outer body's read (`rd_sector`'s PEND flush) or AFTER its write (a witness callback; the R14 holds
+/// of `move_entry` / `rename_lfn_in_dir`, whose inner steps are whole RMWs in sequence). No ISR takes it (aarch64
+/// refuses to nest from IRQ context and takes the plain path). LOCK SPAN: one sector RMW, or one R14 hold (at most
+/// slots+2 RMWs of one directory, FAT reads only). A dead holder: x86 `sync::release_task`; aarch64 still leaks it.
 #[cfg(target_arch = "aarch64")]
 #[inline]
 fn with_dir_lock<R>(f: impl FnOnce() -> R) -> R {
-    crate::arch::sched::preemptoff::scoped(|| { // PREEMPTOFFARM (zenbook-ledger Z67): preempt-off, PSTATE.I as the caller had it (was without_interrupts; the doc above predates it: no ISR takes the lock, the claimants inside treat a preempt-off holder as masked). LINE-NEUTRAL fold
-        let _guard = DIR_MUTATION.lock();
-        f()
+    crate::arch::sched::preemptoff::scoped(|| { // PREEMPTOFFARM (zenbook-ledger Z67): preempt-off, PSTATE.I as the caller had it
+        dir_lock_body(crate::arch::exceptions::in_irq(), f) // FATREPLACE R14: the owner-keyed re-entrant body (file tail)
     })
 }
 
-/// Non-aarch64 (x86): the directory-mutation lock is inert — the [`with_fat_lock`] passthrough reasoning,
-/// including its "THE X86 INVARIANT, STATED HONESTLY" note and the MUTATOR ROSTER there (the caller-level
-/// discipline is what serializes x86 directory-sector RMWs; there is no lock here).
+/// x86 [`with_dir_lock`] (FATREPLACE R14): the same owner-keyed re-entrant lock under this CPU's preempt-off hold
+/// (`hold`/`put`, interrupts left as the caller had them — the old objection was to MASKING across the hlt-driven
+/// BOT pump, which this does not do); the witness build keeps the roster tripwire INSIDE it (its directory
+/// overlap count reads 0 by construction, as the FAT one has since R12).
 #[cfg(all(not(target_arch = "aarch64"), not(feature = "witness")))]
-#[inline(always)]
+#[inline]
 fn with_dir_lock<R>(f: impl FnOnce() -> R) -> R {
-    f()
+    let h = crate::arch::sched::preemptoff::hold(); let r = dir_lock_body(false, f); crate::arch::sched::preemptoff::put(h); r
 }
 
-/// Witness-build x86 [`with_dir_lock`]: the passthrough PLUS the roster tripwire (see [`x86_rmw_tripwire`]).
+/// Witness-build x86 [`with_dir_lock`]: the R14 lock, the roster tripwire inside it (see [`x86_rmw_tripwire`]).
 #[cfg(all(not(target_arch = "aarch64"), feature = "witness"))]
 #[inline]
 fn with_dir_lock<R>(f: impl FnOnce() -> R) -> R {
-    x86_rmw_tripwire(&DIR_RMW_INFLIGHT, &DIR_RMW_OVERLAPS, "directory-sector", f)
+    let h = crate::arch::sched::preemptoff::hold(); let r = dir_lock_body(false, f); crate::arch::sched::preemptoff::put(h); r // the tripwire runs inside `dir_lock_body`, at depth 0 only
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1161,17 +1161,17 @@ fn with_dir_lock<R>(f: impl FnOnce() -> R) -> R {
 // directory-sector RMW (`with_dir_lock`). Those are precisely the spans where a second concurrent mutator
 // corrupts the volume, and they are provably NON-NESTING, so a nonzero in-flight count at entry means a
 // genuinely concurrent second mutator, never re-entrancy:
-//   * `with_fat_lock` is taken at exactly two sites — `set_fat_entry` and `alloc_cluster`'s compare-and-claim
+//   * `with_fat_lock` is taken by `set_fat_entry`, `alloc_cluster`'s and `claim_run`'s compare-and-claim, `with_fat_table_lock`
 //     — and the claim body calls the lock-FREE `set_fat_entry_inner`, never `set_fat_entry` (that factoring
 //     exists because the aarch64 lock is non-reentrant, so a nest would DEADLOCK there — the invariant is
 //     enforced by aarch64, not merely assumed).
-//   * `with_dir_lock`'s six bodies are pure single-sector read-modify-writes; none calls another (composites
-//     like `create_dir`/`delete_located` call them SEQUENTIALLY), and `create_in_dir` dispatches to
-//     `create_in_root` BEFORE taking the lock. The two locks are also never nested in each other.
+//   * `with_dir_lock` NESTS since FATREPLACE R14 (owner-keyed, see its doc): the tripwire counts at depth 0 only,
+//     inside `dir_lock_body`, so a same-owner nest never counts. The FAT lock is never taken inside a dir body;
+//     the one FAT -> DIR edge is the fixture's `nametie_cb` (single task).
 //
 // COST WHEN OFF: none. The whole family (statics, helper, and the tripwire-flavoured `with_*_lock`) is behind
-// `feature = "witness"`, and the knob-off definitions above are the byte-identical `#[inline(always)]`
-// passthroughs — the DEFAULT-QUIET rule (boot/media builds leave `witness` off).
+// `feature = "witness"`; the knob-off definitions above are the same real locks without the count
+// (passthroughs before R12/R14) — the DEFAULT-QUIET rule (boot/media builds leave `witness` off).
 // COST WHEN ON: two relaxed atomics per sector RMW. It NEVER prints in a correct run, so it cannot perturb a
 // battery verdict; the one line it can emit fires only when the roster has actually been violated.
 // aarch64 is untouched by design — it holds REAL locks, and this is an x86-only invariant.
@@ -1285,9 +1285,9 @@ const RMW_BUSY_ATTEMPTS: u32 = 64;
 /// SDHC-4c: the FAT-MUTATION INSTRUMENT for the internal SD card.
 ///
 /// [`with_fat_lock_src`] and [`with_dir_lock_src`] are the two wrappers EVERY FAT-table RMW
-/// (`set_fat_entry`, `alloc_cluster`'s compare-and-claim) and EVERY directory RMW (all six
-/// `with_dir_lock` bodies: `write_dir_entry_fields`, `..._mtime`, `create_in_root`, `create_in_dir`,
-/// `write_dir_entry_name`, `mark_dir_deleted`) in this file passes through. Counting here therefore
+/// (`set_fat_entry`, the compare-and-claims) and EVERY directory RMW (since FATREPLACE R14 the thirteen
+/// `with_dir_lock_src` bodies; the PEND paths and the swap read-back take `with_dir_lock` direct and are
+/// not counted here) in this file passes through. Counting here therefore
 /// counts the complete mutator surface with two call sites instead of eight, and — the property
 /// that matters for the instrument-baseline law — it can print NON-ZERO: any future code that
 /// mutates the card's FAT or directory is caught by construction, whether or not the write beneath
@@ -2353,13 +2353,13 @@ impl FatFs {
         // free-search or a data-cluster loop. USBFALL F2: what that span COSTS depends on `self.source`, and
         // the claim is stated per-source on `with_fat_lock`'s LOCK SPAN paragraph (`Default` = bounded polled
         // sector transfers; `Usb` = the BOT deadline with `wfi` under masked IRQs). Read it there rather than
-        // assuming "polled" here. On x86 `with_fat_lock` is a zero-cost passthrough.
+        // assuming "polled" here. On x86 `with_fat_lock` is real since FATREPLACE R12 (preempt-off, unmasked).
         with_fat_lock_src(self.source, "set_fat_entry", || self.set_fat_entry_inner(cluster, next))
     }
 
     /// F3: the lock-FREE body of [`FatFs::set_fat_entry`] — the all-copies FAT-sector RMW with NO
-    /// `FAT_MUTATION` acquisition. The caller MUST already hold `FAT_MUTATION` (on aarch64; on x86 the lock is
-    /// inert and this is just the shared body). Factored out so `alloc_cluster`'s compare-and-claim can
+    /// `FAT_MUTATION` acquisition. The caller MUST already hold `FAT_MUTATION` (both arches since FATREPLACE R12;
+    /// a failed copy write rolls the written copies back, R14). Factored out so `alloc_cluster`'s compare-and-claim can
     /// re-check + claim a candidate entry inside ONE lock hold without re-entering the (non-reentrant) lock.
     fn set_fat_entry_inner(&self, cluster: u32, next: u32) -> Result<(), FatError> {
         let offset = match self.kind {
@@ -2371,10 +2371,10 @@ impl FatFs {
             return Err(FatError::BadChain); // never index past the FAT region
         }
         let within = (offset % SECTOR_SIZE as u64) as usize;
-        let mut buf = [0u8; SECTOR_SIZE];
+        let mut buf = [0u8; SECTOR_SIZE]; let mut olds: alloc::vec::Vec<u32> = alloc::vec::Vec::new(); // FATREPLACE R14 (B): each copy's word before, for the rollback
         for f in 0..self.num_fats as u64 {
             let lba = self.fat_start + f * self.fat_sz as u64 + sec;
-            self.rd_sector(lba, &mut buf)?;
+            self.rd_sector(lba, &mut buf)?; olds.push(if self.kind == FatKind::Fat16 { u16le(&buf, within) as u32 } else { u32le(&buf, within) });
             match self.kind {
                 FatKind::Fat16 => {
                     let v = (next & 0xFFFF) as u16;
@@ -2386,7 +2386,7 @@ impl FatFs {
                     buf[within..within + 4].copy_from_slice(&v.to_le_bytes());
                 }
             }
-            self.wr_sector(lba, &buf)?;
+            if let Err(e) = self.wr_sector(lba, &buf) { return Err(self.fat_word_rollback(sec, within, &olds, e)); } // R14 (B): a failed copy (it may have landed) and every copy before it get their old word back
             FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // SDHCMULTI2
         }
         Ok(())
@@ -2493,8 +2493,8 @@ impl FatFs {
                 // Candidate. COMPARE-AND-CLAIM under FAT_MUTATION: re-read the entry inside the lock and
                 // claim (EOC) only if still free — a racing allocator that claimed it first loses us nothing
                 // but this re-check. The whole hold is one sector read + the bounded all-copies RMW (the
-                // `with_fat_lock` span rule). On x86 the lock is INERT — see `with_fat_lock` for what
-                // actually holds the x86 side together (it is NOT "one writer by construction").
+                // `with_fat_lock` span rule). On x86 the lock is real since FATREPLACE R12; the roster on
+                // `with_fat_lock` still governs what a writer's located facts may assume.
                 let claimed = with_fat_lock_src(self.source, "alloc_cluster", || -> Result<bool, FatError> {
                     let mut cbuf = [0u8; SECTOR_SIZE];
                     self.rd_sector(self.fat_start + sec, &mut cbuf)?;
@@ -3200,7 +3200,7 @@ impl FatFs {
     /// preserved. This is the LAST write of a grow or create — the directory `size` is the reader's source of
     /// truth, so bumping it only after the data + FAT are durable keeps a crash mid-grow consistent (the file
     /// never claims unwritten clusters).
-    fn write_dir_entry_fields(
+    #[allow(dead_code)] fn write_dir_entry_fields( // R14: no caller left (create_dir and move_entry use `write_dir_entry_fields_if`)
         &self,
         lba: u64,
         off: usize,
@@ -3371,32 +3371,32 @@ impl FatFs {
     /// and `grow_dir_chain` documents why each of its failure points is benign.
     pub fn create_in_root(&self, name: &str, attr: u8) -> Result<(DirEntry, u64, usize), FatError> {
         let Some(raw) = format_83(name) else { return self.create_lfn_in_dir(0, name, attr, None); }; // FATLFN: an 8.3-clean name takes the body below BYTE-FOR-BYTE; anything else is a VFAT long name and routes to the run writer at the file tail. This line is the only change to this fn.
-        let (lba, off) = self.find_free_root_slot()?;
-        // F3-M2: the slot WRITE is a sector RMW under DIR_MUTATION (the free-slot SCAN above stays outside —
-        // per the with_dir_lock span rule; the scan-then-claim slot race itself is the F3-M3 namespace lock's).
-        // JD6: this with_dir_lock slot-write body is TWINNED VERBATIM in `create_in_dir` — keep the two in sync.
-        with_dir_lock_src(self.source, "create_in_root", || {
-            let mut buf = [0u8; SECTOR_SIZE];
-            self.rd_sector(lba, &mut buf)?;
-            // Write a fresh 32-byte entry: 11-byte name, attr, everything else zero (NTRes/times = 0,
-            // first_cluster hi@20 lo@26 = 0, size@28 = 0). Never set the volume-label bit — a file/dir entry.
-            for b in buf[off..off + 32].iter_mut() {
-                *b = 0;
+        // FATREPLACE R14: the slot write is ONE helper for both creates (`create_slot_write`, file tail), which re-checks
+        // under DIR that the scanned slot is still free; a slot taken between the scan and the write answers Stale, nothing
+        // written, and the scan runs again (up to 4 times, then Busy). A rescan may grow the directory first (an empty
+        // cluster claimed, zeroed and linked: harmless; no entry is written).
+        let mut tries = 0;
+        loop {
+            let (lba, off) = self.find_free_root_slot()?;
+            match self.create_slot_write(lba, off, &raw, attr, "create_in_root") {
+                Err(FatError::Stale) if tries < 3 => tries += 1,
+                Err(FatError::Stale) => return Err(FatError::Busy),
+                other => return other,
             }
-            buf[off..off + 11].copy_from_slice(&raw);
-            buf[off + 11] = attr & !0x08;
-            // JD17: stamp the last-write time/date words (@0x16/@0x18) from the kernel wall clock.
-            // (0, 0) while the clock is unset — byte-identical to the pre-JD17 zeroed field.
-            let (mt, md) = crate::clock::fat_stamp();
-            buf[off + 22..off + 24].copy_from_slice(&mt.to_le_bytes());
-            buf[off + 24..off + 26].copy_from_slice(&md.to_le_bytes());
-            self.wr_sector(lba, &buf)?;
-            // Re-parse the slot we just wrote so the returned DirEntry is byte-for-byte what a reader sees.
-            match classify_dir_slot(&buf[off..off + 32]) {
-                DirSlot::Entry(de) => Ok((de, lba, off)),
-                _ => Err(FatError::Io), // unreachable: we just wrote a valid non-empty, non-LFN entry
-            }
-        })
+        }
+        // WHY THE COMPARE (review of 9e7d5a87b, D1): the scan above runs outside the directory lock, so another writer
+        // can take the scanned slot before the write. Before R14 the write landed over it blind: on x86, where DIR was a
+        // passthrough, that erased a swap's or create's published entry (a Created name gone, its chain orphaned). A
+        // real lock alone does not stop it: the scan's result is a located fact, and only a re-check under the lock
+        // tells whether it still holds. The same rule now stands on every directory write in this file: it re-reads,
+        // under DIR, the bytes it is about to overwrite and answers Stale when they moved (the table in the FATREPLACE
+        // R14 design; LEDGER SR10253). Stale here is not an error to the caller: the loop rescans. A directory that is
+        // filling as fast as this loop scans gets Busy after four rounds, with no entry written.
+        // `create_in_dir` below is the same loop over its own scan; the JD6 'verbatim twin' blocks are now this one
+        // helper, so a change to the slot write cannot reach one create and miss the other.
+        // (S1, the go-red mutation for this rule, removes the check from the helper and turns `tests replace`'s
+        // `stalewriters` case (a) red.)
+        // The helper also carries the witness mark case (c) keys on.
     }
 
     // =============================================================================================
@@ -3451,32 +3451,32 @@ impl FatFs {
             return self.create_in_root(name, attr);
         }
         let Some(raw) = format_83(name) else { return self.create_lfn_in_dir(first_cluster, name, attr, None); }; // FATLFN: the 8.3 body below is unchanged; a long name routes to the run writer. ⚠ this line is the ONE place this twin differs from `create_in_root`'s, and it differs only in the directory it names.
-        let (lba, off) = self.free_slot_in_dir_chain(first_cluster)?;
-        // F3-M2: the slot WRITE is a sector RMW under DIR_MUTATION — the free-slot SCAN above stays
-        // outside, exactly as in `create_in_root`.
-        // ⚠ VERBATIM TWIN of `create_in_root`'s with_dir_lock block — keep in sync (seat review diffs these).
-        with_dir_lock_src(self.source, "create_in_dir", || {
-            let mut buf = [0u8; SECTOR_SIZE];
-            self.rd_sector(lba, &mut buf)?;
-            // Write a fresh 32-byte entry: 11-byte name, attr, everything else zero (NTRes/times = 0,
-            // first_cluster hi@20 lo@26 = 0, size@28 = 0). Never set the volume-label bit — a file/dir entry.
-            for b in buf[off..off + 32].iter_mut() {
-                *b = 0;
+        // FATREPLACE R14: the slot write is ONE helper for both creates (`create_slot_write`, file tail), which re-checks
+        // under DIR that the scanned slot is still free; a slot taken between the scan and the write answers Stale, nothing
+        // written, and the scan runs again (up to 4 times, then Busy). A rescan may grow the directory first (an empty
+        // cluster claimed, zeroed and linked: harmless; no entry is written).
+        let mut tries = 0;
+        loop {
+            let (lba, off) = self.free_slot_in_dir_chain(first_cluster)?;
+            match self.create_slot_write(lba, off, &raw, attr, "create_in_dir") {
+                Err(FatError::Stale) if tries < 3 => tries += 1,
+                Err(FatError::Stale) => return Err(FatError::Busy),
+                other => return other,
             }
-            buf[off..off + 11].copy_from_slice(&raw);
-            buf[off + 11] = attr & !0x08;
-            // JD17: stamp the last-write time/date words (@0x16/@0x18) from the kernel wall clock.
-            // (0, 0) while the clock is unset — byte-identical to the pre-JD17 zeroed field.
-            let (mt, md) = crate::clock::fat_stamp();
-            buf[off + 22..off + 24].copy_from_slice(&mt.to_le_bytes());
-            buf[off + 24..off + 26].copy_from_slice(&md.to_le_bytes());
-            self.wr_sector(lba, &buf)?;
-            // Re-parse the slot we just wrote so the returned DirEntry is byte-for-byte what a reader sees.
-            match classify_dir_slot(&buf[off..off + 32]) {
-                DirSlot::Entry(de) => Ok((de, lba, off)),
-                _ => Err(FatError::Io), // unreachable: we just wrote a valid non-empty, non-LFN entry
-            }
-        })
+        }
+        // The same compare-and-rescan as `create_in_root` (see the paragraph there): one helper, one rule. The scan is
+        // this directory's chain walk; a full chain answers NoSpace from the scan, a taken slot answers Stale from the
+        // helper and the loop scans again.
+        //
+        //
+        //
+        //
+        //
+        //
+        //
+        //
+        //
+        //
     }
 
     // =============================================================================================
@@ -3591,7 +3591,7 @@ impl FatFs {
         };
         // 4. Publish the child cluster into the parent entry (DIR_MUTATION RMW); size stays 0. LAST write.
         //    A failure here leaves the fail-safe `first_cluster == 0` corner documented above.
-        self.write_dir_entry_fields(lba, off, child, 0)?;
+        self.write_dir_entry_fields_if(lba, off, None, 0, child, 0)?; // R14: only if the slot is still the live, 0-cluster entry just created (else Stale)
         // Re-read the finished entry so the returned DirEntry is byte-for-byte what a reader sees.
         match self.locate_in_dir(parent_first_cluster, name) {
             Ok(t) => Ok(t),
@@ -3708,13 +3708,13 @@ impl FatFs {
     /// span (the twin of `mark_dir_deleted`, which RMWs byte 0 of a slot). The caller supplies the
     /// already-validated `format_83` raw name, so the rewritten slot re-parses to the same textual
     /// name a reader's `classify_dir_slot` produces.
-    fn write_dir_entry_name(&self, lba: u64, off: usize, raw: &[u8; 11]) -> Result<(), FatError> {
+    fn write_dir_entry_name(&self, lba: u64, off: usize, raw: &[u8; 11], expect: &[u8; 11]) -> Result<(), FatError> { // R14: `expect` = the 11 bytes the caller located
         if off + 32 > SECTOR_SIZE {
             return Err(FatError::Io); // a slot never straddles a sector; a bad offset is a caller bug
         }
         with_dir_lock_src(self.source, "write_dir_entry_name", || {
             let mut buf = [0u8; SECTOR_SIZE];
-            self.rd_sector(lba, &mut buf)?;
+            self.rd_sector(lba, &mut buf)?; if !replace::slot_entry_is(&buf, off, Some(expect), None) { return Err(FatError::Stale); } // R14: the slot moved since the locate: nothing written
             let trail = lfn_retire_in_sector(&mut buf, off, Some(raw)); // LFN2 (B182): the new 11-byte field AND a tombstone on every slot of the OLD VFAT run in this sector, one write — the checksum those slots carry is taken from the field BEFORE it changes. An entry with no run: exactly the old field write.
             self.wr_sector(lba, &buf)?;
             Ok(trail)
@@ -3747,7 +3747,7 @@ impl FatFs {
         // Validate the new name up front so a bad name mutates nothing.
         let Some(raw) = format_83(new_leaf) else { return self.rename_lfn_in_dir(parent_first_cluster, old_leaf, new_leaf); }; // LFN2 (B182): an 8.3 NEW name takes the body below (whose field write now also retires the old VFAT run); anything else is a long name and routes to §LFN2 at the file tail, which refuses what `lfn_units` refuses — exactly FATLFN's create dispatch.
         // Locate the source (NotFound if absent).
-        let (_de, lba, off) = self.locate_in_dir(parent_first_cluster, old_leaf)?;
+        let (_de, lba, off) = self.locate_in_dir(parent_first_cluster, old_leaf)?; let expect = { let mut sb = [0u8; SECTOR_SIZE]; self.rd_sector(lba, &mut sb)?; let mut e = [0u8; 11]; e.copy_from_slice(&sb[off..off + 11]); e }; // R14: the located 11 bytes, re-checked under DIR by the write
         // Dest-exists check (locate-first, the create discipline). A hit at the SAME slot means the
         // new canonical name == the old one -> a no-op rename (return the entry as-is); a hit at a
         // DIFFERENT slot -> refuse (would duplicate the name).
@@ -3762,7 +3762,7 @@ impl FatFs {
             Err(e) => return Err(e),
         }
         // Single dir-sector RMW: rewrite the name field in place.
-        self.write_dir_entry_name(lba, off, &raw)?;
+        self.write_dir_entry_name(lba, off, &raw, &expect)?;
         // Re-read the finished entry so the returned DirEntry is byte-for-byte what a reader sees.
         match self.locate_in_dir(parent_first_cluster, new_leaf) {
             Ok(t) => if t.0.name().eq_ignore_ascii_case(new_leaf) { Ok(t) } else { Err(FatError::Io) }, // LFN2: read back under the NEW name — a leftover of the old run whose checksum happened to match the new field would re-attach the OLD long name, and that is reported, never returned as success.
@@ -3822,21 +3822,21 @@ impl FatFs {
         }
         // Preserve the source's exact attribute byte (read-only/hidden/system/archive) — a faithful
         // move. A plain read of the source slot; the mutations below take their own DIR_MUTATION locks.
-        let attr = {
+        let (attr, src_name) = {
             let mut sbuf = [0u8; SECTOR_SIZE];
-            self.rd_sector(src_lba, &mut sbuf)?;
-            sbuf[src_off + 11]
+            self.rd_sector(src_lba, &mut sbuf)?; let mut n = [0u8; 11]; n.copy_from_slice(&sbuf[src_off..src_off + 11]); // R14: the located 11 bytes too
+            (sbuf[src_off + 11], n)
         };
         // 1. Publish the DESTINATION entry FIRST (crash order). `create_in_dir` writes a fresh
         //    0-cluster entry (its own DIR_MUTATION slot RMW); a full `dst_parent` is an honest NoSpace.
         let (_, dlba, doff) = self.create_in_dir(dst_parent, new_leaf, attr)?;
-        // 2. Publish the SHARED chain head + size into the destination entry (DIR_MUTATION RMW). BOTH
-        //    the source and destination names now point at the same chain (a transient duplicate).
-        self.write_dir_entry_fields(dlba, doff, head, src_de.size)?;
-        // 3. LAST: mark the SOURCE entry deleted (`0xE5`) WITHOUT freeing the chain — the chain stays
-        //    live under the destination name. This is the genuinely-new "unlink-keep-chain" step
-        //    (`mark_dir_deleted`, NOT `delete_located`, which would `free_chain`).
-        self.mark_dir_deleted(src_lba, src_off)?;
+        // 2+3 (R14) in ONE re-entrant DIR hold: re-read the SOURCE (live, its located name, `head`, its size — a swap that
+        //    published in between is never copied into a second name), publish head+size into the destination (a transient
+        //    duplicate), then mark the source `0xE5` WITHOUT freeing the chain. On a mismatch the fresh destination is marked
+        //    `0xE5` and the move answers Stale. No FAT write and no slot scan in the hold. A Busy re-runs it (idempotent).
+        let dname = format_83(new_leaf).unwrap_or([0u8; 11]); let sz = src_de.size;
+        with_dir_lock_src(self.source, "move_entry", || { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(src_lba, &mut b)?; if !replace::slot_entry_is(&b, src_off, Some(&src_name), Some(head)) || u32le(&b, src_off + 28) != sz { let _ = self.mark_dir_deleted_if(dlba, doff, Some(&dname), 0); return Err(FatError::Stale); }
+            self.write_dir_entry_fields_if(dlba, doff, Some(&dname), 0, head, sz)?; self.mark_dir_deleted_if(src_lba, src_off, Some(&src_name), head) })?;
         // Re-read the finished destination entry so the returned DirEntry is what a reader sees.
         match self.locate_in_dir(dst_parent, new_leaf) {
             Ok(t) => Ok(t),
@@ -4037,11 +4037,11 @@ impl FatFs {
         dir_off: usize,
         first_cluster: u32,
     ) -> Result<alloc::vec::Vec<u32>, FatError> {
-        // Pre-validate the chain BEFORE any mutation so a bad chain aborts with nothing changed (the U10
-        // immediate-path contract). `free_chain` re-walks it below; the extra walk is read-only.
-        let _ = self.chain_clusters(first_cluster)?;
-        self.mark_dir_deleted(dir_lba, dir_off)?;
-        self.free_chain(first_cluster)
+        // R14: the slot is compared FIRST (a live entry naming `first_cluster`, else Stale, nothing changed — a caller whose
+        // facts went stale must never mark a swap's new entry deleted nor free a chain twice), THEN the chain is validated
+        // (a bad chain still aborts with nothing changed: the U10 contract), then the mark compares again under DIR.
+        self.slot_check(dir_lba, dir_off, None, first_cluster)?; let _ = self.chain_clusters(first_cluster)?;
+        self.mark_dir_deleted_if(dir_lba, dir_off, None, first_cluster)?; self.free_chain(first_cluster)
     }
 
     /// U10: the number of the first FREE data cluster (a bounded read-only first-fit scan), or `NoSpace` if the
@@ -5836,7 +5836,7 @@ impl FatFs {
             // free-run SCAN stayed outside the lock, per the `with_dir_lock` span rule.
             with_dir_lock_src(self.source, "create_lfn_in_dir", || {
                 let mut buf = [0u8; SECTOR_SIZE];
-                self.rd_sector(lba, &mut buf)?;
+                self.rd_sector(lba, &mut buf)?; if tmpl.is_none() && (i..j).any(|k| buf[run[k].1] != 0x00 && buf[run[k].1] != 0xE5) { return Err(FatError::Stale); } // R14: a create's scanned slots must still be free (a rename's hold checks its own); a Stale in a later sector leaves orphan components in an earlier one, as a cut does
                 for k in i..j {
                     let off = run[k].1;
                     buf[off..off + 32].copy_from_slice(&payload[k]);
@@ -5886,8 +5886,8 @@ impl FatFs {
         // before any slot has been claimed than after.
         let (_alias, raw) = self.lfn_short_alias(first_cluster, name)?;
         let cksum = lfn_checksum(&raw);
-        let run = self.free_run_or_grow(start, slots + 1)?;
-        self.write_lfn_run(&run, &units, slots, &raw, attr, cksum, torn_after, None)?;
+        let mut tries = 0; let run = loop { let run = self.free_run_or_grow(start, slots + 1)?; // R14: a run taken since the scan answers Stale: rescan (4 rounds, then Busy)
+        match self.write_lfn_run(&run, &units, slots, &raw, attr, cksum, torn_after, None) { Err(FatError::Stale) if tries < 3 => tries += 1, Err(FatError::Stale) => return Err(FatError::Busy), Err(e) => return Err(e), Ok(()) => break run } };
         let (lba, off) = run[run.len() - 1];
         match self.locate_in_dir(first_cluster, name) {
             Ok((de, l, o)) if l == lba && o == off => Ok((de, l, o)),
@@ -6564,12 +6564,12 @@ impl FatFs {
         } else {
             self.free_run_or_grow(self.dir_start(first_cluster), slots + 1)?
         };
-        self.write_lfn_run(&run, &units, slots, &raw, attr, cksum, None, Some(&tmpl))?;
-        if in_place {
-            self.lfn_tombstone_slots(&old_run[..keep]);
-        } else {
-            self.mark_dir_deleted(lba, off)?;
-        }
+        // R14: ONE re-entrant DIR hold from the re-read of the short entry to the last write: the entry must still be the 32
+        // bytes located above (else Stale, nothing written), a relocating run's target slots must still read free; no FAT
+        // write and no slot scan inside. A Busy re-run after write_lfn_run answers Stale (two names, one chain: the end state of a failed mark today).
+        with_dir_lock_src(self.source, "rename_lfn_in_dir", || { let mut b = [0u8; SECTOR_SIZE]; self.rd_sector(lba, &mut b)?; if b[off..off + 32] != tmpl[..] { return Err(FatError::Stale); }
+            if !in_place { for &(l, o) in run.iter() { self.rd_sector(l, &mut b)?; if b[o] != 0x00 && b[o] != 0xE5 { return Err(FatError::Stale); } } } self.write_lfn_run(&run, &units, slots, &raw, attr, cksum, None, Some(&tmpl))?;
+            if in_place { self.lfn_tombstone_slots(&old_run[..keep]); Ok(()) } else { let mut n = [0u8; 11]; n.copy_from_slice(&tmpl[0..11]); self.mark_dir_deleted_if(lba, off, Some(&n), de.first_cluster()) } })?;
         let (nlba, noff) = run[run.len() - 1];
         match self.locate_in_dir(first_cluster, new_leaf) {
             Ok((nde, l, o)) if l == nlba && o == noff && nde.name() == new_leaf => Ok((nde, l, o)),
@@ -6920,10 +6920,10 @@ fn pend_write_locked() {
 #[allow(dead_code)]
 pub fn flush_pending_dirent_by(by: &str) {
     if !PEND_VALID.load(Ordering::Acquire) { return; }
-    pend_lock(true);
+    let had = with_dir_lock(|| { pend_lock(true); // FATREPLACE R14: DIR outside PEND, the one order (a deferred dirent RMW is a directory RMW)
     let had = PEND_VALID.load(Ordering::Acquire);
     pend_write_locked();
-    PEND_LOCK.store(false, Ordering::Release);
+    PEND_LOCK.store(false, Ordering::Release); had });
     if had { crate::bootlog_println!("[fs] dirent flushed by={}", by); }
 }
 
@@ -6935,10 +6935,10 @@ pub fn flush_pending_dirent() { flush_pending_dirent_by("close"); }
 #[allow(dead_code)]
 pub fn flush_pending_dirent_try() {
     if !PEND_VALID.load(Ordering::Acquire) { return; }
-    if !pend_lock(false) { return; }
+    let Some(Some(had)) = try_with_dir_lock(|| { if !pend_lock(false) { return None; } // FATREPLACE R14: DIR (never waited for) outside PEND
     let had = PEND_VALID.load(Ordering::Acquire);
     pend_write_locked();
-    PEND_LOCK.store(false, Ordering::Release);
+    PEND_LOCK.store(false, Ordering::Release); Some(had) }) else { return };
     if had { serial_println!("[fs] dirent flushed by=idle"); }
 }
 
@@ -7024,7 +7024,7 @@ impl FatFs {
                     let cur = match self.kind { FatKind::Fat16 => u16le(&sb, w) as u32, FatKind::Fat32 => u32le(&sb, w) & 0x0FFF_FFFF };
                     if cur != 0 { return Ok(false); } // lost the race
                 }
-                let put = |sb: &mut [u8], cl: u32, v: u32| {
+                let orig = sb.clone(); let put = |sb: &mut [u8], cl: u32, v: u32| { // R14 (B): `orig` = the span before, for the rollback
                     let w = at(cl);
                     match self.kind {
                         FatKind::Fat16 => sb[w..w + 2].copy_from_slice(&((v & 0xFFFF) as u16).to_le_bytes()),
@@ -7040,10 +7040,10 @@ impl FatFs {
                     if self.valid_cluster(t) && sec_of(t) >= lo && sec_of(t) <= hi { put(&mut sb, t, run[0]); } else { tail_sep = Some(t); }
                 }
                 for f in 0..self.num_fats as u64 {
-                    self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb)?;
+                    if let Err(e) = self.wr_sectors(self.fat_start + f * self.fat_sz as u64 + lo, &sb) { return Err(self.fat_span_rollback(lo, &orig, f as u32 + 1, e)); } // R14 (B)
                     FAT_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 }
-                if let Some(t) = tail_sep { self.set_fat_entry_inner(t, run[0])?; }
+                if let Some(t) = tail_sep { if let Err(e) = self.set_fat_entry_inner(t, run[0]) { return Err(self.fat_span_rollback(lo, &orig, self.num_fats as u32, e)); } } // R14 (B): the tail link failed (its own copies rolled back): the run's copies too
                 Ok(true)
             })?;
             if ok {
@@ -7099,3 +7099,206 @@ pub fn preemptoff_span_probe() -> ((bool, bool), (bool, bool)) {
 // FATREPLACE (LEDGER SR10253): the kernel half of `fatswap_core`'s chain swap — a CHILD module, so it calls the
 // primitives above (claim_run, write_span, read_span, rd/wr_sector, with_dir_lock_src, free_chain) instead of copying them.
 pub mod replace;
+
+// =========================================================================================
+// FATREPLACE R14 (SR10253) — the directory lock's body, the PEND wrappers and the compare-under-DIR helpers.
+// APPENDED AT THE FILE TAIL; the changes above are line-neutral folds (LAWS §5).
+
+/// The owner of [`DIR_MUTATION`] plus one (0 = none), and its nesting depth. See [`with_dir_lock`].
+static DIR_OWNER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static DIR_DEPTH: AtomicU32 = AtomicU32::new(0);
+
+/// The owner-keyed re-entrant body of [`with_dir_lock`]; the caller is already preempt-off. `irq` = the caller is
+/// in IRQ context (aarch64): never nest there (no ISR takes this lock; the plain path keeps a violation visible).
+#[inline]
+fn dir_lock_body<R>(irq: bool, f: impl FnOnce() -> R) -> R {
+    let id = replace::me().wrapping_add(1);
+    if !irq && DIR_OWNER.load(Ordering::Acquire) == id {
+        DIR_DEPTH.fetch_add(1, Ordering::AcqRel);
+        let r = f();
+        DIR_DEPTH.fetch_sub(1, Ordering::AcqRel);
+        return r;
+    }
+    let _guard = DIR_MUTATION.lock();
+    DIR_OWNER.store(id, Ordering::Release);
+    DIR_DEPTH.store(1, Ordering::Release);
+    #[cfg(all(target_arch = "x86_64", feature = "witness"))]
+    let r = x86_rmw_tripwire(&DIR_RMW_INFLIGHT, &DIR_RMW_OVERLAPS, "directory-sector", f);
+    #[cfg(not(all(target_arch = "x86_64", feature = "witness")))]
+    let r = f();
+    DIR_DEPTH.store(0, Ordering::Release);
+    DIR_OWNER.store(0, Ordering::Release);
+    r
+}
+
+/// The directory lock if it can be had without waiting (its owner already, or a free `try_lock`); `None` = held by
+/// another owner, `f` not run. For the card's idle flush (x86 Sdhc), which must never spin.
+#[allow(dead_code)]
+fn try_with_dir_lock<R>(f: impl FnOnce() -> R) -> Option<R> {
+    crate::arch::sched::preemptoff::scoped(|| {
+        let id = replace::me().wrapping_add(1);
+        if DIR_OWNER.load(Ordering::Acquire) == id {
+            DIR_DEPTH.fetch_add(1, Ordering::AcqRel);
+            let r = f();
+            DIR_DEPTH.fetch_sub(1, Ordering::AcqRel);
+            return Some(r);
+        }
+        let _guard = DIR_MUTATION.try_lock()?;
+        DIR_OWNER.store(id, Ordering::Release);
+        DIR_DEPTH.store(1, Ordering::Release);
+        let r = f();
+        DIR_DEPTH.store(0, Ordering::Release);
+        DIR_OWNER.store(0, Ordering::Release);
+        Some(r)
+    })
+}
+
+impl FatFs {
+    /// R14 (B): put each copy `0..olds.len()`'s FAT word for the entry at `(sec, within)` back to `olds[k]`; the copy
+    /// whose write failed is included (a failed write may have landed). The caller holds the FAT lock. Answers `e`
+    /// when every rollback write answered Ok (so a Busy stays true to "a Busy call mutated nothing", as the next
+    /// reader sees it), else `Io`.
+    fn fat_word_rollback(&self, sec: u64, within: usize, olds: &[u32], e: FatError) -> FatError {
+        let mut ok = true;
+        for (k, &w) in olds.iter().enumerate() {
+            let lba = self.fat_start + k as u64 * self.fat_sz as u64 + sec;
+            let mut buf = [0u8; SECTOR_SIZE];
+            if self.rd_sector(lba, &mut buf).is_err() {
+                ok = false;
+                continue;
+            }
+            match self.kind {
+                FatKind::Fat16 => buf[within..within + 2].copy_from_slice(&(w as u16).to_le_bytes()),
+                FatKind::Fat32 => buf[within..within + 4].copy_from_slice(&w.to_le_bytes()),
+            }
+            ok &= self.wr_sector(lba, &buf).is_ok();
+        }
+        if ok { e } else { FatError::Io }
+    }
+
+    /// R14 (B): write the FAT span `orig` (sectors from `lo`) back to copies `0..copies` after a failed claim. The
+    /// caller holds the FAT lock. Answers `e` when every rollback write answered Ok, else `Io`.
+    fn fat_span_rollback(&self, lo: u64, orig: &[u8], copies: u32, e: FatError) -> FatError {
+        let mut ok = true;
+        for k in 0..copies as u64 {
+            ok &= self.wr_sectors(self.fat_start + k * self.fat_sz as u64 + lo, orig).is_ok();
+        }
+        if ok { e } else { FatError::Io }
+    }
+
+    /// Witness: pin the allocator's first-fit hint (`tests replace` leg `claimfault`).
+    #[cfg(feature = "witness")]
+    pub(crate) fn set_alloc_hint(&self, c: u32) {
+        ALLOC_HINT.store(c, Ordering::Relaxed);
+    }
+}
+
+/// R14 (removable.rs `fat1_set`): run `f` under the FAT-table lock, for a FAT-sector RMW done outside this file.
+pub(crate) fn with_fat_table_lock<R>(f: impl FnOnce() -> R) -> R {
+    with_fat_lock(f)
+}
+
+impl FatFs {
+    /// R14: THE create slot write (both 8.3 creates): under DIR, the scanned slot must still read free (byte 0 is 0x00 or
+    /// 0xE5), else `Stale` with nothing written; then a fresh 32-byte entry: the 11-byte name, `attr` without the label
+    /// bit, JD17's last-write stamp, zeros elsewhere (first cluster 0, size 0). Byte-for-byte the body the two creates
+    /// carried as verbatim twins before R14.
+    fn create_slot_write(&self, lba: u64, off: usize, raw: &[u8; 11], attr: u8, site: &str) -> Result<(DirEntry, u64, usize), FatError> {
+        if off + 32 > SECTOR_SIZE {
+            return Err(FatError::Io);
+        }
+        with_dir_lock_src(self.source, site, || {
+            let mut buf = [0u8; SECTOR_SIZE];
+            self.rd_sector(lba, &mut buf)?;
+            if buf[off] != 0x00 && buf[off] != 0xE5 {
+                return Err(FatError::Stale); // taken since the scan: nothing written, the caller rescans
+            }
+            for b in buf[off..off + 32].iter_mut() {
+                *b = 0;
+            }
+            buf[off..off + 11].copy_from_slice(raw);
+            buf[off + 11] = attr & !0x08;
+            let (mt, md) = crate::clock::fat_stamp();
+            buf[off + 22..off + 24].copy_from_slice(&mt.to_le_bytes());
+            buf[off + 24..off + 26].copy_from_slice(&md.to_le_bytes());
+            self.wr_sector(lba, &buf)?;
+            match classify_dir_slot(&buf[off..off + 32]) {
+                DirSlot::Entry(de) => Ok((de, lba, off)),
+                _ => Err(FatError::Io), // unreachable: we just wrote a valid non-empty, non-LFN entry
+            }
+        })
+    }
+
+    /// Witness: the create slot write at a GIVEN slot (`tests replace` leg `stalewriters` (a)).
+    #[cfg(feature = "witness")]
+    pub(crate) fn create_slot_at(&self, lba: u64, off: usize, name: &str) -> Result<(DirEntry, u64, usize), FatError> {
+        let raw = format_83(name).ok_or(FatError::Unsupported)?;
+        self.create_slot_write(lba, off, &raw, 0x20, "create_slot_at")
+    }
+}
+
+impl FatFs {
+    /// R14: read the slot under DIR and require a live entry (file or directory) naming `first` (and `name`, when
+    /// given); `Stale` otherwise. Writes nothing.
+    fn slot_check(&self, lba: u64, off: usize, name: Option<&[u8; 11]>, first: u32) -> Result<(), FatError> {
+        if off + 32 > SECTOR_SIZE {
+            return Err(FatError::Io);
+        }
+        with_dir_lock_src(self.source, "slot_check", || {
+            let mut buf = [0u8; SECTOR_SIZE];
+            self.rd_sector(lba, &mut buf)?;
+            if replace::slot_entry_is(&buf, off, name, Some(first)) { Ok(()) } else { Err(FatError::Stale) }
+        })
+    }
+
+    /// R14: [`FatFs::mark_dir_deleted`] that first re-checks, in the same RMW under DIR, that the slot is a live entry
+    /// naming `first` (and `name`, when given); `Stale` with nothing written otherwise. Then the LFN run's earlier
+    /// sectors, as `mark_dir_deleted` does.
+    pub(crate) fn mark_dir_deleted_if(&self, dir_lba: u64, dir_off: usize, name: Option<&[u8; 11]>, first: u32) -> Result<(), FatError> {
+        if dir_off + 32 > SECTOR_SIZE {
+            return Err(FatError::Io);
+        }
+        with_dir_lock_src(self.source, "mark_dir_deleted_if", || {
+            let mut buf = [0u8; SECTOR_SIZE];
+            self.rd_sector(dir_lba, &mut buf)?;
+            if !replace::slot_entry_is(&buf, dir_off, name, Some(first)) {
+                return Err(FatError::Stale);
+            }
+            let trail = lfn_retire_in_sector(&mut buf, dir_off, None);
+            self.wr_sector(dir_lba, &buf)?;
+            Ok(trail)
+        })
+        .map(|trail| self.lfn_retire_prior(dir_lba, trail))
+    }
+
+    /// R14: [`FatFs::delete_located`] that also compares the 11-byte name the caller located (closes the narrow reuse
+    /// of the same slot AND the same first cluster between a locate and a delete). The FatBackend unlink uses it.
+    pub fn delete_located_named(&self, dir_lba: u64, dir_off: usize, name: &[u8; 11], first_cluster: u32) -> Result<alloc::vec::Vec<u32>, FatError> {
+        self.slot_check(dir_lba, dir_off, Some(name), first_cluster)?;
+        let _ = self.chain_clusters(first_cluster)?;
+        self.mark_dir_deleted_if(dir_lba, dir_off, Some(name), first_cluster)?;
+        self.free_chain(first_cluster)
+    }
+}
+
+impl FatFs {
+    /// R14: [`FatFs::write_dir_entry_fields`] that first re-checks, in the same RMW under DIR, that the slot is a live
+    /// entry naming `expect_first` (and `name`, when given); `Stale` with nothing written otherwise.
+    fn write_dir_entry_fields_if(&self, lba: u64, off: usize, name: Option<&[u8; 11]>, expect_first: u32, first_cluster: u32, size: u32) -> Result<(), FatError> {
+        if off + 32 > SECTOR_SIZE {
+            return Err(FatError::Io);
+        }
+        with_dir_lock_src(self.source, "write_dir_entry_fields_if", || {
+            let mut buf = [0u8; SECTOR_SIZE];
+            self.rd_sector(lba, &mut buf)?;
+            if !replace::slot_entry_is(&buf, off, name, Some(expect_first)) {
+                return Err(FatError::Stale);
+            }
+            buf[off + 20..off + 22].copy_from_slice(&((first_cluster >> 16) as u16).to_le_bytes());
+            buf[off + 26..off + 28].copy_from_slice(&((first_cluster & 0xFFFF) as u16).to_le_bytes());
+            buf[off + 28..off + 32].copy_from_slice(&size.to_le_bytes());
+            self.wr_sector(lba, &buf)
+        })
+    }
+}
+

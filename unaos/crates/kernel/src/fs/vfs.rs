@@ -1537,7 +1537,8 @@ impl VfsBackend for FatBackend {
         if de.is_dir {
             return Err(VfsError::IsADirectory); // directory removal is a separate verb
         }
-        if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ fs.delete_located(dir_lba, dir_off, de.first_cluster()).map_err(fat_err)?;
+        let name = match crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off) { Ok(Some((n, _))) => n, Ok(None) => return Err(VfsError::NoSuchPath), Err(e) => return Err(fat_err(e)) }; // R14: the located 11 bytes, compared under DIR by the delete
+        if !crate::fs::fat::replace::acl_clear(self.source, dir_lba, dir_off) { return Err(VfsError::Backend("acl")); } /* FATREPLACE: an owned EL0 file's durable row cleared first (aarch64 EL0 volume only) */ fs.delete_located_named(dir_lba, dir_off, &name, de.first_cluster()).map_err(fat_err)?;
         Ok(())
     }
 
@@ -4262,10 +4263,11 @@ impl FatBackend {
             return kept(VfsError::Backend("acl"));
         }
         let at = fr::SlotAt { lba, off, name };
-        let (a, impl_leaked) = {
+        let (a, impl_leaked, lost, compared) = {
             let mut vol = fr::FatSwapVol::new(&fs);
             let a = fatswap_core::replace(&mut vol, at, data);
-            (a, vol.finish().0)
+            let (lost, compared) = vol.lost();
+            (a, vol.finish().0, lost, compared)
         }; // the volume (and its NAMESPACE hold, aarch64) is dropped here, before the rekey
         let order = match a.order {
             BarrierKind::Durable => Order::Durable,
@@ -4274,13 +4276,30 @@ impl FatBackend {
         let leaked_of = |f: &Freed<crate::fs::fat::FatError>| matches!(f, Freed::Leaked(_));
         match a.outcome {
             Outcome::Replaced { first, old, .. } => {
-                if order == Order::Durable {
-                    fr::acl_rekey(self.source, lba, off, first);
+                // R14 (seat-confirmed mapping): the read-back before the free found the slot naming the old chain again, or
+                // could not read it: the old chain was NOT freed, and the answer is Unsure, never Replaced, never a rekey.
+                // A swap from an EMPTY file has no free and so no read-back in the core: it is done here (R17.2), keyed on
+                // the facts the publish compared.
+                let lost = lost.or_else(|| match compared {
+                    Some(o) if o.first == 0 && first != 0 => match fr::readback_first(&fs, lba, off) {
+                        Ok(0) => Some("publish-lost"),
+                        Ok(_) => None,
+                        Err(_) => Some("readback-failed"),
+                    },
+                    _ => None,
+                });
+                if let Some(w) = lost {
+                    return ReplaceAnswer { outcome: ReplaceOutcome::Unsure(w), order, leaked: true };
+                }
+                if order == Order::Durable && !fr::acl_rekey(self.source, lba, off, first) {
+                    serial_println!("[fatreplace] owner row left at 0 (rekey refused) lba={} off={}", lba, off);
                 }
                 ReplaceAnswer { outcome: ReplaceOutcome::Replaced, order, leaked: impl_leaked || leaked_of(&old) }
             }
             Outcome::Kept { why, new } => {
-                fr::acl_rekey(self.source, lba, off, de.first_cluster());
+                if !fr::acl_rekey(self.source, lba, off, de.first_cluster()) {
+                    serial_println!("[fatreplace] owner row left at 0 (rekey refused) lba={} off={}", lba, off);
+                }
                 let e = match why {
                     KeptWhy::TooLarge => VfsError::Unsupported,
                     KeptWhy::NotAFile | KeptWhy::Changed(_) => VfsError::Backend("changed"),
