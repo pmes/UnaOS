@@ -939,6 +939,31 @@ ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a captu
   FAT home's row-less files are same-user trust (open, stated); login items, dock pins, clipboard file references,
   launcher recency, screenshots, `TESTS.LIST`, the update staging path — fine (names into a static table, kernel-set,
   R99, or the administrator's word).
+- [ ] **HIGH — aarch64 on a FAT root: any app replaced the kernel image, the apps and the trust roots, and read and wrote
+  other users' homes (1a; compiled here, NOT run: the pi lane's line is in QUEUE).** `sys_open` (`open_locate` →
+  `el0_locate`) was authorized only by `owned_access_ok`, which returns true for a row-less file, so an RW or O_CREAT
+  open wrote any row-less file on the volume `fat::mount()` opens (`config.txt`, the kernel image, `/APPS/*.ELF`,
+  `/SYSTEM/TRUST/ROOTS.PEM`, another user's home) and created anywhere; `bus_write` / `bus_rm` / `bus_mv` (and
+  `SYS_RENAME`) deleted, recreated and re-owned any row-less root file (`owned_unlink_permitted` passes row-less);
+  `bus_cat` / `bus_cp` read row-less files with no posture. Now `sys_open` (before `open_locate` may create), and every
+  bus verb, ask the SAME core as the path door (`desc_open_ok` / `desc_leaf_ok` → `desc_core`): `boot_fat_read` for a
+  read; `boot_fat_write` for a write, replace, unlink or rename of an existing file — admitted only when the descriptor
+  row admits it (replace / unlink / rename: the owner's), or row-less in the caller's OWN home (by name: a FAT keeps no
+  owner attribute, and path-created rows are not persisted, so a session program rewrites its own home files after a
+  reboot), or a named root fixture leaf (`pathauth_core::FIXTURE_LEAVES`, every EL0 fixture name in the tree, held to the
+  sources by a host test); `boot_fat_create` for a new name — only in the caller's own home or as a root fixture leaf
+  (an absent `recovery.bin`, `kernel8.img`, `*.dtb`, `KERNEL.NEW`, `/APPS/X.ELF` is never planted). "No owner row" never
+  means "anyone". `fat_owner_row` on a boot FAT bound under a source other than `BlockSource::Default` answers doubt
+  (refused) for a root-level leaf while any row is live, the posture for everything else (rows can now exist only on
+  home files and root fixture leaves). Its cost, measured by reading: `OWNED_FILES` is held only for three 64-row scans,
+  each with IRQs masked (not across the mount and the walk); a non-kernel boot-FAT read pays one `fat::mount()` and one
+  walk of at most its path's components while any row is live; `sys_open` adds one non-creating `el0_locate` per open.
+  Host tests `boot_fat_writes_need_a_row_or_the_callers_home`, `boot_fat_creates_only_in_the_home_or_a_fixture_name`,
+  `every_el0_fixture_name_is_classified`; the aarch64 witness leg `tests pathauth` `desc probe=…` is compiled, unrun.
+  Not claimed: a root fixture file left behind by an anonymous owner becomes row-less, so kernel-only, at its owner's
+  exit (bounded by the 24 names); a session program writes any row-less file in its own FAT home, the kernel's prefs and
+  the Trash `.INDEX` there included (same-user trust); x86 `irqstorage` (`sys_open_dynamic` / `open_dynamic_ondisk`,
+  irqstorage `service_mkdir` / `service_rmdir`) writes the FAT with no posture — in no image line, open.
 - [ ] **HIGH — an administrator's program could rename `/system` away (4b).** `/system` is `system`-owned (ROOTACL admits
   the administrator) and its parent `/` had no row, so the rename was admitted; the accounts then read as absent and the
   next boot showed the first-user form. Now `/` is `machine`, and a rename or removal asks the leaving directory: no

@@ -9058,6 +9058,7 @@ fn sys_open(name_ptr: u64, name_len: u64, mode: u64) -> i64 {
     // entry is ABSENT and `O_CREAT` is set, create a fresh 0-length entry (which yields the same triple); the
     // create writes only one directory sector (no cluster/FAT touched) and is still a "fallible lookup before
     // any resource claim" — its own failures (name / no-space) return cleanly.
+    if asid != 0 && !desc_open_ok(&fs, &vol, mode, asid, caller_ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a: the boot FAT's read / write / create posture (`pathauth_core`), before `open_locate` can create
     let mut created = false; // U6: did THIS open create a NEW name (-> the caller becomes its owner)?
     // DIRNS (SO20): the name may carry `/` components, and this is now the DEFAULT — no knob. The
     // shared resolver walks every component but the last from the volume ROOT, and finds (or, with
@@ -22668,6 +22669,7 @@ fn bus_cat(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, text: &mut a
     if !owned_access_ok(dir_lba, dir_off as u32, asid, agen, CAP_READ, ppid) {
         return EACCES;
     }
+    if asid != 0 && !desc_leaf_ok(name, DescWant::Read, Some((dir_lba, dir_off as u32)), asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a
     let mut raw: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
     if fs.read_at(de.first_cluster(), de.size, 0, &mut raw, BUS_CAT_MAX).is_err() {
         return EIO;
@@ -22714,6 +22716,7 @@ fn bus_cp(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if !owned_access_ok(s_lba, s_off as u32, asid, agen, CAP_READ, ppid) {
         return EACCES;
     }
+    if asid != 0 && (!desc_leaf_ok(src, DescWant::Read, Some((s_lba, s_off as u32)), asid, agen, ppid) || !desc_leaf_ok(dst, DescWant::Create, None, asid, agen, ppid)) { return EACCES; } // PATHAUTH2 (SR10257) 1a
     if sde.size as usize > BUS_CP_MAX {
         return E2BIG; // bounded work under the ns hold — v1's honest copy ceiling
     }
@@ -22818,6 +22821,7 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
     // truncate must reach the same state (a content rewrite is not a revoke). None for a fresh
     // create or a public/anonymous original (nothing to carry).
     let mut grant_snap: Option<[FileGrant; NFGRANT]> = None;
+    if asid != 0 && existing.is_none() && !desc_leaf_ok(name, DescWant::Create, None, asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a: where an app may create on the boot FAT
     if let Some((is_dir, cluster, dir_lba, dir_off)) = existing {
         if is_dir {
             return EISDIR; // v1: files only, exactly as cat/cp
@@ -22826,6 +22830,7 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
         if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, agen, ppid) {
             return EACCES;
         }
+        if asid != 0 && !desc_leaf_ok(name, DescWant::Replace, Some((dir_lba, dir_off as u32)), asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a: "no owner row" never means anyone may replace it
         let owner_ppid = owned_owner_ppid(dir_lba, dir_off as u32);
         // Snapshot the FULL grant rows BEFORE the destroy half (lens-2 fix) — restored onto the
         // recreated file below, then re-persisted. In-RAM read (an inner lock), like owner_ppid.
@@ -22944,6 +22949,7 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
         if !owned_unlink_permitted(dir_lba, dir_off as u32, asid, agen, ppid) {
             return EACCES;
         }
+        if asid != 0 && !desc_leaf_ok(name, DescWant::Replace, Some((dir_lba, dir_off as u32)), asid, agen, ppid) { return EACCES; } // PATHAUTH2 (SR10257) 1a
         let owner_ppid = owned_owner_ppid(dir_lba, dir_off as u32);
         drop(ns);
         (de.first_cluster(), dir_lba, dir_off, owner_ppid)
@@ -23011,6 +23017,7 @@ fn bus_mv(asid: u64, agen: u64, ppid: PrincipalRecord, src: &str, dst: &str) -> 
     if !owned_unlink_permitted(s_lba, s_off as u32, asid, agen, ppid) {
         return EACCES;
     }
+    if asid != 0 && (!desc_leaf_ok(src, DescWant::Replace, Some((s_lba, s_off as u32)), asid, agen, ppid) || !desc_leaf_ok(dst, DescWant::Create, None, asid, agen, ppid)) { return EACCES; } // PATHAUTH2 (SR10257) 1a
     // Destination must be absent (create-new-only target — no silent overwrite).
     match fs.find_located(dst) {
         Ok(_) => return EEXIST,
@@ -27877,8 +27884,16 @@ pub fn pathwit_owner_row(leaf: &str, set: bool) -> bool {
 // =================================================================================================
 pub fn fat_owner_row(source: crate::fs::fat::BlockSource, vol_path: &str, principal: &str) -> pathauth_core::Row {
     use pathauth_core::Row;
-    if source != crate::fs::fat::BlockSource::Default || vol_path.split('/').all(|c| c.is_empty()) {
+    if vol_path.split('/').all(|c| c.is_empty()) {
         return Row::None;
+    }
+    if source != crate::fs::fat::BlockSource::Default {
+        // PATHAUTH2 (SR10257): the rows are keyed on the `Default` volume's slots; on another source they cannot be
+        // matched. Rows can exist only on a home's files (private by name anyway) and on root fixture leaves, so a
+        // root-level leaf is doubt while any row is live; everything else is decided by the posture.
+        let root_leaf = vol_path.split('/').filter(|c| !c.is_empty()).count() == 1;
+        let any = { let _irq = IrqGuard::mask_save(); OWNED_FILES.lock().iter().any(|r| r.dir_lba != 0) };
+        return if root_leaf && any { Row::Unknown } else { Row::None };
     }
     let any = {
         let _irq = IrqGuard::mask_save();
@@ -27911,4 +27926,96 @@ pub fn fat_owner_row(source: crate::fs::fat::BlockSource, vol_path: &str, princi
     }
     let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
     if owned_access_ok(lba, off, asid, agen, CAP_READ, ppid) { Row::Admits } else { Row::Refuses }
+}
+
+// =================================================================================================
+// PATHAUTH2 (LEDGER SR10257) 1a — the descriptor surface (`sys_open`) and the root-leaf bus verbs on the boot FAT ask
+// the SAME core as the path door: `pathauth_core::boot_fat_read` for a read, `boot_fat_write` for a write / replace /
+// unlink / rename of an existing file (the row answered by this arch's own `owned_access_ok` / `owned_unlink_permitted`),
+// `boot_fat_create` for a new name. "No owner row" is never "anyone": a row-less file is written only in the caller's
+// own home or as a named root fixture leaf. The kernel (asid 0) is not asked. One line per refusal:
+// `[pathauth] desc refused door=<open|cat|write|replace|create> path=<p> principal=<who> reason=<r>`.
+// =================================================================================================
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DescWant {
+    Read,
+    Write,
+    /// Replace, unlink or rename an existing file: the owner's authority (a grantee writes content, never deletes).
+    Replace,
+    Create,
+}
+
+/// The descriptor owner row of `(lba, off)` as a `pathauth_core::Row` for the caller and `want`.
+fn desc_row(lba: u64, off: u32, asid: u64, agen: u64, ppid: PrincipalRecord, want: DescWant) -> pathauth_core::Row {
+    use pathauth_core::Row;
+    let has = { let _irq = IrqGuard::mask_save(); OWNED_FILES.lock().iter().any(|r| r.dir_lba != 0 && r.dir_lba == lba && r.dir_off == off) };
+    if !has {
+        return Row::None;
+    }
+    let ok = match want {
+        DescWant::Read => owned_access_ok(lba, off, asid, agen, CAP_READ, ppid),
+        DescWant::Write => owned_access_ok(lba, off, asid, agen, CAP_READ | CAP_WRITE, ppid),
+        DescWant::Replace | DescWant::Create => owned_unlink_permitted(lba, off, asid, agen, ppid),
+    };
+    if ok { Row::Admits } else { Row::Refuses }
+}
+
+/// The core's verdict for `vol_path` (volume path, `/`-led) and `want`; says a refusal.
+fn desc_verdict(vol_path: &str, want: DescWant, at: Option<(u64, u32)>, asid: u64, agen: u64, ppid: PrincipalRecord, door: &str) -> bool {
+    let who = attrsurf_principal_of(&ppid);
+    let row = at.map(|(l, o)| desc_row(l, o, asid, agen, ppid, want)).unwrap_or(pathauth_core::Row::None);
+    desc_core(vol_path, want, row, &who, door)
+}
+
+/// The one decision both `sys_open` / the bus verbs and the witness drive.
+fn desc_core(vol_path: &str, want: DescWant, row: pathauth_core::Row, who: &str, door: &str) -> bool {
+    let v = match want {
+        DescWant::Read => pathauth_core::boot_fat_read(vol_path, false, who, row),
+        DescWant::Write | DescWant::Replace => pathauth_core::boot_fat_write(vol_path, who, row),
+        DescWant::Create => pathauth_core::boot_fat_create(vol_path, who),
+    };
+    if !v.permitted() {
+        serial_println!("[pathauth] desc refused door={} path={} principal={} reason={}", door, vol_path, who, v.reason());
+    }
+    v.permitted()
+}
+
+/// A root-leaf bus verb's question (`name` is a root leaf on the EL0 FAT).
+fn desc_leaf_ok(name: &str, want: DescWant, at: Option<(u64, u32)>, asid: u64, agen: u64, ppid: PrincipalRecord) -> bool {
+    let door = match want { DescWant::Read => "cat", DescWant::Write => "write", DescWant::Replace => "replace", DescWant::Create => "create" };
+    desc_verdict(&alloc::format!("/{}", name.trim_start_matches('/')), want, at, asid, agen, ppid, door)
+}
+
+/// `sys_open`'s question, under the caller's `ns` hold, before `open_locate` may create: an existing file → read or
+/// write posture; a missing name with `O_CREAT` → the create posture. A locate failure other than "not found" is left
+/// to `open_locate` to report.
+fn desc_open_ok(fs: &crate::fs::fat::FatFs, vol: &str, mode: u64, asid: u64, ppid: PrincipalRecord) -> bool {
+    let agen = ASID_GEN[asid as usize].load(Ordering::Acquire);
+    let vp = if vol.starts_with('/') { alloc::string::String::from(vol) } else { alloc::format!("/{}", vol) };
+    let mut c0 = false;
+    match crate::fs::vfs::el0_locate(fs, vol, false, &mut c0) {
+        Ok((de, l, o)) if !de.is_dir => {
+            let want = if mode & (1 | O_CREAT) != 0 { DescWant::Write } else { DescWant::Read };
+            desc_verdict(&vp, want, Some((l, o as u32)), asid, agen, ppid, "open")
+        }
+        Err(crate::fs::vfs::El0LocateError::NotFound) if mode & O_CREAT != 0 => desc_verdict(&vp, DescWant::Create, None, asid, agen, ppid, "open"),
+        _ => true,
+    }
+}
+
+/// PATHAUTH2 (SR10257): the witness's aarch64 leg (`tests pathauth`) — the descriptor surface's decision for the pi
+/// lane's probes: `(probe, path, principal, served)`. Driven through [`desc_core`], the function `sys_open` and the bus
+/// verbs call.
+pub fn pathwit_desc() -> alloc::vec::Vec<(&'static str, &'static str, &'static str, bool)> {
+    use pathauth_core::Row;
+    let p: [(&'static str, &'static str, DescWant, Row, &'static str); 6] = [
+        ("apps-elf", "/APPS/PAWIT.ELF", DescWant::Create, Row::None, "anon"),
+        ("rowless-write", "/CONFIG.TXT", DescWant::Write, Row::None, "anon"),
+        ("boot-create", "/KERNEL8.IMG", DescWant::Create, Row::None, "anon"),
+        ("other-home", "/HOME/PAWITB/NOTE.TXT", DescWant::Read, Row::None, "user:pawit#4242"),
+        ("own-file", "/HOME/PAWITB/NOTE.TXT", DescWant::Write, Row::None, "user:pawitb#4243"),
+        ("own-row", "/K2PRIV.BIN", DescWant::Write, Row::Admits, "prog:K2OWN.BIN"),
+    ];
+    p.iter().map(|&(n, path, w, r, who)| (n, path, who, desc_core(path, w, r, who, "witness"))).collect()
 }

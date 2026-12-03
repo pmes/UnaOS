@@ -289,6 +289,12 @@ pub fn selftest() {
     }
     // PATHAUTH2 (SR10257): one probe per door.
     doors(&mut t, &mt, native, &stores);
+    #[cfg(feature = "aarch64_el0")]
+    for (n, path, who, served) in crate::arch::syscall::pathwit_desc() {
+        let want_served = n.starts_with("own-");
+        serial_println!("[pathauth] desc probe={} path={} as={} -> {}", n, path, who, if served { "served" } else { "refused" });
+        if want_served { control(&mut t, n, served, "op=desc") } else if served { t.hole(n) } else { t.refused += 1 }
+    }
     unmake_stores(&stores);
     let pass = t.holes == 0 && t.public_bad == 0 && t.public_ok > 0;
     serial_println!(
