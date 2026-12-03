@@ -1984,6 +1984,7 @@ struct Edit {
     fit: Option<(bool, (u32, u32), Option<(i64, i64)>)>, // STRIAZOOMFITTHREE (SR9040): the last fit (sel, scale, view), the kernel's `Face.zoom_fit` (file tail)
     face: timeline_core::face::State, // ONEKEYSKERNEL (SR10254): the face core's pointer state (the live drag, snap default, roll tool), the host's `Face.core`; was the DRAG / ROLL_TOOL statics and `snap_off`
     y0: usize, // ONEKEYSKERNEL (SR10254): the band's top row in the Player's surface at the press (the drag's y origin) (file tail)
+    help: timeline_core::face::HelpTable, // STRIAUNITEDK (SR10259, on SR1312): the help's rows, built once per open EDL by [`ring_table`], read per paint (file tail)
 }
 
 static EDIT: crate::sync::Mutex<Option<Edit>> = crate::sync::Mutex::new(None);
@@ -1999,7 +2000,7 @@ fn edit_seed(jid: u32, path: &str, st: timeline_core::editor::EditorState) -> ti
         return timeline_core::editor::EditorState::new(e.st.timeline.clone());
     }
     let fresh = timeline_core::editor::EditorState::new(st.timeline.clone());
-    *g = Some(Edit { path: String::from(path), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0 }); shuttle_close(); // STRIAKSHUTTLE (SR9061): a fresh EDL opens at 1x (file tail)
+    *g = Some(Edit { path: String::from(path), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help: ring_table() }); shuttle_close(); // STRIAKSHUTTLE (SR9061): a fresh EDL opens at 1x (file tail)
     fresh
 }
 
@@ -2118,7 +2119,7 @@ fn view_band(dst: &mut [u32], w: usize, vh: usize, pts_ms: Option<u64>) -> usize
     let drag = e.face.drag; // ONEKEYSKERNEL (SR10254): the live drag is the face core's state
     let shown = drag.as_ref().and_then(|d| d.shown(&e.st));
     let st = shown.as_ref().unwrap_or(&e.st);
-    let th = thumbs_band(&live, l); let px = pack(&help_over(band_meters(band_note_paint(view::paint_snap_badge(view::paint_drag(band_tc(view_stack(view::paint_in(st, l, view::Order::Rgba, Some(&mut lab as &mut dyn view::Text), None, th.as_deref().and_then(|t| t.as_ref()).map(|t| t as &dyn view::PeakSource)), l, st), l, st, &mut lab), l, view::Order::Rgba, drag.as_ref()), l, view::Order::Rgba, e.face.snap_off), l), l, pts_ms.is_some(), e.st.timeline.fps()), l)); drop(th);   // STRIAKTC (SR9018): the playhead timecode at the ruler's right end, under the drag guide (file tail) // STRIAKTHUMBS (LEDGER SR9019): the Player's stills through the painter's thumb hook, the layout recorded for the job's want (file tail) // STRIAHELPTHREE (LEDGER SR9043): the keys help over the band, nothing while hidden (file tail) // STRIAKMETER (SR9058): the level meters over the band, timeline_core's strip (file tail) // STRIAKINSERTALL (SR9090): the band's note in the ruler row, nothing without one (file tail) // STRIAKSNAPSHOW (SR9104): the snap-off badge, the host's painter (file tail) // STRIAKSTACKPAINT (SR9143): the stack's layer badges, the host's painter (file tail)
+    let th = thumbs_band(&live, l); let px = pack(&help_over(band_meters(band_note_paint(view::paint_snap_badge(view::paint_drag(band_tc(view_stack(view::paint_in(st, l, view::Order::Rgba, Some(&mut lab as &mut dyn view::Text), None, th.as_deref().and_then(|t| t.as_ref()).map(|t| t as &dyn view::PeakSource)), l, st), l, st, &mut lab), l, view::Order::Rgba, drag.as_ref()), l, view::Order::Rgba, e.face.snap_off), l), l, pts_ms.is_some(), e.st.timeline.fps()), l, &e.help)); drop(th);   // STRIAKTC (SR9018): the playhead timecode at the ruler's right end, under the drag guide (file tail) // STRIAKTHUMBS (LEDGER SR9019): the Player's stills through the painter's thumb hook, the layout recorded for the job's want (file tail) // STRIAHELPTHREE (LEDGER SR9043): the keys help over the band, nothing while hidden (file tail) // STRIAKMETER (SR9058): the level meters over the band, timeline_core's strip (file tail) // STRIAKINSERTALL (SR9090): the band's note in the ruler row, nothing without one (file tail) // STRIAKSNAPSHOW (SR9104): the snap-off badge, the host's painter (file tail) // STRIAKSTACKPAINT (SR9143): the stack's layer badges, the host's painter (file tail)
     let y0 = vh - band; band_note(&live, y0, l); // NLE6FACEDRAG (rmbp-ledger B975): the layout painted is the layout a press hits (file tail)
     dst[y0 * w..vh * w].copy_from_slice(&px);
     if !e.said {
@@ -3572,9 +3573,9 @@ fn thumbs_close() {
 // help's road is timeline_core's `face::route` ([`edit_key`]'s match: [`help_show`], [`help_hide`]): `help` toggles [`HELP_SHOWN`]; while it shows any key only
 // hides it and is NOT applied (the host's SR744 rule, decided in the core). Space and Left / Right are player.rs
 // `key_route`'s, taken before `edit_post`. THE band paint ([`view_band`]) lays [`help_over`] on the band's canvas: hidden,
-// the pixels go back untouched; shown, the band (`ruler_y..h`) filled `view::BG` and [`ring_help`]'s rows (timeline_core
-// `face::ring_help_rows`: the ONE table's rows this face answers and receives, grouped by word through `keys::help_rows`,
-// then the count of actions with no key here) in columns through THE kernel text hook ([`ViewLabels`], which also
+// the pixels go back untouched; shown, the band (`ruler_y..h`) filled `view::BG` and the held table's rows (timeline_core
+// `face::HelpTable::ring`, built once per open EDL by [`ring_table`]: the ONE table's rows this face answers and receives,
+// grouped by word through `keys::help_rows`, then one row per reason the other actions have no key here) in columns through THE kernel text hook ([`ViewLabels`], which also
 // measures), the host's pad and gaps, the last line `...` when rows remain. A toggle marks [`BAND_DIRTY`]: no job restart,
 // no save, no undo step. Wire: `[nle] edit help shown=1 rows=<n> cols=<n> at=<tick>`, `[nle] edit help shown=0`, `[nle]
 // edit <verb> not applied (help hidden)` (`?` while shown is a dismiss in the core's order, so it prints this line).
@@ -3596,10 +3597,12 @@ const HELP_PITCH: usize = 16;
 fn help_show() -> Option<u64> {
     HELP_SHOWN.store(true, Ordering::Release);
     BAND_DIRTY.store(true, Ordering::Release);
-    let rows = ring_help();
-    let cols = BAND.try_lock().and_then(|b| b.as_ref().map(|n| n.2)).map_or(0, |l| help_cols(&rows, l).2.len());
-    let at = EDIT.try_lock().and_then(|g| g.as_ref().map(|e| e.st.playhead)).unwrap_or(0);
-    serial_println!("[nle] edit help shown=1 rows={} cols={} at={}", rows.len(), cols, at);
+    let (n, cols, at) = EDIT.try_lock().and_then(|g| g.as_ref().map(|e| {
+        let rows = e.help.rows();
+        let cols = BAND.try_lock().and_then(|b| b.as_ref().map(|n| n.2)).map_or(0, |l| help_cols(rows, l).2.len());
+        (rows.len(), cols, e.st.playhead)
+    })).unwrap_or((0, 0, 0));
+    serial_println!("[nle] edit help shown=1 rows={} cols={} at={}", n, cols, at);
     None
 }
 
@@ -3618,11 +3621,12 @@ fn help_hide(verb: &str) -> Option<u64> {
 /// deletes this const in the same commit.
 const PLAYER_SEEK: [u8; 2] = [una_abi::KEY_LEFT, una_abi::KEY_RIGHT];
 
-/// The help's rows on this face: timeline_core `face::ring_help_rows` over the bytes that reach the editor HERE: a byte the
+/// The help's table on this face, built once per open EDL and held in [`Edit`] (STRIAUNITEDK SR10259 on SR1312's
+/// `face::HelpTable`; was rebuilt on every paint): timeline_core `face::HelpTable::ring` over the bytes that reach the editor HERE: a byte the
 /// kernel's keyboard fold sends (`drivers::xhci::hid_key_ascii`, asked over every usage with no modifier, Shift, Ctrl and
 /// Ctrl+Shift: Alt and Cmd send nothing, Home / End send nothing yet) that [`PLAYER_SEEK`] does not take. The fold is the
 /// US table; on another layout the layout seam (`hid_layout_events`) may not send a printable byte listed here (a dead key).
-fn ring_help() -> Vec<(String, &'static str)> {
+fn ring_table() -> timeline_core::face::HelpTable {
     use crate::drivers::xhci::{hid_key_ascii, HID_MOD_CTRL, HID_MOD_SHIFT};
     let mut sent = [false; 256];
     for k in 0..=u8::MAX {
@@ -3631,7 +3635,7 @@ fn ring_help() -> Vec<(String, &'static str)> {
         }
     }
     sent[0] = false;
-    timeline_core::face::ring_help_rows(&|b| sent[b as usize] && !PLAYER_SEEK.contains(&b))
+    timeline_core::face::HelpTable::ring(&|b| sent[b as usize] && !PLAYER_SEEK.contains(&b))
 }
 
 /// A string's width in THE kernel text seam (`text::draw_with`'s pen x, nothing drawn).
@@ -3664,14 +3668,14 @@ fn help_cols(rows: &[(String, &'static str)], l: timeline_core::view::Layout) ->
 }
 
 /// The help over the band's painted canvas `px` (layout `l`): untouched while hidden or with no line's room; shown, the
-/// band filled `view::BG` and [`ring_help`]'s rows in [`help_cols`] through [`ViewLabels`].
-fn help_over(px: Vec<u8>, l: timeline_core::view::Layout) -> Vec<u8> {
+/// band filled `view::BG` and the held table's rows ([`ring_table`]) in [`help_cols`] through [`ViewLabels`].
+fn help_over(px: Vec<u8>, l: timeline_core::view::Layout, help: &timeline_core::face::HelpTable) -> Vec<u8> {
     use timeline_core::view;
     if !HELP_SHOWN.load(Ordering::Acquire) || l.ruler_y >= l.h {
         return px;
     }
-    let rows = ring_help();
-    let (top, per, cols, cut) = help_cols(&rows, l);
+    let rows = help.rows();
+    let (top, per, cols, cut) = help_cols(rows, l);
     if per == 0 {
         return px;
     }
@@ -5427,15 +5431,20 @@ fn nleplan_fixture() {
     let rows = tl.tracks.len() as u32;
     let st = timeline_core::editor::EditorState::new(tl);
     let l = view::Layout::of_role(view::Role::Tracks, 640, view::RULER_H + rows * view::ROW_H, &st);
-    *EDIT.lock() = Some(Edit { path: path.clone(), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0 });
+    *EDIT.lock() = Some(Edit { path: path.clone(), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help: ring_table() });
     band_note(&path, 0, l);
     serial_println!("[nleplan] open path={} tb={}/{} band={}x{}", path, tb.num, tb.den, l.w, l.h);
 
-    // (1) the core's route first: `r` under the help only hides it
+    // (1) `?` opens the help from the table held in `Edit` (SR1312's HelpTable, built at the open); then the core's route
+    // first: `r` under the help only hides it
+    let q = edit_key(&path, b'?', 0);
+    let held = EDIT.lock().as_ref().map_or(0, |e| e.help.rows().len());
+    let opened = q.is_none() && HELP_SHOWN.load(Ordering::Acquire) && held > 0;
+    serial_println!("[nleplan] help key=? shown={} held_rows={}", HELP_SHOWN.load(Ordering::Acquire) as u8, held);
     HELP_SHOWN.store(true, Ordering::Release);
     let r = edit_key(&path, b'r', 0);
     let roll = EDIT.lock().as_ref().is_some_and(|e| e.face.roll_tool);
-    let route = r.is_none() && !HELP_SHOWN.load(Ordering::Acquire) && !roll;
+    let route = opened && r.is_none() && !HELP_SHOWN.load(Ordering::Acquire) && !roll;
     serial_println!("[nleplan] route help=shown key=r dismissed={} roll_tool={}", !HELP_SHOWN.load(Ordering::Acquire) as u8, roll as u8);
 
     // (2) a still press at tick 1 is a click; its seek ms reads back tick 1, and a key there acts at tick 1
