@@ -964,6 +964,20 @@ ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a captu
   exit (bounded by the 24 names); a session program writes any row-less file in its own FAT home, the kernel's prefs and
   the Trash `.INDEX` there included (same-user trust); x86 `irqstorage` (`sys_open_dynamic` / `open_dynamic_ondisk`,
   irqstorage `service_mkdir` / `service_rmdir`) writes the FAT with no posture — in no image line, open.
+- [ ] **HIGH — a Linux program ran with the kernel's authority (1b, x86, `linuxabi`, in `image-line.env`).** Every file
+  operation of the Linux-ABI layer ran as KERNEL_PRINCIPAL: reads with no ACL at all (`/system/USERS.DAT`, another
+  user's home), writes fenced only by the lexical `may_write` (the session user's `/home/<user>/`, or ALL of `/home/`
+  with no session), and every file it made was kernel-made and public. Now a Linux program is the person who runs it
+  (`linuxabi::sys::who()` = the session's `user:<name>#<uid>`, `anon` with no session) on every operation: open, stat
+  and list through `open_read` / `list_as` (no `-ENOENT` oracle: `hide_absent`), the exec image read as the person,
+  create / write / `O_TRUNC` (in place, keeping the rows) / mkdir / unlink / rmdir / rename / truncate / the `MAP_SHARED`
+  writeback through the `MountTable` verbs as the person; `may_write` is gone — the volume's ACL decides, exactly as for
+  a native app of that user. With no session the program is `anon`: no home authority at all (`/home` is `machine`,
+  every home its user's). The selfbuild fixtures' outputs (`TCC.LNX`, `SYSKAT2..5`, `LLD`, the rustc probe) go to
+  `home_prefix()` = the session home, else the public scratch `/var/tmp/linux/`; `HELLO.LNX`, `PIPE.LNX`, `LS.LNX`,
+  `SSE.LNX`, `SYSKAT.LNX`, `PROBE.LNX`, `RUST.LNX` read only public trees and need nothing. Changed, said: on a FAT root a
+  Linux program writes nothing (every FAT mount refuses ring-3 writes through the VFS). Compiled; no lane in this arc's
+  set runs the linuxabi fixtures (no lane image carries `linuxabi` with `tests-at-boot`).
 - [ ] **HIGH — an administrator's program could rename `/system` away (4b).** `/system` is `system`-owned (ROOTACL admits
   the administrator) and its parent `/` had no row, so the rename was admitted; the accounts then read as absent and the
   next boot showed the first-user form. Now `/` is `machine`, and a rename or removal asks the leaving directory: no

@@ -517,7 +517,7 @@ impl AddrSpace {
 
     /// Write MAP_SHARED dirty pages in `[lo, hi)` back to their files. `clear` = clear the dirty bits (msync).
     pub fn writeback(&self, lo: u64, hi: u64, clear: bool) -> u64 {
-        use crate::fs::vfs::KERNEL_PRINCIPAL;
+        let who = super::sys::who(); // PATHAUTH2 (SR10257): a MAP_SHARED writeback writes as the program's person
         let mut n = 0u64;
         let shared: Vec<Vma> = self.vm.vmas.iter().filter(|v| v.shared && v.file.is_some() && v.end > lo && v.start < hi).cloned().collect();
         if shared.is_empty() {
@@ -537,7 +537,7 @@ impl AddrSpace {
                     let bytes = unsafe { core::slice::from_raw_parts((e & ADDR) as *const u8, len) };
                     let mut done = 0usize;
                     while done < len {
-                        match mt.write(path, off + done as u64, &bytes[done..], KERNEL_PRINCIPAL) {
+                        match mt.write(path, off + done as u64, &bytes[done..], &who) {
                             Ok(w) if w > 0 => done += w,
                             _ => break,
                         }

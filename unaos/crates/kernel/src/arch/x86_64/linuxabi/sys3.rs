@@ -213,22 +213,21 @@ fn statx(p: &mut LinuxProc, a: [u64; 6]) -> i64 {
 
 /// Set `path` to `len` bytes through the mount table; `cur` is the caller's view of the contents (kept in step).
 fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
-    use crate::fs::vfs::{VfsError, KERNEL_PRINCIPAL};
+    use crate::fs::vfs::VfsError;
     if len > MAX_FILE {
         return -EFBIG;
     }
-    if !sys::may_write(path) {
-        return -EACCES;
-    }
+    let who = sys::who(); // PATHAUTH2 (SR10257): as the program's person; the volume's ACL decides
     let mt = crate::shell::vfs_mount_table();
-    match mt.truncate(path, len, KERNEL_PRINCIPAL) {
+    match mt.truncate(path, len, &who) {
         Ok(()) => {}
+        Err(VfsError::Denied) => return -EACCES, // PATHAUTH2 (SR10257): the volume refused the person
         Err(VfsError::Unsupported) => {
             // No in-place shrink/grow on this backend: rewrite. Shrink = empty the file, write the kept prefix back;
             // grow = write zeros from the old end.
             let old = cur.len() as u64;
             let (from, bytes): (u64, Vec<u8>) = if len < old {
-                if mt.truncate(path, 0, KERNEL_PRINCIPAL).is_err() {
+                if mt.truncate(path, 0, &who).is_err() {
                     return -EIO;
                 }
                 (0, cur[..len as usize].to_vec())
@@ -238,7 +237,7 @@ fn set_len(path: &str, len: u64, cur: &mut Vec<u8>) -> i64 {
             let mut done = 0usize;
             while done < bytes.len() {
                 let n = (bytes.len() - done).min(4096);
-                match mt.write(path, from + done as u64, &bytes[done..done + n], KERNEL_PRINCIPAL) {
+                match mt.write(path, from + done as u64, &bytes[done..done + n], &who) {
                     Ok(w) if w > 0 => done += w,
                     _ => return -EIO,
                 }

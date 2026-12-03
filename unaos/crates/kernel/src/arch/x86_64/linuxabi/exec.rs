@@ -54,7 +54,7 @@ pub fn image(path: &str) -> Result<Image, String> {
     use crate::fs::vfs::NodeKind;
     let full = crate::shell::vfs_path(path);
     let mt = crate::shell::vfs_mount_table();
-    let st = mt.stat(&full).map_err(|_| alloc::format!("{}: no such file (-ENOENT)", full))?;
+    let st = mt.open_read(&full, &super::sys::who()).map_err(|_| alloc::format!("{}: no such file or not readable (-ENOENT)", full))?; // PATHAUTH2 (SR10257): the image is read as the person who runs it
     if matches!(st.kind, NodeKind::Dir) {
         return Err(alloc::format!("{}: is a directory (-EISDIR)", full));
     }

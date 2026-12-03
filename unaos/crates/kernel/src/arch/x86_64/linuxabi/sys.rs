@@ -65,6 +65,9 @@ pub fn install(p: &mut LinuxProc, d: Arc<Desc>, min: usize, cloexec: bool) -> i6
 
 // ---- namespace helpers (DIRNS: the mount table) ----
 
+/// Where a Linux program's own files go by default (the fixtures' outputs): the session user's `/home/<user>/`, or with
+/// no session the public scratch `/var/tmp/linux/` (PATHAUTH2, SR10257: with no session a program has no home authority;
+/// the kernel lays the scratch folder, row-less, under the row-less `/var/tmp`).
 pub fn home_prefix() -> String {
     #[cfg(feature = "login")]
     {
@@ -75,16 +78,29 @@ pub fn home_prefix() -> String {
             }
         }
     }
-    String::from("/home/")
+    let mt = crate::shell::vfs_mount_table();
+    for d in ["/var", pathauth_core::PUBLIC_SCRATCH, "/var/tmp/linux"] {
+        if mt.stat(d).is_err() {
+            let _ = mt.create(d, crate::fs::vfs::NodeKind::Dir, crate::fs::vfs::KERNEL_PRINCIPAL);
+        }
+    }
+    String::from("/var/tmp/linux/")
 }
 
-/// The DIRNS write rule (the editor's): only under the session user's `/home/<user>/`, never through `..`.
-pub fn may_write(path: &str) -> bool {
-    if path.split('/').any(|c| c == "..") {
-        return false;
+/// PATHAUTH2 (SR10257): the principal a Linux program acts as — the person who runs it (the session's
+/// `user:<name>#<uid>`), `anon` with no session. Every file operation below goes through the volume's ACL as it, the
+/// same authorization a native app of that user gets (the lexical `may_write` fence, which wrote as the KERNEL under
+/// the session home, or under all of `/home/` with no session, is gone).
+pub fn who() -> String {
+    crate::fs::pathauth::session_principal().unwrap_or_else(|| String::from("anon"))
+}
+
+fn acl_errno(e: crate::fs::vfs::VfsError) -> i64 {
+    match e {
+        crate::fs::vfs::VfsError::NoSuchPath => -ENOENT,
+        crate::fs::vfs::VfsError::Backend("exists") => -EEXIST,
+        _ => -EACCES,
     }
-    let pre = home_prefix();
-    path.len() > pre.len() && path.as_bytes()[..pre.len()].eq_ignore_ascii_case(pre.as_bytes())
 }
 
 fn join(base: &str, rel: &str) -> String {
@@ -129,10 +145,10 @@ fn mount_ancestor(mt: &crate::fs::vfs::MountTable, path: &str) -> bool {
 pub fn stat_full(path: &str) -> Result<(bool, u64), i64> {
     use crate::fs::vfs::NodeKind;
     let mt = crate::shell::vfs_mount_table();
-    match mt.stat(path) {
+    match mt.open_read(path, &who()) { // PATHAUTH2 (SR10257): as the program's person; no ENOENT oracle on another home
         Ok(s) => Ok((matches!(s.kind, NodeKind::Dir), s.size)),
         Err(_) if path == "/" || mount_ancestor(&mt, path) => Ok((true, 0)),
-        Err(_) => Err(-ENOENT),
+        Err(e) => Err(crate::fs::pathauth::hide_absent(&mt, path, &who(), acl_errno(e))),
     }
 }
 
@@ -143,14 +159,14 @@ fn list_dir(path: &str) -> Result<Vec<(String, bool)>, i64> {
     let mut v: Vec<(String, bool)> = Vec::new();
     v.push((String::from("."), true));
     v.push((String::from(".."), true));
-    match mt.read_dir(path) {
+    match mt.list_as(path, &who()) { // PATHAUTH2 (SR10257): as the program's person
         Ok(es) => {
             for e in es {
                 v.push((e.name, matches!(e.kind, NodeKind::Dir)));
             }
         }
         Err(_) if path == "/" || mount_ancestor(&mt, path) => {}
-        Err(_) => return Err(-ENOENT),
+        Err(e) => return Err(acl_errno(e)),
     }
     let pre = if path.ends_with('/') { String::from(path) } else { alloc::format!("{}/", path) };
     for x in mt.prefixes() {
@@ -180,7 +196,8 @@ pub fn file_read(path: &str, off: u64, cnt: usize) -> Result<Vec<u8>, i64> {
 }
 
 fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) -> i64 {
-    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL};
+    use crate::fs::vfs::NodeKind;
+    let who = who();
     let full = match resolve(p, dirfd, path_va) {
         Ok(f) => f,
         Err(e) => return e,
@@ -207,14 +224,14 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             if flags & O_DIRECTORY != 0 {
                 return -ENOTDIR;
             }
-            if want_write && !may_write(&full) {
-                return -EACCES;
+            if want_write && crate::shell::vfs_mount_table().authorize_write(&full, &who).is_err() {
+                return -EACCES; // PATHAUTH2 (SR10257): the volume's ACL as the person
             }
             if flags & O_TRUNC != 0 && want_write {
-                let mt = crate::shell::vfs_mount_table();
-                let _ = mt.unlink(&full, KERNEL_PRINCIPAL);
-                if mt.create(&full, NodeKind::File, KERNEL_PRINCIPAL).is_err() {
-                    return -EACCES;
+                // PATHAUTH2 (SR10257): truncate IN PLACE as the person (an unlink + create as the kernel dropped the
+                // file's owner and grants rows and made a public kernel-owned file)
+                if let Err(e) = crate::shell::vfs_mount_table().truncate(&full, 0, &who) {
+                    return acl_errno(e);
                 }
             } // SELFBUILD3: no slurp — read/pread/mmap go to the VFS (and the block cache under it) per call
             install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl), 0, cloexec)
@@ -223,11 +240,8 @@ fn do_open(p: &mut LinuxProc, dirfd: i64, path_va: u64, flags: u64, _mode: u64) 
             if flags & O_CREAT == 0 {
                 return e;
             }
-            if !may_write(&full) {
-                return -EACCES;
-            }
-            if crate::shell::vfs_mount_table().create(&full, NodeKind::File, KERNEL_PRINCIPAL).is_err() {
-                return -EACCES;
+            if let Err(e) = crate::shell::vfs_mount_table().create(&full, NodeKind::File, &who) {
+                return acl_errno(e); // PATHAUTH2 (SR10257): created AS the person (it carries their row)
             }
             install(p, Desc::new(Kind::File { path: full, pos: 0, read: acc != 1, write: acc != 0 }, fl), 0, cloexec)
         }
@@ -355,7 +369,7 @@ pub fn do_write(p: &mut LinuxProc, fd: u64, buf: u64, cnt: u64, off: Option<u64>
 
 /// SELFBUILD2: the body of `write` on a description, from kernel bytes (`sendfile` shares it).
 pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>) -> i64 {
-    use crate::fs::vfs::KERNEL_PRINCIPAL;
+    let who = who(); // PATHAUTH2 (SR10257)
     let cnt = v.len();
     let nb = d.nonblock();
     let append = d.flags.load(Ordering::Relaxed) & O_APPEND != 0;
@@ -374,7 +388,7 @@ pub fn write_desc(d: &Desc, v: &[u8], off: Option<u64>) -> i64 {
             let mut done = 0usize;
             while done < v.len() {
                 let n = (v.len() - done).min(4096);
-                match mt.write(path, (at + done) as u64, &v[done..done + n], KERNEL_PRINCIPAL) {
+                match mt.write(path, (at + done) as u64, &v[done..done + n], &who) {
                     Ok(w) if w > 0 => done += w,
                     _ => break,
                 }
@@ -678,38 +692,39 @@ fn do_access(p: &LinuxProc, dirfd: i64, path_va: u64, mode: u64) -> i64 {
     if let Err(e) = stat_full(&full) {
         return e;
     }
-    if mode & 2 != 0 && !may_write(&full) {
-        return -EACCES;
+    if mode & 2 != 0 && !crate::fs::pathauth::may_write_at(&crate::shell::vfs_mount_table(), &full, &who()) {
+        return -EACCES; // PATHAUTH2 (SR10257)
     }
     0
 }
 
 fn do_mkdir(p: &LinuxProc, dirfd: i64, path_va: u64) -> i64 {
-    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL};
+    use crate::fs::vfs::NodeKind;
     let full = match resolve(p, dirfd, path_va) {
         Ok(f) => f,
         Err(e) => return e,
     };
-    if !may_write(&full) {
-        return -EACCES;
+    let mt = crate::shell::vfs_mount_table();
+    if !crate::fs::pathauth::may_write_at(&mt, &full, &who()) {
+        return -EACCES; // PATHAUTH2 (SR10257): authorized first, as the person
     }
     if stat_full(&full).is_ok() {
         return -EEXIST;
     }
-    match crate::shell::vfs_mount_table().create(&full, NodeKind::Dir, KERNEL_PRINCIPAL) {
+    match mt.create(&full, NodeKind::Dir, &who()) {
         Ok(_) => 0,
-        Err(_) => -ENOENT,
+        Err(e) => acl_errno(e),
     }
 }
 
 fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
-    use crate::fs::vfs::KERNEL_PRINCIPAL;
     let full = match resolve(p, dirfd, path_va) {
         Ok(f) => f,
         Err(e) => return e,
     };
-    if !may_write(&full) {
-        return -EACCES;
+    let who = who();
+    if !crate::fs::pathauth::may_write_at(&crate::shell::vfs_mount_table(), &full, &who) {
+        return -EACCES; // PATHAUTH2 (SR10257)
     }
     let (dir, _) = match stat_full(&full) {
         Ok(v) => v,
@@ -719,27 +734,29 @@ fn do_unlink(p: &LinuxProc, dirfd: i64, path_va: u64, rmdir: bool) -> i64 {
     if dir != rmdir {
         return if dir { -EISDIR } else { -ENOTDIR };
     }
-    let r = if rmdir { mt.remove_dir(&full, KERNEL_PRINCIPAL) } else { mt.unlink(&full, KERNEL_PRINCIPAL) };
+    let r = if rmdir { mt.remove_dir(&full, &who) } else { mt.unlink(&full, &who) };
     match r {
         Ok(()) => 0,
+        Err(crate::fs::vfs::VfsError::Denied) => -EACCES,
         Err(_) if rmdir => -ENOTEMPTY,
         Err(_) => -EACCES,
     }
 }
 
 fn do_rename(p: &LinuxProc, from_va: u64, to_va: u64) -> i64 {
-    use crate::fs::vfs::KERNEL_PRINCIPAL;
+    let who = who();
     let (f, t) = match (resolve(p, AT_FDCWD, from_va), resolve(p, AT_FDCWD, to_va)) {
         (Ok(f), Ok(t)) => (f, t),
         (Err(e), _) | (_, Err(e)) => return e,
     };
-    if !may_write(&f) || !may_write(&t) {
-        return -EACCES;
+    let mt = crate::shell::vfs_mount_table();
+    if !crate::fs::pathauth::may_write_at(&mt, &f, &who) || !crate::fs::pathauth::may_write_at(&mt, &t, &who) {
+        return -EACCES; // PATHAUTH2 (SR10257)
     }
     if let Err(e) = stat_full(&f) {
         return e;
     }
-    match crate::shell::vfs_mount_table().rename(&f, &t, KERNEL_PRINCIPAL) {
+    match mt.rename(&f, &t, &who) {
         Ok(()) => 0,
         Err(_) => -EACCES,
     }
