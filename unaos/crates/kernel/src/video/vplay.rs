@@ -2636,7 +2636,9 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
     let input = Input::Press { x: x as f64, y: (y - y0) as f64, mods: press_mods() };
     press_word_take(); // STRIAUNITEDK review round (SR10259): a word an earlier press posted and no release ran goes
     let next = face_walk(e, &timeline_core::face::Event { input: Some(input), from: timeline_core::face::Surfaces::default() }); // STRIAUNITEDK part 2 (SR10259): the core's ONE input order first (the history note's clear, SR1318; the help takes a press while it shows, SR1316)
-    band_note_clear(); // STRIAKINSERTALL (SR9090): a band press ends the band's note (it marks BAND_DIRTY: the band repaints); STRIAUNITEDK part 2: after the walk, which reads a history note first
+    if band_note_clear() { // STRIAKINSERTALL (SR9090): a band press ends the band's note; STRIAUNITEDK part 2: after the walk, which reads a history note first
+        BAND_DIRTY.store(true, Ordering::Release); // STRIAUNITEDK review round (SR10259): `band_note_clear` marks nothing; a press the help takes returns before `edit_router`, so the cleared note's repaint is marked here
+    }
     match next {
         Next::Done(_) => return true,
         Next::Band => {}
@@ -2889,7 +2891,7 @@ fn edit_effect(e: Option<timeline_core::face::Effect>) {
     match e {
         None => {}
         Some(Effect::Sound) => {} // the transport's sound: the seek door's restarted job reopens the EDL's sound at 1x and refuses it by name at Nx (`shuttle_sound`)
-        Some(Effect::Scrub(_)) => {} // NOT performed: the EDL's sound is the job's stream (`snd`); a one-frame burst has no performer (owed NLE-SCRUB-KERNEL-SOUND, docs/dev/QUEUE.md)
+        Some(Effect::Scrub(_)) => {} // NOT performed, neither a scrub step's burst nor a click's (`Scrub(i64::MIN)`): the EDL's sound is the job's stream (`snd`, opened at a seek point), which has no bounded mode; owed NLE-SCRUB-KERNEL-SOUND and NLE-KERNEL-CLICK-SOUND (docs/dev/QUEUE.md)
         Some(Effect::SourceScrub(_)) => {} // never on this face: it has no source monitor
     }
 }
@@ -4882,8 +4884,9 @@ fn band_note_set(line: String) {
 }
 
 /// Clear the band's note.
-fn band_note_clear() {
-    *BAND_NOTE.lock() = None;
+/// The band's note goes; `true`: there was one (the caller marks the repaint it needs; this marks nothing).
+fn band_note_clear() -> bool {
+    BAND_NOTE.lock().take().is_some()
 }
 
 /// After a successful `verb` on the Player's editor state: a laying word's laid line becomes the band's note.
