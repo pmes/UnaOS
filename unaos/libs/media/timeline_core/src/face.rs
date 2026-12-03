@@ -27,6 +27,11 @@
 //!   [`State`]; every region test is an existing [`crate::view`] call (the drag model). The host answers what the core
 //!   does not hold yet in [`At`]; what the outside must perform comes back as data ([`Pressed`], [`Clicked`],
 //!   [`Effect::Scrub`]). The drag's move / release / the wheel are 4b-ii's, the preview-surface and bin pointer roads 4b-iii's.
+//! * 4b-ii (STRIAFACEDRAG, LEDGER SR1308): the pointer DRAG road, the child module [`drag`]. [`Input::Move`] /
+//!   [`Input::Release`] / [`Input::Scroll`] enter [`drag_move`] / [`release`] / [`scroll`] (and [`zoom_at`]) in the host
+//!   face's order; [`State`] gains the wheel's travel, the anchored view, the first shown row, the row step, the drag note
+//!   flag and the hover dwell count. The outcomes are data ([`Moved`], [`Released`]); the text, the sound and the meters
+//!   stay the face's (4c, the engine, 4e).
 
 use alloc::vec::Vec;
 use alloc::{format, string::{String, ToString}};
@@ -84,6 +89,12 @@ pub enum Input<'a> {
     Press { x: f64, y: f64, mods: Mods },
     /// A click at `(x, y)`: a surface that sends no button events, or a press released where it went down ([`click`]).
     Click { x: f64, y: f64 },
+    /// The pointer moved to `(x, y)` ([`drag_move`]).
+    Move { x: f64, y: f64 },
+    /// The pointer button came up at `(x, y)` ([`release`]).
+    Release { x: f64, y: f64 },
+    /// The wheel moved `dy` (the surface's units; [`WHEEL_STEP`] a notch, up negative; [`scroll`]).
+    Scroll { dy: f64 },
 }
 
 /// What a face asks the outside to do (the EFFECT seam): plain data, never performed inside the core.
@@ -142,7 +153,7 @@ pub fn word<S: AsRef<str>>(input: &Input, overlay: &Keymap, table: &[(S, &'stati
             }
         }
         Input::Key(KeyIn::Ring(b)) => keys::ring_row(b).map(|r| r.verb),
-        Input::Press { .. } | Input::Click { .. } => None,
+        Input::Press { .. } | Input::Click { .. } | Input::Move { .. } | Input::Release { .. } | Input::Scroll { .. } => None,
     }
 }
 
@@ -328,9 +339,10 @@ pub struct GradeSlider {
     pub drag: Option<view::GradeDrag>,
 }
 
-/// The face's pointer state (FACECORE 4b-i): what the press and click order read and write. The editor state
-/// ([`EditorState`]) is passed beside it, never copied into it. The defaults are the face's opening state.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// The face's pointer state (FACECORE 4b-i, 4b-ii): what the press, click, move, release and wheel roads read and write.
+/// The editor state ([`EditorState`]) is passed beside it, never copied into it. The defaults are the face's opening state
+/// (`Default`, by hand: the row step's opening is not 0).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct State {
     /// The live drag ([`view::Drag`]).
     pub drag: Option<Drag>,
@@ -352,7 +364,47 @@ pub struct State {
     pub grade_slider: GradeSlider,
     /// STRIABINDRAGCANCELMARKS (SR10039): the live source drag began as a bin carry.
     pub bin_carried: bool,
+    /// The wheel travel not yet spent on a step ([`WHEEL_STEP`] a step; STRIAFACEDRAG 4b-ii, as the fields below).
+    pub wheel: f64,
+    /// A wheel zoom's anchored view: `(t0, the playhead it was anchored at)` (`view::Layout::anchor`).
+    pub view: Option<(i64, i64)>,
+    /// STRIATRACKHEIGHTSCROLL (SR9356): the first track row the face asks to show (view state; the layout clamps it:
+    /// `Layout::with_row0`).
+    pub row0: usize,
+    /// STRIATRACKHEIGHT (SR9290): the face's step on `view::ROW_LADDER` (view state: not the document, no undo step).
+    pub row_step: usize,
+    /// STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it.
+    pub drag_noted: bool,
+    /// STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood ([`HOVER_DWELL`]).
+    pub hover_ticks: Option<((usize, usize), u16)>,
 }
+
+impl Default for State {
+    /// The face's opening state: nothing live, every switch off, row 0 at the row ladder's default step.
+    fn default() -> State {
+        State {
+            drag: None,
+            pointer: None,
+            buttons: false,
+            headers: false,
+            snap_off: false,
+            roll_tool: false,
+            ripple_all: false,
+            track_grab: None,
+            grade_slider: GradeSlider::default(),
+            bin_carried: false,
+            wheel: 0.0,
+            view: None,
+            row0: 0,
+            row_step: view::ROW_DEFAULT,
+            drag_noted: false,
+            hover_ticks: None,
+        }
+    }
+}
+
+pub mod drag;
+pub use drag::{drag_move, hover_moved, hovered_clip, release, scroll, track_drop, zoom_at, Moved, ReleaseArm, Released, HOVER_DWELL, WHEEL_STEP};
 
 /// What the host answers for one pointer input, the facts the core does not hold yet: the face's geometry (the host's
 /// layout: its role, view, header column and rows), the audio peaks a snapping press reads its magnets from, whether the
@@ -426,6 +478,12 @@ impl Clicked {
 
 /// A press: the face's regions tried in the host face's order (the order is the `PRESS_ORDER` table of this module's
 /// tests, its one written form), each region's own view call deciding whether it takes the press. `None`: not a press.
+///
+/// THE ONE BEHAVIOUR this fn owns (seat, SR1308; the kernel Player's EDL press differed and follows this): a snapping
+/// press fills the audio onsets (`view::magnets_of`), so the drag also snaps to them (pinned by the host test
+/// `striasnapmagnetaudio_face_press_fills_and_drag_snaps`); a press on an audio crossfade bracket's edge drags the
+/// crossfade (`Drag::begin_xfade_edge`; `striaxfadethree_face_drags_the_xfade_bracket`, stria tests/nle.rs); a ruler press
+/// moves the playhead at the press, to the snapped tick (`striarulerpresssnap_press_seeks_snapped`).
 pub fn press(input: &Input, st: &mut State, ed: &mut EditorState, at: &At) -> Option<Pressed> {
     let Input::Press { x, y, mods } = *input else { return None };
     let l = at.layout;
@@ -741,7 +799,7 @@ mod facecore_tests {
 #[cfg(test)]
 mod facepress_tests {
     use super::*;
-    use crate::view::{Role, ROW_DEFAULT, ROW_LADDER};
+    use crate::view::{Role, ROW_LADDER};
     use crate::{Clip, SourceId, Timeline, TransitionKind};
     use alloc::vec;
 
@@ -752,7 +810,7 @@ mod facepress_tests {
     /// THE press order (precedence, first wins), derived from the host face's `Face::press`.
     const PRESS_ORDER: [Region; 12] = [Region::SnapBadge, Region::GradeSlider, Region::TrackGain, Region::Meter, Region::Source, Region::Edge, Region::Pick, Region::Envelope, Region::Opacity, Region::Header, Region::Grab, Region::Begin];
 
-    struct NoPeaks;
+    pub(super) struct NoPeaks;
     impl view::PeakSource for NoPeaks {
         fn peaks(&self, _src: SourceId) -> Option<&view::Peaks> {
             None
@@ -763,7 +821,7 @@ mod facepress_tests {
     }
 
     /// NLE1's fixture (stria nle_face.rs `synth_fixture`'s timeline): 25 fps, V1 + A1, A[13,23)@0, B[0,10)@10, A[23,33)@25.
-    fn fixture() -> Timeline {
+    pub(super) fn fixture() -> Timeline {
         let mut tl = Timeline::new(25);
         let a = tl.add_source("A", 50);
         let b = tl.add_source("B", 50);
@@ -775,20 +833,20 @@ mod facepress_tests {
         tl
     }
 
-    /// The host face's geometry at 320x160 (`Face::layout`: one Surface, no wheel view, the default rows, row0 0).
-    fn layout(ed: &EditorState, st: &State) -> Layout {
-        Layout::of_role(Role::Whole, 320, 160, ed).anchor(None, ed.playhead).with_headers(st.headers, ed).with_rows(Role::Whole, ROW_LADDER[ROW_DEFAULT]).with_row0(0)
+    /// The host face's geometry at 320x160 (`Face::layout`: one Surface; the state's anchored view, row step and first row).
+    pub(super) fn layout(ed: &EditorState, st: &State) -> Layout {
+        Layout::of_role(Role::Whole, 320, 160, ed).anchor(st.view, ed.playhead).with_headers(st.headers, ed).with_rows(Role::Whole, ROW_LADDER[st.row_step.min(ROW_LADDER.len() - 1)]).with_row0(st.row0)
     }
 
     /// One scene: the editor state, the face state and a latched meter rect (`x0, y0, x1, y1`), if any.
-    struct Scene {
-        ed: EditorState,
-        st: State,
-        meter: Option<(f64, f64, f64, f64)>,
-        split: bool,
+    pub(super) struct Scene {
+        pub(super) ed: EditorState,
+        pub(super) st: State,
+        pub(super) meter: Option<(f64, f64, f64, f64)>,
+        pub(super) split: bool,
     }
 
-    fn scenes() -> Vec<Scene> {
+    pub(super) fn scenes() -> Vec<Scene> {
         let mut out = vec![];
         let plain = |f: &dyn Fn(&mut EditorState, &mut State)| {
             let mut ed = EditorState::new(fixture());
@@ -831,10 +889,15 @@ mod facepress_tests {
         });
         src.split = false;
         out.push(src);
+        out.push(plain(&|ed, _| { // STRIAFACEDRAG (SR1308): a 4-tick audio crossfade on A1's cut at 10 (striaxfadethree's), unselected
+            ed.select(1, 1).unwrap();
+            assert!(matches!(ed.verb("xfade 4"), Some(Ok(()))));
+            ed.deselect();
+        }));
         out
     }
 
-    fn at_of<'a>(sc: &Scene, p: &'a NoPeaks, l: Layout, x: f64, y: f64) -> At<'a> {
+    pub(super) fn at_of<'a>(sc: &Scene, p: &'a NoPeaks, l: Layout, x: f64, y: f64) -> At<'a> {
         let meter = sc.meter.filter(|r| x >= r.0 && x < r.2 && y >= r.1 && y < r.3).map(|_| None);
         At { layout: l, peaks: p, split: sc.split, meter }
     }
@@ -926,7 +989,7 @@ mod facepress_tests {
         unreachable!("Begin always answers")
     }
 
-    fn sweep(mut f: impl FnMut(&Scene, f64, f64)) {
+    pub(super) fn sweep(mut f: impl FnMut(&Scene, f64, f64)) {
         for sc in scenes() {
             for yi in 0..80 {
                 for xi in 0..320 {
@@ -954,9 +1017,11 @@ mod facepress_tests {
         let p = NoPeaks;
         let mut won: Vec<Region> = vec![];
         let mut beat: Vec<Region> = vec![];
+        let mut xfade = false;
         sweep(|sc, x, y| {
             let m = Mods::Known(0);
             let (got, gst, ged) = press_on(sc, x, y, m);
+            xfade |= got == Some(Pressed::Taken(true)) && matches!(gst.drag.map(|d| d.kind), Some(DragKind::XfadeIn | DragKind::XfadeOut)); // STRIAFACEDRAG (SR1308): the crossfade scene reaches the edge arm
             let (mut st, mut ed) = (sc.st, sc.ed.clone());
             let at = at_of(sc, &p, layout(&ed, &st), x, y);
             let (r, want) = reference(&mut st, &mut ed, &at, x, y, m);
@@ -980,6 +1045,7 @@ mod facepress_tests {
         for r in PRESS_ORDER {
             assert_eq!(won.contains(&r), r != Region::Grab, "{r:?} answering: {won:?}");
         }
+        assert!(xfade, "a swept press begins a crossfade edge drag");
         for r in PRESS_ORDER.into_iter().filter(|r| !matches!(r, Region::Source | Region::Header | Region::Grab | Region::Begin)) {
             assert!(beat.contains(&r), "{r:?} overlaps no later region: {beat:?}");
         }

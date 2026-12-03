@@ -164,11 +164,8 @@ pub struct Face {
     pub note: Option<String>, // STRIATRACKSMORE (SR955): a success line, read by `message_text` after `last_error`; STRIANOTEONE (SR9243): THE one success line, written by `set_note`, cleared by `laid_clear` (file tail)
     /// The shuttle rate in frames per clock tick (J/K/L; 1 for play).
     pub rate: i64,
-    core: timeline_core::face::State, // STRIAFACEPRESS (LEDGER SR1306): the pointer state the press / click order reads and writes (drag, pointer, buttons, headers, snap_off, roll_tool, ripple_all, track_grab, grade_slider, bin_carried), timeline_core::face's
+    core: timeline_core::face::State, // STRIAFACEPRESS (LEDGER SR1306): the pointer state the press / click / move / release / wheel roads read and write (drag, pointer, buttons, headers, snap_off, roll_tool, ripple_all, track_grab, grade_slider, bin_carried; STRIAFACEDRAG SR1308: wheel, view, row0, row_step, drag_noted, hover_ticks), timeline_core::face's
     drag_shown: DragShown, // STRIAPERFDRAGSHOWN (SR936): the drag preview, replayed only when the drag or its state changes
-    wheel: f64,
-    /// A wheel zoom's anchored view: `(t0, the playhead it was anchored at)`.
-    view: Option<(i64, i64)>,
     /// NLE3d (SR302): the selected transition's thumbnail, keyed `(track, idx, dur, at)` (rendered once per change).
     trans_still: Option<((usize, usize, i64, i64), Option<Still>)>,
     /// NLE4C (SR301): the per-track and master meters, fed by each played tick's render.
@@ -190,7 +187,7 @@ pub struct Face {
     help_query: Option<String>, // STRIAHELPSEARCH (SR874): `help <word>`'s query, the rows the help shows are THE help_rows filtered by it (file tail)
     proxy: Option<ProxyJob>, reel_paths: Vec<(String, std::path::PathBuf)>, proxy_queue: Vec<(timeline_core::SourceId, String)>, proxy_hold: Option<u64>, // STRIAPROXYOFF (SR915): the `proxy all` queue and the job's hold seam (file tail); STRIAPROXYMEDIA (SR882): the running proxy job and each reel's source file (file tail)
     bin_view: view::BinView, binsort_sink: Option<Box<dyn FnMut(&str) + Send>>, // STRIABINSORT (SR9214): the bin's sort and filter, not the document (file tail)
-    hover_ticks: Option<((usize, usize), u16)>, loudness: Option<LoudnessJob>, seq_hole_cache: SeqHoleCache, seq_count_cache: SeqHoleCache, // STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood (file tail); STRIAUNDOMORE (SR973): the message row's note, read after last_error (file tail); STRIATITLESTYLEFACE (SR9077): the message row's note, cleared by the next input (file tail); STRIASEQSKIPFACE (SR9178): the strip's hole ticks as last computed (file tail); STRIASEQHOLESCOUNTALL (SR9842): the whole-range hole ticks the reel line counts (file tail)
+    loudness: Option<LoudnessJob>, seq_hole_cache: SeqHoleCache, seq_count_cache: SeqHoleCache, // STRIAUNDOMORE (SR973): the message row's note, read after last_error (file tail); STRIATITLESTYLEFACE (SR9077): the message row's note, cleared by the next input (file tail); STRIASEQSKIPFACE (SR9178): the strip's hole ticks as last computed (file tail); STRIASEQHOLESCOUNTALL (SR9842): the whole-range hole ticks the reel line counts (file tail)
     frame_saved: Option<std::path::PathBuf>, // STRIAEXPORTFRAME (SR830): the file the last `frame` wrote (file tail)
     pub scan: NormalizeScan, // STRIANORMALIZELUFS (SR9054): a success line on the message row, read after last_error, cleared by the next acting input (file tail); STRIANORMALIZETHREE (SR9035): the normalize scan (synchronous, or off the face's thread under `serve`; file tail)
     sources_gen: u64, reloaded: Vec<(timeline_core::SourceId, u64)>, watch_at: Option<std::time::Instant>, watch_seen: WatchSeen, // STRIAPROXYWORKERSCAN (SR9132): the idle watch's last scan (file tail); STRIAPROXYWATCH (SR9079): the one sources generation and each source's last reload generation (file tail)
@@ -222,10 +219,7 @@ pub struct Face {
     src_snap: SrcSnap, // STRIASOURCESCRUBSNAP (SR9184): the source scrub's snap: off under Alt at the press, the guide while a snap holds (file tail)
     find_text: Option<String>, // STRIAFINDNEXT (SR9225): the last matched `find-clip` text, stepped by `find-next` / `find-prev`, cleared by Escape (file tail)
     around: Option<Around>, // STRIAPLAYAROUND (SR9278): a bounded play-around: where it stops, where the playhead goes back to (file tail)
-    row0: usize, // STRIATRACKHEIGHTSCROLL (SR9356): the first track row the face asks to show (view state; the layout clamps it: `Layout::with_row0`)
-    row_step: usize, // STRIATRACKHEIGHT (SR9290): the face's step on timeline_core view's `ROW_LADDER` (view state: not the document, no undo step)
     through_marks: bool, // STRIATHROUGHMARK (SR9299): the painter marks every through edit (`through-marks`, off by default: file tail)
-    drag_noted: bool, // STRIADRAGNOTE (SR9466): a drag note was just written; the click that trails its release spares it (file tail)
     recent: Vec<String>, // STRIARECENTOPEN (SR9816): the recent documents as Principia's `stria.recent` lists them, newest first (`Face::with_recent`; refolded by an open; file tail)
     seq_owed: Vec<timeline_core::SourceId>, // STRIASEQUNDOEXPORT (SR9936): the reels whose undo / redo follow a held clone refused, run by `seq_follow_owed` (file tail)
     presets: &'static [crate::nle_export::ExportPreset], // STRIAEXPORTPRESETUSER (SR9891): the face's preset table, the built-ins then the operator's rows (`with_export_presets`, file tail)
@@ -235,7 +229,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, wheel: 0.0, view: None, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, hover_ticks: None, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), row_step: view::ROW_DEFAULT, through_marks: false, row0: 0, drag_noted: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
+        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, crop_drag: None, watched: Vec::new(), scan: NormalizeScan::default(), xform_drag: None, sources_gen: 0, reloaded: Vec::new(), entry: None, xform_at: None, src_scrub: None, entry_ed: EntryEd::default(), watch_at: None, xform_cursor: "default", stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, src_snap: SrcSnap::default(), bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
             .through_marks_opened() // STRIACLIPTHROUGHMARKSAVE (SR9913): the document's saved through-marks flag (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
@@ -304,7 +298,12 @@ impl Face {
     fn click(&mut self, x: f64, y: f64) -> bool {
         let at = timeline_core::face::At { layout: self.layout(), peaks: &self.peaks, split: self.split.is_some(), meter: self.meter_clip_at(x, y) };
         let input = timeline_core::face::Input::Click { x, y };
-        match timeline_core::face::click(&input, &mut self.core, &mut self.state, &at) { // STRIAFACEPRESS (LEDGER SR1306): the click order is timeline_core::face's
+        let c = timeline_core::face::click(&input, &mut self.core, &mut self.state, &at); // STRIAFACEPRESS (LEDGER SR1306): the click order is timeline_core::face's
+        self.clicked(c)
+    }
+    /// STRIAFACEDRAG (LEDGER SR1308): THE performer of a click's outcome (a click, and a release that was one).
+    fn clicked(&mut self, c: Option<timeline_core::face::Clicked>) -> bool {
+        match c {
             Some(timeline_core::face::Clicked::Meter(k)) => self.meter_hold.unclip(k), // a click on a latched meter clears its latch
             Some(timeline_core::face::Clicked::Target(w, r)) => {
                 match r {
@@ -399,7 +398,7 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
 /// An action that is a [`VERBS`] word goes through [`Face::verb`].
 pub use timeline_core::face::KEYS; // STRIAFACECORE (LEDGER SR1304): declared in timeline_core::face (`&keys::HOST_KEYS`)
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
-pub const WHEEL_STEP: f64 = 3.0;
+pub use timeline_core::face::WHEEL_STEP; // STRIAFACEDRAG (LEDGER SR1308): declared in timeline_core::face (the drag road)
 /// The fastest shuttle (frames per clock tick).
 pub const SHUTTLE_MAX: i64 = 8;
 
@@ -416,7 +415,7 @@ impl Face {
     /// was anchored or inside that view (else the page holding the playhead).
     pub fn layout(&self) -> Layout {
         let (w, h) = self.canvas;
-        Layout::of_role(self.pointer_role(), w, h, &self.state).anchor(self.view, self.state.playhead).with_headers(self.core.headers, &self.state).with_rows(self.pointer_role(), self.row_h()).with_row0(self.row0) // STRIAZOOMFITMORE (SR965): THE anchor rule, timeline_core's (the Player's view band reads it too); STRIATRACKSTHREE (SR9038): the header column when on (timeline_core view.rs tail); STRIATRACKHEIGHT (SR9290): the face's row height step (file tail); STRIATRACKHEIGHTSCROLL (SR9356): the face's first shown row (file tail)
+        Layout::of_role(self.pointer_role(), w, h, &self.state).anchor(self.core.view, self.state.playhead).with_headers(self.core.headers, &self.state).with_rows(self.pointer_role(), self.row_h()).with_row0(self.core.row0) // STRIAZOOMFITMORE (SR965): THE anchor rule, timeline_core's (the Player's view band reads it too); STRIATRACKSTHREE (SR9038): the header column when on (timeline_core view.rs tail); STRIATRACKHEIGHT (SR9290): the face's row height step (file tail); STRIATRACKHEIGHTSCROLL (SR9356): the face's first shown row (file tail)
     }
     /// The last pointer position the surface reported (cleared by another Surface's pointer message: `Face::pointer_leave`).
     pub fn pointer(&self) -> Option<(f64, f64)> {
@@ -447,67 +446,62 @@ impl Face {
             None => false,
         }
     }
-    /// The button came up: a drag that moved commits once; otherwise it is the click it always was.
+    /// The button came up: a drag that moved commits once; otherwise it is the click it always was. STRIAFACEDRAG (LEDGER
+    /// SR1308): the release order is timeline_core::face's (`face::release`); this performs the arm it answers.
     fn release(&mut self, x: f64, y: f64) -> bool {
-        self.core.pointer = Some((x, y));
-        if let Some(r) = self.release_track_header(x, y) { return r; } // STRIATRACKORDERDRAG (SR9988): a header released on another same-kind header moves that track there (file tail)
-        if let Some(r) = self.release_grade_slider(x, y) { return r; } // STRIAGRADESLIDER (SR9986): a live grade slider drag commits once (file tail)
-        let Some(mut d) = self.core.drag.take() else { return if view::snap_badge_hit(&self.layout(), x, y) { true } else { self.click(x, y) } }; // STRIAKSNAPSHOW (SR9104): the badge press's release is no ruler click (a plain ruler press is a Scrub drag)
-        d.update(&self.state, x, y); self.note = None; // STRIADRAGLIVE (SR9491): the live line goes; a commit's note replaces it (file tail)
-        if !d.moved() { if let Some(r) = self.release_gain_env_del(&d) { return r; } if let Some(r) = self.release_opacity_key_del(&d) { return r; } // STRIAGAINENVDEL (SR9110): a Shift-click on an envelope point removes it (file tail); STRIAOPACITYDRAGDEL (SR9138): a Shift-click on an opacity point removes it (file tail)
-            return if d.additive { d.release_still(&mut self.state); true } else { self.click(x, y) }; // STRIAMULTISELECTMORE (SR950): a shift-click on a set member takes it out (timeline_core view.rs `Drag::release_still`)
+        use timeline_core::face::ReleaseArm;
+        let at = timeline_core::face::At { layout: self.layout(), peaks: &self.peaks, split: self.split.is_some(), meter: self.meter_clip_at(x, y) };
+        let Some(r) = timeline_core::face::release(&timeline_core::face::Input::Release { x, y }, &mut self.core, &mut self.state, &at) else { return false };
+        if r.quiet {
+            self.note = None; // STRIADRAGLIVE (SR9491) / STRIATRACKORDERDRAGPAINT (SR10021): the live line goes; the arm's note replaces it (file tail)
         }
-        if d.kind == DragKind::Scrub {
-            self.state.seek(d.origin_tick + d.delta);
-            return true;
+        match r.arm {
+            ReleaseArm::Track { from, to, names, mark, result } => self.track_moved_note(from, to, &names, mark, result), // STRIATRACKORDERDRAG (SR9988): a header released on another same-kind header moves that track there (file tail)
+            ReleaseArm::Graded { grade, result } => self.grade_slider_note(grade, result), // STRIAGRADESLIDER (SR9986): a live grade slider drag commits once (file tail)
+            ReleaseArm::Badge | ReleaseArm::Toggled | ReleaseArm::Scrubbed => true, // STRIAKSNAPSHOW (SR9104): the badge press's release is no ruler click; STRIAMULTISELECTMORE (SR950): a shift-click on a set member took it out
+            ReleaseArm::Click(c) => self.clicked(c),
+            ReleaseArm::EnvDel { clip, s, points, result } => self.gain_env_del_note(clip, s, points, result), // STRIAGAINENVDEL (SR9110): a Shift-click on an envelope point removed it (file tail)
+            ReleaseArm::OpacityDel { clip, s, result } => self.opacity_key_del_note(clip, s, result), // STRIAOPACITYDRAGDEL (SR9138): a Shift-click on an opacity point removed it (file tail)
+            ReleaseArm::Commit(d) => { // the ONE `Drag::finish` (`finish_drag`), its notes read on both sides of it (4c)
+                let t0 = drag_transition_len(&self.state, &d); // SR10228: a transition edge's length before the commit, for the drag note's `by`
+                let land = self.gain_env_land(&d); let oland = d.finish_note(&self.state, &|t: i64| self.note_tick(t)); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| { if let Some(n) = oland { self.note = Some(n); } }).inspect(|_| self.drag_move_note(&d, t0)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAMOVENOTEDRAG (SR9443) / STRIADRAGNOTE (SR9466): the drag's own note after SR9170's (DRAG-NOTES-TWO); STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail); STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; STRIADRAGNOTETC SR9190: the one formatter; STRIADRAGNOTESTCHOST SR9969: the face's tc unit; file tail)
+                    self.last_error = Some(timeline_core::editor::drag_refusal_note(&e)); // STRIAKBANDDRAGREFUSAL (SR9171): timeline_core's drag_refusal_note, the text the kernel Player's band shows too
+                }
+                true
+            }
         }
-        let t0 = drag_transition_len(&self.state, &d); // SR10228: a transition edge's length before the commit, for the drag note's `by`
-        let land = self.gain_env_land(&d); let oland = d.finish_note(&self.state, &|t: i64| self.note_tick(t)); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| { if let Some(n) = oland { self.note = Some(n); } }).inspect(|_| self.drag_move_note(&d, t0)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAMOVENOTEDRAG (SR9443) / STRIADRAGNOTE (SR9466): the drag's own note after SR9170's (DRAG-NOTES-TWO); STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail); STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; STRIADRAGNOTETC SR9190: the one formatter; STRIADRAGNOTESTCHOST SR9969: the face's tc unit; file tail)
-            self.last_error = Some(timeline_core::editor::drag_refusal_note(&e)); // STRIAKBANDDRAGREFUSAL (SR9171): timeline_core's drag_refusal_note, the text the kernel Player's band shows too
-        }
-        true
     }
-    /// The pointer moved: a live drag follows it.
+    /// The pointer moved: a live drag follows it. STRIAFACEDRAG (LEDGER SR1308): the move order is timeline_core::face's
+    /// (`face::drag_move`); this performs its answer.
     fn hover(&mut self, x: f64, y: f64) -> bool {
-        if let Some(r) = self.hover_track_header(x, y) { return r; } // STRIATRACKORDERDRAGPAINT (SR10021): a held header's move words the drop (file tail)
-        if let Some(r) = self.hover_grade_slider(x) { return r; } // STRIAGRADESLIDER (SR9986): a live grade slider drag follows the pointer's x (file tail)
-        let hc = self.hover_key(); if let Some(r) = self.hover_message(x, y) { return r || self.hover_key() != hc; } // STRIAXFORMHOVER (SR9107): a bare move repaints when the hovered placement handle changed (file tail); STRIACROPDRAGHANDLES (SR9984): or the hovered crop grab (file tail); STRIAINFOREELHOVER (SR762): no drag: the pointer moves and the message follows the clip under it (file tail)
-        let Some(d) = self.core.drag.as_mut() else { return false };
-        let before = (d.delta, d.to_track, d.at, d.guide);
-        d.update(&self.state, x, y);
-        let changed = match d.kind {
-            DragKind::Marquee | DragKind::GainEnv | DragKind::PanPoint => d.at != before.2, // STRIAGAINENVDRAG (SR9082): a vertical envelope drag repaints; STRIAPANDRAGPT (SR9112): a point drag's pan follows the pointer's y
-            DragKind::OpacityKey => d.at != before.2, // STRIAOPACITYDRAGPT (SR9113): a vertical opacity point drag repaints
-            _ => (d.delta, d.to_track, d.guide) != (before.0, before.1, before.3),
-        };
-        if let Some(t) = d.scrub_tick() { // STRIAKSCRUB (SR9060): the scrub step's tick is timeline_core's `Drag::scrub_tick`, the one the kernel Player reads
-            let p = self.state.playhead; self.state.seek(t); self.scrub_burst(p); // STRIAAUDIOSCRUB (SR865): each tick-changing scrub step plays its frame (file tail)
+        use timeline_core::face::Moved;
+        let hc = self.hover_key(); // STRIAXFORMHOVER (SR9107) / STRIACROPDRAGHANDLES (SR9984): the preview highlight before the move (file tail)
+        let l = self.layout();
+        match timeline_core::face::drag_move(&timeline_core::face::Input::Move { x, y }, &mut self.core, &mut self.state, l) {
+            Some(Moved::Header { was, now }) => self.track_drop_note(was, now), // STRIATRACKORDERDRAGPAINT (SR10021): a held header's move words the drop (file tail)
+            Some(Moved::Grade(g)) => self.grade_slider_live(g), // STRIAGRADESLIDER (SR9986): a live grade slider drag follows the pointer's x (file tail)
+            Some(Moved::Hover(dwelt)) => (dwelt && self.labels.is_some()) || self.hover_key() != hc, // STRIAINFOREELHOVER (SR762) / STRIAINFOREELHOVERDELAY (SR789): a dwelt hover ended, or the hovered placement handle / crop grab changed (file tail)
+            Some(m @ Moved::Drag { changed, .. }) => {
+                if let Some(timeline_core::face::Effect::Scrub(p)) = m.effect() {
+                    self.scrub_burst(p); // STRIAAUDIOSCRUB (SR865): each tick-changing scrub step plays its frame (file tail)
+                }
+                if changed {
+                    self.drag_live(); // STRIADRAGLIVE (SR9491): a drag that changed on this move words what its release would do (file tail)
+                }
+                changed
+            }
+            None => false,
         }
-        if changed { self.drag_live(); } changed // STRIADRAGLIVE (SR9491): a drag that changed on this move words what its release would do (file tail)
     }
     /// The wheel: one zoom step per [`WHEEL_STEP`] (up zooms in), about the pointer; over the header column's rows it steps the first shown row.
     fn scroll(&mut self, dy: f64) -> bool {
-        self.wheel += dy;
-        let steps = (self.wheel / WHEEL_STEP).trunc();
-        if steps == 0.0 {
-            return false;
-        }
-        self.wheel -= steps * WHEEL_STEP;
-        if let Some(r) = self.rows_wheel(steps as i64) { return r; } // STRIATRACKHEIGHTWHEEL (SR9920): over the header column's rows the wheel steps the first shown row (file tail)
-        let x = self.core.pointer.map(|p| p.0).unwrap_or(0.0);
-        self.zoom_at(-(steps as i32), x)
+        let l = self.layout();
+        timeline_core::face::scroll(&timeline_core::face::Input::Scroll { dy }, &mut self.core, &mut self.state, &l).unwrap_or(false) // STRIAFACEDRAG (LEDGER SR1308): the wheel order is timeline_core::face's; STRIATRACKHEIGHTWHEEL (SR9920): over the header rows the first shown row steps
     }
     /// Zoom by `step` ([`EditorState::zoom_by`]) keeping the tick under `x` under `x` (the view is anchored there).
     pub fn zoom_at(&mut self, step: i32, x: f64) -> bool {
-        let t = self.layout().tick_at(x);
-        let z0 = self.state.scale(); // STRIAZOOMFITTHREE (SR9040): the scale, so a squeeze step counts
-        self.state.zoom_by(step);
-        if self.state.scale() == z0 {
-            return false;
-        }
-        let t0 = (t - (x - self.layout().left as f64).max(0.0) as i64 * self.state.squeeze.max(1) as i64 / self.state.zoom as i64).max(0); // STRIAZOOMFITTHREE (SR9040): the squeezed px -> ticks
-        self.view = Some((t0, self.state.playhead));
-        true
+        let l = self.layout();
+        timeline_core::face::zoom_at(&mut self.core, &mut self.state, &l, step, x) // STRIAFACEDRAG (LEDGER SR1308): timeline_core::face's
     }
     /// A key ([`KEYS`]); `text` says it came as `BrowserText`. False for a key the face does not take. STRIAFACECORE (LEDGER
     /// SR1304): the key's word and its road are timeline_core's (`face::word`: the overlay, then the face's table;
@@ -2688,28 +2682,11 @@ impl Face {
 // STRIA-INFO-REEL-HOVER-KERNEL (the kernel face), STRIA-INFO-REEL-HOVER-WITNESS-DOC (stria-view's `reel_json` doc line).
 
 impl Face {
-    /// STRIAINFOREELHOVER (SR762): the clip under the pointer when it is not the selected one; `None` while a drag is live,
-    /// with no pointer, or over the ruler, an empty track spot, nothing, or the selected clip itself.
+    /// STRIAINFOREELHOVER (SR762): the clip under the pointer when it is not the selected one (`face::hovered_clip`).
     pub fn hovered_clip(&self) -> Option<(usize, usize)> {
-        if self.core.drag.is_some() {
-            return None;
-        }
-        let (x, y) = self.core.pointer?;
-        match self.layout().hit(&self.state.timeline, x, y) {
-            Hit::Clip(t, i, _) if self.state.selection != Some((t, i)) => Some((t, i)),
-            _ => None,
-        }
+        timeline_core::face::hovered_clip(&self.core, &self.state, &self.layout()) // STRIAFACEDRAG (LEDGER SR1308): timeline_core::face's
     }
-    /// STRIAINFOREELHOVER (SR762): the pointer moved. A live drag: `None` ([`Face::hover`] goes on as before); else whether the
-    /// message changed (labels on and the hovered clip is another one).
-    fn hover_message(&mut self, x: f64, y: f64) -> Option<bool> {
-        let was = self.hovered_clip();
-        self.core.pointer = Some((x, y));
-        if self.core.drag.is_some() {
-            return None;
-        }
-        Some(self.hover_moved(was) && self.labels.is_some()) // STRIAINFOREELHOVERDELAY (SR789): a move repaints only when a dwelt hover ends (file tail)
-    }
+    // STRIAFACEDRAG (LEDGER SR1308): the move's hover arm (`hover_message`) is timeline_core::face's `drag_move`.
 }
 
 // ---- STRIAINFOREELHOVERDELAY (LEDGER SR789): a dwell of HOVER_DWELL face ticks before the hover line replaces the selected one (named tail block) ----
@@ -2720,26 +2697,25 @@ impl Face {
 // while a dwell counts (`hover_pending`) and skips the ticks missed while it was idle. Owed: STRIA-INFO-REEL-HOVER-DWELL-MS
 // (the dwell in wall ms: today HOVER_DWELL frames of the timeline's rate), STRIA-PLAY-IDLE-BURST (pin play after idle under Skip).
 
-/// STRIAINFOREELHOVERDELAY (SR789): the face ticks a hover must stand before its line shows: one tick is one timeline
-/// frame (`serve`'s clock), so 8 is 320 ms at 25 fps, 333 ms at 24, 267 ms at 30.
-pub const HOVER_DWELL: u16 = 8;
+/// STRIAINFOREELHOVERDELAY (SR789): the face ticks a hover must stand before its line shows (timeline_core::face's).
+pub use timeline_core::face::HOVER_DWELL; // STRIAFACEDRAG (LEDGER SR1308): read by the core's `hover_moved`
 
 impl Face {
     /// STRIAINFOREELHOVERDELAY (SR789): one face tick of the dwell: the same hovered clip counts on, another starts at 1,
     /// none clears it. True only on the tick the count reaches [`HOVER_DWELL`], and only with labels on (the message paints).
     fn hover_dwell_tick(&mut self) -> bool {
-        let next = match (self.hover_ticks, self.hovered_clip()) {
+        let next = match (self.core.hover_ticks, self.hovered_clip()) {
             (Some((c, n)), Some(h)) if c == h => Some((c, n.saturating_add(1))),
             (_, Some(h)) => Some((h, 1)),
             (_, None) => None,
         };
-        self.hover_ticks = next;
+        self.core.hover_ticks = next;
         self.labels.is_some() && next.is_some_and(|(_, n)| n == HOVER_DWELL)
     }
     /// STRIAINFOREELHOVERDELAY (SR789): the hovered clip once it has stood [`HOVER_DWELL`] ticks (the line `reel_line` names).
     pub fn hover_dwelt(&self) -> Option<(usize, usize)> {
         let h = self.hovered_clip()?;
-        self.hover_ticks.filter(|&(c, n)| c == h && n >= HOVER_DWELL).map(|(c, _)| c)
+        self.core.hover_ticks.filter(|&(c, n)| c == h && n >= HOVER_DWELL).map(|(c, _)| c)
     }
     /// STRIAINFOREELHOVERDELAY (SR789): a dwell is counting (labels on, a hovered clip not yet dwelt): `serve` runs its clock.
     pub fn hover_pending(&self) -> bool {
@@ -2748,12 +2724,8 @@ impl Face {
     /// STRIAINFOREELHOVERDELAY (SR789): the pointer moved off `was`: when the hovered clip changed the count resets, and the
     /// answer is whether `was` had dwelt (its line was showing); false when the hovered clip is unchanged.
     fn hover_moved(&mut self, was: Option<(usize, usize)>) -> bool {
-        if self.hovered_clip() == was {
-            return false;
-        }
-        let dwelt = was.is_some() && self.hover_ticks.is_some_and(|(c, n)| Some(c) == was && n >= HOVER_DWELL);
-        self.hover_ticks = None;
-        dwelt
+        let l = self.layout();
+        timeline_core::face::hover_moved(&mut self.core, &self.state, &l, was) // STRIAFACEDRAG (LEDGER SR1308): timeline_core::face's
     }
 }
 
@@ -3514,7 +3486,7 @@ impl Face {
         }
         let w = self.layout().w;
         match self.state.fit(w, v == "zoom-sel") {
-            Ok(t0) => { self.view = Some((t0, self.state.playhead)); self.fit_mark(v) }
+            Ok(t0) => { self.core.view = Some((t0, self.state.playhead)); self.fit_mark(v) }
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
@@ -5572,12 +5544,12 @@ mod striatcset_tests {
 impl Face {
     /// Remember the fit word `v` just applied, with the zoom and the view it set.
     fn fit_mark(&mut self, v: &str) {
-        self.zoom_fit = Some((v == "zoom-sel", self.state.scale(), self.view)); // STRIAZOOMFITTHREE (SR9040): the scale
+        self.zoom_fit = Some((v == "zoom-sel", self.state.scale(), self.core.view)); // STRIAZOOMFITTHREE (SR9040): the scale
     }
     /// After a tracks resize: fit again at the new width when the last view word was a fit (its zoom and view still hold).
     fn refit_on_resize(&mut self) {
         let Some((sel, zoom, view)) = self.zoom_fit.take() else { return };
-        if zoom != self.state.scale() || view != self.view { // STRIAZOOMFITTHREE (SR9040): the scale
+        if zoom != self.state.scale() || view != self.core.view { // STRIAZOOMFITTHREE (SR9040): the scale
             return;
         }
         self.fit_verb(if sel { "zoom-sel" } else { "zoom-fit" });
@@ -10453,9 +10425,9 @@ impl Face {
     /// playhead (no source loaded in it, so it does not come back here), the hover dwell kept as it was; the editor is
     /// swapped back and the source playhead set to where the tick left the reel. `None` when nothing is loaded.
     fn source_tick(&mut self) -> Option<bool> {
-        let hover = self.hover_ticks;
+        let hover = self.core.hover_ticks;
         let (r, got) = self.on_source_reel(|f| f.tick())?; // STRIASOURCESCRUB (SR9114): the one reel swap (file tail)
-        self.hover_ticks = hover;
+        self.core.hover_ticks = hover;
         let _ = self.state.source_seek(got);
         Some(r)
     }
@@ -11812,15 +11784,13 @@ impl Face {
 // `Drag::gain_env_removal`) is ONE `set_selected_gain_env` of the envelope without it; the NOTE reads `env: removed at
 // <tick>, <n> points` (the point's timeline tick, the points left); a refusal stays `drag: <EditError>` on `last_error`.
 impl Face {
-    /// The release was a Shift-click on an envelope point (`Some(true)`, committed or refused); `None` for any other.
-    fn release_gain_env_del(&mut self, d: &Drag) -> Option<bool> {
-        let (env, s) = d.gain_env_removal(&self.state)?;
-        let c = self.state.selected()?;
-        match self.state.set_selected_gain_env(env) {
-            Ok(()) => self.note = Some(format!("env: removed at {}, {} points", c.key_at(s), env.points().len())),
+    /// The note of a Shift-click's envelope point removal (`face::release`'s `EnvDel`, committed or refused; STRIAFACEDRAG SR1308).
+    fn gain_env_del_note(&mut self, c: timeline_core::Clip, s: i64, points: usize, r: Result<(), EditError>) -> bool {
+        match r {
+            Ok(()) => self.note = Some(format!("env: removed at {}, {} points", c.key_at(s), points)),
             Err(e) => self.last_error = Some(format!("drag: {e}")),
         }
-        Some(true)
+        true
     }
 }
 
@@ -12780,15 +12750,13 @@ impl Face {
 // cleared at <tick>` (the `opacity-unkey` word's own note, SR9048; the point's timeline tick, `Clip::key_at`: SR10017); a refusal stays `drag:
 // <EditError>` on `last_error`.
 impl Face {
-    /// The release was a Shift-click on an opacity point (`Some(true)`, committed or refused); `None` for any other.
-    fn release_opacity_key_del(&mut self, d: &Drag) -> Option<bool> {
-        let (keys, s) = d.opacity_key_removal(&self.state)?;
-        let c = self.state.selected()?;
-        match self.state.set_selected_opacity_keys(keys) {
+    /// The note of a Shift-click's opacity point removal (`face::release`'s `OpacityDel`, committed or refused; STRIAFACEDRAG SR1308).
+    fn opacity_key_del_note(&mut self, c: timeline_core::Clip, s: i64, r: Result<(), EditError>) -> bool {
+        match r {
             Ok(()) => self.note = Some(format!("opacity key cleared at {}", c.key_at(s))), // STRIAOPACITYUNKEYNOTERATE (SR10017): the tick that shows the point, where it painted (file tail)
             Err(e) => self.last_error = Some(format!("drag: {e}")),
         }
-        Some(true)
+        true
     }
 }
 // ---- STRIASOURCESCRUBMORE (LEDGER SR9149): a refused source scrub step is retried over the reel; the meter strip shows a source scrub (named tail block) ----
@@ -15822,12 +15790,12 @@ impl Face {
 impl Face {
     /// STRIATRACKHEIGHT: a row height word steps the ladder (true: repaint); `None` for any other word.
     fn rows_word(&mut self, v: &str) -> Option<bool> {
-        if let Some(r) = self.rows_scroll_word(v) { return Some(r); } self.row_step = view::row_step(self.row_step, v)?; // STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the first shown row (file tail)
+        if let Some(r) = self.rows_scroll_word(v) { return Some(r); } self.core.row_step = view::row_step(self.core.row_step, v)?; // STRIATRACKHEIGHTSCROLL (SR9356): `rows-up` / `rows-down` step the first shown row (file tail)
         Some(true)
     }
     /// STRIATRACKHEIGHT: the row height this face shows (px).
     pub fn row_h(&self) -> u32 {
-        view::ROW_LADDER[self.row_step.min(view::ROW_LADDER.len() - 1)]
+        view::ROW_LADDER[self.core.row_step.min(view::ROW_LADDER.len() - 1)]
     }
 }
 
@@ -16658,7 +16626,7 @@ impl Face {
     /// row); `None` for any other word.
     fn rows_scroll_word(&mut self, v: &str) -> Option<bool> {
         match view::row0_step(&self.layout(), v)? {
-            Ok(r) => self.row0 = r,
+            Ok(r) => self.core.row0 = r,
             Err(e) => self.last_error = Some(format!("{v}: {e}")),
         }
         Some(true)
@@ -17109,7 +17077,7 @@ impl Face {
         if r == l.row0 {
             return false;
         }
-        self.row0 = r;
+        self.core.row0 = r;
         true
     }
 }
@@ -18653,7 +18621,7 @@ impl Face {
     fn drag_note(&mut self, d: &Drag, t0: Option<i64>) {
         let Some(note) = self.drag_note_text(&self.state, d, t0) else { return };
         self.last_error = None;
-        self.drag_noted = true;
+        self.core.drag_noted = true;
         self.note = Some(note);
     }
     /// STRIADRAGNOTE / STRIADRAGLIVE (SR9491): THE wording of drag `d` read from `st`, the state AFTER that drag's commit:
@@ -18698,8 +18666,8 @@ impl Face {
     /// The head of [`Face::clear_note`]: true (the note kept) for the `BrowserClick` right after a drag note; every
     /// taken message resets the flag.
     fn drag_note_spared(&mut self, msg: &SMessage) -> bool {
-        let spare = self.drag_noted && matches!(msg, SMessage::BrowserClick(..));
-        self.drag_noted = false;
+        let spare = self.core.drag_noted && matches!(msg, SMessage::BrowserClick(..));
+        self.core.drag_noted = false;
         spare
     }
 }
@@ -19147,7 +19115,7 @@ impl Face {
         }
         self.show_row(row);
         if !span_in {
-            self.view = Some((s.max(0), self.state.playhead));
+            self.core.view = Some((s.max(0), self.state.playhead));
         }
         let (_, first, last, _) = self.view_shown();
         let tl = &self.state.timeline;
@@ -20471,21 +20439,22 @@ impl Face {
 /// STRIATRACKORDERDRAG: the message row's word for the header drag.
 const TRACK_DRAG: &str = "track drag";
 
+/// The header drag's words for moving `from` (named `a`) to `to` (named `b`): `track drag: A1 below A2`.
+fn track_drag_words(from: usize, to: usize, a: &str, b: &str) -> String {
+    let rel = if to < from { "above" } else { "below" };
+    format!("{TRACK_DRAG}: {a} {rel} {b}")
+}
+
 impl Face {
-    /// The release of a held header on another header: the move (or its refusal) on the message row, `Some(true)`; a
-    /// release with no hold, on the same header or off the column goes on to the click (`None`).
-    fn release_track_header(&mut self, x: f64, y: f64) -> Option<bool> {
-        let from = self.core.track_grab.take()?;
-        self.note = None; // STRIATRACKORDERDRAGPAINT (SR10021): the live note goes with the hold; the move or its refusal is on last_error (file tail)
-        let to = self.layout().header_at(x, y).filter(|&t| t != from)?;
-        let moved = self.track_drag_text(from, to); // STRIATRACKORDERDRAGPAINT (SR10021): the one wording the live note reads too (file tail)
-        let mark = (self.state.commits(), self.state.undo_depth()); // STRIATRACKDUPMETERSDRAG (SR10181): the step count and undo depth before the move (file tail)
-        self.last_error = Some(match self.state.move_track_to(from, to) {
-            Ok(()) => moved, // STRIATRACKORDERDRAGPAINT (SR10021): named as the tracks were before the move
+    /// The release of a held header on another header (`face::release`'s `Track`, STRIAFACEDRAG SR1308): the move (or its
+    /// refusal) on the message row, the tracks named as they were before it; the meters follow the move.
+    fn track_moved_note(&mut self, from: usize, to: usize, names: &(String, String), mark: (usize, usize), r: Result<(), EditError>) -> bool {
+        self.last_error = Some(match r {
+            Ok(()) => track_drag_words(from, to, &names.0, &names.1), // STRIATRACKORDERDRAGPAINT (SR10021): named as the tracks were before the move
             Err(e) => format!("{TRACK_DRAG}: {e}"),
         });
         self.meters_follow(mark); // STRIATRACKDUPMETERSDRAG (SR10181): the move's TrackMap::Move takes the meters, holds and latches with their tracks; a refusal commits nothing and moves nothing (file tail)
-        Some(true)
+        true
     }
 }
 // ---- STRIATRACKORDERDRAGESC (LEDGER SR10005): Escape drops a held header (named tail block) ----
@@ -20555,31 +20524,20 @@ impl Face {
     /// The held header and the same-kind header under the pointer the release would move it to; `None` with no hold, the
     /// pointer off the column, on the held header itself, or on a header of the other kind.
     fn track_drop(&self) -> Option<(usize, usize)> {
-        let from = self.core.track_grab?;
-        let (x, y) = self.core.pointer?;
-        let tracks = &self.state.timeline.tracks;
-        let kind = tracks.get(from)?.kind;
-        let to = self.layout().header_at(x, y).filter(|&t| t != from && tracks.get(t).is_some_and(|tr| tr.kind == kind))?;
-        Some((from, to))
+        timeline_core::face::track_drop(&self.core, &self.state, &self.layout()) // STRIAFACEDRAG (LEDGER SR1308): timeline_core::face's
     }
     /// The header drag's words for moving `from` to `to`, the tracks named as they are before the move:
     /// `track drag: A1 below A2` (the release's line and, with ` ..`, the live note).
     fn track_drag_text(&self, from: usize, to: usize) -> String {
         let tl = &self.state.timeline;
-        let (a, b) = (tl.track_name(from).unwrap_or_default(), tl.track_name(to).unwrap_or_default());
-        let rel = if to < from { "above" } else { "below" };
-        format!("{TRACK_DRAG}: {a} {rel} {b}")
+        track_drag_words(from, to, &tl.track_name(from).unwrap_or_default(), &tl.track_name(to).unwrap_or_default())
     }
     /// A pointer move with a header held: the pointer follows and the live note is the drop target's words with ` ..`
     /// (none off a target). Written on EVERY held move: `Face::on` clears `note` before each input (STRIATITLESTYLEFACE
-    /// SR9077), so a move that keeps its target keeps its note. `Some(target changed)`, the repaint; no hold: `None`.
-    fn hover_track_header(&mut self, x: f64, y: f64) -> Option<bool> {
-        self.core.track_grab?;
-        let was = self.track_drop();
-        self.core.pointer = Some((x, y));
-        let now = self.track_drop();
+    /// SR9077), so a move that keeps its target keeps its note. The repaint: the target changed (`face::drag_move`'s `Header`).
+    fn track_drop_note(&mut self, was: Option<(usize, usize)>, now: Option<(usize, usize)>) -> bool {
         self.note = now.map(|(from, to)| format!("{} ..", self.track_drag_text(from, to)));
-        Some(now != was)
+        now != was
     }
     /// The drop line over the painted canvas; `px` untouched with no drop target (see the block comment).
     fn paint_track_drop(&self, px: Vec<u8>, l: Layout) -> Vec<u8> {
@@ -21341,37 +21299,24 @@ impl Face {
         self.set_note(Some(format!("grade-slider: {}", ch.map_or("off", |c| GRADE_SLIDER_CH[c as usize]))));
         Some(true)
     }
-    /// STRIAGRADESLIDER (SR9986): a move while a grade slider drag is live: the value follows `x` and the note reads the
-    /// reached grade with ` ..` (`Some(repaint)`); `None` with no slider drag.
-    fn hover_grade_slider(&mut self, x: f64) -> Option<bool> {
-        let d = self.core.grade_slider.drag.as_mut()?;
-        let before = d.grade();
-        d.update(x);
-        let g = d.grade();
-        if g == before {
-            return Some(false);
-        }
+    /// STRIAGRADESLIDER (SR9986): a move while a grade slider drag is live (`face::drag_move`'s `Grade`): the note reads the
+    /// reached grade with ` ..` when it changed (the repaint).
+    fn grade_slider_live(&mut self, g: Option<timeline_core::Grade>) -> bool {
+        let Some(g) = g else { return false };
         self.set_note(Some(format!("{} ..", grade_slider_line(g))));
-        Some(true)
+        true
     }
-    /// STRIAGRADESLIDER (SR9986): the release of a live grade slider drag: the ONE commit (`view::GradeDrag::finish`) and its
-    /// note, or `drag: <EditError>`; unmoved, the click it always was; `None` with no slider drag.
-    fn release_grade_slider(&mut self, x: f64, y: f64) -> Option<bool> {
-        let mut d = self.core.grade_slider.drag.take()?;
-        d.update(x);
-        self.set_note(None);
-        if !d.moved() {
-            return Some(self.click(x, y));
-        }
-        match d.finish(&mut self.state) {
+    /// STRIAGRADESLIDER (SR9986): the note of a moved grade slider drag's ONE commit (`face::release`'s `Graded`), or
+    /// `drag: <EditError>` (the drag note flag is the core's).
+    fn grade_slider_note(&mut self, g: timeline_core::Grade, r: Result<(), EditError>) -> bool {
+        match r {
             Ok(()) => {
                 self.last_error = None;
-                self.drag_noted = true;
-                self.set_note(Some(grade_slider_line(d.grade())));
+                self.set_note(Some(grade_slider_line(g)));
             }
             Err(e) => self.last_error = Some(timeline_core::editor::drag_refusal_note(&e)),
         }
-        Some(true)
+        true
     }
 }
 // ---- STRIADRAGPREVIEWSOURCE (LEDGER SR10038): a source change during a source drag rebuilds the preview picture (named tail block) ----
@@ -21832,7 +21777,7 @@ impl Face {
         self.core.snap_off = old.core.snap_off;
         self.core.roll_tool = old.core.roll_tool;
         self.core.ripple_all = old.core.ripple_all;
-        self.row_step = old.row_step;
+        self.core.row_step = old.core.row_step;
         self.through_marks = old.through_marks;
         self.tc = old.tc;
         self.entry_ed = std::mem::take(&mut old.entry_ed);
@@ -21865,7 +21810,7 @@ mod striarecentopen_tests {
         f.core.snap_off = true;
         f.core.roll_tool = true;
         f.core.ripple_all = true;
-        f.row_step = view::ROW_DEFAULT + 1;
+        f.core.row_step = view::ROW_DEFAULT + 1;
         f.through_marks = true;
         f.tc = Some(TcUnit::Frames);
         f.entry_ed.hist.push("goto 10".to_string());
@@ -21880,7 +21825,7 @@ mod striarecentopen_tests {
         assert_eq!(f.keys, vec![("x".to_string(), "play")]);
         assert!(f.core.headers && f.core.snap_off && f.core.roll_tool && f.core.ripple_all && f.through_marks);
         assert_eq!(f.bin_view.filter, "B");
-        assert_eq!(f.row_step, view::ROW_DEFAULT + 1);
+        assert_eq!(f.core.row_step, view::ROW_DEFAULT + 1);
         assert_eq!(f.tc, Some(TcUnit::Frames));
         assert_eq!(f.entry_ed.hist, vec!["goto 10".to_string()]);
         assert_eq!(f.export_preset.map(|p| p.name), Some("web"));
@@ -23438,23 +23383,7 @@ impl Face {
 // it is taken and swallowed silently (SR939's bin wheel precedent): no zoom, no message. Everywhere else the wheel zooms as
 // before. View state only: no `EditorState::verb`, no commit, not dirty.
 
-impl Face {
-    /// STRIATRACKHEIGHTWHEEL: `notches` wheel notches (positive = down) over the header column's rows step the first shown
-    /// row (true: it moved); `None` when the pointer is not over a track header, so the wheel zooms.
-    fn rows_wheel(&mut self, notches: i64) -> Option<bool> {
-        let (x, y) = self.core.pointer?;
-        self.layout().header_at(x, y)?;
-        let word = if notches > 0 { "rows-down" } else { "rows-up" };
-        let r0 = self.row0();
-        for _ in 0..notches.unsigned_abs() {
-            match view::row0_step(&self.layout(), word) {
-                Some(Ok(r)) => self.row0 = r,
-                _ => break,
-            }
-        }
-        Some(self.row0() != r0)
-    }
-}
+// STRIAFACEDRAG (LEDGER SR1308): this block's `rows_wheel` moved into timeline_core::face (`face::scroll`, the wheel order).
 
 #[cfg(test)]
 mod striatrackheightwheel_tests {
