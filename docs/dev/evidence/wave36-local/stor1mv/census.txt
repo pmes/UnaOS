@@ -1,0 +1,15 @@
+DOCK       base_kb_k4=0/2 f_fd08fb35=1/4 i_tip=5/6
+DOCKRUN    base_kb_k4=0/2 f_fd08fb35=1/4 i_tip=0/6
+PULSEQUIT  base_kb_k4=0/2 f_fd08fb35=1/4 i_tip=1/6
+BOOTLIST   base_kb_k4=0/2 f_fd08fb35=2/4 i_tip=3/6
+SINKDRAIN  base_kb_k4=0/2 f_fd08fb35=1/4 i_tip=1/6
+SOFTYDOTS  base_kb_k4=0/2 f_fd08fb35=1/4 i_tip=1/6
+--- names in i_tip runs never seen in base_kb_k4 or f (with counts):
+CONSOLEPICK 1
+ZOOM 2
+--- names in base or f never in i_tip:
+BUSYREAD 2
+DOCKRUN 1
+OPENERS 1
+TESTF 1
+U6gx 6

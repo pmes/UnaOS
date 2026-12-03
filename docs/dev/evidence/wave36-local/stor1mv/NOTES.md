@@ -84,7 +84,7 @@ started and re-run.
 - The comments "x86 ring 3 ... has no yield syscall" (syscall.rs:830, :16368) are stale (SYS_YIELD and
   SYS_SLEEP_MS exist since WINX-1); left as they are.
 
-## ./arroyo check (check.txt)
+## ./arroyo check, round 1 (check-round1.txt)
 
 `cd unaos && CARGO_BUILD_JOBS=4 ./arroyo check` at fd08fb354, clean tree, whole, to its end (17:40 to 19:29 UTC
 2026-12-02): rc=1. Kernel cfg coverage OK, 98 of 98 legs rc=0. GATE-HOSTTESTS green this run (both host-suite
@@ -93,3 +93,88 @@ workspaces). Red, each inherited and none touching this change: GATE-FAMILY (fam
 (crates/user-linux-rust), gate=status (`status-check ... -> FAIL`), gate=deps (`deps-audit --check: 90
 crates, 25 failing`). `GATES: 25 run 23 green`. Note: aarch64 has an unrelated `sched::worker_cpu_apart()`
 (B1136, a different job); the x86 helper is a private fn of syscall.rs and GATE-FAMILY does not list it.
+
+## CORRECTION (2026-12-03, after an independent review) — what the record above got wrong
+
+- "the three base runs printed `STOR1-MV: rename FAIL`" (commit 8c3051fe4's body, and the first cut of
+  LEDGER SR10247) is FALSE. The base captures on d63dae472 (readside b1, b2, b3) never reached a verdict: each
+  ended inside the `100%*(stor1-mv)` spin at the wall (score.txt: `stor1=0P/0F`, 39 / 37 / 22 spin lines). The
+  FAIL line was printed by the same lane on a later branch (readside t1..t3 at 615db2712, busyleft k2/k3) and,
+  on this base, only by this arc's witness run w2. The commit body is history and is not rewritten; this note
+  and the corrected row are the record.
+- The witness's `poll_left=0x0` (w2) cannot by itself tell "the GO budget was exhausted" from "the cell was
+  never written" (0 is the slot's zeroed initial value; the witness stored rcx only on the GO path). What does
+  tell them apart in w2 is the launcher's own line: `d1 sig=2 waited_ticks=205032` — the launcher first ran
+  after the fixture had already written SIG=2, i.e. after the fixture left its poll without GO.
+- "FAIL names differ only in timing-shaped witnesses" (the round-1 run table) was too strong; settled below.
+
+## ROUND 2 — the class finished (commits 3707e1733 .. b5012592f; DESIGN.md sections 8 and 9, MEASURE: PASS)
+
+What the review found and what changed, each its own commit:
+- 3707e1733: ONE pool snapshot (`smp::worker_pool_snapshot`, `fixture_cpus` / `fixture_cpu` / `fixture_pair`)
+  — `worker_cpu(i)` rebuilt the pool per call, so two calls could straddle a republish; the helper's doc no
+  longer calls the launcher immovable (`rehome_dead_core`, sched.rs:7979, moves pinned tasks off a dead core);
+  skip texts say "need 2 pool cores apart from the launcher's".
+- 9a674c9d2: u6gx — the identical defect (A/B on worker_cpu(0)/(2); f2/f3 `c3=100%*(u6gx-owner)`, all four
+  f runs `U6gx ... FAIL seq=false`): placed apart, its seven GO waits sleep (SYS_SLEEP_MS(1) x 30000, r13).
+- be301034d: every remaining wait-for-another-task `pause` spin sleeps — busx86 (7, counter rcx->r9), U7x
+  (2 GO + 2 RECV), SOCK-4 (2 GO + 1 RECV). syscall.rs now has no `pause` at all (23 waits converted across
+  the arc). Not changed, with the reason: SOCK-2/3/4 network retry loops and zeolite's serve/forward loops
+  (they retry network syscalls pumped inline, waiting on the wire, not on another task); WINX7-GO (yields),
+  dmg (sleeps), the futex waits, the U3.5 spinner (preemptible by design), byte-compare loops.
+- 0d271ddca: every ladder fixture placed on `demo_cpu` (worker_cpu(0) captured before the republish — c2,
+  which then is the SERVICE core) or on a fresh worker_cpu(i) takes its core(s) from the snapshot instead
+  (u4x, u5x, u6x, u6bx, u7x pair, winx-app, dmg pair, sock2, sock3, sock4 pair, zeolite, u8x..u11m2,
+  stor1-name, stor1-wr). Not harmless before: in all four f runs zeolite-resolver held c2 (`100%*`) and in
+  f1, f2, f4 the pump then wedged (`PUMPWEDGE ... last_step=net rehome=wedge(pump=40@cpu2)`, census `c2=99`).
+- f14197df8: the false comments corrected in place — "x86 ring 3 has no yield syscall" (three headers; SYS_YIELD
+  and SYS_SLEEP_MS exist since WINX-1) and "the sysret tail scrubs rdi/rsi/rdx/r8-r10" (seven places; since
+  B367 the entry stub restores the argument registers; only rax, rcx, r11 change).
+- b5012592f: SYS_SPAWN's HELLO.BIN child is spawned PREEMPTIBLE on the caller's core (it was cooperative,
+  IF clear: staged bytes, not a kernel-authored blob, could hold that core forever in any `witness` image).
+  Race-freedom unchanged (the pid is recorded inside the IF-masked handler before it returns; the child is
+  pinned). Recorded, not changed: a REAPED child would not post its Proc `done` (reap_killed posts only
+  `done_sem`); nothing holds that child's KillSwitch, so no reap can happen today.
+  NOT SHOWN AT RUNTIME: U4x/U6x run only on `test-fat` (x86-fat.spec). Here `./arroyo test-fat part` stops in
+  `esp_x86`'s media banner-cert before QEMU (`census` MISSING: `:: CENSUS: armed=all` hits=0, with or without
+  UNAOS_WC — census.rs is untouched by this arc), and building the fixture by hand stops at
+  `make-fat-img.sh: 'sfdisk' not found` (a host tool, absent in this sandbox). testfat-attempts.txt. Type-checked
+  only; its leg is owed on a box with util-linux.
+
+## Round-2 runs (score2.txt, capture-i1..i6.txt)
+
+`UNAOS_WC=1 UNAOS_AHCI=1 UNAOS_INSTALLDEMO=1 UNAOS_QEMU_FULL=1 ./arroyo test 1200` at b5012592f, clean tree,
+one at a time (no other QEMU at any start; another agent's QEMU started during i1; loads at start 10.3, 10.1,
+5.6, 5.0, 8.4, 7.8). i1..i6: all completion=complete, marker reached, U6gx PASS (first time on this lane), STOR1-MV
+PASS [w=0x7f/0x7f], STOR2-MV PASS, BUSX86-EQ PASS, every fixture placed apart from the launcher
+(`[place] ... launcher=c3 pool=[3, 4, 5]`, fixtures c4/c5). No ladder fixture holds a core waiting for another
+task: the u6gx / stor / busx86 holds are gone.
+
+Core holds that remain (`100%*(<name>)`, one per 250 ms window with no dispatch), none a wait for another task:
+- zeolite-resolver, 9-10 lines in EVERY capture, the passing base captures kb and k4 included (it predates this
+  arc), wherever it is placed (c2 before, c4 now). Each SYS_RECVFROM is an IF-masked pump of up to RECV_MS =
+  2 s inside the kernel (smolnet.rs `stack_recvfrom_bounded` / `pump_until`, by design: NETHANG / NETCLOCK);
+  24 hermetic serve rounds plus the forward rounds keep the cooperative resolver in the kernel ~150 s; it then
+  exits on its own (`[task] terminate ... name=zeolite-resolver cause=exit`), after its launcher's 40 s deadline
+  has already printed `zeolite: DNS sinkhole FAIL — witness=0x0` (also in kb and k4). Not changed here: the
+  fix belongs to the network pump design (smolnet.rs), not to placement. Recorded (LEDGER SR10247).
+- one window each: sock2-udp (i2), sock3-tcp (i4, i6), sock4-grantee (i6) — the same IF-masked network pump,
+  caught by the sampler; u7x-launch (i2) — the kernel launcher in a long kernel stretch for one window.
+
+## The six FAIL names (census.txt; FAIL-line names per capture)
+
+The base's behaviour past STOR1-MV is unknown (it never got there); kb/k4 are another base, a hint only.
+
+| name | tip b5012592f | fd08fb354 | kb/k4 | FIXTURE_FLAKES | reading |
+|---|---|---|---|---|---|
+| DOCK | 5/6 | 1/4 | 0/2 | §1e, class 6: 1 in 8 on QEMU, every metal capture | the documented flake, same wire (`vacate=false`, no `[dock] tile remove` between the closes); its settle helper reports `SETTLED folds=0` in reds and greens alike, so the §1e fix does not engage. Rate higher on the tip; the ladder now ends minutes earlier (no u6gx spin), so DOCK runs ~600 lines earlier, amid desktop start-up compositing — consistent with the class-6 mechanism (a sibling core holding COMP_GATE across the closes), not measured as the cause. |
+| DOCKRUN | 0/6 | 1/4 | 0/2 | none | not reproduced on the tip. |
+| PULSEQUIT | 1/6 | 1/4 | 0/2 | named among neighbours failing together (line 2022) | same shape both trees (`remint_live=false`); a flake at the same rate. |
+| BOOTLIST | 3/6 | 2/4 | 0/2 | none | same shape both trees (the first list's heavy probe `fail=1`, `summary=bad`; the second list PASSes in every run); same rate on fd08fb354 and the tip, so not round 2's; vs the base unknown. |
+| SINKDRAIN | 1/6 | 1/4 | 0/2 | listed (line 1213) | the documented flake, same rate. |
+| SOFTYDOTS | 1/6 | 1/4 | 0/2 | none | `cam=FAIL`, same shape both trees, same rate. |
+
+Also new on the tip only: ZOOM 2/6 (`present_us` over its 4000 us budget — a timing budget) and CONSOLEPICK 1/6
+(`reason=no-cable`). Gone on the tip: U6gx (fixed), BUSYREAD / OPENERS / TESTF (kb/k4's other base and card
+state). Each name has its count; none of the six fails in a way that points at core placement except DOCK's
+rate, which is recorded as open with the numbers above.

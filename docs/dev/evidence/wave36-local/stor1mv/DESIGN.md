@@ -128,3 +128,76 @@ U6gx (FAIL in every capture, it does not hang the chain) stays out of scope, fla
 ## 7. Measure of the amendment
 
 Same measurer, read-only, on the working-tree diff over 8c3051fe4 plus g1 after line 3070: `MEASURE: PASS` (busx86 has the same defect: midden on c3 = launcher, a 2^30 `pause` poll at `.Lbxm_p1`; the strict pair is correct; the stor helper is unchanged; nit: the skip text "need 3" is loose for a pool of 2 without the launcher).
+
+## 8. Round 2 — the coordinator's review: finish the class (design before any edit)
+
+Facts read this round (syscall.rs at fd08fb354 unless named):
+- 21 `pause` sites, every one a ring-3 wait: U7x parent GO :889, child GO :929, child RECV :940 :964 (SYS_RECV
+  retry, no args); U6gx owner A GO :1914 :1934 :1954, grantee B GO :2006 :2026 :2078 :2098; SOCK-4 grantor GO
+  :20102, grantee GO :20129, grantee RECV :20138; busx86 midden GO :25341 :25588 :25665 :25693 :25707, other GO
+  :25746 :25759. No other GO-word poll exists (GO/SIG offsets 0x3000/0x3800/0x2808 all land in these loops).
+  Not converted, with the reason: SOCK-2 :19683 / SOCK-3 :19874 :19896 / SOCK-4 :20170 and zeolite's serve
+  and forward loops retry NETWORK syscalls (sendto/recvfrom/connect/recv), pumped inline in the syscall
+  (`e1000-inline`), bounded by round budgets; they wait on the wire, not on another task. Already correct:
+  WINX7-GO (:18127, SYS_YIELD every 4096 polls), dmg (:18799 :18923, SYS_SLEEP_MS(20)), futex waits
+  (:18046 :18101 :18186), the U3.5 spinner :414 (preemptible by design, reaped by the watchdog).
+- Every capture: `c3=100%*(u6gx-owner)` with c3's switch count frozen, then `U6gx ... FAIL seq=false`;
+  u6gx_launcher places A/B on `(worker_cpu(0), worker_cpu(2))` — the busx86 shape, same defect.
+- `worker_cpu(i)` rebuilds the pool per call (`smp::worker_pool`), so two calls can straddle a republish.
+- `rehome_dead_core` (sched.rs:7979) moves ready/sleeping tasks off a dead core, pinned ones included, so a
+  launcher can move after placement: placement alone cannot protect a pause-polling fixture.
+- `demo_cpu` is `worker_cpu(0)` captured when each launcher chain was spawned (c2 in the first pool). After
+  the republish c2 is the SERVICE (pump) core. In all four f runs `zeolite-resolver` (demo_cpu) holds c2 at
+  `100%*` for the rest of the run with tasks queued behind it (q=1..2 on c2), followed by
+  `PUMPWEDGE ... last_step=net rehome=wedge(pump=40@cpu2)`. So demo_cpu placement is NOT harmless. (The
+  resolver's serve loop is bounded at 24 RECVFROM rounds, yet it stays on c2 long after its launcher's 40 s
+  wait: it is most likely held inside a syscall. Not guessed at here: placement off the service core is the
+  fix this arc makes; if the hold persists off c2 it is recorded as its own finding.)
+- sys_spawn (:15164) spawns HELLO.BIN's child `spawn_user_in_space` (cooperative, IF clear) on the caller's
+  core. Its race-freedom rests on the IF-masked handler recording the pid before return and the child being
+  queued on that core; a preemptible child keeps both (nothing dispatches on that core until the handler
+  returns). "byte-identical non-preemptible spawn" at the u6gx gate (:23645) is about u6gx's own knob-off
+  image, not sys_spawn; nothing reads the child's cooperativeness. The reap path does not post a
+  SYS_SPAWN child's Proc `done` (reap_killed only posts `done_sem`); nothing holds that child's KillSwitch
+  today, so no reap can happen — recorded, not changed.
+
+Changes, each its own commit:
+C1 (item 3) — smp.rs tail: `pub fn worker_pool_snapshot() -> Vec<usize>` (ONE `worker_pool()` call).
+   syscall.rs tail: replace `worker_cpu_apart` with `fixture_cpus(name, n) -> Vec<usize>`: ONE snapshot,
+   minus this task's core, the first n, plus one `[place] <name> cpus=[..] launcher=c<me> pool=[..]` line;
+   `stor_mv_fixture_cpu` / `busx86_fixture_cpus` rebuilt on it (stor keeps its fallback, busx86 strict).
+   Doc corrected: the launcher is pinned at spawn but `rehome_dead_core` can move it, so placement is a
+   first defence and the sleeping waits are the guarantee. Skip text at :26200: "need 2 pool cores apart
+   from the launcher". Line-neutral above the tail (same-line edits).
+C2 (item 1) — u6gx: `(cpu_a, cpu_b)` from `fixture_cpus("u6gx", 2)` (strict, same skip); A's and B's seven
+   GO waits become SYS_SLEEP_MS(1) x 30000 in r13 (A writes r13 only after its last wait; B never uses it).
+C3 (item 2) — busx86 midden (5) and other (2) GO waits -> SYS_SLEEP_MS(1) x 30000 in r9 (unused in both
+   blobs; r13 is live in midden); U7x parent/child GO and child RECV waits, SOCK-4 grantor/grantee GO and
+   grantee RECV waits -> the same sleep, keeping their r14/r15 counters, budgets 30000 (>= 30 s, past every
+   launcher deadline, which are <= 10 s per step). Each edit replaces `mov <reg>, <budget>` / `pause` /
+   `dec <reg>` in place: line-neutral.
+C4 (item 4) — every cooperative fixture placed on `demo_cpu` or on a fresh `worker_cpu(i)` by a ladder launcher
+   takes its core(s) from `fixture_cpus` instead (same line, `.unwrap_or(<old>)` fallback so a short pool
+   behaves as before): u4x-parent/orphan, u5x-cap, u6x-spawn, u6bx-file, u7x child+parent (one snapshot),
+   winx-app, dmg owner+probe (one snapshot), sock2, sock3, sock4 grantee+grantor (one snapshot), zeolite,
+   u8x, u9x, u10x, u10cx, u10dx, u11x, u11m2, stor1-name, stor1-wr. Not changed: winx7 (runs on the
+   launcher's own core by design and yields), u2-hello / U3 readers (not on a ladder chain).
+C5 (item 5) — the three "no yield syscall" comments (:830, :16368, :20044) corrected in place, same lines.
+C6 (item 6) — sys_spawn's child: `spawn_user_preemptible(..., Arc::new(KillSwitch::new()))` on the same
+   core; comment updated on the same lines. Shown on the lane that stages HELLO.BIN (`./arroyo test`
+   default x86 lane: U4x/U6x PASS), one run.
+C7 (items 7/8) — records: SR10247 corrected in place (the base runs never reached a verdict; the FAIL line
+   exists only in w2), a correcting note in NOTES.md (`poll_left=0x0` cannot tell exhausted from never
+   written), and the FAIL-name census over >= 8 complete runs on the final tip against kb/k4 (hint only)
+   and FIXTURE_FLAKES.md, each of DOCK, DOCKRUN, PULSEQUIT, BOOTLIST, SINKDRAIN, SOFTYDOTS with its count.
+Shown by: >= 4 complete runs on the final tip with U6gx, STOR1-MV, STOR2-MV, BUSX86-EQ PASS and zero
+`100%*(<fixture>)` lines for any ladder fixture; one default-lane run for C6; the whole ./arroyo check.
+
+## 9. Measure of section 8
+
+Independent read-only Opus measurer (ab3a7bb72bc5e48c0): `MEASURE: PASS`. Corrections taken into the facts:
+the `100%*(u6gx-owner)` hold line is in f2 and f3 only (all four FAIL `seq=false`); the zeolite hold is in all
+four but the `PUMPWEDGE ... last_step=net` follows in three (f1, f2, f4), not four. The comment lines are
+:16369 and :20045. Also stale: "the entry stub scrubs r8/r9/r10" (:443, :17245, :18112, :18750, :19638,
+:19842, :25780) — false since B367; corrected with C5. Risk noted: a fixture whose GO never comes now waits
+its whole >= 30 s budget before exiting (failing runs only).

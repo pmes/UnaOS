@@ -1,0 +1,13 @@
+== fat1: env: UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test-fat part 300
+⚡ banner-cert: banner=witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,sdwrite
+feature=census witness=:: CENSUS: armed=all hits=0 -> MISSING
+feature=wc witness=[wc-x] activate bare hits=0 -> MISSING
+❌ banner-cert: the banner and the artifact DISAGREE — this media is red.
+   A MISSING means the build printed a feature it did not compile in; a LEAK means it
+== fat2: env:  UNAOS_QEMU_FULL=1 ./arroyo test-fat part 300
+⚡ banner-cert: banner=witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,sdwrite
+feature=census witness=:: CENSUS: armed=all hits=0 -> MISSING
+❌ banner-cert: the banner and the artifact DISAGREE — this media is red.
+   A MISSING means the build printed a feature it did not compile in; a LEAK means it
+== fat3: UNAOS_NOSRC=1 bash scripts/make-fat-img.sh part
+make-fat-img.sh: 'sfdisk' not found — install util-linux
