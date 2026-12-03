@@ -57,6 +57,11 @@ root = sys.argv[1]
 CENSUS = sys.argv[2]   # the GATE-BRANCH script this file calls at its tail; the BRANCHREG fixtures judge THE SAME one
 ENUM = ("open", "fixed-unflown", "flown", "landed", "dropped")
 OWNERS = {"orin", "pi", "rmbp", "shared-gate", "zenbook"}
+def owner_ok(cell):
+    """The owner test, shared by the scan and the fixtures (LASTCLASSES): the cell's FIRST word, markup and `,;` stripped,
+    is in OWNERS — so `rmbp (Stria)` and `shared-gate (video/wm.rs, …)` pass and `shared (…)` does not."""
+    first = re.sub(r"[*_`]", "", cell).strip().split()
+    return bool(first) and first[0].strip(",;") in OWNERS
 
 # GATE-LEDGER FIELD COUNT (rmbp-ledger B63, built rmbp 17 2026-09-08). A markdown row is its PIPES,
 # so a literal `|` inside a cell silently becomes a column boundary — and `\|` does NOT save it in
@@ -543,8 +548,7 @@ for path in files:
             if head not in ENUM:
                 red.append(f"{where}: {rid} status `{status_raw[:40]}` does not begin with one of {' · '.join(ENUM)}")
             if ow is not None and ow < len(cells):
-                first = re.sub(r"[*_`]", "", cells[ow]).strip().split()
-                if not first or first[0].strip(",;") not in OWNERS:
+                if not owner_ok(cells[ow]):
                     red.append(f"{where}: {rid} owner `{cells[ow][:30]}` not in {' · '.join(sorted(OWNERS))}")
             rowtext = " | ".join(cells)
             # SEAT-PREFIXED IDS (three-seat vote 2026-09-06: pi 7 proposed, orin 15 and rmbp 12
@@ -1271,6 +1275,11 @@ try:
     _fx(evidence_uncited(set(), ["docs/dev/LEDGER.md"], {_rk: "why"}) == [_rk]
         and evidence_uncited({_rk}, ["docs/dev/LEDGER.md"], {_rk: "why"}) == [],
         "RULE 4 PLANT: a registration no row cites was not stale")
+    # LASTCLASSES A3 — `shared-gate (<files>)`, the arch ledgers' word for an item in shared files, passes the owner test.
+    _fx(owner_ok("shared-gate (video/wm.rs, video/dock.rs)") and owner_ok("rmbp (Stria)") and owner_ok("**orin**"),
+        "OWNER CONTROL: `shared-gate (<files>)` or `rmbp (<handler>)` failed the owner test")
+    _fx(not owner_ok("shared (video/wm.rs)") and not owner_ok(""),
+        "OWNER PLANT: `shared (<files>)` or an empty owner passed the owner test")
     # LASTCLASSES A2 — a pinned, registered partial capture is accepted; a fragment cannot be declared silently.
     _fr = {"x.log": "why"}
     _fx(anchor_verdict("x.log", "loc=external conn=unknown\n[1:2Z] [hda] node=0x0e\n", _B, False, {}, _fr, {"x.log"})[0]
