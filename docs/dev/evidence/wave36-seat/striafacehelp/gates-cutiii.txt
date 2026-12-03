@@ -1,0 +1,29 @@
+gate=charter rc=0 ✅ charter (GATE-CHARTER: 443 kernel files, 305 declare an owner or are registered, 138 grandfathered by charter-scope.baseline; every kernel dotfile is on the allowlist)
+gate=arch rc=0 ✅ arch (GATE-ARCH: 443 kernel files; 18 baseline findings, none new)
+gate=attrkeys rc=0 GATE-ATTRKEYS: files=2247 findings=9 baseline=9 new=0 stale=0
+gate=status rc=0 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> PASS
+gate=prefs rc=0 prefs-schema-check: declared=90 referenced=81 undeclared=0 -> PASS
+gate=appearance rc=0 appearance-check: literals_outside_theme=0 files=0 certified=0 allow_rows=21 allowed_hits=24 stale=0 plants=32 painters=9 unlisted=0 ring3=4 core_literals=335
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing
+gate=knob rc=0 ✔ HOST-LINT: toolchain=0 hostidiom=0 allowed=44
+gate=verbs rc=0 GATE-VERBS: GREEN — both differences empty
+gate=banner rc=0 banner-cert --registry: rows=120 measured=95 unmeasured=17 findings=0 -> PASS
+gate=k8reach rc=0 ✅ k8 reachability (202 knobs: 39 armed, 163 registered unarmed — 99 still TODO; env knobs: 25 option_env!, 17 named by arroyo, 4 dual-keyed with a _feats line, 4 unnamed and registered ENV)
+gate=sanity rc=0 GATE-SANITY: files=443 const_asserts=17 fixture_asserts=0 findings=0 -> PASS
+gate=image-line rc=0 ✅ image-line OK: 52 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=knob-parity-orin rc=0 ✅ image-line[orin] OK: 19 kernel knobs in arroyo's top-level _feats map (esp_jetson), every feature in Cargo.toml and banner-cert; 14 shared in arroyo's map AND the builder's, 5 BOARD_ONLY_orin; 0 [media]; nothing unknown, in board-map order
+gate=knob-parity-pi rc=0 ✅ image-line[pi] OK: 23 kernel knobs in kernel8()'s K8_FEATS arms, every feature in Cargo.toml and banner-cert; 15 shared in arroyo's map AND the builder's, 8 BOARD_ONLY_pi; 0 [media]; nothing unknown, in board-map order
+gate=mbench-selftest rc=0 ✅ SELF-TEST PASS — 55/55
+gate=specscore rc=0 ✅ SPECSCORE SELF-TEST PASS — 48/48
+gate=blueprint rc=0 BLUEPRINT: sheets=16 ids=306 anchors-checked findings=0 -> PASS
+gate=nonet rc=0 NONET: furniture_fns=1182 edges=14004 walk=paths net=smolnet+net_fetch+net_dns+netring3 allow=1 findings=0 -> PASS
+gate=nonetreach rc=0 NONET-REACH: roots=5586 edges=21032 reach=0 -> PASS
+gate=neutral rc=0 NEUTRAL: files=362 findings=111 allowed=111 new=0 stale=0 -> PASS
+gate=firmware rc=0 FIRMWARE: census=git files=4 pins=4 digests=12 other=0 findings=0 -> PASS
+gate=locktype rc=0 LOCKTYPE: files=443 raw=0 allowed=9 stale=0 -> PASS
+gate=oneface rc=0 ONEFACE: apps=2 stria=8 aether=12 files=672 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS
+gate=knob-parity-zenbook rc=0 ✅ image-line OK: 28 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=speccov rc=0 SPEC-COVERAGE: lanes=2 unscored=0 -> PASS
+GATES: 26 run 25 green -> FAIL  (logs: target/gates/)
+
+ledger-check (pre-repair base): GATE-LEDGER RED 2960 before (3750 rows) and after (3751 rows); GATE-BRANCH RED 2448 before and after; no finding names SR1318

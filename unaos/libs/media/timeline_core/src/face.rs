@@ -57,6 +57,10 @@
 //!   beside [`State`]: the text, caret, fired lines, recall draft and Tab cycle), its keys ([`entry_input`]: caret, edit,
 //!   recall, completion, accept as one word for the face's word road, cancel; a ring byte through the same arms) and its
 //!   hint ([`entry_hint`]); the face's argument vocabulary enters through [`EntryFacts`]. The paint stays the face's.
+//! * 4c-iii (STRIAFACEHISTORY, LEDGER SR1318): the HISTORY NOTE's life, beside [`preview`]'s pick: its text
+//!   ([`history_note`], [`REDO_SEP`]), the `history [<n>]` words ([`history_word`]), the stack note ([`stack_note`]) and its
+//!   clear-and-re-offer on a word, a key or select-all ([`history`]'s arms; [`Input::Word`] and [`Input::SelectAll`] join the
+//!   input seam). The note's storage stays the face's one note (4c-v NOTES).
 
 use alloc::vec::Vec;
 use alloc::{format, string::{String, ToString}};
@@ -126,6 +130,11 @@ pub enum Input<'a> {
     /// The surface was resized to `w` x `h` (the input order reads it: [`leave`] refuses it, [`Surfaces::takes`] lets the split
     /// preview's through).
     Resize { w: u32, h: u32 },
+    /// A word for the face's word road, as one input (the host: a button's or a typed word's `Input` message to the face's
+    /// Surface); no Surface. STRIAFACEHISTORY (LEDGER SR1318): the history note reads it ([`history`]: it clears the note).
+    Word(&'a str),
+    /// Select every clip (the host: the platform's select-all); no Surface. STRIAFACEHISTORY (SR1318): it clears the history note.
+    SelectAll,
 }
 
 /// What a face asks the outside to do (the EFFECT seam): plain data, never performed inside the core.
@@ -188,7 +197,7 @@ pub fn word<S: AsRef<str>>(input: &Input, overlay: &Keymap, table: &[(S, &'stati
             }
         }
         Input::Key(KeyIn::Ring(b)) => ring_word_row(b).map(|r| r.verb), // ONEKEYSKERNEL (SR10254): the ONE ring door skips the host-only rows (file tail)
-        Input::Press { .. } | Input::Click { .. } | Input::Move { .. } | Input::Release { .. } | Input::Scroll { .. } | Input::Resize { .. } => None,
+        Input::Press { .. } | Input::Click { .. } | Input::Move { .. } | Input::Release { .. } | Input::Scroll { .. } | Input::Resize { .. } | Input::Word(_) | Input::SelectAll => None, // STRIAFACEHISTORY (SR1318): a word or select-all is no key
     }
 }
 
@@ -471,7 +480,7 @@ pub use route::{dispatch, drop_stale_grab, drop_track_grab, leave, Dropped, Even
 pub mod bin;
 pub use bin::{bin, bin_bar, bin_carry_cancel, bin_carry_kept_marks, bin_slots, select_source, BinAct, BinAt, BinFacts, BinGrab, BinState, Binned, Load};
 pub mod preview;
-pub use preview::{crop, crop_hover, cursor, cursor_changed, history, history_entry_at, lit, preview_history, preview_meter, redo_entry_at, xform, xform_hover, xform_split, Meter, Note, Picked, Pictured, PreviewAt, SplitPointer};
+pub use preview::{crop, crop_hover, cursor, cursor_changed, history, history_entry_at, history_note, history_word, is_history_note, stack_note, HISTORY_NOTE, REDO_SEP, lit, preview_history, preview_meter, redo_entry_at, xform, xform_hover, xform_split, Meter, Note, Picked, Pictured, PreviewAt, SplitPointer};
 pub mod help; // STRIAFACEHELP (SR1316): the keys help overlay's state and roads (4c-i)
 pub mod entry; // STRIAFACEENTRY (SR1317): the entry line's state and roads (4c-ii)
 pub use entry::{entry_hint, entry_input, not_a_word_note, EntryFacts, EntryState, Entered, NoVocab, ENTRY_HINT_SHOWN, ENTRY_HIST};

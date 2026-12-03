@@ -81,9 +81,9 @@ pub enum Road {
     PreviewHistory,
     /// SURFACEID (SR332): another Surface's pointer goes no further: answered by the core ([`Surfaces::takes`]), never offered.
     Takes,
-    /// STRIAUNDOMORE (SR973): the noted history line picked: the core's [`super::history`] for a press / click-only click; the
-    /// note's clear on the face's other acting inputs (its word, keys, select-all) and the re-offer stay the host's
-    /// `Face::history_pick` (4c HELP-ENTRY-NOTES, the history note's state).
+    /// STRIAUNDOMORE (SR973): the noted history line: the core's [`super::history`] picks on a press / click-only click and,
+    /// since STRIAFACEHISTORY (SR1318), answers the clear on the face's word, a key and select-all (`Picked::Clear`); the face
+    /// performs it (its note cleared, the input re-offered from the top). The note's storage is the face's one note (4c-v).
     HistoryPick,
     /// The face's note, watch, preview-resize, help, clipboard and entry-line roads, in that order. The help is the core's
     /// [`super::help_input`] (its pointer and its typing, one fn since STRIAFACEHELP SR1316: the host's `help_type_input`
@@ -562,7 +562,7 @@ mod faceroute_tests {
         unreachable!("the band answers")
     }
 
-    fn inputs(x: f64, y: f64) -> [Option<Input<'static>>; 12] {
+    fn inputs(x: f64, y: f64) -> [Option<Input<'static>>; 14] {
         [
             Some(Input::Press { x, y, mods: Mods::Known(0) }),
             Some(Input::Press { x, y, mods: Mods::Known(keys::ALT) }),
@@ -575,6 +575,8 @@ mod faceroute_tests {
             Some(Input::Resize { w: 320, h: 160 }),
             Some(Input::Key(KeyIn::Host { name: "Escape", text: false })), // STRIAFACEBINC (SR1311): the picture drags' Escape
             Some(Input::Key(KeyIn::Host { name: "j", text: true })),
+            Some(Input::Word("split")), // STRIAFACEHISTORY (SR1318): the word and select-all reach the order as inputs (no row but the history note's takes them)
+            Some(Input::SelectAll),
             None,
         ]
     }

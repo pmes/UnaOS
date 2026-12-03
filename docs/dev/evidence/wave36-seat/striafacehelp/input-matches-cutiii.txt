@@ -1,0 +1,42 @@
+# SR1318 condition (b): every match on timeline_core::face::Input in the tree, and what it answers for Input::Word / Input::SelectAll
+
+Method: the variants were added and cargo test --no-run ran for timeline_core and stria (rc 0): a match without a wildcard would not compile. The ONE exhaustive match was face.rs word() (the key door): it gained the arm Input::Word(_) | Input::SelectAll => None (a word or select-all is no key).
+
+## sites (grep over timeline_core/src, handlers/stria/src, vessels/stria-view/src, unaos/crates/user-stria/src, unaos/crates/kernel/src/video), non-test
+unaos/libs/media/timeline_core/src/face/help.rs:144:    let k = match ev.input? {
+unaos/libs/media/timeline_core/src/face/source.rs:114:    let (x, y, up) = match ev.input {
+unaos/libs/media/timeline_core/src/face/source.rs:156:    let (x, y, button) = match *input {
+unaos/libs/media/timeline_core/src/face/source.rs:207:    let r = match ev.input? {
+unaos/libs/media/timeline_core/src/face/preview.rs:128:        if st.xform_at.is_none() || matches!(ev.input, Some(Input::Resize { .. })) {
+unaos/libs/media/timeline_core/src/face/preview.rs:135:    match ev.input? {
+unaos/libs/media/timeline_core/src/face/preview.rs:172:    let (down, x, y) = match ev.input? {
+unaos/libs/media/timeline_core/src/face/preview.rs:198:    matches!(ev.input, Some(Input::Key(KeyIn::Host { name: "Escape", text: false })))
+unaos/libs/media/timeline_core/src/face/preview.rs:227:        return match ev.input {
+unaos/libs/media/timeline_core/src/face/preview.rs:275:        return match ev.input {
+unaos/libs/media/timeline_core/src/face/preview.rs:412:    let (x, y) = match ev.input? {
+unaos/libs/media/timeline_core/src/face/preview.rs:436:    let (x, y) = match ev.input? {
+unaos/libs/media/timeline_core/src/face/preview.rs:920:        match *input {
+unaos/libs/media/timeline_core/src/face/preview.rs:928:        match input {
+unaos/libs/media/timeline_core/src/face/preview.rs:971:                        let want = history_reference(&input, &mut rb, note, || g.with
+unaos/libs/media/timeline_core/src/face/bin.rs:131:    match ev.input {
+unaos/libs/media/timeline_core/src/face/bin.rs:363:    match ev.input? {
+unaos/libs/media/timeline_core/src/face/route.rs:40:            (Some(want), Some(got)) => want == got || (self.preview == Some(got) && matc
+unaos/libs/media/timeline_core/src/face/route.rs:130:    if got == want || st.pointer.is_none() || st.drag.is_some() || st.src_scrub.is_some
+unaos/libs/media/timeline_core/src/face/route.rs:153:    match ev.input {
+unaos/libs/media/timeline_core/src/face/route.rs:470:        let x = match ev.input? {
+unaos/libs/media/timeline_core/src/face/route.rs:644:            stale |= sc.st.track_grab.is_some() && st.track_grab.is_none() && matches!(
+unaos/libs/media/timeline_core/src/face/route.rs:666:            let (x, y, press) = match ev.input {
+unaos/libs/media/timeline_core/src/face/route.rs:708:            assert!(matches!(ev.input, Some(Input::Press { .. })) && sc.still.is_none()
+unaos/libs/media/timeline_core/src/face.rs:189:    match *input {
+handlers/stria/src/nle_face.rs:5416:        let pt = match ev.input { Some(timeline_core::face::Input::Move { x, y } | timeline_core::face::
+handlers/stria/src/nle_face.rs:10446:        let pt = match ev.input { Some(Input::Press { x, y, .. } | Input::Move { x, y } | Input::Releas
+
+Each site above other than face.rs word() reads specific variants under a wildcard (_ => None / return None / Taken(false) only for the bin's own Surface, which a word or select-all never comes from: no Surface) or a matches!; so a Word or SelectAll is taken by no row but the history note's (face/preview.rs history: Picked::Clear while the history note stands). The order sweep (faceroute_order_table, faceroute_unknown_mods) swept both new inputs over every scene and Surface: dispatch equals the reference.
+
+## the kernel (vplay.rs, READ ONLY): no match on Input; four constructor sites, no arm to add
+2015:    timeline_core::face::word(&timeline_core::face::Input::Key(timeline_core::face::KeyIn::Ring(b)), &timeline_core::face::Keymap::defa
+2440:    let input = Input::Press { x: x as f64, y: (y - y0) as f64, mods: press_mods() };
+2484:    let input = Input::Move { x: x as f64, y: y as f64 - e.y0 as f64 };
+2509:    let r = timeline_core::face::release(&Input::Release { x: px, y: py, mods: press_mods() }, &mut e.face, &mut e.st, &at)?; // STRIAF
+
+user-stria and vessels/stria-view: no use of face::Input.

@@ -1490,6 +1490,8 @@ impl Face {
             SMessage::BrowserResize(w, h, _) => Some(Input::Resize { w, h }),
             SMessage::BrowserKey(ref k) => Some(Input::Key(timeline_core::face::KeyIn::Host { name: k, text: false })), // STRIAFACEBINC (LEDGER SR1311): the picture drags' Escape arms read it (a key carries no Surface: no other row takes it)
             SMessage::BrowserText(ref t) => Some(Input::Key(timeline_core::face::KeyIn::Host { name: t, text: true })),
+            SMessage::Input { ref target, ref text } if target == SURFACE => Some(Input::Word(text)), // STRIAFACEHISTORY (LEDGER SR1318): the face's word and select-all reach the core (the history note's clear reads them)
+            SMessage::BrowserSelectAll => Some(Input::SelectAll),
             _ => None,
         };
         let from = timeline_core::face::Surfaces { got: msg.surface(), face: self.surface, preview: self.split.map(|s| s.preview), tracks: self.split.map(|s| s.tracks), bin: self.split.and_then(|s| s.bin).map(|b| b.n) };
@@ -5117,10 +5119,7 @@ impl Face {
     pub fn verb(&mut self, v: &str) -> bool {
         if let Some(r) = self.grade_slider_verb(v) { return r; } // STRIAGRADESLIDER (SR9986): `grade-slider [bright|contrast|sat|off]` arms the grade slider (file tail)
         let v = swap_sync_button_alias(v); // STRIACLIPSWAPSYNCBUTTON (SR9968): the button words read as `swap-prev sync` / `swap-next sync`, before the undo entry is named (file tail)
-        if let Some(r) = self.undo_jump_verb(v) { return r; } if let Some(r) = self.history_rows_verb(v) { return r; } if v == "history" {
-            self.history_note(timeline_core::editor::HISTORY_N); // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone (file tail)
-            return true;
-        }
+        if let Some(r) = self.undo_jump_verb(v) { return r; } if let Some(r) = self.history_rows_verb(v) { return r; } // STRIAFACEHISTORY (SR1318): bare `history` (HISTORY_N) through the same word road (timeline_core::face::history_word)
         let mark = (self.state.commits(), self.state.undo_depth()); // STRIATRACKDUPMETERS (SR10121): the step count and undo depth before the word (file tail)
         let armed = self.state.arm_word(v);
         let before = self.duration_before(); // STRIACLIPDURNOTEALL (SR9818): the set, its lengths and the note before the word (file tail)
@@ -5954,13 +5953,13 @@ impl Face {
 impl Face {
     /// `history <n>`: the line, or the refusal; `None` for any other word.
     fn history_rows_verb(&mut self, v: &str) -> Option<bool> {
-        let arg = v.strip_prefix("history ")?.trim();
-        let max = timeline_core::editor::UNDO_MAX;
-        self.last_error = Some(match arg.parse::<usize>() {
-            Ok(n) if (1..=max).contains(&n) => return self.history_note(n), // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone, last_error untouched by success (file tail)
-            _ => format!("history: {arg:?} is not a count 1..={max}"),
-        });
-        Some(true)
+        match timeline_core::face::history_word(v)? { // STRIAFACEHISTORY (LEDGER SR1318): `history` and `history <n>` read by timeline_core::face (bare `history` too, the verb's old arm)
+            Ok(n) => self.history_note(n), // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone, last_error untouched by success (file tail)
+            Err(refusal) => {
+                self.last_error = Some(refusal);
+                Some(true)
+            }
+        }
     }
 }
 
@@ -7651,18 +7650,9 @@ impl Face {
     /// message that keeps it. STRIAFACEBINC (LEDGER SR1311): the pointer pick is timeline_core::face's `history`; the clear on
     /// the face's word, a key and select-all, and the re-offer, stay here (4c: the history note's state).
     fn history_pick(&mut self, msg: &SMessage) -> Option<bool> {
-        self.note.as_ref().filter(|n| n.starts_with("history: "))?; // SR9837 COMPOSED: SR973's pick acts on its own history note; SR9079's watch note (set after SR9026's clear_note) is not cleared and re-dispatched forever
-        if let Some(p) = self.history_road(msg, false) {
-            return self.history_picked(msg, p);
-        }
-        match msg {
-            SMessage::Input { target, .. } if target == SURFACE => {}
-            SMessage::BrowserKey(_) | SMessage::BrowserText(_) | SMessage::BrowserSelectAll => {}
-            _ => return None,
-        }
-        self.note = None;
-        self.on(msg);
-        Some(true)
+        self.note.as_deref().filter(|n| timeline_core::face::is_history_note(n))?; // SR9837 COMPOSED: only the history note (never SR9079's watch note); the core's one rule, asked first so no other message builds the pick's facts
+        let p = self.history_road(msg, false)?; // STRIAFACEHISTORY (LEDGER SR1318): the note guard (SR9837 COMPOSED: only the history note, never SR9079's watch note), the pick and the clear on the word / a key / select-all are timeline_core::face's `history`
+        self.history_picked(msg, p)
     }
     /// STRIAFACEBINC (LEDGER SR1311): one history pick road with the face's facts: the note, whether the message row shows it,
     /// the history line's redo separator and the face's font hit (`preview`: the split preview's `face::preview_history`, else
@@ -8677,19 +8667,13 @@ impl Face {
 // cleared, so serve does not warn and stria-view lists it under note). A press on an entry `r<q> <word>` runs SR934's one jump road, `redo <q>`: forward to after that entry,
 // named on the message line; a press elsewhere in the redo part is taken and moves nothing. Owed: NLE-UNDO-PICK-SPLIT.
 
-/// STRIAUNDOTHREE (SR9027): the separator between the undo line and the redo entries on the note.
-const REDO_SEP: &str = " || redo: ";
+// STRIAUNDOTHREE (SR9027): the separator between the undo line and the redo entries on the note.
+use timeline_core::face::REDO_SEP; // STRIAUNDOTHREE (SR9027); STRIAFACEHISTORY (SR1318): timeline_core::face's
 
 impl Face {
-    /// STRIAUNDOTHREE (SR9027): `line` (a history line) with the top `n` redo entries after [`REDO_SEP`]; `line` unchanged
-    /// when there is nothing to redo.
-    fn with_redo(&self, line: String, n: usize) -> String {
-        let r = self.state.redo_history(n);
-        if r.is_empty() {
-            return line;
-        }
-        let items: Vec<String> = r.iter().map(|&(q, w)| format!("r{q} {}", w.unwrap_or("(unnamed)"))).collect();
-        format!("{line}{REDO_SEP}{}", items.join(" | "))
+    /// STRIAUNDOTHREE (SR9027): the history note; STRIAFACEHISTORY (LEDGER SR1318): timeline_core::face's `history_note`.
+    fn with_redo(&self, n: usize) -> String {
+        timeline_core::face::history_note(&self.state, n)
     }
 }
 
@@ -10772,12 +10756,7 @@ impl Face {
     /// STRIASTACKTOOL: `stack: <n> layers` when the step at the playhead shows more than two video layers, else `None`.
     pub fn stack_note(&self) -> Option<String> {
         let ph = self.state.playhead;
-        if ph < 0 {
-            return None;
-        }
-        let step = match self.stack_paint.unwrap_or_else(|| timeline_core::schedule::stack_step(&self.state.timeline, ph, &*self.sources)) { Ok(s) => s?, Err(e) => return Some(format!("stack: refused ({e})")) }; // STRIASTACKINDEX (SR9173): a stack the real index refuses is named (file tail). STRIAKSTACKPAINT (SR9143): the paint's one step (file tail)
-        let n = step.layers();
-        (n > 2).then(|| format!("stack: {n} layers"))
+        timeline_core::face::stack_note(ph, || self.stack_paint.unwrap_or_else(|| timeline_core::schedule::stack_step(&self.state.timeline, ph, &*self.sources))) // STRIAFACEHISTORY (LEDGER SR1318): the rule is timeline_core::face's stack_note; STRIASTACKINDEX (SR9173): a stack the real index refuses is named; STRIAKSTACKPAINT (SR9143): the paint's one step (file tail)
     }
 }
 
@@ -19996,7 +19975,7 @@ impl Face {
 impl Face {
     /// STRIAFACENOTEHISTORY: the top `n` undo entries (and the redo entries) on the note; always `Some(true)`.
     fn history_note(&mut self, n: usize) -> Option<bool> {
-        let line = self.with_redo(self.state.history_line(n), n);
+        let line = self.with_redo(n); // STRIAFACEHISTORY (SR1318): timeline_core::face's history_note
         self.track_gain_note(Some(line));
         Some(true)
     }
