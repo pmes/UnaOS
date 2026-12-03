@@ -1,0 +1,66 @@
+EXITSTACK (SR10239) — witness readings, every [exstk] line of the windowed exits, the reaps and the service taker, per run.
+Read with: awk 'index($0,"[exstk] exit") || index($0,"[exstk] reap") || index($0,"[exstk] svc") || index($0,"[stack] exit-room") || index($0,"overflow guard hit")'
+Columns: size = the stack's usable bytes; life = its lifetime high before the probe; entry = bytes in use when the probe started; high = the deepest point SINCE the probe started (the teardown's own depth).
+Runs: w1 = base eafed61c1 + witness; a1, a2 = fix + witness (16 KiB ring-3 stacks); a3 = fix + 32 KiB ring-3 stacks + witness. All complete (sidecar completion=complete), full 900 s wall, one QEMU at a time.
+
+== w1 (completion=complete, KELF pg=3468)
+299: [exstk] reap tid=9 cpu=1 kind=1 size=65536 life=3184 entry=888 high=4288
+2174: [stack] exit-room task=winx-app tid=75 high=12752 of 16384 site=exit (within a quarter of the guard)
+2175: [exstk] exit tid=75 name=winx-app cpu=3 size=16384 life=15936 entry=680 high=12752
+2367: [exstk] reap tid=80 cpu=5 kind=1 size=65536 life=3520 entry=888 high=3968
+2834: [exstk] reap tid=82 cpu=3 kind=1 size=65536 life=4048 entry=888 high=6448
+4034: [stack] exit-room task=bg-user tid=107 high=13848 of 16384 site=exit (within a quarter of the guard)
+4035: [exstk] exit tid=107 name=bg-user cpu=3 size=16384 life=15088 entry=680 high=13848
+4047: [exstk] exit tid=108 name=winx7-app cpu=4 size=16384 life=4464 entry=680 high=6240
+4092: [exstk] exit tid=111 name=dmg-owner cpu=4 size=16384 life=12312 entry=680 high=13848
+4093: [exstk] reap tid=112 cpu=5 kind=1 size=65536 life=3968 entry=888 high=1392
+4108: [exstk] reap tid=114 cpu=3 kind=1 size=65536 life=6448 entry=888 high=6448
+4145: [exstk] reap tid=115 cpu=1 kind=1 size=65536 life=4288 entry=888 high=12568
+5969: [exstk] reap tid=170 cpu=5 kind=1 size=65536 life=3968 entry=888 high=14056
+  all 40 exits: deepest exit path 13848
+
+== a1 (completion=complete, KELF pg=3466)
+302: [exstk] reap tid=10 cpu=1 kind=1 size=65536 life=3184 entry=904 high=4304
+2103: :: STACK: task=winx-app overflow guard hit sp=0x411abb0 cpu=3 id=77 low=0x4116e00 size=16384 guard=8192 entered ::
+2114: [exstk] exit tid=77 name=winx-app cpu=3 size=16384 life=16384 entry=680 high=6240
+2302: [exstk] reap tid=81 cpu=5 kind=1 size=65536 life=3536 entry=904 high=3984
+2771: [exstk] reap tid=83 cpu=3 kind=1 size=65536 life=4064 entry=904 high=6464
+3924: [exstk] exit tid=107 name=bg-user cpu=3 size=16384 life=14752 entry=680 high=6240
+3948: [exstk] exit tid=108 name=winx7-app cpu=4 size=16384 life=12824 entry=680 high=6240
+3986: [exstk] exit tid=111 name=dmg-owner cpu=4 size=16384 life=12824 entry=680 high=6240
+3998: [exstk] reap tid=112 cpu=1 kind=1 size=65536 life=4304 entry=904 high=1488
+4005: [exstk] reap tid=114 cpu=3 kind=1 size=65536 life=6464 entry=904 high=6464
+4038: [exstk] reap tid=115 cpu=3 kind=1 size=65536 life=6464 entry=904 high=6464
+5867: [exstk] reap tid=170 cpu=1 kind=1 size=65536 life=4304 entry=904 high=6928
+5880: [exstk] reap tid=171 cpu=3 kind=1 size=65536 life=6464 entry=904 high=6464
+  all 40 exits: deepest exit path 6240
+  service taker (usb-pump, 32768): 74 passes, deepest 15440
+
+== a2 (completion=complete, KELF pg=3465)
+301: [exstk] reap tid=10 cpu=1 kind=1 size=65536 life=3184 entry=904 high=4304
+2090: :: STACK: task=winx-app overflow guard hit sp=0x411abb0 cpu=3 id=77 low=0x4116e00 size=16384 guard=8192 entered ::
+2102: [exstk] exit tid=77 name=winx-app cpu=3 size=16384 life=16384 entry=680 high=6272
+2369: [exstk] reap tid=81 cpu=5 kind=1 size=65536 life=3184 entry=904 high=3984
+3927: [exstk] exit tid=108 name=bg-user cpu=1 size=16384 life=15608 entry=688 high=6280
+3952: [exstk] exit tid=109 name=winx7-app cpu=4 size=16384 life=12832 entry=688 high=6280
+3990: [exstk] exit tid=112 name=dmg-owner cpu=4 size=16384 life=4472 entry=688 high=6280
+3998: [exstk] reap tid=113 cpu=5 kind=1 size=65536 life=3984 entry=904 high=1488
+4020: [exstk] reap tid=114 cpu=3 kind=1 size=65536 life=4064 entry=904 high=6496
+5861: [exstk] reap tid=169 cpu=3 kind=1 size=65536 life=6496 entry=904 high=6928
+  all 40 exits: deepest exit path 6280
+  service taker (usb-pump, 32768): 69 passes, deepest 15440
+
+== a3 (completion=complete, KELF pg=3465)
+301: [exstk] reap tid=10 cpu=1 kind=1 size=65536 life=3184 entry=904 high=4304
+2115: [exstk] exit tid=76 name=winx-app cpu=3 size=32768 life=16448 entry=680 high=6272
+2309: [exstk] reap tid=81 cpu=5 kind=1 size=65536 life=3536 entry=904 high=3984
+2791: [exstk] reap tid=83 cpu=3 kind=1 size=65536 life=3536 entry=904 high=6496
+3895: [exstk] exit tid=106 name=bg-user cpu=3 size=32768 life=15600 entry=680 high=6272
+3918: [exstk] exit tid=107 name=winx7-app cpu=4 size=32768 life=12824 entry=680 high=6272
+3956: [exstk] exit tid=110 name=dmg-owner cpu=4 size=32768 life=12824 entry=680 high=6272
+3965: [exstk] reap tid=111 cpu=3 kind=1 size=65536 life=6496 entry=904 high=1488
+3972: [exstk] reap tid=112 cpu=1 kind=1 size=65536 life=4304 entry=904 high=6496
+4001: [exstk] reap tid=114 cpu=3 kind=1 size=65536 life=6496 entry=904 high=6496
+5827: [exstk] reap tid=169 cpu=1 kind=1 size=65536 life=6496 entry=904 high=6496
+  all 40 exits: deepest exit path 6272
+  service taker (usb-pump, 32768): 78 passes, deepest 15856

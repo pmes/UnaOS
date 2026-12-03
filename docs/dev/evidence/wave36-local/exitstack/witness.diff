@@ -1,0 +1,228 @@
+diff --git a/unaos/crates/kernel/src/arch/x86_64/sched.rs b/unaos/crates/kernel/src/arch/x86_64/sched.rs
+index df72d31dc..4282ddb53 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/sched.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/sched.rs
+@@ -3727,7 +3727,7 @@ pub fn exit() -> ! {
+             crate::arch::memory::restore_kernel_cr3();
+             // VUGSPREAD: keep the `cr3_live` shadow honest across a teardown restore — see `SchedCpu::cr3_live`.
+             SCHED[cpu].cr3_live.store(crate::arch::memory::kernel_cr3(), Ordering::Relaxed);
+-            user_space_release(user_cr3, (*raw).id);
++            let probe = super::stackguard::exit_room_begin(); user_space_release(user_cr3, (*raw).id); if let Some(p) = probe { let h = super::stackguard::exit_room_end(&p, (*raw).id, (*raw).name); super::stackguard::wit_exit(&p, h, (*raw).id, (*raw).name); } // EXITSTACK (SR10239): the teardown's own depth on this slab, `[stack] exit-room` past three quarters (stackguard.rs tail). LINE-NEUTRAL fold, code first
+         }
+         // DRAINRESCUE — release any window-manager drain barrier this task raised and can no longer
+         // lower. `exit()` is this arch's single voluntary terminus (kernel trampoline return,
+@@ -6583,7 +6583,7 @@ fn run() -> ! {
+ /// Teardown MIRRORS `exit`: restore the kernel CR3 first (this task ran under its own CR3, which is
+ /// still live on this core; that `mov cr3` full-flush retires the slot's user TLB entries) BEFORE the
+ /// slot is freed, so no core is left standing on a dead or reused root.
+-fn reap_killed(task: Box<Task>) { let tid = task.id; // APSTACK (SR10238): named on the `[stack] ap-room` line at the tail. LINE-NEUTRAL fold, code first
++fn reap_killed(task: Box<Task>) { let tid = task.id; let wprobe = super::stackguard::probe_begin(); // APSTACK (SR10238): named on the `[stack] ap-room` line at the tail. LINE-NEUTRAL fold, code first
+     // WINX-7: post the completion here too. A REAPED task never runs `exit()` — the scheduler drops
+     // it where it stands — so without this a joiner parked on a killed thread would wait forever,
+     // which is the one way a `kill` could leave a process MORE stuck than before it was killed.
+@@ -6635,7 +6635,7 @@ fn reap_killed(task: Box<Task>) { let tid = task.id; // APSTACK (SR10238): named
+     // wake path, and retires at its next syscall return. Called AFTER the drop so no Box and no lock is
+     // held; legal in this context for the same reason `park_blocked`/`drain_due_sleepers` are — the
+     // scheduler context takes the sleeper/bucket locks and re-readies outside them, in that order.
+-    let _ = kill_wake_parked(); super::stackguard::ap_reap_room(tid); // APSTACK (SR10238): this AP's high mark after the reap, said once per new peak past the old 16 KiB. LINE-NEUTRAL fold, code first
++    let _ = kill_wake_parked(); if let Some(p) = wprobe { let h = super::stackguard::probe_end(&p); super::stackguard::wit_reap(&p, h, tid); } super::stackguard::ap_reap_room(tid); // APSTACK (SR10238): this AP's high mark after the reap, said once per new peak past the old 16 KiB. LINE-NEUTRAL fold, code first
+ }
+ 
+ /// TEARDOWN-1: is the task running on THIS core carrying an ARMED kill? Two atomic loads on the fast
+diff --git a/unaos/crates/kernel/src/arch/x86_64/stackguard.rs b/unaos/crates/kernel/src/arch/x86_64/stackguard.rs
+index c3872df8a..65d902b1d 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/stackguard.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/stackguard.rs
+@@ -778,3 +778,154 @@ pub fn ap_reap_room(tid: u64) {
+         serial_println!("[stack] ap-room cpu={} high={} of {} site=reap tid={} (deeper than the old 16384)", cpu, h, top - lo, tid);
+     }
+ }
++
++// ── EXITSTACK (SR10239): the room a teardown leaves on the stack it runs on ─────────────────────────────
++//
++// `sched::exit` tears a user program down on the dying task's own 16 KiB kernel stack with IF=0 (the slot's
++// windows, its frames, its handle row). It used to composite the whole panel there (`wm::close`), measured
++// past the stack's size; closing a window now owes that pass to the compositor's service lane (wm.rs
++// `close_pass_owe`). This keeps the next deep teardown visible before it is an overflow: the span below RSP
++// is repainted at the start of the teardown and scanned at its end, so the reading is the teardown's own
++// depth, not the task's lifetime. Containment first: a stack is painted only when RSP lies inside it.
++
++/// The paint a probe lays on a TASK slab: `sched::STACK_POISON`'s value, so a `witness` build's lifetime
++/// reading (`slab_high`, STACKHIGH, `tests stackroom`) reads the same byte.
++const TASK_PAINT: u8 = 0xAB;
++/// Bytes left unpainted under RSP for the painter's own use.
++const PROBE_MARGIN: u64 = 256;
++
++/// A stack span a probe painted: `[lo, top)`, its paint byte, the lifetime high read before the paint,
++/// and RSP at the start (bytes used = `top - entry`).
++#[derive(Clone, Copy)]
++pub struct Probe {
++    pub lo: u64,
++    pub top: u64,
++    paint: u8,
++    pub life: Option<u64>,
++    pub entry: u64,
++    /// 0 = task slab, 1 = AP static stack, 2 = BSP firmware stack.
++    pub kind: u8,
++}
++
++#[inline(always)]
++fn rsp_now() -> u64 {
++    let sp: u64;
++    // SAFETY: reads RSP.
++    unsafe { core::arch::asm!("mov {}, rsp", out(reg) sp, options(nomem, nostack, preserves_flags)) };
++    sp
++}
++
++/// The stack RSP is inside, by containment: the current task's usable slab, this AP's static stack, or the
++/// BSP's painted span. Anything else (an IST, an unknown stack) is `None` and is never painted.
++fn stack_of(rsp: u64) -> Option<(u64, u64, u8, u8)> {
++    let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
++    if let Some((base, len)) = super::sched::current_slab(cpu) {
++        let (lo, top) = (base + super::sched::STACK_GUARD as u64, base + len as u64);
++        if rsp >= lo + PROBE_MARGIN && rsp < top {
++            return Some((lo, top, TASK_PAINT, 0));
++        }
++    }
++    if APS_ARMED.load(Ordering::Acquire) & (1 << cpu) != 0 {
++        if let Some((_, lo, top)) = super::smp::ap_guard_bounds(cpu) {
++            if rsp >= lo + PROBE_MARGIN && rsp < top {
++                return Some((lo, top, PAINT, 1));
++            }
++        }
++    }
++    if cpu == 0 && BSP_GUARD.load(Ordering::Acquire) != 0 {
++        let (lo, top) = (BSP_PAINT_LO.load(Ordering::Relaxed), BSP_TOP.load(Ordering::Relaxed));
++        if lo != 0 && rsp >= lo + PROBE_MARGIN && rsp < top {
++            return Some((lo, top, PAINT, 2));
++        }
++    }
++    None
++}
++
++/// Bytes used of `[lo, top)` by `paint` (the lowest byte that differs).
++fn depth_of(lo: u64, top: u64, paint: u8) -> u64 {
++    let mut a = lo;
++    while a < top {
++        // SAFETY: a mapped stack span chosen by `stack_of`.
++        if unsafe { core::ptr::read_volatile(a as *const u8) } != paint {
++            return top - a;
++        }
++        a += 1;
++    }
++    0
++}
++
++/// Start a probe on the current stack: read its lifetime high, then repaint `[lo, RSP - margin)`. Nothing
++/// lives below RSP; with IF=1 an interrupt frame there is live only while this painter is paused.
++pub fn probe_begin() -> Option<Probe> {
++    let rsp = rsp_now();
++    let (lo, top, paint, kind) = stack_of(rsp)?;
++    let life = if kind != 0 || cfg!(feature = "witness") { Some(depth_of(lo, top, paint)) } else { None };
++    let hi = rsp - PROBE_MARGIN;
++    if hi > lo {
++        // SAFETY: `[lo, hi)` is inside the stack RSP is on and below this function's frame; DF is clear (ABI).
++        unsafe {
++            core::arch::asm!("rep stosb", inout("rdi") lo => _, inout("rcx") hi - lo => _, in("al") paint, options(nostack, preserves_flags));
++        }
++    }
++    Some(Probe { lo, top, paint, life, entry: rsp, kind })
++}
++
++/// End a probe: the deepest point since [`probe_begin`] (bytes from the top), then the lifetime reading is put
++/// back (the bytes between the lifetime high and this reading are written non-paint), so every lifetime
++/// reader (`[stack] ap-room`, `room kind=`, STACKHIGH, `tests stackroom`) reads the maximum, as before.
++pub fn probe_end(p: &Probe) -> u64 {
++    let h = depth_of(p.lo, p.top, p.paint);
++    if let Some(life) = p.life {
++        if life > h && life <= p.top - p.lo {
++            // SAFETY: below the deepest point this teardown reached and above `lo`, on the stack we run on (IF=0
++            // at every caller that matters; the bytes are dead).
++            unsafe { core::ptr::write_bytes((p.top - life) as *mut u8, 0, (life - h) as usize) };
++        }
++    }
++    h
++}
++
++/// The deepest exit path said so far (one line per new deepest point past three quarters of the stack).
++static EXIT_PEAK: AtomicU64 = AtomicU64::new(0);
++
++/// `sched::exit`, before the address-space release: a probe on the dying task's slab (`None` off the slab).
++pub fn exit_room_begin() -> Option<Probe> {
++    probe_begin().filter(|p| p.kind == 0)
++}
++
++/// `sched::exit`, after the release: when the teardown came within a quarter of the stack and deeper than any
++/// exit said before, one line. Returns the reading.
++pub fn exit_room_end(p: &Probe, tid: u64, name: &str) -> u64 {
++    let h = probe_end(p);
++    let size = p.top - p.lo;
++    if h > size - size / 4 && h > EXIT_PEAK.load(Ordering::Relaxed) {
++        EXIT_PEAK.store(h, Ordering::Relaxed);
++        serial_println!("[stack] exit-room task={} tid={} high={} of {} site=exit (within a quarter of the guard)", name, tid, h, size);
++    }
++    h
++}
++
++// ── EXITSTACK WITNESS (temporary, SR10239 measurement; not for commit) ───────────────────────────────
++/// The current stack without a repaint: (kind 0 task / 1 ap / 2 bsp / 9 other, size, used = top - rsp, high
++/// since the last probe_begin or lifetime).
++pub fn wit_peek() -> (u8, u64, u64, u64) {
++    let rsp = rsp_now();
++    match stack_of(rsp) {
++        Some((lo, top, paint, kind)) => (kind, top - lo, top - rsp, depth_of(lo, top, paint)),
++        None => (9, 0, 0, 0),
++    }
++}
++pub fn wit_exit(p: &Probe, h: u64, tid: u64, name: &str) {
++    let cpu = crate::arch::percpu::this_cpu().cpu_index;
++    serial_println!("[exstk] exit tid={} name={} cpu={} size={} life={} entry={} high={}", tid, name, cpu, p.top - p.lo, p.life.map(|l| l as i64).unwrap_or(-1), p.top - p.entry, h);
++}
++pub fn wit_reap(p: &Probe, h: u64, tid: u64) {
++    let cpu = crate::arch::percpu::this_cpu().cpu_index;
++    serial_println!("[exstk] reap tid={} cpu={} kind={} size={} life={} entry={} high={}", tid, cpu, p.kind, p.top - p.lo, p.life.map(|l| l as i64).unwrap_or(-1), p.top - p.entry, h);
++}
++pub fn wit_close(site: &str, id: u64, phase: &str) {
++    let (k, size, used, high) = wit_peek();
++    let cpu = crate::arch::percpu::this_cpu().cpu_index;
++    let tid = super::sched::current_id().unwrap_or(0);
++    serial_println!("[exstk] {} {} id={} tid={} cpu={} kind={} size={} used={} high={}", site, phase, id, tid, cpu, k, size, used, high);
++}
+diff --git a/unaos/crates/kernel/src/video/wm.rs b/unaos/crates/kernel/src/video/wm.rs
+index 9ca49e267..90effe0f5 100644
+--- a/unaos/crates/kernel/src/video/wm.rs
++++ b/unaos/crates/kernel/src/video/wm.rs
+@@ -2641,6 +2641,7 @@ fn move_to_inner(id: WinId, expect_owner: Option<u64>, x: usize, y: usize) -> Mo
+ /// Close `id`, freeing its table row. The surface itself belongs to the owner's address space and is
+ /// not touched here — WC-B unmaps it. Returns `false` if `id` names no live window.
+ pub fn close(id: WinId) -> bool {
++    #[cfg(target_arch = "x86_64")] crate::arch::stackguard::wit_close("close", id as u64, "in"); // EXITSTACK WITNESS
+     // PAYGO-TERM — settle this window's battery while it still HAS a surface and a row. Everything
+     // below frees both, and after that there is no verdict to be had at any price. See
+     // [`paygo_at_close`]; it is a no-op for a window the deferral gate never turned away, which is
+@@ -2688,7 +2689,7 @@ pub fn close(id: WinId) -> bool {
+     // down for nothing, so there is no bracket left to close; a `cursor::repaint()` on this line
+     // would be an unbracketed whole-sprite cycle. `drain_deferred`'s masked handback and
+     // `composite`'s tail own the sprite through the publish. See [`erase`].
+-    composite(); winid_close_hooks_run(id, close_hooks); // WMCLOSEHOOK (rmbp-ledger B1038): an owner whose cell the WINID teardown cleared above (a close behind its back: the furniture disc, `close_all_furniture`, a Log Out) is told HERE — after the row was cleared under TABLE and the drain returned, with no wm lock held — by running its registered close-free (fns at this file's tail). LINE-NEUTRAL append, code first
++    #[cfg(target_arch = "x86_64")] crate::arch::stackguard::wit_close("close", id as u64, "pre"); composite(); #[cfg(target_arch = "x86_64")] crate::arch::stackguard::wit_close("close", id as u64, "out"); winid_close_hooks_run(id, close_hooks); // WMCLOSEHOOK (rmbp-ledger B1038): an owner whose cell the WINID teardown cleared above (a close behind its back: the furniture disc, `close_all_furniture`, a Log Out) is told HERE — after the row was cleared under TABLE and the drain returned, with no wm lock held — by running its registered close-free (fns at this file's tail). LINE-NEUTRAL append, code first
+     true
+ }
+ 
+@@ -2724,6 +2725,7 @@ pub fn close(id: WinId) -> bool {
+ /// about THIS function that does not go through the router at all, and one that stays true now that
+ /// the router has a live close path.
+ pub fn close_owner(owner_asid: u64) -> usize {
++    #[cfg(target_arch = "x86_64")] crate::arch::stackguard::wit_close("close_owner", owner_asid, "in"); // EXITSTACK WITNESS
+     // WEDGE-1r2 `<D1>`/`<d1>` — see `move_to`, and note that THIS is the path that matters most: it
+     // is reached from `sched::exit` → `clear_handle_row`, which has already masked interrupts, so a
+     // core that blocks on the `TABLE` acquisition below is unpreemptible and silent — and is upstream
+@@ -2821,7 +2823,7 @@ pub fn close_owner(owner_asid: u64) -> usize {
+     // down for nothing, so there is no bracket left to close; a `cursor::repaint()` on this line
+     // would be an unbracketed whole-sprite cycle. `drain_deferred`'s masked handback and
+     // `composite`'s tail own the sprite through the publish. See [`erase`].
+-    composite();
++    #[cfg(target_arch = "x86_64")] crate::arch::stackguard::wit_close("close_owner", owner_asid, "pre"); composite(); #[cfg(target_arch = "x86_64")] crate::arch::stackguard::wit_close("close_owner", owner_asid, "out");
+     n
+ }
+ 

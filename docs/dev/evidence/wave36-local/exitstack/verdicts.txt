@@ -1,0 +1,51 @@
+EXITSTACK (SR10239) — the lane's own verdict lines, before and after.
+Base: ap-f2, ap-f3 = apstack's runs f2/f3 (d46b55717, the same kernel code as this branch's base eafed61c1, no witness); w1 = eafed61c1 + witness.
+After: a1, a2 (325f6f403-shape fix + witness), a3 (+ 32 KiB ring-3 stacks + witness); f2, f3, f4 = the committed tip 280040b57, no witness (f1 truncated, not counted).
+Cell = lines/with PASS/with FAIL, counted with awk index() on each token.
+
+token                                         ap-f2     ap-f3     w1        a1        a2        a3        f2        f3        f4        
+[closemin] close-scope                        1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: APPQUIT:                                   2/1/0     2/1/0     2/0/1     2/1/0     2/1/0     2/0/1     2/1/0     2/1/0     2/1/0     
+:: PULSEQUIT:                                 1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: WINMEMORY:                                 1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+[winid] selftest                              1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: APPMENU: owner=7 closed reaped=true -> PASS1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: DOCKID:                                    1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     
+:: MENUDROP:                                  1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: WINMENU:                                   1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: WINX-1:                                    2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: WINX-3                                     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: WINX-7:                                    2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: WINX-8:                                    2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: QUARRYDOOR:                                1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: A11YTREE:                                  1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: DOCK: strip                                1/0/1     1/0/1     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/0/1     1/1/0     
+route=self-exit                               5/0/0     6/0/0     5/0/0     6/0/0     6/0/0     6/0/0     6/0/0     6/0/0     6/0/0     
+:: wc-x86: input focus ->                     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     
+input focus revoked                           7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     
+[winmem] save                                 2/0/0     2/0/0     2/0/0     2/0/0     3/0/0     2/0/0     2/0/0     2/0/0     2/0/0     
+[wc-a] close                                  129/0/0   129/0/0   127/0/0   129/0/0   128/0/0   128/0/0   125/0/0   128/0/0   128/0/0   
+[task] terminate                              48/0/0    48/0/0    48/0/0    48/0/0    48/0/0    48/0/0    47/0/0    48/0/0    48/0/0    
+:: U2-0a:                                     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: U2-0b:                                     0/0/0     0/0/0     0/0/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+RING-3 FAULT                                  3/0/0     3/0/0     3/0/0     4/0/0     4/0/0     4/0/0     4/0/0     4/0/0     4/0/0     
+
+[winmem] save, every run: app=vug frame=584,289,112,146 on=close ok=1 and app=pulse frame=512,217,256,290 on=close ok=1 (some runs also app=aether ... on=close ok=1).
+DOCKID FAIL is in every run, base included. APPQUIT bar_named=false FAIL is on base w1; after 280040b57 (masked-only deferral) see the f2-f4 columns.
+
+Whole-lane diff (verdicts.sh: every -> PASS|FAIL / PASS ::|FAIL :: line, digits normalised), base set (w1, ap-f2, ap-f3) vs the tip's runs (f2, f3, f4). Lines only in the tip's runs:
+:: LOGINRENDER: handler_max_ms=N zero_pass_max_ms=N worst_what=quarry:N moved=wallpaper-probe:N,prefs-watch:N -> FAIL :: bound_ms=N anchor=d
+:: SCROLLVIEW: steps=N clamp=ok blit=ok thumb=ok quarry=ok hw=ok tree=ok icons=FAIL(the blitted pane differs from a full paint) columns=ok t
+:: UN-Nb: ring-N #DB kill ran its teardown on the task slab -> PASS (killed=N moved=N) ::
+[wm-act] direct partition=true grab=true route=true content=true level=true tabcancel=true settle=true lead=skip close=true dragdead=true ct
+(KELFHASH, XNBIND and WN lines differ only by a hash or an address and are left out.) LOGINRENDER (handler_max_ms over its 100 ms bound) fails on the base too (apstack w1, w2, f3); SCROLLVIEW's blit-vs-full-paint legs fail on the base too (quarry= in apstack w3 and exitstack w1, columns= in exitstack w1); the [wm-act] direct line is a PASS with lead=skip.
+
+Lines only in the base set:
+:: APPQUIT: app=quarry win=N bar_named=false menu_down=false quit_routed=false row_gone=false owner_close=false model_freed=N surf_released=
+:: CLOCKBAR: anchored=N text=--:-- from=rtc drawn=N -> PASS ::
+:: DESKTOPCRAFT: corners=ok shadow=ok edge=ok(Npx) shadow_dark=ok(outer=eq inner=-N) hairline=ok black=ok veil=OVER(N/N) windows=N surface=N
+:: LOGINRENDER: handler_max_ms=N zero_pass_max_ms=N worst_what=quarry.font:N moved=wallpaper-probe:N,prefs-watch:N -> PASS :: bound_ms=N anc
+:: SCROLLVIEW: steps=N clamp=ok blit=ok thumb=ok quarry=FAIL(the blitted list differs from a full paint) hw=ok tree=ok icons=ok columns=FAIL
+:: SETTINGSMAP: keys=N rows=N orphans=N unrowed=N search=ok(Dock pins:N) -> FAIL :: live=bad owners_same=N keys=N/N gets_other=N table=ok(N/
+:: STARFIELD: gen_ms=N stars=N lensed=ok streams=N zircon=ok(facets=N) beam=ok shimmer_us=N -> FAIL ::
+:: ZOOM: z=N px_ok=N present_us=N -> FAIL :: panel=NxN smooth_us=N engage_us=N budget_us=N under=N lost=N why=pixel present_full_us=N presen

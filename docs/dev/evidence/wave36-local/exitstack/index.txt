@@ -1,0 +1,44 @@
+EXITSTACK (LEDGER SR10239) — evidence index
+
+Branch exec-exitstack off exec-apstack eafed61c1. Code commits 325f6f403 (the fix) and 280040b57 (the deferral only
+for a masked caller). Lane: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 CARGO_BUILD_JOBS=6
+./arroyo test 900, one QEMU at a time (`pgrep -a qemu` empty at each start; uptime at start and end in each run-*.txt).
+The lane's arroyo exit is 1 on the base and after the fix alike (standing unrelated FAIL lines); completion is read
+from the sidecar (`completion=`).
+
+design.md      the ONE place (CLOSE_PASS_OWED + its taker on the usb-pump service pass), the caller inventory per
+               arch (stack, size, IF, lock), the measurement, the fix and its two amendments; MEASURE: PASS by an
+               independent read-only agent in four rounds (round one FAILED on the ring-3 #DB kill on the 8 KiB IST)
+witness.diff   the temporary witness on the base (repaint-below-RSP probes at exit, reap and wm::close; the
+               permanent exit-room detector rode it); removed before the commits
+measure.txt    every witness reading of the windowed exits, the reaps and the service taker, runs w1 a1 a2 a3
+verdicts.txt   the lane's close / focus / compositor lines per run, and the whole-lane verdict diff base vs tip
+run-w1.txt     base eafed61c1 + witness: complete. Windowed exit paths 12752 / 13848 / 6240 / 13848 B on 16384
+               (two `[stack] exit-room` lines), deepest reap 14056 on 65536; winx-app's lifetime high 15936
+run-a1.txt     fix + witness, 16 KiB ring-3 stacks: complete. NOTE: its header says `git diff at run start: 228
+               lines` (the base witness) but the kernel QEMU ran was built from the fix tree, edited while that
+               run's build was still in progress: kernel-a1.elf carries `[exstk] svc` (1) and `U2-0b: ring-3`
+               (1), and the capture prints both. Counted as a fix run, not a base run.
+run-a2.txt     fix + witness: complete. Exit paths 6272..6280; reaps <= 6928; usb-pump taker <= 15440 of 32768;
+               winx-app's SYS_WIN_CREATE entered the guard absorber (`:: STACK: task=winx-app overflow guard hit
+               ... entered ::`), the reason for the 32 KiB ring-3 stack (design.md section 4)
+run-a3.txt     fix + 32 KiB ring-3 stacks + witness: complete. Exit paths 6272; deepest ring-3 lifetime 16448 of
+               32768; reaps <= 6496; taker <= 15856 of 32768
+run-g1.txt     go-red, fast mode, the #DB move disabled: complete; `:: U2-0b: ... -> FAIL (killed=1 moved=0) ::`
+run-p1/p2.txt  325f6f403 (owed every close): complete, no stack fault; APPQUIT bar_named=false FAIL in p1 and p2
+               (and a3) — the race amendment 2 removes (headers read `run f1`/`run f2`: renamed afterwards)
+run-f1.txt     tip 280040b57: TRUNCATED (completion=truncated) by the e1000/smolnet lock spin-wait (`[lock]
+               spin-wait name=e1000.rs:1070 ... ms=734596`), the same signature as apstack's run f1 before this
+               arc; not counted; no stack fault up to its end
+run-f2/f3/f4   tip 280040b57: complete, `git diff` 0 lines, no stack fault (the only OVERFLOW line is the
+               intentional lockreg-guard fixture, on the base too), `:: U2-0b: ... -> PASS (killed=1 moved=1) ::`,
+               no `[stack] exit-room` line, APPQUIT PASS
+check.txt      ./arroyo check, whole, on the committed tip
+
+Artifact (f2..f4's kernel.elf): `LC_ALL=C grep -a -o -F 'site=exit (within a quarter'` = 1, `'U2-0b: ring-3 #DB
+kill'` = 1, `'[exstk]'` = 0 (the witness is not in the committed build).
+
+LEDGER placement: SR10239 is at LEDGER.md:825, the last row of the one table `ledger-check.sh`'s `tables()` reads
+(lines 22..825; the rows after the blank line below it, SR10238 among them, are read by no gate — QUEUE's
+LEDGERBLIND line). Go-red: the row with its owner changed to `nobody` gave `ledger-check.sh` rc=1 and
+`docs/dev/LEDGER.md:825: SR10239 owner \`nobody\` not in orin · pi · rmbp · shared-gate · zenbook`; restored.
