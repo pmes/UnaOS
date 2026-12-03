@@ -14,7 +14,7 @@ PREFSCAP (B454): a ring-3 program's PREF_SET reaches only its own `app.<name>.*`
 after it, and the rows marked `yes` under `ring 3` (writer `program`); every other row is NOT settable
 from ring 3 (`prefs_core::cap`).
 
-Rows: 84.
+Rows: 86.
 
 | key | type | default | writers | ring 3 | reader | meaning |
 | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
@@ -48,7 +48,7 @@ Rows: 84.
 | `system.audio.output` | enum `hda \| usb` | `"hda"` | settings, program | yes | kernel audio sink seam (`audio/mod.rs`), Settings > General (Sound) | Where the kernel's sound goes: the internal HDA codec or the USB audio device (UAC1 B706); USB holds only while one is streaming. |
 | `system.audio.volume` | int `0..=16` | `12` | settings, keys, program | yes | kernel settings (audio) | Output level in sixteenths. |
 | `system.display.brightness` | int `1..=16` | `12` | settings, keys, program | yes | kernel settings, backlight | Panel level in sixteenths; never 0 (BRIGHTFLOOR: the backlight's OFF belongs to the idle blank). |
-| `system.display.font` | enum `sans \| serif \| mono` | `"sans"` | program | yes | kernel `video::text` (KERNELFONT) | The UI typeface family for captions, menus and running text: DejaVu Sans, Serif or Sans Mono (KERNELFONT B359; the console grid is always mono). |
+| `system.display.font` | enum `sans \| serif \| mono` | `"sans"` | program | yes | kernel `video::text` (KERNELFONT) | The UI typeface family for captions, menus and running text: sans = Inter, mono = JetBrains Mono, serif = the Serif role, which no vendored face fills yet: Settings does not offer it (font_core::ui::ui_families_offered) and a stored serif draws Inter (KERNELFONT B359, AETHERFACES SR10252 / AETHERFACES2 SR10255: font_core::ui::FACES; the console grid is always mono). |
 | `system.display.font_size` | int `9..=32` | `13` | settings, program | yes | kernel `video::text` (KERNELFONT) | UI text size in CSS px; device px = size x the panel's ppi (EDID) / 96, capped by the 16 px text cell; captions keep the bar-derived size. |
 | `system.display.icc` | string ≤255 printable | `""` | operator | — | kernel `video::colour::latch` (DISPLAYICCFILE) | The absolute path of an installed display profile (ICC matrix/TRC) that wins over the EDID at the display transform's latch; empty = the EDID's own (DISPLAYICCFILE B972). No Settings row until DISPLAY-ICC-FACE: the operator writes it (`pref set system.display.icc <path>`). |
 | `system.display.idle_min` | int `0..=1440` | `10` | settings | — | kernel settings (DIMIDLE) | Minutes before the idle blank; 0 = never. |
