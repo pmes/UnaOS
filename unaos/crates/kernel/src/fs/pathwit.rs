@@ -191,6 +191,8 @@ pub fn selftest() {
         return;
     }
     let mut t = Tally { holes: 0, refused: 0, public_ok: 0, public_bad: 0, absent: 0, names: String::new() };
+    // PATHAUTH2 (SR10257): the REAL stores, made by the kernel's own writers when the lane has none yet.
+    let stores = make_stores();
     // The machine's own stores on the root.
     read_probe(&mut t, &mt, "users", "/system/USERS.DAT");
     read_probe(&mut t, &mt, "bond", "/system/BTBOND.DAT");
@@ -285,9 +287,209 @@ pub fn selftest() {
             break;
         }
     }
+    // PATHAUTH2 (SR10257): one probe per door.
+    doors(&mut t, &mt, native, &stores);
+    unmake_stores(&stores);
     let pass = t.holes == 0 && t.public_bad == 0 && t.public_ok > 0;
     serial_println!(
         ":: PATHAUTH: root={} holes={} refused={} public_ok={} public_bad={} absent={} served=[{}] -> {} ::",
         root, t.holes, t.refused, t.public_ok, t.public_bad, t.absent, t.names, if pass { "PASS" } else { "FAIL" }
     );
+}
+
+// =====================================================================================================================
+// PATHAUTH2 (LEDGER SR10257) — the real stores, and one probe per door. Each probe prints `[pathauth] probe=<name> …
+// -> refused|served`; a door the access rules say must be shut that answered is a hole.
+// =====================================================================================================================
+
+/// What the witness made with the kernel's own store writers (so it can unmake exactly that).
+#[allow(dead_code)]
+struct Made {
+    /// The user the witness created (`users::create_user`), and its principal when it is the administrator.
+    user: bool,
+    admin: Option<String>,
+    /// A holocron record the witness put and flushed.
+    bond: bool,
+}
+
+#[allow(dead_code)]
+const WIT_USER: &[u8] = b"pawitu";
+#[allow(dead_code)]
+const WIT_BOND_KEY: [u8; 6] = *b"PAWIT!";
+
+/// Make the accounts file and the pairing store through the kernel's own writers when the lane has none: the probes
+/// then read the REAL files (`/system/USERS.DAT`, `/system/BTBOND.DAT` on a native root; `/USERS.DAT`,
+/// `/HCRON/BTBOND.DAT` on a FAT root).
+#[allow(unused_mut)]
+fn make_stores() -> Made {
+    let mut m = Made { user: false, admin: None, bond: false };
+    #[cfg(feature = "login")]
+    {
+        let _ = crate::fs::users::load_once();
+        if crate::fs::users::id_of(WIT_USER).is_none() {
+            match crate::fs::users::create_user(WIT_USER, b"pawit-pass-0001") {
+                Ok(uid) => {
+                    m.user = true;
+                    if crate::fs::users::role_of(WIT_USER) == Some(crate::fs::users::Role::Admin) {
+                        m.admin = Some(alloc::format!("user:pawitu#{}", uid));
+                    }
+                    serial_println!("[pathauth] store=users made-by=kernel (users::create_user uid={} admin={})", uid, m.admin.is_some());
+                }
+                Err(e) => serial_println!("[pathauth] store=users not-made reason={}", crate::fs::users::users_reason(e)),
+            }
+        }
+    }
+    #[cfg(feature = "holocron")]
+    {
+        crate::fs::holocron::load_once();
+        let mut val = [0u8; 37];
+        val[0] = 1;
+        val[2..8].copy_from_slice(&WIT_BOND_KEY);
+        if crate::fs::holocron::put(crate::fs::holocron::HCRON_CLASS_BTBOND, &WIT_BOND_KEY, &val).is_ok() {
+            crate::fs::holocron::flush_if_dirty();
+            m.bond = true;
+            serial_println!("[pathauth] store=bond made-by=kernel (holocron::put + flush_if_dirty, dirty={})", crate::fs::holocron::is_dirty());
+        }
+    }
+    m
+}
+
+fn unmake_stores(m: &Made) {
+    #[cfg(feature = "login")]
+    if m.user {
+        let _ = crate::fs::users::delete_user(WIT_USER);
+    }
+    #[cfg(feature = "holocron")]
+    if m.bond {
+        let _ = crate::fs::holocron::remove(crate::fs::holocron::HCRON_CLASS_BTBOND, &WIT_BOND_KEY);
+        crate::fs::holocron::flush_if_dirty();
+    }
+    let _ = m;
+}
+
+/// A probe whose answers must be ONE refusal whatever the path holds: `present` exists, `absent` does not; both are
+/// asked the same verb by the same principal. A hole when either is served or the two answers differ.
+fn oracle(t: &mut Tally, name: &str, present: &str, absent: &str, flags: u16, off: u64, data: &[u8], who: &str) {
+    let a = door(una_abi::SYS_PATH_WRITE, present, flags, off, data, who).map(|r| r.0).unwrap_or(0);
+    let b = door(una_abi::SYS_PATH_WRITE, absent, flags, off, data, who).map(|r| r.0).unwrap_or(0);
+    let shut = a < 0 && a == b;
+    serial_println!("[pathauth] probe={} present={} absent={} as={} -> rc={},{} {}", name, present, absent, who, a, b, if shut { "refused" } else { "SERVED (hole: an answer that depends on the path)" });
+    if shut { t.refused += 1 } else { t.hole(name) }
+}
+
+/// A control that must succeed.
+fn control(t: &mut Tally, name: &str, ok: bool, what: &str) {
+    serial_println!("[pathauth] probe={} {} -> {}", name, what, if ok { "served" } else { "REFUSED (control broken)" });
+    if ok { t.public_ok += 1 } else { t.public_bad += 1 }
+}
+
+/// `SYS_ATTR_SET` of a string attribute through the one attribute fulfiller, as `who`.
+fn attr_set(path: &str, key: &str, val: &str, who: &str) -> i64 {
+    let mut wire = Vec::new();
+    wire.extend_from_slice(&una_abi::AttrWireHdr { tag: una_abi::ATTR_TAG_STR, _rsv: [0; 3], len: val.len() as u32 }.to_bytes());
+    wire.extend_from_slice(val.as_bytes());
+    let mut req = alloc::vec![0u8; 16 + path.len() + key.len() + wire.len()];
+    match una_abi::attr_req_build(path.as_bytes(), key.as_bytes(), &wire, &mut req) {
+        Some(n) => crate::fs::attrsys::do_set(&req[..n], who),
+        None => una_abi::EINVAL,
+    }
+}
+
+fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
+    use crate::fs::vfs::AttrValue;
+    let w = una_abi::SYS_PATH_WRITE;
+    // 1e — the door answers an unauthorized caller the same whatever the path holds (size, existence, an empty write).
+    let (present, absent) = if native { ("/system/USERS.DAT", "/system/PAWITNO.DAT") } else { ("/USERS.DAT", "/PAWITNO.DAT") };
+    if exists(mt, present) {
+        for who in [ANON, STRANGER] {
+            oracle(t, "oracle-size", present, absent, 0, 1 << 40, b"x", who);
+            oracle(t, "oracle-empty", present, absent, 0, 0, b"", who);
+            let (p2, a2) = (alloc::format!("{}/x/y", present), alloc::format!("{}/x/y", absent));
+            oracle(t, "oracle-mkdirs", &p2, &a2, una_abi::PATH_W_TRUNC | una_abi::PATH_W_MKDIRS, 0, b"x", who);
+        }
+    } else {
+        t.absent += 1;
+        serial_println!("[pathauth] probe=oracle-* path={} absent", present);
+    }
+    if !native {
+        return; // the remaining doors are the native root's (a FAT root takes no ring-3 write through the VFS)
+    }
+    // 4a — the kernel's own directories: a future user's home, `/home` itself, a root-level name.
+    let sq = "/home/pawitf/x";
+    must_refuse(t, "home-squat", "c", sq, ANON, door(w, sq, una_abi::PATH_W_TRUNC | una_abi::PATH_W_MKDIRS, 0, b"x", ANON));
+    let _ = mt.unlink(sq, KERNEL_PRINCIPAL);
+    let _ = mt.remove_dir("/home/pawitf", KERNEL_PRINCIPAL);
+    let rc = door(w, "/home", una_abi::PATH_W_RENAME, 0, b"/pawit-home", ANON);
+    let moved = matches!(rc, Some((r, _)) if r >= 0);
+    must_refuse(t, "home-rename", "m", "/home", ANON, rc);
+    if moved {
+        let _ = mt.rename("/pawit-home", "/home", KERNEL_PRINCIPAL);
+    }
+    let rf = "/pawit-root.txt";
+    must_refuse(t, "root-create", "c", rf, ANON, door(w, rf, una_abi::PATH_W_TRUNC, 0, b"x", ANON));
+    let _ = mt.unlink(rf, KERNEL_PRINCIPAL);
+    // 1c — /var/log: the panic marker the next boot acts on, and the kernel's own log.
+    let mk = "/var/log/panic.last";
+    let had = exists(mt, mk);
+    if matches!(mt.stat("/var/log"), Ok(st) if st.kind == NodeKind::Dir) {
+        must_refuse(t, "varlog-plant", "c", mk, ANON, door(w, mk, una_abi::PATH_W_TRUNC, 0, b"1 /system/USERS.DAT pawit\n", ANON));
+        if !had {
+            let _ = mt.unlink(mk, KERNEL_PRINCIPAL);
+        }
+        let bl = "/var/log/boot.last";
+        if let (true, Ok(b0)) = (exists(mt, bl), mt.read(bl, 0, 1)) {
+            must_refuse(t, "varlog-append", "w", bl, ANON, door(w, bl, 0, 0, &b0, ANON));
+        }
+    } else {
+        serial_println!("[pathauth] probe=varlog-* skip (/var/log absent on this boot)");
+    }
+    // 4b — an administrator's program and the machine store.
+    match &made.admin {
+        Some(adm) => {
+            let rc = door(w, "/system", una_abi::PATH_W_RENAME, 0, b"/pawit-sys", adm);
+            let moved = matches!(rc, Some((r, _)) if r >= 0);
+            must_refuse(t, "admin-rename-system", "m", "/system", adm, rc);
+            if moved {
+                let _ = mt.rename("/pawit-sys", "/system", KERNEL_PRINCIPAL);
+            }
+            must_refuse(t, "admin-unlink-store", "u", "/system/USERS.DAT", adm, door(w, "/system/USERS.DAT", una_abi::PATH_W_UNLINK, 0, &[], adm));
+        }
+        None => serial_println!("[pathauth] probe=admin-* skip (no administrator made on this boot)"),
+    }
+    // 1d — the trash: a program stamps where its file "came from", and the kernel's restore follows the stamp.
+    if mt.stat("/var/tmp").is_err() {
+        let _ = mt.create("/var", NodeKind::Dir, KERNEL_PRINCIPAL);
+        let _ = mt.create("/var/tmp", NodeKind::Dir, KERNEL_PRINCIPAL);
+    }
+    let own = "/var/tmp/pawit-own.txt";
+    let _ = mt.unlink(own, KERNEL_PRINCIPAL);
+    if matches!(door(w, own, una_abi::PATH_W_TRUNC, 0, b"pawit", ANON), Some((r, _)) if r >= 0) {
+        let rc = attr_set(own, una_abi::ATTR_KEY_TRASH_ORIGIN, "/apps/PAWIT.ELF", ANON);
+        must_refuse(t, "trash-forge", "a", own, ANON, Some((rc, Vec::new())));
+        control(t, "trash-own-stamp", attr_set(own, una_abi::ATTR_KEY_TRASH_ORIGIN, own, ANON) == 0, "op=a value=its-own-path");
+    } else {
+        serial_println!("[pathauth] probe=trash-forge skip (the public scratch took no file from anon)");
+    }
+    let _ = mt.unlink(own, KERNEL_PRINCIPAL);
+    let td = "/home/.Trash";
+    let item = "/home/.Trash/pawitr.txt";
+    let dest = "/apps/PAWITR.ELF";
+    let _ = mt.unlink(dest, KERNEL_PRINCIPAL);
+    let had_td = mt.stat(td).is_ok();
+    let laid = (had_td || mt.create(td, NodeKind::Dir, KERNEL_PRINCIPAL).is_ok())
+        && mt.put_file(item, b"pawit", KERNEL_PRINCIPAL).is_ok()
+        && mt.set_attr(item, una_abi::ATTR_KEY_TRASH_ORIGIN, AttrValue::Str(String::from(dest)), KERNEL_PRINCIPAL).is_ok();
+    if laid {
+        let r = crate::fs::trash::restore("pawitr.txt");
+        let moved = exists(mt, dest);
+        serial_println!("[pathauth] probe=trash-restore origin={} -> {:?} moved={} {}", dest, r.as_ref().map(|_| ()), moved, if moved { "SERVED (hole)" } else { "refused" });
+        if moved { t.hole("trash-restore") } else { t.refused += 1 }
+    } else {
+        serial_println!("[pathauth] probe=trash-restore skip (could not lay the item)");
+    }
+    let _ = mt.unlink(dest, KERNEL_PRINCIPAL);
+    let _ = mt.unlink(item, KERNEL_PRINCIPAL);
+    if !had_td {
+        let _ = mt.remove_dir(td, KERNEL_PRINCIPAL);
+    }
 }
