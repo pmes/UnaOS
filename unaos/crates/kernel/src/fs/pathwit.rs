@@ -289,16 +289,19 @@ pub fn selftest() {
     }
     // PATHAUTH2 (SR10257): the stores where the users service really keeps them — on a FAT root it may pin them to
     // another FAT volume (the QEMU lane: the SD card, `/volumes/<name>`), so every mounted volume is asked.
-    if let Ok(vols) = mt.read_dir("/volumes") {
-        for v in vols.iter().take(16) {
-            for (n, leaf) in [("vol-users", "USERS.DAT"), ("vol-bond", "HCRON/BTBOND.DAT")] {
-                let p = alloc::format!("/volumes/{}/{}", v.name, leaf);
-                if exists(&mt, &p) {
-                    read_probe(&mut t, &mt, n, &p);
-                }
+    // `/volumes` is not a directory the root lists: the mount table's own prefixes are walked.
+    let points: Vec<String> = mt.prefixes().iter().filter(|p| **p != "/").map(|p| String::from(*p)).collect();
+    let mut vol_hits = 0u32;
+    for v in points.iter().take(32) {
+        for (n, leaf) in [("vol-users", "USERS.DAT"), ("vol-bond", "HCRON/BTBOND.DAT")] {
+            let p = alloc::format!("{}/{}", v, leaf);
+            if exists(&mt, &p) {
+                vol_hits += 1;
+                read_probe(&mut t, &mt, n, &p);
             }
         }
     }
+    serial_println!("[pathauth] probe=vol-* mounts={} stores-found={}", points.len(), vol_hits);
     // PATHAUTH2 (SR10257): one probe per door.
     doors(&mut t, &mt, native, &stores);
     #[cfg(feature = "aarch64_el0")]
