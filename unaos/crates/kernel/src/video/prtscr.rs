@@ -523,7 +523,7 @@ pub fn request() {
 /// Costs ONE relaxed load per call when idle (QUEUESLEEP2 B557: [`OWED`], file tail; it was three after PRTSCR-HOME's
 /// [`dir_fixture`] latch plus an AcqRel swap in `defer_fast`), which is why it can still sit unconditionally beside `fat::probe_once()`
 /// at every storage-ready pass this kernel carries.
-pub fn service() { if !OWED.load(Ordering::Relaxed) { return; } if capture_post() { return; } service_owed() } fn service_owed() { // QUEUESLEEP2 (B557): the idle pump pays ONE relaxed load; the old body is `service_owed` (same-line fold, no line below moves)
+pub fn service() { if !OWED.load(Ordering::Relaxed) { return; } if capture_post() { return; } service_owed() } fn service_owed() { super::wm::close_pass_run(); // QUEUESLEEP2 (B557): the idle pump pays ONE relaxed load; the old body is `service_owed` (same-line fold, no line below moves)
     // PRTSCR-HOME: the destination fixture, once per boot. It is here rather than behind a knob
     // because the no-session refusal it measures is what EVERY board does today — a gate that only
     // runs when someone remembers a knob would never have measured the ordinary case even once.

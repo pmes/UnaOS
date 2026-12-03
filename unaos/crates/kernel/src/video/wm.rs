@@ -1941,7 +1941,7 @@ fn pace_admit(id: WinId, exempt: bool) -> bool {
 /// bounded scan of [`MAX_WINDOWS`] stamps, no locks.
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 pub fn pace_service() {
-    use core::sync::atomic::Ordering::Relaxed; gesture_service(); close_owed_run(); close_pass_run(); veil_rebuild_run(); // EXITSTACK (SR10239): the repaint a window close owes, here on the service pass (file tail). // VEIL-HELD-REPREF (B1135): a held login field's in-place rebuild after a pref move, one bounded slice per pass (file tail). CONTINUE-CLOSE-DRAIN (B1129): the login row the session press hid is closed here, off the press (file tail). PINCHZOOM (B735): a three-finger swipe the trackpad latched is acted on here, ahead of the pacer's early return (one relaxed load when none). LINE-NEUTRAL fold, code first
+    use core::sync::atomic::Ordering::Relaxed; gesture_service(); close_owed_run(); veil_rebuild_run(); // VEIL-HELD-REPREF (B1135): a held login field's in-place rebuild after a pref move, one bounded slice per pass (file tail). CONTINUE-CLOSE-DRAIN (B1129): the login row the session press hid is closed here, off the press (file tail). PINCHZOOM (B735): a three-finger swipe the trackpad latched is acted on here, ahead of the pacer's early return (one relaxed load when none). LINE-NEUTRAL fold, code first
     if !PACE_PENDING_ANY.swap(false, Relaxed) {
         return;
     }
@@ -34132,17 +34132,30 @@ pub fn app_mint_restore(owner: u64, note: Option<(u64, u64)>) -> Option<(u64, u6
 // closing, and process teardown reaches both with interrupts masked: `sched::exit` on the dying task's own kernel stack and
 // the killed-task reap in scheduler context on an AP stack (SR10238). They free the row, drain, re-tile and queue the
 // vacated boxes as deferred desktop damage exactly as before; then a MASKED caller owes the pass to ONE cell,
-// `CLOSE_PASS_OWED`, which the x86 device-service pass takes ([`pace_service`]'s first line, beside B1129's
-// `close_owed_run`: the usb-pump task, its own 32 KiB stack, IF on, no wm lock) within ~1 ms, the render lane's
-// `service_damage` (DEFER_N, WC-L) staying the backstop; the taker also kicks the window-prefs flusher a masked close left
-// queued (`winmemory::kick_queued`). An UNMASKED caller (the close disc on the render lane, a menu Quit, a fixture) paints
-// at once as before — a masked caller owes, an unmasked one pays, `zoom::kick`'s and `winmemory::kick_queued`'s rule —
-// so a caller that reads the glass right after its close (or composites again itself) never races the service pass. A
-// build with no such pass (aarch64, x86 without `wc`) composites at once, the `close_owed_host` split.
+// `CLOSE_PASS_OWED`, and an UNMASKED caller (the close disc on the render lane, a menu Quit, a fixture) paints at once as
+// before — a masked caller owes, an unmasked one pays, `zoom::kick`'s and `winmemory::kick_queued`'s rule. A build with no
+// service lane to host the taker (aarch64, x86 without `wc`) composites at once, the `close_owed_host` split.
+//
+// THE TAKERS ([`close_pass_run`], same-line folds, each unmasked): T1 the top of every usb-pump pass, before its steps
+// (main.rs `usb_pump`); T2 the pump again just before the screenshot step's gate bracket; T3 every render-lane pass, before
+// its present (main.rs `x86_render_service`); T4 the screenshot's own entry (`prtscr::service_owed`); T5 every iteration
+// of the inline BSP loop, the machine with no pump (fewer than two distinct APs, no framebuffer, or `rast`). The taker
+// also kicks the window-prefs flusher a masked close left queued (`winmemory::kick_queued`).
+//
+// THE BOUND: the repaint and the kick happen at the FIRST of — the pump's next pass top (one tick of nap after the
+// current pass; a long step in the current pass delays it, a parked step is skipped); the render lane's next pass (the
+// next GUI event, else the input task's 250 ms heartbeat, plus a pass in progress); with no pump, the inline loop's next
+// iteration (at most one 1 kHz tick of `hlt` plus the iteration in progress). A taker REFUSES before the swap, leaving
+// the cell owed, when it runs masked, inside its own pump-gate bracket (BP-cores-16), or while COMP_GATE is held (a
+// holder that took the gate before the close may paint a table read before it; one that takes it after our load
+// started after the close, whose row free and queued damage precede the owe, and covers it). So the bound runs from
+// the first taker that finds the gate free. A refusing taker never steals from a wedged holder (round 1's unchecked
+// taker could); the render lane and the other composites keep that duty. A Print Screen takes a close owed before its
+// capture opens (T2, T4, T5).
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 static CLOSE_PASS_OWED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// EXITSTACK: owe the repaint of a masked close to the service pass. `false` = paint now (unmasked caller, or no pass
+/// EXITSTACK: owe the repaint of a masked close to the takers. `false` = paint now (unmasked caller, or no taker
 /// hosts it on this build).
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
 #[inline]
@@ -34159,14 +34172,28 @@ fn close_pass_owe() -> bool {
     false
 }
 
-/// EXITSTACK: the service pass's taker. One relaxed load when nothing is owed; otherwise the pass (claimed before it
-/// runs, so a close during it owes another) and the prefs flusher kick.
+/// EXITSTACK: the pump-gate word names the calling task (read-only twin of `pump_lane_decline`, no counter moves).
 #[cfg(all(target_arch = "x86_64", feature = "wc"))]
-fn close_pass_run() {
-    use core::sync::atomic::Ordering::{AcqRel, Relaxed};
-    if !CLOSE_PASS_OWED.load(Relaxed) || !CLOSE_PASS_OWED.swap(false, AcqRel) {
+fn pump_lane_off() -> bool {
+    let w = PUMP_GATE_OFF.load(core::sync::atomic::Ordering::Acquire);
+    w != 0 && crate::arch::sched::current_id() == Some(w >> 8)
+}
+
+/// EXITSTACK: the taker. One relaxed load when nothing is owed; the refusals (masked, own pump bracket, COMP_GATE held)
+/// return before the swap; otherwise the pass (claimed before it runs, so a close during it owes another) and the prefs
+/// flusher kick.
+#[cfg(all(target_arch = "x86_64", feature = "wc"))]
+pub fn close_pass_run() {
+    use core::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
+    if !CLOSE_PASS_OWED.load(Relaxed) || crate::arch::irqs_masked() || pump_lane_off() || COMP_GATE.load(Acquire) {
+        return;
+    }
+    if !CLOSE_PASS_OWED.swap(false, AcqRel) {
         return;
     }
     composite();
     winmemory::kick_queued();
 }
+#[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+#[inline(always)]
+pub fn close_pass_run() {}

@@ -781,18 +781,21 @@ pub fn ap_reap_room(tid: u64) {
 
 // ── EXITSTACK (SR10239): the room a teardown leaves on the stack it runs on ─────────────────────────────
 //
-// `sched::exit` tears a user program down on the dying task's own 16 KiB kernel stack with IF=0 (the slot's
-// windows, its frames, its handle row). It used to composite the whole panel there (`wm::close`), measured
-// past the stack's size; closing a window now owes that pass to the compositor's service lane (wm.rs
-// `close_pass_owe`). This keeps the next deep teardown visible before it is an overflow: the span below RSP
-// is repainted at the start of the teardown and scanned at its end, so the reading is the teardown's own
-// depth, not the task's lifetime. Containment first: a stack is painted only when RSP lies inside it.
+// `sched::exit` tears a user program down on the dying task's own kernel stack with IF=0 (the slot's windows, its frames,
+// its handle row). It used to composite the whole panel there (`wm::close`), measured past the stack's size; closing a
+// window now owes that pass to the compositor's takers (wm.rs `close_pass_owe`). This keeps the next deep teardown
+// visible before it is an overflow: the span below RSP is repainted at the start of the teardown and scanned at its end,
+// so the reading is the teardown's own depth, not the task's lifetime. The stack is identified by containment FIRST and
+// painted only when it is the task slab or an IST (a teardown on an IST is the case the #DB move exists to prevent, and
+// U2-0b reads it); an AP or BSP stack, or an unknown one, is never painted from here.
 
 /// The paint a probe lays on a TASK slab: `sched::STACK_POISON`'s value, so a `witness` build's lifetime
 /// reading (`slab_high`, STACKHIGH, `tests stackroom`) reads the same byte.
 const TASK_PAINT: u8 = 0xAB;
 /// Bytes left unpainted under RSP for the painter's own use.
 const PROBE_MARGIN: u64 = 256;
+/// `Probe::kind` of an IST slot of this CPU.
+const KIND_IST: u8 = 3;
 
 /// A stack span a probe painted: `[lo, top)`, its paint byte, the lifetime high read before the paint,
 /// and RSP at the start (bytes used = `top - entry`).
@@ -803,7 +806,7 @@ pub struct Probe {
     paint: u8,
     life: Option<u64>,
     pub entry: u64,
-    /// 0 = task slab, 1 = AP static stack, 2 = BSP firmware stack.
+    /// 0 = task slab, 1 = AP static stack, 2 = BSP firmware stack, 3 = an IST slot of this CPU.
     pub kind: u8,
 }
 
@@ -815,9 +818,9 @@ fn rsp_now() -> u64 {
     sp
 }
 
-/// The stack RSP is inside, by containment: the current task's usable slab, this AP's static stack, or the
-/// BSP's painted span. Anything else (an IST, an unknown stack) is `None` and is never painted.
-fn stack_of(rsp: u64) -> Option<(u64, u64, u8, u8)> {
+/// The stack RSP is inside, by containment, WITHOUT touching it: the current task's usable slab (0), this AP's static
+/// stack (1), the BSP's painted span (2), one of this CPU's IST slots (3). Anything else is `None`.
+fn stack_kind(rsp: u64) -> Option<(u64, u64, u8, u8)> {
     let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
     if let Some((base, len)) = super::sched::current_slab(cpu) {
         let (lo, top) = (base + super::sched::STACK_GUARD as u64, base + len as u64);
@@ -838,6 +841,13 @@ fn stack_of(rsp: u64) -> Option<(u64, u64, u8, u8)> {
             return Some((lo, top, PAINT, 2));
         }
     }
+    for k in 0..crate::arch::gdt::IST_SLOTS {
+        if let Some((_, lo, top)) = crate::arch::gdt::ist_bounds(cpu, k) {
+            if rsp >= lo + PROBE_MARGIN && rsp < top {
+                return Some((lo, top, PAINT, KIND_IST));
+            }
+        }
+    }
     None
 }
 
@@ -845,7 +855,7 @@ fn stack_of(rsp: u64) -> Option<(u64, u64, u8, u8)> {
 fn depth_of(lo: u64, top: u64, paint: u8) -> u64 {
     let mut a = lo;
     while a < top {
-        // SAFETY: a mapped stack span chosen by `stack_of`.
+        // SAFETY: a mapped stack span chosen by `stack_kind`.
         if unsafe { core::ptr::read_volatile(a as *const u8) } != paint {
             return top - a;
         }
@@ -854,11 +864,11 @@ fn depth_of(lo: u64, top: u64, paint: u8) -> u64 {
     0
 }
 
-/// Start a probe on the current stack: read its lifetime high, then repaint `[lo, RSP - margin)`. Nothing
-/// lives below RSP; with IF=1 an interrupt frame there is live only while this painter is paused.
-pub fn probe_begin() -> Option<Probe> {
-    let rsp = rsp_now();
-    let (lo, top, paint, kind) = stack_of(rsp)?;
+/// Paint a probe on the stack `stack_kind` named: read its lifetime high, then repaint `[lo, RSP - margin)`. Nothing
+/// lives below RSP; with IF=1 an interrupt frame there is live only while this painter is paused. Inlined so RSP is read
+/// in the painting frame.
+#[inline(always)]
+fn probe_on(rsp: u64, (lo, top, paint, kind): (u64, u64, u8, u8)) -> Probe {
     let life = if kind != 0 || cfg!(feature = "witness") { Some(depth_of(lo, top, paint)) } else { None };
     let hi = rsp - PROBE_MARGIN;
     if hi > lo {
@@ -867,12 +877,21 @@ pub fn probe_begin() -> Option<Probe> {
             core::arch::asm!("rep stosb", inout("rdi") lo => _, inout("rcx") hi - lo => _, in("al") paint, options(nostack, preserves_flags));
         }
     }
-    Some(Probe { lo, top, paint, life, entry: rsp, kind })
+    Probe { lo, top, paint, life, entry: rsp, kind }
 }
 
-/// End a probe: the deepest point since [`probe_begin`] (bytes from the top), then the lifetime reading is put
-/// back (the bytes between the lifetime high and this reading are written non-paint), so every lifetime
-/// reader (`[stack] ap-room`, `room kind=`, STACKHIGH, `tests stackroom`) reads the maximum, as before.
+/// Start a probe on whatever known stack RSP is on.
+pub fn probe_begin() -> Option<Probe> {
+    let rsp = rsp_now();
+    let k = stack_kind(rsp)?;
+    Some(probe_on(rsp, k))
+}
+
+/// End a probe: the deepest point since the paint (bytes from the top), then the lifetime reading is put back (the bytes
+/// between the lifetime high and this reading are written non-paint), so every lifetime reader (`[stack] ap-room`,
+/// `room kind=`, STACKHIGH, `tests stackroom`) reads the maximum, as before. A task slab in a non-`witness` build has no
+/// lifetime reading to restore (none was taken): the paint left below the deepest point is the slab's own
+/// `STACK_POISON` byte, on a slab `exit` frees right after.
 pub fn probe_end(p: &Probe) -> u64 {
     let h = depth_of(p.lo, p.top, p.paint);
     if let Some(life) = p.life {
@@ -887,21 +906,67 @@ pub fn probe_end(p: &Probe) -> u64 {
 
 /// The deepest exit path said so far (one line per new deepest point past three quarters of the stack).
 static EXIT_PEAK: AtomicU64 = AtomicU64::new(0);
+/// The task whose teardown is recorded for a fixture (`exit_watch`), 0 = none.
+static EXIT_WATCH_TID: AtomicU64 = AtomicU64::new(0);
+/// Its record: `kind << 56 | size << 28 | high`, written last by `exit_room_*`; `u64::MAX` = not yet.
+static EXIT_WATCH_REC: AtomicU64 = AtomicU64::new(u64::MAX);
 
-/// `sched::exit`, before the address-space release: a probe on the dying task's slab (`None` off the slab).
-pub fn exit_room_begin() -> Option<Probe> {
-    probe_begin().filter(|p| p.kind == 0)
+/// A fixture (U2-0b) names the task whose teardown it will judge.
+pub fn exit_watch(tid: u64) {
+    EXIT_WATCH_REC.store(u64::MAX, Ordering::Release);
+    EXIT_WATCH_TID.store(tid, Ordering::Release);
 }
 
-/// `sched::exit`, after the release: when the teardown came within a quarter of the stack and deeper than any
-/// exit said before, one line. Returns the reading.
+/// The watched teardown: `(kind, high, size)` (kind 0 slab, 3 IST, 9 = no probe could run), `None` until it ran.
+pub fn exit_watched() -> Option<(u8, u64, u64)> {
+    let r = EXIT_WATCH_REC.load(Ordering::Acquire);
+    if r == u64::MAX {
+        return None;
+    }
+    Some(((r >> 56) as u8, r & 0x0FFF_FFFF, (r >> 28) & 0x0FFF_FFFF))
+}
+
+fn exit_watch_note(tid: u64, kind: u8, high: u64, size: u64) {
+    if tid != 0 && EXIT_WATCH_TID.load(Ordering::Acquire) == tid {
+        EXIT_WATCH_REC.store((kind as u64) << 56 | (size & 0x0FFF_FFFF) << 28 | (high & 0x0FFF_FFFF), Ordering::Release);
+    }
+}
+
+/// `sched::exit`, before the address-space release: a probe on the dying task's slab, or on an IST if the teardown is
+/// there; `None` (nothing painted) on any other stack.
+pub fn exit_room_begin(tid: u64) -> Option<Probe> {
+    let rsp = rsp_now();
+    match stack_kind(rsp) {
+        Some(k) if k.3 == 0 || k.3 == KIND_IST => Some(probe_on(rsp, k)),
+        _ => {
+            exit_watch_note(tid, 9, 0, 0);
+            None
+        }
+    }
+}
+
+/// `sched::exit`, after the release: on the slab, one line when the teardown came within a quarter of the stack and
+/// deeper than any exit said before; on an IST, one line every time (it must never happen). Returns the reading.
 pub fn exit_room_end(p: &Probe, tid: u64, name: &str) -> u64 {
     let h = probe_end(p);
     let size = p.top - p.lo;
-    if h > size - size / 4 && h > EXIT_PEAK.load(Ordering::Relaxed) {
+    exit_watch_note(tid, p.kind, h, size);
+    if p.kind == KIND_IST {
+        serial_println!("[stack] exit-room task={} tid={} high={} of {} site=exit stack=ist (a teardown off the task slab)", name, tid, h, size);
+    } else if h > size - size / 4 && h > EXIT_PEAK.load(Ordering::Relaxed) {
         EXIT_PEAK.store(h, Ordering::Relaxed);
         serial_println!("[stack] exit-room task={} tid={} high={} of {} site=exit (within a quarter of the guard)", name, tid, h, size);
     }
     h
 }
 
+/// U2-0b: the lifetime high of IST slot `k` on `cpu` and its size. `Err("unarmed")` when that IST was not painted at
+/// boot, `Err("saturated")` when no paint is left at its floor (it was used to the bottom). On cpu 0 the boot paint
+/// stops 2048 B under the top, so the reading there is at least about 2048.
+pub fn ist_high(cpu: usize, k: usize) -> Result<(u64, u64), &'static str> {
+    if cpu >= MAX_CPUS || cpu * 4 + k >= 32 || IST_ARMED.load(Ordering::Acquire) & (1 << (cpu * 4 + k)) == 0 {
+        return Err("unarmed");
+    }
+    let Some((_, lo, top)) = crate::arch::gdt::ist_bounds(cpu, k) else { return Err("unarmed") };
+    high_mark(lo, top).map(|h| (h, top - lo)).ok_or("saturated")
+}

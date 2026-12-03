@@ -3727,7 +3727,7 @@ pub fn exit() -> ! {
             crate::arch::memory::restore_kernel_cr3();
             // VUGSPREAD: keep the `cr3_live` shadow honest across a teardown restore — see `SchedCpu::cr3_live`.
             SCHED[cpu].cr3_live.store(crate::arch::memory::kernel_cr3(), Ordering::Relaxed);
-            let probe = super::stackguard::exit_room_begin(); user_space_release(user_cr3, (*raw).id); if let Some(p) = probe { super::stackguard::exit_room_end(&p, (*raw).id, (*raw).name); } // EXITSTACK (SR10239): the teardown's own depth on this slab, `[stack] exit-room` past three quarters (stackguard.rs tail). LINE-NEUTRAL fold, code first
+            let probe = super::stackguard::exit_room_begin((*raw).id); user_space_release(user_cr3, (*raw).id); if let Some(p) = probe { super::stackguard::exit_room_end(&p, (*raw).id, (*raw).name); } // EXITSTACK (SR10239): the teardown's own depth on this slab, `[stack] exit-room` past three quarters (stackguard.rs tail). LINE-NEUTRAL fold, code first
         }
         // DRAINRESCUE — release any window-manager drain barrier this task raised and can no longer
         // lower. `exit()` is this arch's single voluntary terminus (kernel trampoline return,

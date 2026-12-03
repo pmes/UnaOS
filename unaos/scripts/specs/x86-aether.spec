@@ -70,3 +70,9 @@ REQUIRE :: AETHER: justify -> PASS lines=2 right=\d+\.\d\d box=\d+\.\d\d gaps=[1
 FORBID :: AETHER: justify -> FAIL
 REQUIRE :: AETHER: justify-paint -> PASS runs=6/6 ink_r=\d+ box_r=\d+ ul_holes=0 ul=\d+\.\.\d+ find_holes=0 find=\d+\.\.\d+ plain=\d+\.\.\d+ plain_ink=\d+ ::
 FORBID :: AETHER: justify-paint -> FAIL
+# EXITSTACK (rmbp-ledger SR10239): U2-0b — `tests dbwin` (syscall.rs tail) kills, by a ring-3 single-step #DB, a program
+# that owns a compositor window, and judges the property: the teardown ran on the task's own slab with a quarter of it
+# left (`teardown=slab`, `high=` within three quarters) and the 8 KiB #DB IST stayed shallow (`ist_db=` at most half), the
+# window row gone. With the #DB move off the teardown runs on the IST and this line says FAIL. Scored HERE because this
+# is the lane that runs it (UNAOS_WC: a window exists); a `-> FAIL` is also red through mbench's default forbid.
+REQUIRE :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS

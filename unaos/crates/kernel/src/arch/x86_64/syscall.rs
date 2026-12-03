@@ -380,18 +380,6 @@ unaos_user_tf_syscall:
     syscall                                 // -> #DB at the SYSCALL-entry stub (CPL 0)
 1:  jmp 1b                                  // sys_exit never returns; spin as a guard
 
-    // U2-0b fixture (EXITSTACK SR10239) — arm RFLAGS.TF in ring 3 and execute ONE ordinary instruction: the
-    // single-step #DB is delivered at CPL 3, on the dedicated #DB IST, and the task is killed there. The kill must
-    // run its teardown on the task's own slab, never on the 8 KiB IST (`interrupts::ring3_fault_kill`).
-    .balign 16
-    .globl unaos_user_tf_ring3
-unaos_user_tf_ring3:
-    pushfq
-    or qword ptr [rsp], 0x100               // set RFLAGS.TF (bit 8)
-    popfq                                   // TF armed; the trap follows the next instruction
-    nop                                     // -> #DB at CPL 3 (IST) -> kill
-1:  jmp 1b
-
     // U3 fixture — read this process's PRIVATE data-page sentinel and write it to a readback slot,
     // then exit. `lea r8,[rip+blob_start]` = USER_BASE (the blob is loaded at USER_BASE), so
     // [r8+0x1000] is the data page. Under a per-process CR3 that VA hits THIS process's private
@@ -438,7 +426,6 @@ unsafe extern "C" {
     static unaos_user_code_write: u8;
     static unaos_user_stack_exec: u8;
     static unaos_user_tf_syscall: u8;
-    static unaos_user_tf_ring3: u8;
     static unaos_user_u3_reader: u8;
     static unaos_user_u3_5_spinner: u8;
 }
@@ -2296,8 +2283,6 @@ static DR7_LOGGED: AtomicBool = AtomicBool::new(false);
 /// (the kernel was never halted — the DoS the #DB IST wiring closes).
 static U2_0A_EXITED_OK: AtomicU32 = AtomicU32::new(0);
 static U2_0A_KILLED: AtomicU32 = AtomicU32::new(0);
-/// U2-0b (EXITSTACK SR10239): the ring-3 single-step fixture killed (its expected end).
-static U2_0B_KILLED: AtomicU32 = AtomicU32::new(0);
 /// U2: the loaded-from-FAT HELLO.BIN program terminating. `OK` = `sys_exit(0)`; `ERR` = a nonzero
 /// exit (a FAIL). A kill (untrusted bytes faulting) leaves both 0 — the verdict times out to FAIL.
 static U2_EXITED_OK: AtomicU32 = AtomicU32::new(0);
@@ -2337,16 +2322,12 @@ extern "C" fn syscall_ret_noncanonical() -> ! {
 /// `err` its raw error code (the #PF error bits for vector 14; ignored otherwise). `cr2` is the
 /// faulting linear address for #PF (0 for other vectors).
 pub fn record_ring3_kill(name: &str, vec: u8, err: u64, cr2: u64) { #[cfg(feature = "linuxabi")] if name == crate::arch::linuxabi::TASK_NAME { crate::arch::linuxabi::note_fault(vec, err, cr2); } // LINUXABI: tell the waiting `linux` verb the program faulted. Folded onto the signature line.
-    const PF: u8 = 14;
+    const PF: u8 = 14; if dbwin_note_kill(name) { return; } // EXITSTACK (SR10239): U2-0b's expected #DB kill, off the U1b counter (file tail). ⚠ SAME-LINE fold, code first.
     // U2 Part-0a: a ring-3 #DB on the TF+SYSCALL fixture (a platform that delivers the single-step
     // trap in ring 3 rather than at the CPL-0 entry stub). Count it as its own clean-kill outcome,
     // not a U1b "unexpected" kill — the fixture "survived" the same way (the kernel is not halted).
     if name == "u2-tf-syscall" {
         U2_0A_KILLED.fetch_add(1, Ordering::AcqRel);
-        return;
-    }
-    if name == "u1b-tf-ring3" {
-        U2_0B_KILLED.fetch_add(1, Ordering::AcqRel); // U2-0b (EXITSTACK SR10239): the expected kill, off the U1b counter
         return;
     }
     // U4x: a killed process-model task (a spawned CHILD, the PARENT, or the ORPHAN). Off the U1b
@@ -10418,8 +10399,6 @@ pub struct UserDemo {
     pub stack_exec: u64,
     /// U2 Part-0a: the TF+SYSCALL DoS fixture (arms `RFLAGS.TF` then `syscall`).
     pub tf_syscall: u64,
-    /// U2-0b (EXITSTACK SR10239): a ring-3 single-step, killed from the #DB IST.
-    pub tf_ring3: u64,
 }
 
 /// Map the ring-3 window at USER_BASE (4 fresh 4 KiB pages: code ring3-RX / data + 2 stack RW+NX),
@@ -10500,7 +10479,6 @@ pub fn setup() -> UserDemo {
         code_write: entry_va(&raw const unaos_user_code_write),
         stack_exec: entry_va(&raw const unaos_user_stack_exec),
         tf_syscall: entry_va(&raw const unaos_user_tf_syscall),
-        tf_ring3: entry_va(&raw const unaos_user_tf_ring3),
     }
 }
 
@@ -10902,22 +10880,6 @@ pub fn await_u2_0a_verdict() {
             resumed, exited, killed
         );
     }
-}
-
-/// U2-0b (EXITSTACK SR10239): a ring-3 program single-stepped itself; the #DB arrives on the 8 KiB #DB IST and the kill
-/// must move onto the task's own slab before its teardown (`interrupts::ring3_fault_kill`). PASS = killed once and the
-/// move counted once (`interrupts::db_kill_moved`); bounded on the tick clock like U2-0a.
-pub fn await_u2_0b_verdict() {
-    let deadline = crate::arch::ticks() + 2000;
-    while U2_0B_KILLED.load(Ordering::Acquire) == 0 && crate::arch::ticks() < deadline {
-        core::hint::spin_loop();
-    }
-    let killed = U2_0B_KILLED.load(Ordering::Acquire);
-    let moved = crate::arch::interrupts::db_kill_moved();
-    serial_println!(
-        ":: U2-0b: ring-3 #DB kill ran its teardown on the task slab -> {} (killed={} moved={}) ::",
-        if killed == 1 && moved == 1 { "PASS" } else { "FAIL" }, killed, moved
-    );
 }
 
 /// U2: load a ring-3 program from the FAT volume and run it. ONE-SHOT, fired from the main loop once
@@ -21529,7 +21491,7 @@ fn u8x_launcher(demo_cpu: usize) {
     // demos, so its line lands in a stable position whether or not a NIC is present and whether or not
     // `smolnet` is compiled. Unconditional (no feature gate): the window verbs are core process surface,
     // and `video::wm` is arch-neutral and always compiled. aarch64 never reaches this launcher at all.
-    TESTS_DEMO_CPU.store(demo_cpu, Ordering::Relaxed); crate::tests::register("winx", || winx_launcher(TESTS_DEMO_CPU.load(Ordering::Relaxed))); // R77 M3 — the ring-3 window demo and the desktop battery beneath it are `tests`, not boot side-effects
+    TESTS_DEMO_CPU.store(demo_cpu, Ordering::Relaxed); crate::tests::register("winx", || winx_launcher(TESTS_DEMO_CPU.load(Ordering::Relaxed))); crate::tests::register("dbwin", || dbwin_launcher(TESTS_DEMO_CPU.load(Ordering::Relaxed))); // R77 M3 — the ring-3 window demo and the desktop battery beneath it are `tests`, not boot side-effects
 
     // WINX-6: chain the STAT.ELF end-to-end witness right after the inline-fixture one, so the isolated
     // verb proof lands first and the shipping-artifact proof second. It gates on the boot volume
@@ -32647,4 +32609,147 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < SLOT_GEN.len() { SLOT_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+// ── EXITSTACK (rmbp-ledger SR10239) — TAIL-APPENDED: U2-0b, a windowed ring-3 #DB kill ────────────────────────────────
+// Every user-provokable vector reaches the kernel on TSS.RSP0 (the task's own slab) except #DB, which arrives on the
+// per-CPU 8 KiB #DB IST; `ring3_fault_kill` moves a #DB kill onto the slab before the teardown (interrupts.rs tail). This
+// fixture makes that kill on a program that OWNS A COMPOSITOR WINDOW, so the teardown it forces is the deep one (the
+// window's close, its frames, its row), and judges the property, not the branch: the teardown ran on the task slab with
+// a quarter of it left, and the #DB IST stayed shallow. With the move off the teardown runs on the IST: `teardown=ist
+// moved=0` and the IST's lifetime mark carries its depth, FAIL whether or not the IST overflowed. Scored by
+// x86-aether.spec's REQUIRE on the lane that runs it.
+core::arch::global_asm!(
+    r#"
+    .globl unaos_user_dbwin_blob_start
+unaos_user_dbwin_blob_start:
+    .balign 16
+    .globl unaos_user_dbwin
+unaos_user_dbwin:
+    mov rax, 29                               // SYS_WIN_CREATE(128, 128)
+    mov rdi, 128
+    mov rsi, 128
+    syscall
+    test rax, rax
+    js 8f
+    mov r13, rax
+    mov rax, 30                               // SYS_WIN_PRESENT(id): the window is on the glass
+    mov rdi, r13
+    syscall
+    mov rax, 5                                // SYS_SLEEP_MS(300): the launcher sees the row before the kill
+    mov rdi, 300
+    syscall
+    pushfq                                    // TF on: #DB after the next instruction, at CPL 3, on the #DB IST
+    or qword ptr [rsp], 0x100
+    popfq
+    nop
+1:  jmp 1b                                    // never reached: the #DB kills the task
+8:  mov rax, 2                                // SYS_EXIT(1): no window
+    mov rdi, 1
+    syscall
+9:  jmp 9b
+    .globl unaos_user_dbwin_blob_end
+unaos_user_dbwin_blob_end:
+"#
+);
+
+unsafe extern "C" {
+    static unaos_user_dbwin_blob_start: u8;
+    static unaos_user_dbwin_blob_end: u8;
+    static unaos_user_dbwin: u8;
+}
+
+/// U2-0b: the fixture's task name, in the `u1b-` family whose kills x86-fat.spec's ring-3-kill FORBID excludes.
+const DBWIN_TASK: &str = "u1b-dbwin";
+/// U2-0b: kills of [`DBWIN_TASK`], counted by `record_ring3_kill`.
+static DBWIN_KILLED: AtomicU32 = AtomicU32::new(0);
+
+/// U2-0b: `record_ring3_kill`'s arm (folded onto its `const PF` line). `true` = this was the fixture's expected kill.
+fn dbwin_note_kill(name: &str) -> bool {
+    if name != DBWIN_TASK {
+        return false;
+    }
+    DBWIN_KILLED.fetch_add(1, Ordering::AcqRel);
+    true
+}
+
+/// U2-0b: the fixture's private slot (the `winx_build` shape).
+fn dbwin_build() -> Option<U7xFix> {
+    let slot = crate::arch::memory::alloc_user_space()?;
+    let bstart = &raw const unaos_user_dbwin_blob_start as usize;
+    let blen = &raw const unaos_user_dbwin_blob_end as usize - bstart;
+    assert!(blen as u64 <= PAGE_SIZE, "U2-0b blob does not fit in a code page");
+    let off = (&raw const unaos_user_dbwin as usize - bstart) as u64;
+    let backing = crate::arch::memory::slot_backing_ptr(slot);
+    unsafe {
+        core::ptr::write_bytes(backing, 0, (USER_WINDOW_PAGES * PAGE_SIZE) as usize);
+        core::ptr::copy_nonoverlapping(bstart as *const u8, backing, blen);
+    }
+    Some(U7xFix { entry: USER_BASE + off, sp: USER_BASE + USER_WINDOW_PAGES * PAGE_SIZE - 16, cr3: crate::arch::memory::slot_cr3(slot), slot })
+}
+
+/// U2-0b: does the slot own a COMPOSITOR window (a row with a wm id, not a headless surface)?
+fn dbwin_owns_wm_window(s: usize) -> bool {
+    let _irq = IrqGuard::mask_save();
+    WINDOWS.lock().iter().any(|e| e.owner == s && e.wm_id != crate::video::wm::WIN_NONE)
+}
+
+/// U2-0b launcher + verdict (`tests dbwin`, registered beside `winx`).
+fn dbwin_launcher(demo_cpu: usize) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    if !cfg!(feature = "wc") {
+        serial_println!(":: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> SKIP (no compositor on this build) ::");
+        return;
+    }
+    let Some(fix) = dbwin_build() else {
+        serial_println!(":: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> FAIL (no free address-space slot) ::");
+        return;
+    };
+    let killed0 = DBWIN_KILLED.load(Ordering::Acquire);
+    let moved0 = crate::arch::interrupts::db_kill_moved();
+    let tid = crate::arch::sched::spawn_user_in_space(DBWIN_TASK, fix.entry, fix.sp, demo_cpu, fix.cr3);
+    crate::arch::stackguard::exit_watch(tid);
+    let t0 = crate::arch::ticks();
+    let mut owned = false;
+    while crate::arch::ticks() < t0 + 5_000 && DBWIN_KILLED.load(Ordering::Acquire) == killed0 {
+        owned |= dbwin_owns_wm_window(fix.slot);
+        crate::arch::sched::yield_now();
+    }
+    let t1 = crate::arch::ticks();
+    while DBWIN_KILLED.load(Ordering::Acquire) == killed0 && crate::arch::ticks() < t1 + 5_000 {
+        crate::arch::sched::yield_now();
+    }
+    let killed = DBWIN_KILLED.load(Ordering::Acquire) - killed0;
+    let t2 = crate::arch::ticks();
+    while (winx_slot_has_window(fix.slot) || crate::arch::stackguard::exit_watched().is_none()) && crate::arch::ticks() < t2 + 2_000 {
+        crate::arch::sched::yield_now();
+    }
+    let cleared = !winx_slot_has_window(fix.slot);
+    let moved = crate::arch::interrupts::db_kill_moved() - moved0;
+    let cpu = crate::arch::interrupts::db_kill_cpu();
+    let rec = crate::arch::stackguard::exit_watched();
+    let (where_, high, size) = match rec {
+        Some((0, h, s)) => ("slab", h, s),
+        Some((3, h, s)) => ("ist", h, s),
+        Some((_, h, s)) => ("other", h, s),
+        None => ("none", 0, 0),
+    };
+    let ist = crate::arch::stackguard::ist_high(cpu, crate::arch::gdt::DB_IST_INDEX as usize);
+    let ist_txt = match ist {
+        Ok((h, _)) => alloc::format!("{}", h),
+        Err(why) => alloc::string::String::from(why),
+    };
+    let ist_size = crate::arch::gdt::IST_STACK_SIZE as u64;
+    let ok = owned && killed == 1 && moved >= 1 && cleared && where_ == "slab" && size > 0 && high <= size - size / 4
+        && matches!(ist, Ok((h, _)) if h <= ist_size / 2);
+    for _ in 0..64 {
+        crate::arch::sched::yield_now(); // SERIAL SETTLE — see `winx_launcher`
+    }
+    serial_println!(
+        ":: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> {} (owned={} killed={} moved={} cleared={} teardown={} high={} of {} ist_db={} of {} cpu={}) ::",
+        if ok { "PASS" } else { "FAIL" }, owned, killed, moved, cleared, where_, high, size, ist_txt, ist_size, cpu
+    );
 }

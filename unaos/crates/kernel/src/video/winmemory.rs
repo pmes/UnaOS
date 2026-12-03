@@ -239,16 +239,7 @@ pub fn moved(id: WinId) {
 
 /// `close(id)`, before the row is freed.
 pub fn closing(id: WinId) {
-    // EXITSTACK (SR10239): queued, and the flusher spawned only with interrupts on (`kick_queued`): this runs inside a
-    // teardown on the dying task's stack with IF=0, where `kick` would spawn or write the store inline; a write left
-    // queued is kicked by the close's own service pass (`wm::close_pass_run`).
-    if id != WIN_NONE {
-        if let Some(f) = super::frame_of(id) {
-            if save_frame(id, f, "close") {
-                kick_queued();
-            }
-        }
-    }
+    if let Some(f) = super::frame_of(id).filter(|_| id != WIN_NONE) { if save_frame(id, f, "close") { kick_queued(); } } // EXITSTACK (SR10239): queued, the flusher spawned only with interrupts on (`kick_queued`): this runs inside a teardown on the dying task's stack with IF=0, where `kick` would spawn or write the store inline; a write left queued is kicked by the close's taker (`wm::close_pass_run`). ⚠ SAME-LINE fold of the base `save(id, "close");`, line-neutral.
     TRACK.lock().retain(|e| e.0 != id);
 }
 

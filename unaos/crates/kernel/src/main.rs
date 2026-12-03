@@ -960,7 +960,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 // accounting can't perturb the U1b split; BSP-quiet verdict, kernel alive after.
                 serial_println!(":: U2-0a: TF+SYSCALL DoS fixture on core {} ::", cpu);
                 unaos_kernel::arch::sched::spawn_user("u2-tf-syscall", demo.tf_syscall, demo.sp, cpu);
-                unaos_kernel::arch::syscall::await_u2_0a_verdict(); unaos_kernel::arch::sched::spawn_user("u1b-tf-ring3", demo.tf_ring3, demo.sp, cpu); unaos_kernel::arch::syscall::await_u2_0b_verdict(); // U2-0b (EXITSTACK SR10239): a ring-3 single-step killed from the #DB IST must tear down on its own slab (interrupts.rs `ring3_fault_kill`). LINE-NEUTRAL fold, code first
+                unaos_kernel::arch::syscall::await_u2_0a_verdict();
 
                 // U3: per-process address spaces (CR3) — the x86 mirror of aarch64 M6d. First the
                 // deterministic kernel isolation probe (two slots, same VA, distinct sentinels, swap
@@ -1711,7 +1711,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         // decoder sets a flag; THIS call site does the work. Ungated and arch-neutral, at all
         // THREE storage-ready passes this file carries, because which pass a given build reaches
         // depends on its knobs. Idle cost: one relaxed atomic load per iteration.
-        unaos_kernel::video::prtscr::service();
+        unaos_kernel::video::wm::close_pass_run(); unaos_kernel::video::prtscr::service(); // EXITSTACK (SR10239): T5 — the inline loop takes a close a masked teardown owed (wm.rs tail), before a screenshot. ⚠ SAME-LINE fold.
         // PRTSCR-ST (prtscrst knob, default OFF): the capture's BOOT-TIME-WRITE witness — one
         // real capture through the same `capture()` the verb and the key call, then a read-back
         // of what landed on the medium. Here for the same reason `service` is here: it writes the
@@ -5882,7 +5882,7 @@ fn usb_pump(cpu: usize) { // ONEOS5 (R16, LEDGER S7-class row SR21): ONE name, t
     loop {
         // Nap first: `spawn` puts us on the run queue immediately, and the framebuffer handoff on the
         // BSP is still finishing. One tick costs nothing and keeps the first pass off that seam.
-        unaos_kernel::video::lag::pump_nap(); unaos_kernel::arch::sched::sleep_ticks(1); if unaos_kernel::arch::sched::singleton_superseded() { return; } unaos_kernel::video::lag::pump_top(); #[cfg(feature = "wc")] unaos_kernel::sessionwedge::stamp(); // SESSIONWEDGE (B525): the pump's liveness stamp, every pass — RENDERWEDGE's watch reads it (same-line fold, code first).  QUEUESLEEP (B512): the nap is measured (`pump_what=nap pump_wait=hlt` when the core kept the loop past the tick).  INPUTSTALL2 M1 (B388): each pump step is named by a mark after it (same-line folds), so a stall second says which step held the loop
+        unaos_kernel::video::lag::pump_nap(); unaos_kernel::arch::sched::sleep_ticks(1); if unaos_kernel::arch::sched::singleton_superseded() { return; } unaos_kernel::video::lag::pump_top(); unaos_kernel::video::wm::close_pass_run(); #[cfg(feature = "wc")] unaos_kernel::sessionwedge::stamp(); // SESSIONWEDGE (B525): the pump's liveness stamp, every pass — RENDERWEDGE's watch reads it (same-line fold, code first).  QUEUESLEEP (B512): the nap is measured (`pump_what=nap pump_wait=hlt` when the core kept the loop past the tick).  INPUTSTALL2 M1 (B388): each pump step is named by a mark after it (same-line folds), so a stall second says which step held the loop
         // Poll xHCI, then run any deferred storage work (synchronous BOT transactions run here, in a
         // safe non-event context).
         //
@@ -5962,7 +5962,7 @@ fn usb_pump(cpu: usize) { // ONEOS5 (R16, LEDGER S7-class row SR21): ONE name, t
         // Like `fatverb_storage_witness`, it sits at ALL THREE storage-ready passes this file carries,
         // because which pass a given build reaches depends on its knobs.
         #[cfg(feature = "holocron")]
-        unaos_kernel::fs::holocron::service(); #[cfg(feature = "login")] unaos_kernel::fs::users::service(); #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] unaos_kernel::video::crystal::login::notice_service(); unaos_kernel::pwwire::refresh(); /* CONSOLEFIX M2 (B365): a session notice closes itself on time, a queued one opens without waiting for a key */ /* CONSOLEFIX M3: the raw-key echoes' cached LOGIN13 state */ #[cfg(all(target_arch = "x86_64", feature = "btc"))] unaos_kernel::drivers::ehci::bthid::store_service(); } unaos_kernel::video::lag::pump_seg(unaos_kernel::video::lag::P_STORE); if unaos_kernel::arch::sched::singleton_hold_armed() { unaos_kernel::video::wm::composite(); unaos_kernel::arch::sched::singleton_hold_maybe(); } if unaos_kernel::arch::sched::singleton_superseded() { return; } unaos_kernel::video::wm::pump_gate_on(); unaos_kernel::video::wm::pump_gate_off(unaos_kernel::video::lag::P_PRTSCR); if unaos_kernel::arch::sched::singleton_step_go(unaos_kernel::video::lag::P_PRTSCR) { // BTHID (B339): the bond store (attributes on <home>/.config/unaos/bt/<addr12>) loads and flushes HERE, outside the EHCI lock, beside holocron. LOGIN M1 — see the first pass. ⚠ LINE-NEUTRAL append.
+        unaos_kernel::fs::holocron::service(); #[cfg(feature = "login")] unaos_kernel::fs::users::service(); #[cfg(all(feature = "login", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))] unaos_kernel::video::crystal::login::notice_service(); unaos_kernel::pwwire::refresh(); /* CONSOLEFIX M2 (B365): a session notice closes itself on time, a queued one opens without waiting for a key */ /* CONSOLEFIX M3: the raw-key echoes' cached LOGIN13 state */ #[cfg(all(target_arch = "x86_64", feature = "btc"))] unaos_kernel::drivers::ehci::bthid::store_service(); } unaos_kernel::video::lag::pump_seg(unaos_kernel::video::lag::P_STORE); if unaos_kernel::arch::sched::singleton_hold_armed() { unaos_kernel::video::wm::composite(); unaos_kernel::arch::sched::singleton_hold_maybe(); } if unaos_kernel::arch::sched::singleton_superseded() { return; } unaos_kernel::video::wm::pump_gate_on(); unaos_kernel::video::wm::close_pass_run(); unaos_kernel::video::wm::pump_gate_off(unaos_kernel::video::lag::P_PRTSCR); if unaos_kernel::arch::sched::singleton_step_go(unaos_kernel::video::lag::P_PRTSCR) { // BTHID (B339): the bond store (attributes on <home>/.config/unaos/bt/<addr12>) loads and flushes HERE, outside the EHCI lock, beside holocron. LOGIN M1 — see the first pass. ⚠ LINE-NEUTRAL append.
         // PRTSCR: perform a pending Print Screen capture (`video::prtscr`). Here, beside
         // `probe_once` and `holocron::service`, and for the SAME reason those are here rather
         // than in a driver: the HID decoders detect the key edge while holding their controller
@@ -6976,7 +6976,7 @@ fn x86_render_service(cpu: usize) {
 
         // Present: flush the damaged region of the back buffer to the framebuffer. A no-op when
         // nothing was drawn, so a pure cursor pass (front-buffer sprite) costs almost nothing.
-        pal.render(); unaos_kernel::video::lag::seg(unaos_kernel::video::lag::S_RENDER); // INPUTSTALL2 M1 (B388): each render-loop step is named by a mark after it (same-line folds)
+        unaos_kernel::video::wm::close_pass_run(); pal.render(); unaos_kernel::video::lag::seg(unaos_kernel::video::lag::S_RENDER); // INPUTSTALL2 M1 (B388): each render-loop step is named by a mark after it (same-line folds)
 
         // SHELLWIN — flush the shell window's surface and composite it ONCE per drained burst, the same
         // drain-then-present-once discipline the backdrop above follows: `handle_key` drew into the

@@ -462,37 +462,7 @@ fn from_ring3(frame: &InterruptStackFrame) -> bool {
 ///
 /// `cr2` is meaningful only for #PF (the faulting linear address); pass 0 for the other vectors.
 unsafe fn ring3_fault_kill(vec: u8, err: u64, rip: u64, cr2: u64) -> ! {
-    // EXITSTACK (SR10239): every user-provokable vector arrives on TSS.RSP0 — the task's own slab — EXCEPT #DB, which is on
-    // the per-CPU 8 KiB #DB IST. The kill below runs the whole program teardown (its windows, its frames), which does
-    // not fit there; move onto a fresh frame at the top of the task's own slab first, as `stackguard::on_kernel_fault`
-    // does for an overflow. Nothing on that slab is live while the task was at CPL 3, and IF=0 (interrupt gate).
-    if vec == VEC_DB { unsafe {
-        let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
-        let rsp: u64;
-        core::arch::asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack, preserves_flags));
-        if let Some((base, len)) = crate::arch::sched::current_slab(cpu) {
-            let (lo, hi) = (base + crate::arch::sched::STACK_GUARD as u64, base + len as u64);
-            if rsp < lo || rsp >= hi {
-                let top = (hi & !0xF) - 64;
-                DB_KILL_MOVED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-                serial_println!("[stack] ring3-kill vec={} off-slab rsp={:#x} -> task slab top={:#x}", vec, rsp, top);
-                core::arch::asm!(
-                    "mov rsp, {t}",
-                    "xor ebp, ebp",
-                    "call {f}",
-                    "ud2",
-                    t = in(reg) top,
-                    f = sym ring3_fault_kill_on_slab,
-                    in("rdi") vec as u64,
-                    in("rsi") err,
-                    in("rdx") rip,
-                    in("rcx") cr2,
-                    options(noreturn)
-                );
-            }
-        }
-    } }
-    // A ring-3 fault must have a current task (ring 3 only runs as a dispatched user task). If
+    if vec == VEC_DB { unsafe { db_kill_move(vec, err, rip, cr2) } } // EXITSTACK (SR10239): a #DB kill moves onto the task slab first (file tail). ⚠ SAME-LINE fold, code first. // A ring-3 fault must have a current task (ring 3 only runs as a dispatched user task). If
     // `current` is null it is a kernel bug on the user path, not a user fault — treat it as fatal
     // rather than silently "killing" nothing.
     let Some(name) = crate::arch::sched::current_name() else {
@@ -514,20 +484,6 @@ unsafe fn ring3_fault_kill(vec: u8, err: u64, rip: u64, cr2: u64) -> ! {
     #[cfg(feature = "lumen")] crate::lumen::note_ring3_fault(vec, rip); // LUMENCRASH M3 (B326): the faulting task's pid, vector and rip, for `tests lumen`'s spawn step
     #[cfg(feature = "linuxabi")] crate::arch::linuxabi::note_fault_rip(rip); // APPFAULT (B700): `record_ring3_kill` and the "stopped" notice moved into `sched::terminate` — one teardown path, one toast at the slot's free edge (a slotless u1.. u4x fixture frees no slot, so it stays silent as before)
     crate::arch::sched::terminate(crate::arch::sched::current_id().unwrap_or(0), crate::arch::sched::Cause::Fault { vec, err, rip, cr2 }) // APPFAULT (B700): never returns — records the kill, dooms the address space (siblings follow), then `sched::exit` on this task's kstack
-}
-
-/// EXITSTACK (SR10239): #DB ring-3 kills moved off the IST onto the task slab ([`ring3_fault_kill`]).
-static DB_KILL_MOVED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
-
-/// EXITSTACK: the U2-0b verdict's `moved=`.
-pub fn db_kill_moved() -> u32 {
-    DB_KILL_MOVED.load(core::sync::atomic::Ordering::Relaxed)
-}
-
-/// EXITSTACK: [`ring3_fault_kill`] again, on the fresh frame at the task slab's top (its RSP is now inside the slab).
-extern "C" fn ring3_fault_kill_on_slab(vec: u64, err: u64, rip: u64, cr2: u64) -> ! {
-    // SAFETY: the caller's preconditions (CPL-3 fault, GS already swapped) still hold; only the stack moved.
-    unsafe { ring3_fault_kill(vec as u8, err, rip, cr2) }
 }
 
 extern "x86-interrupt" fn page_fault_handler(
@@ -1348,4 +1304,73 @@ extern "x86-interrupt" fn simd_fp_handler(stack_frame: InterruptStackFrame) {
 pub(crate) extern "x86-interrupt" fn i8042_irq_handler(_stack_frame: InterruptStackFrame) {
     crate::drivers::i8042::interrupt_ack();
     crate::arch::apic::eoi();
+}
+
+// ── EXITSTACK (rmbp-ledger SR10239) — TAIL-APPENDED: a ring-3 #DB kill tears down on the task's own slab ─────────────────
+// Every user-provokable vector arrives on TSS.RSP0 — the task's own slab — EXCEPT #DB, which is on the per-CPU 8 KiB #DB
+// IST. `ring3_fault_kill` runs the whole program teardown (its windows, its frames: `terminate` -> `exit`), which does not
+// fit there and must run on the dying task's own kernel stack (BP-cores-17). So a #DB kill moves first onto a fresh frame
+// at the top of the task's slab, as `stackguard::on_kernel_fault` does for an overflow: nothing on that slab is live while
+// the task was at CPL 3, and IF=0 (interrupt gate). Nothing is printed on the IST: the line is said on the slab.
+
+/// #DB ring-3 kills moved off the IST onto the task slab.
+static DB_KILL_MOVED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// The CPU of the last ring-3 #DB kill (the U2-0b verdict reads that CPU's #DB IST mark).
+static DB_KILL_CPU: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// The U2-0b verdict's `moved=`.
+pub fn db_kill_moved() -> u32 {
+    DB_KILL_MOVED.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// The U2-0b verdict's `cpu=`.
+pub fn db_kill_cpu() -> usize {
+    DB_KILL_CPU.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// Called first thing by [`ring3_fault_kill`] for `VEC_DB`: when RSP is not on the current task's usable slab, switch to
+/// the slab's top and re-enter [`ring3_fault_kill`] there (never returns). Returns when RSP is already on the slab (the
+/// re-entry) or there is no slab to move to (the fatal no-task path below then speaks).
+unsafe fn db_kill_move(vec: u8, err: u64, rip: u64, cr2: u64) {
+    let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+    let rsp: u64;
+    // SAFETY: reads RSP.
+    unsafe { core::arch::asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack, preserves_flags)) };
+    let Some((base, len)) = crate::arch::sched::current_slab(cpu) else { return };
+    let (lo, hi) = (base + crate::arch::sched::STACK_GUARD as u64, base + len as u64);
+    if rsp >= lo && rsp < hi {
+        return;
+    }
+    DB_KILL_CPU.store(cpu, core::sync::atomic::Ordering::Relaxed);
+    DB_KILL_MOVED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let top = (hi & !0xF) - 64;
+    // SAFETY: `top` is 16-aligned inside the dying task's own slab, dead while it ran at CPL 3; `call` leaves the callee
+    // the SysV alignment; the callee never returns (`ud2` guards the impossible return).
+    unsafe {
+        core::arch::asm!(
+            "mov rsp, {t}",
+            "xor ebp, ebp",
+            "call {f}",
+            "ud2",
+            t = in(reg) top,
+            f = sym ring3_fault_kill_on_slab,
+            in("rdi") vec as u64,
+            in("rsi") err,
+            in("rdx") rip,
+            in("rcx") cr2,
+            in("r8") rsp,
+            options(noreturn)
+        );
+    }
+}
+
+/// [`ring3_fault_kill`] again, on the fresh frame at the task slab's top (its RSP is now inside the slab, so the move
+/// does not repeat); `from` is the IST RSP it left.
+extern "C" fn ring3_fault_kill_on_slab(vec: u64, err: u64, rip: u64, cr2: u64, from: u64) -> ! {
+    let here: u64;
+    // SAFETY: reads RSP.
+    unsafe { core::arch::asm!("mov {}, rsp", out(reg) here, options(nomem, nostack, preserves_flags)) };
+    serial_println!("[stack] ring3-kill vec={} off-slab rsp={:#x} -> task slab rsp={:#x}", vec, from, here);
+    // SAFETY: the caller's preconditions (CPL-3 fault, GS already swapped) still hold; only the stack moved.
+    unsafe { ring3_fault_kill(vec as u8, err, rip, cr2) }
 }
