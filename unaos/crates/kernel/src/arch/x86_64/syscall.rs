@@ -21491,7 +21491,7 @@ fn u8x_launcher(demo_cpu: usize) {
     // demos, so its line lands in a stable position whether or not a NIC is present and whether or not
     // `smolnet` is compiled. Unconditional (no feature gate): the window verbs are core process surface,
     // and `video::wm` is arch-neutral and always compiled. aarch64 never reaches this launcher at all.
-    #[cfg(feature = "witness")] crate::video::wm::window_battery_registered(); /* AETHERFACES2 (SR10255): the battery is expected from the moment `winx` is queued, so a drive queued before the battery waits for it. LINE-NEUTRAL */ TESTS_DEMO_CPU.store(demo_cpu, Ordering::Relaxed); crate::tests::register("winx", || winx_launcher(TESTS_DEMO_CPU.load(Ordering::Relaxed))); // R77 M3 — the ring-3 window demo and the desktop battery beneath it are `tests`, not boot side-effects
+    TESTS_DEMO_CPU.store(demo_cpu, Ordering::Relaxed); crate::tests::register("winx", || winx_launcher(TESTS_DEMO_CPU.load(Ordering::Relaxed))); // R77 M3 — the ring-3 window demo and the desktop battery beneath it are `tests`, not boot side-effects
 
     // WINX-6: chain the STAT.ELF end-to-end witness right after the inline-fixture one, so the isolated
     // verb proof lands first and the shipping-artifact proof second. It gates on the boot volume
