@@ -237,6 +237,8 @@ pub struct Engine<'a> {
     /// that compares every cached text), and the cache's size.
     run_index: BTreeMap<u64, usize>,
     run_cap: usize,
+    /// The run key is ANDed with this (all ones; a test sets 0 so every run collides: `Engine::collide_run_keys`).
+    run_key_mask: u64,
     pub mode: RenderMode,
     /// Glyph hinting (FONTHINT SR62). `None` (the KERNELFONT default) draws unhinted outlines; `Slight` is what a
     /// Linux desktop's fontconfig `hintslight` gives installed faces — the light auto-hinter on TrueType faces.
@@ -267,6 +269,7 @@ impl<'a> Engine<'a> {
             run_next: 0,
             run_index: BTreeMap::new(),
             run_cap: RUN_CAP,
+            run_key_mask: u64::MAX,
             mode: RenderMode::SkiaAaa,
             hinting: crate::hint::Hinting::None,
             hinters: BTreeMap::new(),
@@ -471,7 +474,7 @@ impl<'a> Engine<'a> {
     /// cached. `None` when no face of the role (or sans) is loaded.
     fn shape_run(&mut self, text: &[u8], style: Style) -> Option<usize> {
         let size_64 = floor(style.size * 64.0 + 0.5) as u32;
-        let key = run_key(text, &style, size_64);
+        let key = run_key(text, &style, size_64) & self.run_key_mask;
         if let Some(&i) = self.run_index.get(&key) {
             let r = &self.runs[i];
             if r.size_64 == size_64
@@ -518,6 +521,14 @@ impl<'a> Engine<'a> {
     /// re-shaped what the layout had just shaped. The cached runs are dropped.
     pub fn set_run_cap(&mut self, n: usize) {
         self.run_cap = n.max(16);
+        self.clear_runs();
+    }
+
+    /// TEST HOOK (font_core tests/shape_cache.rs): every run gets the same index key, so each lookup is a hash
+    /// collision and only the full compare in `shape_run` keeps a run from being drawn as another's text.
+    #[doc(hidden)]
+    pub fn collide_run_keys(&mut self, on: bool) {
+        self.run_key_mask = if on { 0 } else { u64::MAX };
         self.clear_runs();
     }
 
