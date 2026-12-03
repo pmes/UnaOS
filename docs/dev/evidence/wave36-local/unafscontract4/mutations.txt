@@ -1,0 +1,58 @@
+# UNAFSCONTRACT4 (SR10258) mutation pass on 58b372ef1 (a scratch worktree), one mutation at a time (scratch mutate4.py, runmut.sh).
+# Quick stage: fault_kinds, zz_review4_faults, replace_review2, replace_review3, replace_logic, contract_api in --release, minus the heavy enumerations;
+# if nothing is red, heavy stage: fault_kinds_every_write_and_read_index, r4_inside_contract_*, r4_result_ops_by_the_for_s3_rule.
+# The unmutated control is the crate suite at the same code (host-tests.txt: 373 passed, 0 failed). M0-none is a deliberate no-entry probe of the runner.
+# The reviewer's mutate.py / mutate2.py were read and not run: they rebuild a fixed layout (ROOT/unafs/src from src.orig) and their patterns are the 211ecbe09 text, several of which this arc rewrote (M1, M4, M11, M14, M15); the same breaks that still apply (M6, M12, M16) are re-done here, and M11 / M14 have their new forms (X18, X17).
+
+== M0-none: APPLY-FAILED
+== X2-notlanded-without-identity: RED (quick) :: incomplete_identity_never_settles resolve_through_another_volume_is_unknown b0_rewrite_put_back_fails_is_at_risk r4_doubt_resolved_through_an_older_copy_of_the_volume 
+== X3-block0-not-checked: RED (quick) :: b0_rewrite_put_back_fails_is_at_risk 
+== X18-missing-identity-matches: RED (quick) :: incomplete_identity_never_settles 
+== X20-generation-behind-not-told: RED (quick) :: resolve_through_another_volume_is_unknown 
+== X4-slot-put-back-removed: RED (quick) :: slot_repair_write_fails_is_at_risk 
+== X21-put-back-only-on-noroot: SURVIVED (quick and heavy green)
+== X6-write-failed-never-set: RED (quick) :: migration_second_commit_at_risk_resolves_landed slot_repair_write_fails_is_at_risk x8_a_doubt_the_answer_did_not_carry_never_answers_the_save 
+== X22-at-risk-ignores-medium: RED (quick) :: b0_rewrite_put_back_fails_is_at_risk slot_repair_write_fails_is_at_risk migration_second_commit_at_risk_resolves_landed x8_a_doubt_the_answer_did_not_carry_never_answers_the_save 
+== X16-drop-cause-folds-at-risk: RED (heavy) :: fault_kinds_every_write_and_read_index  :: [fk] TOTAL runs=17854 Landed=1540 NotLanded=15406 Unknown=908 at-risk answers=960 unmountable-and-said=464 FALSE=24 
+== X17-drop-cause-keeps-own-cause: RED (quick) :: drop_commit_doubt_answers_mustremount 
+== X5-call-landed-before-at-risk: RED (quick) :: b0_rewrite_put_back_fails_is_at_risk migration_second_commit_at_risk_resolves_landed 
+== X7-block0-put-back-removed: RED (quick) :: b0_rewrite_put_back_fails_is_at_risk 
+== X8-block0-readback-skipped: SURVIVED (quick and heavy green)
+== X23-block0-at-risk-not-held: RED (quick) :: b0_rewrite_put_back_fails_is_at_risk 
+== X13-carried-not-attached: RED (quick) :: migration_second_commit_at_risk_resolves_landed a_v6_volume_whose_first_commit_is_a_replace_answers_landed_when_the_second_migration_commit_fails r12_v6_volume_replace_every_fault x8_a_doubt_the_answer_did_not_carry_never_answers_the_save 
+== X14-carried-not-checked: RED (quick) :: migration_second_commit_at_risk_resolves_landed a_v6_volume_whose_first_commit_is_a_replace_answers_landed_when_the_second_migration_commit_fails r12_v6_volume_replace_every_fault x8_a_doubt_the_answer_did_not_carry_never_answers_the_save 
+== X15-carried-may-answer-notlanded: SURVIVED (quick and heavy green)
+== X19-landed-identity-not-kept: RED (quick) :: b0_rewrite_put_back_fails_is_at_risk 
+== X9-fault-nospace-not-mapped: RED (quick) :: one_read_fault_is_one_call 
+== X10-fault-unwind-removed: SURVIVED (quick and heavy green)
+== X11-entry-fault-kept: SURVIVED (quick and heavy green)
+== X12-fault-unwinds-callers-transaction: SURVIVED (quick and heavy green)
+== M6-barrier-flush-error-swallowed: RED (quick) :: r5_a_failed_flush_on_a_write_back_device_is_never_landed_by_the_cache r4_barrier_flush_error_then_a_cut_at_the_slot_write 
+== M12-write-staged-flush-error-swallowed: RED (quick) :: r4_barrier_flush_error_then_a_cut_at_the_slot_write 
+== M16-identity-skips-held-blocks: RED (heavy) :: r4_inside_contract_random_multi_fault r4_inside_contract_every_write_flush_read  :: [r4] RANDOM TOTAL: runs=20400 FALSE=65 [r4] INSIDE TOTAL: runs=33842 Landed=2832 NotLanded=27905 Unknown=3105 | standing settled=14727 poisoned=14766 unknown=4349 | resolves=34001 (Landed=11754 NotLa 
+== G1-inherent-pending: RED (quick) :: every_public_fn_is_classified 
+== G2-assoc-fn-on-doubt: RED (quick) :: every_public_fn_is_classified 
+== G3-trait-impl-for-another-type: RED (quick) :: every_public_fn_is_classified 
+== G4-test-device-under-debug-assertions: RED (quick) :: test_device_mut_is_behind_a_non_default_feature 
+== G5-test-device-through-std: RED (quick) :: test_device_mut_is_behind_a_non_default_feature 
+== G6-method-on-stagedcommit: RED (quick) :: every_public_fn_is_classified 
+== G7-free-fn-in-versions: RED (quick) :: every_public_fn_is_classified 
+restored
+ALLDONE
+
+## Record check after the machine's reboot (2026-12-02)
+The pass reached ALLDONE (23:29) before the reboot. Each of the 39 logs (scratch mutlogs/) was counted: every quick log holds 6 of 6 `test result:` lines for its 6 targets, every heavy log 2 of 2. No record is partial; all are kept.
+
+## X21 after the pass: a test added, the mutation re-run
+fault_kinds.rs `stale_slot_after_a_failed_rmw_slot_write_is_put_back`: on every scene with a read-modify-write slot write, the slot write errs after zeroing the active slot (Mode::ErrStaleZero); it asserts NotLanded, Standing::Settled and a fresh mount reading the old file, and that at least one scene had an older record in the written slot (the Behind path).
+- unmutated: ok (11 scenes, every one NotLanded / Settled / fresh mount Old).
+- X21 applied (scratch mutate4.py on the worktree, then restored and compared byte for byte with the kept fs.rs): FAILED at fault_kinds.rs:511 (the NotLanded assertion).
+== X21-put-back-only-on-noroot: RED (quick, re-run) :: stale_slot_after_a_failed_rmw_slot_write_is_put_back
+
+Totals: 32 mutations (M0-none is a runner probe, not counted): 26 red in the pass, 6 survived; with X21 re-run: 27 red, 5 survived (X8, X15, X10, X11, X12).
+
+## Survivors, each with why
+- X8 (block 0's first read-back skipped, straight to the put-back): when the errored write had landed the new superblock, the put-back writes the old one back and the call answers from that (true). Precision only; no test asserts "New" after an ErrAfter block-0 write.
+- X15 (`carried` doubt may fall through to the `old` comparison): unreachable today — every carried root equals the doubt's old root, and the carried check returns first.
+- X10 and X11 (the fault unwind at txn_guard's exit; the fault drop at its entry): each covers the other — a fault left by one call is dropped at the next call's entry, or unwound at the failing call's exit. Removing both is what the reviewer's sticky test catches; no test asserts `unwound: true` for the first call.
+- X12 (the fault unwinds a caller's staged transaction too): the kept-fault branch is not reached by any test (open_transaction_keeps_its_work_and_its_fault measured 0 runs reaching it: the transaction's first op loads the leaf, free regions are holes).

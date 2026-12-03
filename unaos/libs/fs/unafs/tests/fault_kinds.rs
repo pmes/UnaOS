@@ -486,6 +486,38 @@ fn slot_repair_write_fails_is_at_risk() {
     assert_eq!(fs.standing(), Standing::Settled);
 }
 
+/// A root-slot write on a read-modify-write device errors after zeroing the OTHER sector of block 1 (the active slot)
+/// while its own slot keeps the older record: the doubt reads Behind, the old record is put back, and the call answers
+/// NotLanded with the volume settled and the old file whole — not an at-risk Unknown. (Mutation X21 of the
+/// UNAFSCONTRACT4 pass: the put-back on Behind.)
+#[test]
+fn stale_slot_after_a_failed_rmw_slot_write_is_put_back() {
+    let mut behind = 0;
+    for sc in scenes() {
+        let mut probe = mounted(&sc, true);
+        if !matches!(exec(&sc, &mut probe), A::Landed) {
+            continue;
+        }
+        let s = probe.test_device_mut().slot_writes[0];
+        let mut fs = mounted(&sc, true);
+        let before = fs.test_device_mut().medium().flatten();
+        let b1 = &before[BLK..2 * BLK];
+        let both = unafs::root::RootRecord::from_sector(&b1[..512]).is_some() && unafs::root::RootRecord::from_sector(&b1[512..1024]).is_some();
+        fs.test_device_mut().fault = Some((s, Mode::ErrStaleZero));
+        let a = exec(&sc, &mut fs);
+        let img = fs.test_device_mut().medium().flatten();
+        let seen = look(&sc, img);
+        eprintln!("[fk stale] {} slot write {s} zeroes the active slot: {a:?} standing={:?} fresh mount {seen:?}", sc.name, fs.standing());
+        assert!(matches!(a, A::NotLanded(_)), "{}: {a:?}", sc.name);
+        assert_eq!(seen, Seen::Old, "{}", sc.name);
+        assert_eq!(fs.standing(), Standing::Settled, "{}", sc.name);
+        if both {
+            behind += 1;
+        }
+    }
+    assert!(behind > 0, "no scene left an older record in the other slot");
+}
+
 /// R1: the v6 migration's flag-clear commit (second slot write) leaves zeros over block 1 on an RMW device and the put-back
 /// fails: Unknown, at risk, carrying the first commit; once block 1 holds the first commit's record again, the doubt
 /// resolves Landed — never NotLanded, whatever the medium.

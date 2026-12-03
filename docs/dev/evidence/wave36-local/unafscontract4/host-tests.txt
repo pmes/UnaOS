@@ -14,56 +14,55 @@ test r4_big_replace_sampled ... ok
 test result: FAILED. 6 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 570.18s
 rc=101
 
-## the whole crate suite after: cargo test --offline --release -p unafs --no-fail-fast -- --nocapture (rc and per-target results)
+## the whole crate suite after, re-run on the final code (58b372ef1 plus the X21 test, after the machine's reboot): cargo test --offline --release -p unafs --no-fail-fast -- --nocapture --test-threads=2 (rc and per-target results; 46 result lines = 45 test binaries + doc-tests; the first run's "targets=47" was a miscount of the same 46 lines, 373 passed)
 rc=0
-targets=47 passed=373 failed=0 ignored=2
+targets=46 passed=374 failed=0 ignored=2
 unittests: test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 tests/adapter.rs: test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 tests/attrkeys_pin.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-tests/batch_logic.rs: test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
-tests/boot80_logic.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+tests/batch_logic.rs: test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+tests/boot80_logic.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
 tests/btree_kats.rs: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-tests/btree_logic.rs: test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
-tests/codec_fuzz.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+tests/btree_logic.rs: test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+tests/codec_fuzz.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 tests/codec_oracle.rs: test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
-tests/codec_volume.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
-tests/commit_split.rs: test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
-tests/contract_api.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+tests/codec_volume.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+tests/commit_split.rs: test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+tests/contract_api.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
 tests/core_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-tests/extent_indirection.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
-tests/fault_kinds.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 229.21s
+tests/extent_indirection.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.96s
+tests/fault_kinds.rs: test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 175.72s
 tests/find_names.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 tests/format_entry.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
 tests/genesis.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
-tests/grow_logic.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+tests/grow_logic.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
 tests/hostile_volume.rs: test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
-tests/index_logic.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+tests/index_logic.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s
 tests/kat_vectors.rs: test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-tests/map_bench.rs: test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.94s
-tests/map_tree.rs: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
-tests/migration_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
-tests/mutation_logic.rs: test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+tests/map_bench.rs: test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.73s
+tests/map_tree.rs: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+tests/migration_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+tests/mutation_logic.rs: test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
 tests/name_index.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
-tests/path_logic.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
-tests/query_kats.rs: test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
-tests/recovery_logic.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
-tests/refmap_two_level.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.07s
-tests/replace_cache.rs: test result_ops_write_through_and_write_back_every_write_and_flush ... ok
-tests/replace_cache.rs: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s
-tests/replace_logic.rs: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1059.47s
-tests/replace_review.rs: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 255.95s
-tests/replace_review2.rs: test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
-tests/replace_review3.rs: test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.25s
-tests/reserve_logic.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
-tests/snapshot_logic.rs: test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
-tests/snapshot_read.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
-tests/soul_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
-tests/time_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
-tests/tree_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
-tests/versions.rs: test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
-tests/xts.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
-tests/zz_review4_faults.rs: test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 587.33s
-tests/zz_review4_faults.rs: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/path_logic.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+tests/query_kats.rs: test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+tests/recovery_logic.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+tests/refmap_two_level.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.61s
+tests/replace_cache.rs: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+tests/replace_logic.rs: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1087.27s
+tests/replace_review.rs: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 190.44s
+tests/replace_review2.rs: test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+tests/replace_review3.rs: test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.32s
+tests/reserve_logic.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+tests/snapshot_logic.rs: test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+tests/snapshot_read.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+tests/soul_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+tests/time_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+tests/tree_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/versions.rs: test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+tests/xts.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+tests/zz_review4_faults.rs: test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 346.68s
+doc-tests: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 ## the reviewer's file after (11 of 11)
 test r4_settled_instance_refuses_after_one_read_fault ... ok
@@ -102,4 +101,17 @@ test resolve_through_another_volume_is_unknown ... ok
 test open_transaction_keeps_its_work_and_its_fault ... ok
 test fault_kinds_every_write_and_read_index has been running for over 60 seconds
 test fault_kinds_every_write_and_read_index ... ok
+## added after the mutation pass (X21): fault_kinds.rs stale_slot_after_a_failed_rmw_slot_write_is_put_back, from the re-run
+[fk stale] v7/data slot write 8 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+[fk stale] v7/data-keep slot write 9 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+[fk stale] v7/fresh slot write 28 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+[fk stale] v7/split slot write 8 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+[fk stale] v7/create-commit slot write 15 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+[fk stale] v6/data slot write 7 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+[fk stale] v6/fresh slot write 20 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+[fk stale] v6/split slot write 7 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+[fk stale] v6/create-commit slot write 14 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+[fk stale] full-versioned/data slot write 10 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+[fk stale] full-versioned/split slot write 6 zeroes the active slot: NotLanded("Storage(Io(\"write fault (other bytes)\"))") standing=Settled fresh mount Old
+test stale_slot_after_a_failed_rmw_slot_write_is_put_back ... ok
 test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 229.21s
