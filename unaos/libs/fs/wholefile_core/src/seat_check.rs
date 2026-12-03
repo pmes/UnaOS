@@ -351,7 +351,7 @@ fn users_after(w: &World, screen: Screen) -> u32 {
 
 /// One pass of the machine in the world: (new seat, out, the inputs).
 fn run_pass(w: &World, seat: &mut Seat, prog: &Prog, noise: Noise, asks: Asks, mu: u8) -> (Out, Pass) {
-    let pass = pass_of(w, prog, noise, asks, seat.wall() || prog.now >= ROOT_WALL_MS);
+    let pass = pass_of(w, prog, noise, asks, prog.now >= ROOT_WALL_MS); // the kernel root pass: 30 s from its first call (the boot)
     let was_done = seat.done;
     let mut out = seat.step_mu(&pass, mu);
     if !was_done && out.screen.terminal() {

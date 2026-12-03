@@ -549,7 +549,10 @@ impl Seat {
 
     fn decide(&mut self, s: &Store, mu: u8) -> Decision {
         let wall = self.wall();
-        let pass_verdict = s.root_pass || wall;
+        // "no root found" is settled by the KERNEL's root pass only (its 30 s from its own first call; a machine with no
+        // root pass answers true). The machine's own wall is NOT a second verdict: on the QEMU login lane it fell 0.7 s
+        // before the root bound on a late USB stick and the first-user form opened on the card (run L1, readside3-runs).
+        let pass_verdict = s.root_pass;
         // M3: the Desktop at the wall on the FAT rungs alone, the seat not consulted
         if mu == 3 && wall && s.rungs.iter().all(|r| is_absent(r.mount)) {
             return Decision::Publish { screen: Screen::Desktop, adopt: Adopt::None, migrate: false, writable: false };
