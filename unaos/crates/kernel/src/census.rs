@@ -111,7 +111,7 @@ pub fn shell_verb(args: &[&str], console: &mut Console) {
 /// The armed-at-boot banner, only under the knob (so `banner-cert.sh` can see `census` in the artifact).
 pub fn boot_banner() {
     #[cfg(feature = "census")]
-    serial_println!(":: CENSUS: armed=all knob=UNAOS_CENSUS bits={} ::", bits());
+    if !BANNER_SAID.swap(true, Relaxed) { serial_println!(":: CENSUS: armed=all knob=UNAOS_CENSUS bits={} ::", bits()); } // CENSUSBANNER (SR10254): once per boot — main.rs prints it at heap time on every build; the `login` boot line's call is then a no-op
 }
 
 /// QUIETBOOT2 (B325, R80) — a boot-time WALK or TABLE line (the PCI/ACPI/SMC/EHCI-config/Kepler-display
@@ -123,3 +123,7 @@ macro_rules! census_println {
         if cfg!(any(feature = "census", feature = "tests-at-boot")) { $crate::serial_line::emit(format_args!($($arg)*), true); }
     };
 }
+
+/// CENSUSBANNER (SR10254): the census banner is said once per boot, from whichever caller reaches it first.
+#[cfg(feature = "census")]
+static BANNER_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
