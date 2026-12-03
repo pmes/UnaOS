@@ -32,20 +32,20 @@
 //! [`DIR`] once the volume is up ([`service`], chained from the desktop's service pass), owns the one
 //! engine behind a lock, maps the [`Face`] a caller names to a role, size and baseline, and FALLS BACK to
 //! `video::font`'s bitmap atlases — saying so on the wire — whenever no face is loaded (before the
-//! volume, on a build without the desktop, when `DejaVuSans.ttf` is absent, under lock contention).
+//! volume, on a build without the desktop, when the table's Sans face (`InterVariable.ttf`) is absent, under lock contention).
 //!
 //! Faces ([`Face`]):
-//! * `Body` — the character grid (console, file viewer, editor, Quarry): DejaVu Sans Mono sized so its
+//! * `Body` — the character grid (console, file viewer, editor, Quarry): JetBrains Mono sized so its
 //!   advance fits `font::CELL_W` and its line box `font::CELL_H`; the grid arithmetic of every caller holds.
-//! * `Chrome` — captions, the menu bar, menus, dock tiles: the `system.display.font` family (DejaVu Sans by
+//! * `Chrome` — captions, the menu bar, menus, dock tiles: the `system.display.font` family (Inter by
 //!   default, bold where the caller asks), proportional, its size DERIVED from the bar's cell as FONT-METRIC
 //!   ruled for the bitmap face: the line box fits `font::CHROME_CELL_H` and the mean a..z advance of the bold
 //!   face fits `font::CHROME_CELL_W`, so the `len * cell_w` budgets the bar, menus and dock were built on keep
-//!   holding (14 px with DejaVu Sans Bold on the 9x20 cell).
+//!   holding (sized from Inter's `wght` 600 instance on the 9x20 cell).
 //! * `Ui` — running text that is not a grid (the login form, Settings labels): the `system.display.font`
 //!   family at `system.display.font_size` CSS px x the panel's ppi / 96 (EDID), capped by the body cell.
 //! * `Grid` (KERNELFONT2, B363) — the CONSOLE's character cell: the body cell x `video::dpi`'s half-pixel scale
-//!   (7x16 -> 18x40 at 2.5 on the 220/227-ppi rMBP panels), DejaVu Sans Mono at `system.display.font_size` CSS px
+//!   (7x16 -> 18x40 at 2.5 on the 220/227-ppi rMBP panels), JetBrains Mono at `system.display.font_size` CSS px
 //!   x ppi / 96 capped by that cell — the face `font_size` takes effect on. Before the faces load the bitmap atlas
 //!   is drawn at the scale's integer part, centred in the same cell, so the grid never changes under the console.
 //! * `Title` (FONTSCRAFT, B640) — DESIGN-LANGUAGE §2.2's `type.title2` (Una 20/26 pt, Softy 20/28, `wght` 600,
@@ -54,11 +54,11 @@
 //!
 //! FONTSCRAFT (rmbp-ledger B640, R124): the faces are DESIGN-LANGUAGE §2.2's — **Inter** (variable: `wght` + `opsz`)
 //! for every proportional role (`system.display.font = "sans"`, the schema default, IS Inter), **JetBrains Mono**
-//! (variable `wght`) for the grid, and the fallback chain Inter → Noto Sans (variable) → DejaVu Sans → the bitmap
+//! (variable `wght`) for the grid, and the fallback chain Inter → Noto Sans (variable) → the Noto script faces → the bitmap
 //! atlas. `font_core::ui` instances the variable faces per draw: `wght` 400, 600 where a caller asks bold (semibold,
 //! not bold, below 20 pt), the type role's weight for `Title`; `opsz` = the size in pt (the engine's px per pt is
-//! the dpi scale). A tree without the vendored faces (an older image) loads exactly KERNELFONT's DejaVu set in the
-//! same roles. Witness: one `[font] face=… ` line after `[kfont] load`.
+//! the dpi scale). AETHERFACES: the faces are `font_core::ui::FACES`' rows; a dir without the table's Sans is skipped, the next tried (no other family stands
+//! in for its roles). Witness: one `[font] face=… ` line after `[kfont] load`.
 
 use super::font;
 use super::framebuffer::FrameBuffer;
@@ -112,7 +112,7 @@ impl Face {
             _ => self.bitmap().cell_h(),
         }
     }
-    /// The face's family name for witnesses (`dejavu-sans` …) when a face is loaded, else the bitmap atlas's.
+    /// The face's family name for witnesses (`inter` …) when a face is loaded, else the bitmap atlas's.
     pub fn name(self) -> &'static str {
         #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
         if let Some(n) = tt::with(|t| t.names[self.index()]) {
@@ -131,7 +131,7 @@ impl Face {
     }
 }
 
-/// The face a surface is drawing with now, for witnesses: `dejavu-sans-17.00` style when a face is loaded,
+/// The face a surface is drawing with now, for witnesses: `inter-17.00` style when a face is loaded,
 /// else the bitmap atlas's `noto<raster>-aa`.
 pub fn face_name(face: Face) -> alloc::string::String {
     #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
@@ -409,7 +409,7 @@ mod tt {
     const RETRY_MS: u64 = 2000;
     const MAX_TRIES: u32 = 15;
     const PREFS_MS: u64 = 1000;
-    /// A face file larger than this is refused (Inter's variable face is 880 KB, DejaVu Sans 760 KB).
+    /// A face file larger than this is refused (Inter's variable face is 880 KB, Noto Sans 712 KB).
     const FACE_MAX: usize = 4 * 1024 * 1024;
     /// GLYPHSCARD (B1010): a face over FACE_MAX and at most this is read LATE, a chunk per desktop service pass
     /// ([`late_pass`]), never in [`load`]'s synchronous loop (the card reads ~1-1.7 MB/s: the 18.6 MiB CJK collection would
@@ -740,20 +740,20 @@ mod tt {
         NEXT_TRY.store(now + RETRY_MS, Ordering::Relaxed);
         let n = TRIES.fetch_add(1, Ordering::Relaxed) + 1;
         let mt = crate::shell::vfs_mount_table();
-        // FONTSCRAFT (B640): the volume holds Inter, or (an older image) DejaVu Sans.
-        let has = |d: &str, f: &str| mt.stat(&alloc::format!("{}/{}", d, f)).is_ok();
-        let Some(dir) = [super::DIR, super::DIR_CARD].into_iter().find(|d| has(d, "InterVariable.ttf") || has(d, "DejaVuSans.ttf")) else {
+        // AETHERFACES2 (SR10255): a dir is a candidate when it holds the ONE table's primary Sans file; each candidate is tried in turn.
+        let sans = font_core::ui::primary_row(Role::Sans).map_or("InterVariable.ttf", |r| r.0); let has = |d: &str, f: &str| mt.stat(&alloc::format!("{}/{}", d, f)).is_ok();
+        let dirs: Vec<&str> = [super::DIR, super::DIR_CARD].into_iter().filter(|d| has(d, sans)).collect(); if dirs.is_empty() {
             if n >= MAX_TRIES {
                 GAVE_UP.store(true, Ordering::Relaxed);
-                serial_println!("[kfont] load faces=0/{} fallback=bitmap reason=absent path={}/InterVariable.ttf tries={} (KERNELFONT: the desktop stays on the noto bitmap atlases)", FACES.len(), super::DIR, n);
-                serial_println!("[font] face=font8x8 reason=absent chain=font8x8 (FONTSCRAFT: no Inter, Noto Sans or DejaVu on the volume)");
+                serial_println!("[kfont] load faces=0/{} fallback=bitmap reason=absent path={}/{} tries={} (KERNELFONT: the desktop stays on the noto bitmap atlases)", FACES.len(), super::DIR, sans, n);
+                serial_println!("[font] face=font8x8 reason=absent chain=font8x8 (AETHERFACES: the table's Sans face is in no font dir)");
             }
             return;
         };
-        load(&mt, dir, now);
+        for (k, d) in dirs.iter().enumerate() { if load(&mt, d, now, dirs.get(k + 1).copied()) { return; } } GAVE_UP.store(true, Ordering::Relaxed); // AETHERFACES2: a dir with no usable Sans falls through to the next; none -> the bitmap
     }
 
-    fn load(mt: &crate::fs::vfs::MountTable, dir: &str, t0: u64) {
+    fn load(mt: &crate::fs::vfs::MountTable, dir: &str, t0: u64, next: Option<&str>) -> bool {
         let cap = (crate::allocator::HEAP_SIZE / 128).clamp(512 * 1024, 2 * 1024 * 1024);
         let mut eng = Engine::new(cap);
         let mut missing = String::new();
@@ -761,14 +761,7 @@ mod tt {
         let mut bytes = 0usize;
         // FONTSCRAFT (B640): which primaries loaded decides the stand-ins' roles.
         let (mut have_inter, mut have_jb) = (false, false);
-        for &(file, name, role0, bold) in FACES {
-            let mut role = role0;
-            if name.starts_with("dejavu-sans") && !have_inter {
-                role = Role::Sans; // the KERNELFONT sans stands in for Inter
-            }
-            if name.starts_with("dejavu-mono") && have_jb {
-                continue; // JetBrains Mono holds the grid: the DejaVu mono faces are not read
-            }
+        for &(file, name, role, bold) in FACES {
             #[cfg(all(target_arch = "x86_64", feature = "wc"))] let _ct = crate::allocator::census::enter(crate::allocator::census::TEXT_RESIDENT); let p = alloc::format!("{}/{}", dir, file); // FACELEAK (MEMLINE3 B845): one face (read, leaked, noted resident, added) tagged for the owner census. LINE-NEUTRAL fold, code first
             let why = match read_face(mt, &p) {
                 Ok(v) => {
@@ -798,9 +791,9 @@ mod tt {
             }
         }
         if !eng.has(Role::Sans) {
-            GAVE_UP.store(true, Ordering::Relaxed);
-            serial_println!("[kfont] load faces={}/{} fallback=bitmap reason=no-sans missing={}", eng.face_count(), FACES.len(), missing);
-            return;
+            *LATE.lock() = None; // AETHERFACES2: a late face queued from this dir is dropped, so the next dir's is not refused late-busy
+            serial_println!("[kfont] load dir={} faces={}/{} fallback={} reason=no-sans missing={}", dir, eng.face_count(), FACES.len(), next.map_or("bitmap", |_| "next-dir"), missing);
+            return false;
         }
         let ppi = match crate::video::dpi::ppi() {
             0 => panel_ppi(),
@@ -829,18 +822,19 @@ mod tt {
         regrid_console(); // UIMETRICS (B372): a non-default font_size at load regrids the console too
         super::EPOCH.fetch_add(1, Ordering::AcqRel); // KERNELFONT2 M4: the windows painted before this repaint once
         let _ = crate::video::wm::damage_intersecting(0, 0, 1 << 16, 1 << 16);
+        true
     }
 
     /// FONTSCRAFT (B640): the face the desktop draws with, its variable instance at the UI size, the mono face, the
     /// fallback chain as loaded and the title role — one line:
     /// `[font] face=Inter file=InterVariable.ttf axes=opsz:14-32,wght:100-900 ui=<px> wght=400 opsz=<pt> bold_wght=600
-    /// mono=jetbrains-mono chain=inter>noto-sans>dejavu-sans>font8x8 title=<px>/<line>@600 look=una base_pt=13
+    /// mono=jetbrains-mono chain=inter>noto-sans>font8x8 title=<px>/<line>@600 look=una base_pt=13
     /// features=kern,liga,calt+tnum,zero,ss01,cv01-on-request atlases=per-role`.
     fn font_witness(t: &Tt, have_inter: bool, have_jb: bool) {
         let eng = &t.eng;
         let ui = t.styles[2].0;
-        let face = if have_inter { "Inter" } else { "DejaVu" };
-        let file = if have_inter { "InterVariable.ttf" } else { "DejaVuSans.ttf" };
+        let face = "Inter"; // AETHERFACES2: the display word of the table's Sans row (a loaded engine always holds it: `load` returns false without it)
+        let file = font_core::ui::primary_row(Role::Sans).map_or("?", |r| r.0);
         let inst = eng.primary_instance(&ui);
         let axes: String = inst
             .map(|f| {
@@ -1126,7 +1120,7 @@ const VENDORED_KAT: [(&str, u16, u16, [i16; 3]); 3] = [
 /// `tests fonts` (FONTS2, rmbp-ledger B650): the four things FONTSCRAFT left owed, measured through the seam —
 /// * tnum: the clock (`Face::Chrome`, as the menu bar draws it) and five meter shapes (`Face::Ui`) have the same
 ///   advance for `1`s as for `0`s; CONTROL: `x 11111` vs `x 00000` (no leading figure, proportional) DIFFER when Inter
-///   is the UI face (its proportional `1` is narrower; DejaVu's default figures are already tabular).
+///   is the UI face (its proportional `1` is narrower; a face whose default figures are tabular shows no difference).
 /// * mvar: the UI sans face instanced at `wght` 100 / 400 / 700 / 900 at the UI size keeps ONE line box, and when
 ///   the face carries `MVAR` its underline or x-height moves with the weight (Inter: `undo`/`unds`).
 /// * gsub_fv: the FeatureVariations reader on `layout::FEATURE_VARIATIONS_PROBE` (`ss01` = lookup 0 at the default
@@ -1564,7 +1558,7 @@ pub mod textscale {
 // The file tail again (no line above moves): the late face's slot at its `tt::FACES` row, and the GLYPHS chain-order leg.
 
 /// GLYPHSCHAINORDER (rmbp-ledger B1027; BP-video-19): the slot a late face `name` takes in the engine — the count of loaded
-/// slots whose `tt::FACES` row comes before `name`'s row — so the chain keeps the table's ORDER (noto-cjk before DejaVu),
+/// slots whose `tt::FACES` row comes before `name`'s row — so the chain keeps the table's ORDER (noto-cjk after the other script rows),
 /// never the load's arrival order. A name not in the table goes to the end.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 fn late_table_slot(eng: &font_core::ui::Engine<'_>, name: &str) -> usize {
@@ -1574,7 +1568,7 @@ fn late_table_slot(eng: &font_core::ui::Engine<'_>, name: &str) -> usize {
 }
 
 /// GLYPHSCHAINORDER (B1027): `tests glyphs`' `chain_order=` — the chain after its role primary (`chain[0]`, which may be the
-/// stand-in `dejavu-sans`) names faces in strictly rising `tt::FACES` row order; a name not in the table is out of order.
+/// stand-in Sans face) names faces in strictly rising `tt::FACES` row order; a name not in the table is out of order.
 #[cfg(any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware")))]
 fn chain_order_ok(chain: &[&str]) -> bool {
     let mut last: Option<usize> = None;
