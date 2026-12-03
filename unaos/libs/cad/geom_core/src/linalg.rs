@@ -15,6 +15,20 @@
 //! * [`SplitMix64`]: Steele, Lea & Flood's splitmix64 (OOPSLA 2014; Vigna's splitmix64.c), the deterministic sampler and
 //!   noise source; each caller owns its seed, so a measurement is bit-reproducible.
 //!
+//! The sparse symmetric roads (VUGLINALGSPARSE, LEDGER SR1324; the solver fea_core's studies run on):
+//!
+//! * [`SymCsr`]: the upper triangle (diagonal always stored, first in its row) in compressed sparse rows, assembled
+//!   from triplets by two stable counting sorts with duplicates summed in input order ([`SymCsr::from_triplets`]), or
+//!   from full symmetric triplets with the symmetry checked by name ([`SymCsr::from_full_triplets`]); `mul` is y = A x.
+//! * [`rcm`]: reverse Cuthill-McKee (George & Liu 1981, §4.3) from a George-Liu pseudo-peripheral node; [`profile`] the
+//!   envelope size it shrinks.
+//! * [`EnvelopeFactor`]: the envelope Cholesky after RCM on the SAME `factor_by` / `substitute_by` pair as
+//!   [`cholesky_profile`], over packed envelope storage; a non-positive pivot refuses by its original row.
+//! * [`solve_pcg`]: preconditioned conjugate gradient (Saad 2003, Alg. 9.1) with 3x3 block-Jacobi or IC(0), stopping on
+//!   the caller's relative residual and returning the TRUE residual it reached.
+//! * Every allocating road takes a byte budget and refuses [`SolveRefusal::TooLarge`] before the allocation that would
+//!   pass it; every unsupported input is a named [`SolveRefusal`], never a panic and never a partial answer.
+//!
 //! Slice-shaped, row-major, pure; never panics on a short slice (a named empty or `false` answer). Mat3 / Mat4 stay the
 //! fixed-size types.
 
@@ -108,10 +122,11 @@ pub fn cholesky_solve(a: &mut [f64], m: usize, b: &mut [f64]) -> bool {
     if a.len() < m * m || b.len() < m {
         return false;
     }
-    if !factor_by(a, m, |_| 0) {
+    let at = |i: usize, k: usize| i * m + k;
+    if factor_by(a, m, |_| 0, at).is_err() {
         return false;
     }
-    substitute_by(a, m, |_| 0, b);
+    substitute_by(a, m, |_| 0, at, b);
     true
 }
 
@@ -123,7 +138,7 @@ pub fn cholesky_profile(a: &mut [f64], m: usize, first: &[usize]) -> bool {
     if a.len() < m * m || first.len() < m {
         return false;
     }
-    factor_by(a, m, |i| first[i])
+    factor_by(a, m, |i| first[i], |i, k| i * m + k).is_ok()
 }
 
 /// `b` <- `(L·Lᵀ)⁻¹ b` for [`cholesky_profile`]'s `L` over the same envelope (row-form substitutions). False (and `b`
@@ -132,54 +147,63 @@ pub fn cholesky_substitute(a: &[f64], m: usize, first: &[usize], b: &mut [f64]) 
     if a.len() < m * m || first.len() < m || b.len() < m {
         return false;
     }
-    substitute_by(a, m, |i| first[i], b);
+    substitute_by(a, m, |i| first[i], |i, k| i * m + k, b);
     true
 }
 
 /// The one Cholesky loop (SR522's `factor`, the profile read through `first`): the dense call passes `|_| 0`, which
-/// skips nothing and starts every sum at column 0 (SR520's dense loop, flop for flop).
-fn factor_by(a: &mut [f64], m: usize, first: impl Fn(usize) -> usize) -> bool {
+/// skips nothing and starts every sum at column 0 (SR520's dense loop, flop for flop). `at(i, k)` is the slice position
+/// of entry (i, k): `i * m + k` for the dense row-major callers, `start[i] + k - first[i]` for the packed envelope of
+/// [`EnvelopeFactor`] (VUGLINALGSPARSE SR1324; an index function changes no arithmetic, tests/dense_bits.rs pins the
+/// bits). `Err((j, d))` names the first pivot `j` whose value `d` is not positive and finite.
+fn factor_by(
+    a: &mut [f64],
+    m: usize,
+    first: impl Fn(usize) -> usize,
+    at: impl Fn(usize, usize) -> usize,
+) -> Result<(), (usize, f64)> {
     for j in 0..m {
-        let mut d = a[j * m + j];
+        let mut d = a[at(j, j)];
         for k in first(j)..j {
-            d -= a[j * m + k] * a[j * m + k];
+            d -= a[at(j, k)] * a[at(j, k)];
         }
         if !(d > 0.0) || !d.is_finite() {
-            return false;
+            return Err((j, d));
         }
         let l = libm::sqrt(d);
-        a[j * m + j] = l;
+        a[at(j, j)] = l;
         for i in j + 1..m {
             if first(i) > j {
                 continue;
             }
-            let mut s = a[i * m + j];
+            let mut s = a[at(i, j)];
             for k in first(i).max(first(j))..j {
-                s -= a[i * m + k] * a[j * m + k];
+                s -= a[at(i, k)] * a[at(j, k)];
             }
-            a[i * m + j] = s / l;
+            a[at(i, j)] = s / l;
         }
     }
-    true
+    Ok(())
 }
 
-/// The two triangular solves over `factor_by`'s `L` (SR522's `substitute`, the profile read through `first`).
-fn substitute_by(a: &[f64], m: usize, first: impl Fn(usize) -> usize, b: &mut [f64]) {
+/// The two triangular solves over `factor_by`'s `L` (SR522's `substitute`, the profile read through `first`, the
+/// storage through `at`).
+fn substitute_by(a: &[f64], m: usize, first: impl Fn(usize) -> usize, at: impl Fn(usize, usize) -> usize, b: &mut [f64]) {
     for i in 0..m {
         let mut s = b[i];
         for k in first(i)..i {
-            s -= a[i * m + k] * b[k];
+            s -= a[at(i, k)] * b[k];
         }
-        b[i] = s / a[i * m + i];
+        b[i] = s / a[at(i, i)];
     }
     for i in (0..m).rev() {
         let mut s = b[i];
         for k in i + 1..m {
             if first(k) <= i {
-                s -= a[k * m + i] * b[k];
+                s -= a[at(k, i)] * b[k];
             }
         }
-        b[i] = s / a[i * m + i];
+        b[i] = s / a[at(i, i)];
     }
 }
 
@@ -211,5 +235,732 @@ impl SplitMix64 {
             return 0;
         }
         (self.next_u64() % n as u64) as usize
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The sparse symmetric roads (VUGLINALGSPARSE, LEDGER SR1324).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// Bytes of one index word and one value word: the budget arithmetic counts exactly what the roads allocate.
+const W: usize = core::mem::size_of::<usize>();
+const F: usize = core::mem::size_of::<f64>();
+
+/// A named refusal of the sparse roads. Nothing here is a wrong number or a partial answer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SolveRefusal {
+    /// A Cholesky pivot (the envelope road's, or a 3x3 diagonal block's under block-Jacobi) was not positive and finite.
+    /// `pivot` is the ORIGINAL row index, `value` the pivot before its square root. A diagonal block of a symmetric
+    /// positive-definite matrix is positive definite, so the name is true for both.
+    NotPositiveDefinite { pivot: usize, value: f64 },
+    /// Conjugate gradient met a search direction with pᵀAp <= 0 (or NaN): the matrix is not positive definite.
+    Indefinite { iteration: usize, curvature: f64 },
+    /// IC(0) met a non-positive pivot. This does NOT prove the matrix indefinite (zero fill can break down on an SPD
+    /// matrix); the caller may take block-Jacobi. No silent diagonal shift is applied.
+    IcBreakdown { pivot: usize, value: f64 },
+    /// PCG reached `max_iter`; `residual` is the TRUE relative residual ‖b − A x‖₂ / ‖b‖₂ at the last iterate.
+    NotConverged { iterations: usize, residual: f64 },
+    /// The road would allocate `bytes` (for an `n`-row matrix), past the caller's `budget`; checked before allocating.
+    TooLarge { n: usize, bytes: usize, budget: usize },
+    /// Triplet `entry` names a row or column >= `n`.
+    OutOfRange { entry: usize, row: usize, col: usize, n: usize },
+    /// Triplet `entry` lies below the diagonal: [`SymCsr::from_triplets`] takes the UPPER triangle, so a full-matrix
+    /// caller never doubles an off-diagonal silently ([`SymCsr::from_full_triplets`] takes both halves).
+    Lower { entry: usize, row: usize, col: usize },
+    /// A non-finite value: `what` is "triplet" or "rhs", `index` the entry.
+    NonFinite { what: &'static str, index: usize },
+    /// A length that does not match: `what` is "rhs", "x", "y", "perm" or "matrix" (the order of the matrix handed to
+    /// [`EnvelopeFactor::solve`] differs from the one it factored).
+    Dimension { what: &'static str, expected: usize, got: usize },
+    /// `perm[position] = value` is out of range or repeats an earlier value: not a permutation.
+    NotPermutation { position: usize, value: usize },
+    /// 3x3 block-Jacobi on a matrix whose order is not a multiple of 3.
+    BlockSize { n: usize },
+    /// The full-triplet pair (row, col) / (col, row) differ past the caller's relative tolerance.
+    Asymmetric { row: usize, col: usize, upper: f64, lower: f64 },
+    /// A parameter out of its domain: `name` is "rel_tol".
+    Parameter { name: &'static str },
+}
+
+/// `sum(count · size)` saturating, so an absurd size refuses as TooLarge instead of wrapping.
+fn bytes_of(parts: &[(usize, usize)]) -> usize {
+    parts.iter().fold(0usize, |acc, &(count, size)| acc.saturating_add(count.saturating_mul(size)))
+}
+
+fn within(n: usize, bytes: usize, budget: usize) -> Result<(), SolveRefusal> {
+    if bytes > budget { Err(SolveRefusal::TooLarge { n, bytes, budget }) } else { Ok(()) }
+}
+
+/// A symmetric matrix as its upper triangle in compressed sparse rows: row `i` holds columns `>= i` ascending, the
+/// diagonal always first (an absent diagonal is stored as an explicit 0.0, so it refuses as a zero pivot, never as an
+/// index error). The fields are private: every index the roads read was validated at assembly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SymCsr {
+    n: usize,
+    row_start: Vec<usize>,
+    col: Vec<usize>,
+    val: Vec<f64>,
+}
+
+impl SymCsr {
+    /// The bytes [`SymCsr::from_triplets`] may allocate for `t` triplets of an order-`n` matrix (an upper bound: the
+    /// two sort buffers, the count array, the row starts and at most t + n stored entries).
+    pub fn assembly_bytes(n: usize, t: usize) -> usize {
+        bytes_of(&[(t, W), (t, W), (n.saturating_add(1), W), (n.saturating_add(1), W), (t.saturating_add(n), W + F)])
+    }
+
+    /// Assemble from `(row, col, value)` triplets of the UPPER triangle (`row <= col`); duplicates are summed in input
+    /// order, so the bits are a function of the input sequence alone. Every triplet is validated first (OutOfRange,
+    /// Lower, NonFinite by entry), then [`SymCsr::assembly_bytes`] is checked against `budget` before any allocation.
+    /// The order is two stable counting sorts (by column, then by row): O(t + n), no comparison sort, no hash.
+    pub fn from_triplets(n: usize, t: &[(usize, usize, f64)], budget: usize) -> Result<SymCsr, SolveRefusal> {
+        for (e, &(r, c, v)) in t.iter().enumerate() {
+            if r >= n || c >= n {
+                return Err(SolveRefusal::OutOfRange { entry: e, row: r, col: c, n });
+            }
+            if r > c {
+                return Err(SolveRefusal::Lower { entry: e, row: r, col: c });
+            }
+            if !v.is_finite() {
+                return Err(SolveRefusal::NonFinite { what: "triplet", index: e });
+            }
+        }
+        within(n, SymCsr::assembly_bytes(n, t.len()), budget)?;
+        let mut cnt = alloc::vec![0usize; n + 1];
+        for &(_, c, _) in t {
+            cnt[c + 1] += 1;
+        }
+        for i in 0..n {
+            cnt[i + 1] += cnt[i];
+        }
+        let mut byc = alloc::vec![0usize; t.len()];
+        for (e, &(_, c, _)) in t.iter().enumerate() {
+            byc[cnt[c]] = e;
+            cnt[c] += 1;
+        }
+        cnt.iter_mut().for_each(|x| *x = 0);
+        for &(r, _, _) in t {
+            cnt[r + 1] += 1;
+        }
+        for i in 0..n {
+            cnt[i + 1] += cnt[i];
+        }
+        let mut ord = alloc::vec![0usize; t.len()];
+        for &e in &byc {
+            let r = t[e].0;
+            ord[cnt[r]] = e;
+            cnt[r] += 1;
+        }
+        drop(byc);
+        drop(cnt);
+        // Count the distinct columns per row (plus the diagonal when absent).
+        let mut row_start = alloc::vec![0usize; n + 1];
+        let mut k = 0;
+        for r in 0..n {
+            let mut count = 1; // the diagonal slot
+            let mut last = r;
+            while k < ord.len() && t[ord[k]].0 == r {
+                let c = t[ord[k]].1;
+                if c != last {
+                    count += 1;
+                    last = c;
+                }
+                k += 1;
+            }
+            row_start[r + 1] = row_start[r] + count;
+        }
+        let nnz = row_start[n];
+        let mut col = alloc::vec![0usize; nnz];
+        let mut val = alloc::vec![0.0f64; nnz];
+        let mut k = 0;
+        for r in 0..n {
+            let mut q = row_start[r];
+            col[q] = r;
+            let mut last = r;
+            while k < ord.len() && t[ord[k]].0 == r {
+                let (_, c, v) = t[ord[k]];
+                if c == last {
+                    val[q] += v;
+                } else {
+                    q += 1;
+                    col[q] = c;
+                    val[q] = v;
+                    last = c;
+                }
+                k += 1;
+            }
+        }
+        Ok(SymCsr { n, row_start, col, val })
+    }
+
+    /// Assemble from FULL symmetric triplets (both triangles, e.g. whole element matrices): the upper half is kept;
+    /// each pair (i, j) / (j, i) with i < j, each summed over its duplicates, must agree to
+    /// `|u − l| <= rel_tol · max(|u|, |l|)` or the call refuses [`SolveRefusal::Asymmetric`] by its row and column (an
+    /// entry present on one side only is compared with 0). Validation as [`SymCsr::from_triplets`] by the ORIGINAL entry
+    /// index; bytes: the two split triplet lists plus both assemblies, checked before allocating.
+    pub fn from_full_triplets(
+        n: usize,
+        t: &[(usize, usize, f64)],
+        rel_tol: f64,
+        budget: usize,
+    ) -> Result<SymCsr, SolveRefusal> {
+        if !(rel_tol >= 0.0) || !rel_tol.is_finite() {
+            return Err(SolveRefusal::Parameter { name: "rel_tol" });
+        }
+        for (e, &(r, c, v)) in t.iter().enumerate() {
+            if r >= n || c >= n {
+                return Err(SolveRefusal::OutOfRange { entry: e, row: r, col: c, n });
+            }
+            if !v.is_finite() {
+                return Err(SolveRefusal::NonFinite { what: "triplet", index: e });
+            }
+        }
+        let tl = t.iter().filter(|&&(r, c, _)| r > c).count();
+        let tu = t.len() - tl;
+        let tsize = core::mem::size_of::<(usize, usize, f64)>();
+        let bytes = bytes_of(&[(t.len(), tsize)])
+            .saturating_add(SymCsr::assembly_bytes(n, tu))
+            .saturating_add(SymCsr::assembly_bytes(n, tl));
+        within(n, bytes, budget)?;
+        let mut up = Vec::with_capacity(tu);
+        let mut lo = Vec::with_capacity(tl);
+        for &(r, c, v) in t {
+            if r > c { lo.push((c, r, v)) } else { up.push((r, c, v)) }
+        }
+        let u = SymCsr::from_triplets(n, &up, usize::MAX)?;
+        drop(up);
+        let l = SymCsr::from_triplets(n, &lo, usize::MAX)?;
+        drop(lo);
+        for r in 0..n {
+            // Merge the strictly-upper columns of both rows (the diagonal slot is first in each and skipped).
+            let (uc, uv) = u.row(r);
+            let (lc, lv) = l.row(r);
+            let (mut p, mut q) = (1, 1);
+            while p < uc.len() || q < lc.len() {
+                let cu = if p < uc.len() { uc[p] } else { usize::MAX };
+                let cl = if q < lc.len() { lc[q] } else { usize::MAX };
+                let (c, a, b) = if cu == cl {
+                    p += 1;
+                    q += 1;
+                    (cu, uv[p - 1], lv[q - 1])
+                } else if cu < cl {
+                    p += 1;
+                    (cu, uv[p - 1], 0.0)
+                } else {
+                    q += 1;
+                    (cl, 0.0, lv[q - 1])
+                };
+                if !(libm::fabs(a - b) <= rel_tol * libm::fmax(libm::fabs(a), libm::fabs(b))) {
+                    return Err(SolveRefusal::Asymmetric { row: r, col: c, upper: a, lower: b });
+                }
+            }
+        }
+        Ok(u)
+    }
+
+    /// The order n.
+    pub fn n(&self) -> usize {
+        self.n
+    }
+
+    /// Stored entries of the upper triangle, diagonal included.
+    pub fn nnz(&self) -> usize {
+        self.col.len()
+    }
+
+    /// Row `i`'s stored columns (ascending, the diagonal first) and values; empty slices when `i >= n`.
+    pub fn row(&self, i: usize) -> (&[usize], &[f64]) {
+        if i >= self.n {
+            return (&[], &[]);
+        }
+        let (s, e) = (self.row_start[i], self.row_start[i + 1]);
+        (&self.col[s..e], &self.val[s..e])
+    }
+
+    /// `y = A x` with both triangles read from the upper storage, in row order (deterministic); no allocation.
+    pub fn mul(&self, x: &[f64], y: &mut [f64]) -> Result<(), SolveRefusal> {
+        if x.len() != self.n {
+            return Err(SolveRefusal::Dimension { what: "x", expected: self.n, got: x.len() });
+        }
+        if y.len() != self.n {
+            return Err(SolveRefusal::Dimension { what: "y", expected: self.n, got: y.len() });
+        }
+        y.iter_mut().for_each(|v| *v = 0.0);
+        for r in 0..self.n {
+            for p in self.row_start[r]..self.row_start[r + 1] {
+                let (c, v) = (self.col[p], self.val[p]);
+                y[r] += v * x[c];
+                if c != r {
+                    y[c] += v * x[r];
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The envelope's `first[new]` under the numbering `new = map(old)` (`first[i] <= i`).
+    fn envelope_first(&self, map: impl Fn(usize) -> usize, first: &mut [usize]) {
+        for (i, f) in first.iter_mut().enumerate() {
+            *f = i;
+        }
+        for r in 0..self.n {
+            for p in self.row_start[r]..self.row_start[r + 1] {
+                let (a, b) = (map(r), map(self.col[p]));
+                let (hi, lo) = if a > b { (a, b) } else { (b, a) };
+                if lo < first[hi] {
+                    first[hi] = lo;
+                }
+            }
+        }
+    }
+}
+
+/// The bytes [`rcm`] allocates: the adjacency (both directions), the BFS queue, the visit stamps and the permutation.
+fn rcm_bytes(a: &SymCsr) -> usize {
+    let n = a.n;
+    let off = a.nnz() - n;
+    bytes_of(&[(n.saturating_add(1), W), (off.saturating_mul(2), W), (n.saturating_mul(3), W)])
+}
+
+/// Reverse Cuthill-McKee: `perm[new] = old`. George & Liu, "Computer Solution of Large Sparse Positive Definite
+/// Systems" (1981), §4.3 (RCM) and §4.3.2 (the George-Liu pseudo-peripheral node finder). Components are taken in
+/// order of their lowest unnumbered index; each starts at the pseudo-peripheral node found from that index (the
+/// minimum-degree node of the last BFS level, ties to the lower index, repeated while the eccentricity grows); each
+/// node's unnumbered neighbours are numbered by (degree, index) ascending; the whole order is reversed. Deterministic:
+/// every choice has a total key. The bytes are checked against `budget` before allocating.
+pub fn rcm(a: &SymCsr, budget: usize) -> Result<Vec<usize>, SolveRefusal> {
+    let n = a.n;
+    within(n, rcm_bytes(a), budget)?;
+    let mut adj_start = alloc::vec![0usize; n + 1];
+    for r in 0..n {
+        for &c in &a.col[a.row_start[r] + 1..a.row_start[r + 1]] {
+            adj_start[r + 1] += 1;
+            adj_start[c + 1] += 1;
+        }
+    }
+    for i in 0..n {
+        adj_start[i + 1] += adj_start[i];
+    }
+    let mut queue = alloc::vec![0usize; n];
+    let mut adj = alloc::vec![0usize; adj_start[n]];
+    queue.copy_from_slice(&adj_start[..n]); // the fill cursor, before the queue's own use
+    for r in 0..n {
+        for &c in &a.col[a.row_start[r] + 1..a.row_start[r + 1]] {
+            adj[queue[r]] = c;
+            queue[r] += 1;
+            adj[queue[c]] = r;
+            queue[c] += 1;
+        }
+    }
+    let deg = |v: usize| adj_start[v + 1] - adj_start[v];
+    const NUMBERED: usize = usize::MAX;
+    let mut stamp = alloc::vec![0usize; n];
+    let mut id = 0usize;
+    let mut perm = alloc::vec![0usize; n];
+    // BFS level structure from `s` over unnumbered nodes: (height, last level's range in `queue`).
+    let levels = |s: usize, stamp: &mut [usize], queue: &mut [usize], id: usize| -> (usize, usize, usize) {
+        queue[0] = s;
+        stamp[s] = id;
+        let (mut ls, mut tail, mut height) = (0usize, 1usize, 0usize);
+        loop {
+            let end = tail;
+            for qi in ls..end {
+                let v = queue[qi];
+                for &w in &adj[adj_start[v]..adj_start[v + 1]] {
+                    if stamp[w] != id && stamp[w] != NUMBERED {
+                        stamp[w] = id;
+                        queue[tail] = w;
+                        tail += 1;
+                    }
+                }
+            }
+            if tail == end {
+                return (height, ls, end);
+            }
+            ls = end;
+            height += 1;
+        }
+    };
+    let mut pos = 0usize;
+    let mut next = 0usize;
+    while pos < n {
+        while stamp[next] == NUMBERED {
+            next += 1;
+        }
+        // George-Liu: from the lowest unnumbered index, move to a min-degree node of the last level while it deepens.
+        let mut root = next;
+        id += 1;
+        let (mut h, mut ls, mut le) = levels(root, &mut stamp, &mut queue, id);
+        loop {
+            let mut x = queue[ls];
+            for &v in &queue[ls + 1..le] {
+                if (deg(v), v) < (deg(x), x) {
+                    x = v;
+                }
+            }
+            id += 1;
+            let (h2, ls2, le2) = levels(x, &mut stamp, &mut queue, id);
+            if h2 > h {
+                root = x;
+                h = h2;
+                ls = ls2;
+                le = le2;
+            } else {
+                break;
+            }
+        }
+        // Cuthill-McKee from `root`.
+        perm[pos] = root;
+        stamp[root] = NUMBERED;
+        let (mut head, mut tail) = (pos, pos + 1);
+        while head < tail {
+            let v = perm[head];
+            head += 1;
+            let run = tail;
+            for &w in &adj[adj_start[v]..adj_start[v + 1]] {
+                if stamp[w] != NUMBERED {
+                    stamp[w] = NUMBERED;
+                    perm[tail] = w;
+                    tail += 1;
+                }
+            }
+            for i in run + 1..tail {
+                let mut j = i;
+                while j > run && (deg(perm[j]), perm[j]) < (deg(perm[j - 1]), perm[j - 1]) {
+                    perm.swap(j, j - 1);
+                    j -= 1;
+                }
+            }
+        }
+        pos = tail;
+    }
+    perm.reverse();
+    Ok(perm)
+}
+
+/// Validate `perm` (`perm[new] = old`) and fill `inv[old] = new`.
+fn invert(perm: &[usize], inv: &mut [usize]) -> Result<(), SolveRefusal> {
+    let n = inv.len();
+    if perm.len() != n {
+        return Err(SolveRefusal::Dimension { what: "perm", expected: n, got: perm.len() });
+    }
+    inv.iter_mut().for_each(|v| *v = usize::MAX);
+    for (new, &old) in perm.iter().enumerate() {
+        if old >= n || inv[old] != usize::MAX {
+            return Err(SolveRefusal::NotPermutation { position: new, value: old });
+        }
+        inv[old] = new;
+    }
+    Ok(())
+}
+
+/// The envelope size Σ_i (i − f_i), f_i the first structurally non-zero column of row i of the lower triangle, in the
+/// natural order (`perm = None`) or under `perm[new] = old` (George & Liu 1981, §4.1, |Env(A)|). Bytes: `first` and,
+/// with a perm, its inverse, checked against `budget` first.
+pub fn profile(a: &SymCsr, perm: Option<&[usize]>, budget: usize) -> Result<usize, SolveRefusal> {
+    let n = a.n;
+    within(n, bytes_of(&[(n, W), (if perm.is_some() { n } else { 0 }, W)]), budget)?;
+    let mut first = alloc::vec![0usize; n];
+    match perm {
+        None => a.envelope_first(|i| i, &mut first),
+        Some(p) => {
+            let mut inv = alloc::vec![0usize; n];
+            invert(p, &mut inv)?;
+            a.envelope_first(|i| inv[i], &mut first);
+        }
+    }
+    Ok(first.iter().enumerate().map(|(i, &f)| i - f).sum())
+}
+
+/// The answer of a sparse solve: `x`, the iterations taken (0 for the envelope road), the TRUE relative residual
+/// ‖b − A x‖₂ / ‖b‖₂ it reached (the absolute ‖A x‖₂ when b = 0, which is 0 for x = 0), and the bytes the call
+/// allowed itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Solution {
+    pub x: Vec<f64>,
+    pub iterations: usize,
+    pub residual: f64,
+    pub bytes: usize,
+}
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).fold(0.0, |s, (x, y)| s + x * y)
+}
+
+/// ‖b − A x‖₂ / ‖b‖₂ with `tmp` as the A x workspace (the absolute norm when ‖b‖₂ = 0).
+fn true_residual(a: &SymCsr, x: &[f64], b: &[f64], tmp: &mut [f64]) -> f64 {
+    let _ = a.mul(x, tmp);
+    let r: f64 = b.iter().zip(tmp.iter()).fold(0.0, |s, (bi, ai)| s + (bi - ai) * (bi - ai));
+    let nb = libm::sqrt(dot(b, b));
+    if nb > 0.0 { libm::sqrt(r) / nb } else { libm::sqrt(r) }
+}
+
+fn check_rhs(n: usize, b: &[f64]) -> Result<(), SolveRefusal> {
+    if b.len() != n {
+        return Err(SolveRefusal::Dimension { what: "rhs", expected: n, got: b.len() });
+    }
+    match b.iter().position(|v| !v.is_finite()) {
+        Some(i) => Err(SolveRefusal::NonFinite { what: "rhs", index: i }),
+        None => Ok(()),
+    }
+}
+
+/// The envelope (profile) Cholesky of a [`SymCsr`] after [`rcm`]: the factor `L` in PACKED envelope storage (row `i`
+/// holds columns `first[i] ..= i`), factored and applied by the same `factor_by` / `substitute_by` pair as
+/// [`cholesky_profile`] through the accessor `start[i] + k − first[i]`. Exact to rounding and deterministic.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnvelopeFactor {
+    n: usize,
+    perm: Vec<usize>,
+    first: Vec<usize>,
+    start: Vec<usize>,
+    l: Vec<f64>,
+    profile: usize,
+    bytes: usize,
+}
+
+impl EnvelopeFactor {
+    /// Order by [`rcm`] (its bytes checked first), compute the envelope, check perm + inv + first + start + the packed
+    /// values against `budget` BEFORE the values are allocated, scatter, factor. A pivot that is not positive and
+    /// finite refuses [`SolveRefusal::NotPositiveDefinite`] naming its ORIGINAL row.
+    pub fn factor(a: &SymCsr, budget: usize) -> Result<EnvelopeFactor, SolveRefusal> {
+        let n = a.n;
+        let s1 = rcm_bytes(a);
+        let perm = rcm(a, budget)?;
+        let index = bytes_of(&[(n, W), (n, W), (n, W), (n.saturating_add(1), W)]);
+        within(n, index, budget)?;
+        let mut inv = alloc::vec![0usize; n];
+        invert(&perm, &mut inv)?;
+        let mut first = alloc::vec![0usize; n];
+        a.envelope_first(|i| inv[i], &mut first);
+        let mut start = alloc::vec![0usize; n + 1];
+        for i in 0..n {
+            start[i + 1] = start[i] + (i - first[i] + 1);
+        }
+        let packed = start[n];
+        let s2 = index.saturating_add(bytes_of(&[(packed, F)]));
+        within(n, s2, budget)?;
+        let mut l = alloc::vec![0.0f64; packed];
+        for r in 0..n {
+            for p in a.row_start[r]..a.row_start[r + 1] {
+                let (x, y) = (inv[r], inv[a.col[p]]);
+                let (hi, lo) = if x > y { (x, y) } else { (y, x) };
+                l[start[hi] + lo - first[hi]] = a.val[p];
+            }
+        }
+        drop(inv);
+        factor_by(&mut l, n, |i| first[i], |i, k| start[i] + k - first[i])
+            .map_err(|(j, d)| SolveRefusal::NotPositiveDefinite { pivot: perm[j], value: d })?;
+        Ok(EnvelopeFactor { n, perm, first, start, l, profile: packed - n, bytes: s1.max(s2) })
+    }
+
+    /// The envelope size Σ (i − first[i]) after RCM.
+    pub fn profile(&self) -> usize {
+        self.profile
+    }
+
+    /// The peak bytes [`EnvelopeFactor::factor`] allowed itself (the larger of the RCM stage and the factor stage).
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// Solve `A x = b` on the factor, then measure the TRUE relative residual against `a` (the matrix it factored).
+    /// Bytes: the permuted right-hand side, `x` and the residual workspace (3n values), checked first.
+    pub fn solve(&self, a: &SymCsr, b: &[f64], budget: usize) -> Result<Solution, SolveRefusal> {
+        let n = self.n;
+        if a.n != n {
+            return Err(SolveRefusal::Dimension { what: "matrix", expected: n, got: a.n });
+        }
+        check_rhs(n, b)?;
+        let bytes = bytes_of(&[(n.saturating_mul(3), F)]);
+        within(n, bytes, budget)?;
+        let mut y: Vec<f64> = alloc::vec![0.0; n];
+        for i in 0..n {
+            y[i] = b[self.perm[i]];
+        }
+        let (first, start) = (&self.first, &self.start);
+        substitute_by(&self.l, n, |i| first[i], |i, k| start[i] + k - first[i], &mut y);
+        let mut x = alloc::vec![0.0f64; n];
+        for i in 0..n {
+            x[self.perm[i]] = y[i];
+        }
+        let residual = true_residual(a, &x, b, &mut y);
+        Ok(Solution { x, iterations: 0, residual, bytes })
+    }
+}
+
+/// The PCG preconditioner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precond {
+    /// 3x3 block-Jacobi: each diagonal 3x3 block factored by the shared Cholesky loop (3 DOF per node, node-major).
+    Jacobi3,
+    /// The zero-fill incomplete Cholesky IC(0) on the stored upper pattern (Saad 2003, §10.3.2).
+    Ic0,
+}
+
+/// PCG's parameters: the preconditioner, the stop (the TRUE relative residual ‖b − A x‖₂ / ‖b‖₂ <= `rel_tol`, a
+/// dimensionless caller value, finite and > 0) and the iteration cap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pcg {
+    pub precond: Precond,
+    pub rel_tol: f64,
+    pub max_iter: usize,
+}
+
+enum Pre {
+    Blocks(Vec<f64>),
+    Ic(Vec<f64>),
+}
+
+impl Pre {
+    fn apply(&self, a: &SymCsr, r: &[f64], z: &mut [f64]) {
+        z.copy_from_slice(r);
+        match self {
+            Pre::Blocks(blk) => {
+                for (b, zb) in z.chunks_mut(3).enumerate() {
+                    substitute_by(&blk[9 * b..9 * b + 9], 3, |_| 0, |i, k| i * 3 + k, zb);
+                }
+            }
+            Pre::Ic(u) => {
+                // Uᵀ y = r, then U z = y, on the CSR rows of U (the diagonal first in each).
+                for i in 0..a.n {
+                    let d = a.row_start[i];
+                    z[i] /= u[d];
+                    let zi = z[i];
+                    for p in d + 1..a.row_start[i + 1] {
+                        z[a.col[p]] -= u[p] * zi;
+                    }
+                }
+                for i in (0..a.n).rev() {
+                    let d = a.row_start[i];
+                    let mut s = z[i];
+                    for p in d + 1..a.row_start[i + 1] {
+                        s -= u[p] * z[a.col[p]];
+                    }
+                    z[i] = s / u[d];
+                }
+            }
+        }
+    }
+}
+
+/// Preconditioned conjugate gradient (Saad, "Iterative Methods for Sparse Linear Systems" 2nd ed. 2003, Alg. 9.1)
+/// from x0 = 0. When the recursive residual meets `rel_tol` the TRUE residual is recomputed: if it holds, the solve
+/// returns it; otherwise the recurrences restart from the true residual (no drift past the stop). At `max_iter` it
+/// refuses [`SolveRefusal::NotConverged`] with the true residual, never a partial field. Bytes: five n-vectors plus the
+/// preconditioner (3n values for Jacobi3, nnz for IC(0)), checked against `budget` before allocating. Every dot product
+/// sums in index order: the same input gives the same bits.
+pub fn solve_pcg(a: &SymCsr, b: &[f64], p: &Pcg, budget: usize) -> Result<Solution, SolveRefusal> {
+    let n = a.n;
+    check_rhs(n, b)?;
+    if !(p.rel_tol > 0.0) || !p.rel_tol.is_finite() {
+        return Err(SolveRefusal::Parameter { name: "rel_tol" });
+    }
+    if p.precond == Precond::Jacobi3 && n % 3 != 0 {
+        return Err(SolveRefusal::BlockSize { n });
+    }
+    let pre_words = match p.precond {
+        Precond::Jacobi3 => n.saturating_mul(3),
+        Precond::Ic0 => a.nnz(),
+    };
+    let bytes = bytes_of(&[(n.saturating_mul(5), F), (pre_words, F)]);
+    within(n, bytes, budget)?;
+    let pre = match p.precond {
+        Precond::Jacobi3 => {
+            let mut blk = alloc::vec![0.0f64; 3 * n];
+            for bk in 0..n / 3 {
+                let base = 3 * bk;
+                for r in base..base + 3 {
+                    for q in a.row_start[r]..a.row_start[r + 1] {
+                        let c = a.col[q];
+                        if c < base + 3 {
+                            let (i, k) = (r - base, c - base);
+                            blk[9 * bk + i * 3 + k] = a.val[q];
+                            blk[9 * bk + k * 3 + i] = a.val[q];
+                        }
+                    }
+                }
+                factor_by(&mut blk[9 * bk..9 * bk + 9], 3, |_| 0, |i, k| i * 3 + k)
+                    .map_err(|(j, d)| SolveRefusal::NotPositiveDefinite { pivot: base + j, value: d })?;
+            }
+            Pre::Blocks(blk)
+        }
+        Precond::Ic0 => {
+            let mut u = a.val.clone();
+            for k in 0..n {
+                let (dk, ek) = (a.row_start[k], a.row_start[k + 1]);
+                let d = u[dk];
+                if !(d > 0.0) || !d.is_finite() {
+                    return Err(SolveRefusal::IcBreakdown { pivot: k, value: d });
+                }
+                let s = libm::sqrt(d);
+                u[dk] = s;
+                for q in dk + 1..ek {
+                    u[q] /= s;
+                }
+                for q in dk + 1..ek {
+                    let (j, ukj) = (a.col[q], u[q]);
+                    let row_j = &a.col[a.row_start[j]..a.row_start[j + 1]];
+                    for q2 in q..ek {
+                        let (l, ukl) = (a.col[q2], u[q2]);
+                        if let Ok(off) = row_j.binary_search(&l) {
+                            u[a.row_start[j] + off] -= ukj * ukl;
+                        }
+                    }
+                }
+            }
+            Pre::Ic(u)
+        }
+    };
+    let mut x = alloc::vec![0.0f64; n];
+    let mut r = b.to_vec();
+    let mut z = alloc::vec![0.0f64; n];
+    let mut d = alloc::vec![0.0f64; n];
+    let mut q = alloc::vec![0.0f64; n];
+    let bnorm = libm::sqrt(dot(b, b));
+    if bnorm == 0.0 {
+        return Ok(Solution { x, iterations: 0, residual: 0.0, bytes });
+    }
+    pre.apply(a, &r, &mut z);
+    d.copy_from_slice(&z);
+    let mut rz = dot(&r, &z);
+    let mut it = 0usize;
+    loop {
+        if it >= p.max_iter {
+            let residual = true_residual(a, &x, b, &mut q);
+            return Err(SolveRefusal::NotConverged { iterations: it, residual });
+        }
+        let _ = a.mul(&d, &mut q);
+        let dq = dot(&d, &q);
+        if !(dq > 0.0) {
+            return Err(SolveRefusal::Indefinite { iteration: it, curvature: dq });
+        }
+        let alpha = rz / dq;
+        for i in 0..n {
+            x[i] += alpha * d[i];
+            r[i] -= alpha * q[i];
+        }
+        it += 1;
+        if libm::sqrt(dot(&r, &r)) <= p.rel_tol * bnorm {
+            let _ = a.mul(&x, &mut q);
+            for i in 0..n {
+                r[i] = b[i] - q[i];
+            }
+            let residual = libm::sqrt(dot(&r, &r)) / bnorm;
+            if residual <= p.rel_tol {
+                return Ok(Solution { x, iterations: it, residual, bytes });
+            }
+            pre.apply(a, &r, &mut z);
+            d.copy_from_slice(&z);
+            rz = dot(&r, &z);
+            continue;
+        }
+        pre.apply(a, &r, &mut z);
+        let rz_new = dot(&r, &z);
+        let beta = rz_new / rz;
+        rz = rz_new;
+        for i in 0..n {
+            d[i] = z[i] + beta * d[i];
+        }
     }
 }

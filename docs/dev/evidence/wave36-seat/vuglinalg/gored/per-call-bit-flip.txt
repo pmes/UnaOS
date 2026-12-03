@@ -1,0 +1,38 @@
+mutation per-call-bit-flip on unaos/libs/cad/geom_core/src/linalg.rs
+sha256 before 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6
+sha256 after restore 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6 IDENTICAL
+command cargo test -p geom_core --test sparse -- same_bits_every_run --exact
+rc 101
+--- output ---
+
+running 1 test
+test same_bits_every_run ... FAILED
+
+failures:
+
+---- same_bits_every_run stdout ----
+
+thread 'same_bits_every_run' (5319) panicked at unaos/libs/cad/geom_core/tests/sparse.rs:434:13:
+assertion `left == right` failed: jacobi3 x[0]
+  left: 13832116268307450916
+ right: 13832116268307450918
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<u64, u64>
+   4: sparse::same_bits_every_run
+   5: sparse::same_bits_every_run::{closure#0}
+   6: <sparse::same_bits_every_run::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    same_bits_every_run
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.98s
+
+   Compiling geom_core v0.1.0 (/home/user/exec/vuglinalg/unaos/libs/cad/geom_core)
+    Finished `test` profile [unoptimized] target(s) in 1.72s
+     Running tests/sparse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugB/debug/build/geom_core/fd48260f9ca0b1b9/out/sparse-fd48260f9ca0b1b9)
+error: test failed, to rerun pass `-p geom_core --test sparse`

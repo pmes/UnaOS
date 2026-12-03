@@ -1,0 +1,39 @@
+mutation ic0-no-breakdown-check on unaos/libs/cad/geom_core/src/linalg.rs
+sha256 before 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6
+sha256 after restore 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6 IDENTICAL
+command cargo test -p geom_core --test sparse -- indefinite_refuses_by_name --exact
+rc 101
+--- output ---
+
+running 1 test
+test indefinite_refuses_by_name ... FAILED
+
+failures:
+
+---- indefinite_refuses_by_name stdout ----
+indefinite: envelope Err(NotPositiveDefinite { pivot: 2, value: -3.0 })
+
+thread 'indefinite_refuses_by_name' (4490) panicked at unaos/libs/cad/geom_core/tests/sparse.rs:342:5:
+assertion `left == right` failed
+  left: Err(Indefinite { iteration: 0, curvature: NaN })
+ right: Err(IcBreakdown { pivot: 3, value: -3.0 })
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<core::result::Result<geom_core::linalg::Solution, geom_core::linalg::SolveRefusal>, core::result::Result<geom_core::linalg::Solution, geom_core::linalg::SolveRefusal>>
+   4: sparse::indefinite_refuses_by_name
+   5: sparse::indefinite_refuses_by_name::{closure#0}
+   6: <sparse::indefinite_refuses_by_name::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    indefinite_refuses_by_name
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.10s
+
+   Compiling geom_core v0.1.0 (/home/user/exec/vuglinalg/unaos/libs/cad/geom_core)
+    Finished `test` profile [unoptimized] target(s) in 1.48s
+     Running tests/sparse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugB/debug/build/geom_core/fd48260f9ca0b1b9/out/sparse-fd48260f9ca0b1b9)
+error: test failed, to rerun pass `-p geom_core --test sparse`

@@ -1,0 +1,6 @@
+bash unaos/scripts/ledger-check.sh, before the row (tree at the cut's LEDGER.md) and after:
+before: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3734 rows:
+before: GATE-BRANCH: RED — 2456 finding(s):
+after:  GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3735 rows:
+after:  GATE-BRANCH: RED — 2456 finding(s):
+findings naming SR1324 after: 0
