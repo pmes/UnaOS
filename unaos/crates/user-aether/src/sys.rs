@@ -125,8 +125,8 @@ pub fn read_file(path: &[u8], max: usize) -> Result<(alloc::vec::Vec<u8>, Src), 
             break;
         }
         v.truncate(n + r as usize);
-        if r == 0 || (r as usize) < step {
-            break;
+        if r == 0 {
+            break; // AETHERFACES2 D4 (SR10255): only a chunk of 0 is the end — a SHORT chunk is not (JetBrains Mono read short on the lane, 830d41823)
         }
     }
     Ok((v, Src::Path))

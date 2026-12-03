@@ -12,7 +12,6 @@
 
 use alloc::vec::Vec;
 use font_core::ui::{Engine, LoadErr, Role, Style};
-use vein_ring3::files;
 
 /// AETHERFACES2 (SR10255): the terminal face loaded at start; the chain (`font_core::ui::CHAIN`) comes later, when needed.
 const ROLES: [Role; 1] = [Role::Mono];
@@ -59,12 +58,14 @@ impl Why {
 }
 
 fn read(path: &[u8]) -> Result<Vec<u8>, Why> {
-    // AETHERFACES (SR10252): read WHOLE through font_core's one face reader (a short chunk is not the end).
-    match font_core::ui::read_whole(path, FACE_MAX, files::next::PATH_IO_MAX, &mut |p, off, b| files::path_read(p, off, b)) {
+    // AETHERFACES2 D4 (SR10255): read WHOLE by this app's own whole-file reader (`fs::read_file`, strict: on to a chunk
+    // of 0, a file reaching FACE_MAX refused). font_core reads no files.
+    let Ok(p) = core::str::from_utf8(path) else { return Err(Why::Absent(una_abi::EINVAL)) };
+    match crate::fs::read_file(p, FACE_MAX, true) {
         Ok(v) if v.is_empty() => Err(Why::Absent(0)),
         Ok(v) => Ok(v),
-        Err(-34) => Err(Why::Size),
-        Err(-12) => Err(Why::Heap),
+        Err(r) if r == una_abi::E2BIG => Err(Why::Size),
+        Err(r) if r == una_abi::ENOMEM => Err(Why::Heap),
         Err(r) if r == una_abi::ENOSYS => Err(Why::NoSurface(r)),
         Err(r) => Err(Why::Absent(r)),
     }

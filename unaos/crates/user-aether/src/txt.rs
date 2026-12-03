@@ -74,16 +74,14 @@ pub fn load() -> (Txt, Option<Why>) {
     let mut eng = Engine::new(CACHE);
     eng.set_run_cap(RUNS);
     let none = |w| (Txt { eng: None, mono: false, bytes: 0, faces: 0, sans_face: None, mono_face: None, names: Vec::new() }, Some(w));
-    // A face is read WHOLE (font_core::ui::read_whole: a short chunk is not the end); without SYS_PATH_READ, the classic
-    // handle verbs, a file at or over FACE_MAX refused, never truncated (read_file stops at the cap).
+    // AETHERFACES2 D4 (SR10255): a face is read WHOLE by this app's ONE whole-file reader (`sys::read_file`: on to a
+    // chunk of 0; without SYS_PATH_READ the classic handle verbs); a file at or over FACE_MAX is refused, never
+    // truncated (read_file stops at the cap). font_core reads no files; `sfnt_whole` refuses a face short for any reason.
     let mut read = |p: &[u8]| -> Result<Vec<u8>, i64> {
-        match font_core::ui::read_whole(p, FACE_MAX, una_abi::PATH_IO_MAX, &mut |p, off, b| crate::sys::path_read(p, off, b)) {
-            Err(e) if e == una_abi::ENOSYS => match crate::sys::read_file(p, FACE_MAX) {
-                Ok((v, _)) if v.len() >= FACE_MAX => Err(una_abi::ERANGE),
-                Ok((v, _)) => Ok(v),
-                Err(e) => Err(e),
-            },
-            r => r,
+        match crate::sys::read_file(p, FACE_MAX) {
+            Ok((v, _)) if v.len() >= FACE_MAX => Err(una_abi::ERANGE),
+            Ok((v, _)) => Ok(v),
+            Err(e) => Err(e),
         }
     };
     match font_core::ui::load_chain(&mut eng, &ROLES, &mut read) {

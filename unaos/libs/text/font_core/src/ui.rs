@@ -998,44 +998,6 @@ fn face_path<'b>(buf: &'b mut [u8; 96], dir: &str, file: &str) -> &'b [u8] {
     &buf[..n]
 }
 
-/// AETHERFACES (SR10252): a face file read WHOLE through a ring-3 program's chunk reader `read_at(path, offset, buf)`
-/// (`SYS_PATH_READ`: bytes read, 0 at the end, or -errno). A SHORT chunk is not the end — reading goes on until a chunk
-/// of 0 (a face read one chunk short parsed and drew nothing, measured on the x86 aether lane); a chunk that fails
-/// after the first is retried twice at the same offset, then the error is returned (never a truncated file). The first
-/// chunk's error is returned at once (an absent file is not retried). -34 (ERANGE) = the file reaches `max`; -12
-/// (ENOMEM) = the buffer could not grow. Every ring-3 face loader's read closure is this function.
-pub fn read_whole(path: &[u8], max: usize, chunk: usize, read_at: &mut dyn FnMut(&[u8], u64, &mut [u8]) -> i64) -> Result<Vec<u8>, i64> {
-    let mut v: Vec<u8> = Vec::new();
-    let mut retries = 0u32;
-    let chunk = chunk.max(1);
-    loop {
-        let n = v.len();
-        if n >= max {
-            return Err(-34);
-        }
-        let step = chunk.min(max - n);
-        if v.try_reserve(step).is_err() {
-            return Err(-12);
-        }
-        v.resize(n + step, 0);
-        let r = read_at(path, n as u64, &mut v[n..]);
-        if r < 0 {
-            v.truncate(n);
-            if n == 0 || retries >= 2 {
-                return Err(r);
-            }
-            retries += 1;
-            continue;
-        }
-        let r = (r as usize).min(step);
-        v.truncate(n + r);
-        if r == 0 {
-            return Ok(v);
-        }
-        retries = 0;
-    }
-}
-
 /// AETHERFACES (SR10252): every table the sfnt directory names lies inside `data` — a face read SHORT (a ring-3 read
 /// that stopped early parses: `Font::parse` reads the directory and treats an unreachable table as absent, and the run
 /// then draws nothing) is refused as a parse refusal, so the app says `font_why=parse` and draws its bitmap grid.

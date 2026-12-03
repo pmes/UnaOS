@@ -182,46 +182,6 @@ fn short_read_refused() {
     assert!(matches!(load_faces(&mut e, &[Role::Sans, Role::Mono], &mut read), Err(LoadErr::Parse)));
 }
 
-/// The one face reader: short chunks are not the end, a failed chunk after the first is retried twice, a persistent
-/// failure and an absent file are errors (never a truncated face), and the cap is a refusal.
-#[test]
-fn read_whole_short_chunks() {
-    use font_core::ui::read_whole;
-    let file: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
-    // a reader that answers at most 1000 bytes a call however much was asked
-    let mut short = |_: &[u8], off: u64, b: &mut [u8]| -> i64 {
-        let off = off as usize;
-        let n = b.len().min(1000).min(file.len().saturating_sub(off));
-        b[..n].copy_from_slice(&file[off..off + n]);
-        n as i64
-    };
-    assert_eq!(read_whole(b"/f", 1 << 20, 32 * 1024, &mut short).unwrap(), file);
-    // one failure mid-file, then fine: retried, whole
-    let mut failed = false;
-    let mut flaky = |_: &[u8], off: u64, b: &mut [u8]| -> i64 {
-        if off >= 40_000 && !failed {
-            failed = true;
-            return -11;
-        }
-        let off = off as usize;
-        let n = b.len().min(file.len().saturating_sub(off));
-        b[..n].copy_from_slice(&file[off..off + n]);
-        n as i64
-    };
-    assert_eq!(read_whole(b"/f", 1 << 20, 32 * 1024, &mut flaky).unwrap(), file);
-    // failing for good mid-file: the error, not a truncated file
-    let mut broken = |_: &[u8], off: u64, b: &mut [u8]| -> i64 {
-        if off > 0 { return -5 }
-        let n = b.len().min(file.len());
-        b[..n].copy_from_slice(&file[..n]);
-        n as i64
-    };
-    assert_eq!(read_whole(b"/f", 1 << 20, 32 * 1024, &mut broken), Err(-5));
-    let mut absent = |_: &[u8], _: u64, _: &mut [u8]| -> i64 { -2 };
-    assert_eq!(read_whole(b"/f", 1 << 20, 32 * 1024, &mut absent), Err(-2));
-    assert_eq!(read_whole(b"/f", 50_000, 32 * 1024, &mut short), Err(-34), "the cap refuses");
-}
-
 /// The one table agrees with the host lib tests' vendored font set (AETHERFONTHERMETIC SR1303's `TEST_GENERICS`,
 /// handlers/aether/src/fonts/mod.rs on exec-rmbp-aetherfonthermetic): each generic's role, drawn through the stand-in
 /// rule over the vendored faces, is the face whose name-table family that const names first — serif, sans-serif,

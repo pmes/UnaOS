@@ -78,14 +78,23 @@ impl Why {
 
 /// Read one file whole over SYS_PATH_READ.
 fn read(path: &[u8]) -> Result<Vec<u8>, Why> {
-    // AETHERFACES (SR10252): read WHOLE through font_core's one face reader (a short chunk is not the end).
-    match font_core::ui::read_whole(path, FACE_MAX, files::next::PATH_IO_MAX, &mut |p, off, b| files::path_read(p, off, b)) {
-        Ok(v) if v.is_empty() => Err(Why::Absent(0)),
-        Ok(v) => Ok(v),
-        Err(-34) => Err(Why::Size),
-        Err(-12) => Err(Why::Heap),
-        Err(r) if r == -38 => Err(Why::NoSurface(r)),
-        Err(r) => Err(Why::Absent(r)),
+    // AETHERFACES2 D4 (SR10255): read WHOLE by Vein's own reader (`files::read(Files::Path, …)`: on to a chunk of 0) into
+    // a FACE_MAX buffer, truncated to what was read; a file filling the buffer is refused, never truncated. font_core
+    // reads no files.
+    let mut v: Vec<u8> = Vec::new();
+    if v.try_reserve_exact(FACE_MAX).is_err() {
+        return Err(Why::Heap);
+    }
+    v.resize(FACE_MAX, 0);
+    match files::read(files::Files::Path, path, 0, &mut v) {
+        0 => Err(Why::Absent(0)),
+        r if r == -38 => Err(Why::NoSurface(r)),
+        r if r < 0 => Err(Why::Absent(r)),
+        r if r as usize >= FACE_MAX => Err(Why::Size),
+        r => {
+            v.truncate(r as usize);
+            Ok(v)
+        }
     }
 }
 
