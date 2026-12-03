@@ -304,7 +304,7 @@ pub fn selftest() {
     serial_println!("[pathauth] probe=vol-* mounts={} stores-found={}", points.len(), vol_hits);
     // PATHAUTH2 (SR10257): one probe per door.
     doors(&mut t, &mt, native, &stores);
-    #[cfg(feature = "aarch64_el0")]
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))] // the x86 mix legs carry aarch64_el0 too
     for (n, path, who, served) in crate::arch::syscall::pathwit_desc() {
         let want_served = n.starts_with("own-");
         serial_println!("[pathauth] desc probe={} path={} as={} -> {}", n, path, who, if served { "served" } else { "refused" });
