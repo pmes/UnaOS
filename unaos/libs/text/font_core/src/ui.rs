@@ -1125,6 +1125,21 @@ pub fn load_faces<E>(eng: &mut Engine<'static>, roles: &[Role], read: &mut dyn F
     Ok(out)
 }
 
+/// AETHERFACES2 D2 (SR10255): the UI typeface words Principia's `system.display.font` stores (prefs_core's enum), each
+/// with the role it asks for. A word is OFFERED (Settings' Font row) only when the table has a row for its role
+/// ([`ui_families_offered`]): sans and mono today; serif appears in the commit that adds a Serif row.
+pub const UI_FAMILIES: [(&str, Role); 3] = [("sans", Role::Sans), ("serif", Role::Serif), ("mono", Role::Mono)];
+
+/// AETHERFACES2 D2 (SR10255): the [`UI_FAMILIES`] words a face of the table can fill, in that order.
+pub fn ui_families_offered() -> impl Iterator<Item = &'static str> {
+    UI_FAMILIES.iter().filter(|(_, r)| primary_row(*r).is_some()).map(|&(w, _)| w)
+}
+
+/// AETHERFACES2 D2 (SR10255): the role a stored UI family word draws with — its own when offered, else Sans.
+pub fn ui_family_role(word: &str) -> Role {
+    UI_FAMILIES.iter().find(|&&(w, r)| w == word && primary_row(r).is_some()).map_or(Role::Sans, |&(_, r)| r)
+}
+
 /// AETHERFACES2 (SR10255): THE FALLBACK CHAIN — the roles after a style's primary, in [`FACES`] order: Noto Sans
 /// (Fallback), then the Noto script faces (Script). The kernel loads every row eagerly (`video::text`'s `tt::load`
 /// walks the table); AETHER.ELF loads its primaries and this chain at start ([`load_chain`]); LUMEN.ELF, MIDDEN.ELF and

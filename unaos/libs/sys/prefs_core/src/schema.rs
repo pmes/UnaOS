@@ -298,7 +298,7 @@ pub static SCHEMA: &[Key] = &[
     Key {
         ns: "system", key: "display.font", kind: Kind::Enum(&["sans", "serif", "mono"]), default: Default::Str("sans"),
         writers: &[Writer::Program], reader: "kernel `video::text` (KERNELFONT)",
-        doc: "The UI typeface family for captions, menus and running text: sans = Inter, mono = JetBrains Mono, serif = the Serif role, which no vendored face fills yet, so it draws Inter (KERNELFONT B359, AETHERFACES SR10252: font_core::ui::FACES; the console grid is always mono).",
+        doc: "The UI typeface family for captions, menus and running text: sans = Inter, mono = JetBrains Mono, serif = the Serif role, which no vendored face fills yet: Settings does not offer it (font_core::ui::ui_families_offered) and a stored serif draws Inter (KERNELFONT B359, AETHERFACES SR10252 / AETHERFACES2 SR10255: font_core::ui::FACES; the console grid is always mono).",
     },
     Key {
         ns: "system", key: "display.font_size", kind: Kind::Int { min: 9, max: 32 }, default: Default::Int(13),

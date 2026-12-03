@@ -309,3 +309,14 @@ fn one_chain_eager_and_lazy() {
     assert_eq!(t2.slots().iter().map(|s| s.name).collect::<Vec<_>>(), ["inter", "noto-sans", "noto-hebrew"]);
     assert!(o.windows(2).all(|w| w[0] < w[1]), "slots in table order: {o:?}");
 }
+
+/// AETHERFACES2 D2 (SR10255): Settings offers only the UI families the table can fill (no Serif row: no "serif").
+#[test]
+fn ui_families_offered_are_the_filled_roles() {
+    use font_core::ui::{ui_families_offered, ui_family_role, UI_FAMILIES};
+    assert_eq!(UI_FAMILIES.map(|(w, _)| w), ["sans", "serif", "mono"], "prefs_core's display.font enum words");
+    assert_eq!(ui_families_offered().collect::<Vec<_>>(), ["sans", "mono"]);
+    assert_eq!(ui_family_role("serif"), Role::Sans, "a stored serif draws the stand-in");
+    assert_eq!(ui_family_role("mono"), Role::Mono);
+    assert_eq!(ui_family_role("bogus"), Role::Sans);
+}

@@ -79,7 +79,8 @@ pub const CONTROLS: usize = 11;
 const NAMES: [&str; CONTROLS] = ["brightness", "volume", "mute", "idle_min", "pointer", "wallpaper", "wallpaper-apply", "wallpaper-off", "password", "font", "font_size"];
 /// KERNELFONT2 (B363) M4: the Display tab's Font picker — `system.display.font` (control 9, the schema's enum) and
 /// `system.display.font_size` (control 10, CSS px, the schema's 9..=32).
-const FONT_FAMS: [&str; 3] = ["sans", "serif", "mono"];
+/// AETHERFACES2 D2 (SR10255): the family words OFFERED are the ones a face of font_core's table fills ([`font_fams`]).
+fn font_fams() -> Vec<&'static str> { font_core::ui::ui_families_offered().collect() }
 const FONT_MIN: i64 = 9;
 const FONT_MAX: i64 = 32;
 /// Idle-minute steps the slider walks (0 = never).
@@ -445,7 +446,7 @@ fn adjust(i: usize, d: isize) {
         2 => set(2, (d > 0) as usize),
         3 => set(3, step(idle_index(c.idle_min), IDLE_STEPS.len() - 1)),
         4 => set(4, step(c.ptr as usize, 2)),
-        9 => set_font(9, step(font_fam(), 2) as i64),
+        9 => set_font(9, step(font_fam(), font_fams().len().saturating_sub(1)) as i64),
         10 => set_font(10, (font_size() + d as i64).clamp(FONT_MIN, FONT_MAX)),
         _ => {}
     }
@@ -477,6 +478,7 @@ pub fn request_open() {
 
 /// Drain the open latch and load the store once per login. Chained from `quarry::live::service`.
 pub fn service() {
+    font_offered_once(); // AETHERFACES2 D2 (SR10255): a stored family no face fills is said once (file tail)
     #[cfg(all(target_arch = "x86_64", feature = "wc"))]
     { let _s = super::loginrender::stamp(super::loginrender::W_S_LAUNCHER); super::launcher::service(); #[cfg(all(target_arch = "x86_64", feature = "wc"))] super::appswitch::service(); } /* APPSWITCH (B428): the switcher's pass. KVMLAT2 (B579): each part of this fn is a nested `loginrender` stamp */ // LAUNCHER (B417): the launcher's pass (snapshot, ranking, picks, the recency file) — off the input router
     #[cfg(all(target_arch = "aarch64", feature = "login"))] super::lock::service(); /* crawl A 14: AUTOLOCK's pass on aarch64 desktop_firmware (x86 runs it from `login::submit_drain`) */ let av = { let _s = super::loginrender::stamp(super::loginrender::W_S_ASSOC); crate::fs::assoc::view_service() }; if av && is_open() && cur_tab() == FT_TAB { repaint(); } // FILETYPES (B423): the registry's rows / a preferred-app change, applied off the click path
@@ -1254,7 +1256,7 @@ fn paint_display(st: &mut State, v: &Values) {
     // second and every window repaints once); the faces drawing now and a sample line IN the UI face below.
     txt(st, LABEL_X, 4, "Font");
     let (fam, size) = (font_fam(), font_size());
-    st.cid = 9; seg(st, 4, &[FONT_FAMS[0].as_bytes(), FONT_FAMS[1].as_bytes(), FONT_FAMS[2].as_bytes()], fam, false);
+    let fams = font_fams(); let labels: Vec<&[u8]> = fams.iter().map(|w| w.as_bytes()).collect(); st.cid = 9; seg(st, 4, &labels, fam, false);
     txt2(st, VAL_X, 4, &super::text::face_name(super::text::Face::Ui));
     txt(st, LABEL_X, 5, "Font size");
     st.cid = 10; btn_f(st, 5, TRACK_X, "-", false, false);
@@ -1955,7 +1957,7 @@ fn press_dispatch(cx: usize, cy: usize, key: bool) -> bool {
             let on_track = cx >= TRACK_X - 6 && cx <= TRACK_X + TRACK_W + 6;
             if row == 0 && on_track { select(0); bright_click(cx); drag_begin(0, cx); } // PREFSUI (R93): the press sets AND captures — the knob follows the hand until the release
             if row == 1 && on_track { select(3); drag_begin(3, cx); }
-            if row == 4 && cx >= TRACK_X && cx < TRACK_X + TRACK_W { select(9); set_font(9, ((cx - TRACK_X) / (TRACK_W / 3)).min(2) as i64); } // KERNELFONT2: the family segments
+            if row == 4 && cx >= TRACK_X && cx < TRACK_X + TRACK_W { select(9); let n = font_fams().len().max(1); set_font(9, ((cx - TRACK_X) / (TRACK_W / n)).min(n - 1) as i64); } // KERNELFONT2: the family segments (AETHERFACES2 D2: as many as are offered)
             if row == 5 && cx >= TRACK_X && cx < TRACK_X + BTN_W { select(10); set_font(10, (font_size() - 1).max(FONT_MIN)); } // KERNELFONT2: size −
             if row == 5 && cx >= TRACK_X + BTN_W + 10 && cx < TRACK_X + 2 * BTN_W + 10 { select(10); set_font(10, (font_size() + 1).min(FONT_MAX)); } // size +
             if row == LOWBAT_ROW && cx >= TRACK_X && cx < TRACK_X + BTN_W { lowbat_step(false); } // SETTINGSMAP (B673): low battery -
@@ -2322,10 +2324,12 @@ pub fn font_repaint() {
 
 // ── KERNELFONT2 (rmbp-ledger B363) M4 — the Font picker ────────────────────────────────────────────────────────────
 
-/// `system.display.font` as a [`FONT_FAMS`] index (sans when unset or unknown).
+/// `system.display.font` as a [`font_fams`] index (sans when unset, unknown or not offered: a stored serif on an image
+/// with no serif face highlights sans, which is what draws).
 fn font_fam() -> usize {
     let f = crate::prefs::text(crate::prefs::key::FONT);
-    FONT_FAMS.iter().position(|&n| Some(n) == f.as_deref()).unwrap_or(0)
+    let fams = font_fams();
+    fams.iter().position(|&n| Some(n) == f.as_deref()).or_else(|| fams.iter().position(|&n| n == "sans")).unwrap_or(0)
 }
 
 /// `system.display.font_size` in CSS px (the schema's default 13 when unset).
@@ -2339,7 +2343,8 @@ fn font_size() -> i64 {
 fn set_font(i: usize, v: i64) {
     use crate::prefs::{key, PrefValue as P};
     let vtxt = if i == 9 {
-        let f = FONT_FAMS[(v.clamp(0, 2)) as usize];
+        let fams = font_fams();
+        let f = fams[(v.clamp(0, fams.len() as i64 - 1)) as usize];
         crate::prefs_client::sys_set(key::FONT, P::Str(String::from(f)));
         String::from(f)
     } else {
@@ -6578,4 +6583,20 @@ fn resetq_leg() {
         ":: SETTINGS-RESET-QUEUED: key={}.{} held={} unset={} resetrepaint={} nonmap={}.{} counted={} -> {} ::",
         NS, dk, held, unset as u8, if follower == 1 { "follower" } else { "none" }, NS, nk, counted, if ok { "PASS" } else { "FAIL" }
     );
+}
+
+// ── AETHERFACES2 D2 (LEDGER SR10255): a stored UI family no face of the table fills (file tail) ─────────────────────
+
+/// Once per boot, when Principia's `system.display.font` holds a word Settings does not offer (`serif`: no serif face
+/// in `font_core::ui::FACES`), say what draws instead: `[settings] font=serif not on this image -> sans (…)`.
+fn font_offered_once() {
+    static SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    if SAID.load(Ordering::Relaxed) || !LOAD_DONE.load(Ordering::Acquire) {
+        return; // asked once, after the login's store load
+    }
+    SAID.store(true, Ordering::Relaxed);
+    let Some(f) = crate::prefs::text(crate::prefs::key::FONT) else { return };
+    if !font_fams().iter().any(|&n| n == f.as_str()) {
+        serial_println!("[settings] font={} not on this image -> sans (no {} face in font_core::ui::FACES; AETHERFACES-SERIF)", f, f);
+    }
 }
