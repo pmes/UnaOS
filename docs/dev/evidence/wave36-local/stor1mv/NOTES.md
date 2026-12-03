@@ -178,3 +178,11 @@ Also new on the tip only: ZOOM 2/6 (`present_us` over its 4000 us budget — a t
 (`reason=no-cable`). Gone on the tip: U6gx (fixed), BUSYREAD / OPENERS / TESTF (kb/k4's other base and card
 state). Each name has its count; none of the six fails in a way that points at core placement except DOCK's
 rate, which is recorded as open with the numbers above.
+
+## ./arroyo check, round 2 (check.txt)
+
+`cd unaos && CARGO_BUILD_JOBS=4 ./arroyo check` at 4de5dc816 (round 2's code b5012592f plus its records), clean
+tree, whole, to its end: rc=1. Kernel cfg coverage OK, 98 of 98 legs rc=0; both host-suite workspaces green.
+Red, each inherited and the same as round 1: GATE-FAMILY (`current`, `release`, `sample` — none of them this
+arc's), GATE-ROOTS (crates/user-linux-rust), gate=status, gate=deps (90 crates, 25 failing). `GATES: 25 run 23
+green`. The commit after 4de5dc816 adds only this record (check.txt, this section, the row's check cell).
