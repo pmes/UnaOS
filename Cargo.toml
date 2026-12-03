@@ -65,6 +65,7 @@ members = [
     "unaos/libs/cad/pump_core", # VUGCOMSCAN1 (SR476): Comscan's no_std pump (grbl 1.1 character counting, Marlin send-response, realtime bytes out of band, the status report and error / alarm tables, MockGrbl under std); its one dep make_core
     "unaos/libs/cad/brep_core", # VUGBREP1 (SR468): Vug's no_std B-rep core (topology + Ids, analytic surfaces, validate, primitives, extrude / revolve, mass, chord-bounded tessellation into mesh_core)
     "unaos/libs/cad/step_core", # VUGSTEP (SR482): Vug's no_std STEP core (the ISO 10303-21 tokenizer + instance table, an AP214 reader and deterministic writer for brep_core's subset, refusals by line / column and by entity + instance); deps brep_core + libm
+    "unaos/libs/cad/vugface_core", # VUGFACECORE (SR1326): Vug's no_std face core (the camera, the raster, the tool state machines, the journal, what the face says) both Vug faces link: vessels/vug-view keeps the window, the input mapping, the files and the blit; user-vug links it (F2); deps the cad cores + palette_core + libm by path
     # SVGCORE (SR52): the no_std SVG renderer (XML, paths, painting, text via font_core) behind pixel_core's `svg` format.
     "unaos/libs/media/svg_core",
     "unaos/libs/sys/holocron_core",

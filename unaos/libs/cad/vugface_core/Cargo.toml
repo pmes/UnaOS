@@ -1,0 +1,23 @@
+[package]
+name = "vugface_core"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Vug's face core: the camera and navigation, the software raster, the tool state machines, the journal and what the face says — the behaviour both Vug faces (the host vug-view and the UnaOS ring-3 app) run."
+
+# VUGFACECORE (LEDGER SR1326, plan arc F1, decision RD-1): `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, the cad
+# siblings' manifest shape (geom_core/Cargo.toml): a shared core under `unaos/libs/cad/`, a member of the ROOT host
+# workspace, linked by its faces with `default-features = false`. The code is MOVED from vessels/vug-view (GPL-3.0-or-later,
+# kept). libm is the one float maths on both faces (MATH-ONE SR362). The cad cores and palette_core by path.
+[dependencies]
+geom_core = { path = "../geom_core", default-features = false }
+mesh_core = { path = "../mesh_core", default-features = false }
+sketch_core = { path = "../sketch_core", default-features = false }
+brep_core = { path = "../brep_core", default-features = false }
+palette_core = { path = "../../sys/palette_core" }
+libm = { version = "0.2", default-features = false }
+
+[features]
+default = ["std"]
+# The seam only: nothing in `src/` is std-gated (midden_core's spelling, so a ring-3 `default-features = false` is honest).
+std = []

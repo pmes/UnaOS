@@ -117,7 +117,7 @@ impl Viewer {
         }
         let mut v = match v {
             Some(v) => v,
-            None => Viewer::new(Model::open(path)?, &title, size, preset),
+            None => Viewer::new(model::open(path)?, &title, size, preset),
         };
         v.save_to = Some(p.with_extension("vug")); if let Some(ph) = v.view.photo.as_mut() { ph.crop.source = Some(p.to_path_buf()); } v.photo_doc = v.view.photo.is_some().then(|| (p.to_path_buf(), photo::PITCH_MM)); // VUGDOCPHOTOREF (SR652): the photo the document is drawn over; VUGFACESAVE (SR534): `<stem>.vug` beside a mesh / photo; VUGFACEPHOTOCROPSAVE (SR640): the photo's own file, where its crop is saved beside
         Ok(v)

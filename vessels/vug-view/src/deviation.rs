@@ -243,7 +243,7 @@ fn active(view: &View) -> bool {
 /// A click on the map: `hit` is the view's one hit of the click. On no triangle the pick clears; on triangle `t` the
 /// nearest of its three vertices to the hit point is picked. Nothing changes while the map is not live. True when the
 /// pick changed.
-pub fn pick(view: &mut View, model: &Model, hit: Option<(euclase::Vec3, u32)>) -> bool {
+pub fn pick(view: &mut View, model: &Model, hit: Option<(crate::view::Vec3, u32)>) -> bool {
     if !active(view) {
         return false;
     }
