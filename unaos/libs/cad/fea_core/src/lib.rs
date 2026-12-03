@@ -89,7 +89,7 @@ pub enum FeaError {
     /// The supports leave the body free to move: each [`FreeMode`] names a rigid motion in words. Checked before any
     /// assembly, never left to a zero pivot.
     Unconstrained { modes: alloc::vec::Vec<FreeMode> },
-    /// The reactions do not balance the applied loads: |F + R| / |F| = `force_rel` or the moment's `moment_rel` exceeds
+    /// The reactions do not balance the applied loads: |F + R| / Σ |f_i| = `force_rel` or the moment's `moment_rel` exceeds
     /// the study's `tolerance`. The balance sees only the RIGID-BODY PROJECTION of the solve's residual (the sum of the
     /// free residual and its moment): a residual that is self-equilibrated passes it, so it does not prove the field
     /// accurate; `Cost::residual` is the true relative residual that bounds the rest.

@@ -98,9 +98,9 @@ pub struct Balance {
     pub applied_moment: Vec3,
     pub reaction_force: Vec3,
     pub reaction_moment: Vec3,
-    /// |F + R| / |F| (Σ |f_i| for a load with no net force).
+    /// |F + R| / Σ |f_i| (the sum of the nodal force magnitudes: one scale whether or not the loads have a net force).
     pub force_rel: f64,
-    /// |M_F + M_R| / (|F| L + |M_F|), L the active nodes' bounding-box diagonal.
+    /// |M_F + M_R| / (Σ |f_i| L + |M_F|), L the active nodes' bounding-box diagonal.
     pub moment_rel: f64,
 }
 
@@ -298,9 +298,12 @@ pub(crate) fn results(
         re.force += p;
         re.moment += x.cross(p);
     }
-    let fscale = if fsum.mag() > 0.0 { fsum.mag() } else { fabs };
+    // ONE scale for every load set (FEA-BALANCE-SELFEQ, LEDGER SR1335): the sum of the nodal force magnitudes Σ |f_i|,
+    // never |Σ f|, which a self-equilibrated set (a traction balancing gravity) makes a rounding residue, so the quotient
+    // refused a correct result. For loads all along one direction Σ |f_i| = |Σ f|.
+    let fscale = fabs;
     let force_rel = (fsum + rsum).mag() / fscale;
-    let mden = fsum.mag() * l + msum.mag();
+    let mden = fabs * l + msum.mag();
     let moment_rel = (msum + rmom).mag() / if mden > 0.0 { mden } else { 1.0 };
     if !(force_rel <= s.balance_rel) || !(moment_rel <= s.balance_rel) {
         return Err(FeaError::Unbalanced { force_rel, moment_rel, tolerance: s.balance_rel });
