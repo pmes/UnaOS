@@ -1,0 +1,1289 @@
+# BRANCHREG / LASTCLASSES: the 195 refs the bench's full clone judged NOT-ON-ANY-LINE (docs/dev/evidence/wave36-local/ledgerlabels/
+# c3-full-clone.txt), for the BENCH to register from its fold records (the seat's ruling: nothing written from the cloud seat).
+# Per ref: tip (this clone = the bench's file for all 195) · C3 class · then one line per WORK commit of the branch
+# (`rev-list --no-merges <tip> --not <keeper> <cloud trunk>`, commits touching only docs/dev/arcs/ set aside):
+#   <own commit> -> <keeper/cloud commit(s) carrying the same subject> [same files | different files]
+# Classes: SUBJECT-TWICE = a work commit's subject is on the keeper line twice (not one-to-one); DIFF-FILES = the one keeper
+# commit with the subject touches different files. The bench writes per ref: `<ref> <tip> FOLDED-OFF-TRACK <keeper commit>
+# <date>` where its record says the fold composed the work, else `<ref> <tip> LOST docs/dev/OS/rmbp-queue.md <date>`.
+# Until then each is NO VERDICT in a shallow clone and RED UNREGISTERED in the full clone.
+# counts: DIFF-FILES 15 · SUBJECT-TWICE 180
+# (a ref is SUBJECT-TWICE when ANY of its work commits is; c3-refs-table.tsv recorded only the FIRST failing commit,
+#  which gave 143 / 52 for the same 195.)
+
+refs/remotes/origin/exec-rmbp-striaaudioscrubnext 52d5bbc3a SUBJECT-TWICE
+    e6d4cdbe7 -> 1a2859bea [same files: 1a2859bea]  stria: STRIAAUDIOSCRUB — a ruler scrub step plays its frame through th
+    936bf8f5f -> fc78b082e [same files: fc78b082e]  stria: STRIAAUDIOSCRUBMORE — a click sounds its frame, scrub bursts wa
+    52d5bbc3a -> eda94afcf 98b49adb4 [same files: eda94afcf 98b49adb4]  stria: STRIAAUDIOSCRUBNEXT — a scrub step the drain gate refused sound
+refs/remotes/origin/exec-rmbp-striaautosavemore 8bd609a5a SUBJECT-TWICE
+    786dd81fa -> 065db6c46 [same files: 065db6c46]  stria/timeline_core: STRIAAUTOSAVE — write <stem>.autosave.edl on the 
+    e545e0c70 -> 9f351c2d6 [same files: 9f351c2d6]  stria/timeline_core: STRIAAUTOSAVECAP — count autosave edits past UNDO
+    33f3954b2 -> ea75962ed [same files: ea75962ed]  stria: STRIAAUTOSAVEKEEPREAD — recover 1 reads the kept autosave; the 
+    8bd609a5a -> b9d9441cb ffed3dbee [same files: b9d9441cb ffed3dbee]  stria: STRIAAUTOSAVEMORE — offer the kept autosave at open, naming rec
+refs/remotes/origin/exec-rmbp-striaautosavethree 442997af2 SUBJECT-TWICE
+    786dd81fa -> 065db6c46 [same files: 065db6c46]  stria/timeline_core: STRIAAUTOSAVE — write <stem>.autosave.edl on the 
+    e545e0c70 -> 9f351c2d6 [same files: 9f351c2d6]  stria/timeline_core: STRIAAUTOSAVECAP — count autosave edits past UNDO
+    33f3954b2 -> ea75962ed [same files: ea75962ed]  stria: STRIAAUTOSAVEKEEPREAD — recover 1 reads the kept autosave; the 
+    8bd609a5a -> b9d9441cb ffed3dbee [same files: b9d9441cb ffed3dbee]  stria: STRIAAUTOSAVEMORE — offer the kept autosave at open, naming rec
+    442997af2 -> 0d0ca3e64 7c33ece00 [same files: 0d0ca3e64 7c33ece00]  docs: STRIAAUTOSAVETHREE — close NLE-HOST-AUTOSAVE-KERNEL: the kernel 
+refs/remotes/origin/exec-rmbp-striabinmore 71a65ad7d SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    e0bbfc8e9 -> 28e9d41d3 [same files: 28e9d41d3]  stria: STRIAPROJECTBIN — a source bin Surface whose click lays the ree
+    099fc9b88 -> 07b83a122 [same files: 07b83a122]  stria: STRIABINSCROLL — the bin's wheel scrolls its rows; a reel on no
+    71a65ad7d -> ea57a4912 3cd1423de [same files: ea57a4912 3cd1423de]  stria: STRIABINMORE — an unused AV reel lays video and audio in one co
+refs/remotes/origin/exec-rmbp-striabinscroll 099fc9b88 DIFF-FILES
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    e0bbfc8e9 -> 28e9d41d3 [same files: 28e9d41d3]  stria: STRIAPROJECTBIN — a source bin Surface whose click lays the ree
+    099fc9b88 -> 07b83a122 [same files: 07b83a122]  stria: STRIABINSCROLL — the bin's wheel scrolls its rows; a reel on no
+refs/remotes/origin/exec-rmbp-striabinthree 2429a81f2 SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    e0bbfc8e9 -> 28e9d41d3 [same files: 28e9d41d3]  stria: STRIAPROJECTBIN — a source bin Surface whose click lays the ree
+    099fc9b88 -> 07b83a122 [same files: 07b83a122]  stria: STRIABINSCROLL — the bin's wheel scrolls its rows; a reel on no
+    71a65ad7d -> ea57a4912 3cd1423de [same files: ea57a4912 3cd1423de]  stria: STRIABINMORE — an unused AV reel lays video and audio in one co
+    2429a81f2 -> eac322953 f39f56d12 [same files: eac322953 f39f56d12]  stria: STRIABINTHREE — the bin's thumb drags the scroll; a drag along 
+refs/remotes/origin/exec-rmbp-striachaptersmkv fa1bb0758 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    79a2a900d -> d403ef327 e8058126d [same files: d403ef327 e8058126d]  stria/timeline_core: STRIAMARKERCHAPTERS — an export writes its range'
+    cf7e6c73a -> 04e7354a9 4da23c321 [same files: 04e7354a9 4da23c321]  stria/demux_core: STRIACHAPTERSMP4 — an exported MP4 carries the range
+    fa1bb0758 -> e342b7899 d5d374a28 [same files: e342b7899 d5d374a28]  stria/demux_core: STRIACHAPTERSMKV — an exported MKV carries Chapters 
+refs/remotes/origin/exec-rmbp-striachaptersmp4 cf7e6c73a SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    79a2a900d -> d403ef327 e8058126d [same files: d403ef327 e8058126d]  stria/timeline_core: STRIAMARKERCHAPTERS — an export writes its range'
+    cf7e6c73a -> 04e7354a9 4da23c321 [same files: 04e7354a9 4da23c321]  stria/demux_core: STRIACHAPTERSMP4 — an exported MP4 carries the range
+refs/remotes/origin/exec-rmbp-striachaptersrange 29b06d4f3 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    79a2a900d -> d403ef327 e8058126d [same files: d403ef327 e8058126d]  stria/timeline_core: STRIAMARKERCHAPTERS — an export writes its range'
+    cf7e6c73a -> 04e7354a9 4da23c321 [same files: 04e7354a9 4da23c321]  stria/demux_core: STRIACHAPTERSMP4 — an exported MP4 carries the range
+    fa1bb0758 -> e342b7899 d5d374a28 [same files: e342b7899 d5d374a28]  stria/demux_core: STRIACHAPTERSMKV — an exported MKV carries Chapters 
+    29b06d4f3 -> 1a7032934 724e71758 [same files: 1a7032934 724e71758]  stria/demux_core: STRIACHAPTERSRANGE — a chapter end read back from a 
+refs/remotes/origin/exec-rmbp-striaclipgainface ed54913da DIFF-FILES
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+refs/remotes/origin/exec-rmbp-striaclipspeedmore c0e10a7dd SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    f8a9a8e18 -> 50ae4b550 73347a988 [same files: 50ae4b550 73347a988]  timeline_core: STRIACLIPSPEEDMORE — a rated clip edits like a 1x clip:
+refs/remotes/origin/exec-rmbp-striaclipspeedthree 307f2996d SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    f8a9a8e18 -> 50ae4b550 73347a988 [same files: 50ae4b550 73347a988]  timeline_core: STRIACLIPSPEEDMORE — a rated clip edits like a 1x clip:
+    307f2996d -> 7a52dfd74 b3592618d [same files: 7a52dfd74 b3592618d]  timeline_core: STRIACLIPSPEEDTHREE — a rated clip's transition handle 
+refs/remotes/origin/exec-rmbp-striacropmore 437118612 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    7bb0a40f5 -> c1128b7ec [same files: c1128b7ec]  timeline_core/stria: STRIACROPFACE — the crop on the face: crop words 
+    437118612 -> 9673693ec 1cef8628f [different files]  timeline_core/stria: STRIACROPMORE — the crop on the picture: a crop d
+refs/remotes/origin/exec-rmbp-striacropthree 9a7c10fe0 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    7bb0a40f5 -> c1128b7ec [same files: c1128b7ec]  timeline_core/stria: STRIACROPFACE — the crop on the face: crop words 
+    437118612 -> 9673693ec 1cef8628f [different files]  timeline_core/stria: STRIACROPMORE — the crop on the picture: a crop d
+    9a7c10fe0 -> 81ed7b1d7 f2004c4e7 [same files: 81ed7b1d7 f2004c4e7]  timeline_core/stria: STRIACROPTHREE — the crop drag moves the whole re
+refs/remotes/origin/exec-rmbp-striadropframeface 56e32e5d7 SUBJECT-TWICE
+    db30b0342 -> 78e58580e [same files: 78e58580e]  stria: STRIATIMECODEDISPLAY — a playhead readout on the message row's 
+    873ffd8ad -> ca5edeb9e [same files: ca5edeb9e]  stria: STRIATCSET — `tc <unit>` sets the playhead readout directly; `t
+    c6fc374e7 -> fba793f99 4150df7d5 [same files: fba793f99 4150df7d5]  stria: STRIATCMORE — the playhead readout reads the time base; an NTSC
+    54c2d7e6f -> b9dcb0d68 8857be0b8 [same files: b9dcb0d68 8857be0b8]  stria: STRIATCTHREE — drop-frame EDLs read and write a 30000/1001 time
+    56e32e5d7 -> 7f0de2805 9587303d9 [same files: 7f0de2805 9587303d9]  stria: STRIADROPFRAMEFACE — typed timecode entry: drop-frame `;` on a 
+refs/remotes/origin/exec-rmbp-striaentrymore aebca2ba0 SUBJECT-TWICE
+    db30b0342 -> 78e58580e [same files: 78e58580e]  stria: STRIATIMECODEDISPLAY — a playhead readout on the message row's 
+    873ffd8ad -> ca5edeb9e [same files: ca5edeb9e]  stria: STRIATCSET — `tc <unit>` sets the playhead readout directly; `t
+    c6fc374e7 -> fba793f99 4150df7d5 [same files: fba793f99 4150df7d5]  stria: STRIATCMORE — the playhead readout reads the time base; an NTSC
+    54c2d7e6f -> b9dcb0d68 8857be0b8 [same files: b9dcb0d68 8857be0b8]  stria: STRIATCTHREE — drop-frame EDLs read and write a 30000/1001 time
+    56e32e5d7 -> 7f0de2805 9587303d9 [same files: 7f0de2805 9587303d9]  stria: STRIADROPFRAMEFACE — typed timecode entry: drop-frame `;` on a 
+    832bba720 -> c126b9bbc 265c41b75 [same files: c126b9bbc 265c41b75]  stria: STRIAGOTOMORE — relative goto, timecode amounts for slip / slid
+refs/remotes/origin/exec-rmbp-striaexportchapterscli 397df65eb SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    79a2a900d -> d403ef327 e8058126d [same files: d403ef327 e8058126d]  stria/timeline_core: STRIAMARKERCHAPTERS — an export writes its range'
+    cf7e6c73a -> 04e7354a9 4da23c321 [same files: 04e7354a9 4da23c321]  stria/demux_core: STRIACHAPTERSMP4 — an exported MP4 carries the range
+refs/remotes/origin/exec-rmbp-striaexportnames 2295b2efe SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    92e3d1fa9 -> 25d0e0942 [same files: 25d0e0942]  stria: STRIAEXPORTQUEUE — queue export requests behind the running job
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    2e76ef6dd -> 88cbcc49b [same files: 88cbcc49b]  stria: STRIAEXPORTQUEUESKIP — export-skip / export-clear words, and a 
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    d712eb750 -> ad9797dba [same files: ad9797dba]  stria: STRIAEXPORTQUEUELIST — export-list reads the waiting exports ba
+    21d7764c2 -> fee96dab1 23ea4d1e9 [same files: fee96dab1 23ea4d1e9]  stria: STRIAEXPORTQUEUEMORE — the export list names range and audio, E
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    6f7c80e68 -> 6dfdb214d 8b1e02adb [same files: 6dfdb214d 8b1e02adb]  stria: STRIAEXPORTQUEUETHREE — GTK's Shift+Escape keys the export queu
+    715548d05 -> 8e25794c0 1c92a69e7 [same files: 8e25794c0 1c92a69e7]  stria/timeline_core: STRIAMARKERRANGES — a range end is a marker jump 
+    673bf5d1f -> d3f8f0714 0fccd673b [same files: d3f8f0714 0fccd673b]  stria: STRIAEXPORTRANGE — `export marker` / `export markers` put marke
+    4d83eed32 -> 79df760b3 2de90fb45 [same files: 79df760b3 2de90fb45]  stria: STRIAEXPORTRANGEBAND — the running export row names its entry, 
+refs/remotes/origin/exec-rmbp-striaexportpresetsnext 3e318df4f SUBJECT-TWICE
+    175d5a1af -> a2a299f26 [same files: a2a299f26]  stria: STRIAEXPORTPRESETS — export --preset web|archive|proxy as named
+    9e886ab1b -> 3316fd57c [same files: 3316fd57c]  stria: STRIAEXPORTPRESETSMORE — the face picks an export preset; a --b
+    3e318df4f -> ead897220 9e87ecd78 [same files: ead897220 9e87ecd78]  stria: STRIAEXPORTPRESETSNEXT — a preset carries a scale (proxy at hal
+refs/remotes/origin/exec-rmbp-striaexportpresetsthree 3e9cb177a SUBJECT-TWICE
+    175d5a1af -> a2a299f26 [same files: a2a299f26]  stria: STRIAEXPORTPRESETS — export --preset web|archive|proxy as named
+    9e886ab1b -> 3316fd57c [same files: 3316fd57c]  stria: STRIAEXPORTPRESETSMORE — the face picks an export preset; a --b
+    3e318df4f -> ead897220 9e87ecd78 [same files: ead897220 9e87ecd78]  stria: STRIAEXPORTPRESETSNEXT — a preset carries a scale (proxy at hal
+    3e9cb177a -> 05d2f860a 09e71d11a [same files: 05d2f860a 09e71d11a]  stria: STRIAEXPORTPRESETSTHREE — the kernel's nle export --preset read
+refs/remotes/origin/exec-rmbp-striaexportqueuemore 21d7764c2 SUBJECT-TWICE
+    92e3d1fa9 -> 25d0e0942 [same files: 25d0e0942]  stria: STRIAEXPORTQUEUE — queue export requests behind the running job
+    2e76ef6dd -> 88cbcc49b [same files: 88cbcc49b]  stria: STRIAEXPORTQUEUESKIP — export-skip / export-clear words, and a 
+    d712eb750 -> ad9797dba [same files: ad9797dba]  stria: STRIAEXPORTQUEUELIST — export-list reads the waiting exports ba
+    21d7764c2 -> fee96dab1 23ea4d1e9 [same files: fee96dab1 23ea4d1e9]  stria: STRIAEXPORTQUEUEMORE — the export list names range and audio, E
+refs/remotes/origin/exec-rmbp-striaexportqueuethree 6f7c80e68 SUBJECT-TWICE
+    92e3d1fa9 -> 25d0e0942 [same files: 25d0e0942]  stria: STRIAEXPORTQUEUE — queue export requests behind the running job
+    2e76ef6dd -> 88cbcc49b [same files: 88cbcc49b]  stria: STRIAEXPORTQUEUESKIP — export-skip / export-clear words, and a 
+    d712eb750 -> ad9797dba [same files: ad9797dba]  stria: STRIAEXPORTQUEUELIST — export-list reads the waiting exports ba
+    21d7764c2 -> fee96dab1 23ea4d1e9 [same files: fee96dab1 23ea4d1e9]  stria: STRIAEXPORTQUEUEMORE — the export list names range and audio, E
+    6f7c80e68 -> 6dfdb214d 8b1e02adb [same files: 6dfdb214d 8b1e02adb]  stria: STRIAEXPORTQUEUETHREE — GTK's Shift+Escape keys the export queu
+refs/remotes/origin/exec-rmbp-striaexportrange 673bf5d1f SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    92e3d1fa9 -> 25d0e0942 [same files: 25d0e0942]  stria: STRIAEXPORTQUEUE — queue export requests behind the running job
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    2e76ef6dd -> 88cbcc49b [same files: 88cbcc49b]  stria: STRIAEXPORTQUEUESKIP — export-skip / export-clear words, and a 
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    d712eb750 -> ad9797dba [same files: ad9797dba]  stria: STRIAEXPORTQUEUELIST — export-list reads the waiting exports ba
+    21d7764c2 -> fee96dab1 23ea4d1e9 [same files: fee96dab1 23ea4d1e9]  stria: STRIAEXPORTQUEUEMORE — the export list names range and audio, E
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    6f7c80e68 -> 6dfdb214d 8b1e02adb [same files: 6dfdb214d 8b1e02adb]  stria: STRIAEXPORTQUEUETHREE — GTK's Shift+Escape keys the export queu
+    715548d05 -> 8e25794c0 1c92a69e7 [same files: 8e25794c0 1c92a69e7]  stria/timeline_core: STRIAMARKERRANGES — a range end is a marker jump 
+    673bf5d1f -> d3f8f0714 0fccd673b [same files: d3f8f0714 0fccd673b]  stria: STRIAEXPORTRANGE — `export marker` / `export markers` put marke
+refs/remotes/origin/exec-rmbp-striaexportrangeband 4d83eed32 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    92e3d1fa9 -> 25d0e0942 [same files: 25d0e0942]  stria: STRIAEXPORTQUEUE — queue export requests behind the running job
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    2e76ef6dd -> 88cbcc49b [same files: 88cbcc49b]  stria: STRIAEXPORTQUEUESKIP — export-skip / export-clear words, and a 
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    d712eb750 -> ad9797dba [same files: ad9797dba]  stria: STRIAEXPORTQUEUELIST — export-list reads the waiting exports ba
+    21d7764c2 -> fee96dab1 23ea4d1e9 [same files: fee96dab1 23ea4d1e9]  stria: STRIAEXPORTQUEUEMORE — the export list names range and audio, E
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    6f7c80e68 -> 6dfdb214d 8b1e02adb [same files: 6dfdb214d 8b1e02adb]  stria: STRIAEXPORTQUEUETHREE — GTK's Shift+Escape keys the export queu
+    715548d05 -> 8e25794c0 1c92a69e7 [same files: 8e25794c0 1c92a69e7]  stria/timeline_core: STRIAMARKERRANGES — a range end is a marker jump 
+    673bf5d1f -> d3f8f0714 0fccd673b [same files: d3f8f0714 0fccd673b]  stria: STRIAEXPORTRANGE — `export marker` / `export markers` put marke
+    4d83eed32 -> 79df760b3 2de90fb45 [same files: 79df760b3 2de90fb45]  stria: STRIAEXPORTRANGEBAND — the running export row names its entry, 
+refs/remotes/origin/exec-rmbp-striafadeset 529d27ded DIFF-FILES
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    69d340103 -> d05fae9b6 [same files: d05fae9b6]  timeline_core/stria: STRIAMULTISELECT — gain acts on the whole selecti
+    485cc7bea -> 2247658a9 [same files: 2247658a9]  timeline_core/stria: STRIAFADESET — the fade words act on the whole se
+refs/remotes/origin/exec-rmbp-striafreezelen ed93c59bc DIFF-FILES
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    65d76b59a -> 89cacea56 [same files: 89cacea56]  timeline_core: STRIAFREEZEFRAME — `freeze` holds the playhead's frame 
+    ed93c59bc -> e78a4fc45 [different files]  timeline_core: STRIAFREEZELEN — `freeze <len>` sets the hold's length,
+refs/remotes/origin/exec-rmbp-striafreezemarks a48fd57d9 DIFF-FILES
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    65d76b59a -> 89cacea56 [same files: 89cacea56]  timeline_core: STRIAFREEZEFRAME — `freeze` holds the playhead's frame 
+    ed93c59bc -> e78a4fc45 [different files]  timeline_core: STRIAFREEZELEN — `freeze <len>` sets the hold's length,
+    a48fd57d9 -> 7fac3e468 [same files: 7fac3e468]  timeline_core: STRIAFREEZEMARKS — freeze-all moves the export marks at
+refs/remotes/origin/exec-rmbp-striafreezemore a76035778 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    65d76b59a -> 89cacea56 [same files: 89cacea56]  timeline_core: STRIAFREEZEFRAME — `freeze` holds the playhead's frame 
+    ed93c59bc -> e78a4fc45 [different files]  timeline_core: STRIAFREEZELEN — `freeze <len>` sets the hold's length,
+    a48fd57d9 -> 7fac3e468 [same files: 7fac3e468]  timeline_core: STRIAFREEZEMARKS — freeze-all moves the export marks at
+    a76035778 -> cd0bd3033 2596b995f [same files: cd0bd3033 2596b995f]  timeline_core: STRIAFREEZEMORE — retitle retypes the selected title in
+refs/remotes/origin/exec-rmbp-striafreezethree 0ad1643d9 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    65d76b59a -> 89cacea56 [same files: 89cacea56]  timeline_core: STRIAFREEZEFRAME — `freeze` holds the playhead's frame 
+    ed93c59bc -> e78a4fc45 [different files]  timeline_core: STRIAFREEZELEN — `freeze <len>` sets the hold's length,
+    a48fd57d9 -> 7fac3e468 [same files: 7fac3e468]  timeline_core: STRIAFREEZEMARKS — freeze-all moves the export marks at
+    a76035778 -> cd0bd3033 2596b995f [same files: cd0bd3033 2596b995f]  timeline_core: STRIAFREEZEMORE — retitle retypes the selected title in
+    0ad1643d9 -> 2a4da8e26 de7cdd2aa [same files: 2a4da8e26 de7cdd2aa]  timeline_core: STRIAFREEZETHREE — a title's text carries line breaks a
+refs/remotes/origin/exec-rmbp-striagainenvcurve d0e177329 SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+    3fea76241 -> 4e499db25 [same files: 4e499db25]  stria: STRIATRACKGAINKEYS — text keys for the audio words: v / V gain,
+    bb7e92688 -> 320411a3c b328e2611 [same files: 320411a3c b328e2611]  timeline_core: STRIATRACKGAINKEYSNEXT — one track name rule both ways;
+    d2efb5778 -> 5a48d8dae 929d6bab9 [same files: 5a48d8dae 929d6bab9]  timeline_core: STRIATRACKGAINTHREE — track gain words on a named track
+    96e0ef96a -> 2192cb3a4 c8bf341fa [same files: 2192cb3a4 c8bf341fa]  timeline_core: STRIAGAINENVELOPE — per-clip gain keyframes through the
+    d0e177329 -> 658aeac96 535579133 [same files: 658aeac96 535579133]  timeline_core: STRIAGAINENVCURVE — one Curve per gain envelope read in
+refs/remotes/origin/exec-rmbp-striagainenvdel 41698dd55 SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+    3fea76241 -> 4e499db25 [same files: 4e499db25]  stria: STRIATRACKGAINKEYS — text keys for the audio words: v / V gain,
+    bb7e92688 -> 320411a3c b328e2611 [same files: 320411a3c b328e2611]  timeline_core: STRIATRACKGAINKEYSNEXT — one track name rule both ways;
+    d2efb5778 -> 5a48d8dae 929d6bab9 [same files: 5a48d8dae 929d6bab9]  timeline_core: STRIATRACKGAINTHREE — track gain words on a named track
+    96e0ef96a -> 2192cb3a4 c8bf341fa [same files: 2192cb3a4 c8bf341fa]  timeline_core: STRIAGAINENVELOPE — per-clip gain keyframes through the
+    a979efbf6 -> 5e0a49e27 bc3eccf93 [same files: 5e0a49e27 bc3eccf93]  timeline_core: STRIAGAINENVDRAG — drag a gain envelope point in tick a
+    41698dd55 -> a020bda26 3445c0cc4 [same files: a020bda26 3445c0cc4]  timeline_core: STRIAGAINENVDEL — a Shift-click removes a gain envelope
+refs/remotes/origin/exec-rmbp-striagainenvdrag a979efbf6 SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+    3fea76241 -> 4e499db25 [same files: 4e499db25]  stria: STRIATRACKGAINKEYS — text keys for the audio words: v / V gain,
+    bb7e92688 -> 320411a3c b328e2611 [same files: 320411a3c b328e2611]  timeline_core: STRIATRACKGAINKEYSNEXT — one track name rule both ways;
+    d2efb5778 -> 5a48d8dae 929d6bab9 [same files: 5a48d8dae 929d6bab9]  timeline_core: STRIATRACKGAINTHREE — track gain words on a named track
+    96e0ef96a -> 2192cb3a4 c8bf341fa [same files: 2192cb3a4 c8bf341fa]  timeline_core: STRIAGAINENVELOPE — per-clip gain keyframes through the
+    a979efbf6 -> 5e0a49e27 bc3eccf93 [same files: 5e0a49e27 bc3eccf93]  timeline_core: STRIAGAINENVDRAG — drag a gain envelope point in tick a
+refs/remotes/origin/exec-rmbp-striagainenvelope 96e0ef96a SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+    3fea76241 -> 4e499db25 [same files: 4e499db25]  stria: STRIATRACKGAINKEYS — text keys for the audio words: v / V gain,
+    bb7e92688 -> 320411a3c b328e2611 [same files: 320411a3c b328e2611]  timeline_core: STRIATRACKGAINKEYSNEXT — one track name rule both ways;
+    d2efb5778 -> 5a48d8dae 929d6bab9 [same files: 5a48d8dae 929d6bab9]  timeline_core: STRIATRACKGAINTHREE — track gain words on a named track
+    96e0ef96a -> 2192cb3a4 c8bf341fa [same files: 2192cb3a4 c8bf341fa]  timeline_core: STRIAGAINENVELOPE — per-clip gain keyframes through the
+refs/remotes/origin/exec-rmbp-striagapsmore 99938f891 SUBJECT-TWICE
+    160cb2ce0 -> 23f86ec3f [same files: 23f86ec3f]  timeline_core/stria: STRIAGAPCLOSE — close every gap on a track and in
+    f53252a34 -> 3de6e9241 [same files: 3de6e9241]  timeline_core/stria: STRIAGAPSBLACK — close-gaps removes a closed gap'
+    6487e1745 -> 375cd849b [same files: 375cd849b]  timeline_core/stria: STRIAGAPSALLTRACKS — close-gaps all closes every 
+    99938f891 -> 686ce2655 c3b57e25f [same files: 686ce2655 c3b57e25f]  timeline_core/stria: STRIAGAPSMORE — close-gaps sync closes only the s
+refs/remotes/origin/exec-rmbp-striagapsthree 40459278f SUBJECT-TWICE
+    160cb2ce0 -> 23f86ec3f [same files: 23f86ec3f]  timeline_core/stria: STRIAGAPCLOSE — close every gap on a track and in
+    f53252a34 -> 3de6e9241 [same files: 3de6e9241]  timeline_core/stria: STRIAGAPSBLACK — close-gaps removes a closed gap'
+    6487e1745 -> 375cd849b [same files: 375cd849b]  timeline_core/stria: STRIAGAPSALLTRACKS — close-gaps all closes every 
+    99938f891 -> 686ce2655 c3b57e25f [same files: 686ce2655 c3b57e25f]  timeline_core/stria: STRIAGAPSMORE — close-gaps sync closes only the s
+    40459278f -> db3715626 87f9a7171 [same files: db3715626 87f9a7171]  timeline_core/stria: STRIAGAPSTHREE — close-gaps all validates the fin
+refs/remotes/origin/exec-rmbp-striagotomore 832bba720 SUBJECT-TWICE
+    db30b0342 -> 78e58580e [same files: 78e58580e]  stria: STRIATIMECODEDISPLAY — a playhead readout on the message row's 
+    873ffd8ad -> ca5edeb9e [same files: ca5edeb9e]  stria: STRIATCSET — `tc <unit>` sets the playhead readout directly; `t
+    c6fc374e7 -> fba793f99 4150df7d5 [same files: fba793f99 4150df7d5]  stria: STRIATCMORE — the playhead readout reads the time base; an NTSC
+    54c2d7e6f -> b9dcb0d68 8857be0b8 [same files: b9dcb0d68 8857be0b8]  stria: STRIATCTHREE — drop-frame EDLs read and write a 30000/1001 time
+    56e32e5d7 -> 7f0de2805 9587303d9 [same files: 7f0de2805 9587303d9]  stria: STRIADROPFRAMEFACE — typed timecode entry: drop-frame `;` on a 
+    832bba720 -> c126b9bbc 265c41b75 [same files: c126b9bbc 265c41b75]  stria: STRIAGOTOMORE — relative goto, timecode amounts for slip / slid
+refs/remotes/origin/exec-rmbp-striagradenext 1251fb385 SUBJECT-TWICE
+    c79e78bfe -> 075643fd1 [same files: 075643fd1]  timeline_core/stria: STRIACOLORLIFT — grade a clip's brightness / cont
+    31e44d9b4 -> cd3e8909f [same files: cd3e8909f]  timeline_core/stria: STRIAGRADEFACE — step a clip's grade from the fac
+    c1c4a23e9 -> 381039279 [same files: 381039279]  stria: STRIAGRADEMORE — the grade's digit keys, a summary-less reel's 
+    1251fb385 -> 88b086487 d0866d1f1 [same files: 88b086487 d0866d1f1]  stria: STRIAGRADENEXT — the kernel Player grades each step, the grade 
+refs/remotes/origin/exec-rmbp-striahandlefit 01865a20e SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    bc7da1954 -> 065ff73fc 167da6fea [same files: 065ff73fc 167da6fea]  stria/kernel: STRIAKOPACITY — the Player names an opacity tick on its 
+    01865a20e -> 724792170 d492ce3c2 [same files: 724792170]  stria/kernel: STRIAHANDLEFIT — the Player fits a transition's outgoing
+refs/remotes/origin/exec-rmbp-striahelpmore 357e2a43e SUBJECT-TWICE
+    7311a62ae -> 709f4581f [same files: 709f4581f]  stria: STRIAHELPSEARCH — help <word> filters the keys help rows
+    2a41f1476 -> 8c5c1c131 [same files: 8c5c1c131]  stria: STRIAHELPSEARCHLIVE — type to filter the keys help, matching th
+    357e2a43e -> 5148944a6 e1242ebda [same files: 5148944a6 e1242ebda]  stria: STRIAHELPMORE — a help query field on the bar, the query drawn 
+refs/remotes/origin/exec-rmbp-striahelpthree 8427f4b61 SUBJECT-TWICE
+    7311a62ae -> 709f4581f [same files: 709f4581f]  stria: STRIAHELPSEARCH — help <word> filters the keys help rows
+    2a41f1476 -> 8c5c1c131 [same files: 8c5c1c131]  stria: STRIAHELPSEARCHLIVE — type to filter the keys help, matching th
+    357e2a43e -> 5148944a6 e1242ebda [same files: 5148944a6 e1242ebda]  stria: STRIAHELPMORE — a help query field on the bar, the query drawn 
+    8427f4b61 -> 77b49a072 112d6582d [same files: 77b49a072 112d6582d]  stria/kernel: STRIAHELPTHREE — the Player's `?` toggles a keys help pa
+refs/remotes/origin/exec-rmbp-striahistorynames f8249e8d4 SUBJECT-TWICE
+    7faf56be8 -> c1028c542 [same files: c1028c542]  stria/timeline_core: STRIAUNDOHISTORY — name every undo entry by its w
+    16d4188de -> c7358eca1 [same files: c7358eca1]  stria/timeline_core: STRIAUNDOHISTORYDRAG — a drag's undo step named b
+    9affeaff1 -> e8ccbf43b [same files: e8ccbf43b]  stria: STRIAUNDOJUMP — undo <n> / redo <n> name their landing; h keys 
+    8faa44ab2 -> 99270fc03 a94d16ee5 [same files: 99270fc03 a94d16ee5]  stria: STRIAUNDOMORE — pick an undo step on the history line by pointe
+    153564df3 -> 6117ce62d a2824fcc9 [same files: 6117ce62d a2824fcc9]  stria: STRIAUNDOTHREE — pick a redo step on the history line by pointe
+    fb89c6046 -> 62799bfcf 003994fc1 [same files: 62799bfcf 003994fc1]  stria/nle_face: STRIAHISTORYSPLIT — pick the history line's undo and r
+    e966d0226 -> 7258b5e77 fa2ab5042 [same files: 7258b5e77 fa2ab5042]  timeline_core: STRIAHISTORYRIPPLE — a set edit's undo entry names its 
+    f8249e8d4 -> bb240c9e7 0a598f0fc [same files: bb240c9e7 0a598f0fc]  timeline_core: STRIAHISTORYNAMES — an undo entry names what it commits
+refs/remotes/origin/exec-rmbp-striahistoryripple e966d0226 SUBJECT-TWICE
+    7faf56be8 -> c1028c542 [same files: c1028c542]  stria/timeline_core: STRIAUNDOHISTORY — name every undo entry by its w
+    16d4188de -> c7358eca1 [same files: c7358eca1]  stria/timeline_core: STRIAUNDOHISTORYDRAG — a drag's undo step named b
+    9affeaff1 -> e8ccbf43b [same files: e8ccbf43b]  stria: STRIAUNDOJUMP — undo <n> / redo <n> name their landing; h keys 
+    8faa44ab2 -> 99270fc03 a94d16ee5 [same files: 99270fc03 a94d16ee5]  stria: STRIAUNDOMORE — pick an undo step on the history line by pointe
+    153564df3 -> 6117ce62d a2824fcc9 [same files: 6117ce62d a2824fcc9]  stria: STRIAUNDOTHREE — pick a redo step on the history line by pointe
+    fb89c6046 -> 62799bfcf 003994fc1 [same files: 62799bfcf 003994fc1]  stria/nle_face: STRIAHISTORYSPLIT — pick the history line's undo and r
+    e966d0226 -> 7258b5e77 fa2ab5042 [same files: 7258b5e77 fa2ab5042]  timeline_core: STRIAHISTORYRIPPLE — a set edit's undo entry names its 
+refs/remotes/origin/exec-rmbp-striahistorysplit fb89c6046 SUBJECT-TWICE
+    7faf56be8 -> c1028c542 [same files: c1028c542]  stria/timeline_core: STRIAUNDOHISTORY — name every undo entry by its w
+    16d4188de -> c7358eca1 [same files: c7358eca1]  stria/timeline_core: STRIAUNDOHISTORYDRAG — a drag's undo step named b
+    9affeaff1 -> e8ccbf43b [same files: e8ccbf43b]  stria: STRIAUNDOJUMP — undo <n> / redo <n> name their landing; h keys 
+    8faa44ab2 -> 99270fc03 a94d16ee5 [same files: 99270fc03 a94d16ee5]  stria: STRIAUNDOMORE — pick an undo step on the history line by pointe
+    153564df3 -> 6117ce62d a2824fcc9 [same files: 6117ce62d a2824fcc9]  stria: STRIAUNDOTHREE — pick a redo step on the history line by pointe
+    fb89c6046 -> 62799bfcf 003994fc1 [same files: 62799bfcf 003994fc1]  stria/nle_face: STRIAHISTORYSPLIT — pick the history line's undo and r
+refs/remotes/origin/exec-rmbp-striainsertmarks 149045c0a DIFF-FILES
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    f106aae2c -> 728f778cb [same files: 728f778cb]  timeline_core: STRIAINSERTMARKS — insert / overwrite into the in / out
+refs/remotes/origin/exec-rmbp-striainsertmarkskeys aaa6140de DIFF-FILES
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    f106aae2c -> 728f778cb [same files: 728f778cb]  timeline_core: STRIAINSERTMARKS — insert / overwrite into the in / out
+    aaa6140de -> 12c0cdf24 [same files: 12c0cdf24]  stria: STRIAINSERTMARKSKEYS — w / d / W / D keys for the insert words;
+refs/remotes/origin/exec-rmbp-striainsertmarkskeysnext 9bb4d2211 SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    f106aae2c -> 728f778cb [same files: 728f778cb]  timeline_core: STRIAINSERTMARKS — insert / overwrite into the in / out
+    aaa6140de -> 12c0cdf24 [same files: 12c0cdf24]  stria: STRIAINSERTMARKSKEYS — w / d / W / D keys for the insert words;
+    9bb4d2211 -> dab383487 7b4fb130e [same files: dab383487 7b4fb130e]  stria: STRIAINSERTMARKSKEYSNEXT — an insert that ripples every track (
+refs/remotes/origin/exec-rmbp-striainsertoverwrite 29124cb2a DIFF-FILES
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+refs/remotes/origin/exec-rmbp-striajklnext 736e9838b SUBJECT-TWICE
+    735fcc327 -> 3791a2b12 [same files: 3791a2b12]  stria: STRIAJKLTRANSPORT — the forward 2x / 4x J/K/L shuttle is heard 
+    41485d680 -> 0427f7447 [same files: 0427f7447]  stria: STRIAJKLMORE — the 8x and reverse shuttle are heard, and the sh
+    736e9838b -> 1e6c25f11 72a8b7fdc [same files: 1e6c25f11 72a8b7fdc]  stria: STRIAJKLNEXT — the face measures its A/V offset against the dev
+refs/remotes/origin/exec-rmbp-striakbandnotes d870f0864 SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    f106aae2c -> 728f778cb [same files: 728f778cb]  timeline_core: STRIAINSERTMARKS — insert / overwrite into the in / out
+    aaa6140de -> 12c0cdf24 [same files: 12c0cdf24]  stria: STRIAINSERTMARKSKEYS — w / d / W / D keys for the insert words;
+    9bb4d2211 -> dab383487 7b4fb130e [same files: dab383487 7b4fb130e]  stria: STRIAINSERTMARKSKEYSNEXT — an insert that ripples every track (
+    f99a35edd -> 69d88b827 ee015cf2b [same files: 69d88b827 ee015cf2b]  stria/kernel: STRIAKINSERT — the Player's w / d / W / D lay clips thro
+    919bdebbe -> 1a5631333 406a216ed [same files: 1a5631333 406a216ed]  stria/kernel: STRIAKINSERTALL — the laid line lifted into timeline_cor
+refs/remotes/origin/exec-rmbp-striakcrop 159f4a098 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    7bb0a40f5 -> c1128b7ec [same files: c1128b7ec]  timeline_core/stria: STRIACROPFACE — the crop on the face: crop words 
+    437118612 -> 9673693ec 1cef8628f [different files]  timeline_core/stria: STRIACROPMORE — the crop on the picture: a crop d
+    159f4a098 -> 265b4944b 18dca5dfe [same files: 265b4944b 18dca5dfe]  video/vplay+timeline_core: STRIAKCROP — the kernel Player crops each s
+refs/remotes/origin/exec-rmbp-striakcutjump 919041a91 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    48094233d -> 025def2ef 3617fed09 [same files: 025def2ef 3617fed09]  stria/timeline_core/kernel: STRIAKMARKERJUMP — the Player jumps to the
+    919041a91 -> 87c2eb568 7e93e6e3d [same files: 87c2eb568 7e93e6e3d]  stria/timeline_core/kernel: STRIAKCUTJUMP — the Player jumps to the pr
+refs/remotes/origin/exec-rmbp-striakcutjumpmore 48ec24378 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    48094233d -> 025def2ef 3617fed09 [same files: 025def2ef 3617fed09]  stria/timeline_core/kernel: STRIAKMARKERJUMP — the Player jumps to the
+    919041a91 -> 87c2eb568 7e93e6e3d [same files: 87c2eb568 7e93e6e3d]  stria/timeline_core/kernel: STRIAKCUTJUMP — the Player jumps to the pr
+    48ec24378 -> d94580b39 f7f59edb7 [same files: d94580b39 f7f59edb7]  stria/timeline_core/kernel: STRIAKCUTJUMPMORE — Home / End name one sh
+refs/remotes/origin/exec-rmbp-striakdur a2e272c07 SUBJECT-TWICE
+    331bf04bb -> 331c35245 [same files: 331c35245]  stria: STRIATRANSITIONLENGTH — give a selected transition an exact len
+    e0927d727 -> 0e787fed5 [different files]  stria: STRIATRANSITIONMORE — `dur` reads a timecode count; the `[` / `
+    92945d53c -> 1fa01871b fbc98811a [same files: 1fa01871b fbc98811a]  stria: STRIATRANSITIONNEXT — `dur` takes SS:FF / MM:SS:FF; a length ch
+    442a9c4df -> 6fcbb557b d44d25156 [same files: 6fcbb557b d44d25156]  stria: STRIATRANSITIONKERNEL — the Player's _ / * step the shown clip'
+    a2e272c07 -> a51d06709 d1ac655cf [same files: a51d06709 d1ac655cf]  stria: STRIAKDUR — dur- / dur+ on the host (buttons, _ / *, the note);
+refs/remotes/origin/exec-rmbp-striakfreeze 13241c5d7 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    65d76b59a -> 89cacea56 [same files: 89cacea56]  timeline_core: STRIAFREEZEFRAME — `freeze` holds the playhead's frame 
+    ed93c59bc -> e78a4fc45 [different files]  timeline_core: STRIAFREEZELEN — `freeze <len>` sets the hold's length,
+    a48fd57d9 -> 7fac3e468 [same files: 7fac3e468]  timeline_core: STRIAFREEZEMARKS — freeze-all moves the export marks at
+    a76035778 -> cd0bd3033 2596b995f [same files: cd0bd3033 2596b995f]  timeline_core: STRIAFREEZEMORE — retitle retypes the selected title in
+    13241c5d7 -> 93d869ab3 d80efb203 [same files: 93d869ab3 d80efb203]  kernel/timeline_core: STRIAKFREEZE — the Player plays a video hold (he
+refs/remotes/origin/exec-rmbp-striakgainenv ebc4bd3aa SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+    3fea76241 -> 4e499db25 [same files: 4e499db25]  stria: STRIATRACKGAINKEYS — text keys for the audio words: v / V gain,
+    bb7e92688 -> 320411a3c b328e2611 [same files: 320411a3c b328e2611]  timeline_core: STRIATRACKGAINKEYSNEXT — one track name rule both ways;
+    d2efb5778 -> 5a48d8dae 929d6bab9 [same files: 5a48d8dae 929d6bab9]  timeline_core: STRIATRACKGAINTHREE — track gain words on a named track
+    96e0ef96a -> 2192cb3a4 c8bf341fa [same files: 2192cb3a4 c8bf341fa]  timeline_core: STRIAGAINENVELOPE — per-clip gain keyframes through the
+    a979efbf6 -> 5e0a49e27 bc3eccf93 [same files: 5e0a49e27 bc3eccf93]  timeline_core: STRIAGAINENVDRAG — drag a gain envelope point in tick a
+    ebc4bd3aa -> ccadabbc4 9e7ac791b [same files: ccadabbc4 9e7ac791b]  timeline_core: STRIAKGAINENV — lift the press's ordered begins into Dr
+refs/remotes/origin/exec-rmbp-striakgaps 5ef56f478 SUBJECT-TWICE
+    160cb2ce0 -> 23f86ec3f [same files: 23f86ec3f]  timeline_core/stria: STRIAGAPCLOSE — close every gap on a track and in
+    f53252a34 -> 3de6e9241 [same files: 3de6e9241]  timeline_core/stria: STRIAGAPSBLACK — close-gaps removes a closed gap'
+    6487e1745 -> 375cd849b [same files: 375cd849b]  timeline_core/stria: STRIAGAPSALLTRACKS — close-gaps all closes every 
+    99938f891 -> 686ce2655 c3b57e25f [same files: 686ce2655 c3b57e25f]  timeline_core/stria: STRIAGAPSMORE — close-gaps sync closes only the s
+    5ef56f478 -> 0e07dfed3 a8a28996b [same files: 0e07dfed3 a8a28996b]  kernel/vplay: STRIAKGAPS — the Player's g opens a gap and G closes the
+refs/remotes/origin/exec-rmbp-striakhelp 696068211 SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    f106aae2c -> 728f778cb [same files: 728f778cb]  timeline_core: STRIAINSERTMARKS — insert / overwrite into the in / out
+    aaa6140de -> 12c0cdf24 [same files: 12c0cdf24]  stria: STRIAINSERTMARKSKEYS — w / d / W / D keys for the insert words;
+    9bb4d2211 -> dab383487 7b4fb130e [same files: dab383487 7b4fb130e]  stria: STRIAINSERTMARKSKEYSNEXT — an insert that ripples every track (
+    f99a35edd -> 69d88b827 ee015cf2b [same files: 69d88b827 ee015cf2b]  stria/kernel: STRIAKINSERT — the Player's w / d / W / D lay clips thro
+    919bdebbe -> 1a5631333 406a216ed [same files: 1a5631333 406a216ed]  stria/kernel: STRIAKINSERTALL — the laid line lifted into timeline_cor
+refs/remotes/origin/exec-rmbp-striakinsert f99a35edd SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    f106aae2c -> 728f778cb [same files: 728f778cb]  timeline_core: STRIAINSERTMARKS — insert / overwrite into the in / out
+    aaa6140de -> 12c0cdf24 [same files: 12c0cdf24]  stria: STRIAINSERTMARKSKEYS — w / d / W / D keys for the insert words;
+    9bb4d2211 -> dab383487 7b4fb130e [same files: dab383487 7b4fb130e]  stria: STRIAINSERTMARKSKEYSNEXT — an insert that ripples every track (
+    f99a35edd -> 69d88b827 ee015cf2b [same files: 69d88b827 ee015cf2b]  stria/kernel: STRIAKINSERT — the Player's w / d / W / D lay clips thro
+refs/remotes/origin/exec-rmbp-striakinsertall 919bdebbe SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    f106aae2c -> 728f778cb [same files: 728f778cb]  timeline_core: STRIAINSERTMARKS — insert / overwrite into the in / out
+    aaa6140de -> 12c0cdf24 [same files: 12c0cdf24]  stria: STRIAINSERTMARKSKEYS — w / d / W / D keys for the insert words;
+    9bb4d2211 -> dab383487 7b4fb130e [same files: dab383487 7b4fb130e]  stria: STRIAINSERTMARKSKEYSNEXT — an insert that ripples every track (
+    f99a35edd -> 69d88b827 ee015cf2b [same files: 69d88b827 ee015cf2b]  stria/kernel: STRIAKINSERT — the Player's w / d / W / D lay clips thro
+    919bdebbe -> 1a5631333 406a216ed [same files: 1a5631333 406a216ed]  stria/kernel: STRIAKINSERTALL — the laid line lifted into timeline_cor
+refs/remotes/origin/exec-rmbp-striaklink 4d35be87d SUBJECT-TWICE
+    1a59b8924 -> c887d93ec [same files: c887d93ec]  timeline_core/stria: STRIACLIPLINK — link clips into a group that sele
+    4c8205eb7 -> 176133625 [same files: 176133625]  timeline_core/stria: STRIALINKTRIM — a trim, ripple trim or slip of a 
+    7c583f818 -> 59a3bbae5 [same files: 59a3bbae5]  timeline_core/stria: STRIALINKSLIDE — a slide of a linked clip carries
+    e1165b2b5 -> 7a2e08a0d 1ddfa6c5a [same files: 7a2e08a0d 1ddfa6c5a]  timeline_core/stria: STRIALINKMORE — the alone word keeps the primary 
+    4d35be87d -> 288bcd941 44a164358 [same files: 288bcd941 44a164358]  kernel/vplay: STRIAKLINK — bind the Player's link keys, y link-av and 
+refs/remotes/origin/exec-rmbp-striakmarkerjump 48094233d SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    48094233d -> 025def2ef 3617fed09 [same files: 025def2ef 3617fed09]  stria/timeline_core/kernel: STRIAKMARKERJUMP — the Player jumps to the
+refs/remotes/origin/exec-rmbp-striakmarkers 46a40fb26 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    c20ca31c3 -> e0c55eb79 [same files: e0c55eb79]  stria/timeline_core: STRIAMARKERRENAME — mark <name> on a taken tick r
+    a777439c4 -> 92156d79c 943184c6c [same files: 92156d79c 943184c6c]  stria: STRIAMARKERSMORE — Unmark All button, Alt+m key and the mark:<n
+    46a40fb26 -> 2b150c286 8bd783725 [same files: 2b150c286 8bd783725]  video/vplay: STRIAKMARKERS — the Player's m / M keys drop and remove a
+refs/remotes/origin/exec-rmbp-striakmeter 056800e1b SUBJECT-TWICE
+    f9d9624c4 -> c1569b720 [same files: c1569b720]  stria/nle_face: STRIAMETERSCLIPHOLD — hold the meters' peak 2 s and la
+    f2454da1a -> 8340b9aee [same files: 8340b9aee]  stria/nle_face: STRIAMETERCLIPVERB — a meters-reset word and button cl
+    26e5ef1df -> 89b980a1d [same files: 89b980a1d]  stria/nle_face: STRIAMETERSMORE — the witness carries the held peaks, 
+    f28ae172d -> f02f01850 e0f0905a4 [same files: f02f01850 e0f0905a4]  stria/nle_face: STRIAMETERSNEXT — the meter strip takes each bar's spa
+    056800e1b -> 1a1dc457b 368e9938d [same files: 1a1dc457b 368e9938d]  stria/timeline_core/vplay: STRIAKMETER — the Player's band meters each
+refs/remotes/origin/exec-rmbp-striakmeterreset 7ea91c001 SUBJECT-TWICE
+    f9d9624c4 -> c1569b720 [same files: c1569b720]  stria/nle_face: STRIAMETERSCLIPHOLD — hold the meters' peak 2 s and la
+    f2454da1a -> 8340b9aee [same files: 8340b9aee]  stria/nle_face: STRIAMETERCLIPVERB — a meters-reset word and button cl
+    26e5ef1df -> 89b980a1d [same files: 89b980a1d]  stria/nle_face: STRIAMETERSMORE — the witness carries the held peaks, 
+    f28ae172d -> f02f01850 e0f0905a4 [same files: f02f01850 e0f0905a4]  stria/nle_face: STRIAMETERSNEXT — the meter strip takes each bar's spa
+    056800e1b -> 1a1dc457b 368e9938d [same files: 1a1dc457b 368e9938d]  stria/timeline_core/vplay: STRIAKMETER — the Player's band meters each
+    7ea91c001 -> d0cbb4cd6 b95cfc94c [same files: d0cbb4cd6 b95cfc94c]  stria/timeline_core/vplay: STRIAKMETERRESET — the Player's ! clears th
+refs/remotes/origin/exec-rmbp-striakmultisel e1fa5e1b9 SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    69d340103 -> d05fae9b6 [same files: d05fae9b6]  timeline_core/stria: STRIAMULTISELECT — gain acts on the whole selecti
+    62cc84464 -> ca2063fef 7c12e040f [same files: ca2063fef 7c12e040f]  timeline_core/stria: STRIAMULTISELECTMORE — shift-click toggles a set 
+    e1fa5e1b9 -> c38e65984 55d308ab8 [same files: c38e65984 55d308ab8]  video/vplay: STRIAKMULTISEL — the Player's press reads Shift; its stil
+refs/remotes/origin/exec-rmbp-striakmute ca2deab09 SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+    3fea76241 -> 4e499db25 [same files: 4e499db25]  stria: STRIATRACKGAINKEYS — text keys for the audio words: v / V gain,
+    ca2deab09 -> 29e837713 020de3ef1 [same files: 29e837713 020de3ef1]  stria: STRIAKMUTE — the kernel Player's shown clip is the schedule's w
+refs/remotes/origin/exec-rmbp-striakopacity bc7da1954 SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    bc7da1954 -> 065ff73fc 167da6fea [same files: 065ff73fc 167da6fea]  stria/kernel: STRIAKOPACITY — the Player names an opacity tick on its 
+refs/remotes/origin/exec-rmbp-striakpan 468b32c9c SUBJECT-TWICE
+    e57cac7d2 -> 3ee3ee56f [same files: 3ee3ee56f]  timeline_core/stria: STRIAPAN — per-clip pan through one constant-powe
+    52284045c -> 78ce1987e [same files: 78ce1987e]  timeline_core/stria: STRIAPANFACE — the pan words pan- / pan / pan+ on
+    9ccfe00be -> e9d487335 [same files: e9d487335]  timeline_core/stria: STRIAPANMORE — pan the whole selection set's audi
+    468b32c9c -> 88795566f b8ff0c636 [same files: 88795566f b8ff0c636]  timeline_core/kernel: STRIAKPAN — the Player's sound road applies the 
+refs/remotes/origin/exec-rmbp-striakpanpoint 8b932f8c3 SUBJECT-TWICE
+    e57cac7d2 -> 3ee3ee56f [same files: 3ee3ee56f]  timeline_core/stria: STRIAPAN — per-clip pan through one constant-powe
+    52284045c -> 78ce1987e [same files: 78ce1987e]  timeline_core/stria: STRIAPANFACE — the pan words pan- / pan / pan+ on
+    9ccfe00be -> e9d487335 [same files: e9d487335]  timeline_core/stria: STRIAPANMORE — pan the whole selection set's audi
+    d58d1fef2 -> d8a77ef8e 2700199cb [same files: d8a77ef8e 2700199cb]  timeline_core/stria: STRIAPANNEXT — drag the pan on the tick's strip, 
+    ac7b9c331 -> f9dace921 dbbb41770 [same files: f9dace921 dbbb41770]  timeline_core/stria: STRIAPANAUTOMATION — per-clip pan points over tim
+    b05cb469c -> efaa8dfd6 e94ea7c92 [same files: efaa8dfd6 e94ea7c92]  timeline_core/stria: STRIAPANAUTOWRITE — a keyed clip's pan words, dra
+refs/remotes/origin/exec-rmbp-striakreverse 346c24243 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    f8a9a8e18 -> 50ae4b550 73347a988 [same files: 50ae4b550 73347a988]  timeline_core: STRIACLIPSPEEDMORE — a rated clip edits like a 1x clip:
+    f1803e6c2 -> 03b92d807 9214d9331 [same files: 03b92d807]  timeline_core: STRIASPEEDREVERSE — a clip plays backwards: Clip.revers
+    346c24243 -> ee278ba33 84d29f5a2 [same files: ee278ba33 84d29f5a2]  timeline_core: STRIAKREVERSE — the Player plays a reversed clip: the b
+refs/remotes/origin/exec-rmbp-striakreversewitness 403fcc171 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    f8a9a8e18 -> 50ae4b550 73347a988 [same files: 50ae4b550 73347a988]  timeline_core: STRIACLIPSPEEDMORE — a rated clip edits like a 1x clip:
+    f1803e6c2 -> 03b92d807 9214d9331 [same files: 03b92d807]  timeline_core: STRIASPEEDREVERSE — a clip plays backwards: Clip.revers
+    346c24243 -> ee278ba33 84d29f5a2 [same files: ee278ba33 84d29f5a2]  timeline_core: STRIAKREVERSE — the Player plays a reversed clip: the b
+refs/remotes/origin/exec-rmbp-striakroll a641eb4cc SUBJECT-TWICE
+    461fc2069 -> 41c7452a2 [same files: 41c7452a2]  timeline_core/stria: STRIARIPPLETRIM — a Shift drag on the selected cl
+    0e38334c3 -> d17dae25f [same files: d17dae25f]  timeline_core/stria: STRIAROLLEDIT — a roll edit on one cut (Timeline:
+    59f355cc9 -> 553445642 [same files: 553445642]  stria: STRIAROLLKEYS — ( / ) roll the cut one frame, Ctrl / Cmd + Shif
+    d808bc5e8 -> f8c28f7e0 c9f08298b [same files: f8c28f7e0 c9f08298b]  stria: STRIAROLLMORE — the roll tool (r / roll-tool) turns the trim-ha
+    a641eb4cc -> f49afe4fb 6718b656d [same files: f49afe4fb 6718b656d]  kernel/video: STRIAKROLL — the Player rolls the cut by ( / ) and its t
+refs/remotes/origin/exec-rmbp-striakscrub a5371aed9 SUBJECT-TWICE
+    e6d4cdbe7 -> 1a2859bea [same files: 1a2859bea]  stria: STRIAAUDIOSCRUB — a ruler scrub step plays its frame through th
+    936bf8f5f -> fc78b082e [same files: fc78b082e]  stria: STRIAAUDIOSCRUBMORE — a click sounds its frame, scrub bursts wa
+    52d5bbc3a -> eda94afcf 98b49adb4 [same files: eda94afcf 98b49adb4]  stria: STRIAAUDIOSCRUBNEXT — a scrub step the drain gate refused sound
+    a5371aed9 -> 73a9004a0 e3e7beccb [same files: 73a9004a0 e3e7beccb]  stria: STRIAKSCRUB — the Player's ruler scrub names a per-step seek, o
+refs/remotes/origin/exec-rmbp-striakseq 8163ceb7e SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    4737a00d5 -> 2b64dd1cf [same files: 2b64dd1cf]  stria: STRIAIMPORTIMAGESEQUENCE — open a frame_%04d.png pattern as a v
+    e6021dbde -> 91e9c41d1 [same files: 91e9c41d1]  stria: STRIASEQINFO — a PNG sequence reel reads back: its summary line
+    e3aadd1aa -> 50cc003b7 [same files: 50cc003b7]  stria: STRIASEQREPORT — a PNG sequence reel reports `open=seq` and rea
+    7e03d947a -> e7c19ac0c 0af4bb985 [same files: e7c19ac0c 0af4bb985]  stria: STRIASEQMORE — a sequence reel reads every pixel_core still for
+    92e6464b2 -> 88eead78c a1f9d2c4e [same files: 88eead78c a1f9d2c4e]  stria: STRIASEQTHREE — a sequence reel keeps several frames, re-reads 
+    8163ceb7e -> d4b5b33e8 ee5db66fb [same files: d4b5b33e8 ee5db66fb]  stria: STRIAKSEQ — the kernel Player plays an image-sequence reel from
+refs/remotes/origin/exec-rmbp-striakseqrate 127c61712 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    4737a00d5 -> 2b64dd1cf [same files: 2b64dd1cf]  stria: STRIAIMPORTIMAGESEQUENCE — open a frame_%04d.png pattern as a v
+    e6021dbde -> 91e9c41d1 [same files: 91e9c41d1]  stria: STRIASEQINFO — a PNG sequence reel reads back: its summary line
+    e3aadd1aa -> 50cc003b7 [same files: 50cc003b7]  stria: STRIASEQREPORT — a PNG sequence reel reports `open=seq` and rea
+    7e03d947a -> e7c19ac0c 0af4bb985 [same files: e7c19ac0c 0af4bb985]  stria: STRIASEQMORE — a sequence reel reads every pixel_core still for
+    92e6464b2 -> 88eead78c a1f9d2c4e [same files: 88eead78c a1f9d2c4e]  stria: STRIASEQTHREE — a sequence reel keeps several frames, re-reads 
+    8c1398109 -> 9f7edeb52 dd88cdd21 [same files: 9f7edeb52 dd88cdd21]  stria: STRIASEQRATEEDL — a sequence reel's rate rides the EDL, an anim
+    8163ceb7e -> d4b5b33e8 ee5db66fb [same files: d4b5b33e8 ee5db66fb]  stria: STRIAKSEQ — the kernel Player plays an image-sequence reel from
+    13f6cd190 -> 6e5ca48a6 5e50f28f4 [same files: 6e5ca48a6 5e50f28f4]  stria: STRIAKSEQSOUND — the kernel Player keeps its last decoded seque
+    0e5eeacc3 -> 19b80b37a efbbcaab0 [same files: 19b80b37a efbbcaab0]  stria: STRIASEQFACE — a face word sets a sequence reel's rate, and the
+refs/remotes/origin/exec-rmbp-striakseqsound 13f6cd190 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    4737a00d5 -> 2b64dd1cf [same files: 2b64dd1cf]  stria: STRIAIMPORTIMAGESEQUENCE — open a frame_%04d.png pattern as a v
+    e6021dbde -> 91e9c41d1 [same files: 91e9c41d1]  stria: STRIASEQINFO — a PNG sequence reel reads back: its summary line
+    e3aadd1aa -> 50cc003b7 [same files: 50cc003b7]  stria: STRIASEQREPORT — a PNG sequence reel reports `open=seq` and rea
+    7e03d947a -> e7c19ac0c 0af4bb985 [same files: e7c19ac0c 0af4bb985]  stria: STRIASEQMORE — a sequence reel reads every pixel_core still for
+    92e6464b2 -> 88eead78c a1f9d2c4e [same files: 88eead78c a1f9d2c4e]  stria: STRIASEQTHREE — a sequence reel keeps several frames, re-reads 
+    8163ceb7e -> d4b5b33e8 ee5db66fb [same files: d4b5b33e8 ee5db66fb]  stria: STRIAKSEQ — the kernel Player plays an image-sequence reel from
+    13f6cd190 -> 6e5ca48a6 5e50f28f4 [same files: 6e5ca48a6 5e50f28f4]  stria: STRIAKSEQSOUND — the kernel Player keeps its last decoded seque
+refs/remotes/origin/exec-rmbp-striakshuttle 0b317f2e0 SUBJECT-TWICE
+    735fcc327 -> 3791a2b12 [same files: 3791a2b12]  stria: STRIAJKLTRANSPORT — the forward 2x / 4x J/K/L shuttle is heard 
+    41485d680 -> 0427f7447 [same files: 0427f7447]  stria: STRIAJKLMORE — the 8x and reverse shuttle are heard, and the sh
+    736e9838b -> 1e6c25f11 72a8b7fdc [same files: 1e6c25f11 72a8b7fdc]  stria: STRIAJKLNEXT — the face measures its A/V offset against the dev
+    0b317f2e0 -> 4c401070f b727c9008 [same files: 4c401070f b727c9008]  stria/vplay: STRIAKSHUTTLE — J / K / L on the kernel Player's EDL thro
+refs/remotes/origin/exec-rmbp-striakshuttlehold c93e526e7 SUBJECT-TWICE
+    735fcc327 -> 3791a2b12 [same files: 3791a2b12]  stria: STRIAJKLTRANSPORT — the forward 2x / 4x J/K/L shuttle is heard 
+    41485d680 -> 0427f7447 [same files: 0427f7447]  stria: STRIAJKLMORE — the 8x and reverse shuttle are heard, and the sh
+    736e9838b -> 1e6c25f11 72a8b7fdc [same files: 1e6c25f11 72a8b7fdc]  stria: STRIAJKLNEXT — the face measures its A/V offset against the dev
+    0b317f2e0 -> 4c401070f b727c9008 [same files: 4c401070f b727c9008]  stria/vplay: STRIAKSHUTTLE — J / K / L on the kernel Player's EDL thro
+    c93e526e7 -> 1e437f69e 14676a502 [same files: 1e437f69e 14676a502]  stria/vplay: STRIAKSHUTTLEHOLD — a held J / K / L restarts the Player'
+refs/remotes/origin/exec-rmbp-striakslip 50fe1b0d0 SUBJECT-TWICE
+    f3fca82f5 -> 6d8f98b9d [same files: 6d8f98b9d]  stria: STRIASLIPVIEW — a slip drag previews the clip's new first and l
+    532be8028 -> 78299a14b 3e54181b3 [same files: 78299a14b 3e54181b3]  stria: STRIASLIPVIEWMORE — a slide drag, the word slips and the witnes
+    50fe1b0d0 -> cc74dc3ec 1bd940aa6 [same files: cc74dc3ec 1bd940aa6]  stria: STRIAKSLIP — the Player slips the shown clip by , / . through T
+refs/remotes/origin/exec-rmbp-striaksnap 20a7c7479 SUBJECT-TWICE
+    ab7694d64 -> a45b7c364 [same files: a45b7c364]  timeline_core: STRIASNAPDRAG — tick 0 and the in / out marks become sn
+    487274303 -> 92f47c590 [same files: 92f47c590]  stria: STRIASNAPTOGGLE — a snap word and button flip the drag snap def
+    918852f79 -> b5df1216f [same files: b5df1216f]  stria: STRIASNAPMORE — the `n` key flips the drag snap default; the wi
+    0f403b208 -> 2ef61eb1a 0f62ed9f2 [same files: 2ef61eb1a 0f62ed9f2]  stria: STRIASNAPNEXT — the snap line moves off last_error into a face 
+    20a7c7479 -> f7d466f8a 6ec814c41 [same files: f7d466f8a 6ec814c41]  stria: STRIAKSNAP — the kernel Player's press reads Option against its
+refs/remotes/origin/exec-rmbp-striaksnapshow eb5c84121 SUBJECT-TWICE
+    ab7694d64 -> a45b7c364 [same files: a45b7c364]  timeline_core: STRIASNAPDRAG — tick 0 and the in / out marks become sn
+    487274303 -> 92f47c590 [same files: 92f47c590]  stria: STRIASNAPTOGGLE — a snap word and button flip the drag snap def
+    918852f79 -> b5df1216f [same files: b5df1216f]  stria: STRIASNAPMORE — the `n` key flips the drag snap default; the wi
+    0f403b208 -> 2ef61eb1a 0f62ed9f2 [same files: 2ef61eb1a 0f62ed9f2]  stria: STRIASNAPNEXT — the snap line moves off last_error into a face 
+    20a7c7479 -> f7d466f8a 6ec814c41 [same files: f7d466f8a 6ec814c41]  stria: STRIAKSNAP — the kernel Player's press reads Option against its
+    eb5c84121 -> dfe74b988 026db0346 [same files: dfe74b988 026db0346]  stria: STRIAKSNAPSHOW — a snap-off badge on the ruler, one timeline_co
+refs/remotes/origin/exec-rmbp-striakspeed be1a50d3c SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    f8a9a8e18 -> 50ae4b550 73347a988 [same files: 50ae4b550 73347a988]  timeline_core: STRIACLIPSPEEDMORE — a rated clip edits like a 1x clip:
+    be1a50d3c -> 366fa084e 92b9ccc11 [same files: 366fa084e 92b9ccc11]  video/vplay: STRIAKSPEED — the kernel Player plays a rated clip: the p
+refs/remotes/origin/exec-rmbp-striakstereowave add83813b SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+    acf4526b3 -> 74fa3dac6 7faa87d51 [same files: 74fa3dac6 7faa87d51]  stria: STRIAWAVEFORMSTEREO — a stereo clip paints L over R in half the
+    add83813b -> d9717f047 52d7569cb [same files: d9717f047 52d7569cb]  timeline_core: STRIAKSTEREOWAVE — a finished peak table's held size (v
+refs/remotes/origin/exec-rmbp-striaktc 72c90fe64 SUBJECT-TWICE
+    db30b0342 -> 78e58580e [same files: 78e58580e]  stria: STRIATIMECODEDISPLAY — a playhead readout on the message row's 
+    873ffd8ad -> ca5edeb9e [same files: ca5edeb9e]  stria: STRIATCSET — `tc <unit>` sets the playhead readout directly; `t
+    c6fc374e7 -> fba793f99 4150df7d5 [same files: fba793f99 4150df7d5]  stria: STRIATCMORE — the playhead readout reads the time base; an NTSC
+    72c90fe64 -> 0d3a0d222 979c3ec95 [same files: 0d3a0d222 979c3ec95]  stria: STRIAKTC — the kernel Player's view band shows the playhead tim
+refs/remotes/origin/exec-rmbp-striakthumbs f496fee4e SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    f496fee4e -> 20865cce2 5a2a4f1e5 [same files: 20865cce2 5a2a4f1e5]  timeline_core/stria/kernel: STRIAKTHUMBS — the Player's track view sho
+refs/remotes/origin/exec-rmbp-striaktitle f1deee690 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    c20ca31c3 -> e0c55eb79 [same files: e0c55eb79]  stria/timeline_core: STRIAMARKERRENAME — mark <name> on a taken tick r
+    a777439c4 -> 92156d79c 943184c6c [same files: 92156d79c 943184c6c]  stria: STRIAMARKERSMORE — Unmark All button, Alt+m key and the mark:<n
+    f1deee690 -> 99cdee4e3 789464355 [same files: 99cdee4e3 789464355]  stria/kernel: STRIAKTITLE — the kernel Player draws a title clip as a 
+refs/remotes/origin/exec-rmbp-striaktitlestyle 416d61448 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    c20ca31c3 -> e0c55eb79 [same files: e0c55eb79]  stria/timeline_core: STRIAMARKERRENAME — mark <name> on a taken tick r
+    a777439c4 -> 92156d79c 943184c6c [same files: 92156d79c 943184c6c]  stria: STRIAMARKERSMORE — Unmark All button, Alt+m key and the mark:<n
+    f1deee690 -> 99cdee4e3 789464355 [same files: 99cdee4e3 789464355]  stria/kernel: STRIAKTITLE — the kernel Player draws a title clip as a 
+    416d61448 -> 972b4db57 035537466 [same files: 972b4db57]  stria/kernel: STRIAKTITLESTYLE — the Player's title card reads size, a
+refs/remotes/origin/exec-rmbp-striaktrackadd 3dd9b5c88 SUBJECT-TWICE
+    665e1bf34 -> 3c149706a [same files: 3c149706a]  timeline_core/stria: STRIATRACKADDREMOVE — add and remove tracks from 
+    d03eb5733 -> f90f4150a f065b009c [same files: f90f4150a f065b009c]  timeline_core/stria: STRIATRACKSMORE — undo / redo of a track add or r
+    3dd9b5c88 -> 26287f627 0020da250 [same files: 26287f627 0020da250]  kernel/vplay+timeline_core: STRIAKTRACKADD — the Player adds / removes
+refs/remotes/origin/exec-rmbp-striaktrackgain 9505dd3fb SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+    3fea76241 -> 4e499db25 [same files: 4e499db25]  stria: STRIATRACKGAINKEYS — text keys for the audio words: v / V gain,
+    9505dd3fb -> 0086da286 5379a1fe4 [same files: 0086da286 5379a1fe4]  vplay: STRIAKTRACKGAIN — the Player's gain keys v / V / : / " on the t
+refs/remotes/origin/exec-rmbp-striakundohist e31adb10b SUBJECT-TWICE
+    7faf56be8 -> c1028c542 [same files: c1028c542]  stria/timeline_core: STRIAUNDOHISTORY — name every undo entry by its w
+    16d4188de -> c7358eca1 [same files: c7358eca1]  stria/timeline_core: STRIAUNDOHISTORYDRAG — a drag's undo step named b
+    9affeaff1 -> e8ccbf43b [same files: e8ccbf43b]  stria: STRIAUNDOJUMP — undo <n> / redo <n> name their landing; h keys 
+    8faa44ab2 -> 99270fc03 a94d16ee5 [same files: 99270fc03 a94d16ee5]  stria: STRIAUNDOMORE — pick an undo step on the history line by pointe
+    e31adb10b -> 654ce48e2 3436e0969 [same files: 654ce48e2 3436e0969]  stria: STRIAKUNDOHIST — the Player's history line on its wire and its 
+refs/remotes/origin/exec-rmbp-striakwaveform b301fcda5 SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+    f496fee4e -> 20865cce2 5a2a4f1e5 [same files: 20865cce2 5a2a4f1e5]  timeline_core/stria/kernel: STRIAKTHUMBS — the Player's track view sho
+    b301fcda5 -> 9c0c365e6 cfc31534c [same files: 9c0c365e6 cfc31534c]  timeline_core/stria/kernel: STRIAKWAVEFORM — the Player's track view p
+refs/remotes/origin/exec-rmbp-striakwavepartial 671b34131 SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+    f496fee4e -> 20865cce2 5a2a4f1e5 [same files: 20865cce2 5a2a4f1e5]  timeline_core/stria/kernel: STRIAKTHUMBS — the Player's track view sho
+    b301fcda5 -> 9c0c365e6 cfc31534c [same files: 9c0c365e6 cfc31534c]  timeline_core/stria/kernel: STRIAKWAVEFORM — the Player's track view p
+    671b34131 -> fbd2df5b8 9ba6b605e [same files: fbd2df5b8 9ba6b605e]  timeline_core/kernel: STRIAKWAVEPARTIAL — the Player's waveform grows 
+refs/remotes/origin/exec-rmbp-striakxform da5799c42 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    ad609f1cf -> 367ea59ca [same files: 367ea59ca]  timeline_core/stria: STRIAPOSITIONSCALE — per-clip position / scale (p
+    2eb9fb52b -> 340f49037 [same files: 340f49037]  timeline_core/stria: STRIAXFORMPRESETS — corner presets and centre-kep
+    da5799c42 -> 149b6eaa9 32f630b86 [same files: 149b6eaa9 32f630b86]  timeline_core/kernel: STRIAKXFORM — the Player places a placed clip th
+refs/remotes/origin/exec-rmbp-striakxformkeys ffdcc01f6 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    ad609f1cf -> 367ea59ca [same files: 367ea59ca]  timeline_core/stria: STRIAPOSITIONSCALE — per-clip position / scale (p
+    2eb9fb52b -> 340f49037 [same files: 340f49037]  timeline_core/stria: STRIAXFORMPRESETS — corner presets and centre-kep
+    cefef10e9 -> b62aaddf3 e3b6096c3 [same files: b62aaddf3 e3b6096c3]  timeline_core/stria: STRIAXFORMMORE — a placement step at an edge clam
+    da5799c42 -> 149b6eaa9 32f630b86 [same files: 149b6eaa9 32f630b86]  timeline_core/kernel: STRIAKXFORM — the Player places a placed clip th
+    48c64b2b9 -> 5185de3db 18df53e57 [different files]  timeline_core/stria: STRIAXFORMKEYS — animated placement: per-clip key
+    ffdcc01f6 -> 13ecd7bb5 8d7a084bb [same files: 13ecd7bb5 8d7a084bb]  timeline_core/kernel/stria: STRIAKXFORMKEYS — the Player plays a keyed
+refs/remotes/origin/exec-rmbp-strialinkautomore 1848ad164 SUBJECT-TWICE
+    1a59b8924 -> c887d93ec [same files: c887d93ec]  timeline_core/stria: STRIACLIPLINK — link clips into a group that sele
+    cd5b2e85c -> 30bfc7749 [same files: 30bfc7749]  timeline_core/stria: STRIALINKAUTO — link an opened media file's V1 / 
+    fee497895 -> 3f948bd1c [same files: 3f948bd1c]  timeline_core/stria: STRIALINKAUTOFUZZ — pair auto-link's rounding twi
+    1848ad164 -> d5ad625ae bb15ef63b [same files: d5ad625ae bb15ef63b]  timeline_core: STRIALINKAUTOMORE — auto-link's near pass also needs sr
+refs/remotes/origin/exec-rmbp-strialinkautothree 0bd835cf5 SUBJECT-TWICE
+    1a59b8924 -> c887d93ec [same files: c887d93ec]  timeline_core/stria: STRIACLIPLINK — link clips into a group that sele
+    cd5b2e85c -> 30bfc7749 [same files: 30bfc7749]  timeline_core/stria: STRIALINKAUTO — link an opened media file's V1 / 
+    fee497895 -> 3f948bd1c [same files: 3f948bd1c]  timeline_core/stria: STRIALINKAUTOFUZZ — pair auto-link's rounding twi
+    1848ad164 -> d5ad625ae bb15ef63b [same files: d5ad625ae bb15ef63b]  timeline_core: STRIALINKAUTOMORE — auto-link's near pass also needs sr
+    0bd835cf5 -> 121eec9c8 c930dd794 [same files: 121eec9c8 c930dd794]  stria: STRIALINKAUTOTHREE — bind the four link words to host keys
+refs/remotes/origin/exec-rmbp-strialinkmore e1165b2b5 SUBJECT-TWICE
+    1a59b8924 -> c887d93ec [same files: c887d93ec]  timeline_core/stria: STRIACLIPLINK — link clips into a group that sele
+    4c8205eb7 -> 176133625 [same files: 176133625]  timeline_core/stria: STRIALINKTRIM — a trim, ripple trim or slip of a 
+    7c583f818 -> 59a3bbae5 [same files: 59a3bbae5]  timeline_core/stria: STRIALINKSLIDE — a slide of a linked clip carries
+    e1165b2b5 -> 7a2e08a0d 1ddfa6c5a [same files: 7a2e08a0d 1ddfa6c5a]  timeline_core/stria: STRIALINKMORE — the alone word keeps the primary 
+refs/remotes/origin/exec-rmbp-strialoudnessnext 56d8abe6e SUBJECT-TWICE
+    0ef37d5b3 -> 56d04a271 [same files: 56d04a271]  stria: STRIALOUDNESSREADOUT — the export range's BS.1770 integrated lo
+    b4d436d82 -> cfef2d2a9 [same files: cfef2d2a9]  docs: STRIALOUDNESSREADOUT — the SR866 ledger row and the NLE-LOUDNESS
+    59b13ce4f -> ff2af476f [same files: ff2af476f]  stria: STRIALOUDNESSCANCEL — Esc or a second loudness word cancels the
+    10aded14c -> 4e00b6900 [same files: 4e00b6900]  stria: STRIALOUDNESSMORE — the loudness measure decodes no video; its 
+    56d8abe6e -> 4ce01d6dd 2f7869d92 [same files: 4ce01d6dd 2f7869d92]  stria: STRIALOUDNESSNEXT — a measure under a gap video track reads its
+refs/remotes/origin/exec-rmbp-striamarkerchapters 79a2a900d SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    79a2a900d -> d403ef327 e8058126d [same files: d403ef327 e8058126d]  stria/timeline_core: STRIAMARKERCHAPTERS — an export writes its range'
+refs/remotes/origin/exec-rmbp-striamarkerjumpkeysnext fe8e7a55e SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+refs/remotes/origin/exec-rmbp-striamarkerranges 715548d05 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    60d742020 -> c2c6361c0 [same files: c2c6361c0]  stria/timeline_core: STRIAMARKERJUMP — marker- / marker+ / cut- / cut+
+    0d6b14c72 -> c0b0b3e62 [same files: c0b0b3e62]  stria: STRIAMARKERJUMPKEYS — Up / Down and ; / ' jump the playhead; th
+    fe8e7a55e -> 862e0395e 0042c8a03 [same files: 862e0395e 0042c8a03]  stria/timeline_core: STRIAMARKERJUMPKEYSNEXT — a marker gains a colour
+    715548d05 -> 8e25794c0 1c92a69e7 [same files: 8e25794c0 1c92a69e7]  stria/timeline_core: STRIAMARKERRANGES — a range end is a marker jump 
+refs/remotes/origin/exec-rmbp-striamarkersmore a777439c4 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    fa61c7d70 -> c51215ce3 [same files: c51215ce3]  stria/timeline_core: STRIAMARKERS — named markers on the ruler, in the
+    c20ca31c3 -> e0c55eb79 [same files: e0c55eb79]  stria/timeline_core: STRIAMARKERRENAME — mark <name> on a taken tick r
+    a777439c4 -> 92156d79c 943184c6c [same files: 92156d79c 943184c6c]  stria: STRIAMARKERSMORE — Unmark All button, Alt+m key and the mark:<n
+refs/remotes/origin/exec-rmbp-striametersnext f28ae172d SUBJECT-TWICE
+    f9d9624c4 -> c1569b720 [same files: c1569b720]  stria/nle_face: STRIAMETERSCLIPHOLD — hold the meters' peak 2 s and la
+    f2454da1a -> 8340b9aee [same files: 8340b9aee]  stria/nle_face: STRIAMETERCLIPVERB — a meters-reset word and button cl
+    26e5ef1df -> 89b980a1d [same files: 89b980a1d]  stria/nle_face: STRIAMETERSMORE — the witness carries the held peaks, 
+    f28ae172d -> f02f01850 e0f0905a4 [same files: f02f01850 e0f0905a4]  stria/nle_face: STRIAMETERSNEXT — the meter strip takes each bar's spa
+refs/remotes/origin/exec-rmbp-striamultiselect 69d340103 DIFF-FILES
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    69d340103 -> d05fae9b6 [same files: d05fae9b6]  timeline_core/stria: STRIAMULTISELECT — gain acts on the whole selecti
+refs/remotes/origin/exec-rmbp-striamultiselectmore 61042c0ba SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    69d340103 -> d05fae9b6 [same files: d05fae9b6]  timeline_core/stria: STRIAMULTISELECT — gain acts on the whole selecti
+    62cc84464 -> ca2063fef 7c12e040f [same files: ca2063fef 7c12e040f]  timeline_core/stria: STRIAMULTISELECTMORE — shift-click toggles a set 
+refs/remotes/origin/exec-rmbp-striamultiselectnext 307da7fae SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    69d340103 -> d05fae9b6 [same files: d05fae9b6]  timeline_core/stria: STRIAMULTISELECT — gain acts on the whole selecti
+    62cc84464 -> ca2063fef 7c12e040f [same files: ca2063fef 7c12e040f]  timeline_core/stria: STRIAMULTISELECTMORE — shift-click toggles a set 
+    307da7fae -> 29e73b0c7 b4015f36b [same files: 29e73b0c7 b4015f36b]  timeline_core/stria: STRIAMULTISELECTNEXT — a set's transitioned cuts 
+refs/remotes/origin/exec-rmbp-strianormalize a144b0cd5 DIFF-FILES
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    cbbdc17bc -> 42302b98e [same files: 42302b98e]  stria: STRIANORMALIZE — normalize [<dBFS>] sets the selected audio cli
+refs/remotes/origin/exec-rmbp-strianormalizelufs af9ce6f8a SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    0ef37d5b3 -> 56d04a271 [same files: 56d04a271]  stria: STRIALOUDNESSREADOUT — the export range's BS.1770 integrated lo
+    b4d436d82 -> cfef2d2a9 [same files: cfef2d2a9]  docs: STRIALOUDNESSREADOUT — the SR866 ledger row and the NLE-LOUDNESS
+    59b13ce4f -> ff2af476f [same files: ff2af476f]  stria: STRIALOUDNESSCANCEL — Esc or a second loudness word cancels the
+    cbbdc17bc -> 42302b98e [same files: 42302b98e]  stria: STRIANORMALIZE — normalize [<dBFS>] sets the selected audio cli
+    10aded14c -> 4e00b6900 [same files: 4e00b6900]  stria: STRIALOUDNESSMORE — the loudness measure decodes no video; its 
+    56e90fa92 -> 2ed791711 9b1cf7cd8 [same files: 2ed791711 9b1cf7cd8]  stria: STRIANORMALIZEMORE — normalize [<dBFS>] tp sets the clip's gain
+    56d8abe6e -> 4ce01d6dd 2f7869d92 [same files: 4ce01d6dd 2f7869d92]  stria: STRIALOUDNESSNEXT — a measure under a gap video track reads its
+    ea9323e26 -> 8a7a2d672 423f93c0b [same files: 8a7a2d672 423f93c0b]  stria: STRIANORMALIZETHREE — normalize measures the peak at the rate t
+    af9ce6f8a -> eb3b7aa6e 5d5d31f0b [same files: eb3b7aa6e 5d5d31f0b]  stria: STRIANORMALIZELUFS — normalize lufs [<LUFS>] sets the selected 
+refs/remotes/origin/exec-rmbp-strianormalizelufsmore 57de71c2f SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    0ef37d5b3 -> 56d04a271 [same files: 56d04a271]  stria: STRIALOUDNESSREADOUT — the export range's BS.1770 integrated lo
+    b4d436d82 -> cfef2d2a9 [same files: cfef2d2a9]  docs: STRIALOUDNESSREADOUT — the SR866 ledger row and the NLE-LOUDNESS
+    59b13ce4f -> ff2af476f [same files: ff2af476f]  stria: STRIALOUDNESSCANCEL — Esc or a second loudness word cancels the
+    cbbdc17bc -> 42302b98e [same files: 42302b98e]  stria: STRIANORMALIZE — normalize [<dBFS>] sets the selected audio cli
+    10aded14c -> 4e00b6900 [same files: 4e00b6900]  stria: STRIALOUDNESSMORE — the loudness measure decodes no video; its 
+    56e90fa92 -> 2ed791711 9b1cf7cd8 [same files: 2ed791711 9b1cf7cd8]  stria: STRIANORMALIZEMORE — normalize [<dBFS>] tp sets the clip's gain
+    56d8abe6e -> 4ce01d6dd 2f7869d92 [same files: 4ce01d6dd 2f7869d92]  stria: STRIALOUDNESSNEXT — a measure under a gap video track reads its
+    ea9323e26 -> 8a7a2d672 423f93c0b [same files: 8a7a2d672 423f93c0b]  stria: STRIANORMALIZETHREE — normalize measures the peak at the rate t
+    af9ce6f8a -> eb3b7aa6e 5d5d31f0b [same files: eb3b7aa6e 5d5d31f0b]  stria: STRIANORMALIZELUFS — normalize lufs [<LUFS>] sets the selected 
+    57de71c2f -> dc1b6fb06 7ed35792d [same files: dc1b6fb06 7ed35792d]  stria: STRIANORMALIZELUFSMORE — Esc cancels the clip measure with its 
+refs/remotes/origin/exec-rmbp-strianormalizemore 56e90fa92 SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    cbbdc17bc -> 42302b98e [same files: 42302b98e]  stria: STRIANORMALIZE — normalize [<dBFS>] sets the selected audio cli
+    56e90fa92 -> 2ed791711 9b1cf7cd8 [same files: 2ed791711 9b1cf7cd8]  stria: STRIANORMALIZEMORE — normalize [<dBFS>] tp sets the clip's gain
+refs/remotes/origin/exec-rmbp-strianormalizepeakcancel a6be2782d SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    0ef37d5b3 -> 56d04a271 [same files: 56d04a271]  stria: STRIALOUDNESSREADOUT — the export range's BS.1770 integrated lo
+    b4d436d82 -> cfef2d2a9 [same files: cfef2d2a9]  docs: STRIALOUDNESSREADOUT — the SR866 ledger row and the NLE-LOUDNESS
+    59b13ce4f -> ff2af476f [same files: ff2af476f]  stria: STRIALOUDNESSCANCEL — Esc or a second loudness word cancels the
+    cbbdc17bc -> 42302b98e [same files: 42302b98e]  stria: STRIANORMALIZE — normalize [<dBFS>] sets the selected audio cli
+    10aded14c -> 4e00b6900 [same files: 4e00b6900]  stria: STRIALOUDNESSMORE — the loudness measure decodes no video; its 
+    56e90fa92 -> 2ed791711 9b1cf7cd8 [same files: 2ed791711 9b1cf7cd8]  stria: STRIANORMALIZEMORE — normalize [<dBFS>] tp sets the clip's gain
+    56d8abe6e -> 4ce01d6dd 2f7869d92 [same files: 4ce01d6dd 2f7869d92]  stria: STRIALOUDNESSNEXT — a measure under a gap video track reads its
+    ea9323e26 -> 8a7a2d672 423f93c0b [same files: 8a7a2d672 423f93c0b]  stria: STRIANORMALIZETHREE — normalize measures the peak at the rate t
+    af9ce6f8a -> eb3b7aa6e 5d5d31f0b [same files: eb3b7aa6e 5d5d31f0b]  stria: STRIANORMALIZELUFS — normalize lufs [<LUFS>] sets the selected 
+    57de71c2f -> dc1b6fb06 7ed35792d [same files: dc1b6fb06 7ed35792d]  stria: STRIANORMALIZELUFSMORE — Esc cancels the clip measure with its 
+refs/remotes/origin/exec-rmbp-strianormalizethree ea9323e26 SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    cbbdc17bc -> 42302b98e [same files: 42302b98e]  stria: STRIANORMALIZE — normalize [<dBFS>] sets the selected audio cli
+    56e90fa92 -> 2ed791711 9b1cf7cd8 [same files: 2ed791711 9b1cf7cd8]  stria: STRIANORMALIZEMORE — normalize [<dBFS>] tp sets the clip's gain
+    ea9323e26 -> 8a7a2d672 423f93c0b [same files: 8a7a2d672 423f93c0b]  stria: STRIANORMALIZETHREE — normalize measures the peak at the rate t
+refs/remotes/origin/exec-rmbp-strianudgenext a5d4d0eba SUBJECT-TWICE
+    24fc5f370 -> a77fee7ad [same files: a77fee7ad]  stria/timeline_core: STRIANUDGE — Shift+Left / Shift+Right nudge the s
+    4c4455070 -> 39c1ff572 [same files: 39c1ff572]  stria/timeline_core: STRIANUDGEMORE — stria-view --do takes the nudge 
+    a5d4d0eba -> f33fd4348 47b811265 [same files: f33fd4348 47b811265]  video/vplay: STRIANUDGENEXT — the kernel Player's `(` / `)` nudge the 
+refs/remotes/origin/exec-rmbp-striaopacitydragpt 4f22c9294 SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    2636e9357 -> 11a3c606a 596b82dc4 [same files: 11a3c606a 596b82dc4]  stria/timeline_core: STRIAOPACITYNEXT — the lower run hands back after
+    e05a73e46 -> dcde34dff c72e82f67 [same files: dcde34dff c72e82f67]  stria/timeline_core: STRIAOPACITYKEYS — animated opacity: per-clip opa
+    8a3ba4a4b -> 019e4e6bc d17b71d38 [same files: 019e4e6bc d17b71d38]  stria/timeline_core: STRIAOPACITYKEYSFACE — opacity points on the face
+refs/remotes/origin/exec-rmbp-striaopacitykeys e05a73e46 SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    2636e9357 -> 11a3c606a 596b82dc4 [same files: 11a3c606a 596b82dc4]  stria/timeline_core: STRIAOPACITYNEXT — the lower run hands back after
+    e05a73e46 -> dcde34dff c72e82f67 [same files: dcde34dff c72e82f67]  stria/timeline_core: STRIAOPACITYKEYS — animated opacity: per-clip opa
+refs/remotes/origin/exec-rmbp-striaopacitykeysface 8a3ba4a4b SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    2636e9357 -> 11a3c606a 596b82dc4 [same files: 11a3c606a 596b82dc4]  stria/timeline_core: STRIAOPACITYNEXT — the lower run hands back after
+    e05a73e46 -> dcde34dff c72e82f67 [same files: dcde34dff c72e82f67]  stria/timeline_core: STRIAOPACITYKEYS — animated opacity: per-clip opa
+    8a3ba4a4b -> 019e4e6bc d17b71d38 [same files: 019e4e6bc d17b71d38]  stria/timeline_core: STRIAOPACITYKEYSFACE — opacity points on the face
+refs/remotes/origin/exec-rmbp-striaopacitynext 2636e9357 SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    2636e9357 -> 11a3c606a 596b82dc4 [same files: 11a3c606a 596b82dc4]  stria/timeline_core: STRIAOPACITYNEXT — the lower run hands back after
+refs/remotes/origin/exec-rmbp-striaopacityrun 773de69af SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    2636e9357 -> 11a3c606a 596b82dc4 [same files: 11a3c606a 596b82dc4]  stria/timeline_core: STRIAOPACITYNEXT — the lower run hands back after
+    e05a73e46 -> dcde34dff c72e82f67 [same files: dcde34dff c72e82f67]  stria/timeline_core: STRIAOPACITYKEYS — animated opacity: per-clip opa
+    8a3ba4a4b -> 019e4e6bc d17b71d38 [same files: 019e4e6bc d17b71d38]  stria/timeline_core: STRIAOPACITYKEYSFACE — opacity points on the face
+refs/remotes/origin/exec-rmbp-striapacetail 91164ce9c SUBJECT-TWICE
+    735fcc327 -> 3791a2b12 [same files: 3791a2b12]  stria: STRIAJKLTRANSPORT — the forward 2x / 4x J/K/L shuttle is heard 
+    41485d680 -> 0427f7447 [same files: 0427f7447]  stria: STRIAJKLMORE — the 8x and reverse shuttle are heard, and the sh
+    736e9838b -> 1e6c25f11 72a8b7fdc [same files: 1e6c25f11 72a8b7fdc]  stria: STRIAJKLNEXT — the face measures its A/V offset against the dev
+    14b512bd3 -> ab2bec4f7 ff26b39fa [same files: ab2bec4f7 ff26b39fa]  stria: STRIAPLAYSYNCPACE — the played still is shown when the one Audi
+    91164ce9c -> 0a1a9a20b 07a501441 [same files: 0a1a9a20b 07a501441]  stria: STRIAPACETAIL — the paced queue drains at the timeline's end, c
+refs/remotes/origin/exec-rmbp-striapanautomation ac7b9c331 SUBJECT-TWICE
+    e57cac7d2 -> 3ee3ee56f [same files: 3ee3ee56f]  timeline_core/stria: STRIAPAN — per-clip pan through one constant-powe
+    52284045c -> 78ce1987e [same files: 78ce1987e]  timeline_core/stria: STRIAPANFACE — the pan words pan- / pan / pan+ on
+    9ccfe00be -> e9d487335 [same files: e9d487335]  timeline_core/stria: STRIAPANMORE — pan the whole selection set's audi
+    d58d1fef2 -> d8a77ef8e 2700199cb [same files: d8a77ef8e 2700199cb]  timeline_core/stria: STRIAPANNEXT — drag the pan on the tick's strip, 
+    ac7b9c331 -> f9dace921 dbbb41770 [same files: f9dace921 dbbb41770]  timeline_core/stria: STRIAPANAUTOMATION — per-clip pan points over tim
+refs/remotes/origin/exec-rmbp-striapanautowrite b05cb469c SUBJECT-TWICE
+    e57cac7d2 -> 3ee3ee56f [same files: 3ee3ee56f]  timeline_core/stria: STRIAPAN — per-clip pan through one constant-powe
+    52284045c -> 78ce1987e [same files: 78ce1987e]  timeline_core/stria: STRIAPANFACE — the pan words pan- / pan / pan+ on
+    9ccfe00be -> e9d487335 [same files: e9d487335]  timeline_core/stria: STRIAPANMORE — pan the whole selection set's audi
+    d58d1fef2 -> d8a77ef8e 2700199cb [same files: d8a77ef8e 2700199cb]  timeline_core/stria: STRIAPANNEXT — drag the pan on the tick's strip, 
+    ac7b9c331 -> f9dace921 dbbb41770 [same files: f9dace921 dbbb41770]  timeline_core/stria: STRIAPANAUTOMATION — per-clip pan points over tim
+    b05cb469c -> efaa8dfd6 e94ea7c92 [same files: efaa8dfd6 e94ea7c92]  timeline_core/stria: STRIAPANAUTOWRITE — a keyed clip's pan words, dra
+refs/remotes/origin/exec-rmbp-striapandragpt d4ebf400b SUBJECT-TWICE
+    e57cac7d2 -> 3ee3ee56f [same files: 3ee3ee56f]  timeline_core/stria: STRIAPAN — per-clip pan through one constant-powe
+    52284045c -> 78ce1987e [same files: 78ce1987e]  timeline_core/stria: STRIAPANFACE — the pan words pan- / pan / pan+ on
+    9ccfe00be -> e9d487335 [same files: e9d487335]  timeline_core/stria: STRIAPANMORE — pan the whole selection set's audi
+    d58d1fef2 -> d8a77ef8e 2700199cb [same files: d8a77ef8e 2700199cb]  timeline_core/stria: STRIAPANNEXT — drag the pan on the tick's strip, 
+    ac7b9c331 -> f9dace921 dbbb41770 [same files: f9dace921 dbbb41770]  timeline_core/stria: STRIAPANAUTOMATION — per-clip pan points over tim
+    b05cb469c -> efaa8dfd6 e94ea7c92 [same files: efaa8dfd6 e94ea7c92]  timeline_core/stria: STRIAPANAUTOWRITE — a keyed clip's pan words, dra
+    d4ebf400b -> b2440581d ba83ef411 [same files: b2440581d ba83ef411]  timeline_core/stria: STRIAPANDRAGPT — drag a pan point in tick and pan
+refs/remotes/origin/exec-rmbp-striapannext d58d1fef2 SUBJECT-TWICE
+    e57cac7d2 -> 3ee3ee56f [same files: 3ee3ee56f]  timeline_core/stria: STRIAPAN — per-clip pan through one constant-powe
+    52284045c -> 78ce1987e [same files: 78ce1987e]  timeline_core/stria: STRIAPANFACE — the pan words pan- / pan / pan+ on
+    9ccfe00be -> e9d487335 [same files: e9d487335]  timeline_core/stria: STRIAPANMORE — pan the whole selection set's audi
+    d58d1fef2 -> d8a77ef8e 2700199cb [same files: d8a77ef8e 2700199cb]  timeline_core/stria: STRIAPANNEXT — drag the pan on the tick's strip, 
+refs/remotes/origin/exec-rmbp-striapanseekpt dc97aae81 SUBJECT-TWICE
+    e57cac7d2 -> 3ee3ee56f [same files: 3ee3ee56f]  timeline_core/stria: STRIAPAN — per-clip pan through one constant-powe
+    52284045c -> 78ce1987e [same files: 78ce1987e]  timeline_core/stria: STRIAPANFACE — the pan words pan- / pan / pan+ on
+    9ccfe00be -> e9d487335 [same files: e9d487335]  timeline_core/stria: STRIAPANMORE — pan the whole selection set's audi
+    d58d1fef2 -> d8a77ef8e 2700199cb [same files: d8a77ef8e 2700199cb]  timeline_core/stria: STRIAPANNEXT — drag the pan on the tick's strip, 
+    ac7b9c331 -> f9dace921 dbbb41770 [same files: f9dace921 dbbb41770]  timeline_core/stria: STRIAPANAUTOMATION — per-clip pan points over tim
+    b05cb469c -> efaa8dfd6 e94ea7c92 [same files: efaa8dfd6 e94ea7c92]  timeline_core/stria: STRIAPANAUTOWRITE — a keyed clip's pan words, dra
+refs/remotes/origin/exec-rmbp-striaperfmore 5135bf41c SUBJECT-TWICE
+    7338eda43 -> 0138e6996 [same files: 0138e6996]  stria-view: STRIAPERFPAINTBUDGET — a per-repaint paint_ms on the witne
+    c6f949265 -> 382e57c31 [same files: 382e57c31]  stria: STRIAPERFPREVIEWCACHE — the face keeps the preview still by key
+    9990f2d95 -> 02a0d6186 [same files: 02a0d6186]  stria: STRIAPERFLABELSHAPE — the face shapes each label text once and 
+    5135bf41c -> c3dc1ad02 ea2913677 [same files: c3dc1ad02 ea2913677]  stria: STRIAPERFMORE — the preview key compares the video projection a
+refs/remotes/origin/exec-rmbp-striaperfthree 518623347 SUBJECT-TWICE
+    7338eda43 -> 0138e6996 [same files: 0138e6996]  stria-view: STRIAPERFPAINTBUDGET — a per-repaint paint_ms on the witne
+    c6f949265 -> 382e57c31 [same files: 382e57c31]  stria: STRIAPERFPREVIEWCACHE — the face keeps the preview still by key
+    9990f2d95 -> 02a0d6186 [same files: 02a0d6186]  stria: STRIAPERFLABELSHAPE — the face shapes each label text once and 
+    5135bf41c -> c3dc1ad02 ea2913677 [same files: c3dc1ad02 ea2913677]  stria: STRIAPERFMORE — the preview key compares the video projection a
+    518623347 -> 1fb31d26b 4a8d2f9ad [same files: 1fb31d26b 4a8d2f9ad]  stria: STRIAPERFTHREE — the face keeps the painted preview band by sti
+refs/remotes/origin/exec-rmbp-striaplaysyncpace 14b512bd3 SUBJECT-TWICE
+    735fcc327 -> 3791a2b12 [same files: 3791a2b12]  stria: STRIAJKLTRANSPORT — the forward 2x / 4x J/K/L shuttle is heard 
+    41485d680 -> 0427f7447 [same files: 0427f7447]  stria: STRIAJKLMORE — the 8x and reverse shuttle are heard, and the sh
+    736e9838b -> 1e6c25f11 72a8b7fdc [same files: 1e6c25f11 72a8b7fdc]  stria: STRIAJKLNEXT — the face measures its A/V offset against the dev
+    14b512bd3 -> ab2bec4f7 ff26b39fa [same files: ab2bec4f7 ff26b39fa]  stria: STRIAPLAYSYNCPACE — the played still is shown when the one Audi
+refs/remotes/origin/exec-rmbp-striaprojectbin f1e7673ad DIFF-FILES
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    e0bbfc8e9 -> 28e9d41d3 [same files: 28e9d41d3]  stria: STRIAPROJECTBIN — a source bin Surface whose click lays the ree
+refs/remotes/origin/exec-rmbp-striaproxymore c357da212 SUBJECT-TWICE
+    fdea44208 -> c2a04636f [same files: c2a04636f]  stria: STRIAPROXYMEDIA — a `proxy` verb renders a half-size H.264 of a
+    36e693eea -> 8932ed2f1 [same files: 8932ed2f1]  stria: STRIAPROXYOFF — proxy off / proxy all / Esc cancels a proxy bui
+    aa480fd30 -> f63818fab [same files: f63818fab]  stria: STRIAPROXYBUTTONS — Proxy Off / Proxy All buttons, `proxy purge
+    c357da212 -> ee96b9a1c a2fc26750 [same files: ee96b9a1c a2fc26750]  stria: STRIAPROXYMORE — proxy purge all, an Adopt reel's proxy fits th
+refs/remotes/origin/exec-rmbp-striaproxyscan 09c4330d3 SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    fdea44208 -> c2a04636f [same files: c2a04636f]  stria: STRIAPROXYMEDIA — a `proxy` verb renders a half-size H.264 of a
+    36e693eea -> 8932ed2f1 [same files: 8932ed2f1]  stria: STRIAPROXYOFF — proxy off / proxy all / Esc cancels a proxy bui
+    aa480fd30 -> f63818fab [same files: f63818fab]  stria: STRIAPROXYBUTTONS — Proxy Off / Proxy All buttons, `proxy purge
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    c357da212 -> ee96b9a1c a2fc26750 [same files: ee96b9a1c a2fc26750]  stria: STRIAPROXYMORE — proxy purge all, an Adopt reel's proxy fits th
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+    a209b9b4b -> 62f7e450c 0963e5456 [same files: 62f7e450c 0963e5456]  stria: STRIAPROXYTHREE — a reel changed on disk reloads at the next ac
+    1c7c96d1a -> b8973d2e8 26dd056c5 [same files: b8973d2e8 26dd056c5]  stria: STRIAPROXYWATCH — one sources generation: a reload releases the
+    09c4330d3 -> c912de28d 5b4b1c716 [same files: c912de28d 5b4b1c716]  stria: STRIAPROXYSCAN — the caches and the export judged by the one so
+refs/remotes/origin/exec-rmbp-striaproxythree a209b9b4b SUBJECT-TWICE
+    fdea44208 -> c2a04636f [same files: c2a04636f]  stria: STRIAPROXYMEDIA — a `proxy` verb renders a half-size H.264 of a
+    36e693eea -> 8932ed2f1 [same files: 8932ed2f1]  stria: STRIAPROXYOFF — proxy off / proxy all / Esc cancels a proxy bui
+    aa480fd30 -> f63818fab [same files: f63818fab]  stria: STRIAPROXYBUTTONS — Proxy Off / Proxy All buttons, `proxy purge
+    c357da212 -> ee96b9a1c a2fc26750 [same files: ee96b9a1c a2fc26750]  stria: STRIAPROXYMORE — proxy purge all, an Adopt reel's proxy fits th
+    a209b9b4b -> 62f7e450c 0963e5456 [same files: 62f7e450c 0963e5456]  stria: STRIAPROXYTHREE — a reel changed on disk reloads at the next ac
+refs/remotes/origin/exec-rmbp-striaproxywatch 1c7c96d1a SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    fdea44208 -> c2a04636f [same files: c2a04636f]  stria: STRIAPROXYMEDIA — a `proxy` verb renders a half-size H.264 of a
+    36e693eea -> 8932ed2f1 [same files: 8932ed2f1]  stria: STRIAPROXYOFF — proxy off / proxy all / Esc cancels a proxy bui
+    aa480fd30 -> f63818fab [same files: f63818fab]  stria: STRIAPROXYBUTTONS — Proxy Off / Proxy All buttons, `proxy purge
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    c357da212 -> ee96b9a1c a2fc26750 [same files: ee96b9a1c a2fc26750]  stria: STRIAPROXYMORE — proxy purge all, an Adopt reel's proxy fits th
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+    a209b9b4b -> 62f7e450c 0963e5456 [same files: 62f7e450c 0963e5456]  stria: STRIAPROXYTHREE — a reel changed on disk reloads at the next ac
+    1c7c96d1a -> b8973d2e8 26dd056c5 [same files: b8973d2e8 26dd056c5]  stria: STRIAPROXYWATCH — one sources generation: a reload releases the
+refs/remotes/origin/exec-rmbp-striaproxyworkerscan 6f1346f59 SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    fdea44208 -> c2a04636f [same files: c2a04636f]  stria: STRIAPROXYMEDIA — a `proxy` verb renders a half-size H.264 of a
+    36e693eea -> 8932ed2f1 [same files: 8932ed2f1]  stria: STRIAPROXYOFF — proxy off / proxy all / Esc cancels a proxy bui
+    aa480fd30 -> f63818fab [same files: f63818fab]  stria: STRIAPROXYBUTTONS — Proxy Off / Proxy All buttons, `proxy purge
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    c357da212 -> ee96b9a1c a2fc26750 [same files: ee96b9a1c a2fc26750]  stria: STRIAPROXYMORE — proxy purge all, an Adopt reel's proxy fits th
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+    a209b9b4b -> 62f7e450c 0963e5456 [same files: 62f7e450c 0963e5456]  stria: STRIAPROXYTHREE — a reel changed on disk reloads at the next ac
+    1c7c96d1a -> b8973d2e8 26dd056c5 [same files: b8973d2e8 26dd056c5]  stria: STRIAPROXYWATCH — one sources generation: a reload releases the
+    09c4330d3 -> c912de28d 5b4b1c716 [same files: c912de28d 5b4b1c716]  stria: STRIAPROXYSCAN — the caches and the export judged by the one so
+refs/remotes/origin/exec-rmbp-striareverseedit d1898528d SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    f8a9a8e18 -> 50ae4b550 73347a988 [same files: 50ae4b550 73347a988]  timeline_core: STRIACLIPSPEEDMORE — a rated clip edits like a 1x clip:
+    f1803e6c2 -> 03b92d807 9214d9331 [same files: 03b92d807]  timeline_core: STRIASPEEDREVERSE — a clip plays backwards: Clip.revers
+    d1898528d -> cd229569c a27303da7 [same files: cd229569c a27303da7]  timeline_core: STRIAREVERSEEDIT — cut, trim and slide-follow work on a
+refs/remotes/origin/exec-rmbp-striareversehandle f04a5772e SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    f8a9a8e18 -> 50ae4b550 73347a988 [same files: 50ae4b550 73347a988]  timeline_core: STRIACLIPSPEEDMORE — a rated clip edits like a 1x clip:
+    f1803e6c2 -> 03b92d807 9214d9331 [same files: 03b92d807]  timeline_core: STRIASPEEDREVERSE — a clip plays backwards: Clip.revers
+refs/remotes/origin/exec-rmbp-striaripplemore a1fe1ff22 SUBJECT-TWICE
+    461fc2069 -> 41c7452a2 [same files: 41c7452a2]  timeline_core/stria: STRIARIPPLETRIM — a Shift drag on the selected cl
+    a1fe1ff22 -> 7daec14ac d2c21db42 [same files: 7daec14ac d2c21db42]  timeline_core/stria: STRIARIPPLEMORE — the ripple across every track (
+refs/remotes/origin/exec-rmbp-striaripplethree c89193465 SUBJECT-TWICE
+    461fc2069 -> 41c7452a2 [same files: 41c7452a2]  timeline_core/stria: STRIARIPPLETRIM — a Shift drag on the selected cl
+    a1fe1ff22 -> 7daec14ac d2c21db42 [same files: 7daec14ac d2c21db42]  timeline_core/stria: STRIARIPPLEMORE — the ripple across every track (
+    c89193465 -> fb2e1c524 76aebe952 [same files: fb2e1c524 76aebe952]  timeline_core/stria: STRIARIPPLETHREE — the ripple-all tool turns a Sh
+refs/remotes/origin/exec-rmbp-striarollmore d808bc5e8 SUBJECT-TWICE
+    461fc2069 -> 41c7452a2 [same files: 41c7452a2]  timeline_core/stria: STRIARIPPLETRIM — a Shift drag on the selected cl
+    0e38334c3 -> d17dae25f [same files: d17dae25f]  timeline_core/stria: STRIAROLLEDIT — a roll edit on one cut (Timeline:
+    59f355cc9 -> 553445642 [same files: 553445642]  stria: STRIAROLLKEYS — ( / ) roll the cut one frame, Ctrl / Cmd + Shif
+    d808bc5e8 -> f8c28f7e0 c9f08298b [same files: f8c28f7e0 c9f08298b]  stria: STRIAROLLMORE — the roll tool (r / roll-tool) turns the trim-ha
+refs/remotes/origin/exec-rmbp-striarollnext 18196e733 SUBJECT-TWICE
+    461fc2069 -> 41c7452a2 [same files: 41c7452a2]  timeline_core/stria: STRIARIPPLETRIM — a Shift drag on the selected cl
+    0e38334c3 -> d17dae25f [same files: d17dae25f]  timeline_core/stria: STRIAROLLEDIT — a roll edit on one cut (Timeline:
+    59f355cc9 -> 553445642 [same files: 553445642]  stria: STRIAROLLKEYS — ( / ) roll the cut one frame, Ctrl / Cmd + Shif
+    d808bc5e8 -> f8c28f7e0 c9f08298b [same files: f8c28f7e0 c9f08298b]  stria: STRIAROLLMORE — the roll tool (r / roll-tool) turns the trim-ha
+    18196e733 -> 7cc3e21ae 8d44f52fa [same files: 7cc3e21ae 8d44f52fa]  stria: STRIAROLLNEXT — the roll tool's cue on the cuts a press would r
+refs/remotes/origin/exec-rmbp-striaseqface 0e5eeacc3 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    4737a00d5 -> 2b64dd1cf [same files: 2b64dd1cf]  stria: STRIAIMPORTIMAGESEQUENCE — open a frame_%04d.png pattern as a v
+    e6021dbde -> 91e9c41d1 [same files: 91e9c41d1]  stria: STRIASEQINFO — a PNG sequence reel reads back: its summary line
+    e3aadd1aa -> 50cc003b7 [same files: 50cc003b7]  stria: STRIASEQREPORT — a PNG sequence reel reports `open=seq` and rea
+    7e03d947a -> e7c19ac0c 0af4bb985 [same files: e7c19ac0c 0af4bb985]  stria: STRIASEQMORE — a sequence reel reads every pixel_core still for
+    92e6464b2 -> 88eead78c a1f9d2c4e [same files: 88eead78c a1f9d2c4e]  stria: STRIASEQTHREE — a sequence reel keeps several frames, re-reads 
+    8c1398109 -> 9f7edeb52 dd88cdd21 [same files: 9f7edeb52 dd88cdd21]  stria: STRIASEQRATEEDL — a sequence reel's rate rides the EDL, an anim
+    0e5eeacc3 -> 19b80b37a efbbcaab0 [same files: 19b80b37a efbbcaab0]  stria: STRIASEQFACE — a face word sets a sequence reel's rate, and the
+refs/remotes/origin/exec-rmbp-striaseqholes f9d5fc034 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    4737a00d5 -> 2b64dd1cf [same files: 2b64dd1cf]  stria: STRIAIMPORTIMAGESEQUENCE — open a frame_%04d.png pattern as a v
+    e6021dbde -> 91e9c41d1 [same files: 91e9c41d1]  stria: STRIASEQINFO — a PNG sequence reel reads back: its summary line
+    e3aadd1aa -> 50cc003b7 [same files: 50cc003b7]  stria: STRIASEQREPORT — a PNG sequence reel reports `open=seq` and rea
+    7e03d947a -> e7c19ac0c 0af4bb985 [same files: e7c19ac0c 0af4bb985]  stria: STRIASEQMORE — a sequence reel reads every pixel_core still for
+    92e6464b2 -> 88eead78c a1f9d2c4e [same files: 88eead78c a1f9d2c4e]  stria: STRIASEQTHREE — a sequence reel keeps several frames, re-reads 
+    8c1398109 -> 9f7edeb52 dd88cdd21 [same files: 9f7edeb52 dd88cdd21]  stria: STRIASEQRATEEDL — a sequence reel's rate rides the EDL, an anim
+    0e5eeacc3 -> 19b80b37a efbbcaab0 [same files: 19b80b37a efbbcaab0]  stria: STRIASEQFACE — a face word sets a sequence reel's rate, and the
+refs/remotes/origin/exec-rmbp-striaseqimport 48e967e7e SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    4737a00d5 -> 2b64dd1cf [same files: 2b64dd1cf]  stria: STRIAIMPORTIMAGESEQUENCE — open a frame_%04d.png pattern as a v
+    e6021dbde -> 91e9c41d1 [same files: 91e9c41d1]  stria: STRIASEQINFO — a PNG sequence reel reads back: its summary line
+    e3aadd1aa -> 50cc003b7 [same files: 50cc003b7]  stria: STRIASEQREPORT — a PNG sequence reel reports `open=seq` and rea
+    7e03d947a -> e7c19ac0c 0af4bb985 [same files: e7c19ac0c 0af4bb985]  stria: STRIASEQMORE — a sequence reel reads every pixel_core still for
+    92e6464b2 -> 88eead78c a1f9d2c4e [same files: 88eead78c a1f9d2c4e]  stria: STRIASEQTHREE — a sequence reel keeps several frames, re-reads 
+    8c1398109 -> 9f7edeb52 dd88cdd21 [same files: 9f7edeb52 dd88cdd21]  stria: STRIASEQRATEEDL — a sequence reel's rate rides the EDL, an anim
+    0e5eeacc3 -> 19b80b37a efbbcaab0 [same files: 19b80b37a efbbcaab0]  stria: STRIASEQFACE — a face word sets a sequence reel's rate, and the
+refs/remotes/origin/exec-rmbp-striaseqmore 7e03d947a SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    4737a00d5 -> 2b64dd1cf [same files: 2b64dd1cf]  stria: STRIAIMPORTIMAGESEQUENCE — open a frame_%04d.png pattern as a v
+    e6021dbde -> 91e9c41d1 [same files: 91e9c41d1]  stria: STRIASEQINFO — a PNG sequence reel reads back: its summary line
+    e3aadd1aa -> 50cc003b7 [same files: 50cc003b7]  stria: STRIASEQREPORT — a PNG sequence reel reports `open=seq` and rea
+    7e03d947a -> e7c19ac0c 0af4bb985 [same files: e7c19ac0c 0af4bb985]  stria: STRIASEQMORE — a sequence reel reads every pixel_core still for
+refs/remotes/origin/exec-rmbp-striaseqrateedl 8c1398109 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    4737a00d5 -> 2b64dd1cf [same files: 2b64dd1cf]  stria: STRIAIMPORTIMAGESEQUENCE — open a frame_%04d.png pattern as a v
+    e6021dbde -> 91e9c41d1 [same files: 91e9c41d1]  stria: STRIASEQINFO — a PNG sequence reel reads back: its summary line
+    e3aadd1aa -> 50cc003b7 [same files: 50cc003b7]  stria: STRIASEQREPORT — a PNG sequence reel reports `open=seq` and rea
+    7e03d947a -> e7c19ac0c 0af4bb985 [same files: e7c19ac0c 0af4bb985]  stria: STRIASEQMORE — a sequence reel reads every pixel_core still for
+    92e6464b2 -> 88eead78c a1f9d2c4e [same files: 88eead78c a1f9d2c4e]  stria: STRIASEQTHREE — a sequence reel keeps several frames, re-reads 
+    8c1398109 -> 9f7edeb52 dd88cdd21 [same files: 9f7edeb52 dd88cdd21]  stria: STRIASEQRATEEDL — a sequence reel's rate rides the EDL, an anim
+refs/remotes/origin/exec-rmbp-striaseqrateface f16ea40db SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    4737a00d5 -> 2b64dd1cf [same files: 2b64dd1cf]  stria: STRIAIMPORTIMAGESEQUENCE — open a frame_%04d.png pattern as a v
+    e6021dbde -> 91e9c41d1 [same files: 91e9c41d1]  stria: STRIASEQINFO — a PNG sequence reel reads back: its summary line
+    e3aadd1aa -> 50cc003b7 [same files: 50cc003b7]  stria: STRIASEQREPORT — a PNG sequence reel reports `open=seq` and rea
+    7e03d947a -> e7c19ac0c 0af4bb985 [same files: e7c19ac0c 0af4bb985]  stria: STRIASEQMORE — a sequence reel reads every pixel_core still for
+    92e6464b2 -> 88eead78c a1f9d2c4e [same files: 88eead78c a1f9d2c4e]  stria: STRIASEQTHREE — a sequence reel keeps several frames, re-reads 
+    8c1398109 -> 9f7edeb52 dd88cdd21 [same files: 9f7edeb52 dd88cdd21]  stria: STRIASEQRATEEDL — a sequence reel's rate rides the EDL, an anim
+refs/remotes/origin/exec-rmbp-striaseqthree 92e6464b2 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    4737a00d5 -> 2b64dd1cf [same files: 2b64dd1cf]  stria: STRIAIMPORTIMAGESEQUENCE — open a frame_%04d.png pattern as a v
+    e6021dbde -> 91e9c41d1 [same files: 91e9c41d1]  stria: STRIASEQINFO — a PNG sequence reel reads back: its summary line
+    e3aadd1aa -> 50cc003b7 [same files: 50cc003b7]  stria: STRIASEQREPORT — a PNG sequence reel reports `open=seq` and rea
+    7e03d947a -> e7c19ac0c 0af4bb985 [same files: e7c19ac0c 0af4bb985]  stria: STRIASEQMORE — a sequence reel reads every pixel_core still for
+    92e6464b2 -> 88eead78c a1f9d2c4e [same files: 88eead78c a1f9d2c4e]  stria: STRIASEQTHREE — a sequence reel keeps several frames, re-reads 
+refs/remotes/origin/exec-rmbp-striaslipviewmore 6efdd5de2 SUBJECT-TWICE
+    f3fca82f5 -> 6d8f98b9d [same files: 6d8f98b9d]  stria: STRIASLIPVIEW — a slip drag previews the clip's new first and l
+    532be8028 -> 78299a14b 3e54181b3 [same files: 78299a14b 3e54181b3]  stria: STRIASLIPVIEWMORE — a slide drag, the word slips and the witnes
+refs/remotes/origin/exec-rmbp-striaslipviewthree 5f484e5c2 SUBJECT-TWICE
+    f3fca82f5 -> 6d8f98b9d [same files: 6d8f98b9d]  stria: STRIASLIPVIEW — a slip drag previews the clip's new first and l
+    532be8028 -> 78299a14b 3e54181b3 [same files: 78299a14b 3e54181b3]  stria: STRIASLIPVIEWMORE — a slide drag, the word slips and the witnes
+    5f484e5c2 -> 0a490397a 385c15616 [same files: 0a490397a 385c15616]  stria: STRIASLIPVIEWTHREE — a slide shows four cells and every slip / 
+refs/remotes/origin/exec-rmbp-striasnapnext 0f403b208 SUBJECT-TWICE
+    ab7694d64 -> a45b7c364 [same files: a45b7c364]  timeline_core: STRIASNAPDRAG — tick 0 and the in / out marks become sn
+    487274303 -> 92f47c590 [same files: 92f47c590]  stria: STRIASNAPTOGGLE — a snap word and button flip the drag snap def
+    918852f79 -> b5df1216f [same files: b5df1216f]  stria: STRIASNAPMORE — the `n` key flips the drag snap default; the wi
+    0f403b208 -> 2ef61eb1a 0f62ed9f2 [same files: 2ef61eb1a 0f62ed9f2]  stria: STRIASNAPNEXT — the snap line moves off last_error into a face 
+refs/remotes/origin/exec-rmbp-striasourcedrag 11600baab SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    e0bbfc8e9 -> 28e9d41d3 [same files: 28e9d41d3]  stria: STRIAPROJECTBIN — a source bin Surface whose click lays the ree
+    099fc9b88 -> 07b83a122 [same files: 07b83a122]  stria: STRIABINSCROLL — the bin's wheel scrolls its rows; a reel on no
+    71a65ad7d -> ea57a4912 3cd1423de [same files: ea57a4912 3cd1423de]  stria: STRIABINMORE — an unused AV reel lays video and audio in one co
+    35247820b -> 70561333d 8e6e218c8 [same files: 70561333d]  stria: STRIASOURCEVIEWER — a source monitor: load a reel, step and mar
+    11600baab -> 5bf5b0907 73e40c440 [same files: 5bf5b0907 73e40c440]  stria: STRIASOURCEDRAG — drag the loaded source from the preview onto 
+refs/remotes/origin/exec-rmbp-striasourceghost 68147465c SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    e0bbfc8e9 -> 28e9d41d3 [same files: 28e9d41d3]  stria: STRIAPROJECTBIN — a source bin Surface whose click lays the ree
+    099fc9b88 -> 07b83a122 [same files: 07b83a122]  stria: STRIABINSCROLL — the bin's wheel scrolls its rows; a reel on no
+    71a65ad7d -> ea57a4912 3cd1423de [same files: ea57a4912 3cd1423de]  stria: STRIABINMORE — an unused AV reel lays video and audio in one co
+    35247820b -> 70561333d 8e6e218c8 [same files: 70561333d]  stria: STRIASOURCEVIEWER — a source monitor: load a reel, step and mar
+    11600baab -> 5bf5b0907 73e40c440 [same files: 5bf5b0907 73e40c440]  stria: STRIASOURCEDRAG — drag the loaded source from the preview onto 
+    68147465c -> 4f745c4b8 955712cf4 [same files: 4f745c4b8 955712cf4]  stria: STRIASOURCEGHOST — a source drag's pointer over the tracks carr
+refs/remotes/origin/exec-rmbp-striasourcememory ca33fb532 SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    e0bbfc8e9 -> 28e9d41d3 [same files: 28e9d41d3]  stria: STRIAPROJECTBIN — a source bin Surface whose click lays the ree
+    099fc9b88 -> 07b83a122 [same files: 07b83a122]  stria: STRIABINSCROLL — the bin's wheel scrolls its rows; a reel on no
+    71a65ad7d -> ea57a4912 3cd1423de [same files: ea57a4912 3cd1423de]  stria: STRIABINMORE — an unused AV reel lays video and audio in one co
+    35247820b -> 70561333d 8e6e218c8 [same files: 70561333d]  stria: STRIASOURCEVIEWER — a source monitor: load a reel, step and mar
+    6d162bcb4 -> 28c1b7f63 379d322d4 [same files: 28c1b7f63 379d322d4]  stria: STRIASOURCEPLAY — play the loaded source through the one play r
+refs/remotes/origin/exec-rmbp-striasourceplay 6d162bcb4 SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    e0bbfc8e9 -> 28e9d41d3 [same files: 28e9d41d3]  stria: STRIAPROJECTBIN — a source bin Surface whose click lays the ree
+    099fc9b88 -> 07b83a122 [same files: 07b83a122]  stria: STRIABINSCROLL — the bin's wheel scrolls its rows; a reel on no
+    71a65ad7d -> ea57a4912 3cd1423de [same files: ea57a4912 3cd1423de]  stria: STRIABINMORE — an unused AV reel lays video and audio in one co
+    35247820b -> 70561333d 8e6e218c8 [same files: 70561333d]  stria: STRIASOURCEVIEWER — a source monitor: load a reel, step and mar
+    6d162bcb4 -> 28c1b7f63 379d322d4 [same files: 28c1b7f63 379d322d4]  stria: STRIASOURCEPLAY — play the loaded source through the one play r
+refs/remotes/origin/exec-rmbp-striasourcescrub 161f945ab SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    e6d4cdbe7 -> 1a2859bea [same files: 1a2859bea]  stria: STRIAAUDIOSCRUB — a ruler scrub step plays its frame through th
+    e0bbfc8e9 -> 28e9d41d3 [same files: 28e9d41d3]  stria: STRIAPROJECTBIN — a source bin Surface whose click lays the ree
+    099fc9b88 -> 07b83a122 [same files: 07b83a122]  stria: STRIABINSCROLL — the bin's wheel scrolls its rows; a reel on no
+    936bf8f5f -> fc78b082e [same files: fc78b082e]  stria: STRIAAUDIOSCRUBMORE — a click sounds its frame, scrub bursts wa
+    71a65ad7d -> ea57a4912 3cd1423de [same files: ea57a4912 3cd1423de]  stria: STRIABINMORE — an unused AV reel lays video and audio in one co
+    52d5bbc3a -> eda94afcf 98b49adb4 [same files: eda94afcf 98b49adb4]  stria: STRIAAUDIOSCRUBNEXT — a scrub step the drain gate refused sound
+    35247820b -> 70561333d 8e6e218c8 [same files: 70561333d]  stria: STRIASOURCEVIEWER — a source monitor: load a reel, step and mar
+    6d162bcb4 -> 28c1b7f63 379d322d4 [same files: 28c1b7f63 379d322d4]  stria: STRIASOURCEPLAY — play the loaded source through the one play r
+refs/remotes/origin/exec-rmbp-striasourceviewer 35247820b SUBJECT-TWICE
+    29124cb2a -> 4de0d4b29 [different files]  timeline_core: STRIAINSERTOVERWRITE — insert / overwrite a source rang
+    e0bbfc8e9 -> 28e9d41d3 [same files: 28e9d41d3]  stria: STRIAPROJECTBIN — a source bin Surface whose click lays the ree
+    099fc9b88 -> 07b83a122 [same files: 07b83a122]  stria: STRIABINSCROLL — the bin's wheel scrolls its rows; a reel on no
+    71a65ad7d -> ea57a4912 3cd1423de [same files: ea57a4912 3cd1423de]  stria: STRIABINMORE — an unused AV reel lays video and audio in one co
+    35247820b -> 70561333d 8e6e218c8 [same files: 70561333d]  stria: STRIASOURCEVIEWER — a source monitor: load a reel, step and mar
+refs/remotes/origin/exec-rmbp-striaspeedreverse f1803e6c2 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    f8a9a8e18 -> 50ae4b550 73347a988 [same files: 50ae4b550 73347a988]  timeline_core: STRIACLIPSPEEDMORE — a rated clip edits like a 1x clip:
+    f1803e6c2 -> 03b92d807 9214d9331 [same files: 03b92d807]  timeline_core: STRIASPEEDREVERSE — a clip plays backwards: Clip.revers
+refs/remotes/origin/exec-rmbp-striastack 3a29949f8 SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    2636e9357 -> 11a3c606a 596b82dc4 [same files: 11a3c606a 596b82dc4]  stria/timeline_core: STRIAOPACITYNEXT — the lower run hands back after
+    3a29949f8 -> da496e72d 823bae01b [same files: da496e72d 823bae01b]  stria/timeline_core: STRIASTACK — the step carries the full visible st
+refs/remotes/origin/exec-rmbp-striastackkernel 5d7c1c3b4 SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    2636e9357 -> 11a3c606a 596b82dc4 [same files: 11a3c606a 596b82dc4]  stria/timeline_core: STRIAOPACITYNEXT — the lower run hands back after
+    3a29949f8 -> da496e72d 823bae01b [same files: da496e72d 823bae01b]  stria/timeline_core: STRIASTACK — the step carries the full visible st
+    5d7c1c3b4 -> d5e73695e fff2d1355 [same files: d5e73695e fff2d1355]  stria/timeline_core/vplay: STRIASTACKKERNEL — a layer that changes slo
+refs/remotes/origin/exec-rmbp-striastackpaint 25f700c7c SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    2636e9357 -> 11a3c606a 596b82dc4 [same files: 11a3c606a 596b82dc4]  stria/timeline_core: STRIAOPACITYNEXT — the lower run hands back after
+    3a29949f8 -> da496e72d 823bae01b [same files: da496e72d 823bae01b]  stria/timeline_core: STRIASTACK — the step carries the full visible st
+    9017fd9e4 -> fb1e4ba75 92cc51f65 [same files: fb1e4ba75 92cc51f65]  stria/timeline_core/nle: STRIASTACKTOOL — tools/nle schedule prints a 
+refs/remotes/origin/exec-rmbp-striastacktool 9017fd9e4 SUBJECT-TWICE
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    9af50379d -> 0c28ed54e [same files: 0c28ed54e]  stria/timeline_core: STRIAOPACITYFACE — the opacity on the face: step 
+    72323eda0 -> 0885590c5 [same files: 0885590c5]  stria/timeline_core: STRIAOPACITYMORE — each clip of a set stepped fro
+    2636e9357 -> 11a3c606a 596b82dc4 [same files: 11a3c606a 596b82dc4]  stria/timeline_core: STRIAOPACITYNEXT — the lower run hands back after
+    3a29949f8 -> da496e72d 823bae01b [same files: da496e72d 823bae01b]  stria/timeline_core: STRIASTACK — the step carries the full visible st
+    9017fd9e4 -> fb1e4ba75 92cc51f65 [same files: fb1e4ba75 92cc51f65]  stria/timeline_core/nle: STRIASTACKTOOL — tools/nle schedule prints a 
+refs/remotes/origin/exec-rmbp-striatcmore c6fc374e7 SUBJECT-TWICE
+    db30b0342 -> 78e58580e [same files: 78e58580e]  stria: STRIATIMECODEDISPLAY — a playhead readout on the message row's 
+    873ffd8ad -> ca5edeb9e [same files: ca5edeb9e]  stria: STRIATCSET — `tc <unit>` sets the playhead readout directly; `t
+    c6fc374e7 -> fba793f99 4150df7d5 [same files: fba793f99 4150df7d5]  stria: STRIATCMORE — the playhead readout reads the time base; an NTSC
+refs/remotes/origin/exec-rmbp-striatcthree 54c2d7e6f SUBJECT-TWICE
+    db30b0342 -> 78e58580e [same files: 78e58580e]  stria: STRIATIMECODEDISPLAY — a playhead readout on the message row's 
+    873ffd8ad -> ca5edeb9e [same files: ca5edeb9e]  stria: STRIATCSET — `tc <unit>` sets the playhead readout directly; `t
+    c6fc374e7 -> fba793f99 4150df7d5 [same files: fba793f99 4150df7d5]  stria: STRIATCMORE — the playhead readout reads the time base; an NTSC
+    54c2d7e6f -> b9dcb0d68 8857be0b8 [same files: b9dcb0d68 8857be0b8]  stria: STRIATCTHREE — drop-frame EDLs read and write a 30000/1001 time
+refs/remotes/origin/exec-rmbp-striathumbnailsmore f37a76cf3 SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+refs/remotes/origin/exec-rmbp-striathumbnailsnext 1e62d54d7 SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+refs/remotes/origin/exec-rmbp-striathumbnailsthree f47229b7b SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    f47229b7b -> efbc4a9e8 1106c77a8 [same files: efbc4a9e8 1106c77a8]  timeline_core/stria: STRIATHUMBNAILSTHREE — keep the visible stills ca
+refs/remotes/origin/exec-rmbp-striatitlestyleface 28f20ada9 SUBJECT-TWICE
+    d36e21dda -> 0f910e441 [same files: 0f910e441]  stria/timeline_core: STRIATITLECLIP — add a title card as a generated 
+    a9bb7afa2 -> a619165db [same files: a619165db]  timeline_core: STRIACLIPSPEED — per-clip speed (rate_q16), one len / s
+    65d76b59a -> 89cacea56 [same files: 89cacea56]  timeline_core: STRIAFREEZEFRAME — `freeze` holds the playhead's frame 
+    ed93c59bc -> e78a4fc45 [different files]  timeline_core: STRIAFREEZELEN — `freeze <len>` sets the hold's length,
+    a48fd57d9 -> 7fac3e468 [same files: 7fac3e468]  timeline_core: STRIAFREEZEMARKS — freeze-all moves the export marks at
+    a76035778 -> cd0bd3033 2596b995f [same files: cd0bd3033 2596b995f]  timeline_core: STRIAFREEZEMORE — retitle retypes the selected title in
+    0ad1643d9 -> 2a4da8e26 de7cdd2aa [same files: 2a4da8e26 de7cdd2aa]  timeline_core: STRIAFREEZETHREE — a title's text carries line breaks a
+    28f20ada9 -> bcc0e849c 26c91d3d9 [same files: bcc0e849c 26c91d3d9]  timeline_core: STRIATITLESTYLEFACE — the face steps a title style by w
+refs/remotes/origin/exec-rmbp-striatrackgain 6f081df90 DIFF-FILES
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+refs/remotes/origin/exec-rmbp-striatrackgainkeys 3fea76241 DIFF-FILES
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+    3fea76241 -> 4e499db25 [same files: 4e499db25]  stria: STRIATRACKGAINKEYS — text keys for the audio words: v / V gain,
+refs/remotes/origin/exec-rmbp-striatrackgainkeysnext bb7e92688 SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+    3fea76241 -> 4e499db25 [same files: 4e499db25]  stria: STRIATRACKGAINKEYS — text keys for the audio words: v / V gain,
+    bb7e92688 -> 320411a3c b328e2611 [same files: 320411a3c b328e2611]  timeline_core: STRIATRACKGAINKEYSNEXT — one track name rule both ways;
+refs/remotes/origin/exec-rmbp-striatrackgainstep bbd0dc75f DIFF-FILES
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+refs/remotes/origin/exec-rmbp-striatrackgainthree d2efb5778 SUBJECT-TWICE
+    8a5be74d7 -> b7b6dade2 [different files]  timeline_core/stria: STRIACLIPGAINFACE — the face speaks the NLE4 gain
+    f5dca27ae -> 6618ab970 [same files: 6618ab970]  timeline_core: STRIATRACKMUTESOLO — per-track mute / solo through ONE 
+    780ad1aea -> 8deaa27a8 [same files: 8deaa27a8]  timeline_core: STRIATRACKGAIN — a per-track gain added to every layer'
+    6f081df90 -> 0ab2b3419 [same files: 0ab2b3419]  docs/LEDGER: SR864 STRIATRACKGAIN — the per-track gain row (code-only 
+    d95fdad48 -> 6bebc1700 [same files: 6bebc1700]  timeline_core: STRIATRACKGAINSTEP — track-gain- / track-gain+ one dB s
+    3fea76241 -> 4e499db25 [same files: 4e499db25]  stria: STRIATRACKGAINKEYS — text keys for the audio words: v / V gain,
+    bb7e92688 -> 320411a3c b328e2611 [same files: 320411a3c b328e2611]  timeline_core: STRIATRACKGAINKEYSNEXT — one track name rule both ways;
+    d2efb5778 -> 5a48d8dae 929d6bab9 [same files: 5a48d8dae 929d6bab9]  timeline_core: STRIATRACKGAINTHREE — track gain words on a named track
+refs/remotes/origin/exec-rmbp-striatracksmore 7f1ed5780 SUBJECT-TWICE
+    665e1bf34 -> 3c149706a [same files: 3c149706a]  timeline_core/stria: STRIATRACKADDREMOVE — add and remove tracks from 
+    d03eb5733 -> f90f4150a f065b009c [same files: f90f4150a f065b009c]  timeline_core/stria: STRIATRACKSMORE — undo / redo of a track add or r
+refs/remotes/origin/exec-rmbp-striatracksthree 406fa72f5 SUBJECT-TWICE
+    665e1bf34 -> 3c149706a [same files: 3c149706a]  timeline_core/stria: STRIATRACKADDREMOVE — add and remove tracks from 
+    d03eb5733 -> f90f4150a f065b009c [same files: f90f4150a f065b009c]  timeline_core/stria: STRIATRACKSMORE — undo / redo of a track add or r
+    406fa72f5 -> 75f06d761 f17d341a9 [same files: 75f06d761 f17d341a9]  timeline_core/stria: STRIATRACKSTHREE — an opt-in track header column 
+refs/remotes/origin/exec-rmbp-striatransitionkernel 442a9c4df SUBJECT-TWICE
+    331bf04bb -> 331c35245 [same files: 331c35245]  stria: STRIATRANSITIONLENGTH — give a selected transition an exact len
+    e0927d727 -> 0e787fed5 [different files]  stria: STRIATRANSITIONMORE — `dur` reads a timecode count; the `[` / `
+    92945d53c -> 1fa01871b fbc98811a [same files: 1fa01871b fbc98811a]  stria: STRIATRANSITIONNEXT — `dur` takes SS:FF / MM:SS:FF; a length ch
+    442a9c4df -> 6fcbb557b d44d25156 [same files: 6fcbb557b d44d25156]  stria: STRIATRANSITIONKERNEL — the Player's _ / * step the shown clip'
+refs/remotes/origin/exec-rmbp-striatransitionmore f1835a496 DIFF-FILES
+    331bf04bb -> 331c35245 [same files: 331c35245]  stria: STRIATRANSITIONLENGTH — give a selected transition an exact len
+    e0927d727 -> 0e787fed5 [different files]  stria: STRIATRANSITIONMORE — `dur` reads a timecode count; the `[` / `
+refs/remotes/origin/exec-rmbp-striatransitionnext 92945d53c SUBJECT-TWICE
+    331bf04bb -> 331c35245 [same files: 331c35245]  stria: STRIATRANSITIONLENGTH — give a selected transition an exact len
+    e0927d727 -> 0e787fed5 [different files]  stria: STRIATRANSITIONMORE — `dur` reads a timecode count; the `[` / `
+    92945d53c -> 1fa01871b fbc98811a [same files: 1fa01871b fbc98811a]  stria: STRIATRANSITIONNEXT — `dur` takes SS:FF / MM:SS:FF; a length ch
+refs/remotes/origin/exec-rmbp-striaundomore 8faa44ab2 SUBJECT-TWICE
+    7faf56be8 -> c1028c542 [same files: c1028c542]  stria/timeline_core: STRIAUNDOHISTORY — name every undo entry by its w
+    16d4188de -> c7358eca1 [same files: c7358eca1]  stria/timeline_core: STRIAUNDOHISTORYDRAG — a drag's undo step named b
+    9affeaff1 -> e8ccbf43b [same files: e8ccbf43b]  stria: STRIAUNDOJUMP — undo <n> / redo <n> name their landing; h keys 
+    8faa44ab2 -> 99270fc03 a94d16ee5 [same files: 99270fc03 a94d16ee5]  stria: STRIAUNDOMORE — pick an undo step on the history line by pointe
+refs/remotes/origin/exec-rmbp-striaundothree 153564df3 SUBJECT-TWICE
+    7faf56be8 -> c1028c542 [same files: c1028c542]  stria/timeline_core: STRIAUNDOHISTORY — name every undo entry by its w
+    16d4188de -> c7358eca1 [same files: c7358eca1]  stria/timeline_core: STRIAUNDOHISTORYDRAG — a drag's undo step named b
+    9affeaff1 -> e8ccbf43b [same files: e8ccbf43b]  stria: STRIAUNDOJUMP — undo <n> / redo <n> name their landing; h keys 
+    8faa44ab2 -> 99270fc03 a94d16ee5 [same files: 99270fc03 a94d16ee5]  stria: STRIAUNDOMORE — pick an undo step on the history line by pointe
+    153564df3 -> 6117ce62d a2824fcc9 [same files: 6117ce62d a2824fcc9]  stria: STRIAUNDOTHREE — pick a redo step on the history line by pointe
+refs/remotes/origin/exec-rmbp-striawavecachepref 1d77fe4ac SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+    acf4526b3 -> 74fa3dac6 7faa87d51 [same files: 74fa3dac6 7faa87d51]  stria: STRIAWAVEFORMSTEREO — a stereo clip paints L over R in half the
+    8b9c7936c -> 02c99c4ed cf2e0ac99 [same files: 02c99c4ed cf2e0ac99]  stria: STRIAWAVEMULTI — a multichannel clip paints a lane per channel 
+    1d77fe4ac -> d233f83bc 6f1e51bcf [same files: d233f83bc 6f1e51bcf]  stria: STRIAWAVECACHEPREF — the peak cache becomes the saved preferenc
+refs/remotes/origin/exec-rmbp-striawavecacheprune e09e09dc9 SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+    acf4526b3 -> 74fa3dac6 7faa87d51 [same files: 74fa3dac6 7faa87d51]  stria: STRIAWAVEFORMSTEREO — a stereo clip paints L over R in half the
+    8b9c7936c -> 02c99c4ed cf2e0ac99 [same files: 02c99c4ed cf2e0ac99]  stria: STRIAWAVEMULTI — a multichannel clip paints a lane per channel 
+    1d77fe4ac -> d233f83bc 6f1e51bcf [same files: d233f83bc 6f1e51bcf]  stria: STRIAWAVECACHEPREF — the peak cache becomes the saved preferenc
+    e09e09dc9 -> 8f609aa87 73796503e [same files: 8f609aa87 73796503e]  stria: STRIAWAVECACHEPRUNE — the per-user peak cache dir is pruned lea
+refs/remotes/origin/exec-rmbp-striawaveformstereo acf4526b3 SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+    acf4526b3 -> 74fa3dac6 7faa87d51 [same files: 74fa3dac6 7faa87d51]  stria: STRIAWAVEFORMSTEREO — a stereo clip paints L over R in half the
+refs/remotes/origin/exec-rmbp-striawavemulti 8b9c7936c SUBJECT-TWICE
+    925cb9de8 -> c5242d041 [same files: c5242d041]  timeline_core/stria: STRIAWAVEFORM — an audio clip's body paints its p
+    36f95bf93 -> eb326059c [same files: eb326059c]  timeline_core/stria: STRIATHUMBNAILS — a video clip's body shows its s
+    a2544b7d3 -> c5c67856c 0a7906991 [same files: c5c67856c 0a7906991]  timeline_core/stria: STRIATHUMBNAILSMORE — a wide video clip shows a f
+    1e62d54d7 -> 7160a9657 9c6b51bcc [same files: 7160a9657 9c6b51bcc]  stria: STRIATHUMBNAILSNEXT — the served face decodes clip heads and pe
+    acf4526b3 -> 74fa3dac6 7faa87d51 [same files: 74fa3dac6 7faa87d51]  stria: STRIAWAVEFORMSTEREO — a stereo clip paints L over R in half the
+    8b9c7936c -> 02c99c4ed cf2e0ac99 [same files: 02c99c4ed cf2e0ac99]  stria: STRIAWAVEMULTI — a multichannel clip paints a lane per channel 
+refs/remotes/origin/exec-rmbp-striawavvalidbitsnext 305662b22 SUBJECT-TWICE
+    6ff894b8d -> 5f8e345f3 [same files: 5f8e345f3]  demux_core/stria: STRIAIMPORTWAV — a RIFF/WAVE file is an editor reel 
+    e4233a0ef -> a75e95ba7 [same files: a75e95ba7]  demux_core/stria: STRIAIMPORTWAVWIDE — a WAV reel takes integer 8/16/2
+    b970cd1cd -> 28ac8adf7 [same files: 28ac8adf7]  demux_core/stria: STRIAWAVVALIDBITS — a WAV reel takes EXTENSIBLE vali
+    305662b22 -> 721c77e4d a0f4d40e3 [same files: 721c77e4d a0f4d40e3]  demux_core/kernel: STRIAWAVVALIDBITSNEXT — the Player opens a WAV reel
+refs/remotes/origin/exec-rmbp-striaxfademore 1e49adc92 SUBJECT-TWICE
+    17b0c629c -> 9ff232e31 [same files: 9ff232e31]  stria/timeline_core: STRIAAUDIOCROSSFADE — the face puts / takes the e
+    d12bf39d9 -> 63138fa4b [same files: 63138fa4b]  stria/timeline_core: STRIAXFADECURVE — the face chooses the audio cros
+    e29ea827a -> 9103cfc84 [same files: 9103cfc84]  stria/timeline_core: STRIAXFADECURVEBUTTON — a curve-cycle word, butto
+    1e49adc92 -> 745a08fea 5b7365323 [same files: 745a08fea 5b7365323]  stria/timeline_core: STRIAXFADEMORE — the crossfade reading is a face 
+refs/remotes/origin/exec-rmbp-striaxfadethree f9d4f8db6 SUBJECT-TWICE
+    17b0c629c -> 9ff232e31 [same files: 9ff232e31]  stria/timeline_core: STRIAAUDIOCROSSFADE — the face puts / takes the e
+    d12bf39d9 -> 63138fa4b [same files: 63138fa4b]  stria/timeline_core: STRIAXFADECURVE — the face chooses the audio cros
+    e29ea827a -> 9103cfc84 [same files: 9103cfc84]  stria/timeline_core: STRIAXFADECURVEBUTTON — a curve-cycle word, butto
+    1e49adc92 -> 745a08fea 5b7365323 [same files: 745a08fea 5b7365323]  stria/timeline_core: STRIAXFADEMORE — the crossfade reading is a face 
+    f9d4f8db6 -> f544afa83 993e082fc [same files: f544afa83 993e082fc]  stria/timeline_core: STRIAXFADETHREE — the audio crossfade bracket's e
+refs/remotes/origin/exec-rmbp-striaxformaligned 13a5d9079 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    ad609f1cf -> 367ea59ca [same files: 367ea59ca]  timeline_core/stria: STRIAPOSITIONSCALE — per-clip position / scale (p
+    2eb9fb52b -> 340f49037 [same files: 340f49037]  timeline_core/stria: STRIAXFORMPRESETS — corner presets and centre-kep
+    cefef10e9 -> b62aaddf3 e3b6096c3 [same files: b62aaddf3 e3b6096c3]  timeline_core/stria: STRIAXFORMMORE — a placement step at an edge clam
+    8cef007d5 -> e8bb87665 db37528a0 [same files: e8bb87665 db37528a0]  timeline_core/stria: STRIAXFORMTHREE — drag a placed clip's rect on th
+    7dad474b0 -> ce0817801 419b8cc73 [same files: ce0817801 419b8cc73]  timeline_core/stria: STRIAXFORMHANDLES — corner handles on a placed cl
+    53f35b374 -> 4ae6004d7 a2d189c93 [same files: 4ae6004d7 a2d189c93]  timeline_core/stria: STRIAXFORMHOVER — the hovered placement handle hi
+refs/remotes/origin/exec-rmbp-striaxformhandles 7dad474b0 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    ad609f1cf -> 367ea59ca [same files: 367ea59ca]  timeline_core/stria: STRIAPOSITIONSCALE — per-clip position / scale (p
+    2eb9fb52b -> 340f49037 [same files: 340f49037]  timeline_core/stria: STRIAXFORMPRESETS — corner presets and centre-kep
+    cefef10e9 -> b62aaddf3 e3b6096c3 [same files: b62aaddf3 e3b6096c3]  timeline_core/stria: STRIAXFORMMORE — a placement step at an edge clam
+    8cef007d5 -> e8bb87665 db37528a0 [same files: e8bb87665 db37528a0]  timeline_core/stria: STRIAXFORMTHREE — drag a placed clip's rect on th
+    7dad474b0 -> ce0817801 419b8cc73 [same files: ce0817801 419b8cc73]  timeline_core/stria: STRIAXFORMHANDLES — corner handles on a placed cl
+refs/remotes/origin/exec-rmbp-striaxformhover 53f35b374 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    ad609f1cf -> 367ea59ca [same files: 367ea59ca]  timeline_core/stria: STRIAPOSITIONSCALE — per-clip position / scale (p
+    2eb9fb52b -> 340f49037 [same files: 340f49037]  timeline_core/stria: STRIAXFORMPRESETS — corner presets and centre-kep
+    cefef10e9 -> b62aaddf3 e3b6096c3 [same files: b62aaddf3 e3b6096c3]  timeline_core/stria: STRIAXFORMMORE — a placement step at an edge clam
+    8cef007d5 -> e8bb87665 db37528a0 [same files: e8bb87665 db37528a0]  timeline_core/stria: STRIAXFORMTHREE — drag a placed clip's rect on th
+    7dad474b0 -> ce0817801 419b8cc73 [same files: ce0817801 419b8cc73]  timeline_core/stria: STRIAXFORMHANDLES — corner handles on a placed cl
+    53f35b374 -> 4ae6004d7 a2d189c93 [same files: 4ae6004d7 a2d189c93]  timeline_core/stria: STRIAXFORMHOVER — the hovered placement handle hi
+refs/remotes/origin/exec-rmbp-striaxformkeys 48c64b2b9 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    ad609f1cf -> 367ea59ca [same files: 367ea59ca]  timeline_core/stria: STRIAPOSITIONSCALE — per-clip position / scale (p
+    2eb9fb52b -> 340f49037 [same files: 340f49037]  timeline_core/stria: STRIAXFORMPRESETS — corner presets and centre-kep
+    cefef10e9 -> b62aaddf3 e3b6096c3 [same files: b62aaddf3 e3b6096c3]  timeline_core/stria: STRIAXFORMMORE — a placement step at an edge clam
+    48c64b2b9 -> 5185de3db 18df53e57 [different files]  timeline_core/stria: STRIAXFORMKEYS — animated placement: per-clip key
+refs/remotes/origin/exec-rmbp-striaxformkeysease 04dddbff9 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    ad609f1cf -> 367ea59ca [same files: 367ea59ca]  timeline_core/stria: STRIAPOSITIONSCALE — per-clip position / scale (p
+    2eb9fb52b -> 340f49037 [same files: 340f49037]  timeline_core/stria: STRIAXFORMPRESETS — corner presets and centre-kep
+    cefef10e9 -> b62aaddf3 e3b6096c3 [same files: b62aaddf3 e3b6096c3]  timeline_core/stria: STRIAXFORMMORE — a placement step at an edge clam
+    48c64b2b9 -> 5185de3db 18df53e57 [different files]  timeline_core/stria: STRIAXFORMKEYS — animated placement: per-clip key
+    04dddbff9 -> 7e2aae3b3 3d817ad60 [same files: 3d817ad60]  timeline_core/stria: STRIAXFORMKEYSEASE — a per-clip ease for placemen
+refs/remotes/origin/exec-rmbp-striaxformkeysnav 5d5a1c549 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    ad609f1cf -> 367ea59ca [same files: 367ea59ca]  timeline_core/stria: STRIAPOSITIONSCALE — per-clip position / scale (p
+    2eb9fb52b -> 340f49037 [same files: 340f49037]  timeline_core/stria: STRIAXFORMPRESETS — corner presets and centre-kep
+    cefef10e9 -> b62aaddf3 e3b6096c3 [same files: b62aaddf3 e3b6096c3]  timeline_core/stria: STRIAXFORMMORE — a placement step at an edge clam
+    48c64b2b9 -> 5185de3db 18df53e57 [different files]  timeline_core/stria: STRIAXFORMKEYS — animated placement: per-clip key
+    5d5a1c549 -> ee49c7ea7 0c57766c1 [same files: ee49c7ea7 0c57766c1]  timeline_core/stria: STRIAXFORMKEYSNAV — the playhead to a clip's plac
+refs/remotes/origin/exec-rmbp-striaxformmore cefef10e9 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    ad609f1cf -> 367ea59ca [same files: 367ea59ca]  timeline_core/stria: STRIAPOSITIONSCALE — per-clip position / scale (p
+    2eb9fb52b -> 340f49037 [same files: 340f49037]  timeline_core/stria: STRIAXFORMPRESETS — corner presets and centre-kep
+    cefef10e9 -> b62aaddf3 e3b6096c3 [same files: b62aaddf3 e3b6096c3]  timeline_core/stria: STRIAXFORMMORE — a placement step at an edge clam
+refs/remotes/origin/exec-rmbp-striaxformthree 8cef007d5 SUBJECT-TWICE
+    a709c5c05 -> 75e7635fa [same files: 75e7635fa]  timeline_core/stria: STRIACROP — a per-clip crop applied in the render
+    95d59786f -> 5f725b454 [same files: 5f725b454]  timeline_core: STRIAOPACITY — per-clip opacity: a non-opaque winner mi
+    8b2a69cf3 -> 14e8e108f [same files: 14e8e108f]  docs: STRIACROP (SR867) — the ledger row and the NLE5b row's NLE-CROP 
+    ad609f1cf -> 367ea59ca [same files: 367ea59ca]  timeline_core/stria: STRIAPOSITIONSCALE — per-clip position / scale (p
+    2eb9fb52b -> 340f49037 [same files: 340f49037]  timeline_core/stria: STRIAXFORMPRESETS — corner presets and centre-kep
+    cefef10e9 -> b62aaddf3 e3b6096c3 [same files: b62aaddf3 e3b6096c3]  timeline_core/stria: STRIAXFORMMORE — a placement step at an edge clam
+    8cef007d5 -> e8bb87665 db37528a0 [same files: e8bb87665 db37528a0]  timeline_core/stria: STRIAXFORMTHREE — drag a placed clip's rect on th
+refs/remotes/origin/exec-rmbp-striazoomfitmore 3a78b6142 SUBJECT-TWICE
+    a098ba216 -> 41f1e549b [same files: 41f1e549b]  stria/timeline_core: STRIAZOOMTOFIT — zoom-fit / zoom-sel fit the time
+    00c3e9057 -> 8c60e1b9a [same files: 8c60e1b9a]  stria: STRIAZOOMFITKEYS — \ and | fit the timeline / the selection, a 
+    3a78b6142 -> 5dacfb9a0 8be225ed4 [same files: 5dacfb9a0 8be225ed4]  stria: STRIAZOOMFITMORE — the kernel Player fits on \ and |, through t
+refs/remotes/origin/exec-rmbp-striazoomfitthree 26f7f4805 SUBJECT-TWICE
+    a098ba216 -> 41f1e549b [same files: 41f1e549b]  stria/timeline_core: STRIAZOOMTOFIT — zoom-fit / zoom-sel fit the time
+    00c3e9057 -> 8c60e1b9a [same files: 8c60e1b9a]  stria: STRIAZOOMFITKEYS — \ and | fit the timeline / the selection, a 
+    3a78b6142 -> 5dacfb9a0 8be225ed4 [same files: 5dacfb9a0 8be225ed4]  stria: STRIAZOOMFITMORE — the kernel Player fits on \ and |, through t
+    26f7f4805 -> 579830271 d24d1f17e [same files: 579830271 d24d1f17e]  stria: STRIAZOOMFITTHREE — a fit wider than the window squeezes below 

@@ -138,6 +138,14 @@ for line in o.stdout.splitlines():
         continue
     f = line.split("\t", 3)
     refs[f[0]] = (f[1], f[2], f[3] if len(f) > 3 else "")
+# A LINE IS NOT AN EXECUTOR BRANCH (LASTCLASSES, the seat's ruling, 2026-12-03). origin/exec-keeper-trunk is in the
+# population only because its name starts `exec-`; it is one of the OFFTRACK_LINES a fold may sit on. Judging it would
+# ask a line to be "folded" somewhere: a FOLDED-OFF-TRACK line naming its own tip goes STALE on every push to the line,
+# and no line leaves it UNREGISTERED forever. So the refs listed in OFFTRACK_LINES are not judged, and their count is
+# printed in the census line (`skipped-lines=`); any other exec-* ref is judged as before.
+skipped_lines = sorted(r for r in OFFTRACK_LINES if r in refs)
+for _r in skipped_lines:
+    refs.pop(_r)
 
 t = git("for-each-ref", "--format=%(refname)\t%(objectname)", *TRACKREFS)
 tracks = {}
@@ -371,9 +379,9 @@ if STRICT:
 
 wall = time.time() - t0
 unreached = len(refs) - len(reached & set(refs))
-say("refs=%d reached=%d unreached=%d registered=%d (of them reached=%d) owed=%d debt=%d red=%d nv=%d "
+say("refs=%d reached=%d unreached=%d registered=%d (of them reached=%d) owed=%d debt=%d red=%d nv=%d skipped-lines=%d "
     "shallow=%s strict=%s wall=%.1fs" % (len(refs), len(reached & set(refs)), unreached, registered,
-                              reached_registered, len(owed), len(debts), len(red), sum(nvs.values()),
+                              reached_registered, len(owed), len(debts), len(red), sum(nvs.values()), len(skipped_lines),
                               "yes" if SHALLOW else "no",
                               "on" if STRICT else "off (UNAOS_BRANCH_STRICT=1 arms LOST)", wall))
 for n in notes:
@@ -458,3 +466,6 @@ PY
 #     a registry line with state `PANIC` -> `state ⟨q:P·ANIC⟩ is outside the enum` + the NOTATION line.
 #   PERFORMANCE, on this box, 548 refs / 215 registry lines: 0.5 s wall, printed in the census line
 #     every run. The first cut was 9.4 s and the whole difference is the one `git rev-list` above.
+# LASTCLASSES (2026-12-03): the OFFTRACK_LINES refs are skipped (a line is not an executor branch). The skip removed on a
+# COPY fires ledger-check's "LINE SKIP CONTROL: the census judged a ref listed in OFFTRACK_LINES" (its fixture repo carries
+# exec-keeper-trunk on no track), and exec-x, an exec-* ref not on the list, is still judged in the same case.

@@ -1330,8 +1330,9 @@ try:
     _k2 = _g("commit-tree", _T2, "-p", _k1, "-m", "k2", cwd=_A2)
     _k3 = _g("commit-tree", _T2, "-p", _k1, "-m", "k3", cwd=_A2)
     _k4 = _g("commit-tree", _T2, "-p", _k1, "-m", "k4", cwd=_A2)
+    _k5 = _g("commit-tree", _T2, "-p", _k1, "-m", "k5", cwd=_A2)     # exec-keeper-trunk: a LINE, named exec-*
     for _ref, _sha in (("main", _k2), ("hw-rmbp", _k2), ("exec-x", _k3), ("exec-y", _k1), ("exec-z", _k2),
-                       ("claude/optimistic-ramanujan-r3qyu5", _k3), ("other", _k4)):
+                       ("claude/optimistic-ramanujan-r3qyu5", _k3), ("other", _k4), ("exec-keeper-trunk", _k5)):
         _g("update-ref", f"refs/heads/{_ref}", _sha, cwd=_A2)
     _g("clone", "-q", "--no-local", "file://" + _A2, _B2)
     _g("clone", "-q", "--depth", "1", "--no-single-branch", "file://" + _A2, _C2)
@@ -1348,6 +1349,9 @@ try:
     _rc, _o = _census(_B2, "")
     _fx(_rc == 1 and " red=1 " in _o and "origin/exec-x " in _o and "origin/exec-y " not in _o,
         "BRANCH SHALLOW PLANT: the full clone did not red exactly the ref on no track (rc %d)" % _rc)
+    # LASTCLASSES Q1: an OFFTRACK_LINES ref (exec-keeper-trunk at k5, on no track) is not judged; exec-x above still is.
+    _fx("skipped-lines=1" in _o and "exec-keeper-trunk" not in _o,
+        "LINE SKIP CONTROL: the census judged a ref listed in OFFTRACK_LINES")
     _rc, _o = _census(_C2, f"{_ox} {_k3[:9]} wave36 cut1h\n")
     _fx(_rc == 1 and "field(s), not 5" in _o, "BRANCH SHALLOW PLANT: a registry SHAPE red was excused in a shallow clone")
     _rc, _o = _census(_C2, f"{_ox} {_k3[:9]} FOLDED-BY-HAND {_k4[:9]} {_d9}\n")
