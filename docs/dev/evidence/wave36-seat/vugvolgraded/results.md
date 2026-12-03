@@ -125,3 +125,19 @@ follow n (the volume still equals the closed form); the rate is then printed onl
 | jacobian | a boundary mid node moved off its curve (x 1.3) | 101 (ElementInverted) |
 | kirsch_graded | the curvature sources not applied | 101 (Kt 2.9658 at n 16 vs pinned 3.0846) |
 | no_std | `use std::vec::Vec` in lib.rs | 101 |
+
+## Second commit: the default thread count (the seat's verification of 82b34e88d)
+
+The seat found `a_field_past_the_budget_refuses_too_large_before_allocating` failing under the DEFAULT thread count
+(it passed alone and under `--test-threads=1`, which every run above used): its counting global allocator is
+process-wide, so graded_refuse.rs's other tests, allocating on other threads, raised the measured peak. Fix: the test
+moved to its own binary, tests/graded_budget.rs, holding exactly one `#[test]`; graded_refuse.rs has no allocator now.
+Swept for the same fault: no other test of this arc counts allocations; every wall-clock use (graded.rs,
+kirsch_graded.rs) prints and asserts nothing; SR1329's tests/budget.rs counts allocations but is alone in its binary.
+
+| run (default thread count, logs in default-threads/) | rc | result |
+|---|---|---|
+| `cargo test -p volmesh_core` x 3 | 0, 0, 0 | 12 binaries, 37 passed / 0 failed each |
+| `cargo test -p fea_core --test kirsch_graded` x 3 | 0, 0, 0 | 2 passed / 0 failed each |
+| the seven-crate run without `--test-threads=1` | EXIT 0 | 69 binaries, 244 passed / 0 failed / 0 ignored, 335 s, the same names |
+| at the cut 2d2d5901b (throwaway worktree): `cargo test -p volmesh_core -p fea_core` | EXIT 0 | 30 binaries, 64 passed / 0 failed: SR1329's and SR1333's tests carry no single-thread dependence |

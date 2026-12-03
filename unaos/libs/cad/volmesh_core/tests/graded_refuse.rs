@@ -1,42 +1,12 @@
 //! VUGVOLGRADED (SR1336): every unsupported size field refuses by name (never a wrong mesh, never a panic), and the
-//! refusal's Display is the text a face shows.
+//! refusal's Display is the text a face shows. The TooLarge-before-allocating test is tests/graded_budget.rs, alone in
+//! its binary: its counting allocator is process-wide.
 
 mod common;
 use brep_core::{Name, OpKind, Role};
 use common::*;
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::f64::consts::TAU;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use volmesh_core::{Entity, FaceSize, MeshParams, Refusal, SizeField, mesh_sweep_sized};
-
-struct Counting;
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let p = unsafe { System.alloc(l) };
-        if !p.is_null() {
-            let now = LIVE.fetch_add(l.size(), Ordering::SeqCst) + l.size();
-            PEAK.fetch_max(now, Ordering::SeqCst);
-        }
-        p
-    }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        unsafe { System.dealloc(p, l) };
-        LIVE.fetch_sub(l.size(), Ordering::SeqCst);
-    }
-}
-
-#[global_allocator]
-static A: Counting = Counting;
-
-fn peak_of<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    let base = LIVE.load(Ordering::SeqCst);
-    PEAK.store(base, Ordering::SeqCst);
-    let r = f();
-    (r, PEAK.load(Ordering::SeqCst) - base)
-}
 
 fn sized(n: Option<u32>, faces: Vec<FaceSize>, grade: f64) -> SizeField {
     SizeField { per_quarter_turn: n, faces, grade }
@@ -104,23 +74,6 @@ fn a_size_at_or_below_tol_lin_refuses() {
     // A non-finite face size is a bad parameter.
     let r = mesh_sweep_sized(&s, &params(10.0), &sized(None, vec![FaceSize { name: hole, h: f64::NAN }], 1.3), T);
     assert_eq!(r.unwrap_err(), Refusal::BadParam("face size"));
-}
-
-/// A field past max_elements refuses TooLarge naming the count it needs, from the estimate, with a peak of live heap
-/// bytes below the budget's worth of element connectivity (budget x size_of [u32; 10]), as SR1329's budget.rs does.
-#[test]
-fn a_field_past_the_budget_refuses_too_large_before_allocating() {
-    let p = quarter_plate();
-    let s = extrude_z(&p, 2.0);
-    let budget = 100_000u64;
-    let per = std::mem::size_of::<[u32; 10]>();
-    let (r, peak) = peak_of(|| mesh_sweep_sized(&s, &MeshParams { h: 10.0, max_elements: budget }, &sized(Some(4096), vec![], 1.3), T));
-    let Err(Refusal::TooLarge { elements, budget: b }) = r else { panic!("{r:?}") };
-    println!("per_quarter_turn 4096: needs {elements} elements against {b}; peak {peak} bytes against {} bytes", budget as usize * per);
-    assert_eq!(b, budget);
-    assert!(elements > budget);
-    assert!(peak < budget as usize * per);
-    println!("{}", Refusal::TooLarge { elements, budget: b });
 }
 
 /// A thin plate (the 10 x 10 section extruded 0.2) under a coarse field (30, the side face sized 30 too): flat

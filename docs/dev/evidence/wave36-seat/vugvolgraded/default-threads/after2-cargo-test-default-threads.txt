@@ -1,0 +1,664 @@
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.18s
+     Running unittests src/lib.rs (<scratch>)
+
+running 3 tests
+test quad::tests::gl16_is_exact_to_degree_31 ... ok
+test quad::tests::gl4_is_exact_to_degree_7 ... ok
+test quad::tests::trig_on_pieces_is_tight ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/bool.rs (<scratch>)
+
+running 7 tests
+test coplanar_union_refuses_by_name ... ok
+test disjoint_intersection_is_empty ... ok
+test cube_minus_a_cube_through_one_face ... ok
+test cube_union_an_offset_cube ... ok
+test cube_intersect_an_offset_cube ... ok
+test disjoint_union_is_two_solids ... ok
+test plate_minus_a_through_cylinder_keeps_the_cylinder_name ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/curves.rs (<scratch>)
+
+running 5 tests
+test closed_form_intersections ... ok
+test degenerate_and_refused_intersections ... ok
+test rational_quadratic_is_a_quarter_circle ... ok
+test bad_nurbs_are_refused ... ok
+test clamped_cubic_interpolates_its_ends ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/fillet.rs (<scratch>)
+
+running 19 tests
+test a_plane_cone_edge_refuses_by_pair ... ok
+test all_twelve_edges_chamfered_cut_the_corners_with_triangles ... ok
+test boss_rim_radius_at_r_refuses ... ok
+test all_twelve_edges_filleted_is_the_minkowski_box ... ok
+test boss_base_filleted_adds_the_concave_torus ... ok
+test four_vertical_edges_filleted_together ... ok
+test boss_top_rim_chamfered_is_a_cone_frustum ... ok
+test oblique_corner_refuses_by_reason ... ok
+test hole_rim_filleted_is_the_outer_torus ... ok
+test one_cube_edge_chamfered ... ok
+test one_cube_edge_filleted_r6_is_a_valid_part ... ok
+test radius_past_the_face_refuses ... ok
+test one_cube_edge_filleted_r2 ... ok
+test two_edges_at_one_vertex_refuse_by_vertex ... ok
+test three_edges_at_one_vertex_filleted_r2 ... ok
+test unequal_chamfer_at_a_corner_refuses_by_reason ... ok
+test concave_edge_of_an_l_block_filleted ... ok
+test two_parallel_fillets_that_meet_refuse ... ok
+test boss_top_rim_filleted_is_a_torus_quarter ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/primitives.rs (<scratch>)
+
+running 9 tests
+test bad_primitive_parameters_are_refused ... ok
+test box_closed_form ... ok
+test edges_named_finds_one_edge_per_box_name ... ok
+test ids_are_deterministic_and_resolve ... ok
+test cone_closed_form ... ok
+test cylinder_closed_form ... ok
+test sphere_closed_form ... ok
+test frustum_closed_form ... ok
+test torus_closed_form ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/sweep.rs (<scratch>)
+
+running 7 tests
+test extruded_rectangle_with_a_rectangular_hole ... ok
+test extrude_below_the_plane_and_oblique ... ok
+test extruded_square_with_a_circular_hole ... ok
+test named_refusals ... ok
+test partial_revolves_validate ... ok
+test revolved_rectangle_is_the_cylinder ... ok
+test washer_has_genus_one ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/validate.rs (<scratch>)
+
+running 5 tests
+test a_dropped_face_leaves_single_coedges ... ok
+test a_flipped_coedge_breaks_its_loop ... ok
+test a_moved_vertex_is_off_its_curve ... ok
+test a_reversed_face_loop_breaks_the_pairing ... ok
+test flipped_faces_are_refused ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (<scratch>)
+
+running 1 test
+test solve::tests::auto_takes_the_envelope_when_it_fits_and_pcg_when_it_does_not ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/assembly.rs (<scratch>)
+
+running 3 tests
+test recalled_is_carried_to_the_assembled_model ... ok
+test refusals_by_name_before_any_answer ... ok
+test one_element_lands_node_major_bit_for_bit ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/balance.rs (<scratch>)
+
+running 3 tests
+test a_loose_pcg_stop_is_refused_unbalanced ... ok
+test a_roller_reaction_is_normal_and_a_printed_part_says_so ... ok
+test energy_is_half_the_work_and_reactions_add_up ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.69s
+
+     Running tests/bar.rs (<scratch>)
+
+running 1 test
+test uniaxial_bar_is_exact_for_t4_and_t10 ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/cantilever.rs (<scratch>)
+
+running 1 test
+test t4_locks_in_bending_and_t10_converges_to_timoshenko ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.88s
+
+     Running tests/cantilever_study.rs (<scratch>)
+
+running 1 test
+test cantilever_t10_converges_to_timoshenko_and_t4_locks has been running for over 60 seconds
+test cantilever_t10_converges_to_timoshenko_and_t4_locks ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 70.13s
+
+     Running tests/convention.rs (<scratch>)
+
+running 2 tests
+test a_general_linear_field_gives_its_engineering_strain_everywhere ... ok
+test pure_shear_gives_the_engineering_strain_and_g_gamma ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/determinism.rs (<scratch>)
+
+running 1 test
+test same_input_same_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/gravity.rs (<scratch>)
+
+running 2 tests
+test bar_hanging_under_its_own_weight ... ok
+test cantilever_under_its_own_weight ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.34s
+
+     Running tests/kirsch.rs (<scratch>)
+
+running 1 test
+test hole_in_a_plate_kirsch_and_heywood has been running for over 60 seconds
+test hole_in_a_plate_kirsch_and_heywood ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 81.36s
+
+     Running tests/kirsch_graded.rs (<scratch>)
+
+running 2 tests
+test graded_lame_toward_the_bore ... ok
+test graded_hole_in_a_plate_meets_heywood ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 44.91s
+
+     Running tests/lame.rs (<scratch>)
+
+running 2 tests
+test a_rigidly_rotated_study_gives_the_rotated_answer ... ok
+test thick_cylinder_open_ends_lame ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.27s
+
+     Running tests/loads.rs (<scratch>)
+
+running 3 tests
+test follower_pressure_on_curved_faces ... ok
+test face_tractions_distribute_as_the_closed_form ... ok
+test body_force_pattern_and_gravity_total ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/order.rs (<scratch>)
+
+running 1 test
+test c3d10_node_and_face_order_are_the_literals ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/orthotropic.rs (<scratch>)
+
+running 1 test
+test rotated_material_on_the_rotated_element_is_the_rotated_stiffness ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/patch.rs (<scratch>)
+
+running 1 test
+test patch_test_t4_and_t10_on_a_distorted_cube ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+     Running tests/quadrature.rs (<scratch>)
+
+running 2 tests
+test triangle_rules_integrate_their_degree_exactly_and_no_more ... ok
+test tetrahedron_rules_integrate_their_degree_exactly_and_no_more ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/refuse.rs (<scratch>)
+
+running 5 tests
+test a_disconnected_mesh_refuses ... ok
+test faces_supports_and_loads_refuse_by_name ... ok
+test a_roller_on_a_curved_face_refuses ... ok
+test a_load_past_yield_is_flagged_outside_linear_with_the_numbers ... ok
+test a_material_lacking_poisson_and_a_small_budget_refuse ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.41s
+
+     Running tests/rigid.rs (<scratch>)
+
+running 3 tests
+test a_roller_on_one_face_leaves_a_slide_plane_and_a_turn ... ok
+test held_free_and_pinned_bodies ... ok
+test a_small_fixed_face_still_holds_the_body ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+
+     Running tests/shape.rs (<scratch>)
+
+running 2 tests
+test partition_of_unity_and_kronecker ... ok
+test linear_completeness_and_derivatives ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/stiffness.rs (<scratch>)
+
+running 3 tests
+test refusals_by_name ... ok
+test the_rule_switch_is_continuous_at_the_tolerance ... ok
+test six_rigid_modes_and_symmetry ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/stress.rs (<scratch>)
+
+running 1 test
+test principal_recovers_the_eigenpairs_and_von_mises_its_forms ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/transverse.rs (<scratch>)
+
+running 1 test
+test elongation_ratio_is_the_modulus_ratio ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.40s
+
+     Running unittests src/lib.rs (<scratch>)
+
+running 3 tests
+test predicates::tests::exponent_and_scale ... ok
+test predicates::tests::two_product_is_exact ... ok
+test predicates::tests::expansions_carry_what_doubles_drop ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/dense_bits.rs (<scratch>)
+
+running 2 tests
+test dense_callers_bits_pinned_at_cut ... ok
+test dense_callers_bits_pinned_at_cut_16 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/kat.rs (<scratch>)
+
+running 14 tests
+test incircle_cocircular_and_one_ulp ... ok
+test lines_planes_segments ... ok
+test bounds ... ok
+test orient2d_near_1e_minus_300 ... ok
+test orient3d_coplanar_and_one_ulp ... ok
+test orient2d_kettner_grid ... ok
+test ray_triangle_edges ... ok
+test predicate_refusals_are_named ... ok
+test orient2d_near_1e300 ... ok
+test three_four_five ... ok
+test ray_box_and_sphere ... ok
+test transforms_and_matrices ... ok
+test tol_default_and_refusals ... ok
+test unit_circle ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/linalg.rs (<scratch>)
+
+running 5 tests
+test cholesky_profile_keeps_the_envelope ... ok
+test jacobi_3x3_known_eigenpairs ... ok
+test jacobi_9x9_dlt_shape_reconstructs ... ok
+test splitmix64_reference_words ... ok
+test cholesky_solves_spd_and_refuses ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/prop.rs (<scratch>)
+
+running 6 tests
+test orient3d_is_antisymmetric ... ok
+test rays_from_every_direction ... ok
+test directions_are_unit_and_normalize_holds ... ok
+test plane_distances ... ok
+test rotations_keep_lengths_and_axes ... ok
+test transform_round_trips ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/sparse.rs (<scratch>)
+
+running 9 tests
+test full_triplets_keep_the_upper_and_refuse_asymmetry ... ok
+test indefinite_refuses_by_name ... ok
+test bad_parameters_and_dimensions_refuse ... ok
+test poisson_2d_manufactured_both_roads ... ok
+test rcm_profile_beats_natural_on_a_3d_grid ... ok
+test triplets_sum_duplicates_and_refuse_by_name ... ok
+test poisson_3d_manufactured_both_roads ... ok
+test pcg_and_envelope_agree_on_three_dof_nodes ... ok
+test same_bits_every_run ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+
+     Running tests/sparse_budget.rs (<scratch>)
+
+running 1 test
+test budget_refuses_before_allocating ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+     Running unittests src/lib.rs (<scratch>)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/library.rs (<scratch>)
+
+running 6 tests
+test bad_entries_are_refused_by_name ... ok
+test library_lookup_and_add_refuse_by_name ... ok
+test a_checked_figure_is_reported_checked ... ok
+test derived_shear_modulus_agrees_with_the_published_figure ... ok
+test the_starting_set_carries_exactly_its_sourced_fields ... ok
+test no_builtin_figure_claims_checked ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/matrix.rs (<scratch>)
+
+running 6 tests
+test isotropic_eigenvalues_are_the_bulk_and_shear_moduli ... ok
+test isotropic_stiffness_is_the_closed_form_and_inverts_the_compliance ... ok
+test bond_rotation ... ok
+test positive_definiteness_matches_the_closed_form_condition ... ok
+test transverse_compliance_and_stiffness ... ok
+test compliance_and_stiffness_are_symmetric_bitwise ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/strength.rs (<scratch>)
+
+running 3 tests
+test infill_below_solid_is_refused_by_name ... ok
+test bulk_metals_use_their_yield ... ok
+test a_printed_part_uses_its_weakest_known_strength_and_says_so ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/units.rs (<scratch>)
+
+running 4 tests
+test factors_are_the_exact_definitions ... ok
+test factors_match_nist_sp811_appendix_b ... ok
+test every_builtin_figure_and_every_unit_round_trips ... ok
+test a_unit_of_the_wrong_kind_is_refused_by_name ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (<scratch>)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/formats.rs (<scratch>)
+
+running 11 tests
+test obj_round_trip_is_value_exact ... ok
+test ply_ascii_with_a_quad_and_skipped_data ... ok
+test obj_refusals_are_named ... ok
+test ply_big_endian_read ... ok
+test ply_refusals_are_named ... ok
+test stl_ascii_round_trip ... ok
+test obj_reads_the_statements ... ok
+test stl_binary_round_trip_is_byte_exact ... ok
+test ply_binary_round_trip ... ok
+test stl_soup_welds_to_the_cube ... ok
+test stl_refusals_are_named ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/mesh.rs (<scratch>)
+
+running 10 tests
+test cube_minus_a_face_has_one_boundary_loop ... ok
+test empty_mesh_is_harmless ... ok
+test f32_buffers_for_the_viewport ... ok
+test cube_face_normals_and_vertex_normals ... ok
+test half_edge_refusals_are_named ... ok
+test unit_cube_measures ... ok
+test validate_names_every_refusal ... ok
+test remove_degenerate_drops_slivers ... ok
+test weld_a_soup_of_duplicated_vertices ... ok
+test bvh_pick_on_a_tessellated_sphere ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/threemf.rs (<scratch>)
+
+running 9 tests
+test rels_name_the_model_part ... ok
+test hand_written_cube_reads ... ok
+test components_compose_through_transforms ... ok
+test unit_scales_to_millimetres ... ok
+test support_objects_are_ignored_by_name ... ok
+test write_refuses_what_read_would ... ok
+test stored_and_deflated_packages_read_alike ... ok
+test refusals_by_name ... ok
+test write_read_is_bit_exact ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/lib.rs (<scratch>)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/drag.rs (<scratch>)
+
+running 3 tests
+test drag_a_fixed_point_stays_fixed ... ok
+test drag_an_arc_end_moves_the_arc ... ok
+test drag_one_corner_keeps_the_rest_still ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/erase.rs (<scratch>)
+
+running 4 tests
+test ids_stay_stable_across_a_removal ... ok
+test removing_a_constraint_gives_back_its_dof ... ok
+test removing_a_point_cascades_its_lines_and_constraints_and_still_solves ... ok
+test set_radius_then_solve_holds_a_radius_constraint ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/profile.rs (<scratch>)
+
+running 3 tests
+test a_branch_bounds_nothing ... ok
+test semicircle_area_is_exact ... ok
+test square_with_a_circular_hole_and_an_island ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/solve.rs (<scratch>)
+
+running 10 tests
+test a_circle_in_a_point_slot_is_refused_as_wanting_a_point ... ok
+test bad_references_are_refused_by_name ... ok
+test circles_tangent_diameter_point_on_circle_and_line_distances ... ok
+test degenerate_zero_length_line_does_not_panic ... ok
+test conflicting_pair_is_refused_by_name_and_the_sketch_is_unchanged ... ok
+test rectangle_fully_constrained_has_no_dof ... ok
+test under_constrained_rectangle_names_its_free_entities ... ok
+test redundant_constraint_is_named_not_refused_and_strict_refuses_it ... ok
+test angle_perpendicular_midpoint_symmetric ... ok
+test slot_two_lines_two_tangent_arcs ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (<scratch>)
+
+running 1 test
+test size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/budget.rs (<scratch>)
+
+running 1 test
+test a_refused_mesh_allocates_less_than_its_budget ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+     Running tests/graded.rs (<scratch>)
+
+running 4 tests
+test graded_revolved_wall ... ok
+test graded_quarter_plate ... ok
+test graded_quarter_annulus_toward_the_bore ... ok
+test graded_annulus ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.18s
+
+     Running tests/graded_budget.rs (<scratch>)
+
+running 1 test
+test a_field_past_the_budget_refuses_too_large_before_allocating ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/graded_refuse.rs (<scratch>)
+
+running 6 tests
+test a_revolve_without_the_curvature_rule_keeps_mesh_too_coarse ... ok
+test a_face_the_body_does_not_carry_refuses_no_such_face ... ok
+test bad_parameters_refuse_by_name ... ok
+test a_size_at_or_below_tol_lin_refuses ... ok
+test a_flat_element_refuses_aspect ... ok
+test thin_revolve_layers_refuse_aspect ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+     Running tests/jacobian.rs (<scratch>)
+
+running 1 test
+test every_element_of_every_fixture_has_a_positive_jacobian ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.10s
+
+     Running tests/plane.rs (<scratch>)
+
+running 3 tests
+test ninety_and_sixty_one_degree_corners_mesh ... ok
+test triangulation_is_deterministic ... ok
+test quality_triangulations_of_the_fixtures ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/quadratic.rs (<scratch>)
+
+running 5 tests
+test a_straight_t10_has_its_corner_tetrahedrons_volume ... ok
+test an_inverted_t10_refuses_by_its_element_index ... ok
+test face_order_is_stri65_and_t6_area_is_exact_on_a_flat_quadratic_triangle ... ok
+test rules_integrate_every_monomial_to_the_dirichlet_closed_form ... ok
+test node_order_is_c3d10_pinned_by_one_element_built_by_hand ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/refuse.rs (<scratch>)
+
+running 7 tests
+test brep_refusals_come_back_by_name ... ok
+test mesh_too_coarse_names_the_entity ... ok
+test profile_refusals_name_what_and_where ... ok
+test too_large_refuses_with_its_count ... ok
+test crowded_curves_refuse_and_a_smaller_h_meshes ... ok
+test not_swept_names_the_fillet_face_and_the_boolean_edge ... ok
+test a_vertex_on_the_axis_is_collapsed_and_conforms ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+
+     Running tests/sweep.rs (<scratch>)
+
+running 7 tests
+test hemisphere_revolved ... ok
+test the_sweep_map_agrees_with_brep_at_the_profile_vertices ... ok
+test thick_cylinder_extruded_annulus ... ok
+test stepped_shaft_revolved ... ok
+test thick_cylinder_revolved ... ok
+test cantilever_bar ... ok
+test plate_with_a_hole_quarter_model ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.88s
+
+     Running tests/uniform_identity.rs (<scratch>)
+
+running 1 test
+test the_uniform_meshes_are_the_measured_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.06s
+
+   Doc-tests brep_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests fea_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests geom_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests material_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mesh_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests sketch_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests volmesh_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT 0
+WALL 335 s
