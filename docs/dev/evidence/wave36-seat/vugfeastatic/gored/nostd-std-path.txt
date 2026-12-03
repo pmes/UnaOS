@@ -1,0 +1,20 @@
+GO-RED nostd-std-path
+file src/study.rs
+mutation: 'use alloc::vec;\n' -> 'use alloc::vec;\nuse std::string::String as _StdProbe;\n'
+command: timeout 3000 cargo check --offline -p fea_core --no-default-features
+rc=101
+sha256 before fab5073ba0540845759f996b1773b2a1d288669b11d707267a5cff9427d3bceb
+sha256 after restore fab5073ba0540845759f996b1773b2a1d288669b11d707267a5cff9427d3bceb
+restored byte-identical: True
+--- output (tail) ---
+    Checking fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/cad/fea_core/src/study.rs:27:5
+   |
+27 | use std::string::String as _StdProbe;
+   |     ^^^ use of unresolved module or unlinked crate `std`
+   |
+   = help: if you wanted to use a crate named `std`, use `cargo add std` to add it to your `Cargo.toml`
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `fea_core` (lib) due to 1 previous error

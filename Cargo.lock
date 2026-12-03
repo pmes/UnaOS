@@ -1593,6 +1593,8 @@ dependencies = [
  "geom_core",
  "libm",
  "material_core",
+ "sketch_core",
+ "volmesh_core",
 ]
 
 [[package]]

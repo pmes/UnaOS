@@ -3,16 +3,23 @@ name = "fea_core"
 version = "0.1.0"
 edition = "2024"
 license = "LGPL-3.0-or-later"
-description = "Vug's finite-element core: the T4 / T10 tetrahedron element layer (shape functions, the strain-displacement matrix, Gauss rules, element stiffness, consistent loads, assembly into geom_core's sparse matrix, Gauss-point stress) — shared by Ring 0 and Ring 3."
+description = "Vug's finite-element core: the T4 / T10 tetrahedron element layer (shape functions, the strain-displacement matrix, Gauss rules, element stiffness, consistent loads, assembly into geom_core's sparse matrix, Gauss-point stress) and the linear static study on a volmesh_core mesh (supports, loads, the rigid-mode check, both sparse roads, recovered stress, factor of safety, reactions and their balance) — shared by Ring 0 and Ring 3."
 
 # VUGFEAELEMENT (LEDGER SR1330): `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, the timeline_core / midden_core shape: a
 # shared core under `unaos/libs/cad/`, a member of the ROOT host workspace, linkable by path with `default-features =
 # false`. geom_core (SR464 / SR1324) for Vec3 / Mat3 / Tol, `SymCsr` and `jacobi_sym`; material_core (SR1323) for the
 # stiffness D and its Bond rotation; libm for the one sqrt (von Mises), MATH-ONE SR362. No private stand-in.
+# VUGFEASTATIC (LEDGER SR1333): volmesh_core (SR1329) by path for the study's mesh (`VolMesh`) and its face names (brep_core's
+# `Name`, re-exported there): acyclic (volmesh_core never depends on fea_core) and pure; fea_core reads the mesh, it does not
+# mesh. sketch_core is a dev-dependency only (the tests build the benchmark profiles).
 [dependencies]
 geom_core = { path = "../geom_core", default-features = false }
 material_core = { path = "../material_core", default-features = false }
 libm = { version = "0.2", default-features = false }
+volmesh_core = { path = "../volmesh_core", default-features = false }
+
+[dev-dependencies]
+sketch_core = { path = "../sketch_core", default-features = false }
 
 [features]
 default = ["std"]

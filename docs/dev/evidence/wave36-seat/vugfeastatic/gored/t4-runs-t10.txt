@@ -1,0 +1,44 @@
+GO-RED t4-runs-t10
+file src/study.rs
+mutation: '    let (nodes, k, fk): (&[Vec3], usize, usize) = match s.order {' -> '    let (nodes, k, fk): (&[Vec3], usize, usize) = match Order::T10 {'
+command: timeout 3000 cargo test --offline -p fea_core --test cantilever_study -- --nocapture --test-threads=1
+rc=101
+sha256 before fab5073ba0540845759f996b1773b2a1d288669b11d707267a5cff9427d3bceb
+sha256 after restore fab5073ba0540845759f996b1773b2a1d288669b11d707267a5cff9427d3bceb
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test cantilever_t10_converges_to_timoshenko_and_t4_locks ... cantilever: Euler-Bernoulli 0.20000 mm, Timoshenko (k 5/6) 0.20156 mm, Cowper (k 0.8497) 0.20153 mm, mid-span sigma_zz 30.000 MPa
+| h | order | tip (mm) | tip / Timoshenko - 1 | mid-span sigma_zz / 30 - 1 | root peak von Mises (MPa) | worst point, von Mises | worst on support |
+  cost cantilever h 10.000 T10 envelope: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 170 ms
+  cost cantilever h 10.000 T10 pcg: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Pcg iterations 526 residual 7.91e-10 balance force 7.20e-10 moment 6.63e-11 time 286 ms
+  roads cantilever h 10.000 T10: max |u_pcg - u_env| / max |u_env| = 1.49e-11
+  cost cantilever determinism: nodes 273 elements 120 DOF 819 held 39 bytes 8692448 road Envelope iterations 0 residual 5.74e-11 balance force 4.32e-11 moment 5.97e-12 time 88 ms
+| 10.000 | T10 | 0.19740 | -2.0625 % | +2.4591 % | 47.46 | (0.00, 10.00, 10.00) 56.01 | true |
+FAILED
+
+failures:
+
+failures:
+    cantilever_t10_converges_to_timoshenko_and_t4_locks
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.55s
+     Running tests/cantilever_study.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/22a58541a8ac6d5b/out/cantilever_study-22a58541a8ac6d5b)
+
+thread 'cantilever_t10_converges_to_timoshenko_and_t4_locks' (6235) panicked at unaos/libs/cad/fea_core/tests/bench/mod.rs:172:39:
+cantilever h 10.000 T4: ElementInverted: element 7 has det J = 0 at quadrature point 0
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: cantilever_study::bench::timed::{closure#0}
+   3: <core::result::Result<fea_core::result::StudyResult, fea_core::FeaError>>::unwrap_or_else::<cantilever_study::bench::timed::{closure#0}>
+   4: cantilever_study::bench::timed
+   5: cantilever_study::cantilever_t10_converges_to_timoshenko_and_t4_locks
+   6: cantilever_study::cantilever_t10_converges_to_timoshenko_and_t4_locks::{closure#0}
+   7: <cantilever_study::cantilever_t10_converges_to_timoshenko_and_t4_locks::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --test cantilever_study`

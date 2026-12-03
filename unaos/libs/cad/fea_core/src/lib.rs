@@ -20,6 +20,11 @@
 //!   `SymCsr` through `from_full_triplets`, node-major DOF (3 per node), under the caller's byte budget, with
 //!   material_core's `recalled` carried to the assembled model.
 //! * [`stress`]: von Mises and the principal stresses (geom_core's `jacobi_sym`).
+//! * [`study`] (VUGFEASTATIC, LEDGER SR1333; plan arc A5): the linear static study on one solid body meshed by
+//!   volmesh_core — supports and loads on the brep face `Name`s the mesh carries, the connectivity and rigid-mode
+//!   checks before any solve ([`free_modes`]), the solve on both of geom_core's sparse roads chosen by the byte budget,
+//!   the recovered nodal stress, von Mises, principal stresses, the factor of safety against material_core's design
+//!   strength, the reactions and THE BALANCE CHECK ([`run`]).
 //!
 //! Every unsupported input is a named [`FeaError`], never a wrong number and never a panic.
 
@@ -34,7 +39,13 @@ pub mod load;
 pub mod quad;
 pub mod shape;
 pub mod stress;
+pub mod study;
 
+mod result;
+mod solve;
+mod support;
+
+use alloc::string::String;
 use core::fmt;
 
 pub use assemble::{Assembled, assemble, constitutive};
@@ -43,8 +54,13 @@ pub use load::{body_force, face_pressure, face_traction};
 pub use quad::Rule;
 pub use shape::{Order, Shape, T4_FACES, T10_EDGES, T10_FACES, face_shape, shape};
 pub use stress::{Principal, principal, von_mises};
+pub use study::{BALANCE_REL, Load, PCG_REL_TOL, Road, Study, Support, free_modes, run};
+pub use result::{Balance, Cost, Criterion, OutsideLinear, Reaction, Safety, StudyResult, Worst};
+pub use support::FreeMode;
+pub use volmesh_core::{Name, VolMesh};
 
 pub use geom_core::linalg::SolveRefusal;
+use geom_core::Vec3;
 pub use material_core::MaterialError;
 
 /// Why an element, a load or an assembly cannot be answered: the named refusal every fn returns.
@@ -67,6 +83,52 @@ pub enum FeaError {
     Connectivity { len: usize, stride: usize },
     /// A count that does not match: `what` is "nodes", "face nodes" or "displacement".
     Dimension { what: &'static str, expected: usize, got: usize },
+    /// The study's elements form `pieces` > 1 separate bodies (no shared node joins them): a piece the supports do not
+    /// reach would be free while the rigid-mode check, which reads only the supports, says held. Refused before it.
+    Disconnected { pieces: usize },
+    /// The supports leave the body free to move: each [`FreeMode`] names a rigid motion in words. Checked before any
+    /// assembly, never left to a zero pivot.
+    Unconstrained { modes: alloc::vec::Vec<FreeMode> },
+    /// The reactions do not balance the applied loads: |F + R| / |F| = `force_rel` or the moment's `moment_rel` exceeds
+    /// the study's `tolerance`. The balance sees only the RIGID-BODY PROJECTION of the solve's residual (the sum of the
+    /// free residual and its moment): a residual that is self-equilibrated passes it, so it does not prove the field
+    /// accurate; `Cost::residual` is the true relative residual that bounds the rest.
+    Unbalanced { force_rel: f64, moment_rel: f64, tolerance: f64 },
+    /// A support or a load (`item`, its index in the study) names a face no boundary triangle of the mesh carries.
+    NoSuchFace { name: Name, item: &'static str, index: usize },
+    /// Load `load` (a force or pressure) is on a face support `support` holds: the load would go straight into the
+    /// reaction.
+    LoadOnSupport { load: usize, support: usize, name: Name },
+    /// Roller `support` is on a face that is not planar: a node lies `deviation` mm off the plane of its first triangle,
+    /// past `Tol.lin`. A roller on a curved face (radial restraint) is not modelled (owed FEA-PIN).
+    RollerNotPlanar { support: usize, name: Name, deviation: f64 },
+    /// Point support `support` names a point no mesh node lies within `Tol.lin` of.
+    NoSuchNode { support: usize, at: Vec3 },
+    /// The study has no load, or every load assembles to zero.
+    NoLoad,
+    /// The study needs `bytes` (assembly, the constrained system or the solve road) past the caller's `budget`, for
+    /// `elements` elements and `dofs` DOF; checked before the allocation (geom_core's `TooLarge`, with the counts).
+    TooLarge { elements: usize, dofs: usize, bytes: usize, budget: usize },
+}
+
+/// The doc_core-style words of a face name: `[extrude side 0 3]`.
+pub(crate) fn name_words(n: &Name) -> String {
+    use volmesh_core::OpKind;
+    let op = match n.op {
+        OpKind::Extrude => "extrude",
+        OpKind::Revolve => "revolve",
+        OpKind::Boolean => "boolean",
+        OpKind::Import => "import",
+        OpKind::Fillet => "fillet",
+        OpKind::Chamfer => "chamfer",
+    };
+    let role = alloc::format!("{:?}", n.role);
+    let role = match role.as_str() {
+        "CapStart" => String::from("cap_start"),
+        "CapEnd" => String::from("cap_end"),
+        r => r.to_lowercase(),
+    };
+    alloc::format!("[{} {} {} {}]", op, role, n.a, n.b)
 }
 
 impl From<MaterialError> for FeaError {
@@ -100,6 +162,43 @@ impl fmt::Display for FeaError {
             FeaError::Dimension { what, expected, got } => {
                 write!(f, "Dimension: {} expected {}, got {}", what, expected, got)
             }
+            FeaError::Disconnected { pieces } => {
+                write!(f, "Disconnected: the mesh is {} separate pieces; a study is one connected body", pieces)
+            }
+            FeaError::Unconstrained { modes } => {
+                write!(f, "Unconstrained: the supports leave {} rigid motion(s) free:", modes.iter().map(|m| m.count()).sum::<usize>())?;
+                for (i, m) in modes.iter().enumerate() {
+                    write!(f, "{} {}", if i == 0 { "" } else { ";" }, m)?;
+                }
+                Ok(())
+            }
+            FeaError::Unbalanced { force_rel, moment_rel, tolerance } => write!(
+                f,
+                "Unbalanced: reactions miss the applied loads by {:e} (force) and {:e} (moment), relative, past {:e}",
+                force_rel, moment_rel, tolerance
+            ),
+            FeaError::NoSuchFace { name, item, index } => {
+                write!(f, "NoSuchFace: {} {} names {}, which the mesh does not carry", item, index, name_words(name))
+            }
+            FeaError::LoadOnSupport { load, support, name } => {
+                write!(f, "LoadOnSupport: load {} is on {}, held by support {}", load, name_words(name), support)
+            }
+            FeaError::RollerNotPlanar { support, name, deviation } => write!(
+                f,
+                "RollerNotPlanar: roller {} on {}: a node lies {} mm off the face's plane",
+                support,
+                name_words(name),
+                deviation
+            ),
+            FeaError::NoSuchNode { support, at } => {
+                write!(f, "NoSuchNode: point support {} at ({}, {}, {}) is on no mesh node", support, at.x, at.y, at.z)
+            }
+            FeaError::NoLoad => write!(f, "NoLoad: the study has no load"),
+            FeaError::TooLarge { elements, dofs, bytes, budget } => write!(
+                f,
+                "TooLarge: {} elements, {} DOF need {} bytes, past the budget of {}",
+                elements, dofs, bytes, budget
+            ),
         }
     }
 }

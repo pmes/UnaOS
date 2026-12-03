@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! The linear static study on one solid body (VUGFEASTATIC, LEDGER SR1333; plan arc A5, §3.2).
+//!
+//! UNITS: the consistent mm-N-s-tonne system (plan §3.1): lengths mm, forces N, stress and pressure MPa = N/mm², density
+//! t/mm³ (material_core's internal unit), accelerations mm/s² (gravity 9810), energy N mm.
+//!
+//! A study is a [`VolMesh`] (volmesh_core, the C3D10 order), one material with its optional build orientation, the
+//! supports and loads on the brep face [`Name`]s the mesh's boundary triangles carry, and the solve parameters, all the
+//! caller's (none is a hidden constant): the road, PCG's stop and iteration cap, the balance tolerance, the byte budget
+//! and the `Tol` every geometric comparison takes (BP-vug-2).
+//!
+//! * Supports are HOMOGENEOUS (the held displacement is zero; a prescribed non-zero displacement is owed,
+//!   FEA-PRESCRIBED). `Fixed`: all three DOF of every node of the face. `Roller`: the face-normal DOF only, on a planar
+//!   face (symmetry planes, frictionless sliding); a curved face refuses `RollerNotPlanar`. `Point`: the flagged axes of
+//!   the node at a point (removing rigid modes in a test).
+//! * `Force` is a total vector spread as a UNIFORM traction over the face (its area by the same quadrature the traction
+//!   integrates, so the assembled total equals the given vector to rounding); a uniform traction applies no moment about
+//!   the face's centroid. `Pressure` is the follower load, positive INTO the body. `Gravity` is the body force ρ g with
+//!   ρ from material_core.
+//! * [`run`]: resolve the names, build the per-node support frames, refuse a disconnected mesh, refuse a body the
+//!   supports do not hold (both before any assembly), assemble, solve on the road the budget allows, recover the results,
+//!   check the balance. Every unsupported input is a named [`FeaError`].
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use geom_core::{Mat3, Tol, Vec3};
+use material_core::{Material, Process};
+use volmesh_core::{Name, VolMesh};
+
+use crate::FeaError;
+use crate::assemble::constitutive;
+use crate::load::{body_force, face_pressure, face_traction};
+use crate::result::{self, StudyResult};
+use crate::shape::Order;
+use crate::solve;
+use crate::support::{self, FreeMode};
+
+/// The balance tolerance the benchmarks pass (plan §3.2: reactions balance the loads to 1e-9 relative). A documented
+/// default for [`Study::balance_rel`], not a constant the core applies on its own.
+pub const BALANCE_REL: f64 = 1e-9;
+/// PCG's stop the benchmarks pass: the true relative residual. On a bending body block-Jacobi PCG stalls near 1e-9 to
+/// 1e-10 (measured in the arc's design: 2.4e-10 on the 819-DOF cantilever, 1.06e-9 on the 5,043-DOF one), so a tighter
+/// stop is refused `NotConverged`, never returned. A documented default for [`Study::pcg_rel_tol`].
+pub const PCG_REL_TOL: f64 = 1e-9;
+
+/// A support on the body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Support {
+    /// All three displacements zero on every node of the face.
+    Fixed { face: Name },
+    /// The displacement along the face's normal zero (the face must be planar).
+    Roller { face: Name },
+    /// The flagged axes (x, y, z) of the node within `Tol.lin` of `at` held.
+    Point { at: Vec3, axes: [bool; 3] },
+}
+
+/// A load on the body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Load {
+    /// A total force (N) spread as a uniform traction over the face.
+    Force { face: Name, total: Vec3 },
+    /// A pressure (MPa), positive into the body, following the (curved) face normal.
+    Pressure { face: Name, p: f64 },
+    /// An acceleration (mm/s²); the body force is ρ g.
+    Gravity { g: Vec3 },
+}
+
+/// Which of geom_core's sparse roads solves the constrained system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Road {
+    /// The envelope Cholesky after RCM when its bytes fit what is left of the budget, else PCG.
+    Auto,
+    /// The envelope (skyline) Cholesky after reverse Cuthill-McKee: exact to rounding.
+    Envelope,
+    /// Preconditioned conjugate gradient with 3x3 block-Jacobi, to `pcg_rel_tol`.
+    Pcg,
+}
+
+/// One linear static study. Every field is the caller's; [`Study::new`] fills the documented defaults.
+#[derive(Clone, Debug)]
+pub struct Study<'a> {
+    pub mesh: &'a VolMesh,
+    /// T10 (the default and the element of record); T4 runs the same mesh's corner tetrahedra on nodes 0..corners, kept
+    /// only as the documented counter-example (plan §3.2).
+    pub order: Order,
+    pub material: &'a Material,
+    /// The build orientation: the rotation taking material-frame vectors to part-frame vectors (`constitutive`).
+    pub build: Option<Mat3>,
+    /// How the part is made, for the design strength (material_core).
+    pub process: Process,
+    pub supports: Vec<Support>,
+    pub loads: Vec<Load>,
+    pub road: Road,
+    /// PCG's stop: the true relative residual (geom_core `Pcg::rel_tol`).
+    pub pcg_rel_tol: f64,
+    /// PCG's iteration cap (geom_core `Pcg::max_iter`); [`Study::new`] sets 4 x the DOF count.
+    pub pcg_max_iter: usize,
+    /// The balance tolerance (relative) past which a result refuses `Unbalanced`.
+    pub balance_rel: f64,
+    /// The bytes the whole study may allocate (assembly, the constrained system, the road), checked before allocating.
+    pub budget: usize,
+    pub tol: Tol,
+}
+
+impl<'a> Study<'a> {
+    /// A T10 study of `mesh` in `material` with no supports or loads, the Auto road, [`PCG_REL_TOL`], 4 x DOF PCG
+    /// iterations, [`BALANCE_REL`], an unlimited budget, a solid part.
+    pub fn new(mesh: &'a VolMesh, material: &'a Material, tol: Tol) -> Study<'a> {
+        Study {
+            mesh,
+            order: Order::T10,
+            material,
+            build: None,
+            process: Process::Solid,
+            supports: Vec::new(),
+            loads: Vec::new(),
+            road: Road::Auto,
+            pcg_rel_tol: PCG_REL_TOL,
+            pcg_max_iter: 4 * 3 * mesh.nodes.len(),
+            balance_rel: BALANCE_REL,
+            budget: usize::MAX,
+            tol,
+        }
+    }
+}
+
+/// The mesh as the study's element order sees it: the active nodes, the flat connectivity and the boundary faces (3 or
+/// 6 nodes each) with their names.
+pub(crate) struct Active<'a> {
+    pub order: Order,
+    pub nodes: &'a [Vec3],
+    pub cells: Vec<usize>,
+    pub faces: Vec<(Name, [usize; 6])>,
+    /// Nodes per boundary face: 3 (T4) or 6 (T10).
+    pub face_nodes: usize,
+}
+
+impl<'a> Active<'a> {
+    pub fn elements(&self) -> usize {
+        self.cells.len() / self.order.nodes()
+    }
+    pub fn dofs(&self) -> usize {
+        3 * self.nodes.len()
+    }
+    pub fn cell(&self, e: usize) -> &[usize] {
+        let m = self.order.nodes();
+        &self.cells[e * m..(e + 1) * m]
+    }
+    pub fn coords(&self, e: usize) -> Vec<Vec3> {
+        self.cell(e).iter().map(|&i| self.nodes[i]).collect()
+    }
+    pub fn face_coords(&self, f: &[usize; 6]) -> Vec<Vec3> {
+        f[..self.face_nodes].iter().map(|&i| self.nodes[i]).collect()
+    }
+}
+
+/// The active view of the study's mesh; every index checked (`NodeOutOfRange` names element and slot).
+pub(crate) fn active<'a>(s: &Study<'a>) -> Result<Active<'a>, FeaError> {
+    let m = s.mesh;
+    let (nodes, k, fk): (&[Vec3], usize, usize) = match s.order {
+        Order::T10 => (&m.nodes[..], 10, 6),
+        Order::T4 => (&m.nodes[..(m.corners as usize).min(m.nodes.len())], 4, 3),
+    };
+    let mut cells = Vec::with_capacity(m.tets.len() * k);
+    for (e, t) in m.tets.iter().enumerate() {
+        for (slot, &n) in t[..k].iter().enumerate() {
+            if n as usize >= nodes.len() {
+                return Err(FeaError::NodeOutOfRange { element: e, slot, node: n as usize, nodes: nodes.len() });
+            }
+            cells.push(n as usize);
+        }
+    }
+    let mut faces = Vec::with_capacity(m.boundary.len());
+    for (tri, b) in m.boundary.iter().enumerate() {
+        let mut f = [0usize; 6];
+        for (slot, &n) in b.nodes[..fk].iter().enumerate() {
+            if n as usize >= nodes.len() {
+                return Err(FeaError::NodeOutOfRange { element: b.element as usize, slot: tri, node: n as usize, nodes: nodes.len() });
+            }
+            f[slot] = n as usize;
+        }
+        faces.push((b.name, f));
+    }
+    Ok(Active { order: s.order, nodes, cells, faces, face_nodes: fk })
+}
+
+/// The connectivity and rigid-mode checks alone (what a face shows while supports are picked): `Ok(empty)` when the
+/// supports hold the body, `Ok(modes)` naming each free rigid motion, or the refusal of an earlier step (`NoSuchFace`,
+/// `LoadOnSupport`, `RollerNotPlanar`, `NoSuchNode`, `Disconnected`, `NodeOutOfRange`).
+///
+/// The rank threshold is the study's `Tol.ang`, used here and only here for this: an eigenvalue of the 6x6 support
+/// matrix at most `tol.ang` times the largest is a free mode. A mode free in exact arithmetic computes as O(1e-16) of
+/// the largest; a held one as about (support spread / body size)², so `tol.ang` (1e-9 by default) separates them unless
+/// the supports lie within about sqrt(tol.ang) = 3e-5 of the body size of a degenerate set (a line, a point).
+pub fn free_modes(s: &Study) -> Result<Vec<FreeMode>, FeaError> {
+    let a = active(s)?;
+    let frames = support::frames(s, &a)?;
+    support::connected(&a)?;
+    Ok(support::rigid_modes(&a, &frames, s.tol))
+}
+
+/// The assembled global load vector (node-major, 3 per active node) and whether a recalled density went into it.
+fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, bool), FeaError> {
+    let mut f = vec![0.0f64; a.dofs()];
+    let mut recalled = false;
+    let add = |f: &mut [f64], nodes: &[usize], fe: &[f64]| {
+        for (k, &node) in nodes.iter().enumerate() {
+            for c in 0..3 {
+                f[3 * node + c] += fe[3 * k + c];
+            }
+        }
+    };
+    for (li, load) in s.loads.iter().enumerate() {
+        match *load {
+            Load::Force { total, .. } => {
+                if !total.is_finite() {
+                    return Err(FeaError::NonFinite { what: "load", index: li });
+                }
+                let tris = &faces.loads[li];
+                // The area by the quadrature face_traction integrates: the x total of a unit x traction.
+                let mut area = 0.0;
+                for &t in tris {
+                    let fe = face_traction(&a.face_coords(&a.faces[t].1), Vec3::X)?;
+                    area += fe.chunks(3).map(|c| c[0]).sum::<f64>();
+                }
+                let traction = total * (1.0 / area);
+                for &t in tris {
+                    let fnodes = &a.faces[t].1[..a.face_nodes];
+                    let fe = face_traction(&a.face_coords(&a.faces[t].1), traction)?;
+                    add(&mut f, fnodes, &fe);
+                }
+            }
+            Load::Pressure { p, .. } => {
+                for &t in &faces.loads[li] {
+                    let fnodes = &a.faces[t].1[..a.face_nodes];
+                    let fe = face_pressure(&a.face_coords(&a.faces[t].1), p)?;
+                    add(&mut f, fnodes, &fe);
+                }
+            }
+            Load::Gravity { g } => {
+                if !g.is_finite() {
+                    return Err(FeaError::NonFinite { what: "load", index: li });
+                }
+                let rho = s.material.density()?;
+                recalled |= rho.recalled;
+                let b = g * rho.value;
+                for e in 0..a.elements() {
+                    let fe = body_force(a.order, &a.coords(e), b, e, s.tol)?;
+                    add(&mut f, a.cell(e), &fe);
+                }
+            }
+        }
+    }
+    Ok((f, recalled))
+}
+
+/// Run the study: resolve, connectivity, rigid-mode check, D, loads, assembly, the constrained solve, the results and
+/// the balance, in that order; the first refusal returns.
+pub fn run(s: &Study) -> Result<StudyResult, FeaError> {
+    let a = active(s)?;
+    let frames = support::frames(s, &a)?;
+    support::connected(&a)?;
+    let modes = support::rigid_modes(&a, &frames, s.tol);
+    if !modes.is_empty() {
+        return Err(FeaError::Unconstrained { modes });
+    }
+    let d = constitutive(s.material, s.build.as_ref())?;
+    if s.loads.is_empty() {
+        return Err(FeaError::NoLoad);
+    }
+    let (f, rho_recalled) = loads(s, &a, &frames.faces)?;
+    if f.iter().all(|&v| v == 0.0) {
+        return Err(FeaError::NoLoad);
+    }
+    let solved = solve::solve(s, &a, &frames, &d, &f)?;
+    result::results(s, &a, &frames, &d, &f, solved, d.recalled || rho_recalled)
+}

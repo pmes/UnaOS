@@ -1,0 +1,50 @@
+GO-RED kirsch-dropped-symmetry-roller
+file src/support.rs
+mutation: '                        nodes[node].push(normal, si, false, tol);' -> '                        let _ = node;'
+command: timeout 3000 cargo test --offline -p fea_core --test kirsch -- --nocapture --test-threads=1
+rc=101
+sha256 before a9790fbe6ba899665ca3a6342bd114f36f35d85166426560bb3ebd2fc427983a
+sha256 after restore a9790fbe6ba899665ca3a6342bd114f36f35d85166426560bb3ebd2fc427983a
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test hole_in_a_plate_kirsch_and_heywood ... plate with a hole: Kirsch 3, Heywood gross 3.0322
+| h | pieces per quarter circle | Kt (FE) | Kt / 3 - 1 | Kt / Heywood - 1 | worst point | on support |
+  hole-face nodes (corners and mid-edge): largest |r - 10| = 0.00e0 mm
+FAILED
+
+failures:
+
+failures:
+    hole_in_a_plate_kirsch_and_heywood
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+warning: unused variable: `normal`
+   --> unaos/libs/cad/fea_core/src/support.rs:266:21
+    |
+266 |                 let normal = snap(normal, tol);
+    |                     ^^^^^^ help: if this is intentional, prefix it with an underscore: `_normal`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `fea_core` (lib) generated 1 warning (run `cargo fix --lib -p fea_core` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 1.41s
+     Running tests/kirsch.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/49a22c53aff509e6/out/kirsch-49a22c53aff509e6)
+
+thread 'hole_in_a_plate_kirsch_and_heywood' (8089) panicked at unaos/libs/cad/fea_core/tests/bench/mod.rs:172:39:
+kirsch h 7.86 envelope: Unconstrained: the supports leave 6 rigid motion(s) free: free to translate in any direction; free to rotate about any axis through (50.000, 50.000, 1.000)
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: kirsch::bench::timed::{closure#0}
+   3: <core::result::Result<fea_core::result::StudyResult, fea_core::FeaError>>::unwrap_or_else::<kirsch::bench::timed::{closure#0}>
+   4: kirsch::bench::timed
+   5: kirsch::bench::both_roads
+   6: kirsch::hole_in_a_plate_kirsch_and_heywood
+   7: kirsch::hole_in_a_plate_kirsch_and_heywood::{closure#0}
+   8: <kirsch::hole_in_a_plate_kirsch_and_heywood::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --test kirsch`

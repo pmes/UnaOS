@@ -1,0 +1,40 @@
+GO-RED transverse-build-ignored
+file src/study.rs
+mutation: '    let d = constitutive(s.material, s.build.as_ref())?;' -> '    let d = constitutive(s.material, None)?;'
+command: timeout 3000 cargo test --offline -p fea_core --test transverse -- --nocapture --test-threads=1
+rc=101
+sha256 before fab5073ba0540845759f996b1773b2a1d288669b11d707267a5cff9427d3bceb
+sha256 after restore fab5073ba0540845759f996b1773b2a1d288669b11d707267a5cff9427d3bceb
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test elongation_ratio_is_the_modulus_ratio ...   cost transverse along the build axis envelope: nodes 369 elements 192 DOF 1107 held 44 bytes 13894880 road Envelope iterations 0 residual 5.88e-14 balance force 9.48e-15 moment 9.87e-16 time 448 ms
+  cost transverse along the build axis pcg: nodes 369 elements 192 DOF 1107 held 44 bytes 13894880 road Pcg iterations 289 residual 8.43e-10 balance force 3.00e-12 moment 4.99e-12 time 303 ms
+  roads transverse along the build axis: max |u_pcg - u_env| / max |u_env| = 7.15e-11
+  cost transverse across the build axis: nodes 369 elements 192 DOF 1107 held 44 bytes 13894880 road Envelope iterations 0 residual 5.88e-14 balance force 9.48e-15 moment 9.87e-16 time 446 ms
+transverse: along 1.000000000000e-2 mm (closed form 1.000000000000e-2), across 1.000000000000e-2 mm (6.666666666667e-3), ratio 1.000000000000000 (E_xy / E_z = 1.5), rel 3.33e-1
+FAILED
+
+failures:
+
+failures:
+    elongation_ratio_is_the_modulus_ratio
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeastatic/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.47s
+     Running tests/transverse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/590d23e1ae1b606b/out/transverse-590d23e1ae1b606b)
+
+thread 'elongation_ratio_is_the_modulus_ratio' (9027) panicked at unaos/libs/cad/fea_core/tests/transverse.rs:53:5:
+assertion failed: (ratio / 1.5 - 1.0).abs() <= PIN_RATIO
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: transverse::elongation_ratio_is_the_modulus_ratio
+   4: transverse::elongation_ratio_is_the_modulus_ratio::{closure#0}
+   5: <transverse::elongation_ratio_is_the_modulus_ratio::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+error: test failed, to rerun pass `-p fea_core --test transverse`

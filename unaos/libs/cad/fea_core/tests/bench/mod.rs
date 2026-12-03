@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+
+//! Fixtures for the study benchmarks (VUGFEASTATIC, LEDGER SR1333): the benchmark profiles at volmesh_core's own
+//! dimensions (its tests/common holds the same bar, quarter plate and annulus; they are not exported, so they are rebuilt
+//! here), the mesher call, a face Name finder by node predicate, the area-weighted face mean, the materials, and the
+//! cost line every benchmark prints.
+
+#![allow(dead_code)]
+
+use std::f64::consts::{FRAC_PI_2, PI};
+use std::time::Instant;
+
+use fea_core::{Name, Order, Road, Study, StudyResult, VolMesh, face_traction, run};
+use geom_core::{Arc2, Tol, Vec2, Vec3};
+use material_core::{Basis, Isotropic, Material, Model, Provenance, Sourced, Transverse, Unit};
+use sketch_core::{Edge, EntityId, Loop, Profile};
+use volmesh_core::{Frame, MeshParams, Sweep, mesh_sweep};
+
+pub const T: Tol = Tol::DEFAULT;
+/// Gravity, mm/s² (plan §3.1 units).
+pub const G: f64 = 9810.0;
+
+/// A closed polygon loop through `pts` (segment i from pts[i] to pts[i + 1], sketch entity i).
+pub fn lines(pts: &[(f64, f64)]) -> Loop {
+    let n = pts.len();
+    let mut area = 0.0;
+    let edges = (0..n)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % n]);
+            area += (a.0 * b.1 - b.0 * a.1) / 2.0;
+            Edge::Line { from: Vec2::new(a.0, a.1), to: Vec2::new(b.0, b.1), src: EntityId(i as u32) }
+        })
+        .collect();
+    Loop { edges, area }
+}
+
+/// A rectangular section w x d (the cantilever's 10 x 10).
+pub fn rect(w: f64, d: f64) -> Profile {
+    Profile { outer: lines(&[(0.0, 0.0), (w, 0.0), (w, d), (0.0, d)]), holes: vec![] }
+}
+
+/// volmesh_core's quarter plate: 100 x 100 with a quarter hole of radius 10 at the origin (the full plate W 200, d 20).
+pub fn quarter_plate() -> Profile {
+    let p = |x: f64, y: f64| Vec2::new(x, y);
+    let mut edges = vec![
+        Edge::Line { from: p(10.0, 0.0), to: p(100.0, 0.0), src: EntityId(0) },
+        Edge::Line { from: p(100.0, 0.0), to: p(100.0, 100.0), src: EntityId(1) },
+        Edge::Line { from: p(100.0, 100.0), to: p(0.0, 100.0), src: EntityId(2) },
+        Edge::Line { from: p(0.0, 100.0), to: p(0.0, 10.0), src: EntityId(3) },
+    ];
+    edges.push(Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: 10.0, start: FRAC_PI_2, sweep: -FRAC_PI_2 }, src: EntityId(4) });
+    Profile { outer: Loop { edges, area: 1e4 - 25.0 * PI }, holes: vec![] }
+}
+
+/// The quarter annulus r_i .. r_o in the first quadrant (lines on the x and y axes, the two arcs).
+pub fn quarter_annulus(ri: f64, ro: f64) -> Profile {
+    let p = |x: f64, y: f64| Vec2::new(x, y);
+    let edges = vec![
+        Edge::Line { from: p(ri, 0.0), to: p(ro, 0.0), src: EntityId(0) },
+        Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: ro, start: 0.0, sweep: FRAC_PI_2 }, src: EntityId(1) },
+        Edge::Line { from: p(0.0, ro), to: p(0.0, ri), src: EntityId(2) },
+        Edge::Arc { arc: Arc2 { centre: p(0.0, 0.0), radius: ri, start: FRAC_PI_2, sweep: -FRAC_PI_2 }, src: EntityId(3) },
+    ];
+    Profile { outer: Loop { edges, area: PI * (ro * ro - ri * ri) / 4.0 }, holes: vec![] }
+}
+
+/// The profile extruded `length` along z, meshed at `h` by volmesh_core.
+pub fn mesh(p: &Profile, length: f64, h: f64) -> VolMesh {
+    let sw = Sweep::Extrude { profile: p, frame: Frame::WORLD, dir: Vec3::Z, length };
+    mesh_sweep(&sw, &MeshParams { h, max_elements: 10_000_000 }, T).expect("mesh").mesh
+}
+
+/// The one face Name whose boundary triangles' corners all satisfy `on` (asserting exactly one name does).
+pub fn name_where(m: &VolMesh, on: impl Fn(Vec3) -> bool) -> Name {
+    let mut names: Vec<Name> = Vec::new();
+    for b in &m.boundary {
+        if b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize])) && !names.contains(&b.name) {
+            names.push(b.name);
+        }
+    }
+    let whole: Vec<Name> = names
+        .into_iter()
+        .filter(|n| m.boundary.iter().filter(|b| b.name == *n).all(|b| b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize]))))
+        .collect();
+    assert_eq!(whole.len(), 1, "expected one face, got {:?}", whole);
+    whole[0]
+}
+
+/// Every node index on the face `name` (corners and mids for T10, corners for T4).
+pub fn face_nodes(m: &VolMesh, name: Name, order: Order) -> Vec<usize> {
+    let k = if order == Order::T10 { 6 } else { 3 };
+    let mut v: Vec<usize> = m.boundary.iter().filter(|b| b.name == name).flat_map(|b| b.nodes[..k].iter().map(|&i| i as usize)).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// The area-weighted mean displacement over the face (consistent weights ∫ N_k dA from `face_traction` with a unit
+/// traction: the displacement work-conjugate to a uniform traction).
+pub fn face_mean(m: &VolMesh, name: Name, r: &StudyResult) -> Vec3 {
+    let k = if r.order == Order::T10 { 6 } else { 3 };
+    let (mut s, mut w) = (Vec3::ZERO, 0.0);
+    for b in m.boundary.iter().filter(|b| b.name == name) {
+        let coords: Vec<Vec3> = b.nodes[..k].iter().map(|&i| m.nodes[i as usize]).collect();
+        let fe = face_traction(&coords, Vec3::X).unwrap();
+        for j in 0..k {
+            s += r.displacement[b.nodes[j] as usize] * fe[3 * j];
+            w += fe[3 * j];
+        }
+    }
+    s * (1.0 / w)
+}
+
+fn src(v: f64, u: Unit, what: &'static str) -> Option<Sourced> {
+    Sourced::new(v, u, Basis::Typical, what, Provenance::Recalled).ok()
+}
+
+/// The isotropic benchmark fixture: E 200 GPa, nu 0.3 (plan §3.3's cantilever figures), S_y 235 MPa (the S235 yield,
+/// so a factor of safety exists).
+pub fn iso_fixture() -> Material {
+    let s = "test fixture (plan §3.3 benchmark figures)";
+    Material {
+        id: "iso-benchmark".into(),
+        model: Model::Isotropic(Isotropic {
+            young: src(200000.0, Unit::MPa, s),
+            poisson: src(0.3, Unit::One, s),
+            yield_strength: src(235.0, Unit::MPa, s),
+            ..Isotropic::default()
+        }),
+    }
+}
+
+/// A brittle isotropic fixture with an ultimate strength only (the MaxPrincipal criterion).
+pub fn brittle_fixture() -> Material {
+    let s = "test fixture (brittle, ultimate only)";
+    Material {
+        id: "brittle-fixture".into(),
+        model: Model::Isotropic(Isotropic {
+            young: src(3000.0, Unit::MPa, s),
+            poisson: src(0.35, Unit::One, s),
+            ultimate: src(50.0, Unit::MPa, s),
+            ..Isotropic::default()
+        }),
+    }
+}
+
+/// The transversely isotropic fixture of fea_core's tests/orthotropic.rs (E_xy 3000, E_z 2000, nu_xy 0.35, nu_xz 0.3,
+/// G_xz 900 MPa).
+pub fn ti_fixture() -> Material {
+    let s = |v: f64, u: Unit| Sourced::new(v, u, Basis::Measured, "test fixture", Provenance::Recalled).ok();
+    Material {
+        id: "ti-fixture".into(),
+        model: Model::Transverse(Transverse {
+            young_xy: s(3000.0, Unit::MPa),
+            young_z: s(2000.0, Unit::MPa),
+            poisson_xy: s(0.35, Unit::One),
+            poisson_xz: s(0.3, Unit::One),
+            shear_xz: s(900.0, Unit::MPa),
+            ..Transverse::default()
+        }),
+    }
+}
+
+pub fn s235() -> Material {
+    material_core::Library::builtin().get("steel-s235").unwrap().clone()
+}
+
+/// Run a study, timing it, and print the cost line every benchmark prints.
+pub fn timed(label: &str, s: &Study) -> (StudyResult, f64) {
+    let t = Instant::now();
+    let r = run(s).unwrap_or_else(|e| panic!("{}: {}", label, e));
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    let c = r.cost;
+    println!(
+        "  cost {}: nodes {} elements {} DOF {} held {} bytes {} road {:?} iterations {} residual {:.2e} balance force {:.2e} moment {:.2e} time {:.0} ms",
+        label, c.nodes, c.elements, c.dofs, c.constrained, c.bytes, c.road, c.iterations, c.residual, r.balance.force_rel, r.balance.moment_rel, ms
+    );
+    (r, ms)
+}
+
+/// The same study on the other road: max |u_a − u_b| / max |u_a|.
+pub fn cross(a: &StudyResult, b: &StudyResult) -> f64 {
+    let um = a.displacement.iter().fold(0.0f64, |m, v| m.max(v.x.abs()).max(v.y.abs()).max(v.z.abs()));
+    let d = a.displacement.iter().zip(&b.displacement).fold(0.0f64, |m, (x, y)| {
+        let e = *x - *y;
+        m.max(e.x.abs()).max(e.y.abs()).max(e.z.abs())
+    });
+    d / um
+}
+
+/// The bits of a result's displacement and nodal stress (determinism).
+pub fn bits(r: &StudyResult) -> Vec<u64> {
+    let mut v: Vec<u64> = r.displacement.iter().flat_map(|u| [u.x.to_bits(), u.y.to_bits(), u.z.to_bits()]).collect();
+    v.extend(r.nodal_stress.iter().flat_map(|s| s.iter().map(|x| x.to_bits())));
+    v
+}
+
+/// Run `s` on the envelope and on PCG; print both cost lines and the agreement; return (envelope, pcg, agreement).
+pub fn both_roads(label: &str, s: &Study) -> (StudyResult, StudyResult, f64) {
+    let mut e = s.clone();
+    e.road = Road::Envelope;
+    let mut p = s.clone();
+    p.road = Road::Pcg;
+    let (re, _) = timed(&format!("{} envelope", label), &e);
+    let (rp, _) = timed(&format!("{} pcg", label), &p);
+    let x = cross(&re, &rp);
+    println!("  roads {}: max |u_pcg - u_env| / max |u_env| = {:.2e}", label, x);
+    (re, rp, x)
+}
+
+pub fn rel(a: f64, b: f64) -> f64 {
+    ((a - b) / b).abs()
+}
+
+/// The mean over `ids` of `f(node)`.
+pub fn mean(ids: &[usize], f: impl Fn(usize) -> f64) -> f64 {
+    ids.iter().map(|&i| f(i)).sum::<f64>() / ids.len() as f64
+}
