@@ -361,6 +361,7 @@ fn write_log() {
         serial_println!("[panic] log not written reason=root-not-unafs");
         return;
     }
+    crate::fs::pathauth::stamp_trees_once(&mt); // PATHAUTH2 (SR10257): the marker must carry `machine` (create_row) to be trusted next boot
     ensure_dir(&mt, "/var");
     ensure_dir(&mt, DIR);
     let n = boot_number(&mt, true);

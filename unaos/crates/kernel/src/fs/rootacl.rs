@@ -291,7 +291,7 @@ pub fn store_file_refused(mt: &MountTable, path: &str) -> Option<String> {
         return None;
     }
     match mt.get_attr(path, "owner", KERNEL_PRINCIPAL) {
-        Ok(AttrValue::Str(s)) if s == SYSTEM_OWNER => None,
+        Ok(AttrValue::Str(s)) if s == SYSTEM_OWNER || s == pathauth_core::MACHINE_OWNER => None, // PATHAUTH2 (SR10257): a kernel file made under a `machine` parent
         Ok(AttrValue::Str(s)) => Some(s),
         Ok(_) => Some(String::from("?")),
         Err(VfsError::Backend("no-attr")) => {
@@ -325,18 +325,18 @@ pub fn machine_store_path(path: &str) -> bool {
 pub fn store_open_refused(path: &str, write: bool, principal: &str) -> bool {
     use core::sync::atomic::{AtomicBool, Ordering};
     static SAID: AtomicBool = AtomicBool::new(false);
-    if !write || !machine_store_path(path) || admin_principal(principal) {
+    if !write || !machine_store_path(path) { // PATHAUTH2 (SR10257): the store is the kernel's alone — no ring-3 program writes it, and no kernel caller writes it as the administrator
         return false;
     }
     if !SAID.swap(true, Ordering::AcqRel) {
-        serial_println!("[rootacl] open refused path={} principal={} reason=machine-store (B1160: kernel and the administrator write here)", path, principal);
+        serial_println!("[rootacl] open refused path={} principal={} reason=machine-store (B1160, SR10257: the kernel writes here)", path, principal);
     }
     true
 }
 
 /// MACHINESTOREOPEN leg of `tests rootacl`: the shared verdict both arches' `SYS_OPEN` ask. An `anon` write of the store's
 /// `general` (8.3 and lower-case relative spellings) must be refused, its read admitted, a path outside the store and a
-/// near-miss folder admitted, and the administrator (when the user store names one) admitted. One summary line.
+/// near-miss folder admitted, and the administrator (when the user store names one) REFUSED (PATHAUTH2, SR10257). One summary line.
 fn store_open_leg(admin: Option<&str>) -> bool {
     const P: &str = "/SETTINGS/GENERAL";
     let w = store_open_refused(P, true, "anon") && store_open_refused("settings/general", true, "anon");
@@ -346,12 +346,12 @@ fn store_open_leg(admin: Option<&str>) -> bool {
     let admin_tok = match admin {
         Some(n) => {
             let p = alloc::format!("user:{}#0", n);
-            if store_open_refused(P, true, &p) { "REFUSED" } else { "ok" }
+            if store_open_refused(P, true, &p) { "refused" } else { "ADMITTED" }
         }
         None => "no-admin",
     };
     let ok = |b: bool| if b { "ok" } else { "REFUSED" };
-    let pass = w && r && other && near && admin_tok != "REFUSED";
+    let pass = w && r && other && near && admin_tok != "ADMITTED"; // PATHAUTH2 (SR10257): the administrator's program is refused too
     serial_println!(
         ":: MACHINESTOREOPEN: write={} read={} other={} near={} admin={} -> {} :: path={} by=anon ::",
         if w { "refused" } else { "ADMITTED" },

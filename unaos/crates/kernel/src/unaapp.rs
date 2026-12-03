@@ -240,6 +240,21 @@ fn rename_drive(pid: u64, slot: u64) -> Result<u64, &'static str> {
 /// RING3RENAME (B608): the trash drive (module doc) — lay, spawn the second window, Ctrl+1 + Delete, Ctrl+Q, read
 /// back. The word for the witness (`ok`, `bad`, or the step that failed) and the id check's word.
 fn trash_leg(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str, &'static str) {
+    // PATHAUTH2 (SR10257): with no session the drive runs in `/home`, which is the kernel's (`machine`); the leg makes
+    // its two folders public for the drive (below) and gives them back their `machine` row on EVERY exit, here.
+    let home = trash_home();
+    let r = trash_leg_inner(mt, img);
+    if home == "/home" {
+        let m = crate::fs::vfs::AttrValue::Str(alloc::string::String::from(pathauth_core::MACHINE_OWNER));
+        for d in [alloc::format!("/home/{}", TRASH_FIX_DIR), alloc::format!("/home/{}", una_abi::TRASH_DIR_NAME)] {
+            let _ = mt.set_attr(&d, "owner", m.clone(), crate::fs::vfs::KERNEL_PRINCIPAL);
+        }
+        serial_println!("[unaapp] trash home=/home rows=restored (the leg's public window closed)");
+    }
+    r
+}
+
+fn trash_leg_inner(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str, &'static str) {
     use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as K};
     use una_abi::{INPUT_EV_KEY_DOWN as D, INPUT_EV_KEY_UP as U, KEY_CTRL_DIGIT};
     let home = trash_home();
@@ -255,6 +270,9 @@ fn trash_leg(mt: &crate::fs::vfs::MountTable, img: &[u8]) -> (&'static str, &'st
     for d in dirs {
         if mt.stat(d).is_err() && mt.create(d, NodeKind::Dir, K).is_err() {
             return ("lay-dir", "n/a");
+        }
+        if home == "/home" && d != "/home" {
+            let _ = mt.remove_attr(d, "owner", K); // PATHAUTH2 (SR10257): public for the no-session drive; `trash_leg` restores the row
         }
     }
     for p in [victim.as_str(), trashed.as_str()] {

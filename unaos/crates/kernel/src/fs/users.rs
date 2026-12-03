@@ -3279,21 +3279,52 @@ fn ensure_home_native(name: &[u8]) -> Option<Result<&'static str, UsersError>> {
         Ok(l) => l,
         Err(_) => return Some(Err(UsersError::BadName)),
     };
-    let child = alloc::format!("{}/{}", HOME_ROOT, leaf); let owner = home_principal(name); // HOMEPRIV (B528, R109 §2): `user:<name>#<uid>`, the leaf is created AS it (vfs NativeBackend::create writes the owner row). ⚠ LINE-NEUTRAL fold
+    let child = alloc::format!("{}/{}", HOME_ROOT, leaf); let owner = home_principal(name); // HOMEPRIV (B528, R109 §2): `user:<name>#<uid>`
+    // PATHAUTH2 (SR10257): `/home` is the kernel's (`machine`): only the kernel creates in it, so the home is made AS
+    // THE KERNEL and then given its user's row; an existing home whose rows are not the kernel's or this user's
+    // (a program's squat, a deleted uid's home) is never adopted — it is held aside under its own rows and a fresh
+    // home is made (`pathauth_core::home_verdict`).
+    crate::fs::pathauth::stamp_trees_once(&mt);
     let mut verdict = "exists";
-    for p in [HOME_ROOT, child.as_str()] {
-        match mt.stat(p) {
-            Ok(st) if st.kind == NodeKind::Dir => {}
-            Ok(_) => return Some(Err(UsersError::Volume)),
-            Err(VfsError::NoSuchPath) => {
-                if mt.create(p, NodeKind::Dir, home_creator(p, &owner)).or_else(|_| mt.create(p, NodeKind::Dir, KERNEL_PRINCIPAL)).is_err() { // HOMEPRIV (B528): `/home` kernel-made and public, `/home/<name>` its user's; a refused user create retries as the kernel and `home_owner_row` writes the row. ⚠ LINE-NEUTRAL fold
-                    serial_println!("[users] home=/home/{} NOT created reason=native-create volume=unafs", leaf);
-                    return Some(Err(UsersError::Volume));
-                }
-                verdict = "created";
+    match mt.stat(HOME_ROOT) {
+        Ok(st) if st.kind == NodeKind::Dir => {}
+        Ok(_) => return Some(Err(UsersError::Volume)),
+        Err(VfsError::NoSuchPath) => {
+            if mt.create(HOME_ROOT, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
+                serial_println!("[users] home=/home/{} NOT created reason=native-create volume=unafs", leaf);
+                return Some(Err(UsersError::Volume));
             }
-            Err(_) => return Some(Err(UsersError::Volume)),
         }
+        Err(_) => return Some(Err(UsersError::Volume)),
+    }
+    match mt.stat(&child) {
+        Ok(st) if st.kind == NodeKind::Dir => {
+            if let Some(want) = owner.as_deref() {
+                let row = home_owner_of(&mt, &child).ok().flatten();
+                let (inside, overflow) = if row.as_deref() == Some(want) { (alloc::vec::Vec::new(), false) } else { home_inside_rows(&mt, &child) };
+                if pathauth_core::home_verdict(row.as_deref(), inside.iter().map(|s| s.as_str()), overflow, want) == pathauth_core::Home::Hold {
+                    let Some(held) = (0..100).map(|k| alloc::format!("{}/.held-{}-{}", HOME_ROOT, leaf, k)).find(|h| mt.stat(h).is_err()) else {
+                        serial_println!("[users] home=/home/{} NOT held reason=no-free-name (refused)", leaf);
+                        return Some(Err(UsersError::Volume));
+                    };
+                    if mt.rename(&child, &held, KERNEL_PRINCIPAL).is_err() || mt.create(&child, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
+                        serial_println!("[users] home=/home/{} NOT held reason=native-rename (refused)", leaf);
+                        return Some(Err(UsersError::Volume));
+                    }
+                    serial_println!("[users] home={} held={} row={} inside_foreign={} -> fresh home", leaf, held, row.as_deref().unwrap_or("none"), overflow || inside.iter().any(|r| r != want && r != pathauth_core::MACHINE_OWNER));
+                    verdict = "created";
+                }
+            }
+        }
+        Ok(_) => return Some(Err(UsersError::Volume)),
+        Err(VfsError::NoSuchPath) => {
+            if mt.create(&child, NodeKind::Dir, KERNEL_PRINCIPAL).is_err() {
+                serial_println!("[users] home=/home/{} NOT created reason=native-create volume=unafs", leaf);
+                return Some(Err(UsersError::Volume));
+            }
+            verdict = "created";
+        }
+        Err(_) => return Some(Err(UsersError::Volume)),
     }
     serial_println!("[users] home=/home/{} {} volume=unafs", leaf, verdict); home_owner_row(&mt, &child, leaf, owner.as_deref(), verdict); home_kernel_rows(&mt, &child, leaf, owner.as_deref()); // SMALLFIX9 (B533): the kernel-made files inside the home gain the same row. HOMEPRIV (B528): a home with no owner row gains one, once (`[users] home=<name> owner=set`). ⚠ LINE-NEUTRAL fold
     Some(Ok(verdict))
@@ -3689,15 +3720,6 @@ fn home_principal(name: &[u8]) -> Option<alloc::string::String> {
     id_of(name).map(|uid| alloc::format!("user:{}#{}", n, uid))
 }
 
-/// HOMEPRIV: who creates `p` in `ensure_home_native` — `/home` the kernel (public), the leaf its user.
-#[cfg(feature = "unafs")]
-fn home_creator<'a>(p: &str, owner: &'a Option<alloc::string::String>) -> &'a str {
-    match owner {
-        Some(o) if p != HOME_ROOT => o.as_str(),
-        _ => crate::fs::vfs::KERNEL_PRINCIPAL,
-    }
-}
-
 /// HOMEPRIV: the `owner` row on `path`, read at kernel authority: `Ok(Some(row))`, `Ok(None)` when the key is
 /// absent (the native arm's `Backend("no-attr")`), `Err` for any other failure (nothing is written on that).
 #[cfg(feature = "unafs")]
@@ -3726,8 +3748,10 @@ fn home_owner_uid(row: &str) -> &str {
 fn home_owner_row(mt: &crate::fs::vfs::MountTable, path: &str, leaf: &str, owner: Option<&str>, verdict: &str) {
     use crate::fs::vfs::{AttrValue, KERNEL_PRINCIPAL};
     let Some(want) = owner else { return };
-    if !matches!(home_owner_of(mt, path), Ok(None)) {
-        return; // a row is there (this user's, or a deleted uid's: never rewritten), or the read failed
+    match home_owner_of(mt, path) {
+        Ok(None) => {}
+        Ok(Some(r)) if r == pathauth_core::MACHINE_OWNER => {} // PATHAUTH2 (SR10257): made by the kernel under `/home` (create_row); now its user's
+        _ => return, // this user's row already (a foreign one was held aside by `ensure_home_native`), or the read failed
     }
     match mt.set_attr(path, "owner", AttrValue::Str(alloc::string::String::from(want)), KERNEL_PRINCIPAL) {
         Ok(()) => serial_println!("[users] home={} owner=set uid={} was={}", leaf, home_owner_uid(want), verdict),
@@ -3819,15 +3843,22 @@ fn home_kernel_rows(mt: &crate::fs::vfs::MountTable, home: &str, leaf: &str, own
         Ok(Some(_)) => already += 1,
         Err(_) => {}
     };
-    for rel in [prefs_core::files::DIR, ".holocron"] {
-        let dir = alloc::format!("{}/{}", home, rel);
-        if !matches!(mt.stat(&dir), Ok(st) if st.kind == NodeKind::Dir) {
-            continue;
-        }
-        one(&dir);
-        if let Ok(ents) = mt.list_as(&dir, KERNEL_PRINCIPAL) {
-            for e in ents.iter().take(64) {
-                one(&alloc::format!("{}/{}", dir, e.name));
+    // PATHAUTH2 (SR10257): every row-less entry of the home, a bounded walk (depth 3, at most 512 entries) — was
+    // `settings` and `.holocron` only, so a kernel-made `.Trash`, `.config` or `Desktop` stayed public.
+    let _ = NodeKind::Dir;
+    let mut stack: alloc::vec::Vec<(alloc::string::String, u32)> = alloc::vec![(alloc::string::String::from(home), 0)];
+    let mut seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(ents) = mt.read_dir_kinds(&dir) else { continue };
+        for (n, kind) in ents {
+            if seen >= HOME_WALK_MAX {
+                break;
+            }
+            seen += 1;
+            let p = alloc::format!("{}/{}", dir, n);
+            one(&p);
+            if kind == NodeKind::Dir && depth + 1 < HOME_WALK_DEPTH {
+                stack.push((p, depth + 1));
             }
         }
     }
@@ -4137,4 +4168,37 @@ fn keyboot_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Option<Result<(::un
 fn keyboot_seal(password: &[u8], kdf: ::unafs::KdfParams) -> Option<Result<(::unafs::KeySlot, ::unafs::RecoveryWords), ::unafs::KeySlotError>> {
     let _ = (password, kdf);
     None
+}
+
+/// PATHAUTH2 (SR10257): the bounds of a walk inside a home (`home_kernel_rows`, `home_inside_rows`).
+#[cfg(feature = "unafs")]
+const HOME_WALK_DEPTH: u32 = 3;
+#[cfg(feature = "unafs")]
+const HOME_WALK_MAX: usize = 512;
+
+/// PATHAUTH2 (SR10257): every owner row inside the home at `home` (bounded walk), and whether the walk overflowed —
+/// `pathauth_core::home_verdict`'s question before an existing home is adopted.
+#[cfg(feature = "unafs")]
+fn home_inside_rows(mt: &crate::fs::vfs::MountTable, home: &str) -> (alloc::vec::Vec<alloc::string::String>, bool) {
+    use crate::fs::vfs::NodeKind;
+    let mut rows = alloc::vec::Vec::new();
+    let mut stack: alloc::vec::Vec<(alloc::string::String, u32)> = alloc::vec![(alloc::string::String::from(home), 0)];
+    let mut seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(ents) = mt.read_dir_kinds(&dir) else { continue };
+        for (n, kind) in ents {
+            seen += 1;
+            if seen > HOME_WALK_MAX {
+                return (rows, true);
+            }
+            let p = alloc::format!("{}/{}", dir, n);
+            if let Ok(Some(r)) = home_owner_of(mt, &p) {
+                rows.push(r);
+            }
+            if kind == NodeKind::Dir && depth + 1 < HOME_WALK_DEPTH {
+                stack.push((p, depth + 1)); // deeper rows are not asked: stated in SECURITY.md PATHAUTH2
+            }
+        }
+    }
+    (rows, false)
 }

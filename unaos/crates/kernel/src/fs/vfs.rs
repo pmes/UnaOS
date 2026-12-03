@@ -766,7 +766,7 @@ impl MountTable {
         // SOURCE is writable. Correct, and unreachable today only because `/boot` and `/apps` are one
         // volume with one posture — which is the same unstated "both mounts share a posture"
         // invariant that produced this defect, now load-bearing in one more place.
-        bf.authorize_write(relf, principal)?;
+        bf.authorize_write(relf, principal)?; bf.authorize_write(&receiving_dir(relf), principal)?; // PATHAUTH2 (SR10257): and the LEAVING directory (was asked by the ring-3 rename wrapper only)
         bt.authorize_write(&receiving_dir(relt), principal)?;
         crate::fs::ns_bump(b.rename(rf, rt, principal)) // NSGEN (SR3) — one bump for a mutation that changes TWO listings (both ends are on one volume by the refusal above, and a consumer only cares that the generation moved); same line-neutral fold.
     }
@@ -1921,7 +1921,7 @@ impl VfsBackend for NativeBackend {
                     ::unafs::inode::AttributeValue::String(principal.to_string()),
                 )
                 .map_err(|_| VfsError::Backend("unafs-owner"))?;
-            }
+            } else if principal == KERNEL_PRINCIPAL { if let Some(r) = pathauth_core::create_row(&native_abs(rel), native_own_row(fs, parent_id).as_deref()).map(String::from) { fs.set_attribute(id, String::from("owner"), ::unafs::inode::AttributeValue::String(r)).map_err(|_| VfsError::Backend("unafs-owner"))?; } } // PATHAUTH2 (SR10257): a kernel-made object takes its parent's own row (`machine` under the kernel's directories, the home owner's in a home; none under a system tree or for /var/tmp)
             Ok(Stat {
                 kind,
                 size: 0,
@@ -1989,7 +1989,7 @@ impl VfsBackend for NativeBackend {
             if matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::IsADirectory); // directory removal is a separate verb
             }
-            let (parent_id, leaf) = native_parent(fs, rel)?;
+            let (parent_id, leaf) = native_parent(fs, rel)?; native_write_authz(fs, parent_id, principal)?; // PATHAUTH2 (SR10257): the leaving directory too — an entry of the kernel's (or another's) directory is removed by nobody else
             fs.unlink(parent_id, &leaf)
                 .map_err(|_| VfsError::Backend("unafs-unlink"))?;
             Ok(())
@@ -2060,7 +2060,7 @@ impl VfsBackend for NativeBackend {
             if !matches!(native_kind(ino.kind), NodeKind::Dir) {
                 return Err(VfsError::NotADirectory); // a file is `unlink`'s business
             }
-            let (parent_id, leaf) = native_parent(fs, rel)?; // bare root -> IsADirectory
+            let (parent_id, leaf) = native_parent(fs, rel)?; native_write_authz(fs, parent_id, principal)?; // bare root -> IsADirectory. PATHAUTH2 (SR10257): the leaving directory too
             fs.rmdir(parent_id, &leaf).map(|_| ()).map_err(|e| match e {
                 ::unafs::fs::FileSystemError::DirectoryNotEmpty => VfsError::Backend("not-empty"),
                 ::unafs::fs::FileSystemError::NotADirectory => VfsError::NotADirectory,
@@ -2158,7 +2158,7 @@ impl VfsBackend for NativeBackend {
                 }
                 if principal != KERNEL_PRINCIPAL && !crate::fs::rootacl::under_system(fs, dir) { // ROOTACL (B456): inherits `system`
                     attributes.insert(String::from("owner"), ::unafs::inode::AttributeValue::String(principal.to_string()));
-                }
+                } else if principal == KERNEL_PRINCIPAL { if let Some(r) = pathauth_core::create_row(&alloc::format!("{}/{}", path.trim_end_matches('/'), name), native_own_row(fs, dir).as_deref()).map(String::from) { attributes.insert(String::from("owner"), ::unafs::inode::AttributeValue::String(r)); } } // PATHAUTH2 (SR10257): create_row, as `create`
                 batch.push(::unafs::BatchFile { name: name.clone(), data: Vec::new(), attributes });
             }
             match fs.create_files_batch(dir, batch) {
@@ -4154,7 +4154,7 @@ impl MountTable {
             return Ok(());
         }
         let vol = b.on_volume(rel);
-        if !crate::fs::rootacl::machine_store_path(&vol) || crate::fs::rootacl::admin_principal(principal) {
+        if !crate::fs::rootacl::machine_store_path(&vol) && !pathauth_core::kernel_record(&vol) { // PATHAUTH2 (SR10257): the K1 ACL records `/acl-*` too; and the store is the kernel's alone (no ring-3 program and no kernel caller writes it as the administrator)
             return Ok(());
         }
         let on_root = match self.resolve("/") {
@@ -4165,7 +4165,7 @@ impl MountTable {
             return Ok(());
         }
         if !SAID.swap(true, Ordering::AcqRel) {
-            serial_println!("[vfs] machine store refused path={} principal={} (B1174: the kernel and the administrator write the machine store, on every volume kind)", vol, principal);
+            serial_println!("[vfs] machine store refused path={} principal={} (B1174, SR10257: the kernel writes the machine store and its records, on every volume kind)", vol, principal);
         }
         Err(VfsError::Denied)
     }
@@ -4181,5 +4181,14 @@ impl MountTable {
         let (b, rel) = self.resolve(path)?;
         self.machine_store_wall(b, rel, principal)?;
         b.authorize_write(rel, principal)
+    }
+}
+
+/// PATHAUTH2 (SR10257): the object's OWN `owner` row (no parent walk), for `create_row`.
+#[cfg(any(target_arch = "aarch64", feature = "unafs"))]
+fn native_own_row(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64) -> Option<String> {
+    match fs.read_inode(id).ok()?.attributes.get("owner") {
+        Some(::unafs::inode::AttributeValue::String(s)) => Some(s.clone()),
+        _ => None,
     }
 }

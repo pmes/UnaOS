@@ -154,6 +154,7 @@ pub fn do_set(req: &[u8], principal: &str) -> i64 {
     // SMALLFIX4 item 12: SECREVIEW F2's path check is gone — ROOTACL (B456) stamps the system trees `system`-owned and
     // `vfs::native_write_authz` -> `rootacl::write_verdict` refuses the set below (EACCES) for all but kernel + administrator.
     let mt = table();
+    crate::fs::pathauth::stamp_trees_once(&mt); // PATHAUTH2 (SR10257): no ring-3 door acts on an unstamped root
     match mt.set_attr(path, key, v, principal) {
         Ok(()) => 0,
         Err(e) => crate::fs::pathauth::hide_absent(&mt, path, principal, errno_of(&e)), // PATHAUTH2 (SR10257): no existence oracle

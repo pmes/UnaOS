@@ -164,6 +164,7 @@ pub fn flush(why: &str) {
         IN_WRITE.store(false, Ordering::Release);
         return;
     }
+    crate::fs::pathauth::stamp_trees_once(&mt); // PATHAUTH2 (SR10257): /var and /var/log are the kernel's before it writes there
     ensure_dir(&mt, "/var");
     ensure_dir(&mt, DIR);
     let mut first = false;

@@ -89,6 +89,7 @@ pub fn write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64
         return una_abi::EINVAL;
     }
     let mt = crate::shell::vfs_mount_table();
+    stamp_trees_once(&mt); // PATHAUTH2 (SR10257): no ring-3 door acts on an unstamped root
     // PATHAUTH2 (SR10257) 1e: AUTHORIZE FIRST, every sub-verb. Before anything is said about `path` (its kind, its size,
     // whether it exists) the caller must hold WRITE where the verb acts: the path when it exists, else its nearest
     // existing ancestor (where a create or MKDIRS lands). An unauthorized caller gets `-EACCES` whatever the path holds.
@@ -180,6 +181,57 @@ pub fn hide_absent(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, e: i6
     }
     let at = pathauth_core::nearest_existing(path, |p| mt.stat(p).is_ok());
     if mt.open_read(at, who).is_ok() { e } else { una_abi::EACCES }
+}
+
+/// PATHAUTH2 (SR10257): stamp the kernel's own directories once per boot on a native root — `pathauth_core::
+/// KERNEL_TREES` take `machine` (any other row replaced: a squatted `/home` on an old volume is taken back; its homes
+/// are judged one by one at `ensure_home`), `/var/tmp` (the public scratch) is made and carries no row, and every
+/// row-less direct entry of `/var/log` takes `machine`. Called before the kernel's first writes under them (bootwit,
+/// bootlog, the panic log, `ensure_home`) and before every ring-3 mutating door acts (the path door, the attribute
+/// set, the Linux ABI's writers) — not from the per-verb table builder, which must touch no disk. Kernel authority. One line, the first time.
+pub fn stamp_trees_once(mt: &crate::fs::vfs::MountTable) {
+    use core::sync::atomic::{AtomicU8, Ordering};
+    use crate::fs::vfs::{AttrValue, NodeKind, KERNEL_PRINCIPAL as K};
+    static STATE: AtomicU8 = AtomicU8::new(0); // 0 not yet, 1 running, 2 done
+    if STATE.load(Ordering::Acquire) == 2 || !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
+        return;
+    }
+    if STATE.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return;
+    }
+    let mut wrote = 0usize;
+    for d in pathauth_core::KERNEL_TREES {
+        if d != "/" && mt.stat(d).is_err() {
+            let _ = mt.create(d, NodeKind::Dir, K);
+        }
+        let row = match mt.get_attr(d, "owner", K) {
+            Ok(AttrValue::Str(s)) => Some(s),
+            _ => None,
+        };
+        if row.as_deref() != Some(pathauth_core::MACHINE_OWNER)
+            && mt.set_attr(d, "owner", AttrValue::Str(alloc::string::String::from(pathauth_core::MACHINE_OWNER)), K).is_ok()
+        {
+            wrote += 1;
+        }
+    }
+    let scratch = pathauth_core::PUBLIC_SCRATCH;
+    if mt.stat(scratch).is_err() {
+        let _ = mt.create(scratch, NodeKind::Dir, K);
+    }
+    let _ = mt.remove_attr(scratch, "owner", K);
+    let mut logs = 0usize;
+    if let Ok(ents) = mt.read_dir("/var/log") {
+        for e in ents.iter().take(512) {
+            let p = alloc::format!("/var/log/{}", e.name);
+            if matches!(mt.get_attr(&p, "owner", K), Err(crate::fs::vfs::VfsError::Backend("no-attr")))
+                && mt.set_attr(&p, "owner", AttrValue::Str(alloc::string::String::from(pathauth_core::MACHINE_OWNER)), K).is_ok()
+            {
+                logs += 1;
+            }
+        }
+    }
+    STATE.store(2, Ordering::Release);
+    serial_println!("[pathauth] trees owner=machine dirs={} stamped={} scratch={} varlog_rows={}", pathauth_core::KERNEL_TREES.len(), wrote, scratch, logs);
 }
 
 // The core's header length is una-abi's (the core has no dependency to read it from).

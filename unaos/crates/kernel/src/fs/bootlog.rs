@@ -47,6 +47,7 @@ fn num(name: &str) -> Option<u32> {
 
 fn choose(mt: &crate::fs::vfs::MountTable) -> Option<u32> {
     use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL};
+    crate::fs::pathauth::stamp_trees_once(mt); // PATHAUTH2 (SR10257): /var and /var/log are the kernel's before it writes there
     if mt.stat("/var").is_err() {
         let _ = mt.create("/var", NodeKind::Dir, KERNEL_PRINCIPAL);
     }
