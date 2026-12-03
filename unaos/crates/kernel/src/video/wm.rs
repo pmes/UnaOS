@@ -34132,11 +34132,12 @@ pub fn app_mint_restore(owner: u64, note: Option<(u64, u64)>) -> Option<(u64, u6
 // and focuses windows of its own; AETHER.ELF's drive held during it lost its keystrokes (the PDF step never reached the
 // wire on tip2-4). `aether::boot_held` holds the drive while the battery is registered and not done, bounded.
 
-/// Registration time of the window battery (ms; 0 = not registered on this build, which reads as done).
+/// When the window battery became expected (ms: `winx` queued, x86 syscall.rs; 0 = not on this build, which reads as done).
 static WINDOW_BATTERY_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 static WINDOW_BATTERY_DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-/// The longest the drive waits for the battery (it waits up to 20 s for the login to settle, then runs in seconds).
-const WINDOW_BATTERY_MAX_MS: u64 = 120_000;
+/// The longest the drive waits for the battery, from `winx` being queued (the battery waits up to 20 s for the login to
+/// settle, then runs in seconds; a `winx` that returns early never runs it, and the drive goes at this bound).
+const WINDOW_BATTERY_MAX_MS: u64 = 60_000;
 
 /// The window battery was registered (x86 `winx_launcher`).
 pub fn window_battery_registered() {
