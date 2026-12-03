@@ -135,6 +135,12 @@ ev_seen, ev_registered = set(), []
 SHA_REG = {
     "docs/dev/LEDGER.md:SR37:15ccbcc1":
         "no object in either seat's clone (git cat-file -e, 2026-12-03); the commit was never pushed from its container",
+    "docs/dev/OS/rmbp-ledger.md:B398:b433a219":
+        "exec-rmbp-appres's M6 tip; no object in the bench's full clone (git cat-file -e b433a219, 2026-12-03), no ref "
+        "named appres, no commit message names it (git log --all --grep=b433a219); its M1-M5 tip a69db4d7 resolves",
+    "docs/dev/OS/rmbp-ledger.md:B420:dfbf0952":
+        "exec-rmbp-queryfolder's tip; no object in the bench's full clone (git cat-file -e dfbf0952, 2026-12-03), no ref "
+        "named queryfolder, no commit message names it (git log --all --grep=dfbf0952)",
 }
 sha_seen, sha_registered = set(), []
 def sha_reg_verdict(key, exists, reg=None):
