@@ -26,7 +26,8 @@
 #     (SHAREG) A commit of THIS repository that no store holds is a SHA_REG entry, printed as registered.
 #   * evidence: any `unaos-bench/scratch` path in a row is RED (evidence outside git); every
 #     `docs/...` path in a row must exist in the tree (EVIDENCE_REG: a never-committed path, registered).
-#     Every evidence *.log carries a boot anchor, or line 1 `# host-log: <command> @ <sha>`, or a HOSTLOG_REG row.
+#     Every evidence *.log carries a boot anchor, or line 1 `# host-log: <command> @ <sha>`, or a HOSTLOG_REG row,
+#     or (LASTCLASSES) it is a pinned partial serial capture on FRAGMENT_REG.
 #   * Prose stays GREEN: ids and paths OUTSIDE a ledger table are never judged.
 #
 # CONTRACT, SECOND CUT (rmbp 20, 2026-09-15, LEDGERGATES — LEDGER SR13/SR11/SR12 + LAWS §3 Queues):
@@ -706,11 +707,34 @@ HOSTLOG_REG = {
     "docs/dev/evidence/vp9core/check.log":
         "a host cargo log; row SR116's only sha 7af171f2 is AETHERDEVTOOLS2's fold, not VP9CORE's — the command's commit is named nowhere",
 }
-def anchor_verdict(path, body, cwd=None, shallow=None, reg=None):
+# A PARTIAL SERIAL CAPTURE (LASTCLASSES, part of SR1314's gate work, 2026-12-03). A capture that began after its boot's
+# anchor line was printed can never carry one. It is NOT given a header line: a capture is PINNED (its sha256 and size
+# in docs/dev/evidence/CAPTURES.pin, written by unaos/scripts/capture-pin.sh), GATE-STATUS fails a capture edited after
+# its pin, and a header would turn the wire into an edited file. The five SR1314 host logs could take a header because
+# they were unpinned build logs, not captures. So a fragment is declared ONLY here, with the reason naming the boot
+# from the flight's own record (never from the file), and it is accepted only while the file has no anchor and no
+# host-log header AND is pinned. RED as stale when it gains an anchor or a header, loses its pin, or the file is gone.
+FRAGMENT_REG = {
+    "docs/dev/evidence/rmbp-0915/flight39/f39-boot3.log":
+        "a partial serial capture of flight 39 boot 3 (FLIGHT39.md: boot 3 at 21:41:56Z; the capture's first stamp is "
+        "21:42:25Z and line 1 starts mid-line), pinned in CAPTURES.pin; the boot's anchor line was printed before the "
+        "capture began, and the boot is identified by FLIGHT39.md, not by the file",
+}
+def _pinned_paths():
+    try:
+        return {ln.split()[2] for ln in open("docs/dev/evidence/CAPTURES.pin", errors="replace")
+                if not ln.startswith("#") and len(ln.split()) >= 3}
+    except OSError:
+        return set()
+PINNED = _pinned_paths()
+def anchor_verdict(path, body, cwd=None, shallow=None, reg=None, freg=None, pinned=None):
     """THE ONE anchor decision, shared by the scan and the fixtures. -> (verdict, sha|None):
-    anchored · host · host-nv · host-red · registered · red · stale (a registered log that no longer needs it)."""
+    anchored · host · host-nv · host-red · registered · fragment · fragment-unpinned · red · stale (a registered log that
+    no longer needs it; for a fragment, the second value names what it now carries)."""
     shallow = SHALLOW if shallow is None else shallow
     reg = HOSTLOG_REG if reg is None else reg
+    freg = FRAGMENT_REG if freg is None else freg
+    pinned = PINNED if pinned is None else pinned
     v, s = "red", None
     if BOOT_ANCHOR.search(body):
         v = "anchored"
@@ -721,17 +745,29 @@ def anchor_verdict(path, body, cwd=None, shallow=None, reg=None):
             v = "host" if sha_exists(s, cwd) else ("host-nv" if shallow else "host-red")
         elif path in reg:
             v = "registered"
+    if path in freg:
+        if v == "red":
+            return ("fragment" if path in pinned else "fragment-unpinned"), None
+        return "stale", v
     if path in reg and v != "registered":
         return "stale", v
     return v, s
 hostlog_seen, hostlog_registered = set(), []
+fragment_seen, fragment_registered = set(), []
 for lg in sorted(glob.glob("docs/dev/evidence/**/*.log", recursive=True)):
     try: body = open(lg, errors="replace").read()
     except OSError: body = ""
     _v, _s = anchor_verdict(lg, body)
     if lg in HOSTLOG_REG:
         hostlog_seen.add(lg)
-    if _v == "red":
+    if lg in FRAGMENT_REG:
+        fragment_seen.add(lg)
+    if _v == "fragment":
+        fragment_registered.append(f"{lg}: REGISTERED — {FRAGMENT_REG[lg]}")
+    elif _v == "fragment-unpinned":
+        red.append(f"{lg}: a registered capture fragment that is not pinned in docs/dev/evidence/CAPTURES.pin — only a pinned "
+                   f"bench capture may be declared a fragment (FRAGMENT_REG)")
+    elif _v == "red":
         red.append(f"{lg}: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…`, `KELF min=0x… max=0x…`, "
                    f"`WXN-M3B: xseg=[…` or `[vfs] root = boot volume … match=… sha=…`) — unidentifiable; a log that is "
                    f"not a serial capture says so on line 1: `# host-log: <command> @ <sha>`")
@@ -743,6 +779,9 @@ for lg in sorted(glob.glob("docs/dev/evidence/**/*.log", recursive=True)):
         hostlog_registered.append(f"{lg}: REGISTERED — {HOSTLOG_REG[lg]}")
     elif _v == "stale":
         red.append(f"stale host-log registration {lg} — it is now `{_s}` (an anchor or a host-log header); delete the entry")
+for _k in FRAGMENT_REG:
+    if _k not in fragment_seen:
+        red.append(f"stale capture-fragment registration {_k} — the file is not in this tree; delete the entry")
 for _k in HOSTLOG_REG:
     if _k not in hostlog_seen:
         red.append(f"stale host-log registration {_k} — the file is not in this tree; delete the entry")
@@ -1232,6 +1271,16 @@ try:
     _fx(evidence_uncited(set(), ["docs/dev/LEDGER.md"], {_rk: "why"}) == [_rk]
         and evidence_uncited({_rk}, ["docs/dev/LEDGER.md"], {_rk: "why"}) == [],
         "RULE 4 PLANT: a registration no row cites was not stale")
+    # LASTCLASSES A2 — a pinned, registered partial capture is accepted; a fragment cannot be declared silently.
+    _fr = {"x.log": "why"}
+    _fx(anchor_verdict("x.log", "loc=external conn=unknown\n[1:2Z] [hda] node=0x0e\n", _B, False, {}, _fr, {"x.log"})[0]
+        == "fragment", "FRAGMENT CONTROL: a registered, pinned capture with no anchor was not accepted as a fragment")
+    _fx(anchor_verdict("x.log", "size 0x1234\n", _B, False, {}, _fr, {"x.log"})[0] == "stale",
+        "FRAGMENT PLANT: a registered fragment that now carries an anchor was not stale")
+    _fx(anchor_verdict("x.log", "[1:2Z] [hda] node=0x0e\n", _B, False, {}, _fr, set())[0] == "fragment-unpinned",
+        "FRAGMENT PLANT: a registered fragment that is not pinned was accepted")
+    _fx(anchor_verdict("x.log", "[1:2Z] [hda] node=0x0e\n", _B, False, {}, {}, {"x.log"})[0] == "red",
+        "FRAGMENT PLANT: an unregistered capture with no anchor was not red")
     # LASTCLASSES A1 — a registered queue citation to nothing is printed, not red; it goes stale when the id resolves.
     _qk = "docs/dev/OS/rmbp-queue.md:B9"
     _fx(queuecite_verdict(_qk, False, [], {_qk: "why"}) == "registered",
@@ -1450,6 +1499,10 @@ if hostlog_registered:
     say(f"HOST LOGS — {len(hostlog_registered)} registered host log(s) with no recoverable `# host-log:` header; "
         f"NOT findings, each must reach zero (SR1314):")
     for r in hostlog_registered: detail(r)
+if fragment_registered:
+    say(f"CAPTURE FRAGMENTS — {len(fragment_registered)} registered partial serial capture(s), pinned, whose boot anchor "
+        f"was printed before the capture began; NOT findings (LASTCLASSES, SR1314):")
+    for r in fragment_registered: detail(r)
 if queue_registered:
     _byf = {}
     for (fp, cid), (n, ln) in sorted(queue_registered.items()):
