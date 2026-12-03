@@ -409,7 +409,7 @@ mod tt {
     const RETRY_MS: u64 = 2000;
     const MAX_TRIES: u32 = 15;
     const PREFS_MS: u64 = 1000;
-    /// A face file larger than this is refused (Inter's variable face is 880 KB, Noto Sans 712 KB).
+    /// A face file larger than this is refused (Inter's variable face is 880 KB, DejaVu Sans 760 KB).
     const FACE_MAX: usize = 4 * 1024 * 1024;
     /// GLYPHSCARD (B1010): a face over FACE_MAX and at most this is read LATE, a chunk per desktop service pass
     /// ([`late_pass`]), never in [`load`]'s synchronous loop (the card reads ~1-1.7 MB/s: the 18.6 MiB CJK collection would
