@@ -992,6 +992,14 @@ ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a captu
   records `/acl-*` on the native root (`pathauth_core::kernel_record` in the same path wall: their `owner`, `name`, `fc`
   are data the kernel rebuilds owner rows from, so no principal but the kernel touches them). Witness
   `admin-rename-system`, `admin-unlink-store`.
+- [ ] **HIGH — on a FAT root the accounts file could sit on a world-readable volume (the store on another FAT mount).**
+  PATHAUTH refused the kernel-only set (`USERS.DAT`, `USERS.NEW`, `UNAFS.ATR`, the `HCRON` tree) on the six boot-FAT
+  mounts only; the users service may pin its store to another FAT volume (the QEMU FAT-root lane pins it to the SD card,
+  `[users] seat store=fat:/USERS.DAT … via=sdhc`), mounted at `/volumes/<name>` with the foreign posture, world-readable
+  — so any program read the accounts file there by path. Now `FatBackend::authorize_read` and `authorize_write` refuse
+  `pathauth_core::kernel_only` of the volume path to every principal but the kernel on EVERY FAT mount, the mount
+  principal included, said once per boot per operation as `[pathauth] foreign-fat <read|write> refused volume=…
+  path=… principal=…`. Witness `tests pathauth` `vol-users` / `vol-bond` (each mounted volume that holds the store).
 
 ### Aether enforces the web's security model (AETHERORIGIN, LEDGER SR86 — `handlers/aether/src/security/`)
 

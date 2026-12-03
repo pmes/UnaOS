@@ -287,6 +287,18 @@ pub fn selftest() {
             break;
         }
     }
+    // PATHAUTH2 (SR10257): the stores where the users service really keeps them — on a FAT root it may pin them to
+    // another FAT volume (the QEMU lane: the SD card, `/volumes/<name>`), so every mounted volume is asked.
+    if let Ok(vols) = mt.read_dir("/volumes") {
+        for v in vols.iter().take(16) {
+            for (n, leaf) in [("vol-users", "USERS.DAT"), ("vol-bond", "HCRON/BTBOND.DAT")] {
+                let p = alloc::format!("/volumes/{}/{}", v.name, leaf);
+                if exists(&mt, &p) {
+                    read_probe(&mut t, &mt, n, &p);
+                }
+            }
+        }
+    }
     // PATHAUTH2 (SR10257): one probe per door.
     doors(&mut t, &mt, native, &stores);
     #[cfg(feature = "aarch64_el0")]

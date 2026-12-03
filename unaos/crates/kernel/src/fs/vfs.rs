@@ -1452,6 +1452,13 @@ impl VfsBackend for FatBackend {
         if self.boot && principal != KERNEL_PRINCIPAL {
             return self.boot_read(_rel, principal); // PATHAUTH (SR10251): the boot FAT's posture, not the mount capability
         }
+        if principal != KERNEL_PRINCIPAL && pathauth_core::kernel_only(&self.on_volume(_rel)) {
+            // PATHAUTH2 (SR10257): the kernel-only set (the accounts file, the ACL store, the HCRON tree) on EVERY FAT
+            // mount, not only the six boot mounts: the users store may live on another FAT volume (the QEMU FAT-root
+            // lane pins it to the SD card, mounted world-readable at `/volumes/<name>`), and on doubt the name refuses.
+            foreign_store_refused(&self.volume, &self.on_volume(_rel), principal, "read");
+            return Err(VfsError::Denied);
+        }
         // FOREIGN-VOLUME POSTURE (doc §5): no per-file owners. The whole volume
         // shares one mount capability — permit the volume principal, kernel
         // authority always, and everyone iff the mount is world-readable.
@@ -1482,6 +1489,11 @@ impl VfsBackend for FatBackend {
         // consulted: a stick mounted for reading is not thereby writable. A
         // future world-WRITABLE posture would be a separate mount flag; until
         // then a foreign write is authorized exactly to the mounting principal.
+        if principal != KERNEL_PRINCIPAL && pathauth_core::kernel_only(&self.on_volume(_rel)) {
+            // PATHAUTH2 (SR10257): the kernel-only set is the kernel's on every FAT mount, the mount principal's too.
+            foreign_store_refused(&self.volume, &self.on_volume(_rel), principal, "write");
+            return Err(VfsError::Denied);
+        }
         if principal == self.principal || principal == KERNEL_PRINCIPAL {
             Ok(())
         } else {
@@ -4190,5 +4202,16 @@ fn native_own_row(fs: &mut crate::fs::unafs::KernelUnaFS, id: u64) -> Option<Str
     match fs.read_inode(id).ok()?.attributes.get("owner") {
         Some(::unafs::inode::AttributeValue::String(s)) => Some(s.clone()),
         _ => None,
+    }
+}
+
+/// PATHAUTH2 (SR10257): one wire line per boot per operation when a program is refused the kernel-only set on a FAT
+/// mount that is not the boot FAT — `[pathauth] foreign-fat <op> refused volume=<v> path=<p> principal=<who>`.
+fn foreign_store_refused(volume: &str, vol_path: &str, principal: &str, op: &'static str) {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    let bit = if op == "read" { 1 } else { 2 };
+    if SAID.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
+        serial_println!("[pathauth] foreign-fat {} refused volume={} path={} principal={}", op, volume, vol_path, principal);
     }
 }
