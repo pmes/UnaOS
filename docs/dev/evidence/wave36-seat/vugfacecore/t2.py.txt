@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+# t2.py — VUGFACECORE2 (LEDGER SR1327): the MECHANICAL transform that moves Vug's strongly connected face set from
+# vessels/vug-view (read at the cut 99a98dab6 with `git show`) into unaos/libs/cad/vugface_core.
+#
+# usage: t2.py <repo> <outdir>   writes the MOVED core files (src/{view,raster,sketch,journal,fillet,help}.rs) under
+#                                <outdir>/unaos/libs/cad/vugface_core/src/ and prints the census of every edit by class.
+# The proof (condition (a) of the seat's MEASURE): run it with <outdir> a fresh directory and `diff -r` the six files
+# against the commit; an empty diff says every moved body is the cut's text through exactly the edits listed here.
+# Edit classes (each counted in the census):
+#   GENERIC  a fn whose signature names `View` gains `X: Face` and `View` becomes `View<X>` (the face's own state type)
+#   LIBM     a std float method (no_std has none) becomes its libm fn; exact where std's is exact (sqrt floor ceil round
+#            fmod); rem_euclid becomes std's own body over libm::fmod; powi(2) is e * e
+#   PUB      pub(crate) -> pub (the host face reads these through its re-exports)
+#   PATH     a `crate::` path that pointed at a host module, std:: -> core:: / alloc::, an import line
+#   FACE     a call to the host's photo / deviation road becomes the `Face` row that answers it (the ORDER unchanged)
+#   DOC      a module doc / CHARTER line naming the new home
+#   MOVE     an item moved verbatim from another host file (split_faults, renamed, SHORTCUTS, Help)
+#   DROP     an item that stays in the host face (journal::beside: std::path and &Viewer)
+#   DROPLOG  a `log::warn!` line removed (I/O, BP-vug-4; no logger on either face): its refusal is still shown by name on
+#            the face (sketch.rs Design::refusal, fillet.rs the edge tool's note); the core carries no `log` dependency
+import re, subprocess, sys, os, collections
+
+CUT = '99a98dab6'
+repo, out = sys.argv[1], sys.argv[2]
+census = collections.Counter()
+log = []
+
+
+def old(p):
+    return subprocess.check_output(['git', 'show', f'{CUT}:{p}'], cwd=repo).decode()
+
+
+def rep(f, s, a, b, cls, n=1):
+    c = s.count(a)
+    if c != n:
+        raise SystemExit(f'{f}: {cls}: expected {n} of {a!r}, found {c}')
+    census[(f, cls)] += n
+    log.append((f, cls, a, b))
+    return s.replace(a, b)
+
+
+GEN_FN = re.compile(r'\bfn (\w+)(<([^>]*)>)?\(')
+
+
+def generic(f, s):
+    """GENERIC: every code line declaring a fn whose signature names View."""
+    outl = []
+    for line in s.split('\n'):
+        code = line.split('//', 1)[0]
+        if line.lstrip().startswith('//') or 'fn ' not in code or not re.search(r'\bView\b', code):
+            outl.append(line)
+            continue
+        m = GEN_FN.search(code)
+        if not m:
+            outl.append(line)
+            continue
+        gens = m.group(3)
+        newg = f'<{gens}, X: Face>' if gens else '<X: Face>'
+        line = line[:m.start()] + f'fn {m.group(1)}{newg}(' + line[m.end():]
+        line = re.sub(r'&mut View\b(?!<)', '&mut View<X>', line)
+        line = re.sub(r'&View\b(?!<)', '&View<X>', line)
+        census[(f, 'GENERIC')] += 1
+        outl.append(line)
+    return '\n'.join(outl)
+
+
+def pub(f, s):
+    n = s.count('pub(crate) ')
+    census[(f, 'PUB')] += n
+    return s.replace('pub(crate) ', 'pub ')
+
+
+def write(rel, s):
+    p = os.path.join(out, 'unaos/libs/cad/vugface_core/src', rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    open(p, 'w').write(s)
+
+
+VUG = 'vessels/vug-view/src/'
+HOSTDOC = 'CHARTER: Vug (CODEX §2, 3D), a host face — '
+COREDOC = 'CHARTER: Vug — shared-core (the face core; moved from vessels/vug-view by VUGFACECORE2, SR1327) — '
+
+# ---------------------------------------------------------------- sketch.rs (moved whole)
+f = 'sketch.rs'
+s = old(VUG + f)
+s = rep(f, s, '//! ' + HOSTDOC + 'the sketch face (VUGFACE2, LEDGER SR485): input to sketch_core\n//! entities',
+        '//! ' + COREDOC + 'the sketch face (VUGFACE2, LEDGER SR485): input\n//! to sketch_core entities', 'DOC')
+s = rep(f, s, 'use crate::view::{Action, Button, CLICK_PX, View};', 'use crate::view::{Action, Button, CLICK_PX, Face, View};', 'PATH')
+s = rep(f, s, 'use std::f64::consts::{FRAC_PI_2, TAU};\nuse std::sync::Arc;',
+        'use alloc::format;\nuse alloc::string::{String, ToString};\nuse alloc::sync::Arc;\nuse alloc::vec;\nuse alloc::vec::Vec;\nuse core::f64::consts::{FRAC_PI_2, TAU};', 'PATH')
+s = rep(f, s, 'let mut d = std::mem::take(&mut view.design);', 'let mut d = core::mem::take(&mut view.design);', 'PATH')
+s = rep(f, s, '    a.x.hypot(a.y)', '    libm::hypot(a.x, a.y)', 'LIBM')
+s = rep(f, s, '                log::warn!("vug-view: sketch solve refused: {e}");\n', '', 'DROPLOG')
+s = rep(f, s, 'let k = ((arc.sweep.abs() / TAU) * 64.0).ceil().max(1.0) as usize;', 'let k = libm::ceil((arc.sweep.abs() / TAU) * 64.0).max(1.0) as usize;', 'LIBM')
+s = rep(f, s, 'out.push(Vec2::new(arc.centre.x + arc.radius * t.cos(), arc.centre.y + arc.radius * t.sin()));',
+        'out.push(Vec2::new(arc.centre.x + arc.radius * libm::cos(t), arc.centre.y + arc.radius * libm::sin(t)));', 'LIBM')
+s = rep(f, s, 'self.to_screen(view, q).map(|(sx, sy)| (sx - x).hypot(sy - y))', 'self.to_screen(view, q).map(|(sx, sy)| libm::hypot(sx - x, sy - y))', 'LIBM')
+s = rep(f, s, 'let ang = d.y.abs().atan2(d.x.abs()).to_degrees();', 'let ang = libm::atan2(d.y.abs(), d.x.abs()).to_degrees();', 'LIBM')
+s = rep(f, s, 'let dl = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();', 'let dl = libm::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);', 'LIBM')
+s = rep(f, s, 'if (x - screen.0).hypot(y - screen.1) < CLICK_PX {', 'if libm::hypot(x - screen.0, y - screen.1) < CLICK_PX {', 'LIBM')
+s = rep(f, s, 'let ang = d.y.atan2(d.x);', 'let ang = libm::atan2(d.y, d.x);', 'LIBM')
+s = rep(f, s, 'let k = ((sweep.abs() / TAU) * 64.0).ceil().max(2.0) as usize;', 'let k = libm::ceil((sweep.abs() / TAU) * 64.0).max(2.0) as usize;', 'LIBM')
+s = rep(f, s, '.map(|t| Vec2::new(c.x + r * t.cos(), c.y + r * t.sin())).collect()', '.map(|t| Vec2::new(c.x + r * libm::cos(t), c.y + r * libm::sin(t))).collect()', 'LIBM')
+s = rep(f, s, 'let sweep = (e - s).rem_euclid(TAU);', 'let sweep = rem_euclid(e - s, TAU);', 'LIBM')
+s = rep(f, s, 'Some((u.x * v.y - u.y * v.x).atan2(u.x * v.x + u.y * v.y))', 'Some(libm::atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y))', 'LIBM')
+s = rep(f, s, 'let d = (a.0 + t * dx - x).hypot(a.1 + t * dy - y);', 'let d = libm::hypot(a.0 + t * dx - x, a.1 + t * dy - y);', 'LIBM')
+s = rep(f, s, 'let l = dx.hypot(dy);', 'let l = libm::hypotf(dx, dy);', 'LIBM')
+s = s.rstrip('\n') + '''
+
+/// `f64::rem_euclid` (std's own body: `self % rhs`, plus `rhs.abs()` when negative) over `libm::fmod`, which is exact,
+/// so the result is bit-identical to std's (no_std has no rem_euclid).
+fn rem_euclid(x: f64, m: f64) -> f64 {
+    let r = libm::fmod(x, m);
+    if r < 0.0 { r + m.abs() } else { r }
+}
+'''
+census[(f, 'LIBM')] += 1
+s = generic(f, s)
+s = pub(f, s)
+write(f, s)
+
+# ---------------------------------------------------------------- fillet.rs (moved whole)
+f = 'fillet.rs'
+s = old(VUG + f)
+s = rep(f, s, '//! ' + HOSTDOC + 'the edge tool (VUGFACEFILLET, LEDGER SR511): an edge of the body picked\n//! under the cursor,',
+        '//! ' + COREDOC + 'the edge tool (VUGFACEFILLET, LEDGER SR511): an\n//! edge of the body picked under the cursor,', 'DOC')
+s = rep(f, s, 'use crate::view::{Action, Button, View};', 'use crate::view::{Action, Button, Face, View};\nuse alloc::format;\nuse alloc::string::String;\nuse alloc::vec;\nuse alloc::vec::Vec;', 'PATH')
+s = rep(f, s, '    (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)', '    libm::hypot(p.0 - a.0 - t * dx, p.1 - a.1 - t * dy)', 'LIBM')
+s = rep(f, s, '                log::warn!("vug-view: {mode:?} refused: {r:?}");\n', '', 'DROPLOG')
+s = rep(f, s, 'let vals: Vec<f64> = std::iter::once(d1).chain(d2).collect();', 'let vals: Vec<f64> = core::iter::once(d1).chain(d2).collect();', 'PATH')
+s = generic(f, s)
+s = pub(f, s)
+write(f, s)
+
+# ---------------------------------------------------------------- journal.rs (moved; beside stays host; + split_faults, renamed)
+f = 'journal.rs'
+s = old(VUG + f)
+s = rep(f, s, '//! ' + HOSTDOC + 'the feature tree (VUGFACETREE, LEDGER SR513): the face\'s actions as\n//! doc_core statements,',
+        '//! ' + COREDOC + 'the feature tree (VUGFACETREE, LEDGER SR513): the\n//! face\'s actions as doc_core statements,', 'DOC')
+s = rep(f, s, 'use crate::view::View;', 'use crate::view::{Face, View};\nuse alloc::format;\nuse alloc::string::{String, ToString};\nuse alloc::vec;\nuse alloc::vec::Vec;', 'PATH')
+s = rep(f, s, 'let old = std::mem::replace(&mut self.doc, new);', 'let old = core::mem::replace(&mut self.doc, new);', 'PATH')
+s = rep(f, s, 'let cur = std::mem::replace(&mut self.doc, target);', 'let cur = core::mem::replace(&mut self.doc, target);', 'PATH')
+s = rep(f, s, 'hold(crate::deviation::split_faults(doc, rep.failures.clone()))', 'hold(split_faults(doc, rep.failures.clone()))', 'PATH')
+s = rep(f, s, 'let new = crate::photo::renamed(&own, &[(bad.to_string(), id.to_string())]);', 'let new = renamed(&own, &[(bad.to_string(), id.to_string())]);', 'PATH')
+s = rep(f, s, '.map(|l| crate::photo::renamed(&own, &[(outer.clone(), l.clone())])).collect()', '.map(|l| renamed(&own, &[(outer.clone(), l.clone())])).collect()', 'PATH')
+for a in ['    let cols = ((w - 12.0) / 8.0).floor().max(1.0) as usize;']:
+    s = rep(f, s, a, '    let cols = libm::floorf((w - 12.0) / 8.0).max(1.0) as usize;', 'LIBM', 2)
+s = rep(f, s, '    (width as f32 * 0.75).floor()', '    libm::floorf(width as f32 * 0.75)', 'LIBM')
+s = rep(f, s, '    ((height as f32 - 2.0 * ROW_PX) / ROW_PX).floor().max(1.0) as usize', '    libm::floorf((height as f32 - 2.0 * ROW_PX) / ROW_PX).max(1.0) as usize', 'LIBM')
+s = rep(f, s, '    ((width as f32 - panel_x0(width) - 8.0) / 8.0).floor().max(1.0) as usize', '    libm::floorf((width as f32 - panel_x0(width) - 8.0) / 8.0).max(1.0) as usize', 'LIBM')
+# DROP: beside (the typed-path rule) stays in the host face: std::path and &Viewer.
+a = s.index('// ---- VUGFACEPATHBESIDE (LEDGER SR594): THE typed-path rule ----')
+b = s.index('// ---- VUGFACEJOURNALSOLIDFAULTFIX (LEDGER SR598)')
+beside = s[a:b]
+s = s[:a] + '// ---- VUGFACEPATHBESIDE (LEDGER SR594): THE typed-path rule `beside` stays in the host face (std::path, the Viewer\'s\n// opened file): vessels/vug-view journal.rs. ----\n\n' + s[b:]
+census[(f, 'DROP')] += 1
+# MOVE: split_faults (deviation.rs) and renamed (photo.rs), verbatim, with the comment that introduced each.
+dev = old(VUG + 'deviation.rs')
+a = dev.index('/// `failures` split into (those on a statement a solid reads, the rest)')
+b = dev.index('/// A failure as the refusal names it')
+sf = dev[a:b].replace('pub(crate) fn split_faults', 'pub fn split_faults').replace('crate::journal::solid_stmts(doc)', 'solid_stmts(doc)')
+pho = old(VUG + 'photo.rs')
+a = pho.index('/// `stmt` with its own id (the second word)')
+b = pho.index('/// After offers are verified')
+rn = pho[a:b].replace('pub(crate) fn renamed', 'pub fn renamed')
+s = s.rstrip('\n') + '\n\n// ---- moved by VUGFACECORE2 (SR1327): the two rules the journal reads that lived in the host\'s other files ----\n// split_faults: VUGFACEDEVIATIONSOLIDFAULT (SR565), from vessels/vug-view deviation.rs; renamed: VUGFACEJOURNALFAULTFIXREF\n// (SR590), from vessels/vug-view photo.rs. Both host files now call these.\n\n' + sf.rstrip('\n') + '\n\n' + rn.rstrip('\n') + '\n'
+census[(f, 'MOVE')] += 2
+s = generic(f, s)
+s = pub(f, s)
+write(f, s)
+open(os.path.join(out, 'beside.rs.txt'), 'w').write(beside)
+
+# ---------------------------------------------------------------- help.rs (SHORTCUTS + Help from lib.rs, verbatim)
+f = 'help.rs'
+lib = old(VUG + 'lib.rs')
+a = lib.index('/// The shortcuts, for `--help`.')
+b = lib.index('/// The controller: owns the model and the view')
+shortcuts = lib[a:b]
+a = lib.index('// ---- VUGFACEHELPOVERLAY (LEDGER SR650): SHORTCUTS\' in-face reader ----')
+b = lib.index('// ---- VUGDOCPHOTOREF (LEDGER SR652)')
+helpblk = lib[a:b]
+helpblk = rep(f, helpblk, 'SHORTCUTS.len().div_ceil(journal::panel_fit(height)).max(1)', 'SHORTCUTS.len().div_ceil(crate::journal::panel_fit(height)).max(1)', 'PATH')
+s = ('// SPDX-License-Identifier: GPL-3.0-or-later\n// Copyright (C) 2026 The Architect & Una\n//\n'
+     '//! The key table and its in-face reader (VUGFACEHELPOVERLAY, LEDGER SR650), moved from vessels/vug-view lib.rs by\n'
+     '//! VUGFACECORE2 (SR1327): [`SHORTCUTS`] is THE one table (the host\'s `--help` and both faces\' `?` overlay read it).\n//!\n'
+     '//! CHARTER: Vug — shared-core. A child of the face core.\n\n'
+     'use alloc::format;\nuse alloc::string::String;\nuse alloc::vec::Vec;\n\n') + shortcuts.rstrip('\n') + '\n\n' + helpblk.rstrip('\n') + '\n'
+census[(f, 'MOVE')] += 2
+census[(f, 'DOC')] += 1
+census[(f, 'PATH')] += 1
+write(f, s)
+
+# ---------------------------------------------------------------- raster.rs (moved whole: commit 1's primitives + render)
+f = 'raster.rs'
+s = old(VUG + f)
+s = rep(f, s, '//! The software rasteriser (VUGFACE1, LEDGER SR470): the honest first face, measured — quartzite\'s gpu_view forwards\n//! no input to a vessel',
+        '//! The software rasteriser (VUGFACE1, LEDGER SR470; moved into the face core by VUGFACECORE, SR1326 / SR1327): the\n//! honest first face, measured — quartzite\'s gpu_view forwards no input to a vessel', 'DOC')
+s = rep(f, s, 'use crate::model::Model;\nuse crate::view::View;\nuse euclase::Vec3;',
+        'use crate::math::Vec3;\nuse crate::model::Model;\nuse crate::view::{Face, View};\nuse alloc::vec;\nuse alloc::vec::Vec;', 'PATH')
+s = rep(f, s, 'let c = [0, 1, 2].map(|i| (a[i] as f32 * k).round().clamp(0.0, 255.0) as u8);', 'let c = [0, 1, 2].map(|i| libm::roundf(a[i] as f32 * k).clamp(0.0, 255.0) as u8);', 'LIBM')
+s = rep(f, s, 'Some(shade_on(view, n, dir, crate::deviation::albedo(view, tri).unwrap_or(ALBEDO))) // VUGFACEDEVIATION (SR525): the map\'s albedo',
+        'Some(shade_on(view, n, dir, X::albedo(view, tri).unwrap_or(ALBEDO))) // VUGFACEDEVIATION (SR525): the map\'s albedo (the Face row)', 'FACE')
+s = rep(f, s, '    crate::photo::underlay(view, &mut fr);', '    X::underlay(view, &mut fr);', 'FACE')
+for a, b in [
+    ("    let x0 = (a.x.min(b.x).min(c.x).floor() as i32).max(0);", "    let x0 = (libm::floorf(a.x.min(b.x).min(c.x)) as i32).max(0);"),
+    ("    let x1 = (a.x.max(b.x).max(c.x).ceil() as i32).min(w - 1);", "    let x1 = (libm::ceilf(a.x.max(b.x).max(c.x)) as i32).min(w - 1);"),
+    ("    let y0 = (a.y.min(b.y).min(c.y).floor() as i32).max(0);", "    let y0 = (libm::floorf(a.y.min(b.y).min(c.y)) as i32).max(0);"),
+    ("    let y1 = (a.y.max(b.y).max(c.y).ceil() as i32).min(h - 1);", "    let y1 = (libm::ceilf(a.y.max(b.y).max(c.y)) as i32).min(h - 1);"),
+    ("    let d = (q - q.round()).abs() * s;", "    let d = (q - libm::roundf(q)).abs() * s;"),
+    ("        px[k] = (px[k] as f32 + (ink[k] as f32 - px[k] as f32) * a).round() as u8;", "        px[k] = libm::roundf(px[k] as f32 + (ink[k] as f32 - px[k] as f32) * a) as u8;"),
+    ("    let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).ceil().max(1.0) as i32;", "    let steps = libm::ceilf((b.0 - a.0).abs().max((b.1 - a.1).abs())).max(1.0) as i32;"),
+    ("    let y0 = (lo.floor() as i32).max(0);", "    let y0 = (libm::floorf(lo) as i32).max(0);"),
+    ("    let y1 = (hi.ceil() as i32).min(h - 1);", "    let y1 = (libm::ceilf(hi) as i32).min(h - 1);"),
+    ("            let xa = ((pair[0] - 0.5).ceil() as i32).max(0);", "            let xa = (libm::ceilf(pair[0] - 0.5) as i32).max(0);"),
+    ("            let xb = ((pair[1] - 0.5).floor() as i32).min(w - 1);", "            let xb = (libm::floorf(pair[1] - 0.5) as i32).min(w - 1);"),
+    ("        let (x0, y0) = (x.round() as i32, y.round() as i32);", "        let (x0, y0) = (libm::roundf(x) as i32, libm::roundf(y) as i32);"),
+]:
+    s = rep(f, s, a, b, 'LIBM')
+s = generic(f, s)
+write(f, s)
+
+# ---------------------------------------------------------------- view.rs (moved whole + the Face rows + Input)
+f = 'view.rs'
+s = old(VUG + f)
+s = rep(f, s, '''//! The navigation (VUGFACE1, LEDGER SR470): the camera, the four presets as tables of (button, modifiers) -> action,
+//! orbit about the cursor's hit point (else the model's centre), pan that keeps the grabbed point under the cursor,
+//! zoom to the cursor, Home and the three standard views. Inertia off. Z is up (the printers', Onshape's, Blender's).
+//! The camera is euclase's f32 math; the picks are the model seam's (mesh_core's BVH).''', '''//! The navigation (VUGFACE1, LEDGER SR470; moved into the face core by VUGFACECORE, SR1326 / SR1327): the camera, the
+//! four presets as tables of (button, modifiers) -> action, orbit about the cursor's hit point (else the model's centre),
+//! pan that keeps the grabbed point under the cursor, zoom to the cursor, Home and the three standard views. Inertia
+//! off. Z is up (the printers', Onshape's, Blender's). The camera is f32 ([`crate::math`], the transcription of
+//! euclase's); the picks are the model seam's (mesh_core's BVH).
+//!
+//! THE INPUT VOCABULARY. A face maps its platform's input onto these names: [`Input`] and [`View::input`], the modifier
+//! bits and the button numbers below (bandy's wire values, `libs/bandy/src/signals.rs:702-713`, so the host face's
+//! mapping is the identity: vessels/vug-view view.rs asserts each equal at compile time), the key names of
+//! [`View::key`] and `sketch::FieldKey::of` (the host's spellings). The UnaOS face maps its input ring onto the same.
+//!
+//! THE ORDER. [`View::key`] / [`View::press`] / [`View::motion`] / [`View::release`] / [`View::wheel`],
+//! `raster::render` and [`View::overlay`] hold the ONE order in which a face's roads see an input or paint a layer. The
+//! rows the host face still answers itself (its photo underlay and proposals, its scan deviation map, its `:` line and
+//! report sheet) are the [`Face`] trait's; `()` answers none of them (the UnaOS face).''', 'DOC')
+s = rep(f, s, 'use crate::model::Model;\nuse bandy::{BUTTON_MIDDLE, BUTTON_RIGHT, MOD_ALT, MOD_CONTROL, MOD_SHIFT};\nuse euclase::{Mat4, Vec3};',
+        '''use crate::math::{Mat4, Vec3};
+use crate::model::Model;
+use alloc::format;
+use alloc::string::ToString;
+
+/// Shift held (the surface wire's bit 0).
+pub const MOD_SHIFT: u8 = 1 << 0;
+/// Control held (bit 1).
+pub const MOD_CONTROL: u8 = 1 << 1;
+/// Alt / Option held (bit 2).
+pub const MOD_ALT: u8 = 1 << 2;
+/// The right button's number on the wire (the left is 0).
+pub const BUTTON_RIGHT: u8 = 1;
+/// The middle button's number on the wire.
+pub const BUTTON_MIDDLE: u8 = 2;''', 'PATH')
+s = rep(f, s, '''        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();''', '''        let (sy, cy) = (libm::sinf(self.yaw), libm::cosf(self.yaw));
+        let (sp, cp) = (libm::sinf(self.pitch), libm::cosf(self.pitch));''', 'LIBM')
+s = rep(f, s, '''    /// VUGFACEPHOTO (SR506): the opened photo — its underlay, the measured outline and the offered proposals (photo.rs).
+    pub photo: Option<crate::photo::Photo>,
+    /// VUGFACEDEVIATION (SR525): the opened scan measured against its design — the band's colours and the corner (deviation.rs).
+    pub deviation: Option<crate::deviation::Map>,
+    /// VUGFACEGDTREPORTOPEN (SR581): an opened `.vugreport` shown read-only in the panel (`report open`; Escape closes).
+    pub sheet: Option<crate::deviation::Sheet>,
+    /// VUGFACEGDTREPORTOPEN (SR581): the `:` command line (deviation.rs `Viewer::line_key`), its last line recalled.
+    pub entry: crate::deviation::Entry,''', '''    /// The face's own state, reached through `Deref` (`view.photo` on the host face): the host's photo
+    /// (VUGFACEPHOTO SR506), deviation map (VUGFACEDEVIATION SR525), report sheet and `:` line (VUGFACEGDTREPORTOPEN
+    /// SR581), until those roads move into this core; `()` on the UnaOS face.
+    pub ext: X,''', 'FACE')
+s = rep(f, s, '#[derive(Clone, Debug)]\npub struct View {', '#[derive(Clone, Debug)]\npub struct View<X = ()> {', 'GENERIC')
+s = rep(f, s, 'impl View {', 'impl<X: Face> View<X> {', 'GENERIC', 2)
+s = rep(f, s, '''let mut v = View { camera, preset, size: (size.0.max(1), size.1.max(1)), picked: None, cursor: (0.0, 0.0), drag: None, design: Default::default(), photo: None, fillet: None, deviation: None, sheet: None, entry: Default::default(), help: None };''',
+        '''let mut v = View { camera, preset, size: (size.0.max(1), size.1.max(1)), picked: None, cursor: (0.0, 0.0), drag: None, design: Default::default(), fillet: None, ext: X::default(), help: None };''', 'FACE')
+s = rep(f, s, '(self.size.1 as f32 * 0.5) / (self.camera.fov_y * 0.5).tan()', '(self.size.1 as f32 * 0.5) / libm::tanf(self.camera.fov_y * 0.5)', 'LIBM')
+s = rep(f, s, '''        let (sy, cy) = (self.camera.yaw as f64).sin_cos();
+        let (sp, cp) = (self.camera.pitch as f64).sin_cos();''', '''        let (sy, cy) = (libm::sin(self.camera.yaw as f64), libm::cos(self.camera.yaw as f64));
+        let (sp, cp) = (libm::sin(self.camera.pitch as f64), libm::cos(self.camera.pitch as f64));''', 'LIBM')
+s = rep(f, s, 'let n = f[0].hypot(f[1]).max(1e-300);', 'let n = libm::hypot(f[0], f[1]).max(1e-300);', 'LIBM')
+s = rep(f, s, 'let fp = (self.size.1 as f64 * 0.5) / (self.camera.fov_y as f64 * 0.5).tan();', 'let fp = (self.size.1 as f64 * 0.5) / libm::tan(self.camera.fov_y as f64 * 0.5);', 'LIBM')
+s = rep(f, s, 'crate::photo::overlay(self, fr); crate::deviation::overlay(self, fr); // VUGFACEDEVIATION (SR525)', 'X::overlay_mid(self, fr); // VUGFACEDEVIATION (SR525)', 'FACE')
+s = rep(f, s, 'crate::journal::overlay(self, fr); crate::deviation::line_overlay(self, fr); self.help_overlay(fr);', 'crate::journal::overlay(self, fr); X::overlay_top(self, fr); self.help_overlay(fr);', 'FACE')
+s = rep(f, s, 'let half_x = (half_y.tan() * self.size.0 as f32 / self.size.1 as f32).atan();', 'let half_x = libm::atanf(libm::tanf(half_y) * self.size.0 as f32 / self.size.1 as f32);', 'LIBM')
+s = rep(f, s, 'let dist = model.radius() / half_y.min(half_x).sin() * 1.1;', 'let dist = model.radius() / libm::sinf(half_y.min(half_x)) * 1.1;', 'LIBM')
+s = rep(f, s, 'self.look(model, 135f32.to_radians(), -(1.0f32 / 3f32.sqrt()).asin());', 'self.look(model, 135f32.to_radians(), -libm::asinf(1.0f32 / libm::sqrtf(3.0)));', 'LIBM')
+s = rep(f, s, 'if let Some(r) = crate::photo::key(self, k) {', 'if let Some(r) = X::key_first(self, k) {', 'FACE')
+s = rep(f, s, 'if let Some(r) = crate::deviation::datum_key(self, model, k) { return r; }', 'if let Some(r) = X::key_datum(self, model, k) { return r; }', 'FACE')
+s = rep(f, s, 'if let Some(r) = crate::deviation::key(self, k) { return r; }', 'if let Some(r) = X::key_last(self, k) { return r; }', 'FACE')
+s = rep(f, s, '"?" => self.help = crate::Help::next(self.help, self.size.1),', '"?" => self.help = crate::help::Help::next(self.help, self.size.1),', 'PATH')
+s = rep(f, s, 'pub help: Option<crate::Help>,', 'pub help: Option<crate::help::Help>,', 'PATH')
+s = rep(f, s, 'if let Some(r) = crate::photo::press(self, button, x, y) { return r; }', 'if let Some(r) = X::press_first(self, button, x, y) { return r; }', 'FACE')
+s = rep(f, s, 'let focus = crate::photo::hover(self, was, x, y);', 'let focus = X::hover(self, was, x, y);', 'FACE')
+s = rep(f, s, 'if (x - d.start.0).hypot(y - d.start.1) < CLICK_PX {', 'if libm::hypot(x - d.start.0, y - d.start.1) < CLICK_PX {', 'LIBM')
+s = rep(f, s, 'Action::Zoom => self.dolly(d.pivot, (dy * 0.01).exp().clamp(0.5, 2.0)),', 'Action::Zoom => self.dolly(d.pivot, libm::expf(dy * 0.01).clamp(0.5, 2.0)),', 'LIBM')
+s = rep(f, s, 'if let Some(r) = crate::photo::release(self, x, y) { return r; }', 'if let Some(r) = X::release_first(self, x, y) { return r; }', 'FACE')
+s = rep(f, s, 'let click = (x - d.start.0).hypot(y - d.start.1) < CLICK_PX;', 'let click = libm::hypot(x - d.start.0, y - d.start.1) < CLICK_PX;', 'LIBM')
+s = rep(f, s, 'if crate::deviation::fault_click(self, x, y) { return true; }', 'if X::click(self, x, y) { return true; }', 'FACE')
+s = rep(f, s, 'let dv = crate::deviation::pick(self, model, h);', 'let dv = X::picked(self, model, h);', 'FACE')
+s = rep(f, s, 'if let Some(r) = crate::photo::wheel(self, dy) { return r; }', 'if let Some(r) = X::wheel_first(self, dy) { return r; }', 'FACE')
+s = rep(f, s, 'self.dolly(target, ((dy as f32) * 0.01).exp().clamp(0.5, 2.0));', 'self.dolly(target, libm::expf((dy as f32) * 0.01).clamp(0.5, 2.0));', 'LIBM')
+s = rep(f, s, 'let rows = crate::Help::rows(crate::journal::panel_cols(fr.width));', 'let rows = crate::help::Help::rows(crate::journal::panel_cols(fr.width));', 'PATH')
+s = rep(f, s, 'let pages = crate::Help::pages(fr.height);', 'let pages = crate::help::Help::pages(fr.height);', 'PATH')
+s = rep(f, s, 'pub fn new(model: &Model, size: (u32, u32), preset: Preset) -> View {', 'pub fn new(model: &Model, size: (u32, u32), preset: Preset) -> View<X> {', 'GENERIC')
+# NEW code (not moved): the Face rows, the unit face, Deref to the face's state, the Input vocabulary and View::input.
+s = s.rstrip('\n') + '\n\n' + open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 't2-view-tail.rs')).read()
+census[(f, 'NEW')] += 1
+write(f, s)
+
+for (fl, cls), n in sorted(census.items()):
+    print(f'{fl:12} {cls:8} {n}')

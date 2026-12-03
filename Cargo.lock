@@ -5499,6 +5499,7 @@ name = "vugface_core"
 version = "0.1.0"
 dependencies = [
  "brep_core",
+ "doc_core",
  "geom_core",
  "libm",
  "mesh_core",

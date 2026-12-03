@@ -1,0 +1,39 @@
+view.rs: identical to t2.py(cut)
+raster.rs: identical to t2.py(cut)
+sketch.rs: identical to t2.py(cut)
+journal.rs: identical to t2.py(cut)
+fillet.rs: identical to t2.py(cut)
+help.rs: identical to t2.py(cut)
+fillet.rs    DOC      1
+fillet.rs    DROPLOG  1
+fillet.rs    GENERIC  6
+fillet.rs    LIBM     1
+fillet.rs    PATH     2
+fillet.rs    PUB      0
+help.rs      DOC      1
+help.rs      MOVE     2
+help.rs      PATH     2
+journal.rs   DOC      1
+journal.rs   DROP     1
+journal.rs   GENERIC  3
+journal.rs   LIBM     5
+journal.rs   MOVE     2
+journal.rs   PATH     6
+journal.rs   PUB      11
+raster.rs    DOC      1
+raster.rs    FACE     2
+raster.rs    GENERIC  7
+raster.rs    LIBM     13
+raster.rs    PATH     1
+sketch.rs    DOC      1
+sketch.rs    DROPLOG  1
+sketch.rs    GENERIC  28
+sketch.rs    LIBM     15
+sketch.rs    PATH     3
+sketch.rs    PUB      9
+view.rs      DOC      1
+view.rs      FACE     13
+view.rs      GENERIC  4
+view.rs      LIBM     12
+view.rs      NEW      1
+view.rs      PATH     5

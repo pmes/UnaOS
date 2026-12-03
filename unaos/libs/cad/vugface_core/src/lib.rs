@@ -13,7 +13,16 @@
 //! * [`model`]: the ONE seam to mesh_core: the drawn mesh, its BVH pick, its f32 buffers; a file's bytes to a mesh.
 //! * [`extrude`]: the profile -> Brep -> Mesh road (brep_core), the design's Body and the pull in progress.
 //! * [`view`]: the camera, the navigation presets and the input vocabulary (modifier bits, button numbers).
-//! * [`raster`]: the software rasteriser's primitives (the frame, lines, the profile tint, the bitmap font).
+//! * [`view`] also holds the [`view::View`] and its ORDER: the one sequence in which an input reaches the face's roads
+//!   ([`view::View::input`] over the [`view::Input`] vocabulary) and a frame's layers are painted; the rows the host face
+//!   still answers itself (its photo and scan roads, owed F1-PHOTO / F1-DEVIATION) are the [`view::Face`] trait's, and
+//!   `View<()>` is the UnaOS face (VUGFACECORE2, SR1327).
+//! * [`raster`]: the software rasteriser: the frame, the fill, the ground grid, the triad, lines, the profile tint, the
+//!   bitmap font.
+//! * [`sketch`]: the sketch tools, their inference, the dimension tool, the pull, and the field-editing keys.
+//! * [`journal`]: the document, undo / redo, the tree panel, the fix cards, the corner text.
+//! * [`fillet`]: the edge tool (fillet / chamfer an edge of the body).
+//! * [`help`]: THE key table and its in-face reader.
 //!
 //! No I/O, no clock, alloc only (BP-vug-4); geometry stays f64 in the cores it calls (BP-vug-1), the camera and raster
 //! read mesh_core's f32 buffers on the far side of that seam.
@@ -24,7 +33,11 @@
 extern crate alloc;
 
 pub mod extrude;
+pub mod fillet;
+pub mod help;
+pub mod journal;
 pub mod math;
 pub mod model;
 pub mod raster;
+pub mod sketch;
 pub mod view;

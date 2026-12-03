@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# t2-proof.sh <repo> <scratchdir> — condition (a) of VUGFACECORE2's MEASURE: the six moved core files equal the
+# transform t2.py applied to the cut's (99a98dab6) host files. Exit 0 = every moved body is the cut's text through
+# exactly t2.py's listed edits; anything else = a hand edit t2.py does not account for.
+set -u
+repo=$1; tmp=$2/t2-proof.$$; mkdir -p "$tmp"
+python3 "$(dirname "$0")/t2.py" "$repo" "$tmp" > "$tmp/census.txt" || { echo "t2.py failed"; exit 2; }
+rc=0
+for f in view raster sketch journal fillet help; do
+  if diff -u "$tmp/unaos/libs/cad/vugface_core/src/$f.rs" "$repo/unaos/libs/cad/vugface_core/src/$f.rs" > "$tmp/$f.diff"; then
+    echo "$f.rs: identical to t2.py(cut)"
+  else
+    echo "$f.rs: DIFFERS ($(wc -l < "$tmp/$f.diff") diff lines)"; rc=1
+  fi
+done
+cat "$tmp/census.txt"; rm -rf "$tmp"; exit $rc
