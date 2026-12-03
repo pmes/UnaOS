@@ -14,6 +14,7 @@ use make_core::{Machine, Move, Program};
 use sketch_core::{BadRef, Constraint, ConstraintId, EntityId, PointRef, Sketch, Solved};
 
 use crate::{Cons, Doc, PRef, Stmt, Tol};
+use crate::Refusal; // VUGDOCPARAM (SR1334)
 
 /// A solved sketch, by its statement id.
 #[derive(Clone, Debug)]
@@ -109,6 +110,65 @@ pub struct Replay {
     /// VUGDOCBOOL (SR1332): the bodies whose every step regenerated, in the order they opened (a boolean's result in
     /// its `a` body's place): what a face draws. A held body is absent; its failing statement is in `failures`.
     pub bodies: Vec<BodyOut>,
+    /// VUGDOCPARAM (SR1334): every `param` in document order with its value (the parameter row a face draws).
+    pub params: Vec<ParamOut>,
+}
+
+/// VUGDOCPARAM (SR1334): one evaluated parameter — its id, its value, its line, and whether a [`replay_with`]
+/// override set it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamOut {
+    pub id: String,
+    pub value: f64,
+    pub line: u32,
+    pub overridden: bool,
+}
+
+/// VUGDOCPARAM (SR1334): why [`replay_with`] did not replay, by name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Overridden {
+    /// The id names no `param` of the document (a sketch, a body, nothing).
+    UnknownParam(String),
+    /// The id is overridden twice.
+    Duplicate(String),
+    /// The override's value is not finite.
+    NonFinite(String),
+    /// The document refused under the overrides (a division by zero a value causes downstream): THE reader's refusal,
+    /// its line the document's own, its column the canonical line's.
+    Refused(Refusal),
+}
+
+/// VUGDOCPARAM (SR1334): the document replayed with its params overridden (id -> value) and its text untouched — the
+/// design table's and a study sweep's ONE road: every id must name a `param`, none twice, every value finite; the
+/// document's canonical text is re-read by THE reader (through the libraries the Doc holds, [`crate::HeldLib`]) with
+/// the overrides, so every later expression is re-evaluated by the one evaluator, then [`replay`]ed. With no override
+/// it is [`replay`] of the document.
+pub fn replay_with(doc: &Doc, tol: Tol, overrides: &[(&str, f64)]) -> Result<Replay, Overridden> {
+    let mut map: BTreeMap<String, f64> = BTreeMap::new();
+    for &(id, v) in overrides {
+        if !doc.stmts.iter().any(|s| matches!(s, Stmt::Param { id: p, .. } if p == id)) {
+            return Err(Overridden::UnknownParam(id.to_string()));
+        }
+        if !v.is_finite() {
+            return Err(Overridden::NonFinite(id.to_string()));
+        }
+        if map.insert(id.to_string(), v).is_some() {
+            return Err(Overridden::Duplicate(id.to_string()));
+        }
+    }
+    let text = crate::write::write(doc);
+    let mut d = crate::lex::read_in(&text, &crate::HeldLib(doc), &map).map_err(|mut r| {
+        if r.line >= 2 {
+            r.line = doc.line((r.line - 2) as usize);
+        }
+        Overridden::Refused(r)
+    })?;
+    d.lines = doc.lines.clone();
+    let mut r = replay(&d, tol);
+    for p in r.params.iter_mut() {
+        p.overridden = map.contains_key(&p.id);
+    }
+    Ok(r)
 }
 
 /// One sketch under construction.
@@ -190,7 +250,20 @@ fn fail(r: &mut Replay, line: u32, id: &str, fault: Fault) {
 
 /// Regenerate the document under `tol` (the header's `doc.tol`, or a tighter one to re-check).
 pub fn replay(doc: &Doc, tol: Tol) -> Replay {
+    // VUGDOCPARAM (SR1334): the statements under any `Driven` (their evaluated values), the lines kept; the params.
+    let flat;
+    let doc = if doc.stmts.iter().any(|s| matches!(s, Stmt::Driven { .. })) {
+        flat = Doc { tol: doc.tol, stmts: doc.stmts.iter().map(|s| s.plain().clone()).collect(), lines: doc.lines.clone() };
+        &flat
+    } else {
+        doc
+    };
     let mut r = Replay::default();
+    for (i, s) in doc.stmts.iter().enumerate() {
+        if let Stmt::Param { id, value, .. } = s {
+            r.params.push(ParamOut { id: id.clone(), value: *value, line: doc.line(i), overridden: false });
+        }
+    }
 
     // 1. Sketches: entities and constraints in document order.
     let mut work: Vec<Work> = Vec::new();
@@ -432,7 +505,7 @@ fn edit_step(r: &mut Replay, built: &mut BTreeSet<String>, s: &Stmt, line: u32, 
 pub fn machine_of(doc: &Doc) -> Option<Machine> {
     let mut machine: Option<Machine> = None;
     for s in &doc.stmts {
-        fold_machine(&mut machine, s);
+        fold_machine(&mut machine, s.plain()); // VUGDOCPARAM (SR1334): a driven machine / axis / tool / stock / fixture
     }
     machine
 }

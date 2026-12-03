@@ -32,6 +32,12 @@
 //!   ([`Stmt::Boolean`]); a body is named by the statement that opened it (an extrude / revolve with `as=new`, the
 //!   default and never written, or a boolean); [`replay`] keeps the table of named bodies in which a combining feature
 //!   or an edit replaces its target's solid and exposes the live ones as [`Replay::bodies`] ([`BodyOut`]).
+//! * VUGDOCPARAM (SR1334, RD-5): parameters and expressions — `param <id> value=<f64 | (expr)>` ([`Stmt::Param`]) and
+//!   any f64 value of any statement written `(<expr>)` over EARLIER params ([`Stmt::Driven`], the evaluated values in
+//!   the statement's own fields, the expressions by [`Slot`]); the language is [`expr`]'s one table; THE reader
+//!   evaluates in document order, THE writer keeps the expression (never its value); [`Replay::params`] the parameter
+//!   row, [`replay_with`] the document replayed with overrides (id -> value) without touching its text. Integer slots,
+//!   the header and library documents take no expression.
 //! * VUGMAKEMACHINELIB (SR544): a machine from a library — `machine <id> lib=<name>` resolved at [`read_with`] through
 //!   a caller's [`Lib`] (doc_core opens no file), held in the statement as [`MachineLib`], written back as `lib=`;
 //!   [`machine_of`] the ONE road from a document to make_core's `Machine`, the library's axes / tools folded in.
@@ -52,10 +58,12 @@
 extern crate alloc;
 
 use alloc::boxed::Box; // VUGMAKEMACHINELIB (SR544): What::BadLib
+use alloc::collections::BTreeMap; // VUGDOCPARAM (SR1334): Stmt::Driven
 use alloc::string::String;
 use alloc::vec::Vec;
 
 mod diff;
+pub mod expr; // VUGDOCPARAM (SR1334)
 mod from_sketch; // VUGDOCFROMSKETCH (SR516)
 mod intent;
 mod lex;
@@ -79,6 +87,8 @@ pub use lex::HeldLib; // VUGMAKEMACHINELIBHELD (SR556)
 pub use replay::machine_of; // VUGMAKEMACHINELIB (SR544)
 pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_profile, replay};
 pub use replay::{BodyOut, FLUSH_HINT}; // VUGDOCBOOL (SR1332) // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
+pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
+pub use replay::{Overridden, ParamOut, replay_with}; // VUGDOCPARAM (SR1334)
 pub use write::{escape, f64_text, write};
 
 /// The one tolerance policy (BP-vug-2): sketch_core's re-export (geom_core's `Tol` once VUGSHIMSWAP folds).
@@ -241,9 +251,33 @@ pub enum Stmt {
     Combined { feature: Box<Stmt>, op: brep_core::Op, into: String },
     /// `boolean <id> op= a= b=`: the body `a` combined with the body `b`; both are consumed, `id` names the result.
     Boolean { id: String, op: brep_core::Op, a: String, b: String },
+    // VUGDOCPARAM (SR1334, RD-5): parameters and expressions.
+    /// `param <id> value=<f64 | (expr)>`: `value` is the evaluated value, `expr` None for a bare literal. The id is an
+    /// expression identifier (`[A-Za-z_][A-Za-z0-9_]*`); an expression names only EARLIER params.
+    Param { id: String, value: f64, expr: Option<Expr> },
+    /// A statement any of whose f64 values is written `(<expr>)`: `stmt` holds the evaluated values in its own fields
+    /// (never itself `Driven`; a `Combined` sits inside), `exprs` the expression of each such value by [`Slot`]. An older
+    /// face that matches `Stmt::Extrude` by variant never reads a driven value as a literal it could save over.
+    Driven { stmt: Box<Stmt>, exprs: BTreeMap<Slot, Expr> },
+}
+
+/// VUGDOCPARAM (SR1334): where an expression stands in its statement — the key and the 0-based index of the number
+/// among that key's numbers, left to right (`dir=[0 0 (t)]` is `dir` 2).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Slot {
+    pub key: String,
+    pub at: u32,
 }
 
 impl Stmt {
+    /// VUGDOCPARAM (SR1334): the statement under a [`Stmt::Driven`] (its evaluated values), else itself.
+    pub fn plain(&self) -> &Stmt {
+        match self {
+            Stmt::Driven { stmt, .. } => stmt,
+            s => s,
+        }
+    }
+
     /// The statement's text id (axis / tool / stock / fixture have none: they are the machine's).
     pub fn id(&self) -> Option<&str> {
         match self {
@@ -260,6 +294,8 @@ impl Stmt {
             Stmt::Machine(m) => Some(&m.id),
             Stmt::Combined { feature, .. } => feature.id(), // VUGDOCBOOL (SR1332)
             Stmt::Boolean { id, .. } => Some(id),
+            Stmt::Param { id, .. } => Some(id), // VUGDOCPARAM (SR1334)
+            Stmt::Driven { stmt, .. } => stmt.id(),
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -314,6 +350,13 @@ impl Stmt {
                 v
             }
             Stmt::Boolean { a, b, .. } => alloc::vec![a.as_str(), b.as_str()],
+            // VUGDOCPARAM (SR1334): a param's expression names params; a driven statement its own refs, then its params.
+            Stmt::Param { expr, .. } => expr.as_ref().map(|e| e.params()).unwrap_or_default(),
+            Stmt::Driven { stmt, exprs } => {
+                let mut v = stmt.refs();
+                v.extend(exprs.values().flat_map(|e| e.params()));
+                v
+            }
             Stmt::Sketch { .. }
             | Stmt::Machine(_)
             | Stmt::Axis(_)
@@ -415,6 +458,17 @@ pub enum What {
     SameBody(String),
     /// A body an earlier boolean (`by`) consumed.
     Consumed { body: String, by: String },
+    // VUGDOCPARAM (SR1334): an expression that does not evaluate (the column is the operator's / function's / fault's).
+    /// A `/` whose divisor is zero.
+    DivisionByZero,
+    /// A function outside its domain (`sqrt` of a negative, `asin` / `acos` past 1): the function's name.
+    Domain(&'static str),
+    /// A malformed expression: the column of the fault.
+    BadExpr,
+    /// A call of a name that is no function of the table.
+    UnknownFunction(String),
+    /// A function called with the wrong number of arguments.
+    ArgCount { func: &'static str, want: u8, got: u8 },
 }
 
 // The word tables: one per enum, read by word and written by value (the ONE spelling of each).

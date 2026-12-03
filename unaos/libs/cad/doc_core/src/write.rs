@@ -15,6 +15,8 @@ use crate::{
     word_of,
 };
 use crate::{BOOL_OPS, COMBINES}; // VUGDOCBOOL (SR1332)
+use crate::{Expr, Slot}; // VUGDOCPARAM (SR1334)
+use alloc::collections::BTreeMap;
 
 /// The shortest text that parses back to the same bits: core::fmt's shortest round-trip digits (no ryu in the tree),
 /// plain for 1e-5 <= |x| < 1e16 and exponent form otherwise; `0` / `-0`; `nan` / `inf` / `-inf` (written so the
@@ -57,7 +59,7 @@ pub fn escape(s: &str) -> String {
 
 /// The document as text: the header, then one line per statement, each ended by LF.
 pub fn write(doc: &Doc) -> String {
-    let mut w = W { out: String::new() };
+    let mut w = W::new();
     w.out.push_str(FORMAT);
     w.u("version", VERSION as u64);
     w.f("lin", doc.tol.lin);
@@ -70,11 +72,32 @@ pub fn write(doc: &Doc) -> String {
     w.out
 }
 
-struct W {
+/// VUGDOCPARAM (SR1334): `slots` are the expressions of the statement being written (a `Driven`'s), `key` / `at` the
+/// key last opened and the index of the next number in it: [`W::num`] writes `(<expr>)` where a slot names that place.
+struct W<'a> {
     out: String,
+    slots: Option<&'a BTreeMap<Slot, Expr>>,
+    key: String,
+    at: u32,
 }
 
-impl W {
+impl<'a> W<'a> {
+    fn new() -> W<'a> {
+        W { out: String::new(), slots: None, key: String::new(), at: 0 }
+    }
+    /// VUGDOCPARAM (SR1334): THE number writer — the slot's expression in its canonical text, else [`f64_text`].
+    fn num(&mut self, x: f64) {
+        let slot = self.slots.and_then(|m| m.get(&Slot { key: self.key.clone(), at: self.at }));
+        match slot {
+            Some(e) => {
+                self.out.push('(');
+                self.out.push_str(&e.text());
+                self.out.push(')');
+            }
+            None => self.out.push_str(&f64_text(x)),
+        }
+        self.at += 1;
+    }
     fn head(&mut self, verb: &str, id: &str) {
         self.out.push_str(verb);
         self.out.push(' ');
@@ -84,10 +107,13 @@ impl W {
         self.out.push(' ');
         self.out.push_str(k);
         self.out.push('=');
+        self.key.clear();
+        self.key.push_str(k);
+        self.at = 0;
     }
     fn f(&mut self, k: &str, x: f64) {
         self.key(k);
-        self.out.push_str(&f64_text(x));
+        self.num(x);
     }
     fn u(&mut self, k: &str, n: u64) {
         self.key(k);
@@ -126,7 +152,7 @@ impl W {
             if i > 0 {
                 self.out.push(' ');
             }
-            self.out.push_str(&f64_text(*x));
+            self.num(*x);
         }
         self.out.push(']');
     }
@@ -174,7 +200,7 @@ impl W {
     }
 }
 
-fn stmt(w: &mut W, s: &Stmt) {
+fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
     match s {
         Stmt::Sketch { id, o, z, x } => {
             w.head("sketch", id);
@@ -347,6 +373,24 @@ fn stmt(w: &mut W, s: &Stmt) {
             w.w("a", a);
             w.w("b", b);
         }
+        // VUGDOCPARAM (SR1334): a param keeps its expression; a driven statement writes each slot's expression.
+        Stmt::Param { id, value, expr } => {
+            w.head("param", id);
+            w.key("value");
+            match expr {
+                Some(e) => {
+                    w.out.push('(');
+                    w.out.push_str(&e.text());
+                    w.out.push(')');
+                }
+                None => w.out.push_str(&f64_text(*value)),
+            }
+        }
+        Stmt::Driven { stmt: inner, exprs } => {
+            let outer = w.slots.replace(exprs);
+            stmt(w, inner);
+            w.slots = outer;
+        }
     }
 }
 
@@ -516,7 +560,7 @@ fn write_op(w: &mut W, id: &str, on: &str, op: &Op) {
                     w.out.push(' ');
                 }
                 w.out.push('[');
-                w.out.push_str(&f64_text(*z));
+                w.num(*z); // VUGDOCPARAM (SR1334): through THE number writer
                 w.out.push(' ');
                 w.bare_polys(polys);
                 w.out.push(']');
@@ -552,7 +596,7 @@ fn write_op(w: &mut W, id: &str, on: &str, op: &Op) {
 /// VUGDOCDIFF (SR501): one statement as the writer's text, no header and no LF — the canonical `key=value` form
 /// (a fixed key order per verb) that `diff` reads field by field, so the field diff needs no per-variant code.
 pub(crate) fn stmt_text(s: &Stmt) -> String {
-    let mut w = W { out: String::new() };
+    let mut w = W::new();
     stmt(&mut w, s);
     w.out
 }

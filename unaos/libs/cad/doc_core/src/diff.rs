@@ -185,6 +185,7 @@ fn keys(doc: &Doc) -> Vec<String> {
 /// The statements whose order replay reads: the features, the edits (each solid pushed in statement order, an edit
 /// `on` an earlier edit) and the Ops.
 fn ordered(s: &Stmt) -> bool {
+    let s = s.plain(); // VUGDOCPARAM (SR1334): a driven feature is ordered as its statement
     // VUGBREPEDGESNAMED (SR524): fillet / chamfer join the set, so a reordered edit is a Moved, not silence.
     matches!(s, Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Op { .. })
         || matches!(s, Stmt::Combined { .. } | Stmt::Boolean { .. }) // VUGDOCBOOL (SR1332): replay reads their order

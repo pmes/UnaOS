@@ -20,6 +20,8 @@ use crate::{
 use crate::{OP_KINDS, ROLES}; // VUGFACEFILLET (SR511)
 use crate::{Lib, MachineLib}; // VUGMAKEMACHINELIB (SR544)
 use crate::{BOOL_OPS, COMBINES}; // VUGDOCBOOL (SR1332)
+use crate::Slot; // VUGDOCPARAM (SR1334)
+use crate::expr::{self, Bad}; // VUGDOCPARAM (SR1334)
 use alloc::boxed::Box; // VUGMAKEMACHINELIB (SR544)
 
 /// A lexed value and the column it starts at.
@@ -34,6 +36,9 @@ enum Val {
     Str(String),
     Word(String),
     List(Vec<V>),
+    /// VUGDOCPARAM (SR1334): `(<expr>)` — the text between the parentheses (its first byte at the value's column + 1)
+    /// and, once the statement's pre-pass evaluated it, its value (the header and `param` take it otherwise).
+    Expr { src: String, value: Option<f64> },
 }
 
 struct Item {
@@ -165,6 +170,29 @@ impl<'a> Cur<'a> {
         let col = self.col();
         match self.peek() {
             Some(b'"') => Ok(V { val: Val::Str(self.string()?), col }),
+            // VUGDOCPARAM (SR1334): `(` opens an expression that runs to its matching `)` on this line.
+            Some(b'(') => {
+                let b = self.s.as_bytes();
+                let mut depth = 0u32;
+                let mut close = None;
+                for (i, &c) in b.iter().enumerate().skip(self.pos) {
+                    match c {
+                        b'(' => depth += 1,
+                        b')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                close = Some(i);
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let Some(close) = close else { return Err(self.at(col, What::Unterminated)) };
+                let src = self.s[self.pos + 1..close].to_string();
+                self.pos = close + 1;
+                Ok(V { val: Val::Expr { src, value: None }, col })
+            }
             Some(b'[') => {
                 self.pos += 1;
                 let mut items = Vec::new();
@@ -246,8 +274,14 @@ pub fn read(text: &str) -> Result<Doc, Refusal> {
 
 /// VUGMAKEMACHINELIB (SR544): [`read`] with the caller's library lookup for `machine <id> lib=<name>`.
 pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
+    read_in(text, lib, &BTreeMap::new())
+}
+
+/// VUGDOCPARAM (SR1334): THE reader with param overrides (id -> value): an overridden param takes the override (its
+/// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
+pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new() }; // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone() }; // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -291,6 +325,8 @@ enum Kind {
     Machine,
     Op,
     Scan,
+    /// VUGDOCPARAM (SR1334)
+    Param,
 }
 
 struct State {
@@ -303,6 +339,9 @@ struct State {
     /// VUGDOCBOOL (SR1332): every body (opened by an extrude / revolve with `as=new`, or a boolean) and the boolean that
     /// consumed it, if one did.
     bodies: BTreeMap<String, Option<String>>,
+    /// VUGDOCPARAM (SR1334): each param's value so far, and the overrides a [`crate::replay_with`] re-read carries.
+    params: BTreeMap<String, f64>,
+    overrides: BTreeMap<String, f64>,
 }
 
 impl State {
@@ -347,6 +386,16 @@ impl State {
         }
     }
 
+    /// VUGDOCPARAM (SR1334): an expression's identifier: an earlier param's value (`UnknownRef` for an undeclared,
+    /// later or self reference, `WrongTarget` for another kind of statement), at its column.
+    fn look(&self, name: &str, col: u32) -> Result<f64, Bad> {
+        match self.decls.get(name) {
+            None => Err((col, What::UnknownRef(name.to_string()))),
+            Some((Kind::Param, _)) => Ok(self.params.get(name).copied().unwrap_or(0.0)),
+            Some(_) => Err((col, What::WrongTarget(name.to_string()))),
+        }
+    }
+
     fn entity(&self, v: &V, key: &str, line: u32, sk: &str) -> Result<String, Refusal> {
         let name = ref_word(v, key, line)?;
         self.entity_name(name, v.col, line, sk)
@@ -387,6 +436,10 @@ fn bad(v: &V, key: &str, line: u32) -> Refusal {
 }
 
 fn num(v: &V, key: &str, line: u32) -> Result<f64, Refusal> {
+    // VUGDOCPARAM (SR1334): an evaluated expression is its value; an unevaluated one (the header) is no value here.
+    if let Val::Expr { value, .. } = &v.val {
+        return value.ok_or_else(|| bad(v, key, line));
+    }
     let Val::Word(w) = &v.val else { return Err(bad(v, key, line)) };
     let x: f64 = w.parse().map_err(|_| Refusal { line, col: v.col, what: What::BadNumber })?;
     if !x.is_finite() {
@@ -396,6 +449,10 @@ fn num(v: &V, key: &str, line: u32) -> Result<f64, Refusal> {
 }
 
 fn int(v: &V, key: &str, line: u32) -> Result<u64, Refusal> {
+    // VUGDOCPARAM (SR1334): an integer slot takes no expression (VUG-DOC-PARAM-INT owed): the number refusal.
+    if let Val::Expr { .. } = &v.val {
+        return Err(Refusal { line, col: v.col, what: What::BadNumber });
+    }
     let Val::Word(w) = &v.val else { return Err(bad(v, key, line)) };
     w.parse::<u64>().map_err(|_| Refusal { line, col: v.col, what: What::BadNumber })
 }
@@ -555,7 +612,13 @@ fn no_id(t_id: &Option<(String, u32)>, line: u32) -> Result<(), Refusal> {
 
 /// One statement by its verb.
 fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, Refusal> {
-    let Toks { verb, vcol, id: tid, items } = t;
+    let Toks { verb, vcol, id: tid, mut items } = t;
+    // VUGDOCPARAM (SR1334): an unknown verb refuses before any value is evaluated (the same refusal as before); then
+    // every `(<expr>)` value is evaluated in document order and its slot recorded (a `param` evaluates its own value).
+    if !VERBS.contains(&verb.as_str()) && !CONS_VERBS.contains(&verb.as_str()) {
+        return Err(Refusal { line, col: vcol, what: What::UnknownVerb(verb.clone()) });
+    }
+    let slots = if verb == "param" { BTreeMap::new() } else { drive(&mut items, line, st)? };
     let mut f = Fields { line, vcol, items };
     let s = match verb.as_str() {
         "sketch" => {
@@ -814,6 +877,39 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             st.photo = true;
             Stmt::Photo { path, pitch_mm, h }
         }
+        // VUGDOCPARAM (SR1334): `param <id> value=<f64 | (expr)>`; declared after its value, so it cannot name itself.
+        "param" => {
+            let (id, icol) = need_id(tid, line, vcol)?;
+            let b = id.as_bytes();
+            if !(b[0].is_ascii_alphabetic() || b[0] == b'_') || !b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+                return Err(Refusal { line, col: icol, what: What::BadId });
+            }
+            let vv = f.req("value")?;
+            f.done()?;
+            let over = st.overrides.get(&id).copied();
+            let at = |(col, what): Bad| Refusal { line, col, what };
+            let (value, ex) = match &vv.val {
+                Val::Expr { src, .. } => {
+                    let n = expr::parse(src, vv.col + 1).map_err(at)?;
+                    let look = |p: &str, c: u32| st.look(p, c);
+                    let value = match over {
+                        Some(o) => {
+                            expr::resolve(&n, &look).map_err(at)?;
+                            o
+                        }
+                        None => expr::eval(&n, &look).map_err(at)?,
+                    };
+                    (value, Some(expr::strip(n)))
+                }
+                _ => {
+                    let lit = num(&vv, "value", line)?;
+                    (over.unwrap_or(lit), None)
+                }
+            };
+            let id = st.declare((id, icol), line, Kind::Param, None)?;
+            st.params.insert(id.clone(), value);
+            Stmt::Param { id, value, expr: ex }
+        }
         _ => match constraint(&verb, &mut f, st)? {
             Some((sketch, c)) => {
                 let id = need_id(tid, line, vcol)?;
@@ -824,7 +920,47 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             None => return Err(Refusal { line, col: vcol, what: What::UnknownVerb(verb.clone()) }),
         },
     };
-    Ok(s)
+    // VUGDOCPARAM (SR1334): a statement with an expression is wrapped, its own fields holding the values.
+    Ok(if slots.is_empty() { s } else { Stmt::Driven { stmt: Box::new(s), exprs: slots } })
+}
+
+/// VUGDOCPARAM (SR1334): every verb `statement` types besides the constraints (an unknown one is `UnknownVerb`).
+const VERBS: [&str; 26] = [
+    "sketch", "point", "line", "circle", "arc", "extrude", "revolve", "boolean", "machine", "axis", "tool", "stock",
+    "fixture", "drill", "contour", "pocket", "face", "print_layers", "laser_cut", "slice", "rest", "fillet", "chamfer",
+    "scan", "photo", "param",
+];
+
+/// VUGDOCPARAM (SR1334): the pre-pass — each `(<expr>)` leaf of every item, left to right, parsed at its column,
+/// evaluated with the params declared so far, its value set in place and its expression recorded by `Slot { key, at }`
+/// (`at` counts every leaf of the key's value, which in an f64 key is every number: the writer's count).
+fn drive(items: &mut [Item], line: u32, st: &State) -> Result<BTreeMap<Slot, crate::Expr>, Refusal> {
+    fn walk(v: &mut V, key: &str, at: &mut u32, line: u32, st: &State, out: &mut BTreeMap<Slot, crate::Expr>) -> Result<(), Refusal> {
+        let col = v.col;
+        match &mut v.val {
+            Val::List(xs) => {
+                for x in xs.iter_mut() {
+                    walk(x, key, at, line, st, out)?;
+                }
+                return Ok(());
+            }
+            Val::Expr { src, value } => {
+                let r = |(col, what): Bad| Refusal { line, col, what };
+                let n = expr::parse(src, col + 1).map_err(r)?;
+                *value = Some(expr::eval(&n, &|p: &str, c: u32| st.look(p, c)).map_err(r)?);
+                out.insert(Slot { key: key.to_string(), at: *at }, expr::strip(n));
+            }
+            _ => {}
+        }
+        *at += 1;
+        Ok(())
+    }
+    let mut out = BTreeMap::new();
+    for it in items.iter_mut() {
+        let mut at = 0u32;
+        walk(&mut it.v, &it.key, &mut at, line, st, &mut out)?;
+    }
+    Ok(out)
 }
 
 /// The statement with its declared id filled in.
@@ -842,29 +978,30 @@ fn with_id(mut s: Stmt, name: String) -> Stmt {
 }
 
 /// A constraint verb's keys, or None when `verb` is no constraint.
+const CONS_VERBS: [&str; 19] = [
+    "coincident",
+    "on_line",
+    "on_circle",
+    "horizontal",
+    "vertical",
+    "parallel",
+    "perpendicular",
+    "tangent_line_circle",
+    "tangent_circles",
+    "equal_length",
+    "equal_radius",
+    "distance",
+    "distance_point_line",
+    "angle",
+    "radius",
+    "diameter",
+    "fix",
+    "midpoint",
+    "symmetric",
+];
+
 fn constraint(verb: &str, f: &mut Fields, st: &State) -> Result<Option<(String, Cons)>, Refusal> {
-    const VERBS: [&str; 19] = [
-        "coincident",
-        "on_line",
-        "on_circle",
-        "horizontal",
-        "vertical",
-        "parallel",
-        "perpendicular",
-        "tangent_line_circle",
-        "tangent_circles",
-        "equal_length",
-        "equal_radius",
-        "distance",
-        "distance_point_line",
-        "angle",
-        "radius",
-        "diameter",
-        "fix",
-        "midpoint",
-        "symmetric",
-    ];
-    if !VERBS.contains(&verb) {
+    if !CONS_VERBS.contains(&verb) {
         return Ok(None);
     }
     let sk = f.target(st, "sketch", Kind::Sketch)?;

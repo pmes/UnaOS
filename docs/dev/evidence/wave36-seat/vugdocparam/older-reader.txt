@@ -1,0 +1,36 @@
+VUGDOCPARAM (SR1334) older-reader witness: doc_core AT THE CUT 46b6b7a4a (git archive 46b6b7a4a unaos/libs/cad, its doc_core's path deps pointed at this worktree's sketch_core / brep_core / make_core, which this arc does not touch), reading the new spellings.
+command: cargo run --offline (scratch crate oldreader, its own workspace)
+
+== output
+param literal: refused line 11 col 1 UnknownVerb("param")
+param expression: refused line 11 col 1 UnknownVerb("param")
+extrude length=(t): refused line 11 col 55 BadNumber
+circle r=(min(w,h)/8): refused line 12 col 35 BadNumber
+list slot dir=[0 0 (t/t)]: refused line 11 col 45 BadNumber
+spaced non-canonical (w * 0.75): refused line 11 col 24 Trailing
+no expression (control): reads, 10 statements
+rc=0
+
+== src/main.rs
+//! VUGDOCPARAM (SR1334) evidence: doc_core AT THE CUT 46b6b7a4a (git archive) reading the new spellings.
+fn main() {
+    let pre = "vug-doc version=1 lin=1e-6 ang=1e-9\n\
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\n\
+point s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\n\
+line s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\n";
+    let cases = [
+        ("param literal", format!("{pre}param w value=40\n")),
+        ("param expression", format!("{pre}param h value=(w*0.75)\n")),
+        ("extrude length=(t)", format!("{pre}extrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=(t)\n")),
+        ("circle r=(min(w,h)/8)", format!("{pre}point s1p sketch=s1 x=20 y=15\ncircle s1o sketch=s1 centre=s1p r=(min(w,h)/8)\n")),
+        ("list slot dir=[0 0 (t/t)]", format!("{pre}extrude plate sketch=s1 outer=s1l1 dir=[0 0 (t/t)] length=10\n")),
+        ("spaced non-canonical (w * 0.75)", format!("{pre}point q sketch=s1 x=(w * 0.75) y=0\n")),
+        ("no expression (control)", format!("{pre}extrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\n")),
+    ];
+    for (what, text) in cases {
+        match doc_core::read(&text) {
+            Ok(d) => println!("{what}: reads, {} statements", d.stmts.len()),
+            Err(r) => println!("{what}: refused line {} col {} {:?}", r.line, r.col, r.what),
+        }
+    }
+}

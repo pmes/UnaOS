@@ -1,0 +1,215 @@
+VUGDOCPARAM (SR1334) suites: cargo test --offline --locked --no-fail-fast -p doc_core -p sketch_core -p brep_core -p make_core -p geom_core -p mesh_core -p vug-view -p photo -p scan -p doc_host (CARGO_BUILD_JOBS=2, private target dir)
+
+== before (the cut 46b6b7a4a)
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/brep_core/ceb78ed75555c145/out/brep_core-ceb78ed75555c145)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/bool.rs (<scratch>/tgt-vugF/debug/build/brep_core/26516ef58d856ad3/out/bool-26516ef58d856ad3)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/curves.rs (<scratch>/tgt-vugF/debug/build/brep_core/9e406c003f5ab25b/out/curves-9e406c003f5ab25b)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/fillet.rs (<scratch>/tgt-vugF/debug/build/brep_core/099aedc8060a13c8/out/fillet-099aedc8060a13c8)
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/primitives.rs (<scratch>/tgt-vugF/debug/build/brep_core/b4274a8a8a05648e/out/primitives-b4274a8a8a05648e)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/sweep.rs (<scratch>/tgt-vugF/debug/build/brep_core/40203e33515aaf2c/out/sweep-40203e33515aaf2c)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/validate.rs (<scratch>/tgt-vugF/debug/build/brep_core/5fd92d1246ae124f/out/validate-5fd92d1246ae124f)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/doc_core/364b6ab8c5c6a774/out/doc_core-364b6ab8c5c6a774)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/bool.rs (<scratch>/tgt-vugF/debug/build/doc_core/4a75e2251cb33266/out/bool-4a75e2251cb33266)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/diff.rs (<scratch>/tgt-vugF/debug/build/doc_core/883fa0764de259a4/out/diff-883fa0764de259a4)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/doc.rs (<scratch>/tgt-vugF/debug/build/doc_core/e6443b3bf42b2054/out/doc-e6443b3bf42b2054)
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/from_sketch.rs (<scratch>/tgt-vugF/debug/build/doc_core/46e6ff01b20ff70d/out/from_sketch-46e6ff01b20ff70d)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/intent.rs (<scratch>/tgt-vugF/debug/build/doc_core/86e5be90cf7424a0/out/intent-86e5be90cf7424a0)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.41s
+     Running tests/intent_scan.rs (<scratch>/tgt-vugF/debug/build/doc_core/6e133746b597ffe9/out/intent_scan-6e133746b597ffe9)
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/doc_host/306354151e7bc475/out/doc_host-306354151e7bc475)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/dirlib.rs (<scratch>/tgt-vugF/debug/build/doc_host/842e4cb6efb36919/out/dirlib-842e4cb6efb36919)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/geom_core/32e678a5295c9510/out/geom_core-32e678a5295c9510)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/kat.rs (<scratch>/tgt-vugF/debug/build/geom_core/5f8d0bd107c4f4f8/out/kat-5f8d0bd107c4f4f8)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/linalg.rs (<scratch>/tgt-vugF/debug/build/geom_core/53b06f318af12100/out/linalg-53b06f318af12100)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/prop.rs (<scratch>/tgt-vugF/debug/build/geom_core/bd5789c2c97d6b86/out/prop-bd5789c2c97d6b86)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/make_core/1befac504a86934b/out/make_core-1befac504a86934b)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/make.rs (<scratch>/tgt-vugF/debug/build/make_core/ebc07c42cf407c4f/out/make-ebc07c42cf407c4f)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/pocket.rs (<scratch>/tgt-vugF/debug/build/make_core/c08598e7bf92a3e4/out/pocket-c08598e7bf92a3e4)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+     Running tests/rest.rs (<scratch>/tgt-vugF/debug/build/make_core/b973426c4e6615c1/out/rest-b973426c4e6615c1)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+     Running tests/sim.rs (<scratch>/tgt-vugF/debug/build/make_core/31420d9c5c7fdc79/out/sim-31420d9c5c7fdc79)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
+     Running tests/slice.rs (<scratch>/tgt-vugF/debug/build/make_core/576f4ae2c615bfdb/out/slice-576f4ae2c615bfdb)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/mesh_core/b4b27afd6b56c10f/out/mesh_core-b4b27afd6b56c10f)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/formats.rs (<scratch>/tgt-vugF/debug/build/mesh_core/5c6a2d36a56eac4b/out/formats-5c6a2d36a56eac4b)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/mesh.rs (<scratch>/tgt-vugF/debug/build/mesh_core/233d13b043adf4d1/out/mesh-233d13b043adf4d1)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+     Running tests/threemf.rs (<scratch>/tgt-vugF/debug/build/mesh_core/91c32236005df637/out/threemf-91c32236005df637)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running unittests src/main.rs (<scratch>/tgt-vugF/debug/build/photo/254f003a9eff6483/out/photo-254f003a9eff6483)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/photo.rs (<scratch>/tgt-vugF/debug/build/photo/75566eedf535cd05/out/photo-75566eedf535cd05)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.97s
+     Running unittests src/main.rs (<scratch>/tgt-vugF/debug/build/scan/fbf83b8570348268/out/scan-fbf83b8570348268)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/scan.rs (<scratch>/tgt-vugF/debug/build/scan/8caf084bd20b78e5/out/scan-8caf084bd20b78e5)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 149.50s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/sketch_core/559ab3ce0013b03a/out/sketch_core-559ab3ce0013b03a)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/drag.rs (<scratch>/tgt-vugF/debug/build/sketch_core/f104de92d13efb68/out/drag-f104de92d13efb68)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/erase.rs (<scratch>/tgt-vugF/debug/build/sketch_core/281cc4a0f2542160/out/erase-281cc4a0f2542160)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/profile.rs (<scratch>/tgt-vugF/debug/build/sketch_core/d5a14a9b63b99911/out/profile-d5a14a9b63b99911)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/solve.rs (<scratch>/tgt-vugF/debug/build/sketch_core/55f9c2d48fb21d94/out/solve-55f9c2d48fb21d94)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/vug-view/78076ab203484176/out/vug_view-78076ab203484176)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (<scratch>/tgt-vugF/debug/build/vug-view/015eadc9fd4f3a50/out/vug_view-015eadc9fd4f3a50)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/deviation.rs (<scratch>/tgt-vugF/debug/build/vug-view/0eaa6f79137aa7f4/out/deviation-0eaa6f79137aa7f4)
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 433.14s
+     Running tests/fillet.rs (<scratch>/tgt-vugF/debug/build/vug-view/91934f293e3f30e2/out/fillet-91934f293e3f30e2)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/journal.rs (<scratch>/tgt-vugF/debug/build/vug-view/07a7634de693e5a9/out/journal-07a7634de693e5a9)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running tests/photo.rs (<scratch>/tgt-vugF/debug/build/vug-view/9af425c986cce598/out/photo-9af425c986cce598)
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 255.33s
+     Running tests/sketch.rs (<scratch>/tgt-vugF/debug/build/vug-view/6413aef1a8d45c90/out/sketch-6413aef1a8d45c90)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/view.rs (<scratch>/tgt-vugF/debug/build/vug-view/0761a2333232473b/out/view-0761a2333232473b)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.69s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+TOTAL passed 439 failed 0 ignored 0
+
+== after (this arc)
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/brep_core/ceb78ed75555c145/out/brep_core-ceb78ed75555c145)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/bool.rs (<scratch>/tgt-vugF/debug/build/brep_core/26516ef58d856ad3/out/bool-26516ef58d856ad3)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/curves.rs (<scratch>/tgt-vugF/debug/build/brep_core/9e406c003f5ab25b/out/curves-9e406c003f5ab25b)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/fillet.rs (<scratch>/tgt-vugF/debug/build/brep_core/099aedc8060a13c8/out/fillet-099aedc8060a13c8)
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+     Running tests/primitives.rs (<scratch>/tgt-vugF/debug/build/brep_core/b4274a8a8a05648e/out/primitives-b4274a8a8a05648e)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/sweep.rs (<scratch>/tgt-vugF/debug/build/brep_core/40203e33515aaf2c/out/sweep-40203e33515aaf2c)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/validate.rs (<scratch>/tgt-vugF/debug/build/brep_core/5fd92d1246ae124f/out/validate-5fd92d1246ae124f)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/doc_core/364b6ab8c5c6a774/out/doc_core-364b6ab8c5c6a774)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/bool.rs (<scratch>/tgt-vugF/debug/build/doc_core/4a75e2251cb33266/out/bool-4a75e2251cb33266)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests/diff.rs (<scratch>/tgt-vugF/debug/build/doc_core/883fa0764de259a4/out/diff-883fa0764de259a4)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/doc.rs (<scratch>/tgt-vugF/debug/build/doc_core/e6443b3bf42b2054/out/doc-e6443b3bf42b2054)
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/from_sketch.rs (<scratch>/tgt-vugF/debug/build/doc_core/46e6ff01b20ff70d/out/from_sketch-46e6ff01b20ff70d)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/intent.rs (<scratch>/tgt-vugF/debug/build/doc_core/86e5be90cf7424a0/out/intent-86e5be90cf7424a0)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.11s
+     Running tests/intent_scan.rs (<scratch>/tgt-vugF/debug/build/doc_core/6e133746b597ffe9/out/intent_scan-6e133746b597ffe9)
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running tests/param.rs (<scratch>/tgt-vugF/debug/build/doc_core/cd9bfa0e759b87c7/out/param-cd9bfa0e759b87c7)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/doc_host/306354151e7bc475/out/doc_host-306354151e7bc475)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/dirlib.rs (<scratch>/tgt-vugF/debug/build/doc_host/842e4cb6efb36919/out/dirlib-842e4cb6efb36919)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/geom_core/32e678a5295c9510/out/geom_core-32e678a5295c9510)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/kat.rs (<scratch>/tgt-vugF/debug/build/geom_core/5f8d0bd107c4f4f8/out/kat-5f8d0bd107c4f4f8)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/linalg.rs (<scratch>/tgt-vugF/debug/build/geom_core/53b06f318af12100/out/linalg-53b06f318af12100)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/prop.rs (<scratch>/tgt-vugF/debug/build/geom_core/bd5789c2c97d6b86/out/prop-bd5789c2c97d6b86)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/make_core/1befac504a86934b/out/make_core-1befac504a86934b)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/make.rs (<scratch>/tgt-vugF/debug/build/make_core/ebc07c42cf407c4f/out/make-ebc07c42cf407c4f)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/pocket.rs (<scratch>/tgt-vugF/debug/build/make_core/c08598e7bf92a3e4/out/pocket-c08598e7bf92a3e4)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+     Running tests/rest.rs (<scratch>/tgt-vugF/debug/build/make_core/b973426c4e6615c1/out/rest-b973426c4e6615c1)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+     Running tests/sim.rs (<scratch>/tgt-vugF/debug/build/make_core/31420d9c5c7fdc79/out/sim-31420d9c5c7fdc79)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.27s
+     Running tests/slice.rs (<scratch>/tgt-vugF/debug/build/make_core/576f4ae2c615bfdb/out/slice-576f4ae2c615bfdb)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/mesh_core/b4b27afd6b56c10f/out/mesh_core-b4b27afd6b56c10f)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/formats.rs (<scratch>/tgt-vugF/debug/build/mesh_core/5c6a2d36a56eac4b/out/formats-5c6a2d36a56eac4b)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/mesh.rs (<scratch>/tgt-vugF/debug/build/mesh_core/233d13b043adf4d1/out/mesh-233d13b043adf4d1)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+     Running tests/threemf.rs (<scratch>/tgt-vugF/debug/build/mesh_core/91c32236005df637/out/threemf-91c32236005df637)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running unittests src/main.rs (<scratch>/tgt-vugF/debug/build/photo/254f003a9eff6483/out/photo-254f003a9eff6483)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/photo.rs (<scratch>/tgt-vugF/debug/build/photo/75566eedf535cd05/out/photo-75566eedf535cd05)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.98s
+     Running unittests src/main.rs (<scratch>/tgt-vugF/debug/build/scan/fbf83b8570348268/out/scan-fbf83b8570348268)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/scan.rs (<scratch>/tgt-vugF/debug/build/scan/8caf084bd20b78e5/out/scan-8caf084bd20b78e5)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 158.46s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/sketch_core/559ab3ce0013b03a/out/sketch_core-559ab3ce0013b03a)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/drag.rs (<scratch>/tgt-vugF/debug/build/sketch_core/f104de92d13efb68/out/drag-f104de92d13efb68)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/erase.rs (<scratch>/tgt-vugF/debug/build/sketch_core/281cc4a0f2542160/out/erase-281cc4a0f2542160)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/profile.rs (<scratch>/tgt-vugF/debug/build/sketch_core/d5a14a9b63b99911/out/profile-d5a14a9b63b99911)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/solve.rs (<scratch>/tgt-vugF/debug/build/sketch_core/55f9c2d48fb21d94/out/solve-55f9c2d48fb21d94)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (<scratch>/tgt-vugF/debug/build/vug-view/78076ab203484176/out/vug_view-78076ab203484176)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (<scratch>/tgt-vugF/debug/build/vug-view/015eadc9fd4f3a50/out/vug_view-015eadc9fd4f3a50)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/deviation.rs (<scratch>/tgt-vugF/debug/build/vug-view/0eaa6f79137aa7f4/out/deviation-0eaa6f79137aa7f4)
+test result: ok. 43 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 565.91s
+     Running tests/fillet.rs (<scratch>/tgt-vugF/debug/build/vug-view/91934f293e3f30e2/out/fillet-91934f293e3f30e2)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/journal.rs (<scratch>/tgt-vugF/debug/build/vug-view/07a7634de693e5a9/out/journal-07a7634de693e5a9)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+     Running tests/photo.rs (<scratch>/tgt-vugF/debug/build/vug-view/9af425c986cce598/out/photo-9af425c986cce598)
+test result: ok. 46 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 384.83s
+     Running tests/sketch.rs (<scratch>/tgt-vugF/debug/build/vug-view/6413aef1a8d45c90/out/sketch-6413aef1a8d45c90)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests/view.rs (<scratch>/tgt-vugF/debug/build/vug-view/0761a2333232473b/out/view-0761a2333232473b)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+TOTAL passed 452 failed 0 ignored 0
+
+rc before 0, after 0; name sets: comm -3 names-before.txt names-after.txt lists exactly the 13 tests of tests/param.rs
