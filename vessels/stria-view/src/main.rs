@@ -8002,7 +8002,7 @@ mod striawords_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         drive(&mut face, "words:zoom");
-        assert_eq!(face.note.as_deref(), Some("words zoom: zoom- (-), zoom+ (+), zoom-fit (\\), zoom-sel (|)")); // SR9837 (b): SR907 STRIAZOOMFITKEYS' two key rows legitimately changed it on the fold; was: Some("words zoom: zoom- (-), zoom+ (+)")
+        assert_eq!(face.note.as_deref(), Some("words zoom: zoom- (-), zoom+ (+), zoom-fit (\\), zoom-sel (|), zoom0 (0)")); // STRIAKEYSDEFAULT (SR1312): zoom0's 0 key legitimately changed it; SR9837 (b): SR907 STRIAZOOMFITKEYS' two key rows legitimately changed it on the fold; was: Some("words zoom: zoom- (-), zoom+ (+)")
         drive(&mut face, "words");
         assert_eq!(face.note.as_deref(), Some(format!("words: {} words, {} key actions, try words <text>", nle_face::VERBS.len(), nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !nle_face::VERBS.contains(&a) && !nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count()).as_str()));
         assert!(!face.dirty());
