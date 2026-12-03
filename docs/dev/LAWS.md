@@ -88,6 +88,9 @@ seat. Peter's own words are never paraphrased here: they live verbatim in
   dropped one of them), and a close-out written anywhere but that file is a close-out trunk cannot
   see — which is how 23 executor commits, 19 of them shared code, went missing, 14 in one day
   (nominated rmbp 2026-09-22 — Peter's word pending).
+  A branch folded onto a line that is not yet a track (the united line exec-keeper-trunk, the cloud
+  trunk) is closed provisionally by a FOLDED-OFF-TRACK line naming that fold; it is printed every run
+  as debt and becomes FOLDED-BY-HAND when a track reaches it (R137, Peter 2026-12-03: "add it").
 - **Every baton fact is a claim.** Verify each sha with `git log --oneline -1` and reachability with
   `ls-remote`; an inherited open question is checked in the peer's ledger at their head (`git show
   <peer-head>:<ledger>`) before re-asking; a wrong instruction in a baton is executed, not reviewed,
