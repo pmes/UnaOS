@@ -85,9 +85,12 @@ pub enum Road {
     /// note's clear on the face's other acting inputs (its word, keys, select-all) and the re-offer stay the host's
     /// `Face::history_pick` (4c HELP-ENTRY-NOTES, the history note's state).
     HistoryPick,
-    /// The face's note, watch, preview-resize, help, clipboard, help-typing and entry-line roads: the host's (4c HELP-ENTRY-NOTES
-    /// and the platform's: `laid_clear`, `clear_note`, `watch_sources`, `on_preview_resize`, `help_input`, `clipboard_key`,
-    /// `help_type_input`, `entry_input`).
+    /// The face's note, watch, preview-resize, help, clipboard and entry-line roads, in that order. The help is the core's
+    /// [`super::help_input`] (its pointer and its typing, one fn since STRIAFACEHELP SR1316: the host's `help_type_input`
+    /// folded in; `clipboard_key`, which sat between them, takes neither's inputs). Still the host's: the notes
+    /// (`laid_clear`, `clear_note`: 4c-v NOTES), the watch (`watch_sources`: the platform's file stamps), the preview resize
+    /// (`on_preview_resize`: the host canvas), the clipboard (`clipboard_key`: the platform's copy / paste messages) and the
+    /// entry line (`entry_input`: 4c-ii).
     Rest,
     /// The band: the click, the resize, the press, release, move, wheel, zoom, select-all and keys (the host's message match;
     /// its pointer arms are the core's [`super::click`], [`super::press`], [`super::release`], [`super::drag_move`],

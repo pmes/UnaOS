@@ -182,9 +182,9 @@ pub struct Face {
     play: PlayAudio,
     /// NLEFACEEXPORT (SR694): the running export ([`ExportJob`]), cleared when its result is reported.
     export: Option<ExportJob>,
-    /// NLE5DKEYSHELP (SR744): the keys help overlay is shown over the timeline band ([`Face::paint_help`]).
-    help: bool,
-    help_query: Option<String>, // STRIAHELPSEARCH (SR874): `help <word>`'s query, the rows the help shows are THE help_rows filtered by it (file tail)
+    /// NLE5DKEYSHELP (SR744): the keys help overlay is shown over the timeline band ([`Face::paint_help`]); STRIAHELPSEARCH
+    /// (SR874): its query. STRIAFACEHELP (LEDGER SR1316): timeline_core::face's `HelpState`, its roads the core's.
+    help: timeline_core::face::HelpState,
     proxy: Option<ProxyJob>, reel_paths: Vec<(String, std::path::PathBuf)>, proxy_queue: Vec<(timeline_core::SourceId, String)>, proxy_hold: Option<u64>, // STRIAPROXYOFF (SR915): the `proxy all` queue and the job's hold seam (file tail); STRIAPROXYMEDIA (SR882): the running proxy job and each reel's source file (file tail)
     bin_view: view::BinView, binsort_sink: Option<Box<dyn FnMut(&str) + Send>>, // STRIABINSORT (SR9214): the bin's sort and filter, not the document (file tail)
     loudness: Option<LoudnessJob>, seq_hole_cache: SeqHoleCache, seq_count_cache: SeqHoleCache, // STRIAUNDOMORE (SR973): the message row's note, read after last_error (file tail); STRIATITLESTYLEFACE (SR9077): the message row's note, cleared by the next input (file tail); STRIASEQSKIPFACE (SR9178): the strip's hole ticks as last computed (file tail); STRIASEQHOLESCOUNTALL (SR9842): the whole-range hole ticks the reel line counts (file tail)
@@ -224,7 +224,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: None, entry_ed: EntryEd::default(), watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
+        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: timeline_core::face::HelpState::default(), frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: None, entry_ed: EntryEd::default(), watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
             .through_marks_opened() // STRIACLIPTHROUGHMARKSAVE (SR9913): the document's saved through-marks flag (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
@@ -259,7 +259,7 @@ impl Face {
             Road::Takes => None, // answered by the core (`Surfaces::takes`), never offered
             Road::HistoryPick => self.history_pick(msg),
             Road::Rest => {
-                self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); if let Some(r) = self.on_preview_resize(msg) { return Some(r); } if let Some(r) = self.help_input(msg) { return Some(r); } if let Some(r) = self.clipboard_key(msg) { return Some(r); } if let Some(r) = self.help_type_input(msg) { return Some(r); } if let Some(r) = self.entry_input(msg) { return Some(r); } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail); SR9837 COMPOSED: SR973's history_pick runs before SR9026's clear_note and before SR9243's laid_clear, which since STRIANOTEONE clears the same `note` (it reads the note a press picks from, then clears it and re-dispatches); SR9837 COMPOSED: SR9114 / SR9080 / SR9081's source scrub, ruler and drag inputs ahead of SR9126's xform_split_pointer (its base, orig 0e032735f, had none of them; it takes every move on the split preview Surface)
+                self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); if let Some(r) = self.on_preview_resize(msg) { return Some(r); } if let Some(r) = self.help_input(msg) { return Some(r); } if let Some(r) = self.clipboard_key(msg) { return Some(r); } if let Some(r) = self.entry_input(msg) { return Some(r); } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail); SR9837 COMPOSED: SR973's history_pick runs before SR9026's clear_note and before SR9243's laid_clear, which since STRIANOTEONE clears the same `note` (it reads the note a press picks from, then clears it and re-dispatches); SR9837 COMPOSED: SR9114 / SR9080 / SR9081's source scrub, ruler and drag inputs ahead of SR9126's xform_split_pointer (its base, orig 0e032735f, had none of them; it takes every move on the split preview Surface)
                 None
             }
             Road::Band => {
@@ -302,7 +302,7 @@ impl Face {
                 self.rate = 1; self.around = None; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "help" => { self.help = !self.help; self.help_query = None; Ok(()) } // NLE5DKEYSHELP (SR744): the keys help overlay on / off (file tail)
+            "help" => { self.help.toggle(); Ok(()) } // NLE5DKEYSHELP (SR744): the keys help overlay on / off (file tail); STRIAFACEHELP (SR1316): timeline_core::face's HelpState
             "rspeed" => rspeed_cycle(&mut self.state), v if speed_word(v).is_some() => speed_verb(&mut self.state, v), // STRIACLIPSPEEDTHREE (SR9031): bare `rspeed` cycles the same speeds with a ripple (file tail); STRIACLIPSPEED (SR829): `speed` cycles 1x / 2x / 4x, `speed <q>` sets it (file tail)
             v if title_text(v).is_some() => add_title(&mut self.state, &timeline_core::editor::title_lines(title_text(v).unwrap_or("Title"))), // STRIATITLECLIP (SR828): `title [<text...>]` lays a 5 s title card at the playhead (file tail); STRIAFREEZETHREE (SR9029): a typed `\n` is a line break
             v if slipslide_word(v).is_some() => self.slip_word(v), // STRIASLIPVIEWMORE (SR946): the same call, then a slip / slide holds its pair (file tail); NLE3ESLIPFACE (SR737): the one-frame words onto SR704's `slip <d>` / `slide <d>` (file tail); NLE3ESLIPSTEP (SR752): and the SLIP_STEP words `slip-10` ... (keys only)
@@ -550,11 +550,11 @@ impl Face {
     fn key(&mut self, k: &str, text: bool) -> bool {
         let Some(act) = timeline_core::face::word(&timeline_core::face::Input::Key(timeline_core::face::KeyIn::Host { name: k, text }), &self.keymap, self.keys()) else { return false }; // STRIAKEYBOARDMAP (SR886): the face's key overlay first, then KEYS (timeline_core::face::word)
         self.help_cancel_grab(act); // STRIATRACKORDERDRAGSTALE (SR10022): Escape dismissing the help drops a held header too (file tail)
-        let Some(route) = timeline_core::face::route(act, self.help) else { return false }; // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
+        let Some(route) = timeline_core::face::route(act, self.help.shown) else { return false }; // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
         let effects = route.effects();
         let r = match route {
             timeline_core::face::Route::Dismiss => {
-                self.help = false;
+                self.help.hide(); // STRIAFACEHELP (SR1316): the core's HelpState
                 return true;
             }
             timeline_core::face::Route::Verb(w) => return self.verb(w), // STRIACROPMORE (SR960) .. STRIASWAPSYNCKEYS (SR9297): every key word of the face's one verb road (timeline_core::face::route)
@@ -2631,35 +2631,27 @@ pub use timeline_core::face::{help_rows, help_rows_with}; // STRIAFACECORE (LEDG
 impl Face {
     /// The keys help is shown.
     pub fn help_shown(&self) -> bool {
-        self.help
+        self.help.shown
     }
-    /// While the help shows, the pointer's buttons: a press is taken and ignored (no drag begins), its release or click
-    /// dismisses the help and is not applied (`Some(repaint)`); `None` for every other message, or with the help hidden.
+    /// While the help shows: the pointer's buttons (a press taken and ignored, its release or click dismisses, not applied)
+    /// and the typing (a character narrows the query, BackSpace widens it, Enter or a chord dismisses); `None` for every other
+    /// message, or with the help hidden. STRIAFACEHELP (LEDGER SR1316): the road is timeline_core::face's `help_input` (the
+    /// host's `help_type_input` folded into it); a refused character's note goes on the message line.
     fn help_input(&mut self, msg: &SMessage) -> Option<bool> {
-        if !self.help {
-            return None;
-        }
-        match msg {
-            SMessage::BrowserButton { down: true, .. } => {
-                self.core.buttons = true;
-                Some(false)
+        let ev = self.event(msg);
+        Some(match timeline_core::face::help_input(&ev, &mut self.core, &mut self.help, &self.help_table)? {
+            timeline_core::face::HelpAct::Taken(r) => r,
+            timeline_core::face::HelpAct::Refused(note) => {
+                self.last_error = Some(note);
+                true
             }
-            SMessage::BrowserButton { down: false, .. } => {
-                self.help = false;
-                Some(true)
-            }
-            SMessage::BrowserClick(..) if !self.core.buttons => {
-                self.help = false;
-                Some(true)
-            }
-            _ => None,
-        }
+        })
     }
     /// The help over a painted canvas: the timeline band (`ruler_y..h`) filled BG, then [`help_rows`] in columns through
     /// [`Labels`]; unchanged with labels off, with the help hidden, or a band under one line.
     fn paint_help(&self, px: Vec<u8>, l: Layout) -> Vec<u8> {
         let Some(style) = self.labels.as_ref() else { return px };
-        if !self.help || l.ruler_y >= l.h {
+        if !self.help.shown || l.ruler_y >= l.h {
             return px;
         }
         let (ascent, descent, gap) = self.lcache.metrics(style); // STRIAPERFLABELSHAPE (SR935): metrics once per style (file tail)
@@ -2669,14 +2661,8 @@ impl Face {
         if per == 0 {
             return px;
         }
-        let shown; // STRIAKEYSDEFAULT (SR1312): the face's HelpTable read per paint (it rebuilt the rows on every paint before)
-        let rows: &[(String, &'static str)] = match &self.help_query {
-            None => self.help_table.rows(),
-            Some(q) => {
-                shown = help_filter(self.help_table.rows(), q);
-                &shown
-            }
-        };
+        let shown = self.help.rows(&self.help_table); // STRIAKEYSDEFAULT (SR1312): the face's HelpTable read per paint; STRIAFACEHELP (SR1316): the rows timeline_core::face's HelpState shows
+        let rows: &[(String, &'static str)] = &shown;
         // The columns: (first row, keys width, phrase width), as many as the width holds, at least one.
         let mut cols: Vec<(usize, f32, f32)> = Vec::new();
         let (mut x, mut start) = (HELP_PAD, 0usize);
@@ -4389,41 +4375,29 @@ mod striajkltransport_tests {
 // NLE5D-KEYS-HELP-SEARCH-LIVE (type to filter while shown), NLE5D-KEYS-HELP-SEARCH-BUTTON (a query field on the bar).
 
 /// STRIAHELPSEARCH (SR874): [`help_rows`] whose keys or phrase contain `q` (ASCII case-insensitive).
-pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { help_filter(&help_rows_in(KEYS), q) } fn help_filter(rows: &[(String, &'static str)], q: &str) -> Vec<(String, &'static str)> { // STRIAKEYSCONFIG (SR9161): a key table's matching rows; STRIAKEYSDEFAULT (SR1312): over rows already built (the face's HelpTable)
-    let q = q.to_ascii_lowercase();
-    rows.iter().cloned().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q) || help_action(p).to_ascii_lowercase().contains(&q)).collect()
-}
+pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { timeline_core::face::help_filter(&help_rows_in(KEYS), q) } // STRIAFACEHELP (SR1316): the filter is timeline_core::face's
+ // STRIAKEYSCONFIG (SR9161): a key table's matching rows; STRIAKEYSDEFAULT (SR1312): over rows already built (the face's HelpTable)
 
 impl Face {
     /// The `help <word>` form: show the help filtered by the query; a query no row matches is refused by name and the help
     /// left as it was; a blank query is the bare `help`. `None` for any other word (bare `help` included).
     fn help_search_verb(&mut self, v: &str) -> Option<bool> {
-        let mut words = v.split_whitespace();
-        if words.next() != Some("help") || v == "help" {
-            return None;
-        }
-        let q = words.collect::<Vec<_>>().join(" ");
-        if q.is_empty() {
-            return Some(self.verb("help"));
-        }
-        if help_filter(self.help_table.rows(), &q).is_empty() {
-            self.last_error = Some(format!("help: no key matches \"{q}\""));
-            return Some(true);
-        }
-        self.help = true;
-        self.help_query = Some(q);
-        Some(true)
+        Some(match timeline_core::face::help_search(&mut self.help, &self.help_table, v)? { // STRIAFACEHELP (SR1316): the search and its no-match rule are timeline_core::face's
+            timeline_core::face::Searched::Toggle => self.verb("help"),
+            timeline_core::face::Searched::Refused(note) => {
+                self.last_error = Some(note);
+                true
+            }
+            timeline_core::face::Searched::Shown => true,
+        })
     }
     /// The query the help is filtered by (`help <word>`); `None` for the whole table.
     pub fn help_query(&self) -> Option<&str> {
-        self.help_query.as_deref()
+        self.help.query.as_deref()
     }
     /// The rows the help shows: [`help_matching`] the query, or [`help_rows`] verbatim without one.
     pub fn help_rows_shown(&self) -> Vec<(String, &'static str)> {
-        match &self.help_query {
-            Some(q) => help_filter(self.help_table.rows(), q), // STRIAKEYSDEFAULT (SR1312): the cached table, never rebuilt per read
-            None => self.help_table.rows().to_vec(),
-        }
+        self.help.rows(&self.help_table) // STRIAKEYSDEFAULT (SR1312): the cached table, never rebuilt per read; STRIAFACEHELP (SR1316): timeline_core::face's HelpState
     }
 }
 
@@ -6775,45 +6749,8 @@ mod striabinscroll_tests {
 // `help_matching` also matches the row's action word, recovered from its phrase through THE `HELP` table. View-only.
 // Owed: NLE5D-KEYS-HELP-SEARCH-BUTTON (a query field on the bar), NLE5D-KEYS-HELP-SEARCH-CURSOR (the query drawn on the band).
 
-/// STRIAHELPSEARCHLIVE (SR941): the KEYS action a help row's phrase names: the [`HELP`] entry with that phrase (the inverse
-/// of [`help_phrase`], HELP's phrases are distinct), else the phrase itself (an action with no HELP phrase shows its word).
-fn help_action(p: &str) -> &str {
-    HELP.iter().find(|(_, ph)| *ph == p).map_or(p, |&(a, _)| a)
-}
-
-impl Face {
-    /// While the help shows: a typed character narrows the query, Backspace widens it (`Some(repaint)`); `None` for every
-    /// other message (Escape and `?` reach [`Face::key`]'s dismiss), or with the help hidden.
-    fn help_type_input(&mut self, msg: &SMessage) -> Option<bool> {
-        if !self.help {
-            return None;
-        }
-        match msg {
-            SMessage::BrowserKey(k) if k.as_str() == "BackSpace" => {
-                let Some(q) = self.help_query.as_mut() else { return Some(false) };
-                q.pop();
-                if q.is_empty() {
-                    self.help_query = None;
-                }
-                Some(true)
-            }
-            SMessage::BrowserKey(k) if matches!(k.as_str(), "Return" | "KP_Enter") || (k.split('+').any(|m| matches!(m, "Ctrl" | "Alt" | "Meta" | "Super")) && !k.rsplit('+').next().is_some_and(|last| ["Shift_", "Control_", "Alt_", "Meta_", "Super_"].iter().any(|p| last.starts_with(p)))) => { // STRIAREPAIRFACE ruling 3 (SR10219, port of fce2cb34e + a8656453a): Enter and a chord (Ctrl / Alt / Meta / Super with a non-modifier key; Shift alone types a printable, a bare modifier is no key: SR744's pins) dismiss the help, unapplied (Escape and `?` through Face::key, as before); SR941 owns the keys while the help shows
-                self.help = false;
-                Some(true)
-            }
-            SMessage::BrowserText(t) if t.as_str() != "?" && t.chars().count() == 1 && t.chars().all(|c| !c.is_control() && !appkit_private(c)) => {
-                let q = format!("{}{}", self.help_query.as_deref().unwrap_or(""), t);
-                if help_filter(self.help_table.rows(), &q).is_empty() {
-                    self.last_error = Some(format!("help: no key matches \"{q}\""));
-                    return Some(true);
-                }
-                self.help_query = Some(q);
-                Some(true)
-            }
-            _ => None,
-        }
-    }
-}
+// STRIAFACEHELP (LEDGER SR1316): `help_action` and `help_type_input` moved to timeline_core::face::help (`help_filter`'s
+// action match; the typing arms of `help_input`, the one road the Rest row calls).
 
 // ---- STRIAJKLMORE (LEDGER SR945): the 8x and reverse shuttle heard, the rate on the message line (named tail block) ----
 // SR873's ONE shuttle stretch becomes two audio_core `Wsola` stages: stage a at |rate| up to `MAX_RATE` (4), stage b at 4
@@ -7960,19 +7897,15 @@ pub const HELP_FIELD: &str = "help_query";
 impl Face {
     /// The bar's query field's Enter: `help <q>` through [`Face::help_search_verb`] (a blank text is the bare `help`).
     fn help_field(&mut self, q: &str) -> bool {
-        let q = q.trim();
-        if q.is_empty() {
-            return self.verb("help");
-        }
-        self.verb(&format!("help {q}"))
+        self.verb(&timeline_core::face::help_field_word(q)) // STRIAFACEHELP (SR1316): the field's word is timeline_core::face's
     }
     /// The query line the help draws on the band while a query is set (`find: <q>_`); `None` without one.
     pub fn help_query_text(&self) -> Option<String> {
-        self.help_query.as_deref().map(|q| format!("find: {q}_"))
+        self.help.query_line() // STRIAFACEHELP (SR1316): timeline_core::face's HelpState
     }
     /// The height the query line takes from the band's top: one `pitch` while a query is set, else nothing.
     fn help_query_line(&self, pitch: f32) -> f32 {
-        if self.help_query.is_some() { pitch } else { 0.0 }
+        if self.help.query.is_some() { pitch } else { 0.0 }
     }
     /// Draw [`Face::help_query_text`] on the band's first line; nothing without a query.
     fn paint_help_query(&self, lab: &mut Labels<'_>, c: &mut Canvas, l: Layout, ascent: f32) {
@@ -9672,7 +9605,7 @@ impl Face {
     }
     /// STRIAFACEBINC (LEDGER SR1311): the face's facts for the preview roads (`face::PreviewAt`), `picture` the still's ask.
     fn preview_at<'p>(&self, picture: &'p mut dyn FnMut(&EditorState) -> Option<(u32, u32)>) -> timeline_core::face::PreviewAt<'p> {
-        timeline_core::face::PreviewAt { help: self.help, labels: self.labels.is_some(), split: self.split.is_some(), face: self.layout(), preview: self.layout_for(Role::Preview), role: self.pointer_role(), master: self.meter_hold.clipped().contains(&None), still: self.still_size(), picture }
+        timeline_core::face::PreviewAt { help: self.help.shown, labels: self.labels.is_some(), split: self.split.is_some(), face: self.layout(), preview: self.layout_for(Role::Preview), role: self.pointer_role(), master: self.meter_hold.clipped().contains(&None), still: self.still_size(), picture }
     }
     /// The rendered still's size, when there is one.
     fn still_size(&self) -> Option<(u32, u32)> {
@@ -10229,7 +10162,7 @@ impl Face {
 impl Face {
     /// STRIAXFORMHANDLES (SR9068): the rect whose corners carry handles on `role`'s paint of `st` over layout `l`.
     fn xform_handles(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::XformDrag> {
-        if role == Role::Tracks || self.help {
+        if role == Role::Tracks || self.help.shown {
             return None;
         }
         if let Some(d) = self.core.xform_drag {
@@ -11511,7 +11444,7 @@ impl Face {
     /// STRIAXFORMHOVER (SR9107): the drag whose `corner` is highlighted on `role`'s paint of `st` over layout `l`
     /// (STRIAFACEBINC, LEDGER SR1311: timeline_core::face's `xform_hover`).
     fn xform_hover(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::XformDrag> {
-        timeline_core::face::xform_hover(&self.core, st, l, role, self.help, self.still_size())
+        timeline_core::face::xform_hover(&self.core, st, l, role, self.help.shown, self.still_size())
     }
 }
 
@@ -11764,7 +11697,7 @@ impl Face {
     /// Surface's, each with the message row as the labels have it.
     fn source_at(&self) -> timeline_core::face::SourceAt {
         let m = self.labels.is_some();
-        timeline_core::face::SourceAt { help: self.help, face: self.layout_for(Role::Whole).with_message(m), preview: self.layout_for(Role::Preview).with_message(m) }
+        timeline_core::face::SourceAt { help: self.help.shown, face: self.layout_for(Role::Whole).with_message(m), preview: self.layout_for(Role::Preview).with_message(m) }
     }
 }
 
@@ -20157,7 +20090,7 @@ impl Face {
     }
     /// With the help shown, the bound "cancel" action (KEYS `Escape`) drops a held header before the help dismiss.
     fn help_cancel_grab(&mut self, act: &str) {
-        if self.help && act == "cancel" {
+        if self.help.shown && act == "cancel" {
             self.drop_track_grab();
         }
     }
@@ -21005,7 +20938,7 @@ impl Face {
     /// STRIACROPDRAGHANDLES (SR9984): the crop grab shown on `role`'s paint of `st` over layout `l` (STRIAFACEBINC, LEDGER
     /// SR1311: timeline_core::face's `crop_hover`).
     fn crop_hover(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::CropDrag> {
-        timeline_core::face::crop_hover(&self.core, st, l, role, self.help, self.still_size())
+        timeline_core::face::crop_hover(&self.core, st, l, role, self.help.shown, self.still_size())
     }
     /// STRIACROPDRAGHANDLES (SR9984): what the pointer's Surface lights now: the placement corner and the crop grab
     /// (STRIAFACEBINC, LEDGER SR1311: timeline_core::face's `lit`).

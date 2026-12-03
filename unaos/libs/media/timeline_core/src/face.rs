@@ -49,6 +49,10 @@
 //!   lights ([`lit`]) and the cursor keyword ([`cursor`], [`cursor_changed`]); the picture's size is asked through ONE
 //!   callback ([`PreviewAt::picture`]); [`State`] gains the two picture drags, the split preview's pointer and the cursor
 //!   keyword last fired.
+//! * 4c-i (STRIAFACEHELP, LEDGER SR1316): the keys HELP overlay, the child module [`help`]: its state ([`HelpState`], held
+//!   beside [`State`]: shown and the search query), the pointer and the typing while it shows ([`help_input`]), the
+//!   `help <q>` search and its no-match rule ([`help_search`]), the rows it shows ([`HelpState::rows`] over the ONE cached
+//!   [`HelpTable`]); a key's dismiss stays [`route`]'s. The paint stays the face's.
 
 use alloc::vec::Vec;
 use alloc::{format, string::{String, ToString}};
@@ -464,6 +468,8 @@ pub mod bin;
 pub use bin::{bin, bin_bar, bin_carry_cancel, bin_carry_kept_marks, bin_slots, select_source, BinAct, BinAt, BinFacts, BinGrab, BinState, Binned, Load};
 pub mod preview;
 pub use preview::{crop, crop_hover, cursor, cursor_changed, history, history_entry_at, lit, preview_history, preview_meter, redo_entry_at, xform, xform_hover, xform_split, Meter, Note, Picked, Pictured, PreviewAt, SplitPointer};
+pub mod help; // STRIAFACEHELP (SR1316): the keys help overlay's state and roads (4c-i)
+pub use help::{help_field_word, help_filter, help_input, help_search, no_match_note, HelpAct, HelpState, Searched};
 pub mod source;
 pub mod perform; // STRIAUNITEDK (SR10259): what a face performs after an answer (both faces read it)
 pub use source::{source_drag, source_ruler, source_scrub, src_ruler_band, SourceAt, SourceDragged, Sourced, SrcSnap, SRC_RULER_H};
