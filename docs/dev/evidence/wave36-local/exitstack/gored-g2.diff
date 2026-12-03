@@ -1,0 +1,17 @@
+diff --git a/unaos/crates/kernel/src/arch/x86_64/interrupts.rs b/unaos/crates/kernel/src/arch/x86_64/interrupts.rs
+index 1592fff5d..f5d2a0859 100644
+--- a/unaos/crates/kernel/src/arch/x86_64/interrupts.rs
++++ b/unaos/crates/kernel/src/arch/x86_64/interrupts.rs
+@@ -1338,10 +1338,10 @@ unsafe fn db_kill_move(vec: u8, err: u64, rip: u64, cr2: u64) {
+     unsafe { core::arch::asm!("mov {}, rsp", out(reg) rsp, options(nomem, nostack, preserves_flags)) };
+     let Some((base, len)) = crate::arch::sched::current_slab(cpu) else { return };
+     let (lo, hi) = (base + crate::arch::sched::STACK_GUARD as u64, base + len as u64);
+-    if rsp >= lo && rsp < hi {
++    DB_KILL_CPU.store(cpu, core::sync::atomic::Ordering::Relaxed); // GO-RED (temporary)
++    if true || (rsp >= lo && rsp < hi) { // GO-RED (temporary): the move disabled
+         return;
+     }
+-    DB_KILL_CPU.store(cpu, core::sync::atomic::Ordering::Relaxed);
+     DB_KILL_MOVED.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+     let top = (hi & !0xF) - 64;
+     // SAFETY: `top` is 16-aligned inside the dying task's own slab, dead while it ran at CPL 3; `call` leaves the callee

@@ -38,7 +38,7 @@ Whole-lane diff (verdicts.sh: every -> PASS|FAIL / PASS ::|FAIL :: line, digits 
 :: SCROLLVIEW: steps=N clamp=ok blit=ok thumb=ok quarry=ok hw=ok tree=ok icons=FAIL(the blitted pane differs from a full paint) columns=ok t
 :: UN-Nb: ring-N #DB kill ran its teardown on the task slab -> PASS (killed=N moved=N) ::
 [wm-act] direct partition=true grab=true route=true content=true level=true tabcancel=true settle=true lead=skip close=true dragdead=true ct
-(KELFHASH, XNBIND and WN lines differ only by a hash or an address and are left out.) LOGINRENDER (handler_max_ms over its 100 ms bound) fails on the base too (apstack w1, w2, f3); SCROLLVIEW's blit-vs-full-paint legs fail on the base too (quarry= in apstack w3 and exitstack w1, columns= in exitstack w1); the [wm-act] direct line is a PASS with lead=skip.
+(KELFHASH, XNBIND and WN lines differ only by a hash or an address and are left out.) LOGINRENDER (handler_max_ms over its 100 ms bound) fails on the base too (apstack w1, w2, f3); SCROLLVIEW's blit-vs-full-paint legs quarry= and columns= fail on the base too (quarry= in apstack w3 and exitstack w1, columns= in exitstack w1), but icons= does not (CORRECTED in round 2: no base capture shows icons=FAIL; see the round-2 count below); the [wm-act] direct line is a PASS with lead=skip.
 
 Lines only in the base set:
 :: APPQUIT: app=quarry win=N bar_named=false menu_down=false quit_routed=false row_gone=false owner_close=false model_freed=N surf_released=
@@ -49,3 +49,62 @@ Lines only in the base set:
 :: SETTINGSMAP: keys=N rows=N orphans=N unrowed=N search=ok(Dock pins:N) -> FAIL :: live=bad owners_same=N keys=N/N gets_other=N table=ok(N/
 :: STARFIELD: gen_ms=N stars=N lensed=ok streams=N zircon=ok(facets=N) beam=ok shimmer_us=N -> FAIL ::
 :: ZOOM: z=N px_ok=N present_us=N -> FAIL :: panel=NxN smooth_us=N engage_us=N budget_us=N under=N lost=N why=pixel present_full_us=N presen
+
+================ ROUND 2 (review conditions; tip 013b7dbc2) ================
+Base columns: ap-f2, ap-f3 (apstack's runs, same kernel code as eafed61c1), w1 (eafed61c1 + round-1 witness), b1, b2, b3 (eafed61c1, no witness, run 2026-12-03 on this machine under the same load class as the tip runs).
+Tip columns: t1, t2, t3 (013b7dbc2, no witness, git diff 0 lines). Cell = lines/with PASS/with FAIL (awk index() on each token).
+
+token                         ap-f2     ap-f3     w1        b1        b2        b3        t1        t2        t3        
+[closemin] close-scope        1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: APPQUIT:                   2/1/0     2/1/0     2/0/1     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: PULSEQUIT:                 1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: WINMEMORY:                 1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+[winid] selftest              1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: APPMENU:                   8/7/0     8/7/0     8/7/0     8/7/0     8/7/0     8/7/0     8/7/0     8/7/0     8/7/0     
+:: DOCKID:                    1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     
+:: MENUDROP:                  1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: WINMENU:                   1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: WINX-1:                    2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: WINX-3                     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: WINX-7:                    2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: WINX-8:                    2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: QUARRYDOOR:                1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: A11YTREE:                  1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     1/1/0     
+:: DOCK: strip                1/0/1     1/0/1     1/1/0     1/1/0     1/1/0     1/1/0     1/0/1     1/1/0     1/0/1     
+route=self-exit               5/0/0     6/0/0     5/0/0     5/0/0     6/0/0     5/0/0     7/0/0     7/0/0     7/0/0     
+:: wc-x86: input focus ->     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     8/0/0     8/0/0     8/0/0     
+input focus revoked           7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     7/0/0     8/0/0     8/0/0     8/0/0     
+[winmem] save                 2/0/0     2/0/0     2/0/0     2/0/0     2/0/0     3/0/0     2/0/0     2/0/0     3/0/0     
+[wc-a] close                  129/0/0   129/0/0   127/0/0   128/0/0   129/0/0   128/0/0   130/0/0   129/0/0   130/0/0   
+[task] terminate              48/0/0    48/0/0    48/0/0    48/0/0    48/0/0    48/0/0    49/0/0    49/0/0    49/0/0    
+:: U2-0a:                     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     2/1/0     
+:: U2-0b:                     0/0/0     0/0/0     0/0/0     0/0/0     0/0/0     0/0/0     1/1/0     1/1/0     1/1/0     
+RING-3 FAULT                  3/0/0     3/0/0     3/0/0     3/0/0     3/0/0     3/0/0     4/0/0     4/0/0     4/0/0     
+:: LOGINRENDER:               1/1/0     1/1/0     1/1/0     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/1/0     
+:: SCROLLVIEW:                1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     1/0/1     
+:: PRTSCR                     6/3/0     6/3/0     6/3/0     6/3/0     6/3/0     6/3/0     6/3/0     6/3/0     6/3/0     
+
+FAIL verdict lines (digits normalised) in a tip run t1-t3 and in NO base capture (ap-w1 ap-w2 ap-w3 ap-f2 ap-f3 w1 b1 b2 b3):
+  t1: :: LOGINRENDER: handler_max_ms=N zero_pass_max_ms=N worst_what=quarry:N moved=wallpaper-probe:N,prefs-watch:N -> FAIL :: bound_ms=N anchor=d
+  t2: :: LOGINRENDER: handler_max_ms=N zero_pass_max_ms=N worst_what=quarry:N moved=wallpaper-probe:N,prefs-watch:N -> FAIL :: bound_ms=N anchor=d
+  t3: :: SCROLLVIEW: steps=N clamp=ok blit=ok thumb=ok quarry=FAIL(the blitted list differs from a full paint) hw=ok tree=ok icons=FAIL(the blitte
+
+Reading of the table: every close / focus / compositor token reads the same on the tip as on the base except where named
+here. The tip has one more windowed program (U2-0b's `u1b-dbwin`), hence one more `[task] terminate`, `RING-3 FAULT`,
+`[wc-a] close`, focus grant/revoke and `route=self-exit` per run. `:: DOCK: strip` is FAIL in t1 and t3; on the base it
+is FAIL in ap-f2 and ap-f3 and PASS in w1, b1-b3. `:: LOGINRENDER:` (the handler-turn bound, 100 ms) is FAIL in t1, t2
+and PASS in t3; on the base FAIL in b1, b2, b3 (handler_max_ms 254 / 347 / 122, `worst_what=quarry.font`) and in apstack
+w1, w2, PASS in ap-f2, ap-f3, w1. Its normalised text differs only by `quarry` vs `quarry.font` in `worst_what`, which
+is why the diff above lists it. Not new.
+
+SCROLLVIEW's blit legs (`quarry=`, `icons=`, `columns=` FAIL with "the blitted list/pane differs from a full paint";
+SCROLLVIEW's verdict itself is FAIL in every capture of this lane, base included, on `ring3=FAIL(page-events)`):
+  base   (9 complete: ap-w1 ap-w2 ap-w3 ap-f2 ap-f3 w1 b1 b2 b3):         icons=FAIL 0/9; any blit leg FAIL 2/9 (w1: quarry+columns; ap-w3: quarry)
+  round 1 tip class (9 complete: a1 a2 a3 f2 f3 f4 g1 p1 p2):           icons=FAIL 2/9 (a1, f4); any blit leg FAIL 2/9 (a1: quarry+icons; f4: icons)
+  round 2 tip class (6 complete: t1 t2 t3 x1 x2 g2):                     icons=FAIL 1/6 (t3); any blit leg FAIL 3/6 (t1, t2: quarry; t3: quarry+icons)
+The leg compares two PRIVATE buffers (video/quarry/live.rs `pane_walk` and the quarry list walk at :5040-5095: the stepped
+paint `a` against a fresh full paint `b`); it never reads the glass. At these counts the base and tip rates cannot be told
+apart (all 24: 7 runs with a blit-leg FAIL; icons= alone: 3 of 15 tip-class against 0 of 9 base, which a one-sided
+exact test puts at p ~ 0.23). Round 2's t1-t3 against b1-b3, run back to back under the same load, read 3/3 against 0/3
+for `quarry=`, which is suggestive and not decided by six runs. Filed as a QUEUE line (open), not as "fails on the base
+too" for `icons=`: no base capture shows `icons=FAIL`.

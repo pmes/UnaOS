@@ -1,0 +1,33 @@
+== run x2 ==
+-- tree: HEAD 013b7dbc295458cc3bf11333c3ecbea9a551b132; git diff at run start: 37 lines --
+-- machine (uptime + free -g + qemu list + UNAOS_SMP at start; uptime at end) --
+ 00:45:35 up 54 min,  1 user,  load average: 7.02, 6.33, 5.37
+Mem:              22           6           1           0          15          16
+UNAOS_SMP=2
+ 01:00:48 up  1:09,  1 user,  load average: 5.08, 5.37, 5.43
+-- banner --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit (standing unrelated FAIL lines on the base too; completion is read from the sidecar) --
+rc=1
+-- sidecar --
+mode=full
+wall=900.8
+sha=013b7dbc-de68286
+completion=complete
+complete_line=4300
+log_sha256=513f861f03abf6cf5e49bfac2fcf87ae541354acc224c4ce93263737de667f6d
+-- artifact (LC_ALL=C grep -a -o -F on kernel.elf) --
+  'U2-0b: a windowed ring-3 #DB kill' = 2
+  'stack=ist (a teardown off the task slab' = 1
+  'ring3-kill vec=' = 1
+  'site=exit (within a quarter' = 1
+  '[exstk2]' = 1
+-- awk: SCHED-X86 split, OVERFLOW, KERNEL PANIC, guard hit, U2-0b, ring3-kill, exit-room, [exstk2], SCROLLVIEW, LOGINRENDER --
+539: :: SCHED-X86: 1 AP(s) dispatching — the render/service split needs 2 distinct cores; GUI stays inline on the BSP ::
+3274: [stack] ring3-kill vec=1 off-slab rsp=0x3cbecea0 -> task slab rsp=0x2a410d0
+3279: [task] terminate id=32 name=u1b-dbwin cause=fault:1:0x10000000046 freed_kb=0 windows=1
+3280: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS (owned=true killed=1 moved=1 cleared=true teardown=slab high=5872 of 32768 ist_db=224 of 8192 cpu=1) ::
+3513: :: SCROLLVIEW: steps=200 clamp=ok blit=ok thumb=ok quarry=ok hw=ok tree=ok icons=ok columns=ok tabs=ok types=ok overlay=ok sidebar=ok cols=ok -> FAIL :: ring3=FAIL(page-events)
+3636: [exstk2] close-pass taker=- cpu=0 waited_ms=2853 kicked=1
+-- completion line 4300 --
+4300: :: zeolite: metrics — 4 queries seen, 2 blocked (sinkholed), 1 forwarded upstream ::

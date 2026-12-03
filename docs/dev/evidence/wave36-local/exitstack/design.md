@@ -82,7 +82,7 @@ Temporary witness (removed before the fix commit, kept as `witness.diff` in the 
   (`BSP_PAINT_LO .. BSP_TOP`). An IST or any other stack: no paint, the line says `kind=other`. `begin` records the
   lifetime high (paint scan), then repaints `[floor, RSP-256)` with that stack's paint byte (task: `STACK_POISON`
   0xAB; AP/BSP: `PAINT` 0xC5) using an in-function `rep stosb` with RSP read in the same function (no call frame
-  below the margin). Safe: nothing lives below RSP (IF=0 at exit/reap; with IF=1 on the pump an IRQ frame below
+  below the margin). Nothing lives below RSP (IF=0 at exit/reap; with IF=1 on the pump an IRQ frame below
   RSP is live only while the painter is paused). `end` scans up from the floor for the first non-paint byte =
   the deepest point SINCE begin, then RESTORES the lifetime reading: if the lifetime high H0 exceeds the probe's
   high Hx, `[top-H0, top-Hx)` is written non-paint (0), so `[stack] ap-room`, `room kind=apN`, STACKHIGH and

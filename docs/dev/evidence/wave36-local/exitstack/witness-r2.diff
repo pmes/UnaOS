@@ -1,0 +1,37 @@
+diff --git a/unaos/crates/kernel/src/video/winmemory.rs b/unaos/crates/kernel/src/video/winmemory.rs
+index 6816410f7..f570390f0 100644
+--- a/unaos/crates/kernel/src/video/winmemory.rs
++++ b/unaos/crates/kernel/src/video/winmemory.rs
+@@ -421,3 +421,4 @@ pub(super) fn kick_queued() {
+ pub fn saves() -> u32 {
+     SAVES.load(Ordering::Relaxed)
+ }
++pub(super) fn wit_queued() -> bool { !QUEUE.lock().is_empty() }
+diff --git a/unaos/crates/kernel/src/video/wm.rs b/unaos/crates/kernel/src/video/wm.rs
+index 163100539..8075c9a81 100644
+--- a/unaos/crates/kernel/src/video/wm.rs
++++ b/unaos/crates/kernel/src/video/wm.rs
+@@ -34163,9 +34163,11 @@ fn close_pass_owe() -> bool {
+     if !crate::arch::irqs_masked() {
+         return false; // an unmasked caller (the render lane, a fixture, the pump) paints at once, as before
+     }
+-    CLOSE_PASS_OWED.store(true, core::sync::atomic::Ordering::Release);
++    CLOSE_PASS_OWED.store(true, core::sync::atomic::Ordering::Release); WIT_OWE_MS.store(crate::arch::ms(), core::sync::atomic::Ordering::Relaxed);
+     true
+ }
++static WIT_OWE_MS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
++static WIT_TAKES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+ #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+ #[inline(always)]
+ fn close_pass_owe() -> bool {
+@@ -34191,8 +34193,10 @@ pub fn close_pass_run() {
+     if !CLOSE_PASS_OWED.swap(false, AcqRel) {
+         return;
+     }
++    let wq = winmemory::wit_queued(); let waited = crate::arch::ms().saturating_sub(WIT_OWE_MS.load(Relaxed));
+     composite();
+     winmemory::kick_queued();
++    if WIT_TAKES.fetch_add(1, Relaxed) < 64 { serial_println!("[exstk2] close-pass taker={} cpu={} waited_ms={} kicked={}", crate::arch::sched::current_name().unwrap_or("-"), crate::arch::sched::meter_current_cpu(), waited, wq as u8); }
+ }
+ #[cfg(not(all(target_arch = "x86_64", feature = "wc")))]
+ #[inline(always)]

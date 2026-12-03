@@ -64,3 +64,33 @@ Runs: w1 = base eafed61c1 + witness; a1, a2 = fix + witness (16 KiB ring-3 stack
 5827: [exstk] reap tid=169 cpu=1 kind=1 size=65536 life=6496 entry=904 high=6496
   all 40 exits: deepest exit path 6272
   service taker (usb-pump, 32768): 78 passes, deepest 15856
+
+================ ROUND 2: the close-pass takers, measured (temporary witness witness-r2.diff on 013b7dbc2) ================
+Each take prints the taking task, its cpu, ms since the owe, and whether a prefs write was queued before the kick.
+-- x1 (-smp 6: usb-pump + render lane), complete --
+[exstk2] close-pass taker=render cpu=1 waited_ms=89 kicked=0
+[exstk2] close-pass taker=usb-pump cpu=2 waited_ms=1 kicked=0
+[exstk2] close-pass taker=usb-pump cpu=2 waited_ms=84 kicked=0
+[exstk2] close-pass taker=usb-pump cpu=2 waited_ms=10 kicked=0
+[exstk2] close-pass taker=usb-pump cpu=2 waited_ms=12 kicked=0
+[exstk2] close-pass taker=usb-pump cpu=2 waited_ms=5 kicked=0
+[exstk2] close-pass taker=usb-pump cpu=2 waited_ms=2 kicked=0
+[exstk2] close-pass taker=render cpu=1 waited_ms=61 kicked=0
+[exstk2] close-pass taker=usb-pump cpu=2 waited_ms=51 kicked=0
+[exstk2] close-pass taker=usb-pump cpu=2 waited_ms=9 kicked=1
+[exstk2] close-pass taker=usb-pump cpu=2 waited_ms=2 kicked=0
+[exstk2] close-pass taker=usb-pump cpu=2 waited_ms=12 kicked=0
+   takes=12, max waited_ms=89
+-- x2 (UNAOS_SMP=2: one AP, the split declines, the inline BSP loop), complete --
+:: SCHED-X86: 1 AP(s) dispatching — the render/service split needs 2 distinct cores; GUI stays inline on the BSP ::
+[exstk2] close-pass taker=- cpu=0 waited_ms=2853 kicked=1
+   One take, the inline loop's first pass (taker=- cpu=0) after the boot's tests-at-boot chain (`:: TESTS: deferred=0 fire=tests at_boot=123 ::` precedes it). The masked closes it carried were teardowns in that chain, which runs on the BSP before the loop starts; they coalesced into one pass, and it kicked the queued prefs write (kicked=1). No masked close after the loop started on that run.
+
+================ ROUND 2: U2-0b (no witness) ================
+t1: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS (owned=true killed=1 moved=1 cleared=true teardown=slab high=5872 of 32768 ist_db=224 of 8192 cpu=3) ::
+t2: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS (owned=true killed=1 moved=1 cleared=true teardown=slab high=5872 of 32768 ist_db=224 of 8192 cpu=3) ::
+t3: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS (owned=true killed=1 moved=1 cleared=true teardown=slab high=5880 of 32768 ist_db=224 of 8192 cpu=3) ::
+x1: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS (owned=true killed=1 moved=1 cleared=true teardown=slab high=5880 of 32768 ist_db=224 of 8192 cpu=3) ::
+x2: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS (owned=true killed=1 moved=1 cleared=true teardown=slab high=5872 of 32768 ist_db=224 of 8192 cpu=1) ::
+g2: :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> FAIL (owned=true killed=1 moved=0 cleared=true teardown=ist high=5872 of 8192 ist_db=5872 of 8192 cpu=3) ::
+g2: [stack] exit-room task=u1b-dbwin tid=97 high=5872 of 8192 site=exit stack=ist (a teardown off the task slab)

@@ -1,0 +1,30 @@
+== run b2 ==
+-- tree: HEAD eafed61c15bf45265251b592b01c46aa5b3327db; git diff at run start: 0 lines --
+-- machine (uptime + free -g + qemu list + UNAOS_SMP at start; uptime at end) --
+ 02:23:32 up  2:32,  1 user,  load average: 2.43, 2.62, 3.74
+Mem:              22           5           4           0          12          17
+UNAOS_SMP=6
+ 02:38:41 up  2:47,  1 user,  load average: 3.04, 3.19, 3.53
+-- banner --
+⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,wc,aether,quarry,sdwrite
+-- arroyo exit (standing unrelated FAIL lines on the base too; completion is read from the sidecar) --
+rc=1
+-- sidecar --
+mode=full
+wall=900.6
+sha=eafed61c
+completion=complete
+complete_line=6225
+log_sha256=dd85c761ede7abd8233d7a06d8901b35e60260cc7789e6146ea7489d143b6c51
+-- artifact (LC_ALL=C grep -a -o -F on kernel.elf) --
+  'U2-0b: a windowed ring-3 #DB kill' = 0
+  'stack=ist (a teardown off the task slab' = 0
+  'ring3-kill vec=' = 0
+  'site=exit (within a quarter' = 0
+  '[exstk2]' = 0
+-- awk: SCHED-X86 split, OVERFLOW, KERNEL PANIC, guard hit, U2-0b, ring3-kill, exit-room, [exstk2], SCROLLVIEW, LOGINRENDER --
+799: [stack] OVERFLOW task=lockreg-guard stack=0x3672088..0x3676088 fault=0x3671d28 rip=0x3c54a4d6 via=df -> task halted
+3903: :: LOGINRENDER: handler_max_ms=347 zero_pass_max_ms=347 worst_what=quarry.font:781 moved=wallpaper-probe:0,prefs-watch:15 -> FAIL :: bound_ms=100 anchor=desktop window=closed window_s=30 turns=122 zero_pass_turns=115
+5805: :: SCROLLVIEW: steps=200 clamp=ok blit=ok thumb=ok quarry=ok hw=ok tree=ok icons=ok columns=ok tabs=ok types=ok overlay=ok sidebar=ok cols=ok -> FAIL :: ring3=FAIL(page-events)
+-- completion line 6225 --
+6225: :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::

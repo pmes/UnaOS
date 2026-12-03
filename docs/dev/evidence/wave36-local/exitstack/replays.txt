@@ -1,0 +1,38 @@
+EXITSTACK round 2 — the aether-spec replay of each capture (python3 scripts/mbench.py --replay <capture> --spec scripts/specs/x86-aether.spec --platform x86), the U2-0b row and the summary line.
+The replay is red on every capture of this lane, base included: mbench's default forbids (-> FAIL, FAIL ::) hit the standing FAIL lines. The go-red is a ROW FLIP inside that already-red gate.
+
+== t1 (rc=1)
+  ✅ REQUIRE    :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS
+       1 hit(s), first @ line 3722
+  ❌ MBENCH FAIL — 10/10 required witnesses, 102 forbidden hit(s), 9445 lines scanned [full wall 900.6s]
+
+== t2 (rc=1)
+  ✅ REQUIRE    :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS
+       1 hit(s), first @ line 3750
+  ❌ MBENCH FAIL — 10/10 required witnesses, 99 forbidden hit(s), 9457 lines scanned [full wall 900.6s]
+
+== t3 (rc=1)
+  ✅ REQUIRE    :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS
+       1 hit(s), first @ line 3771
+  ❌ MBENCH FAIL — 10/10 required witnesses, 98 forbidden hit(s), 9487 lines scanned [full wall 900.6s]
+
+== x1 (rc=1)
+  ✅ REQUIRE    :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS
+       1 hit(s), first @ line 3635
+  ❌ MBENCH FAIL — 10/10 required witnesses, 100 forbidden hit(s), 9358 lines scanned [full wall 900.8s]
+
+== x2 (rc=1)
+  ✅ REQUIRE    :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS
+       1 hit(s), first @ line 3280
+  ❌ MBENCH FAIL — 1/10 required witnesses, 111 forbidden hit(s), 6763 lines scanned [full wall 900.8s]
+
+== g2 (rc=1)
+  ❌ REQUIRE    :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS
+       0 hits — MISSING (pinned at x86-aether.spec:78)
+--
+       FIRST-SHORTFALL x86-aether.spec:78 REQUIRE :: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> PASS
+  (* = default FORBID, always on)
+  ❌ MBENCH FAIL — 9/10 required witnesses, 99 forbidden hit(s), 9364 lines scanned [full wall 900.9s]
+
+== g2 arroyo fault list (test-g2.log), the U2-0b line:
+:: U2-0b: a windowed ring-3 #DB kill tore its window down on the task slab -> FAIL (owned=true killed=1 moved=0 cleared=true teardown=ist high=5872 of 8192 ist_db=5872 of 8192 cpu=3) ::

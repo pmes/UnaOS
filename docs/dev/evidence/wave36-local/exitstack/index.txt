@@ -1,21 +1,23 @@
 EXITSTACK (LEDGER SR10239) — evidence index
 
-Branch exec-exitstack off exec-apstack eafed61c1. Code commits 325f6f403 (the fix) and 280040b57 (the deferral only
-for a masked caller). Lane: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 CARGO_BUILD_JOBS=6
+Branch exec-exitstack off exec-apstack eafed61c1. Code commits 325f6f403 (the fix), 280040b57 (the deferral only
+for a masked caller) and 013b7dbc2 (round 2, the review conditions: section ROUND 2 at the end). Lane: cd unaos && UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_AETHER=1 UNAOS_QEMU_FULL=1 CARGO_BUILD_JOBS=6
 ./arroyo test 900, one QEMU at a time (`pgrep -a qemu` empty at each start; uptime at start and end in each run-*.txt).
 The lane's arroyo exit is 1 on the base and after the fix alike (standing unrelated FAIL lines); completion is read
 from the sidecar (`completion=`).
 
 design.md      the ONE place (CLOSE_PASS_OWED + its taker on the usb-pump service pass), the caller inventory per
-               arch (stack, size, IF, lock), the measurement, the fix and its two amendments; MEASURE: PASS by an
-               independent read-only agent in four rounds (round one FAILED on the ring-3 #DB kill on the 8 KiB IST)
+               arch (stack, size, IF, lock), the measurement, the fix and its two amendments; measured by an
+               independent read-only agent in four rounds: round 1 FAIL (the ring-3 #DB kill on the 8 KiB IST),
+               then PASS on rounds 2, 3 and 4 (design.md's "second round" line is round 2, the first PASS)
 witness.diff   the temporary witness on the base (repaint-below-RSP probes at exit, reap and wm::close; the
                permanent exit-room detector rode it); removed before the commits
 measure.txt    every witness reading of the windowed exits, the reaps and the service taker, runs w1 a1 a2 a3
 verdicts.txt   the lane's close / focus / compositor lines per run, and the whole-lane verdict diff base vs tip
 run-w1.txt     base eafed61c1 + witness: complete. Windowed exit paths 12752 / 13848 / 6240 / 13848 B on 16384
                (two `[stack] exit-room` lines), deepest reap 14056 on 65536; winx-app's lifetime high 15936
-run-a1.txt     fix + witness, 16 KiB ring-3 stacks: complete. NOTE: its header says `git diff at run start: 228
+run-a1.txt     fix + witness, 16 KiB ring-3 stacks: complete, BUT ITS TREE MOVED DURING ITS BUILD (below), so it is
+               not counted for any claim; the 16 KiB guard-absorber reading rests on a2 alone. NOTE: its header says `git diff at run start: 228
                lines` (the base witness) but the kernel QEMU ran was built from the fix tree, edited while that
                run's build was still in progress: kernel-a1.elf carries `[exstk] svc` (1) and `U2-0b: ring-3`
                (1), and the capture prints both. Counted as a fix run, not a base run.
@@ -42,3 +44,32 @@ LEDGER placement: SR10239 is at LEDGER.md:825, the last row of the one table `le
 (lines 22..825; the rows after the blank line below it, SR10238 among them, are read by no gate — QUEUE's
 LEDGERBLIND line). Go-red: the row with its owner changed to `nobody` gave `ledger-check.sh` rc=1 and
 `docs/dev/LEDGER.md:825: SR10239 owner \`nobody\` not in orin · pi · rmbp · shared-gate · zenbook`; restored.
+
+ROUND 2 — the review conditions (review: PASS WITH CONDITIONS; seat decisions 1-4). Code 013b7dbc2.
+Lane as above but CARGO_BUILD_JOBS=4 (the machine's memory rule), one QEMU of this arc at a time; each run-*.txt
+records uptime, `free -g` and the qemu list at its start (other seats' QEMUs share the machine; named there).
+
+design-r2.md   the round's design note, opening with its ALIGN block; MEASURE: FAIL, FAIL, then PASS (three reads by
+               independent read-only agents in the foreground, recorded at its end)
+witness-r2.diff the temporary taker witness (`[exstk2] close-pass taker= waited_ms= kicked=`), never committed
+gored-g2.diff  the go-red mutation (the #DB move disabled), run as g2, then restored
+replays.txt    the aether-spec replay per capture: the U2-0b REQUIRE row and the summary
+run-x1.txt     013b7dbc2 + witness, -smp 6: complete; 12 takes (usb-pump 10, render lane 2), waited 1..89 ms
+run-x2.txt     013b7dbc2 + witness, UNAOS_SMP=2 (the split declines, the inline loop runs): complete; one take by
+               the inline loop's first pass, 2853 ms after the owe (the closes came from the boot's fixture chain,
+               which runs on the BSP before the loop), kicked=1
+run-t1/t2/t3   013b7dbc2, no witness, git diff 0 lines: complete; U2-0b PASS (teardown=slab high=5872/5872/5880 of
+               32768, ist_db=224 of 8192); no `[stack] OVERFLOW` but the intentional lockreg-guard fixture; no
+               `[stack] exit-room` line; the replay's U2-0b row green (10/10 required witnesses)
+run-g2.txt     go-red (move disabled): complete; U2-0b FAIL (teardown=ist high=5872 of 8192 ist_db=5872 of 8192
+               moved=0), `[stack] exit-room ... stack=ist`; the replay's U2-0b row red (9/10, FIRST-SHORTFALL =
+               that pin); arroyo's fault list gains the U2-0b line. The replay is red on every capture of this lane
+               (standing FAIL lines through mbench's default forbids), so this is a ROW FLIP INSIDE A GATE THAT IS
+               ALREADY RED, put to the seat as such
+run-b1/b2/b3   eafed61c1 (the base), no witness: complete; for the SCROLLVIEW and LOGINRENDER counts (verdicts.txt)
+verdicts.txt   round-2 token table (base ap-f2 ap-f3 w1 b1-b3 vs tip t1-t3), the whole-lane diff, and the
+               SCROLLVIEW blit-leg count across all 24 complete captures
+measure.txt    round-2 takes (x1, x2) and every U2-0b line
+
+Artifact (kernel-t1.elf): 'U2-0b: a windowed ring-3 #DB kill' = 2, 'stack=ist (a teardown off the task slab' = 1,
+'ring3-kill vec=' = 1, 'site=exit (within a quarter' = 1, '[exstk2]' = 0.
