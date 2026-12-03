@@ -3597,6 +3597,7 @@ dependencies = [
 name = "pdfprobe"
 version = "0.1.0"
 dependencies = [
+ "font_core",
  "pdf_core",
 ]
 

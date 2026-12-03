@@ -911,7 +911,7 @@ impl<'a> Engine<'a> {
 // ------------------------------------------------------------------------------------------------ AETHERFACES (SR10252)
 // The file tail again (no line above moves). Two decisions every face of UnaOS reads from here, and from nowhere else:
 // WHICH FILE FILLS WHICH TEXT ROLE (`FACES`: the kernel's `video::text`, the ring-3 apps' `txt.rs` through
-// [`load_faces`] / [`load_first`], and the builder, which stages exactly these rows) and WHICH ROLE A CSS FAMILY LIST
+// [`load_faces`] / [`load_chain`] / [`extend_chain`], and the builder, which stages exactly these rows) and WHICH ROLE A CSS FAMILY LIST
 // ASKS FOR ([`Generic`], [`role_of_family_list`]: layout_core, AETHER.ELF's drawing, svg_core's keyword match and the
 // host browser's keyword words). The stand-in for a role no loaded face fills is [`Engine::draw_role`].
 
@@ -959,14 +959,16 @@ pub fn primary_row(role: Role) -> Option<&'static FaceRow> {
     FACES.iter().find(|r| r.2 == role && !r.3).or_else(|| FACES.iter().find(|r| r.2 == role))
 }
 
-/// What [`load_faces`] / [`load_first`] loaded: the face count, the bytes, the wire names in load order, and the regular
-/// Sans and Mono bytes (AETHER.ELF's PDF `Fallback`).
+/// What [`load_faces`] / [`load_chain`] / [`extend_chain`] loaded: the face count, the bytes, the wire names in load
+/// order, the regular Sans and Mono bytes (AETHER.ELF's PDF `Fallback`), and the directory the faces came from (the one
+/// [`extend_chain`] reads the chain from later).
 pub struct Loaded {
     pub faces: usize,
     pub bytes: usize,
     pub names: Vec<&'static str>,
     pub sans: Option<&'static [u8]>,
     pub mono: Option<&'static [u8]>,
+    pub dir: Option<&'static str>,
 }
 
 /// Why the REQUIRED first row did not load: the reader's own error, or a parse refusal.
@@ -1050,6 +1052,11 @@ pub fn sfnt_whole(data: &[u8]) -> bool {
 }
 
 fn add_loaded(eng: &mut Engine<'static>, out: &mut Loaded, row: &'static FaceRow, v: Vec<u8>) -> bool {
+    add_loaded_at(eng, out, row, v, None)
+}
+
+/// [`add_loaded`] at slot `at` (the chain's table position, [`table_position`]), or appended when `None`.
+fn add_loaded_at(eng: &mut Engine<'static>, out: &mut Loaded, row: &'static FaceRow, v: Vec<u8>, at: Option<usize>) -> bool {
     if !sfnt_whole(&v) {
         return false;
     }
@@ -1063,7 +1070,10 @@ fn add_loaded(eng: &mut Engine<'static>, out: &mut Loaded, row: &'static FaceRow
             _ => {}
         }
     }
-    eng.add_face(row.1, row.2, row.3, f);
+    match at {
+        Some(i) => eng.insert_face(i, row.1, row.2, row.3, f),
+        None => eng.add_face(row.1, row.2, row.3, f),
+    }
     out.faces += 1;
     out.bytes += len;
     out.names.push(row.1);
@@ -1075,8 +1085,8 @@ fn add_loaded(eng: &mut Engine<'static>, out: &mut Loaded, row: &'static FaceRow
 /// that directory only; the first row is REQUIRED (its read error or parse refusal is returned: the app's `font_why=`),
 /// the rest optional. The bytes are leaked to `'static`, as the engine holds them for the program's life.
 pub fn load_faces<E>(eng: &mut Engine<'static>, roles: &[Role], read: &mut dyn FnMut(&[u8]) -> Result<Vec<u8>, E>) -> Result<Loaded, LoadErr<E>> {
-    let mut out = Loaded { faces: 0, bytes: 0, names: Vec::new(), sans: None, mono: None };
-    let mut dir: Option<&str> = None;
+    let mut out = Loaded { faces: 0, bytes: 0, names: Vec::new(), sans: None, mono: None, dir: None };
+    let mut dir: Option<&'static str> = None;
     let mut buf = [0u8; 96];
     for (k, row) in ring3_rows(roles).enumerate() {
         let mut got: Option<Vec<u8>> = None;
@@ -1111,35 +1121,64 @@ pub fn load_faces<E>(eng: &mut Engine<'static>, roles: &[Role], read: &mut dyn F
             None => {} // optional: the engine's fallback stack draws with what is there
         }
     }
+    out.dir = dir;
     Ok(out)
 }
 
-/// AETHERFACES (SR10252): the ring-3 loader MIDDEN.ELF and UNA.ELF use — ONE face, the first row of `roles` (in order)
-/// that reads and parses, every row tried in both directories (no directory pinning), a parse refusal moving on; the
-/// FIRST row's first read error is returned when none loads (a parse refusal anywhere wins as `Parse`).
-pub fn load_first<E>(eng: &mut Engine<'static>, roles: &[Role], read: &mut dyn FnMut(&[u8]) -> Result<Vec<u8>, E>) -> Result<Loaded, LoadErr<E>> {
-    let mut out = Loaded { faces: 0, bytes: 0, names: Vec::new(), sans: None, mono: None };
-    let mut first_err: Option<LoadErr<E>> = None;
+/// AETHERFACES2 (SR10255): THE FALLBACK CHAIN — the roles after a style's primary, in [`FACES`] order: Noto Sans
+/// (Fallback), then the Noto script faces (Script). The kernel loads every row eagerly (`video::text`'s `tt::load`
+/// walks the table); AETHER.ELF loads its primaries and this chain at start ([`load_chain`]); LUMEN.ELF, MIDDEN.ELF and
+/// UNA.ELF load their primaries at start and this chain the first time a string needs it ([`covers`],
+/// [`extend_chain`]). Every one of them draws through the same order: the engine walks its slots in table order.
+pub const CHAIN: [Role; 2] = [Role::Fallback, Role::Script];
+
+/// AETHERFACES2 (SR10255): [`load_faces`] over `primaries` then [`CHAIN`] (a role already in `primaries` is not asked
+/// twice) — the first row required, the directory pinned to the first row's.
+pub fn load_chain<E>(eng: &mut Engine<'static>, primaries: &[Role], read: &mut dyn FnMut(&[u8]) -> Result<Vec<u8>, E>) -> Result<Loaded, LoadErr<E>> {
+    let mut roles: Vec<Role> = primaries.to_vec();
+    roles.extend(CHAIN.iter().copied().filter(|r| !primaries.contains(r)));
+    load_faces(eng, &roles, read)
+}
+
+/// AETHERFACES2 (SR10255): every character of `text` that is not default-ignorable (nor a control) has a glyph in a
+/// loaded face — `false` = the chain may hold what is missing ([`extend_chain`]).
+pub fn covers(eng: &Engine<'_>, text: &str) -> bool {
+    text.chars().all(|c| c.is_control() || c == ' ' || crate::ucd::is_default_ignorable(c) || eng.slots().iter().any(|s| s.font.glyph_index(c) != 0))
+}
+
+/// AETHERFACES2 (SR10255): the slot a face of `row` takes so the engine's slots keep [`FACES`]' order — the count of
+/// loaded slots whose row comes earlier in the table (a slot whose name is not in the table counts as later). The
+/// kernel's `late_table_slot` (GLYPHSCHAINORDER, B1027) is the same rule.
+pub fn table_position(eng: &Engine<'_>, row: &FaceRow) -> usize {
+    let at = |name: &str| FACES.iter().position(|r| r.1 == name);
+    let mine = at(row.1).unwrap_or(usize::MAX);
+    eng.slots().iter().filter(|s| at(s.name).is_some_and(|i| i < mine)).count()
+}
+
+/// AETHERFACES2 (SR10255): the [`CHAIN`] rows not yet loaded, read LATER (a program that loaded only its primaries at
+/// start) from `dir` (the start's [`Loaded::dir`]; both font dirs when `None`) and inserted at their table position
+/// ([`table_position`]), so the chain's order is the table's whatever order the rows arrive in. Every row is optional:
+/// a read error or a parse refusal leaves the row out. What was added is returned.
+pub fn extend_chain<E>(eng: &mut Engine<'static>, dir: Option<&str>, read: &mut dyn FnMut(&[u8]) -> Result<Vec<u8>, E>) -> Loaded {
+    let mut out = Loaded { faces: 0, bytes: 0, names: Vec::new(), sans: None, mono: None, dir: None };
     let mut buf = [0u8; 96];
-    for (k, row) in ring3_rows(roles).enumerate() {
-        for (j, d) in [FONT_DIR, FONT_DIR_CARD].into_iter().enumerate() {
-            match read(face_path(&mut buf, d, row.0)) {
-                Ok(v) if !v.is_empty() => {
-                    if add_loaded(eng, &mut out, row, v) {
-                        return Ok(out);
+    for row in ring3_rows(&CHAIN) {
+        if eng.slots().iter().any(|s| s.name == row.1) {
+            continue;
+        }
+        for d in [FONT_DIR, FONT_DIR_CARD].into_iter().filter(|d| dir.map_or(true, |x| x == *d)) {
+            if let Ok(v) = read(face_path(&mut buf, d, row.0)) {
+                if !v.is_empty() {
+                    let at = table_position(eng, row);
+                    if add_loaded_at(eng, &mut out, row, v, Some(at)) {
+                        out.dir = Some(d);
                     }
-                    first_err = Some(LoadErr::Parse);
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    if k == 0 && j == 0 && first_err.is_none() {
-                        first_err = Some(LoadErr::Read(e));
-                    }
+                    break;
                 }
             }
         }
     }
-    Err(first_err.unwrap_or(LoadErr::Parse))
+    out
 }
 
 /// AETHERFACES (SR10252): THE GENERIC-FAMILY TABLE — css-fonts-4 §4.2 `<generic-family>` and §4.3's `ui-*` keywords.

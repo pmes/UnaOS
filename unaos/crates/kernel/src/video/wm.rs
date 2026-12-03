@@ -21767,7 +21767,7 @@ fn draw_title(
     strip_y0: isize,
     focused: bool,
 ) {
-    // KERNELFONT (B359): the caption goes through `video::text` (DejaVu Sans bold when the faces are loaded,
+    // KERNELFONT (B359): the caption goes through `video::text` (Inter at its bold weight when the faces are loaded,
     // the bitmap atlas otherwise), each covered pixel blended against the strip's OWN colour at its row —
     // computed, never read, so every write stays write-only (WC/UC included). Glyphs end at `max_w`.
     let _ = super::text::draw_with(&r.title[..r.title_len], true, super::text::Face::Chrome, x, y, max_w, ink, &mut |px, dy, a| {

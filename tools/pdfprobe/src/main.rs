@@ -86,10 +86,16 @@ fn page_line(doc: &Document, i: usize, p: &Page) -> String {
     )
 }
 
-/// The tree's bundled faces (fonts/ beside this crate) for unembedded fonts: (sans, mono, serif).
+/// The tree's vendored faces (fonts/ beside this crate) for unembedded fonts: (sans, mono, serif) — AETHERFACES2
+/// (SR10255): each the primary row of its role in font_core's ONE role table, at `fonts/<vendored dir>/<file>`; no
+/// Serif row is vendored, so serif is None and draws the sans face (as AETHER.ELF draws it).
 fn faces() -> [Option<Vec<u8>>; 3] {
-    let face = |rel: &str| std::fs::read(format!("{}/../../fonts/{rel}", env!("CARGO_MANIFEST_DIR"))).ok();
-    [face("inter/InterVariable.ttf"), face("jetbrains-mono/JetBrainsMono-Variable.ttf"), face("noto-sans/NotoSans-Variable.ttf")]
+    use font_core::ui::{primary_row, vendored_dir, Role};
+    let face = |role: Role| {
+        let row = primary_row(role)?;
+        std::fs::read(format!("{}/../../fonts/{}/{}", env!("CARGO_MANIFEST_DIR"), vendored_dir(row)?, row.0)).ok()
+    };
+    [face(Role::Sans), face(Role::Mono), face(Role::Serif)]
 }
 
 fn fallback(f: &[Option<Vec<u8>>; 3]) -> Fallback<'_> {

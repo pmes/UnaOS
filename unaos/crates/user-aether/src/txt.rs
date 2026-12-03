@@ -5,8 +5,9 @@
 // and LUMEN.ELF draws with (KERNELFONT2, B363) — linked as a library. The faces are DATA on the volume, read at
 // start from `/system/fonts/` (or `/boot/system/fonts/`, the card under a UnaFS root): AETHERFACES (LEDGER SR10252)
 // — the rows of font_core's ONE role table (`font_core::ui::FACES`) for every role a page draws: Inter (Sans,
-// required), JetBrains Mono (Mono), the Serif row when one is vendored (none is: serif draws the stand-in), Noto Sans
-// (Fallback) and the optional Noto script faces, through `font_core::ui::load_faces`. Every face is variable: a CSS
+// required), JetBrains Mono (Mono), the Serif row when one is vendored (none is: serif draws the stand-in), then the ONE
+// fallback chain (`font_core::ui::CHAIN`: Noto Sans, the optional Noto script faces) through `font_core::ui::load_chain`,
+// eagerly (a page is any script). Every face is variable: a CSS
 // weight is the face's `wght` instance. Unlike Lumen (printable ASCII, a per-byte advance table) the page is UTF-8,
 // so every run is SHAPED (`Engine::measure` / `Engine::draw_with`): what the line breaker measured is exactly what
 // paints. Italic is a shear of the upright face (no italic face is vendored).
@@ -31,8 +32,8 @@ const CACHE: usize = 1024 * 1024;
 /// AETHERFACES-VARSPEED (SR10255): the shaped-run cache a page needs — its layout measures every word and line and its
 /// paint draws the same runs again; at the engine's default 64 the paint re-shaped what the layout had just shaped.
 const RUNS: usize = 1024;
-/// AETHERFACES (SR10252): the roles a page draws, in load order (the first, Sans, is required).
-const ROLES: [Role; 5] = [Role::Sans, Role::Mono, Role::Serif, Role::Fallback, Role::Script];
+/// AETHERFACES (SR10252): the primary roles a page draws, in load order (the first, Sans, is required); the chain follows.
+const ROLES: [Role; 3] = [Role::Sans, Role::Mono, Role::Serif];
 
 pub struct Txt {
     eng: Option<Engine<'static>>,
@@ -85,7 +86,7 @@ pub fn load() -> (Txt, Option<Why>) {
             r => r,
         }
     };
-    match font_core::ui::load_faces(&mut eng, &ROLES, &mut read) {
+    match font_core::ui::load_chain(&mut eng, &ROLES, &mut read) {
         Ok(l) => {
             let mono = eng.has(Role::Mono);
             (Txt { eng: Some(eng), mono, bytes: l.bytes, faces: l.faces, sans_face: l.sans, mono_face: l.mono, names: l.names }, None)

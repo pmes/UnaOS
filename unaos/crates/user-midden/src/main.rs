@@ -410,10 +410,10 @@ impl App {
                 o.push(b'\n');
                 write(&o);
             }
-            let clean: String = l.chars().map(|c| if (' '..='~').contains(&c) { c } else if c == '\t' { ' ' } else { '?' }).collect();
+            let clean: String = l.chars().map(|c| if c == '\t' { ' ' } else if c.is_control() { '?' } else { c }).collect(); // AETHERFACES2 (SR10255): UTF-8 kept, controls folded
             let mut rest: &str = &clean;
             loop {
-                let take = rest.len().min(cols);
+                let take = rest.char_indices().nth(cols).map_or(rest.len(), |(i, _)| i); // wrap by characters
                 self.push_row(tone, &rest[..take]);
                 rest = &rest[take..];
                 if rest.is_empty() {
@@ -1696,10 +1696,13 @@ impl App {
                     unsafe { p.write_volatile(px) };
                 }
             });
+            if let Some((f, k, ms)) = t.take_chain() {
+                Line::new(b":: MIDDEN: chain faces=").dec(f as i64).put(b" kib=").dec(k as i64).put(b" ms=").dec(ms as i64).put(b" ::").wire(); // AETHERFACES2 (SR10255)
+            }
             return;
         }
-        for (n, &ch) in s.iter().enumerate() {
-            let g = &FONT[(ch & 0x7f) as usize];
+        for (n, ch) in core::str::from_utf8(s).unwrap_or("?").chars().enumerate() {
+            let g = &FONT[if ch.is_ascii() { ch as usize } else { b'?' as usize }]; // AETHERFACES2: one cell per character
             let gx = x + n as i32 * 8;
             for (r, &bits) in g.iter().enumerate() {
                 for col in 0..8 {

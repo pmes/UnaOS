@@ -60,7 +60,7 @@
 // bus=<0|-errno> ::` at start and on every change.
 //
 // WIRE. `:: LUMEN: start provider=<claude|echo> model=<m> key=<holocron|unafs|none|fat-refused> [holocron=<no-fulfiller|not-found|refused>] transport=<tls|http|none>
-// trust=<roots|none> clock=<set|unset> history=<N|off> files=<path|open|off> font=<dejavu-sans font_kib=<n>|font8x8 font_why=<w>> ::` once (KERNELFONT2), then per answer `:: LUMEN: reply provider=<p>
+// trust=<roots|none> clock=<set|unset> history=<N|off> files=<path|open|off> font=<inter font_kib=<n>|font8x8 font_why=<w>> ::` once (KERNELFONT2), then per answer `:: LUMEN: reply provider=<p>
 // first_token_ms=<n> bytes=<n> stop=<s> [transport=tls verified=<issuer CN>] in=<n> out=<n> ::` or `:: LUMEN: fail stage=<s>
 // code=<n> [tls=<why>] ::`; `:: LUMEN: clip set=<n> ::` per copy; history failures as `:: LUMEN: history <op> code=<n> ::`.
 // The window's footer shows the provider and the first token's latency.
@@ -2239,13 +2239,17 @@ impl Surf {
     fn styled_k(&self, fx: f32, y: i32, s: &[u8], c: u32, k: Kind, italic: bool) -> f32 {
         if let Some(t) = tt() {
             let (w, h) = (self.w, self.h);
-            return t.draw(fx, y, s, k, italic, c, &mut |gx, gy, cov| {
+            let pen = t.draw(fx, y, s, k, italic, c, &mut |gx, gy, cov| {
                 if gx >= 0 && gy >= 0 && gx < w && gy < h {
                     let bg = self.get(gx, gy);
                     let px = 0xFF00_0000 | font_core::ui::blend(bg & 0x00FF_FFFF, c & 0x00FF_FFFF, cov);
                     unsafe { (self.p.add(gy as usize * STRIDE) as *mut u32).add(gx as usize).write_volatile(px) };
                 }
             });
+            if let Some((f, kb, ms)) = t.take_chain() {
+                Line::new(b":: LUMEN: chain faces=").dec(f as i64).put(b" kib=").dec(kb as i64).put(b" ms=").dec(ms as i64).put(b" ::").wire(); // AETHERFACES2 (SR10255)
+            }
+            return pen;
         }
         let x = fx as i32;
         let bold = k == Kind::Bold;

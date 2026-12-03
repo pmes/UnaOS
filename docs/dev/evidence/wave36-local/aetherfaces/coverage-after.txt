@@ -1,0 +1,64 @@
+# AETHERFACES2 D3 (SR10255): python3 -I docs/dev/evidence/wave36-local/aetherfaces/coverage.py, run from the repo root on ad82fe335+D3, this build host
+host script faces found: ['NotoSansArabic-Regular.ttf', 'NotoSansHebrew-Regular.ttf', 'NotoSansDevanagari-Regular.ttf', 'NotoSansThai-Regular.ttf'] cjk: []
+assigned code points considered (U+0020..U+2FFFF, no Cn/Co/Cs/Cc): 145530
+kernel desktop (eager, every row incl. CJK late): drawable=5267
+AETHER.ELF (eager: Sans Mono + chain; .ttc skipped): drawable=5267 base(DejaVu)=6090 gained=1842 lost-vs-base=2665
+   lost vs base, by block: SMP scripts / symbols 609, Canadian Syllabics 404, Braille 256, Misc Symbols 176, Dingbats 152, Math Operators 137, Arrows B..Misc Symbols+Arrows 125, Glagolitic..Ethiopic Ext 93, Armenian 86, Georgian 82, Emoji / Pictographs 76, Arrows 69, Lao 65, Yijing 64
+LUMEN.ELF (Sans Mono + lazy chain; transcript ASCII): drawable=5267 base(DejaVu)=5969 gained=1842 lost-vs-base=2544
+   lost vs base, by block: SMP scripts / symbols 489, Canadian Syllabics 404, Braille 256, Misc Symbols 176, Dingbats 151, Math Operators 137, Arrows B..Misc Symbols+Arrows 125, Glagolitic..Ethiopic Ext 93, Armenian 86, Georgian 82, Emoji / Pictographs 76, Arrows 69, Lao 65, Yijing 64
+MIDDEN.ELF / UNA.ELF (Mono + lazy chain): drawable=5118 base(DejaVu)=3321 gained=2572 lost-vs-base=775
+   lost vs base, by block: Misc Symbols 144, Dingbats 132, Armenian 86, Arrows 77, Math Operators 74, SMP scripts / symbols 62, Geometric Shapes 53, Lao 46, Georgian 44, Misc Technical 26, Arrows B..Misc Symbols+Arrows 26, Specials 3, Math A / Arrows A 2
+tip 1f053f240 MIDDEN/UNA (load_first: Mono only): drawable=1355
+NO face of the table covers: 140263 code points; by block (largest first):
+   CJK Ext B+: 61495
+   SMP scripts / symbols: 25926
+   CJK Unified: 20992
+   Hangul Syllables: 11244
+   CJK Ext A: 6592
+   Emoji / Pictographs: 1869
+   Lisu..Meetei: 1238
+   Yi: 1220
+   Mongolian..Vedic: 1035
+   Bengali..Sinhala (Indic): 829
+   Bopomofo..CJK Compat: 751
+   Arrows B..Misc Symbols+Arrows: 750
+   Canadian Syllabics: 640
+   CJK Compat Ideographs: 472
+   Glagolitic..Ethiopic Ext: 397
+   Ethiopic: 384
+   CJK Radicals: 345
+   Ogham..Khmer: 316
+   other: 313
+   Hangul Jamo: 256
+   Braille: 256
+   Misc Symbols: 243
+   NKo..Arabic Ext: 226
+   Halfwidth / Fullwidth: 223
+   Tibetan: 211
+   Hiragana / Katakana: 189
+   Enclosed Alphanumeric Supplement: 171
+   Dingbats: 169
+   Myanmar: 160
+   Control Pictures / Enclosed: 141
+   Math Operators: 137
+   Misc Technical: 137
+   Cherokee: 92
+   Armenian: 91
+   Georgian: 87
+   Lao: 83
+   Variation Sel / Forms: 82
+   Syriac: 77
+   Arrows: 69
+   CJK Symbols: 64
+   Yijing: 64
+   Geometric Shapes: 52
+   Thaana: 50
+   Math A / Arrows A: 48
+   Combining for Symbols: 27
+   Alphabetic Presentation / Arabic Pres A: 25
+   Greek: 14
+   Number Forms: 5
+   Specials: 3
+   Hebrew: 1
+   Arabic: 1
+   Phonetic Ext: 1

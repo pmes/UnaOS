@@ -3466,7 +3466,7 @@ pub fn panel_console_live() -> bool {
 
 /// KERNELFONT2 (rmbp-ledger B363) M4 — **the faces just loaded (or were restyled): repaint the routed console's
 /// screenful from its cell store**, so the boot log printed in the bitmap atlas before the volume was up turns into
-/// DejaVu Sans Mono once, instead of only as it scrolls away. One CELL ROW per masked `FBCON` hold (the row back to
+/// JetBrains Mono once, instead of only as it scrolls away. One CELL ROW per masked `FBCON` hold (the row back to
 /// the ground, then its glyphs from the engine's warm cache — the same order of work as printing one line), so a
 /// print on another core or from an interrupt is serialised against every row and never sees a half-repainted one;
 /// interrupts are re-enabled between rows. The whole box is presented once, lock released and unmasked

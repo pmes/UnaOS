@@ -142,7 +142,7 @@ fn draw_role_stand_in() {
 /// collection skipped, the directory pinned to the one holding the first row.
 #[test]
 fn ring3_loader() {
-    use font_core::ui::{load_faces, load_first, LoadErr};
+    use font_core::ui::{load_faces, LoadErr};
     let file = |rel: &str| std::fs::read(repo().join(rel)).unwrap();
     let mut asked: Vec<String> = Vec::new();
     let mut read = |p: &[u8]| -> Result<Vec<u8>, i64> {
@@ -165,15 +165,7 @@ fn ring3_loader() {
     let mut none = |_: &[u8]| -> Result<Vec<u8>, i64> { Err(-2) };
     let mut e2 = Engine::new(1 << 20);
     assert!(matches!(load_faces(&mut e2, &[Role::Sans, Role::Mono], &mut none), Err(LoadErr::Read(-2))));
-    // load_first: Mono first, else Sans, one face
-    let mut only_inter = |p: &[u8]| -> Result<Vec<u8>, i64> {
-        if p == b"/system/fonts/InterVariable.ttf" { Ok(file("fonts/inter/InterVariable.ttf")) } else { Err(-5) }
-    };
-    let mut e3 = Engine::new(1 << 20);
-    let l3 = load_first(&mut e3, &[Role::Mono, Role::Sans], &mut only_inter).ok().unwrap();
-    assert_eq!(l3.names, ["inter"]);
-    let mut e4 = Engine::new(1 << 20);
-    assert!(matches!(load_first(&mut e4, &[Role::Mono, Role::Sans], &mut none), Err(LoadErr::Read(-2))));
+    assert_eq!(l.dir, Some("/boot/system/fonts"));
 }
 
 /// A face read SHORT is refused (whole: accepted; the first half: refused, the loader's `Parse`), never drawn as nothing.
@@ -261,4 +253,59 @@ fn agrees_with_the_host_test_generics() {
     }
     assert_eq!(family_of(STANDARD_ROLE), "Inter Variable", "the standard font");
     assert_eq!(family_of(role_of_family_list("No Such Face").unwrap()), "Inter Variable", "an unknown family is the standard font");
+}
+
+/// AETHERFACES2 D3 (SR10255): the ONE chain. `load_chain` = primaries + CHAIN, eager; `extend_chain` adds the CHAIN rows
+/// later at their TABLE position (the slots end in FACES order whatever order the rows arrive in); `covers` tells when
+/// a string needs the chain.
+#[test]
+fn one_chain_eager_and_lazy() {
+    use font_core::ui::{covers, extend_chain, load_chain, load_faces, table_position, CHAIN, FACES};
+    assert_eq!(CHAIN, [Role::Fallback, Role::Script]);
+    let file = |rel: &str| std::fs::read(repo().join(rel)).unwrap();
+    let vol = |p: &[u8]| -> Result<Vec<u8>, i64> {
+        match core::str::from_utf8(p).unwrap() {
+            "/system/fonts/InterVariable.ttf" => Ok(file("fonts/inter/InterVariable.ttf")),
+            "/system/fonts/JetBrainsMono-Variable.ttf" => Ok(file("fonts/jetbrains-mono/JetBrainsMono-Variable.ttf")),
+            "/system/fonts/NotoSans-Variable.ttf" => Ok(file("fonts/noto-sans/NotoSans-Variable.ttf")),
+            _ => Err(-2),
+        }
+    };
+    // eager (AETHER.ELF): Sans, Mono, Serif (no row), then the chain
+    let mut e = Engine::new(1 << 20);
+    let l = load_chain(&mut e, &[Role::Sans, Role::Mono, Role::Serif], &mut { vol }).ok().unwrap();
+    assert_eq!(l.names, ["inter", "jetbrains-mono", "noto-sans"]);
+    // lazy (MIDDEN.ELF / UNA.ELF): Mono at start; Greek is in JetBrains Mono, Georgian is not -> the chain
+    let mut m = Engine::new(1 << 20);
+    let l = load_faces(&mut m, &[Role::Mono], &mut { vol }).ok().unwrap();
+    assert_eq!(l.names, ["jetbrains-mono"]);
+    assert!(covers(&m, "plain ASCII \t\u{200d}"));
+    // a character Noto Sans has and JetBrains Mono lacks
+    let noto = font_core::Font::parse(Box::leak(file("fonts/noto-sans/NotoSans-Variable.ttf").into_boxed_slice())).unwrap();
+    let c = (0xA0u32..0x3000).filter_map(char::from_u32).find(|&c| noto.glyph_index(c) != 0 && !covers(&m, &c.to_string())).expect("Noto Sans adds a character");
+    let s = format!("ok {c}");
+    assert!(!covers(&m, &s), "{c:?} is not in JetBrains Mono");
+    let x = extend_chain(&mut m, l.dir, &mut { vol });
+    assert_eq!(x.names, ["noto-sans"]);
+    assert!(covers(&m, &s), "Noto Sans holds {c:?}");
+    assert!(extend_chain(&mut m, l.dir, &mut { vol }).faces == 0, "a row already loaded is not read again");
+    // the table position: a chain row arriving after a later primary still lands before it in table order
+    let mut t = Engine::new(1 << 20);
+    let order = |e: &Engine| e.slots().iter().map(|s| FACES.iter().position(|r| r.1 == s.name).unwrap()).collect::<Vec<_>>();
+    let _ = load_faces(&mut t, &[Role::Fallback], &mut { vol }).ok().unwrap();
+    let inter = FACES.iter().find(|r| r.1 == "inter").unwrap();
+    assert_eq!(table_position(&t, inter), 0, "inter's row is before noto-sans'");
+    // a Script row loaded at start (any valid face stands in for the Hebrew file on this fake volume), the Fallback row
+    // later: Noto Sans must land BEFORE the script face, at its table position, not at the end
+    let vol2 = |p: &[u8]| -> Result<Vec<u8>, i64> {
+        if p == b"/system/fonts/NotoSansHebrew-Regular.ttf" { Ok(file("fonts/jetbrains-mono/JetBrainsMono-Variable.ttf")) } else { vol(p) }
+    };
+    let mut t2 = Engine::new(1 << 20);
+    let l2 = load_faces(&mut t2, &[Role::Sans, Role::Script], &mut { vol2 }).ok().unwrap();
+    assert_eq!(l2.names, ["inter", "noto-hebrew"]);
+    let x2 = extend_chain(&mut t2, l2.dir, &mut { vol2 });
+    assert_eq!(x2.names, ["noto-sans"]);
+    let o = order(&t2);
+    assert_eq!(t2.slots().iter().map(|s| s.name).collect::<Vec<_>>(), ["inter", "noto-sans", "noto-hebrew"]);
+    assert!(o.windows(2).all(|w| w[0] < w[1]), "slots in table order: {o:?}");
 }

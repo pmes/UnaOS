@@ -138,18 +138,26 @@ impl FontSet {
         }
     }
 
-    /// The system fonts (host only), with generic families mapped to DejaVu where present.
+    /// The system fonts (host only), each generic slot filled from the INSTALLED families (the build host's platform
+    /// table, as text_host's): a well-known name in preference order, else the first installed family whose ROLE is the
+    /// slot's — AETHERFACES2 (SR10255): the role of a family name is font_core's one rule (`ui::named_family_role`).
     #[cfg(feature = "std")]
     pub fn system() -> Self {
+        use font_core::ui::{named_family_role, Role};
         let mut s = FontSet::new();
         s.add_dirs(&["/usr/share/fonts", "/usr/local/share/fonts"]);
         let has = |s: &FontSet, f: &str| s.faces.iter().any(|x| x.family.eq_ignore_ascii_case(f));
-        for (slot, cands) in [(0, ["Times New Roman", "Liberation Serif", "DejaVu Serif"]), (1, ["Arial", "Liberation Sans", "DejaVu Sans"]), (2, ["Courier New", "Liberation Mono", "DejaVu Sans Mono"])] {
-            if let Some(c) = cands.iter().find(|c| has(&s, c)) {
-                match slot {
-                    0 => s.serif = c.to_string(),
-                    1 => s.sans_serif = c.to_string(),
-                    _ => s.monospace = c.to_string(),
+        for (role, cands) in [(Role::Serif, ["Times New Roman", "Liberation Serif"]), (Role::Sans, ["Arial", "Liberation Sans"]), (Role::Mono, ["Courier New", "Liberation Mono"])] {
+            let pick = cands.iter().find(|c| has(&s, c) && named_family_role(c) == Some(role)).map(|c| c.to_string()).or_else(|| {
+                let mut fams: Vec<&str> = s.faces.iter().map(|x| x.family.as_str()).filter(|f| named_family_role(f) == Some(role)).collect();
+                fams.sort_unstable();
+                fams.first().map(|f| f.to_string())
+            });
+            if let Some(c) = pick {
+                match role {
+                    Role::Serif => s.serif = c,
+                    Role::Sans => s.sans_serif = c,
+                    _ => s.monospace = c,
                 }
             }
         }

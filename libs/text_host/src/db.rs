@@ -632,11 +632,23 @@ impl FontDb {
     /// [`FontDb::resolve_family`] answers, else the first candidate (a miss stays a miss downstream); a keyword
     /// the table has no row for is returned as itself (resolved as an ordinary family name).
     pub fn generic_in(&self, macos: bool, keyword: &'static str) -> &'static str {
-        let Some((_, cands)) = generics_for(macos).iter().find(|(k, _)| k.eq_ignore_ascii_case(keyword)) else {
+        let Some((_, cands)) = generics_for(macos).iter().find(|(k, _)| k.eq_ignore_ascii_case(keyword)).or_else(|| role_row(macos, keyword)) else {
             return keyword;
         };
         cands.iter().copied().find(|c| self.resolve_family(c).is_some()).unwrap_or(cands[0])
     }
+}
+
+/// AETHERFACES2 (SR10255): a generic keyword with no row of its own in the OS table (`ui-monospace`, `math`, …) resolves
+/// through the row of its shared ROLE (font_core's one generic table: Serif -> serif, Mono -> monospace, else sans-serif).
+fn role_row(macos: bool, keyword: &str) -> Option<&'static (&'static str, &'static [&'static str])> {
+    use font_core::ui::{Generic, Role};
+    let row = match Generic::parse(keyword)?.role() {
+        Role::Serif => "serif",
+        Role::Mono => "monospace",
+        _ => "sans-serif",
+    };
+    generics_for(macos).iter().find(|(k, _)| *k == row)
 }
 
 /// The family name a generic keyword resolves through on this host ([`FontDb::generic_in`] over the process
@@ -879,7 +891,7 @@ mod tests {
         assert_eq!(d.generic_in(true, "ui-monospace"), "Menlo");
         assert_eq!(d.generic_in(true, "cursive"), "Apple Chancery", "none installed: the first candidate");
         assert_eq!(d.resolve_family(d.generic_in(true, "cursive")), None, "a miss stays a miss");
-        assert_eq!(d.generic_in(true, "math"), "math", "no row: the keyword itself");
+        assert_eq!(d.generic_in(true, "math"), "Times", "no row of its own: its shared role's (Serif) row (AETHERFACES2, SR10255)");
         let d = fake_db(&["Helvetica", "Times", "Menlo", "Courier", "System Font"], Config::default());
         assert_eq!(d.generic_in(true, "monospace"), "Courier");
         assert_eq!(d.generic_in(true, "system-ui"), "System Font");
@@ -919,7 +931,7 @@ mod tests {
         assert_eq!(d.resolve_family(d.generic_in(false, "monospace")).as_deref(), Some("DejaVu Sans Mono"));
         assert_eq!(d.resolve_family(d.generic_in(false, "system-ui")).as_deref(), Some("DejaVu Sans"));
         assert_eq!(d.resolve_family(d.generic_in(false, "sans-serif")), None, "Arial: no metric-compatible face");
-        assert_eq!(d.generic_in(false, "ui-monospace"), "ui-monospace", "no Linux row");
+        assert_eq!(d.generic_in(false, "ui-monospace"), "Monospace", "no Linux row: its shared role's (Mono) row (AETHERFACES2, SR10255)");
     }
 
     /// AETHERFONTDBFALLBACK (SR425) oracle: the fallback order with the Latin rank read from each WHOLE file

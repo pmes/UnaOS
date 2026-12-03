@@ -130,7 +130,7 @@ const H0: usize = 300; #[allow(non_snake_case)] fn H() -> usize { CARD_H.load(Or
 /// shared anti-aliased face (`video/font.rs`, the one Quarry took in QUARRYFONT), not font8x8 at 2x. The
 /// vertical rhythm stays 16 px (`Face::Body.cell_h()` is `CELL_H` = 16, what the 2x cell was); the
 /// horizontal arithmetic moves to the face's own advance, as `font::draw_text`'s doc says a conversion must.
-const FACE: crate::video::text::Face = crate::video::text::Face::Ui; // KERNELFONT (B359): the login screen's text is DejaVu Sans (proportional) through `video::text`; the bitmap face is its fallback
+const FACE: crate::video::text::Face = crate::video::text::Face::Ui; // KERNELFONT (B359): the login screen's text is Inter (proportional; the table's Sans row) through `video::text`; the bitmap face is its fallback
 #[allow(non_snake_case)] fn CELL() -> usize { theme::metrics().grow(font::Face::Body.cell_h()) } // TEXTSCALE3 (B849): the UI line (`theme::metrics`, TEXTSCALE's one reader); 16 at the default size
 #[allow(dead_code)] const CW: usize = font::Face::Body.cell_w(); // KERNELFONT: layout measures with `text::advance` now; the bitmap advance kept for the fallback's docs
 const FIELD_MAX: usize = 32;
@@ -2062,7 +2062,7 @@ pub fn shot_release() -> bool {
 }
 
 /// KERNELFONT2 (B363) M4: the faces loaded or were restyled — the login window (usually the first thing on the
-/// glass, painted before the volume was up) repaints once in DejaVu Sans.
+/// glass, painted before the volume was up) repaints once in Inter.
 pub fn font_repaint() {
     if is_open() {
         if !reseat() { repaint(); }

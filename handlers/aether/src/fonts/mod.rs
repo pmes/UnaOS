@@ -67,36 +67,20 @@ pub const SERIF: u16 = 1;
 pub const MONO: u16 = 2;
 pub const STANDARD: u16 = 3;
 
-/// css-fonts-4 §4.2 `<generic-family>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Generic {
-    Serif,
-    SansSerif,
-    Monospace,
-    Cursive,
-    Fantasy,
-    SystemUi,
+/// css-fonts-4 §4.2 `<generic-family>` and §4.3's `ui-*` keywords — AETHERFACES2 (SR10255): font_core's ONE
+/// generic-family table (13 keywords, the same set and roles UnaOS reads), not a host copy.
+pub use font_core::ui::Generic;
+
+/// The family a generic resolves through on this host (AETHERMACGENERICS, SR418): text_host's ONE per-OS table,
+/// `db::generics_for` — on Linux Chromium's Linux defaults (`WebFontFamilySettings`; `system-ui` the desktop's font,
+/// fontconfig's `sans`), on macOS Chromium-mac's (Helvetica, Times, Courier, the SF face); a keyword with no row of its
+/// own resolves through the row of its shared ROLE (text_host `db::generic_family`).
+pub trait HostGeneric {
+    fn family_name(self) -> &'static str;
 }
 
-impl Generic {
-    pub fn keyword(self) -> &'static str {
-        self.shared().keyword() // AETHERFACES (SR10252): the word is font_core's ONE generic-family table's
-    }
-    /// AETHERFACES (SR10252): this generic in font_core's table (`font_core::ui::Generic`).
-    fn shared(self) -> font_core::ui::Generic {
-        match self {
-            Generic::Serif => font_core::ui::Generic::Serif,
-            Generic::SansSerif => font_core::ui::Generic::SansSerif,
-            Generic::Monospace => font_core::ui::Generic::Monospace,
-            Generic::Cursive => font_core::ui::Generic::Cursive,
-            Generic::Fantasy => font_core::ui::Generic::Fantasy,
-            Generic::SystemUi => font_core::ui::Generic::SystemUi,
-        }
-    }
-    /// The family the generic resolves through on this host (AETHERMACGENERICS, SR418): text_host's ONE per-OS
-    /// table, `db::generics_for` — on Linux Chromium's Linux defaults (`WebFontFamilySettings`; `system-ui` the
-    /// desktop's font, fontconfig's `sans`), on macOS Chromium-mac's (Helvetica, Times, Courier, the SF face).
-    pub fn family_name(self) -> &'static str {
+impl HostGeneric for Generic {
+    fn family_name(self) -> &'static str {
         text_host::db::generic_family(self.keyword())
     }
 }
@@ -684,15 +668,10 @@ pub fn synthesis_gate(face: &'static Face, no_synth: u8) -> &'static Face {
 
 // ---- AETHERCSSOMFONTFAMILYQUOTEDGENERIC (LEDGER SR1107): a family name read as a keyword unquoted serializes quoted (named tail block) ----
 
-/// AETHERCSSOMFONTFAMILYQUOTEDGENERIC (SR1107): the six css-fonts-4 §4.2 generics, matched through [`Generic::keyword`]
-/// (the ONE word table the parser and the serializer both read).
-const GENERICS: [Generic; 6] =
-    [Generic::Serif, Generic::SansSerif, Generic::Monospace, Generic::Cursive, Generic::Fantasy, Generic::SystemUi];
-
-/// The generic one unquoted word names (ASCII case-insensitive), if any.
+/// The generic one unquoted word names (ASCII case-insensitive), if any — AETHERCSSOMFONTFAMILYQUOTEDGENERIC (SR1107):
+/// the ONE word table the parser and the serializer both read, font_core's (AETHERFACES2, SR10255: all 13 keywords).
 pub fn generic_of(word: &str) -> Option<Generic> {
-    let w = font_core::ui::Generic::parse(word)?; // AETHERFACES (SR10252): font_core's table decides the word; the six this parser takes
-    GENERICS.iter().copied().find(|g| g.shared() == w)
+    Generic::parse(word)
 }
 
 /// css-fonts-4 §2.1: the CSS-wide keywords and `default` are refused as unquoted family names.

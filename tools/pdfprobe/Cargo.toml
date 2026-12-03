@@ -14,3 +14,5 @@ license = "LGPL-3.0-or-later"
 
 [dependencies]
 pdf_core = { path = "../../unaos/libs/web/pdf_core" }
+# AETHERFACES2 (SR10255): the fallback faces are the role table's rows (font_core::ui::primary_row).
+font_core = { path = "../../unaos/libs/text/font_core" }

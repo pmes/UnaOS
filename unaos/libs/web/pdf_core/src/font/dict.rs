@@ -165,11 +165,26 @@ fn cid_widths(doc: &Document, a: &[Object]) -> Vec<(u32, u32, f64)> {
     out
 }
 
-/// The font a name / flags call for among the fallback faces: (bytes, bold).
+/// The font a name / flags call for among the fallback faces: (bytes, bold). AETHERFACES2 (SR10255): the ROLE of the
+/// family is font_core's one rule (`font_core::ui::named_family_role`) over the BaseFont's family part (before a `-` /
+/// `,` style suffix, its CamelCase words spaced: `TimesNewRomanPS` -> `Times New Roman PS`), or the PDF's own flags
+/// (FixedPitch -> mono; Serif, and the name not a sans -> serif) — the flags are PDF data, not a second family rule.
 fn fallback<'f>(name: &str, flags: u32, weight: f64, fb: &Fallback<'f>) -> Program<'f> {
+    use font_core::ui::{named_family_role, Role};
     let lower: String = name.chars().map(|c| c.to_ascii_lowercase()).collect();
-    let mono = lower.contains("courier") || lower.contains("mono") || flags & FLAG_FIXED_PITCH != 0;
-    let serif = lower.contains("times") || lower.contains("serif") || (flags & FLAG_SERIF != 0 && !lower.contains("sans"));
+    let fam = name.split(['-', ',']).next().unwrap_or(name);
+    let mut words = String::new();
+    let mut prev_lower = false;
+    for c in fam.chars() {
+        if c.is_ascii_uppercase() && prev_lower {
+            words.push(' ');
+        }
+        prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+        words.push(c);
+    }
+    let role = named_family_role(&words);
+    let mono = role == Some(Role::Mono) || flags & FLAG_FIXED_PITCH != 0;
+    let serif = role == Some(Role::Serif) || (flags & FLAG_SERIF != 0 && role != Some(Role::Sans));
     let bold = lower.contains("bold") || lower.contains("black") || lower.contains("heavy") || weight >= 600.0 || flags & FLAG_FORCE_BOLD != 0;
     let data = if mono { fb.mono.or(fb.sans) } else if serif { fb.serif.or(fb.sans) } else { fb.sans };
     match data {

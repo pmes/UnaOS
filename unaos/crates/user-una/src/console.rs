@@ -119,10 +119,10 @@ impl Console {
     pub fn say(&mut self, tone: Tone, text: &str) {
         let cols = self.cols.max(8);
         for l in text.split('\n') {
-            let clean: String = l.chars().map(|c| if (' '..='~').contains(&c) { c } else if c == '\t' { ' ' } else { '?' }).collect();
+            let clean: String = l.chars().map(|c| if c == '\t' { ' ' } else if c.is_control() { '?' } else { c }).collect(); // AETHERFACES2 (SR10255): UTF-8 kept, controls folded
             let mut rest: &str = &clean;
             loop {
-                let take = rest.len().min(cols);
+                let take = rest.char_indices().nth(cols).map_or(rest.len(), |(i, _)| i); // wrap by characters
                 self.push_row(tone, &rest[..take]);
                 rest = &rest[take..];
                 if rest.is_empty() {

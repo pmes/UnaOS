@@ -679,10 +679,13 @@ impl App {
                     unsafe { p.write_volatile(px) };
                 }
             });
+            if let Some((f, k, ms)) = t.take_chain() {
+                Line::new(b":: UNA: chain faces=").dec(f as i64).put(b" kib=").dec(k as i64).put(b" ms=").dec(ms as i64).put(b" ::").wire(); // AETHERFACES2 (SR10255)
+            }
             return;
         }
-        for (n, &ch) in s.iter().enumerate() {
-            let g = &FONT[(ch & 0x7f) as usize];
+        for (n, ch) in core::str::from_utf8(s).unwrap_or("?").chars().enumerate() {
+            let g = &FONT[if ch.is_ascii() { ch as usize } else { b'?' as usize }]; // AETHERFACES2: one cell per character
             let gx = x + n as i32 * 8;
             for (r, &bits) in g.iter().enumerate() {
                 for col in 0..8 {
@@ -833,7 +836,7 @@ impl App {
                     }
                 }
             }
-            let glyphs: Vec<u8> = idx.iter().map(|&(_, ch)| if (' '..='~').contains(&ch) { ch as u8 } else if ch == '\t' { b' ' } else { b'?' }).collect();
+            let glyphs: Vec<char> = idx.iter().map(|&(_, ch)| if ch == '\t' { ' ' } else if ch.is_control() { '?' } else { ch }).collect(); // AETHERFACES2 (SR10255): UTF-8 drawn, one cell per char
             // UNAMETAL2 (SR98): each char's ink is its syntax_core token's appearance token; runs of one ink draw once.
             // UNAKEYS (B552): kind -> token through Principia's map, token -> ink through the live look.
             let map = &self.tabs[cur].map;
@@ -847,11 +850,15 @@ impl App {
                             b += 1;
                         }
                         let x = self.cx(x0, a);
-                        self.text(x, y, &glyphs[a..b], inks[a], text_clip);
+                        let run: String = glyphs[a..b].iter().collect();
+                        self.text(x, y, run.as_bytes(), inks[a], text_clip);
                         a = b;
                     }
                 }
-                None => self.text(x0, y, &glyphs, th.ink, text_clip),
+                None => {
+                    let run: String = glyphs.iter().collect();
+                    self.text(x0, y, run.as_bytes(), th.ink, text_clip)
+                }
             }
         }
         // The caret (full on focus, dim otherwise).

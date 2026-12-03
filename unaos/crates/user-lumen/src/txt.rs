@@ -6,7 +6,9 @@
 // The faces are DATA on the volume: AETHERFACES (LEDGER SR10252) — the Sans and Mono rows of font_core's ONE role
 // table (`font_core::ui::FACES`: Inter, JetBrains Mono), read at start over SYS_PATH_READ through
 // `font_core::ui::load_faces` from `/system/fonts/` (FAT card or UnaFS root) or `/boot/system/fonts/` (UnaFS SSD
-// root, the card at /boot) into the heap the raised ELF window holds (WINDOW2, B361: 64 MiB). The chat is Inter, code
+// root, the card at /boot) — AETHERFACES2 (SR10255): the ONE fallback chain (`font_core::ui::CHAIN`) is read the first
+// time a string holds a character those faces lack (`covers` / `extend_chain`; the transcript below is ASCII, so it is
+// not read today: LUMEN-UTF8 owed) — into the heap the raised ELF window holds (WINDOW2, B361: 64 MiB). The chat is Inter, code
 // JetBrains Mono, bold Inter's `wght` 600 instance (`Engine::bold_weight`). No face (no file surface, no file, a parse refusal) = the font8x8 grid this window had, and the
 // start line says why (`font=font8x8 font_why=<w>`).
 //
@@ -47,6 +49,10 @@ pub struct Txt {
     pub bytes: usize,
     /// The loaded Sans face's wire name (the start line's `font=`).
     name: &'static str,
+    /// AETHERFACES2 (SR10255): the faces' directory, the chain read once, and that read's (faces, KiB, ms).
+    dir: Option<&'static str>,
+    chained: bool,
+    chain: Option<(usize, usize, u64)>,
 }
 
 /// Why no face is drawing (the start line's `font_why=`).
@@ -91,14 +97,14 @@ pub fn load() -> Result<Txt, Why> {
         Err(LoadErr::Read(w)) => return Err(w),
         Err(LoadErr::Parse) => return Err(Why::Parse),
     };
-    let (bytes, name) = (l.bytes, l.names.first().copied().unwrap_or("font8x8"));
+    let (bytes, name, dir) = (l.bytes, l.names.first().copied().unwrap_or("font8x8"), l.dir);
     let size = eng.fit_size(Role::Sans, None, LH_TT as f32).unwrap_or(12.0);
-    let mrole = if eng.has(Role::Mono) { Role::Mono } else { Role::Sans };
+    let mrole = eng.draw_role(Role::Mono);
     let msize = eng.fit_size(mrole, None, LH_TT as f32).unwrap_or(12.0);
     let sans = Style::new(Role::Sans, false, size);
     let mono = Style::new(mrole, false, msize);
     let base = eng.baseline_in_cell(Role::Sans, size, LH_TT as f32);
-    let mut t = Txt { eng, sans, mono, base, adv: [[0.0; 95]; 3], bytes, name };
+    let mut t = Txt { eng, sans, mono, base, adv: [[0.0; 95]; 3], bytes, name, dir, chained: false, chain: None };
     for (k, st) in [sans, Style { bold: true, ..sans }, mono].into_iter().enumerate() {
         for c in 0x20u8..=0x7e {
             t.adv[k][(c - 0x20) as usize] = t.eng.measure(&[c], st);
@@ -124,6 +130,16 @@ impl Txt {
             Kind::Bold => Style { bold: true, ..self.sans },
             Kind::Mono => self.mono,
         };
+        if !self.chained && !s.is_ascii() {
+            if let Ok(text) = core::str::from_utf8(s) {
+                if !font_core::ui::covers(&self.eng, text) {
+                    self.chained = true;
+                    let t0 = vein_ring3::sys::now_ms();
+                    let l = font_core::ui::extend_chain(&mut self.eng, self.dir, &mut |p: &[u8]| read(p));
+                    self.chain = Some((l.faces, l.bytes / 1024, vein_ring3::sys::now_ms().saturating_sub(t0)));
+                }
+            }
+        }
         let bl = y as f32 + self.base;
         let shear_above = (bl - st.size * 0.35) as i32;
         let mut pen = x;
@@ -139,5 +155,9 @@ impl Txt {
             pen += a;
         }
         pen
+    }
+    /// AETHERFACES2 (SR10255): the chain read's (faces, KiB, ms), once, for the `:: LUMEN: chain … ::` line.
+    pub fn take_chain(&mut self) -> Option<(usize, usize, u64)> {
+        self.chain.take()
     }
 }
