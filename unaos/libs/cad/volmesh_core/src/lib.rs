@@ -23,6 +23,14 @@
 //! 4. Every boundary triangle carries the brep face [`Name`] (and [`Id`]) it lies on, found by REPLAYING the same
 //!    extrude / revolve through brep_core and checking all six nodes onto that face's surface (`Surface::distance`).
 //! 5. [`Stats`]: node and element counts, smallest 2D angle, smallest and largest dihedral angle, volume.
+//! 6. VUGVOLGRADED (LEDGER SR1336), [`mesh_sweep_sized`] / [`mesh_body_sized`]: a [`SizeField`] beside
+//!    [`MeshParams`] (whose `h` is then the far field): a curvature rule (`per_quarter_turn`), per-face sizes by brep
+//!    Name and a gradation (`grade`). Boundary first: each profile segment is divided at equal increments of its
+//!    size-field length; then the SAME Ruppert refinement reads the field at each triangle's centroid (smallest angle
+//!    still [`MIN_ANGLE_DEG`]); the sweep keeps one layer partition for every column, as many layers as the far
+//!    field, the curvature rule and [`ASPECT_LAYER`] ask; every graded element must keep the dihedral band
+//!    [`MIN_DIHEDRAL_DEG`]..[`MAX_DIHEDRAL_DEG`] or [`Refusal::Aspect`] names it. [`mesh_sweep`] / [`mesh_body`] are
+//!    the same road with a field of no source: the uniform mesh, bit for bit (tests/uniform_identity.rs pins it).
 //!
 //! NODE AND FACE ORDER (the Abaqus C3D10 / VTK_QUADRATIC_TETRA convention, 0-based; fea_core depends on it, pinned by
 //! `tests/quadratic.rs`): corners 0, 1, 2, 3 (positive volume: (x1 - x0) . ((x2 - x0) x (x3 - x0)) > 0), then the
@@ -43,12 +51,14 @@ mod cdt;
 mod profile;
 pub mod quadratic;
 pub mod rule;
+mod size;
 mod stats;
 mod sweep;
 mod tag;
 
 use alloc::vec::Vec;
 use core::f64::consts::{FRAC_PI_4, TAU};
+use core::fmt;
 
 pub use brep_core::{Brep, Frame, Id, Name, OpKind};
 pub use geom_core::{Tol, Vec2, Vec3};
@@ -64,6 +74,65 @@ pub const MIN_ANGLE_DEG: f64 = 20.0;
 pub const MAX_ARC_STEP: f64 = FRAC_PI_4;
 /// The sharpest input corner the refinement accepts; a sharper one refuses [`Refusal::SharpCorner`].
 pub const MIN_CORNER_DEG: f64 = 60.0;
+
+/// VUGVOLGRADED (SR1336): the default gradation of a [`SizeField`]: neighbouring sizes one local size apart differ
+/// by at most this ratio (the field is (grade - 1)-Lipschitz). 1.3 is Netgen's default `grading` 0.3 ("moderate";
+/// Schöberl, Comput. Visual. Sci. 1 (1997) 41-52) and inside the 1.2-1.5 range the gradation-control literature uses
+/// (Borouchaki, Hecht & Frey, IJNME 43 (1998) 1143-1165); both recalled, not checked against the documents. A
+/// modelling bound, not a tolerance.
+pub const DEFAULT_GRADE: f64 = 1.3;
+/// The tallest prism a graded sweep makes, as a multiple of the size at its column (the layer rule): a modelling
+/// bound; the element's dihedral band ([`MIN_DIHEDRAL_DEG`], [`MAX_DIHEDRAL_DEG`]) is the judge.
+pub const ASPECT_LAYER: f64 = 3.0;
+/// The dihedral band every corner tetrahedron of a GRADED mesh must keep, else [`Refusal::Aspect`]: SR1329's own
+/// pinned band over every uniform fixture (tests/sweep.rs, measured floor 6.01 degrees). Modelling bounds.
+pub const MIN_DIHEDRAL_DEG: f64 = 5.0;
+pub const MAX_DIHEDRAL_DEG: f64 = 175.0;
+/// NOT a geometric tolerance: a relative guard on a boundary segment's piece COUNT. The count is ceil of the
+/// segment's size-field length I (an integral of ds / h computed by quadrature); when I is an integer N up to
+/// rounding (a quarter circle at per_quarter_turn 3, a line of length 10 at h 10 / 7) the guard makes the count N.
+/// Without it the count can come out N + 1: still conforming (each piece shorter than asked), one piece more.
+pub const COUNT_ROUNDING: f64 = 1e-9;
+/// The graded estimate's factor on the size field's equilateral-triangle count (Ruppert's triangles are smaller
+/// than the equilateral of edge h), measured to bound the real count on every graded fixture (tests/graded.rs prints
+/// the ratio): a refusal by estimate comes before anything per element is allocated.
+pub const ESTIMATE_SLACK: f64 = 2.0;
+
+/// One face's target size (mm), the face named by the replayed brep `Name` it carries: a side face sizes its profile
+/// segment's edges; a cap face (the profile triangulation itself) lowers the far field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceSize {
+    pub name: Name,
+    pub h: f64,
+}
+
+/// VUGVOLGRADED (SR1336): a size field beside [`MeshParams`], whose `h` is then the FAR-FIELD size.
+/// `per_quarter_turn: Some(n)`: every profile arc of radius r gets edges no longer than r (pi / 2) / n (and a
+/// revolve's sweep circle at most a quarter turn / n per layer); `faces`: per-face target sizes by brep Name;
+/// `grade`: the gradation (> 1). A field with no source ([`SizeField::is_uniform`]) is the uniform mesh, bit for bit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SizeField {
+    pub per_quarter_turn: Option<u32>,
+    pub faces: Vec<FaceSize>,
+    pub grade: f64,
+}
+
+impl SizeField {
+    /// No source, the default grade: the uniform mesh.
+    pub fn new() -> Self {
+        SizeField { per_quarter_turn: None, faces: Vec::new(), grade: DEFAULT_GRADE }
+    }
+    /// Whether the field has no source (then every size is h).
+    pub fn is_uniform(&self) -> bool {
+        self.per_quarter_turn.is_none() && self.faces.is_empty()
+    }
+}
+
+impl Default for SizeField {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// What the caller asks of a mesh: the target edge length `h` (mm) and the largest element count it will accept.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -159,6 +228,60 @@ pub enum Refusal {
     /// brep_core's own refusal for the replayed sweep (ObliqueArc, ProfileCrossesAxis, "arc touching the axis
     /// inside its sweep", ...).
     Brep(brep_core::Refusal),
+    /// VUGVOLGRADED (SR1336): a [`FaceSize`] names a face the replayed body does not carry (or one that is neither a
+    /// side nor a cap face of the sweep).
+    NoSuchFace { name: Name },
+    /// A size the field asks for (the far field, a face size, or a curvature size r (pi / 2) / n) is at or below
+    /// `Tol.lin`: no edge can be that short and still be told apart from a point.
+    SizeBelowTol { size: f64 },
+    /// A graded mesh's corner tetrahedron has a dihedral angle outside [`MIN_DIHEDRAL_DEG`, `MAX_DIHEDRAL_DEG`]: the
+    /// worst angle, the element and its centroid. What a person can do: a finer far field (smaller h) when the
+    /// elements are flat (a thin layer under a coarse field), more layers (a smaller size on the sweep) when they are
+    /// needles.
+    Aspect { element: u32, degrees: f64, centroid: Vec3 },
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refusal::BadParam(what) => write!(f, "BadParam: {what} is outside its domain"),
+            Refusal::EmptyProfile => write!(f, "EmptyProfile: a loop of the profile has no edge"),
+            Refusal::OpenLoop { loop_, segment, gap } => {
+                write!(f, "OpenLoop: loop {loop_} segment {segment} ends {gap:e} mm from the next segment's start")
+            }
+            Refusal::DegenerateSegment { loop_, segment } => write!(f, "DegenerateSegment: loop {loop_} segment {segment}"),
+            Refusal::Orientation { loop_ } => write!(f, "Orientation: loop {loop_} runs the wrong way"),
+            Refusal::SelfIntersection { a, b } => {
+                write!(f, "SelfIntersection: segment {:?} meets segment {:?} away from their shared end", a, b)
+            }
+            Refusal::HoleOutside { hole } => write!(f, "HoleOutside: hole {hole} is not inside the outer loop alone"),
+            Refusal::SharpCorner { loop_, vertex, degrees } => write!(
+                f,
+                "SharpCorner: loop {loop_} vertex {vertex} is {degrees:.2} degrees, sharper than {MIN_CORNER_DEG}; round it with a sketch fillet"
+            ),
+            Refusal::MeshTooCoarse { entity, h, max_h } => {
+                write!(f, "MeshTooCoarse: {:?} at h {h} spans more than 45 degrees per element edge; h {max_h:.6} passes", entity)
+            }
+            Refusal::Crowded { a, b } => write!(f, "Crowded: segments {:?} and {:?} are closer than an arc's sagitta at this h; mesh finer", a, b),
+            Refusal::TooLarge { elements, budget } => write!(f, "TooLarge: the mesh needs {elements} elements, the budget is {budget}"),
+            Refusal::Undecidable => write!(f, "Undecidable: an exact predicate could not decide a configuration"),
+            Refusal::ElementInverted { element } => write!(f, "ElementInverted: element {element} has det J <= 0"),
+            Refusal::NotSwept { id, op } => write!(f, "NotSwept: entity {:?} was made by {:?}, not by this sweep", id, op),
+            Refusal::Untagged { triangle } => write!(f, "Untagged: boundary triangle {triangle} resolves to no single face"),
+            Refusal::Brep(r) => write!(f, "Brep: {:?}", r),
+            Refusal::NoSuchFace { name } => write!(
+                f,
+                "NoSuchFace: the body carries no side or cap face named [{:?} {:?} {} {}]",
+                name.op, name.role, name.a, name.b
+            ),
+            Refusal::SizeBelowTol { size } => write!(f, "SizeBelowTol: a size of {size:e} mm is at or below the linear tolerance"),
+            Refusal::Aspect { element, degrees, centroid } => write!(
+                f,
+                "Aspect: element {element} at ({:.3}, {:.3}, {:.3}) has a {degrees:.2} degree dihedral angle, outside [{MIN_DIHEDRAL_DEG}, {MAX_DIHEDRAL_DEG}]; use a finer far field (a smaller h) where a thin layer lies under coarse elements, or more layers (a smaller size at that column) where the elements are taller than wide",
+                centroid.x, centroid.y, centroid.z
+            ),
+        }
+    }
 }
 
 impl From<brep_core::Refusal> for Refusal {
@@ -227,12 +350,23 @@ pub struct SweptMesh {
     pub plane: Tri2,
     pub body: Brep,
     stats: Stats,
+    /// The far-field h and, for a graded mesh, the resolved size field.
+    h: f64,
+    field: Option<size::Field>,
 }
 
 impl SweptMesh {
     /// The statistics a caller prints (`Display` gives the one line both faces show).
     pub fn stats(&self) -> Stats {
         self.stats
+    }
+    /// VUGVOLGRADED (SR1336): the size (mm) the mesh was asked for at the sketch point `q` (h everywhere for a
+    /// uniform mesh).
+    pub fn size_at(&self, q: Vec2) -> f64 {
+        match &self.field {
+            Some(f) => f.at(q),
+            None => self.h,
+        }
     }
 }
 
@@ -255,17 +389,50 @@ pub fn triangulate(profile: &Profile, h: f64, max_triangles: u64, tol: Tol) -> R
     if est > max_triangles {
         return Err(Refusal::TooLarge { elements: est, budget: max_triangles });
     }
-    let pieces = profile::pieces(&segs, &counts, tol)?;
-    cdt::refine(&segs, &pieces, h, max_triangles, 1, tol)
+    let pieces = profile::pieces(&segs, &profile::uniform_params(&segs, &counts), tol)?;
+    cdt::refine(&segs, &pieces, cdt::Size::Uniform(h), max_triangles, 1, tol)
 }
 
-/// Mesh the body `sweep` makes: validate, estimate, replay through brep_core, triangulate, sweep, quadratic nodes,
-/// tag, measure (in that order; the first refusal returns).
+/// Mesh the body `sweep` makes at one size `h` everywhere: [`mesh_sweep_sized`] with a field of no source
+/// ([`SizeField::new`]) — ONE road.
 pub fn mesh_sweep(sweep: &Sweep, params: &MeshParams, tol: Tol) -> Result<SweptMesh, Refusal> {
+    mesh_sweep_sized(sweep, params, &SizeField::new(), tol)
+}
+
+/// VUGVOLGRADED (SR1336): mesh the body `sweep` makes under the size field `field`, `params.h` the far field. Each
+/// stage has one implementation; a field with no source takes the uniform arm of each (the SR1329 mesh, bit for bit).
+/// In order, the first refusal returns: h and the budget; the grade (finite, > 1) and per_quarter_turn (>= 2);
+/// SizeBelowTol (the far field and every face size, graded only); the sweep's parameters; the profile; then
+/// UNIFORM: the layers (MeshTooCoarse), the estimate (TooLarge), the replay (brep's refusal); GRADED: the replay,
+/// the curvature sizes (SizeBelowTol), the face names (NoSuchFace), the layers, the estimate (TooLarge); then the
+/// boundary pieces (Crowded), the refinement (TooLarge), GRADED: the real layer count (TooLarge, elements = 2D
+/// triangles x 3 x layers), the sweep, GRADED: every corner tetrahedron's dihedral band (Aspect); the quadratic nodes
+/// (ElementInverted) and the names (Untagged).
+pub fn mesh_sweep_sized(sweep: &Sweep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<SweptMesh, Refusal> {
     let h = params.h;
     check_h(h)?;
     if params.max_elements == 0 {
         return Err(Refusal::BadParam("budget"));
+    }
+    if !(field.grade.is_finite() && field.grade > 1.0) {
+        return Err(Refusal::BadParam("grade"));
+    }
+    if matches!(field.per_quarter_turn, Some(n) if n < 2) {
+        return Err(Refusal::BadParam("per_quarter_turn"));
+    }
+    let graded = !field.is_uniform();
+    if graded {
+        if !(h > tol.lin) {
+            return Err(Refusal::SizeBelowTol { size: h });
+        }
+        for f in &field.faces {
+            if f.h.is_nan() || f.h == f64::INFINITY {
+                return Err(Refusal::BadParam("face size"));
+            }
+            if !(f.h > tol.lin) {
+                return Err(Refusal::SizeBelowTol { size: f.h });
+            }
+        }
     }
     match *sweep {
         Sweep::Extrude { length, dir, .. } => {
@@ -284,33 +451,94 @@ pub fn mesh_sweep(sweep: &Sweep, params: &MeshParams, tol: Tol) -> Result<SweptM
     }
     let segs = profile::validate(sweep.profile(), tol)?;
     let map = sweep::Map::new(sweep, tol)?;
-    let layers = map.layers(&segs, h, tol)?;
-    let counts = profile::piece_counts(&segs, h, tol)?;
-    let est = profile::estimate(&segs, &counts, h, 3 * layers as u64);
-    if est > params.max_elements {
-        return Err(Refusal::TooLarge { elements: est, budget: params.max_elements });
-    }
-    let body = replay(sweep, tol)?;
+    let max = params.max_elements;
+    // Layers, boundary node parameters, the estimate and the replay: the uniform arm or the graded one.
+    let (resolved, layers, params_2d, body) = if !graded {
+        let layers = map.layers(&segs, h, tol)?;
+        let counts = profile::piece_counts(&segs, h, tol)?;
+        let est = profile::estimate(&segs, &counts, h, 3 * layers as u64);
+        if est > max {
+            return Err(Refusal::TooLarge { elements: est, budget: max });
+        }
+        let body = replay(sweep, tol)?;
+        (None, layers, profile::uniform_params(&segs, &counts), body)
+    } else {
+        let body = replay(sweep, tol)?;
+        let f = size::resolve(&segs, &map, &body, field, h, tol)?;
+        let outline: Vec<Vec2> = segs.iter().flat_map(|l| profile::sampled(l)).collect();
+        let layers = map.layers_sized(&segs, &f, &outline, tol)?;
+        let counts = f.counts(&segs, tol);
+        let boundary: u64 = counts.iter().flatten().fold(0u64, |a, &k| a.saturating_add(k));
+        let est = f.triangles(&segs, boundary).saturating_mul(3u64.saturating_mul(layers));
+        if est > max {
+            return Err(Refusal::TooLarge { elements: est, budget: max });
+        }
+        let ps = f.params(&segs, &counts);
+        (Some(f), layers, ps, body)
+    };
     let body_volume = brep_core::properties(&body, tol)?.volume;
-    let pieces = profile::pieces(&segs, &counts, tol)?;
-    let plane = cdt::refine(&segs, &pieces, h, params.max_elements, 3 * layers as u64, tol)?;
+    let pieces = profile::pieces(&segs, &params_2d, tol)?;
+    let size = match &resolved {
+        None => cdt::Size::Uniform(h),
+        Some(f) => cdt::Size::Field(f),
+    };
+    let plane = cdt::refine(&segs, &pieces, size, max, 3 * layers as u64, tol)?;
+    let layers = match &resolved {
+        None => layers,
+        Some(f) => {
+            let real = map.layers_sized(&segs, f, &plane.nodes, tol)?.max(layers);
+            let need = (plane.tris.len() as u64).saturating_mul(3).saturating_mul(real);
+            if need > max {
+                return Err(Refusal::TooLarge { elements: need, budget: max });
+            }
+            real
+        }
+    };
     let built = sweep::build(&plane, &map, layers, tol)?;
+    if resolved.is_some() {
+        aspect(&built)?;
+    }
     let (nodes, tets, vols) = quadratic::complete(&plane, &map, &built)?;
     let boundary = tag::boundary(&plane, &map, &built, &nodes, &tets, &segs, &body, tol)?;
     let corners = built.nodes.len() as u32;
     let mesh = VolMesh { nodes, corners, tets, boundary };
     let stats = stats::measure(&mesh, &plane, &vols, body_volume);
-    Ok(SweptMesh { mesh, plane, body, stats })
+    Ok(SweptMesh { mesh, plane, body, stats, h, field: resolved })
+}
+
+/// The graded mesh's element judge: every corner tetrahedron's six dihedral angles (stats.rs `dihedrals`) inside
+/// [MIN_DIHEDRAL_DEG, MAX_DIHEDRAL_DEG], else Aspect naming the first element outside, its worst angle and centroid.
+fn aspect(built: &sweep::Built) -> Result<(), Refusal> {
+    for (e, t) in built.tets.iter().enumerate() {
+        let p = [built.nodes[t[0] as usize], built.nodes[t[1] as usize], built.nodes[t[2] as usize], built.nodes[t[3] as usize]];
+        let (mut lo, mut hi) = (f64::INFINITY, 0.0f64);
+        for d in stats::dihedrals(p) {
+            lo = lo.min(d.to_degrees());
+            hi = hi.max(d.to_degrees());
+        }
+        if lo < MIN_DIHEDRAL_DEG || hi > MAX_DIHEDRAL_DEG {
+            let degrees = if lo < MIN_DIHEDRAL_DEG { lo } else { hi };
+            let centroid = (p[0] + p[1] + p[2] + p[3]) / 4.0;
+            return Err(Refusal::Aspect { element: e as u32, degrees, centroid });
+        }
+    }
+    Ok(())
+}
+
+/// Mesh `body`, which the caller says is the single sweep `sweep`, at one size: [`mesh_body_sized`] with
+/// [`SizeField::new`] — ONE road.
+pub fn mesh_body(body: &Brep, sweep: &Sweep, params: &MeshParams, tol: Tol) -> Result<SweptMesh, Refusal> {
+    mesh_body_sized(body, sweep, params, &SizeField::new(), tol)
 }
 
 /// Mesh `body`, which the caller says is the single sweep `sweep`: every face, edge and vertex of the body must carry
 /// the sweep's operation and the body's faces (name and surface) must be the replay's, else [`Refusal::NotSwept`] (a filleted or
-/// boolean body waits for the general mesher, VOLMESH-GENERAL); then [`mesh_sweep`].
-pub fn mesh_body(body: &Brep, sweep: &Sweep, params: &MeshParams, tol: Tol) -> Result<SweptMesh, Refusal> {
+/// boolean body waits for the general mesher, VOLMESH-GENERAL); then [`mesh_sweep_sized`] under `field`.
+pub fn mesh_body_sized(body: &Brep, sweep: &Sweep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<SweptMesh, Refusal> {
     let op = sweep.op();
     tag::check_ops(body, op)?;
     tag::check_names(body, &replay(sweep, tol)?, op)?;
-    mesh_sweep(sweep, params, tol)
+    mesh_sweep_sized(sweep, params, field, tol)
 }
 
 /// brep_core's body for the sweep, with the same arguments.

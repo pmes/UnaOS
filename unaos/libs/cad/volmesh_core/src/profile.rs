@@ -175,7 +175,7 @@ pub(crate) fn validate(p: &Profile, tol: Tol) -> Result<Loops, Refusal> {
 }
 
 /// A loop as a polygon for the containment test only: lines by their start, arcs at 256 samples per turn.
-fn sampled(l: &[Seg]) -> Vec<Vec2> {
+pub(crate) fn sampled(l: &[Seg]) -> Vec<Vec2> {
     let mut out = Vec::new();
     for s in l {
         let (t0, t1) = s.range();
@@ -362,21 +362,43 @@ pub(crate) struct Pieces {
     pub list: Vec<Piece>,
 }
 
+/// The uniform node parameters of every segment: k + 1 values t0 + (t1 - t0) i / k, the ends exactly t0 and t1.
+pub(crate) fn uniform_params(loops: &Loops, counts: &[Vec<u64>]) -> Vec<Vec<Vec<f64>>> {
+    loops
+        .iter()
+        .enumerate()
+        .map(|(li, l)| {
+            l.iter()
+                .enumerate()
+                .map(|(si, s)| {
+                    let k = counts[li][si];
+                    let (t0, t1) = s.range();
+                    let mut ts = Vec::new();
+                    ts.push(t0);
+                    for i in 1..k {
+                        ts.push(t0 + (t1 - t0) * (i as f64) / (k as f64));
+                    }
+                    ts.push(t1);
+                    ts
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// The initial boundary nodes (each ON its curve; a segment's end is the next segment's start node) and pieces in
-/// loop order; `Crowded` when two non-adjacent pieces' chords meet (exact orient2d).
-pub(crate) fn pieces(loops: &Loops, counts: &[Vec<u64>], _tol: Tol) -> Result<Pieces, Refusal> {
+/// loop order, from each segment's node parameters (`params[li][si]`, increasing along the segment, first exactly t0
+/// and last exactly t1: the uniform list from [`uniform_params`], the graded one from the size field, `size.rs`);
+/// `Crowded` when two non-adjacent pieces' chords meet (exact orient2d).
+pub(crate) fn pieces(loops: &Loops, params: &[Vec<Vec<f64>>], _tol: Tol) -> Result<Pieces, Refusal> {
     let mut nodes = Vec::new();
     let mut list = Vec::new();
     for (li, l) in loops.iter().enumerate() {
         let first = nodes.len() as u32;
         let mut row: Vec<(u32, u32, f64, f64)> = Vec::new();
         for (si, s) in l.iter().enumerate() {
-            let k = counts[li][si];
-            let (t0, t1) = s.range();
-            for i in 0..k {
-                let ta = t0 + (t1 - t0) * (i as f64) / (k as f64);
-                let tb = if i + 1 == k { t1 } else { t0 + (t1 - t0) * ((i + 1) as f64) / (k as f64) };
-                let ta = if i == 0 { t0 } else { ta };
+            for w in params[li][si].windows(2) {
+                let (ta, tb) = (w[0], w[1]);
                 nodes.push(s.at(ta));
                 row.push((li as u32, si as u32, ta, tb));
             }

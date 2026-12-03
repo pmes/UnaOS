@@ -1,0 +1,106 @@
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 4.44s
+     Running unittests src/lib.rs (<scratch>)
+
+running 1 test
+test size::tests::an_integral_equal_to_n_to_rounding_gives_n_pieces ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/budget.rs (<scratch>)
+
+running 1 test
+test a_refused_mesh_allocates_less_than_its_budget ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/graded.rs (<scratch>)
+
+running 4 tests
+test graded_annulus ... ok
+test graded_quarter_annulus_toward_the_bore ... ok
+test graded_quarter_plate ... ok
+test graded_revolved_wall ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.99s
+
+     Running tests/graded_refuse.rs (<scratch>)
+
+running 7 tests
+test a_face_the_body_does_not_carry_refuses_no_such_face ... ok
+test a_field_past_the_budget_refuses_too_large_before_allocating ... ok
+test a_flat_element_refuses_aspect ... ok
+test a_revolve_without_the_curvature_rule_keeps_mesh_too_coarse ... ok
+test a_size_at_or_below_tol_lin_refuses ... ok
+test bad_parameters_refuse_by_name ... ok
+test thin_revolve_layers_refuse_aspect ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests/jacobian.rs (<scratch>)
+
+running 1 test
+test every_element_of_every_fixture_has_a_positive_jacobian ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.83s
+
+     Running tests/plane.rs (<scratch>)
+
+running 3 tests
+test ninety_and_sixty_one_degree_corners_mesh ... ok
+test quality_triangulations_of_the_fixtures ... ok
+test triangulation_is_deterministic ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/quadratic.rs (<scratch>)
+
+running 5 tests
+test a_straight_t10_has_its_corner_tetrahedrons_volume ... ok
+test an_inverted_t10_refuses_by_its_element_index ... ok
+test face_order_is_stri65_and_t6_area_is_exact_on_a_flat_quadratic_triangle ... ok
+test node_order_is_c3d10_pinned_by_one_element_built_by_hand ... ok
+test rules_integrate_every_monomial_to_the_dirichlet_closed_form ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/refuse.rs (<scratch>)
+
+running 7 tests
+test a_vertex_on_the_axis_is_collapsed_and_conforms ... ok
+test brep_refusals_come_back_by_name ... ok
+test crowded_curves_refuse_and_a_smaller_h_meshes ... ok
+test mesh_too_coarse_names_the_entity ... ok
+test not_swept_names_the_fillet_face_and_the_boolean_edge ... ok
+test profile_refusals_name_what_and_where ... ok
+test too_large_refuses_with_its_count ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+
+     Running tests/sweep.rs (<scratch>)
+
+running 7 tests
+test cantilever_bar ... ok
+test hemisphere_revolved ... ok
+test plate_with_a_hole_quarter_model ... ok
+test stepped_shaft_revolved ... ok
+test the_sweep_map_agrees_with_brep_at_the_profile_vertices ... ok
+test thick_cylinder_extruded_annulus ... ok
+test thick_cylinder_revolved ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.92s
+
+     Running tests/uniform_identity.rs (<scratch>)
+
+running 1 test
+test the_uniform_meshes_are_the_measured_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.18s
+
+   Doc-tests volmesh_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+volmesh_core rc=0 WALL 64 s

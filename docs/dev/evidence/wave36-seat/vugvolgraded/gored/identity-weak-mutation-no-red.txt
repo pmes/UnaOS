@@ -1,0 +1,22 @@
+go-red identity
+file unaos/libs/cad/volmesh_core/src/cdt.rs
+sha256 before bafcbb6aab8539718ef2c65917f4ecdbb0c7e1af69709052c3aa76b892e4877f
+mutation: replace
+  'lmin < 4.0 * r2 * s * s || r2 > h * h / 3.0'
+with
+  'lmin < 4.0 * r2 * s * s || r2 > h * h / 3.0000001'
+command: timeout 3000 cargo test --offline --locked -p volmesh_core --test uniform_identity -- --test-threads=1
+
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.53s
+     Running tests/uniform_identity.rs (<scratch>)
+
+running 1 test
+test the_uniform_meshes_are_the_measured_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.62s
+
+
+rc=0
+sha256 after restore bafcbb6aab8539718ef2c65917f4ecdbb0c7e1af69709052c3aa76b892e4877f
+restored byte-identical: True

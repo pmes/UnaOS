@@ -1,0 +1,72 @@
+go-red identity
+file unaos/libs/cad/volmesh_core/src/profile.rs
+sha256 before e2df4f725752d615c24355f8ed245b58a5f5ad798c477d91cd446dae330a806d
+mutation: replace
+  'ts.push(t0 + (t1 - t0) * (i as f64) / (k as f64));'
+with
+  'ts.push(t0 + (t1 - t0) * ((i as f64) / (k as f64)));'
+command: timeout 3000 cargo test --offline --locked -p volmesh_core --test uniform_identity -- --test-threads=1
+
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.45s
+     Running tests/uniform_identity.rs (<scratch>)
+
+running 1 test
+test the_uniform_meshes_are_the_measured_bits ... FAILED
+
+failures:
+
+---- the_uniform_meshes_are_the_measured_bits stdout ----
+sr1329 bar h 5: 1681 nodes, 960 tets, 352 boundary, digest 0x11f966aa11148911 (pinned 0x11f966aa11148911)
+sr1329 bar h 2.5: 12393 nodes, 7920 tets, 1732 boundary, digest 0x2f639ef02017a36f (pinned 0x2f639ef02017a36f)
+sr1329 bar h 1.25: 92897 nodes, 63840 tets, 7572 boundary, digest 0x9aa017d05a2fe619 (pinned 0x9aa017d05a2fe619)
+sr1329 quarter plate h 7.86: 4122 nodes, 1959 tets, 1440 boundary, digest 0x77a4a38a39e32e52 (pinned 0x77a4a38a39e32e52)
+sr1329 annulus h 7.86: 735 nodes, 366 tets, 222 boundary, digest 0x409b818d1fee9cf4 (pinned 0x409b818d1fee9cf4)
+sr1329 wall revolved h 7.86: 1248 nodes, 672 tets, 320 boundary, digest 0x9ecbf5d5bcc44c4e (pinned 0x9ecbf5d5bcc44c4e)
+sr1329 shaft revolved h 7.86: 979 nodes, 528 tets, 240 boundary, digest 0x0b582e5cb87cc736 (pinned 0x0b582e5cb87cc736)
+sr1329 hemisphere h 7.86: 133 nodes, 56 tets, 48 boundary, digest 0x35e9e438df0d794b (pinned 0x35e9e438df0d794b)
+sr1329 quarter plate h 3.93: 16389 nodes, 7992 tets, 5596 boundary, digest 0xa9366eb55de89632 (pinned 0xa9366eb55de89632)
+sr1329 annulus h 3.93: 3514 nodes, 2016 tets, 772 boundary, digest 0xf5392c1d61cb8736 (pinned 0xf5392c1d61cb8736)
+sr1329 wall revolved h 3.93: 8192 nodes, 5088 tets, 1344 boundary, digest 0xaa89d01df0305192 (pinned 0xaa89d01df0305192)
+sr1329 shaft revolved h 3.93: 6871 nodes, 4512 tets, 800 boundary, digest 0xd2f02cc050846206 (pinned 0xd2f02cc050846206)
+sr1329 hemisphere h 3.93: 1707 nodes, 1024 tets, 320 boundary, digest 0x343b04a5b4827514 (pinned 0x343b04a5b4827514)
+sr1329 quarter plate h 1.965: 108320 nodes, 64170 tets, 22482 boundary, digest 0x66867d6b2c7700a0 (pinned 0x66867d6b2c7700a0)
+sr1329 annulus h 1.965: 26962 nodes, 17496 tets, 3504 boundary, digest 0x87c86c8c3c20ad86 (pinned 0x87c86c8c3c20ad86)
+sr1329 wall revolved h 1.965: 57216 nodes, 38784 tets, 5376 boundary, digest 0xf29f55137e6b8854 (pinned 0xf29f55137e6b8854)
+sr1329 shaft revolved h 1.965: 61007 nodes, 43136 tets, 3328 boundary, digest 0x412a5d5b0e906837 (pinned 0x412a5d5b0e906837)
+sr1329 hemisphere h 1.965: 11661 nodes, 7744 tets, 1280 boundary, digest 0x704bcec8af334297 (pinned 0x704bcec8af334297)
+fea bar x100 h 10.0000: 273 nodes, 120 tets, 88 boundary, digest 0x1ccd811dbda24b69 (pinned 0x1ccd811dbda24b69)
+fea bar x100 h 5.0000: 1681 nodes, 960 tets, 352 boundary, digest 0x11f966aa11148911 (pinned 0x11f966aa11148911)
+fea bar x100 h 3.3333: 5856 nodes, 3330 tets, 1334 boundary, digest 0x25557a2b32830fbc (pinned 0x25557a2b32830fbc)
+fea bar x20 h 5: 369 nodes, 192 tets, 96 boundary, digest 0x74bd447a963ed301 (pinned 0x74bd447a963ed301)
+fea kirsch h 7.86: 4122 nodes, 1959 tets, 1440 boundary, digest 0x77a4a38a39e32e52 (pinned 0x77a4a38a39e32e52)
+fea kirsch h 5.24: 9147 nodes, 4428 tets, 3144 boundary, digest 0xd0a49ce77d09ed95 (pinned 0xd0a49ce77d09ed95)
+fea kirsch h 3.93: 16389 nodes, 7992 tets, 5596 boundary, digest 0xa9366eb55de89632 (pinned 0xa9366eb55de89632)
+fea lame h 5: 490 nodes, 234 tets, 154 boundary, digest 0x1a67c0a9da6d3319 (pinned 0x1a67c0a9da6d3319)
+fea lame h 2.5: 3267 nodes, 1944 tets, 628 boundary, digest 0x25746fbeae3ccea2 (pinned 0x1bd3333760204496)
+
+thread 'the_uniform_meshes_are_the_measured_bits' (22690) panicked at unaos/libs/cad/volmesh_core/tests/uniform_identity.rs:154:9:
+assertion `left == right` failed: fea lame h 2.5: the uniform mesh moved
+  left: (3267, 1944, 628, 2698904941459459746)
+ right: (3267, 1944, 628, 2005002572038947990)
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<(usize, usize, usize, u64), (usize, usize, usize, u64)>
+   4: uniform_identity::the_uniform_meshes_are_the_measured_bits
+   5: uniform_identity::the_uniform_meshes_are_the_measured_bits::{closure#0}
+   6: <uniform_identity::the_uniform_meshes_are_the_measured_bits::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    the_uniform_meshes_are_the_measured_bits
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.06s
+
+error: test failed, to rerun pass `-p volmesh_core --test uniform_identity`
+
+rc=101
+sha256 after restore e2df4f725752d615c24355f8ed245b58a5f5ad798c477d91cd446dae330a806d
+restored byte-identical: True

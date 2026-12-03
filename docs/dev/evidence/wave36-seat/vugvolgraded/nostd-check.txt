@@ -1,0 +1,3 @@
+    Checking volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+    Finished `dev` profile [unoptimized] target(s) in 0.54s
+rc=0

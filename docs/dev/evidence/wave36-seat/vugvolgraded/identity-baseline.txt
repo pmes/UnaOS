@@ -1,0 +1,44 @@
+2d2d5901b cad: VUGFEASTATIC — add the linear static study to fea_core (supports, loads, rigid-mode and balance checks, both solve roads, the closed-form benchmarks)
+?? unaos/libs/cad/volmesh_core/tests/uniform_identity.rs
+   Compiling geom_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/geom_core)
+   Compiling mesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/mesh_core)
+   Compiling sketch_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/sketch_core)
+   Compiling brep_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/brep_core)
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 6.97s
+     Running tests/uniform_identity.rs (<scratch>)
+
+running 1 test
+PIN ("sr1329 bar h 5", 1681, 960, 352, 0x11f966aa11148911),
+PIN ("sr1329 bar h 2.5", 12393, 7920, 1732, 0x2f639ef02017a36f),
+PIN ("sr1329 bar h 1.25", 92897, 63840, 7572, 0x9aa017d05a2fe619),
+PIN ("sr1329 quarter plate h 7.86", 4122, 1959, 1440, 0x77a4a38a39e32e52),
+PIN ("sr1329 annulus h 7.86", 735, 366, 222, 0x409b818d1fee9cf4),
+PIN ("sr1329 wall revolved h 7.86", 1248, 672, 320, 0x9ecbf5d5bcc44c4e),
+PIN ("sr1329 shaft revolved h 7.86", 979, 528, 240, 0x0b582e5cb87cc736),
+PIN ("sr1329 hemisphere h 7.86", 133, 56, 48, 0x35e9e438df0d794b),
+PIN ("sr1329 quarter plate h 3.93", 16389, 7992, 5596, 0xa9366eb55de89632),
+PIN ("sr1329 annulus h 3.93", 3514, 2016, 772, 0xf5392c1d61cb8736),
+PIN ("sr1329 wall revolved h 3.93", 8192, 5088, 1344, 0xaa89d01df0305192),
+PIN ("sr1329 shaft revolved h 3.93", 6871, 4512, 800, 0xd2f02cc050846206),
+PIN ("sr1329 hemisphere h 3.93", 1707, 1024, 320, 0x343b04a5b4827514),
+PIN ("sr1329 quarter plate h 1.965", 108320, 64170, 22482, 0x66867d6b2c7700a0),
+PIN ("sr1329 annulus h 1.965", 26962, 17496, 3504, 0x87c86c8c3c20ad86),
+PIN ("sr1329 wall revolved h 1.965", 57216, 38784, 5376, 0xf29f55137e6b8854),
+PIN ("sr1329 shaft revolved h 1.965", 61007, 43136, 3328, 0x412a5d5b0e906837),
+PIN ("sr1329 hemisphere h 1.965", 11661, 7744, 1280, 0x704bcec8af334297),
+PIN ("fea bar x100 h 10.0000", 273, 120, 88, 0x1ccd811dbda24b69),
+PIN ("fea bar x100 h 5.0000", 1681, 960, 352, 0x11f966aa11148911),
+PIN ("fea bar x100 h 3.3333", 5856, 3330, 1334, 0x25557a2b32830fbc),
+PIN ("fea bar x20 h 5", 369, 192, 96, 0x74bd447a963ed301),
+PIN ("fea kirsch h 7.86", 4122, 1959, 1440, 0x77a4a38a39e32e52),
+PIN ("fea kirsch h 5.24", 9147, 4428, 3144, 0xd0a49ce77d09ed95),
+PIN ("fea kirsch h 3.93", 16389, 7992, 5596, 0xa9366eb55de89632),
+PIN ("fea lame h 5", 490, 234, 154, 0x1a67c0a9da6d3319),
+PIN ("fea lame h 2.5", 3267, 1944, 628, 0x1bd3333760204496),
+PIN ("fea rigid chamfer h 1", 25503, 12282, 8812, 0x4022b472b07ed728),
+test the_uniform_meshes_are_the_measured_bits ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.66s
+
+EXIT 0
