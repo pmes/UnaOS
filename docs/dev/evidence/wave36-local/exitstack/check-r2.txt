@@ -1,0 +1,21 @@
+EXITSTACK round 2 — the whole check on the committed clean tip e035bbcb0 (code 013b7dbc2)
+Command: cd unaos && UNAOS_MEDIA_VECTORS=<scratch>/exitstack/media-vectors CARGO_BUILD_JOBS=4 ./arroyo check   (vectors copied from other trees; nothing downloaded)
+git status before: clean; HEAD e035bbcb0
+rc=1
+
+-- kernel, userspace, host suites --
+✅ kernel cfg coverage OK (98 legs)
+✅ userspace x86_64 OK (15 crates)
+✅ userspace aarch64 OK (11 crates)
+  ✅ host suites, root workspace (20 crates)
+  ✅ host suites, kernel workspace (net, rast)
+cargo test results: 115 ok, 0 FAILED
+
+-- every red, with its line --
+GATE-FAMILY FAILED — a platform-split symbol family changed.
+GATE-ROOTS FAILED — binary target(s) that no leg of `./arroyo check` names: crates/user-linux-rust
+gate=status rc=1 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> FAIL
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing
+❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+
+All four reds are the same lines as round 1's whole check on bbeaeecab (check.txt) and as the base: status and deps red at the base (QUEUE section 6), GATE-FAMILY and GATE-ROOTS printed identically (diffed against round 1's log).

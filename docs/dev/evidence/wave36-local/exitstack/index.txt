@@ -73,3 +73,5 @@ measure.txt    round-2 takes (x1, x2) and every U2-0b line
 
 Artifact (kernel-t1.elf): 'U2-0b: a windowed ring-3 #DB kill' = 2, 'stack=ist (a teardown off the task slab' = 1,
 'ring3-kill vec=' = 1, 'site=exit (within a quarter' = 1, '[exstk2]' = 0.
+check-r2.txt   ./arroyo check, whole, on the committed round-2 tip e035bbcb0: rc=1; 98 of 98 kernel cfg legs, userspace
+               15 + 11 crates and host suites green; reds status, deps, GATE-FAMILY, GATE-ROOTS, as at the base
