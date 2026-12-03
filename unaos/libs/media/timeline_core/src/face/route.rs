@@ -81,13 +81,16 @@ pub enum Road {
     PreviewHistory,
     /// SURFACEID (SR332): another Surface's pointer goes no further: answered by the core ([`Surfaces::takes`]), never offered.
     Takes,
-    /// STRIAUNDOMORE (SR973): the noted history line picked: the core's [`super::history`] for a press / click-only click; the
-    /// note's clear on the face's other acting inputs (its word, keys, select-all) and the re-offer stay the host's
-    /// `Face::history_pick` (4c HELP-ENTRY-NOTES, the history note's state).
+    /// STRIAUNDOMORE (SR973): the noted history line: the core's [`super::history`] picks on a press / click-only click and,
+    /// since STRIAFACEHISTORY (SR1318), answers the clear on the face's word, a key and select-all (`Picked::Clear`); the face
+    /// performs it (its note cleared, the input re-offered from the top). The note's storage is the face's one note (4c-v).
     HistoryPick,
-    /// The face's note, watch, preview-resize, help, clipboard, help-typing and entry-line roads: the host's (4c HELP-ENTRY-NOTES
-    /// and the platform's: `laid_clear`, `clear_note`, `watch_sources`, `on_preview_resize`, `help_input`, `clipboard_key`,
-    /// `help_type_input`, `entry_input`).
+    /// The face's note, watch, preview-resize, help, clipboard and entry-line roads, in that order. The help is the core's
+    /// [`super::help_input`] (its pointer and its typing, one fn since STRIAFACEHELP SR1316: the host's `help_type_input`
+    /// folded in; `clipboard_key`, which sat between them, takes neither's inputs). Still the host's: the notes
+    /// (`laid_clear`, `clear_note`: 4c-v NOTES), the watch (`watch_sources`: the platform's file stamps), the preview resize
+    /// (`on_preview_resize`: the host canvas), the clipboard (`clipboard_key`: the platform's copy / paste messages). The entry
+    /// line is the core's [`super::entry_input`] (STRIAFACEENTRY SR1317), after the help: the help shown takes the typing first.
     Rest,
     /// The band: the click, the resize, the press, release, move, wheel, zoom, select-all and keys (the host's message match;
     /// its pointer arms are the core's [`super::click`], [`super::press`], [`super::release`], [`super::drag_move`],
@@ -559,7 +562,7 @@ mod faceroute_tests {
         unreachable!("the band answers")
     }
 
-    fn inputs(x: f64, y: f64) -> [Option<Input<'static>>; 12] {
+    fn inputs(x: f64, y: f64) -> [Option<Input<'static>>; 14] {
         [
             Some(Input::Press { x, y, mods: Mods::Known(0) }),
             Some(Input::Press { x, y, mods: Mods::Known(keys::ALT) }),
@@ -572,6 +575,8 @@ mod faceroute_tests {
             Some(Input::Resize { w: 320, h: 160 }),
             Some(Input::Key(KeyIn::Host { name: "Escape", text: false })), // STRIAFACEBINC (SR1311): the picture drags' Escape
             Some(Input::Key(KeyIn::Host { name: "j", text: true })),
+            Some(Input::Word("split")), // STRIAFACEHISTORY (SR1318): the word and select-all reach the order as inputs (no row but the history note's takes them)
+            Some(Input::SelectAll),
             None,
         ]
     }

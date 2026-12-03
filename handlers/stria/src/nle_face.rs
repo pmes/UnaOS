@@ -182,9 +182,9 @@ pub struct Face {
     play: PlayAudio,
     /// NLEFACEEXPORT (SR694): the running export ([`ExportJob`]), cleared when its result is reported.
     export: Option<ExportJob>,
-    /// NLE5DKEYSHELP (SR744): the keys help overlay is shown over the timeline band ([`Face::paint_help`]).
-    help: bool,
-    help_query: Option<String>, // STRIAHELPSEARCH (SR874): `help <word>`'s query, the rows the help shows are THE help_rows filtered by it (file tail)
+    /// NLE5DKEYSHELP (SR744): the keys help overlay is shown over the timeline band ([`Face::paint_help`]); STRIAHELPSEARCH
+    /// (SR874): its query. STRIAFACEHELP (LEDGER SR1316): timeline_core::face's `HelpState`, its roads the core's.
+    help: timeline_core::face::HelpState,
     proxy: Option<ProxyJob>, reel_paths: Vec<(String, std::path::PathBuf)>, proxy_queue: Vec<(timeline_core::SourceId, String)>, proxy_hold: Option<u64>, // STRIAPROXYOFF (SR915): the `proxy all` queue and the job's hold seam (file tail); STRIAPROXYMEDIA (SR882): the running proxy job and each reel's source file (file tail)
     bin_view: view::BinView, binsort_sink: Option<Box<dyn FnMut(&str) + Send>>, // STRIABINSORT (SR9214): the bin's sort and filter, not the document (file tail)
     loudness: Option<LoudnessJob>, seq_hole_cache: SeqHoleCache, seq_count_cache: SeqHoleCache, // STRIAUNDOMORE (SR973): the message row's note, read after last_error (file tail); STRIATITLESTYLEFACE (SR9077): the message row's note, cleared by the next input (file tail); STRIASEQSKIPFACE (SR9178): the strip's hole ticks as last computed (file tail); STRIASEQHOLESCOUNTALL (SR9842): the whole-range hole ticks the reel line counts (file tail)
@@ -208,8 +208,8 @@ pub struct Face {
     export_preset: Option<&'static crate::nle_export::ExportPreset>, preset_note: Option<String>, // STRIAEXPORTPRESETSMORE (SR948): the picked entry of THE preset table a bare `export` takes, and the `preset` word's success note (cleared by the next taken input) (file tail)
     slip_hold: Option<SlipHold>, // STRIASLIPVIEWMORE (SR946): a word slip / slide's pair held until the next action (file tail)
     watched: Vec<(String, String)>, // STRIAPROXYTHREE (SR9026): each reel's file stamp as last opened (file tail)
-    entry: Option<String>, // STRIAGOTOMORE (SR9097): the open entry line's text (`None`: closed, the default) (file tail)
-    entry_ed: EntryEd, // STRIAENTRYMORE (SR9118): the entry line's caret, fired-line history and Tab cycle (face-owned, never saved) (file tail)
+    entry: timeline_core::face::EntryState, // STRIAGOTOMORE (SR9097) / STRIAENTRYMORE (SR9118): the entry line (its text, caret, fired lines, Tab cycle); STRIAFACEENTRY (LEDGER SR1317): timeline_core::face's EntryState, its roads the core's
+    seq_offer: Option<(String, usize, usize, u64)>, // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the line the Seq File press opened, the offered run's index, the run count and its file count (was EntryEd's; the host's file scan) (file tail)
     /// STRIAKSTACKPAINT (SR9143): the paint's ONE one-tick video step, set and cleared on `paint_role`'s paint line ([`Face::stack_cache`]).
     stack_paint: Option<Result<Option<timeline_core::schedule::Step>, timeline_core::schedule::ScheduleError>>, // STRIASTACKINDEX (SR9173): a refusal the real index makes rides the cache (file tail)
     find_text: Option<String>, // STRIAFINDNEXT (SR9225): the last matched `find-clip` text, stepped by `find-next` / `find-prev`, cleared by Escape (file tail)
@@ -224,7 +224,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: None, entry_ed: EntryEd::default(), watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
+        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: timeline_core::face::HelpState::default(), frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: timeline_core::face::EntryState::default(), seq_offer: None, watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
             .through_marks_opened() // STRIACLIPTHROUGHMARKSAVE (SR9913): the document's saved through-marks flag (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
@@ -259,7 +259,7 @@ impl Face {
             Road::Takes => None, // answered by the core (`Surfaces::takes`), never offered
             Road::HistoryPick => self.history_pick(msg),
             Road::Rest => {
-                self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); if let Some(r) = self.on_preview_resize(msg) { return Some(r); } if let Some(r) = self.help_input(msg) { return Some(r); } if let Some(r) = self.clipboard_key(msg) { return Some(r); } if let Some(r) = self.help_type_input(msg) { return Some(r); } if let Some(r) = self.entry_input(msg) { return Some(r); } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail); SR9837 COMPOSED: SR973's history_pick runs before SR9026's clear_note and before SR9243's laid_clear, which since STRIANOTEONE clears the same `note` (it reads the note a press picks from, then clears it and re-dispatches); SR9837 COMPOSED: SR9114 / SR9080 / SR9081's source scrub, ruler and drag inputs ahead of SR9126's xform_split_pointer (its base, orig 0e032735f, had none of them; it takes every move on the split preview Surface)
+                self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); if let Some(r) = self.on_preview_resize(msg) { return Some(r); } if let Some(r) = self.help_input(msg) { return Some(r); } if let Some(r) = self.clipboard_key(msg) { return Some(r); } if let Some(r) = self.entry_input(msg) { return Some(r); } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail); SR9837 COMPOSED: SR973's history_pick runs before SR9026's clear_note and before SR9243's laid_clear, which since STRIANOTEONE clears the same `note` (it reads the note a press picks from, then clears it and re-dispatches); SR9837 COMPOSED: SR9114 / SR9080 / SR9081's source scrub, ruler and drag inputs ahead of SR9126's xform_split_pointer (its base, orig 0e032735f, had none of them; it takes every move on the split preview Surface)
                 None
             }
             Road::Band => {
@@ -302,7 +302,7 @@ impl Face {
                 self.rate = 1; self.around = None; self.sync_audio(); // NLEPLAYAUDIO (SR676): the device follows the transport
                 Ok(())
             }
-            "help" => { self.help = !self.help; self.help_query = None; Ok(()) } // NLE5DKEYSHELP (SR744): the keys help overlay on / off (file tail)
+            "help" => { self.help.toggle(); Ok(()) } // NLE5DKEYSHELP (SR744): the keys help overlay on / off (file tail); STRIAFACEHELP (SR1316): timeline_core::face's HelpState
             "rspeed" => rspeed_cycle(&mut self.state), v if speed_word(v).is_some() => speed_verb(&mut self.state, v), // STRIACLIPSPEEDTHREE (SR9031): bare `rspeed` cycles the same speeds with a ripple (file tail); STRIACLIPSPEED (SR829): `speed` cycles 1x / 2x / 4x, `speed <q>` sets it (file tail)
             v if title_text(v).is_some() => add_title(&mut self.state, &timeline_core::editor::title_lines(title_text(v).unwrap_or("Title"))), // STRIATITLECLIP (SR828): `title [<text...>]` lays a 5 s title card at the playhead (file tail); STRIAFREEZETHREE (SR9029): a typed `\n` is a line break
             v if slipslide_word(v).is_some() => self.slip_word(v), // STRIASLIPVIEWMORE (SR946): the same call, then a slip / slide holds its pair (file tail); NLE3ESLIPFACE (SR737): the one-frame words onto SR704's `slip <d>` / `slide <d>` (file tail); NLE3ESLIPSTEP (SR752): and the SLIP_STEP words `slip-10` ... (keys only)
@@ -550,16 +550,16 @@ impl Face {
     fn key(&mut self, k: &str, text: bool) -> bool {
         let Some(act) = timeline_core::face::word(&timeline_core::face::Input::Key(timeline_core::face::KeyIn::Host { name: k, text }), &self.keymap, self.keys()) else { return false }; // STRIAKEYBOARDMAP (SR886): the face's key overlay first, then KEYS (timeline_core::face::word)
         self.help_cancel_grab(act); // STRIATRACKORDERDRAGSTALE (SR10022): Escape dismissing the help drops a held header too (file tail)
-        let Some(route) = timeline_core::face::route(act, self.help) else { return false }; // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
+        let Some(route) = timeline_core::face::route(act, self.help.shown) else { return false }; // NLE5DKEYSHELP (SR744): a taken key while the help shows only dismisses it (not applied); `?` shows it through the one verb
         let effects = route.effects();
         let r = match route {
             timeline_core::face::Route::Dismiss => {
-                self.help = false;
+                self.help.hide(); // STRIAFACEHELP (SR1316): the core's HelpState
                 return true;
             }
             timeline_core::face::Route::Verb(w) => return self.verb(w), // STRIACROPMORE (SR960) .. STRIASWAPSYNCKEYS (SR9297): every key word of the face's one verb road (timeline_core::face::route)
             timeline_core::face::Route::Entry(t) => {
-                self.entry = Some(t);
+                self.entry.text = Some(t); // STRIAFACEENTRY (SR1317): timeline_core::face's EntryState
                 return true;
             }
             timeline_core::face::Route::Shuttle(w) => {
@@ -1490,6 +1490,8 @@ impl Face {
             SMessage::BrowserResize(w, h, _) => Some(Input::Resize { w, h }),
             SMessage::BrowserKey(ref k) => Some(Input::Key(timeline_core::face::KeyIn::Host { name: k, text: false })), // STRIAFACEBINC (LEDGER SR1311): the picture drags' Escape arms read it (a key carries no Surface: no other row takes it)
             SMessage::BrowserText(ref t) => Some(Input::Key(timeline_core::face::KeyIn::Host { name: t, text: true })),
+            SMessage::Input { ref target, ref text } if target == SURFACE => Some(Input::Word(text)), // STRIAFACEHISTORY (LEDGER SR1318): the face's word and select-all reach the core (the history note's clear reads them)
+            SMessage::BrowserSelectAll => Some(Input::SelectAll),
             _ => None,
         };
         let from = timeline_core::face::Surfaces { got: msg.surface(), face: self.surface, preview: self.split.map(|s| s.preview), tracks: self.split.map(|s| s.tracks), bin: self.split.and_then(|s| s.bin).map(|b| b.n) };
@@ -2631,35 +2633,27 @@ pub use timeline_core::face::{help_rows, help_rows_with}; // STRIAFACECORE (LEDG
 impl Face {
     /// The keys help is shown.
     pub fn help_shown(&self) -> bool {
-        self.help
+        self.help.shown
     }
-    /// While the help shows, the pointer's buttons: a press is taken and ignored (no drag begins), its release or click
-    /// dismisses the help and is not applied (`Some(repaint)`); `None` for every other message, or with the help hidden.
+    /// While the help shows: the pointer's buttons (a press taken and ignored, its release or click dismisses, not applied)
+    /// and the typing (a character narrows the query, BackSpace widens it, Enter or a chord dismisses); `None` for every other
+    /// message, or with the help hidden. STRIAFACEHELP (LEDGER SR1316): the road is timeline_core::face's `help_input` (the
+    /// host's `help_type_input` folded into it); a refused character's note goes on the message line.
     fn help_input(&mut self, msg: &SMessage) -> Option<bool> {
-        if !self.help {
-            return None;
-        }
-        match msg {
-            SMessage::BrowserButton { down: true, .. } => {
-                self.core.buttons = true;
-                Some(false)
+        let ev = self.event(msg);
+        Some(match timeline_core::face::help_input(&ev, &mut self.core, &mut self.help, &self.help_table)? {
+            timeline_core::face::HelpAct::Taken(r) => r,
+            timeline_core::face::HelpAct::Refused(note) => {
+                self.last_error = Some(note);
+                true
             }
-            SMessage::BrowserButton { down: false, .. } => {
-                self.help = false;
-                Some(true)
-            }
-            SMessage::BrowserClick(..) if !self.core.buttons => {
-                self.help = false;
-                Some(true)
-            }
-            _ => None,
-        }
+        })
     }
     /// The help over a painted canvas: the timeline band (`ruler_y..h`) filled BG, then [`help_rows`] in columns through
     /// [`Labels`]; unchanged with labels off, with the help hidden, or a band under one line.
     fn paint_help(&self, px: Vec<u8>, l: Layout) -> Vec<u8> {
         let Some(style) = self.labels.as_ref() else { return px };
-        if !self.help || l.ruler_y >= l.h {
+        if !self.help.shown || l.ruler_y >= l.h {
             return px;
         }
         let (ascent, descent, gap) = self.lcache.metrics(style); // STRIAPERFLABELSHAPE (SR935): metrics once per style (file tail)
@@ -2669,14 +2663,8 @@ impl Face {
         if per == 0 {
             return px;
         }
-        let shown; // STRIAKEYSDEFAULT (SR1312): the face's HelpTable read per paint (it rebuilt the rows on every paint before)
-        let rows: &[(String, &'static str)] = match &self.help_query {
-            None => self.help_table.rows(),
-            Some(q) => {
-                shown = help_filter(self.help_table.rows(), q);
-                &shown
-            }
-        };
+        let shown = self.help.rows(&self.help_table); // STRIAKEYSDEFAULT (SR1312): the face's HelpTable read per paint; STRIAFACEHELP (SR1316): the rows timeline_core::face's HelpState shows
+        let rows: &[(String, &'static str)] = &shown;
         // The columns: (first row, keys width, phrase width), as many as the width holds, at least one.
         let mut cols: Vec<(usize, f32, f32)> = Vec::new();
         let (mut x, mut start) = (HELP_PAD, 0usize);
@@ -4389,41 +4377,29 @@ mod striajkltransport_tests {
 // NLE5D-KEYS-HELP-SEARCH-LIVE (type to filter while shown), NLE5D-KEYS-HELP-SEARCH-BUTTON (a query field on the bar).
 
 /// STRIAHELPSEARCH (SR874): [`help_rows`] whose keys or phrase contain `q` (ASCII case-insensitive).
-pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { help_filter(&help_rows_in(KEYS), q) } fn help_filter(rows: &[(String, &'static str)], q: &str) -> Vec<(String, &'static str)> { // STRIAKEYSCONFIG (SR9161): a key table's matching rows; STRIAKEYSDEFAULT (SR1312): over rows already built (the face's HelpTable)
-    let q = q.to_ascii_lowercase();
-    rows.iter().cloned().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q) || help_action(p).to_ascii_lowercase().contains(&q)).collect()
-}
+pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { timeline_core::face::help_filter(&help_rows_in(KEYS), q) } // STRIAFACEHELP (SR1316): the filter is timeline_core::face's
+ // STRIAKEYSCONFIG (SR9161): a key table's matching rows; STRIAKEYSDEFAULT (SR1312): over rows already built (the face's HelpTable)
 
 impl Face {
     /// The `help <word>` form: show the help filtered by the query; a query no row matches is refused by name and the help
     /// left as it was; a blank query is the bare `help`. `None` for any other word (bare `help` included).
     fn help_search_verb(&mut self, v: &str) -> Option<bool> {
-        let mut words = v.split_whitespace();
-        if words.next() != Some("help") || v == "help" {
-            return None;
-        }
-        let q = words.collect::<Vec<_>>().join(" ");
-        if q.is_empty() {
-            return Some(self.verb("help"));
-        }
-        if help_filter(self.help_table.rows(), &q).is_empty() {
-            self.last_error = Some(format!("help: no key matches \"{q}\""));
-            return Some(true);
-        }
-        self.help = true;
-        self.help_query = Some(q);
-        Some(true)
+        Some(match timeline_core::face::help_search(&mut self.help, &self.help_table, v)? { // STRIAFACEHELP (SR1316): the search and its no-match rule are timeline_core::face's
+            timeline_core::face::Searched::Toggle => self.verb("help"),
+            timeline_core::face::Searched::Refused(note) => {
+                self.last_error = Some(note);
+                true
+            }
+            timeline_core::face::Searched::Shown => true,
+        })
     }
     /// The query the help is filtered by (`help <word>`); `None` for the whole table.
     pub fn help_query(&self) -> Option<&str> {
-        self.help_query.as_deref()
+        self.help.query.as_deref()
     }
     /// The rows the help shows: [`help_matching`] the query, or [`help_rows`] verbatim without one.
     pub fn help_rows_shown(&self) -> Vec<(String, &'static str)> {
-        match &self.help_query {
-            Some(q) => help_filter(self.help_table.rows(), q), // STRIAKEYSDEFAULT (SR1312): the cached table, never rebuilt per read
-            None => self.help_table.rows().to_vec(),
-        }
+        self.help.rows(&self.help_table) // STRIAKEYSDEFAULT (SR1312): the cached table, never rebuilt per read; STRIAFACEHELP (SR1316): timeline_core::face's HelpState
     }
 }
 
@@ -5143,10 +5119,7 @@ impl Face {
     pub fn verb(&mut self, v: &str) -> bool {
         if let Some(r) = self.grade_slider_verb(v) { return r; } // STRIAGRADESLIDER (SR9986): `grade-slider [bright|contrast|sat|off]` arms the grade slider (file tail)
         let v = swap_sync_button_alias(v); // STRIACLIPSWAPSYNCBUTTON (SR9968): the button words read as `swap-prev sync` / `swap-next sync`, before the undo entry is named (file tail)
-        if let Some(r) = self.undo_jump_verb(v) { return r; } if let Some(r) = self.history_rows_verb(v) { return r; } if v == "history" {
-            self.history_note(timeline_core::editor::HISTORY_N); // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone (file tail)
-            return true;
-        }
+        if let Some(r) = self.undo_jump_verb(v) { return r; } if let Some(r) = self.history_rows_verb(v) { return r; } // STRIAFACEHISTORY (SR1318): bare `history` (HISTORY_N) through the same word road (timeline_core::face::history_word)
         let mark = (self.state.commits(), self.state.undo_depth()); // STRIATRACKDUPMETERS (SR10121): the step count and undo depth before the word (file tail)
         let armed = self.state.arm_word(v);
         let before = self.duration_before(); // STRIACLIPDURNOTEALL (SR9818): the set, its lengths and the note before the word (file tail)
@@ -5980,13 +5953,13 @@ impl Face {
 impl Face {
     /// `history <n>`: the line, or the refusal; `None` for any other word.
     fn history_rows_verb(&mut self, v: &str) -> Option<bool> {
-        let arg = v.strip_prefix("history ")?.trim();
-        let max = timeline_core::editor::UNDO_MAX;
-        self.last_error = Some(match arg.parse::<usize>() {
-            Ok(n) if (1..=max).contains(&n) => return self.history_note(n), // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone, last_error untouched by success (file tail)
-            _ => format!("history: {arg:?} is not a count 1..={max}"),
-        });
-        Some(true)
+        match timeline_core::face::history_word(v)? { // STRIAFACEHISTORY (LEDGER SR1318): `history` and `history <n>` read by timeline_core::face (bare `history` too, the verb's old arm)
+            Ok(n) => self.history_note(n), // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone, last_error untouched by success (file tail)
+            Err(refusal) => {
+                self.last_error = Some(refusal);
+                Some(true)
+            }
+        }
     }
 }
 
@@ -6775,45 +6748,8 @@ mod striabinscroll_tests {
 // `help_matching` also matches the row's action word, recovered from its phrase through THE `HELP` table. View-only.
 // Owed: NLE5D-KEYS-HELP-SEARCH-BUTTON (a query field on the bar), NLE5D-KEYS-HELP-SEARCH-CURSOR (the query drawn on the band).
 
-/// STRIAHELPSEARCHLIVE (SR941): the KEYS action a help row's phrase names: the [`HELP`] entry with that phrase (the inverse
-/// of [`help_phrase`], HELP's phrases are distinct), else the phrase itself (an action with no HELP phrase shows its word).
-fn help_action(p: &str) -> &str {
-    HELP.iter().find(|(_, ph)| *ph == p).map_or(p, |&(a, _)| a)
-}
-
-impl Face {
-    /// While the help shows: a typed character narrows the query, Backspace widens it (`Some(repaint)`); `None` for every
-    /// other message (Escape and `?` reach [`Face::key`]'s dismiss), or with the help hidden.
-    fn help_type_input(&mut self, msg: &SMessage) -> Option<bool> {
-        if !self.help {
-            return None;
-        }
-        match msg {
-            SMessage::BrowserKey(k) if k.as_str() == "BackSpace" => {
-                let Some(q) = self.help_query.as_mut() else { return Some(false) };
-                q.pop();
-                if q.is_empty() {
-                    self.help_query = None;
-                }
-                Some(true)
-            }
-            SMessage::BrowserKey(k) if matches!(k.as_str(), "Return" | "KP_Enter") || (k.split('+').any(|m| matches!(m, "Ctrl" | "Alt" | "Meta" | "Super")) && !k.rsplit('+').next().is_some_and(|last| ["Shift_", "Control_", "Alt_", "Meta_", "Super_"].iter().any(|p| last.starts_with(p)))) => { // STRIAREPAIRFACE ruling 3 (SR10219, port of fce2cb34e + a8656453a): Enter and a chord (Ctrl / Alt / Meta / Super with a non-modifier key; Shift alone types a printable, a bare modifier is no key: SR744's pins) dismiss the help, unapplied (Escape and `?` through Face::key, as before); SR941 owns the keys while the help shows
-                self.help = false;
-                Some(true)
-            }
-            SMessage::BrowserText(t) if t.as_str() != "?" && t.chars().count() == 1 && t.chars().all(|c| !c.is_control() && !appkit_private(c)) => {
-                let q = format!("{}{}", self.help_query.as_deref().unwrap_or(""), t);
-                if help_filter(self.help_table.rows(), &q).is_empty() {
-                    self.last_error = Some(format!("help: no key matches \"{q}\""));
-                    return Some(true);
-                }
-                self.help_query = Some(q);
-                Some(true)
-            }
-            _ => None,
-        }
-    }
-}
+// STRIAFACEHELP (LEDGER SR1316): `help_action` and `help_type_input` moved to timeline_core::face::help (`help_filter`'s
+// action match; the typing arms of `help_input`, the one road the Rest row calls).
 
 // ---- STRIAJKLMORE (LEDGER SR945): the 8x and reverse shuttle heard, the rate on the message line (named tail block) ----
 // SR873's ONE shuttle stretch becomes two audio_core `Wsola` stages: stage a at |rate| up to `MAX_RATE` (4), stage b at 4
@@ -7714,18 +7650,9 @@ impl Face {
     /// message that keeps it. STRIAFACEBINC (LEDGER SR1311): the pointer pick is timeline_core::face's `history`; the clear on
     /// the face's word, a key and select-all, and the re-offer, stay here (4c: the history note's state).
     fn history_pick(&mut self, msg: &SMessage) -> Option<bool> {
-        self.note.as_ref().filter(|n| n.starts_with("history: "))?; // SR9837 COMPOSED: SR973's pick acts on its own history note; SR9079's watch note (set after SR9026's clear_note) is not cleared and re-dispatched forever
-        if let Some(p) = self.history_road(msg, false) {
-            return self.history_picked(msg, p);
-        }
-        match msg {
-            SMessage::Input { target, .. } if target == SURFACE => {}
-            SMessage::BrowserKey(_) | SMessage::BrowserText(_) | SMessage::BrowserSelectAll => {}
-            _ => return None,
-        }
-        self.note = None;
-        self.on(msg);
-        Some(true)
+        self.note.as_deref().filter(|n| timeline_core::face::is_history_note(n))?; // SR9837 COMPOSED: only the history note (never SR9079's watch note); the core's one rule, asked first so no other message builds the pick's facts
+        let p = self.history_road(msg, false)?; // STRIAFACEHISTORY (LEDGER SR1318): the note guard (SR9837 COMPOSED: only the history note, never SR9079's watch note), the pick and the clear on the word / a key / select-all are timeline_core::face's `history`
+        self.history_picked(msg, p)
     }
     /// STRIAFACEBINC (LEDGER SR1311): one history pick road with the face's facts: the note, whether the message row shows it,
     /// the history line's redo separator and the face's font hit (`preview`: the split preview's `face::preview_history`, else
@@ -7960,19 +7887,15 @@ pub const HELP_FIELD: &str = "help_query";
 impl Face {
     /// The bar's query field's Enter: `help <q>` through [`Face::help_search_verb`] (a blank text is the bare `help`).
     fn help_field(&mut self, q: &str) -> bool {
-        let q = q.trim();
-        if q.is_empty() {
-            return self.verb("help");
-        }
-        self.verb(&format!("help {q}"))
+        self.verb(&timeline_core::face::help_field_word(q)) // STRIAFACEHELP (SR1316): the field's word is timeline_core::face's
     }
     /// The query line the help draws on the band while a query is set (`find: <q>_`); `None` without one.
     pub fn help_query_text(&self) -> Option<String> {
-        self.help_query.as_deref().map(|q| format!("find: {q}_"))
+        self.help.query_line() // STRIAFACEHELP (SR1316): timeline_core::face's HelpState
     }
     /// The height the query line takes from the band's top: one `pitch` while a query is set, else nothing.
     fn help_query_line(&self, pitch: f32) -> f32 {
-        if self.help_query.is_some() { pitch } else { 0.0 }
+        if self.help.query.is_some() { pitch } else { 0.0 }
     }
     /// Draw [`Face::help_query_text`] on the band's first line; nothing without a query.
     fn paint_help_query(&self, lab: &mut Labels<'_>, c: &mut Canvas, l: Layout, ascent: f32) {
@@ -8744,19 +8667,13 @@ impl Face {
 // cleared, so serve does not warn and stria-view lists it under note). A press on an entry `r<q> <word>` runs SR934's one jump road, `redo <q>`: forward to after that entry,
 // named on the message line; a press elsewhere in the redo part is taken and moves nothing. Owed: NLE-UNDO-PICK-SPLIT.
 
-/// STRIAUNDOTHREE (SR9027): the separator between the undo line and the redo entries on the note.
-const REDO_SEP: &str = " || redo: ";
+// STRIAUNDOTHREE (SR9027): the separator between the undo line and the redo entries on the note.
+use timeline_core::face::REDO_SEP; // STRIAUNDOTHREE (SR9027); STRIAFACEHISTORY (SR1318): timeline_core::face's
 
 impl Face {
-    /// STRIAUNDOTHREE (SR9027): `line` (a history line) with the top `n` redo entries after [`REDO_SEP`]; `line` unchanged
-    /// when there is nothing to redo.
-    fn with_redo(&self, line: String, n: usize) -> String {
-        let r = self.state.redo_history(n);
-        if r.is_empty() {
-            return line;
-        }
-        let items: Vec<String> = r.iter().map(|&(q, w)| format!("r{q} {}", w.unwrap_or("(unnamed)"))).collect();
-        format!("{line}{REDO_SEP}{}", items.join(" | "))
+    /// STRIAUNDOTHREE (SR9027): the history note; STRIAFACEHISTORY (LEDGER SR1318): timeline_core::face's `history_note`.
+    fn with_redo(&self, n: usize) -> String {
+        timeline_core::face::history_note(&self.state, n)
     }
 }
 
@@ -9672,7 +9589,7 @@ impl Face {
     }
     /// STRIAFACEBINC (LEDGER SR1311): the face's facts for the preview roads (`face::PreviewAt`), `picture` the still's ask.
     fn preview_at<'p>(&self, picture: &'p mut dyn FnMut(&EditorState) -> Option<(u32, u32)>) -> timeline_core::face::PreviewAt<'p> {
-        timeline_core::face::PreviewAt { help: self.help, labels: self.labels.is_some(), split: self.split.is_some(), face: self.layout(), preview: self.layout_for(Role::Preview), role: self.pointer_role(), master: self.meter_hold.clipped().contains(&None), still: self.still_size(), picture }
+        timeline_core::face::PreviewAt { help: self.help.shown, labels: self.labels.is_some(), split: self.split.is_some(), face: self.layout(), preview: self.layout_for(Role::Preview), role: self.pointer_role(), master: self.meter_hold.clipped().contains(&None), still: self.still_size(), picture }
     }
     /// The rendered still's size, when there is one.
     fn still_size(&self) -> Option<(u32, u32)> {
@@ -10229,7 +10146,7 @@ impl Face {
 impl Face {
     /// STRIAXFORMHANDLES (SR9068): the rect whose corners carry handles on `role`'s paint of `st` over layout `l`.
     fn xform_handles(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::XformDrag> {
-        if role == Role::Tracks || self.help {
+        if role == Role::Tracks || self.help.shown {
             return None;
         }
         if let Some(d) = self.core.xform_drag {
@@ -10839,12 +10756,7 @@ impl Face {
     /// STRIASTACKTOOL: `stack: <n> layers` when the step at the playhead shows more than two video layers, else `None`.
     pub fn stack_note(&self) -> Option<String> {
         let ph = self.state.playhead;
-        if ph < 0 {
-            return None;
-        }
-        let step = match self.stack_paint.unwrap_or_else(|| timeline_core::schedule::stack_step(&self.state.timeline, ph, &*self.sources)) { Ok(s) => s?, Err(e) => return Some(format!("stack: refused ({e})")) }; // STRIASTACKINDEX (SR9173): a stack the real index refuses is named (file tail). STRIAKSTACKPAINT (SR9143): the paint's one step (file tail)
-        let n = step.layers();
-        (n > 2).then(|| format!("stack: {n} layers"))
+        timeline_core::face::stack_note(ph, || self.stack_paint.unwrap_or_else(|| timeline_core::schedule::stack_step(&self.state.timeline, ph, &*self.sources))) // STRIAFACEHISTORY (LEDGER SR1318): the rule is timeline_core::face's stack_note; STRIASTACKINDEX (SR9173): a stack the real index refuses is named; STRIAKSTACKPAINT (SR9143): the paint's one step (file tail)
     }
 }
 
@@ -11333,43 +11245,58 @@ impl Face {
     }
     /// A KEYS action `enter <text>` opens the entry line holding `<text> `; `enter` opens it empty. `None` for any other action.
     fn entry_open(&mut self, act: &str) -> Option<bool> {
-        let text = timeline_core::face::entry_text(act)?; // STRIAFACECORE (LEDGER SR1304): the ONE `enter` rule, `face::route`'s too
-        self.entry = Some(text);
-        Some(true)
+        self.entry.open(act) // STRIAFACECORE (LEDGER SR1304): the ONE `enter` rule, `face::route`'s too; STRIAFACEENTRY (SR1317): timeline_core::face's EntryState
     }
-    /// While the entry line is open: the typed text, BackSpace, Return (fire), Escape (close); any other key is taken and
-    /// ignored (`Some(false)`). `None` with the line closed, and for every message that is not a key.
+    /// While the entry line is open: the typed text, the caret / edit / recall / Tab keys, Return (fire), Escape (close); any
+    /// other key is taken and ignored (`Some(false)`). `None` with the line closed, and for every message that is not a key.
+    /// STRIAFACEENTRY (LEDGER SR1317): the road is timeline_core::face's `entry_input`; the face performs an accepted line
+    /// through its word road (`<line>: not a face word` when it refuses) and an Escape's header drop (SR10040).
     fn entry_input(&mut self, msg: &SMessage) -> Option<bool> {
-        self.entry.as_ref()?; if let Some(r) = self.entry_edit(msg) { return Some(r); } // STRIAENTRYMORE (SR9118): caret, history and Tab completion (file tail)
-        match msg {
-            SMessage::BrowserText(t) => Some(self.entry_insert(t)), // STRIAENTRYMORE (SR9118): inserted at the caret (file tail)
-            SMessage::BrowserKey(k) => match k.as_str() {
-                "Return" | "KP_Enter" => {
-                    let owned = self.entry.take().unwrap_or_default();
-                    let line = owned.trim();
-                    if !line.is_empty() && !self.verb(line) {
-                        self.last_error = Some(format!("{line}: not a face word"));
-                    }
-                    Some(true)
+        let ev = self.event(msg);
+        let vocab = EntryVocab { offer: &self.seq_offer };
+        Some(match timeline_core::face::entry_input(&ev, &mut self.entry, &vocab, &self.state.timeline)? {
+            timeline_core::face::Entered::Taken(r) => r,
+            timeline_core::face::Entered::Accept(line) => {
+                if !self.verb(&line) {
+                    self.last_error = Some(timeline_core::face::not_a_word_note(&line));
                 }
-                "BackSpace" => Some(self.entry_delete(true)), // STRIAENTRYMORE (SR9118): the char before the caret (file tail)
-                "Escape" => {
-                    self.entry = None;
-                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
-                    Some(true)
-                }
-                _ => Some(false),
-            },
-            _ => None,
-        }
+                true
+            }
+            timeline_core::face::Entered::Cancelled => {
+                self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
+                true
+            }
+        })
     }
     /// The open entry line as the message row shows it (`<text>_`); `None` while closed.
     fn entry_line(&self) -> Option<String> {
-        self.entry.as_ref().map(|e| caret_line(e, self.entry_ed.caret)) // STRIAENTRYMORE (SR9118): `<text>_` at the end, `<before>|<after>` inside (file tail)
+        self.entry.line() // STRIAENTRYMORE (SR9118): `<text>_` at the end, `<before>|<after>` inside; STRIAFACEENTRY (SR1317): timeline_core::face's
     }
     /// The open entry line's text; `None` while closed.
     pub fn entry(&self) -> Option<&str> {
-        self.entry.as_deref()
+        self.entry.text.as_deref()
+    }
+}
+
+/// STRIAFACEENTRY (LEDGER SR1317): the host face's entry vocabulary (timeline_core::face's `EntryFacts`): its ONE argument
+/// table (`arg_matches` over `ENTRY_ARGS`), its usage table (`entry_usage`), the AAC rate hint and the Seq File offer's note.
+struct EntryVocab<'a> {
+    offer: &'a Option<(String, usize, usize, u64)>,
+}
+
+impl timeline_core::face::EntryFacts for EntryVocab<'_> {
+    fn args(&self, tl: &Timeline, verb: &str, k: usize, prefix: &str) -> Vec<String> {
+        arg_matches(tl, verb, k, prefix)
+    }
+    fn usage(&self, verb: &str) -> Option<String> {
+        entry_usage(verb)
+    }
+    fn arg_hint(&self, verb: &str, k: usize, prefix: &str) -> Option<String> {
+        aac_rate_hint(verb, k, prefix)
+    }
+    fn offer(&self, line: &str) -> Option<String> {
+        let (l, i, n, f) = self.offer.as_ref()?;
+        (l == line).then(|| seq_offer_text(*i, *n, *f))
     }
 }
 
@@ -11511,7 +11438,7 @@ impl Face {
     /// STRIAXFORMHOVER (SR9107): the drag whose `corner` is highlighted on `role`'s paint of `st` over layout `l`
     /// (STRIAFACEBINC, LEDGER SR1311: timeline_core::face's `xform_hover`).
     fn xform_hover(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::XformDrag> {
-        timeline_core::face::xform_hover(&self.core, st, l, role, self.help, self.still_size())
+        timeline_core::face::xform_hover(&self.core, st, l, role, self.help.shown, self.still_size())
     }
 }
 
@@ -11764,7 +11691,7 @@ impl Face {
     /// Surface's, each with the message row as the labels have it.
     fn source_at(&self) -> timeline_core::face::SourceAt {
         let m = self.labels.is_some();
-        timeline_core::face::SourceAt { help: self.help, face: self.layout_for(Role::Whole).with_message(m), preview: self.layout_for(Role::Preview).with_message(m) }
+        timeline_core::face::SourceAt { help: self.help.shown, face: self.layout_for(Role::Whole).with_message(m), preview: self.layout_for(Role::Preview).with_message(m) }
     }
 }
 
@@ -11946,189 +11873,16 @@ pub fn normalize_lufs_read(tl: &Timeline, track: usize, idx: usize, sources: &So
 // line, byte-for-byte) and `<before>|<after>` inside. Nothing here runs while the entry is closed.
 // Owed: NLE-ENTRY-APPKIT-KEYS, NLE-ENTRY-ARG-COMPLETE, NLE-ENTRY-HIST-SAVE.
 
-/// STRIAENTRYMORE (SR9118): the fired entry lines a face keeps (the oldest dropped; never saved).
-pub const ENTRY_HIST: usize = 16;
-
-/// STRIAENTRYMORE (SR9118): the entry line's editing state, face-owned.
-#[derive(Default)]
-struct EntryEd {
-    /// The caret as a char index into the line; `None` at the end.
-    caret: Option<usize>,
-    /// The fired lines, oldest first.
-    hist: Vec<String>,
-    /// While recalling: the recalled index and the draft the first Up kept.
-    back: Option<(usize, String)>,
-    /// While Tab cycles: the typed prefix and the match index shown.
-    tab: Option<(String, usize)>,
-    /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the line the Seq File press opened, the offered run's index, the run count and its file count.
-    seq_offer: Option<(String, usize, usize, u64)>,
-}
-
-use timeline_core::keys::{appkit_name as appkit_key, appkit_private}; // ONEKEYS (LEDGER SR1301): AppKit's private-use key characters as the GTK names the entry reads, the core map's alias column (keys.rs NAMED)
-
-/// The byte offset of char index `ci` in `s` (`s.len()` past the end).
-fn byte_at(s: &str, ci: usize) -> usize {
-    s.char_indices().nth(ci).map_or(s.len(), |(b, _)| b)
-}
-
-/// The entry line as the message row shows it: `<text>_` with the caret at the end, `<before>|<after>` inside.
-fn caret_line(e: &str, caret: Option<usize>) -> String {
-    match caret {
-        Some(c) if c < e.chars().count() => {
-            let b = byte_at(e, c);
-            format!("{}|{}", &e[..b], &e[b..])
-        }
-        _ => format!("{e}_"),
-    }
-}
-
-/// The VERBS words starting with `prefix`, in VERBS order (an empty prefix: all of them).
-fn verb_matches(prefix: &str) -> Vec<&'static str> {
-    VERBS.iter().copied().filter(|v| v.starts_with(prefix)).collect()
-}
+pub use timeline_core::face::ENTRY_HIST; // STRIAENTRYMORE (SR9118): the fired entry lines a face keeps; STRIAFACEENTRY (SR1317): timeline_core::face's
+#[cfg(test)]
+use timeline_core::face::entry::{byte_at, caret_line, verb_matches}; // the entry tests read them; STRIAFACEENTRY (LEDGER SR1317): the entry line's editing (EntryEd, entry_edit, the caret / insert / delete / recall / complete keys) moved to timeline_core::face::entry
+#[cfg(test)]
+use timeline_core::keys::appkit_name as appkit_key; // ONEKEYS (LEDGER SR1301): AppKit's private-use key characters as the GTK names (the entry tests read the core map's alias column)
 
 impl Face {
-    /// The entry's caret, history and completion keys (the line is open). `None` hands the message to the parent's arms:
-    /// a plain `BrowserText`, BackSpace, Return / KP_Enter (history pushed first), Escape (state reset first), every other key.
-    fn entry_edit(&mut self, msg: &SMessage) -> Option<bool> {
-        let k: &str = match msg {
-            SMessage::BrowserKey(k) => k.as_str(),
-            SMessage::BrowserText(t) => {
-                self.entry_ed.tab = None;
-                let mut cs = t.chars();
-                return match (cs.next(), cs.next()) {
-                    (Some(c), None) if appkit_private(c) => Some(appkit_key(c).and_then(|k| self.entry_caret_key(k)).unwrap_or(false)),
-                    _ => None,
-                };
-            }
-            _ => return None,
-        };
-        if k != "Tab" {
-            self.entry_ed.tab = None;
-        }
-        match k {
-            "Return" | "KP_Enter" => {
-                let line = self.entry.as_deref().unwrap_or("").trim().to_string();
-                let ed = &mut self.entry_ed;
-                if !line.is_empty() && ed.hist.last() != Some(&line) {
-                    ed.hist.push(line);
-                    if ed.hist.len() > ENTRY_HIST {
-                        ed.hist.remove(0);
-                    }
-                }
-                ed.caret = None;
-                ed.back = None;
-                None
-            }
-            "Escape" => {
-                self.entry_ed.caret = None;
-                self.entry_ed.back = None;
-                None
-            }
-            "Tab" => Some(self.entry_complete()),
-            _ => self.entry_caret_key(k),
-        }
-    }
-    /// Left / Right / Home / End move the caret, Delete removes the char at it, Up / Down recall; true when the line or
-    /// the caret changed. `None` for any other key.
-    fn entry_caret_key(&mut self, k: &str) -> Option<bool> {
-        let n = self.entry.as_deref()?.chars().count();
-        let at = self.entry_ed.caret.unwrap_or(n).min(n);
-        let to = match k {
-            "Left" | "KP_Left" => at.saturating_sub(1),
-            "Right" | "KP_Right" => (at + 1).min(n),
-            "Home" | "KP_Home" => 0,
-            "End" | "KP_End" => n,
-            "Delete" | "KP_Delete" => return Some(self.entry_delete(false)),
-            "Up" | "KP_Up" => return Some(self.entry_recall(true)),
-            "Down" | "KP_Down" => return Some(self.entry_recall(false)),
-            _ => return None,
-        };
-        self.entry_ed.caret = (to < n).then_some(to);
-        Some(to != at)
-    }
-    /// The typed text inserted at the caret (control and AppKit private-use chars dropped); true when the line changed.
-    fn entry_insert(&mut self, t: &str) -> bool {
-        let add: String = t.chars().filter(|&c| !c.is_control() && !appkit_private(c)).collect();
-        let Some(e) = self.entry.as_mut() else { return false };
-        if add.is_empty() {
-            return false;
-        }
-        let n = e.chars().count();
-        match self.entry_ed.caret {
-            Some(c) if c < n => {
-                let b = byte_at(e, c);
-                e.insert_str(b, &add);
-                self.entry_ed.caret = Some(c + add.chars().count());
-            }
-            _ => e.push_str(&add),
-        }
-        self.entry_ed.back = None;
-        true
-    }
-    /// BackSpace (`before`) removes the char before the caret, Delete the char at it; true when one was removed.
-    fn entry_delete(&mut self, before: bool) -> bool {
-        let Some(e) = self.entry.as_mut() else { return false };
-        let n = e.chars().count();
-        let at = self.entry_ed.caret.unwrap_or(n).min(n);
-        let gone = if before { at.checked_sub(1) } else { (at < n).then_some(at) };
-        let Some(g) = gone else { return false };
-        let b = byte_at(e, g);
-        e.remove(b);
-        self.entry_ed.caret = (g + 1 < n).then_some(g);
-        self.entry_ed.back = None;
-        true
-    }
-    /// Up (`older`) / Down through the fired lines; Down past the newest restores the draft. True when the line changed.
-    fn entry_recall(&mut self, older: bool) -> bool {
-        let Some(cur) = self.entry.as_mut() else { return false };
-        let ed = &mut self.entry_ed;
-        let next = match (ed.back.as_ref().map(|b| b.0), older) {
-            (None, true) => ed.hist.len().checked_sub(1),
-            (None, false) => return false,
-            (Some(0), true) => return false,
-            (Some(i), true) => Some(i - 1),
-            (Some(i), false) => (i + 1 < ed.hist.len()).then_some(i + 1),
-        };
-        match next {
-            Some(i) => {
-                let draft = ed.back.take().map_or_else(|| cur.clone(), |b| b.1);
-                *cur = ed.hist[i].clone();
-                ed.back = Some((i, draft));
-            }
-            None => {
-                let Some((_, draft)) = ed.back.take() else { return false };
-                *cur = draft;
-            }
-        }
-        ed.caret = None;
-        true
-    }
-    /// Tab: the line (no whitespace in it) completes to the first VERBS word it starts; a repeated Tab cycles the matches.
-    /// False with a space in the line or no match.
-    fn entry_complete(&mut self) -> bool {
-        if let Some(r) = self.entry_arg_complete() { return r; } let Some(cur) = self.entry.as_mut() else { return false }; // STRIAENTRYARGS (SR9141): a Tab past the first word completes an argument (file tail)
-        let ed = &mut self.entry_ed;
-        let (prefix, i) = match ed.tab.take() {
-            Some((p, i)) => (p, i + 1),
-            None if cur.contains(char::is_whitespace) => return false,
-            None => (cur.clone(), 0),
-        };
-        let m = verb_matches(&prefix);
-        if m.is_empty() {
-            return false;
-        }
-        let i = i % m.len();
-        *cur = m[i].to_string();
-        ed.tab = Some((prefix, i));
-        ed.caret = None;
-        ed.back = None;
-        true
-    }
     /// The entry's caret as a char index (the line's length at the end); 0 while closed.
     pub fn entry_caret(&self) -> usize {
-        let n = self.entry.as_deref().map_or(0, |e| e.chars().count());
-        self.entry_ed.caret.unwrap_or(n).min(n)
+        self.entry.caret() // STRIAFACEENTRY (SR1317): timeline_core::face's EntryState
     }
 }
 
@@ -12928,49 +12682,8 @@ fn arg_values(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
     }
 }
 
-/// The word under char index `caret` of `e`: its start and end char indices (from after the last whitespace before the
-/// caret to the next whitespace or the end) and the words before it.
-fn word_at(e: &str, caret: usize) -> (usize, usize, Vec<&str>) {
-    let cs: Vec<char> = e.chars().collect();
-    let at = caret.min(cs.len());
-    let s = cs[..at].iter().rposition(|c| c.is_whitespace()).map_or(0, |i| i + 1);
-    let end = cs[at..].iter().position(|c| c.is_whitespace()).map_or(cs.len(), |i| at + i);
-    (s, end, e[..byte_at(e, s)].split_whitespace().collect())
-}
-
-impl Face {
-    /// A Tab with the caret past the first word: the word under it completes through `ENTRY_ARGS` (the prefix is the word up
-    /// to the caret, the whole word is replaced; a repeated Tab cycles the matches and wraps). `None` while the text before
-    /// the caret has no whitespace, so the parent's VERBS completion runs.
-    fn entry_arg_complete(&mut self) -> Option<bool> {
-        let e = self.entry.as_deref()?;
-        let n = e.chars().count();
-        let at = self.entry_ed.caret.unwrap_or(n).min(n);
-        if !e[..byte_at(e, at)].contains(char::is_whitespace) {
-            return None;
-        }
-        let (s, end, before) = word_at(e, at);
-        let (prefix, i) = match self.entry_ed.tab.take() {
-            Some((p, i)) => (p, i + 1),
-            None => (e.chars().skip(s).take(at - s).collect::<String>(), 0),
-        };
-        let Some(&verb) = before.first() else { return Some(false) };
-        let m = arg_matches(&self.state.timeline, verb, before.len() - 1, &prefix); // STRIAENTRYARGAACRATE (SR9907): the one filtered list, aac:<k> rates included (file tail)
-        if m.is_empty() {
-            return Some(false);
-        }
-        let i = i % m.len();
-        let line = format!("{}{}{}", &e[..byte_at(e, s)], m[i], &e[byte_at(e, end)..]);
-        let caret = s + m[i].chars().count();
-        let len = line.chars().count();
-        self.entry = Some(line);
-        let ed = &mut self.entry_ed;
-        ed.caret = (caret < len).then_some(caret);
-        ed.tab = Some((prefix, i));
-        ed.back = None;
-        Some(true)
-    }
-}
+#[cfg(test)]
+use timeline_core::face::entry::word_at; // the args tests read it; STRIAENTRYARGS (SR9141): the word under the caret; STRIAFACEENTRY (LEDGER SR1317): it and `entry_arg_complete` moved to timeline_core::face::entry (the argument values stay this file's `arg_matches`, behind `EntryVocab`)
 
 #[cfg(test)]
 mod striaentryargs_tests {
@@ -14170,7 +13883,7 @@ fn tc_usage() -> String {
 const ENTRY_USAGE: [(&str, fn() -> String); 5] = [("goto", goto_usage), ("export", export_usage), ("tc", tc_usage), ("in", || String::from(IN_USAGE)), ("out", || String::from(OUT_USAGE))]; // STRIAENTRYUSAGE (SR9210): a row per argument word, each reading its one usage const (file tail); STRIAENTRYUSAGEKERNEL (SR9238): the core words' rows are timeline_core's usage_of (file tail)
 
 /// STRIAENTRYHINT (SR9193): how many candidates the hint names after their count.
-pub const ENTRY_HINT_SHOWN: usize = 3;
+pub use timeline_core::face::ENTRY_HINT_SHOWN; // STRIAFACEENTRY (SR1317): timeline_core::face's
 
 /// STRIAENTRYHINT (SR9193): the gap (px) between the typed text and the hint.
 const ENTRY_HINT_GAP: f32 = 8.0;
@@ -14180,34 +13893,11 @@ fn entry_usage(verb: &str) -> Option<String> {
     ENTRY_USAGE.iter().find(|(v, _)| *v == verb).map(|(_, f)| f()).or_else(|| timeline_core::editor::usage_of(verb).map(String::from)) // STRIAENTRYUSAGEKERNEL (SR9238): the core words' rows are timeline_core's usage_of (file tail)
 }
 
-/// `<count>: <the first ENTRY_HINT_SHOWN, space-separated>`; `None` when there are none.
-fn hint_list<S: AsRef<str>>(m: &[S]) -> Option<String> {
-    if m.is_empty() {
-        return None;
-    }
-    let first: Vec<&str> = m.iter().take(ENTRY_HINT_SHOWN).map(|s| AsRef::<str>::as_ref(s)).collect();
-    Some(format!("{}: {}", m.len(), first.join(" ")))
-}
-
 impl Face {
     /// STRIAENTRYHINT (SR9193): what the word under the entry's caret can be (see the block comment); `None` while the
     /// entry is closed or holds nothing but whitespace, and when nothing is known; first the Seq File offer's run note (STRIASEQFACEDIALOGSCANCOUNT SR10032, file tail).
     pub fn entry_hint(&self) -> Option<String> {
-        if let Some(h) = self.seq_offer_hint() { return Some(h); } // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's place and the press-again cycle while the entry holds the offered line (file tail)
-        let e = self.entry.as_deref().filter(|e| !e.trim().is_empty())?;
-        let n = e.chars().count();
-        let at = self.entry_ed.caret.unwrap_or(n).min(n);
-        let (s, _, before) = word_at(e, at);
-        let prefix = match &self.entry_ed.tab {
-            Some((p, _)) => p.clone(),
-            None => e.chars().skip(s).take(at - s).collect::<String>(),
-        };
-        let Some(&verb) = before.first() else {
-            let first = e.split_whitespace().next().unwrap_or("");
-            return entry_usage(first).or_else(|| hint_list(&verb_matches(&prefix)));
-        };
-        let m = arg_matches(&self.state.timeline, verb, before.len() - 1, &prefix); // STRIAENTRYARGAACRATE (SR9907): the one filtered list, aac:<k> rates included (file tail)
-        hint_list(&m).or_else(|| aac_rate_hint(verb, before.len() - 1, &prefix)).or_else(|| entry_usage(verb)) // STRIAENTRYARGAACRATE (SR9907): an unmatched aac:<k> names the rate rule (file tail)
+        timeline_core::face::entry_hint(&self.entry, &EntryVocab { offer: &self.seq_offer }, &self.state.timeline) // STRIAFACEENTRY (LEDGER SR1317): timeline_core::face's hint over this face's vocabulary (the Seq File offer first: SR10032)
     }
     /// STRIAENTRYHINT (SR9193): the hint after the painted entry `text` on the message row, in `view::TICK`, at the entry's
     /// own baseline and clip; nothing with labels off, the entry closed, or no hint.
@@ -14226,8 +13916,8 @@ mod striaentryhint_tests {
 
     /// The entry set to `e` (caret at the end, no cycle), then its hint.
     fn hint(f: &mut Face, e: &str) -> Option<String> {
-        f.entry = Some(e.to_string());
-        f.entry_ed = EntryEd::default();
+        f.entry.text = Some(e.to_string());
+        (f.entry.caret, f.entry.hist, f.entry.back, f.entry.tab) = Default::default();
         f.entry_hint()
     }
 
@@ -14251,7 +13941,7 @@ mod striaentryhint_tests {
         let n = VIDEO_NAMES.len() + crate::nle_export::AUDIO_NAMES.len() + 1;
         assert!(hint(&mut f, "export ").is_some_and(|h| h.starts_with(&format!("{n}: "))));
         assert!(ENTRY_USAGE.iter().all(|(v, _)| VERBS.contains(v) || ["mark", "rtrim", "slip", "slide"].contains(v))); // STRIAENTRYUSAGE (SR9210): and the typed-only argument words
-        f.entry = None;
+        f.entry.text = None;
         assert!(f.verb("tc x"));
         assert_eq!(f.last_error.take().as_deref(), Some("tc: unknown unit x (timecode / frames / seconds / off)"));
         assert_eq!(f.state.undo_depth(), 0);
@@ -14620,10 +14310,10 @@ mod striaentryusage_tests {
         for w in ["goto", "export", "tc", "size", "kind", "ease", "mark", "rtrim", "slip", "slide", "in", "out"] {
             assert!(entry_usage(w).is_some_and(|u| u.starts_with(w)), "{w}");
         }
-        f.entry = Some("mark".into());
-        f.entry_ed = EntryEd::default();
+        f.entry.text = Some("mark".into());
+        (f.entry.caret, f.entry.hist, f.entry.back, f.entry.tab) = Default::default();
         assert_eq!(f.entry_hint().as_deref(), Some("mark in|out|clear"));
-        f.entry = Some("rtrim in ".into());
+        f.entry.text = Some("rtrim in ".into());
         assert_eq!(f.entry_hint().as_deref(), Some("rtrim in|out <delta>"));
         let (tl, src) = synth_fixture(); // SR10226: bare `mark` and `mark <name>` are SR835's marker words (LEDGER SR835), never a usage refusal
         let mut g = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -20157,7 +19847,7 @@ impl Face {
     }
     /// With the help shown, the bound "cancel" action (KEYS `Escape`) drops a held header before the help dismiss.
     fn help_cancel_grab(&mut self, act: &str) {
-        if self.help && act == "cancel" {
+        if self.help.shown && act == "cancel" {
             self.drop_track_grab();
         }
     }
@@ -20285,7 +19975,7 @@ impl Face {
 impl Face {
     /// STRIAFACENOTEHISTORY: the top `n` undo entries (and the redo entries) on the note; always `Some(true)`.
     fn history_note(&mut self, n: usize) -> Option<bool> {
-        let line = self.with_redo(self.state.history_line(n), n);
+        let line = self.with_redo(n); // STRIAFACEHISTORY (SR1318): timeline_core::face's history_note
         self.track_gain_note(Some(line));
         Some(true)
     }
@@ -20753,9 +20443,9 @@ impl Face {
         let folder = self.doc_path().and_then(std::path::Path::parent).filter(|p| !p.as_os_str().is_empty()).map(std::path::Path::to_path_buf);
         let offer = folder.as_deref().and_then(|d| self.seq_scan_offer(d, &reel)); // STRIASEQFACEDIALOGSCAN (SR10014): the folder's run to offer, read before the line is replaced (file tail)
         self.entry_open(&format!("enter seq {reel}"));
-        self.entry_ed.caret = None;
+        self.entry.caret = None;
         if let Some(d) = folder {
-            self.entry_insert(&format!("{}/{}", d.display(), offer.as_ref().map_or("", |o| o.0.as_str()))); // STRIASEQFACEDIALOGSCAN (SR10014): the offered run (file tail)
+            self.entry.insert(&format!("{}/{}", d.display(), offer.as_ref().map_or("", |o| o.0.as_str()))); // STRIASEQFACEDIALOGSCAN (SR10014): the offered run (file tail)
         }
         self.seq_offer_keep(offer.map(|o| (o.1, o.2, o.3))); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's index and counts for the entry hint, None with no offer (file tail)
         self.last_error = None;
@@ -20815,7 +20505,7 @@ impl Face {
             return None;
         }
         let base = format!("seq {reel} {}/", dir.display());
-        let shown = self.entry.as_deref().and_then(|e| e.strip_prefix(base.as_str())).and_then(|p| pats.iter().position(|q| q.0 == p)); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the pattern of the pair
+        let shown = self.entry.text.as_deref().and_then(|e| e.strip_prefix(base.as_str())).and_then(|p| pats.iter().position(|q| q.0 == p)); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the pattern of the pair
         let i = shown.map_or(0, |k| (k + 1) % pats.len());
         Some((pats[i].0.clone(), i, pats.len(), pats[i].1)) // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the index, run count and file count for the hint
     }
@@ -20862,14 +20552,8 @@ impl Face {
     /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): keep the offer the Seq File press just opened (the entry line as it stands, with
     /// `at` = (index, run count, file count)); `None` clears it.
     fn seq_offer_keep(&mut self, at: Option<(usize, usize, u64)>) {
-        let line = self.entry.clone().unwrap_or_default();
-        self.entry_ed.seq_offer = at.map(|(i, n, f)| (line, i, n, f));
-    }
-    /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's note while the open entry holds exactly the offered line;
-    /// `None` otherwise.
-    fn seq_offer_hint(&self) -> Option<String> {
-        let (line, i, n, f) = self.entry_ed.seq_offer.as_ref()?;
-        (self.entry.as_deref() == Some(line.as_str())).then(|| seq_offer_text(*i, *n, *f))
+        let line = self.entry.text.clone().unwrap_or_default();
+        self.seq_offer = at.map(|(i, n, f)| (line, i, n, f));
     }
 }
 
@@ -20892,14 +20576,14 @@ mod striaseqfacedialogscancount_tests {
     fn striaseqfacedialogscancount_hint_only_on_the_offered_line() {
         let (tl, src) = synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
+        f.entry.text = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
         f.seq_offer_keep(Some((0, 2, 3)));
         assert_eq!(f.entry_hint().as_deref(), Some("run 1 of 2 runs, 3 files; Seq File again: the next"));
-        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.pngx"));
+        f.entry.text = Some(String::from("seq SEQ1 /d/frame_%04d.pngx"));
         assert_eq!(f.entry_hint(), None);
-        f.entry = None;
+        f.entry.text = None;
         assert_eq!(f.entry_hint(), None);
-        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
+        f.entry.text = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
         f.seq_offer_keep(None);
         assert_eq!(f.entry_hint(), None);
         assert_eq!(f.state.undo_depth(), 0);
@@ -21005,7 +20689,7 @@ impl Face {
     /// STRIACROPDRAGHANDLES (SR9984): the crop grab shown on `role`'s paint of `st` over layout `l` (STRIAFACEBINC, LEDGER
     /// SR1311: timeline_core::face's `crop_hover`).
     fn crop_hover(&self, st: &EditorState, l: Layout, role: Role) -> Option<view::CropDrag> {
-        timeline_core::face::crop_hover(&self.core, st, l, role, self.help, self.still_size())
+        timeline_core::face::crop_hover(&self.core, st, l, role, self.help.shown, self.still_size())
     }
     /// STRIACROPDRAGHANDLES (SR9984): what the pointer's Surface lights now: the placement corner and the crop grab
     /// (STRIAFACEBINC, LEDGER SR1311: timeline_core::face's `lit`).
@@ -21433,7 +21117,8 @@ impl Face {
         self.core.row_step = old.core.row_step;
         self.through_marks = old.through_marks;
         self.tc = old.tc;
-        self.entry_ed = std::mem::take(&mut old.entry_ed);
+        self.entry = timeline_core::face::EntryState { text: None, ..std::mem::take(&mut old.entry) }; // STRIAFACEENTRY (SR1317): the caret / fired lines / cycle carry, the open text does not (as EntryEd did)
+        self.seq_offer = std::mem::take(&mut old.seq_offer);
         self.export_preset = old.export_preset;
         self.presets = old.presets; // STRIARECENTCARRYSINKS (SR10080): the operator's preset table (SR9891) the carried pick may name
         self.recent = std::mem::take(&mut old.recent);
@@ -21466,7 +21151,7 @@ mod striarecentopen_tests {
         f.core.row_step = view::ROW_DEFAULT + 1;
         f.through_marks = true;
         f.tc = Some(TcUnit::Frames);
-        f.entry_ed.hist.push("goto 10".to_string());
+        f.entry.hist.push("goto 10".to_string());
         f.export_preset = crate::nle_export::preset_named("web");
         f.state.seek(17);
         let two = std::path::PathBuf::from("striarecentopen-no-such-dir/two.edl");
@@ -21480,7 +21165,7 @@ mod striarecentopen_tests {
         assert_eq!(f.bin_view.filter, "B");
         assert_eq!(f.core.row_step, view::ROW_DEFAULT + 1);
         assert_eq!(f.tc, Some(TcUnit::Frames));
-        assert_eq!(f.entry_ed.hist, vec!["goto 10".to_string()]);
+        assert_eq!(f.entry.hist, vec!["goto 10".to_string()]);
         assert_eq!(f.export_preset.map(|p| p.name), Some("web"));
         assert_eq!(f.recent()[0], two.to_string_lossy(), "the list refolded, the opened document first");
         assert_eq!(f.recent()[1..], ["/a.edl".to_string(), "/b.edl".to_string()]);

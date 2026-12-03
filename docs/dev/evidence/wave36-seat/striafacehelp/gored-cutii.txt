@@ -1,0 +1,18 @@
+# cut ii (SR1317) go-red logs
+
+## no_std: a temporary 'use std::time::Instant;' in face/entry.rs
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/media/timeline_core/src/face/entry.rs:17:5
+   |
+17 | use std::time::Instant;
+   |     ^^^ use of unresolved module or unlinked crate `std`
+--
+error: could not compile `timeline_core` (lib) due to 1 previous error; 5 warnings emitted
+restored byte-identical: sha256 b41484219e5a95c2f1288c0b16c32a07176cf3380e4934690e5a3395064465d7; cargo check -p timeline_core --no-default-features rc 0 after
+
+## table: Return's history push removed from entry_input
+test face::entry::faceentry_tests::faceentry_caret_and_recall ... FAILED
+test face::entry::faceentry_tests::faceentry_goto_opened_typed_completed_accepted ... FAILED
+test face::entry::faceentry_tests::faceentry_input_table ... FAILED
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 809 filtered out; finished in 0.06s
+restored byte-identical (same sha256), faceentry 6 passed after

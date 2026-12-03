@@ -1,0 +1,38 @@
+# cut i (SR1316) suites, CARGO_TARGET_DIR tgt-striafacepress, CARGO_BUILD_JOBS=2
+## base
+timeline_core rc=0
+stria rc=101
+stria-view rc=0
+nle rc=0
+done
+timeline_core: 1689 ok, 0 failed
+stria: 1806 ok, 1 failed
+stria-view: 391 ok, 0 failed
+nle: 60 ok, 0 failed
+FAILED striaentryusage_bare_word_refused_with_usage
+## i
+timeline_core rc=0
+stria rc=101
+stria-view rc=0
+nle rc=0
+done
+timeline_core: 1697 ok, 0 failed
+stria: 1806 ok, 1 failed
+stria-view: 391 ok, 0 failed
+nle: 60 ok, 0 failed
+FAILED striaentryusage_bare_word_refused_with_usage
+## name-set diff base -> i
+-- timeline_core
+357a358,365
+> ok face::help::facehelp_tests::facehelp_enter_and_chords_dismiss
+> ok face::help::facehelp_tests::facehelp_input_table
+> ok face::help::facehelp_tests::facehelp_kernel_no_query
+> ok face::help::facehelp_tests::facehelp_no_match_keeps_the_filter
+> ok face::help::facehelp_tests::facehelp_pointer_while_shown
+> ok face::help::facehelp_tests::facehelp_ring_bytes_type_as_host_keys
+> ok face::help::facehelp_tests::facehelp_search_word
+> ok face::help::facehelp_tests::facehelp_typing_narrows_and_question_dismisses
+-- stria
+-- stria-view
+-- nle
+goldens: git diff --exit-code handlers/stria/tests/face_goldens.txt empty

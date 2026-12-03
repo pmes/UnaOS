@@ -14,6 +14,10 @@
 //! The host's facts enter in [`PreviewAt`] (the picture's size and the ONE ask for it, [`PreviewAt::picture`]) and as the note
 //! text and the face's font hit ([`history`]); what the outside performs comes back as data.
 
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use super::route::{drop_track_grab, Dropped, Event};
 use super::{Input, KeyIn, State};
 use crate::editor::EditorState;
@@ -396,19 +400,22 @@ fn pick_at(ed: &EditorState, at: &PreviewAt, note: &Note, x: f64, y: f64, role: 
 }
 
 /// STRIAUNDOMORE (SR973): while the history note stands, a press (the button events noted) or a click-only click picks on the
-/// pointer's role ([`pick_at`]); off the row it is `Clear`. `None`: no history note, or an input that is no press / click-only
-/// click (the face's other note-clearing inputs, its word, keys and select-all, are the face's: 4c).
+/// pointer's role ([`pick_at`]); off the row it is `Clear`. STRIAFACEHISTORY (LEDGER SR1318): the face's word
+/// ([`Input::Word`]), a key and select-all ([`Input::SelectAll`]) are `Clear` too (the host's `history_pick` clear arms): the
+/// face clears its note and offers the input again from the top. `None`: no history note, or an input that keeps it (a move,
+/// a release, the wheel, a resize, a click from a button surface).
 ///
 /// THE ONE BEHAVIOUR (seat, SR1309: R134 removed the kernel's H then digit): pinned by the host tests
 /// `striaundomore_pick_lands_before_the_entry`, `striaundomore_pick_misses_and_clears`, `striaundothree_pick_redo`.
 pub fn history(ev: &Event, st: &mut State, ed: &EditorState, at: &PreviewAt, note: &Note) -> Option<Picked> {
-    note.text.filter(|n| n.starts_with("history: "))?;
+    note.text.filter(|n| is_history_note(n))?;
     let (x, y) = match ev.input? {
         Input::Press { x, y, .. } => {
             st.buttons = true;
             (x, y)
         }
         Input::Click { x, y } if !st.buttons => (x, y),
+        Input::Word(_) | Input::Key(_) | Input::SelectAll => return Some(Picked::Clear), // STRIAFACEHISTORY (SR1318): the host's history_pick clear (STRIAUNDOMORE SR973): the next word, key or select-all clears the note and is re-offered
         _ => return None,
     };
     Some(pick_at(ed, at, note, x, y, at.role).unwrap_or(Picked::Clear))
@@ -494,6 +501,71 @@ pub fn cursor_changed(st: &mut State, ed: &EditorState, at: &PreviewAt) -> Optio
 
 // ---- STRIAFACEBINC (LEDGER SR1311): the preview roads' tests, the host face's own tests mirrored with their numbers (named
 // tail block) ----
+// ---- STRIAFACEHISTORY (LEDGER SR1318): FACECORE 4c-iii, the history note's life (named tail block) ----
+// Transcribed from stria nle_face.rs at 0274a9afb: `history_note` + `with_redo` (the note's text, STRIAUNDOTHREE SR9027 /
+// STRIAFACENOTEHISTORY SR10051), `history_rows_verb` and the bare `history` word (STRIAUNDOHISTORYDRAG SR912), `stack_note`
+// (STRIASTACKTOOL SR9093) and `history_pick`'s clear (STRIAUNDOMORE SR973: the next word, key or select-all clears the noted
+// line and runs as before), now [`history`]'s arms. The note's STORAGE stays the face's one note (4c-v NOTES moves it).
+
+/// STRIAUNDOTHREE (SR9027): the separator before the history line's redo part.
+pub const REDO_SEP: &str = " || redo: ";
+/// The history note's prefix (`EditorState::history_line`'s): a note that starts with it is the history note.
+pub const HISTORY_NOTE: &str = "history: ";
+
+/// Whether the face's note `n` is the history note (the one rule [`history`] reads; a face may ask it first to skip
+/// building the pick's facts).
+pub fn is_history_note(n: &str) -> bool {
+    n.starts_with(HISTORY_NOTE)
+}
+
+/// The history note: the top `n` undo entries (`EditorState::history_line`), then, when any exist, the top `n` redo
+/// entries after [`REDO_SEP`] as `r<q> <word>` joined ` | ` (an unnamed entry `(unnamed)`).
+///
+/// THE ONE BEHAVIOUR: the kernel band prints the bare `history_line` on its wire (no redo part, no note); the host's is the
+/// one text, pinned by the host tests `striafacenotehistory_line_on_note` and `striaundothree_*`.
+pub fn history_note(ed: &EditorState, n: usize) -> String {
+    let line = ed.history_line(n);
+    let r = ed.redo_history(n);
+    if r.is_empty() {
+        return line;
+    }
+    let items: Vec<String> = r.iter().map(|&(q, w)| format!("r{q} {}", w.unwrap_or("(unnamed)"))).collect();
+    format!("{line}{REDO_SEP}{}", items.join(" | "))
+}
+
+/// The history words: `history` -> `Ok(HISTORY_N)`; `history <n>` -> `Ok(n)` for n in 1..=`UNDO_MAX`, else the refusal
+/// text; `None` for any other word. The face writes [`history_note`] for `Ok` (view-only: no commit, no undo step).
+pub fn history_word(v: &str) -> Option<Result<usize, String>> {
+    if v == "history" {
+        return Some(Ok(crate::editor::HISTORY_N));
+    }
+    let arg = v.strip_prefix("history ")?.trim();
+    let max = crate::editor::UNDO_MAX;
+    Some(match arg.parse::<usize>() {
+        Ok(n) if (1..=max).contains(&n) => Ok(n),
+        _ => Err(format!("history: {arg:?} is not a count 1..={max}")),
+    })
+}
+
+/// STRIASTACKTOOL (SR9093): `stack: <n> layers` when the video step at the playhead `ph` shows more than two layers;
+/// `stack: refused (<why>)` when the face's index refuses it (STRIASTACKINDEX SR9173); `None` for two or fewer, no step, or
+/// `ph < 0`. `step` is asked once, only for `ph >= 0` (the host: its paint's cached step, else `schedule::stack_step` over its
+/// sources).
+///
+/// THE ONE BEHAVIOUR: the kernel band has no stack note (ABSENT); pinned by the host test
+/// `striastacktool_message_names_the_layers`.
+pub fn stack_note(ph: i64, step: impl FnOnce() -> Result<Option<crate::schedule::Step>, crate::schedule::ScheduleError>) -> Option<String> {
+    if ph < 0 {
+        return None;
+    }
+    let step = match step() {
+        Ok(s) => s?,
+        Err(e) => return Some(format!("stack: refused ({e})")),
+    };
+    let n = step.layers();
+    (n > 2).then(|| format!("stack: {n} layers"))
+}
+
 #[cfg(test)]
 mod facepreview_tests {
     use super::super::facepress_tests::fixture;
@@ -745,5 +817,171 @@ mod facepreview_tests {
         let asks = f.asks;
         f.with(|st, ed, at| cursor(st, ed, at));
         assert_eq!(f.asks, asks, "the cursor asks for no picture");
+    }
+
+    // ---- STRIAFACEHISTORY (LEDGER SR1318): the history note's life (named tail block of the tests) ----
+
+    fn hist_face() -> Face {
+        let mut f = Face::new(false);
+        f.labels = true;
+        for w in ["track+ video", "track+ audio", "undo"] {
+            assert!(matches!(f.ed.verb(w), Some(Ok(()))), "{w}");
+        }
+        f
+    }
+
+    /// striaundomore_pick_lands_before_the_entry / _pick_misses_and_clears / striafacenotehistory_line_on_note through the
+    /// core: the note is `history_note` (the host's text: the undo entries, then the redo part after REDO_SEP); a press on an
+    /// entry picks it; with the note standing the face's next word, key (host or ring) or select-all clears it and is
+    /// re-offered (`Clear`); a move, scroll, release or resize keeps it (`None`); another note, or none, is no history note.
+    #[test]
+    fn facehistory_shown_picked_cleared_reoffered() {
+        let mut f = hist_face();
+        let text = history_note(&f.ed, crate::editor::HISTORY_N);
+        assert_eq!(text, HISTORY);
+        assert_eq!(REDO_SEP, SEP);
+        let hit = |t: &str, x: f32| ((x.max(0.0) / 6.0) as usize).min(t.len());
+        let y = f.face().with_message(true).message_y as f64 + 2.0;
+        let x_of = |b: usize| 4.0 + 6.0 * b as f64 + 1.0;
+        let go = |f: &mut Face, input: Input, text: Option<&str>| {
+            let note = Note { text, shown: true, sep: REDO_SEP, hit: Some(&hit) };
+            let ev = Event { input: Some(input), from: f.from(None) };
+            f.with(|st, ed, at| history(&ev, st, ed, at, &note))
+        };
+        assert_eq!(go(&mut f, press(x_of(text.find("1 track+ video").unwrap() + 1), y), Some(&text)), Some(Picked::Undo(1)));
+        let clears = [Input::Key(KeyIn::Host { name: "j", text: true }), Input::Key(KeyIn::Host { name: "Escape", text: false }), Input::Key(KeyIn::Ring(b's')), Input::Word("split"), Input::SelectAll];
+        for input in clears {
+            assert_eq!(go(&mut f, input, Some(&text)), Some(Picked::Clear), "{input:?}");
+        }
+        for input in [Input::Move { x: 1.0, y: 1.0 }, Input::Scroll { dy: 1.0 }, Input::Release { x: 1.0, y: 1.0, mods: Mods::Known(0) }, Input::Resize { w: 9, h: 9 }] {
+            assert_eq!(go(&mut f, input, Some(&text)), None, "{input:?} keeps the note");
+        }
+        for input in clears {
+            assert_eq!(go(&mut f, input, Some("watch: A: reloaded 5 bytes")), None, "{input:?}: not the history note");
+            assert_eq!(go(&mut f, input, None), None, "{input:?}: no note");
+        }
+        assert!(text.starts_with(HISTORY_NOTE));
+    }
+
+    /// STRIAUNDOHISTORYDRAG (SR912): `history` is HISTORY_N; `history <n>` a count 1..=UNDO_MAX; any other count refused by
+    /// name (the host's text byte for byte); other words are not this road. The note without redo entries is the bare line.
+    #[test]
+    fn facehistory_word_and_note() {
+        let max = crate::editor::UNDO_MAX;
+        assert_eq!(history_word("history"), Some(Ok(crate::editor::HISTORY_N)));
+        assert_eq!(history_word("history 3"), Some(Ok(3)));
+        assert_eq!(history_word(&format!("history {max}")), Some(Ok(max)));
+        assert_eq!(history_word("history 0"), Some(Err(format!("history: \"0\" is not a count 1..={max}"))));
+        assert_eq!(history_word("history x"), Some(Err(format!("history: \"x\" is not a count 1..={max}"))));
+        assert_eq!(history_word(&format!("history {}", max + 1)), Some(Err(format!("history: \"{}\" is not a count 1..={max}", max + 1))));
+        assert_eq!(history_word("historyx"), None);
+        assert_eq!(history_word("undo"), None);
+        let mut f = hist_face();
+        assert!(matches!(f.ed.verb("redo"), Some(Ok(()))));
+        assert_eq!(history_note(&f.ed, 1), f.ed.history_line(1), "no redo entries: the bare line");
+    }
+
+    /// STRIASTACKTOOL (SR9093) / STRIASTACKINDEX (SR9173), the host test `striastacktool_message_names_the_layers`'s timeline:
+    /// three layers at tick 12 named, two at tick 5 nothing, a refusal named, a negative playhead asks nothing.
+    #[test]
+    fn facehistory_stack_note() {
+        use crate::schedule::stack_step;
+        use crate::{Clip, Kind, SourceId, SourceIndex};
+        struct Every;
+        impl SourceIndex for Every {
+            fn duration(&self, _: SourceId) -> Option<i64> {
+                Some(50)
+            }
+            fn keyframe_ns(&self, _: SourceId, _: Kind, t_ns: i64) -> Option<i64> {
+                Some(t_ns)
+            }
+        }
+        let mut tl = crate::Timeline::new(25);
+        let (a, b, c) = (tl.add_source("A", 50), tl.add_source("B", 50), tl.add_source("C", 50));
+        for _ in 0..3 {
+            tl.add_track(Kind::Video);
+        }
+        tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 30, 0)];
+        tl.tracks[1].clips = alloc::vec![Clip::new(b, 0, 30, 0)];
+        tl.tracks[2].clips = alloc::vec![Clip::new(c, 0, 10, 10)];
+        let tl = tl.set_opacity(&[(1, 0)], 40).unwrap().set_opacity(&[(2, 0)], 50).unwrap();
+        assert_eq!(stack_note(12, || stack_step(&tl, 12, &Every)).as_deref(), Some("stack: 3 layers"));
+        assert_eq!(stack_note(5, || stack_step(&tl, 5, &Every)), None, "two layers say nothing");
+        assert_eq!(stack_note(12, || Err(crate::schedule::ScheduleError::OutOfSource(c))), Some(format!("stack: refused ({})", crate::schedule::ScheduleError::OutOfSource(c))));
+        assert_eq!(stack_note(3, || Ok(None)), None);
+        assert_eq!(stack_note(-1, || panic!("asked at a negative playhead")), None);
+    }
+
+    /// The reference: stria nle_face.rs `history_pick` at 0274a9afb over its messages: the note must be the history note;
+    /// a press / click-only click is the pick (`pick`, the core's `pick_at` already pinned above); the word, a key and
+    /// select-all clear and re-offer; anything else keeps it.
+    fn history_reference(input: &Input, buttons: &mut bool, note: Option<&str>, pick: impl FnOnce() -> Option<Picked>) -> Option<Picked> {
+        note.filter(|n| n.starts_with("history: "))?;
+        match *input {
+            Input::Press { .. } => {
+                *buttons = true;
+                return Some(pick().unwrap_or(Picked::Clear));
+            }
+            Input::Click { .. } if !*buttons => return Some(pick().unwrap_or(Picked::Clear)),
+            _ => {}
+        }
+        match input {
+            Input::Word(_) | Input::Key(_) | Input::SelectAll => Some(Picked::Clear),
+            _ => None,
+        }
+    }
+
+    /// THE TABLE: every Input variant x the note history / other / none x labels on / off x buttons off / on: `history` equals
+    /// the host reference; Unknown mods equal Known(0).
+    #[test]
+    fn facehistory_input_table() {
+        let text = HISTORY;
+        let hit = |t: &str, x: f32| ((x.max(0.0) / 6.0) as usize).min(t.len());
+        let f0 = hist_face();
+        let y = f0.face().with_message(true).message_y as f64 + 2.0;
+        let inputs = [
+            Input::Press { x: 4.0 + 6.0 * 11.0, y, mods: Mods::Known(0) },
+            Input::Press { x: 4.0 + 6.0 * 11.0, y, mods: Mods::Unknown },
+            Input::Press { x: 1.0, y: y + 40.0, mods: Mods::Known(0) },
+            Input::Click { x: 4.0 + 6.0 * 11.0, y },
+            Input::Release { x: 1.0, y, mods: Mods::Known(0) },
+            Input::Move { x: 1.0, y },
+            Input::Scroll { dy: 1.0 },
+            Input::Resize { w: 9, h: 9 },
+            Input::Key(KeyIn::Host { name: "j", text: true }),
+            Input::Key(KeyIn::Host { name: "Return", text: false }),
+            Input::Key(KeyIn::Ring(b'u')),
+            Input::Word("split"),
+            Input::SelectAll,
+        ];
+        let mut n = 0;
+        for input in inputs {
+            for note in [Some(text), Some("watch: A: reloaded 5 bytes"), None] {
+                for labels in [false, true] {
+                    for b in [false, true] {
+                        let mut f = hist_face();
+                        f.labels = labels;
+                        f.st.buttons = b;
+                        let nt = Note { text: note, shown: true, sep: REDO_SEP, hit: labels.then_some(&hit as &dyn Fn(&str, f32) -> usize) };
+                        let ev = Event { input: Some(input), from: f.from(None) };
+                        let got = f.with(|st, ed, at| history(&ev, st, ed, at, &nt));
+                        let mut g = hist_face();
+                        g.labels = labels;
+                        let mut rb = b;
+                        let want = history_reference(&input, &mut rb, note, || g.with(|_, ed, at| { let (px, py) = match input { Input::Press { x, y, .. } | Input::Click { x, y } => (x, y), _ => (0.0, 0.0) }; pick_at(ed, at, &nt, px, py, at.role) }));
+                        assert_eq!((got, f.st.buttons), (want, rb), "{input:?} note={note:?} labels={labels} buttons={b}");
+                        n += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(n, 13 * 12);
+        let unknown: Vec<_> = [Mods::Known(0), Mods::Unknown].iter().map(|&m| {
+            let mut f = hist_face();
+            let nt = Note { text: Some(text), shown: true, sep: REDO_SEP, hit: Some(&hit) };
+            let ev = Event { input: Some(Input::Press { x: 4.0 + 6.0 * 11.0, y, mods: m }), from: f.from(None) };
+            f.with(|st, ed, at| history(&ev, st, ed, at, &nt))
+        }).collect();
+        assert_eq!(unknown[0], unknown[1]);
     }
 }
