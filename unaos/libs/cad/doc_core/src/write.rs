@@ -14,6 +14,7 @@ use crate::{
     AXES, Cons, Doc, FACE_DIRS, FORMAT, KINEMATICS, MACHINE_KINDS, POWER_KINDS, PRef, Pose, SIDES, Stmt, TOOL_KINDS, UNITS, VERSION, YESNO,
     word_of,
 };
+use crate::{BOOL_OPS, COMBINES}; // VUGDOCBOOL (SR1332)
 
 /// The shortest text that parses back to the same bits: core::fmt's shortest round-trip digits (no ryu in the tree),
 /// plain for 1e-5 <= |x| < 1e16 and exponent form otherwise; `0` / `-0`; `nan` / `inf` / `-inf` (written so the
@@ -333,6 +334,18 @@ fn stmt(w: &mut W, s: &Stmt) {
             if let Some(h) = h {
                 w.arr("h", h); // VUGDOCPHOTOREFCROP (SR660): the frame, only when the document carries one
             }
+        }
+        // VUGDOCBOOL (SR1332): the feature's own line, then `as=` and `into=` (`as=new` is never written).
+        Stmt::Combined { feature, op, into } => {
+            stmt(w, feature);
+            w.w("as", word_of(&COMBINES, *op));
+            w.w("into", into);
+        }
+        Stmt::Boolean { id, op, a, b } => {
+            w.head("boolean", id);
+            w.w("op", word_of(&BOOL_OPS, *op));
+            w.w("a", a);
+            w.w("b", b);
         }
     }
 }

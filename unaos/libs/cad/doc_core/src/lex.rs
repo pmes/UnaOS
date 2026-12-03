@@ -19,6 +19,7 @@ use crate::{
 };
 use crate::{OP_KINDS, ROLES}; // VUGFACEFILLET (SR511)
 use crate::{Lib, MachineLib}; // VUGMAKEMACHINELIB (SR544)
+use crate::{BOOL_OPS, COMBINES}; // VUGDOCBOOL (SR1332)
 use alloc::boxed::Box; // VUGMAKEMACHINELIB (SR544)
 
 /// A lexed value and the column it starts at.
@@ -246,7 +247,7 @@ pub fn read(text: &str) -> Result<Doc, Refusal> {
 /// VUGMAKEMACHINELIB (SR544): [`read`] with the caller's library lookup for `machine <id> lib=<name>`.
 pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false }; // VUGDOCPHOTOREF (SR652): photo
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new() }; // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
@@ -299,6 +300,9 @@ struct State {
     stock: bool,
     /// VUGDOCPHOTOREF (SR652): a `photo` statement was read (one per document).
     photo: bool,
+    /// VUGDOCBOOL (SR1332): every body (opened by an extrude / revolve with `as=new`, or a boolean) and the boolean that
+    /// consumed it, if one did.
+    bodies: BTreeMap<String, Option<String>>,
 }
 
 impl State {
@@ -327,6 +331,19 @@ impl State {
             Some((Kind::Entity, Some(s))) if s == sk => Ok(name.to_string()),
             Some((Kind::Entity, _)) => Err(Refusal { line, col, what: What::CrossSketch(name.to_string()) }),
             Some(_) => Err(Refusal { line, col, what: What::WrongTarget(name.to_string()) }),
+        }
+    }
+
+    /// VUGDOCBOOL (SR1332): a body reference (`into=`, `a=`, `b=`): declared on an earlier line (`UnknownRef`), a body
+    /// (`WrongTarget`), not consumed by an earlier boolean (`Consumed`).
+    fn body(&self, v: &V, key: &str, line: u32) -> Result<String, Refusal> {
+        let name = ref_word(v, key, line)?;
+        let at = |what| Err(Refusal { line, col: v.col, what });
+        match (self.decls.contains_key(name), self.bodies.get(name)) {
+            (false, _) => at(What::UnknownRef(name.to_string())),
+            (true, None) => at(What::WrongTarget(name.to_string())),
+            (true, Some(Some(by))) => at(What::Consumed { body: name.to_string(), by: by.clone() }),
+            (true, Some(None)) => Ok(name.to_string()),
         }
     }
 
@@ -594,9 +611,48 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
                 let angle = f.f64("angle")?;
                 Stmt::Revolve { id: String::new(), sketch, outer, axis_o, axis_d, angle }
             };
+            // VUGDOCBOOL (SR1332): `as=new|join|cut|common` (absent = new) and `into=<body>` (only beside a combine).
+            let op = match f.opt("as") {
+                None => None,
+                Some(v) => match &v.val {
+                    Val::Word(w) if w == "new" => None,
+                    _ => Some(pick(&v, "as", line, &COMBINES)?),
+                },
+            };
+            let into = match (op, f.opt("into")) {
+                (None, Some(iv)) => return Err(Refusal { line, col: iv.col - 5, what: What::IntoOnNew }),
+                (Some(_), None) => return Err(Refusal { line, col: vcol, what: What::MissingKey("into") }),
+                (Some(_), Some(iv)) => Some(st.body(&iv, "into", line)?),
+                (None, None) => None,
+            };
             f.done()?;
             let name = st.declare(id, line, Kind::Feature, None)?;
-            with_id(s, name)
+            match (op, into) {
+                (Some(op), Some(into)) => Stmt::Combined { feature: alloc::boxed::Box::new(with_id(s, name)), op, into },
+                _ => {
+                    st.bodies.insert(name.clone(), None);
+                    with_id(s, name)
+                }
+            }
+        }
+        // VUGDOCBOOL (SR1332): `boolean <id> op=union|difference|intersection a=<body> b=<body>`; both consumed.
+        "boolean" => {
+            let id = need_id(tid, line, vcol)?;
+            let op = f.pick("op", &BOOL_OPS)?;
+            let av = f.req("a")?;
+            let a = st.body(&av, "a", line)?;
+            let bv = f.req("b")?;
+            let b = st.body(&bv, "b", line)?;
+            if a == b {
+                return Err(Refusal { line, col: bv.col, what: What::SameBody(b) });
+            }
+            f.done()?;
+            let name = st.declare(id, line, Kind::Feature, None)?;
+            for k in [&a, &b] {
+                st.bodies.insert(k.clone(), Some(name.clone()));
+            }
+            st.bodies.insert(name.clone(), None);
+            Stmt::Boolean { id: name, op, a, b }
         }
         "machine" => {
             let id = need_id(tid, line, vcol)?;

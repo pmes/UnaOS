@@ -27,6 +27,11 @@
 //!   concentric holes, bolt circles), every proposal still disposed by [`verify_all`].
 //! * VUGDOCFROMSKETCH (SR516): [`from_sketch`] — the ONE sketch_core sketch -> statements writer (replay's inverse;
 //!   names through [`SketchNames`], [`PlainNames`] the plain `s` / `e<slot>` / `k<id>`).
+//! * VUGDOCBOOL (SR1332, RD-4): the body model — an extrude / revolve may say `as=join|cut|common into=<body>`
+//!   ([`Stmt::Combined`]), `boolean <id> op=union|difference|intersection a=<body> b=<body>` combines two bodies
+//!   ([`Stmt::Boolean`]); a body is named by the statement that opened it (an extrude / revolve with `as=new`, the
+//!   default and never written, or a boolean); [`replay`] keeps the table of named bodies in which a combining feature
+//!   or an edit replaces its target's solid and exposes the live ones as [`Replay::bodies`] ([`BodyOut`]).
 //! * VUGMAKEMACHINELIB (SR544): a machine from a library — `machine <id> lib=<name>` resolved at [`read_with`] through
 //!   a caller's [`Lib`] (doc_core opens no file), held in the statement as [`MachineLib`], written back as `lib=`;
 //!   [`machine_of`] the ONE road from a document to make_core's `Machine`, the library's axes / tools folded in.
@@ -72,7 +77,8 @@ pub use lex::read;
 pub use lex::read_with; // VUGMAKEMACHINELIB (SR544)
 pub use lex::HeldLib; // VUGMAKEMACHINELIBHELD (SR556)
 pub use replay::machine_of; // VUGMAKEMACHINELIB (SR544)
-pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_profile, replay}; // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
+pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_profile, replay};
+pub use replay::{BodyOut, FLUSH_HINT}; // VUGDOCBOOL (SR1332) // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
 pub use write::{escape, f64_text, write};
 
 /// The one tolerance policy (BP-vug-2): sketch_core's re-export (geom_core's `Tol` once VUGSHIMSWAP folds).
@@ -228,6 +234,13 @@ pub enum Stmt {
     /// pixel of the NAMED file's pixels (a crop re-measured alone numbers its lattice from its own first line, so its
     /// frame cannot be recovered from it); absent, the named file's own measurement frames the document (SR652's road).
     Photo { path: String, pitch_mm: f64, h: Option<[f64; 9]> },
+    // VUGDOCBOOL (SR1332, RD-4): the body model. `as=new` (the default, never written) is the bare Extrude / Revolve.
+    /// An extrude or revolve (`feature`, unchanged, carrying its own id) whose solid combines into the body `into`:
+    /// `as=join` is `Op::Union`, `as=cut` `Op::Difference`, `as=common` `Op::Intersection`. The reader builds no other
+    /// `feature`; replay refuses another one `NotSweep`.
+    Combined { feature: Box<Stmt>, op: brep_core::Op, into: String },
+    /// `boolean <id> op= a= b=`: the body `a` combined with the body `b`; both are consumed, `id` names the result.
+    Boolean { id: String, op: brep_core::Op, a: String, b: String },
 }
 
 impl Stmt {
@@ -245,6 +258,8 @@ impl Stmt {
             | Stmt::Op { id, .. }
             | Stmt::Scan { id, .. } | Stmt::Fillet { id, .. } | Stmt::Chamfer { id, .. } => Some(id), // VUGFACEFILLET (SR511)
             Stmt::Machine(m) => Some(&m.id),
+            Stmt::Combined { feature, .. } => feature.id(), // VUGDOCBOOL (SR1332)
+            Stmt::Boolean { id, .. } => Some(id),
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -292,6 +307,13 @@ impl Stmt {
                 v
             }
             Stmt::Op { on, .. } | Stmt::Fillet { on, .. } | Stmt::Chamfer { on, .. } => alloc::vec![on.as_str()],
+            // VUGDOCBOOL (SR1332): the feature's references, then its body; a boolean's two bodies.
+            Stmt::Combined { feature, into, .. } => {
+                let mut v = feature.refs();
+                v.push(into.as_str());
+                v
+            }
+            Stmt::Boolean { a, b, .. } => alloc::vec![a.as_str(), b.as_str()],
             Stmt::Sketch { .. }
             | Stmt::Machine(_)
             | Stmt::Axis(_)
@@ -386,6 +408,13 @@ pub enum What {
     NotLibrary,
     /// VUGDOCPHOTOREF (SR652): a second `photo` statement: one photo per document.
     SecondPhoto,
+    // VUGDOCBOOL (SR1332): the body keys.
+    /// `into=` on an extrude / revolve with `as=new` or no `as=` (a new body combines into nothing).
+    IntoOnNew,
+    /// A boolean whose `a=` and `b=` name the same body.
+    SameBody(String),
+    /// A body an earlier boolean (`by`) consumed.
+    Consumed { body: String, by: String },
 }
 
 // The word tables: one per enum, read by word and written by value (the ONE spelling of each).
@@ -444,6 +473,16 @@ pub(crate) const ROLES: [(&str, brep_core::Role); 9] = [
     ("entity", brep_core::Role::Entity),
     ("blend", brep_core::Role::Blend),
     ("trim", brep_core::Role::Trim),
+];
+
+// VUGDOCBOOL (SR1332): the `as=` words (the word `new` is the bare statement) and the `op=` words, ONE spelling each,
+// both onto brep_core's own `Op` (no doc_core copy of it).
+pub(crate) const COMBINES: [(&str, brep_core::Op); 3] =
+    [("join", brep_core::Op::Union), ("cut", brep_core::Op::Difference), ("common", brep_core::Op::Intersection)];
+pub(crate) const BOOL_OPS: [(&str, brep_core::Op); 3] = [
+    ("union", brep_core::Op::Union),
+    ("difference", brep_core::Op::Difference),
+    ("intersection", brep_core::Op::Intersection),
 ];
 
 /// VUGFACEFILLET (SR511): an edge `Name` as its four words, `extrude cap_end 0 2` (the writer brackets it; replay's

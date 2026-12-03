@@ -56,6 +56,37 @@ pub enum Fault {
     NoSuchEdge { name: String, edges: Vec<String> },
     /// More than one edge of the `on` solid carries this name (its four words); `edges` as for `NoSuchEdge`.
     AmbiguousEdge { name: String, edges: Vec<String> },
+    // VUGDOCBOOL (SR1332): a combine or boolean whose result is no one body.
+    /// The result holds no solid (a cut that removes everything).
+    EmptyBody,
+    /// The result is this many solids (a cut that splits the body, a union of disjoint bodies): refused, a body is
+    /// one solid named by one statement (keeping the pieces is VUG-DOC-BOOL-SPLIT, owed).
+    MultipleSolids { solids: usize },
+    /// A `Combined` whose feature is not an extrude / revolve (only a Doc built in code can hold one).
+    NotSweep,
+    /// brep_core's coincident-face refusal (`Refusal::Contact { what: "coincident faces", .. }`, brep_core
+    /// `src/bool.rs:396`), kept whole, with what the person does about it ([`FLUSH_HINT`]).
+    Flush { refusal: brep_core::Refusal, hint: &'static str },
+}
+
+/// VUGDOCBOOL (SR1332): what to do about brep_core's coincident-face refusal on a combine or boolean (booleans with
+/// coincident faces are VUG-BREP-COINCIDENT, owed by brep_core).
+pub const FLUSH_HINT: &str = "the cutter's end is flush with a face of the body: extend it past the face";
+
+/// VUGDOCBOOL (SR1332): a live body after replay — `id` the statement that opened it (an extrude / revolve with
+/// `as=new`, or a boolean), `at` the statement standing in it now (the last combine or edit), `brep` its solid.
+#[derive(Clone, Debug)]
+pub struct BodyOut {
+    pub id: String,
+    pub at: String,
+    pub brep: Brep,
+}
+
+/// A body under replay: `Err(w)` is held by the failed statement `w` (its dependants fail `Upstream(w)`).
+struct Body {
+    id: String,
+    at: String,
+    brep: Result<Brep, String>,
 }
 
 /// A failing statement: its line, its id (empty for none) and why.
@@ -75,6 +106,9 @@ pub struct Replay {
     /// not the design's Make; the failures name each).
     pub program: Option<Program>,
     pub failures: Vec<Failure>,
+    /// VUGDOCBOOL (SR1332): the bodies whose every step regenerated, in the order they opened (a boolean's result in
+    /// its `a` body's place): what a face draws. A held body is absent; its failing statement is in `failures`.
+    pub bodies: Vec<BodyOut>,
 }
 
 /// One sketch under construction.
@@ -267,55 +301,35 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
     // 3. Features, in document order.
     let bt = tol; // VUGBREPSWAP (SR492): the document's Tol is brep_core's (geom_core's one Tol).
     let mut built: BTreeSet<String> = BTreeSet::new();
+    let mut bodies: Vec<Body> = Vec::new(); // VUGDOCBOOL (SR1332): the named bodies, in the order they opened
     for (i, s) in doc.stmts.iter().enumerate() {
-        let line = doc.line(i); if edit_step(&mut r, &mut built, s, line, bt) { continue; } // VUGFACEFILLET (SR511): fillet / chamfer after their feature
-        let (id, sketch, outer) = match s {
-            Stmt::Extrude { id, sketch, outer, .. } | Stmt::Revolve { id, sketch, outer, .. } => (id, sketch, outer),
-            _ => continue,
-        };
-        let Some(wk) = by_id.get(sketch).map(|k| &work[*k]) else { continue };
-        if wk.solved.is_none() {
-            fail(&mut r, line, id, Fault::Upstream(sketch.clone()));
-            continue;
-        }
-        let Some(eo) = wk.ents.get(outer).copied() else {
-            fail(&mut r, line, id, Fault::Upstream(outer.clone()));
-            continue;
-        };
-        let Some(p) =
-            sketch_core::profiles(&wk.sk, tol).into_iter().find(|p| p.outer.edges.iter().any(|e| e.src() == eo))
-        else {
-            fail(&mut r, line, id, Fault::NoProfile { loops: loops_of(wk, tol) }); // VUGFACEJOURNALFAULTFIXREF (SR590): the closed loops
-            continue;
-        };
-        let (o, z, x) = wk.frame;
-        let frame = match Frame::new(bv3(o), bv3(z), bv3(x)) {
-            Ok(f) => f,
-            Err(e) => {
-                fail(&mut r, line, id, Fault::Brep(e));
+        let line = doc.line(i); if edit_step(&mut r, &mut built, s, line, bt) { stand(&mut bodies, s, &built, &r); continue; } // VUGFACEFILLET (SR511): fillet / chamfer after their feature; VUGDOCBOOL (SR1332): the edit stands in its body
+        match s {
+            Stmt::Combined { feature, op, into } => {
+                combine(&mut r, &mut built, &mut bodies, (feature, *op, into), line, |f| sweep(f, &by_id, &work, bt), bt);
                 continue;
             }
-        };
-        let got = match s {
-            Stmt::Extrude { dir, length, .. } => brep_core::extrude(&p, &frame, bv3(*dir), *length, bt),
-            Stmt::Revolve { axis_o, axis_d, angle, .. } => brep_core::revolve(
-                &p,
-                &frame,
-                bv2(axis_o[0], axis_o[1]),
-                bv2(axis_d[0], axis_d[1]),
-                *angle,
-                bt,
-            ),
+            Stmt::Boolean { id, op, a, b } => {
+                boolean(&mut r, &mut built, &mut bodies, (id, *op, a, b), line, bt);
+                continue;
+            }
+            _ => {}
+        }
+        let id = match s {
+            Stmt::Extrude { id, .. } | Stmt::Revolve { id, .. } => id,
             _ => continue,
         };
-        match got {
-            Ok(brep) => {
+        match sweep(s, &by_id, &work, bt) {
+            None => continue,
+            Some(Ok(brep)) => {
                 built.insert(id.clone());
+                bodies.push(Body { id: id.clone(), at: id.clone(), brep: Ok(brep.clone()) });
                 r.solids.push(SolidOut { id: id.clone(), brep });
             }
-            Err(e) => fail(&mut r, line, id, Fault::Brep(e)),
+            Some(Err(f)) => fail(&mut r, line, id, f),
         }
     }
+    r.bodies = bodies.into_iter().filter_map(|b| b.brep.ok().map(|brep| BodyOut { id: b.id, at: b.at, brep })).collect();
 
     // 4. The Make: the one machine, then each Op in order with the tool the previous Op left in the spindle.
     let machine: Option<Machine> = machine_of(doc); // VUGMAKEMACHINELIB (SR544): the one Machine assembly
@@ -500,6 +514,161 @@ impl core::fmt::Debug for Fault {
             Fault::NoMachine => f.write_str("NoMachine"),
             Fault::NoSuchEdge { name, .. } => write!(f, "NoSuchEdge({:?})", name),
             Fault::AmbiguousEdge { name, .. } => write!(f, "AmbiguousEdge({:?})", name),
+            Fault::EmptyBody => f.write_str("EmptyBody"), // VUGDOCBOOL (SR1332)
+            Fault::MultipleSolids { solids } => write!(f, "MultipleSolids({})", solids),
+            Fault::NotSweep => f.write_str("NotSweep"),
+            Fault::Flush { refusal, hint } => write!(f, "Brep({:?}): {}", refusal, hint),
         }
+    }
+}
+
+// ---- VUGDOCBOOL (SR1332, RD-4): the body model ----
+// The face's rule (vessels/vug-view/src/journal.rs:566 `live_solids`, "an edit's solid stands in its on solid's
+// place"), transcribed: bodies in the order they open; a combining feature or an edit replaces its target body's solid.
+
+/// THE extrude / revolve build (step 3's arm, factored so the bare and the combining statement share one road): None
+/// when the sketch is absent (a Doc built in code; the reader refuses it), else the solid or the fault on its line.
+fn sweep(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol) -> Option<Result<Brep, Fault>> {
+    let (sketch, outer) = match s {
+        Stmt::Extrude { sketch, outer, .. } | Stmt::Revolve { sketch, outer, .. } => (sketch, outer),
+        _ => return Some(Err(Fault::NotSweep)),
+    };
+    let wk = &work[*by_id.get(sketch)?];
+    if wk.solved.is_none() {
+        return Some(Err(Fault::Upstream(sketch.clone())));
+    }
+    let Some(eo) = wk.ents.get(outer).copied() else {
+        return Some(Err(Fault::Upstream(outer.clone())));
+    };
+    let Some(p) = sketch_core::profiles(&wk.sk, tol).into_iter().find(|p| p.outer.edges.iter().any(|e| e.src() == eo)) else {
+        return Some(Err(Fault::NoProfile { loops: loops_of(wk, tol) })); // VUGFACEJOURNALFAULTFIXREF (SR590): the closed loops
+    };
+    let (o, z, x) = wk.frame;
+    let frame = match Frame::new(bv3(o), bv3(z), bv3(x)) {
+        Ok(f) => f,
+        Err(e) => return Some(Err(Fault::Brep(e))),
+    };
+    let got = match s {
+        Stmt::Extrude { dir, length, .. } => brep_core::extrude(&p, &frame, bv3(*dir), *length, tol),
+        Stmt::Revolve { axis_o, axis_d, angle, .. } => {
+            brep_core::revolve(&p, &frame, bv2(axis_o[0], axis_o[1]), bv2(axis_d[0], axis_d[1]), *angle, tol)
+        }
+        _ => return Some(Err(Fault::NotSweep)),
+    };
+    Some(got.map_err(Fault::Brep))
+}
+
+/// brep_core's boolean by `op`, settled into ONE body: brep_core's refusal passed through by its own name (the
+/// coincident-face Contact wrapped with [`FLUSH_HINT`], never renamed), no solid `EmptyBody`, several `MultipleSolids`.
+fn settle(a: &Brep, b: &Brep, op: brep_core::Op, tol: Tol) -> Result<Brep, Fault> {
+    let got = match op {
+        brep_core::Op::Union => brep_core::union(a, b, tol),
+        brep_core::Op::Difference => brep_core::difference(a, b, tol),
+        brep_core::Op::Intersection => brep_core::intersection(a, b, tol),
+    };
+    match got {
+        Err(e @ brep_core::Refusal::Contact { what: "coincident faces", .. }) => Err(Fault::Flush { refusal: e, hint: FLUSH_HINT }),
+        Err(e) => Err(Fault::Brep(e)),
+        Ok(r) if r.solids.is_empty() => Err(Fault::EmptyBody),
+        Ok(r) if r.solids.len() > 1 => Err(Fault::MultipleSolids { solids: r.solids.len() }),
+        Ok(r) => Ok(r),
+    }
+}
+
+/// The live solid of body `name`, or the id it waits on (absent: its opener, which never regenerated; held: the
+/// statement that held it).
+fn live(bodies: &[Body], name: &str) -> Result<(usize, Brep), String> {
+    match bodies.iter().position(|b| b.id == name) {
+        None => Err(name.to_string()),
+        Some(k) => match &bodies[k].brep {
+            Ok(b) => Ok((k, b.clone())),
+            Err(w) => Err(w.clone()),
+        },
+    }
+}
+
+/// `Combined`: the feature's solid (THE `sweep`) combined into its body; success stands the statement in the body and
+/// pushes its solid (the combined body, which an Op or edit `on=` it reads); any failure holds the body.
+fn combine(
+    r: &mut Replay,
+    built: &mut BTreeSet<String>,
+    bodies: &mut [Body],
+    (feature, op, into): (&Stmt, brep_core::Op, &String),
+    line: u32,
+    build: impl Fn(&Stmt) -> Option<Result<Brep, Fault>>,
+    tol: Tol,
+) {
+    let id = feature.id().unwrap_or("").to_string();
+    let (k, base) = match live(bodies, into) {
+        Ok(kb) => kb,
+        Err(w) => return fail(r, line, &id, Fault::Upstream(w)),
+    };
+    let got = match build(feature) {
+        None => Err(None),
+        Some(Ok(tool)) => settle(&base, &tool, op, tol).map_err(Some),
+        Some(Err(f)) => Err(Some(f)),
+    };
+    match got {
+        Ok(res) => {
+            bodies[k].brep = Ok(res.clone());
+            bodies[k].at = id.clone();
+            built.insert(id.clone());
+            r.solids.push(SolidOut { id, brep: res });
+        }
+        Err(f) => {
+            bodies[k].brep = Err(id.clone());
+            if let Some(f) = f {
+                fail(r, line, &id, f);
+            }
+        }
+    }
+}
+
+/// `Boolean`: `a` combined with `b`; the result takes `a`'s place under the boolean's id, `b` leaves the table (held
+/// under the boolean's id on any failure).
+fn boolean(
+    r: &mut Replay,
+    built: &mut BTreeSet<String>,
+    bodies: &mut Vec<Body>,
+    (id, op, a, b): (&String, brep_core::Op, &String, &String),
+    line: u32,
+    tol: Tol,
+) {
+    let got = match (live(bodies, a), live(bodies, b)) {
+        (Err(w), _) | (_, Err(w)) => Err(Fault::Upstream(w)),
+        (Ok((_, ba)), Ok((_, bb))) => settle(&ba, &bb, op, tol),
+    };
+    let brep = match got {
+        Ok(res) => {
+            built.insert(id.clone());
+            r.solids.push(SolidOut { id: id.clone(), brep: res.clone() });
+            Ok(res)
+        }
+        Err(f) => {
+            fail(r, line, id, f);
+            Err(id.clone())
+        }
+    };
+    let body = Body { id: id.clone(), at: id.clone(), brep };
+    match bodies.iter().position(|x| x.id == *a) {
+        Some(ka) => bodies[ka] = body,
+        None => bodies.push(body),
+    }
+    bodies.retain(|x| x.id != *b);
+}
+
+/// After `edit_step`: the live body whose standing statement is the edit's `on` takes the edit's solid and stands at
+/// the edit, or is held by it when the edit failed (a held body stays held).
+fn stand(bodies: &mut [Body], s: &Stmt, built: &BTreeSet<String>, r: &Replay) {
+    let (id, on) = match s {
+        Stmt::Fillet { id, on, .. } | Stmt::Chamfer { id, on, .. } => (id, on),
+        _ => return,
+    };
+    for b in bodies.iter_mut().filter(|b| b.at == *on && b.brep.is_ok()) {
+        b.brep = match (built.contains(id), r.solids.last()) {
+            (true, Some(o)) if o.id == *id => Ok(o.brep.clone()),
+            _ => Err(id.clone()),
+        };
+        b.at = id.clone();
     }
 }

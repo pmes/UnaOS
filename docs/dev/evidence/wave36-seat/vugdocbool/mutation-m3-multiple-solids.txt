@@ -1,0 +1,57 @@
+MUTATION m3-multiple-solids in /home/user/exec/vugdocbool/unaos/libs/cad/doc_core/src/replay.rs
+--- old
+Ok(r) if r.solids.len() > 1 => Err(Fault::MultipleSolids { solids: r.solids.len() }),
++++ new
+
+sha256 before 7ce805e00b124e4d4dc142c363e3947f21c5b1ee16563555e68c98d9e0b8c95d
+command: cargo test --offline --locked -p doc_core --test bool
+   Compiling doc_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 3.32s
+     Running tests/bool.rs (<scratch>/tgt-vugF/debug/build/doc_core/67297c67b438b21b/out/bool-67297c67b438b21b)
+
+running 15 tests
+test a_blind_pocket_is_the_plate_less_the_pocket ... ok
+test a_combined_statement_built_in_code_around_a_point_refuses_not_sweep ... ok
+test a_cylinder_cut_across_by_a_plane_is_the_shorter_cylinder ... ok
+test a_common_with_a_through_cylinder_is_the_cylinder_in_the_plate ... ok
+test a_cut_brep_core_does_not_support_refuses_with_its_own_name ... ok
+test an_edit_on_a_feature_stands_in_its_body ... ok
+test diff_names_as_into_and_the_boolean_operands ... ok
+test a_boss_joined_to_the_plate_is_the_sum_less_the_overlap ... ok
+test a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source ... ok
+test a_plate_with_a_through_hole_replays_to_the_closed_form ... ok
+test every_read_refusal_of_the_body_keys_names_line_and_column ... ok
+test every_existing_fixture_draws_the_bodies_the_face_draws_today ... ok
+test the_boolean_statement_gives_the_same_bodies ... ok
+test the_three_fixtures_round_trip_and_replay_to_identical_bytes_and_bodies ... ok
+test every_body_refusal_names_its_line ... FAILED
+
+failures:
+
+---- every_body_refusal_names_its_line stdout ----
+
+thread 'every_body_refusal_names_its_line' (12449) panicked at unaos/libs/cad/doc_core/tests/bool.rs:233:5:
+assertion `left == right` failed: []
+  left: 0
+ right: 1
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<usize, usize>
+   4: bool::only_failure
+   5: bool::every_body_refusal_names_its_line
+   6: bool::every_body_refusal_names_its_line::{closure#0}
+   7: <bool::every_body_refusal_names_its_line::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    every_body_refusal_names_its_line
+
+test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+error: test failed, to rerun pass `-p doc_core --test bool`
+rc=101
+sha256 restored b8e1b6df2a0d3c4d8bfa80d0d052df73df1556a759978a8f5acc88063db4e35d DIFFERS (the script's restore of an empty replacement could not locate it; restored by hand by re-inserting the removed line between the EmptyBody and Ok(r) arms)
+sha256 restored 7ce805e00b124e4d4dc142c363e3947f21c5b1ee16563555e68c98d9e0b8c95d IDENTICAL (by hand)

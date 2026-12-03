@@ -1,0 +1,32 @@
+VUGDOCBOOL (SR1332) older-reader witness: doc_core AT THE CUT 99a98dab6 (git archive 99a98dab6 unaos/libs/cad/doc_core, its path deps pointed at this worktree's sketch_core / brep_core / make_core), reading the new spellings.
+command: cargo run --offline (scratch crate oldreader, its own workspace)
+
+== output
+extrude as= into=: refused line 15 col 56 UnknownKey("as")
+revolve as= into=: refused line 15 col 84 UnknownKey("as")
+boolean: refused line 16 col 1 UnknownVerb("boolean")
+no cut (control): reads, 14 statements
+rc=0
+
+== src/main.rs
+//! VUGDOCBOOL (SR1332) evidence: doc_core AT THE CUT 99a98dab6 (git archive) reading the three new spellings.
+fn main() {
+    let pre = "vug-doc version=1 lin=1e-6 ang=1e-9\n\
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\n\
+point s1a sketch=s1 x=0 y=0\npoint s1b sketch=s1 x=40 y=0\npoint s1c sketch=s1 x=40 y=30\npoint s1d sketch=s1 x=0 y=30\n\
+line s1l1 sketch=s1 a=s1a b=s1b\nline s1l2 sketch=s1 a=s1b b=s1c\nline s1l3 sketch=s1 a=s1c b=s1d\nline s1l4 sketch=s1 a=s1d b=s1a\n\
+extrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10\n\
+sketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]\npoint s2p sketch=s2 x=20 y=15\ncircle s2o sketch=s2 centre=s2p r=5\n";
+    let cases = [
+        ("extrude as= into=", format!("{pre}extrude hole sketch=s2 outer=s2o dir=[0 0 1] length=12 as=cut into=plate\n")),
+        ("revolve as= into=", format!("{pre}revolve ring sketch=s2 outer=s2o axis_o=[0 0] axis_d=[0 1] angle=6.283185307179586 as=join into=plate\n")),
+        ("boolean", format!("{pre}extrude pin sketch=s2 outer=s2o dir=[0 0 1] length=12\nboolean b1 op=difference a=plate b=pin\n")),
+        ("no cut (control)", format!("{pre}extrude pin sketch=s2 outer=s2o dir=[0 0 1] length=12\n")),
+    ];
+    for (what, text) in cases {
+        match doc_core::read(&text) {
+            Ok(d) => println!("{what}: reads, {} statements", d.stmts.len()),
+            Err(r) => println!("{what}: refused line {} col {} {:?}", r.line, r.col, r.what),
+        }
+    }
+}

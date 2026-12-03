@@ -199,6 +199,11 @@ fn fault_name(f: &Fault) -> String {
         // VUGFACEFILLET (SR511): an edge name that no longer resolves, or resolves twice.
         Fault::NoSuchEdge { name: n, .. } => format!("no-such-edge({})", n),
         Fault::AmbiguousEdge { name: n, .. } => format!("ambiguous-edge({})", n),
+        // VUGDOCBOOL (SR1332): a combine / boolean whose result is no one body; the flush Contact with its hint.
+        Fault::EmptyBody => String::from("empty-body"),
+        Fault::MultipleSolids { solids } => format!("multiple-solids({})", solids),
+        Fault::NotSweep => String::from("not-sweep"),
+        Fault::Flush { refusal, hint } => format!("brep {:?}: {}", refusal, hint),
     }
 }
 

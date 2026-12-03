@@ -1,0 +1,47 @@
+MUTATION nostd-gored in /home/user/exec/vugdocbool/unaos/libs/cad/doc_core/src/lib.rs
+--- old
+pub const VERSION: u32 = 1;
++++ new
+pub const VERSION: u32 = 1;
+pub fn _std_probe() -> std::string::String { std::string::String::new() }
+sha256 before c8a6e84f50970957348a1347792daa9ea74fbfcdffdd221b0962bf26c27fc9aa
+command: cargo check --offline --locked -p doc_core --no-default-features
+    Checking doc_core v0.1.0 (/home/user/exec/vugdocbool/unaos/libs/cad/doc_core)
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/cad/doc_core/src/lib.rs:95:24
+   |
+95 | pub fn _std_probe() -> std::string::String { std::string::String::new() }
+   |                        ^^^ use of unresolved module or unlinked crate `std`
+   |
+   = help: if you wanted to use a crate named `std`, use `cargo add std` to add it to your `Cargo.toml`
+help: consider importing this module
+   |
+54 + use alloc::string;
+   |
+help: if you import `string`, refer to it directly
+   |
+95 - pub fn _std_probe() -> std::string::String { std::string::String::new() }
+95 + pub fn _std_probe() -> string::String { std::string::String::new() }
+   |
+
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/cad/doc_core/src/lib.rs:95:46
+   |
+95 | pub fn _std_probe() -> std::string::String { std::string::String::new() }
+   |                                              ^^^ use of unresolved module or unlinked crate `std`
+   |
+   = help: if you wanted to use a crate named `std`, use `cargo add std` to add it to your `Cargo.toml`
+help: consider importing this struct
+   |
+54 + use alloc::string::String;
+   |
+help: if you import `String`, refer to it directly
+   |
+95 - pub fn _std_probe() -> std::string::String { std::string::String::new() }
+95 + pub fn _std_probe() -> std::string::String { String::new() }
+   |
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `doc_core` (lib) due to 2 previous errors
+rc=101
+sha256 restored c8a6e84f50970957348a1347792daa9ea74fbfcdffdd221b0962bf26c27fc9aa IDENTICAL
