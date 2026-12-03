@@ -2293,7 +2293,7 @@ pub fn edit_timeline() -> Option<timeline_core::Timeline> {
 
 /// The Player closed: its editor state goes (a later open of the same EDL reads the saved file afresh).
 pub fn edit_close() {
-    *EDIT.lock() = None; SCRUB_WANT.store(i64::MIN, Ordering::Release); BAND_DIRTY.store(false, Ordering::Release); thumbs_close(); shuttle_close(); meter_clear(); band_note_clear(); SEQ_KEPT.lock().clear(); // STRIAKROLL (LEDGER SR9003): the tool goes with the face. STRIAKTHUMBS (LEDGER SR9019): the stills go too. STRIAKSHUTTLE (SR9061): the Player closed, 1x (file tail). STRIAKMETER (SR9058): holds and latches go with the editor state (file tail). STRIAKINSERTALL (SR9090): the note goes with the editor state; STRIAKSEQSOUND (LEDGER SR9103): the Player's kept sequence frames go with it (file tail); NLE6DRAGSNAP (rmbp-ledger B977): no band to repaint (file tail)
+    *EDIT.lock() = None; press_word_take(); SCRUB_WANT.store(i64::MIN, Ordering::Release); BAND_DIRTY.store(false, Ordering::Release); thumbs_close(); shuttle_close(); meter_clear(); band_note_clear(); SEQ_KEPT.lock().clear(); // STRIAKROLL (LEDGER SR9003): the tool goes with the face. STRIAKTHUMBS (LEDGER SR9019): the stills go too. STRIAKSHUTTLE (SR9061): the Player closed, 1x (file tail). STRIAKMETER (SR9058): holds and latches go with the editor state (file tail). STRIAKINSERTALL (SR9090): the note goes with the editor state; STRIAKSEQSOUND (LEDGER SR9103): the Player's kept sequence frames go with it (file tail); NLE6DRAGSNAP (rmbp-ledger B977): no band to repaint (file tail)
 }
 
 /// The present's view band: with an editor state for the live job's EDL, timeline_core's track view (`Role::Tracks`, the
@@ -2634,6 +2634,7 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
     let Some(mut g) = EDIT.try_lock() else { return false };
     let Some(e) = g.as_mut().filter(|e| e.path == path) else { return false };
     let input = Input::Press { x: x as f64, y: (y - y0) as f64, mods: press_mods() };
+    press_word_take(); // STRIAUNITEDK review round (SR10259): a word an earlier press posted and no release ran goes
     let next = face_walk(e, &timeline_core::face::Event { input: Some(input), from: timeline_core::face::Surfaces::default() }); // STRIAUNITEDK part 2 (SR10259): the core's ONE input order first (the history note's clear, SR1318; the help takes a press while it shows, SR1316)
     band_note_clear(); // STRIAKINSERTALL (SR9090): a band press ends the band's note (it marks BAND_DIRTY: the band repaints); STRIAUNITEDK part 2: after the walk, which reads a history note first
     match next {
@@ -2655,12 +2656,7 @@ pub fn edit_press(path: &str, x: usize, y: usize) -> bool {
     drop(th);
     let plan = timeline_core::face::perform::pressed(&p, &e.st); // STRIAUNITEDK (SR10259): what the press asks of the face is the core's plan
     match &p { // every answer, no wildcard: the wire and the word road
-        Pressed::Verb(w) => { // STRIAKSNAPSHOW (SR9104): the snap-off badge: the word road's `snap`, no drag
-            let at = e.st.playhead;
-            if *w == "snap" {
-                edit_snap(&mut e.face.snap_off, at);
-            }
-        }
+        Pressed::Verb(w) => press_word_post(*w), // STRIAKSNAPSHOW (SR9104): the snap-off badge's word; STRIAUNITEDK review round (SR10259): ANY word the press answers, the host's `self.verb(w)` (nle_face.rs:462), run on the pass by the word road (it may save: never at router depth)
         Pressed::Taken(_) | Pressed::Began(_) => {}
         Pressed::Refused(why) => {
             let (t, i) = l.transition_at(&e.st.timeline, x as f64, (y - y0) as f64).unwrap_or((0, 0));
@@ -2729,8 +2725,37 @@ pub fn edit_drag_end(path: &str) -> Option<u64> {
     }
     let peaks = NoPeaks;
     let at = timeline_core::face::At { layout: l, peaks: &peaks, split: true, meter: None };
-    let r = timeline_core::face::release(&input, &mut e.face, &mut e.st, &at)?; // STRIAFACEBINB (SR1310): the release carries the modifier facts (the bin release reads them; the band release reads none)
-    release_arm(path, g, r.arm)
+    let r = timeline_core::face::release(&input, &mut e.face, &mut e.st, &at); // STRIAFACEBINB (SR1310): the release carries the modifier facts (the bin release reads them; the band release reads none)
+    let ms = seek_ms(e.st.timeline.tb, e.st.playhead);
+    let back = match r {
+        Some(r) => release_arm(path, g, r.arm),
+        None => {
+            drop(g);
+            None
+        }
+    };
+    match press_word_take() { // STRIAUNITEDK review round (SR10259): the press's word, on the pass after its release (the host runs it at the press: QUEUE NLE-KERNEL-BADGE-TIMING)
+        Some(w) => edit_word_road(path, w, ms, false).or(back),
+        None => back,
+    }
+}
+
+/// STRIAUNITEDK review round (SR10259): the word a band press answered (`Pressed::Verb`), posted at router depth for the
+/// pass ([`edit_drag_end`] runs it through [`edit_word_road`] after the release). Lock order: EDIT -> PRESS_WORD; never
+/// held while EDIT is taken.
+static PRESS_WORD: crate::sync::Mutex<Option<&'static str>> = crate::sync::Mutex::new(None);
+
+/// Router depth: post `w` (a busy lock drops it, said on the wire).
+fn press_word_post(w: &'static str) {
+    match PRESS_WORD.try_lock() {
+        Some(mut g) => *g = Some(w),
+        None => serial_println!("[nle] press word {} dropped (busy)", w),
+    }
+}
+
+/// Take the posted word (the pass, or a press clearing a stale one: a try at router depth).
+fn press_word_take() -> Option<&'static str> {
+    PRESS_WORD.try_lock().and_then(|mut g| g.take())
 }
 
 /// STRIAUNITEDK (SR10259): THE performer of a release's arm (the pass; `g` the EDIT lock [`edit_drag_end`] took; `tests nleplan`
