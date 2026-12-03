@@ -1,0 +1,87 @@
+   Compiling material_core v0.1.0 (/home/user/exec/vugmaterials/unaos/libs/cad/material_core)
+    Finished `test` profile [unoptimized] target(s) in 2.18s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/9c4a6878f115cc73/out/material_core-9c4a6878f115cc73)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/library.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/b2d1dd54a63fb25f/out/library-b2d1dd54a63fb25f)
+
+running 6 tests
+test a_checked_figure_is_reported_checked ... ok
+test bad_entries_are_refused_by_name ... ok
+library: steel-s235 G derived 80769.23076923077 MPa vs published 81000 rel 2.8490028490028903e-3
+library: al-6061-t6 G derived 25902.255639097744 MPa vs published 26000 rel 3.7593984962406048e-3
+test derived_shear_modulus_agrees_with_the_published_figure ... ok
+test no_builtin_figure_claims_checked ... ok
+test library_lookup_and_add_refuse_by_name ... ok
+test the_starting_set_carries_exactly_its_sourced_fields ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/matrix.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/229dffb6cbd45ea8/out/matrix-229dffb6cbd45ea8)
+
+running 6 tests
+matrix: eigenvalues [80769.23076923077, 80769.23076923077, 80769.23076923077, 161538.4615384615, 161538.4615384615, 524999.9999999999] worst rel 2.217434701465425e-16
+matrix: steel-s235 rel(C, K/G) 2.0590465085036095e-16  |CS-I| 2.220446049250313e-16
+matrix: al-6061-t6 rel(C, K/G) 0e0  |CS-I| 2.220446049250313e-16
+matrix: iso-fixture rel(C, K/G) 2.1221543041368323e-16  |CS-I| 1.1102230246251565e-16
+matrix: isotropic worst rel 2.1221543041368323e-16 |CS-I| 2.220446049250313e-16
+test isotropic_eigenvalues_are_the_bulk_and_shear_moduli ... ok
+test isotropic_stiffness_is_the_closed_form_and_inverts_the_compliance ... ok
+matrix: isotropic rotated rel 2.059046508503609e-16
+matrix: transverse about z rel 2.2698417021763334e-16
+test bond_rotation ... ok
+matrix: pd nu_xy test compliance_and_stiffness_are_symmetric_bitwise ... 0.ok
+3 nu_xz 0.828293 closed true core true
+matrix: pd nu_xy 0.3 nu_xz -0.828293 closed true core true
+matrix: pd nu_xy 0.3 nu_xz 0.845027 closed false core false
+matrix: pd nu_xy 0.3 nu_xz -0.845027 closed false core false
+matrix: pd nu_xy 0.99 nu_xz 0.010000 closed true core true
+matrix: pd nu_xy -0.99 nu_xz 0.010000 closed true core true
+matrix: pd nu_xy 1.01 nu_xz 0.010000 closed false core false
+matrix: pd nu_xy -1.01 nu_xz 0.010000 closed false core false
+test positive_definiteness_matches_the_closed_form_condition ... ok
+matrix: transverse 3000.0 |CS-I| 2.220446049250313e-16
+matrix: transverse 1000.0 |CS-I| 1.7763568394002505e-15
+matrix: transverse 181000.0 |CS-I| 2.220446049250313e-16
+matrix: transverse 10.0 |CS-I| 1.7763568394002505e-15
+matrix: transverse worst |CS-I| 1.7763568394002505e-15
+matrix: isotropic limit rel 4.209195777996263e-16
+test transverse_compliance_and_stiffness ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/strength.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/7db7a1d412415c36/out/strength-7db7a1d412415c36)
+
+running 3 tests
+test infill_below_solid_is_refused_by_name ... ok
+test bulk_metals_use_their_yield ... ok
+test a_printed_part_uses_its_weakest_known_strength_and_says_so ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/units.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/5e2771bb1b26a826/out/units-5e2771bb1b26a826)
+
+running 4 tests
+units: Psi ours 6.894757293168361e3 NIST 6.894757e3 rel 4.252047768583762e-8
+units: Ksi ours 6.894757293168361e6 NIST 6.894757e6 rel 4.252047770483281e-8
+units: LbPerIn3 ours 2.767990471020312e4 NIST 2.76799e4 rel 1.7016691246498106e-7test a_unit_of_the_wrong_kind_is_refused_by_name ... ok
+
+units: LbPerFt3 ours 1.6018463373960145e1 NIST 1.601846e1 rel 2.1062949522985244e-7
+units: NIST worst rel 2.1062949522985244e-7
+test factors_match_nist_sp811_appendix_b ... ok
+units: round trip 162 figures, worst rel 2.067951531382569e-16
+test every_builtin_figure_and_every_unit_round_trips ... ok
+units: exact-definition worst rel 4.0343123960790285e-16
+test factors_are_the_exact_definitions ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests material_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

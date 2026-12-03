@@ -1,0 +1,12 @@
+GO-RED strength
+file: unaos/libs/cad/material_core/src/strength.rs
+mutation: 'if xy.value() < z.value() { pick(Field::UltimateXy' -> 'if xy.value() > z.value() { pick(Field::UltimateXy'
+command: cargo test --offline -p material_core --test strength
+rc=101
+test bulk_metals_use_their_yield ... ok
+test infill_below_solid_is_refused_by_name ... ok
+test a_printed_part_uses_its_weakest_known_strength_and_says_so ... FAILED
+thread 'a_printed_part_uses_its_weakest_known_strength_and_says_so' (21307) panicked at unaos/libs/cad/material_core/tests/strength.rs:74:5:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+error: test failed, to rerun pass `-p material_core --test strength`
+restored sha256 before=234734f73afd5f4ec415b68ecc188b62fadabc52f0457636a94ddd3ae3e1286c after=234734f73afd5f4ec415b68ecc188b62fadabc52f0457636a94ddd3ae3e1286c identical=True

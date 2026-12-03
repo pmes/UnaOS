@@ -2892,6 +2892,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "material_core"
+version = "0.1.0"
+dependencies = [
+ "geom_core",
+]
+
+[[package]]
 name = "matrix"
 version = "0.1.0"
 dependencies = [

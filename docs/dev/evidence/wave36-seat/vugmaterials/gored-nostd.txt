@@ -1,0 +1,8 @@
+GO-RED nostd
+file: unaos/libs/cad/material_core/src/lib.rs
+mutation: 'pub use unit::{Kind, Unit};\n' -> 'pub use unit::{Kind, Unit};\nfn _planted() { println!("std"); }\n'
+command: cargo check --offline -p material_core --no-default-features
+rc=101
+error: cannot find macro `println` in this scope
+error: could not compile `material_core` (lib) due to 1 previous error
+restored sha256 before=68e0f04e3432e79f7f42a2a491278fab7962db91159d56bbd13238c60bb7c162 after=68e0f04e3432e79f7f42a2a491278fab7962db91159d56bbd13238c60bb7c162 identical=True

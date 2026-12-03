@@ -1,0 +1,16 @@
+GO-RED matrix
+file: unaos/libs/cad/material_core/src/matrix.rs
+mutation: 'sym(&mut c, 0, 2, -cc / d2);' -> 'sym(&mut c, 0, 2, cc / d2);'
+command: cargo test --offline -p material_core --test matrix
+rc=101
+test isotropic_eigenvalues_are_the_bulk_and_shear_moduli ... ok
+test positive_definiteness_matches_the_closed_form_condition ... ok
+test isotropic_stiffness_is_the_closed_form_and_inverts_the_compliance ... ok
+test compliance_and_stiffness_are_symmetric_bitwise ... ok
+test bond_rotation ... FAILED
+test transverse_compliance_and_stiffness ... FAILED
+thread 'bond_rotation' (21163) panicked at unaos/libs/cad/material_core/tests/matrix.rs:239:5:
+thread 'transverse_compliance_and_stiffness' (21168) panicked at unaos/libs/cad/material_core/tests/matrix.rs:155:9:
+test result: FAILED. 4 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+error: test failed, to rerun pass `-p material_core --test matrix`
+restored sha256 before=3c7ab5ca024357e06f7255c2784979b93098ab4750c523f3ac59d10cb9cae358 after=3c7ab5ca024357e06f7255c2784979b93098ab4750c523f3ac59d10cb9cae358 identical=True
