@@ -1,0 +1,9 @@
+MEASURE: PASS — SR1331 makes a brep reference survive an upstream edit: a swept face carries its source sketch entity beside its unchanged four-field Name, a boolean face its operand and that operand's source, a blend the edge it replaced, and an edge or vertex is named by the faces that bound it; a reference resolves by equality of sources with no geometry and no tolerance, refuses by name when a source is gone or the match is not unique, and has a stable word form; old four-word names resolve by today's exact rule so every document and every consumer is unchanged at this commit.
+
+Conditions (a)-(f) from the seat, and where each is met:
+(a) literal-census.txt: no struct literal or destructuring of brep_core Face / Edge / Vertex outside brep_core in this tree or in origin/exec-rmbp-vugvolmesh, -vugfeaelement, -vuganalysis; Face::src stays on the struct.
+(b) tests/names.rs a_slot_cut_clean_through_refuses_its_split_faces_by_name_and_names_the_rest: 12 faces, 4 mint (B, D, two walls), the split top / bottom / A / C refuse Ambiguous { Face, 2 }; all 24 edges and 16 vertices mint. VUG-BREP-NAMES-SPLIT owed in the ledger row.
+(c) tests/names.rs a_cut_edge_whose_index_name_is_ambiguous_has_a_unique_source_reference.
+(d) OP_WORDS / ROLE_WORDS pinned by literal arrays in tests/names.rs with doc_core/src/lib.rs:429-447 in the comment; D2 deletes doc_core's copy. No cross-crate file read.
+(e) tests/names.rs the_same_body_built_twice_gives_the_same_words_byte_for_byte.
+(f) no doc_core / vug-view / step_core / geom_core / sketch_core edit; rule 20 row; rule 21 untouched; vug.md one exact-substring replacement.

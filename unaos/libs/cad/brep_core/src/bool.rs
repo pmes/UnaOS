@@ -23,7 +23,10 @@
 //! Names: a kept sub-face keeps its source face's `Name` (the persistent reference across a boolean, resolved by
 //! [`faces_named`]); a kept piece of a source edge keeps its edge's; a section edge is `Boolean / Section` with the
 //! two source face Ids, a pierce vertex `Boolean / Section` with (edge Id, face Id). Result Ids are minted fresh in a
-//! fixed order, so the same inputs give the same Ids; Ids across two operands collide (VUG-BREP-NAMES owed).
+//! fixed order, so the same inputs give the same Ids; Ids across two operands collide, and so do two operands' Names.
+//! VUGNAMES (LEDGER SR1331): a kept face's `src` is `Source::Operand { k, of }` (k = 0 for the first argument), so
+//! the persistent reference (src/names.rs) of every result face, and of every edge and vertex by its faces, tells the
+//! operands apart; a face SPLIT into pieces keeps one source on each piece, and its reference refuses `Ambiguous`.
 //! A union of disjoint solids is two solids of one shell each; an empty result is an empty Brep.
 
 use crate::Refusal;
@@ -35,9 +38,11 @@ use crate::classify::{
 use crate::curve::Curve;
 use geom_core::{CirclePlane, Line, LineCylinder, LinePlane, Plane, Tol, Vec3, circle_plane, line_cylinder, line_plane};
 use crate::mass::shell_volume;
+use crate::names::Source;
 use crate::surface::{Intersection, Surface, intersect};
 use crate::topo::{Brep, Id, Name, OpKind, Role, UvBox};
 use crate::validate::validate;
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -626,7 +631,8 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
             loops.push(lp);
         }
         let name = ops[s.k].faces[s.src as usize].name;
-        out.add_face(name, s.surface, s.reversed != *flip, s.uv, &loops);
+        let f = out.add_face(name, s.surface, s.reversed != *flip, s.uv, &loops);
+        out.faces[f as usize].src = Source::Operand { k: s.k as u8, of: Box::new(ops[s.k].faces[s.src as usize].src.clone()) };
     }
     for (e, u) in uses.iter().enumerate() {
         if u[0] != 1 || u[1] != 1 {

@@ -1,0 +1,11 @@
+== go-red blend-source: mutate unaos/libs/cad/brep_core/src/fillet.rs
+-- old:             w.faces[bf as usize].src = src;
+-- new:             let _ = (bf, src);
+sha256 before: bfd37a7c83ec7728cc16ca5b232fcf478b2542930fd219a31c8bc760a69dc68b
+occurrences: 1
+cargo test -p brep_core --test names -> rc=101 (mutated)
+test words_round_trip_and_are_stable ... FAILED
+thread 'words_round_trip_and_are_stable' (10096) panicked at unaos/libs/cad/brep_core/tests/names.rs:431:86:
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+error: test failed, to rerun pass `-p brep_core --test names`
+sha256 after restore: bfd37a7c83ec7728cc16ca5b232fcf478b2542930fd219a31c8bc760a69dc68b IDENTICAL

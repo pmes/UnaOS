@@ -27,6 +27,12 @@
 //!
 //! VUGBREP3 (LEDGER SR502) builds [`fillet`] / [`chamfer`] of straight edges between two planar faces, convex or
 //! concave (src/fillet.rs: the cylinder blend, the chamfer plane; `RadiusTooLarge` and `CornerNotBlended` by name).
+//!
+//! VUGNAMES (LEDGER SR1331, decision RD-2) builds the reference that survives an upstream edit (src/names.rs): each
+//! face carries its [`Source`] (the sketch entity it was swept from, the boolean operand it was kept from, the edge or
+//! vertex a blend replaced), edges and vertices are named by the faces that bound them ([`EdgeRef`], [`VertexRef`]),
+//! [`Brep::resolve_edge`] and its siblings refuse by name ([`NameRefusal`]), and [`Ref::to_word`] / [`Ref::from_word`]
+//! give the stable text; the four-word index form ([`Ref::Name`]) resolves by today's exact-Name rule.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -43,6 +49,8 @@ mod earcut;
 // VUGBREP3 (SR502): fillets and chamfers.
 pub mod fillet;
 pub mod mass;
+// VUGNAMES (SR1331): persistent references.
+pub mod names;
 pub mod primitives;
 mod quad;
 pub mod surface;
@@ -56,6 +64,7 @@ pub use classify::{Class, Where, point_in_solid};
 pub use curve::{Curve, Frame, NurbsCurve};
 pub use fillet::{chamfer, fillet};
 pub use mass::{Mass, area, centroid, inertia, properties, volume};
+pub use names::{EdgeRef, NameRefusal, OP_WORDS, ROLE_WORDS, Ref, RefKind, Source, VertexRef, WordRefusal};
 pub use surface::{Intersection, Surface, SurfaceKind, intersect};
 pub use tess::{Tessellation, tessellate};
 pub use topo::{Brep, CoEdge, Edge, Entity, Face, Id, Loop, Name, OpKind, Role, Shell, Solid, UvBox, Vertex};

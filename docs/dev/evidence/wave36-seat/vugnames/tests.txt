@@ -1,0 +1,44 @@
+VUGNAMES (SR1331) test evidence. Worktree exec-rmbp-vugnames, cut 1094b8238.
+Env: CARGO_TARGET_DIR=<executor-private> CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_BUILD_JOBS=2
+
+1. BASELINE, before any edit, at 1094b8238:
+   cargo test --offline --locked --no-fail-fast -p geom_core -p sketch_core -p brep_core -p mesh_core -p doc_core -p step_core -p make_core -p scan_core -p photo_core -p pump_core -p vug-view -p doc_host -p photo -p scan
+   rc=0; 561 passed, 0 failed, 0 ignored over 75 test result lines
+2. AFTER (the same command on the commit's tree):
+   rc=0; 573 passed, 0 failed, 0 ignored over 76 test result lines
+   Test-name sets (binary :: test :: status) compared with comm: only in baseline = 0; only after = 12, all of them tests/names.rs:
+     tests/names.rs :: a_cut_edge_whose_index_name_is_ambiguous_has_a_unique_source_reference :: ok
+     tests/names.rs :: a_deleted_source_refuses_by_name :: ok
+     tests/names.rs :: a_dimension_edit_keeps_every_reference :: ok
+     tests/names.rs :: a_named_edge_survives_an_inserted_segment_and_a_rotated_loop :: ok
+     tests/names.rs :: a_named_edge_survives_the_edit_through_a_reflecting_revolve :: ok
+     tests/names.rs :: a_slot_cut_clean_through_refuses_its_split_faces_by_name_and_names_the_rest :: ok
+     tests/names.rs :: an_old_four_word_reference_reads_as_before_and_upgrades :: ok
+     tests/names.rs :: every_reference_is_unique_and_resolves_to_itself :: ok
+     tests/names.rs :: the_index_name_of_the_same_edge_moves_after_the_edit :: ok
+     tests/names.rs :: the_same_body_built_twice_gives_the_same_words_byte_for_byte :: ok
+     tests/names.rs :: two_operands_with_identical_local_sources_do_not_collide :: ok
+     tests/names.rs :: words_round_trip_and_are_stable :: ok
+   brep_core alone: 73 passed, 0 failed (61 at the cut + 12 new); 0 compiler warnings.
+
+3. Measured, then pinned (tests/names.rs, final tree, --nocapture --test-threads=1, rc=0):
+   VUGNAMES extrude: worst end-point distance after the edit = 0e0 (pinned 0e0)
+   VUGNAMES revolve: worst end-point distance after the edit = 6.123233995736766e-15 (pinned 1e-14)
+   VUGNAMES slot: faces 12 (minted 4), edges 24 (all minted), vertices 16 (all minted)
+   VUGNAMES upgrade: [extrude cap_end 0 0] -> [edge [extrude cap_end 0 0] [swept extrude 4]]
+   VUGNAMES upgrade: [extrude sweep 0 1] -> [edge [swept extrude 4] [swept extrude 5]]
+   VUGNAMES words: 379 references round-tripped
+
+4. no_std: cargo check --offline --locked -p brep_core --no-default-features rc=0; go-red in gored-nostd.txt (rc=101).
+
+5. Go-red by mutation (each file restored byte-identical by sha256; the logs here):
+   gored-blend-source.txt: cargo test -p brep_core --test names -> rc=101 (mutated) ; sha256 after restore: bfd37a7c83ec7728cc16ca5b232fcf478b2542930fd219a31c8bc760a69dc68b IDENTICAL
+   gored-nostd.txt: clean tree: rc=0, Checking brep_core v0.1.0 (/home/user/exec/vugnames/unaos/libs/cad/brep_core) ; restored byte-identical: True
+   gored-operand-index.txt: cargo test -p brep_core --test names -> rc=101 (mutated) ; sha256 after restore: c44fb68b11ac52fd6a70cd5314cc2dea885d9a6fec630116f241f5f90d4512f9 IDENTICAL
+   gored-revolve-reflection.txt: cargo test -p brep_core --test names reflecting -> rc=101 (mutated) ; sha256 after restore: ff51e44fa936a7e3e17bda397f775fd3d882062f9e39f0587434d2a3f4a72187 IDENTICAL
+   gored-sourcegone-skipped.txt: cargo test -p brep_core --test names deleted_source -> rc=101 (mutated) ; sha256 after restore: 0aa51819938e2a9258b6ac187fe970b21319592f0148446a8713858ccd510ce0 IDENTICAL
+   gored-sources-dropped.txt: cargo test -p brep_core --test names a_named_edge -> rc=101 (mutated) ; sha256 after restore: ff51e44fa936a7e3e17bda397f775fd3d882062f9e39f0587434d2a3f4a72187 IDENTICAL
+   gored-writer-drops-ends.txt: cargo test -p brep_core --test names words_round_trip -> rc=101 (mutated) ; sha256 after restore: 0aa51819938e2a9258b6ac187fe970b21319592f0148446a8713858ccd510ce0 IDENTICAL
+   Note: writer-drops-ends was GREEN on its first run: no reference in the round-trip set used the end-ring form. The D
+   profile (two sweep edges between the same two faces) was added to the bodies and a pinned end-ring literal to the test;
+   the mutation is now red (the log here is that second run).
