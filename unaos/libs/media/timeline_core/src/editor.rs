@@ -5181,6 +5181,9 @@ pub fn shuttle_rate(word: &str, playing: bool, rate: i64, max: i64) -> i64 {
     }
 }
 
+/// STRIAUNITEDK (SR10259): the fastest shuttle (frames per clock tick), the `max` both faces hand [`shuttle_rate`].
+pub const SHUTTLE_MAX: i64 = 8;
+
 #[cfg(test)]
 mod striakshuttle_tests {
     use super::shuttle_rate;
@@ -16136,4 +16139,42 @@ pub fn step_words(v: &str) -> Option<i64> {
     };
     let n = w.next()?.parse::<i64>().ok().filter(|&n| n > 0)?;
     w.next().is_none().then_some(sign * n)
+}
+
+// ---- STRIAUNITEDK (LEDGER SR10259): the four gain step words, named once (named tail block) ----
+// `gain-` / `gain+` step the selected clip's gain and `track-gain-` / `track-gain+` its track's, one [`GAIN_STEP_CDB`] each,
+// through THE verb dispatch. A face that words what a gain step did (the kernel Player's audio line) asks [`gain_step_word`]
+// instead of keeping the list.
+
+/// `v` is one of the four gain step words (surrounding spaces ignored, no argument).
+pub fn gain_step_word(v: &str) -> bool {
+    matches!(v.trim(), "gain-" | "gain+" | "track-gain-" | "track-gain+")
+}
+
+#[cfg(test)]
+mod striaunitedk_gain_tests {
+    use super::*;
+    use crate::{Clip, Kind};
+
+    /// Over every face word: `gain_step_word` is true exactly for the words whose verb moves the selected audio clip's gain
+    /// or its track's gain by one step.
+    #[test]
+    fn striaunitedk_gain_step_word_is_the_step_words() {
+        for w in crate::face::VERBS {
+            let mut tl = Timeline::new(25);
+            let a = tl.add_source("A", 100);
+            tl.add_track(Kind::Audio);
+            tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 40, 0)];
+            let mut st = EditorState::new(tl);
+            st.select(0, 0).unwrap();
+            st.seek(5);
+            let (c0, t0) = (st.timeline.tracks[0].clips[0].gain_cdb, st.timeline.tracks[0].gain_cdb);
+            let _ = st.verb(w);
+            let step = st.timeline.tracks.first().map_or(false, |t| t.clips.first().map_or(false, |c| (c.gain_cdb - c0).abs() == GAIN_STEP_CDB) || (t.gain_cdb - t0).abs() == GAIN_STEP_CDB);
+            assert_eq!(gain_step_word(w), step, "{w}");
+        }
+        assert!(gain_step_word(" gain+ "));
+        assert!(!gain_step_word("gain"));
+        assert!(!gain_step_word("gain+ 3"));
+    }
 }

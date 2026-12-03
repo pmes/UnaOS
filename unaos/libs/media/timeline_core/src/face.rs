@@ -419,6 +419,8 @@ pub struct State {
     pub xform_at: Option<(f64, f64)>,
     /// STRIAXFORMALIGNMORE (SR9148): the pointer cursor keyword last fired.
     pub xform_cursor: &'static str,
+    /// STRIAUNITEDK (SR10259): the `(commits, peaks generation)` the editor's `magnets` were filled under ([`perform::magnets`]).
+    pub magnets_at: Option<(usize, u64)>,
 }
 
 impl Default for State {
@@ -448,6 +450,7 @@ impl Default for State {
             xform_drag: None,
             xform_at: None,
             xform_cursor: "default",
+            magnets_at: None,
         }
     }
 }
@@ -461,6 +464,7 @@ pub use bin::{bin, bin_bar, bin_carry_cancel, bin_carry_kept_marks, bin_slots, s
 pub mod preview;
 pub use preview::{crop, crop_hover, cursor, cursor_changed, history, history_entry_at, lit, preview_history, preview_meter, redo_entry_at, xform, xform_hover, xform_split, Meter, Note, Picked, Pictured, PreviewAt, SplitPointer};
 pub mod source;
+pub mod perform; // STRIAUNITEDK (SR10259): what a face performs after an answer (both faces read it)
 pub use source::{source_drag, source_ruler, source_scrub, src_ruler_band, SourceAt, SourceDragged, Sourced, SrcSnap, SRC_RULER_H};
 
 /// What the host answers for one pointer input, the facts the core does not hold yet: the face's geometry (the host's
@@ -552,7 +556,7 @@ pub fn press(input: &Input, st: &mut State, ed: &mut EditorState, at: &At) -> Op
         return Some(Pressed::Verb("snap"));
     }
     let (shift, alt, slip) = (mods.held(keys::SHIFT), mods.held(keys::ALT), mods.held(keys::CTRL) || mods.held(keys::META));
-    ed.magnets = if view::press_nosnap(alt, st.snap_off) { Vec::new() } else { view::magnets_of(ed, at.peaks) }; // STRIASNAPMAGNETAUDIO (SR9989)
+    perform::magnets(st, ed, at.peaks, view::press_nosnap(alt, st.snap_off)); // STRIASNAPMAGNETAUDIO (SR9989); STRIAUNITEDK (SR10259): refilled only when the document or the peaks changed
     if let (Some(ch), false) = (st.grade_slider.ch, shift || slip) { // STRIAGRADESLIDER (SR9986): the armed slider on the selected video clip's body
         if let Some(d) = view::GradeDrag::begin(ed, l, x, y, ch) {
             st.drag = None;

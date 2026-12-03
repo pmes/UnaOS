@@ -1242,6 +1242,9 @@ pub trait PeakSource {
     fn gain_q16(&self, cdb: i32) -> i64;
     /// STRIATHUMBNAILS (SR839): the head still of `src` at source tick `src_tick` ([`head_still`]-sized; none: no head).
     fn thumb(&self, _src: crate::SourceId, _src_tick: i64) -> Option<&Still> { None }
+    /// STRIAUNITEDK (SR10259): a number that changes whenever any table this source answers changes, or `None` (the
+    /// default): no such number, so a press refills the onset magnets every time (`face::perform::magnets`).
+    fn generation(&self) -> Option<u64> { None }
 }
 
 /// THE ONE reduction: `interleaved` (`channels` per frame at `rate` Hz) to `ceil(frames * per_sec / rate)` buckets, bucket

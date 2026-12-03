@@ -7,7 +7,6 @@ oneface|handlers/aether/src/render/mod.rs|paint_broken_icon  # the AETHER paint 
 oneface|handlers/aether/src/render/mod.rs|paint_file_color  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
 oneface|handlers/aether/src/render/mod.rs|paint_img_alt  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
 oneface|handlers/aether/src/render/mod.rs|paint_img_alt_lines  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
-oneface|unaos/crates/kernel/src/video/vplay.rs|AUDIO_WORDS  # step 4 FACECORE (press order: the gain words' target rule)
 oneface|unaos/crates/kernel/src/video/vplay.rs|edit_audio_note  # step 3 ONENOTES (the one note fn both sides call)
 oneface|unaos/crates/kernel/src/video/vplay.rs|edit_dur_note  # step 3 ONENOTES (the one note fn both sides call)
 oneface|unaos/crates/kernel/src/video/vplay.rs|edit_label_note  # step 3 ONENOTES (the one note fn both sides call)

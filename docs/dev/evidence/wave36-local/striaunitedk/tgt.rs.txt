@@ -1,0 +1,81 @@
+// Scratch harness (not in the tree): per ring word the kernel's editor reaches EditorState::verb with, what the person gets
+// TODAY (vplay.rs edit_key re-selects: edit_pan_target / flag_target / edit_target / off_clip / shown_clip, else gap_select)
+// and AFTER the re-selection is deleted with NOTHING selected (face::route then EditorState::verb on the selection).
+use timeline_core::{Clip, Kind, Timeline, TransitionKind, editor::EditorState, face, schedule};
+fn fixture() -> EditorState {
+    let mut tl = Timeline::new(25);
+    let a = tl.add_source("A", 100);
+    let b = tl.add_source("B", 100);
+    tl.add_track(Kind::Video); tl.add_track(Kind::Video); tl.add_track(Kind::Audio);
+    tl.tracks[0].clips = vec![Clip::new(a, 10, 30, 0), Clip::new(b, 10, 30, 20), Clip::new(a, 40, 60, 40)];
+    tl.tracks[1].clips = vec![Clip::new(b, 50, 60, 10)];
+    tl.tracks[2].clips = vec![Clip::new(a, 10, 30, 0), Clip::new(b, 10, 30, 20)];
+    let tl = tl.add_transition(0, 20, TransitionKind::Dissolve, 4).unwrap();
+    let mut st = EditorState::new(tl);
+    st.seek(14);
+    st
+}
+const AUDIO_WORDS: [&str; 4] = ["gain-", "gain+", "track-gain-", "track-gain+"];
+fn shown_clip(tl: &Timeline, at: i64) -> Option<(usize, usize)> { schedule::top(tl, Kind::Video, at) }
+fn flag_target(tl: &Timeline, at: i64, verb: &str) -> Option<(usize, usize)> {
+    let flagged = |t: &timeline_core::Track| match verb { "mute" => t.muted, "solo" => t.solo, _ => false };
+    (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == Kind::Video && flagged(&tl.tracks[i])).find_map(|i| tl.clip_at(i, at).map(|c| (i, c))).or_else(|| shown_clip(tl, at))
+}
+fn edit_target(tl: &Timeline, verb: &str, at: i64) -> Option<(usize, usize)> {
+    if AUDIO_WORDS.iter().any(|w| *w == verb) { return schedule::top(tl, Kind::Audio, at); }
+    shown_clip(tl, at)
+}
+fn off_clip(tl: &Timeline, at: i64) -> Option<(usize, usize)> {
+    (0..tl.tracks.len()).rev().filter(|&i| tl.tracks[i].kind == Kind::Video).find_map(|i| tl.clip_at(i, at).filter(|&c| tl.tracks[i].clips[c].off).map(|c| (i, c)))
+}
+fn undo_word(v: &str) -> bool { v == "undo" || v == "redo" || v.starts_with("undo ") || v.starts_with("redo ") }
+fn reselect(st: &mut EditorState, verb: &str, at: i64) {
+    if undo_word(verb) { return; }
+    let pan = timeline_core::editor::pan_note_word(verb).then(|| schedule::top(&st.timeline, Kind::Audio, at));
+    let top = pan.unwrap_or_else(|| match verb { "mute" | "solo" => flag_target(&st.timeline, at, verb), _ => edit_target(&st.timeline, verb, at) }).or_else(|| (verb == "clip-off").then(|| off_clip(&st.timeline, at)).flatten());
+    match top { Some((t, i)) => { let _ = st.select(t, i); } None => st.gap_select(verb, at) }
+}
+fn outcome(st: &mut EditorState, verb: &str) -> String {
+    let (tl0, ph0, sel0, set0, tr0) = (st.timeline.clone(), st.playhead, st.selection, st.set.clone(), st.transition);
+    let r = if verb.starts_with("point ") { st.verb(verb) } else { match st.undo_jump_word(verb) { Some(l) => { return format!("line({l})") } None => st.verb(verb) } };
+    match r {
+        None => "not-a-verb".into(),
+        Some(Err(e)) => format!("refused({e:?})"),
+        Some(Ok(())) => {
+            let mut w = Vec::new();
+            if st.timeline != tl0 { w.push("CHANGED") }
+            if st.playhead != ph0 { w.push("moved") }
+            if st.selection != sel0 || st.set != set0 || st.transition != tr0 { w.push("sel") }
+            if w.is_empty() { "unchanged".into() } else { w.join("+") }
+        }
+    }
+}
+fn face_road(v: &str) -> bool {
+    matches!(v, "roll-tool" | "help" | "stop" | "target" | "zoom-fit" | "zoom-sel" | "snap" | "meters-reset" | "history" | "seqrate") || v.starts_with("shuttle") || v.starts_with("zoom") || timeline_core::editor::seek_word(v)
+}
+fn main() {
+    let mut seen: Vec<&'static str> = Vec::new();
+    let mut rows = Vec::new();
+    for b in 0u8..=255 {
+        let Some(v) = face::word(&face::Input::Key(face::KeyIn::Ring(b)), &face::Keymap::default(), face::KEYS) else { continue };
+        if b == 0x80 + 0 { }
+        if seen.contains(&v) || face_road(v) { continue; }
+        seen.push(v);
+        // a key byte for the row
+        let key = if (0x20..0x7f).contains(&b) { format!("{}", b as char) } else { format!("0x{b:02x}") };
+        // TODAY
+        let mut t = fixture(); let at = t.playhead; reselect(&mut t, v, at); let tsel = t.selection; let today = outcome(&mut t, v);
+        // AFTER, nothing selected
+        let mut n = fixture(); n.deselect(); n.transition = None; let after = outcome(&mut n, v);
+        // AFTER, the V1 clip under the playhead selected by a click (a lower clip than the shown one)
+        let mut c = fixture(); let _ = c.select(0, 0); let click = outcome(&mut c, v);
+        let lost = today.contains("CHANGED") && !after.contains("CHANGED");
+        rows.push((key, v, tsel, today, after, click, lost));
+    }
+    println!("fixture: 25 fps; V1 A10..30@0 B10..30@20 A40..60@40, dissolve 4 at 20; V2 B50..60@10; A1 A10..30@0 B10..30@20; playhead 14 (V2 shown)");
+    println!("| key | word | today selects | today | after (nothing selected) | after (V1 clip clicked) | lost |");
+    println!("|---|---|---|---|---|---|---|");
+    let mut n_lost = 0;
+    for (k, v, s, t, a, c, l) in &rows { if *l { n_lost += 1 } println!("| `{k}` | `{v}` | {s:?} | {t} | {a} | {c} | {} |", if *l { "YES" } else { "" }); }
+    println!("words={} lost_when_nothing_selected={n_lost}", rows.len());
+}
