@@ -73,6 +73,18 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
     `schedule::audio_runs` into the mixer once for a paused step and stops.
   - NLE-SCRUB-AFTER-END (player.rs, guarded): a scrub after the programme ended restarts the picture but player.rs keeps `ended` and its end
     position until play (its `seek` door clears `ended`, the scrub restart does not).
+  - NLE-KERNEL-TYPING-DOOR (player.rs, guarded; STRIAUNITEDK part 2, 2026-12-03):
+    - The problem: player.rs `edit_post` posts only a byte `vplay::edit_verb` answers. So vplay.rs answers a local `TYPING` for any byte
+      while the help shows or the entry line is open.
+    - The change: `edit_post` asks `vplay::edit_takes(b)`, and the `TYPING` answer in `edit_verb` goes in the same commit.
+    - Space / Left / Right are taken by `key_route` first (the NLE-KEYS-UNDER-HELP change): until then no entry line or help query
+      holding a space can be typed on metal, and Left / Right do not move the entry caret. `tests nleplan` types its space through
+      `edit_key` directly.
+  - NLE-KERNEL-MESSAGE-ROW (vplay.rs paint): the kernel band is `Role::Tracks`, which has no message row (`view::Layout::with_message`
+    needs a preview band), and paints its notes in the ruler row with no text hit.
+    - So `face::history`'s pointer pick never lands on UnaOS; a press clears the history note instead (host: a press on an entry
+      undoes to it).
+    - The change: the band paints a message row and hands `face::Note` a hit over the kernel text seam.
   - Platform, named: `j` refused (the job decodes forward only); Nx silent (the snd has no stretch); a playing scrub stalls per step on a
     keyframe decode; a seek to the programme's end reads back end - 1 (player.rs `seek` clamps to `dur_ms - 1`).
   - NOT YET (the other seat's per-word table first): the kernel's re-selection before every editing key (vplay.rs `edit_key`'s reselect
