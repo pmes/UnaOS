@@ -103,6 +103,7 @@ pub fn path_read(path: &[u8], offset: u64, out: &mut [u8]) -> i64 {
 /// the first is absent).
 pub fn read_file(path: &[u8], max: usize) -> Result<(alloc::vec::Vec<u8>, Src), i64> {
     let mut v: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+    let mut retries = 0u32;
     loop {
         let n = v.len();
         if n >= max {
@@ -121,9 +122,18 @@ pub fn read_file(path: &[u8], max: usize) -> Result<(alloc::vec::Vec<u8>, Src), 
             if n == 0 {
                 return Err(r);
             }
+            // AETHERFACES2 D4 (SR10255): a chunk that fails AFTER the first is asked again at the same offset, twice, then
+            // the error is returned — never a truncated file (measured on the x86 aether lane: a mid-file refusal returned
+            // as Ok(short) put AETHER.ELF on the bitmap grid, `font_why=parse`). The kernel's SYS_PATH_READ does not retry
+            // on this base; exec-readside's does, and this retry goes when the branches meet.
             v.truncate(n);
-            break;
+            if retries >= 2 {
+                return Err(r);
+            }
+            retries += 1;
+            continue;
         }
+        retries = 0;
         v.truncate(n + r as usize);
         if r == 0 {
             break; // AETHERFACES2 D4 (SR10255): only a chunk of 0 is the end — a SHORT chunk is not (JetBrains Mono read short on the lane, 830d41823)
