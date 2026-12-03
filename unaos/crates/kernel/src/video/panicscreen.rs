@@ -33,6 +33,8 @@ pub const COUNTDOWN_S: u32 = 10;
 /// The log's directory and marker.
 pub const DIR: &str = "/var/log";
 pub const MARKER: &str = "/var/log/panic.last";
+/// PATHAUTH2 (SR10257): how many panic logs the kernel keeps in `/var/log`.
+const PANIC_KEEP: u64 = 8;
 /// The log's extension (plain text).
 const LOG_EXT: &str = "txt";
 /// The DIALOG's title (its `Show log` answer is routed back here by title).
@@ -389,6 +391,7 @@ fn write_log() {
         serial_println!("[panic] log not written reason=write path={}", p);
         return;
     }
+    if n > PANIC_KEEP { let mut old = [0u8; 48]; let ol = log_path(&mut old, n - PANIC_KEEP); let _ = mt.unlink(s(&old[..ol]), crate::fs::vfs::KERNEL_PRINCIPAL); } // PATHAUTH2 (SR10257): the panic logs are bounded like bootwit's (the last PANIC_KEEP)
     let mut m = [0u8; 256];
     let ml = {
         let mut w = Slice { b: &mut m, n: 0 };
@@ -504,6 +507,18 @@ pub fn next_boot_service() {
     let _n = parts.next();
     let path = parts.next().unwrap_or(b"-");
     let reason = parts.next().unwrap_or(b"-");
+    // PATHAUTH2 (SR10257): the marker is acted on only when the KERNEL wrote it (its own row `machine`, create_row under
+    // the kernel's `/var/log`) and only for the path template the kernel writes (`/var/log/panic-<n>.txt`).
+    let row = match mt.get_attr(MARKER, "owner", crate::fs::vfs::KERNEL_PRINCIPAL) {
+        Ok(crate::fs::vfs::AttrValue::Str(r)) => Some(r),
+        _ => None,
+    };
+    let v = pathauth_core::marker_verdict(row.as_deref(), s(path));
+    if !v.permitted() {
+        serial_println!("[panic] marker refused reason={} row={} log={}", v.reason(), row.as_deref().unwrap_or("none"), s(path));
+        let _ = mt.unlink(MARKER, crate::fs::vfs::KERNEL_PRINCIPAL);
+        return;
+    }
     serial_println!("[panic] previous boot stopped: {} log={}", s(reason), s(path));
     if let Some(mut g) = SHOW_PATH.try_lock() {
         let k = path.len().min(48);
@@ -532,7 +547,11 @@ pub fn next_boot_service() {
 pub fn show_log() {
     let g = SHOW_PATH.lock();
     let p = s(&g[..SHOW_LEN.load(Ordering::Relaxed)]);
-    match super::fileview::open(p) {
+    let Some(who) = crate::fs::pathauth::session_principal() else {
+        serial_println!("[panic] show log path={} -> refused (no session: the log is shown to the logged-in person only)", p);
+        return;
+    };
+    match super::fileview::open_as(p, &who) { // PATHAUTH2 (SR10257): read AS the person, never as the kernel
         Ok(_) => serial_println!("[panic] show log path={} -> opened", p),
         Err(e) => serial_println!("[panic] show log path={} -> {}", p, e),
     }

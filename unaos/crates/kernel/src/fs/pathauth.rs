@@ -234,6 +234,21 @@ pub fn stamp_trees_once(mt: &crate::fs::vfs::MountTable) {
     serial_println!("[pathauth] trees owner=machine dirs={} stamped={} scratch={} varlog_rows={}", pathauth_core::KERNEL_TREES.len(), wrote, scratch, logs);
 }
 
+/// PATHAUTH2 (SR10257): the logged-in person's principal, `user:<name>#<uid>` (the never-reissued uid), or `None`
+/// with no session — what the kernel acts AS when it acts for the person at the glass (the panic log viewer, the Trash).
+pub fn session_principal() -> Option<alloc::string::String> {
+    #[cfg(all(feature = "login", any(target_arch = "x86_64", feature = "aarch64_el0")))]
+    {
+        let mut b = [0u8; 32];
+        let n = crate::arch::syscall::session_name(&mut b)?;
+        let name = core::str::from_utf8(&b[..n]).ok()?;
+        let uid = crate::fs::users::id_of(name.as_bytes())?;
+        return Some(alloc::format!("user:{}#{}", name, uid));
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
 // The core's header length is una-abi's (the core has no dependency to read it from).
 const _: () = assert!(pathauth_core::HDR_LEN == una_abi::PATH_IO_HDR_LEN);
 

@@ -907,6 +907,17 @@ ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a captu
   witness logs, and could fill the volume through it. Now `/var` and `/var/log` are `machine`, the kernel's files there
   are `machine` (create_row; row-less ones stamped at the first stamp), so no program creates, writes, renames or
   removes anything there. Witness `varlog-plant`, `varlog-append`.
+- [ ] **HIGH — the "Last session" notice showed any file to whoever logged in next (1c, the viewer half).**
+  `panicscreen::next_boot_service` parsed `<n> <path> <reason>` from `/var/log/panic.last` and "Show log" opened the path
+  with `fileview::open` (`mt.stat` + `mt.read`, no ACL). Now the marker is acted on only when its own row is `machine`
+  (the kernel wrote it) and only for `/var/log/panic-<n>.txt` (`pathauth_core::marker_verdict`; anything else is
+  refused, said and retired), and "Show log" opens the file AS THE LOGGED-IN PERSON (`fileview::open_as` →
+  `MountTable::open_read` with `fs::pathauth::session_principal`; no session → nothing shown). The panic logs are
+  bounded (the last 8, as bootwit keeps its last `KEEP`). user-diag (`APPS/DIAG.ELF`) writes its record as its own file
+  in its own home, `<home>/.local/state/diag/diag.<n>.md`; with no session it has no place of its own and skips the
+  record, said; the kernel no longer appends the next boot's outcome into a program's record (bootwit's
+  `fill_next_boot` reads only `/var/log`, where no program writes). Host test `the_panic_notice_acts_only_on_the_kernels_marker_and_log`;
+  witness `varlog-plant` (the plant itself is refused).
 - [ ] **HIGH — an administrator's program could rename `/system` away (4b).** `/system` is `system`-owned (ROOTACL admits
   the administrator) and its parent `/` had no row, so the rename was admitted; the accounts then read as absent and the
   next boot showed the first-user form. Now `/` is `machine`, and a rename or removal asks the leaving directory: no
