@@ -489,7 +489,7 @@ impl Face {
             self.notes.clear(); // STRIADRAGLIVE (SR9491) / STRIATRACKORDERDRAGPAINT (SR10021): the live line goes; the arm's note replaces it (file tail)
         }
         match r.arm {
-            ReleaseArm::Track { from, to, names, mark, result } => self.track_moved_note(from, to, &names, mark, result), // STRIATRACKORDERDRAG (SR9988): a header released on another same-kind header moves that track there (file tail)
+            ReleaseArm::Track { from, to, names, mark, result } => self.track_moved_say(from, to, &names, mark, result), // STRIATRACKORDERDRAG (SR9988): a header released on another same-kind header moves that track there (file tail)
             ReleaseArm::Graded { grade, result } => self.grade_slider_note(grade, result), // STRIAGRADESLIDER (SR9986): a live grade slider drag commits once (file tail)
             a @ (ReleaseArm::Badge | ReleaseArm::Toggled | ReleaseArm::Scrubbed) => timeline_core::face::perform::released(&a, &self.state, false).repaint, // STRIAUNITEDK (SR10259): the release's plan, the kernel Player's too; STRIAKSNAPSHOW (SR9104): the badge press's release is no ruler click; STRIAMULTISELECTMORE (SR950): a shift-click on a set member took it out
             ReleaseArm::Click(c) => self.clicked(c),
@@ -2885,17 +2885,6 @@ pub fn eta_words(done: u64, total: u64, elapsed: Duration) -> Option<String> {
 // NLE5D-EXPORT-MESSAGE-ETA-KERNEL (the kernel Player paints the same line), NLE5D-EXPORT-MESSAGE-ETA-SMOOTH (carried),
 // NLE5D-EXPORT-MESSAGE-DURATION-WITNESS (carried).
 
-/// A running export as a person reads it: `export: <done> / <total>`, then ` <eta>` when there is one ([`eta_words`]:
-/// `export: 3 / 35 ~12 s`); `export: starting` while `total` is 0 (an export of no frames).
-pub fn export_line(done: u64, total: u64, eta: Option<String>) -> String {
-    if total == 0 {
-        return "export: starting".to_string();
-    }
-    match eta {
-        Some(e) => format!("export: {done} / {total} {e}"),
-        None => format!("export: {done} / {total}"),
-    }
-}
 
 /// The running job's [`export_line`]: its `done` / `total` reading (as [`Face::export_progress`] reads it) and SR796's
 /// [`eta_words`] over its `started`. A free fn over the job, so [`Face::export_tick`] calls it under its live `&mut` borrow.
@@ -5085,6 +5074,8 @@ use timeline_core::face::info::view_info_more; // STRIAVIEWINFOMORE's inline KAT
 use timeline_core::face::Said;
 pub use timeline_core::face::notes::db_words; // STRIAFACENOTES (LEDGER SR1320): the gain words' text lives in timeline_core::face::notes (re-exported under the same name)
 use timeline_core::face::notes::{audio_line, move_note};
+pub use timeline_core::face::notes::{export_line, export_line_passes, pass_of, GOTO_USAGE}; // STRIAFACENOTES (LEDGER SR1322): the export lines and usage helpers live in timeline_core::face::notes (re-exported under the same names)
+use timeline_core::face::notes::{find_marker_refusal, goto_usage, marker_move_refusal, preset_name_refusal, recover_refusal, straddle_refusal, FIND_CLIP_USAGE};
 pub use timeline_core::face::notes::{retitle_line, title_ink_line, title_size_line, title_text, RIPPLE_ALL_NOTE, ROLL_TOOL_NOTE}; // STRIAFACENOTES (LEDGER SR1321): the edit notes live in timeline_core::face::notes (re-exported under the same names)
 pub use timeline_core::editor::pan_line; // STRIAPANKEYNOTE (SR9177): the one reading, timeline_core's
 use timeline_core::face::notes::{changed_label, gaps_note_label, goto_mark_note, marker_line, marks_note, placement_note, selection_label, seq_offer_text, straddle_note, sync_markers_note, tick_words, track_labels, track_list_line, transition_list_line, transition_list_track};
@@ -7498,10 +7489,7 @@ impl Face {
     }
     /// The running row's waiting count: ` (<n> waiting)` while requests wait, else empty.
     fn waiting_note(&self) -> String {
-        match self.export_queue.len() {
-            0 => String::new(),
-            n => format!(" ({n} waiting)"),
-        }
+        timeline_core::face::notes::waiting_note(self.export_queue.len()) // STRIAFACENOTES (SR1322): timeline_core::face's text; the queue is this face's job
     }
 }
 // ---- STRIACROPMORE (LEDGER SR960): the crop drag on the preview picture and its routing (named tail block) ----
@@ -8076,7 +8064,7 @@ impl Face {
     /// whenever nothing else is said (an error, a note, a running job and a reel line all win). None without a pick, so
     /// the default face paints nothing new.
     fn picked_line(&self) -> Option<String> {
-        self.export_preset.map(|p| format!("export preset {}", p.name))
+        timeline_core::face::notes::picked_line(self.export_preset.map(|p| p.name)) // STRIAFACENOTES (SR1322): timeline_core::face's text
     }
 }
 // ---- STRIAJKLNEXT (LEDGER SR987): NLEPLAY-SYNC, the face's A/V offset against consumed (named tail block) ----
@@ -10023,8 +10011,6 @@ fn mark_arg(v: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// STRIADROPFRAMEFACE (SR9078): the bare `goto`'s message (a button press, or the word with no argument).
-pub const GOTO_USAGE: &str = "goto: usage: goto <timecode|frames>";
 
 impl Face {
     /// `goto <timecode|frames>`: seeks the playhead to the typed tick (clamped to the timeline as every seek is). `None` for
@@ -11177,7 +11163,7 @@ impl Face {
     }
     /// The running row's name part: ` -> <name>` ([`Face::export_running_name`]), else empty.
     fn running_note(&self) -> String {
-        self.export_running_name().map(|n| format!(" -> {n}")).unwrap_or_default()
+        timeline_core::face::notes::running_note(self.export_running_name().as_deref()) // STRIAFACENOTES (SR1322): timeline_core::face's text; the running job is this face's
     }
 }
 
@@ -13266,12 +13252,7 @@ const EXPORT_PRESET_USAGE: &str = "export-preset: usage: export-preset save|run|
 impl Face {
     /// The document's presets as one message line: `export-presets: none saved`, else `export-presets: <n> saved: <name>, ...`.
     pub fn export_presets_line(&self) -> String {
-        let p = &self.state.timeline.export_presets;
-        if p.is_empty() {
-            return "export-presets: none saved".to_string();
-        }
-        let names: Vec<&str> = p.iter().map(|q| q.name.as_str()).collect();
-        format!("export-presets: {} saved: {}", p.len(), names.join(", "))
+        timeline_core::face::notes::export_presets_line(&self.state.timeline) // STRIAFACENOTES (SR1322): timeline_core::face's
     }
     /// `export-presets` and `export-preset save|run|drop <name>`; `None` for any other word.
     fn export_preset_verb(&mut self, v: &str) -> Option<bool> {
@@ -13696,14 +13677,10 @@ fn tc_units() -> String {
     TcUnit::ALL.iter().map(|u| u.word()).chain([TC_OFF]).collect::<Vec<&str>>().join(" / ")
 }
 
-/// STRIAENTRYHINT (SR9193): `goto`'s usage, [`GOTO_USAGE`] after its `usage: `.
-fn goto_usage() -> String {
-    GOTO_USAGE.split_once("usage: ").map_or(GOTO_USAGE, |(_, u)| u).to_string()
-}
 
 /// STRIAENTRYHINT (SR9193): `tc`'s usage (bare `tc` cycles the readout).
 fn tc_usage() -> String {
-    format!("tc [{}]", tc_units())
+    timeline_core::face::notes::tc_usage(&tc_units()) // STRIAFACENOTES (SR1322): timeline_core::face's text over this face's unit words
 }
 
 /// STRIAENTRYHINT (SR9193): THE table of usage lines, one row per verb that prints one.
@@ -14035,7 +14012,7 @@ impl Face {
         let text = rest.trim();
         if text.is_empty() {
             self.notes.error = Some(FIND_CLIP_USAGE.into()); // STRIACLIPFINDMARKER (SR9805): the one usage text names both forms (file tail)
-        } else if let Some(e) = text.strip_prefix('@').and_then(|m| self.find_marker_refusal(m)) { // STRIACLIPFINDMARKER (SR9805): `@<marker text>` refused by true texts, else the parent's find (file tail)
+        } else if let Some(e) = text.strip_prefix('@').and_then(|m| find_marker_refusal(&self.state.timeline, m)) { // STRIACLIPFINDMARKER (SR9805): `@<marker text>` refused by true texts, else the parent's find (file tail)
             self.notes.error = Some(e);
         } else {
             match self.state.find(text, false).1 {
@@ -14071,7 +14048,7 @@ const ENTRY_ELLIPSIS: char = view::ELLIPSIS;
 
 /// STRIAENTRYUSAGE (SR9210): `; usage: <row>` for a word with an [`ENTRY_USAGE`] row, else empty.
 fn usage_tail(word: &str) -> String {
-    entry_usage(word).map_or(String::new(), |u| format!("; usage: {u}"))
+    timeline_core::face::notes::usage_tail(entry_usage(word).as_deref()) // STRIAFACENOTES (SR1322): timeline_core::face's text over this face's usage table (ENTRY_USAGE, WORDROADS)
 }
 
 /// STRIAENTRYUSAGE (SR9210): `s` when it is at most `w` px wide in `style`, else its longest head that fits with
@@ -14087,20 +14064,13 @@ impl Face {
     fn usage_refusal(&mut self, v: &str) -> bool {
         let word = v.split_whitespace().next().unwrap_or("");
         let Some(u) = entry_usage(word) else { return false };
-        self.notes.error = Some(format!("{word}: usage: {u}"));
+        self.notes.error = Some(timeline_core::face::notes::usage_line(word, &u)); // STRIAFACENOTES (SR1322): timeline_core::face's text
         true
     }
     /// STRIAENTRYUSAGE (SR9210): the usage tail for the refusal `e` of `v`, only when `v` carries an argument and `e` is that
     /// argument's: `size` (no such policy / source), `kind` / `ease` (a transition is selected, so the code or word was refused).
     fn refusal_usage(&self, v: &str, e: &EditError) -> String {
-        let mut w = v.split_whitespace();
-        let (Some(word), true) = (w.next(), w.next().is_some()) else { return String::new() };
-        let mine = match word {
-            "size" => matches!(e, EditError::Policy | EditError::NoSource),
-            "kind" | "ease" => matches!(e, EditError::Transition) && self.state.selected_transition().is_some(),
-            _ => false,
-        };
-        if mine { usage_tail(word) } else { String::new() }
+        timeline_core::face::notes::refusal_usage(&self.state, v, e, entry_usage) // STRIAFACENOTES (SR1322): the rule and the text are timeline_core::face's; the usage table is this face's
     }
 }
 
@@ -14513,14 +14483,6 @@ impl Face {
     }
 }
 // ---- STRIAEXPORTPRESETWITNESS (LEDGER SR9234): a preset name the witness can carry (named tail block) ----
-/// The save word's name check: a name holding `:` or `,` is refused by name (stria-view's `--do` splits its script on `,`
-/// and each token on `:`, so such a preset could never be run or dropped by token); `None` for a name it can carry.
-fn preset_name_refusal(name: &str) -> Option<String> {
-    if timeline_core::preset_name_unreachable(name) { // STRIAEXPORTPRESETEDLCOLON (SR9970): THE rule, timeline_core lib.rs tail
-        return Some(format!("export-preset save: a preset name may not hold ':' or ',' ({name}): the witness's --do splits on them"));
-    }
-    None
-}
 // ---- STRIANOTEONE (LEDGER SR9243): one success line, one setter, one clear rule (named tail block) ----
 // The face's success line is ONE field, `note` (the laid insert / target lines of SR924 / SR985 and `track-`'s removed line
 // of SR856 / SR955): every writer goes through `set_note`, `laid_clear` (the next taken input: a word, a click, a press, a
@@ -15629,7 +15591,7 @@ impl Face {
         let Some(to) = to else {
             let _ = self.state.verb(v);
             let rest = v.trim().strip_prefix(w).unwrap_or("").trim();
-            self.notes.error = Some(self.marker_move_refusal(w, rest));
+            self.notes.error = Some(marker_move_refusal(&self.state.timeline, w, rest));
             return Some(true);
         };
         let before = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
@@ -16064,14 +16026,6 @@ impl Face {
 // STRIATCENTRYMARKER (SR9915): a lone timecode argument now meets `edl::tc_entry` first (`tc_amount_verb`), so the face reaches the non-integer-fps branch only for a `:` argument of more than one word (`marker-move 00:00 x`).
 
 impl Face {
-    /// STRIAMARKERMOVETC (SR9401): the refusal for word `w`'s malformed argument `rest`.
-    fn marker_move_refusal(&self, w: &str, rest: &str) -> String {
-        if rest.contains(':') && self.state.timeline.fps().is_none() {
-            format!("{w}: '{rest}' is a timecode and the time base is not an integer fps (use a tick)")
-        } else {
-            format!("{w}: '{rest}' is not a tick or a timecode HH:MM:SS:FF")
-        }
-    }
 }
 
 // ---- STRIASCROLLFOLLOWMORE (LEDGER SR9404): the band follows a selected transition (named tail block) ----
@@ -17781,14 +17735,6 @@ impl Face {
 // mark`). Zero appends nothing, so every text without a range marker is the parents'.
 
 
-/// STRIAMARKERMARKSRANGES (SR9495): the refusal's tail for `n` straddlers; empty at 0.
-fn straddle_refusal(n: usize) -> String {
-    match n {
-        0 => String::new(),
-        1 => String::from(", 1 straddles a mark"),
-        _ => format!(", {n} straddle a mark"),
-    }
-}
 // ---- STRIASELECTHEREKIND (LEDGER SR9496): the select-here video|audio note (named tail block) ----
 // `select-here video` / `select-here audio` run through timeline_core's ONE verb dispatch (`EditorState::select_here_kind`,
 // the parent walk filtered by the track kind); a success is the note `select-here <kind>: <n> clip(s) selected` (n the
@@ -18853,7 +18799,7 @@ impl Face {
 impl Face {
     /// The release of a held header on another header (`face::release`'s `Track`, STRIAFACEDRAG SR1308): the move (or its
     /// refusal) on the message row, the tracks named as they were before it; the meters follow the move.
-    fn track_moved_note(&mut self, from: usize, to: usize, names: &(String, String), mark: (usize, usize), r: Result<(), EditError>) -> bool {
+    fn track_moved_say(&mut self, from: usize, to: usize, names: &(String, String), mark: (usize, usize), r: Result<(), EditError>) -> bool {
         self.notes.error = Some(timeline_core::face::notes::track_moved_note(from, to, names, &r)); // STRIAFACENOTES (SR1320): timeline_core::face's text; STRIATRACKORDERDRAGPAINT (SR10021): named as the tracks were before the move, on the error line as before
         self.meters_follow(mark); // STRIATRACKDUPMETERSDRAG (SR10181): the move's TrackMap::Move takes the meters, holds and latches with their tracks; a refusal commits nothing and moves nothing (file tail)
         true
@@ -19849,23 +19795,13 @@ fn swap_sync_button_alias(v: &str) -> &str {
 // on whitespace only (`export_preset_verb` takes the trimmed rest), so `export-preset run|drop <name>` still reach it; no
 // rename word exists, and the save word refuses the name. No commit, no undo step, no dirty document.
 
-/// STRIAEXPORTPRESETEDLCOLON (SR9970): the open clause's fixed text, after the quoted names.
-const PRESET_UNREACHABLE_NOTE: &str = "a --do token cannot reach a preset name holding ':' or ','; the typed words export-preset run|drop <name> still take it";
 
 impl Face {
     /// The open road's clause: `export-presets: "<name>", ...: <PRESET_UNREACHABLE_NOTE>` joined after any message already
     /// on the row; nothing when every preset name can be carried.
     fn note_unreachable_presets(&mut self) {
-        let names: Vec<String> = self.state.timeline.export_presets.iter().filter(|p| timeline_core::preset_name_unreachable(&p.name)).map(|p| format!("\"{}\"", p.name)).collect();
-        if names.is_empty() {
-            return;
-        }
-        let clause = format!("export-presets: {}: {PRESET_UNREACHABLE_NOTE}", names.join(", "));
-        let line = match self.notes.error.take() {
-            None => clause,
-            Some(offer) => format!("{offer}; {clause}"),
-        };
-        self.notes.error = Some(line);
+        let Some(clause) = timeline_core::face::notes::unreachable_presets_clause(&self.state.timeline) else { return }; // STRIAFACENOTES (SR1322): timeline_core::face's text
+        self.notes.error = Some(timeline_core::face::notes::error_clause(self.notes.error.take(), clause));
     }
 }
 
@@ -20875,8 +20811,6 @@ impl Face {
 // only, no lock. Owed: none (NLE-EXPORT-AGAIN-SNAPSHOT-RELINK BUILT by SR9912: a relinked sequence reel named by the
 // kept snapshot against the live model, file tail).
 
-/// STRIAEXPORTAGAINSOURCES (SR9900): the clause after the reels an `export-again as-exported` replay renders with new media.
-const AGAIN_AS_EXPORTED_STALE: &str = "reloaded or relinked since that export (the replay renders the current media)";
 
 impl Face {
     /// STRIAEXPORTAGAINSOURCES (SR9900): the reels (by name) a job cloned at `sgen` would read that reloaded later, `used`
@@ -20894,11 +20828,7 @@ impl Face {
         if stale.is_empty() || (self.export.is_some(), self.export_queue.len()) == before {
             return;
         }
-        let clause = format!("{} {AGAIN_AS_EXPORTED_STALE}", stale.join(", "));
-        self.notes.error = Some(match self.notes.error.take() {
-            Some(l) => format!("{l}; {clause}"),
-            None => clause,
-        });
+        self.notes.error = Some(timeline_core::face::notes::error_clause(self.notes.error.take(), timeline_core::face::notes::again_stale_clause(stale))); // STRIAFACENOTES (SR1322): timeline_core::face's text
     }
 }
 
@@ -21236,26 +21166,6 @@ fn striaexportloneaudio_audio_word(w: &str) -> bool {
 // Each named track is found by THE guard itself (`Timeline::lock_guard_replace`, SR9855) on a probe with only that track locked; the
 // guard's rule is not restated here.
 
-/// STRIARESTORELOCK: the text of a refused recover of `after` over `cur`; for `Locked`, every locked track the guard
-/// refuses; any other refusal its own text.
-fn recover_refusal(cur: &Timeline, after: &Timeline, e: EditError) -> String {
-    if e != EditError::Locked {
-        return e.to_string();
-    }
-    let refused = |i: usize| {
-        let mut probe = cur.clone();
-        for (j, t) in probe.tracks.iter_mut().enumerate() {
-            t.locked = j == i;
-        }
-        probe.lock_guard_replace(after).is_err()
-    };
-    let labels: Vec<String> = (0..cur.tracks.len()).filter(|&i| cur.tracks[i].locked && refused(i)).map(|i| cur.track_label(i)).collect();
-    match labels.len() {
-        0 => e.to_string(),
-        1 => format!("{} is locked; unlock it first", labels[0]),
-        _ => format!("{} are locked; unlock them first", labels.join(", ")),
-    }
-}
 
 // ---- STRIARAZORALLLOCK (LEDGER SR9820): the razor words' skipped locked tracks on the note (named tail block) ----
 // NLE-RAZOR-ALL-LOCK. timeline_core's razor words skip a locked track (`EditorState::razor_locked` counts them, read
@@ -21946,27 +21856,8 @@ mod striatransstepnotefold_tests {
 // word and a bare `@`) and the `@` form's refusals, each a true text: no marker at all, no name holding the text, no clip
 // at the markers that hold it. A refusal leaves the selection and the playhead; nothing is committed.
 
-/// STRIACLIPFINDMARKER: `find-clip`'s one usage text, both forms.
-const FIND_CLIP_USAGE: &str = "find-clip: usage: find-clip <text> or @<marker text>";
 
 impl Face {
-    /// STRIACLIPFINDMARKER: the refusal of `find-clip @<m>` (`m` the text after the `@`); `None` when at least one clip
-    /// sits at a marker whose name holds `m`.
-    fn find_marker_refusal(&self, m: &str) -> Option<String> {
-        let m = m.trim();
-        let tl = &self.state.timeline;
-        if m.is_empty() {
-            Some(FIND_CLIP_USAGE.into())
-        } else if tl.markers.is_empty() {
-            Some("find-clip: no marker".into())
-        } else if tl.find_markers(m).is_empty() {
-            Some(format!("find-clip: no marker name holds '{m}'"))
-        } else if tl.find_reel(&format!("@{m}")).is_empty() {
-            Some(format!("find-clip: no clip at a marker holding '{m}'"))
-        } else {
-            None
-        }
-    }
 }
 
 // ---- STRIAPLAYMARKSLOOPRULER (LEDGER SR9874): the looped span on the ruler (named tail block) ----
@@ -22557,17 +22448,6 @@ impl Face {
 // `export_line` (its text and pins unchanged): the band, `export_progress` and the cancel line keep the combined reading.
 // Owed: NLE-FACE-EXPORT-PASS-JSON (stria-view's `"export"` object gains the pass).
 
-/// [`export_line`] with the pass: under `passes > 1` the per-pass numbers and the pass word, the finishing / stall / eta word
-/// after it (`export: 15 / 35 (pass 2/2) ~12 s`); pass k = ceil(done / frames), so the last pass-1 frame reads `35 / 35 (pass 1/2)`.
-/// One pass (or no frames) is [`export_line`] byte for byte.
-pub fn export_line_passes(done: u64, total: u64, passes: u8, eta: Option<String>) -> String {
-    let n = u64::from(passes);
-    if n <= 1 || total == 0 {
-        return export_line(done, total, eta);
-    }
-    let f = total / n; let (k, _) = pass_of(done, total, passes); let pass = format!("(pass {k}/{n})");
-    export_line(done - (k - 1) * f, f, Some(eta.map_or(pass.clone(), |e| format!("{pass} {e}"))))
-}
 
 // ---- NLEFACEEXPORTPASSJSON (LEDGER SR1097): the pass on the witness's export object (named tail block) ----
 // SR1095 gave the message row the pass word; the witness JSON (stria-view's `export_json`) still carried the combined reading
@@ -22575,13 +22455,6 @@ pub fn export_line_passes(done: u64, total: u64, passes: u8, eta: Option<String>
 // `Face::export_pass`, so the row and the JSON cannot disagree. Owed: NLE-FACE-EXPORT-JSON-SCHEMA (the export object's fields
 // listed once for the bench).
 
-/// The pass `(k, n)` a combined reading `done` of `total` (= n x frames) is in: k = ceil(done / frames), clamped to 1..=n, so
-/// the last pass-1 frame is pass 1 and the reading 0 is pass 1. The rule [`export_line_passes`] and [`Face::export_pass`] share.
-pub fn pass_of(done: u64, total: u64, passes: u8) -> (u64, u64) {
-    let n = u64::from(passes).max(1);
-    let f = total / n;
-    ((done.saturating_sub(1) / f.max(1) + 1).min(n), n)
-}
 
 impl Face {
     /// The running export's pass `(k, n)` ([`pass_of`] over the job's combined reading), `Some` only while a job with more

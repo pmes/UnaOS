@@ -66,6 +66,8 @@
 //!   word or outcome, the states and the face's platform facts ([`NoteFacts`], [`NoFacts`] the face with none) and answers.
 //! * 4c-v-a (STRIAFACENOTES, LEDGER SR1320): the message row's STORAGE ([`NoteState`] beside [`State`]: one writer, one clear,
 //!   one clear rule) and the release's `Commit` PERFORMED in the core ([`perform::commit`]: the ONE `Drag::finish` and its notes).
+//! * 4c-v-b / 4c-vi (STRIAFACENOTES, LEDGER SR1321 / SR1322): the edit and word notes, the refusals and readings, the export
+//!   lines and the usage helpers, all in [`notes`]; the host face keeps each word road's match, performer and platform facts.
 
 use alloc::vec::Vec;
 use alloc::{format, string::{String, ToString}};

@@ -775,6 +775,192 @@ pub fn xform_line(st: &EditorState) -> Option<String> {
     st.selected().map(|c| (c.xform_at(st.playhead), c.xkeys.len(), c.xkeys.ease())).map(|(xf, n, e)| format!("pip: x {} y {} scale {}{}{}", xf.x, xf.y, xf.s, if n > 0 { format!(" keys {n}") } else { String::new() }, if e != crate::Ease::Linear { format!(" ease {}", e.name()) } else { String::new() }))
 }
 
+// ---- 4c-vi (SR1322): the export lines and the usage / refusal helpers ----
+
+/// STRIAEXPORTPROGRESS: the export line, `export: starting` before the total is known, else `export: <done> / <total>[
+/// <eta>]` (the progress and the ETA words are the face's platform facts).
+pub fn export_line(done: u64, total: u64, eta: Option<String>) -> String {
+    if total == 0 {
+        return "export: starting".to_string();
+    }
+    match eta {
+        Some(e) => format!("export: {done} / {total} {e}"),
+        None => format!("export: {done} / {total}"),
+    }
+}
+
+/// STRIAEXPORTTWOPASS: the pass `done` falls in, `(k, n)` of `passes` equal passes over `total`.
+pub fn pass_of(done: u64, total: u64, passes: u8) -> (u64, u64) {
+    let n = u64::from(passes).max(1);
+    let f = total / n;
+    ((done.saturating_sub(1) / f.max(1) + 1).min(n), n)
+}
+
+/// STRIAEXPORTTWOPASS: a multi-pass export's line, the pass's own progress then `(pass <k>/<n>)` before the ETA.
+pub fn export_line_passes(done: u64, total: u64, passes: u8, eta: Option<String>) -> String {
+    let n = u64::from(passes);
+    if n <= 1 || total == 0 {
+        return export_line(done, total, eta);
+    }
+    let f = total / n;
+    let (k, _) = pass_of(done, total, passes);
+    let pass = format!("(pass {k}/{n})");
+    export_line(done - (k - 1) * f, f, Some(eta.map_or(pass.clone(), |e| format!("{pass} {e}"))))
+}
+
+/// STRIAEXPORTPRESETS: `export-presets: none saved` / `export-presets: <n> saved: <names>`.
+pub fn export_presets_line(tl: &Timeline) -> String {
+    let p = &tl.export_presets;
+    if p.is_empty() {
+        return "export-presets: none saved".to_string();
+    }
+    let names: Vec<&str> = p.iter().map(|q| q.name.as_str()).collect();
+    format!("export-presets: {} saved: {}", p.len(), names.join(", "))
+}
+
+/// STRIAEXPORTQUEUEMORE (SR971): the waiting count after the running line, ` (<n> waiting)`; nothing for none.
+pub fn waiting_note(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        n => format!(" ({n} waiting)"),
+    }
+}
+
+/// STRIAEXPORTRANGEBAND (SR9099): the running entry's name, ` -> <name>`; nothing without one.
+pub fn running_note(name: Option<&str>) -> String {
+    name.map(|n| format!(" -> {n}")).unwrap_or_default()
+}
+
+/// STRIAEXPORTPRESETSNEXT (SR989): the picked preset's standing line, `export preset <name>`.
+pub fn picked_line(name: Option<&str>) -> Option<String> {
+    name.map(|n| format!("export preset {n}"))
+}
+
+/// A clause appended to the error line already standing (`<line>; <clause>`), or the clause alone.
+pub fn error_clause(line: Option<String>, clause: String) -> String {
+    match line {
+        Some(l) => format!("{l}; {clause}"),
+        None => clause,
+    }
+}
+
+/// STRIAEXPORTAGAINSTALE: why a replayed export reads differently.
+pub const AGAIN_AS_EXPORTED_STALE: &str = "reloaded or relinked since that export (the replay renders the current media)";
+
+/// STRIAEXPORTAGAINSTALE: the clause naming the reels changed since the replayed export, `<reels> reloaded or relinked ...`.
+pub fn again_stale_clause(stale: &[String]) -> String {
+    format!("{} {AGAIN_AS_EXPORTED_STALE}", stale.join(", "))
+}
+
+/// STRIAEXPORTPRESETEDLCOLON (SR9970): why a preset with `:` or `,` in its name cannot be reached by a `--do` token.
+pub const PRESET_UNREACHABLE_NOTE: &str = "a --do token cannot reach a preset name holding ':' or ','; the typed words export-preset run|drop <name> still take it";
+
+/// STRIAEXPORTPRESETEDLCOLON (SR9970): the clause naming the document's unreachable presets; `None` with none.
+pub fn unreachable_presets_clause(tl: &Timeline) -> Option<String> {
+    let names: Vec<String> = tl.export_presets.iter().filter(|p| crate::preset_name_unreachable(&p.name)).map(|p| format!("\"{}\"", p.name)).collect();
+    (!names.is_empty()).then(|| format!("export-presets: {}: {PRESET_UNREACHABLE_NOTE}", names.join(", ")))
+}
+
+/// STRIAEXPORTPRESETEDLCOLON (SR9970): `export-preset save`'s refusal of a name a `--do` token cannot reach.
+pub fn preset_name_refusal(name: &str) -> Option<String> {
+    crate::preset_name_unreachable(name).then(|| format!("export-preset save: a preset name may not hold ':' or ',' ({name}): the witness's --do splits on them"))
+}
+
+/// STRIAGOTO: the goto word's usage line.
+pub const GOTO_USAGE: &str = "goto: usage: goto <timecode|frames>";
+
+/// STRIAENTRYUSAGE: the goto usage without its head.
+pub fn goto_usage() -> String {
+    GOTO_USAGE.split_once("usage: ").map_or(GOTO_USAGE, |(_, u)| u).to_string()
+}
+
+/// STRIATIMECODEDISPLAY: the `tc` word's usage over the face's unit words (`units`: the face's list).
+pub fn tc_usage(units: &str) -> String {
+    format!("tc [{units}]")
+}
+
+/// STRIAENTRYUSAGE (SR9210): a refusal's usage tail, `; usage: <usage>`; nothing without one.
+pub fn usage_tail(usage: Option<&str>) -> String {
+    usage.map_or(String::new(), |u| format!("; usage: {u}"))
+}
+
+/// STRIAENTRYUSAGE: a bare word's refusal with its usage, `<word>: usage: <usage>`.
+pub fn usage_line(word: &str, usage: &str) -> String {
+    format!("{word}: usage: {usage}")
+}
+
+/// STRIAENTRYUSAGE (SR9210): which refused words name their usage (an argument the word refuses as its own: `size`'s
+/// policy or source, `kind` / `ease` on a selected transition), answering the tail; `usage` is the face's usage table.
+pub fn refusal_usage(st: &EditorState, v: &str, e: &EditError, usage: impl Fn(&str) -> Option<String>) -> String {
+    let mut w = v.split_whitespace();
+    let (Some(word), true) = (w.next(), w.next().is_some()) else { return String::new() };
+    let mine = match word {
+        "size" => matches!(e, EditError::Policy | EditError::NoSource),
+        "kind" | "ease" => matches!(e, EditError::Transition) && st.selected_transition().is_some(),
+        _ => false,
+    };
+    if mine { usage_tail(usage(word).as_deref()) } else { String::new() }
+}
+
+/// STRIACLIPFIND: the find word's usage line.
+pub const FIND_CLIP_USAGE: &str = "find-clip: usage: find-clip <text> or @<marker text>";
+
+/// STRIACLIPFINDMARKER: `find-clip @<m>`'s refusal (no text, no marker, no marker holding it, no clip at one); `None`:
+/// the word takes it.
+pub fn find_marker_refusal(tl: &Timeline, m: &str) -> Option<String> {
+    let m = m.trim();
+    if m.is_empty() {
+        Some(FIND_CLIP_USAGE.into())
+    } else if tl.markers.is_empty() {
+        Some("find-clip: no marker".into())
+    } else if tl.find_markers(m).is_empty() {
+        Some(format!("find-clip: no marker name holds '{m}'"))
+    } else if tl.find_reel(&format!("@{m}")).is_empty() {
+        Some(format!("find-clip: no clip at a marker holding '{m}'"))
+    } else {
+        None
+    }
+}
+
+/// STRIAMARKERMOVE: a marker move's argument refused: a timecode on a non-integer time base, else not a tick or timecode.
+pub fn marker_move_refusal(tl: &Timeline, w: &str, rest: &str) -> String {
+    if rest.contains(':') && tl.fps().is_none() {
+        format!("{w}: '{rest}' is a timecode and the time base is not an integer fps (use a tick)")
+    } else {
+        format!("{w}: '{rest}' is not a tick or a timecode HH:MM:SS:FF")
+    }
+}
+
+/// STRIARECOVERLOCK: a recovery refused by locked tracks names them (`<V1> is locked; unlock it first`, `<V1, A1> are
+/// locked; unlock them first`), else the EditError's text.
+pub fn recover_refusal(cur: &Timeline, after: &Timeline, e: EditError) -> String {
+    if e != EditError::Locked {
+        return e.to_string();
+    }
+    let refused = |i: usize| {
+        let mut probe = cur.clone();
+        for (j, t) in probe.tracks.iter_mut().enumerate() {
+            t.locked = j == i;
+        }
+        probe.lock_guard_replace(after).is_err()
+    };
+    let labels: Vec<String> = (0..cur.tracks.len()).filter(|&i| cur.tracks[i].locked && refused(i)).map(|i| cur.track_label(i)).collect();
+    match labels.len() {
+        0 => e.to_string(),
+        1 => format!("{} is locked; unlock it first", labels[0]),
+        _ => format!("{} are locked; unlock them first", labels.join(", ")),
+    }
+}
+
+/// STRIASTRADDLE: `, 1 straddles a mark` / `, <n> straddle a mark`, nothing for none.
+pub fn straddle_refusal(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        1 => String::from(", 1 straddles a mark"),
+        _ => format!(", {n} straddle a mark"),
+    }
+}
+
 #[cfg(test)]
 mod facenotes_clear_tests {
     use super::*;
@@ -1058,5 +1244,52 @@ mod facenotes_edit_tests {
             assert_eq!(got, want);
         }
         assert_eq!((nudge_line(&st), transition_note(&st), transition_seek_line(&st)), (None, None, None));
+    }
+}
+
+#[cfg(test)]
+mod facenotes_export_tests {
+    use super::*;
+    use crate::Kind;
+    use alloc::vec;
+
+    /// HOST ORACLE TABLE (commit 4): the export lines and the usage / refusal helpers as the host suite asserts them, rows
+    /// named by host test (tests/nle.rs).
+    #[test]
+    fn facenotes_export_host_table() {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.tracks[0].clips = vec![Clip::new(a, 0, 10, 0)];
+        let rows: [(&str, String, &str); 8] = [
+            ("nle5dexportmessageetatotal_face_reads_the_total_before_frame_one", export_line(0, 0, None), "export: starting"),
+            ("striaexportqueuemore_running_line_counts_the_waiting", export_line(3, 35, None), "export: 3 / 35"),
+            ("striaexportqueuemore_running_line_counts_the_waiting", waiting_note(1), " (1 waiting)"),
+            ("striaexportpresetsnext_pick_is_the_message_rows_last_fallback", picked_line(Some("proxy")).unwrap(), "export preset proxy"),
+            ("striaexportpreset_save_needs_a_finish", export_presets_line(&tl), "export-presets: none saved"),
+            ("striaclipfind_face_note", find_marker_refusal(&tl, "x").unwrap(), "find-clip: no marker"),
+            ("striamarkermarksranges_face_notes_straddlers", straddle_refusal(1), ", 1 straddles a mark"),
+            ("striamarkermarksranges_face_notes_straddlers", straddle_note(1), ", 1 straddling kept"),
+        ];
+        for (name, got, want) in rows {
+            assert_eq!(got, want, "{name}");
+        }
+        assert_eq!(export_line_passes(15, 40, 2, None), "export: 15 / 20 (pass 1/2)");
+        assert_eq!(export_line_passes(25, 40, 2, Some("~1 s".into())), "export: 5 / 20 (pass 2/2) ~1 s");
+        assert_eq!(usage_line("goto", &goto_usage()), "goto: usage: goto <timecode|frames>");
+        assert_eq!(usage_tail(None), "");
+        assert_eq!(error_clause(Some("a".into()), "b".into()), "a; b");
+    }
+
+    /// THE NO-FACTS FACE (commit 4): the export lines take the job's numbers and names as facts; with none (a face with no
+    /// export job) each answers its stated empty form, never a panic: no total -> `export: starting`; no waiting, no running
+    /// name, no usage -> the clause dropped (empty).
+    #[test]
+    fn facenotes_export_no_facts() {
+        assert_eq!(export_line(0, 0, None), "export: starting");
+        assert_eq!(export_line_passes(0, 0, 2, None), "export: starting");
+        assert_eq!((waiting_note(0), running_note(None), usage_tail(None), picked_line(None)), (String::new(), String::new(), String::new(), None));
+        assert_eq!(export_presets_line(&Timeline::new(25)), "export-presets: none saved");
+        assert_eq!(find_marker_refusal(&Timeline::new(25), ""), Some(String::from(FIND_CLIP_USAGE)));
     }
 }
