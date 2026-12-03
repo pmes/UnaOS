@@ -1,0 +1,162 @@
+# UNAFSCONTRACT4 (SR10258): one whole ./arroyo check on the committed clean tip 2e06ba7f9. Nothing ran in a kernel or on hardware; check type-checks and runs host tests and gates.
+# command: cd unaos && UNAOS_MEDIA_VECTORS=<scratch>/media-vectors CARGO_BUILD_JOBS=4 ./arroyo check   (media vectors copied from a cached target/media-vectors, sha-checked)
+# an earlier run on 58b372ef1 was cut by the machine's reboot (out of memory, other jobs); it is not counted, its log kept in scratch as arroyo-check-TRUNCATED-reboot-58b372ef1.log
+tip: 2e06ba7f9   working tree at start: clean (git status --short, run just before into the same log, printed nothing)
+rc=1
+
+## sections
+✅ x86_64 OK
+✅ aarch64 OK
+✅ bootloader OK
+✅ knob→leg coverage OK (every aarch64-qualified feature is named by a leg; known holes allowlisted with owners)
+✅ knob→builder wiring OK (every x86-leg-named knob is read by the media builder)
+✅ knob-parity OK (every default-on arroyo feature is pushed by the x86 media builder)
+✅ kernel cfg coverage OK (98 legs)
+✅ userspace x86_64 OK (15 crates)
+✅ userspace aarch64 OK (11 crates)
+✅ midden_core tests OK
+❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+kernel cfg legs: 98 of 98 rc=0 (each '  · <leg> (slot N) <s> rc=0' line in the log)
+host test result lines: 123, every one '0 failed'
+
+## gates
+gate=charter rc=0 ✅ charter (GATE-CHARTER: 443 kernel files, 305 declare an owner or are registered, 138 grandfathered by charter-scope.baseline; every kernel dotfile is on the allowlist)
+gate=arch rc=0 ✅ arch (GATE-ARCH: 443 kernel files; 18 baseline findings, none new)
+gate=attrkeys rc=0 GATE-ATTRKEYS: files=2244 findings=9 baseline=9 new=0 stale=0
+gate=status rc=1 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> FAIL
+gate=prefs rc=0 prefs-schema-check: declared=90 referenced=81 undeclared=0 -> PASS
+gate=appearance rc=0 appearance-check: literals_outside_theme=0 files=0 certified=0 allow_rows=21 allowed_hits=24 stale=0 plants=32 painters=9 unlisted=0 ring3=4 core_literals=335
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 24 failing
+gate=knob rc=0 ✔ HOST-LINT: toolchain=0 hostidiom=0 allowed=44
+gate=verbs rc=0 GATE-VERBS: GREEN — both differences empty
+gate=banner rc=0 banner-cert --registry: rows=120 measured=95 unmeasured=17 findings=0 -> PASS
+gate=k8reach rc=0 ✅ k8 reachability (202 knobs: 39 armed, 163 registered unarmed — 99 still TODO; env knobs: 25 option_env!, 17 named by arroyo, 4 dual-keyed with a _feats line, 4 unnamed and registered ENV)
+gate=sanity rc=0 GATE-SANITY: files=443 const_asserts=17 fixture_asserts=0 findings=0 -> PASS
+gate=image-line rc=0 ✅ image-line OK: 52 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=knob-parity-orin rc=0 ✅ image-line[orin] OK: 19 kernel knobs in arroyo's top-level _feats map (esp_jetson), every feature in Cargo.toml and banner-cert; 14 shared in arroyo's map AND the builder's, 5 BOARD_ONLY_orin; 0 [media]; nothing unknown, in board-map order
+gate=knob-parity-pi rc=0 ✅ image-line[pi] OK: 23 kernel knobs in kernel8()'s K8_FEATS arms, every feature in Cargo.toml and banner-cert; 15 shared in arroyo's map AND the builder's, 8 BOARD_ONLY_pi; 0 [media]; nothing unknown, in board-map order
+gate=mbench-selftest rc=0 ✅ SELF-TEST PASS — 55/55
+gate=specscore rc=0 ✅ SPECSCORE SELF-TEST PASS — 48/48
+gate=blueprint rc=0 BLUEPRINT: sheets=16 ids=307 anchors-checked findings=0 -> PASS
+gate=nonet rc=0 NONET: furniture_fns=1182 edges=14004 walk=paths net=smolnet+net_fetch+net_dns+netring3 allow=1 findings=0 -> PASS
+gate=nonetreach rc=0 NONET-REACH: roots=5586 edges=20986 reach=0 -> PASS
+gate=neutral rc=0 NEUTRAL: files=362 findings=111 allowed=111 new=0 stale=0 -> PASS
+gate=firmware rc=0 FIRMWARE: census=git files=4 pins=4 digests=12 other=0 findings=0 -> PASS
+gate=locktype rc=0 LOCKTYPE: files=443 raw=0 allowed=9 stale=0 -> PASS
+gate=knob-parity-zenbook rc=0 ✅ image-line OK: 28 kernel knobs in arroyo's map AND the builder's, 1 [media] knob(s) arroyo stages and nothing compiles, nothing unknown, in knob order
+gate=speccov rc=0 SPEC-COVERAGE: lanes=2 unscored=0 -> PASS
+GATES: 25 run 23 green -> FAIL  (logs: target/gates/)
+
+## red gate: status (rc=1). Its finding lines (unaos/target/gates/status.log):
+status-check: docs/dev/evidence/rmbp-0915/flight39/f39-boot1.log: capture log NOT PINNED — a log is wire only when the bench pins it (unaos/scripts/capture-pin.sh)
+status-check: docs/dev/evidence/rmbp-0915/flight39/f39-boot2.log: capture log NOT PINNED — a log is wire only when the bench pins it (unaos/scripts/capture-pin.sh)
+status-check: docs/dev/evidence/rmbp-0915/flight39/f39-boot3.log: capture log NOT PINNED — a log is wire only when the bench pins it (unaos/scripts/capture-pin.sh)
+status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> FAIL
+Inherited: tools/status-check.py on the base a017829bd (a temporary detached worktree, removed after) prints the same three lines and FAIL, rc=1. This branch changes nothing under docs/dev/evidence/rmbp-0915/.
+
+## red gate: deps (rc=1), red on the base as the brief states. Its lines (unaos/target/gates/deps.log):
+BEHIND anyhow (latest stable 1.0.105):
+    aether (handlers/aether/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    aule (handlers/aule/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    matrix (handlers/matrix/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    mica (handlers/mica/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    midden (handlers/midden/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    principia (handlers/principia/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    stria (handlers/stria/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    vaire (handlers/vaire/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    vein (handlers/vein/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    bandy (libs/bandy/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    resonance (libs/resonance/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    foreman (tools/foreman/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    sentinel (tools/sentinel/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    unafs-cli (tools/unafs/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    unafs_bench (tools/unafs_bench/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    unafs (unaos/libs/fs/unafs/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+    una (vessels/una/Cargo.toml): lock resolved 1.0.104 < 1.0.105
+BEHIND blake3 (latest stable 1.8.9):
+    sentinel (tools/sentinel/Cargo.toml): lock resolved 1.8.7 < 1.8.9
+BEHIND clap (latest stable 4.6.10):
+    aether (handlers/aether/Cargo.toml): lock resolved 4.6.7 < 4.6.10
+    amber_bytes (handlers/amber_bytes/Cargo.toml): lock resolved 4.6.7 < 4.6.10
+    foreman (tools/foreman/Cargo.toml): lock resolved 4.6.7 < 4.6.10
+    unafs-cli (tools/unafs/Cargo.toml): lock resolved 4.6.7 < 4.6.10
+    vertex (tools/vertex/Cargo.toml): lock resolved 4.6.7 < 4.6.10
+BEHIND crc32fast (latest stable 1.5.6):
+    unaos-builder (unaos/builder/Cargo.toml): lock resolved 1.5.3 < 1.5.6
+BEHIND glib (latest stable 0.22.11):
+    aule (handlers/aule/Cargo.toml): lock resolved 0.22.10 < 0.22.11
+    matrix (handlers/matrix/Cargo.toml): lock resolved 0.22.10 < 0.22.11
+    midden (handlers/midden/Cargo.toml): lock resolved 0.22.10 < 0.22.11
+    tabula (handlers/tabula/Cargo.toml): lock resolved 0.22.10 < 0.22.11
+    vaire (handlers/vaire/Cargo.toml): lock resolved 0.22.10 < 0.22.11
+    vug (handlers/vug/Cargo.toml): requirement `0.21` does not admit 0.22.11 (major)
+    quartzite (libs/quartzite/Cargo.toml): lock resolved 0.22.10 < 0.22.11
+    una (vessels/una/Cargo.toml): lock resolved 0.22.10 < 0.22.11
+BEHIND glib-sys (latest stable 0.22.11):
+    quartzite (libs/quartzite/Cargo.toml): lock resolved 0.22.9 < 0.22.11
+BEHIND ignore (latest stable 0.4.35):
+    sentinel (tools/sentinel/Cargo.toml): lock resolved 0.4.33 < 0.4.35
+BEHIND libc (latest stable 0.2.191):
+    comscan (handlers/comscan/Cargo.toml): lock resolved 0.2.190 < 0.2.191
+    una-installer (vessels/una-installer/Cargo.toml): lock resolved 0.2.190 < 0.2.191
+BEHIND log (latest stable 0.4.35):
+    facet (handlers/facet/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    matrix (handlers/matrix/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    principia (handlers/principia/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    sonde (handlers/sonde/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    stria (handlers/stria/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    vein (handlers/vein/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    bandy (libs/bandy/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    elessar (libs/elessar/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    euclase (libs/euclase/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    gneiss_pal (libs/gneiss_pal/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    quartzite (libs/quartzite/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    orin-xhci-repro (tools/orin-xhci-repro/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    bootloader (unaos/crates/bootloader/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    facet-view (vessels/facet-view/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    lumen (vessels/lumen/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    phonolite (vessels/phonolite/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    pulse (vessels/pulse/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    una-installer (vessels/una-installer/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+    vug-view (vessels/vug-view/Cargo.toml): lock resolved 0.4.34 < 0.4.35
+BEHIND noto-sans-mono-bitmap (latest stable 0.4.0):
+    unaos-kernel (unaos/crates/kernel/Cargo.toml): requirement `0.3.2` does not admit 0.4.0 (major)
+BEHIND pollster (latest stable 1.0.3):
+    euclase (libs/euclase/Cargo.toml): lock resolved 1.0.1 < 1.0.3
+BEHIND rand (latest stable 0.10.4):
+    amber_bytes (handlers/amber_bytes/Cargo.toml): lock resolved 0.10.3 < 0.10.4
+    vein (handlers/vein/Cargo.toml): lock resolved 0.10.3 < 0.10.4
+    unafs_bench (tools/unafs_bench/Cargo.toml): lock resolved 0.10.3 < 0.10.4
+BEHIND regex (latest stable 1.13.2):
+    foreman (tools/foreman/Cargo.toml): lock resolved 1.13.1 < 1.13.2
+    sentinel (tools/sentinel/Cargo.toml): lock resolved 1.13.1 < 1.13.2
+BEHIND resvg (latest stable 0.50.0):
+    aether (handlers/aether/Cargo.toml): requirement `0.48.1` does not admit 0.50.0 (major)
+BEHIND ringbuf (latest stable 0.6.0):
+    resonance (libs/resonance/Cargo.toml): requirement `0.5` does not admit 0.6.0 (major)
+BEHIND rsa (latest stable 0.10.0):
+    tls_core (unaos/libs/sys/tls_core/Cargo.toml): lock resolved 0.10.0-rc.18 < 0.10.0
+BEHIND sha2 (latest stable 0.11.3):
+    amber_bytes (handlers/amber_bytes/Cargo.toml): lock resolved 0.11.1 < 0.11.3
+    tls_core (unaos/libs/sys/tls_core/Cargo.toml): lock resolved 0.11.1 < 0.11.3
+BEHIND sourceview5 (latest stable 0.11.3):
+    tabula (handlers/tabula/Cargo.toml): lock resolved 0.11.2 < 0.11.3
+    quartzite (libs/quartzite/Cargo.toml): lock resolved 0.11.2 < 0.11.3
+BEHIND syn (latest stable 3.0.10):
+    vein (handlers/vein/Cargo.toml): lock resolved 3.0.9 < 3.0.10
+BEHIND sysinfo (latest stable 0.40.5):
+    pulse (vessels/pulse/Cargo.toml): requirement `0.39` does not admit 0.40.5 (major)
+BEHIND taffy (latest stable 0.16.1):
+    [workspace .] (Cargo.toml): requirement `0.15` does not admit 0.16.1 (major)
+    aether (handlers/aether/Cargo.toml): requirement `0.15` does not admit 0.16.1 (major)
+    layout_core (unaos/libs/web/layout_core/Cargo.toml): requirement `0.15` does not admit 0.16.1 (major)
+BEHIND toml (latest stable 1.2.3+spec-1.1.0):
+    facet (handlers/facet/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
+    vaire (handlers/vaire/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
+    eyes (tools/eyes/Cargo.toml): lock resolved 1.1.8+spec-1.1.0 < 1.2.3+spec-1.1.0
+BEHIND wgpu (latest stable 30.0.2):
+    euclase (libs/euclase/Cargo.toml): lock resolved 30.0.1 < 30.0.2
+BEHIND zune-core (latest stable 0.5.4):
+    lux (libs/lux/Cargo.toml): lock resolved 0.5.3 < 0.5.4
+deps-audit --check (policy any): 90 crates, 24 failing
+This branch changes no Cargo.toml or Cargo.lock (git diff a017829bd..2e06ba7f9 over them is empty); the unafs lines are lockfile versions of anyhow, clap and rand that were the same on the base.
