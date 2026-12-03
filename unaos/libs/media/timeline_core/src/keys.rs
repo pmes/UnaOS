@@ -22,7 +22,8 @@
 //!   per word of a key table, its keys joined " / ").
 //!
 //! [`Section`], [`Answer`] and [`Faces`] are DATA ONLY in this arc: no caller branches on them (FACECORE, plan step 4,
-//! may change them freely); the tests hold them to the dispatch and to the kernel table they were measured from.
+//! may change them freely); the tests hold them to the dispatch and to the kernel table they were measured from. ONEKEYSKERNEL
+//! (LEDGER SR10254): the ring door (`face::word` on a ring byte) reads [`Faces::Host`]: a host-only row has no ring key.
 //!
 //! STRIAKEYRULINGS (LEDGER SR1305, RULINGS R134): the two keys SR1301 found with two meanings are ruled. Left / Right
 //! step the playhead ONE frame on both faces (`prev` / `next`; Shift+Left / Shift+Right ten, `prev 10` / `next 10`),

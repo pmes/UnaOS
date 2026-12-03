@@ -152,7 +152,7 @@ pub fn word<S: AsRef<str>>(input: &Input, overlay: &Keymap, table: &[(S, &'stati
                 None => table.iter().find(|(k, _)| k.as_ref() == name).map(|&(_, a)| a),
             }
         }
-        Input::Key(KeyIn::Ring(b)) => keys::ring_row(b).map(|r| r.verb),
+        Input::Key(KeyIn::Ring(b)) => ring_word_row(b).map(|r| r.verb), // ONEKEYSKERNEL (SR10254): the ONE ring door skips the host-only rows (file tail)
         Input::Press { .. } | Input::Click { .. } | Input::Move { .. } | Input::Release { .. } | Input::Scroll { .. } => None,
     }
 }
@@ -690,8 +690,9 @@ mod facecore_tests {
         for r in keys::ROWS {
             let Some(b) = keys::ring_byte(r.key, r.mods) else { continue };
             let k = KeyIn::Ring(b);
-            assert_eq!(word(&Input::Key(k), &Keymap::default(), KEYS), keys::ring_row(b).map(|r| r.verb), "{b:#04x}");
-            assert!(word(&Input::Key(k), &Keymap::default(), KEYS).is_some());
+            let want = keys::ring_row(b).filter(|r| r.faces != keys::Faces::Host).map(|r| r.verb); // ONEKEYSKERNEL (SR10254): the ring door's rule, host-only rows none (was: ring_row's verb, is_some for every row)
+            assert_eq!(word(&Input::Key(k), &Keymap::default(), KEYS), want, "{b:#04x}");
+            assert_eq!(word(&Input::Key(k), &Keymap::default(), KEYS).is_some(), r.faces != keys::Faces::Host, "{b:#04x}");
             assert_eq!(k.mods(), Mods::Unknown);
             n += 1;
         }
@@ -1187,5 +1188,131 @@ mod facepress_tests {
         assert_eq!(click(&ring, &mut st, &mut ed, &at), None);
         assert_eq!(press(&tap, &mut st, &mut ed, &at), None);
         assert_eq!(st, State::default());
+    }
+}
+// ---- ONEKEYSKERNEL (LEDGER SR10254): the on-UnaOS face's door and help, read from the ONE table (named tail block) ----
+// The kernel Player's EDL mode (vplay.rs) held its own byte table (EDIT_KEYS), its own help rows and a "H then a digit"
+// count undo. It now runs this module's key road: a ring byte -> [`word`] (its `KeyIn::Ring` arm reads
+// [`ring_word_row`], the ONE ring door), the help toggle / dismiss -> [`route`], the help rows -> [`ring_help_rows`] over
+// the existing [`keys::help_rows`]. The door answers the rows the table says the on-UnaOS face answers: a
+// [`keys::Faces::Host`] row (the host face alone) has no key on the ring even when its byte arrives (Escape, Ctrl+s, ..).
+// Which bytes ARRIVE is the platform's fact (the kernel's keyboard fold; Home / End send none yet): the face hands it in.
+
+/// The row the ring door answers for a ring byte: [`keys::ring_row`]'s row unless the table gives it to the host face alone.
+fn ring_word_row(b: u8) -> Option<&'static keys::KeyRow> {
+    keys::ring_row(b).filter(|r| r.faces != keys::Faces::Host)
+}
+
+/// A ring-deliverable row's key as the help names it (the host help's spellings): `Space`, the character, `Ctrl+<letter>`,
+/// or the named key's GTK name ([`keys::NAMED`]: `Delete`, `BackSpace`, `Left`, `Page_Up`). `None`: no ring byte.
+pub fn ring_label(r: &keys::KeyRow) -> Option<String> {
+    keys::ring_byte(r.key, r.mods)?;
+    Some(match (r.key, r.mods) {
+        (keys::Key::Char(' '), 0) => "Space".to_string(),
+        (keys::Key::Char(c), 0) => c.to_string(),
+        (keys::Key::Char(c), keys::CTRL) => format!("Ctrl+{c}"),
+        (keys::Key::Named(n), _) => keys::NAMED.iter().find(|x| x.0 == n)?.1.to_string(),
+        _ => return None,
+    })
+}
+
+/// The help's last row on a face that cannot send every key: its key column is the count.
+pub const RING_NO_KEY: &str = "more actions have no key here (they need Alt, Shift with a named key, or a key this keyboard does not send)";
+
+/// The on-UnaOS face's help rows: `(ring_label, word)` of every [`keys::ROWS`] row the ring door answers for its byte and
+/// whose byte `arrives` (the face's own fact: what its keyboard sends and its own door does not take first), in ROWS order,
+/// through [`keys::help_rows`] (one row per word, keys joined " / ", its phrase); then `(<n>, RING_NO_KEY)` for the `n`
+/// words of ROWS with no such row (none when `n` is 0).
+pub fn ring_help_rows(arrives: &dyn Fn(u8) -> bool) -> Vec<(String, &'static str)> {
+    let pairs: Vec<(String, &'static str)> = keys::ROWS
+        .iter()
+        .filter_map(|r| {
+            let b = keys::ring_byte(r.key, r.mods)?;
+            let ours = ring_word_row(b).is_some_and(|w| *w == *r);
+            if ours && arrives(b) { Some((ring_label(r)?, r.verb)) } else { None }
+        })
+        .collect();
+    let mut rows = keys::help_rows(&pairs);
+    let mut words: Vec<&'static str> = Vec::new();
+    for r in keys::ROWS {
+        if !words.contains(&r.verb) && !pairs.iter().any(|p| p.1 == r.verb) {
+            words.push(r.verb);
+        }
+    }
+    if !words.is_empty() {
+        rows.push((format!("{}", words.len()), RING_NO_KEY));
+    }
+    rows
+}
+
+#[cfg(test)]
+mod onekeyskernel_tests {
+    use super::*;
+
+    fn ring(b: u8) -> Option<&'static str> {
+        word(&Input::Key(KeyIn::Ring(b)), &Keymap::default(), KEYS)
+    }
+
+    /// The door over every byte: ring_row's word minus the host-only rows; the 20 host-only rows that reach the ring get none.
+    #[test]
+    fn onekeyskernel_door_is_ring_row_minus_host() {
+        let mut host_only = 0;
+        for b in 0..=255u8 {
+            let r = keys::ring_row(b);
+            assert_eq!(ring(b), r.filter(|r| r.faces != keys::Faces::Host).map(|r| r.verb), "{b:#04x}");
+            host_only += r.is_some_and(|r| r.faces == keys::Faces::Host) as usize;
+        }
+        assert_eq!(host_only, 20, "host-only rows with a ring byte (measured at 83c08902e)");
+        // the kernel Player's witness keys (player.rs `tests nle` keys leg): s ] u, then f
+        assert_eq!([ring(b's'), ring(b']'), ring(b'u'), ring(b'f')], [Some("split"), Some("]"), Some("undo"), Some("size")]);
+        assert_eq!(ring(0x1B), None, "Escape is the host's cancel");
+    }
+
+    /// R134 on the ring: h history, 1..6 grade, b / B nudge, Left / Right one frame; H and 7 nothing.
+    #[test]
+    fn onekeyskernel_r134_on_the_ring() {
+        let want = [(b'h', "history"), (b'1', "bright-"), (b'2', "bright+"), (b'3', "contrast-"), (b'4', "contrast+"), (b'5', "sat-"), (b'6', "sat+"), (b'8', "opacity-"), (b'9', "opacity+"), (b'b', "nudge-"), (b'B', "nudge+"), (0x1D, "prev"), (0x1C, "next")];
+        for (b, w) in want {
+            assert_eq!(ring(b), Some(w), "{b:#04x}");
+        }
+        assert_eq!(ring(b'H'), None);
+        assert_eq!(ring(b'7'), None);
+    }
+
+    /// Every help row comes from ROWS through help_rows; the count row is the words with no answered row; a refused byte
+    /// drops its row and raises the count; with every byte arriving h, 1..6, b / B and Left / Right are listed, H nowhere.
+    #[test]
+    fn onekeyskernel_help_rows() {
+        let all = ring_help_rows(&|_| true);
+        let (last, body) = all.split_last().unwrap();
+        assert_eq!(last.1, RING_NO_KEY);
+        let answered: Vec<&str> = keys::ROWS.iter().filter(|r| keys::ring_byte(r.key, r.mods).and_then(ring_word_row).is_some_and(|w| *w == **r)).map(|r| r.verb).collect();
+        let mut distinct: Vec<&str> = Vec::new();
+        for r in keys::ROWS {
+            if !distinct.contains(&r.verb) {
+                distinct.push(r.verb);
+            }
+        }
+        let mut ans: Vec<&str> = Vec::new();
+        for w in &answered {
+            if !ans.contains(w) {
+                ans.push(w);
+            }
+        }
+        assert_eq!(body.len(), ans.len());
+        assert_eq!(last.0, format!("{}", distinct.len() - ans.len()));
+        for (k, p) in body {
+            assert!(keys::HELP.iter().any(|h| h.1 == *p) || keys::ROWS.iter().any(|r| r.verb == *p), "{p}");
+            assert!(!k.is_empty());
+        }
+        let has = |rows: &[(String, &str)], key: &str, w: &'static str| rows.iter().any(|(k, p)| *p == keys::help_phrase(w) && k.split(" / ").any(|x| x == key));
+        for (k, w) in [("h", "history"), ("1", "bright-"), ("6", "sat+"), ("b", "nudge-"), ("B", "nudge+"), ("Left", "prev"), ("Right", "next"), ("Space", "play"), ("Delete", "delete"), ("BackSpace", "delete"), ("Ctrl+e", "clip-off"), ("?", "help")] {
+            assert!(has(body, k, w), "{k} {w}");
+        }
+        assert!(!body.iter().any(|(k, _)| k.split(" / ").any(|x| x == "H")));
+        let no_arrows = ring_help_rows(&|b| b != 0x1D && b != 0x1C);
+        assert!(!has(&no_arrows, "Left", "prev") && !has(&no_arrows, "Right", "next"));
+        let n = |rows: &[(String, &str)]| rows.last().unwrap().0.parse::<usize>().unwrap();
+        assert_eq!(n(&no_arrows), n(&all) + 2, "prev / next have no other ring key");
     }
 }

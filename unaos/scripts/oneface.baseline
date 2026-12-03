@@ -8,10 +8,6 @@ oneface|handlers/aether/src/render/mod.rs|paint_file_color  # the AETHER paint c
 oneface|handlers/aether/src/render/mod.rs|paint_img_alt  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
 oneface|handlers/aether/src/render/mod.rs|paint_img_alt_lines  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
 oneface|unaos/crates/kernel/src/video/vplay.rs|AUDIO_WORDS  # step 4 FACECORE (press order: the gain words' target rule)
-oneface|unaos/crates/kernel/src/video/vplay.rs|EDIT_KEYS  # step 1 ONEKEYS: the fold of SR1301 deletes this row
-oneface|unaos/crates/kernel/src/video/vplay.rs|HELP_KEY  # step 1 ONEKEYS: the fold of SR1301 deletes this row
-oneface|unaos/crates/kernel/src/video/vplay.rs|JUMP_WORDS  # step 1 ONEKEYS: the fold of SR1301 deletes this row
-oneface|unaos/crates/kernel/src/video/vplay.rs|TRANSPORT_KEYS  # step 1 ONEKEYS: the fold of SR1301 deletes this row
 oneface|unaos/crates/kernel/src/video/vplay.rs|edit_audio_note  # step 3 ONENOTES (the one note fn both sides call)
 oneface|unaos/crates/kernel/src/video/vplay.rs|edit_dur_note  # step 3 ONENOTES (the one note fn both sides call)
 oneface|unaos/crates/kernel/src/video/vplay.rs|edit_label_note  # step 3 ONENOTES (the one note fn both sides call)
@@ -20,10 +16,6 @@ oneface|unaos/crates/kernel/src/video/vplay.rs|edit_opacity_note  # step 3 ONENO
 oneface|unaos/crates/kernel/src/video/vplay.rs|edit_pan_note  # step 3 ONENOTES (the one note fn both sides call)
 oneface|unaos/crates/kernel/src/video/vplay.rs|edit_size_note  # step 3 ONENOTES (the one note fn both sides call)
 oneface|unaos/crates/kernel/src/video/vplay.rs|edit_track_note  # step 3 ONENOTES (the one note fn both sides call)
-oneface|unaos/crates/kernel/src/video/vplay.rs|help_key  # step 1 ONEKEYS: the fold of SR1301 deletes this row
-oneface|unaos/crates/kernel/src/video/vplay.rs|help_rows  # step 1 ONEKEYS: the fold of SR1301 deletes this row
-oneface|unaos/crates/kernel/src/video/vplay.rs|help_transport  # step 1 ONEKEYS: the fold of SR1301 deletes this row
-oneface|unaos/crates/kernel/src/video/vplay.rs|help_verb  # step 1 ONEKEYS: the fold of SR1301 deletes this row
 oneface|unaos/crates/user-aether/src/paint.rs|broken_icon  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
 oneface|unaos/crates/user-aether/src/paint.rs|file_color  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
 oneface|unaos/crates/user-aether/src/paint.rs|filter_group  # the AETHER paint core under unaos/libs/web/ (QUEUE.md 2026-12-01): one painter both faces link
