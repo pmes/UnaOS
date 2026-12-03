@@ -1,0 +1,416 @@
+# c3-full-clone: the 407 refs of docs/dev/evidence/wave36-seat/branchreg/c3-unregistered-by-owner.txt judged in the bench's FULL clone, 2026-12-03
+# lines (as resolved this run): hw-rmbp=15c10a4d9 · hw-jetson=92f7778e5 · hw-pi4=92f7778e5 · main=131d89584 · origin/exec-keeper-trunk=99a98dab6 · origin/claude/optimistic-ramanujan-r3qyu5=95fa1f0ac
+# method, per ref: tip = `git rev-parse <tip>^{commit}`; ANCESTOR = `git merge-base --is-ancestor <tip> <line>` true for the lines listed;
+#   else per line in the order above `git cherry <line> <tip>` (no-merge commits since the merge-base, `-` = patch-id already on the line):
+#   PATCH-EQUIVALENT k/k = every such commit is on that line (first line that holds all); PARTIAL k/n = most found on the line shown;
+#   NOT-ON-ANY-LINE = `git cherry` marked no commit `-` on any of the six lines; n = `git rev-list --count --no-merges <line>..<tip>`, the
+#   fewest over the six lines, and the line that gives it. Mechanical: a judgment of fold or loss is not made here.
+# totals: ANCESTOR=212 · NOT-ON-ANY-LINE=195 · refs=407
+# ref	tip	verdict	line
+refs/remotes/origin/exec-orin-ga10b4e	af9c02659	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin-ga10b5	32be3b244	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin-ga10b5a	c6af430e5	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin-ga10b5b	a3428aca8	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin-login	0a04c01b7	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin-net6	bd3d0113c	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin-sdwrite	04dcdbf59	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin-serdrain	52b694d40	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin-usbreg	b9b0cab54	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin21-buildperf	98213b7f1	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin22-bootroot	600887c23	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin22-fastk8	26f6ee640	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin22-qemufast	26f6ee640	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin23-apsrun	25c2203f5	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin23-closemin	33fba12c5	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin23-compgate	3d0b9eafd	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin23-cursorbg	b753a6677	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin23-dockid	13cedb825	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin23-facet	3c6e406a1	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin23-fold	406941282	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin23-netlease	eb0eaab75	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin23-prtscrsrc	227f8c9c8	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin23-wintitle	2496bc8a2	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin24-fold	63654d93c	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin26-tear	3e9d56252	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin26-unafsroot	5984c69c3	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin27-appname	665b751c5	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin27-closefold	f2d555239	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin27-cmd8	8d77809e1	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin27-conreopen	3bedce5f5	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin27-cursorlost	b708e6f68	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin27-dragstall	0fc32a4c7	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin27-ga10b4c	6ffb52110	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-orin27-usblun	f1714b83e	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ahci	297a4b60a	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ahciboot	50361f794	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ahciwrite	80f5a3cb6	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-appclip	1e7c79df0	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-armusers	e3eb9786a	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-bannercert	944a88ed0	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-bannercert2	cdb511133	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-bar1wedge	8b4fe9bf2	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-battctrl	8edb75d02	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-battfat	551529d1b	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-beamx86	627461419	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-blocksmall	90e518cd8	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-bootclock	a6b38e964	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-bootfails	8214aee49	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-bootwaits	58114a5a3	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-branchgate	5c7262a6c	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-busx86	d27c6e693	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-busx86m3	be93b5dbf	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-camera1	93776fd59	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-cardroot	4cacf9c83	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-certcond	bf13c1c03	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-chop	5449de0b0	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-crystal2	0d023cab4	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-crystalboot	1873869c5	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ctrlbind	a334fbabf	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-cursoremit	33fb95dba	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-cursorflk	8eea09730	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-defaultmedium	9617c4378	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-deskrescue	82e7b9351	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-dirns	bbbb62a3f	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-dmgflake	487805e9c	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-dmgovlp	ae6f3d8e2	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-dmgyield	d99b787de	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-dockid2	eb8e44244	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-dockstamp	c65e56185	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-dockvac	f66c35583	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-docsrescue	c0b27dea1	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ehcidark	da8c8e838	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-epacetrim	feec86530	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-fasttest	1d07b62a2	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-fatlfn	2ba668ece	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-fbwcwit	3404942fd	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-fc2check	bc2fbf13c	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-flakefix	dcca6e652	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-flakefix2	ac272ad0c	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-flakerate	7d28203bd	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-foremanroot	549f403f3	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ftdicr	627eeafa8	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ftdirx	926f67ecf	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-gatefix	095ede3ff	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-gen7next	5d36c641f	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-glassfix	85430e4aa	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-glassfix2	b765f1e58	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-gmux2	fe3a51feb	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-gmux7	adcef28d1	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-gmux8	f0aa85fe4	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-gmuxdpcd	64544c385	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-gpudocs	f67e8255e	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-graveyard	42b14cfa3	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-hda	bb3d409dc	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-hdaamp	e272c1901	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-hidesit	c91e3109d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-hubfix	d9c5987b2	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-installsit	a05dfefc3	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-installtypist	4fcf03347	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-installverb	f82bc1d2d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ioapic	321497599	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ioapic2	3546e35ea	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-kdhead	eacbd7513	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-keymap	f90232ed4	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-kf9close	bcb35a4cb	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-kfctxbind	6544aa784	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-kfnext	caa835acc	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-kvblank	9c9cd2a22	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-laddertail	76ca608c1	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ledgergates	57adb977a	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-lockfix	15ab5297c	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-loginflow	2cb364477	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-menubatt2	1d36b6c3d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-menudrop	5fd1d073b	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-menufirst	ae9fb79d7	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-menustat	8ffacc741	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-metalpins	10f217158	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-mousehalt	8498fa9f0	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-neutral	90df5013b	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-neutral2	dff4ff4e0	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-neutral3	69f4e1d37	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-oneos	2e445f903	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-oneos2	6e6e3d416	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-oneos3	ccc35f51d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-oneos4	83ae24ffa	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-partinstall	1107563cc	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-phase31wit	375ac3042	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-presentslot	065a1c0ac	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ptrinstall	a1d56e064	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ptrinstall2	39a4c30fb	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ptrinstall3	527e56fe6	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ptrlag	68ce3a6e1	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ptrlane	fcf625b0b	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ptrleak	adeb879bf	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ptrpaint	f601eda64	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ptrpress	6b8620bd1	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-ptrrepaint	bc607ffd7	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-quarryclick	99d1cb464	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-quarrydock	02357b1b4	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-quarryopen	fab94b9d8	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-quarryopen2	1397a71d7	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-quarryx86	d69fcffd5	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-quarryx86-2	898fe1fab	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-queuegate	f31a3ff94	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-r8cap	179360715	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-rbtdrain	5d9cfd931	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-rendconv	a5f9f6491	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-rendstack	d9761d49d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-repro	52edc1a09	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-rmdir	7459bd199	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-score89	909bb8600	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-scrshotdesk	d0f988210	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-sdhcpost	9a62d68b3	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-sdhcrw	62605f344	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-sdhcwrite	39019d9bc	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-secsta2	58424dbbc	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-selfguard	50aa543fa	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-serialtx	d381b3dd9	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-sertaps	19f1f9c46	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-shutout	1dc97b963	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-shutrestore	47c7a1186	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-sinkdrain	091a11a65	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-smallfix	7b35dbdf2	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-smallfix2	8bae8a658	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-smallfix3	e003ff070	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-smallfix4	28b88d1e0	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-smallfix5	0763214bb	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-smpbalk8	ba97e880d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-spanflush	269735d13	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-specpins	0f8a7f27c	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-specpins2	5141ab5ff	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-specrows	53e0122bc	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-specrun	ccfd61cc0	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-splashgate	ca2876d97	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-starthold	234ab0cac	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-stealms	7dda11b9d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-stor1	bd52e3193	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-stor2	589a9fce0	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-storfold	6f730b641	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-storgpu	0ab35981f	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-storslot	265542b95	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-storwait	60e62d95e	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-storwait2	3caa48c7c	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaaudioscrubnext	52d5bbc3a	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaautosavemore	8bd609a5a	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaautosavethree	442997af2	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striabinmore	71a65ad7d	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striabinscroll	099fc9b88	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striabinthree	2429a81f2	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striachaptersmkv	fa1bb0758	NOT-ON-ANY-LINE 0 patch-equivalent, 14 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striachaptersmp4	cf7e6c73a	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striachaptersrange	29b06d4f3	NOT-ON-ANY-LINE 0 patch-equivalent, 16 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaclipgainface	ed54913da	NOT-ON-ANY-LINE 0 patch-equivalent, 1 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaclipspeedmore	c0e10a7dd	NOT-ON-ANY-LINE 0 patch-equivalent, 4 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaclipspeedthree	307f2996d	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striacropmore	437118612	NOT-ON-ANY-LINE 0 patch-equivalent, 7 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striacropthree	9a7c10fe0	NOT-ON-ANY-LINE 0 patch-equivalent, 9 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striadropframeface	56e32e5d7	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaentrymore	aebca2ba0	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaexportchapterscli	397df65eb	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaexportnames	2295b2efe	NOT-ON-ANY-LINE 0 patch-equivalent, 25 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaexportpresetsnext	3e318df4f	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaexportpresetsthree	3e9cb177a	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaexportqueuemore	21d7764c2	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaexportqueuethree	6f7c80e68	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaexportrange	673bf5d1f	NOT-ON-ANY-LINE 0 patch-equivalent, 22 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaexportrangeband	4d83eed32	NOT-ON-ANY-LINE 0 patch-equivalent, 24 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striafadeset	529d27ded	NOT-ON-ANY-LINE 0 patch-equivalent, 5 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striafreezelen	ed93c59bc	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striafreezemarks	a48fd57d9	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striafreezemore	a76035778	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striafreezethree	0ad1643d9	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striagainenvcurve	d0e177329	NOT-ON-ANY-LINE 0 patch-equivalent, 17 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striagainenvdel	41698dd55	NOT-ON-ANY-LINE 0 patch-equivalent, 19 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striagainenvdrag	a979efbf6	NOT-ON-ANY-LINE 0 patch-equivalent, 17 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striagainenvelope	96e0ef96a	NOT-ON-ANY-LINE 0 patch-equivalent, 15 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striagapsmore	99938f891	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striagapsthree	40459278f	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striagotomore	832bba720	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striagradenext	1251fb385	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striahandlefit	01865a20e	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striahelpmore	357e2a43e	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striahelpthree	8427f4b61	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striahistorynames	f8249e8d4	NOT-ON-ANY-LINE 0 patch-equivalent, 16 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striahistoryripple	e966d0226	NOT-ON-ANY-LINE 0 patch-equivalent, 14 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striahistorysplit	fb89c6046	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striainsertmarks	149045c0a	NOT-ON-ANY-LINE 0 patch-equivalent, 4 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striainsertmarkskeys	aaa6140de	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striainsertmarkskeysnext	9bb4d2211	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striainsertoverwrite	29124cb2a	NOT-ON-ANY-LINE 0 patch-equivalent, 2 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striajklnext	736e9838b	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakbandnotes	d870f0864	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakcrop	159f4a098	NOT-ON-ANY-LINE 0 patch-equivalent, 9 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakcutjump	919041a91	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakcutjumpmore	48ec24378	NOT-ON-ANY-LINE 0 patch-equivalent, 14 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakdur	a2e272c07	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakfreeze	13241c5d7	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakgainenv	ebc4bd3aa	NOT-ON-ANY-LINE 0 patch-equivalent, 19 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakgaps	5ef56f478	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakhelp	696068211	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakinsert	f99a35edd	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakinsertall	919bdebbe	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaklink	4d35be87d	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakmarkerjump	48094233d	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakmarkers	46a40fb26	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakmeter	056800e1b	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakmeterreset	7ea91c001	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakmultisel	e1fa5e1b9	NOT-ON-ANY-LINE 0 patch-equivalent, 7 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakmute	ca2deab09	NOT-ON-ANY-LINE 0 patch-equivalent, 11 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakopacity	bc7da1954	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakpan	468b32c9c	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakpanpoint	8b932f8c3	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakreverse	346c24243	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakreversewitness	403fcc171	NOT-ON-ANY-LINE 0 patch-equivalent, 9 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakroll	a641eb4cc	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakscrub	a5371aed9	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakseq	8163ceb7e	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakseqrate	127c61712	NOT-ON-ANY-LINE 0 patch-equivalent, 20 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakseqsound	13f6cd190	NOT-ON-ANY-LINE 0 patch-equivalent, 15 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakshuttle	0b317f2e0	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakshuttlehold	c93e526e7	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakslip	50fe1b0d0	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaksnap	20a7c7479	NOT-ON-ANY-LINE 0 patch-equivalent, 9 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaksnapshow	eb5c84121	NOT-ON-ANY-LINE 0 patch-equivalent, 11 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakspeed	be1a50d3c	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakstereowave	add83813b	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaktc	72c90fe64	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakthumbs	f496fee4e	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaktitle	f1deee690	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaktitlestyle	416d61448	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaktrackadd	3dd9b5c88	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaktrackgain	9505dd3fb	NOT-ON-ANY-LINE 0 patch-equivalent, 11 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakundohist	e31adb10b	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakwaveform	b301fcda5	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakwavepartial	671b34131	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakxform	da5799c42	NOT-ON-ANY-LINE 0 patch-equivalent, 11 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striakxformkeys	ffdcc01f6	NOT-ON-ANY-LINE 0 patch-equivalent, 17 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strialinkautomore	1848ad164	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strialinkautothree	0bd835cf5	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strialinkmore	e1165b2b5	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strialoudnessnext	56d8abe6e	NOT-ON-ANY-LINE 0 patch-equivalent, 9 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striamarkerchapters	79a2a900d	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striamarkerjumpkeysnext	fe8e7a55e	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striamarkerranges	715548d05	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striamarkersmore	a777439c4	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striametersnext	f28ae172d	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striamultiselect	69d340103	NOT-ON-ANY-LINE 0 patch-equivalent, 3 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striamultiselectmore	61042c0ba	NOT-ON-ANY-LINE 0 patch-equivalent, 5 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striamultiselectnext	307da7fae	NOT-ON-ANY-LINE 0 patch-equivalent, 7 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strianormalize	a144b0cd5	NOT-ON-ANY-LINE 0 patch-equivalent, 4 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strianormalizelufs	af9ce6f8a	NOT-ON-ANY-LINE 0 patch-equivalent, 19 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strianormalizelufsmore	57de71c2f	NOT-ON-ANY-LINE 0 patch-equivalent, 21 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strianormalizemore	56e90fa92	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strianormalizepeakcancel	a6be2782d	NOT-ON-ANY-LINE 0 patch-equivalent, 22 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strianormalizethree	ea9323e26	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-strianudgenext	a5d4d0eba	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaopacitydragpt	4f22c9294	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaopacitykeys	e05a73e46	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaopacitykeysface	8a3ba4a4b	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaopacitynext	2636e9357	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaopacityrun	773de69af	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striapacetail	91164ce9c	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striapanautomation	ac7b9c331	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striapanautowrite	b05cb469c	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striapandragpt	d4ebf400b	NOT-ON-ANY-LINE 0 patch-equivalent, 14 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striapannext	d58d1fef2	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striapanseekpt	dc97aae81	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaperfmore	5135bf41c	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaperfthree	518623347	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaplaysyncpace	14b512bd3	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaprojectbin	f1e7673ad	NOT-ON-ANY-LINE 0 patch-equivalent, 4 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaproxymore	c357da212	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaproxyscan	09c4330d3	NOT-ON-ANY-LINE 0 patch-equivalent, 20 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaproxythree	a209b9b4b	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaproxywatch	1c7c96d1a	NOT-ON-ANY-LINE 0 patch-equivalent, 18 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaproxyworkerscan	6f1346f59	NOT-ON-ANY-LINE 0 patch-equivalent, 21 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striareverseedit	d1898528d	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striareversehandle	f04a5772e	NOT-ON-ANY-LINE 0 patch-equivalent, 7 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaripplemore	a1fe1ff22	NOT-ON-ANY-LINE 0 patch-equivalent, 4 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaripplethree	c89193465	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striarollmore	d808bc5e8	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striarollnext	18196e733	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaseqface	0e5eeacc3	NOT-ON-ANY-LINE 0 patch-equivalent, 15 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaseqholes	f9d5fc034	NOT-ON-ANY-LINE 0 patch-equivalent, 16 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaseqimport	48e967e7e	NOT-ON-ANY-LINE 0 patch-equivalent, 16 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaseqmore	7e03d947a	NOT-ON-ANY-LINE 0 patch-equivalent, 9 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaseqrateedl	8c1398109	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaseqrateface	f16ea40db	NOT-ON-ANY-LINE 0 patch-equivalent, 14 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaseqthree	92e6464b2	NOT-ON-ANY-LINE 0 patch-equivalent, 11 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaslipviewmore	6efdd5de2	NOT-ON-ANY-LINE 0 patch-equivalent, 4 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaslipviewthree	5f484e5c2	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striasnapnext	0f403b208	NOT-ON-ANY-LINE 0 patch-equivalent, 7 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striasourcedrag	11600baab	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striasourceghost	68147465c	NOT-ON-ANY-LINE 0 patch-equivalent, 14 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striasourcememory	ca33fb532	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striasourceplay	6d162bcb4	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striasourcescrub	161f945ab	NOT-ON-ANY-LINE 0 patch-equivalent, 19 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striasourceviewer	35247820b	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaspeedreverse	f1803e6c2	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striastack	3a29949f8	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striastackkernel	5d7c1c3b4	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striastackpaint	25f700c7c	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striastacktool	9017fd9e4	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatcmore	c6fc374e7	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatcthree	54c2d7e6f	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striathumbnailsmore	f37a76cf3	NOT-ON-ANY-LINE 0 patch-equivalent, 4 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striathumbnailsnext	1e62d54d7	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striathumbnailsthree	f47229b7b	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatitlestyleface	28f20ada9	NOT-ON-ANY-LINE 0 patch-equivalent, 14 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatrackgain	6f081df90	NOT-ON-ANY-LINE 0 patch-equivalent, 5 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatrackgainkeys	3fea76241	NOT-ON-ANY-LINE 0 patch-equivalent, 9 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatrackgainkeysnext	bb7e92688	NOT-ON-ANY-LINE 0 patch-equivalent, 11 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatrackgainstep	bbd0dc75f	NOT-ON-ANY-LINE 0 patch-equivalent, 7 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatrackgainthree	d2efb5778	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatracksmore	7f1ed5780	NOT-ON-ANY-LINE 0 patch-equivalent, 4 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatracksthree	406fa72f5	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatransitionkernel	442a9c4df	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatransitionmore	f1835a496	NOT-ON-ANY-LINE 0 patch-equivalent, 4 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striatransitionnext	92945d53c	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaundomore	8faa44ab2	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaundothree	153564df3	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striawavecachepref	1d77fe4ac	NOT-ON-ANY-LINE 0 patch-equivalent, 12 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striawavecacheprune	e09e09dc9	NOT-ON-ANY-LINE 0 patch-equivalent, 14 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striawaveformstereo	acf4526b3	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striawavemulti	8b9c7936c	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striawavvalidbitsnext	305662b22	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaxfademore	1e49adc92	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaxfadethree	f9d4f8db6	NOT-ON-ANY-LINE 0 patch-equivalent, 10 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaxformaligned	13a5d9079	NOT-ON-ANY-LINE 0 patch-equivalent, 18 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaxformhandles	7dad474b0	NOT-ON-ANY-LINE 0 patch-equivalent, 15 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaxformhover	53f35b374	NOT-ON-ANY-LINE 0 patch-equivalent, 17 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaxformkeys	48c64b2b9	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaxformkeysease	04dddbff9	NOT-ON-ANY-LINE 0 patch-equivalent, 15 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaxformkeysnav	5d5a1c549	NOT-ON-ANY-LINE 0 patch-equivalent, 15 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaxformmore	cefef10e9	NOT-ON-ANY-LINE 0 patch-equivalent, 11 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striaxformthree	8cef007d5	NOT-ON-ANY-LINE 0 patch-equivalent, 13 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striazoomfitmore	3a78b6142	NOT-ON-ANY-LINE 0 patch-equivalent, 6 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-striazoomfitthree	26f7f4805	NOT-ON-ANY-LINE 0 patch-equivalent, 8 own commit(s)	origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-tapsmax	400f5c64f	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-termsel	8686d7f6d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-testfix	a1e508493	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-testroots	801e8d67c	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-testtrunc	bf8fd410f	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-toolrescue	b5d4dee1d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-tpframe	9f275a61d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-trackpad	9d9767841	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-u7xstack	227d1cbc4	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-vectors	b4f9531a9	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-vfswit	3fbae4e53	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-vidsmall	3291384b9	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-vugart	9d20ce16e	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-vugperf	bc7e9d588	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-vugprobe	ea98af470	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-w5i1	5853fe7b6	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-w5i2	774eb5efb	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-w5scope	f85530f62	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-w5spin	2d52b3900	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-wifi4	a9500f08f	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-wifishm	23a4e9fbd	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-wifisweep	f4c38a2fd	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-winmenuflake	5f7674c3d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-winmenuspec	2d867cafa	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-writegate2	dc049ac6d	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-x86bind	20d0fafed	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-rmbp-xhcikbd	d78241fac	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-branchcensus	935d099a7	ANCESTOR	hw-rmbp,hw-jetson,hw-pi4,main,origin/exec-keeper-trunk,origin/claude/optimistic-ramanujan-r3qyu5
+refs/remotes/origin/exec-keeper-trunk	99a98dab6	ANCESTOR	origin/exec-keeper-trunk
