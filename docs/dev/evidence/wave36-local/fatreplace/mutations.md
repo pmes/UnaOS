@@ -19,3 +19,22 @@ mutated swap had left freed chains named, `put_file`'s resets failed, and each f
 
 The four runs were made on the replace commit (816ffc5fc, before the create path was added). The create path adds no
 line to the four mutated sites (`publish_if`, `free_chain`, `publish_dirent_if`).
+
+## R12: all eight on the tip a08e83b94, the same lane
+
+A mutated file is restored by copy after each run, and the tree was clean before each one. The excerpts are
+`r12-mutation-<id>-excerpt.log`. Every run's witness ends `-> FAIL ::`.
+
+| id | mutation | red on |
+|---|---|---|
+| M1 | deferred publish | `mixed=41 … contended=interleaved nametie=false fence=false`, first bad `mode=1 k=12 answer=replaced medium=chain-freed` |
+| M2 | swap compare skipped | `clobbered=2 … nametie=false` |
+| M3 | old chain freed before the publish | `mixed=41 …`, first bad `mode=1 k=12 answer=unsure medium=chain-freed` |
+| M4 | `write_grow` without its compare | `mixed=1 desc_reverts=2 stale_refused=0 …` |
+| L1 | `vol_lock` always grants | `contended=interleaved`, and nothing else |
+| G1 | the name dropped from the publish compare | `nametie=false`, and nothing else |
+| R1 | `seq_read` never re-runs | `fence=false fence_attempts=1`, and nothing else |
+| P1 | x86 `with_fat_lock` without `FAT_MUTATION` | `xclaim=bad xclaim_dup=50`, and nothing else |
+
+The un-mutated tip, the same lane, the same build line: `… contended=blocked nametie=true fence=true fence_attempts=2
+xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true … -> PASS ::` (README).

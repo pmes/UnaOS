@@ -1,40 +1,8 @@
-════════════ MBENCH VERDICT — x86-fat.spec vs target/serial.log ════════════
+════════════ MBENCH VERDICT — x86-fat.spec vs ../docs/dev/evidence/wave36-local/fatreplace/fatreplace-testfat-sf-serial.log ════════════
   ✅ REQUIRE    U2-0c: self-NMI taken on IST -> PASS
 --
-  ❌ REQUIRE    U9x: real File writes.*-> PASS
-       0 hits — MISSING (pinned at x86-fat.spec:31)
-  ❌ REQUIRE    U10: file growth.*-> PASS
-       0 hits — MISSING (pinned at x86-fat.spec:32)
-  ❌ REQUIRE    U10c: file create.*-> PASS
-       0 hits — MISSING (pinned at x86-fat.spec:33)
-  ❌ REQUIRE    U10d: file delete.*-> PASS
-       0 hits — MISSING (pinned at x86-fat.spec:34)
-  ❌ REQUIRE    U11x: open-file lifecycle.*-> PASS
-       0 hits — MISSING (pinned at x86-fat.spec:35)
-  ❌ REQUIRE    U11m2:.*-> PASS
-       0 hits — MISSING (pinned at x86-fat.spec:36)
-  ❌ REQUIRE    U6gx: UnaFS owner/grants.*-> PASS
-       0 hits — MISSING (pinned at x86-fat.spec:37)
-  ❌ REQUIRE    DMG-REFUSE:.*19/19 probes.*witness OK
-       0 hits — MISSING (pinned at x86-fat.spec:90)
---
-  ❌ REQUIRE    :: WINX-8: VUG\.ELF end-to-end — loaded \(entry 0x[0-9a-fA-F]+\) \+ windowed \+ [0-9]+ presents with 2 ring-3 thread\(s\), killed \+ row reaped by the kill \(free [0-9]+->[0-9]+/[0-9]+, exited [0-9]+->[0-9
-       0 hits — MISSING (pinned at x86-fat.spec:231)
-  ❌ REQUIRE    :: \[fatverb\] storage settle: waited=[0-9]+ms settled=found handles=global=(present|absent) sdhc=(present|absent|unbuilt) ::
-       0 hits — MISSING (pinned at x86-fat.spec:309)
---
-  ❌ REQUIRE    :: X86BIND: root=global:/KERNEL\.ELF serial=0x[0-9a-f]+ by=[a-z]+ bootinfo=0x[0-9a-f]+ agrees=(yes|no) mounts=[0-9]+ layout=true -> PASS ::
-       0 hits — MISSING (pinned at x86-fat.spec:312)
-  ❌ REQUIRE    \[vfs\] root mount / = fat boot volume source=[a-z-]+ rw=(yes|no) ::
-       0 hits — MISSING (pinned at x86-fat.spec:339)
-  ❌ REQUIRE    \[vfs\] boot mount /boot = fat boot volume source=[a-z-]+ rw=(yes|no) ::
-       0 hits — MISSING (pinned at x86-fat.spec:340)
-  ❌ REQUIRE    \[vfs\] apps mount /apps = fat boot volume source=[a-z-]+ rooted=[A-Z0-9]+ ::
-       0 hits — MISSING (pinned at x86-fat.spec:341)
-  ❌ REQUIRE    \[vfs\] volume mounted /volumes/.+ source=[a-z-]+ rw=(yes|no) ::
-       0 hits — MISSING (pinned at x86-fat.spec:342)
-  ✅ REQUIRE    :: FATREPLACE: writes=[0-9]+ publish_at=[0-9]+ cases=[0-9]+ replaced=[0-9]+ kept=[0-9]+ unsure=[0-9]+ mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 .* create_mixed=0 .* bar
-       1 hit(s), first @ line 1962
+  ✅ REQUIRE    :: FATREPLACE: writes=[0-9]+ publish_at=[0-9]+ cases=[0-9]+ replaced=[0-9]+ kept=[0-9]+ unsure=[0-9]+ mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 .* create_mixed=0 .* con
+       1 hit(s), first @ line 1959
 --
   ✅ FORBID     FATREPLACE:.*-> FAIL
        0 hits

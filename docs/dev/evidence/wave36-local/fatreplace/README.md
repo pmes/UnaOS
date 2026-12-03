@@ -116,3 +116,27 @@ See `mutations.md`.
 - **Direct x86 `FatFs` writers are outside the volume lock.** These are roster rows 3, 4/5, 7 and 9,
   plus fs/users.rs, video/prtscr.rs, selfhost/extract.rs, fs/holocron.rs and the shell's own writers.
   The fixture's concurrent grows are writers of this kind, run deliberately inside the swap.
+
+## R12 (the review round on 34dac8f03): the witness at a08e83b94
+
+```
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=102 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=54 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+```
+
+The new legs:
+- `contended=blocked`: at the publish index, a task on another CPU starts a `FatBackend::create` through its own
+  mount table. It stays blocked on the volume lock for the callback's 50 ms, then finishes after the replace.
+- `nametie=true`: at write 0, a direct `rename_entry` renames FRPL.TXT to FRPLN.TXT. The swap answered Kept,
+  FRPL.TXT is absent, and FRPLN.TXT holds OLD.
+- `fence=true fence_attempts=2`: this reader's first attempt resolved the old entry. The swap then published and
+  freed it, and the freed clusters were overwritten with `#`. The fence re-ran the read and returned NEW.
+- `xclaim=ok xclaim_claims=800 xclaim_dup=0`: two CPUs each ran 400 one-cluster claims. No claim found its
+  cluster in the other side's hand or not EOC in both copies. Every touched cluster reads 0 afterwards.
+- `spacer=true`: the scratch directory FRSPC has slot 14 as a live long-name component and slot 15 as the
+  terminator. On 512-byte clusters, the spacer is placed in the old cluster and the entry in a grown one, and
+  the answer is Replaced, not dir-full.
+
+The capture also carries one `:: FATRACE: SECOND CONCURRENT x86 directory-sector MUTATOR DETECTED` line. The
+fixture causes it: the reader leg's stale `write_grow` runs inside the swap's publish RMW, from the fixture's own
+callback in the same task. It is a deliberate nested write, not a second CPU, and the base capture has no such
+line. The same line was in the earlier FATREPLACE captures.
