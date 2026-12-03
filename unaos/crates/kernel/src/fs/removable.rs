@@ -583,7 +583,7 @@ impl crate::fs::vfs::VfsBackend for RemFat {
     fn query(&self, expr: &str, p: &str) -> Result<Vec<(u64, String)>, crate::fs::vfs::VfsError> { self.inner.query(expr, p) }
     fn volume_bytes(&self) -> Option<u64> { self.inner.volume_bytes() }
     fn describe(&self) -> Option<String> { self.inner.describe() }
-    fn volume_id(&self) -> Option<u64> { self.inner.volume_id() }
+    fn volume_id(&self) -> Option<u64> { self.inner.volume_id() } fn fat_source(&self) -> Option<crate::fs::fat::BlockSource> { self.inner.fat_source() } // FATREPLACE (SR10253): forwarded so a stick's composite holds the FAT volume lock; `replace` is NOT forwarded (a stick answers Kept(Unsupported))
 }
 
 /// Names that left (a pull, or an Eject) and have not come back: `(leaf, FAT fingerprint)`. Bounded (the oldest

@@ -1,0 +1,108 @@
+# FATREPLACE — the kernel half of the FAT chain swap (LEDGER SR10253)
+
+**Every replace shown here answered `Order::IssueOrderOnly`.** No FAT device on any lane can answer
+Durable today. AHCI under `ahciroot` and NVMe have a real flush, but both refuse FAT writes.
+
+What IssueOrderOnly promises: the device answered the writes in the order they were issued, and
+Replaced / Kept / Unsure describe what the next reader gets while power stays on.
+
+What it does not promise, on a device with a volatile write cache and no flush (USB BOT has no
+SYNCHRONIZE CACHE; the SD paths are covered in FOR-S3 §1). After a power cut, any write the device
+had not yet settled may be missing:
+- (i) The publish sector can be lost while the old chain's free writes landed. The entry then names
+  the old chain, and that chain's FAT entries read free.
+- (ii) The publish can land while some data or claim writes did not. The entry then names a chain
+  holding stale bytes.
+
+A write that failed or timed out may also land later on every one of these devices. So a publish
+that answered Unsure could land after a retry answered Replaced, and revert it.
+
+None of this can be closed cheaply and correctly here:
+- Deferring the old chain's free until a later successful barrier needs a barrier, and these devices
+  have none.
+- Never reusing freed clusters within the boot does not help either. The bad state is on the medium
+  after the cut, and the next boot reuses free clusters anyway.
+
+The fix is driver work: SYNCHRONIZE CACHE for USB, plus the SD timeout rules FOR-S3 lists. Both need
+hardware.
+
+## The lane
+
+Command: `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300` (x86 QEMU). The FAT-root stick on usb-storage
+is `BlockSource::Default`. The fixture `tests replace` is registered on `fat::probe_once` and runs
+there under tests-at-boot.
+
+Base defect fixed first: CENSUSBANNER, LEDGER SR10254. Before it, the lane stopped at banner-cert
+before QEMU. The baseline capture, with the census fix only and none of this code, is
+`base-testfat-sf-serial.log`. It reaches QEMU (`:: CENSUS: armed=all knob=UNAOS_CENSUS bits=131071 ::`)
+and carries six FAIL lines that are already on the base:
+- `VERDICTS`
+- `HELPVERB` (`nle`, `vid`)
+- `TSTE vfsroute.refuse`
+- `X86BIND kernel-not-found`
+- `zeolite`
+- `TESTF`
+
+The run with this code (`fatreplace-testfat-sf-serial.log`) carries the same six. It also carries
+`S5DRAIN` and `SINKDRAIN`, which are registered flakes (docs/dev/FIXTURE_FLAKES.md, the S5DRAIN /
+SINKDRAIN shapes). They print at serial lines 1054 and 1077, long before the fixture runs at line
+1960.
+
+## The witness (this tree, run 1)
+
+```
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=102 lost_max=6 reader_leg_lost=0 barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+```
+
+Field by field:
+- **writes=13**: the device-write calls of one clean replace. A 1700-byte file goes to 2600 bytes,
+  on 512-byte clusters with 2 FAT copies:
+  - claim: 2 calls
+  - data: 2 calls
+  - publish: 1 call (index 4)
+  - free of the old chain: 8 calls
+- **cases=52**: 4 fault modes x 13 indices. The modes are:
+  - err: the write refused, nothing written
+  - err-after: the write lands, then reports an error
+  - cut: every write from index k refused, which models power loss on a write-through medium
+  - busy-once
+- **mixed=0**: for every case, the answer was checked against what the next reader finds by itself.
+  The checker resolves the entry, requires its chain to be allocated with exactly ceil(size/512)
+  clusters, and requires the bytes to be OLD or NEW. Kept had to read OLD, Replaced had to read NEW,
+  and Unsure could read either. All 52 agreed.
+- **reader_mixed=0**: in the reader leg there is no fault. After each of the 13 writes, a mount-table
+  read (`FatBackend::read`, behind the sequence fence) read OLD or NEW whole.
+- **desc_mixed=0**: a descriptor opened before the swap read OLD whole at every index and after the
+  swap. It holds the old chain through the fixture's hold, which stands in on x86 for aarch64's
+  open-file table. Its "last close" then freed that chain, and `reader_leg_lost=0` records that.
+- **desc_reverts=0, stale_refused=1**: right after the publish, a grow of the stale descriptor was
+  refused `FatError::Stale`, and the entry still names the new chain.
+- **clobbered=0**: a descriptor-style grow that lands before the publish (after write 0, and right
+  before the publish) makes the swap answer Kept, and the grow's bytes stay intact.
+- **lost_clusters=102, lost_max=6**: lost clusters over all 52 cases, measured as the delta in free
+  clusters against the expected value. They come from the cut cases, where the abandon or free writes
+  were refused, and from Unsure, where nothing is freed. The most in one case was 6, which is one
+  chain. All are named by nothing and freed by a checker. None was handed to another file:
+  `mixed=0` checks the named chain is allocated, and every case's reset re-reads it.
+- **barrier / order=issue-order-only**: the device's answer and the answer the replace returned.
+- **caller=trash:ok**: `fs::trash::write_whole` (the trash index writer) wrote an absent file through
+  `put_file` (answer `put`), then replaced it through `MountTable::replace` (answer `replace`). Reading
+  it back gave the second bytes.
+
+## Mutations (each must turn the witness red)
+
+See `mutations.md`.
+
+## What is not shown here
+
+- **aarch64 is compile-checked only.** None of it is shown by a run:
+  - the NAMESPACE hold across publish and the free decision
+  - the deferred free through the open-file table
+  - `bus_rm` / `bus_write` / `sys_unlink` taking the chain from the slot
+  - the owner-row zero-then-rekey
+  - the `FatBackend` delete and rename row hooks
+- **The x86 internal SD card with `sdw` (the PEND publish) is not exercised by this lane.** The
+  lane's source is `Default`.
+- **Direct x86 `FatFs` writers are outside the volume lock.** These are roster rows 3, 4/5, 7 and 9,
+  plus fs/users.rs, video/prtscr.rs, selfhost/extract.rs, fs/holocron.rs and the shell's own writers.
+  The fixture's concurrent grows are writers of this kind, run deliberately inside the swap.

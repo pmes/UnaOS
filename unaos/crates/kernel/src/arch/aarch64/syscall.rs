@@ -9342,7 +9342,7 @@ fn sys_unlink(handle: u64) -> i64 {
     // `0xE5`-before-mark-pending window (a cross-core last-close can no longer land between them and miss the
     // pending flag) and the owned_clear-vs-owned_set_owner recycled-slot window. Taken AFTER mount(); the
     // orphan chain frees (which mount) happen after the guard drops.
-    let ns = ns_lock();
+    let ns = ns_lock(); let cur = crate::fs::fat::replace::slot_read(&fs, dir_lba, dir_off).ok().flatten().map(|(_, f)| f).unwrap_or(cluster); let mut extra_orphan = 0u32; // FATREPLACE (SR10253): the chain the NAME names now (a replace may have swapped it under this handle)
     // (1) Make the NAME disappear FIRST — a re-open is `-ENOENT` immediately. A failure here leaves the row +
     // descriptors + refcount untouched (nothing to unwind) -> `-EIO`.
     if fs.mark_dir_deleted(dir_lba, dir_off).is_err() {
@@ -9356,7 +9356,7 @@ fn sys_unlink(handle: u64) -> i64 {
     // recyclable key) `unlink_pending` and stash the chain head. This process holds the file open (refcount >= 1),
     // so the row exists. MUST precede the drops below so the drop that reaches 0 (sole-opener case) sees the
     // pending flag and returns the chain head.
-    openfile_mark_unlink_pending_at(open_row, cluster);
+    if !fat_unlink_mark_own(open_row, cur) && cur != 0 && cur != cluster && !openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur) { extra_orphan = cur; } // FATREPLACE: the handle's row takes `cur` unless a replace already left it pending on the old chain; then `cur` goes to its own live opener or is freed below
     // (3) Drop EVERY descriptor in this process's row that names the file (each decrements the refcount and bumps
     // its slot generation — U11 stale-sibling protection), COLLECTING each chain head that reaches its last close.
     // A sole-opener drops to 0 and frees immediately below (the U10 behaviour, deferred); a cross-process opener
@@ -9370,7 +9370,7 @@ fn sys_unlink(handle: u64) -> i64 {
     for &fc in &orphans[..norphans] {
         free_orphan_chain(fc);
     }
-    handle_clear(asid, handle as usize);
+    if extra_orphan != 0 { free_orphan_chain(extra_orphan); } handle_clear(asid, handle as usize);
     0
 }
 
@@ -22831,11 +22831,11 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
             return EIO;
         }
         // The 0xE5 + owner-row drop + deferred-free arm, atomic against concurrent name ops (ns).
-        let ns = ns_lock();
+        let ns = ns_lock(); let mut cur = cluster; // FATREPLACE (SR10253): the chain to free is the one the slot names under THIS hold
         match fs.find_located(name) {
             // The name must still resolve to the SAME slot (no concurrent rename/recycle). A same-slot
             // hit of the same name is our file (delete-by-name is content-agnostic — fine).
-            Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => {}
+            Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => { cur = d2.first_cluster(); }
             Ok(_) => return EIO,                                   // slot moved/recycled — refuse (already public)
             Err(crate::fs::fat::FatError::NotFound) => return EIO, // raced-deleted between clear and hold
             Err(_) => return EIO,
@@ -22844,10 +22844,10 @@ fn bus_write(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str, content: &
             return EIO;
         }
         owned_clear(dir_lba, dir_off as u32);
-        let deferred = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cluster);
+        let deferred = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur);
         drop(ns);
-        if !deferred && cluster != 0 {
-            free_orphan_chain(cluster);
+        if !deferred && cur != 0 {
+            free_orphan_chain(cur);
         }
         // fall through to CREATE (the recreate half)
     }
@@ -22944,11 +22944,11 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
     {
         return EIO;
     }
-    let ns = ns_lock();
+    let ns = ns_lock(); let mut cur = cluster; // FATREPLACE (SR10253): the chain to free is the one the slot names under THIS hold
     // TOCTOU re-verify: the name must still map to the SAME slot (no concurrent rename/recycle
     // landed while ns was released for the clear). A same-name same-slot hit is our file.
     match fs.find_located(name) {
-        Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => {}
+        Ok((d2, l2, o2)) if l2 == dir_lba && o2 == dir_off && !d2.is_dir => { cur = d2.first_cluster(); }
         Ok(_) => return EIO,
         Err(crate::fs::fat::FatError::NotFound) => return ENOENT,
         Err(_) => return EIO,
@@ -22957,10 +22957,10 @@ fn bus_rm(asid: u64, agen: u64, ppid: PrincipalRecord, name: &str) -> i64 {
         return EIO;
     }
     owned_clear(dir_lba, dir_off as u32);
-    let deferred = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cluster);
+    let deferred = openfile_mark_pending_or_none_by_dir(dir_lba, dir_off as u32, cur);
     drop(ns);
-    if !deferred && cluster != 0 {
-        free_orphan_chain(cluster);
+    if !deferred && cur != 0 {
+        free_orphan_chain(cur);
     }
     0
 }
@@ -27856,4 +27856,85 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < ASID_GEN.len() { ASID_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+// ── FATREPLACE (LEDGER SR10253) — TAIL-APPENDED: the EL0 FAT volume's half of a whole-file replace ──────────────
+// `fs::fat::replace` (the kernel's `fatswap_core` device) asks these for the things only this file owns: the
+// NAMESPACE hold, the open-file table's deferred free, and the owner rows. Used only when the replace's volume is
+// `BlockSource::Default` (the EL0 FAT, whose `(dir_lba, dir_off)` these tables are keyed by).
+
+/// The NAMESPACE hold a swap keeps from its publish to its old chain's free decision (never across free I/O).
+pub(crate) struct FatSwapNs(#[allow(dead_code)] NsGuard);
+
+pub(crate) fn fat_swap_ns() -> FatSwapNs {
+    FatSwapNs(ns_lock())
+}
+
+/// The old chain's free decision, under the hold: a live open row for the slot is marked pending with the old
+/// head (its last close frees it) and `true`; `false` = no live opener, the caller frees now.
+pub(crate) fn fat_swap_defer_old(_ns: &FatSwapNs, dir_lba: u64, dir_off: u32, first: u32) -> bool {
+    openfile_mark_pending_or_none_by_dir(dir_lba, dir_off, first)
+}
+
+/// `sys_unlink`'s own row: marked pending with `cur` (the chain the name names now) unless a replace already left
+/// it pending on the old chain (`false`: the caller sends `cur` elsewhere). A row the handle does not hold (a
+/// scaffold) answers `true`, the old no-op.
+fn fat_unlink_mark_own(row: u32, cur: u32) -> bool {
+    let row = row as usize;
+    if row >= NOPENFILE {
+        return true;
+    }
+    let mut table = OPEN_FILES.lock();
+    let r = &mut table[row];
+    if r.refcount == 0 {
+        return true;
+    }
+    if r.unlink_pending {
+        return false;
+    }
+    r.unlink_pending = true;
+    r.first_cluster = cur;
+    true
+}
+
+/// The owner row's cluster corroboration to `first` — `native_persist_grow`'s body inside its one `with_unafs`
+/// hold, with ONE added condition when `only_if_zero`: rewrite only while the row still holds the 0 the swap's
+/// zero step wrote (a file recreated in the slot meanwhile keeps its own row). No row / anonymous: no-op true.
+pub(crate) fn fat_replace_rekey(dir_lba: u64, dir_off: u32, first: u32, only_if_zero: bool) -> bool {
+    if owned_owner_ppid(dir_lba, dir_off).kind == PRIN_NONE {
+        return true;
+    }
+    crate::fs::unafs::with_unafs(|fs| {
+        let Some((owner_ppid, grants)) = owned_snapshot_row(dir_lba, dir_off) else {
+            return true;
+        };
+        if owner_ppid.kind == PRIN_NONE {
+            return true;
+        }
+        let Some(existing) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
+            return true;
+        };
+        if only_if_zero && existing.first_cluster != 0 {
+            return true;
+        }
+        let Some((owner_bytes, gv)) = native_project_owner_grants(&owner_ppid, &grants) else {
+            return false;
+        };
+        let grefs: alloc::vec::Vec<(&[u8], &[u8])> = gv.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
+        crate::fs::unafs::native_acl_write_on(fs, dir_lba, dir_off, &existing.name, first, &owner_bytes, &grefs)
+    })
+    .unwrap_or(true)
+}
+
+/// A mount-table delete of an owned file: its durable row cleared first (K1-F2's order). Public file: zero I/O.
+pub(crate) fn fat_acl_clear(dir_lba: u64, dir_off: u32) -> bool {
+    if owned_owner_ppid(dir_lba, dir_off).kind == PRIN_NONE {
+        return true;
+    }
+    crate::fs::unafs::native_acl_clear(dir_lba, dir_off)
+}
+
+/// A mount-table in-place rename of an owned file: the row's name refreshed (BANDY-2's `native_persist_rename`).
+pub(crate) fn fat_acl_rename(dir_lba: u64, dir_off: u32, new_name: &str) -> bool {
+    native_persist_rename(dir_lba, dir_off, new_name)
 }

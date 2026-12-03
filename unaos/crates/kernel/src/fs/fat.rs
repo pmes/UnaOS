@@ -98,7 +98,7 @@ pub enum FatError {
     /// lock (that wait is the F3 deadlock), and an unmasked one already waited its bounded budget.
     /// The RMW wrappers ([`with_fat_lock_src`]/[`with_dir_lock_src`]) retry it OUTSIDE the masked
     /// span; exhaustion surfaces as `-EAGAIN` — the caller may retry, nothing was mutated.
-    Busy,
+    Busy, Stale, // FATREPLACE (SR10253): `Stale` = a size/chain publish refused because the entry no longer names the chain the writer started from (a replace landed); nothing was published
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -816,7 +816,7 @@ fn read_sector(source: BlockSource, lba: u64, buf: &mut [u8; SECTOR_SIZE]) -> Re
 /// USB-WRITE (supersedes PIUSB-27's blanket refusal): a `Usb`-sourced volume routes to the verified
 /// BOT WRITE(10) path (`write_block_usb`, MISSION-gated with an RMW+restore witness); any source
 /// without a verified write path would still be refused here.
-fn write_sector(source: BlockSource, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sector", lba)?; // BOOTFATSEAM (B453, R99): the one place every FAT write passes refuses the sacred boot FAT unless `fat_unlock` is held
+fn write_sector(source: BlockSource, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sector", lba)?; let fx = replace::fx::take(source); if fx & 0x7f == 1 { return Err(FatError::Io); } if fx & 0x7f == 4 { return Err(FatError::Busy); } /* FATREPLACE (SR10253): `tests replace`'s write-fault hook, witness builds only (a constant 0 otherwise) */ // BOOTFATSEAM (B453, R99): the one place every FAT write passes refuses the sacred boot FAT unless `fat_unlock` is held
     // SDHC-4c: the internal SD card admits a write ONLY inside the reserved extent. Checked BEFORE
     // the block call, so a refused write issues no CMD24 and takes no card lock, however the volume
     // was mounted. Unarmed (the default, and every failure of the reserve pass) => refuses exactly
@@ -840,7 +840,7 @@ fn write_sector(source: BlockSource, lba: u64, buf: &[u8; SECTOR_SIZE]) -> Resul
         #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
         BlockSource::SdMmc => crate::drivers::block::write_block_tegra_sd(lba, buf), #[cfg(all(target_arch = "x86_64", feature = "ahci"))] BlockSource::Ahci(p) => crate::drivers::block::write_block_ahci_port(p, lba, buf), #[cfg(all(target_arch = "x86_64", feature = "nvme"))] BlockSource::Nvme => crate::drivers::block::write_block_nvme(lba, buf), // AHCIBOOT: the block layer IS the refusal; forwarded so one place decides.
     };
-    if r.is_ok() { SECTOR_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); } r.map_err(|e| match e { // LFNMV2 M2: counted on device Ok, folded onto this line (line-sensitive file)
+    replace::fx::after(fx); let r = if fx & 0x7f == 2 && r.is_ok() { SECTOR_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); Err(crate::drivers::block::BlockError::Io) } else { r }; /* FATREPLACE: written, then answered an error (err-after) */ if r.is_ok() { SECTOR_WRITES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); } r.map_err(|e| match e { // LFNMV2 M2: counted on device Ok, folded onto this line (line-sensitive file)
         // WEDGE-8 (F3): see `read_sector` — Busy stays Busy so it can be retried, not mourned.
         crate::drivers::block::BlockError::Busy => FatError::Busy,
         _ => FatError::Io,
@@ -917,7 +917,7 @@ fn read_sectors(source: BlockSource, lba: u64, buf: &mut [u8]) -> Result<(), Fat
 /// `MAX_BLOCKS_PER_OP`. The write twin of [`read_sectors`], with the same whole-sector precondition.
 /// Callers reach this ONLY for spans they have proven are fully covered by `buf`, which is what
 /// makes it sound to issue the write with no preceding read.
-fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sectors", lba)?; // BOOTFATSEAM (B453, R99): see `write_sector`
+fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatError> { crate::fs::bootfat::raw_guard(source, "write_sectors", lba)?; let fx = replace::fx::take(source); if fx & 0x7f == 1 || fx & 0x7f == 4 { return Err(FatError::Io); } /* FATREPLACE (SR10253): the write-fault hook, as `write_sector` (a run answers Io, as its Busy already did) */ // BOOTFATSEAM (B453, R99): see `write_sector`
     if buf.is_empty() || buf.len() % SECTOR_SIZE != 0 {
         return Err(FatError::Io);
     }
@@ -955,7 +955,7 @@ fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatErr
             #[cfg(all(target_arch = "aarch64", feature = "tegra", feature = "sdmmc"))]
             BlockSource::SdMmc => crate::drivers::block::write_blocks_tegra_sd(at, chunk), #[cfg(all(target_arch = "x86_64", feature = "ahci"))] BlockSource::Ahci(p) => crate::drivers::block::write_blocks_ahci_port(p, at, chunk), #[cfg(all(target_arch = "x86_64", feature = "nvme"))] BlockSource::Nvme => crate::drivers::block::write_blocks_nvme(at, chunk), // AHCIBOOT: refuses, as the single-sector twin does.
         };
-        if r.is_ok() { SECTOR_WRITES.fetch_add((take / SECTOR_SIZE) as u64, core::sync::atomic::Ordering::Relaxed); } r.map_err(|_| FatError::Io)?; // LFNMV2 M2: counted on device Ok, folded onto this line
+        if r.is_ok() { SECTOR_WRITES.fetch_add((take / SECTOR_SIZE) as u64, core::sync::atomic::Ordering::Relaxed); } if off + take >= buf.len() { replace::fx::after(fx); if fx & 0x7f == 2 && r.is_ok() { return Err(FatError::Io); } } r.map_err(|_| FatError::Io)?; // LFNMV2 M2: counted on device Ok, folded onto this line. FATREPLACE: the hook's callback after the run's last chunk; err-after = the whole run written, then Io
         off += take;
     }
     Ok(())
@@ -1054,7 +1054,7 @@ fn with_fat_lock<R>(f: impl FnOnce() -> R) -> R {
 /// | 8 | `install::write_sectors` — raw GPT/FAT32 format writes | **ONE of two mutually exclusive contexts** — `kernel_main`'s inline GUI loop on the BSP (`main.rs:1755`) OR the `x86_usb_pump` service task on `svc_cpu` (`main.rs:5633`). NEVER both: see SPLIT-EXCLUSIVITY below | `installdemo` | PROGRAM ORDER **within whichever context is live** — not "on the BSP loop", which is only half true. Its blank-scratch-disk configuration independently leaves `HELLO_STAGED` false (rows 4/5 skip) and permanently fails row 1's reserve, and THAT clause is what carries this row's safety in both contexts. |
 /// | 9 | **`holocron::flush_if_dirty`** — `create_in_dir` + `write_grow` + `delete_located` + `rename_entry` (the bond store's publish/swap) | **TWO contexts, on the same SPLIT-EXCLUSIVITY as row 8.** Its three storage-ready passes are NOT one context: `main.rs:1182` (BSP, *before* the split divergence and before any task is spawned), `main.rs:1651` (BSP inline GUI loop — split-declined only), and `main.rs:5559` (**`x86_usb_pump` on `svc_cpu`** — split-live only) | `holocron` | PROGRAM ORDER against rows 1/2/8 **because the live context is shared with them, whichever one it is** — pass `1651` sits in the same inline BSP loop as row 8's `1755`, and pass `5559` sits in the same `x86_usb_pump` body as row 8's `5633`. Pass `1182` precedes every spawn, so no other mutator exists yet. **NOT serialized against rows 3/4/5**, which run on APs — so an armed `holocron` build that ALSO carries `witness`/`irqstorage` has the same second-writer window row 7 documents, for the same reason (mutation concurrent with AP-side mutation, nothing between them). Default-quiet media leaves `witness` OFF and `holocron` OFF, so neither exists in a shipping boot. Note the store additionally DEFERS its flush while `EHCI_HID` is busy — that is a re-entrancy guard against the HID service pass, NOT serialization against rows 3/4/5, and must not be read as one. |
 /// | 10 | `selfup_tegra::selfup_service` — `create_in_dir` + `write_grow` + `rename_entry` + `delete_located` (ORIN-SELFUP's whole-ESP stage-beside → flip) | **tegra boot core, inside `tegra_early_stop`, PRE-SCHEDULER** — the first non-x86 row, kept on this table because its subject is "what else can be mutating at the same time" for these SHARED verbs, and this arc gave them a new BOOT-TIME context (previously shell/syscall runtime only) | `tegra` **and** `selfup` — no x86 configuration compiles this context, so x86 timing is untouched | PROGRAM ORDER, single-threaded PROVEN not asserted: the one call site (`main.rs:2479`, appended to the ORIN-INSTALL-2 statement) runs BEFORE `start_secondaries` (`main.rs:2583`) issues the first PSCI `CPU_ON` and BEFORE the EL1 drop (`main.rs:2644`) — at that point exactly one core in the machine executes kernel code and no scheduler is running (it has not yet been entered — tasks can be enqueued, not dispatched). The invariant, stated exactly (rmbp's row-check correction 2026-08-25): before any spawned task is DISPATCHED — the JD2 console task is already spawned at `main.rs:2457`, but its own margin note (`main.rs:2492`) records it is not dispatched until `run_capstone_boot_core` — and before any second core is powered. NOT row 9's "precedes every spawn"; "before any dispatch" is the clause that catches a future scheduler-entry move, "before any spawn" was already false and would have stayed silently false. Anchors are the CONSTRUCTS (the ORIN-INSTALL-2 line / `start_secondaries` / `boot_tegra::drop_to_el1`); the line numbers were re-verified in the commit that added this row (2026-08-25) and drift with edits — re-verify before citing them onward. |
-/// | 11 | `fs::geodew::job` (GEODEBACKUP B740, row added by GEODEMOD SR157) — `create` + `write` (`write_grow`) of the archive file and, on a refused backup, `unlink` (`delete_located`), all through the `MountTable` on `/volumes/<stick>`, a REMOVABLE FAT volume, never the boot FAT (R99's veto); a restore only READS the stick | the one-shot `geode` task, `smp::xhci_worker_cpu(0)` (never `hidstall::pump_cpu()`), PRIO_NORMAL; no worker core = `refused:no-worker-core`, never inline | `unafs` (x86) — its only submitter is Settings > Storage (`video/settings.rs` `backup`, `wc` + `unafs`) | `job::BUSY`: ONE geode job at a time, against ITSELF ONLY. **NOT serialized against row 7** (a shell write to the same stick from the BSP loop) **nor rows 3/4/5** on other APs — the same second-writer window rows 7 and 9 document, for the same reason; a default-quiet build (no `witness`/`irqstorage`) leaves row 7 the only other x86 writer, and only an operator typing into the same stick during a backup opens it. Recorded honestly, not fixed here (the rule below). |
+/// | 11 | `fs::geodew::job` (GEODEBACKUP B740, row added by GEODEMOD SR157) — `create` + `write` (`write_grow`) of the archive file and, on a refused backup, `unlink` (`delete_located`), all through the `MountTable` on `/volumes/<stick>`, a REMOVABLE FAT volume, never the boot FAT (R99's veto); a restore only READS the stick | the one-shot `geode` task, `smp::xhci_worker_cpu(0)` (never `hidstall::pump_cpu()`), PRIO_NORMAL; no worker core = `refused:no-worker-core`, never inline | `unafs` (x86) — its only submitter is Settings > Storage (`video/settings.rs` `backup`, `wc` + `unafs`) | `job::BUSY`: ONE geode job at a time, against ITSELF ONLY. **NOT serialized against row 7** (a shell write to the same stick from the BSP loop) **nor rows 3/4/5** on other APs — the same second-writer window rows 7 and 9 document, for the same reason; a default-quiet build (no `witness`/`irqstorage`) leaves row 7 the only other x86 writer, and only an operator typing into the same stick during a backup opens it. Recorded honestly, not fixed here (the rule below). | ROW 12 (FATREPLACE, LEDGER SR10253): every `FatBackend` mutator and `FatBackend::replace` hold ONE FAT volume try-lock (`fs/fat/replace.rs` `vol_lock`, bounded wait, busy past it), so they are serialized among themselves (row 11 included); NOT against rows 3, 4/5, 7, 9 nor the direct `FatFs` writers named there.
 /// VERDICT: rows 1–6 and 8 are genuinely sequenced. Row 7 is NOT — the shell mutates the volume from the BSP
 /// main loop with nothing between it and rows 3/4/5, which run on APs. It is unreachable in the QEMU
 /// batteries (headless `-display none`: no HID key event ever reaches `handle_key` on x86 — the `poll_input`
@@ -3349,7 +3349,7 @@ impl FatFs {
 
         // 4. LAST: publish size (+ chain head if it changed) to the directory — data + FAT already
         //    durable. JD17: the _mtime sibling also refreshes the last-write stamp in this same RMW.
-        self.publish_dirent(dir_lba, dir_off, new_first, new_size)?; // SDHCMULTI2 M2
+        replace::publish_dirent_if(self, first_cluster, dir_lba, dir_off, new_first, new_size)?; // SDHCMULTI2 M2. FATREPLACE (SR10253): the publish names the new size/chain ONLY if the slot still names `first_cluster` (the chain this writer started from), else `Stale` and nothing published
         write_run_note(data.len() / SECTOR_SIZE); // SDHCMULTI M3
         Ok((written, new_size, new_first))
     }
@@ -4089,7 +4089,7 @@ pub fn probe_once() {
     if crate::drivers::block::info().is_none() {
         return; // storage not brought up yet
     }
-    PROBED.store(true, Ordering::Relaxed); #[cfg(feature = "witness")] fatlfn_witness_once(); // FATLFN: the long-name create fixture rides this one-shot — the only pass in this file that has what it needs (a live block device, a task stack, no driver lock held) and the one the x86 DEFAULT lane reaches. BEFORE the listing below, not after, so its scratch directory is created and torn down before `read_root` counts anything and the printed census is byte-for-byte what it was. ⚠ cfg FOLDED ONTO THE STATEMENT: `probe_once` is compiled into every build while the fixture is `witness`-gated.
+    PROBED.store(true, Ordering::Relaxed); #[cfg(feature = "witness")] fatlfn_witness_once(); #[cfg(feature = "witness")] crate::tests::register("replace", replace::fixture::run); /* FATREPLACE (SR10253): `tests replace` on the pass with a live FAT volume (run here under tests-at-boot) */ // FATLFN: the long-name create fixture rides this one-shot — the only pass in this file that has what it needs (a live block device, a task stack, no driver lock held) and the one the x86 DEFAULT lane reaches. BEFORE the listing below, not after, so its scratch directory is created and torn down before `read_root` counts anything and the printed census is byte-for-byte what it was. ⚠ cfg FOLDED ONTO THE STATEMENT: `probe_once` is compiled into every build while the fixture is `witness`-gated.
 
     match mount() {
         Ok(fs) => {
@@ -4695,7 +4695,7 @@ pub fn fat_reason(e: FatError) -> &'static str {
         FatError::BadChain => "corrupt FAT chain",
         FatError::NotFound => "entry not found",
         FatError::IsDirectory => "is a directory",
-        _ => "mount failed",
+        FatError::Stale => "the entry names another chain (replaced); nothing published", _ => "mount failed", // FATREPLACE (SR10253): Stale its own words
     }
 }
 
@@ -6878,7 +6878,7 @@ pub fn wr_stats_take() -> (u32, u32, u32) {
     (FAT_WRITES.swap(0, Relaxed), DIRENT_WRITES.swap(0, Relaxed), MAX_RUN_BLOCKS.swap(0, Relaxed))
 }
 
-struct PendDirent { source: BlockSource, lba: u64, off: usize, first: u32, size: u32 }
+struct PendDirent { source: BlockSource, lba: u64, off: usize, first: u32, size: u32, expect: Option<u32> } // FATREPLACE: `expect` = the first cluster the slot named when this burst's first defer was compared (None = uncompared)
 struct PendCell(core::cell::UnsafeCell<Option<PendDirent>>);
 unsafe impl Sync for PendCell {}
 static PEND: PendCell = PendCell(core::cell::UnsafeCell::new(None));
@@ -6901,7 +6901,7 @@ fn pend_write_locked() {
     let Some(p) = slot.take() else { return };
     PEND_VALID.store(false, Ordering::Release);
     let mut buf = [0u8; SECTOR_SIZE];
-    if read_sector(p.source, p.lba, &mut buf).is_err() { serial_println!("[fs] deferred dirent read FAILED lba={}", p.lba); return; }
+    if read_sector(p.source, p.lba, &mut buf).is_err() { serial_println!("[fs] deferred dirent read FAILED lba={}", p.lba); return; } if let Some(e) = p.expect { if !replace::slot_matches(&buf, p.off, None, e, None) { replace::stale_note(p.lba); return; } } // FATREPLACE: a deferred entry whose slot no longer names its chain is dropped, never written over a replace
     let o = p.off;
     buf[o + 20..o + 22].copy_from_slice(&((p.first >> 16) as u16).to_le_bytes());
     buf[o + 26..o + 28].copy_from_slice(&((p.first & 0xFFFF) as u16).to_le_bytes());
@@ -6963,7 +6963,7 @@ impl FatFs {
             let slot = unsafe { &mut *PEND.0.get() };
             if let Some(p) = slot.as_ref() { if p.lba != lba || p.off != off { pend_write_locked(); } }
             let slot = unsafe { &mut *PEND.0.get() };
-            *slot = Some(PendDirent { source: self.source, lba, off, first, size });
+            *slot = Some(PendDirent { source: self.source, lba, off, first, size, expect: None });
             PEND_LBA.store(lba, Ordering::Relaxed);
             PEND_VALID.store(true, Ordering::Release);
             PEND_LOCK.store(false, Ordering::Release);
@@ -7095,3 +7095,7 @@ pub fn preemptoff_span_probe() -> ((bool, bool), (bool, bool)) {
     let probe = || (!crate::arch::irqs_masked(), crate::arch::sched::preemptoff::witness().0);
     (with_fat_lock(probe), with_dir_lock(probe))
 }
+
+// FATREPLACE (LEDGER SR10253): the kernel half of `fatswap_core`'s chain swap — a CHILD module, so it calls the
+// primitives above (claim_run, write_span, read_span, rd/wr_sector, with_dir_lock_src, free_chain) instead of copying them.
+pub mod replace;

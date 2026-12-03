@@ -73,6 +73,7 @@ impl Mt {
     fn read_all(&self, p: &str) -> Vec<u8> {
         let mut out = Vec::new();
         let mut off = 0u64;
+        if let Ok(c) = self.0.read(p, 0, ONE_READ) { if c.len() < ONE_READ { return c; } off = c.len() as u64; out = c; } // FATREPLACE (SR10253): the index in ONE read (one call is whole-old or whole-new against a replace); past 1 MiB the old loop
         while let Ok(c) = self.0.read(p, off, 16 * 1024) {
             if c.is_empty() {
                 break;
@@ -133,7 +134,7 @@ impl TrashFs for Mt {
         Some(self.read_all(path))
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.put_file(path, bytes, P).map(|_| ()).map_err(err_s) // VFSPUTONE (rmbp-ledger B964): the ONE VFS whole-file writer
+        write_whole(&self.0, path, bytes).map(|_| ()) // FATREPLACE (SR10253): the index by the whole-file replace where the volume has it (file tail); VFSPUTONE (B964) `put_file` otherwise
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
         let off = match self.0.stat(path) {
@@ -476,4 +477,27 @@ pub fn empty_counted() -> Result<(usize, u64, u64), String> {
     let ms = crate::arch::ms().saturating_sub(t0);
     serial_println!("[trash] emptied items={} bytes={} ms={}", n, bytes, ms);
     Ok((n, bytes, ms))
+}
+
+// ── FATREPLACE (LEDGER SR10253, BP-storage-14) — TAIL-APPENDED ──────────────────────────────────────────────────────
+
+/// The index's one-call read size.
+const ONE_READ: usize = 1 << 20;
+
+/// `bytes` as the whole of `path`: an existing file by `MountTable::replace` (on FAT the chain swap: the next
+/// reader gets the old index or the new one, whole); an absent one, or a volume without the verb (UnaFS today, a
+/// removable stick), by `put_file` (create-then-write, as before: NOT atomic, a cut can leave it empty or cut).
+/// `Ok("replace")` / `Ok("put")` names which road ran. Kept for another reason → that error (nothing changed);
+/// Unsure → the error `unsure:<why>` and NEVER a fallback write (a late publish could revert one).
+pub(crate) fn write_whole(mt: &MountTable, path: &str, bytes: &[u8]) -> Result<&'static str, String> {
+    use crate::fs::vfs::{ReplaceOpts, ReplaceOutcome, VfsError};
+    if mt.stat(path).is_err() {
+        return mt.put_file(path, bytes, P).map(|_| "put").map_err(err_s);
+    }
+    match mt.replace(path, bytes, P, ReplaceOpts::default()).outcome {
+        ReplaceOutcome::Replaced => Ok("replace"),
+        ReplaceOutcome::Kept(VfsError::Unsupported) | ReplaceOutcome::Kept(VfsError::NoSuchPath) => mt.put_file(path, bytes, P).map(|_| "put").map_err(err_s),
+        ReplaceOutcome::Kept(e) => Err(err_s(e)),
+        ReplaceOutcome::Unsure(w) => Err(alloc::format!("unsure:{}", w)),
+    }
 }

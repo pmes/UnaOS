@@ -1,0 +1,1118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! CHARTER: Matrix — fs-core (FATREPLACE, LEDGER SR10253: the kernel half of `fatswap_core`'s chain swap)
+//!
+//! FATREPLACE — the kernel's [`ChainVolume`] for the FAT backend, and the four kernel-only pieces around
+//! it. The ORDER of a whole-file replace and its ANSWER live in `fatswap_core::replace` and nowhere else;
+//! this file supplies the device calls (through the existing `FatFs` primitives, a child module so it
+//! calls them rather than copying them) and the kernel's own concurrency:
+//!
+//! * the FAT write gate ([`gate_wait`] / [`gate_try`]): every `FatBackend` mutator and `replace` take it,
+//!   so a mount-table unlink, write, truncate, rename or create never interleaves a swap;
+//! * the slot compare ([`slot_matches`]): the swap's publish, `write_grow`'s publish
+//!   ([`publish_dirent_if`]) and the deferred SD publish write a directory slot only while it still names
+//!   the chain the writer started from; a stale writer gets `FatError::Stale` and publishes nothing;
+//! * the reader fence ([`seq_read`]): `FatBackend::read` re-runs when a publish happened under it;
+//! * the old chain's free: deferred to the last close of an aarch64 EL0 descriptor that still holds it
+//!   (`openfile_mark_pending_or_none_by_dir`, under the NAMESPACE hold), else freed after the publish.
+//!
+//! Every FAT source answers `IssueOrderOnly` except the two with a real device flush (AHCI under
+//! `ahciroot`, NVMe), where FAT writes are refused anyway: no FAT replace today is `Durable`.
+//! X86 ROSTER: the gate serializes the `FatBackend` mutators and `replace` among themselves only; the
+//! direct `FatFs` writers of the roster (fs/fat.rs `with_fat_lock`) are not behind it.
+
+use super::{with_dir_lock_src, BlockSource, FatError, FatFs, FatKind, SECTOR_SIZE};
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use fatswap_core::{BarrierKind, ChainVolume, EntryFacts, Fault, Publish};
+
+// ───────────────────────────── the directory slot ─────────────────────────────
+
+/// Where the file's 8.3 entry lives, and the short-name bytes it had when the caller located it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlotAt {
+    pub lba: u64,
+    pub off: usize,
+    pub name: [u8; 11],
+}
+
+/// The first cluster a 32-byte slot names (bytes 20-21 high, 26-27 low).
+pub(crate) fn slot_first(buf: &[u8], off: usize) -> u32 {
+    let hi = u16::from_le_bytes([buf[off + 20], buf[off + 21]]) as u32;
+    let lo = u16::from_le_bytes([buf[off + 26], buf[off + 27]]) as u32;
+    (hi << 16) | lo
+}
+
+fn slot_size(buf: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes([buf[off + 28], buf[off + 29], buf[off + 30], buf[off + 31]])
+}
+
+/// A live regular file: not free (0x00), not deleted (0xE5), not an LFN run slot, a directory or a label.
+fn slot_live_file(buf: &[u8], off: usize) -> bool {
+    let b0 = buf[off];
+    let attr = buf[off + 11];
+    b0 != 0x00 && b0 != 0xE5 && attr != 0x0F && attr & 0x18 == 0
+}
+
+/// THE one compare every conditional slot write in this file asks: the slot is a live file naming
+/// `first` (and `size`, and the 8.3 `name`, when given).
+pub(crate) fn slot_matches(buf: &[u8], off: usize, name: Option<&[u8; 11]>, first: u32, size: Option<u32>) -> bool {
+    slot_live_file(buf, off)
+        && slot_first(buf, off) == first
+        && size.map_or(true, |s| slot_size(buf, off) == s)
+        && name.map_or(true, |n| buf[off..off + 11] == n[..])
+}
+
+/// Write first cluster + size + the last-write stamp into the slot (the bytes `write_dir_entry_fields_mtime` writes).
+fn slot_put(buf: &mut [u8], off: usize, first: u32, size: u32) {
+    buf[off + 20..off + 22].copy_from_slice(&((first >> 16) as u16).to_le_bytes());
+    buf[off + 26..off + 28].copy_from_slice(&((first & 0xFFFF) as u16).to_le_bytes());
+    buf[off + 28..off + 32].copy_from_slice(&size.to_le_bytes());
+    let (mt, md) = crate::clock::fat_stamp();
+    if (mt, md) != (0, 0) {
+        buf[off + 22..off + 24].copy_from_slice(&mt.to_le_bytes());
+        buf[off + 24..off + 26].copy_from_slice(&md.to_le_bytes());
+    }
+}
+
+/// The 8.3 name bytes and first cluster of the slot at `(lba, off)`; `None` when it is not a live file.
+pub(crate) fn slot_read(fs: &FatFs, lba: u64, off: usize) -> Result<Option<([u8; 11], u32)>, FatError> {
+    if off + 32 > SECTOR_SIZE {
+        return Err(FatError::Io);
+    }
+    let mut buf = [0u8; SECTOR_SIZE];
+    fs.rd_sector(lba, &mut buf)?;
+    if !slot_live_file(&buf, off) {
+        return Ok(None);
+    }
+    let mut n = [0u8; 11];
+    n.copy_from_slice(&buf[off..off + 11]);
+    Ok(Some((n, slot_first(&buf, off))))
+}
+
+// ───────────────────────────── the FAT volume mutation lock ─────────────────────────────
+//
+// ONE per-boot try-lock for every FAT volume (FATREPLACE Revision 4, the seat's ruling): `FatBackend::replace`
+// holds it from its locate to the old chain's free; every other `FatBackend` mutator holds it for its body;
+// `MountTable::put_file` / `put_file_atomic` / `write_all_at` hold it across their steps when their path is on
+// FAT (`VfsBackend::fat_source`), so a composite answers busy only before its first step. Re-entrant by owner:
+// the owner is `(current task id)` or `cpu | 1<<63` outside a task, READ WITH INTERRUPTS MASKED (no steal
+// between the CPU read and the id load). Release decrements the depth and, at 0, clears the owner BEFORE the
+// flag. A waiter retries (`hlt` when interrupts are on, `spin_loop` when masked) for 4 x `hw_wait_budget()`, then
+// answers busy with nothing written, and says the holder once. Never held masked by its holder, never taken
+// from IRQ context, never slept on. Order: SAVE_LOCK -> FAT_VOL_LOCK -> NAMESPACE -> DIR, FAT_VOL_LOCK -> UnaFS
+// MOUNT; no MOUNT or NAMESPACE holder may call a `MountTable` composite or a `FatBackend` mutator. A lock
+// leaked by a dead holder makes every FAT mutator answer busy until reboot (bounded, true). Why the x86
+// FAT_MUTATION stays inert and this is not: that lock is held MASKED, and an x86 `hlt` with IF=0 never wakes;
+// this one is never held or waited on masked by a sleeper. X86 ROSTER: the direct `FatFs` writers (rows 3,
+// 4/5, 7, 9; fs/users.rs, video/prtscr.rs, selfhost/extract.rs, fs/holocron.rs, the shell's own) are NOT
+// behind it. `RemFat`'s dirty-bit write runs outside it (sticks have no `replace`).
+
+static VOL_LOCK: AtomicBool = AtomicBool::new(false);
+static VOL_OWNER: AtomicU64 = AtomicU64::new(0);
+static VOL_DEPTH: AtomicU32 = AtomicU32::new(0);
+static VOL_SITE: AtomicU64 = AtomicU64::new(0);
+
+fn me() -> u64 {
+    crate::arch::without_interrupts(|| {
+        let cpu = crate::arch::percpu::this_cpu().cpu_index as usize;
+        crate::arch::sched::current_task_id(cpu).unwrap_or((cpu as u64) | (1 << 63))
+    })
+}
+
+/// The held FAT volume lock (one level of it); released on drop.
+pub(crate) struct VolGuard(());
+
+impl Drop for VolGuard {
+    fn drop(&mut self) {
+        if VOL_DEPTH.fetch_sub(1, Ordering::SeqCst) == 1 {
+            VOL_OWNER.store(0, Ordering::SeqCst);
+            VOL_LOCK.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Take the FAT volume lock for `by`; `None` = held by another owner past the budget (the caller answers busy,
+/// nothing written).
+pub(crate) fn vol_lock(by: &'static str) -> Option<VolGuard> {
+    let id = me();
+    if VOL_LOCK.load(Ordering::SeqCst) && VOL_OWNER.load(Ordering::SeqCst) == id {
+        VOL_DEPTH.fetch_add(1, Ordering::SeqCst);
+        return Some(VolGuard(()));
+    }
+    let start = crate::arch::now_cycles();
+    let budget = crate::arch::hw_wait_budget().saturating_mul(4);
+    loop {
+        if VOL_LOCK.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+            VOL_OWNER.store(id, Ordering::SeqCst);
+            VOL_DEPTH.store(1, Ordering::SeqCst);
+            VOL_SITE.store(by.as_ptr() as u64, Ordering::Relaxed);
+            return Some(VolGuard(()));
+        }
+        if crate::arch::now_cycles().wrapping_sub(start) >= budget {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::Relaxed) {
+                serial_println!("[fatreplace] FAT volume lock busy by={} holder={:#x} (bounded wait over; nothing written)", by, VOL_OWNER.load(Ordering::SeqCst));
+            }
+            return None;
+        }
+        if crate::arch::irqs_masked() {
+            core::hint::spin_loop();
+        } else {
+            crate::hlt();
+        }
+    }
+}
+
+// ───────────────────────────── the reader fence ─────────────────────────────
+
+/// Moved by 2 at every publish attempt of a swap: a reader that saw it move re-reads.
+static FAT_SWAP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Run a resolve-then-read so that it is wholly before or wholly after any swap's publish: re-run while
+/// the counter moved under it (whatever the read answered, Ok or Err), at most 8 tries, then
+/// `Backend("busy")`. Readers never wait for a writer and never block one.
+pub(crate) fn seq_read<T>(mut f: impl FnMut() -> Result<T, crate::fs::vfs::VfsError>) -> Result<T, crate::fs::vfs::VfsError> {
+    for _ in 0..8 {
+        let g1 = FAT_SWAP_SEQ.load(Ordering::SeqCst);
+        let r = f();
+        if FAT_SWAP_SEQ.load(Ordering::SeqCst) == g1 {
+            return r;
+        }
+    }
+    Err(crate::fs::vfs::VfsError::Backend("busy"))
+}
+
+// ───────────────────────────── write_grow's publish ─────────────────────────────
+
+/// `write_grow`'s step-4 publish, conditional: the slot must still name `expect` (the chain the writer
+/// remembered), else `FatError::Stale` and nothing is published; a stale grow that had allocated the
+/// file's FIRST chain (`expect == 0`) frees it (nothing names it). On the internal SD card with `sdw`
+/// the publish is deferred (PEND) exactly as before, with the compare made at the defer and again when
+/// the deferred slot is written.
+pub(crate) fn publish_dirent_if(fs: &FatFs, expect: u32, lba: u64, off: usize, first: u32, size: u32) -> Result<(), FatError> {
+    let r = publish_if_inner(fs, expect, lba, off, first, size);
+    if r == Err(FatError::Stale) && expect == 0 && first != 0 {
+        let _ = fs.free_chain(first);
+    }
+    r
+}
+
+fn publish_if_inner(fs: &FatFs, expect: u32, lba: u64, off: usize, first: u32, size: u32) -> Result<(), FatError> {
+    if off + 32 > SECTOR_SIZE {
+        return Err(FatError::Io);
+    }
+    #[cfg(all(target_arch = "x86_64", feature = "sdhcblk", feature = "sdw"))]
+    if fs.source == BlockSource::Sdhc {
+        return pend_defer_if(fs, expect, lba, off, first, size);
+    }
+    let ok = with_dir_lock_src(fs.source, "write_grow_publish_if", || {
+        let mut buf = [0u8; SECTOR_SIZE];
+        fs.rd_sector(lba, &mut buf)?;
+        if !slot_matches(&buf, off, None, expect, None) {
+            return Ok(false);
+        }
+        slot_put(&mut buf, off, first, size);
+        fs.wr_sector(lba, &buf)?;
+        Ok(true)
+    })?;
+    if !ok {
+        stale_note(lba);
+        return Err(FatError::Stale);
+    }
+    super::DIRENT_WRITES.fetch_add(1, Ordering::Relaxed);
+    Ok(())
+}
+
+/// One line per boot: a writer's publish was refused because the slot no longer names its chain.
+pub(crate) fn stale_note(lba: u64) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        serial_println!("[fatreplace] stale publish refused lba={} (the entry names another chain: a replace landed; nothing published)", lba);
+    }
+}
+
+// ───────────────────────────── the ChainVolume ─────────────────────────────
+
+/// The aarch64 NAMESPACE hold, when the volume is the EL0 FAT (`BlockSource::Default`).
+#[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+type NsHold = Option<crate::arch::syscall::FatSwapNs>;
+#[cfg(not(all(target_arch = "aarch64", feature = "aarch64_el0")))]
+type NsHold = Option<()>;
+
+/// `fatswap_core`'s device, over one mounted FAT volume.
+pub(crate) struct FatSwapVol<'a> {
+    fs: &'a FatFs,
+    at: Option<SlotAt>,
+    old: Option<EntryFacts>,
+    published: bool,
+    new_first: u32,
+    new_chain: Vec<u32>,
+    /// Clusters this impl knows it could not return (a claim `Io`, a failed unwind): reported beside the core's own.
+    leaked: bool,
+    /// The old chain went to a descriptor's last close instead of being freed here.
+    deferred: bool,
+    ns: NsHold,
+}
+
+impl<'a> FatSwapVol<'a> {
+    pub(crate) fn new(fs: &'a FatFs) -> Self {
+        FatSwapVol { fs, at: None, old: None, published: false, new_first: 0, new_chain: Vec::new(), leaked: false, deferred: false, ns: None }
+    }
+
+    /// `(leaked, deferred)`; consumes the volume, which releases the NAMESPACE hold if one is still held.
+    pub(crate) fn finish(self) -> (bool, bool) {
+        (self.leaked, self.deferred)
+    }
+
+    fn ns_enter(&mut self) {
+        #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+        if self.fs.source == BlockSource::Default && self.ns.is_none() {
+            self.ns = Some(crate::arch::syscall::fat_swap_ns());
+        }
+    }
+
+    /// Free a chain THIS impl claimed, by its cluster list (never a walk over a possibly half-linked chain).
+    fn free_list(&mut self, list: &[u32]) -> bool {
+        let mut ok = true;
+        for &c in list {
+            if self.fs.set_fat_entry(c, 0).is_err() {
+                ok = false;
+            }
+        }
+        if !ok {
+            self.leaked = true;
+        }
+        ok
+    }
+}
+
+fn dev(e: FatError) -> Fault<FatError> {
+    Fault::Device(e)
+}
+
+impl ChainVolume for FatSwapVol<'_> {
+    type Entry = SlotAt;
+    type Error = FatError;
+
+    fn cluster_bytes(&self) -> u32 {
+        self.fs.cluster_size()
+    }
+
+    fn barrier_kind(&self) -> BarrierKind {
+        barrier_kind_of(self.fs.source)
+    }
+
+    fn read_entry(&mut self, at: SlotAt) -> Result<EntryFacts, Fault<FatError>> {
+        if at.off + 32 > SECTOR_SIZE {
+            return Err(dev(FatError::Io));
+        }
+        let mut buf = [0u8; SECTOR_SIZE];
+        self.fs.rd_sector(at.lba, &mut buf).map_err(|e| if e == FatError::Busy { Fault::Busy } else { dev(e) })?;
+        let facts = EntryFacts {
+            first: slot_first(&buf, at.off),
+            size: slot_size(&buf, at.off),
+            is_file: slot_live_file(&buf, at.off) && buf[at.off..at.off + 11] == at.name[..],
+        };
+        self.at = Some(at);
+        self.old = Some(facts);
+        Ok(facts)
+    }
+
+    fn claim_chain(&mut self, clusters: u32) -> Result<u32, Fault<FatError>> {
+        let want = clusters as usize;
+        let mut runs: Vec<Vec<u32>> = Vec::new();
+        let mut got = 0usize;
+        while got < want {
+            match self.fs.claim_run(want - got, None, false) {
+                Ok(r) => {
+                    got += r.len();
+                    runs.push(r);
+                }
+                Err(e) => {
+                    let all: Vec<u32> = runs.concat();
+                    let clean = self.free_list(&all);
+                    return Err(match e {
+                        FatError::Busy if clean => Fault::Busy,
+                        FatError::NoSpace if clean => Fault::NoSpace,
+                        other => {
+                            if other == FatError::Io {
+                                self.leaked = true; // a FAT copy may hold a run claim_run never returned
+                            }
+                            dev(other)
+                        }
+                    });
+                }
+            }
+        }
+        for i in 0..runs.len().saturating_sub(1) {
+            let tail = *runs[i].last().unwrap_or(&0);
+            let head = runs[i + 1][0];
+            if let Err(e) = self.fs.set_fat_entry(tail, head) {
+                let all: Vec<u32> = runs.concat();
+                self.free_list(&all);
+                return Err(dev(e));
+            }
+        }
+        self.new_chain = runs.concat();
+        self.new_first = self.new_chain[0];
+        Ok(self.new_first)
+    }
+
+    fn write_span(&mut self, first: u32, offset: u32, data: &[u8]) -> Result<(), Fault<FatError>> {
+        let w = if first == self.new_first && !self.new_chain.is_empty() {
+            self.fs.write_span(&self.new_chain, offset as usize, data)
+        } else {
+            let cs = self.fs.cluster_size() as usize;
+            let chain = self.fs.collect_chain(first, (offset as usize + data.len()).div_ceil(cs)).map_err(dev)?;
+            self.fs.write_span(&chain, offset as usize, data)
+        }
+        .map_err(dev)?;
+        if w != data.len() {
+            return Err(dev(FatError::BadChain));
+        }
+        Ok(())
+    }
+
+    fn read_span(&mut self, first: u32, offset: u32, out: &mut [u8]) -> Result<(), Fault<FatError>> {
+        let mut v = Vec::new();
+        let n = if first == self.new_first && !self.new_chain.is_empty() {
+            self.fs.read_span(&self.new_chain, offset as usize, out.len(), &mut v)
+        } else {
+            let cs = self.fs.cluster_size() as usize;
+            let chain = self.fs.collect_chain(first, (offset as usize + out.len()).div_ceil(cs)).map_err(dev)?;
+            self.fs.read_span(&chain, offset as usize, out.len(), &mut v)
+        }
+        .map_err(dev)?;
+        if n != out.len() || v.len() != out.len() {
+            return Err(dev(FatError::BadChain));
+        }
+        out.copy_from_slice(&v);
+        Ok(())
+    }
+
+    fn barrier(&mut self) -> Result<(), Fault<FatError>> {
+        barrier_of(self.fs.source)
+    }
+
+    fn publish_if(&mut self, at: SlotAt, old: EntryFacts, first: u32, size: u32) -> Result<Publish, Fault<FatError>> {
+        self.ns_enter();
+        #[cfg(all(target_arch = "x86_64", feature = "sdhcblk", feature = "sdw"))]
+        if self.fs.source == BlockSource::Sdhc {
+            return self.publish_if_pend(at, old, first, size);
+        }
+        let src = self.fs.source;
+        let fs = self.fs;
+        let r = with_dir_lock_src(src, "fat_replace_publish", || -> Result<Result<(), EntryFacts>, FatError> {
+            let mut buf = [0u8; SECTOR_SIZE];
+            fs.rd_sector(at.lba, &mut buf)?;
+            if !slot_matches(&buf, at.off, Some(&at.name), old.first, Some(old.size)) {
+                return Ok(Err(EntryFacts {
+                    first: slot_first(&buf, at.off),
+                    size: slot_size(&buf, at.off),
+                    is_file: slot_live_file(&buf, at.off),
+                }));
+            }
+            slot_put(&mut buf, at.off, first, size);
+            fx::publish_mark();
+            let w = fs.wr_sector(at.lba, &buf);
+            FAT_SWAP_SEQ.fetch_add(2, Ordering::SeqCst);
+            w?;
+            Ok(Ok(()))
+        });
+        match r {
+            Ok(Ok(())) => {
+                self.published = true;
+                Ok(Publish::Done)
+            }
+            Ok(Err(seen)) => Ok(Publish::Changed(seen)),
+            Err(FatError::Busy) => Err(Fault::Busy),
+            Err(e) => Err(dev(e)),
+        }
+    }
+
+    fn free_chain(&mut self, first: u32) -> Result<(), Fault<FatError>> {
+        let is_old = self.published && first != 0 && self.old.map(|o| o.first) == Some(first);
+        if is_old {
+            let at = self.at.unwrap_or(SlotAt { lba: 0, off: 0, name: [0; 11] });
+            let held = defer_old(&self.ns, self.fs.source, at.lba, at.off, first);
+            self.ns = None; // the NAMESPACE hold ends here, before any free I/O
+            if held {
+                self.deferred = true;
+                return Ok(());
+            }
+            return self.fs.free_chain(first).map(|_| ()).map_err(|e| {
+                self.leaked = true;
+                dev(e)
+            });
+        }
+        self.ns = None;
+        if first == self.new_first && !self.new_chain.is_empty() {
+            let list = core::mem::take(&mut self.new_chain);
+            return if self.free_list(&list) { Ok(()) } else { Err(dev(FatError::Io)) };
+        }
+        self.fs.free_chain(first).map(|_| ()).map_err(|e| {
+            self.leaked = true;
+            dev(e)
+        })
+    }
+}
+
+/// What the FAT source can promise about a barrier (the per-device table in the FATREPLACE ledger row).
+pub(crate) fn barrier_kind_of(source: BlockSource) -> BarrierKind {
+    match source {
+        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+        BlockSource::Ahci(_) => BarrierKind::Durable,
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        BlockSource::Nvme => BarrierKind::Durable,
+        _ => BarrierKind::IssueOrderOnly,
+    }
+}
+
+fn barrier_of(source: BlockSource) -> Result<(), Fault<FatError>> {
+    match source {
+        #[cfg(all(target_arch = "x86_64", feature = "ahciroot"))]
+        BlockSource::Ahci(port) => crate::drivers::block::flush_ahci_port(port).map_err(|_| dev(FatError::Io)),
+        #[cfg(all(target_arch = "x86_64", feature = "nvme"))]
+        BlockSource::Nvme => crate::drivers::block::flush_nvme().map_err(|_| dev(FatError::Io)),
+        _ => Ok(()),
+    }
+}
+
+/// Does an open descriptor still hold the old chain? aarch64 EL0 (the `Default` volume): the existing
+/// open-file table, under the NAMESPACE hold the swap took at its publish — a live row for this slot is
+/// marked pending with the old head and its last close frees it. Witness builds: also the fixture's hold.
+#[allow(unused_variables)]
+fn defer_old(ns: &NsHold, source: BlockSource, lba: u64, off: usize, first: u32) -> bool {
+    if fx::hold_take(lba, off, first) {
+        return true;
+    }
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if let Some(h) = ns.as_ref() {
+        return crate::arch::syscall::fat_swap_defer_old(h, lba, off as u32, first);
+    }
+    false
+}
+
+// ───────────────────────────── the write-fault hook (witness builds) ─────────────────────────────
+
+/// FATREPLACE's fault injection at the two device-write funnels (`write_sector` / `write_sectors`), for
+/// `tests replace` only. `take` is called before the device call and answers `0x80 | decision` for a
+/// counted write on the armed source (0 = not counted): 1 refuse (nothing written), 2 write then report
+/// an error, 4 answer Busy (nothing written). `after` runs the fixture's callback for the counted index
+/// once the device call returned. Not compiled without `witness`.
+#[cfg(feature = "witness")]
+pub(crate) mod fx {
+    use super::BlockSource;
+    use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+
+    pub const NONE: u8 = 0;
+    pub const ERR: u8 = 1;
+    pub const ERR_AFTER: u8 = 2;
+    pub const CUT: u8 = 3;
+    pub const BUSY: u8 = 4;
+
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static IN_CB: AtomicBool = AtomicBool::new(false);
+    static MODE: AtomicU8 = AtomicU8::new(0);
+    static AT: AtomicU32 = AtomicU32::new(u32::MAX);
+    static N: AtomicU32 = AtomicU32::new(0);
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    static PUB_AT: AtomicU32 = AtomicU32::new(u32::MAX);
+    static CB: AtomicUsize = AtomicUsize::new(0);
+    static SRC: crate::sync::Mutex<Option<BlockSource>> = crate::sync::Mutex::new(None);
+    static HOLD: AtomicBool = AtomicBool::new(false);
+    static HOLD_LBA: AtomicU64 = AtomicU64::new(0);
+    static HOLD_OFF: AtomicUsize = AtomicUsize::new(0);
+    static HELD: AtomicU32 = AtomicU32::new(0);
+
+    pub fn arm(src: BlockSource, mode: u8, at: u32, cb: Option<fn(u32)>) {
+        *SRC.lock() = Some(src);
+        MODE.store(mode, Ordering::SeqCst);
+        AT.store(at, Ordering::SeqCst);
+        N.store(0, Ordering::SeqCst);
+        PUB_AT.store(u32::MAX, Ordering::SeqCst);
+        CB.store(cb.map_or(0, |f| f as usize), Ordering::SeqCst);
+        ARMED.store(true, Ordering::SeqCst);
+    }
+
+    /// Disarm; the count of device writes seen while armed.
+    pub fn disarm() -> u32 {
+        ARMED.store(false, Ordering::SeqCst);
+        CB.store(0, Ordering::SeqCst);
+        N.load(Ordering::SeqCst)
+    }
+
+    /// The write index the last swap's publish was issued at (`u32::MAX` = none).
+    pub fn publish_at() -> u32 {
+        PUB_AT.load(Ordering::SeqCst)
+    }
+
+    pub fn take(source: BlockSource) -> u8 {
+        if !ARMED.load(Ordering::SeqCst) || IN_CB.load(Ordering::SeqCst) {
+            return 0;
+        }
+        if *SRC.lock() != Some(source) {
+            return 0;
+        }
+        let i = N.fetch_add(1, Ordering::SeqCst);
+        LAST.store(i, Ordering::SeqCst);
+        let at = AT.load(Ordering::SeqCst);
+        let d = match MODE.load(Ordering::SeqCst) {
+            ERR if i == at => 1,
+            ERR_AFTER if i == at => 2,
+            CUT if i >= at => 1,
+            BUSY if i == at => 4,
+            _ => 0,
+        };
+        0x80 | d
+    }
+
+    pub fn after(fx: u8) {
+        if fx & 0x80 == 0 || IN_CB.load(Ordering::SeqCst) {
+            return;
+        }
+        let cb = CB.load(Ordering::SeqCst);
+        if cb == 0 {
+            return;
+        }
+        // SAFETY: `cb` was stored from a `fn(u32)` in `arm`.
+        let f: fn(u32) = unsafe { core::mem::transmute::<usize, fn(u32)>(cb) };
+        IN_CB.store(true, Ordering::SeqCst);
+        f(LAST.load(Ordering::SeqCst));
+        IN_CB.store(false, Ordering::SeqCst);
+    }
+
+    pub fn publish_mark() {
+        if ARMED.load(Ordering::SeqCst) {
+            PUB_AT.store(N.load(Ordering::SeqCst), Ordering::SeqCst);
+        }
+    }
+
+    /// The fixture's stand-in for an open descriptor's hold on the slot `(lba, off)` (aarch64's open-file
+    /// table on x86, which has no FAT descriptor that keeps a chain): the old chain is handed to the
+    /// fixture's "last close" instead of being freed by the swap.
+    pub fn hold(lba: u64, off: usize) {
+        HOLD_LBA.store(lba, Ordering::SeqCst);
+        HOLD_OFF.store(off, Ordering::SeqCst);
+        HELD.store(0, Ordering::SeqCst);
+        HOLD.store(true, Ordering::SeqCst);
+    }
+
+    /// Release the hold; the chain head it took (0 = none).
+    pub fn unhold() -> u32 {
+        HOLD.store(false, Ordering::SeqCst);
+        HELD.swap(0, Ordering::SeqCst)
+    }
+
+    pub fn hold_take(lba: u64, off: usize, first: u32) -> bool {
+        if HOLD.load(Ordering::SeqCst) && HOLD_LBA.load(Ordering::SeqCst) == lba && HOLD_OFF.load(Ordering::SeqCst) == off {
+            HELD.store(first, Ordering::SeqCst);
+            return true;
+        }
+        false
+    }
+}
+
+/// Knob-off: no hook, no counter.
+#[cfg(not(feature = "witness"))]
+pub(crate) mod fx {
+    use super::BlockSource;
+    #[inline(always)]
+    pub fn take(_source: BlockSource) -> u8 {
+        0
+    }
+    #[inline(always)]
+    pub fn after(_fx: u8) {}
+    #[inline(always)]
+    pub fn publish_mark() {}
+    #[inline(always)]
+    pub fn hold_take(_lba: u64, _off: usize, _first: u32) -> bool {
+        false
+    }
+}
+
+// ───────────────────────────── `tests replace` ─────────────────────────────
+
+/// `tests replace` (FATREPLACE): a whole-file replace of `/FRPL.TXT` on the FAT root with a fault at EACH
+/// device write index in turn, readers inside the swap, a stale and a concurrent descriptor-style writer,
+/// and the trash index writer through `MountTable::replace`. One verdict line.
+#[cfg(feature = "witness")]
+pub mod fixture {
+    use super::{fx, slot_read, FatFs, FatKind, SECTOR_SIZE};
+    use crate::fs::fat::BlockSource;
+    use crate::fs::vfs::{FatBackend, MountTable, Order, ReplaceOpts, ReplaceOutcome, KERNEL_PRINCIPAL};
+    use alloc::boxed::Box;
+    use alloc::string::String;
+    use alloc::vec::Vec;
+    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+    const LEAF: &str = "FRPL.TXT";
+    const PATH: &str = "/FRPL.TXT";
+    const K: &str = KERNEL_PRINCIPAL;
+
+    fn old_bytes() -> Vec<u8> {
+        (0..1700u32).map(|i| b'a' + (i % 23) as u8).collect()
+    }
+    fn new_bytes() -> Vec<u8> {
+        (0..2600u32).map(|i| b'A' + (i % 19) as u8).collect()
+    }
+
+    static SRC_TAG: crate::sync::Mutex<Option<BlockSource>> = crate::sync::Mutex::new(None);
+    static R_MIX: AtomicU32 = AtomicU32::new(0);
+    static D_MIX: AtomicU32 = AtomicU32::new(0);
+    static REVERTS: AtomicU32 = AtomicU32::new(0);
+    static STALE_OK: AtomicU32 = AtomicU32::new(0);
+    static CONC_OK: AtomicU32 = AtomicU32::new(0);
+    static CB_AT: AtomicU32 = AtomicU32::new(u32::MAX);
+    static D_FIRST: AtomicU32 = AtomicU32::new(0);
+    static D_SIZE: AtomicU32 = AtomicU32::new(0);
+    static D_LBA: AtomicU64 = AtomicU64::new(0);
+    static D_OFF: AtomicU32 = AtomicU32::new(0);
+
+    fn src() -> Option<BlockSource> {
+        *SRC_TAG.lock()
+    }
+
+    /// The complete bytes the next reader finds by itself, or why it finds none: the entry, every cluster
+    /// of its chain allocated and EOC-terminated at exactly ceil(size / cluster) clusters, then the bytes.
+    fn observe(src: BlockSource) -> Result<Vec<u8>, &'static str> {
+        let fs = crate::fs::fat::mount_source(src).map_err(|_| "mount")?;
+        let (de, _, _) = fs.locate_in_dir(0, LEAF).map_err(|_| "absent")?;
+        let size = de.size as usize;
+        let first = de.first_cluster();
+        if first == 0 {
+            return if size == 0 { Ok(Vec::new()) } else { Err("no-chain") };
+        }
+        let chain = fs.chain_clusters(first).map_err(|_| "chain-freed")?;
+        if chain.len() != size.div_ceil(fs.cluster_size() as usize) {
+            return Err("chain-length");
+        }
+        let mut v = Vec::new();
+        fs.read_at(first, de.size, 0, &mut v, size).map_err(|_| "read")?;
+        if v.len() != size {
+            return Err("short");
+        }
+        Ok(v)
+    }
+
+    /// Free clusters in FAT copy 0.
+    fn count_free(fs: &FatFs) -> Option<u32> {
+        let eb: u64 = if fs.kind == FatKind::Fat32 { 4 } else { 2 };
+        let last = fs.count_of_clusters as u64 + 2;
+        let total_sec = (last * eb).div_ceil(SECTOR_SIZE as u64);
+        let mut free = 0u32;
+        let mut buf = alloc::vec![0u8; 64 * SECTOR_SIZE];
+        let mut s = 0u64;
+        while s < total_sec {
+            let n = core::cmp::min(64, total_sec - s);
+            let b = &mut buf[..n as usize * SECTOR_SIZE];
+            fs.rd_sectors(fs.fat_start + s, b).ok()?;
+            for (i, ch) in b.chunks(eb as usize).enumerate() {
+                let c = s * (SECTOR_SIZE as u64 / eb) + i as u64;
+                if c < 2 || c >= last {
+                    continue;
+                }
+                let e = if eb == 4 { u32::from_le_bytes([ch[0], ch[1], ch[2], ch[3]]) & 0x0FFF_FFFF } else { u16::from_le_bytes([ch[0], ch[1]]) as u32 };
+                if e == 0 {
+                    free += 1;
+                }
+            }
+            s += n;
+        }
+        Some(free)
+    }
+
+    fn free_now(src: BlockSource) -> i64 {
+        crate::fs::fat::mount_source(src).ok().and_then(|fs| count_free(&fs)).map_or(-1, |f| f as i64)
+    }
+
+    fn cl(n: usize) -> i64 {
+        n.div_ceil(512) as i64
+    }
+
+    /// A small table over the same source: the reader a callback uses (`FatBackend::read`, fenced).
+    fn reader_table(src: BlockSource) -> MountTable {
+        let mut t = MountTable::new();
+        t.mount("/", Box::new(FatBackend::new_source("frpl", K, true, src)));
+        t
+    }
+
+    /// Callback after each device write of the swap (no fault): a mount-table read and the held
+    /// descriptor's read; at the publish index, a stale descriptor grow that must be refused.
+    fn reader_cb(i: u32) {
+        let Some(src) = src() else { return };
+        let (old, new) = (old_bytes(), new_bytes());
+        match reader_table(src).read(PATH, 0, 1 << 20) {
+            Ok(v) if v == old || v == new => {}
+            _ => {
+                R_MIX.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let Ok(fs) = crate::fs::fat::mount_source(src) else { return };
+        let (df, ds) = (D_FIRST.load(Ordering::SeqCst), D_SIZE.load(Ordering::SeqCst));
+        let mut v = Vec::new();
+        if fs.read_at(df, ds, 0, &mut v, ds as usize).is_err() || v != old {
+            D_MIX.fetch_add(1, Ordering::SeqCst);
+        }
+        if i == fx::publish_at() {
+            let (lba, off) = (D_LBA.load(Ordering::SeqCst), D_OFF.load(Ordering::SeqCst) as usize);
+            match fs.write_grow(df, ds, lba, off, ds, b"ZZZZ") {
+                Err(crate::fs::fat::FatError::Stale) => {
+                    STALE_OK.fetch_add(1, Ordering::SeqCst);
+                }
+                _ => {
+                    REVERTS.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            if let Ok(Some((_, f))) = slot_read(&fs, lba, off) {
+                if f == df {
+                    REVERTS.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+    }
+
+    /// Callback: at index `CB_AT`, a descriptor-style grow of the file as it is now (lands before the publish).
+    fn conc_cb(i: u32) {
+        if i != CB_AT.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(src) = src() else { return };
+        let Ok(fs) = crate::fs::fat::mount_source(src) else { return };
+        if let Ok((de, lba, off)) = fs.locate_in_dir(0, LEAF) {
+            if fs.write_grow(de.first_cluster(), de.size, lba, off, de.size, b"APPEND").is_ok() {
+                CONC_OK.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct Tally {
+        cases: u32,
+        replaced: u32,
+        kept: u32,
+        unsure: u32,
+        mixed: u32,
+        lost: i64,
+        lost_max: i64,
+        first_bad: Option<String>,
+    }
+
+    fn outcome_name(o: &ReplaceOutcome) -> &'static str {
+        match o {
+            ReplaceOutcome::Replaced => "replaced",
+            ReplaceOutcome::Kept(_) => "kept",
+            ReplaceOutcome::Unsure(_) => "unsure",
+        }
+    }
+
+    /// One case: reset to OLD, replace with NEW under `mode`/`k`, judge the answer against the medium.
+    fn case(mt: &MountTable, src: BlockSource, mode: u8, k: u32, t: &mut Tally) {
+        let (old, new) = (old_bytes(), new_bytes());
+        if mt.put_file(PATH, &old, K).is_err() {
+            t.mixed += 1;
+            t.first_bad.get_or_insert_with(|| alloc::format!("reset mode={} k={}", mode, k));
+            return;
+        }
+        let free0 = free_now(src);
+        fx::arm(src, mode, k, None);
+        let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
+        fx::disarm();
+        t.cases += 1;
+        let seen = observe(src);
+        let ok = match (&a.outcome, &seen) {
+            (ReplaceOutcome::Replaced, Ok(v)) => *v == new,
+            (ReplaceOutcome::Kept(_), Ok(v)) => *v == old,
+            (ReplaceOutcome::Unsure(_), Ok(v)) => *v == old || *v == new,
+            _ => false,
+        };
+        match a.outcome {
+            ReplaceOutcome::Replaced => t.replaced += 1,
+            ReplaceOutcome::Kept(_) => t.kept += 1,
+            ReplaceOutcome::Unsure(_) => t.unsure += 1,
+        }
+        if !ok {
+            t.mixed += 1;
+            let s = match &seen {
+                Ok(v) if *v == old => "old",
+                Ok(v) if *v == new => "new",
+                Ok(_) => "other-bytes",
+                Err(e) => e,
+            };
+            t.first_bad.get_or_insert_with(|| alloc::format!("mode={} k={} answer={} medium={}", mode, k, outcome_name(&a.outcome), s));
+        }
+        if let Ok(v) = &seen {
+            let free1 = free_now(src);
+            if free0 >= 0 && free1 >= 0 {
+                let lost = free0 + cl(old.len()) - cl(v.len()) - free1;
+                t.lost += lost;
+                t.lost_max = t.lost_max.max(lost);
+            }
+        }
+    }
+
+    pub fn run() {
+        // The FAT volume this pass mounted (`fat::mount()`, the boot stick on the FAT-root lane), as the root of a
+        // mount table of its own: the fixture never depends on the root binding's timing.
+        let src = BlockSource::Default;
+        if crate::fs::fat::mount_source(src).is_err() {
+            serial_println!(":: FATREPLACE: no FAT volume on the global block device -> SKIP ::");
+            return;
+        }
+        let mt = reader_table(src);
+        *SRC_TAG.lock() = Some(src);
+        let barrier = match super::barrier_kind_of(src) {
+            fatswap_core::BarrierKind::Durable => "durable",
+            fatswap_core::BarrierKind::IssueOrderOnly => "issue-order-only",
+        };
+        let (old, new) = (old_bytes(), new_bytes());
+
+        // The clean replace: how many device writes, and at which index the publish goes out.
+        let _ = mt.put_file(PATH, &old, K);
+        fx::arm(src, fx::NONE, u32::MAX, None);
+        let a0 = mt.replace(PATH, &new, K, ReplaceOpts::default());
+        let n = fx::disarm();
+        let p = fx::publish_at();
+        let clean_ok = matches!(a0.outcome, ReplaceOutcome::Replaced) && observe(src).ok() == Some(new.clone());
+        let order = match a0.order {
+            Order::Durable => "durable",
+            Order::IssueOrderOnly => "issue-order-only",
+        };
+
+        // The fault sweep: every index, four modes.
+        let mut t = Tally::default();
+        for mode in [fx::ERR, fx::ERR_AFTER, fx::CUT, fx::BUSY] {
+            for k in 0..n {
+                case(&mt, src, mode, k, &mut t);
+            }
+        }
+
+        // Readers inside the swap, and a descriptor opened before it.
+        let _ = mt.put_file(PATH, &old, K);
+        let fs = crate::fs::fat::mount_source(src);
+        let mut rd_lost = 0i64;
+        if let Ok(fs) = fs.as_ref() {
+            if let Ok((de, lba, off)) = fs.locate_in_dir(0, LEAF) {
+                D_FIRST.store(de.first_cluster(), Ordering::SeqCst);
+                D_SIZE.store(de.size, Ordering::SeqCst);
+                D_LBA.store(lba, Ordering::SeqCst);
+                D_OFF.store(off as u32, Ordering::SeqCst);
+                let free0 = free_now(src);
+                fx::hold(lba, off);
+                fx::arm(src, fx::NONE, u32::MAX, Some(reader_cb));
+                let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
+                fx::disarm();
+                if !matches!(a.outcome, ReplaceOutcome::Replaced) || observe(src).ok() != Some(new.clone()) {
+                    t.mixed += 1;
+                    t.first_bad.get_or_insert_with(|| String::from("reader leg: replace"));
+                }
+                // The descriptor still reads the old file after the swap, then closes (its last close frees).
+                let mut v = Vec::new();
+                if fs.read_at(de.first_cluster(), de.size, 0, &mut v, de.size as usize).is_err() || v != old {
+                    D_MIX.fetch_add(1, Ordering::SeqCst);
+                }
+                let held = fx::unhold();
+                if held != 0 {
+                    let _ = fs.free_chain(held);
+                } else {
+                    D_MIX.fetch_add(1, Ordering::SeqCst); // the old chain was not held for the descriptor
+                }
+                let free1 = free_now(src);
+                rd_lost = free0 + cl(old.len()) - cl(new.len()) - free1;
+            }
+        }
+
+        // A descriptor-style grow lands before the publish (after the first write, and right before the publish).
+        let mut clobbered = 0u32;
+        for at in [0, p.saturating_sub(1)] {
+            let _ = mt.put_file(PATH, &old, K);
+            CB_AT.store(at, Ordering::SeqCst);
+            CONC_OK.store(0, Ordering::SeqCst);
+            fx::arm(src, fx::NONE, u32::MAX, Some(conc_cb));
+            let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
+            fx::disarm();
+            let mut want = old.clone();
+            want.extend_from_slice(b"APPEND");
+            let ok = CONC_OK.load(Ordering::SeqCst) == 1 && matches!(a.outcome, ReplaceOutcome::Kept(_)) && observe(src).ok() == Some(want);
+            if !ok {
+                clobbered += 1;
+            }
+        }
+
+        // The real caller: the trash index writer, first write (create) then a second (the replace).
+        let tp = "/FRPLTR.IDX";
+        let _ = mt.unlink(tp, K);
+        let w1 = crate::fs::trash::write_whole(&mt, tp, b"one\n");
+        let w2 = crate::fs::trash::write_whole(&mt, tp, b"two two\n");
+        let back = mt.read(tp, 0, 1 << 20).unwrap_or_default();
+        let caller_ok = w1 == Ok("put") && w2 == Ok("replace") && back == b"two two\n";
+        let _ = mt.unlink(tp, K);
+        let _ = mt.unlink(PATH, K);
+
+        let (rmix, dmix, rev, stale) = (R_MIX.load(Ordering::SeqCst), D_MIX.load(Ordering::SeqCst), REVERTS.load(Ordering::SeqCst), STALE_OK.load(Ordering::SeqCst));
+        let pass = clean_ok
+            && n > 0
+            && p != u32::MAX
+            && t.mixed == 0
+            && rmix == 0
+            && dmix == 0
+            && rev == 0
+            && stale == 1
+            && clobbered == 0
+            && rd_lost == 0
+            && t.replaced > 0
+            && t.kept > 0
+            && caller_ok;
+        serial_println!(
+            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} barrier={} order={} src={} caller=trash:{} -> {} ::",
+            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, barrier, order, src.name(),
+            if caller_ok { "ok" } else { "bad" }, if pass { "PASS" } else { "FAIL" }
+        );
+        if let Some(b) = t.first_bad {
+            serial_println!("[fatreplace] first bad case: {}", b);
+        }
+    }
+}
+
+// ───────────────────────────── the PEND paths (x86 internal SD card with `sdw`) ─────────────────────────────
+
+/// `write_grow`'s deferred publish, conditional: compared at the defer (against the pending entry when it is
+/// this slot's, else against the sector), and again when `pend_write_locked` writes it.
+#[cfg(all(target_arch = "x86_64", feature = "sdhcblk", feature = "sdw"))]
+pub(crate) fn pend_defer_if(fs: &FatFs, expect: u32, lba: u64, off: usize, first: u32, size: u32) -> Result<(), FatError> {
+    fs.in_extent(lba, 1)?;
+    super::pend_lock(true);
+    // SAFETY: PEND_LOCK held.
+    let slot = unsafe { &mut *super::PEND.0.get() };
+    let disk_expect = match slot.as_ref() {
+        Some(p) if p.lba == lba && p.off == off => {
+            if p.first != expect {
+                super::PEND_LOCK.store(false, Ordering::Release);
+                stale_note(lba);
+                return Err(FatError::Stale);
+            }
+            p.expect
+        }
+        _ => {
+            if slot.is_some() {
+                super::pend_write_locked();
+            }
+            let mut buf = [0u8; SECTOR_SIZE];
+            if let Err(e) = super::read_sector(fs.source, lba, &mut buf) {
+                super::PEND_LOCK.store(false, Ordering::Release);
+                return Err(e);
+            }
+            if !slot_matches(&buf, off, None, expect, None) {
+                super::PEND_LOCK.store(false, Ordering::Release);
+                stale_note(lba);
+                return Err(FatError::Stale);
+            }
+            Some(expect)
+        }
+    };
+    // SAFETY: PEND_LOCK held.
+    let slot = unsafe { &mut *super::PEND.0.get() };
+    *slot = Some(super::PendDirent { source: fs.source, lba, off, first, size, expect: disk_expect });
+    super::PEND_LBA.store(lba, Ordering::Relaxed);
+    super::PEND_VALID.store(true, Ordering::Release);
+    super::PEND_LOCK.store(false, Ordering::Release);
+    Ok(())
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "sdhcblk", feature = "sdw"))]
+impl FatSwapVol<'_> {
+    /// The swap's publish on the internal SD card: flush, then hold `PEND_LOCK` (bounded) across a raw
+    /// read-compare-write, writing any entry deferred in between first, so no deferred RMW lands after it.
+    fn publish_if_pend(&mut self, at: SlotAt, old: EntryFacts, first: u32, size: u32) -> Result<Publish, Fault<FatError>> {
+        let fs = self.fs;
+        super::flush_pending_dirent_by("replace");
+        fs.in_extent(at.lba, 1).map_err(dev)?;
+        let start = crate::arch::now_cycles();
+        let budget = crate::arch::hw_wait_budget();
+        while !super::pend_lock(false) {
+            if crate::arch::now_cycles().wrapping_sub(start) >= budget {
+                return Err(Fault::Busy);
+            }
+            core::hint::spin_loop();
+        }
+        super::pend_write_locked();
+        let mut buf = [0u8; SECTOR_SIZE];
+        let r = (|| -> Result<Result<(), EntryFacts>, FatError> {
+            super::read_sector(fs.source, at.lba, &mut buf)?;
+            if !slot_matches(&buf, at.off, Some(&at.name), old.first, Some(old.size)) {
+                return Ok(Err(EntryFacts { first: slot_first(&buf, at.off), size: slot_size(&buf, at.off), is_file: slot_live_file(&buf, at.off) }));
+            }
+            slot_put(&mut buf, at.off, first, size);
+            fx::publish_mark();
+            let w = super::write_sector(fs.source, at.lba, &buf);
+            FAT_SWAP_SEQ.fetch_add(2, Ordering::SeqCst);
+            w?;
+            Ok(Ok(()))
+        })();
+        super::PEND_LOCK.store(false, Ordering::Release);
+        match r {
+            Ok(Ok(())) => {
+                self.published = true;
+                Ok(Publish::Done)
+            }
+            Ok(Err(seen)) => Ok(Publish::Changed(seen)),
+            Err(FatError::Busy) => Err(Fault::Busy),
+            Err(e) => Err(dev(e)),
+        }
+    }
+}
+
+// ───────────────────────────── owner rows (aarch64, the EL0 FAT volume only) ─────────────────────────────
+
+/// The owner-row hooks run only for the EL0 FAT volume, whose `(dir_lba, dir_off)` the rows are keyed by.
+#[allow(unused_variables)]
+pub(crate) fn acl_on(source: BlockSource) -> bool {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    {
+        source == BlockSource::Default
+    }
+    #[cfg(not(all(target_arch = "aarch64", feature = "aarch64_el0")))]
+    {
+        false
+    }
+}
+
+/// Before a swap: the row's cluster corroboration to 0 (owner and grants unchanged). `false` = the write failed.
+#[allow(unused_variables)]
+pub(crate) fn acl_zero(source: BlockSource, lba: u64, off: usize) -> bool {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::fat_replace_rekey(lba, off as u32, 0, false);
+    }
+    true
+}
+
+/// After a swap: the row to `first`, only if it still holds the 0 the swap wrote (compare and write in one hold).
+#[allow(unused_variables)]
+pub(crate) fn acl_rekey(source: BlockSource, lba: u64, off: usize, first: u32) {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        let _ = crate::arch::syscall::fat_replace_rekey(lba, off as u32, first, true);
+    }
+}
+
+/// A mount-table delete of the file at the slot: its durable row cleared first (an owned file only). `false` = refuse.
+#[allow(unused_variables)]
+pub(crate) fn acl_clear(source: BlockSource, lba: u64, off: usize) -> bool {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        return crate::arch::syscall::fat_acl_clear(lba, off as u32);
+    }
+    true
+}
+
+/// A mount-table in-place rename: the row's name refreshed (an owned file only).
+#[allow(unused_variables)]
+pub(crate) fn acl_rename(source: BlockSource, lba: u64, off: usize, new_name: &str) {
+    #[cfg(all(target_arch = "aarch64", feature = "aarch64_el0"))]
+    if acl_on(source) {
+        let _ = crate::arch::syscall::fat_acl_rename(lba, off as u32, new_name);
+    }
+}
