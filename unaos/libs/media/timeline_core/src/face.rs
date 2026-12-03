@@ -164,9 +164,10 @@ impl Route {
 
 /// The word `input` fires, or `None` for a key the face does not take. A host key: a one-character spelling only as
 /// text, any other spelling only as a key event; then the overlay's entry for it (`None` when the overlay unbinds it),
-/// else the first `table` row naming it. A ring byte: [`keys::ring_row`]'s word. At 4a a person's key map does NOT
-/// reach the ring (the overlay and `table` are keyed by host spellings and the ring had none): owed FACECORE-RING-KEYMAP,
-/// before STRIA.ELF takes this face.
+/// else the first `table` row naming it. A ring byte: the ring door, [`keys::ring_row`]'s word unless that row is
+/// [`keys::Faces::Host`] (the host face alone: its word needs a performer the UnaOS face lacks, [`keys::HOST_PERFORMERS`]).
+/// A person's key map does NOT reach the ring (the overlay and `table` are keyed by host spellings): owed
+/// FACECORE-RING-KEYMAP, before STRIA.ELF takes this face.
 pub fn word<S: AsRef<str>>(input: &Input, overlay: &Keymap, table: &[(S, &'static str)]) -> Option<&'static str> {
     match *input {
         Input::Key(KeyIn::Host { name, text }) => {
@@ -196,13 +197,13 @@ pub fn route(act: &'static str, help_shown: bool) -> Option<Route> {
     if let Some(t) = entry_text(act) {
         return Some(Route::Entry(t));
     }
-    if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey") || toptail_key(act) || swap_sync_key(act) {
+    if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey" | "close-gaps sync") || toptail_key(act) || swap_sync_key(act) { // STRIAKEYSDEFAULT (SR1312): `close-gaps sync` (the G key) through the word road, its note
         return Some(Route::Verb(act));
     }
     Some(match act {
         "shuttle+" | "shuttle-" => Route::Shuttle(act),
         "stop" => Route::Stop,
-        "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "prev 10" | "next 10" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => Route::Editor(act),
+        "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "prev 10" | "next 10" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" | "zoom0" => Route::Editor(act), // STRIAKEYSDEFAULT (SR1312): `zoom0` (the 0 key)
         "cancel" => Route::Cancel,
         _ => return None,
     })
@@ -739,8 +740,8 @@ mod facecore_tests {
         assert_eq!(n, keys::HOST_LEN);
     }
 
-    /// Every row the ring can deliver fires its row's word through `word`, and a ring key says its modifiers are unknown;
-    /// a host spelling says its own.
+    /// Every row the ring can deliver fires its row's word through `word` unless the row is host-only (the ring door), and
+    /// a ring key says its modifiers are unknown; a host spelling says its own.
     #[test]
     fn facecore_ring_word_every_row() {
         let mut n = 0;
@@ -790,7 +791,7 @@ mod facecore_tests {
             let want = match r.verb {
                 v if v == "help" => Route::Verb(v),
                 v if entry_text(v).is_some() => Route::Entry(entry_text(v).unwrap()),
-                v if VERBS.contains(&v) || slipslide_word(v).is_some() || v.starts_with("crop-") || toptail_key(v) || swap_sync_key(v) || matches!(v, "pip key" | "pip unkey") => Route::Verb(v),
+                v if VERBS.contains(&v) || slipslide_word(v).is_some() || v.starts_with("crop-") || toptail_key(v) || swap_sync_key(v) || matches!(v, "pip key" | "pip unkey" | "close-gaps sync") => Route::Verb(v),
                 v if v.starts_with("shuttle") => Route::Shuttle(v),
                 "stop" => Route::Stop,
                 "cancel" => Route::Cancel,
@@ -1273,33 +1274,71 @@ pub fn ring_label(r: &keys::KeyRow) -> Option<String> {
     })
 }
 
-/// The help's last row on a face that cannot send every key: its key column is the count.
-pub const RING_NO_KEY: &str = "more actions have no key here (they need Alt, Shift with a named key, or a key this keyboard does not send)";
-
-/// The on-UnaOS face's help rows: `(ring_label, word)` of every [`keys::ROWS`] row the ring door answers for its byte and
-/// whose byte `arrives` (the face's own fact: what its keyboard sends and its own door does not take first), in ROWS order,
-/// through [`keys::help_rows`] (one row per word, keys joined " / ", its phrase); then `(<n>, RING_NO_KEY)` for the `n`
-/// words of ROWS with no such row (none when `n` is 0).
+/// The on-UnaOS face's help rows: `HelpTable::ring(arrives)`'s rows (the kernel Player's current call; STRIAKEYSDEFAULT
+/// SR1312: the face should hold the table, [`HelpTable`], and read it per paint instead).
 pub fn ring_help_rows(arrives: &dyn Fn(u8) -> bool) -> Vec<(String, &'static str)> {
-    let pairs: Vec<(String, &'static str)> = keys::ROWS
-        .iter()
-        .filter_map(|r| {
-            let b = keys::ring_byte(r.key, r.mods)?;
-            let ours = ring_word_row(b).is_some_and(|w| *w == *r);
-            if ours && arrives(b) { Some((ring_label(r)?, r.verb)) } else { None }
-        })
-        .collect();
-    let mut rows = keys::help_rows(&pairs);
-    let mut words: Vec<&'static str> = Vec::new();
-    for r in keys::ROWS {
-        if !words.contains(&r.verb) && !pairs.iter().any(|p| p.1 == r.verb) {
-            words.push(r.verb);
+    HelpTable::ring(arrives).rows
+}
+
+// ---- STRIAKEYSDEFAULT (LEDGER SR1312): ONE cached help table both faces hold (named tail block) ----
+// The help's rows were rebuilt on every paint on both faces (the host's `paint_help` -> `help_rows_shown` ->
+// `keys::help_rows`; the kernel's `help_over` -> `ring_help` -> `ring_help_rows`, ~1024 fold calls and the row scans under
+// its EDIT lock). A face builds a [`HelpTable`] once from its key table and the predicate "this key reaches this face" and
+// holds it beside its [`State`]; it rebuilds it only when its key table or its predicate changes.
+
+/// A face's help rows, built once: `(keys joined " / ", phrase)` per action, through the ONE builder [`keys::help_rows`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HelpTable {
+    rows: Vec<(String, &'static str)>,
+}
+
+impl HelpTable {
+    /// The host face's table over its key table (`KEYS`, or a keys file's): every spelling reaches the host.
+    pub fn host<S: AsRef<str>>(keys: &[(S, &'static str)]) -> HelpTable {
+        HelpTable { rows: keys::help_rows(keys) }
+    }
+    /// A ring face's table: `(ring_label, word)` of every [`keys::ROWS`] row the ring door answers for its byte and whose
+    /// byte `arrives` (the face's fact: what its keyboard sends and its own door does not take first), in ROWS order, one
+    /// row per word; then one `(<n>, reason)` row per reason the remaining `n` words have no key here
+    /// ([`keys::no_ring_key`], a word counted under its strongest reason): the chord, the face's own door, then each
+    /// performer in [`keys::HOST_PERFORMERS`] order.
+    pub fn ring(arrives: &dyn Fn(u8) -> bool) -> HelpTable {
+        let pairs: Vec<(String, &'static str)> = keys::ROWS
+            .iter()
+            .filter(|r| keys::no_ring_key(r, arrives).is_none())
+            .filter_map(|r| Some((ring_label(r)?, r.verb)))
+            .collect();
+        let mut rows = keys::help_rows(&pairs);
+        let mut why: Vec<(&'static str, keys::NoRingKey)> = Vec::new();
+        for r in keys::ROWS {
+            if pairs.iter().any(|p| p.1 == r.verb) {
+                continue;
+            }
+            let Some(n) = keys::no_ring_key(r, arrives) else { continue };
+            match why.iter_mut().find(|w| w.0 == r.verb) {
+                Some(w) if n.strength() > w.1.strength() => w.1 = n,
+                Some(_) => {}
+                None => why.push((r.verb, n)),
+            }
         }
+        let mut order = alloc::vec![keys::NoRingKey::Chord, keys::NoRingKey::Taken];
+        for p in keys::HOST_PERFORMERS {
+            if !order.contains(&keys::NoRingKey::Performer(p.1)) {
+                order.push(keys::NoRingKey::Performer(p.1));
+            }
+        }
+        for n in order {
+            let c = why.iter().filter(|w| w.1 == n).count();
+            if c > 0 {
+                rows.push((format!("{c}"), n.reason()));
+            }
+        }
+        HelpTable { rows }
     }
-    if !words.is_empty() {
-        rows.push((format!("{}", words.len()), RING_NO_KEY));
+    /// The rows, read per paint.
+    pub fn rows(&self) -> &[(String, &'static str)] {
+        &self.rows
     }
-    rows
 }
 
 #[cfg(test)]
@@ -1310,7 +1349,8 @@ mod onekeyskernel_tests {
         word(&Input::Key(KeyIn::Ring(b)), &Keymap::default(), KEYS)
     }
 
-    /// The door over every byte: ring_row's word minus the host-only rows; the 20 host-only rows that reach the ring get none.
+    /// The door over every byte: ring_row's word minus the host-only rows; the 8 host-only rows that reach the ring get none
+    /// (20 at 83c08902e; STRIAKEYSDEFAULT SR1312 made 13 Both and gave Ctrl+Return its byte).
     #[test]
     fn onekeyskernel_door_is_ring_row_minus_host() {
         let mut host_only = 0;
@@ -1319,7 +1359,7 @@ mod onekeyskernel_tests {
             assert_eq!(ring(b), r.filter(|r| r.faces != keys::Faces::Host).map(|r| r.verb), "{b:#04x}");
             host_only += r.is_some_and(|r| r.faces == keys::Faces::Host) as usize;
         }
-        assert_eq!(host_only, 20, "host-only rows with a ring byte (measured at 83c08902e)");
+        assert_eq!(host_only, keys::HOST_PERFORMERS.len(), "host-only rows with a ring byte: one per HOST_PERFORMERS word");
         // the kernel Player's witness keys (player.rs `tests nle` keys leg): s ] u, then f
         assert_eq!([ring(b's'), ring(b']'), ring(b'u'), ring(b'f')], [Some("split"), Some("]"), Some("undo"), Some("size")]);
         assert_eq!(ring(0x1B), None, "Escape is the host's cancel");
@@ -1336,13 +1376,16 @@ mod onekeyskernel_tests {
         assert_eq!(ring(b'7'), None);
     }
 
-    /// Every help row comes from ROWS through help_rows; the count row is the words with no answered row; a refused byte
-    /// drops its row and raises the count; with every byte arriving h, 1..6, b / B and Left / Right are listed, H nowhere.
+    /// Every help row comes from ROWS through help_rows; the reason rows count the words with no answered row (STRIAKEYSDEFAULT
+    /// SR1312: one row per reason, was one sentence); a refused byte drops its row and raises the `Taken` count; with every
+    /// byte arriving h, 1..6, b / B and Left / Right are listed, H nowhere.
     #[test]
     fn onekeyskernel_help_rows() {
         let all = ring_help_rows(&|_| true);
-        let (last, body) = all.split_last().unwrap();
-        assert_eq!(last.1, RING_NO_KEY);
+        let reason = |p: &str| keys::ROWS.iter().any(|r| keys::no_ring_key(r, &|_| true).is_some_and(|n| n.reason() == p)) || p == keys::NoRingKey::Taken.reason();
+        let split = all.iter().position(|(_, p)| reason(p)).unwrap();
+        let (body, tail) = all.split_at(split);
+        assert!(tail.iter().all(|(_, p)| reason(p)), "the reason rows come last");
         let answered: Vec<&str> = keys::ROWS.iter().filter(|r| keys::ring_byte(r.key, r.mods).and_then(ring_word_row).is_some_and(|w| *w == **r)).map(|r| r.verb).collect();
         let mut distinct: Vec<&str> = Vec::new();
         for r in keys::ROWS {
@@ -1357,7 +1400,8 @@ mod onekeyskernel_tests {
             }
         }
         assert_eq!(body.len(), ans.len());
-        assert_eq!(last.0, format!("{}", distinct.len() - ans.len()));
+        let counted: usize = tail.iter().map(|(n, _)| n.parse::<usize>().unwrap()).sum();
+        assert_eq!(counted, distinct.len() - ans.len(), "every word without a key here is counted once");
         for (k, p) in body {
             assert!(keys::HELP.iter().any(|h| h.1 == *p) || keys::ROWS.iter().any(|r| r.verb == *p), "{p}");
             assert!(!k.is_empty());
@@ -1369,7 +1413,7 @@ mod onekeyskernel_tests {
         assert!(!body.iter().any(|(k, _)| k.split(" / ").any(|x| x == "H")));
         let no_arrows = ring_help_rows(&|b| b != 0x1D && b != 0x1C);
         assert!(!has(&no_arrows, "Left", "prev") && !has(&no_arrows, "Right", "next"));
-        let n = |rows: &[(String, &str)]| rows.last().unwrap().0.parse::<usize>().unwrap();
-        assert_eq!(n(&no_arrows), n(&all) + 2, "prev / next have no other ring key");
+        let taken = |rows: &[(String, &str)]| rows.iter().find(|(_, p)| *p == keys::NoRingKey::Taken.reason()).map_or(0, |r| r.0.parse::<usize>().unwrap());
+        assert_eq!(taken(&no_arrows), taken(&all) + 2, "prev / next have no other ring key: the face takes them");
     }
 }

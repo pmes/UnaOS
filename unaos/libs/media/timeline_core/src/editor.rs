@@ -4883,21 +4883,18 @@ fn pankey_words(v: &str) -> Option<Option<Option<i8>>> {
 }
 // ---- STRIAKMARKERJUMP (LEDGER SR9064): the jump keys both faces bind (named tail block) ----
 // One character means one word on both faces: `;` / `'` are SR894's `marker-` / `marker+` (view words through
-// `EditorState::verb`). The kernel Player's key door reads this table (vplay.rs `edit_verb`); the host face's KEYS rows
-// are a literal slice and a test (stria tests/nle.rs) ties them to it.
-
-/// STRIAKMARKERJUMP (SR9064): the key bytes of the marker jump words.
-pub const JUMP_KEYS: [(u8, &str); 2] = [(b';', "marker-"), (b'\'', "marker+")];
-
-/// STRIAKMARKERJUMP (SR9064): the jump word a key byte names ([`JUMP_KEYS`]); `None` for any other byte.
-pub fn jump_key(b: u8) -> Option<&'static str> {
-    JUMP_KEYS.iter().find(|k| k.0 == b).map(|k| k.1).or_else(|| cut_jump_key(b)).or_else(|| end_jump_key(b)) // STRIAKCUTJUMP (LEDGER SR9091): Up / Down the cut jumps (file tail); STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End (file tail)
-}
+// `EditorState::verb`). Their keys are rows of the ONE table, `crate::keys::ROWS` (STRIAKEYSDEFAULT SR1312 deleted this
+// file's byte table JUMP_KEYS and `jump_key`); both faces read the rows (`face::word`).
 
 #[cfg(test)]
 mod striakmarkerjump_tests {
     use super::*;
     use crate::Kind;
+
+    /// The word the ONE table's row for ring byte `b` names (was this file's `jump_key`).
+    fn jump_key(b: u8) -> Option<&'static str> {
+        crate::keys::ring_row(b).map(|r| r.verb).filter(|w| jump_word(w).is_some() || seek_word(w))
+    }
 
     #[test]
     fn striakmarkerjump_keys_name_the_marker_jump_words() {
@@ -5436,23 +5433,22 @@ mod striatitlestyleface_tests {
 }
 // ---- STRIAKCUTJUMP (LEDGER SR9091): the clip-edge jump keys both faces bind (named tail block) ----
 // One key means one word on both faces: Up / Down are SR894's `cut-` / `cut+` (view words through `EditorState::verb`).
-// The kernel Player gets the arrows as single bytes (una_abi `KEY_UP` 0x1F / `KEY_DOWN` 0x1E; player.rs `key_route`
-// hands every byte but Space / Left / Right to `edit_post`) and reads them through [`jump_key`]; the host face gets the
-// named keys (`Up` / `Down`) through its KEYS slice, which a test (stria tests/nle.rs) ties to this table. timeline_core
-// does not link una_abi: vplay.rs asserts the bytes at compile time.
-
-/// STRIAKCUTJUMP (SR9091): `(Player byte, host key name, word)` of the clip-edge jump words.
-pub const CUT_JUMP_KEYS: [(u8, &str, &str); 2] = [(0x1F, "Up", "cut-"), (0x1E, "Down", "cut+")];
-
-/// STRIAKCUTJUMP (SR9091): the cut jump word a Player byte names ([`CUT_JUMP_KEYS`]); `None` for any other byte.
-pub fn cut_jump_key(b: u8) -> Option<&'static str> {
-    CUT_JUMP_KEYS.iter().find(|k| k.0 == b).map(|k| k.2)
-}
+// Their keys are rows of the ONE table, `crate::keys::ROWS` (the arrows' ring bytes una_abi `KEY_UP` 0x1F / `KEY_DOWN`
+// 0x1E, tied to una_abi in vplay.rs at compile time; STRIAKEYSDEFAULT SR1312 deleted CUT_JUMP_KEYS and `cut_jump_key`).
 
 #[cfg(test)]
 mod striakcutjump_tests {
     use super::*;
     use crate::Kind;
+
+    /// The word the ONE table's row for ring byte `b` names when it is a jump (was this file's `jump_key`).
+    fn jump_key(b: u8) -> Option<&'static str> {
+        crate::keys::ring_row(b).map(|r| r.verb).filter(|w| jump_word(w).is_some() || seek_word(w))
+    }
+    /// The cut jump word of ring byte `b` (was this file's `cut_jump_key`).
+    fn cut_jump_key(b: u8) -> Option<&'static str> {
+        jump_key(b).filter(|w| jump_word(w).map(|j| j.0) == Some(Jump::Cut))
+    }
 
     #[test]
     fn striakcutjump_arrow_bytes_name_the_cut_words() {
@@ -6004,42 +6000,33 @@ impl EditorState {
 }
 // ---- STRIAKCUTJUMPMORE (LEDGER SR9108): Home / End both faces bind (named tail block) ----
 // One key means one word on both faces: Home / End are `verb`'s existing view words `home` / `end` (`seek` to 0 / to
-// `timeline.end()`, no commit). The host face binds the named keys (`Home` / `End`, AppKit U+F729 / U+F72B) through its KEYS
-// slice, which a test (stria tests/nle.rs) ties to this table. The kernel Player reads the bytes through [`jump_key`] and
-// routes every [`seek_word`] through its seek door (no save, no undo step). The bytes are PROPOSED: una_abi has no Home / End
-// byte yet and the HID table presses none (owed NLE-JUMP-ENDS-KERNEL-BYTES), so the Player sees them once that lands.
+// `timeline.end()`, no commit). Their keys are rows of the ONE table, `crate::keys::ROWS` (the host's `Home` / `End`, AppKit
+// U+F729 / U+F72B). The kernel's keyboard fold sends no byte for Home / End (owed NLE-JUMP-ENDS-KERNEL-BYTES, the bench's),
+// so they have no ring byte (STRIAKEYSDEFAULT SR1312 deleted the proposed 0x91 / 0x92, END_JUMP_KEYS and `end_jump_key`).
+// The kernel Player routes every [`seek_word`] through its seek door (no save, no undo step).
 
-/// STRIAKCUTJUMPMORE (SR9108): the Player byte proposed for Home (the next free chord-range byte after una_abi `KEY_PGDN`).
-pub const KEY_HOME_BYTE: u8 = 0x91;
-/// STRIAKCUTJUMPMORE (SR9108): the Player byte proposed for End.
-pub const KEY_END_BYTE: u8 = 0x92;
-
-/// STRIAKCUTJUMPMORE (SR9108): `(Player byte, host key name, word)` of the timeline start / end jumps.
-pub const END_JUMP_KEYS: [(u8, &str, &str); 2] = [(KEY_HOME_BYTE, "Home", "home"), (KEY_END_BYTE, "End", "end")];
-
-/// STRIAKCUTJUMPMORE (SR9108): the start / end word a Player byte names ([`END_JUMP_KEYS`]); `None` for any other byte.
-pub fn end_jump_key(b: u8) -> Option<&'static str> {
-    END_JUMP_KEYS.iter().find(|k| k.0 == b).map(|k| k.2)
-}
-
-/// STRIAKCUTJUMPMORE (SR9108): a word that only moves the playhead (a [`jump_word`] or an [`END_JUMP_KEYS`] word): no save,
-/// no undo step, no reselect. THE predicate the kernel Player's seek door reads.
+/// STRIAKCUTJUMPMORE (SR9108): a word that only moves the playhead (a [`jump_word`], `home` or `end`): no save, no undo
+/// step, no reselect. THE predicate the kernel Player's seek door reads.
 pub fn seek_word(v: &str) -> bool {
-    jump_word(v).is_some() || END_JUMP_KEYS.iter().any(|k| k.2 == v.trim())
+    jump_word(v).is_some() || matches!(v.trim(), "home" | "end")
 }
 
 #[cfg(test)]
 mod striakcutjumpmore_tests {
     use super::*;
     use crate::Kind;
+    use crate::keys::{host_verb, ring_byte, ring_key, ring_row, Key, Named};
 
     #[test]
     fn striakcutjumpmore_bytes_name_home_and_end() {
-        assert_eq!(jump_key(KEY_HOME_BYTE), Some("home"));
-        assert_eq!(jump_key(KEY_END_BYTE), Some("end"));
-        assert_eq!(end_jump_key(0x1F), None);
-        assert_eq!(end_jump_key(0x90), None);
-        assert_eq!(jump_key(0x1F), Some("cut-"), "the cut jumps keep their bytes");
+        // STRIAKEYSDEFAULT (SR1312, MEASURE point 1): was `jump_key(0x91 / 0x92) == home / end`; the fold sends no Home / End byte
+        assert_eq!((host_verb("Home"), host_verb("End")), (Some("home"), Some("end")));
+        assert_eq!((ring_byte(Key::Named(Named::Home), 0), ring_byte(Key::Named(Named::End), 0)), (None, None));
+        assert_eq!((ring_key(0x91), ring_key(0x92)), (None, None));
+        let end_word = |b: u8| ring_row(b).map(|r| r.verb).filter(|w| matches!(*w, "home" | "end"));
+        assert_eq!(end_word(0x1F), None);
+        assert_eq!(end_word(0x90), None);
+        assert_eq!(ring_row(0x1F).map(|r| r.verb), Some("cut-"), "the cut jumps keep their bytes");
         for w in ["home", "end", " end ", "cut-", "cut+", "marker-", "marker+"] {
             assert!(seek_word(w), "{w}");
         }
@@ -6056,7 +6043,7 @@ mod striakcutjumpmore_tests {
         tl.tracks[0].clips = alloc::vec![Clip::new(a, 0, 10, 0), Clip::new(a, 10, 30, 10)];
         let mut st = EditorState::new(tl);
         let tl0 = st.timeline.clone();
-        let (home, end) = (jump_key(KEY_HOME_BYTE).unwrap(), jump_key(KEY_END_BYTE).unwrap());
+        let (home, end) = (host_verb("Home").unwrap(), host_verb("End").unwrap()); // STRIAKEYSDEFAULT (SR1312): the rows' words (no ring byte)
         st.seek(12);
         assert_eq!(st.verb(end), Some(Ok(())));
         assert_eq!(st.playhead, st.timeline.end());

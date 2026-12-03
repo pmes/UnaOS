@@ -1,0 +1,247 @@
+j | play backward (again: faster)
+k | stop
+l | play forward (again: faster)
+i | trim the clip's start to the playhead
+o | trim the clip's end to the playhead
+Space | play / pause
++ / = | zoom in
+- | zoom out
+Z / Ctrl+Shift+Z / Meta+Shift+Z | redo
+Delete / KP_Delete / BackSpace / x | delete the clip and close the gap
+Home | go to the start
+End | go to the end
+Escape | cancel the drag, the export or the loudness measure, clear the find
+Ctrl+z / Meta+z / u / z | undo
+Ctrl+s / Meta+s | save
+Left | playhead one frame back
+Right | playhead one frame on
+Shift+Left | playhead 10 frames back
+Shift+Right | playhead 10 frames on
+b | move the selection one frame earlier
+B | move the selection one frame later
+Ctrl+Left | move the selection 10 frames earlier
+Ctrl+Right | move the selection 10 frames later
+[ | clip start one frame earlier; a selected transition one frame shorter
+] | clip start one frame later; a selected transition one frame longer
+I | export from the playhead
+O | export up to the playhead
+X | export the whole timeline
+, | slip the clip one frame back
+. | slip the clip one frame on
+< | slide the clip one frame earlier
+> | slide the clip one frame later
+Ctrl+comma / Meta+comma | slip the clip 10 frames back
+Ctrl+period / Meta+period | slip the clip 10 frames on
+Ctrl+Shift+less / Shift+Meta+less | slide the clip 10 frames earlier
+Ctrl+Shift+greater / Shift+Meta+greater | slide the clip 10 frames later
+m | drop a marker at the playhead
+( | roll the cut one frame earlier
+) | roll the cut one frame later
+Ctrl+Shift+parenleft / Shift+Meta+parenleft | roll the cut 10 frames earlier
+Ctrl+Shift+parenright / Shift+Meta+parenright | roll the cut 10 frames later
+t | playhead readout: off / timecode / frames / seconds
+\ | fit the whole timeline in the window
+| | fit the selection in the window
+Ctrl+c / Meta+c | copy the selection
+Ctrl+x / Meta+x | cut the selection (the gap stays)
+Ctrl+v / Meta+v / Shift+Insert | paste at the playhead
+Ctrl+Shift+V / Meta+Shift+V / Ctrl+Alt+3 | paste at the playhead, pushing later clips on
+Alt+Up | move the clip's track up (same kind)
+Alt+Down | move the clip's track down (same kind)
+Up | go to the previous clip edge
+Down | go to the next clip edge
+; | go to the previous marker
+' | go to the next marker
+w | insert the clip's source at the playhead
+d | overwrite at the playhead with the clip's source
+W | insert the clip's source into the in / out marks
+D | overwrite the in / out marks with the clip's source
+c | put / take the selected audio clip's crossfade
+C | switch the crossfade's curve linear / equal
+v | clip gain down one step
+V | clip gain up one step
+: | track gain down 1 dB
+" | track gain up 1 dB
+Q | mute / unmute the clip's track
+S | solo / unsolo the clip's track
+h | list the last undo steps
+Ctrl+i / Meta+i | name the selected clip's source for 5 seconds
+n | drag snap on / off (Alt: this drag only)
+1 | brightness down one step
+2 | brightness up one step
+3 | contrast down one step
+4 | contrast up one step
+5 | saturation down one step
+6 | saturation up one step
+8 | selection 10 % more transparent
+9 | selection 10 % more opaque
+Ctrl+e / Meta+e | switch the selection off / on
+Ctrl+Alt+f | select every clip from the playhead on
+Ctrl+Alt+b | select every clip up to the playhead
+Ctrl+Alt+t | select every clip on the track
+Ctrl+Alt+n | select every clip not selected
+Ctrl+Alt+u | select every clip under the playhead
+Ctrl+Alt+s | select every clip of the same reel
+Alt+Left / $ | pan the clip one eighth left
+Alt+0 | centre the clip's pan
+Alt+Right / % | pan the clip one eighth right
+Ctrl+Shift+M / Meta+Shift+M / ! | clear the meters' clip caps and peak holds
+r | roll tool on / off: drag a clip edge to roll its cut
+Alt+m | remove every marker
+Alt+l | crop the left side in
+Alt+Shift+L | uncrop the left side
+Alt+t | crop the top in
+Alt+Shift+T | uncrop the top
+Alt+r | crop the right side in
+Alt+Shift+R | uncrop the right side
+Alt+b | crop the bottom in
+Alt+Shift+B | uncrop the bottom
+y | link each picture to its sound
+Y | unlink the selected clips
+Ctrl+l / Meta+l | link the selected clips
+Ctrl+Shift+L / Shift+Meta+L | unlink every clip
+A | ripple all tracks on / off: shift-drag a clip edge to ripple every track
+p | set the placement point at the playhead
+P | remove the placement point at the playhead
+Alt+s | load the clip's reel at the playhead (match frame)
+Alt+u | unload the source
+Alt+Shift+Left | source one frame back
+Alt+Shift+Right | source one frame on
+Alt+i | source in at its playhead
+Alt+o | source out at its playhead
+Alt+f | load the timeline frame into the source (match frame)
+Alt+Shift+F | go to where the source frame is used
+_ | the clip's transition (its head, else its fade to black) one frame shorter
+* | the clip's transition (its head, else its fade to black) one frame longer
+Alt+e | gain point at the playhead
+Alt+Shift+E | remove the gain point at the playhead
+Alt+Shift+Down | gain point down one step
+Alt+Shift+Up | gain point up one step
+Ctrl+g / Meta+g | go to a typed timecode (Return: go, Escape: cancel)
+Ctrl+Return / Meta+Return | type a face word (Return: do it, Escape: cancel)
+a | play the clip backwards (again: forwards)
+Alt+k | opacity point at the playhead
+Alt+Shift+K | remove the opacity point at the playhead
+Alt+comma / K | playhead to the clip's previous point
+Alt+period / L | playhead to the clip's next point
+@ | the clip's image sequence: next frame rate
+Alt+Shift+A / ~ | step the insert target track (off, V1, ... , off)
+^ | set a pan point at the playhead
+& | clear the pan point at the playhead
+Ctrl+k / Meta+k / F | lock / unlock the selected clip's track
+Ctrl+Shift+K / Meta+Shift+K / # | cut every track at the playhead
+N | step the selection's colour label
+Alt+q | cut each clip under the playhead before it
+Alt+w | cut each clip under the playhead after it
+Alt+Shift+Q | cut before the playhead and close the gap
+Alt+Shift+W | cut after the playhead and close the gap
+Alt+y | extend the selection's start to the playhead
+Alt+Shift+Y | extend the selection's end to the playhead
+Ctrl+d / Meta+d / J | duplicate the selection after its last clip
+Ctrl+Shift+D / Meta+Shift+D | duplicate the selection, pushing later clips on
+F3 / Ctrl+f / Meta+f | next clip of the last find-clip
+Shift+F3 / Ctrl+Shift+F / Meta+Shift+F | previous clip of the last find-clip
+Alt+Shift+M / ` | cut every track at the export marks
+Ctrl+Alt+Left | swap the selection with the clip before it
+Ctrl+Alt+Right | swap the selection with the clip after it
+Ctrl+Alt+i | the document's facts on the note
+Ctrl+Shift+B / Meta+Shift+B | clear both fades of the selection
+Ctrl+Alt+y | extend the selection's start to the playhead, push the rest on
+Ctrl+Alt+Shift+Y | extend the selection's end to the playhead, push the rest on
+Ctrl+Alt+r | reverse the order of the selected run
+Ctrl+Alt+m | select the clips inside the in / out marks
+Alt+p | loop play between the marks on / off
+Ctrl+Shift+S / Meta+Shift+S | keep the timeline as the next snap-N
+Ctrl+Shift+R / Meta+Shift+R | put back the newest kept version
+Ctrl+t / Meta+t | trim clips to the export marks
+Ctrl+Shift+T / Meta+Shift+T | trim to the export marks, lift clips outside
+Alt+semicolon | lift the marked range on every track (gap left)
+Alt+apostrophe | extract the marked range on every track (gap closed)
+Alt+c | replace the clip's reel with the source from its in
+Alt+h | heal the selected through edits (none selected: all)
+Alt+a / Ctrl+Alt+Shift+R | play around the playhead and come back
+Ctrl+Alt+Shift+Left | swap the selection and its mirrored tracks with the clip before it
+Ctrl+Alt+Shift+Right | swap the selection and its mirrored tracks with the clip after it
+Alt+g | playhead to the next gap
+Alt+Shift+G | playhead to the previous gap
+Ctrl+Alt+g | close the gap under the playhead
+Ctrl+Alt+minus | shorter track rows
+Ctrl+Alt+equal | taller track rows
+Ctrl+Alt+0 | track rows at the default height
+Alt+Page_Down | select the next transition
+Alt+Page_Up | select the previous transition
+Alt+Home | select the first transition
+Alt+End | select the last transition
+Ctrl+Alt+k | note the marker count and the nearest markers
+Ctrl+Alt+Page_Up | selection one track up (V1 to V2)
+Ctrl+Alt+Page_Down | selection one track down (V2 to V1)
+Ctrl+Alt+p | play the marked range once
+Ctrl+Alt+Shift+P | play the marked range again and again
+Ctrl+Alt+j | move the marker one frame earlier
+Ctrl+Alt+Shift+J | move the marker one frame later
+Ctrl+Alt+comma | align the selection's starts to the primary clip
+Ctrl+Alt+period | align the selection's ends to the primary clip
+Ctrl+Alt+h | move the selection's starts to the playhead
+Ctrl+Alt+Shift+H | move the selection's ends to the playhead
+Ctrl+Alt+Shift+U | select the clips that play this clip's source range
+Ctrl+Alt+Shift+N | name the reels no clip plays
+Ctrl+Alt+Shift+X | remove the reels no clip plays
+Ctrl+Alt+bracketleft | export in one frame earlier
+Ctrl+Alt+bracketright | export in one frame later
+Ctrl+Alt+semicolon | export out one frame earlier
+Ctrl+Alt+apostrophe | export out one frame later
+Ctrl+Alt+o | export marks to the playhead, length kept
+Ctrl+Alt+w | export marks over the whole programme
+Ctrl+Alt+e | go to where the last edit changed it
+Ctrl+Alt+Shift+E | go to where the redo would change it
+Ctrl+Alt+Shift+G | go to where it differs from the save
+Ctrl+Alt+slash | center the selection on the playhead
+Ctrl+Alt+Shift+S | marks over the selection's span
+Ctrl+Alt+Shift+K | marks over the clip at the playhead
+Ctrl+Alt+Shift+T | marks over the track's span
+Ctrl+Alt+q | add the selection's linked clips
+Ctrl+Alt+Shift+Q | select the clip alone, not its group
+Ctrl+Alt+z | undo every step
+Ctrl+Alt+Shift+Z | redo every step
+Ctrl+Alt+x | undo back to the last save
+Ctrl+Alt+Home | go to the first marker
+Ctrl+Alt+End | go to the last marker
+Ctrl+Alt+Shift+D | copy the selection to the playhead
+Ctrl+Alt+1 | copy the clip's gain / fades / opacity
+Ctrl+Alt+2 | paste gain / fades / opacity onto the selection
+Ctrl+Alt+Shift+W | say how it differs from the save
+Ctrl+Alt+Shift+M | mark the export range between the markers around the playhead
+Alt+Shift+Page_Up | show the track row above
+Alt+Shift+Page_Down | show the track row below
+Ctrl+Alt+7 | close every gap on the track
+Ctrl+Alt+8 | close every gap on every track
+Ctrl+Alt+9 | close the gaps empty on every track
+Ctrl+Alt+Shift+F | clip end out to the next clip
+Ctrl+Alt+Shift+B | clip start back to the previous clip
+Ctrl+Alt+Shift+O | close the gaps between the selected clips on each track
+Ctrl+Alt+6 | copy the selected clip's track right after it
+Ctrl+Alt+4 | select the previous clip of this clip's source
+Ctrl+Alt+5 | select the next clip of this clip's source
+Ctrl+Alt+backslash | redo forward to the last save
+Ctrl+Alt+Shift+Home | go to the export in mark
+Ctrl+Alt+Shift+End | go to the export out mark
+Ctrl+Alt+Shift+question | center the selection on the marks' middle
+Ctrl+Alt+Shift+I | drop a marker at every clip start
+Ctrl+Alt+Shift+L | drop a marker at every selected clip start
+s | split the clip at the playhead
+{ | clip end one frame earlier
+} | clip end one frame later
+0 | zoom to the default
+f | cycle the clip's size policy
+M | remove the marker at the playhead
+g | open one second of gap at the playhead on the clip's track
+G | close the spans empty on every track, every track moving alike
+T | add a video track
+R | remove the selected clip's track
+e | hold the frame at the playhead (freeze frame)
+? | show / hide this help
+E / Shift+Escape | skip the running export (the next waiting one starts)
+Alt+bracketleft | move the last waiting export up
+Alt+bracketright | move the first waiting export down
+Alt+BackSpace | drop the newest waiting export
+Alt+Shift+BackSpace | drop every waiting export (the running one goes on)

@@ -4544,14 +4544,14 @@ fn striamarkers_face_words_messages_and_undo() {
     println!("striamarkers: M1 at 12, Intro at 30 undone / redone / removed; EDL keeps `* UNA MARKER 00:00:00:12 \"M1\"`");
 }
 
-/// The `m` key (text) marks through the same word; the keys help shows its row; `M` stays unbound.
+/// The `m` key (text) marks through the same word; the keys help shows its row; `M` is `unmark` (SR1312; it stayed unbound).
 #[test]
 fn striamarkers_m_key_and_help_row() {
     let mut f = striamarkers_face();
     assert!(f.on(&bandy::SMessage::BrowserText("m".into())));
     assert_eq!(f.note.take().as_deref(), Some("marked M1 at 00:00:00:00"));
     assert_eq!(f.state.timeline.markers.len(), 1);
-    assert!(!f.on(&bandy::SMessage::BrowserText("M".into())));
+    assert!(KEYS.contains(&("M", "unmark")), "STRIAKEYSDEFAULT (SR1312): M is the unmark key (was asserted unbound)");
     assert!(KEYS.contains(&("m", "mark")) && VERBS.contains(&"mark") && VERBS.contains(&"unmark"));
     assert_eq!(VERBS.last(), Some(&"help"));
     assert!(help_rows().iter().any(|(k, p)| k == "m" && *p == help_phrase("mark") && *p == "drop a marker at the playhead"));
@@ -8779,7 +8779,7 @@ fn striamarkerjumpkeys_face() -> Face {
 }
 
 /// Down / Up (`BrowserKey`, and AppKit's U+F701 / U+F700 as text) step the clip edges; `'` / `;` (text) step the markers;
-/// every jump action has a help phrase and a help row naming its keys; `M` stays unbound.
+/// every jump action has a help phrase and a help row naming its keys; `M` is `unmark` (SR1312; it stayed unbound).
 #[test]
 fn striamarkerjumpkeys_keys_jump_and_help_rows() {
     let mut f = striamarkerjumpkeys_face();
@@ -8800,7 +8800,7 @@ fn striamarkerjumpkeys_keys_jump_and_help_rows() {
     assert!(f.on(&bandy::SMessage::BrowserText(";".into())));
     assert_eq!(f.state.playhead, 5);
     assert_eq!(f.state.undo_depth(), 0, "a jump key is not an undo step");
-    assert!(!f.on(&bandy::SMessage::BrowserText("M".into())), "M stays unbound");
+    assert!(KEYS.contains(&("M", "unmark")), "STRIAKEYSDEFAULT (SR1312): M is the unmark key (was asserted unbound)");
     let rows = help_rows();
     for (keys, act) in [(["Up", "\u{f700}"], "cut-"), (["Down", "\u{f701}"], "cut+"), ([";", ";"], "marker-"), (["'", "'"], "marker+")] {
         for k in keys {
@@ -11944,13 +11944,13 @@ fn striaexportpresetsnext_pick_is_the_message_rows_last_fallback() {
 
 // ---- STRIAKMARKERS (LEDGER SR9001): the host KEYS the kernel Player's `m` / `M` must agree with (named tail block) ----
 
-/// The kernel Player binds `m` -> `mark` and `M` -> `unmark` (vplay.rs `EDIT_KEYS`): the host's `m` names the same word,
-/// and the host leaves `M` unbound, so no key means two things on the two faces.
+/// The kernel Player binds `m` -> `mark` and `M` -> `unmark` (timeline_core::keys ROWS since SR10254): the host's `m` and
+/// `M` name the same words (STRIAKEYSDEFAULT SR1312: M was unbound on the host), so no key means two things on the two faces.
 #[test]
 fn striakmarkers_host_keys_agree_with_the_players_m_and_shift_m() {
     use stria::nle_face::KEYS;
     assert!(KEYS.contains(&("m", "mark")));
-    assert!(!KEYS.iter().any(|&(k, _)| k == "M"), "M is unbound on the host");
+    assert!(KEYS.contains(&("M", "unmark")), "M names the Player's word on the host (SR1312; was unbound)");
 }
 // ---- STRIAOPACITYNEXT (LEDGER SR993): the lower run hands back; the step note is not an error (named tail block) ----
 
@@ -13742,20 +13742,23 @@ fn strianormalizelufs_gain_rule() {
     assert_eq!(g(&r(-30.004, f64::NEG_INFINITY), -2300), Some((700, false)));
     assert_eq!(g(&r(-12.0, -1.0), -2300), Some((-1100, false)));
 }
-// ---- STRIAKMARKERJUMP (LEDGER SR9064): the host KEYS rows match timeline_core's JUMP_KEYS (named tail block) ----
-// One character means one word on both faces: the kernel Player reads `timeline_core::editor::JUMP_KEYS`; the host face's
-// KEYS slice is a literal, so this test ties every shared jump byte to a KEYS row naming the same VERBS word.
+// ---- STRIAKMARKERJUMP (LEDGER SR9064): the host KEYS rows match the ring bytes of the ONE table (named tail block) ----
+// One character means one word on both faces: the kernel Player reads `timeline_core::keys` ROWS through the ring door (the
+// editor.rs JUMP_KEYS table it read is gone, STRIAKEYSDEFAULT SR1312); this test ties each jump byte's row to the host.
+
+const STRIAKMARKERJUMP_KEYS: [(u8, &str); 2] = [(b';', "marker-"), (b'\'', "marker+")];
 
 #[test]
 fn striakmarkerjump_host_keys_match_the_shared_jump_keys() {
-    for &(b, word) in timeline_core::editor::JUMP_KEYS.iter() {
+    for &(b, word) in STRIAKMARKERJUMP_KEYS.iter() {
+        assert_eq!(timeline_core::keys::ring_row(b).map(|r| r.verb), Some(word), "Player byte {b:#x} names {word}");
         let key = (b as char).to_string();
         let row = stria::nle_face::KEYS.iter().find(|k| k.0 == key.as_str());
         assert_eq!(row.map(|k| k.1), Some(word), "host key {key} must name {word}");
         assert!(stria::nle_face::VERBS.contains(&word), "{word} is a VERBS word");
         assert!(timeline_core::editor::jump_word(word).is_some(), "{word} is a jump word");
     }
-    println!("striakmarkerjump: {} shared jump keys bound alike on both faces", timeline_core::editor::JUMP_KEYS.len());
+    println!("striakmarkerjump: {} shared jump keys bound alike on both faces", STRIAKMARKERJUMP_KEYS.len());
 }
 
 // ---- STRIAKINSERT (LEDGER SR9062): the keys the kernel Player shares name the laying words (named tail block) ----
@@ -14406,21 +14409,24 @@ fn striadropframeface_goto_seeks_as_a_view_word() {
     println!("striadropframeface: goto 00:00:01;00 -> 30 on 29.97; dropped and bare refused by name");
 }
 // ---- STRIAKCUTJUMP (LEDGER SR9091): the host KEYS rows match timeline_core's CUT_JUMP_KEYS (named tail block) ----
-// One key means one word on both faces: the kernel Player reads the arrow bytes of `timeline_core::editor::CUT_JUMP_KEYS`;
-// the host face's named keys (and AppKit's private-use arrows) must name the same words.
+// One key means one word on both faces: the kernel Player reads the arrow bytes through the ONE table's ring door (the
+// editor.rs CUT_JUMP_KEYS table is gone, STRIAKEYSDEFAULT SR1312); the host face's named keys (and AppKit's private-use
+// arrows) must name the same words.
+
+const STRIAKCUTJUMP_KEYS: [(u8, &str, &str); 2] = [(0x1F, "Up", "cut-"), (0x1E, "Down", "cut+")];
 
 #[test]
 fn striakcutjump_host_keys_match_the_shared_cut_jump_keys() {
-    for (&(b, name, word), appkit) in timeline_core::editor::CUT_JUMP_KEYS.iter().zip(["\u{f700}", "\u{f701}"]) {
+    for (&(b, name, word), appkit) in STRIAKCUTJUMP_KEYS.iter().zip(["\u{f700}", "\u{f701}"]) {
         for key in [name, appkit] {
             let row = stria::nle_face::KEYS.iter().find(|k| k.0 == key);
             assert_eq!(row.map(|k| k.1), Some(word), "host key {key:?} must name {word}");
         }
         assert!(stria::nle_face::VERBS.contains(&word), "{word} is a VERBS word");
         assert_eq!(timeline_core::editor::jump_word(word).map(|j| j.0), Some(timeline_core::editor::Jump::Cut), "{word} is a cut jump");
-        assert_eq!(timeline_core::editor::jump_key(b), Some(word), "Player byte {b:#x} names {word}");
+        assert_eq!(timeline_core::keys::ring_row(b).map(|r| r.verb), Some(word), "Player byte {b:#x} names {word}");
     }
-    println!("striakcutjump: {} shared cut jump keys bound alike on both faces", timeline_core::editor::CUT_JUMP_KEYS.len());
+    println!("striakcutjump: {} shared cut jump keys bound alike on both faces", STRIAKCUTJUMP_KEYS.len());
 }
 
 // ---- STRIASPEEDREVERSE (LEDGER SR9067): a reversed clip through the schedule, the render and the face (named tail block) ----
@@ -15283,7 +15289,7 @@ fn striagotomore_chords_open_the_entry_line() {
     for k in ["Ctrl+g", "Meta+g", "Ctrl+Return", "Meta+Return"] {
         assert_eq!(KEYS.iter().filter(|(n, _)| *n == k).count(), 1, "{k}");
     }
-    assert!(!KEYS.iter().any(|(n, _)| *n == "g"), "`g` is the sibling's gap word");
+    assert!(KEYS.contains(&("g", "gap")), "`g` is the gap word on both faces (SR1312; was the kernel's alone)");
     let (tl, src) = synth_fixture();
     let mut face = nlefaceexport_face(tl, src);
     assert!(face.entry().is_none());
@@ -15629,18 +15635,21 @@ fn striaseqface_summary_names_holes() {
     println!("striaseqface: files 7, 9 -> seq 7..=9 4x4 2 of 3 files (orientation: striaseqthree_jpeg_exif6_is_upright)");
 }
 // ---- STRIAKCUTJUMPMORE (LEDGER SR9108): the host KEYS rows match timeline_core's END_JUMP_KEYS (named tail block) ----
-// One key means one word on both faces: the kernel Player reads the bytes of `timeline_core::editor::END_JUMP_KEYS`; the
-// host face's named keys (and AppKit's private-use Home / End) must name the same words, and move the playhead only.
+// One key means one word on both faces: the host face's named keys (and AppKit's private-use Home / End) name `home` /
+// `end` and move the playhead only. The kernel's keyboard fold sends no Home / End byte (owed NLE-JUMP-ENDS-KERNEL-BYTES), so
+// the rows have none (STRIAKEYSDEFAULT SR1312 deleted END_JUMP_KEYS and its proposed 0x91 / 0x92).
+
+const STRIAKCUTJUMPMORE_KEYS: [(timeline_core::keys::Named, &str, &str); 2] = [(timeline_core::keys::Named::Home, "Home", "home"), (timeline_core::keys::Named::End, "End", "end")];
 
 #[test]
 fn striakcutjumpmore_host_keys_match_the_shared_end_jump_keys() {
-    for (&(b, name, word), appkit) in timeline_core::editor::END_JUMP_KEYS.iter().zip(["\u{f729}", "\u{f72b}"]) {
+    for (&(k, name, word), appkit) in STRIAKCUTJUMPMORE_KEYS.iter().zip(["\u{f729}", "\u{f72b}"]) {
         for key in [name, appkit] {
             let row = stria::nle_face::KEYS.iter().find(|k| k.0 == key);
             assert_eq!(row.map(|k| k.1), Some(word), "host key {key:?} must name {word}");
         }
         assert!(timeline_core::editor::seek_word(word), "{word} moves the playhead only");
-        assert_eq!(timeline_core::editor::jump_key(b), Some(word), "Player byte {b:#x} names {word}");
+        assert_eq!(timeline_core::keys::ring_byte(timeline_core::keys::Key::Named(k), 0), None, "{name}: no ring byte (MEASURE point 1: was 0x91 / 0x92)");
     }
     let (tl0, src) = synth_fixture();
     let mut face = Face::new(EditorState::new(tl0.clone()), src, (320, 160), PixelOrder::Rgba, false);
@@ -15651,7 +15660,7 @@ fn striakcutjumpmore_host_keys_match_the_shared_end_jump_keys() {
     assert_eq!(face.state.playhead, 0);
     assert_eq!(face.state.timeline, tl0);
     assert!(!face.dirty(), "Home / End do not dirty the document");
-    println!("striakcutjumpmore: {} shared end jump keys bound alike on both faces", timeline_core::editor::END_JUMP_KEYS.len());
+    println!("striakcutjumpmore: {} shared end jump keys bound alike on both faces", STRIAKCUTJUMPMORE_KEYS.len());
 }
 // ---- STRIAXFORMHOVER (LEDGER SR9107): the hovered placement handle on the face (named tail block) ----
 
@@ -18034,7 +18043,7 @@ fn striakeysconfig_refusals_keep_the_builtin_map() {
     let f = striakeysconfig_face().with_keys("= = zoom-\n");
     assert!(f.last_error.is_none(), "{:?}", f.last_error);
     assert!(f.keys().iter().any(|(k, a)| k == "=" && *a == "zoom-"));
-    assert_eq!(stria::nle_face::parse_keys("x = slip-10\n").map(|k| k.len()), Ok(stria::nle_face::KEYS.len() + 1));
+    assert_eq!(stria::nle_face::parse_keys("q = slip-10\n").map(|k| k.len()), Ok(stria::nle_face::KEYS.len() + 1)); // STRIAKEYSDEFAULT (SR1312): x is a KEYS row now (a line would rebind it); q has no row
     println!("striakeysconfig: unknown / unparsable / twice refused, built-in kept");
 }
 // ---- STRIAKPOINTNAV (LEDGER SR9165): K / L, the point words' one-character keys on both faces (named tail block) ----
@@ -24452,7 +24461,7 @@ fn striamarkeredgekeys_chords_seek_the_marker_edges() {
 // ---- STRIAPLAYAROUNDKEY (LEDGER SR9383): the play-around chord (named tail block) ----
 
 /// GTK's `Ctrl+Alt+Shift+R` is `play-around`, a VERBS word through the one verb road: at 20 it plays 0 .. 35 and puts the
-/// playhead back at 20; no undo step, the document not dirtied; a bare text `R` is no key.
+/// playhead back at 20; no undo step, the document not dirtied; a bare text `R` is the `track-` key (SR1312), not this.
 #[test]
 fn striaplayaroundkey_chord_reaches_the_word() {
     use stria::nle_face::{KEYS, VERBS};
@@ -24460,7 +24469,7 @@ fn striaplayaroundkey_chord_reaches_the_word() {
     assert!(VERBS.contains(&"play-around"));
     let mut f = striaplayaround_face(20);
     let (tl, depth, dirty) = (f.state.timeline.clone(), f.state.undo_depth(), f.dirty());
-    assert!(!f.on(&bandy::SMessage::BrowserText("R".into())), "a bare R is no key");
+    assert_eq!(KEYS.iter().find(|k| k.0 == "R").map(|k| k.1), Some("track-"), "a bare R is the track- key (SR1312; was asserted no key)"); // no input sent
     assert!(!f.playing);
     assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Alt+Shift+R".into())));
     assert_eq!(f.last_error, None);
@@ -26770,7 +26779,7 @@ fn striakeyfor_names_the_keys_of_a_word() {
         ("key-for marker-clips", "key-for marker-clips: Ctrl+Alt+Shift+I"),
         ("key-for zoom+", "key-for zoom+: +, ="),
         ("key-for play", "key-for play: Space"),
-        ("key-for delete", "key-for delete: Delete, KP_Delete, BackSpace"),
+        ("key-for delete", "key-for delete: Delete, KP_Delete, BackSpace, x"), // STRIAKEYSDEFAULT (SR1312): x is a delete key on the host too
         ("key-for shuttle-", "key-for shuttle-: j"),
         ("key-for export", "key-for export: no key"),
         ("key-for marker   colour", "key-for marker colour: no key"),
@@ -27329,7 +27338,7 @@ fn striawords_lists_the_matching_words() {
     assert_eq!(f.last_error.take(), None);
     assert_eq!(f.note.take(), Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), stria::nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !VERBS.contains(&a) && !stria::nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count())));
     for (w, want) in [
-        ("words ZOOM", "words ZOOM: zoom- (-), zoom+ (+), zoom-fit (\\), zoom-sel (|)"), // SR9837 (b): SR907 STRIAZOOMFITKEYS' two key rows legitimately changed it on the fold; was: "words ZOOM: zoom- (-), zoom+ (+)"
+        ("words ZOOM", "words ZOOM: zoom- (-), zoom+ (+), zoom-fit (\\), zoom-sel (|), zoom0 (0)"), // STRIAKEYSDEFAULT (SR1312): zoom0's 0 key legitimately changed it; SR9837 (b): SR907 STRIAZOOMFITKEYS' two key rows legitimately changed it on the fold; was: "words ZOOM: zoom- (-), zoom+ (+)"
         ("words key", "words key: pan-key (^), pan-unkey (&), pip key (p), pip unkey (P), opacity-key (Alt+k), opacity-unkey (Alt+Shift+K), key-for, key-of"),
         ("words marker   colour", "words marker colour: marker colour"),
     ] {
@@ -27341,7 +27350,7 @@ fn striawords_lists_the_matching_words() {
     let note = f.note.take().expect("a words note");
     let n = VERBS.iter().filter(|v| v.contains("mark")).count() + 5; // STRIAWORDSARGS (SR9484): + mark-in, mark-out, mark in, mark out, mark clear (KEYS-only actions)
     assert!(n > 8, "more than eight mark words");
-    assert!(note.starts_with("words mark: mark in|out|clear (m), unmark, marker- (;), marker+ (')"), "{note}"); // STRIAWORDSSYNTAX (SR9937): mark's argument form before its key
+    assert!(note.starts_with("words mark: mark in|out|clear (m), unmark (M), marker- (;), marker+ (')"), "{note}"); // STRIAKEYSDEFAULT (SR1312): unmark's M key; STRIAWORDSSYNTAX (SR9937): mark's argument form before its key
     assert!(note.ends_with(&format!("; {n} words and actions")), "{note}");
     let list = note.strip_prefix("words mark: ").unwrap().split("; ").next().unwrap();
     assert_eq!(list.split(", ").count(), 8, "{note}");
@@ -36507,4 +36516,25 @@ fn keeperfix_picked_preset_plan_words_follow_the_preset_rule() {
     let _ = std::fs::remove_dir_all(&a);
     let _ = std::fs::remove_dir_all(&b);
     println!("keeperfix: picked web + export <dir> bitrate 400 -> \"{line}\"");
+}
+
+// ---- STRIAKEYSDEFAULT (LEDGER SR1312): the face's cached help follows a keys-load (named tail block) ----
+
+/// After `keys-load` replaces the key table, the help the face shows is the rows of the loaded table (its cached HelpTable
+/// is rebuilt there), and so is the help search.
+#[test]
+fn keysdefault_host_help_after_keys_load() {
+    let dir = common::fresh_dir("keysdefault", "load");
+    let q = dir.join("two.keys");
+    std::fs::write(&q, "reset\n? = help\nq = play\n").unwrap();
+    let say = |f: &mut stria::nle_face::Face, w: &str| f.on(&bandy::SMessage::Input { target: stria::nle_face::SURFACE.into(), text: w.into() });
+    let mut f = striakeysconfig_face();
+    assert_eq!(f.help_rows_shown(), stria::nle_face::help_rows());
+    assert!(say(&mut f, &format!("keys-load {}", q.display())));
+    assert!(f.last_error.is_none(), "{:?}", f.last_error);
+    assert_eq!(f.help_rows_shown(), timeline_core::keys::help_rows(f.keys()));
+    assert_eq!(f.help_rows_shown().len(), 2);
+    assert!(say(&mut f, "help play"));
+    assert_eq!(f.help_rows_shown().len(), 1, "the search reads the loaded table's rows");
+    println!("keysdefault: keys-load -> {} help rows", f.keys().len());
 }

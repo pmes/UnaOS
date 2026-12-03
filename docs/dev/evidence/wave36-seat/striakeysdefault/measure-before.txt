@@ -1,0 +1,454 @@
+# byte sent ring_key door_word ring_row(verb,faces) ring_label
+0x01 sent=1 ring_key=Some((Char('a'), 1)) door=None row=None
+0x02 sent=1 ring_key=Some((Char('b'), 1)) door=None row=None
+0x03 sent=1 ring_key=Some((Char('c'), 1)) door=None row=Some(("copy", Host))
+0x04 sent=1 ring_key=Some((Char('d'), 1)) door=None row=Some(("dup", Host))
+0x05 sent=1 ring_key=Some((Char('e'), 1)) door=Some("clip-off") row=Some(("clip-off", Both))
+0x06 sent=1 ring_key=Some((Char('f'), 1)) door=None row=Some(("find-next", Host))
+0x07 sent=1 ring_key=Some((Char('g'), 1)) door=None row=Some(("enter goto", Host))
+0x08 sent=1 ring_key=Some((Named(BackSpace), 0)) door=Some("delete") row=Some(("delete", Both))
+0x09 sent=1 ring_key=None door=None row=None
+0x0a sent=1 ring_key=Some((Char('j'), 1)) door=None row=None
+0x0b sent=1 ring_key=Some((Char('k'), 1)) door=None row=Some(("track-lock", Host))
+0x0c sent=1 ring_key=Some((Char('l'), 1)) door=None row=Some(("link", Host))
+0x0d sent=0 ring_key=Some((Named(Return), 0)) door=None row=None
+0x0e sent=1 ring_key=Some((Char('n'), 1)) door=None row=None
+0x0f sent=1 ring_key=Some((Char('o'), 1)) door=None row=None
+0x10 sent=1 ring_key=Some((Char('p'), 1)) door=None row=None
+0x11 sent=1 ring_key=Some((Char('q'), 1)) door=None row=None
+0x12 sent=1 ring_key=Some((Char('r'), 1)) door=None row=None
+0x13 sent=1 ring_key=Some((Char('s'), 1)) door=None row=Some(("save", Host))
+0x14 sent=1 ring_key=Some((Char('t'), 1)) door=None row=Some(("trim-marks", Host))
+0x15 sent=1 ring_key=Some((Char('u'), 1)) door=None row=None
+0x16 sent=1 ring_key=Some((Char('v'), 1)) door=None row=Some(("paste", Host))
+0x17 sent=1 ring_key=Some((Char('w'), 1)) door=None row=None
+0x18 sent=1 ring_key=Some((Char('x'), 1)) door=None row=Some(("cut", Host))
+0x19 sent=1 ring_key=Some((Char('y'), 1)) door=None row=None
+0x1a sent=1 ring_key=Some((Char('z'), 1)) door=None row=Some(("undo", Host))
+0x1b sent=1 ring_key=Some((Named(Escape), 0)) door=None row=Some(("cancel", Host))
+0x1c sent=1 ring_key=Some((Named(Right), 0)) door=Some("next") row=Some(("next", Both))
+0x1d sent=1 ring_key=Some((Named(Left), 0)) door=Some("prev") row=Some(("prev", Both))
+0x1e sent=1 ring_key=Some((Named(Down), 0)) door=Some("cut+") row=Some(("cut+", Both))
+0x1f sent=1 ring_key=Some((Named(Up), 0)) door=Some("cut-") row=Some(("cut-", Both))
+0x20 sent=1 ring_key=Some((Char(' '), 0)) door=Some("play") row=Some(("play", Both))
+0x21 sent=1 ring_key=Some((Char('!'), 0)) door=Some("meters-reset") row=Some(("meters-reset", Both))
+0x22 sent=1 ring_key=Some((Char('"'), 0)) door=Some("track-gain+") row=Some(("track-gain+", Both))
+0x23 sent=1 ring_key=Some((Char('#'), 0)) door=Some("split-all") row=Some(("split-all", Both))
+0x24 sent=1 ring_key=Some((Char('$'), 0)) door=Some("pan-") row=Some(("pan-", Both))
+0x25 sent=1 ring_key=Some((Char('%'), 0)) door=Some("pan+") row=Some(("pan+", Both))
+0x26 sent=1 ring_key=Some((Char('&'), 0)) door=Some("pan-unkey") row=Some(("pan-unkey", Both))
+0x27 sent=1 ring_key=Some((Char('\''), 0)) door=Some("marker+") row=Some(("marker+", Both))
+0x28 sent=1 ring_key=Some((Char('('), 0)) door=Some("roll-") row=Some(("roll-", Both))
+0x29 sent=1 ring_key=Some((Char(')'), 0)) door=Some("roll+") row=Some(("roll+", Both))
+0x2a sent=1 ring_key=Some((Char('*'), 0)) door=Some("dur+") row=Some(("dur+", Both))
+0x2b sent=1 ring_key=Some((Char('+'), 0)) door=Some("zoom+") row=Some(("zoom+", Both))
+0x2c sent=1 ring_key=Some((Char(','), 0)) door=Some("slip-") row=Some(("slip-", Both))
+0x2d sent=1 ring_key=Some((Char('-'), 0)) door=Some("zoom-") row=Some(("zoom-", Both))
+0x2e sent=1 ring_key=Some((Char('.'), 0)) door=Some("slip+") row=Some(("slip+", Both))
+0x2f sent=1 ring_key=Some((Char('/'), 0)) door=None row=None
+0x30 sent=1 ring_key=Some((Char('0'), 0)) door=Some("zoom0") row=Some(("zoom0", Ring))
+0x31 sent=1 ring_key=Some((Char('1'), 0)) door=Some("bright-") row=Some(("bright-", Both))
+0x32 sent=1 ring_key=Some((Char('2'), 0)) door=Some("bright+") row=Some(("bright+", Both))
+0x33 sent=1 ring_key=Some((Char('3'), 0)) door=Some("contrast-") row=Some(("contrast-", Both))
+0x34 sent=1 ring_key=Some((Char('4'), 0)) door=Some("contrast+") row=Some(("contrast+", Both))
+0x35 sent=1 ring_key=Some((Char('5'), 0)) door=Some("sat-") row=Some(("sat-", Both))
+0x36 sent=1 ring_key=Some((Char('6'), 0)) door=Some("sat+") row=Some(("sat+", Both))
+0x37 sent=1 ring_key=Some((Char('7'), 0)) door=None row=None
+0x38 sent=1 ring_key=Some((Char('8'), 0)) door=Some("opacity-") row=Some(("opacity-", Both))
+0x39 sent=1 ring_key=Some((Char('9'), 0)) door=Some("opacity+") row=Some(("opacity+", Both))
+0x3a sent=1 ring_key=Some((Char(':'), 0)) door=Some("track-gain-") row=Some(("track-gain-", Both))
+0x3b sent=1 ring_key=Some((Char(';'), 0)) door=Some("marker-") row=Some(("marker-", Both))
+0x3c sent=1 ring_key=Some((Char('<'), 0)) door=None row=Some(("slide-", Host))
+0x3d sent=1 ring_key=Some((Char('='), 0)) door=Some("zoom+") row=Some(("zoom+", Both))
+0x3e sent=1 ring_key=Some((Char('>'), 0)) door=None row=Some(("slide+", Host))
+0x3f sent=1 ring_key=Some((Char('?'), 0)) door=Some("help") row=Some(("help", Both))
+0x40 sent=1 ring_key=Some((Char('@'), 0)) door=Some("seqrate") row=Some(("seqrate", Both))
+0x41 sent=1 ring_key=Some((Char('A'), 0)) door=None row=Some(("ripple-all", Host))
+0x42 sent=1 ring_key=Some((Char('B'), 0)) door=Some("nudge+") row=Some(("nudge+", Both))
+0x43 sent=1 ring_key=Some((Char('C'), 0)) door=Some("xfade-curve") row=Some(("xfade-curve", Both))
+0x44 sent=1 ring_key=Some((Char('D'), 0)) door=Some("overwrite-marked") row=Some(("overwrite-marked", Both))
+0x45 sent=1 ring_key=Some((Char('E'), 0)) door=None row=Some(("export-skip", Host))
+0x46 sent=1 ring_key=Some((Char('F'), 0)) door=Some("track-lock") row=Some(("track-lock", Both))
+0x47 sent=1 ring_key=Some((Char('G'), 0)) door=Some("close-gaps sync") row=Some(("close-gaps sync", Ring))
+0x48 sent=1 ring_key=Some((Char('H'), 0)) door=None row=None
+0x49 sent=1 ring_key=Some((Char('I'), 0)) door=None row=Some(("mark in", Host))
+0x4a sent=1 ring_key=Some((Char('J'), 0)) door=Some("dup") row=Some(("dup", Both))
+0x4b sent=1 ring_key=Some((Char('K'), 0)) door=Some("point prev") row=Some(("point prev", Both))
+0x4c sent=1 ring_key=Some((Char('L'), 0)) door=Some("point next") row=Some(("point next", Both))
+0x4d sent=1 ring_key=Some((Char('M'), 0)) door=Some("unmark") row=Some(("unmark", Ring))
+0x4e sent=1 ring_key=Some((Char('N'), 0)) door=Some("label") row=Some(("label", Both))
+0x4f sent=1 ring_key=Some((Char('O'), 0)) door=None row=Some(("mark out", Host))
+0x50 sent=1 ring_key=Some((Char('P'), 0)) door=Some("pip unkey") row=Some(("pip unkey", Both))
+0x51 sent=1 ring_key=Some((Char('Q'), 0)) door=Some("mute") row=Some(("mute", Both))
+0x52 sent=1 ring_key=Some((Char('R'), 0)) door=Some("track-") row=Some(("track-", Ring))
+0x53 sent=1 ring_key=Some((Char('S'), 0)) door=Some("solo") row=Some(("solo", Both))
+0x54 sent=1 ring_key=Some((Char('T'), 0)) door=Some("track+ video") row=Some(("track+ video", Ring))
+0x55 sent=1 ring_key=Some((Char('U'), 0)) door=None row=None
+0x56 sent=1 ring_key=Some((Char('V'), 0)) door=Some("gain+") row=Some(("gain+", Both))
+0x57 sent=1 ring_key=Some((Char('W'), 0)) door=Some("insert-marked") row=Some(("insert-marked", Both))
+0x58 sent=1 ring_key=Some((Char('X'), 0)) door=None row=Some(("mark clear", Host))
+0x59 sent=1 ring_key=Some((Char('Y'), 0)) door=Some("unlink") row=Some(("unlink", Both))
+0x5a sent=1 ring_key=Some((Char('Z'), 0)) door=Some("redo") row=Some(("redo", Both))
+0x5b sent=1 ring_key=Some((Char('['), 0)) door=Some("[") row=Some(("[", Both))
+0x5c sent=1 ring_key=Some((Char('\\'), 0)) door=Some("zoom-fit") row=Some(("zoom-fit", Both))
+0x5d sent=1 ring_key=Some((Char(']'), 0)) door=Some("]") row=Some(("]", Both))
+0x5e sent=1 ring_key=Some((Char('^'), 0)) door=Some("pan-key") row=Some(("pan-key", Both))
+0x5f sent=1 ring_key=Some((Char('_'), 0)) door=Some("dur-") row=Some(("dur-", Both))
+0x60 sent=1 ring_key=Some((Char('`'), 0)) door=Some("split-marks") row=Some(("split-marks", Both))
+0x61 sent=1 ring_key=Some((Char('a'), 0)) door=Some("reverse") row=Some(("reverse", Both))
+0x62 sent=1 ring_key=Some((Char('b'), 0)) door=Some("nudge-") row=Some(("nudge-", Both))
+0x63 sent=1 ring_key=Some((Char('c'), 0)) door=Some("xfade") row=Some(("xfade", Both))
+0x64 sent=1 ring_key=Some((Char('d'), 0)) door=Some("overwrite") row=Some(("overwrite", Both))
+0x65 sent=1 ring_key=Some((Char('e'), 0)) door=Some("freeze") row=Some(("freeze", Ring))
+0x66 sent=1 ring_key=Some((Char('f'), 0)) door=Some("size") row=Some(("size", Ring))
+0x67 sent=1 ring_key=Some((Char('g'), 0)) door=Some("gap") row=Some(("gap", Ring))
+0x68 sent=1 ring_key=Some((Char('h'), 0)) door=Some("history") row=Some(("history", Both))
+0x69 sent=1 ring_key=Some((Char('i'), 0)) door=Some("mark-in") row=Some(("mark-in", Both))
+0x6a sent=1 ring_key=Some((Char('j'), 0)) door=Some("shuttle-") row=Some(("shuttle-", Both))
+0x6b sent=1 ring_key=Some((Char('k'), 0)) door=Some("stop") row=Some(("stop", Both))
+0x6c sent=1 ring_key=Some((Char('l'), 0)) door=Some("shuttle+") row=Some(("shuttle+", Both))
+0x6d sent=1 ring_key=Some((Char('m'), 0)) door=Some("mark") row=Some(("mark", Both))
+0x6e sent=1 ring_key=Some((Char('n'), 0)) door=Some("snap") row=Some(("snap", Both))
+0x6f sent=1 ring_key=Some((Char('o'), 0)) door=Some("mark-out") row=Some(("mark-out", Both))
+0x70 sent=1 ring_key=Some((Char('p'), 0)) door=Some("pip key") row=Some(("pip key", Both))
+0x71 sent=1 ring_key=Some((Char('q'), 0)) door=None row=None
+0x72 sent=1 ring_key=Some((Char('r'), 0)) door=Some("roll-tool") row=Some(("roll-tool", Both))
+0x73 sent=1 ring_key=Some((Char('s'), 0)) door=Some("split") row=Some(("split", Ring))
+0x74 sent=1 ring_key=Some((Char('t'), 0)) door=None row=Some(("tc", Host))
+0x75 sent=1 ring_key=Some((Char('u'), 0)) door=Some("undo") row=Some(("undo", Ring))
+0x76 sent=1 ring_key=Some((Char('v'), 0)) door=Some("gain-") row=Some(("gain-", Both))
+0x77 sent=1 ring_key=Some((Char('w'), 0)) door=Some("insert") row=Some(("insert", Both))
+0x78 sent=1 ring_key=Some((Char('x'), 0)) door=Some("delete") row=Some(("delete", Ring))
+0x79 sent=1 ring_key=Some((Char('y'), 0)) door=Some("link-av") row=Some(("link-av", Both))
+0x7a sent=1 ring_key=Some((Char('z'), 0)) door=Some("undo") row=Some(("undo", Ring))
+0x7b sent=1 ring_key=Some((Char('{'), 0)) door=Some("{") row=Some(("{", Ring))
+0x7c sent=1 ring_key=Some((Char('|'), 0)) door=Some("zoom-sel") row=Some(("zoom-sel", Both))
+0x7d sent=1 ring_key=Some((Char('}'), 0)) door=Some("}") row=Some(("}", Ring))
+0x7e sent=1 ring_key=Some((Char('~'), 0)) door=Some("target") row=Some(("target", Ring))
+0x7f sent=1 ring_key=Some((Named(Delete), 0)) door=Some("delete") row=Some(("delete", Both))
+0x80 sent=1 ring_key=None door=None row=None
+0x81 sent=1 ring_key=None door=None row=None
+0x82 sent=1 ring_key=None door=None row=None
+0x83 sent=1 ring_key=None door=None row=None
+0x84 sent=1 ring_key=None door=None row=None
+0x85 sent=1 ring_key=None door=None row=None
+0x86 sent=1 ring_key=None door=None row=None
+0x87 sent=1 ring_key=None door=None row=None
+0x88 sent=1 ring_key=None door=None row=None
+0x89 sent=1 ring_key=None door=None row=None
+0x8a sent=1 ring_key=None door=None row=None
+0x8b sent=1 ring_key=None door=None row=None
+0x8c sent=1 ring_key=None door=None row=None
+0x8d sent=1 ring_key=None door=None row=None
+0x8e sent=1 ring_key=None door=None row=None
+0x8f sent=1 ring_key=Some((Named(PageUp), 0)) door=None row=None
+0x90 sent=1 ring_key=Some((Named(PageDown), 0)) door=None row=None
+0x91 sent=0 ring_key=Some((Named(Home), 0)) door=Some("home") row=Some(("home", Both))
+0x92 sent=0 ring_key=Some((Named(End), 0)) door=Some("end") row=Some(("end", Both))
+host_help_rows=236
+ring_help_rows=84 (last Some(("164", "more actions have no key here (they need Alt, Shift with a named key, or a key this keyboard does not send)")))
+  ring j | play backward (again: faster)
+  ring k | stop
+  ring l | play forward (again: faster)
+  ring i | trim the clip's start to the playhead
+  ring o | trim the clip's end to the playhead
+  ring Space | play / pause
+  ring + / = | zoom in
+  ring - | zoom out
+  ring Z | redo
+  ring Delete / BackSpace / x | delete the clip and close the gap
+  ring b | move the selection one frame earlier
+  ring B | move the selection one frame later
+  ring [ | clip start one frame earlier; a selected transition one frame shorter
+  ring ] | clip start one frame later; a selected transition one frame longer
+  ring , | slip the clip one frame back
+  ring . | slip the clip one frame on
+  ring m | drop a marker at the playhead
+  ring ( | roll the cut one frame earlier
+  ring ) | roll the cut one frame later
+  ring \ | fit the whole timeline in the window
+  ring | | fit the selection in the window
+  ring Up | go to the previous clip edge
+  ring Down | go to the next clip edge
+  ring ; | go to the previous marker
+  ring ' | go to the next marker
+  ring w | insert the clip's source at the playhead
+  ring d | overwrite at the playhead with the clip's source
+  ring W | insert the clip's source into the in / out marks
+  ring D | overwrite the in / out marks with the clip's source
+  ring c | put / take the selected audio clip's crossfade
+  ring C | switch the crossfade's curve linear / equal
+  ring v | clip gain down one step
+  ring V | clip gain up one step
+  ring : | track gain down 1 dB
+  ring " | track gain up 1 dB
+  ring Q | mute / unmute the clip's track
+  ring S | solo / unsolo the clip's track
+  ring h | list the last undo steps
+  ring n | drag snap on / off (Alt: this drag only)
+  ring 1 | brightness down one step
+  ring 2 | brightness up one step
+  ring 3 | contrast down one step
+  ring 4 | contrast up one step
+  ring 5 | saturation down one step
+  ring 6 | saturation up one step
+  ring 8 | selection 10 % more transparent
+  ring 9 | selection 10 % more opaque
+  ring Ctrl+e | switch the selection off / on
+  ring ! | clear the meters' clip caps and peak holds
+  ring r | roll tool on / off: drag a clip edge to roll its cut
+  ring y | link each picture to its sound
+  ring Y | unlink the selected clips
+  ring p | set the placement point at the playhead
+  ring P | remove the placement point at the playhead
+  ring _ | the clip's transition (its head, else its fade to black) one frame shorter
+  ring * | the clip's transition (its head, else its fade to black) one frame longer
+  ring a | play the clip backwards (again: forwards)
+  ring @ | the clip's image sequence: next frame rate
+  ring K | playhead to the clip's previous point
+  ring L | playhead to the clip's next point
+  ring $ | pan the clip one eighth left
+  ring % | pan the clip one eighth right
+  ring ^ | set a pan point at the playhead
+  ring & | clear the pan point at the playhead
+  ring N | step the selection's colour label
+  ring F | lock / unlock the selected clip's track
+  ring # | cut every track at the playhead
+  ring ` | cut every track at the export marks
+  ring J | duplicate the selection after its last clip
+  ring ? | show / hide this help
+  ring s | split the clip at the playhead
+  ring u / z | undo
+  ring { | clip end one frame earlier
+  ring } | clip end one frame later
+  ring 0 | zoom to the default
+  ring f | cycle the clip's size policy
+  ring M | unmark
+  ring g | gap
+  ring G | close-gaps sync
+  ring T | track+ video
+  ring R | track-
+  ring e | freeze
+  ring ~ | step the insert target track (off, V1, ... , off)
+  ring 164 | more actions have no key here (they need Alt, Shift with a named key, or a key this keyboard does not send)
+unreached_pin_measure=143 distinct_words=247
+  host-row-arrives Named(Escape)+0 byte=0x1b verb=cancel answer=Face
+  host-row-arrives Char('z')+1 byte=0x1a verb=undo answer=Editor
+  host-row-arrives Char('s')+1 byte=0x13 verb=save answer=Face
+  host-row-arrives Char('I')+0 byte=0x49 verb=mark in answer=Editor
+  host-row-arrives Char('O')+0 byte=0x4f verb=mark out answer=Editor
+  host-row-arrives Char('X')+0 byte=0x58 verb=mark clear answer=Editor
+  host-row-arrives Char('<')+0 byte=0x3c verb=slide- answer=Editor
+  host-row-arrives Char('>')+0 byte=0x3e verb=slide+ answer=Editor
+  host-row-arrives Char('t')+0 byte=0x74 verb=tc answer=Face
+  host-row-arrives Char('c')+1 byte=0x03 verb=copy answer=Editor
+  host-row-arrives Char('x')+1 byte=0x18 verb=cut answer=Editor
+  host-row-arrives Char('v')+1 byte=0x16 verb=paste answer=Editor
+  host-row-arrives Char('l')+1 byte=0x0c verb=link answer=Editor
+  host-row-arrives Char('A')+0 byte=0x41 verb=ripple-all answer=Face
+  host-row-arrives Char('g')+1 byte=0x07 verb=enter goto answer=Face
+  host-row-arrives Char('k')+1 byte=0x0b verb=track-lock answer=Editor
+  host-row-arrives Char('d')+1 byte=0x04 verb=dup answer=Editor
+  host-row-arrives Char('f')+1 byte=0x06 verb=find-next answer=Face
+  host-row-arrives Char('t')+1 byte=0x14 verb=trim-marks answer=Editor
+  host-row-arrives Char('E')+0 byte=0x45 verb=export-skip answer=Face
+host_rows_byte_arrives=20
+# word | nothing selected (playhead 5 over V1 clip 0) | selected V1 clip 0
+mark-in                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+mark-out                 | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+zoom+                    | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+zoom-                    | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+redo                     | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+delete                   | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+home                     | nosel=Some(Ok(())) changed=false sel_after=None ph=0 | sel=Some(Ok(())) changed=false | same_as_selected=false
+end                      | nosel=Some(Ok(())) changed=false sel_after=None ph=40 | sel=Some(Ok(())) changed=false | same_as_selected=false
+undo                     | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+prev                     | nosel=Some(Ok(())) changed=false sel_after=None ph=4 | sel=Some(Ok(())) changed=false | same_as_selected=false
+next                     | nosel=Some(Ok(())) changed=false sel_after=None ph=6 | sel=Some(Ok(())) changed=false | same_as_selected=false
+prev 10                  | nosel=Some(Ok(())) changed=false sel_after=None ph=0 | sel=Some(Ok(())) changed=false | same_as_selected=false
+next 10                  | nosel=Some(Ok(())) changed=false sel_after=None ph=15 | sel=Some(Ok(())) changed=false | same_as_selected=false
+nudge-                   | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Negative)) changed=false | same_as_selected=false
+nudge+                   | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+[                        | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Negative)) changed=false | same_as_selected=false
+]                        | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+mark in                  | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+mark out                 | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+mark clear               | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+slip-                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(OutOfSource)) changed=false | same_as_selected=false
+slip+                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+slide-                   | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Negative)) changed=false | same_as_selected=false
+slide+                   | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+slip-10                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(OutOfSource)) changed=false | same_as_selected=false
+slip+10                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+slide-10                 | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Negative)) changed=false | same_as_selected=false
+slide+10                 | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+mark                     | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+roll-                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoClip)) changed=false | same_as_selected=false
+roll+                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoClip)) changed=false | same_as_selected=false
+copy                     | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+cut                      | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+paste                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoClip)) changed=false | same_as_selected=false
+paste-insert             | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoClip)) changed=false | same_as_selected=false
+track-up                 | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoTrack)) changed=false | same_as_selected=false
+track-down               | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+cut-                     | nosel=Some(Ok(())) changed=false sel_after=None ph=0 | sel=Some(Ok(())) changed=false | same_as_selected=false
+cut+                     | nosel=Some(Ok(())) changed=false sel_after=None ph=20 | sel=Some(Ok(())) changed=false | same_as_selected=false
+marker-                  | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+marker+                  | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+insert                   | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+overwrite                | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+insert-marked            | nosel=Some(Err(NoMarks(Both))) changed=false sel_after=None ph=5 | sel=Some(Err(NoMarks(Both))) changed=false | same_as_selected=false
+overwrite-marked         | nosel=Some(Err(NoMarks(Both))) changed=false sel_after=None ph=5 | sel=Some(Err(NoMarks(Both))) changed=false | same_as_selected=false
+xfade                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Transition)) changed=false | same_as_selected=false
+xfade-curve              | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Transition)) changed=false | same_as_selected=false
+gain-                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+gain+                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+track-gain-              | nosel=Some(Err(NoTrack)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+track-gain+              | nosel=Some(Err(NoTrack)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+mute                     | nosel=Some(Err(NoTrack)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+solo                     | nosel=Some(Err(NoTrack)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+bright-                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+bright+                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+contrast-                | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+contrast+                | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+sat-                     | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+sat+                     | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+opacity-                 | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+opacity+                 | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+clip-off                 | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+select-fwd               | nosel=Some(Ok(())) changed=false sel_after=Some((0, 1)) ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+select-back              | nosel=Some(Err(Select)) changed=false sel_after=None ph=5 | sel=Some(Err(Select)) changed=false | same_as_selected=false
+select-track             | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+select-invert            | nosel=Some(Ok(())) changed=false sel_after=Some((0, 0)) ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+select-under             | nosel=Some(Ok(())) changed=false sel_after=Some((0, 0)) ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+select-same              | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+pan-                     | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+pan                      | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+pan+                     | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+unmark all               | nosel=Some(Err(Marker)) changed=false sel_after=None ph=5 | sel=Some(Err(Marker)) changed=false | same_as_selected=false
+crop-l+                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+crop-l-                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+crop-t+                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+crop-t-                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+crop-r+                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+crop-r-                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+crop-b+                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+crop-b-                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+link-av                  | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+unlink                   | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+link                     | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoClip)) changed=false | same_as_selected=false
+unlink-all               | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+pip key                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+pip unkey                | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(XKey)) changed=false | same_as_selected=false
+source                   | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+unload                   | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+src-prev                 | nosel=Some(Err(NoSource)) changed=false sel_after=None ph=5 | sel=Some(Err(NoSource)) changed=false | same_as_selected=false
+src-next                 | nosel=Some(Err(NoSource)) changed=false sel_after=None ph=5 | sel=Some(Err(NoSource)) changed=false | same_as_selected=false
+src-in                   | nosel=Some(Err(NoSource)) changed=false sel_after=None ph=5 | sel=Some(Err(NoSource)) changed=false | same_as_selected=false
+src-out                  | nosel=Some(Err(NoSource)) changed=false sel_after=None ph=5 | sel=Some(Err(NoSource)) changed=false | same_as_selected=false
+match                    | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+match-back               | nosel=Some(Err(NoSource)) changed=false sel_after=None ph=5 | sel=Some(Err(NoSource)) changed=false | same_as_selected=false
+dur-                     | nosel=Some(Err(Transition)) changed=false sel_after=None ph=5 | sel=Some(Err(Transition)) changed=false | same_as_selected=false
+dur+                     | nosel=Some(Err(Transition)) changed=false sel_after=None ph=5 | sel=Some(Err(Transition)) changed=false | same_as_selected=false
+env                      | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+env-del                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Gain)) changed=false | same_as_selected=false
+env-                     | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+env+                     | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+reverse                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+opacity-key              | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+opacity-unkey            | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(OpacityKey)) changed=false | same_as_selected=false
+point prev               | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoPoint)) changed=false | same_as_selected=false
+point next               | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoPoint)) changed=false | same_as_selected=false
+target                   | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+pan-key                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+pan-unkey                | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(PanKey)) changed=false | same_as_selected=false
+track-lock               | nosel=Some(Err(NoTrack)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+split-all                | nosel=Some(Ok(())) changed=true sel_after=Some((0, 1)) ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+label                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+top                      | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+tail                     | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+top-ripple               | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+tail-ripple              | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+extend-in                | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoClip)) changed=false | same_as_selected=false
+extend-out               | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoClip)) changed=false | same_as_selected=false
+dup                      | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Overlap)) changed=false | same_as_selected=false
+dup-ripple               | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+split-marks              | nosel=Some(Err(NoMarks(Both))) changed=false sel_after=None ph=5 | sel=Some(Err(NoMarks(Both))) changed=false | same_as_selected=false
+swap-prev                | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Swap)) changed=false | same_as_selected=false
+swap-next                | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+fade-both                | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+extend-in-ripple         | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoClip)) changed=false | same_as_selected=false
+extend-out-ripple        | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoClip)) changed=false | same_as_selected=false
+reverse-order            | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Swap)) changed=false | same_as_selected=false
+select-marks             | nosel=Some(Err(NoMarks(Both))) changed=false sel_after=None ph=5 | sel=Some(Err(NoMarks(Both))) changed=false | same_as_selected=false
+snapshot                 | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+snapshot-restore         | nosel=Some(Err(Snapshot)) changed=false sel_after=None ph=5 | sel=Some(Err(Snapshot)) changed=false | same_as_selected=false
+trim-marks               | nosel=Some(Err(NoMarks(Both))) changed=false sel_after=None ph=5 | sel=Some(Err(NoMarks(Both))) changed=false | same_as_selected=false
+crop-marks               | nosel=Some(Err(NoMarks(Both))) changed=false sel_after=None ph=5 | sel=Some(Err(NoMarks(Both))) changed=false | same_as_selected=false
+lift-marks               | nosel=Some(Err(NoMarks(Both))) changed=false sel_after=None ph=5 | sel=Some(Err(NoMarks(Both))) changed=false | same_as_selected=false
+extract-marks            | nosel=Some(Err(NoMarks(Both))) changed=false sel_after=None ph=5 | sel=Some(Err(NoMarks(Both))) changed=false | same_as_selected=false
+replace                  | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoSource)) changed=false | same_as_selected=false
+heal                     | nosel=Some(Err(Heal)) changed=false sel_after=None ph=5 | sel=Some(Err(Heal)) changed=false | same_as_selected=false
+swap-prev sync           | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(Swap)) changed=false | same_as_selected=false
+swap-next sync           | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+gap-next                 | nosel=Some(Err(Gap)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+gap-prev                 | nosel=Some(Ok(())) changed=false sel_after=None ph=0 | sel=Some(Err(Gap)) changed=false | same_as_selected=false
+gap-close                | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Err(Gap)) changed=false | same_as_selected=false
+transition-next          | nosel=Some(Err(NoTransition)) changed=false sel_after=None ph=5 | sel=Some(Err(NoTransition)) changed=false | same_as_selected=false
+transition-prev          | nosel=Some(Err(NoTransition)) changed=false sel_after=None ph=5 | sel=Some(Err(NoTransition)) changed=false | same_as_selected=false
+transition-first         | nosel=Some(Err(NoTransition)) changed=false sel_after=None ph=5 | sel=Some(Err(NoTransition)) changed=false | same_as_selected=false
+transition-last          | nosel=Some(Err(NoTransition)) changed=false sel_after=None ph=5 | sel=Some(Err(NoTransition)) changed=false | same_as_selected=false
+clips-up                 | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+clips-down               | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoTrack)) changed=false | same_as_selected=false
+marker-left              | nosel=Some(Err(Marker)) changed=false sel_after=None ph=5 | sel=Some(Err(Marker)) changed=false | same_as_selected=false
+marker-right             | nosel=Some(Err(Marker)) changed=false sel_after=None ph=5 | sel=Some(Err(Marker)) changed=false | same_as_selected=false
+align-start              | nosel=Some(Err(Align)) changed=false sel_after=None ph=5 | sel=Some(Err(Align)) changed=false | same_as_selected=false
+align-end                | nosel=Some(Err(Align)) changed=false sel_after=None ph=5 | sel=Some(Err(Align)) changed=false | same_as_selected=false
+align-here               | nosel=Some(Err(AlignNone)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+align-end-here           | nosel=Some(Err(AlignNone)) changed=false sel_after=None ph=5 | sel=Some(Err(Negative)) changed=false | same_as_selected=false
+purge-unused             | nosel=Some(Err(NothingUnused)) changed=false sel_after=None ph=5 | sel=Some(Err(NothingUnused)) changed=false | same_as_selected=false
+in-                      | nosel=Some(Err(MarkUnset)) changed=false sel_after=None ph=5 | sel=Some(Err(MarkUnset)) changed=false | same_as_selected=false
+in+                      | nosel=Some(Err(MarkUnset)) changed=false sel_after=None ph=5 | sel=Some(Err(MarkUnset)) changed=false | same_as_selected=false
+out-                     | nosel=Some(Err(MarkUnset)) changed=false sel_after=None ph=5 | sel=Some(Err(MarkUnset)) changed=false | same_as_selected=false
+out+                     | nosel=Some(Err(MarkUnset)) changed=false sel_after=None ph=5 | sel=Some(Err(MarkUnset)) changed=false | same_as_selected=false
+marks-here               | nosel=Some(Err(MarkUnset)) changed=false sel_after=None ph=5 | sel=Some(Err(MarkUnset)) changed=false | same_as_selected=false
+marks-all                | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+goto-edit                | nosel=Some(Err(NoUndo)) changed=false sel_after=None ph=5 | sel=Some(Err(NoUndo)) changed=false | same_as_selected=false
+goto-redo                | nosel=Some(Err(NoRedo)) changed=false sel_after=None ph=5 | sel=Some(Err(NoRedo)) changed=false | same_as_selected=false
+clip-center              | nosel=Some(Err(Center)) changed=false sel_after=None ph=5 | sel=Some(Err(Negative)) changed=false | same_as_selected=false
+mark-selection           | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+mark-clip                | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+mark-track               | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+select-linked            | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoLink)) changed=false | same_as_selected=false
+alone                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+undo-all                 | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+redo-all                 | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+marker-first             | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+marker-last              | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+copy-here                | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+attrs-copy               | nosel=Some(Err(Attrs)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+attrs-paste              | nosel=Some(Err(Attrs)) changed=false sel_after=None ph=5 | sel=Some(Err(Attrs)) changed=false | same_as_selected=false
+mark-markers             | nosel=Some(Err(Marker)) changed=false sel_after=None ph=5 | sel=Some(Err(Marker)) changed=false | same_as_selected=false
+gap-close-all            | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+gap-close-tracks         | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+gap-close-sync           | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+fill-gap                 | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+fill-gap-before          | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Err(NoGap)) changed=false | same_as_selected=false
+butt                     | nosel=Some(Err(AlignNone)) changed=false sel_after=None ph=5 | sel=Some(Err(AlignNone)) changed=false | same_as_selected=false
+track-dup                | nosel=Some(Err(TrackDup)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+goto-in                  | nosel=Some(Err(MarkUnset)) changed=false sel_after=None ph=5 | sel=Some(Err(MarkUnset)) changed=false | same_as_selected=false
+goto-out                 | nosel=Some(Err(MarkUnset)) changed=false sel_after=None ph=5 | sel=Some(Err(MarkUnset)) changed=false | same_as_selected=false
+clip-center-marks        | nosel=Some(Err(CenterMarks)) changed=false sel_after=None ph=5 | sel=Some(Err(CenterMarks)) changed=false | same_as_selected=false
+marker-clips             | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+marker-selection         | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+split                    | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+{                        | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+}                        | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+zoom0                    | nosel=Some(Ok(())) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=false | same_as_selected=false
+size                     | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+unmark                   | nosel=Some(Err(Marker)) changed=false sel_after=None ph=5 | sel=Some(Err(Marker)) changed=false | same_as_selected=false
+gap                      | nosel=Some(Err(NoClip)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+close-gaps sync          | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+track+ video             | nosel=Some(Ok(())) changed=true sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true
+track-                   | nosel=Some(Err(NoTrack)) changed=false sel_after=None ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=false
+freeze                   | nosel=Some(Ok(())) changed=true sel_after=Some((0, 1)) ph=5 | sel=Some(Ok(())) changed=true | same_as_selected=true

@@ -1,0 +1,24 @@
+10c10
+< Delete / KP_Delete / BackSpace | delete the clip and close the gap
+---
+> Delete / KP_Delete / BackSpace / x | delete the clip and close the gap
+14c14
+< Ctrl+z / Meta+z | undo
+---
+> Ctrl+z / Meta+z / u / z | undo
+128c128
+< Alt+Shift+A | step the insert target track (off, V1, ... , off)
+---
+> Alt+Shift+A / ~ | step the insert target track (off, V1, ... , off)
+230a231,241
+> s | split the clip at the playhead
+> { | clip end one frame earlier
+> } | clip end one frame later
+> 0 | zoom to the default
+> f | cycle the clip's size policy
+> M | remove the marker at the playhead
+> g | open one second of gap at the playhead on the clip's track
+> G | close the spans empty on every track, every track moving alike
+> T | add a video track
+> R | remove the selected clip's track
+> e | hold the frame at the playhead (freeze frame)

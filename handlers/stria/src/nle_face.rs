@@ -199,6 +199,7 @@ pub struct Face {
     export_queue: std::collections::VecDeque<ExportRequest>, last_export: Option<ExportAgain>, // STRIAEXPORTAGAIN (SR9183): the last ended export request, replayed by `export-again` (file tail); STRIAEXPORTQUEUE (SR881): export requests waiting behind the running job, started in order from export_tick (file tail)
     autosave: Autosave, // STRIAAUTOSAVE (SR883): what `<stem>.autosave.edl` holds and the edits / ticks since it was written (file tail)
     keymap: Keymap, // STRIAKEYBOARDMAP (SR886): the key overlay over KEYS, consulted first ([`Face::with_keys`], file tail)
+    help_table: timeline_core::face::HelpTable, // STRIAKEYSDEFAULT (SR1312): the help rows of `keys`, built once and rebuilt only where `keys` is replaced (file tail)
     zoom_fit: Option<(bool, (u32, u32), Option<(i64, i64)>)>, // STRIAZOOMFITKEYS (SR907): the last fit (sel, zoom, view); STRIAZOOMFITTHREE (SR9040): the zoom is the scale `(zoom, squeeze)`; a resize refits while it still holds (file tail)
     pcache: PreviewCache, // STRIAPERFPREVIEWCACHE (SR918): the preview still's key and the reel summaries (file tail)
     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's line (file tail); STRIAPLAYLOOP (SR9253): `loop` is on: a forward play wraps at the out mark (or the end) to the in mark (or 0) (file tail)
@@ -223,7 +224,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: None, entry_ed: EntryEd::default(), watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
+        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: false, frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), help_query: None, info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: None, entry_ed: EntryEd::default(), watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
             .through_marks_opened() // STRIACLIPTHROUGHMARKSAVE (SR9913): the document's saved through-marks flag (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
@@ -989,7 +990,7 @@ mod tests {
         gtk(&mut face, "-");
         assert_eq!(face.state.zoom, 8);
         assert!(!face.on(&SMessage::BrowserKey("x".into())));
-        assert!(!face.on(&SMessage::BrowserText("x".into())));
+        assert!(!face.on(&SMessage::BrowserText("q".into()))); // STRIAKEYSDEFAULT (SR1312): `x` is now the delete key (was asserted unbound); `q` is unbound
         assert!(face.last_error.is_none(), "{:?}", face.last_error);
     }
 
@@ -2663,7 +2664,14 @@ impl Face {
         if per == 0 {
             return px;
         }
-        let rows = self.help_rows_shown();
+        let shown; // STRIAKEYSDEFAULT (SR1312): the face's HelpTable read per paint (it rebuilt the rows on every paint before)
+        let rows: &[(String, &'static str)] = match &self.help_query {
+            None => self.help_table.rows(),
+            Some(q) => {
+                shown = help_filter(self.help_table.rows(), q);
+                &shown
+            }
+        };
         // The columns: (first row, keys width, phrase width), as many as the width holds, at least one.
         let mut cols: Vec<(usize, f32, f32)> = Vec::new();
         let (mut x, mut start) = (HELP_PAD, 0usize);
@@ -4376,9 +4384,9 @@ mod striajkltransport_tests {
 // NLE5D-KEYS-HELP-SEARCH-LIVE (type to filter while shown), NLE5D-KEYS-HELP-SEARCH-BUTTON (a query field on the bar).
 
 /// STRIAHELPSEARCH (SR874): [`help_rows`] whose keys or phrase contain `q` (ASCII case-insensitive).
-pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { help_matching_in(KEYS, q) } fn help_matching_in<S: AsRef<str>>(keys: &[(S, &'static str)], q: &str) -> Vec<(String, &'static str)> { // STRIAKEYSCONFIG (SR9161): a key table's matching rows
+pub fn help_matching(q: &str) -> Vec<(String, &'static str)> { help_filter(&help_rows_in(KEYS), q) } fn help_filter(rows: &[(String, &'static str)], q: &str) -> Vec<(String, &'static str)> { // STRIAKEYSCONFIG (SR9161): a key table's matching rows; STRIAKEYSDEFAULT (SR1312): over rows already built (the face's HelpTable)
     let q = q.to_ascii_lowercase();
-    help_rows_in(keys).into_iter().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q) || help_action(p).to_ascii_lowercase().contains(&q)).collect()
+    rows.iter().cloned().filter(|(k, p)| k.to_ascii_lowercase().contains(&q) || p.to_ascii_lowercase().contains(&q) || help_action(p).to_ascii_lowercase().contains(&q)).collect()
 }
 
 impl Face {
@@ -4393,7 +4401,7 @@ impl Face {
         if q.is_empty() {
             return Some(self.verb("help"));
         }
-        if help_matching_in(self.keys(), &q).is_empty() {
+        if help_filter(self.help_table.rows(), &q).is_empty() {
             self.last_error = Some(format!("help: no key matches \"{q}\""));
             return Some(true);
         }
@@ -4408,8 +4416,8 @@ impl Face {
     /// The rows the help shows: [`help_matching`] the query, or [`help_rows`] verbatim without one.
     pub fn help_rows_shown(&self) -> Vec<(String, &'static str)> {
         match &self.help_query {
-            Some(q) => help_matching_in(self.keys(), q),
-            None => help_rows_in(self.keys()),
+            Some(q) => help_filter(self.help_table.rows(), q), // STRIAKEYSDEFAULT (SR1312): the cached table, never rebuilt per read
+            None => self.help_table.rows().to_vec(),
         }
     }
 }
@@ -6790,7 +6798,7 @@ impl Face {
             }
             SMessage::BrowserText(t) if t.as_str() != "?" && t.chars().count() == 1 && t.chars().all(|c| !c.is_control() && !appkit_private(c)) => {
                 let q = format!("{}{}", self.help_query.as_deref().unwrap_or(""), t);
-                if help_matching_in(self.keys(), &q).is_empty() {
+                if help_filter(self.help_table.rows(), &q).is_empty() {
                     self.last_error = Some(format!("help: no key matches \"{q}\""));
                     return Some(true);
                 }
@@ -13243,7 +13251,7 @@ mod striasourcescruborder_tests {
 // ---- STRIAKEYSCONFIG (LEDGER SR9161): the face's key map rebound from a keys file (named tail block) ----
 // The const [`KEYS`] is the BUILT-IN map. Each face owns its key table (built from KEYS at `Face::new`) and every face
 // reader takes it through ONE accessor, [`Face::keys`]: `key`, `laid_clear`, and the help (`help_rows_in` /
-// `help_matching_in` under `help_rows_shown`, `help_search_verb`, `help_type_input`), so the help shows the rebound chords,
+// `help_filter` over the face's HelpTable under `help_rows_shown`, `help_search_verb`, `help_type_input`), so the help shows the rebound chords,
 // phrased by timeline_core's one HELP table. [`Face::with_keys`] takes a keys file's text (stria-view `--keys <file>`):
 // `chord = action` lines (`#`-first and blank lines skipped; split at the LAST `=`, so `= = zoom+` binds `=`; the chord
 // `Space` is the KEYS name " "); each line replaces a built-in chord's action in place or appends a new chord. The first
@@ -13299,7 +13307,10 @@ impl Face {
     /// is the face's `last_error` and the built-in map is kept.
     pub fn with_keys(mut self, text: &str) -> Face {
         match parse_keys(text) {
-            Ok(keys) => self.keys = keys,
+            Ok(keys) => {
+                self.help_table = timeline_core::face::HelpTable::host(&keys); // STRIAKEYSDEFAULT (SR1312): the help follows the table
+                self.keys = keys;
+            }
             Err(e) => self.last_error = Some(e),
         }
         self
@@ -13541,6 +13552,7 @@ impl Face {
             "keys-save!" => std::fs::write(path, keys_dump(self.keys()).as_bytes()).map_err(|e| e.to_string()),
             _ => match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|text| parse_keys(&text)) {
                 Ok(keys) => {
+                    self.help_table = timeline_core::face::HelpTable::host(&keys); // STRIAKEYSDEFAULT (SR1312): the help follows the table
                     self.keys = keys;
                     Ok(())
                 }
@@ -14973,7 +14985,7 @@ mod striamatchkeys_tests {
         assert_eq!(f.state.selected().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 10)));
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
         assert!(f.verb("unload"));
-        assert!(!f.on(&SMessage::BrowserText("f".into())));
+        assert_eq!(KEYS.iter().find(|k| k.0 == "f").map(|k| k.1), Some("size"), "the text f is the size key (SR1312; was asserted no key), not match"); // no input sent
         assert_eq!(KEYS.iter().find(|k| k.0 == "F").map(|k| k.1), Some("track-lock"), "the text F is SR9241's track lock, not match-back"); // SR10223: F was bound after SR9235 (the old assert called it no key)
         assert_eq!(f.state.source, None, "a bare text key does not match");
     }
@@ -21406,6 +21418,7 @@ impl Face {
         self.split = old.split;
         self.keymap = std::mem::take(&mut old.keymap);
         self.keys = std::mem::take(&mut old.keys);
+        self.help_table = std::mem::take(&mut old.help_table); // STRIAKEYSDEFAULT (SR1312): the help rows of the carried keys
         self.core.headers = old.core.headers;
         self.bin_view = std::mem::take(&mut old.bin_view);
         self.binsort_sink = old.binsort_sink.take(); // STRIARECENTCARRYSINKS (SR10080): the bin order's store sink (SR9868) follows the order it writes
@@ -24023,5 +24036,30 @@ mod keeperpresetplan_tests {
         assert!(face.verb("export aq"));
         assert_eq!(face.last_error.take().as_deref(), Some("export: aq cannot go with the picked preset web: the preset sets the H.264 options (pick preset none to use aq)"));
         assert!(face.export_progress().is_none());
+    }
+}
+
+// ---- STRIAKEYSDEFAULT (LEDGER SR1312): the face's help rows are its cached HelpTable (named tail block) ----
+#[cfg(test)]
+mod keysdefault_tests {
+    use super::*;
+
+    /// The cached table equals a fresh build of the face's key table after construction, a keys file and a reopen (the
+    /// keys-load road: stria tests/nle.rs `keysdefault_host_help_after_keys_load`), so the per-paint read never shows stale rows.
+    #[test]
+    fn keysdefault_host_help_cached() {
+        let fresh = |f: &Face| timeline_core::keys::help_rows(f.keys());
+        let (tl, src) = synth_fixture();
+        let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
+        assert_eq!(f.help_rows_shown(), fresh(&f));
+        assert_eq!(f.help_rows_shown(), help_rows(), "the built-in table's rows");
+        f = f.with_keys("q = play\n? = help\n");
+        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert_eq!(f.help_rows_shown(), fresh(&f));
+        assert_ne!(f.help_rows_shown(), help_rows(), "a keys file changes the rows");
+        let (tl2, src2) = synth_fixture();
+        f.reopen(std::path::Path::new("keysdefault-no-such-dir/two.edl"), tl2, src2); // never read or written: reopen is handed the timeline
+        assert_eq!(f.help_rows_shown(), fresh(&f), "the carried keys keep their rows");
+        assert!(f.keys().iter().any(|k| *k == ("q".to_string(), "play")), "the keys were carried");
     }
 }
