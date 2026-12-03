@@ -32,7 +32,7 @@ Command: `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300` (x86 QEMU). The FAT-root s
 is `BlockSource::Default`. The fixture `tests replace` is registered on `fat::probe_once` and runs
 there under tests-at-boot.
 
-Base defect fixed first: CENSUSBANNER, LEDGER SR10254. Before it, the lane stopped at banner-cert
+Base defect fixed first: CENSUSBANNER, LEDGER SR10260. Before it, the lane stopped at banner-cert
 before QEMU. The baseline capture, with the census fix only and none of this code, is
 `base-testfat-sf-serial.log`. It reaches QEMU (`:: CENSUS: armed=all knob=UNAOS_CENSUS bits=131071 ::`)
 and carries six FAIL lines that are already on the base:
