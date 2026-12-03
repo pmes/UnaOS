@@ -484,16 +484,15 @@ pub fn empty_counted() -> Result<(usize, u64, u64), String> {
 /// The index's one-call read size.
 const ONE_READ: usize = 1 << 20;
 
-/// `bytes` as the whole of `path`: an existing file by `MountTable::replace` (on FAT the chain swap: the next
-/// reader gets the old index or the new one, whole); an absent one, or a volume without the verb (UnaFS today, a
-/// removable stick), by `put_file` (create-then-write, as before: NOT atomic, a cut can leave it empty or cut).
+/// `bytes` as the whole of `path` by `MountTable::replace`: on FAT an existing file by the chain swap, an absent
+/// 8.3 name by the core's create (the next reader gets the old index or the new one, or no index or the new one,
+/// whole). A long name absent (the `.index` itself), a volume without the verb (UnaFS today, a removable stick)
+/// or a file past the swap's cap answers Kept(Unsupported) / Kept(NoSuchPath) and goes to `put_file`
+/// (create-then-write, as before: NOT atomic, a cut can leave it empty or cut).
 /// `Ok("replace")` / `Ok("put")` names which road ran. Kept for another reason → that error (nothing changed);
 /// Unsure → the error `unsure:<why>` and NEVER a fallback write (a late publish could revert one).
 pub(crate) fn write_whole(mt: &MountTable, path: &str, bytes: &[u8]) -> Result<&'static str, String> {
     use crate::fs::vfs::{ReplaceOpts, ReplaceOutcome, VfsError};
-    if mt.stat(path).is_err() {
-        return mt.put_file(path, bytes, P).map(|_| "put").map_err(err_s);
-    }
     match mt.replace(path, bytes, P, ReplaceOpts::default()).outcome {
         ReplaceOutcome::Replaced => Ok("replace"),
         ReplaceOutcome::Kept(VfsError::Unsupported) | ReplaceOutcome::Kept(VfsError::NoSuchPath) => mt.put_file(path, bytes, P).map(|_| "put").map_err(err_s),

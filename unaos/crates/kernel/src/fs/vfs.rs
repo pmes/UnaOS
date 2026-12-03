@@ -4138,8 +4138,8 @@ pub enum Order {
 pub enum ReplaceOutcome {
     /// The next reader gets the new bytes.
     Replaced,
-    /// Nothing changed (the old file is untouched, or the name is still absent); retrying the identical request is
-    /// safe. The reason, for the caller's words.
+    /// Nothing changed (the old file is untouched, or the name is still absent — `Backend("exists")` alone means
+    /// someone else's file now holds the name, untouched); retrying the identical request is safe.
     Kept(VfsError),
     /// One of the two, each whole (the commit's sector write failed in a way that does not say whether it landed).
     Unsure(&'static str),
@@ -4161,8 +4161,9 @@ impl ReplaceAnswer {
     }
 }
 
-/// Options for [`MountTable::replace`]. Empty today: a replace never creates (an absent name answers
-/// Kept(NoSuchPath)); the create rule belongs to the core (FATREPLACE §7).
+/// Options for [`MountTable::replace`]. Empty today. An absent name: on FAT an 8.3 name is created by the core's
+/// `create` (SR1307; Replaced = the name now names exactly the new bytes); a long name, or a backend without a
+/// create rule, answers Kept(Unsupported) / Kept(NoSuchPath) — the name is still absent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReplaceOpts {}
 
@@ -4228,6 +4229,7 @@ impl FatBackend {
         };
         let (de, lba, off) = match fs.locate_in_dir(parent, &leaf) {
             Ok(x) => x,
+            Err(crate::fs::fat::FatError::NotFound) => return self.create_whole(&fs, parent, &leaf, data, order),
             Err(e) => return kept(fat_err(e)),
         };
         if de.is_dir {
@@ -4288,6 +4290,52 @@ impl FatBackend {
                 let w = match why {
                     UnsureWhy::Publish(_) => "publish-unknown",
                     UnsureWhy::Barrier(_) => "barrier-after-publish",
+                };
+                ReplaceAnswer { outcome: ReplaceOutcome::Unsure(w), order, leaked: true }
+            }
+        }
+    }
+}
+
+impl FatBackend {
+    /// FATREPLACE Revision 10: a first save of an ABSENT 8.3 name by `fatswap_core::create` (SR1307), under the
+    /// caller's FAT volume lock. A long name (or the internal SD card with `sdw`, whose PEND exclusion the create
+    /// path does not carry) answers Kept(Unsupported) with nothing written: the caller keeps `put_file`.
+    fn create_whole(&self, fs: &crate::fs::fat::FatFs, parent: u32, leaf: &str, data: &[u8], order: Order) -> ReplaceAnswer {
+        use crate::fs::fat::replace as fr;
+        use fatswap_core::{BarrierKind, CreateKept, CreateOutcome, Freed, UnsureWhy};
+        if crate::fs::fat::is_long_name(leaf) || fr::create_refused(self.source) {
+            return ReplaceAnswer::kept(VfsError::Unsupported, order);
+        }
+        let (a, impl_leaked) = {
+            let mut vol = fr::FatSwapVol::new(fs);
+            let a = fatswap_core::create(&mut vol, parent, leaf, data);
+            (a, vol.finish().0)
+        };
+        let order = match a.order {
+            BarrierKind::Durable => Order::Durable,
+            BarrierKind::IssueOrderOnly => Order::IssueOrderOnly,
+        };
+        let leaked_of = |f: &Freed<crate::fs::fat::FatError>| matches!(f, Freed::Leaked(_));
+        match a.outcome {
+            CreateOutcome::Created { .. } => ReplaceAnswer { outcome: ReplaceOutcome::Replaced, order, leaked: impl_leaked },
+            CreateOutcome::Kept { why, new } => {
+                let e = match why {
+                    CreateKept::Present { .. } => VfsError::Backend("exists"),
+                    CreateKept::TooLarge => VfsError::Unsupported,
+                    CreateKept::DirFull | CreateKept::NoRoom => VfsError::Backend("dir-full"),
+                    CreateKept::Claim(fatswap_core::Fault::NoSpace) => VfsError::Backend("nospace"),
+                    CreateKept::Claim(fatswap_core::Fault::Busy) | CreateKept::Publish(fatswap_core::Fault::Busy) | CreateKept::Lookup(fatswap_core::Fault::Busy) | CreateKept::Stage(fatswap_core::Fault::Busy) => VfsError::Backend("busy"),
+                    CreateKept::Disturbed => VfsError::Backend("changed"),
+                    CreateKept::Mismatch { .. } | CreateKept::ZeroMismatch { .. } => VfsError::Backend("read-back"),
+                    _ => VfsError::Backend("io"),
+                };
+                ReplaceAnswer { outcome: ReplaceOutcome::Kept(e), order, leaked: impl_leaked || leaked_of(&new) }
+            }
+            CreateOutcome::Unsure { why } => {
+                let w = match why {
+                    UnsureWhy::Publish(_) => "create-publish-unknown",
+                    UnsureWhy::Barrier(_) => "create-barrier-after-publish",
                 };
                 ReplaceAnswer { outcome: ReplaceOutcome::Unsure(w), order, leaked: true }
             }

@@ -16,3 +16,6 @@ clobbered=0 … -> PASS ::` (README.md).
 
 M1 and M3 report `cases=13`, not 52, because the case loop counts only cases whose reset succeeded. Once the
 mutated swap had left freed chains named, `put_file`'s resets failed, and each failed reset was counted as mixed.
+
+The four runs were made on the replace commit (816ffc5fc, before the create path was added). The create path adds no
+line to the four mutated sites (`publish_if`, `free_chain`, `publish_dirent_if`).

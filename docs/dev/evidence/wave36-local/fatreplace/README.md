@@ -43,16 +43,25 @@ and carries six FAIL lines that are already on the base:
 - `zeolite`
 - `TESTF`
 
-The run with this code (`fatreplace-testfat-sf-serial.log`) carries the same six. It also carries
-`S5DRAIN` and `SINKDRAIN`, which are registered flakes (docs/dev/FIXTURE_FLAKES.md, the S5DRAIN /
-SINKDRAIN shapes). They print at serial lines 1054 and 1077, long before the fixture runs at line
-1960.
+The run with this code (`fatreplace-testfat-sf-serial.log`) carries the same six FAIL lines and nothing else.
+An earlier run also printed the registered flakes `S5DRAIN` / `SINKDRAIN` (docs/dev/FIXTURE_FLAKES.md), early in
+the boot and before the fixture.
 
-## The witness (this tree, run 1)
+## The witness (the committed tree, with create)
 
 ```
-:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=102 lost_max=6 reader_leg_lost=0 barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=102 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=54 barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
 ```
+
+The x86-fat.spec replay (`x86-fat-spec-replay.txt`): the FATREPLACE REQUIRE is green and both FATREPLACE FORBIDs
+have 0 hits. The spec's other REQUIREs stay red on this capture. That is the base condition: the stick arrives
+about 120 s into the boot, so the U-chain battery skips. Its FORBIDs fire on the base FAIL lines.
+
+The create sweep, `create_*`, uses the core's `fatswap_core::create` (SR1307) on an absent 8.3 name,
+`/FRPLC.TXT`. It covers every one of the 5 device writes (claim 2, data 2, the short-entry sector 1), each under
+the 4 modes. Each Kept observed the name absent, and each Created or Unsure observed absent or the whole new
+bytes (`create_mixed=0`). `create_lost` counts the chains that the cut and Unsure cases left behind, named by
+nothing.
 
 Field by field:
 - **writes=13**: the device-write calls of one clean replace. A 1700-byte file goes to 2600 bytes,
@@ -85,9 +94,10 @@ Field by field:
   chain. All are named by nothing and freed by a checker. None was handed to another file:
   `mixed=0` checks the named chain is allocated, and every case's reset re-reads it.
 - **barrier / order=issue-order-only**: the device's answer and the answer the replace returned.
-- **caller=trash:ok**: `fs::trash::write_whole` (the trash index writer) wrote an absent file through
-  `put_file` (answer `put`), then replaced it through `MountTable::replace` (answer `replace`). Reading
-  it back gave the second bytes.
+- **caller=trash:ok**: `fs::trash::write_whole` (the trash index writer) wrote an absent 8.3 file, which the
+  core's create made (answer `replace`). It then replaced that file through the chain swap (answer `replace`).
+  Reading it back gave the second bytes. The real trash index name, `.index`, is a long name: it stays on
+  `put_file` for its first write and takes the swap for every later one.
 
 ## Mutations (each must turn the witness red)
 

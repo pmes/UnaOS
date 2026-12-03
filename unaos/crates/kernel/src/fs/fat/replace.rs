@@ -25,7 +25,7 @@
 use super::{with_dir_lock_src, BlockSource, FatError, FatFs, FatKind, SECTOR_SIZE};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use fatswap_core::{BarrierKind, ChainVolume, EntryFacts, Fault, Publish};
+use fatswap_core::{BarrierKind, ChainVolume, EntryFacts, EntryVolume, Fault, Lookup, Publish, PublishNew, Stage};
 
 // ───────────────────────────── the directory slot ─────────────────────────────
 
@@ -633,6 +633,227 @@ pub(crate) mod fx {
     }
 }
 
+
+// ───────────────────────────── a first save: `EntryVolume` for `fatswap_core::create` (8.3 names) ─────────────────────────────
+//
+// FATREPLACE Revision 10 (design §18-§20; core SR1307). Only an 8.3 name (`format_83`) is created here: a long
+// name never reaches the core (`FatBackend::replace` answers Kept(Unsupported) first; `lookup_name` refuses it as a
+// backstop). The slot rule (THE placement rule): walk the directory's slots, stop at the first 0x00 slot T
+// (inclusive); a free slot S <= T whose predecessor is not a live long-name component is the short slot; else the
+// first free S <= T after a live component whose successor is free gives spacer = S (written 0xE5) and short =
+// S + 1; so no 0x00 terminator and no stale component run ever sits in front of the new entry. `stage_name` and
+// `publish_staged` always re-run that choice over the directory as it is; lookup's `grow` is a projection only.
+
+/// A slot of the directory walk: where, its first byte, its attribute.
+#[derive(Clone, Copy)]
+struct SlotInfo {
+    lba: u64,
+    off: usize,
+    b0: u8,
+    attr: u8,
+}
+
+/// The internal SD card with `sdw` defers directory writes (PEND); the create path does not carry the PEND
+/// exclusion, so it refuses there (Kept(Unsupported), nothing written).
+#[allow(unused_variables)]
+pub(crate) fn create_refused(source: BlockSource) -> bool {
+    #[cfg(all(target_arch = "x86_64", feature = "sdhcblk", feature = "sdw"))]
+    if source == BlockSource::Sdhc {
+        return true;
+    }
+    false
+}
+
+/// The run `stage_name` chose: the short slot and the spacer (0xE5) in front of it, if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Staged83 {
+    short: (u64, usize),
+    spacer: Option<(u64, usize)>,
+}
+
+impl FatSwapVol<'_> {
+    fn dir_start(&self, dir: u32) -> Option<u32> {
+        if dir != 0 {
+            Some(dir)
+        } else if self.fs.kind == FatKind::Fat32 {
+            Some(self.fs.root_cluster)
+        } else {
+            None // the FAT16 fixed root
+        }
+    }
+
+    fn dir_slots(&self, dir: u32) -> Result<Vec<SlotInfo>, FatError> {
+        let mut out = Vec::new();
+        self.fs.walk_dir_sectors(self.dir_start(dir), |lba, sec| {
+            for i in 0..(SECTOR_SIZE / 32) {
+                out.push(SlotInfo { lba, off: i * 32, b0: sec[i * 32], attr: sec[i * 32 + 11] });
+            }
+            false
+        })?;
+        Ok(out)
+    }
+
+    /// Present (with where and what) by THE platform predicate, `locate_in_dir`.
+    fn present(&self, dir: u32, name: &str) -> Result<Option<(SlotAt, EntryFacts)>, FatError> {
+        match self.fs.locate_in_dir(dir, name) {
+            Ok((de, lba, off)) => {
+                let mut n = [0u8; 11];
+                if let Ok(Some((b, _))) = slot_read(self.fs, lba, off) {
+                    n = b;
+                }
+                Ok(Some((SlotAt { lba, off, name: n }, EntryFacts { first: de.first_cluster(), size: de.size, is_file: !de.is_dir })))
+            }
+            Err(FatError::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+fn live_lfn(s: &SlotInfo) -> bool {
+    s.b0 != 0x00 && s.b0 != 0xE5 && s.attr == 0x0F
+}
+
+fn free_slot(s: &SlotInfo) -> bool {
+    s.b0 == 0x00 || s.b0 == 0xE5
+}
+
+/// THE slot rule (see the section head). `None` = no room in the directory as it is.
+fn choose(slots: &[SlotInfo]) -> Option<Staged83> {
+    if slots.is_empty() {
+        return None;
+    }
+    let limit = slots.iter().position(|s| s.b0 == 0x00).unwrap_or(slots.len() - 1);
+    for i in 0..=limit {
+        if free_slot(&slots[i]) && (i == 0 || !live_lfn(&slots[i - 1])) {
+            return Some(Staged83 { short: (slots[i].lba, slots[i].off), spacer: None });
+        }
+    }
+    for i in 1..=limit {
+        if free_slot(&slots[i]) && live_lfn(&slots[i - 1]) && i + 1 < slots.len() && free_slot(&slots[i + 1]) {
+            return Some(Staged83 { short: (slots[i + 1].lba, slots[i + 1].off), spacer: Some((slots[i].lba, slots[i].off)) });
+        }
+    }
+    None
+}
+
+fn devf(e: FatError) -> Fault<FatError> {
+    if e == FatError::Busy { Fault::Busy } else { Fault::Device(e) }
+}
+
+/// Write one directory sector's slot `off` first byte to 0xE5 (the spacer), the sector read-modified-written once.
+fn write_spacer(fs: &FatFs, lba: u64, off: usize) -> Result<(), FatError> {
+    with_dir_lock_src(fs.source, "fat_create_spacer", || {
+        let mut buf = [0u8; SECTOR_SIZE];
+        fs.rd_sector(lba, &mut buf)?;
+        if buf[off] != 0x00 && buf[off] != 0xE5 {
+            return Err(FatError::Io); // no longer free: refuse (nothing written)
+        }
+        buf[off] = 0xE5;
+        fs.wr_sector(lba, &buf)
+    })
+}
+
+impl EntryVolume for FatSwapVol<'_> {
+    type Dir = u32;
+    type Staged = Staged83;
+
+    fn lookup_name(&mut self, dir: u32, name: &str) -> Result<Lookup<SlotAt>, Fault<FatError>> {
+        if let Some((at, facts)) = self.present(dir, name).map_err(devf)? {
+            return Ok(Lookup::Present { at, facts });
+        }
+        if super::format_83(name).is_none() {
+            return Err(Fault::Device(FatError::Unsupported)); // a long name is not created here (backstop)
+        }
+        let slots = self.dir_slots(dir).map_err(devf)?;
+        if choose(&slots).is_some() {
+            return Ok(Lookup::Absent { grow: 0 });
+        }
+        if self.dir_start(dir).is_none() {
+            return Ok(Lookup::Full);
+        }
+        Ok(Lookup::Absent { grow: 1 }) // a projection: stage re-runs the choice over the linked directory
+    }
+
+    fn link_dir(&mut self, dir: u32, first: u32) -> Result<(), Fault<FatError>> {
+        let Some(start) = self.dir_start(dir) else { return Err(Fault::Device(FatError::Unsupported)) };
+        let chain = self.fs.chain_clusters(start).map_err(Fault::Device)?;
+        let Some(&tail) = chain.last() else { return Err(Fault::Device(FatError::BadChain)) };
+        // Never Busy after a write: `set_fat_entry`'s retry can answer Busy with copy 0 already linked.
+        self.fs.set_fat_entry(tail, first).map_err(Fault::Device)
+    }
+
+    fn stage_name(&mut self, dir: u32, name: &str) -> Result<Stage<SlotAt, Staged83>, Fault<FatError>> {
+        self.ns_enter();
+        if let Some((at, facts)) = self.present(dir, name).map_err(devf)? {
+            return Ok(Stage::Present { at, facts });
+        }
+        let slots = self.dir_slots(dir).map_err(devf)?;
+        let Some(st) = choose(&slots) else { return Ok(Stage::NoRoom) };
+        let mut separate = false;
+        if let Some((sl, so)) = st.spacer {
+            if sl != st.short.0 {
+                write_spacer(self.fs, sl, so).map_err(|e| if e == FatError::Busy { Fault::Busy } else { Fault::Device(e) })?;
+                separate = true;
+            }
+        }
+        Ok(Stage::Staged { staged: st, separate })
+    }
+
+    fn publish_staged(&mut self, dir: u32, name: &str, staged: Staged83, first: u32, size: u32) -> Result<PublishNew<SlotAt>, Fault<FatError>> {
+        self.ns_enter();
+        let Some(n11) = super::format_83(name) else { return Ok(PublishNew::NoRoom) };
+        if let Some((at, facts)) = self.present(dir, name).map_err(devf)? {
+            return Ok(PublishNew::Present { at, facts });
+        }
+        let slots = self.dir_slots(dir).map_err(devf)?;
+        if choose(&slots) != Some(staged) {
+            return Ok(PublishNew::NoRoom);
+        }
+        if slots.iter().any(|s| s.b0 != 0x00 && s.b0 != 0xE5 && s.attr != 0x0F && s.attr & 0x08 == 0 && {
+            let mut b = [0u8; SECTOR_SIZE];
+            self.fs.rd_sector(s.lba, &mut b).is_ok() && b[s.off..s.off + 11] == n11[..]
+        }) {
+            return Ok(PublishNew::NoRoom); // a live entry already carries these 11 bytes
+        }
+        let (lba, off) = staged.short;
+        let in_sector_spacer = staged.spacer.filter(|&(sl, _)| sl == lba).map(|(_, so)| so);
+        let sep_spacer = staged.spacer.filter(|&(sl, _)| sl != lba);
+        let fs = self.fs;
+        let r = with_dir_lock_src(fs.source, "fat_create_publish", || -> Result<PublishNew<SlotAt>, FatError> {
+            if let Some((sl, so)) = sep_spacer {
+                let mut b = [0u8; SECTOR_SIZE];
+                fs.rd_sector(sl, &mut b)?;
+                if b[so] != 0xE5 {
+                    return Ok(PublishNew::Disturbed);
+                }
+            }
+            let mut buf = [0u8; SECTOR_SIZE];
+            fs.rd_sector(lba, &mut buf)?;
+            if !(buf[off] == 0x00 || buf[off] == 0xE5) || in_sector_spacer.is_some_and(|so| !(buf[so] == 0x00 || buf[so] == 0xE5)) {
+                return Ok(PublishNew::NoRoom);
+            }
+            if let Some(so) = in_sector_spacer {
+                buf[so] = 0xE5;
+            }
+            for b in buf[off..off + 32].iter_mut() {
+                *b = 0;
+            }
+            buf[off..off + 11].copy_from_slice(&n11);
+            buf[off + 11] = 0x20;
+            let (mt, md) = crate::clock::fat_stamp();
+            buf[off + 22..off + 24].copy_from_slice(&mt.to_le_bytes());
+            buf[off + 24..off + 26].copy_from_slice(&md.to_le_bytes());
+            buf[off + 20..off + 22].copy_from_slice(&((first >> 16) as u16).to_le_bytes());
+            buf[off + 26..off + 28].copy_from_slice(&((first & 0xFFFF) as u16).to_le_bytes());
+            buf[off + 28..off + 32].copy_from_slice(&size.to_le_bytes());
+            fx::publish_mark();
+            fs.wr_sector(lba, &buf)?;
+            Ok(PublishNew::Done(SlotAt { lba, off, name: n11 }))
+        });
+        r.map_err(devf)
+    }
+}
+
 // ───────────────────────────── `tests replace` ─────────────────────────────
 
 /// `tests replace` (FATREPLACE): a whole-file replace of `/FRPL.TXT` on the FAT root with a fault at EACH
@@ -678,8 +899,12 @@ pub mod fixture {
     /// The complete bytes the next reader finds by itself, or why it finds none: the entry, every cluster
     /// of its chain allocated and EOC-terminated at exactly ceil(size / cluster) clusters, then the bytes.
     fn observe(src: BlockSource) -> Result<Vec<u8>, &'static str> {
+        observe_leaf(src, LEAF)
+    }
+
+    fn observe_leaf(src: BlockSource, leaf: &str) -> Result<Vec<u8>, &'static str> {
         let fs = crate::fs::fat::mount_source(src).map_err(|_| "mount")?;
-        let (de, _, _) = fs.locate_in_dir(0, LEAF).map_err(|_| "absent")?;
+        let (de, _, _) = fs.locate_in_dir(0, leaf).map_err(|_| "absent")?;
         let size = de.size as usize;
         let first = de.first_cluster();
         if first == 0 {
@@ -889,6 +1114,57 @@ pub mod fixture {
             }
         }
 
+        // The create sweep: an ABSENT 8.3 name by the core's `create`, every write index x 4 modes.
+        const CPATH: &str = "/FRPLC.TXT";
+        const CLEAF: &str = "FRPLC.TXT";
+        let _ = mt.unlink(CPATH, K);
+        fx::arm(src, fx::NONE, u32::MAX, None);
+        let c0 = mt.replace(CPATH, &new, K, ReplaceOpts::default());
+        let cn = fx::disarm();
+        let create_clean_ok = matches!(c0.outcome, ReplaceOutcome::Replaced) && observe_leaf(src, CLEAF).ok() == Some(new.clone());
+        let mut c = Tally::default();
+        for mode in [fx::ERR, fx::ERR_AFTER, fx::CUT, fx::BUSY] {
+            for k in 0..cn {
+                let _ = mt.unlink(CPATH, K);
+                if observe_leaf(src, CLEAF) != Err("absent") {
+                    c.mixed += 1;
+                    c.first_bad.get_or_insert_with(|| alloc::format!("create reset mode={} k={}", mode, k));
+                    continue;
+                }
+                let free0 = free_now(src);
+                fx::arm(src, mode, k, None);
+                let a = mt.replace(CPATH, &new, K, ReplaceOpts::default());
+                fx::disarm();
+                c.cases += 1;
+                let seen = observe_leaf(src, CLEAF);
+                let ok = match (&a.outcome, &seen) {
+                    (ReplaceOutcome::Replaced, Ok(v)) => *v == new,
+                    (ReplaceOutcome::Kept(_), Err("absent")) => true,
+                    (ReplaceOutcome::Unsure(_), Ok(v)) => *v == new,
+                    (ReplaceOutcome::Unsure(_), Err("absent")) => true,
+                    _ => false,
+                };
+                match a.outcome {
+                    ReplaceOutcome::Replaced => c.replaced += 1,
+                    ReplaceOutcome::Kept(_) => c.kept += 1,
+                    ReplaceOutcome::Unsure(_) => c.unsure += 1,
+                }
+                if !ok {
+                    c.mixed += 1;
+                    let sname = match &seen { Ok(v) if *v == new => "new", Ok(_) => "other-bytes", Err(e) => e };
+                    c.first_bad.get_or_insert_with(|| alloc::format!("create mode={} k={} answer={} medium={}", mode, k, outcome_name(&a.outcome), sname));
+                }
+                let free1 = free_now(src);
+                if free0 >= 0 && free1 >= 0 {
+                    let fin = if seen.is_ok() { cl(new.len()) } else { 0 };
+                    let lost = free0 - fin - free1;
+                    c.lost += lost;
+                    c.lost_max = c.lost_max.max(lost);
+                }
+            }
+        }
+        let _ = mt.unlink(CPATH, K);
+
         // Readers inside the swap, and a descriptor opened before it.
         let _ = mt.put_file(PATH, &old, K);
         let fs = crate::fs::fat::mount_source(src);
@@ -947,7 +1223,7 @@ pub mod fixture {
         let w1 = crate::fs::trash::write_whole(&mt, tp, b"one\n");
         let w2 = crate::fs::trash::write_whole(&mt, tp, b"two two\n");
         let back = mt.read(tp, 0, 1 << 20).unwrap_or_default();
-        let caller_ok = w1 == Ok("put") && w2 == Ok("replace") && back == b"two two\n";
+        let caller_ok = w1 == Ok("replace") && w2 == Ok("replace") && back == b"two two\n";
         let _ = mt.unlink(tp, K);
         let _ = mt.unlink(PATH, K);
 
@@ -964,13 +1240,17 @@ pub mod fixture {
             && rd_lost == 0
             && t.replaced > 0
             && t.kept > 0
-            && caller_ok;
+            && caller_ok
+            && create_clean_ok
+            && c.mixed == 0
+            && c.replaced > 0
+            && c.kept > 0;
         serial_println!(
-            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} barrier={} order={} src={} caller=trash:{} -> {} ::",
-            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, barrier, order, src.name(),
+            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} barrier={} order={} src={} caller=trash:{} -> {} ::",
+            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, barrier, order, src.name(),
             if caller_ok { "ok" } else { "bad" }, if pass { "PASS" } else { "FAIL" }
         );
-        if let Some(b) = t.first_bad {
+        if let Some(b) = t.first_bad.or(c.first_bad) {
             serial_println!("[fatreplace] first bad case: {}", b);
         }
     }

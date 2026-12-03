@@ -351,6 +351,6 @@ OPTIONAL \[vfs\] data mount /volumes/data = fat boot volume source=
 # --- every index, a stale and a concurrent descriptor-style grow, then the trash index writer. Registered on
 # --- `fat::probe_once` (the pass with a live FAT volume), run there under tests-at-boot. REQUIRE the PASS with its
 # --- zero counters; FORBID its FAIL and its SKIP (a skip on this lane would be an unexercised replace).
-REQUIRE :: FATREPLACE: writes=[0-9]+ publish_at=[0-9]+ cases=[0-9]+ replaced=[0-9]+ kept=[0-9]+ unsure=[0-9]+ mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 .* barrier=issue-order-only .* -> PASS ::
+REQUIRE :: FATREPLACE: writes=[0-9]+ publish_at=[0-9]+ cases=[0-9]+ replaced=[0-9]+ kept=[0-9]+ unsure=[0-9]+ mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 .* create_mixed=0 .* barrier=issue-order-only .* -> PASS ::
 FORBID FATREPLACE:.*-> FAIL
 FORBID FATREPLACE:.*-> SKIP
