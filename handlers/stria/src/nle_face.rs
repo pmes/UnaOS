@@ -477,7 +477,7 @@ impl Face {
     /// SR1308): the release order is timeline_core::face's (`face::release`); this performs the arm it answers.
     fn release(&mut self, x: f64, y: f64) -> bool {
         let at = timeline_core::face::At { layout: self.layout(), peaks: &self.peaks, split: self.split.is_some(), meter: self.meter_clip_at(x, y) };
-        let r = timeline_core::face::release(&timeline_core::face::Input::Release { x, y }, &mut self.core, &mut self.state, &at);
+        let r = timeline_core::face::release(&timeline_core::face::Input::Release { x, y, mods: timeline_core::face::Mods::Known(0) }, &mut self.core, &mut self.state, &at);
         self.released(r)
     }
     /// STRIAFACEBIN (LEDGER SR1309): perform a release's answer (`face::release`'s), THE one performer: the band's release and
@@ -1481,14 +1481,14 @@ impl Face {
         use timeline_core::face::Input;
         let input = match *msg {
             SMessage::BrowserButton { down: true, x, y, mods, .. } => Some(Input::Press { x, y, mods: mods_in(mods) }),
-            SMessage::BrowserButton { down: false, x, y, .. } => Some(Input::Release { x, y }),
+            SMessage::BrowserButton { down: false, x, y, mods, .. } => Some(Input::Release { x, y, mods: mods_in(mods) }), // STRIAFACEBINB (LEDGER SR1310): the release's bits too (the bin's Shift load, Ctrl / Cmd select)
             SMessage::BrowserClick(x, y, _) => Some(Input::Click { x, y }),
             SMessage::BrowserMouseMove(x, y, _) => Some(Input::Move { x, y }),
             SMessage::BrowserScroll(_, dy, _) => Some(Input::Scroll { dy }),
             SMessage::BrowserResize(w, h, _) => Some(Input::Resize { w, h }),
             _ => None,
         };
-        let from = timeline_core::face::Surfaces { got: msg.surface(), face: self.surface, preview: self.split.map(|s| s.preview), tracks: self.split.map(|s| s.tracks) };
+        let from = timeline_core::face::Surfaces { got: msg.surface(), face: self.surface, preview: self.split.map(|s| s.preview), tracks: self.split.map(|s| s.tracks), bin: self.split.and_then(|s| s.bin).map(|b| b.n) };
         timeline_core::face::Event { input, from }
     }
 }
@@ -1567,7 +1567,7 @@ pub struct Split {
     pub preview: u32,
     pub tracks: u32,
     pub preview_canvas: (u32, u32),
-    pub bin: Option<BinSurface>, // STRIAPROJECTBIN (SR885): the source bin's Surface ([`Face::with_bin`], file tail)
+    pub bin: Option<BinPane>, // STRIAPROJECTBIN (SR885): the source bin's Surface ([`Face::with_bin`], file tail)
 }
 
 impl Face {
@@ -5364,13 +5364,48 @@ impl Face {
 /// The split editor's bin Surface (the sources list).
 pub const BIN_SURFACE: &str = "stria.nle.bin";
 
-/// The bin's Surface: its number, its canvas and whether it sends `BrowserButton` (its release then stands for the click).
+/// The bin's Surface as the face stores it (in [`Split::bin`]): its tetra number and its canvas. STRIAFACEBINB (LEDGER
+/// SR1310): its pointer state (buttons, the first shown row, the wheel's remainder, the press's drag) is
+/// timeline_core::face's `BinState`, `Face::core.bin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BinPane {
+    pub n: u32,
+    pub canvas: (u32, u32),
+}
+
+/// What [`Face::bin`] answers: the bin's number and canvas, and its first shown row (STRIABINSCROLL SR939; read from the core's
+/// `BinState::top`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BinSurface {
     pub n: u32,
     pub canvas: (u32, u32),
-    buttons: bool,
-    pub top: usize, wheel: i64, grab: Option<BinGrab>, // STRIABINSCROLL (SR939): the first shown row and the wheel's notch remainder in thousandths of dy (file tail); STRIABINTHREE (SR9025): the press's thumb or row drag (file tail)
+    pub top: usize,
+}
+
+/// STRIAFACEBINB (LEDGER SR1310): the face's file facts as the bin core reads them (`timeline_core::face::BinFacts`): the
+/// reel's facts line, a lost sequence row, the kinds its media feeds — `nle::Sources`, the host's file access.
+struct BinSrc<'a>(&'a Sources);
+
+impl timeline_core::face::BinFacts for BinSrc<'_> {
+    fn facts(&self, tl: &Timeline, id: timeline_core::SourceId) -> Option<String> {
+        self.0.bin_facts(tl, id)
+    }
+    fn lost(&self, tl: &Timeline, row: usize) -> bool {
+        lost_text(self.0, tl, row).is_some()
+    }
+    fn feeds(&self, src: timeline_core::SourceId, kind: Kind) -> bool {
+        self.0.feeds(src, kind)
+    }
+}
+
+/// STRIABINLOSTRANGE (SR10019): the refusal text for source row `i` when it is a lost sequence reel (`<reel>: <facts>`);
+/// `None` for any other row (SR9187's rule; [`Face::bin_lost_row`] and [`BinSrc`]'s `lost` both read it).
+fn lost_text(sources: &Sources, tl: &Timeline, i: usize) -> Option<String> {
+    let s = tl.sources.get(i)?;
+    if sources.seq_lost_of(&s.reel).is_none() || s.seq_path.is_none() {
+        return None;
+    }
+    sources.bin_facts(tl, s.id).map(|f| format!("{}: {f}", s.reel))
 }
 
 impl Face {
@@ -5379,48 +5414,64 @@ impl Face {
     pub fn with_bin(mut self, n: u32) -> Face {
         let Some(s) = self.split else { return self };
         let rows = self.state.timeline.sources.len().max(1) as u32;
-        self.split = Some(Split { bin: Some(BinSurface { n, canvas: (self.canvas.0, view::BIN_ROW_H * rows), buttons: false, top: 0, wheel: 0, grab: None }), ..s }); // STRIABINSCROLL (SR939): the first shown row and the wheel's remainder; STRIABINTHREE (SR9025): no drag
+        self.split = Some(Split { bin: Some(BinPane { n, canvas: (self.canvas.0, view::BIN_ROW_H * rows) }), ..s });
+        self.core.bin = timeline_core::face::BinState::default(); // STRIABINSCROLL (SR939): row 0, no wheel remainder; STRIABINTHREE (SR9025): no drag; STRIAFACEBINB (LEDGER SR1310): the core's
         self
     }
     /// The bin's Surface, when the face has one.
     pub fn bin(&self) -> Option<BinSurface> {
-        self.split.and_then(|s| s.bin)
+        self.split.and_then(|s| s.bin).map(|b| BinSurface { n: b.n, canvas: b.canvas, top: self.core.bin.top })
     }
-    /// A pointer message from the bin Surface (`Some(repaint)`); `None` for every other message. A resize sizes the bin's
-    /// canvas only; the release (or the click, on a surface that sends no buttons) is [`Face::bin_click`]; a press, move or
-    /// wheel is taken and changes nothing.
+    /// A pointer message from the bin Surface (`Some(repaint)`); `None` for every other message. STRIAFACEBINB (LEDGER
+    /// SR1310): the roads are timeline_core::face's `bin` (face/bin.rs); this hands it the face's facts and performs its answer
+    /// ([`Face::binned`]).
     fn bin_input(&mut self, msg: &SMessage) -> Option<bool> {
-        let s = self.split?;
-        let b = s.bin?;
-        if msg.surface() != Some(b.n) {
-            return None;
-        }
-        if let Some(r) = self.bin_carry(msg) { return Some(r); } // STRIABINDRAG (SR9981): a row dragged up onto the tracks is the source drag (file tail)
-        let set = |f: &mut Face, b: BinSurface| f.split = Some(Split { bin: Some(b), ..s });
-        Some(match *msg {
-            SMessage::BrowserResize(w, h, _) => {
-                let changed = w > 0 && h > 0 && (w, h) != b.canvas;
-                if changed {
-                    set(self, BinSurface { canvas: (w, h), ..b });
-                }
-                changed
-            }
-            SMessage::BrowserButton { down: true, x, y, .. } => { // STRIABINTHREE (SR9025): the press's point
-                set(self, BinSurface { buttons: true, ..b });
-                self.bin_press(x, y) // STRIABINTHREE (SR9025): a press grabs the thumb or arms a row's range (file tail)
-            }
-            SMessage::BrowserButton { down: false, x, y, mods, .. } => if mods & bandy::MOD_SHIFT != 0 { self.bin_load(x, y) } else if mods & (bandy::MOD_CONTROL | bandy::MOD_SUPER) != 0 { self.bin_select(x, y) } else { self.bin_release(x, y) }, // STRIABINTHREE (SR9025): a drag's end, else the click (file tail); STRIASOURCEVIEWER (SR9045): Shift on the release loads the row's reel (file tail); STRIASOURCESELECTBIN (SR9903): Ctrl / Cmd on the release selects the row's source's clips (file tail)
-            SMessage::BrowserClick(x, y, _) if !b.buttons => self.bin_click(x, y),
-            SMessage::BrowserScroll(_, dy, _) => self.bin_scroll(dy), // STRIABINSCROLL (SR939): the wheel scrolls the rows (file tail)
-            SMessage::BrowserMouseMove(x, y, _) => self.bin_move(x, y), _ => false, // STRIABINTHREE (SR9025): a move drives the press's drag (file tail)
-        })
+        let b = self.split?.bin?;
+        let ev = self.event(msg);
+        let th = self.canvas.1 as f64;
+        let pt = match ev.input { Some(timeline_core::face::Input::Move { x, y } | timeline_core::face::Input::Release { x, y, .. }) => Some((x, y + th)), _ => None }; // the tracks point a carried release's click reads its meter at
+        let hc = self.hover_key(); // the preview highlight before a carried move, as `hover` reads it
+        let at = timeline_core::face::BinAt { canvas: b.canvas, view: &self.bin_view, src: &BinSrc(&self.sources), tracks: timeline_core::face::At { layout: self.layout(), peaks: &self.peaks, split: self.split.is_some(), meter: pt.and_then(|(x, y)| self.meter_clip_at(x, y)) }, th };
+        let r = timeline_core::face::bin(&ev, &mut self.core, &mut self.state, &at)?;
+        Some(self.binned(hc, r))
     }
-    /// A click on the bin at `(x, y)`: the row's word (`view::bin_hit` -> `view::bin_word`) through [`Face::verb`];
-    /// false under the last row.
-    fn bin_click(&mut self, x: f64, y: f64) -> bool {
-        let Some(b) = self.bin() else { return false };
-        let tl = &self.state.timeline;
-        let Some(i) = view::bin_hit_from_in(tl, b.canvas.0, b.canvas.1, b.top, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) else { return self.bin_header_click(x, y) }; if let Some(e) = self.bin_lost_at(x, y) { self.last_error = Some(e); return true; } self.bin_lay(i, None) // STRIABINSCROLL (SR939): the hit shifted by the bin's first shown row; a reel on no track laid by its media's kind (file tail); STRIABINTHREE (SR9025): the whole reel through the one lay fn (file tail); STRIABINSORT (SR9214): the slot read through the shown order (file tail); STRIABINSORTMORE (SR9240): the header slot cycles the order (file tail)
+    /// STRIAFACEBINB (LEDGER SR1310): THE performer of a bin answer, in its contract's order: the load (the source play memory
+    /// forgotten, or the refusal's text), then the act (the canvas stored, the word road, the refusal texts, the select note,
+    /// the ONE move / release performers; a carried release, then the kept marks).
+    fn binned(&mut self, hc: (Option<u8>, u8), b: timeline_core::face::Binned) -> bool {
+        use timeline_core::face::{BinAct, Load};
+        match b.load {
+            Some(Load::Loaded) => self.forget_source_play(), // STRIASOURCEMARKS (SR9145): a load starts its play memory fresh
+            Some(Load::Refused(e)) => self.last_error = Some(format!("source: {e}")),
+            Some(Load::Lost(r)) => if let Some(e) = self.bin_lost_row(r) { self.last_error = Some(format!("source: {e}")); }, // STRIABINMONITOR (SR9919): a lost sequence row is refused, nothing loaded
+            Some(Load::Missed) | None => {}
+        }
+        match b.act {
+            BinAct::Taken(r) => r,
+            BinAct::Canvas { w, h } => {
+                if let Some(s) = self.split { self.split = Some(Split { bin: s.bin.map(|p| BinPane { canvas: (w, h), ..p }), ..s }); }
+                true
+            }
+            BinAct::Verb(w) => self.verb(&w), // a row's word, the header's `bin-sort` (STRIABINSORTMORE SR9240)
+            BinAct::Lost(r) => {
+                if let Some(e) = self.bin_lost_row(r) { self.last_error = Some(e); } // STRIASEQBIN (SR9187) / STRIABINLOSTRANGE (SR10019)
+                true
+            }
+            BinAct::LayRefused { word, e } => {
+                self.last_error = Some(format!("{word}: {e}")); // STRIABINSCROLL (SR939): an unused reel's lay refused by its word
+                true
+            }
+            BinAct::Picked { row, n } => {
+                let reel = self.state.timeline.sources.get(row).map(|s| s.reel.clone()).unwrap_or_default();
+                self.source_select_noted(&reel, n) // STRIASOURCESELECTBIN (SR9903)
+            }
+            BinAct::Moved(m) => self.moved(hc, m), // STRIABINDRAG (SR9981): the carried drag's move
+            BinAct::Released(r) => {
+                let r = self.released(r);
+                timeline_core::face::bin_carry_kept_marks(&mut self.core, &mut self.state); // STRIABINDRAGRANGEMARKS (SR10020): after the release
+                r
+            }
+        }
     }
     /// The bin's pixels (`Role::Bin`): timeline_core view's `paint_bin`, the labels through [`Labels`].
     fn paint_bin(&self) -> Vec<u8> {
@@ -6615,41 +6666,7 @@ impl Face {
 // feeds (`Sources::feeds`: video first, else audio; an open sequence reel feeds video, SR10012) through `EditorState::place_at_playhead`, the road SR852's
 // `insert_reel` ends in (ONE commit, one undo step); a reel that feeds nothing keeps the word road and its refusal.
 
-impl Face {
-    /// The wheel over the bin: `dy` accumulates (thousandths, the remainder kept) and each whole [`WHEEL_STEP`] moves the
-    /// first shown row by one, clamped to the list; true only when the row moved.
-    fn bin_scroll(&mut self, dy: f64) -> bool {
-        let Some(s) = self.split else { return false };
-        let Some(b) = s.bin else { return false };
-        let step = (WHEEL_STEP * 1000.0) as i64;
-        let acc = b.wheel + (dy * 1000.0) as i64;
-        let notches = acc / step;
-        let top = view::bin_clamp(&self.state.timeline, b.canvas.1, (b.top as i64 + notches).max(0) as usize);
-        let moved = top != view::bin_clamp(&self.state.timeline, b.canvas.1, b.top);
-        self.split = Some(Split { bin: Some(BinSurface { top, wheel: acc - notches * step, ..b }), ..s });
-        moved
-    }
-    /// A click on bin row `i` whose reel sits on no track: laid at the playhead on the first track of a kind its media
-    /// holds (`Some(true)`; no such track: the word's refusal by name on the message line). `None` for a reel on a track
-    /// or one that feeds no kind (no media opened, no open sequence: `Sources::feeds`; the word road decides).
-    fn bin_unused(&mut self, i: usize, range: Option<(i64, i64)>) -> Option<bool> { // STRIABINTHREE (SR9025): the source range (None: the whole reel)
-        let r = view::bin_rows(&self.state.timeline).into_iter().nth(i)?;
-        if r.kind != view::BinKind::Unused {
-            return None;
-        }
-        let held: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.feeds(r.src, *k)).collect(); // STRIABINMONITORUNUSEDLAY (SR10012): an open sequence reel feeds video (nle.rs SR9919 tail)
-        if held.is_empty() {
-            return None;
-        }
-        let word = view::bin_range_word(&self.state.timeline, i, range)?; // STRIABINTHREE (SR9025): the range's word (view.rs tail)
-        let tracks: Vec<usize> = held.iter().filter_map(|k| self.state.timeline.tracks.iter().position(|t| t.kind == *k)).collect(); // STRIABINMORE (SR976): every held kind's first track (NLE-BIN-AVLINK)
-        let res = self.state.place_tracks_at_playhead(&tracks, r.src, range.map_or(0, |p| p.0), range.map_or(r.duration, |p| p.1), timeline_core::Mode::Insert); // STRIABINTHREE (SR9025): the range; STRIABINMORE (SR976): all of them in ONE commit (timeline_core editor.rs tail)
-        if let Err(e) = res {
-            self.last_error = Some(format!("{word}: {e}"));
-        }
-        Some(true)
-    }
-}
+// STRIAFACEBINB (LEDGER SR1310): this block's fns moved to timeline_core::face (face/bin.rs); `Face::bin_input` hands it the face's facts and `Face::binned` performs its answer.
 
 #[cfg(test)]
 mod striabinscroll_tests {
@@ -8918,81 +8935,15 @@ impl Face {
 // `insert <reel> <in> <out>` through `Face::verb`: ONE commit, one undo step). A shorter drag is the click (the whole reel).
 // No grab paints nothing; a Surface that sends only clicks keeps the click.
 
-/// The bin press's drag: the thumb (`off` px below the thumb's top) or a range along `row` from `x0` to `x`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BinGrab {
-    Thumb { off: i64 },
-    Range { row: usize, x0: i64, x: i64 },
-}
+/// The bin press's drag: the thumb or a row's range (STRIAFACEBINB, LEDGER SR1310: declared in timeline_core::face).
+pub use timeline_core::face::BinGrab;
 
 impl Face {
-    /// A press on the bin at `(x, y)`: in the thumb column of an overflowing bin, grab the thumb (off it: jump so it centres
-    /// on `y`); on a row, arm its range. True only when the first shown row moved.
-    fn bin_press(&mut self, x: f64, y: f64) -> bool {
-        let Some(s) = self.split else { return false };
-        let Some(b) = s.bin else { return false };
-        let (w, h) = b.canvas;
-        let tl = &self.state.timeline;
-        let col = x >= (w as i64 - view::BIN_THUMB_W) as f64 && x < w as f64;
-        let (grab, top) = match view::bin_thumb(tl, h, b.top).filter(|_| col) {
-            Some((y0, y1)) => {
-                let off = if (y as i64) >= y0 && (y as i64) < y1 { y as i64 - y0 } else { (y1 - y0) / 2 };
-                (BinGrab::Thumb { off }, view::bin_thumb_top(tl, h, y - off as f64))
-            }
-            None => match view::bin_hit_from_in(tl, w, h, b.top, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) {
-                Some(row) => (BinGrab::Range { row, x0: x as i64, x: x as i64 }, b.top),
-                None => return false,
-            },
-        };
-        let moved = top != view::bin_clamp(tl, h, b.top);
-        self.split = Some(Split { bin: Some(BinSurface { grab: Some(grab), top, ..b }), ..s });
-        moved
-    }
-    /// A move over the bin: the thumb drag sets the first shown row, the range drag its end x. True when the first shown row changed, or a range move changed the bar it paints (`Face::bin_bar`: none under `view::BIN_RANGE_MIN` or on a lost sequence row; x clamped to the strip).
-    fn bin_move(&mut self, x: f64, y: f64) -> bool {
-        let Some(s) = self.split else { return false };
-        let Some(b) = s.bin else { return false };
-        let Some(g) = b.grab else { return false };
-        let h = b.canvas.1;
-        let tl = &self.state.timeline;
-        let (grab, top) = match g {
-            BinGrab::Thumb { off } => (g, view::bin_thumb_top(tl, h, y - off as f64)),
-            BinGrab::Range { row, x0, .. } => (BinGrab::Range { row, x0, x: x as i64 }, b.top),
-        };
-        let changed = top != view::bin_clamp(tl, h, b.top) || grab != g;
-        let changed = changed && (matches!(grab, BinGrab::Thumb { .. }) || self.bin_bar(Some(g)) != self.bin_bar(Some(grab))); // STRIABINLOSTRANGEMOVE (SR10110) / STRIABINRANGEMINMOVE (SR10150): a range move repaints only when its bar changes (none under BIN_RANGE_MIN or on a lost row; `Face::bin_bar`, file tail)
-        self.split = Some(Split { bin: Some(BinSurface { grab: Some(grab), top, ..b }), ..s });
-        changed
-    }
-    /// The release on the bin: the drag ends. A thumb drag lays nothing (true: the grab's paint goes); a range drag of at
-    /// least `view::BIN_RANGE_MIN` px lays its row's range (a lost sequence row refused by `Face::bin_lost_row`'s text); anything else is the click at `(x, y)`.
-    fn bin_release(&mut self, x: f64, y: f64) -> bool {
-        let Some(s) = self.split else { return false };
-        let Some(b) = s.bin else { return false };
-        self.split = Some(Split { bin: Some(BinSurface { grab: None, ..b }), ..s });
-        match b.grab {
-            Some(BinGrab::Thumb { .. }) => true,
-            Some(BinGrab::Range { row, x0, .. }) if (x as i64 - x0).abs() >= view::BIN_RANGE_MIN => match view::bin_range(&self.state.timeline, b.canvas.0, row, x0 as f64, x) {
-                Some(range) => self.bin_lost_lay(row, Some(range)), // STRIABINLOSTRANGE (SR10019): a lost row refused first (file tail)
-                None => self.bin_click(x, y),
-            },
-            _ => self.bin_click(x, y),
-        }
-    }
-    /// THE bin lay: source row `i`'s range (`None`: the whole reel) — an unused reel on the first track of every kind its
-    /// media holds ([`Face::bin_unused`]), else the word `view::bin_range_word` through [`Face::verb`]. One commit either way.
-    fn bin_lay(&mut self, i: usize, range: Option<(i64, i64)>) -> bool {
-        if let Some(r) = self.bin_unused(i, range) {
-            return r;
-        }
-        let Some(word) = view::bin_range_word(&self.state.timeline, i, range) else { return false };
-        self.verb(&word)
-    }
     /// `px` with the range bar of a live row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (a lost sequence row paints none, `Face::bin_lost_row`); unchanged otherwise.
     fn bin_range_paint(&self, px: Vec<u8>) -> Vec<u8> {
         match self.bin() {
-            Some(b) => match self.bin_bar(b.grab) { // STRIABINRANGEMINMOVE (SR10150): the bar's one rule (file tail)
-                Some((row, a, b2)) => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (a, b2)), // STRIABINRANGECLAMPMOVE (SR10174): the span as `bin_bar` clamps it; STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row (SR10019's rule, in `Face::bin_bar`, file tail)
+            Some(b) => match timeline_core::face::bin_bar(&self.state.timeline, b.canvas.0, self.core.bin.grab, &BinSrc(&self.sources)) { // STRIABINRANGEMINMOVE (SR10150): the bar's one rule; STRIAFACEBINB (LEDGER SR1310): the core's (face/bin.rs)
+                Some((row, a, b2)) => view::paint_bin_range(&self.state.timeline, px, b.canvas, b.top, vo(self.order), row, (a, b2)), // STRIABINRANGECLAMPMOVE (SR10174): the span as `bin_bar` clamps it; STRIABINLOSTRANGEPAINT (SR10030): no bar on a lost sequence row
                 _ => px,
             },
             None => px,
@@ -9062,7 +9013,7 @@ mod striabinthree_tests {
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
         assert_eq!(f.state.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 25, 15), Mode::Insert).unwrap());
         assert_eq!(f.state.undo_depth(), 1);
-        assert_eq!(f.bin().unwrap().grab, None);
+        assert_eq!(f.core.bin.grab, None);
         assert!(f.verb("undo"));
         assert_eq!(f.state.timeline, tl0);
     }
@@ -9858,26 +9809,7 @@ fn preview_shown(st: &EditorState, sources: &Sources) -> Result<Option<Still>, R
     }
 }
 
-impl Face {
-    /// A Shift release on the bin at `(x, y)`: that row's reel loaded into the source monitor (the kinds its media holds;
-    /// none opened: the kinds of the tracks it sits on); false under the last row. Pushes nothing.
-    /// STRIABINMONITOR (SR9919): an open image sequence reel feeds video (`Sources::feeds`); a lost sequence row is
-    /// refused as `source: <reel>: lost: <why>` (SR9187's one text, `Face::bin_lost_at`), nothing loaded.
-    fn bin_load(&mut self, x: f64, y: f64) -> bool {
-        let Some(b) = self.bin() else { return false };
-        let Some(i) = view::bin_hit_from_in(&self.state.timeline, b.canvas.0, b.canvas.1, b.top, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)) else { return false };
-        if let Some(e) = self.bin_lost_at(x, y) { // STRIABINMONITOR (SR9919): a lost sequence row is refused, nothing loaded
-            self.last_error = Some(format!("source: {e}"));
-            return true;
-        }
-        let Some(src) = self.state.timeline.sources.get(i).map(|s| s.id) else { return false };
-        let kinds: Vec<Kind> = [Kind::Video, Kind::Audio].into_iter().filter(|k| self.sources.feeds(src, *k)).collect(); // STRIABINMONITOR (SR9919): a sequence reel feeds video (nle.rs tail)
-        if let Err(e) = self.state.load_source(src, &kinds).map(|()| self.forget_source_play()) { // STRIASOURCEMARKS (SR9145): a load starts its play memory fresh (file tail)
-            self.last_error = Some(format!("source: {e}"));
-        }
-        true
-    }
-}
+// STRIAFACEBINB (LEDGER SR1310): this block's fns moved to timeline_core::face (face/bin.rs); `Face::bin_input` hands it the face's facts and `Face::binned` performs its answer.
 
 #[cfg(test)]
 mod striasourceviewer_tests {
@@ -10670,7 +10602,7 @@ impl Face {
         use timeline_core::face::{Input, SourceDragged};
         let ev = self.event(msg);
         let dy = self.split.map_or(0.0, |s| s.preview_canvas.1 as f64);
-        let pt = match ev.input { Some(Input::Press { x, y, .. } | Input::Move { x, y } | Input::Release { x, y }) => Some((x, y - dy)), _ => None }; // the tracks point the release's click reads its meter at
+        let pt = match ev.input { Some(Input::Press { x, y, .. } | Input::Move { x, y } | Input::Release { x, y, .. }) => Some((x, y - dy)), _ => None }; // the tracks point the release's click reads its meter at
         let hc = self.hover_key(); // STRIAXFORMHOVER (SR9107): the preview highlight before the move, as `hover` reads it
         let at = timeline_core::face::At { layout: self.layout(), peaks: &self.peaks, split: self.split.is_some(), meter: pt.and_then(|(x, y)| self.meter_clip_at(x, y)) };
         match timeline_core::face::source_drag(&ev, &mut self.core, &mut self.state, &at, dy)? { // STRIAFACEBIN (LEDGER SR1309): the split preview's source drag is timeline_core::face's; its move and release are the drag road's
@@ -14487,13 +14419,6 @@ impl Face {
     pub fn bin_facts(&self, id: timeline_core::SourceId) -> Option<String> {
         self.sources.bin_facts(&self.state.timeline, id)
     }
-    /// STRIASEQBIN: the refusal for a click at `(x, y)` on the bin when its row is a lost sequence reel
-    /// (`<reel>: lost: <why>`); `None` for any other row.
-    fn bin_lost_at(&self, x: f64, y: f64) -> Option<String> {
-        let b = self.bin()?;
-        let tl = &self.state.timeline;
-        self.bin_lost_row(view::bin_hit(tl, b.canvas.0, b.canvas.1, x, y, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>))?) // STRIABINSORT (SR9214): the shown order (file tail); STRIABINLOSTRANGE (SR10019): the rule by row (file tail)
-    }
 }
 // ---- STRIASEQHOLESALL (LEDGER SR9194): `seq-retry all` and the reel line's mark counts (named tail block) ----
 // `seq-retry all` runs SR9178's clear over every sequence reel the face's `Sources` holds (nle.rs `Sources::seq_retry_all`):
@@ -14967,8 +14892,7 @@ impl Face {
     /// STRIABINSORT: the slots the bin's header takes now (0 or 1; `view::bin_top` over the shown rows and the canvas).
     pub fn bin_top(&self) -> usize {
         let h = self.bin().map_or(self.canvas.1, |b| b.canvas.1);
-        let n = view::bin_shown(&self.state.timeline, Some(&self.bin_view), Some(&(|id: timeline_core::SourceId| self.bin_facts(id)) as &dyn Fn(timeline_core::SourceId) -> Option<String>)).len();
-        view::bin_top(Some(&self.bin_view), n, h)
+        timeline_core::face::bin_slots(&self.state.timeline, h, &self.bin_view, &BinSrc(&self.sources)) // STRIAFACEBINB (LEDGER SR1310): the core's one header rule (face/bin.rs)
     }
     /// STRIABINSORT: the view words (`Some(repaint)`); `None` for any other word. An unknown order is refused by name.
     fn binsort_verb(&mut self, v: &str) -> Option<bool> {
@@ -15375,16 +15299,7 @@ impl Face {
 // The header is painted only on a FREE slot (timeline_core view's `bin_top`), so it steals no source row; a click there is
 // the Sort button's word, bare `bin-sort`, through [`Face::verb`]: the next order, ascending, no undo step, not dirty.
 
-impl Face {
-    /// STRIABINSORTMORE: a bin click that hit no row: on the header's slot, `bin-sort` (repaint); anywhere else false.
-    fn bin_header_click(&mut self, x: f64, y: f64) -> bool {
-        let Some(b) = self.bin() else { return false };
-        if !view::bin_header_hit(b.canvas.0, b.canvas.1, x, y, self.bin_top()) {
-            return false;
-        }
-        self.verb("bin-sort")
-    }
-}
+// STRIAFACEBINB (LEDGER SR1310): this block's fns moved to timeline_core::face (face/bin.rs); `Face::bin_input` hands it the face's facts and `Face::binned` performs its answer.
 // ---- STRIACLIPOFFKERNEL (LEDGER SR9245): one playing view per edit for the play step and the meters (named tail block) ----
 // While a clip is off, the play step and the meters render `Timeline::playing` (THE one playing view) from a copy the
 // face keeps, rebuilt only when the editor's settled-edit count (`EditorState::edits`) moves; with no clip off they
@@ -19767,17 +19682,19 @@ impl Face {
     }
     /// STRIASOURCESELECTBINID (SR10137): THE pick by id: every clip of source `id` selected (not additive), the note
     /// naming `name`; `source-select: <name> is unused` when no clip plays it, the selection kept. The word hands over the id
-    /// `source_by_reel` found; the bin's Ctrl / Cmd release hands over its row's own id.
+    /// `source_by_reel` found; the bin's Ctrl / Cmd release hands over its row's own id. STRIAFACEBINB (LEDGER SR1310): the
+    /// pick is timeline_core::face's `select_source`; the text is [`Face::source_select_noted`].
     fn source_select_pick(&mut self, id: timeline_core::SourceId, name: &str) -> bool {
-        let tl = &self.state.timeline;
-        let first = tl.tracks.iter().enumerate().find_map(|(t, tr)| tr.clips.iter().position(|c| c.src == id).map(|i| (t, i)));
-        let Some((t, i)) = first else {
+        let n = timeline_core::face::select_source(&mut self.state, id);
+        self.source_select_noted(name, n)
+    }
+    /// STRIASOURCESELECTBINID (SR10137): the pick's message row: `source-select: <name> is unused` (`n` None), else the
+    /// count note with the refusal line cleared.
+    fn source_select_noted(&mut self, name: &str, n: Option<usize>) -> bool {
+        let Some(n) = n else {
             self.last_error = Some(format!("source-select: {name} is unused"));
             return true;
         };
-        let picks = tl.uses_of(t, i, true);
-        let n = picks.len();
-        self.state.select_many(&picks, false);
         self.last_error = None;
         self.note = Some(match n {
             1 => format!("source-select {name}: 1 clip selected"),
@@ -19915,46 +19832,7 @@ impl Face {
 // tracks paint the reel laid at the drop and the release is ONE `EditorState::drop_source` (one commit, one undo step);
 // released back over the bin, nothing is laid and the reel stays loaded; either way the monitor's marks return to the reel's kept marks after the release (SR10020). A thumb grab or a move inside the bin is as before.
 
-impl Face {
-    /// A bin-Surface message for the carried drag (`Some(repaint)`): while a source drag lives, a move is its `hover` and
-    /// the release its `bin_carry_release` in tracks pixels; a move above the bin with a row armed begins the carry. `None` otherwise.
-    fn bin_carry(&mut self, msg: &SMessage) -> Option<bool> {
-        let th = self.canvas.1 as f64;
-        let live = self.core.drag.is_some_and(|d| d.kind == DragKind::Source);
-        match *msg {
-            SMessage::BrowserMouseMove(x, y, _) if live => Some(self.hover(x, y + th)),
-            SMessage::BrowserButton { down: false, x, y, .. } if live => Some(self.bin_carry_release(x, y + th)), // STRIABINDRAGRANGEMARKS (SR10020): then the monitor's marks back to the reel's kept marks (file tail)
-            SMessage::BrowserMouseMove(x, y, _) if y < 0.0 => self.bin_carry_begin(x, y),
-            _ => None,
-        }
-    }
-    /// The carry at bin point `(x, y)` (above the bin): the armed row's reel loaded through `bin_load` and marked with the
-    /// bin's range when ranged, else its kept marks, then the source drag at the tracks point. `None` with no row armed (a thumb grab, no grab); a refused
-    /// load ends the row's drag with the refusal on the message line and begins nothing.
-    fn bin_carry_begin(&mut self, x: f64, y: f64) -> Option<bool> {
-        let s = self.split?;
-        let b = s.bin?;
-        let Some(BinGrab::Range { row, x0, .. }) = b.grab else { return None };
-        let tl = &self.state.timeline;
-        let src = tl.sources.get(row).map(|r| r.id)?;
-        let ranged = (x as i64 - x0).abs() >= view::BIN_RANGE_MIN;
-        let range = if ranged { view::bin_range(tl, b.canvas.0, row, x0 as f64, x) } else { None }; // STRIABINDRAGKEPTMARKS (SR10006): a whole-reel carry keeps the reel's kept marks (file tail)
-        let y_row = view::bin_point(row).1 - view::bin_offset(view::bin_clamp(tl, b.canvas.1, b.top)) as f64;
-        self.split = Some(Split { bin: Some(BinSurface { grab: None, ..b }), ..s });
-        self.bin_load(x0 as f64, y_row);
-        if self.state.source.as_ref().map(|m| m.src) != Some(src) {
-            return Some(true);
-        }
-        if let Some(m) = self.state.source.as_mut() {
-            m.marks = range.map_or(m.marks, |(a, z)| (Some(a), Some(z)));
-        }
-        let th = self.canvas.1 as f64;
-        self.begin_source_drag(x, y + th, bandy::MOD_SHIFT)?;
-        self.core.bin_carried = true; // STRIABINDRAGCANCELMARKS (SR10039): this source drag is a bin carry (file tail)
-        self.hover(x, y + th);
-        Some(true)
-    }
-}
+// STRIAFACEBINB (LEDGER SR1310): this block's fns moved to timeline_core::face (face/bin.rs); `Face::bin_input` hands it the face's facts and `Face::binned` performs its answer.
 
 #[cfg(test)]
 mod striabindrag_tests {
@@ -19995,7 +19873,7 @@ mod striabindrag_tests {
         assert!(f.on(&mv((x, yt - th))));
         assert_eq!(f.dragging().map(|d| (d.kind, d.to_track)), Some((DragKind::Source, 0)));
         assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (None, None)))); // STRIABINDRAGKEPTMARKS (SR10006): B keeps no marks, so the carry sets none (0..50 at the drop)
-        assert_eq!(f.bin().unwrap().grab, None, "the range bar goes");
+        assert_eq!(f.core.bin.grab, None, "the range bar goes");
         assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 0));
         assert!(f.on(&button(false, (x, yt - th))));
         assert!(f.last_error.is_none(), "{:?}", f.last_error);
@@ -20159,15 +20037,7 @@ mod striabindragkeptmarks_tests {
 // carried range as the reel's marks is the other direction, Peter's to ask for. Escape mid-carry returns the monitor to
 // the reel's kept marks too (NLE-BIN-DRAG-CANCEL-MARKS, SR10039: the shared "cancel" line's first link).
 
-impl Face {
-    /// The carried drag's release at tracks point `(x, y)`: the existing `release`, then the loaded monitor's marks set to
-    /// its reel's kept marks (none kept: none). Writes nothing on the document.
-    fn bin_carry_release(&mut self, x: f64, y: f64) -> bool {
-        let r = self.release(x, y);
-        self.bin_carry_kept_marks(); // STRIABINDRAGCANCELMARKS (SR10039): the restore moved verbatim to ONE tail fn the cancel also calls (file tail)
-        r
-    }
-}
+// STRIAFACEBINB (LEDGER SR1310): this block's fns moved to timeline_core::face (face/bin.rs); `Face::bin_input` hands it the face's facts and `Face::binned` performs its answer.
 
 #[cfg(test)]
 mod striabindragrangemarks_tests {
@@ -20265,24 +20135,9 @@ mod striabindragrangemarks_tests {
 // bin click (`bin_release` with no grab -> `bin_click`) and lays that row's whole reel; over the tracks it does nothing.
 
 impl Face {
-    /// The loaded monitor's marks set to its reel's kept marks (none kept: none); the carry is over. Writes nothing on the
-    /// document.
-    fn bin_carry_kept_marks(&mut self) {
-        let src = self.state.source.as_ref().map(|m| m.src);
-        let kept = src.map(|s| self.state.timeline.source(s).map_or((None, None), |t| t.marks));
-        if let (Some(m), Some(k)) = (self.state.source.as_mut(), kept) {
-            m.marks = k;
-        }
-        self.core.bin_carried = false;
-    }
-    /// Escape's share for a live bin carry: the monitor back to the reel's kept marks (`bin_carry_kept_marks`); true when a
-    /// bin carry was live. Takes no drag (the cancel arm's live-drag link does) and writes nothing on the document.
+    /// Escape's share for a live bin carry: the monitor back to the reel's kept marks; true when a bin carry was live.
     fn bin_carry_cancel(&mut self) -> bool {
-        let carry = self.core.bin_carried && self.core.drag.is_some_and(|d| d.kind == DragKind::Source);
-        if carry {
-            self.bin_carry_kept_marks();
-        }
-        carry
+        timeline_core::face::bin_carry_cancel(&mut self.core, &mut self.state) // STRIAFACEBINB (LEDGER SR1310): the core's (face/bin.rs)
     }
 }
 
@@ -20375,21 +20230,10 @@ mod striabindragcancelmarks_tests {
 
 impl Face {
     /// STRIABINLOSTRANGE: the refusal for source row `i` when it is a lost sequence reel (`<reel>: lost: <why>`); `None`
-    /// for any other row (SR9187's rule, moved from `bin_lost_at`).
+    /// for any other row (SR9187's rule, moved from `bin_lost_at`). STRIAFACEBINB (LEDGER SR1310): the text note fn; its
+    /// predicate reaches the core through [`BinSrc`]'s `BinFacts::lost`.
     fn bin_lost_row(&self, i: usize) -> Option<String> {
-        let s = self.state.timeline.sources.get(i)?;
-        if self.sources.seq_lost_of(&s.reel).is_none() || s.seq_path.is_none() {
-            return None;
-        }
-        self.bin_facts(s.id).map(|f| format!("{}: {f}", s.reel))
-    }
-    /// STRIABINLOSTRANGE: row `i`'s range through [`Face::bin_lay`], a lost sequence row refused on the message row first.
-    fn bin_lost_lay(&mut self, i: usize, range: Option<(i64, i64)>) -> bool {
-        if let Some(e) = self.bin_lost_row(i) {
-            self.last_error = Some(e);
-            return true;
-        }
-        self.bin_lay(i, range)
+        lost_text(&self.sources, &self.state.timeline, i)
     }
 }
 // ---- STRIABINLOSTRANGEPAINT (LEDGER SR10030): no range bar on a lost sequence row (named tail block) ----
@@ -21989,20 +21833,7 @@ pub fn action_of_in<S: AsRef<str>>(keys: &[(S, &'static str)], name: &str) -> Op
 // the note and the unused refusal. No name is looked up, so a duplicated reel's later row selects its own clips, and a
 // row with an empty or edge-spaced reel selects too, its note naming the reel as stored (`source-select : 1 clip
 // selected` for an empty one). A view act: no undo step, not dirty. A live range drag is dropped, not laid.
-impl Face {
-    /// A Ctrl / Cmd release on the bin at `(x, y)`: every clip of that row's source selected through the `source-select`
-    /// pick, by the row's id; false under the last row.
-    fn bin_select(&mut self, x: f64, y: f64) -> bool {
-        let Some(s) = self.split else { return false };
-        let Some(b) = s.bin else { return false };
-        self.split = Some(Split { bin: Some(BinSurface { grab: None, ..b }), ..s });
-        let tl = &self.state.timeline;
-        let Some(i) = view::bin_hit_from(tl, b.canvas.0, b.canvas.1, b.top, x, y) else { return false };
-        let Some(src) = tl.sources.get(i) else { return false };
-        let (id, reel) = (src.id, src.reel.clone());
-        self.source_select_pick(id, &reel)
-    }
-}
+// STRIAFACEBINB (LEDGER SR1310): this block's fns moved to timeline_core::face (face/bin.rs); `Face::bin_input` hands it the face's facts and `Face::binned` performs its answer.
 // ---- STRIATRACKINFOHOVERBTN (LEDGER SR9950): the Track ? button's word reads no pointer (named tail block) ----
 // NLE-TRACK-INFO-HOVER-BUTTON: a button press is `SMessage::Input` with no Surface (bandy's `SMessage::surface` is `None`),
 // and the transport row is a Button, not a Surface, so nothing clears or updates `Face.pointer` when it fires: the bare
@@ -23892,17 +23723,7 @@ fn frame_in(video: &Timeline, sources: &Sources, t: i64, proxy: bool) -> Result<
 // which the painter and `Face::bin_move` both ask: a move under `view::BIN_RANGE_MIN` (or on a lost row) paints no bar, so it
 // returns false. A bar move past the strip ends returns false too: `bin_bar` clamps to `view::bin_strip` (NLE-BIN-RANGE-CLAMP-MOVE BUILT by SR10174).
 
-impl Face {
-    /// The range bar grab `g` paints: (row, a, b), the drag's x span sorted and clamped to `view::bin_strip` (as `view::paint_bin_range` paints it), for a row drag of at least `view::BIN_RANGE_MIN` px on a row the release would lay (not lost, `Face::bin_lost_row`); None otherwise, and None for a span the strip clamps to no width.
-    fn bin_bar(&self, g: Option<BinGrab>) -> Option<(usize, i64, i64)> {
-        let (lx, rx) = view::bin_strip(self.bin().map_or(0, |b| b.canvas.0)); // STRIABINRANGECLAMPMOVE (SR10174): view's strip, the one bounds
-        let bar = match g {
-            Some(BinGrab::Range { row, x0, x }) if (x - x0).abs() >= view::BIN_RANGE_MIN && self.bin_lost_row(row).is_none() => Some((row, x0.min(x).max(lx).min(rx), x0.max(x).max(lx).min(rx))), // STRIABINRANGECLAMPMOVE (SR10174): the bar as painted; max / min, not clamp: no panic on a strip of no width
-            _ => None,
-        };
-        bar.filter(|&(_, a, b)| b > a) // STRIABINRANGECLAMPMOVE (SR10174): a bar the strip clamps to no width paints nothing
-    }
-}
+// STRIAFACEBINB (LEDGER SR1310): this block's fns moved to timeline_core::face (face/bin.rs); `Face::bin_input` hands it the face's facts and `Face::binned` performs its answer.
 
 // ---- STRIASEQAUTOSAVE (LEDGER SR10161): the autosave is save's text, sequence reels and versions included (named tail block) ----
 // No fn of its own. `doc_text` writes what `save` writes: the timeline as saved (`doc_timeline`) through nle.rs

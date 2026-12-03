@@ -1,0 +1,57 @@
+== GO-RED 1: Road::Bin moved after Road::Takes in ORDER (face/route.rs), nothing else
+ unaos/libs/media/timeline_core/src/face/route.rs | 134 +++++++++++++++++------
+ 1 file changed, 103 insertions(+), 31 deletions(-)
+rc=101
+test face::route::faceroute_tests::faceroute_dispatch_offers_in_order_and_stops ... ok
+test face::route::faceroute_tests::faceroute_input_seam ... ok
+test face::route::faceroute_tests::faceroute_leave_as_host ... ok
+test face::route::faceroute_tests::faceroute_stale_grab_as_host ... ok
+test face::route::faceroute_tests::faceroute_takes_as_host ... ok
+test face::route::faceroute_tests::faceroute_order_is_the_host_on ... FAILED
+test face::route::faceroute_tests::faceroute_unknown_mods ... FAILED
+test face::route::faceroute_tests::faceroute_order_table ... FAILED
+test result: FAILED. 5 passed; 3 failed; 0 ignored; 0 measured; 770 filtered out; finished in 273.80s
+thread 'face::route::faceroute_tests::faceroute_order_is_the_host_on' (29087) panicked at unaos/libs/media/timeline_core/src/face/route.rs:174:9:
+assertion `left == right` failed
+  left: [Leave, StaleGrab, SourceScrub, SourceRuler, SourceDrag, XformSplit, PreviewMeter, Crop, Xform, PreviewHistory, Takes, Bin, HistoryPick, Rest, Band]
+ right: [Leave, StaleGrab, SourceScrub, SourceRuler, SourceDrag, XformSplit, Bin, PreviewMeter, Crop, Xform, PreviewHistory, Takes, HistoryPick, Rest, Band]
+stack backtrace:
+--
+thread 'face::route::faceroute_tests::faceroute_unknown_mods' (29091) panicked at unaos/libs/media/timeline_core/src/face/route.rs:553:9:
+true false false
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+--
+thread 'face::route::faceroute_tests::faceroute_order_table' (29088) panicked at unaos/libs/media/timeline_core/src/face/route.rs:505:13:
+assertion `left == right` failed: Event { input: Some(Press { x: 0.5, y: -19.5, mods: Known(0) }), from: Surfaces { got: Some(2), face: Some(1), preview: Some(0), tracks: Some(1), bin: Some(2) } } Conf { face: Some(1), split: Some((0, 1)), bin: Some(2) }
+  left: (Takes, false)
+ right: (Bin, false)
+stack backtrace:
+restored route.rs sha256 d28954eda634e65fc1dd19d328aac0c73b81ea5d6fced7229803ec82e344c1dd -> d28954eda634e65fc1dd19d328aac0c73b81ea5d6fced7229803ec82e344c1dd
+== GO-RED 2: the bin release's Shift (load) and Ctrl / Meta (select) arms swapped in face/bin.rs, nothing else
+rc=101
+test face::bin::facebin_tests::facebin_input_seam ... ok
+test face::bin::facebin_tests::facebin_absent_face_answers_none ... ok
+test face::bin::facebin_tests::facebin_ranged_carry_as_host ... ok
+test face::bin::facebin_tests::facebin_thumb_and_wheel_as_host ... ok
+test face::bin::facebin_tests::facebin_carry_as_host ... ok
+test face::bin::facebin_tests::facebin_lost_and_unused ... FAILED
+test face::bin::facebin_tests::facebin_release_mods ... FAILED
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 771 filtered out; finished in 0.06s
+thread 'face::bin::facebin_tests::facebin_lost_and_unused' (29303) panicked at unaos/libs/media/timeline_core/src/face/bin.rs:641:9:
+assertion `left == right` failed
+  left: Some(None)
+ right: Some(Some(Lost(1)))
+--
+thread 'face::bin::facebin_tests::facebin_release_mods' (29305) panicked at unaos/libs/media/timeline_core/src/face/bin.rs:620:9:
+assertion `left == right` failed
+  left: Binned { load: None, act: Picked { row: 1, n: Some(2) } }
+ right: Binned { load: Some(Loaded), act: Taken(true) }
+restored bin.rs sha256 8fa053d31655201810973990817bc1b24b995df94c3a3c6f691cccea48776fcb -> 8fa053d31655201810973990817bc1b24b995df94c3a3c6f691cccea48776fcb
+ M handlers/stria/src/nle_face.rs
+ M unaos/libs/media/timeline_core/src/face.rs
+ M unaos/libs/media/timeline_core/src/face/drag.rs
+ M unaos/libs/media/timeline_core/src/face/route.rs
+ M unaos/libs/media/timeline_core/src/face/source.rs
+?? docs/dev/evidence/wave36-seat/striafacebinb/
+?? unaos/libs/media/timeline_core/src/face/bin.rs

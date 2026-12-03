@@ -39,6 +39,10 @@
 //!   the child module [`source`] ([`source_ruler`], [`source_scrub`], [`source_drag`], [`Effect::SourceScrub`]). [`State`]
 //!   gains the live source scrub and its snap. The bin's and the preview's interceptors are offered to the face in their
 //!   rows until cuts 4b-iii-b / 4b-iii-c move them.
+//! * 4b-iii-b (STRIAFACEBINB, LEDGER SR1310): the source BIN Surface's pointer roads, the child module [`bin`]: [`bin`]
+//!   answers the order's `Bin` row (the thumb and row-range drag, the lay, the header sort, the wheel, the Shift load, the
+//!   Ctrl / Cmd select, the carry onto the tracks); the host's file facts enter through [`BinFacts`]; [`State`] gains the bin's
+//!   pointer state ([`BinState`]); [`Input::Release`] carries the release's modifiers.
 
 use alloc::vec::Vec;
 use alloc::{format, string::{String, ToString}};
@@ -98,8 +102,11 @@ pub enum Input<'a> {
     Click { x: f64, y: f64 },
     /// The pointer moved to `(x, y)` ([`drag_move`]).
     Move { x: f64, y: f64 },
-    /// The pointer button came up at `(x, y)` ([`release`]).
-    Release { x: f64, y: f64 },
+    /// The pointer button came up at `(x, y)` ([`release`]) with `mods` held (STRIAFACEBINB, LEDGER SR1310): the bin reads
+    /// Shift (load the row into the source monitor) and Ctrl / Cmd (select the row's clips, [`bin`]). `Mods::Unknown` holds
+    /// neither, so a person on UnaOS loses the bin release's load and select until the ring ABI carries modifier bits
+    /// (ONE-STRIA-PLAN A1); every other release road reads no modifier.
+    Release { x: f64, y: f64, mods: Mods },
     /// The wheel moved `dy` (the surface's units; [`WHEEL_STEP`] a notch, up negative; [`scroll`]).
     Scroll { dy: f64 },
     /// The surface was resized to `w` x `h` (the input order reads it: [`leave`] refuses it, [`Surfaces::takes`] lets the split
@@ -395,6 +402,9 @@ pub struct State {
     pub src_scrub: Option<view::Role>,
     /// STRIASOURCESCRUBSNAP (SR9184): the source scrub's snap: off under Alt at the press, the guide while a snap holds.
     pub src_snap: SrcSnap,
+    /// STRIAPROJECTBIN (SR885) / STRIABINSCROLL (SR939) / STRIABINTHREE (SR9025): the bin Surface's pointer state (STRIAFACEBINB
+    /// 4b-iii-b).
+    pub bin: BinState,
 }
 
 impl Default for State {
@@ -419,6 +429,7 @@ impl Default for State {
             hover_ticks: None,
             src_scrub: None,
             src_snap: SrcSnap::default(),
+            bin: BinState::default(),
         }
     }
 }
@@ -427,6 +438,8 @@ pub mod drag;
 pub use drag::{drag_move, hover_moved, hovered_clip, release, scroll, track_drop, zoom_at, Moved, ReleaseArm, Released, HOVER_DWELL, WHEEL_STEP};
 pub mod route;
 pub use route::{dispatch, drop_stale_grab, drop_track_grab, leave, Dropped, Event, Road, Surfaces, ORDER};
+pub mod bin;
+pub use bin::{bin, bin_bar, bin_carry_cancel, bin_carry_kept_marks, bin_slots, select_source, BinAct, BinAt, BinFacts, BinGrab, BinState, Binned, Load};
 pub mod source;
 pub use source::{source_drag, source_ruler, source_scrub, src_ruler_band, SourceAt, SourceDragged, Sourced, SrcSnap, SRC_RULER_H};
 

@@ -1,0 +1,16 @@
+== green
+warning: `timeline_core` (lib) generated 9 warnings (run `cargo fix --lib -p timeline_core` to apply 3 suggestions)
+    Finished `dev` profile [unoptimized] target(s) in 4.94s
+rc=0
+== go-red: a temporary 'use std::time::Instant;' in face/bin.rs
+rc=101
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/media/timeline_core/src/face/bin.rs:17:5
+   |
+17 | use std::time::Instant;
+--
+error: could not compile `timeline_core` (lib) due to 1 previous error; 5 warnings emitted
+restored sha256 8fa053d31655201810973990817bc1b24b995df94c3a3c6f691cccea48776fcb -> 8fa053d31655201810973990817bc1b24b995df94c3a3c6f691cccea48776fcb
+== green again
+rc=0
+    Finished `dev` profile [unoptimized] target(s) in 3.36s

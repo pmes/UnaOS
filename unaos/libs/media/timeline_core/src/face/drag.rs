@@ -136,7 +136,7 @@ fn out(quiet: bool, arm: ReleaseArm) -> Option<Released> {
 /// frame sounded ([`ReleaseArm::Click`] with [`Clicked::Seeked`], its [`Clicked::effect`]; pinned by the host test
 /// `nle2b_esc_cancels_and_click_stays_click`).
 pub fn release(input: &Input, st: &mut State, ed: &mut EditorState, at: &At) -> Option<Released> {
-    let Input::Release { x, y } = *input else { return None };
+    let Input::Release { x, y, .. } = *input else { return None };
     let l = at.layout;
     st.pointer = Some((x, y));
     let mut quiet = false;
@@ -417,7 +417,7 @@ mod facedrag_tests {
         let at = at_of(sc, &p, layout(&ed, &st), x, y);
         let got = match order {
             Some(o) => rel_reference(o, &mut st, &mut ed, &at, x, y),
-            None => release(&Input::Release { x, y }, &mut st, &mut ed, &at).map(|r| (Rel::Commit, r)),
+            None => release(&Input::Release { x, y, mods: Mods::Known(0) }, &mut st, &mut ed, &at).map(|r| (Rel::Commit, r)),
         };
         (got, st, ed)
     }
@@ -718,6 +718,7 @@ mod facedrag_tests {
             hover_ticks: None,
             src_scrub: None, // STRIAFACEBIN (SR1309): `Face::new`'s `src_scrub: None` at d1e73a210
             src_snap: super::super::SrcSnap { off: false, guide: None }, // and its `src_snap: SrcSnap::default()`
+            bin: super::super::BinState { buttons: false, top: 0, wheel: 0, grab: None }, // STRIAFACEBINB (SR1310): `with_bin`'s `buttons: false, top: 0, wheel: 0, grab: None` at a6e5181f2
         };
         assert_eq!(State::default(), opening);
     }
@@ -726,7 +727,7 @@ mod facedrag_tests {
     #[test]
     fn facedrag_input_seam() {
         let none = super::super::Keymap::default();
-        let (mv, up, wh) = (Input::Move { x: 1.0, y: 2.0 }, Input::Release { x: 1.0, y: 2.0 }, Input::Scroll { dy: 3.0 });
+        let (mv, up, wh) = (Input::Move { x: 1.0, y: 2.0 }, Input::Release { x: 1.0, y: 2.0, mods: Mods::Known(0) }, Input::Scroll { dy: 3.0 });
         for i in [mv, up, wh] {
             assert_eq!(super::super::word(&i, &none, super::super::KEYS), None);
         }
@@ -759,7 +760,7 @@ mod facedrag_tests {
     fn up(st: &mut State, ed: &mut EditorState, x: f64, y: f64) -> Released {
         let p = NoPeaks;
         let at = at_none(ed, st, &p);
-        release(&Input::Release { x, y }, st, ed, &at).expect("a release")
+        release(&Input::Release { x, y, mods: Mods::Known(0) }, st, ed, &at).expect("a release")
     }
 
     fn mv(st: &mut State, ed: &mut EditorState, x: f64, y: f64) -> Moved {

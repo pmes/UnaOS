@@ -9,7 +9,7 @@
 //! CHARTER: Stria — shared-core. A child of [`super`] (the face core both Stria faces run). A second face cannot order the
 //! roads differently: it answers each row [`dispatch`] offers it, in [`ORDER`]. A row whose road the core holds is answered
 //! by calling the core's fn ([`leave`], [`drop_stale_grab`], [`super::source_scrub`], [`super::source_ruler`],
-//! [`super::source_drag`]); [`Road::Takes`] is answered by the core itself; the other rows are the face's own until the cut
+//! [`super::source_drag`], [`super::bin`]); [`Road::Takes`] is answered by the core itself; the other rows are the face's own until the cut
 //! that moves them (each row's doc names it). A face that lacks a road answers its row `None`.
 
 use super::{hover_moved, hovered_clip, track_drop, Input, State};
@@ -17,14 +17,16 @@ use crate::editor::EditorState;
 use crate::view::Layout;
 
 /// Which Surface an input came from, by the face's Surface numbers (the host's tetra numbers): `got` the input's, `face` the
-/// face's own (the tracks Surface when split), `preview` / `tracks` the split's (both `None` unsplit). `Default` (all `None`)
-/// is a face with one unnumbered surface, the kernel Player's band: every input is its own, and no input leaves it.
+/// face's own (the tracks Surface when split), `preview` / `tracks` the split's (both `None` unsplit), `bin` the source bin's
+/// (STRIAFACEBINB SR1310; `None`: the face has no bin). `Default` (all `None`) is a face with one unnumbered surface, the
+/// kernel Player's band: every input is its own, no input leaves it, and it has no bin.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Surfaces {
     pub got: Option<u32>,
     pub face: Option<u32>,
     pub preview: Option<u32>,
     pub tracks: Option<u32>,
+    pub bin: Option<u32>,
 }
 
 impl Surfaces {
@@ -63,8 +65,8 @@ pub enum Road {
     /// STRIAXFORMALIGNED (SR9126): the split preview's pointer kept for the placement hover: the host's `xform_split_pointer`
     /// today; cut 4b-iii-c (PREVIEW) moves it.
     XformSplit,
-    /// STRIAPROJECTBIN (SR885): the bin Surface's pointer and the bin carry: the host's `bin_input` today; cut 4b-iii-b (BIN)
-    /// moves it.
+    /// STRIAPROJECTBIN (SR885): the bin Surface's pointer and the bin carry: the core's [`super::bin`] (STRIAFACEBINB 4b-iii-b,
+    /// SR1310); a face with no bin answers nothing there.
     Bin,
     /// The split preview's latched master meter: the host's `preview_meter_input` today; cut 4b-iii-c (PREVIEW) moves it.
     PreviewMeter,
@@ -155,11 +157,12 @@ pub fn drop_stale_grab(ev: &Event, st: &mut State, ed: &EditorState, l: &Layout)
 #[cfg(test)]
 mod faceroute_tests {
     use super::super::facepress_tests::fixture;
-    use super::super::{release, source_drag, source_ruler, source_scrub, At, Mods, ReleaseArm, SourceAt, SourceDragged, HOVER_DWELL};
+    use super::super::{bin, bin_carry_kept_marks, release, source_drag, source_ruler, source_scrub, At, BinAct, BinAt, BinFacts, BinGrab, Mods, ReleaseArm, SourceAt, SourceDragged, HOVER_DWELL};
     use super::*;
     use crate::keys;
     use crate::view::{self, DragKind, Role, ROW_LADDER};
-    use crate::{Kind, SourceId};
+    use crate::{Kind, SourceId, Timeline};
+    use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -193,7 +196,7 @@ mod faceroute_tests {
         }));
         assert_eq!(seen, offered, "no answer: every row offered once");
         // Takes drops a numbered input from another Surface: nothing after it is offered.
-        let foreign = Event { input: Some(Input::Move { x: 1.0, y: 1.0 }), from: Surfaces { got: Some(9), face: Some(1), preview: None, tracks: None } };
+        let foreign = Event { input: Some(Input::Move { x: 1.0, y: 1.0 }), from: Surfaces { got: Some(9), face: Some(1), preview: None, tracks: None, bin: None } };
         let mut seen = Vec::new();
         assert!(!dispatch(&foreign, |road| {
             seen.push(road);
@@ -208,7 +211,7 @@ mod faceroute_tests {
     fn faceroute_takes_as_host() {
         let mv = Input::Move { x: 0.0, y: 0.0 };
         let rs = Input::Resize { w: 320, h: 90 };
-        let s = |got, face, preview| Surfaces { got, face, preview, tracks: preview.map(|_| 1) };
+        let s = |got, face, preview| Surfaces { got, face, preview, tracks: preview.map(|_| 1), bin: None };
         assert!(s(None, None, None).takes(Some(&mv)), "no numbers");
         assert!(s(Some(3), None, None).takes(Some(&mv)), "the face has no number");
         assert!(s(None, Some(1), None).takes(Some(&mv)), "the input has no number");
@@ -222,19 +225,38 @@ mod faceroute_tests {
     // ---- the sweep ----
 
     /// A Surface configuration of the face: unsplit unnumbered, unsplit numbered 4, split preview 0 / tracks 1, split preview ==
-    /// tracks 0 / 0.
+    /// tracks 0 / 0, and (STRIAFACEBINB SR1310) split 0 / 1 with the bin on Surface 2.
     #[derive(Clone, Copy, Debug)]
     struct Conf {
         face: Option<u32>,
         split: Option<(u32, u32)>,
+        bin: Option<u32>,
     }
 
-    const CONFS: [Conf; 4] = [Conf { face: None, split: None }, Conf { face: Some(4), split: None }, Conf { face: Some(1), split: Some((0, 1)) }, Conf { face: Some(0), split: Some((0, 0)) }];
+    const CONFS: [Conf; 5] = [Conf { face: None, split: None, bin: None }, Conf { face: Some(4), split: None, bin: None }, Conf { face: Some(1), split: Some((0, 1)), bin: None }, Conf { face: Some(0), split: Some((0, 0)), bin: None }, Conf { face: Some(1), split: Some((0, 1)), bin: Some(2) }];
+
+    /// The bin Surface's canvas in the bin configuration: three rows of the four sources (the thumb shows).
+    const BIN_CANVAS: (u32, u32) = (320, 54);
+
+    /// The sweep's file facts: no facts line, nothing lost, every source feeds video and audio.
+    struct Files;
+    impl BinFacts for Files {
+        fn facts(&self, _tl: &Timeline, _id: SourceId) -> Option<String> {
+            None
+        }
+        fn lost(&self, _tl: &Timeline, _row: usize) -> bool {
+            false
+        }
+        fn feeds(&self, _src: SourceId, _kind: Kind) -> bool {
+            true
+        }
+    }
 
     /// The Surface numbers an input is swept from: none, each of the face's, and two foreign ones (7: the stub rows' Surface).
     fn gots(c: Conf) -> Vec<Option<u32>> {
         let mut v = vec![None, Some(7), Some(9)];
         v.extend(c.face.map(Some));
+        v.extend(c.bin.map(Some));
         if let Some((p, t)) = c.split {
             v.extend([Some(p), Some(t)]);
         }
@@ -298,7 +320,12 @@ mod faceroute_tests {
         let mut out = vec![];
         for conf in CONFS {
             let base = |f: &dyn Fn(&mut EditorState, &mut State), labels: bool| {
-                let mut ed = EditorState::new(fixture());
+                let mut tl = fixture();
+                if conf.bin.is_some() {
+                    tl.add_source("C", 50); // two reels on no track: four bin rows, the unused lay
+                    tl.add_source("D", 40);
+                }
+                let mut ed = EditorState::new(tl);
                 let mut st = State::default();
                 f(&mut ed, &mut st);
                 Scene { ed, st, conf, labels }
@@ -324,6 +351,21 @@ mod faceroute_tests {
                 st.track_grab = Some(0);
                 ed.select(0, 0).unwrap();
             }, false));
+            if conf.bin.is_some() {
+                // STRIAFACEBINB (SR1310): a row range armed on B, the thumb grabbed, a live bin carry.
+                out.push(base(&|_, st| {
+                    st.bin = super::super::BinState { buttons: true, top: 0, wheel: 0, grab: Some(BinGrab::Range { row: 1, x0: 20, x: 20 }) };
+                }, false));
+                out.push(base(&|_, st| {
+                    st.bin = super::super::BinState { buttons: true, top: 1, wheel: 0, grab: Some(BinGrab::Thumb { off: 3 }) };
+                }, false));
+                let mut c = base(&|ed, _| loaded(ed), false);
+                let l = face_layout(&c.ed, &c.st, conf);
+                c.st.drag = view::Drag::begin_source(&c.ed, l, 20.0, 10.0 - canvases(&c.ed, conf).1 as f64, false, false);
+                assert_eq!(c.st.drag.map(|d| d.kind), Some(DragKind::Source), "{conf:?}");
+                c.st.bin_carried = true;
+                out.push(c);
+            }
             for labels in [false, true] {
                 let mut h = base(&|_, _| {}, labels);
                 let l = face_layout(&h.ed, &h.st, conf);
@@ -339,7 +381,7 @@ mod faceroute_tests {
     /// The host-held rows' stub claims: each answers `Some(true)` on Surface 7 inside its own 40 px column; the band answers
     /// every input it is offered (`Some(false)`), as the host's match does.
     fn stub(road: Road, ev: &Event) -> Option<bool> {
-        let host = [Road::XformSplit, Road::Bin, Road::PreviewMeter, Road::Crop, Road::Xform, Road::PreviewHistory, Road::HistoryPick, Road::Rest];
+        let host = [Road::XformSplit, Road::PreviewMeter, Road::Crop, Road::Xform, Road::PreviewHistory, Road::HistoryPick, Road::Rest];
         if road == Road::Band {
             return Some(false);
         }
@@ -368,6 +410,21 @@ mod faceroute_tests {
                 let dy = canvases(ed, sc.conf).1 as f64;
                 source_drag(ev, st, ed, &at, dy).map(|d| !matches!(d, SourceDragged::Moved(None) | SourceDragged::Released(None)))
             }
+            Road::Bin => {
+                let p = NoPeaks;
+                let ((_, _, th), _) = canvases(ed, sc.conf);
+                let at = BinAt { canvas: BIN_CANVAS, view: &view::BinView::default(), src: &Files, tracks: At { layout: l, peaks: &p, split: true, meter: None }, th: th as f64 };
+                let b = bin(ev, st, ed, &at)?;
+                Some(match b.act {
+                    BinAct::Taken(r) => r,
+                    BinAct::Moved(m) => m.is_some(),
+                    BinAct::Released(r) => {
+                        bin_carry_kept_marks(st, ed); // the performer's contract: the release performed, then the kept marks
+                        r.is_some()
+                    }
+                    BinAct::Canvas { .. } | BinAct::Verb(_) | BinAct::Lost(_) | BinAct::LayRefused { .. } | BinAct::Picked { .. } => true,
+                })
+            }
             Road::Takes => (!ev.from.takes(ev.input.as_ref())).then_some(false),
             _ => stub(road, ev),
         }
@@ -383,24 +440,28 @@ mod faceroute_tests {
         unreachable!("the band answers")
     }
 
-    fn inputs(x: f64, y: f64) -> [Option<Input<'static>>; 7] {
+    fn inputs(x: f64, y: f64) -> [Option<Input<'static>>; 10] {
         [
             Some(Input::Press { x, y, mods: Mods::Known(0) }),
             Some(Input::Press { x, y, mods: Mods::Known(keys::ALT) }),
             Some(Input::Click { x, y }),
             Some(Input::Move { x, y }),
-            Some(Input::Release { x, y }),
+            Some(Input::Release { x, y, mods: Mods::Known(0) }),
+            Some(Input::Release { x, y, mods: Mods::Known(keys::SHIFT) }), // STRIAFACEBINB (SR1310): the bin's load
+            Some(Input::Release { x, y, mods: Mods::Known(keys::CTRL) }), // and its select
+            Some(Input::Scroll { dy: 3.0 }),
             Some(Input::Resize { w: 320, h: 160 }),
             None,
         ]
     }
 
-    /// Every swept event: the scene, the event (every second pixel centre of 320 x 160, each input, from each Surface).
+    /// Every swept event: the scene, the event (every second pixel centre of 320 x 160 and the 20 px above it (a bin carry
+    /// leaves the bin upward), each input, from each Surface).
     fn sweep(mut f: impl FnMut(&Scene, &Event)) {
         for sc in scenes() {
-            let surf = |got| Surfaces { got, face: sc.conf.face, preview: sc.conf.split.map(|s| s.0), tracks: sc.conf.split.map(|s| s.1) };
+            let surf = |got| Surfaces { got, face: sc.conf.face, preview: sc.conf.split.map(|s| s.0), tracks: sc.conf.split.map(|s| s.1), bin: sc.conf.bin };
             for got in gots(sc.conf) {
-                for yi in 0..80 {
+                for yi in -10..80 {
                     for xi in 0..160 {
                         let (x, y) = ((xi * 2) as f64 + 0.5, (yi * 2) as f64 + 0.5);
                         for input in inputs(x, y) {
@@ -423,10 +484,10 @@ mod faceroute_tests {
             o.swap(i, j);
             o
         };
-        let pins = [(Road::SourceRuler, Road::SourceDrag), (Road::SourceDrag, Road::Takes), (Road::SourceScrub, Road::Takes), (Road::Leave, Road::Band)];
+        let pins = [(Road::SourceRuler, Road::SourceDrag), (Road::SourceDrag, Road::Takes), (Road::SourceScrub, Road::Takes), (Road::Leave, Road::Band), (Road::Bin, Road::Takes)];
         let swapped: Vec<[Road; 15]> = pins.iter().map(|&(a, b)| swap(a, b)).collect();
         let mut won: Vec<Road> = Vec::new();
-        let mut pinned = [false; 4];
+        let mut pinned = [false; 5];
         let mut stale = false;
         sweep(|sc, ev| {
             let (mut st, mut ed) = (sc.st, sc.ed.clone());
@@ -458,27 +519,38 @@ mod faceroute_tests {
             assert!(won.contains(&r) || r == Road::StaleGrab, "{r:?} never answers");
         }
         assert!(stale, "the stale grab dropped a hold somewhere");
-        assert_eq!(pinned, [true; 4], "{pins:?}");
+        assert_eq!(pinned, [true; 5], "{pins:?}");
     }
 
-    /// `Mods::Unknown` at every press answers as `Known(0)` (row, answer, states); `Known(ALT)` differs somewhere (the source
-    /// snap's `off`: the ring cannot take it, A1).
+    /// `Mods::Unknown` at every press AND every release answers as `Known(0)` (row, answer, states); `Known(ALT)` at a press
+    /// differs somewhere (the source snap's `off`: the ring cannot take it, A1), and so do `Known(SHIFT)` / `Known(CTRL)` at a
+    /// release (the bin's load and select, STRIAFACEBINB SR1310: adding the release's modifiers changed no other road).
     #[test]
     fn faceroute_unknown_mods() {
-        let mut alt_differs = false;
+        let (mut alt_differs, mut shift_differs, mut ctrl_differs) = (false, false, false);
         sweep(|sc, ev| {
-            let Some(Input::Press { x, y, mods: Mods::Known(0) }) = ev.input else { return };
+            let (x, y, press) = match ev.input {
+                Some(Input::Press { x, y, mods: Mods::Known(0) }) => (x, y, true),
+                Some(Input::Release { x, y, mods: Mods::Known(0) }) => (x, y, false),
+                _ => return,
+            };
             let run = |m: Mods| {
-                let e = Event { input: Some(Input::Press { x, y, mods: m }), from: ev.from };
+                let input = if press { Input::Press { x, y, mods: m } } else { Input::Release { x, y, mods: m } };
+                let e = Event { input: Some(input), from: ev.from };
                 let (mut st, mut ed) = (sc.st, sc.ed.clone());
                 let r = reference(&ORDER, &e, sc, &mut st, &mut ed);
                 (r, st, ed)
             };
             let k0 = run(Mods::Known(0));
             assert_eq!(run(Mods::Unknown), k0, "{ev:?}");
-            alt_differs |= run(Mods::Known(keys::ALT)) != k0;
+            if press {
+                alt_differs |= run(Mods::Known(keys::ALT)) != k0;
+            } else {
+                shift_differs |= run(Mods::Known(keys::SHIFT)) != k0;
+                ctrl_differs |= run(Mods::Known(keys::CTRL)) != k0;
+            }
         });
-        assert!(alt_differs);
+        assert!(alt_differs && shift_differs && ctrl_differs, "{alt_differs} {shift_differs} {ctrl_differs}");
     }
 
     /// The host test `striaclipinfohoverleave_another_surface_clears_the_pointer` (stria tests/nle.rs), its numbers: split 0 / 1,
@@ -493,7 +565,7 @@ mod faceroute_tests {
         let (x, y) = (l.x_of(15) as f64 + 0.5, l.tracks_y as f64 + 10.0);
         st.pointer = Some((x, y));
         assert_eq!(hovered_clip(&st, &ed, &l), Some((0, 1)), "the tracks Surface's pointer over B");
-        let from = Surfaces { got: Some(0), face: Some(1), preview: Some(0), tracks: Some(1) };
+        let from = Surfaces { got: Some(0), face: Some(1), preview: Some(0), tracks: Some(1), bin: None };
         assert!(!leave(&Event { input: Some(Input::Resize { w: 320, h: 60 }), from }, &mut st, &ed, &l, false));
         assert_eq!(st.pointer, Some((x, y)), "a resize is not a pointer message");
         assert!(!leave(&Event { input: Some(Input::Move { x: 5.0, y: 5.0 }), from }, &mut st, &ed, &l, false));
@@ -523,7 +595,7 @@ mod faceroute_tests {
         let ev = Event { input: Some(Input::Press { x: 5.0, y: mid(2), mods: Mods::Known(0) }), from: Surfaces::default() };
         assert_eq!(drop_stale_grab(&ev, &mut st, &ed, &l), Dropped { noted: false, held: true });
         assert_eq!(st.track_grab, None);
-        let r = release(&Input::Release { x: 5.0, y: mid(2) }, &mut st, &mut ed, &at).unwrap();
+        let r = release(&Input::Release { x: 5.0, y: mid(2), mods: Mods::Known(0) }, &mut st, &mut ed, &at).unwrap();
         assert!(matches!(r.arm, ReleaseArm::Click(_)), "{r:?}");
         assert_eq!((&ed.timeline, ed.undo_depth()), (&tl1, undo1), "nothing moved");
         let mv = Event { input: Some(Input::Move { x: 5.0, y: mid(2) }), from: Surfaces::default() };

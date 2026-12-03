@@ -1,0 +1,71 @@
+   122-   124     3 preview
+   238-   241     4 on [STOP]
+   443-   446     4 layout [STOP]
+  1473-  1476     4 takes [STOP]
+  1590-  1592     3 pointer_role
+  1594-  1600     7 layout_for [STOP]
+  2424-  2426     3 reel_line
+  2428-  2430     3 message_text
+  2741-  2743     3 hovered_clip [STOP]
+  2771-  2774     4 hover_dwelt
+  2864-  2870     7 eta_of
+  2874-  2876     3 eta_secs
+  2896-  2904     9 export_line
+  2909-  2912     4 job_line
+  2961-  2966     6 eta_of_rate
+  2970-  2976     7 job_eta
+  2980-  2989    10 eta_words_of
+  3011-  3013     3 stall_words
+  3028-  3032     5 stall_since
+  3036-  3038     3 finishing_words
+  4443-  4449     7 clip_reel_line
+  4474-  4476     3 info_text
+  4913-  4918     6 grade_note
+  5132-  5147    16 verb [STOP]
+  6911-  6913     3 shuttle_line
+  7292-  7298     7 reel_words
+  7323-  7341    19 preview_meter_input
+  7443-  7445     3 roll_tool_note
+  7641-  7646     6 waiting_note
+  7667-  7672     6 crop_drag_surface
+  7674-  7715    42 crop_drag_on
+  7729-  7747    19 history_pick
+  7750-  7769    20 history_pick_at
+  7774-  7785    12 history_entry_at
+  7860-  7864     5 video_of
+  8272-  8274     3 picked_line
+  8778-  8788    11 redo_pick_at
+  8793-  8803    11 redo_entry_at
+  9206-  9208     3 ripple_all_note
+  9725-  9727     3 placement_note
+  9736-  9741     6 xform_drag_surface
+  9743-  9788    46 xform_drag_on
+  9800-  9815    16 preview_history_input
+ 10984- 10992     9 stack_note
+ 11511- 11513     3 entry_line
+ 11548- 11550     3 entry_name
+ 11560- 11562     3 export_running_name
+ 11564- 11566     3 running_note
+ 11657- 11670    14 xform_hover
+ 11828- 11864    37 xform_split_pointer
+ 11866- 11868     3 xform_preview_corner
+ 12158- 12160     3 byte_at
+ 12163- 12171     9 caret_line
+ 13041- 13059    19 xform_cursor_now
+ 13062- 13069     8 cursor_changed
+ 13547- 13553     7 band_cursor
+ 14520- 14538    19 seq_marks_fact
+ 15067- 15069     3 label_tag
+ 15099- 15101     3 reel_named
+ 16425- 16429     5 marks_loop_line
+ 20438- 20443     6 drop_track_grab [STOP]
+ 21311- 21322    12 crop_hover
+ 21324- 21326     3 crop_hover_sides
+ 21332- 21334     3 preview_key
+ 22388- 22390     3 reel_line_clip
+ 23681- 23685     5 marks_loop_span
+ 23871- 23874     4 preview_as
+ 23878- 23888    11 frame_in
+ 24266- 24273     8 export_line_passes
+ 24283- 24287     5 pass_of
+units 70 lines 579

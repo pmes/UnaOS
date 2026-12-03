@@ -1,0 +1,48 @@
+# STRIAFACEBINB cut b (SR1310): host suites before (a6e5181f2) and after (the cut b tree); CARGO_TARGET_DIR tgt-striafacepress, CARGO_BUILD_JOBS=2
+## rc
+base:
+free_before_timeline_core=14988
+timeline_core rc=0
+free_before_stria=14923
+stria rc=101
+free_before_stria-view=15022
+stria-view rc=0
+free_before_nle=15008
+nle rc=0
+DONE
+after cut b:
+free_before_timeline_core=15024
+timeline_core rc=0
+free_before_stria=14981
+stria rc=101
+free_before_stria-view=15009
+stria-view rc=0
+free_before_nle=15044
+nle rc=0
+DONE
+## counts
+base timeline_core: 1659 passed 0 failed
+base stria: 1804 passed 1 failed
+base stria-view: 391 passed 0 failed
+base nle: 60 passed 0 failed
+b timeline_core: 1666 passed 0 failed
+b stria: 1804 passed 1 failed
+b stria-view: 391 passed 0 failed
+b nle: 60 passed 0 failed
+## failing names (both runs)
+FAILED striaentryusage_bare_word_refused_with_usage
+FAILED striaentryusage_bare_word_refused_with_usage
+## pass / fail NAME set diff (base -> after), per crate
+== timeline_core
+324a325,331
+> ok face::bin::facebin_tests::facebin_absent_face_answers_none
+> ok face::bin::facebin_tests::facebin_carry_as_host
+> ok face::bin::facebin_tests::facebin_input_seam
+> ok face::bin::facebin_tests::facebin_lost_and_unused
+> ok face::bin::facebin_tests::facebin_ranged_carry_as_host
+> ok face::bin::facebin_tests::facebin_release_mods
+> ok face::bin::facebin_tests::facebin_thumb_and_wheel_as_host
+== stria
+== stria-view
+== nle
+## handlers/stria/tests/face_goldens.txt: git diff --exit-code empty (unchanged)

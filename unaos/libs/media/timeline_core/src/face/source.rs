@@ -113,7 +113,7 @@ pub fn source_scrub(ev: &Event, st: &mut State, ed: &mut EditorState, at: &Sourc
     let role = st.src_scrub?;
     let (x, y, up) = match ev.input {
         Some(Input::Move { x, y }) => (x, y, false),
-        Some(Input::Release { x, y }) => (x, y, true),
+        Some(Input::Release { x, y, .. }) => (x, y, true),
         _ => return None,
     };
     let ours = match (ev.from.preview, role) {
@@ -219,8 +219,8 @@ pub fn source_drag(ev: &Event, st: &mut State, ed: &mut EditorState, at: &At, dy
             st.pointer = Some((x, y));
             SourceDragged::Moved(m)
         }
-        Input::Release { x, y } if live => {
-            let r = release(&Input::Release { x, y: y - dy }, st, ed, at);
+        Input::Release { x, y, mods } if live => {
+            let r = release(&Input::Release { x, y: y - dy, mods }, st, ed, at);
             st.pointer = Some((x, y));
             SourceDragged::Released(r)
         }
@@ -280,7 +280,7 @@ mod facesource_tests {
         fn from(&self, got: u32) -> Surfaces {
             match self.split {
                 false => Surfaces { got: Some(got), ..Surfaces::default() },
-                true => Surfaces { got: Some(got), face: Some(1), preview: Some(0), tracks: Some(1) },
+                true => Surfaces { got: Some(got), face: Some(1), preview: Some(0), tracks: Some(1), bin: None },
             }
         }
         /// One input through the order: the source rows answered by their core fns (the sounds recorded), every other row
@@ -323,7 +323,7 @@ mod facesource_tests {
     }
 
     fn btn(down: bool, x: f64, y: f64) -> Input<'static> {
-        if down { Input::Press { x, y, mods: Mods::Known(0) } } else { Input::Release { x, y } }
+        if down { Input::Press { x, y, mods: Mods::Known(0) } } else { Input::Release { x, y, mods: Mods::Known(0) } }
     }
 
     /// `striasourcescrub_drag_seeks_the_source_per_move` (stria nle_face.rs): the press on the strip then moves scrub the source
