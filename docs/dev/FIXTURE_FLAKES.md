@@ -968,7 +968,7 @@ MODEL's rect and not "the rect changed", because a wait on the leg's own inequal
 wearing a loop. The verdict expression (`rect_before == 0 || rect_after != rect_before`) is unchanged, so a
 strip that shrinks without re-publishing its rect — the defect the leg was written for — never settles, the
 budget runs out, and the leg reds as it always did. The wait is REPORTED, never gated on:
-`[dock] vacate settle folds=<n> wait_ms=<ms> reconciles=<r> budget_ms=250 -> SETTLED | UNSETTLED why=no-pass |
+`[dock] vacate settle [leg=<before|after>] folds=<n> wait_ms=<ms> reconciles=<r> budget_ms=250 -> SETTLED | UNSETTLED why=no-pass |
 UNSETTLED why=pass-ran`, no `PASS`/`FAIL`/`SKIP` token, so it trips no DEFAULT_FORBID and satisfies no
 REQUIRE. The `:: DOCK: strip` line and its `x86-witness.spec` pin are unchanged; no knob added.
 
@@ -1007,6 +1007,18 @@ What is OWED is the metal reading: flight 12's DOCK line must read `vacate=true 
 `[dock] vacate settle folds=<n> … -> SETTLED` above it. `folds=` there is the first per-leg measurement of
 how long five real cores hold `COMP_GATE` against a boot-task fixture; an `UNSETTLED why=pass-ran` on metal
 would mean the metal half has a second mechanism this entry has not seen.
+
+**DOCKVAC2 — the BEFORE-sample (2026-12-03, exec-stor1mv, LEDGER SR10247 round 3).** DOCKVAC settled only the
+after-sample. On the x86 installdemo lane the leg still read `vacate=false` with `[dock] vacate settle folds=0 ...
+-> SETTLED` above it (b5012592f 5 of 6, fd08fb354 1 of 4). A temporary witness (run dw1, evidence
+`docs/dev/evidence/wave36-local/stor1mv/`) read the slot BEFORE the closes as x=310 w=660 — the strip from before the
+fixture's three windows — while the live model with them demanded x=148 w=984; after the closes the model was x=310
+w=660 again, equal to the stale slot, so the after-settle was met at once. Not the declined-PAINT arm (its once-latched
+`[dock] paint declined ... -> OWED` is in no capture): the pass declined at `compose`'s silent `panel_snapshot` refusal
+after its `census` line printed, or no pass reached `compose` at all (f3). The before-sample is now
+`vacate_settle(pw, ph, "before")`, the same predicate, budget and report; the line carries `leg=before|after`. The
+verdict is unchanged. Still red, honestly: a gate held past the 250 ms budget (`leg=before ... UNSETTLED why=no-pass`).
+One green on the old code (i3: `folds=0`, no reconcile between the closes and the verdict) is not decoded.
 
 ## Class 2 — the evidence taps lose lines to a margin-tight serial ring
 
