@@ -38,6 +38,14 @@
 //!   evaluates in document order, THE writer keeps the expression (never its value); [`Replay::params`] the parameter
 //!   row, [`replay_with`] the document replayed with overrides (id -> value) without touching its text. Integer slots,
 //!   the header and library documents take no expression.
+//! * VUGDOCNAMES (SR1339, RD-2): the persistent names — a fillet / chamfer edge is named by brep_core's word, the
+//!   index form `[op role a b]` ([`Stmt::Fillet`] / [`Stmt::Chamfer`], resolved by today's exact rule) or the SOURCE
+//!   form (`[edge [swept extrude l1] [swept extrude l2]]`, [`Stmt::Referenced`], the words stored as the document's own
+//!   text with its own entity ids), read and spelled by brep_core's `Ref::from_word_with` / `to_word_with` and resolved
+//!   at replay by `Brep::resolve_edge`; replay stamps each swept face with the declaring statement's index so one
+//!   document id names one entity; [`upgrade`] rewrites index words to the source words the replayed body mints
+//!   ([`write`] stays a pure Doc -> text), [`edge_word`] spells a reference a face picked; a source an edge word names
+//!   that is not on the body is `Fault::SourceGone` at the statement's line, naming the id as written.
 //! * VUGMAKEMACHINELIB (SR544): a machine from a library — `machine <id> lib=<name>` resolved at [`read_with`] through
 //!   a caller's [`Lib`] (doc_core opens no file), held in the statement as [`MachineLib`], written back as `lib=`;
 //!   [`machine_of`] the ONE road from a document to make_core's `Machine`, the library's axes / tools folded in.
@@ -89,6 +97,7 @@ pub use replay::{Failure, Fault, RefKind, Replay, SketchOut, SolidOut, brep_prof
 pub use replay::{BodyOut, FLUSH_HINT}; // VUGDOCBOOL (SR1332) // VUGFACEJOURNALFAULTFIXREF (SR590): RefKind
 pub use expr::{BinOp, Expr, Func}; // VUGDOCPARAM (SR1334)
 pub use replay::{Overridden, ParamOut, replay_with}; // VUGDOCPARAM (SR1334)
+pub use replay::{edge_word, upgrade}; // VUGDOCNAMES (SR1339)
 pub use write::{escape, f64_text, write};
 
 /// The one tolerance policy (BP-vug-2): sketch_core's re-export (geom_core's `Tol` once VUGSHIMSWAP folds).
@@ -259,6 +268,12 @@ pub enum Stmt {
     /// (never itself `Driven`; a `Combined` sits inside), `exprs` the expression of each such value by [`Slot`]. An older
     /// face that matches `Stmt::Extrude` by variant never reads a driven value as a literal it could save over.
     Driven { stmt: Box<Stmt>, exprs: BTreeMap<Slot, Expr> },
+    // VUGDOCNAMES (SR1339, RD-2): the persistent names.
+    /// A fillet / chamfer at least one of whose edges is named in brep_core's SOURCE form: `edit` is the [`Stmt::Fillet`]
+    /// / [`Stmt::Chamfer`] with `edges` empty (its id, `on` and values), `edges` every word in order, each the canonical
+    /// bracketed word spelled with the document's own entity ids (an index word among them is its `[op role a b]`).
+    /// Text, never numbers: a statement inserted earlier cannot re-point a stored word. A [`Stmt::Driven`] wraps one.
+    Referenced { edit: Box<Stmt>, edges: Vec<String> },
 }
 
 /// VUGDOCPARAM (SR1334): where an expression stands in its statement — the key and the 0-based index of the number
@@ -296,6 +311,7 @@ impl Stmt {
             Stmt::Boolean { id, .. } => Some(id),
             Stmt::Param { id, .. } => Some(id), // VUGDOCPARAM (SR1334)
             Stmt::Driven { stmt, .. } => stmt.id(),
+            Stmt::Referenced { edit, .. } => edit.id(), // VUGDOCNAMES (SR1339)
             Stmt::Axis(_) | Stmt::Tool(_) | Stmt::Stock(_) | Stmt::Fixture(_) | Stmt::Photo { .. } => None, // VUGDOCPHOTOREF (SR652)
         }
     }
@@ -357,6 +373,8 @@ impl Stmt {
                 v.extend(exprs.values().flat_map(|e| e.params()));
                 v
             }
+            // VUGDOCNAMES (SR1339): the edit's own references; a source word's entity is a source, not a dependency.
+            Stmt::Referenced { edit, .. } => edit.refs(),
             Stmt::Sketch { .. }
             | Stmt::Machine(_)
             | Stmt::Axis(_)
@@ -508,26 +526,7 @@ pub(crate) const SIDES: [(&str, Side); 2] = [("outside", Side::Outside), ("insid
 pub(crate) const YESNO: [(&str, bool); 2] = [("yes", true), ("no", false)];
 pub(crate) const FACE_DIRS: [(&str, make_core::op::FaceDir); 2] =
     [("x", make_core::op::FaceDir::X), ("y", make_core::op::FaceDir::Y)];
-// VUGFACEFILLET (SR511): the words of a brep_core edge `Name` (ONE spelling each), read and written as `[op role a b]`.
-pub(crate) const OP_KINDS: [(&str, brep_core::OpKind); 6] = [
-    ("extrude", brep_core::OpKind::Extrude),
-    ("revolve", brep_core::OpKind::Revolve),
-    ("boolean", brep_core::OpKind::Boolean),
-    ("import", brep_core::OpKind::Import),
-    ("fillet", brep_core::OpKind::Fillet),
-    ("chamfer", brep_core::OpKind::Chamfer),
-];
-pub(crate) const ROLES: [(&str, brep_core::Role); 9] = [
-    ("cap_start", brep_core::Role::CapStart),
-    ("cap_end", brep_core::Role::CapEnd),
-    ("side", brep_core::Role::Side),
-    ("seam", brep_core::Role::Seam),
-    ("sweep", brep_core::Role::Sweep),
-    ("section", brep_core::Role::Section),
-    ("entity", brep_core::Role::Entity),
-    ("blend", brep_core::Role::Blend),
-    ("trim", brep_core::Role::Trim),
-];
+// VUGDOCNAMES (SR1339): the edge `Name` words are brep_core's `OP_WORDS` / `ROLE_WORDS` / `Name::to_word` (one table).
 
 // VUGDOCBOOL (SR1332): the `as=` words (the word `new` is the bare statement) and the `op=` words, ONE spelling each,
 // both onto brep_core's own `Op` (no doc_core copy of it).
@@ -538,12 +537,6 @@ pub(crate) const BOOL_OPS: [(&str, brep_core::Op); 3] = [
     ("difference", brep_core::Op::Difference),
     ("intersection", brep_core::Op::Intersection),
 ];
-
-/// VUGFACEFILLET (SR511): an edge `Name` as its four words, `extrude cap_end 0 2` (the writer brackets it; replay's
-/// `NoSuchEdge` / `AmbiguousEdge` carry it).
-pub(crate) fn name_words(n: &brep_core::Name) -> String {
-    alloc::format!("{} {} {} {}", word_of(&OP_KINDS, n.op), word_of(&ROLES, n.role), n.a, n.b)
-}
 
 /// The word for `v` in `table` (every enum value has one).
 pub(crate) fn word_of<T: Copy + PartialEq>(table: &[(&'static str, T)], v: T) -> &'static str {

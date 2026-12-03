@@ -336,8 +336,16 @@ fn stmt<'a>(w: &mut W<'a>, s: &'a Stmt) {
         }
         Stmt::Op { id, on, op } => write_op(w, id, on, op),
         // VUGFACEFILLET (SR511): the edge edits.
-        Stmt::Fillet { id, on, edges, r } => write_edit(w, "fillet", id, on, edges, &[("r", *r)]),
-        Stmt::Chamfer { id, on, edges, d1, d2 } => write_edit(w, "chamfer", id, on, edges, &[("d1", *d1), ("d2", *d2)]),
+        Stmt::Fillet { id, on, edges, r } => write_edit(w, "fillet", id, on, &index_words(edges), &[("r", *r)]),
+        Stmt::Chamfer { id, on, edges, d1, d2 } => {
+            write_edit(w, "chamfer", id, on, &index_words(edges), &[("d1", *d1), ("d2", *d2)])
+        }
+        // VUGDOCNAMES (SR1339): the edit's own line, its edges the stored canonical words.
+        Stmt::Referenced { edit, edges } => match &**edit {
+            Stmt::Fillet { id, on, r, .. } => write_edit(w, "fillet", id, on, edges, &[("r", *r)]),
+            Stmt::Chamfer { id, on, d1, d2, .. } => write_edit(w, "chamfer", id, on, edges, &[("d1", *d1), ("d2", *d2)]),
+            other => stmt(w, other),
+        },
         Stmt::Scan { id, path, pose, confidence } => {
             w.head("scan", id);
             w.s("path", path);
@@ -601,19 +609,23 @@ pub(crate) fn stmt_text(s: &Stmt) -> String {
     w.out
 }
 
-/// VUGFACEFILLET (SR511): `<verb> <id> on=<feature> edges=[[op role a b] ...]` then the values in the given order.
-fn write_edit(w: &mut W, verb: &str, id: &str, on: &str, edges: &[brep_core::Name], vals: &[(&str, f64)]) {
+/// VUGDOCNAMES (SR1339): index `Name`s as their bracketed words, brep_core's `Name::to_word` (the one table).
+fn index_words(edges: &[brep_core::Name]) -> alloc::vec::Vec<String> {
+    edges.iter().map(|n| format!("[{}]", n.to_word())).collect()
+}
+
+/// VUGFACEFILLET (SR511): `<verb> <id> on=<feature> edges=[<word> ...]` then the values in the given order; each word
+/// bracketed (an index word `[op role a b]`, a source word as stored, VUGDOCNAMES SR1339).
+fn write_edit(w: &mut W, verb: &str, id: &str, on: &str, edges: &[String], vals: &[(&str, f64)]) {
     w.head(verb, id);
     w.w("on", on);
     w.key("edges");
     w.out.push('[');
-    for (i, n) in edges.iter().enumerate() {
+    for (i, e) in edges.iter().enumerate() {
         if i > 0 {
             w.out.push(' ');
         }
-        w.out.push('[');
-        w.out.push_str(&crate::name_words(n));
-        w.out.push(']');
+        w.out.push_str(e);
     }
     w.out.push(']');
     for (k, x) in vals {

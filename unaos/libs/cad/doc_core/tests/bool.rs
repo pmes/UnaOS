@@ -480,10 +480,12 @@ fn an_edit_on_a_feature_stands_in_its_body() {
 }
 
 #[test]
-fn a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source() {
-    // MUST FLIP with M2 / D2 (RD-2: names carry their source). Both operands of the cut mint generator names from
-    // their own profile's loop 0 segment 0, so after the cut the plate's and the bore's edges share words: a fillet
-    // naming them on the cut body is refused by name today, never a guess.
+fn a_fillet_on_a_cut_body_resolves_by_its_source_to_the_closed_form() {
+    // FLIPPED by VUGDOCNAMES (SR1339, D2 / RD-2): both operands of the cut mint generator names from their own profile's
+    // loop 0 segment 0, so after the cut the plate's and the bore's edges share index words and a fillet naming one by
+    // its index word still refuses AmbiguousEdge by name (now with its count); named by its SOURCE word (the faces it
+    // lies between, each with its operand), the plate's corner edge resolves and fillets to the closed form
+    // V = 12000 - 250 pi - (1 - pi/4) r^2 t (r = 1, t = 10); MEASURED rel error below, pinned 1e-14.
     let d = canonical(&through_hole());
     let r = replay(&d, d.tol);
     let body = &r.bodies[0].brep;
@@ -497,8 +499,27 @@ fn a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source() 
     d2.stmts.push(Stmt::Fillet { id: "f1".into(), on: "hole".into(), edges: vec![shared], r: 1.0 });
     let r2 = replay(&d2, d2.tol);
     assert_eq!(r2.failures.len(), 1, "{:?}", r2.failures);
-    // Measured today: the first name two edges of the cut body carry is `extrude sweep 0 0`.
-    assert!(matches!(&r2.failures[0].fault, Fault::AmbiguousEdge { name, .. } if name == "extrude sweep 0 0"), "{:?}", r2.failures[0].fault);
+    // Measured: the first name two edges of the cut body carry is `extrude sweep 0 0`, carried by two edges.
+    assert!(matches!(&r2.failures[0].fault, Fault::AmbiguousEdge { name, count: 2, .. } if name == "extrude sweep 0 0"), "{:?}", r2.failures[0].fault);
+    // The plate's corner edge among them (two plane faces), named by its source word.
+    let plane = |f: &brep_core::Face| matches!(f.surface, brep_core::Surface::Plane { .. });
+    let e = body
+        .edges_named(shared)
+        .find(|&e| {
+            let faces: Vec<&brep_core::Face> = body.coedges.iter().filter(|c| c.edge == e).map(|c| &body.faces[body.loops[c.loop_ as usize].face as usize]).collect();
+            faces.len() == 2 && faces.iter().all(|f| plane(f))
+        })
+        .expect("the plate's corner edge carries the shared word");
+    let word = doc_core::edge_word(&d, &body.edge_ref(e).expect("it mints")).expect("spelled");
+    assert_eq!(word, "[edge [operand 0 [swept extrude s1l1]] [operand 0 [swept extrude s1l4]]]");
+    let d3 = canonical(&format!("{}fillet f1 on=hole edges=[{word}] r=1\n", write(&d)));
+    let r3 = replay(&d3, d3.tol);
+    assert!(r3.failures.is_empty(), "{:?}", r3.failures);
+    let want = 12000.0 - 250.0 * PI - (1.0 - PI / 4.0) * 10.0;
+    let got = properties(&r3.bodies[0].brep, d3.tol).expect("mass").volume;
+    let rel = ((got - want) / want).abs();
+    println!("VUGDOCNAMES flip: corner fillet on the cut body rel {rel:e}");
+    assert!(rel <= 1e-14, "rel {rel:e}");
 }
 
 #[test]
