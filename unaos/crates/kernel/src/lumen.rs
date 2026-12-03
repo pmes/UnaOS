@@ -476,7 +476,7 @@ pub fn lumenfast() {
     serial_println!(":: LUMENFAST: first_line=none -> SKIP reason=no-el0-loader :: bound_ms={}", BOUND_MS);
 }
 
-/// Resident face bytes the fulfiller served this boot; 0 on a build without `selfdiag` (the path door reads faces from the volume there: LUMENFAST is keyed on `selfdiag`, PATHAUTH SR10251).
+/// Resident face bytes the fulfiller served this boot; 0 on a build without `selfdiag` (LUMENFAST is keyed on `selfdiag`; the path door itself is on every build since PATHAUTH SR10251 and reads faces from the volume there).
 #[cfg(any(target_arch = "x86_64", feature = "aarch64_el0"))]
 fn resident_served() -> u64 {
     #[cfg(feature = "selfdiag")]

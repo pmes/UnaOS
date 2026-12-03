@@ -1,0 +1,9 @@
+# -> FAIL lines (first 30 chars), before vs after, x86 native-root lane (UNAFS SELFDIAG AHCI AHCI_WRITE AHCIROOT, card on SATA)
+3c3
+< PATHAUTH: root=native holes=6 
+---
+> PREEMPTAUDIT: sites=176 isr=13
+5c5
+< VERDICTS: before_deferred=39 m
+---
+> VERDICTS: before_deferred=38 m

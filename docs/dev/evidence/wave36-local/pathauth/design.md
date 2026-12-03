@@ -260,3 +260,11 @@ aarch64 `IrqGuard`); aarch64 `owner_row` mounts the FAT the way `sys_open` does 
 4. `kernel_only` on the full path runs in `el0_locate` BEFORE the walk and `create_in_dir`, so O_CREAT `/HCRON/X` makes
    nothing.
 5. bootdisk.rs:1398 (home-soil) — checked below in the implementation: it binds only non-root disks.
+
+## REVISION 2 (after the aether lane, measured): `aether` / `stria` KEEP `selfdiag`
+Dropping the implication lost LUMENFAST's resident faces on aether-only builds: the x86 `UNAOS_WC=1 UNAOS_AETHER=1`
+lane read faces=3 / font8x8 / font8x8 on its three launches (justify-paint FAIL) against faces=4 / font8x8 / faces=2 on
+the base (`aether-diff.txt`). `video/text.rs` keys the resident faces on `selfdiag` and is not this arc's to edit, so
+"what they actually need" can only be spelled `selfdiag` today. After H1 `selfdiag` lends no authority (it adds the boot
+log tap, `tests selfdiag` and the resident faces), so the implication is harmless; it stays, said in Cargo.toml and
+SECURITY.md, with a QUEUE line: put LUMENFAST on its own feature, then `aether = []`, `stria = []`.

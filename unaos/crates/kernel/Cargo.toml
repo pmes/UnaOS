@@ -3830,10 +3830,13 @@ una = [] # UNAMETAL (LEDGER SR90, R104): `tests una` (crate::unaapp, x86) — AP
 # AETHERMETAL (LEDGER SR66): UNAOS_AETHER=1 arms `tests aether` (crate::aether) — APPS/AETHER.ELF, the browser as ONE
 # ring-3 program (crates/user-aether: html_core + css_core + font_core, a CSS2 block + inline formatter), validated
 # by the production loader in the ELF-window model, spawned as `bg` spawns it, its page report read at the console
-# seam (`:: AETHERAPP: … painted=<n> lines=<n> -> PASS ::`). It implied `selfdiag` while SYS_PATH_READ (the file surface
-# the program reads /system/doc/welcome.html and the faces through) existed only on selfdiag kernels; PATHAUTH (LEDGER
-# SR10251) put the path door on every build of both arches, always as the caller, and dropped the implication (it also
-# carried selfdiag's installer grant into every Aether image). The program and its staging exist on every
+# seam (`:: AETHERAPP: … painted=<n> lines=<n> -> PASS ::`). It implied `selfdiag` for SYS_PATH_READ, the file surface the
+# program reads /system/doc/welcome.html and the faces through. PATHAUTH (LEDGER SR10251) put that door on every build of
+# both arches, always as the caller, and deleted selfdiag's installer grant, so the implication carries no authority any
+# more. It STAYS for one thing: LUMENFAST's kernel-resident faces (`video/text.rs` `resident_*`, keyed on `selfdiag`; that
+# file is not PATHAUTH's to edit). Dropped, the aether lane measured faces=3/font8x8/font8x8 on its three launches
+# against faces=4/font8x8/faces=2 with it, and justify-paint FAILed (docs/dev/evidence/wave36-local/pathauth/aether-diff.txt).
+# Owed (QUEUE): LUMENFAST on its own feature, then `aether = ["selfdiag"]`. The program and its staging exist on every
 # build; the knob adds the fixture only. x86 runs it (aarch64 prints SKIP: no AETHER.ELF for that loader yet).
 # Kept in sync with `unaos/arroyo` (the x86 `_feats` arm) and `unaos/builder/src/main.rs`.
 aether = []
@@ -3842,13 +3845,13 @@ aether = []
 # as ONE ring-3 program (crates/user-stria: demux_core + vp8/vp9/av1/h264_core + audio_core), validated by the
 # production loader in the ELF-window model, spawned with the staged /system/test-f/TEST.WEBM, its lines read at the
 # console seam (`:: STRIAAPP: image=/apps/STRIA.ELF window=elf frames=<n> audio=<ok|none> drift_ms=<n> -> PASS ::`),
-# and STRIA.ELF first in line for the media types it declares (fs/assoc.rs `registrants_in`). It implied `selfdiag` for
-# SYS_PATH_READ, the file surface the program reads the file through; PATHAUTH (LEDGER SR10251) put that door on every
-# build of both arches and dropped the implication. The program and its staging exist on every
+# and STRIA.ELF first in line for the media types it declares (fs/assoc.rs `registrants_in`). It implies `selfdiag`: once
+# for SYS_PATH_READ (on every build since PATHAUTH, LEDGER SR10251, with no authority grant left in `selfdiag`), now only
+# for LUMENFAST's resident faces, as `aether` (owed: LUMENFAST on its own feature). The program and its staging exist on every
 # build; the sound it plays is una-abi STRIAMETAL's (rmbp-ledger B618: x86 over `hda-tone`, aarch64 refused by name).
 # Kept in sync with `unaos/arroyo` (the `_feats` arm and the `K8_FEATS` arm), `unaos/builder/src/main.rs`,
 # `unaos/scripts/banner-cert.sh` and the three image-line env files.
-stria = []
+stria = ["selfdiag"]
 
 # SELFDIAG (rmbp-ledger B324, R82): UNAOS_SELFDIAG=1 arms the smart installer's diagnosis loop's kernel half —
 # the BOOT LOG ON DISK (crate::bootwit: every `:: TAG: ... -> PASS|FAIL|SKIP ::` line and the `:: BOOT:`
