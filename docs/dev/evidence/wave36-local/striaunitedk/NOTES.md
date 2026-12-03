@@ -67,3 +67,25 @@ qemu.md).
 The whole check on 87f80afbb was running when the machine ran out of memory and rebooted (67 of the 98 cfg legs had returned rc 0;
 truncated, so no verdict). By the coordinator's word it is not rerun here: the whole check is owed on the merge of this branch with
 SR1312 (origin/exec-rmbp-striaunited2 0274a9afb), which is the kernel leg of record.
+
+## The merge with SR1312 (origin/exec-rmbp-striaunited2 0274a9afb) — the kernel leg of record
+- 16f469ee4 merges 0274a9afb with no conflict. Its tree is 0274a9afb plus this directory's NOTES.md and qemu.md. The x86 kernel cargo check is rc 0, with 164 warnings as before.
+- ace4e4013 holds the help in a table. `ring_table()` builds `face::HelpTable::ring` once per open EDL into `Edit.help`, over the same predicate: the fold's bytes minus PLAYER_SEEK. `help_over` and `help_show` read `e.help.rows()`; before, the rows were rebuilt on every paint. No kernel test counted help rows or held the old "N more actions" sentence.
+- The `tests nleplan` route leg now opens the help with `?` through edit_key and requires the held table to be non-empty.
+- The re-targeting code is untouched.
+- QEMU lane on ace4e4013 (same knobs, `CARGO_BUILD_JOBS=4`, one QEMU):
+  - sidecar `mode=full completion=complete`, sha=ace4e401
+  - banner carries wc,videoplayer,quarry
+  - serial lines:
+    - 1768 `[nle] edit help shown=1 rows=102 cols=1 at=0` (93 action rows + 9 reason rows, SR1312's count)
+    - 1769 `[nleplan] help key=? shown=1 held_rows=102`
+    - 1787 `:: NLEPLAN: route=1 seek=1 shuttle=1 scrub=1 point=1 -> PASS ::`
+  - artifact: `[nleplan] help key=? shown=` 1
+  - rc=1 from 27 FAIL families outside the Player (DOCK, LOGINRENDER, STARFIELD are among the moving set named in qemu.md)
+- The whole `./arroyo check` on the clean tip ace4e4013, with UNAOS_MEDIA_VECTORS set (nothing downloaded), `CARGO_BUILD_JOBS=4`, 07:20 to 08:50 UTC:
+  - 98 kernel cfg legs, every one rc 0 ("kernel cfg coverage OK (98 legs)")
+  - GATE-BRACES: 516 files balance
+  - x86_64 OK, aarch64 OK, bootloader OK
+  - userspace x86_64 OK (15 crates), aarch64 OK (11 crates)
+  - GATE-HOSTTESTS: host suites green (root workspace 20 crates, kernel workspace net and rast); 115 `test result: ok`, 0 FAILED
+  - check rc=1 from one red gate, `deps` ("deps-audit --check (policy any): 90 crates, 25 failing"), which is red at the base too; no Cargo file is touched. The other 25 gates are green, oneface 20/20.
