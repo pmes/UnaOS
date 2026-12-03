@@ -1,0 +1,96 @@
+SKIP B375 line 408: cell also says ['refuted']
+FIX B376 line 409: `done-unflown — VOLUMES2 ` -> `fixed-unflown — done-unflown — VOLUMES2 `
+FIX B384 line 417: `done-unflown — USBSTOR o` -> `fixed-unflown — done-unflown — USBSTOR o`
+FIX B385 line 418: `done-unflown — USBNET9 o` -> `fixed-unflown — done-unflown — USBNET9 o`
+FIX B386 line 419: `done-unflown — DECJOBHAN` -> `fixed-unflown — done-unflown — DECJOBHAN`
+FIX B387 line 420: `done-unflown — DESKTOPBU` -> `fixed-unflown — done-unflown — DESKTOPBU`
+FIX B388 line 421: `done-unflown — INPUTSTAL` -> `fixed-unflown — done-unflown — INPUTSTAL`
+FIX B389 line 422: `done-unflown — PREFSUI o` -> `fixed-unflown — done-unflown — PREFSUI o`
+FIX B390 line 423: `done-unflown — ROOTDISK ` -> `fixed-unflown — done-unflown — ROOTDISK `
+FIX B391 line 424: `done-unflown — SMALLFIX2` -> `fixed-unflown — done-unflown — SMALLFIX2`
+FIX B392 line 425: `done-unflown — EXFAT on ` -> `fixed-unflown — done-unflown — EXFAT on `
+FIX B393 line 426: `done-unflown — APPMENU2 ` -> `fixed-unflown — done-unflown — APPMENU2 `
+FIX B394 line 427: `done-unflown — DOCK2 on ` -> `fixed-unflown — done-unflown — DOCK2 on `
+FIX B395 line 428: `done-unflown — DIALOG on` -> `fixed-unflown — done-unflown — DIALOG on`
+FIX B396 line 429: `done-unflown — AUDIOCORE` -> `fixed-unflown — done-unflown — AUDIOCORE`
+FIX B397 line 430: `done-unflown — CLOCKCORE` -> `fixed-unflown — done-unflown — CLOCKCORE`
+FIX B398 line 431: `done-unflown — APPRES on` -> `fixed-unflown — done-unflown — APPRES on`
+FIX B399 line 432: `done-unflown — WINDOWCAP` -> `fixed-unflown — done-unflown — WINDOWCAP`
+SKIP B400 line 433: cell also says ['flown']
+FIX B401 line 434: `done-unflown — ROOTDISK2` -> `fixed-unflown — done-unflown — ROOTDISK2`
+FIX B402 line 435: `done-unflown — ATTRCOLUM` -> `fixed-unflown — done-unflown — ATTRCOLUM`
+FIX B403 line 436: `done-unflown — STACKGUAR` -> `fixed-unflown — done-unflown — STACKGUAR`
+FIX B404 line 437: `done-unflown — DIALOG2 o` -> `fixed-unflown — done-unflown — DIALOG2 o`
+FIX B405 line 438: `done-unflown — BEZEL on ` -> `fixed-unflown — done-unflown — BEZEL on `
+FIX B406 line 439: `done-unflown — PANICSCRE` -> `fixed-unflown — done-unflown — PANICSCRE`
+FIX B407 line 440: `done-unflown — SETTINGSF` -> `fixed-unflown — done-unflown — SETTINGSF`
+FIX B408 line 441: `built-unflown — APPEARAN` -> `fixed-unflown — built-unflown — APPEARAN`
+FIX B409 line 442: `done-unflown — FIRSTUSER` -> `fixed-unflown — done-unflown — FIRSTUSER`
+SKIP B410 line 443: cell also says ['flew']
+FIX B411 line 444: `built-unflown — GEN7 on ` -> `fixed-unflown — built-unflown — GEN7 on `
+FIX B413 line 446: `built-unflown — QUARRY3 ` -> `fixed-unflown — built-unflown — QUARRY3 `
+FIX B414 line 447: `built-unflown — LOCKREG ` -> `fixed-unflown — built-unflown — LOCKREG `
+SKIP B415 line 448: cell also says ['flew', 'flown', 'refuted']
+SKIP B417 line 450: cell also says ['landed']
+FIX B418 line 451: `built-unflown — NOTIFY o` -> `fixed-unflown — built-unflown — NOTIFY o`
+FIX B419 line 452: `built-unflown — PLAYER o` -> `fixed-unflown — built-unflown — PLAYER o`
+FIX B420 line 453: `built-unflown — QUERYFOL` -> `fixed-unflown — built-unflown — QUERYFOL`
+FIX B422 line 455: `built-unflown — GEN7B on` -> `fixed-unflown — built-unflown — GEN7B on`
+FIX B423 line 456: `built-unflown — FILETYPE` -> `fixed-unflown — built-unflown — FILETYPE`
+FIX B424 line 457: `built-unflown — FOLDERVI` -> `fixed-unflown — built-unflown — FOLDERVI`
+FIX B426 line 459: `built-unflown — STATUSTR` -> `fixed-unflown — built-unflown — STATUSTR`
+FIX B428 line 461: `built-unflown — APPSWITC` -> `fixed-unflown — built-unflown — APPSWITC`
+FIX B429 line 462: `done-unflown — WINMEMORY` -> `fixed-unflown — done-unflown — WINMEMORY`
+FIX B430 line 463: `done-unflown — LOGINWIND` -> `fixed-unflown — done-unflown — LOGINWIND`
+FIX B431 line 464: `built-unflown — LIDSLEEP` -> `fixed-unflown — built-unflown — LIDSLEEP`
+FIX B432 line 465: `built-unflown — NAMEINDE` -> `fixed-unflown — built-unflown — NAMEINDE`
+FIX B434 line 467: `built-unflown — VIDEOPLA` -> `fixed-unflown — built-unflown — VIDEOPLA`
+FIX B435 line 468: `built-unflown — NOTIFYPA` -> `fixed-unflown — built-unflown — NOTIFYPA`
+FIX B436 line 469: `built-unflown — COLUMNSV` -> `fixed-unflown — built-unflown — COLUMNSV`
+FIX B438 line 471: `done-unflown — XHCIMEDIA` -> `fixed-unflown — done-unflown — XHCIMEDIA`
+SKIP B439 line 472: cell also says ['flown']
+FIX B440 line 473: `built-unflown — DRAGDROP` -> `fixed-unflown — built-unflown — DRAGDROP`
+FIX B444 line 477: `built-unflown — RAWCORE ` -> `fixed-unflown — built-unflown — RAWCORE `
+FIX B445 line 478: `done-unflown — PRINCIPIA` -> `fixed-unflown — done-unflown — PRINCIPIA`
+FIX B446 line 479: `done-unflown — BTKEYSEAL` -> `fixed-unflown — done-unflown — BTKEYSEAL`
+FIX B447 line 480: `done-unflown — OPENERTRU` -> `fixed-unflown — done-unflown — OPENERTRU`
+FIX B448 line 481: `done-unflown — HOLOCRONR` -> `fixed-unflown — done-unflown — HOLOCRONR`
+FIX B449 line 482: `done-unflown — TRASHCORE` -> `fixed-unflown — done-unflown — TRASHCORE`
+FIX B450 line 483: `done-unflown — TYPECORE ` -> `fixed-unflown — done-unflown — TYPECORE `
+FIX B451 line 484: `done-unflown — LAUNCHERP` -> `fixed-unflown — done-unflown — LAUNCHERP`
+FIX B452 line 485: `done-unflown — ATTRKEYS ` -> `fixed-unflown — done-unflown — ATTRKEYS `
+SKIP B453 line 486: cell also says ['landed']
+FIX B454 line 487: `done-unflown — PREFSCAP ` -> `fixed-unflown — done-unflown — PREFSCAP `
+FIX B455 line 488: `done-unflown — FWPIN on ` -> `fixed-unflown — done-unflown — FWPIN on `
+FIX B456 line 489: `done-unflown — ROOTACL M` -> `fixed-unflown — done-unflown — ROOTACL M`
+FIX B458 line 491: `done-unflown — SHELLTASK` -> `fixed-unflown — done-unflown — SHELLTASK`
+FIX B460 line 493: `built-unflown — ASSOCSTA` -> `fixed-unflown — built-unflown — ASSOCSTA`
+FIX B462 line 495: `done-unflown — SVCLATCH ` -> `fixed-unflown — done-unflown — SVCLATCH `
+FIX B464 line 497: `built-unflown — MP4ONE M` -> `fixed-unflown — built-unflown — MP4ONE M`
+FIX B465 line 498: `built-unflown — RINGLOGI` -> `fixed-unflown — built-unflown — RINGLOGI`
+FIX B466 line 499: `done-unflown — SMALLFIX4` -> `fixed-unflown — done-unflown — SMALLFIX4`
+FIX B467 line 500: `built-unflown — APPTRUST` -> `fixed-unflown — built-unflown — APPTRUST`
+FIX B468 line 501: `built-unflown — REFUSALU` -> `fixed-unflown — built-unflown — REFUSALU`
+FIX B469 line 502: `built-unflown — SEEKTABL` -> `fixed-unflown — built-unflown — SEEKTABL`
+FIX B470 line 503: `built-unflown — DRAGDROP` -> `fixed-unflown — built-unflown — DRAGDROP`
+FIX B472 line 505: `built-unflown — BOOTVERD` -> `fixed-unflown — built-unflown — BOOTVERD`
+FIX B473 line 506: `built-unflown — APPEARAN` -> `fixed-unflown — built-unflown — APPEARAN`
+FIX B474 line 507: `built-unflown — SHELLTAS` -> `fixed-unflown — built-unflown — SHELLTAS`
+FIX B475 line 508: `done-unflown — VPLAYAUDI` -> `fixed-unflown — done-unflown — VPLAYAUDI`
+FIX B477 line 510: `built-unflown — DROPTYPE` -> `fixed-unflown — built-unflown — DROPTYPE`
+FIX B478 line 511: `built-unflown — APPTRUST` -> `fixed-unflown — built-unflown — APPTRUST`
+FIX B479 line 512: `done-unflown — RINGLOGIN` -> `fixed-unflown — done-unflown — RINGLOGIN`
+FIX B480 line 513: `built-unflown — SMALLFIX` -> `fixed-unflown — built-unflown — SMALLFIX`
+FIX B482 line 515: `built-unflown — PAINTERS` -> `fixed-unflown — built-unflown — PAINTERS`
+FIX B483 line 516: `built-unflown — SETTINGS` -> `fixed-unflown — built-unflown — SETTINGS`
+FIX B484 line 517: `built-unflown — HOLOCRON` -> `fixed-unflown — built-unflown — HOLOCRON`
+FIX B487 line 520: `built-unflown — DOORHEAD` -> `fixed-unflown — built-unflown — DOORHEAD`
+FIX B489 line 522: `built-unflown — GEN7WAKE` -> `fixed-unflown — built-unflown — GEN7WAKE`
+FIX B490 line 523: `built-unflown — LOADERST` -> `fixed-unflown — built-unflown — LOADERST`
+FIX B492 line 525: `built-unflown — BATTLIVE` -> `fixed-unflown — built-unflown — BATTLIVE`
+FIX B494 line 527: `built-unflown — QUARRYLI` -> `fixed-unflown — built-unflown — QUARRYLI`
+FIX B499 line 532: `built-unflown — MENUBARS` -> `fixed-unflown — built-unflown — MENUBARS`
+FIX B502 line 535: `built-unflown — USBNETRX` -> `fixed-unflown — built-unflown — USBNETRX`
+FIX B504 line 537: `built-unflown — GEN7R9 o` -> `fixed-unflown — built-unflown — GEN7R9 o`
+FIX B506 line 539: `built-unflown — JOBSNEXT` -> `fixed-unflown — built-unflown — JOBSNEXT`
+88 row(s) changed

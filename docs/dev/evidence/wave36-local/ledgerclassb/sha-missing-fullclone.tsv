@@ -1,0 +1,94 @@
+token	kind	rows citing it
+00000000	digits-only	rmbp-ledger.md:B369 rmbp-ledger.md:B383 rmbp-ledger.md:B503 rmbp-ledger.md:B1080 rmbp-ledger.md:B1087 
+00000001	digits-only	rmbp-ledger.md:B489 rmbp-ledger.md:B503 rmbp-ledger.md:B877 rmbp-ledger.md:B1045 rmbp-ledger.md:B1077 rmbp-ledger.md:B1080 rmbp-ledger.md:B1087 
+00000002	digits-only	rmbp-ledger.md:B877 
+00000003	digits-only	rmbp-ledger.md:B383 
+00000007	digits-only	rmbp-ledger.md:B383 
+00000010	digits-only	rmbp-ledger.md:B503 rmbp-ledger.md:B627 
+00002000	digits-only	rmbp-ledger.md:B383 
+00002001	digits-only	rmbp-ledger.md:B383 
+00002223	digits-only	rmbp-ledger.md:B383 
+00010001	digits-only	rmbp-ledger.md:B489 
+00100001	digits-only	rmbp-ledger.md:B383 
+02180200	digits-only	rmbp-ledger.md:B503 
+04000000	digits-only	rmbp-ledger.md:B489 
+075430e0	hex-no-object	LEDGER.md:SR366 
+0784374d	hex-no-object	rmbp-ledger.md:B353 
+1000000	digits-only	rmbp-ledger.md:B1136 
+10002180	digits-only	rmbp-ledger.md:B503 
+1001806	digits-only	LEDGER.md:SR186 
+1001836	digits-only	LEDGER.md:SR186 
+1015032	digits-only	LEDGER.md:SR186 
+11000001	digits-only	rmbp-ledger.md:B383 
+1115012	digits-only	LEDGER.md:SR56 
+1138312	digits-only	LEDGER.md:SR9867 
+1228800	digits-only	LEDGER.md:SR340 
+1289352	digits-only	LEDGER.md:SR186 
+1294779	digits-only	rmbp-ledger.md:B1024 
+1302688	digits-only	rmbp-ledger.md:B489 
+139b360	hex-no-object	rmbp-ledger.md:B1010 
+1466800	digits-only	LEDGER.md:SR100 
+15553800	digits-only	rmbp-ledger.md:B1024 
+1572864	digits-only	LEDGER.md:SR340 
+15ccbcc1	hex-no-object	LEDGER.md:SR37 
+1728712	digits-only	LEDGER.md:SR100 
+19484784	digits-only	rmbp-ledger.md:B1010 
+1999997	digits-only	LEDGER.md:SR699 LEDGER.md:SR708 
+2000000	digits-only	LEDGER.md:SR699 LEDGER.md:SR708 
+20220127	digits-only	rmbp-ledger.md:B1010 
+20937f3a	hex-no-object	LEDGER.md:SR228 
+20e42eb1	hex-no-object	LEDGER.md:SR113 
+2310244	digits-only	rmbp-ledger.md:B1141 
+2310845	digits-only	rmbp-ledger.md:B1122 
+23456789	digits-only	LEDGER.md:SR1023 
+24a19b95	hex-no-object	rmbp-ledger.md:B626 rmbp-ledger.md:B654 
+2655749	digits-only	LEDGER.md:SR163 
+27780682	digits-only	rmbp-ledger.md:B1099 
+280080d2	hex-no-object	rmbp-ledger.md:B460 rmbp-ledger.md:B472 rmbp-ledger.md:B473 rmbp-ledger.md:B474 rmbp-ledger.md:B477 rmbp-ledger.md:B478 rmbp-ledger.md:B480 rmbp-ledger.md:B485 rmbp-ledger.md:B486 rmbp-ledger.md:B487 rmbp-ledger.md:B489 rmbp-ledger.md:B491 rmbp-ledger.md:B494 
+2919eb98	hex-no-object	LEDGER.md:SR97 
+3350752	digits-only	rmbp-ledger.md:B361 
+34114024	digits-only	LEDGER.md:SR163 
+34c82d69	hex-no-object	LEDGER.md:SR228 
+3510344	digits-only	rmbp-ledger.md:B348 
+3686400	digits-only	LEDGER.md:SR340 
+3844788	digits-only	LEDGER.md:SR340 
+3852800	digits-only	LEDGER.md:SR340 
+3953408	digits-only	LEDGER.md:SR9781 
+40000000	digits-only	LEDGER.md:SR400 
+4060848	digits-only	LEDGER.md:SR100 
+4194304	digits-only	rmbp-ledger.md:B348 
+43c7708b	hex-no-object	rmbp-ledger.md:B344 
+4478976	digits-only	LEDGER.md:SR340 
+46364ebc	hex-no-object	LEDGER.md:SR10074 
+4989b125	hex-no-object	rmbp-ledger.md:B730 
+50000000	digits-only	rmbp-ledger.md:B503 
+541690a	hex-no-object	rmbp-ledger.md:B1010 
+5867078	digits-only	LEDGER.md:SR522 
+5a3f625f	hex-no-object	zenbook-ledger.md:Z5 
+5d9d2bc6	hex-no-object	LEDGER.md:SR321 LEDGER.md:SR334 
+5f4d5855	hex-no-object	LEDGER.md:SR10074 
+61220346	digits-only	rmbp-ledger.md:B1010 
+67108864	digits-only	rmbp-ledger.md:B361 
+6c1608d2	hex-no-object	LEDGER.md:SR314 
+6e505650	hex-no-object	rmbp-ledger.md:B870 
+7028736	digits-only	LEDGER.md:SR340 
+70800000	digits-only	rmbp-ledger.md:B361 
+72e161fd	hex-no-object	LEDGER.md:SR366 
+7e57ab1e	hex-no-object	rmbp-ledger.md:B726 
+7f532d19	hex-no-object	rmbp-ledger.md:B1010 
+80002380	digits-only	rmbp-ledger.md:B503 
+8392704	digits-only	rmbp-ledger.md:B1015 
+8454144	digits-only	zenbook-ledger.md:Z105 zenbook-ledger.md:Z112 
+922f1817	hex-no-object	rmbp-ledger.md:B357 
+9433904	digits-only	LEDGER.md:SR163 
+9736d2bf	hex-no-object	LEDGER.md:SR228 
+9999989	digits-only	LEDGER.md:SR57 
+9999996	digits-only	rmbp-ledger.md:B317 
+99e071d0	hex-no-object	rmbp-ledger.md:B361 
+a1fd494e	hex-no-object	LEDGER.md:SR228 
+b433a219	hex-no-object	rmbp-ledger.md:B398 
+b76b0433	hex-no-object	rmbp-ledger.md:B1010 
+d38a6edb	hex-no-object	LEDGER.md:SR307 
+da1f6d20	hex-no-object	LEDGER.md:SR63 LEDGER.md:SR81 LEDGER.md:SR87 LEDGER.md:SR144 LEDGER.md:SR145 
+dfbf0952	hex-no-object	rmbp-ledger.md:B420 
+e98986dc	hex-no-object	LEDGER.md:SR228 
