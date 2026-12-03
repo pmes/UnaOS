@@ -114,10 +114,12 @@ pub(crate) struct NodeFrame {
     /// Held by a Fixed face or a Point support (where the stress may be singular), not only by rollers (an exact
     /// symmetry plane or frictionless contact, which makes no singularity).
     pub hard: bool,
+    /// On a singular-suspect roller edge ([`roller_edges`]); kept in the frame's padding, so it costs no byte.
+    pub edge: bool,
 }
 
 impl NodeFrame {
-    const FREE: NodeFrame = NodeFrame { n: 0, d: [Vec3::ZERO; 3], owner: usize::MAX, hard: false };
+    const FREE: NodeFrame = NodeFrame { n: 0, d: [Vec3::ZERO; 3], owner: usize::MAX, hard: false, edge: false };
 
     fn push(&mut self, dir: Vec3, owner: usize, hard: bool, tol: Tol) {
         self.hard |= hard;
@@ -189,10 +191,126 @@ pub(crate) struct Frames {
 }
 
 impl Frames {
-    /// The node is on a Fixed face or at a Point support: a stress there is singular-suspect.
-    pub fn on_hard_support(&self, node: usize) -> bool {
-        self.nodes[node].hard
+    /// The node is on a Fixed face or at a Point support, or on a roller edge that meets a free face at more than 90
+    /// degrees plus the study's `roller_edge_deg`: a stress there is singular-suspect.
+    pub fn singular_suspect(&self, node: usize) -> bool {
+        self.nodes[node].hard || self.nodes[node].edge
     }
+}
+
+/// The unit normal of the plane of the first triangle (its first three nodes, counter-clockwise from outside: outward)
+/// and the largest distance of any listed node of any triangle from that plane (infinite for a degenerate first
+/// triangle). One fn for the roller planarity check and the coarse-mesh test's curved face.
+pub(crate) fn plane_deviation(points: &[Vec3], tris: &[&[usize]]) -> (Vec3, f64) {
+    let f0 = tris[0];
+    let (p0, p1, p2) = (points[f0[0]], points[f0[1]], points[f0[2]]);
+    let nv = (p1 - p0).cross(p2 - p0);
+    let m = nv.mag();
+    let normal = if m > 0.0 { nv * (1.0 / m) } else { Vec3::ZERO };
+    let mut deviation = if m > 0.0 { 0.0f64 } else { f64::INFINITY };
+    for t in tris {
+        for &node in t.iter() {
+            deviation = deviation.max((points[node] - p0).dot(normal).abs());
+        }
+    }
+    (normal, deviation)
+}
+
+/// An edge where a roller face meets a face no Fixed or Roller support holds at an interior dihedral angle past 90
+/// degrees plus the study's `roller_edge_deg`: singular-suspect. The roller is a symmetry plane (or frictionless
+/// contact), so the corner reflects to a free-free wedge of twice the angle, which is singular past 180 degrees
+/// (Williams, J. Appl. Mech. 19 (1952) 526-528); a roller on part of a flat face (180 degrees) is the strongest case.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RollerEdge {
+    /// The roller support's index in the study.
+    pub support: usize,
+    /// The roller's face and the free face it meets.
+    pub roller: volmesh_core::Name,
+    pub free: volmesh_core::Name,
+    /// The midpoint of the shared element edge (mm).
+    pub at: Vec3,
+    /// The interior dihedral angle there (degrees).
+    pub degrees: f64,
+}
+
+/// Every element edge a roller face shares with a free face, with its interior angle, and the edge's corner and mid
+/// node indices (mesh numbering). The angle uses the roller's plane normal and the free triangle's QUADRATIC surface
+/// normal at the shared edge's mid node (the measured error on a true right angle: 0.81 degrees at 45-degree arc
+/// pieces); the edge is convex when the free triangle's third corner lies inside the roller's plane.
+pub(crate) fn roller_edge_list(s: &Study) -> Vec<(RollerEdge, [usize; 3])> {
+    use alloc::collections::BTreeMap;
+    let m = s.mesh;
+    let held: Vec<volmesh_core::Name> = s
+        .supports
+        .iter()
+        .filter_map(|sp| match sp {
+            Support::Fixed { face } | Support::Roller { face } => Some(*face),
+            Support::Point { .. } => None,
+        })
+        .collect();
+    let mut edges: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
+    for (ti, b) in m.boundary.iter().enumerate() {
+        for k in 0..3 {
+            let (p, q) = (b.nodes[k], b.nodes[(k + 1) % 3]);
+            edges.entry((p.min(q), p.max(q))).or_default().push(ti);
+        }
+    }
+    let x = |i: u32| m.nodes[i as usize];
+    let mut out = Vec::new();
+    for (si, sp) in s.supports.iter().enumerate() {
+        let Support::Roller { face } = sp else { continue };
+        for (&(p, q), tris) in &edges {
+            for &tr in tris {
+                let br = &m.boundary[tr];
+                if br.name != *face {
+                    continue;
+                }
+                let nr = (x(br.nodes[1]) - x(br.nodes[0])).cross(x(br.nodes[2]) - x(br.nodes[0]));
+                if !(nr.mag() > 0.0) {
+                    continue;
+                }
+                let nr = nr * (1.0 / nr.mag());
+                for &tf in tris {
+                    let bf = &m.boundary[tf];
+                    if held.contains(&bf.name) {
+                        continue;
+                    }
+                    let (Some(kp), Some(kq)) = ((0..3).find(|&k| bf.nodes[k] == p), (0..3).find(|&k| bf.nodes[k] == q)) else {
+                        continue;
+                    };
+                    const C: [[f64; 2]; 3] = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+                    let st = [(C[kp][0] + C[kq][0]) * 0.5, (C[kp][1] + C[kq][1]) * 0.5];
+                    let (_, dn) = crate::shape::face_shape(true, st);
+                    let (mut xs, mut xt) = (Vec3::ZERO, Vec3::ZERO);
+                    for j in 0..6 {
+                        xs += x(bf.nodes[j]) * dn[j][0];
+                        xt += x(bf.nodes[j]) * dn[j][1];
+                    }
+                    let nf = xs.cross(xt);
+                    if !(nf.mag() > 0.0) {
+                        continue;
+                    }
+                    let nf = nf * (1.0 / nf.mag());
+                    let theta = libm::acos(nr.dot(nf).clamp(-1.0, 1.0));
+                    let mid = (x(p) + x(q)) * 0.5;
+                    let third = bf.nodes[3 - kp - kq];
+                    let convex = (x(third) - mid).dot(nr) < 0.0;
+                    let alpha = if convex { core::f64::consts::PI - theta } else { core::f64::consts::PI + theta };
+                    // the mid node of the shared edge in the free triangle's own numbering: 3 (0,1), 4 (1,2), 5 (2,0)
+                    let km = match (kp.min(kq), kp.max(kq)) {
+                        (0, 1) => 3,
+                        (1, 2) => 4,
+                        _ => 5,
+                    };
+                    out.push((
+                        RollerEdge { support: si, roller: *face, free: bf.name, at: mid, degrees: alpha.to_degrees() },
+                        [p as usize, q as usize, bf.nodes[km] as usize],
+                    ));
+                }
+            }
+        }
+    }
+    out
 }
 
 fn tris_named(a: &Active, name: &volmesh_core::Name) -> Vec<usize> {
@@ -249,17 +367,8 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
                 }
             }
             Support::Roller { face } => {
-                let f0 = &a.faces[sup_tris[si][0]].1;
-                let (p0, p1, p2) = (a.nodes[f0[0]], a.nodes[f0[1]], a.nodes[f0[2]]);
-                let nv = (p1 - p0).cross(p2 - p0);
-                let m = nv.mag();
-                let normal = if m > 0.0 { nv * (1.0 / m) } else { Vec3::ZERO };
-                let mut deviation = if m > 0.0 { 0.0f64 } else { f64::INFINITY };
-                for &t in &sup_tris[si] {
-                    for &node in &a.faces[t].1[..a.face_nodes] {
-                        deviation = deviation.max((a.nodes[node] - p0).dot(normal).abs());
-                    }
-                }
+                let tris: Vec<&[usize]> = sup_tris[si].iter().map(|&t| &a.faces[t].1[..a.face_nodes]).collect();
+                let (normal, deviation) = plane_deviation(a.nodes, &tris);
                 if !(deviation <= tol.lin) {
                     return Err(FeaError::RollerNotPlanar { support: si, name: face, deviation });
                 }
@@ -285,6 +394,15 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
                     if on {
                         nodes[best.1].push([Vec3::X, Vec3::Y, Vec3::Z][c], si, true, tol);
                     }
+                }
+            }
+        }
+    }
+    for (re, ns) in roller_edge_list(s) {
+        if re.degrees > 90.0 + s.roller_edge_deg {
+            for n in ns {
+                if n < nodes.len() {
+                    nodes[n].edge = true;
                 }
             }
         }

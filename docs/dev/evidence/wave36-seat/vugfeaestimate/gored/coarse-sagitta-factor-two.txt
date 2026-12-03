@@ -1,0 +1,13 @@
+MUTATION coarse-sagitta-factor-two: src/coarse.rs
+  - phi = phi.max(4.0 * libm::atan(
+  + phi = phi.max(2.0 * libm::atan(
+command: cargo test --offline --locked -p fea_core --test coarse -- --test-threads=1
+sha256 before: d4c61637f64735d83ebc677e94691ca4235004a52a4b3db5ad259c522de199d6
+test edges_per_quarter_turn_and_across_match_the_mesher ... FAILED
+thread 'edges_per_quarter_turn_and_across_match_the_mesher' (11379) panicked at unaos/libs/cad/fea_core/tests/coarse.rs:36:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+error: test failed, to rerun pass `-p fea_core --test coarse`
+2 pieces per quarter circle at h 7.86: 3.9999999999999982
+rc=101
+sha256 after restore: d4c61637f64735d83ebc677e94691ca4235004a52a4b3db5ad259c522de199d6
+restored byte-identical

@@ -1,0 +1,14 @@
+MUTATION recovery-rows-recovered-is-the-average: src/result.rs
+  -     let recovered_von_mises: Vec<f64> = recovered.iter().map(von_mises).collect();
+  +     let recovered = nodal_stress.clone();
+    let recovered_von_mises: Vec<f64> = recovered.iter().map(von_mises).collect();
+command: cargo test --offline --locked -p fea_core --test estimate_reference -- kirsch --test-threads=1
+sha256 before: 66556294aef156b493430f85d7364f2165cc1fb0573100eafd5245278c44876f
+test kirsch_against_its_finest_mesh_and_where_the_estimate_points ... FAILED
+thread 'kirsch_against_its_finest_mesh_and_where_the_estimate_points' (7163) panicked at unaos/libs/cad/fea_core/tests/estimate_reference.rs:151:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 84.05s
+error: test failed, to rerun pass `-p fea_core --test estimate_reference`
+Kt rows -0.13368324320862923 -0.13368324320862923 vs (-0.13368, -0.08027)
+rc=101
+sha256 after restore: 66556294aef156b493430f85d7364f2165cc1fb0573100eafd5245278c44876f
+restored byte-identical

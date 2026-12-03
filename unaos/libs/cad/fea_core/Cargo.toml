@@ -3,7 +3,7 @@ name = "fea_core"
 version = "0.1.0"
 edition = "2024"
 license = "LGPL-3.0-or-later"
-description = "Vug's finite-element core: the T4 / T10 tetrahedron element layer (shape functions, the strain-displacement matrix, Gauss rules, element stiffness, consistent loads, assembly into geom_core's sparse matrix, Gauss-point stress) and the linear static study on a volmesh_core mesh (supports, loads, the rigid-mode check, both sparse roads, recovered stress, factor of safety, reactions and their balance) — shared by Ring 0 and Ring 3."
+description = "Vug's finite-element core: the T4 / T10 tetrahedron element layer (shape functions, the strain-displacement matrix, Gauss rules, element stiffness, consistent loads, assembly into geom_core's sparse matrix, Gauss-point stress) and the linear static study on a volmesh_core mesh (supports, loads, the rigid-mode check, both sparse roads, recovered stress, factor of safety, reactions and their balance) and what each result knows of its own error (the superconvergent patch recovery, the Zienkiewicz-Zhu estimate per element, Richardson over two or three meshes, coarse-mesh, outside-linear and roller-edge flags) — shared by Ring 0 and Ring 3."
 
 # VUGFEAELEMENT (LEDGER SR1330): `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, the timeline_core / midden_core shape: a
 # shared core under `unaos/libs/cad/`, a member of the ROOT host workspace, linkable by path with `default-features =

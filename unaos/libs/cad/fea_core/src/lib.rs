@@ -25,6 +25,12 @@
 //!   checks before any solve ([`free_modes`]), the solve on both of geom_core's sparse roads chosen by the byte budget,
 //!   the recovered nodal stress, von Mises, principal stresses, the factor of safety against material_core's design
 //!   strength, the reactions and THE BALANCE CHECK ([`run`]).
+//! * [`estimate`] (VUGFEAESTIMATE, LEDGER SR1335; plan arc A6, §3.3): every result carries how wrong it may be — the
+//!   superconvergent patch recovery (Zienkiewicz-Zhu 1992) BESIDE the reported averaged field, the energy-norm error
+//!   estimate per element and its relative global value; [`energy_error`] integrates a caller's field the same way (the
+//!   tests' true error from a closed form). [`coarse`]: `MeshTooCoarse` flags read from the mesh alone. [`roller_edges`]:
+//!   the singular-suspect roller edges (`on_support`). [`richardson`]: the same study on two or three meshes gives each
+//!   reported quantity an error estimate, or says `OnSupport` / `Moved` where no bound exists, and `unconverged`.
 //!
 //! Every unsupported input is a named [`FeaError`], never a wrong number and never a panic.
 
@@ -40,6 +46,9 @@ pub mod quad;
 pub mod shape;
 pub mod stress;
 pub mod study;
+pub mod estimate;
+pub mod richardson;
+pub mod coarse;
 
 mod result;
 mod solve;
@@ -54,9 +63,17 @@ pub use load::{body_force, face_pressure, face_traction};
 pub use quad::Rule;
 pub use shape::{Order, Shape, T4_FACES, T10_EDGES, T10_FACES, face_shape, shape};
 pub use stress::{Principal, principal, von_mises};
-pub use study::{BALANCE_REL, Load, PCG_REL_TOL, Road, Study, Support, free_modes, run};
-pub use result::{Balance, Cost, Criterion, OutsideLinear, Reaction, Safety, StudyResult, Worst};
-pub use support::FreeMode;
+pub use study::{
+    BALANCE_REL, LINEAR_DISPLACEMENT, LINEAR_STRAIN, Load, MIN_ACROSS, MIN_PER_QUARTER, PCG_REL_TOL, ROLLER_EDGE_DEG, Road,
+    Study, Support, free_modes, roller_edges, run,
+};
+pub use result::{
+    Balance, Cost, Criterion, ErrorEstimate, Exceeds, OutsideLinear, Peak, Reaction, Safety, StudyResult, Tripped, Worst,
+};
+pub use estimate::{Patches, compliance, energy_error};
+pub use richardson::{Extrapolated, Level, MIN_RATIO, Richardson, UNCONVERGED, extrapolate, richardson};
+pub use coarse::{Measure, MeshTooCoarse, coarse};
+pub use support::{FreeMode, RollerEdge};
 pub use volmesh_core::{Name, VolMesh};
 
 pub use geom_core::linalg::SolveRefusal;
@@ -109,6 +126,13 @@ pub enum FeaError {
     /// The study needs `bytes` (assembly, the constrained system or the solve road) past the caller's `budget`, for
     /// `elements` elements and `dofs` DOF; checked before the allocation (geom_core's `TooLarge`, with the counts).
     TooLarge { elements: usize, dofs: usize, bytes: usize, budget: usize },
+    /// No patch around vertex `node` (three rings grown, full degree and degree 1) gave a well-conditioned fit: the
+    /// recovered stress there cannot be formed.
+    Recovery { node: usize },
+    /// Two Richardson levels differ in `what`: "material", "order", "build", "process", "supports" or "loads".
+    NotSameStudy { what: &'static str },
+    /// A Richardson level is refined by `ratio` (h_coarse / h_fine from the meshes), below `richardson::MIN_RATIO`.
+    NotRefined { ratio: f64 },
 }
 
 /// The doc_core-style words of a face name: `[extrude side 0 3]`.
@@ -198,6 +222,16 @@ impl fmt::Display for FeaError {
                 f,
                 "TooLarge: {} elements, {} DOF need {} bytes, past the budget of {}",
                 elements, dofs, bytes, budget
+            ),
+            FeaError::Recovery { node } => {
+                write!(f, "Recovery: no well-conditioned stress patch around vertex {} after three rings", node)
+            }
+            FeaError::NotSameStudy { what } => write!(f, "NotSameStudy: the two levels differ in {}", what),
+            FeaError::NotRefined { ratio } => write!(
+                f,
+                "NotRefined: the levels' element sizes differ by {} (h_coarse / h_fine), below {}",
+                ratio,
+                richardson::MIN_RATIO
             ),
         }
     }

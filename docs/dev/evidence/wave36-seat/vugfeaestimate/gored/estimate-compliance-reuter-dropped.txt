@@ -1,0 +1,15 @@
+MUTATION estimate-compliance-reuter-dropped: src/estimate.rs
+  - t[i][j] = s.value[i][j] / (R[i] * R[j]);
+  + t[i][j] = s.value[i][j];
+command: cargo test --offline --locked -p fea_core --test estimate -- --test-threads=1
+sha256 before: ba70ae1a78cd8c463af6096498fdb6a501d0f0d47cade2f76ce32c47463cda70
+test a_uniform_stress_has_a_zero_estimate_and_is_recovered_exactly ... ok
+test the_energy_integral_of_the_stress_is_the_assembled_energy ... ok
+test the_part_frame_compliance_inverts_the_part_frame_stiffness ... FAILED
+thread 'the_part_frame_compliance_inverts_the_part_frame_stiffness' (20439) panicked at unaos/libs/cad/fea_core/tests/estimate.rs:79:9:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.63s
+error: test failed, to rerun pass `-p fea_core --test estimate`
+transverse, rotated: 2.3239454777407427
+rc=101
+sha256 after restore: ba70ae1a78cd8c463af6096498fdb6a501d0f0d47cade2f76ce32c47463cda70
+restored byte-identical

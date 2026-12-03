@@ -12,6 +12,12 @@
 //! re-entrant corner) the average mixes elements around a singular point, so the value there depends on the mesh and does
 //! not converge: a worst point on, or in an element touching, a Fixed face or a Point support is flagged `on_support`. At a material discontinuity it would smear the
 //! jump; a study has one material, so there is none (a multi-material study must average per material, owed).
+//!
+//! THE REPORTED FIELD is this average (`nodal_stress`, `nodal_von_mises`, `worst`, `safety`). VUGFEAESTIMATE (LEDGER
+//! SR1335) adds the superconvergent patch recovery BESIDE it in [`ErrorEstimate`], with the worst point and the factor
+//! of safety under that field and the gap between the two peaks: measured at every SR1333 sample point, neither field is
+//! no worse than the other everywhere (the recovered one is better at the Kirsch hole, worse at the cantilever's free
+//! surface in bending), so choosing one reported field is owed (FEA-FIELD-ONE, once graded meshes exist).
 
 use alloc::string::String;
 use alloc::vec;
@@ -21,7 +27,9 @@ use geom_core::Vec3;
 use material_core::{Derived, Field, MaterialError, Strength, Voigt6};
 
 use crate::FeaError;
+use crate::coarse::{MeshTooCoarse, coarse};
 use crate::element::{GaussStress, b_matrix, gauss_stress, volume};
+use crate::estimate::{self, Patches};
 use crate::shape::{Order, T10_EDGES};
 use crate::solve::Solved;
 use crate::stress::{Principal, principal, von_mises};
@@ -38,9 +46,10 @@ pub struct Worst {
     /// The node lies on a Fixed face or at a Point support, or in an element that touches one: a stress there is
     /// singular-suspect and mesh-dependent (the held edge of a clamp; measured on the cantilever, the averaged peak sits
     /// one element layer off the held face, inside the elements that touch it, so the flag reaches one element layer).
-    /// A node held only by rollers is not flagged: a roller that IS a symmetry plane makes no singularity. A roller
-    /// that is not a symmetry plane (frictionless contact on part of a surface) can still be singular at its edge; that
-    /// case is not flagged here and is owed with the estimator (FEA-ESTIMATE).
+    /// A node held only by rollers is not flagged where the roller meets its neighbours at 90 degrees (a symmetry plane
+    /// makes no singularity); on a roller edge meeting a free face at more than 90 + the study's `roller_edge_deg`
+    /// (frictionless contact on part of a surface: 180 degrees) it is, with the same one-element widening (SR1335; the
+    /// half-supported bar's peak sits on that edge and rises with refinement, tests/roller_edge.rs).
     pub on_support: bool,
 }
 
@@ -70,12 +79,67 @@ pub struct Safety {
     pub recalled: bool,
 }
 
-/// The peak von Mises stress exceeds the yield strength: the numbers are returned, marked beyond what a linear analysis
-/// can claim.
+/// One outside-linear test: the measured `value`, the `limit` it is held to, and where.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Exceeds {
+    pub value: f64,
+    pub limit: f64,
+    pub at: Vec3,
+}
+
+/// Which outside-linear test tripped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tripped {
+    Strain,
+    Displacement,
+    Both,
+}
+
+/// The linear assumption no longer holds (plan §3.3): the peak strain past the yield strain, or a displacement past a
+/// fraction of the body's size. A FLAG: the numbers are returned, marked beyond what a linear analysis can claim.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OutsideLinear {
+    /// The peak recovered (averaged) nodal von Mises stress (MPa).
     pub peak: f64,
+    /// The yield strength S_y (MPa); NaN when the material has none (then only the displacement test applies).
     pub yield_strength: f64,
+    /// The strain test: the uniaxial-equivalent strain σ_vm / E at the worst node against `linear_strain` x S_y / E
+    /// (isotropic E); with the default 1 it trips exactly where σ_vm > S_y (SR1333's test), so the von Mises yield
+    /// surface is the criterion in every stress state. `None` for a material without a yield strength or Young's modulus.
+    pub strain: Option<Exceeds>,
+    /// The displacement test: the peak |u| against `linear_displacement` x the active nodes' bounding diagonal.
+    pub displacement: Exceeds,
+    pub tripped: Tripped,
+}
+
+/// The node of the largest displacement magnitude.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Peak {
+    pub node: usize,
+    pub point: Vec3,
+    pub value: f64,
+}
+
+/// How wrong the study may be (VUGFEAESTIMATE, LEDGER SR1335; `crate::estimate` holds the method and its sources).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ErrorEstimate {
+    /// The superconvergent patch recovery σ* per active node (Voigt, MPa): BESIDE the reported average.
+    pub recovered: Vec<[f64; 6]>,
+    pub recovered_von_mises: Vec<f64>,
+    /// The worst point and the factor of safety read on the recovered field (the same rules as `worst` / `safety`).
+    pub recovered_worst: Worst,
+    pub recovered_safety: Result<Safety, MaterialError>,
+    /// (recovered peak − reported peak) / reported peak, of the nodal von Mises.
+    pub peak_gap: f64,
+    /// η_e = sqrt(∫_e (σ* − σ_h) : S : (σ* − σ_h) dV) per element (sqrt(N mm)): where the mesh is too coarse.
+    pub eta_e: Vec<f64>,
+    /// η = sqrt(Σ η_e²).
+    pub eta: f64,
+    /// |u|_E = sqrt(uᵀ K u) = sqrt(2 × energy).
+    pub energy_norm: f64,
+    /// η / sqrt(|u|_E² + η²).
+    pub relative: f64,
+    pub patches: Patches,
 }
 
 /// The reaction on one support: the force (N) and its moment about the balance centre (N mm). A node held by two
@@ -146,6 +210,18 @@ pub struct StudyResult {
     pub cost: Cost,
     /// A figure the study used (stiffness, density or strength) is still recalled.
     pub recalled: bool,
+    /// The largest displacement magnitude and where.
+    pub peak_displacement: Peak,
+    /// The meshed volume (mm³, the stiffness rule) and the representative element size (V / N)^(1/3) (mm).
+    pub volume: f64,
+    pub size: f64,
+    /// The recovered field and the energy-norm error estimate.
+    pub estimate: ErrorEstimate,
+    /// The coarse-mesh flags at the study's thresholds (`crate::coarse`).
+    pub coarse: Vec<MeshTooCoarse>,
+    /// True when a coarse-mesh flag is set: one study carries no Richardson pair, so its numbers have neither a clean
+    /// mesh nor a bound until `richardson` over two levels gives them one. A face shows the numbers as unbounded.
+    pub unbounded: bool,
 }
 
 /// The natural coordinates of the T10 nodes (C3D10 order).
@@ -178,6 +254,7 @@ pub(crate) fn results(
     let mut gauss = Vec::new();
     let mut sum = vec![[0.0f64; 6]; nn];
     let mut wsum = vec![0.0f64; nn];
+    let mut total_volume = 0.0f64;
     for e in 0..a.elements() {
         let coords = a.coords(e);
         let cell = a.cell(e);
@@ -186,6 +263,7 @@ pub(crate) fn results(
             gauss.push((e as u32, g));
         }
         let vol = volume(a.order, &coords, e, s.tol)?;
+        total_volume += vol;
         for k in 0..m {
             let bm = b_matrix(a.order, &coords, node_xi(k), e, k)?;
             let mut strain = [0.0f64; 6];
@@ -203,29 +281,17 @@ pub(crate) fn results(
     let nodal_stress: Vec<[f64; 6]> =
         (0..nn).map(|i| if wsum[i] > 0.0 { core::array::from_fn(|r| sum[i][r] / wsum[i]) } else { [0.0; 6] }).collect();
     let nodal_von_mises: Vec<f64> = nodal_stress.iter().map(von_mises).collect();
-    // Singular-suspect: on a Fixed face or Point support, or in an element touching one.
+    // Singular-suspect: on a Fixed face, a Point support or a singular roller edge, or in an element touching one.
     let mut suspect = vec![false; nn];
     for e in 0..a.elements() {
         let cell = a.cell(e);
-        if cell.iter().any(|&i| fr.on_hard_support(i)) {
+        if cell.iter().any(|&i| fr.singular_suspect(i)) {
             for &i in cell {
                 suspect[i] = true;
             }
         }
     }
-    let mut wn = 0usize;
-    for i in 1..nn {
-        if nodal_von_mises[i] > nodal_von_mises[wn] {
-            wn = i;
-        }
-    }
-    let worst = Worst {
-        node: wn,
-        point: a.nodes[wn],
-        von_mises: nodal_von_mises[wn],
-        principal: principal(&nodal_stress[wn]),
-        on_support: suspect[wn],
-    };
+    let worst = worst_of(a, &nodal_stress, &nodal_von_mises, &suspect);
     let mut peak_gauss = (0usize, 0.0f64);
     for (e, g) in &gauss {
         let v = von_mises(&g.stress);
@@ -234,37 +300,19 @@ pub(crate) fn results(
         }
     }
     // Safety and the outside-linear flag.
-    let strength = s.material.design_strength(s.process);
     let mut recalled = recalled_in;
-    let safety = strength.map(|st| {
-        recalled |= st.recalled;
-        let (criterion, node, stress) = if st.field == Field::Yield {
-            (Criterion::VonMises, wn, nodal_von_mises[wn])
-        } else {
-            let mut best = (0usize, f64::NEG_INFINITY);
-            for (i, ns) in nodal_stress.iter().enumerate() {
-                let s1 = principal(ns).values[0];
-                if s1 > best.1 {
-                    best = (i, s1);
-                }
-            }
-            (Criterion::MaxPrincipal, best.0, best.1)
-        };
-        Safety {
-            factor: if stress > 0.0 { Some(st.value / stress) } else { None },
-            criterion,
-            strength: st,
-            node,
-            at: a.nodes[node],
-            on_support: suspect[node],
-            note: st.note.line(),
-            recalled: st.recalled || recalled_in,
+    let safety = safety_of(s, a, &nodal_stress, &nodal_von_mises, &suspect, &worst, recalled_in);
+    if let Ok(sf) = &safety {
+        recalled |= sf.strength.recalled;
+    }
+    let displacement: Vec<Vec3> = (0..nn).map(|i| v3(u, i)).collect();
+    let mut pd = Peak { node: 0, point: a.nodes[0], value: 0.0 };
+    for (i, d) in displacement.iter().enumerate() {
+        if d.mag() > pd.value {
+            pd = Peak { node: i, point: a.nodes[i], value: d.mag() };
         }
-    });
-    let outside_linear = match s.material.field(Field::Yield) {
-        Ok(y) if worst.von_mises > y.value() => Some(OutsideLinear { peak: worst.von_mises, yield_strength: y.value() }),
-        _ => None,
-    };
+    }
+    let outside_linear = outside(s, a, &worst, &pd);
     // Reactions, projected onto each node's held directions, and the balance.
     let mut ku = vec![0.0f64; u.len()];
     sv.k.mul(u, &mut ku)?;
@@ -318,17 +366,50 @@ pub(crate) fn results(
         moment_rel,
     };
     let energy = 0.5 * u.iter().zip(&ku).map(|(a, b)| a * b).sum::<f64>();
+    // The estimate's bytes, beside the full K still held, counted before they are allocated.
+    const W: usize = core::mem::size_of::<usize>();
+    const F: usize = core::mem::size_of::<f64>();
+    let held_k = sv.k.nnz().saturating_mul(W + F).saturating_add((u.len() + 1).saturating_mul(W));
+    let vertices = match a.order {
+        Order::T10 => s.mesh.corners as usize,
+        Order::T4 => nn,
+    };
+    let est_bytes = estimate::bytes(nn, vertices, a.elements(), 4);
+    let need = held_k.saturating_add(est_bytes);
+    if need > s.budget {
+        return Err(FeaError::TooLarge { elements: a.elements(), dofs: 3 * nn, bytes: need, budget: s.budget });
+    }
+    let (recovered, patches) = estimate::recover(a, &gauss, s.tol)?;
+    let sc = estimate::compliance(s.material, s.build.as_ref())?;
+    let eta2 = estimate::eta_squared(a, &displacement, &d.value, &sc.value, &recovered)?;
+    let eta = libm::sqrt(eta2.iter().sum::<f64>());
+    let un2 = 2.0 * energy;
+    let recovered_von_mises: Vec<f64> = recovered.iter().map(von_mises).collect();
+    let recovered_worst = worst_of(a, &recovered, &recovered_von_mises, &suspect);
+    let recovered_safety = safety_of(s, a, &recovered, &recovered_von_mises, &suspect, &recovered_worst, recalled_in);
+    let estimate = ErrorEstimate {
+        peak_gap: (recovered_worst.von_mises - worst.von_mises) / worst.von_mises,
+        recovered,
+        recovered_von_mises,
+        recovered_worst,
+        recovered_safety,
+        eta_e: eta2.iter().map(|v| libm::sqrt(v.max(0.0))).collect(),
+        eta,
+        energy_norm: libm::sqrt(un2.max(0.0)),
+        relative: eta / libm::sqrt(un2 + eta * eta),
+        patches,
+    };
+    let coarse = coarse(s)?;
     let cost = Cost {
         nodes: nn,
         elements: sv.elements,
         dofs: 3 * nn,
         constrained: sv.constrained,
-        bytes: sv.bytes,
+        bytes: sv.bytes.max(need),
         road: sv.road,
         iterations: sv.iterations,
         residual: sv.residual,
     };
-    let displacement = (0..nn).map(|i| v3(u, i)).collect();
     Ok(StudyResult {
         order: a.order,
         displacement,
@@ -344,5 +425,81 @@ pub(crate) fn results(
         energy,
         cost,
         recalled,
+        peak_displacement: pd,
+        volume: total_volume,
+        size: libm::cbrt(total_volume / a.elements() as f64),
+        estimate,
+        unbounded: !coarse.is_empty(),
+        coarse,
     })
+}
+
+/// The node of the highest von Mises of `field` (the first on a tie), its principal stresses and its singular-suspect
+/// flag.
+fn worst_of(a: &Active, field: &[[f64; 6]], vm: &[f64], suspect: &[bool]) -> Worst {
+    let mut wn = 0usize;
+    for i in 1..vm.len() {
+        if vm[i] > vm[wn] {
+            wn = i;
+        }
+    }
+    Worst { node: wn, point: a.nodes[wn], von_mises: vm[wn], principal: principal(&field[wn]), on_support: suspect[wn] }
+}
+
+/// The factor of safety of `field` against material_core's design strength (von Mises for a yield strength, the largest
+/// principal stress otherwise).
+fn safety_of(
+    s: &Study,
+    a: &Active,
+    field: &[[f64; 6]],
+    vm: &[f64],
+    suspect: &[bool],
+    worst: &Worst,
+    recalled_in: bool,
+) -> Result<Safety, MaterialError> {
+    s.material.design_strength(s.process).map(|st| {
+        let (criterion, node, stress) = if st.field == Field::Yield {
+            (Criterion::VonMises, worst.node, vm[worst.node])
+        } else {
+            let mut best = (0usize, f64::NEG_INFINITY);
+            for (i, ns) in field.iter().enumerate() {
+                let s1 = principal(ns).values[0];
+                if s1 > best.1 {
+                    best = (i, s1);
+                }
+            }
+            (Criterion::MaxPrincipal, best.0, best.1)
+        };
+        Safety {
+            factor: if stress > 0.0 { Some(st.value / stress) } else { None },
+            criterion,
+            note: st.note.line(),
+            recalled: st.recalled || recalled_in,
+            strength: st,
+            node,
+            at: a.nodes[node],
+            on_support: suspect[node],
+        }
+    })
+}
+
+/// The outside-linear tests (plan §3.3) at the study's thresholds.
+fn outside(s: &Study, a: &Active, worst: &Worst, pd: &Peak) -> Option<OutsideLinear> {
+    let yield_strength = s.material.field(Field::Yield).ok().map(|y| y.value());
+    let young = s.material.field(Field::Young).ok().map(|y| y.value());
+    let strain = match (yield_strength, young) {
+        (Some(y), Some(e)) => Some(Exceeds { value: worst.von_mises / e, limit: s.linear_strain * y / e, at: worst.point }),
+        _ => None,
+    };
+    let (_, diagonal) = centre(a);
+    let displacement = Exceeds { value: pd.value, limit: s.linear_displacement * diagonal, at: pd.point };
+    let st = strain.is_some_and(|x| x.value > x.limit);
+    let dt = displacement.value > displacement.limit;
+    let tripped = match (st, dt) {
+        (true, true) => Tripped::Both,
+        (true, false) => Tripped::Strain,
+        (false, true) => Tripped::Displacement,
+        (false, false) => return None,
+    };
+    Some(OutsideLinear { peak: worst.von_mises, yield_strength: yield_strength.unwrap_or(f64::NAN), strain, displacement, tripped })
 }

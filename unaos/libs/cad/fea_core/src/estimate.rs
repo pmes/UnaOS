@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Copyright (C) 2026 The Architect & Una
+//
+//! A study that knows how wrong it may be (VUGFEAESTIMATE, LEDGER SR1335; plan arc A6, §3.3): the recovered stress and
+//! the Zienkiewicz-Zhu energy-norm error estimate, per element and global.
+//!
+//! RECOVERY is the superconvergent patch recovery (SPR) of Zienkiewicz & Zhu, "The superconvergent patch recovery and a
+//! posteriori error estimates. Part 1: The recovery technique", IJNME 33 (1992) 1331-1364. For every vertex node v the
+//! patch is the elements containing it; one complete polynomial of the element's displacement degree (T10: 2, ten terms;
+//! T4: 1, four terms) is fitted per stress component, by least squares in the local coordinates (x − x_v) / s (s the
+//! patch radius), to the patch's Gauss-point stresses (the study's own `gauss`, not recomputed). The normal matrix is
+//! accepted when its smallest eigenvalue exceeds `Tol.ang` times its largest (a Gershgorin / trace(A⁻¹) certificate first,
+//! geom_core `jacobi_sym` when the certificate cannot decide: [`conditioned`]); else the degree-1
+//! fit on the same patch; else the patch grows by one ring of elements (up to three), else `FeaError::Recovery { node }`.
+//! A vertex takes its own polynomial's value at x_v; a T10 mid-edge node the mean of its two end vertices' polynomials at
+//! its position (ZZ 1992 §3). Chosen over the ZZ 1987 global L2 projection because on the Lamé cylinder its estimate's
+//! effectivity measured 1.032 / 1.020 / 0.981 against 0.632 / 0.695 / 0.738 for the projection (the arc's design).
+//!
+//! THE RECOVERED FIELD STANDS BESIDE THE AVERAGED ONE; the volume-weighted average (SR1333) stays the REPORTED field
+//! (`nodal_stress`, `worst`, `safety`). Measured at every SR1333 sample point, the recovered field is better at a stress
+//! raiser (Kirsch Kt −1.12 % against −3.57 % at 4 element edges per quarter circle) and worse at a free surface in bending
+//! (the cantilever mid-span −5.29 % against +2.46 % at h 10): a boundary vertex's patch extrapolates (ZZ 1992 Part 1 §5).
+//! So the estimate also carries the worst point and the factor of safety under the recovered field and the relative gap
+//! between the two peaks; choosing one reported field is owed (FEA-FIELD-ONE).
+//!
+//! THE ESTIMATE: η_e² = ∫_e (σ* − σ_h) : S : (σ* − σ_h) dV, σ* the recovered nodal stress interpolated by the element's own
+//! shape functions, σ_h = D B u_e, S the compliance in the part frame ([`compliance`]), on Keast's 11-point rule (degree
+//! 4: exact on a straight T10, where the integrand is quadratic squared); η = sqrt(Σ η_e²); the relative error
+//! η / sqrt(|u|_E² + η²) with |u|_E² = uᵀ K u = 2 × the strain energy (Zienkiewicz & Zhu, IJNME 24 (1987) 337-357).
+
+use alloc::collections::BTreeSet;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use geom_core::linalg::{cholesky_solve, jacobi_sym};
+use geom_core::{Mat3, Tol, Vec3};
+use material_core::{Derived, Material, Voigt6, rotate_stiffness};
+
+use crate::FeaError;
+use crate::element::b_matrix;
+use crate::quad::TET11;
+use crate::shape::{Order, T10_EDGES, shape};
+use crate::study::{Active, Study, active};
+
+/// The compliance S (1/MPa, Voigt order, engineering shear) of `m` in the part frame: material_core's
+/// `Material::compliance`, rotated by the build orientation `build` (the rotation taking material-frame vectors to
+/// part-frame vectors) with material_core's own `rotate_stiffness` through the Reuter identity: the Bond strain matrix is
+/// R M R⁻¹ with M the stress one and R = diag(1, 1, 1, 2, 2, 2), so S' = N S Nᵀ = R · rotate_stiffness(R⁻¹ S R⁻¹, Q) · R
+/// (Reuter, Am. J. Phys. 39 (1971) 1128; Ting, Anisotropic Elasticity §2.8). tests/estimate.rs holds S' D' = I.
+pub fn compliance(m: &Material, build: Option<&Mat3>) -> Result<Derived<Voigt6>, FeaError> {
+    let s = m.compliance()?;
+    Ok(match build {
+        None => s,
+        Some(q) => {
+            const R: [f64; 6] = [1.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+            let mut t = [[0.0f64; 6]; 6];
+            for i in 0..6 {
+                for j in 0..6 {
+                    t[i][j] = s.value[i][j] / (R[i] * R[j]);
+                }
+            }
+            let r = rotate_stiffness(&t, q);
+            let mut out = [[0.0f64; 6]; 6];
+            for i in 0..6 {
+                for j in 0..6 {
+                    out[i][j] = r[i][j] * R[i] * R[j];
+                }
+            }
+            Derived { value: out, recalled: s.recalled }
+        }
+    })
+}
+
+/// How the patch fits went.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Patches {
+    /// Vertices fitted with the element's full degree.
+    pub full: usize,
+    /// Vertices whose full-degree normal matrix failed the conditioning test and took the degree-1 fit.
+    pub degree_one: usize,
+    /// Vertices whose patch had to grow by at least one ring.
+    pub grown: usize,
+}
+
+/// One vertex's fitted polynomial (six components) in its local coordinates.
+struct Fit {
+    xv: Vec3,
+    s: f64,
+    terms: usize,
+    c: [[f64; 10]; 6],
+}
+
+fn basis(terms: usize, x: Vec3) -> [f64; 10] {
+    let mut b = [0.0; 10];
+    b[0] = 1.0;
+    b[1] = x.x;
+    b[2] = x.y;
+    b[3] = x.z;
+    if terms == 10 {
+        b[4] = x.x * x.x;
+        b[5] = x.y * x.y;
+        b[6] = x.z * x.z;
+        b[7] = x.x * x.y;
+        b[8] = x.y * x.z;
+        b[9] = x.z * x.x;
+    }
+    b
+}
+
+impl Fit {
+    fn at(&self, x: Vec3) -> [f64; 6] {
+        let b = basis(self.terms, (x - self.xv) * (1.0 / self.s));
+        core::array::from_fn(|c| (0..self.terms).map(|k| self.c[c][k] * b[k]).sum())
+    }
+}
+
+/// THE CONDITIONING TEST of a patch's normal matrix `a` (t x t, symmetric): λ_min > `ratio` · λ_max. A cheap
+/// certificate first proves the same inequality when it can — λ_max <= g, the largest absolute row sum (Gershgorin), and
+/// λ_min >= 1 / trace(A⁻¹) (trace(A⁻¹) = Σ 1/λ_i), A⁻¹'s diagonal from geom_core `cholesky_solve` — so 1 / trace(A⁻¹) >
+/// ratio · g implies the test; otherwise geom_core `jacobi_sym`'s eigenvalues decide. The decision is the eigenvalue test
+/// either way; the certificate only spares the eigen solve (about 9 ms per 10 x 10 in the unoptimised test profile,
+/// measured: 14 s of a 27 s Kirsch h 5.24 study before it).
+fn conditioned(a: &[f64], t: usize, ratio: f64) -> bool {
+    let g = (0..t).map(|i| (0..t).map(|j| a[i * t + j].abs()).sum::<f64>()).fold(0.0f64, f64::max);
+    let mut trace = 0.0f64;
+    for k in 0..t {
+        let mut m = a.to_vec();
+        let mut e = vec![0.0f64; t];
+        e[k] = 1.0;
+        if !cholesky_solve(&mut m, t, &mut e) {
+            trace = f64::INFINITY;
+            break;
+        }
+        trace += e[k];
+    }
+    if trace.is_finite() && trace > 0.0 && 1.0 / trace > ratio * g {
+        return true;
+    }
+    let (ev, _) = jacobi_sym(a, t);
+    ev[0] > ratio * ev[t - 1]
+}
+
+/// The bytes the recovery and the estimate keep (recovered stress and its von Mises per node, η_e per element, the
+/// vertex-to-element lists, the Gauss offsets), counted before they are allocated. Each fit's own scratch (one patch's
+/// points and a 10 x 10 matrix) is freed before the next and is not counted.
+pub(crate) fn bytes(nodes: usize, vertices: usize, elements: usize, verts_per_element: usize) -> usize {
+    const W: usize = core::mem::size_of::<usize>();
+    nodes
+        .saturating_mul(56)
+        .saturating_add(elements.saturating_mul(8))
+        .saturating_add(elements.saturating_mul(verts_per_element).saturating_mul(W))
+        .saturating_add(vertices.saturating_mul(3 * W))
+        .saturating_add((elements + 1).saturating_mul(W))
+}
+
+/// SPR over the active mesh: the recovered nodal stress (Voigt, MPa, per active node) and the fit counts. `gauss` is the
+/// study's (element index, point, stress) list in element order.
+pub(crate) fn recover(a: &Active, gauss: &[(u32, crate::GaussStress)], tol: Tol) -> Result<(Vec<[f64; 6]>, Patches), FeaError> {
+    let ne = a.elements();
+    let nn = a.nodes.len();
+    let (vpe, terms) = match a.order {
+        Order::T10 => (4usize, 10usize),
+        Order::T4 => (4usize, 4usize),
+    };
+    let mut off = vec![0usize; ne + 1];
+    for (e, _) in gauss {
+        off[*e as usize + 1] += 1;
+    }
+    for e in 0..ne {
+        off[e + 1] += off[e];
+    }
+    // Vertices: the corner nodes of the active cells (T10: the first four of each cell; T4: all four).
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); nn];
+    for e in 0..ne {
+        for &v in &a.cell(e)[..vpe] {
+            adj[v].push(e);
+        }
+    }
+    let mut fits: Vec<Option<Fit>> = (0..nn).map(|_| None).collect();
+    let mut patches = Patches::default();
+    for v in 0..nn {
+        if adj[v].is_empty() {
+            continue;
+        }
+        let xv = a.nodes[v];
+        let mut patch: BTreeSet<usize> = adj[v].iter().copied().collect();
+        let mut fit = None;
+        'rings: for ring in 0..4 {
+            let tries: &[usize] = if terms == 10 { &[10, 4] } else { &[4] };
+            for &t in tries {
+                let pts: Vec<(Vec3, [f64; 6])> =
+                    patch.iter().flat_map(|&e| gauss[off[e]..off[e + 1]].iter().map(|(_, g)| (g.point, g.stress))).collect();
+                if pts.len() < t {
+                    continue;
+                }
+                let s = pts.iter().fold(0.0f64, |m, (p, _)| m.max(p.dist(xv)));
+                if !(s > 0.0) {
+                    continue;
+                }
+                let mut am = vec![0.0f64; t * t];
+                let mut rhs = [[0.0f64; 10]; 6];
+                for (p, sg) in &pts {
+                    let b = basis(t, (*p - xv) * (1.0 / s));
+                    for i in 0..t {
+                        for j in 0..t {
+                            am[i * t + j] += b[i] * b[j];
+                        }
+                        for c in 0..6 {
+                            rhs[c][i] += b[i] * sg[c];
+                        }
+                    }
+                }
+                if !conditioned(&am, t, tol.ang) {
+                    continue;
+                }
+                let mut c = [[0.0f64; 10]; 6];
+                let mut ok = true;
+                for comp in 0..6 {
+                    let mut m = am.clone();
+                    let mut x = rhs[comp][..t].to_vec();
+                    ok &= cholesky_solve(&mut m, t, &mut x);
+                    c[comp][..t].copy_from_slice(&x);
+                }
+                if !ok {
+                    continue;
+                }
+                if t < terms {
+                    patches.degree_one += 1;
+                } else {
+                    patches.full += 1;
+                }
+                if ring > 0 {
+                    patches.grown += 1;
+                }
+                fit = Some(Fit { xv, s, terms: t, c });
+                break 'rings;
+            }
+            let more: Vec<usize> = patch.iter().flat_map(|&e| a.cell(e)[..vpe].iter().flat_map(|&n| adj[n].iter().copied())).collect();
+            patch.extend(more);
+        }
+        match fit {
+            Some(f) => fits[v] = Some(f),
+            None => return Err(FeaError::Recovery { node: v }),
+        }
+    }
+    let mut out = vec![[0.0f64; 6]; nn];
+    let mut set = vec![false; nn];
+    for v in 0..nn {
+        if let Some(f) = &fits[v] {
+            out[v] = f.c.map(|c| c[0]);
+            set[v] = true;
+        }
+    }
+    if a.order == Order::T10 {
+        for e in 0..ne {
+            let cell = a.cell(e);
+            for k in 4..10 {
+                let n = cell[k];
+                if set[n] {
+                    continue;
+                }
+                let (i, j) = T10_EDGES[k - 4];
+                let (fa, fb) = (fits[cell[i]].as_ref(), fits[cell[j]].as_ref());
+                if let (Some(fa), Some(fb)) = (fa, fb) {
+                    let (pa, pb) = (fa.at(a.nodes[n]), fb.at(a.nodes[n]));
+                    out[n] = core::array::from_fn(|c| 0.5 * (pa[c] + pb[c]));
+                    set[n] = true;
+                }
+            }
+        }
+    }
+    Ok((out, patches))
+}
+
+/// Per element ∫ (f − σ_h) : S : (f − σ_h) dV on Keast's 11-point rule, f(x, element, shape values) a caller field.
+pub(crate) fn energy_integral(
+    a: &Active,
+    u: &[Vec3],
+    d: &Voigt6,
+    s: &Voigt6,
+    f: &dyn Fn(Vec3, usize, &[f64; 10]) -> [f64; 6],
+) -> Result<Vec<f64>, FeaError> {
+    let m = a.order.nodes();
+    let mut out = vec![0.0f64; a.elements()];
+    for e in 0..a.elements() {
+        let coords = a.coords(e);
+        let cell = a.cell(e);
+        let ue: Vec<f64> = cell.iter().flat_map(|&i| [u[i].x, u[i].y, u[i].z]).collect();
+        let mut sum = 0.0;
+        for (q, (p, w)) in TET11.points.iter().enumerate() {
+            let xi = [p[1], p[2], p[3]];
+            let sh = shape(a.order, xi);
+            let bm = b_matrix(a.order, &coords, xi, e, q)?;
+            let mut strain = [0.0f64; 6];
+            for (r, st) in strain.iter_mut().enumerate() {
+                *st = (0..3 * m).map(|c| bm.b[r][c] * ue[c]).sum();
+            }
+            let mut x = Vec3::ZERO;
+            for k in 0..m {
+                x += coords[k] * sh.n[k];
+            }
+            let fv = f(x, e, &sh.n);
+            let mut diff = [0.0f64; 6];
+            for r in 0..6 {
+                let sh_r: f64 = (0..6).map(|c| d[r][c] * strain[c]).sum();
+                diff[r] = fv[r] - sh_r;
+            }
+            let mut v = 0.0;
+            for i in 0..6 {
+                for j in 0..6 {
+                    v += diff[i] * s[i][j] * diff[j];
+                }
+            }
+            sum += w * bm.det_j / 6.0 * v;
+        }
+        out[e] = sum;
+    }
+    Ok(out)
+}
+
+/// The per-element η_e² of the recovered field `rec` against σ_h.
+pub(crate) fn eta_squared(a: &Active, u: &[Vec3], d: &Voigt6, s: &Voigt6, rec: &[[f64; 6]]) -> Result<Vec<f64>, FeaError> {
+    let m = a.order.nodes();
+    let interp = |_x: Vec3, e: usize, n: &[f64; 10]| -> [f64; 6] {
+        let cell = a.cell(e);
+        core::array::from_fn(|c| (0..m).map(|k| n[k] * rec[cell[k]][c]).sum())
+    };
+    energy_integral(a, u, d, s, &interp)
+}
+
+/// The energy-norm integral of a caller field against the study's stress: per element ∫ (f − σ_h) : S : (f − σ_h) dV on
+/// the estimator's own rule (Keast's 11 points), S the part-frame [`compliance`]. With `f` a closed-form stress field this
+/// is the TRUE squared energy-norm error per element (how the tests compute the effectivity η / ‖e‖); with f = 0 it is
+/// ∫ σ_h : S : σ_h = uᵀ K u. `r` must be `s`'s own result (its displacement per active node, `Dimension` otherwise).
+pub fn energy_error(s: &Study, r: &crate::StudyResult, f: &dyn Fn(Vec3) -> [f64; 6]) -> Result<Vec<f64>, FeaError> {
+    let a = active(s)?;
+    if r.displacement.len() != a.nodes.len() {
+        return Err(FeaError::Dimension { what: "displacement", expected: a.nodes.len(), got: r.displacement.len() });
+    }
+    let d = crate::assemble::constitutive(s.material, s.build.as_ref())?;
+    let c = compliance(s.material, s.build.as_ref())?;
+    energy_integral(&a, &r.displacement, &d.value, &c.value, &|x, _, _| f(x))
+}

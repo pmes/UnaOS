@@ -1,0 +1,13 @@
+MUTATION effectivity-lame-spr-degree-one: src/estimate.rs
+  - Order::T10 => (4usize, 10usize),
+  + Order::T10 => (4usize, 4usize),
+command: cargo test --offline --locked -p fea_core --test effectivity -- lame --test-threads=1
+sha256 before: ba70ae1a78cd8c463af6096498fdb6a501d0f0d47cade2f76ce32c47463cda70
+test lame_effectivity_rates_recovery_and_richardson ... FAILED
+thread 'lame_effectivity_rates_recovery_and_richardson' (20508) panicked at unaos/libs/cad/fea_core/tests/effectivity.rs:96:9:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 24.94s
+error: test failed, to rerun pass `-p fea_core --test effectivity`
+theta level 0: 1.7825899435384456 vs 1.0321
+rc=101
+sha256 after restore: ba70ae1a78cd8c463af6096498fdb6a501d0f0d47cade2f76ce32c47463cda70
+restored byte-identical

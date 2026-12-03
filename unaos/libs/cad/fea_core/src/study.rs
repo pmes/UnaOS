@@ -45,6 +45,25 @@ pub const BALANCE_REL: f64 = 1e-9;
 /// 1e-10 (measured in the arc's design: 2.4e-10 on the 819-DOF cantilever, 1.06e-9 on the 5,043-DOF one), so a tighter
 /// stop is refused `NotConverged`, never returned. A documented default for [`Study::pcg_rel_tol`].
 pub const PCG_REL_TOL: f64 = 1e-9;
+/// The fewest element edges a face may carry across its smallest extent before it is flagged `MeshTooCoarse` (plan §3.3:
+/// "thinner than two T10 elements across"). A documented default for [`Study::min_across`].
+pub const MIN_ACROSS: usize = 2;
+/// The fewest element edges per quarter turn of a curved face before it is flagged `MeshTooCoarse`: the smallest count
+/// at which SR1333's Kirsch Kt measured within 5 % (−3.6 % at 4; −6.5 % at 3, −13.4 % at 2), NOT a count at which a stress
+/// raiser is resolved — the plan asks 16 for 3 %, which needs a graded mesh (VOLMESH-GRADED). A documented default for
+/// [`Study::min_per_quarter`].
+pub const MIN_PER_QUARTER: usize = 4;
+/// The margin (degrees) past 90 at which a roller edge meeting a free face is singular-suspect: about six times the
+/// largest error measured on a true right angle (0.81 degrees, the quadratic normal at a 45-degree arc piece); the
+/// singularity's order falls to zero as the angle tends to 90 (Williams 1952). A documented default for
+/// [`Study::roller_edge_deg`].
+pub const ROLLER_EDGE_DEG: f64 = 5.0;
+/// The outside-linear strain test: the peak uniaxial-equivalent strain σ_vm / E past this many yield strains S_y / E
+/// (plan §3.3: "peak strain past the yield strain"). A documented default for [`Study::linear_strain`].
+pub const LINEAR_STRAIN: f64 = 1.0;
+/// The outside-linear displacement test: the peak displacement past this fraction of the body's bounding diagonal (plan
+/// §3.3: "a displacement past 1 % of the body's size"). A documented default for [`Study::linear_displacement`].
+pub const LINEAR_DISPLACEMENT: f64 = 0.01;
 
 /// A support on the body.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,11 +122,22 @@ pub struct Study<'a> {
     /// The bytes the whole study may allocate (assembly, the constrained system, the road), checked before allocating.
     pub budget: usize,
     pub tol: Tol,
+    /// `MeshTooCoarse` when a face carries fewer element edges across its smallest extent (0: never).
+    pub min_across: usize,
+    /// `MeshTooCoarse` when a curved face carries fewer element edges per quarter turn (0: never).
+    pub min_per_quarter: usize,
+    /// A roller edge meeting a free face at more than 90 + this many degrees is singular-suspect (`on_support`).
+    pub roller_edge_deg: f64,
+    /// Outside linear when the peak σ_vm / E exceeds this many yield strains S_y / E.
+    pub linear_strain: f64,
+    /// Outside linear when the peak displacement exceeds this fraction of the bounding diagonal.
+    pub linear_displacement: f64,
 }
 
 impl<'a> Study<'a> {
     /// A T10 study of `mesh` in `material` with no supports or loads, the Auto road, [`PCG_REL_TOL`], 4 x DOF PCG
-    /// iterations, [`BALANCE_REL`], an unlimited budget, a solid part.
+    /// iterations, [`BALANCE_REL`], an unlimited budget, a solid part, and the documented defaults [`MIN_ACROSS`],
+    /// [`MIN_PER_QUARTER`], [`ROLLER_EDGE_DEG`], [`LINEAR_STRAIN`], [`LINEAR_DISPLACEMENT`].
     pub fn new(mesh: &'a VolMesh, material: &'a Material, tol: Tol) -> Study<'a> {
         Study {
             mesh,
@@ -123,6 +153,11 @@ impl<'a> Study<'a> {
             balance_rel: BALANCE_REL,
             budget: usize::MAX,
             tol,
+            min_across: MIN_ACROSS,
+            min_per_quarter: MIN_PER_QUARTER,
+            roller_edge_deg: ROLLER_EDGE_DEG,
+            linear_strain: LINEAR_STRAIN,
+            linear_displacement: LINEAR_DISPLACEMENT,
         }
     }
 }
@@ -200,6 +235,16 @@ pub fn free_modes(s: &Study) -> Result<Vec<FreeMode>, FeaError> {
     let frames = support::frames(s, &a)?;
     support::connected(&a)?;
     Ok(support::rigid_modes(&a, &frames, s.tol))
+}
+
+/// The singular-suspect roller edges of the study (what a face marks while supports are picked): every element edge where
+/// a roller face meets a face no Fixed or Roller support holds at an interior angle past 90 + `roller_edge_deg` degrees,
+/// after the same checks [`free_modes`] runs first (`NoSuchFace`, `LoadOnSupport`, `RollerNotPlanar`, `NoSuchNode`,
+/// `NodeOutOfRange`). Their nodes, and the elements touching them, read `on_support` in a result.
+pub fn roller_edges(s: &Study) -> Result<Vec<support::RollerEdge>, FeaError> {
+    let a = active(s)?;
+    support::frames(s, &a)?;
+    Ok(support::roller_edge_list(s).into_iter().map(|(e, _)| e).filter(|e| e.degrees > 90.0 + s.roller_edge_deg).collect())
 }
 
 /// The assembled global load vector (node-major, 3 per active node) and whether a recalled density went into it.

@@ -1,0 +1,13 @@
+MUTATION outside-displacement-test-skipped: src/result.rs
+  - let dt = displacement.value > displacement.limit;
+  + let dt = false;
+command: cargo test --offline --locked -p fea_core --test outside -- --test-threads=1
+sha256 before: 66556294aef156b493430f85d7364f2165cc1fb0573100eafd5245278c44876f
+test each_test_trips_alone_together_or_not_at_all ... FAILED
+thread 'each_test_trips_alone_together_or_not_at_all' (11680) panicked at unaos/libs/cad/fea_core/tests/outside.rs:51:17:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+error: test failed, to rerun pass `-p fea_core --test outside`
+assertion `left == right` failed: E 200 GPa, S_y 235, P 10 kN (SR1333's case)
+rc=101
+sha256 after restore: 66556294aef156b493430f85d7364f2165cc1fb0573100eafd5245278c44876f
+restored byte-identical

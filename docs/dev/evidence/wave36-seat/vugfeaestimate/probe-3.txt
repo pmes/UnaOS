@@ -1,0 +1,38 @@
+== unconverged candidates and the traction-hung bar
+
+thread 'main' (19910) panicked at src/main.rs:86:69:
+mesh: MeshTooCoarse { entity: Segment { loop_: 0, segment: 3, src: EntityId(3) }, h: 20.0, max_h: 7.853981633974483 }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::result::unwrap_failed
+   3: feaprobe::mesh
+   4: feaprobe::p_unconv
+   5: feaprobe::main
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+  lame T10 h 20: mesh refused
+  run lame T10 h 10: nodes 105 elements 36 DOF 315 road Envelope accounted bytes 2612192 MEASURED heap peak 1851840 time 8 ms
+  lame T10 h 10: FoS Some(0.9659229163621604) at Vec3 { x: 10.0, y: 0.0, z: 10.0 } worst vM 243.2906 on_support false
+  run lame T4 h 10: nodes 24 elements 36 DOF 72 road Envelope accounted bytes 419360 MEASURED heap peak 301248 time 0 ms
+  lame T4 h 10: FoS Some(1.709464018318814) at Vec3 { x: 7.0710678118654755, y: 7.071067811865475, z: 0.0 } worst vM 137.4700 on_support false
+  run lame T4 h 5: nodes 90 elements 234 DOF 270 road Envelope accounted bytes 2712992 MEASURED heap peak 1939904 time 6 ms
+  lame T4 h 5: FoS Some(1.215401281256309) at Vec3 { x: 10.0, y: 0.0, z: 10.0 } worst vM 193.3518 on_support false
+  run lame T4 h 2.5: nodes 505 elements 1944 DOF 1515 road Envelope accounted bytes 22491872 MEASURED heap peak 16039216 time 64 ms
+  lame T4 h 2.5: FoS Some(1.068887438265084) at Vec3 { x: 7.818314824680298, y: 6.234898018587335, z: 0.0 } worst vM 219.8548 on_support false
+
+thread 'main' (19910) panicked at src/main.rs:86:69:
+mesh: MeshTooCoarse { entity: Segment { loop_: 0, segment: 4, src: EntityId(4) }, h: 15.72, max_h: 7.853981633974483 }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::result::unwrap_failed
+   3: feaprobe::mesh
+   4: feaprobe::p_unconv
+   5: feaprobe::main
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+  kirsch h 15.72: mesh refused
+  run kirsch h 7.86: nodes 4122 elements 1959 DOF 12366 road Pcg accounted bytes 141839456 MEASURED heap peak 100046752 time 1272 ms
+  kirsch h 7.86: FoS Some(0.8862065197638003) at Vec3 { x: 6.123233995736766e-16, y: 10.0, z: 0.0 }
+  traction-hung h 10: Unbalanced: reactions miss the applied loads by 6.195796767336905e0 (force) and 2.49400636176791e0 (moment), relative, past 1e-9
+  traction-hung h 5: Unbalanced: reactions miss the applied loads by 8.967030079307617e1 (force) and 7.234814410374961e0 (moment), relative, past 1e-9
+probe wall 1.8 s
