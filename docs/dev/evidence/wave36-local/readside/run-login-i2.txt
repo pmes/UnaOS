@@ -1,0 +1,62 @@
+READSIDEFIX (SR10249) capture login-i2 — the x86 login lane with UNAOS_ACCTBUSY=fat:35000, second-review tip 30b6d2682
+command: env: UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_ACCTBUSY=fat:35000 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD 30b6d26828f9e61cc22bd352a0215e904600cf3a; git status --short lines: 0
+load and other QEMU at start, then the end:
+  Wed Dec  2 23:51:37 UTC 2026
+   16:51:37 up 1 day, 22:15,  1 user,  load average: 3.39, 4.63, 5.82
+  qemu at start:
+  603991 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/qemu/OVMF.fd -drive if=none,id
+  Wed Dec  2 23:58:16 UTC 2026
+   16:58:16 up 1 day, 22:22,  1 user,  load average: 3.78, 4.28, 5.31
+arroyo: rc=1
+sidecar:
+  mode=full
+  completion_at=-
+  grace=20
+  wall=301.0
+  cap=300
+  spec=/home/pmes/src/github.com/pmes/exec/readside/unaos/scripts/specs/x86-test.spec
+  sha=30b6d268
+  label=test
+  completion=complete
+  complete_line=3157
+  artifact=/home/pmes/src/github.com/pmes/exec/readside/unaos/target/x86_64_esp
+  log_bytes=401489
+  log_sha256=3878945ec24e222d06ddac2469db8f712dcddf7553e76949a86e9373c9c9362b
+lines in capture: 4189
+awk lines (index() on each of: [users] load [users] seat :: FIRSTBOOT: stage-resolve sub=published accounts UNREADABLE state=unreadable accounts readable :: ACCTBUSY: [acctbusy] root-wait :: BUSYREAD: PANIC stack overflow), in order:
+[acctbusy] armed read=fat ms=35000 (witness injection: the accounts read answers busy)
+:: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+[users] accounts UNREADABLE store=fat at=read reason=storage busy (no desktop, no first-user form, no account change; asked again every 1000 ms)
+:: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+[users] stage-resolve sub=published why=store-unreadable at_ms=27685
+[login] accounts screen open state=unreadable cause="The disk is busy." (no form, no desktop; it closes by itself when the store reads)
+:: BUSYREAD: target=/busyrd.tmp in_task=1 permit=1 preemptoff=0 holds=0 whole=ok retry=ok:n=3 spent=busy:ms=2000 stat=busy leaf=error overwrite=ok heldlock=refused:holds=1 -> PASS ::
+[users] load volume=el0-fat(rw) via=sdhc src=none users=0 (fresh store) next_uid=9923908
+[users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+[users] accounts readable after 11045 ms (no reboot); the stage is read from the store now
+:: ACCTBUSY: read=fat injected_ms=35000 unreadable_ms=11045 passes=7 stage_while=unreadable desktop_while=0 first_user_while=0 past_wall=1 recovered=1 -> PASS ::
+:: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+[users] stage-resolve sub=published why=store-loaded at_ms=46737
+
+spec replay: python3 unaos/scripts/mbench.py --replay <capture> --spec unaos/scripts/specs/x86-test.spec
+  ❌ FORBID hit @ line 784: :: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+  ❌ FORBID hit @ line 912: :: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+  ❌ FORBID hit @ line 912: :: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+  ✅ REQUIRE    :: SDHCPOST: posture (sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=rw reason=none|sdw-ro=1 wp-pin=unread write-path=unread -> sdhc=ro reason=opt-out)
+  ✅ REQUIRE    :: SDHCBLK: FAT mounted READ-(WRITE|ONLY) on the internal SD card
+  ✅ REQUIRE    :: SDHC4C: tally fat-mutations-on-sdhc=[0-9]+ permits=[0-9]+ refusals=[0-9]+ (sectors=[0-9]+ armed=1 posture=rw|cmd24=[0-9]+ armed=1 ::)
+  ❌ FORBID*    -> FAIL
+       48 hit(s), first @ line 912: :: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+  ❌ FORBID*    FAIL ::
+       34 hit(s), first @ line 912: :: BRIGHTKEYS: key=up level=13/16 gmux_written=1 indicator=0 -> FAIL ::
+  ❌ FORBID*    PANIC
+       1 hit(s), first @ line 784: :: PANICSCREEN: drawn=1 restored=1 log_path=/var/log/panic-0.txt writable=0 hold=0 sealed=0 -> PASS ::
+  ✅ FORBID*    -> FLICKER
+  ✅ FORBID     :: SDHCPOST: posture sdw-ro=0 wp-pin=enabled write-path=live -> sdhc=ro
+  ✅ FORBID     :: ACCTBUSY: .* -> FAIL
+  ❌ MBENCH FAIL — 3/3 required witnesses, 83 forbidden hit(s), 4189 lines scanned [full wall 301.0s]
+  (* = default FORBID, always on)
+rc=1
+
+Reading: the FAT store injected busy: the Unreadable screen with cause="The disk is busy.", no desktop and no first-user form while unreadable, past the 30 s wall, readable after 11045 ms with no reboot, then stage=installer (the first-user form on a fresh card).

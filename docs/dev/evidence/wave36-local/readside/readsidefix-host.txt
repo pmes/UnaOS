@@ -48,3 +48,51 @@ failing names now (aether 7, text_host 1) = the 8 known font-environment names (
   text_widths_vs_chromium_frozen
 
 Stria: zero failing (timeline_core, nle, stria-view, lib, nle cli, nle_export, demux_core, media, audio, doc, av1_core).
+
+== SECOND REVIEW host set, on 30b6d2682 (code a2db3b6f9), --no-fail-fast, each to its end (cargo test -j4), CARGO_TARGET_DIR=target-readside (no stale paths: the packages cleaned in the first pass were rebuilt)
+-- touched crates
+wholefile_core rc=0 passed 48 failed 0 running 48 testlines 48 WHOLE
+vein_ring3 rc=0 passed 22 failed 0 running 22 testlines 22 WHOLE
+vein_core rc=0 passed 57 failed 0 running 57 testlines 57 WHOLE
+trash_core rc=0 passed 10 failed 0 running 10 testlines 10 WHOLE
+matrix rc=0 passed 57 failed 0 running 57 testlines 57 WHOLE
+unafs rc=0 passed 280 failed 0 running 281 testlines 281 WHOLE
+ldso_core rc=0 passed 8 failed 0 running 8 testlines 8 WHOLE
+unafs-cli rc=0 passed 4 failed 0 running 4 testlines 4 WHOLE
+done
+-- seat-line packages
+layout_core rc=0 passed 445 failed 0 running 445 testlines 445 WHOLE
+css_core rc=0 passed 17 failed 0 running 17 testlines 17 WHOLE
+h264enc_core rc=0 passed 144 failed 0 running 144 testlines 144 WHOLE
+hevc_core rc=0 passed 182 failed 0 running 182 testlines 182 WHOLE
+text_host rc=101 passed 85 failed 1 running 86 testlines 86 WHOLE
+doc_core rc=0 passed 77 failed 0 running 77 testlines 77 WHOLE
+midden_core rc=0 passed 42 failed 0 running 42 testlines 42 WHOLE
+palette_core rc=0 passed 0 failed 0 running 0 testlines 0 WHOLE
+aether rc=101 passed 1390 failed 7 running 1398 testlines 1398 WHOLE
+done
+-- Stria
+timeline_core rc=0 passed 1613 failed 0
+stria nle rc=0 passed 1394 failed 0
+stria-view rc=0 passed 391 failed 0
+stria lib rc=0 passed 308 failed 0
+nle cli rc=0 passed 60 failed 0
+stria nle_export rc=0 passed 41 failed 0
+demux_core rc=0 passed 78 failed 0
+stria media rc=0 passed 54 failed 0
+stria audio rc=0 passed 7 failed 0
+stria doc rc=0 passed 0 failed 0
+av1_core rc=0 passed 50 failed 0
+tc running 1613 testlines 1613 results 9 WHOLE
+nle running 1394 testlines 1394 results 1 WHOLE
+sv running 391 testlines 391 results 1 WHOLE
+lib running 308 testlines 308 results 1 WHOLE
+cli running 60 testlines 60 results 2 WHOLE
+exp running 41 testlines 41 results 1 WHOLE
+demux running 78 testlines 78 results 11 WHOLE
+media running 54 testlines 54 results 1 WHOLE
+audio running 7 testlines 7 results 1 WHOLE
+doc running 0 testlines 0 results 1 WHOLE
+av1 running 50 testlines 50 results 5 WHOLE
+done
+failing names (aether 7 + text_host 1) = the 8 known font names (diff empty).
