@@ -89,3 +89,53 @@ SR1312 (origin/exec-rmbp-striaunited2 0274a9afb), which is the kernel leg of rec
   - userspace x86_64 OK (15 crates), aarch64 OK (11 crates)
   - GATE-HOSTTESTS: host suites green (root workspace 20 crates, kernel workspace net and rast); 115 `test result: ok`, 0 FAILED
   - check rc=1 from one red gate, `deps` ("deps-audit --check (policy any): 90 crates, 25 failing"), which is red at the base too; no Cargo file is touched. The other 25 gates are green, oneface 20/20.
+
+## Part 2: the kernel face adopts SR1316-SR1318 (origin/exec-rmbp-striafacehelp ebd115433)
+The merge and design commits:
+- 4fb324394 merges ebd115433 with no conflict. vplay.rs matches on face::Input nowhere, so the new variants need no arm. Kernel check rc 0.
+- 911546b7e is the design, DESIGN-FACEHELP.md: `MEASURE: PASS`, measurer ab8224445b7013637, with its five minor points taken.
+
+The cuts, each its own commit, and what a person using Stria on UnaOS gets:
+- **(i) 0fb0942e2, the help: SR1316's `face::HelpState` in Edit.**
+  - What changes: while the help shows, a typed character narrows its rows, BackSpace widens them, and Return or a chord closes it. A band press is taken and its release closes the help. `?` closes it through the core's route. Before, any key closed it.
+  - Every key, band press and band release now walks `face::dispatch` over `face::ORDER`.
+  - Shown by QEMU, b5961035d serial:
+    - 1773 `[nleplan] help key=? shown=1 rows=102 held_rows=102 z: shown=1 query=z rows=9 backspace: query=- rows=102 r: roll_tool=0 ?: shown=0`
+    - 1778 `[nleplan] help press: taken=1 shown=1 release: shown=0 seek=0 return: shown_before=1 shown_after=0 playhead=0`
+- **(ii) 539de6a61, the entry line: SR1317's `face::EntryState` in Edit. Before, there was no entry line on UnaOS.**
+  - What changes:
+    - The line opens empty and types. The core's hint names the matches, and Tab completes.
+    - Return runs the line through the word road (a split: one clip more, saved, restarted).
+    - A non-word gets the core's note. Escape closes the line.
+  - Shown by QEMU, serial:
+    - 1796-1810: the `[nle] entry` lines
+    - 1811 `[nleplan] entry open=_ typed=spl_ hint=4: split split-all split-sel tab=split_ return: restart=1 closed=1 clips=2->3 saved=1 qz: note=qz: not a face word escape: closed=1`
+  - The ring door answers no `enter` row yet (Faces::Host), so the fixture opens the line through the fn the Route::Entry arm calls. On metal no line holding a space can be typed (player.rs takes Space): QUEUE NLE-KERNEL-TYPING-DOOR.
+- **(iii) b5961035d, the history note: SR1318's `face::history_word` / `history_note` / `history` / `stack_note`.**
+  - What changes:
+    - `h` shows the core's history note on the band (undo entries plus the redo part).
+    - The next key clears it and still runs.
+    - `history 0` gets the core's refusal.
+    - The stack note is shown when no note stands.
+  - Shown by QEMU, serial:
+    - 1812 `[nle] note history: 3 split | 2 (unnamed) | 1 mark`
+    - 1813 `[nle] history note cleared`
+    - 1827 `[nleplan] history h: note=history: 3 split | 2 (unnamed) | 1 mark undo=3 key=l: cleared=1 rate=2x history 0: note=history: "0" is not a count 1..=256 stack=none`
+  - The pointer pick never lands on UnaOS: the Role::Tracks band has no message row (QUEUE NLE-KERNEL-MESSAGE-ROW). The stack note's paint (three layers or more) is shown by compile only.
+- 663ed2e62: QUEUE, the two owed items.
+
+Verdict, QEMU lane on b5961035d (same knobs, `CARGO_BUILD_JOBS=4`, one QEMU):
+- Sidecar `mode=full completion=complete` sha=b5961035; banner carries wc,videoplayer,quarry.
+- Serial line 1828: `:: NLEPLAN: help=1 seek=1 shuttle=1 scrub=1 point=1 entry=1 history=1 -> PASS ::`.
+- Artifact strings `[nleplan] help key=? shown=`, `[nleplan] entry open=`, `[nleplan] history h: note=`, `[nle] entry accept line=`, `[nle] history note cleared`: 1 each.
+- rc=1 from 27 FAIL families outside the Player.
+- Full capture: qemu-part2.md.
+
+Whole `./arroyo check` on the clean tip 663ed2e62, with UNAOS_MEDIA_VECTORS set (nothing downloaded), `CARGO_BUILD_JOBS=4`, 09:38 to 10:58 UTC:
+- 98 cfg legs, every one rc 0.
+- GATE-BRACES: 516 files balance.
+- x86_64 / aarch64 / bootloader OK; userspace 15 + 11 crates OK.
+- Host suites green: 115 `test result: ok`, 0 FAILED.
+- rc=1 only from the `deps` gate (90 crates, 25 failing), which is red at the base too. 25 of 26 gates green, oneface 20/20.
+
+Not touched: the re-targeting code (it moved only inside the tail `edit_word_road`), player.rs, keymap.rs, una-abi.
