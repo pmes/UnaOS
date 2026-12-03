@@ -49,9 +49,10 @@
 set -uo pipefail
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 cd "$ROOT" || exit 2
-python3 - "$ROOT" <<'PY'
+python3 - "$ROOT" "$(dirname "${BASH_SOURCE[0]}")/branch-census.sh" <<'PY'
 import re, sys, os, subprocess, glob
 root = sys.argv[1]
+CENSUS = sys.argv[2]   # the GATE-BRANCH script this file calls at its tail; the BRANCHREG fixtures judge THE SAME one
 ENUM = ("open", "fixed-unflown", "flown", "landed", "dropped")
 OWNERS = {"orin", "pi", "rmbp", "shared-gate", "zenbook"}
 
@@ -1175,6 +1176,55 @@ try:
     _fx(evidence_uncited(set(), ["docs/dev/LEDGER.md"], {_rk: "why"}) == [_rk]
         and evidence_uncited({_rk}, ["docs/dev/LEDGER.md"], {_rk: "why"}) == [],
         "RULE 4 PLANT: a registration no row cites was not stale")
+    # BRANCHREG (SR1315) — GATE-BRANCH in a shallow clone, and FOLDED-OFF-TRACK. branch-census.sh runs on the
+    # full clone B2 and the shallow clone C2 below, with a registry written into each work tree per case.
+    # Its own throwaway repo, built the same way (RULE 2's controls need c1 past the shallow cut, and a ref AT c1
+    # would fetch it): A2 main = hw-rmbp = k2 (k1 -> k2); exec-x = k3 off k1 on no track, also the cloud trunk's
+    # name (an accepted non-track line); exec-y = k1, an ANCESTOR of main that the depth-1 clone cannot see as one;
+    # exec-z = k2, at a track tip; other = k4 off k1, on no accepted line. B2 full clone, C2 `--depth 1` clone.
+    _A2 = os.path.join(_fxd, "A2"); _B2 = os.path.join(_fxd, "B2"); _C2 = os.path.join(_fxd, "C2")
+    _g("init", "-q", "-b", "main", _A2)
+    _T2 = _g("mktree", cwd=_A2, inp="")
+    _k1 = _g("commit-tree", _T2, "-m", "k1", cwd=_A2)
+    _k2 = _g("commit-tree", _T2, "-p", _k1, "-m", "k2", cwd=_A2)
+    _k3 = _g("commit-tree", _T2, "-p", _k1, "-m", "k3", cwd=_A2)
+    _k4 = _g("commit-tree", _T2, "-p", _k1, "-m", "k4", cwd=_A2)
+    for _ref, _sha in (("main", _k2), ("hw-rmbp", _k2), ("exec-x", _k3), ("exec-y", _k1), ("exec-z", _k2),
+                       ("claude/optimistic-ramanujan-r3qyu5", _k3), ("other", _k4)):
+        _g("update-ref", f"refs/heads/{_ref}", _sha, cwd=_A2)
+    _g("clone", "-q", "--no-local", "file://" + _A2, _B2)
+    _g("clone", "-q", "--depth", "1", "--no-single-branch", "file://" + _A2, _C2)
+    def _census(clone, reg):
+        os.makedirs(os.path.join(clone, "docs", "dev"), exist_ok=True)
+        with open(os.path.join(clone, "docs", "dev", "exec-branches.txt"), "w") as _f:
+            _f.write(reg)
+        _r = subprocess.run(["bash", CENSUS, clone], env=_fxenv, capture_output=True, text=True)
+        return _r.returncode, _r.stdout
+    _ox, _oz, _d9 = "refs/remotes/origin/exec-x", "refs/remotes/origin/exec-z", "2026-12-03"
+    _rc, _o = _census(_C2, "")
+    _fx(_rc == 2 and " red=0 " in _o and " nv=2 " in _o and "UNREGISTERED 2" in _o,
+        "BRANCH SHALLOW CONTROL: a shallow clone's unreached refs were not NO VERDICT (rc %d)" % _rc)
+    _rc, _o = _census(_B2, "")
+    _fx(_rc == 1 and " red=1 " in _o and "origin/exec-x " in _o and "origin/exec-y " not in _o,
+        "BRANCH SHALLOW PLANT: the full clone did not red exactly the ref on no track (rc %d)" % _rc)
+    _rc, _o = _census(_C2, f"{_ox} {_k3[:9]} wave36 cut1h\n")
+    _fx(_rc == 1 and "field(s), not 5" in _o, "BRANCH SHALLOW PLANT: a registry SHAPE red was excused in a shallow clone")
+    _rc, _o = _census(_C2, f"{_ox} {_k3[:9]} FOLDED-BY-HAND {_k4[:9]} {_d9}\n")
+    _fx(_rc == 2 and "fold-off-track 1" in _o, "BRANCH SHALLOW CONTROL: a shallow fold-off-track answer was not NO VERDICT")
+    _rc, _o = _census(_B2, f"{_ox} {_k3[:9]} FOLDED-BY-HAND {_k4[:9]} {_d9}\n")
+    _fx(_rc == 1 and "a fold nobody can fetch" in _o, "BRANCH SHALLOW PLANT: the full clone did not red a fold on no track")
+    _rc, _o = _census(_C2, f"{_oz} {_k2[:9]} LOST docs/dev/QUEUE.md {_d9}\n")
+    _fx(_rc == 1 and "IS on a track now" in _o, "BRANCH SHALLOW PLANT: a LOST line on a reached tip (a positive answer) was not red")
+    _rc, _o = _census(_B2, f"{_ox} {_k3[:9]} FOLDED-OFF-TRACK {_k3[:9]} {_d9}\n")
+    _fx(_rc == 0 and " debt=1 " in _o and "DEBT — 1 fold(s)" in _o,
+        "OFF-TRACK CONTROL: a fold on the cloud trunk's line was not accepted as debt (rc %d)" % _rc)
+    _rc, _o = _census(_B2, f"{_ox} {_k3[:9]} FOLDED-OFF-TRACK {_k4[:9]} {_d9}\n")
+    _fx(_rc == 1 and "none of the accepted non-track lines" in _o,
+        "OFF-TRACK PLANT: a fold sha on neither accepted line was not red")
+    _rc, _o = _census(_B2, f"{_ox} {_k3[:9]} FOLDED-OFF-TRACK {_k2[:9]} {_d9}\n")
+    _fx(_rc == 1 and "IS on a track now" in _o, "OFF-TRACK PLANT: a fold sha a track has reached was not red-stale")
+    _rc, _o = _census(_B2, f"{_oz} {_k2[:9]} FOLDED-OFF-TRACK {_k3[:9]} {_d9}\n")
+    _fx(_rc == 1 and "the tip IS on a track now" in _o, "OFF-TRACK PLANT: a tip a track has reached was not red-stale")
 except Exception as _e:
     _CTL.append(f"FIXTURE: the self-test repo could not be built or judged ({_e})")
 finally:
@@ -1377,8 +1427,10 @@ rc=$?
 # Its verdict folds in whole: a 2 (no verdict) wins over any green, a 1 reds this script too.
 "$(dirname "${BASH_SOURCE[0]}")/branch-census.sh" "$ROOT"
 brc=$?
-[ "$brc" = 2 ] && exit 2
-[ "$brc" = 0 ] || rc=1
+# BRANCHREG (SR1315): red wins, then no verdict — the census's 2 (a failed control, or a shallow clone's unjudged
+# findings) no longer exits here, where it hid a GATE-LEDGER red behind a 2 and skipped the firmware census.
+[ "$brc" = 1 ] && rc=1
+[ "$brc" = 2 ] && [ "$rc" = 0 ] && rc=2
 # GATE-FIRMWARE — THE THIRD POPULATION (LEDGERFW; GATENEUTRAL SR166, BP-shape-11, LAWS.md §3 R52). The census of
 # unaos/firmware/ (tools/firmware-census.py, also the `gates` row `firmware`) is folded in the same way as the branch census:
 # a 2 (no verdict) wins, a 1 reds this script. TMPDIR is pinned the way `_gates_one` pins it: its selftest uses tempfile.
@@ -1461,3 +1513,14 @@ exit "$rc"
 #   rule 4   a registered existing path is ok    -> "RULE 4 PLANT: a registered path that exists was not stale"
 # The finding lists before and after each rule, on this shallow clone at 8b405f261, are in
 # docs/dev/evidence/wave36-seat/ledgergate/.
+#
+# GO-RED PROOF, FIFTH CUT (BRANCHREG SR1315, 2026-12-03). GATE-BRANCH's shallow posture and FOLDED-OFF-TRACK carry
+# their controls and plants in the same `_CTL` block (the census runs on the fixture's full clone B2 and shallow
+# clone C2). Each was proven to fire by mutating a COPY of branch-census.sh beside a copy of this script, one at a time
+# (the first three also trip the census's own control probe, so every `_CTL` case misfires; the fourth only `_CTL`):
+#   posture() never returns nv           -> "BRANCH SHALLOW CONTROL: a shallow clone's unreached refs were not NO VERDICT"
+#   posture() returns nv for redpos when shallow -> "BRANCH SHALLOW PLANT: a LOST line on a reached tip (a positive answer) was not red"
+#   onoffline() accepts any resolving sha -> "OFF-TRACK PLANT: a fold sha on neither accepted line was not red"
+#   the ontrack(arg) stale arm removed   -> "OFF-TRACK PLANT: a fold sha a track has reached was not red-stale" (alone)
+# and the fold-in reverted to `[ "$brc" = 2 ] && exit 2` exits 2 on this shallow clone while GATE-LEDGER is RED 213.
+# The finding lists before and after each commit are in docs/dev/evidence/wave36-seat/branchreg/.

@@ -57,6 +57,19 @@
 #     people to skim it. `UNAOS_BRANCH_STRICT=1` arms them (the posture is printed either way), and
 #     when the queues have worked the debt to zero, arming strict by ancestry the way GATE-LEDGER
 #     does — trunk enforces, tracks defer — is the next cut.
+#   * FOLDED-OFF-TRACK (BRANCHREG SR1315, the seat's ruling on its STOP): the branch's work is folded at
+#     <fold-sha>, which resolves here and is an ancestor of one of the NON-track lines named in OFFTRACK_LINES
+#     (the united line origin/exec-keeper-trunk and the cloud trunk; a line is not a track until Peter lands
+#     it, LAWS §3) and is on no track yet. It is a DEBT, never silent: ONE summary line every run with the
+#     count and the lines the folds sit on, then the first five refs. A fold sha on none of those lines is
+#     RED; and it is STALE (RED) once a track reaches the tip or the fold sha — the line then becomes
+#     FOLDED-BY-HAND, so the state cannot outlive its reason.
+#   * A SHALLOW CLONE CANNOT PROVE "NOT AN ANCESTOR" (BRANCHREG SR1315, the shape SR1314 gave GATE-LEDGER).
+#     Every red `judge` returns for a ref that is NOT reached (UNREGISTERED, STALE, IN-FLIGHT age, a fold sha
+#     on no track or no accepted line) rests on a negative ancestry answer, and a history cut short answers
+#     "no" for a tip that IS on a track. In a shallow clone those become NO VERDICT: counted by kind, printed,
+#     exit 2 when nothing is red, never a pass. A red that rests on a POSITIVE answer (LOST or
+#     FOLDED-OFF-TRACK while the tip or fold is on a track) and every registry SHAPE red stay red.
 #   * NOT ARMED WITHOUT ITS REGISTRY. A tree with no docs/dev/exec-branches.txt prints one line
 #     saying it is not armed and exits 0 — the same shape as GATE-LEDGER skipping a ledger file the
 #     track has not synced yet. It is never a silent zero.
@@ -67,7 +80,8 @@
 # written down what happened to it. A green here means "no executor tip is unaccounted for", never
 # "nothing was lost" — 39 refs are accounted for AS LOST right now, and the census line says so.
 #
-# usage: branch-census.sh [repo-root]        exit 0 green · 1 red · 2 no verdict (control probe failed)
+# usage: branch-census.sh [repo-root]        exit 0 green · 1 red · 2 no verdict (control probe failed, or a
+#                                            shallow clone left findings unjudged and nothing is red)
 set -uo pipefail
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 cd "$ROOT" || exit 2
@@ -83,7 +97,12 @@ TRACKREFS = ["refs/heads/main", "refs/heads/hw-rmbp", "refs/heads/hw-jetson", "r
              "refs/remotes/origin/hw-jetson", "refs/remotes/origin/hw-pi4"]
 QUEUES    = ["docs/dev/QUEUE.md", "docs/dev/OS/rmbp-queue.md",
              "docs/dev/OS/orin-queue.md", "docs/dev/OS/pi-queue.md"]
-STATES    = ("IN-FLIGHT", "FOLDED-BY-HAND", "SUPERSEDED", "WIP-SURVIVOR", "LOST")
+STATES    = ("IN-FLIGHT", "FOLDED-BY-HAND", "FOLDED-OFF-TRACK", "SUPERSEDED", "WIP-SURVIVOR", "LOST")
+# THE NON-TRACK LINES A FOLDED-OFF-TRACK fold sha may sit on (BRANCHREG SR1315): data, in this one place. Not
+# tracks — reaching one of them does not close a branch; it names where the fold is until a track has it.
+OFFTRACK_LINES = ["refs/remotes/origin/exec-keeper-trunk", "refs/heads/exec-keeper-trunk",
+                  "refs/remotes/origin/claude/optimistic-ramanujan-r3qyu5",
+                  "refs/heads/claude/optimistic-ramanujan-r3qyu5"]
 INFLIGHT_DAYS = 14
 STRICT = os.environ.get("UNAOS_BRANCH_STRICT", "") == "1"
 
@@ -157,6 +176,30 @@ def ontrack(sha):
 def ancestor(a, b):
     return git("merge-base", "--is-ancestor", a, b).returncode == 0
 
+SHALLOW = git("rev-parse", "--is-shallow-repository").stdout.strip() == "true"
+_OFFSETS = None
+def onoffline(sha):
+    """the OFFTRACK_LINES (short names) whose history holds this commit; empty = on none of them."""
+    global _OFFSETS
+    if _OFFSETS is None:
+        _OFFSETS = {}
+        o = git("for-each-ref", "--format=%(refname)\t%(objectname)", *OFFTRACK_LINES)
+        for line in o.stdout.splitlines():
+            n, s = line.split("\t")
+            _OFFSETS[n.replace("refs/remotes/", "").replace("refs/heads/", "")] = set(git("rev-list", s).stdout.split())
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+        return []
+    return sorted(n for n, st in _OFFSETS.items() if any(f.startswith(sha) for f in st))
+
+def posture(kind, is_reached, shallow):
+    """BRANCHREG: a red that rests on "not an ancestor" is NO VERDICT in a shallow clone; `redpos` (a red that
+       rests on a POSITIVE ancestry answer) is red everywhere. Pure, so the control probe can judge it."""
+    if kind == "redpos":
+        return "red"
+    if kind == "red" and shallow and not is_reached:
+        return "nv"
+    return kind
+
 # ---------------------------------------------------------------- the registry
 regpath = os.path.join(root, REGISTRY)
 if not os.path.exists(regpath):
@@ -212,8 +255,11 @@ def judge(ref, tip, subject, is_reached, ent):
                 clears("a line in %s: `%s %s <state> <arg> %s`" % (REGISTRY, ref, tip[:8], TODAY)))
     n, rtip, state, arg, date = ent
     if state == "LOST" and is_reached:
-        return ("red", "the line says LOST but the tip IS on a track now — a rescue landed and the "
+        return ("redpos", "the line says LOST but the tip IS on a track now — a rescue landed and the "
                        "registry still says it did not. " + clears("FOLDED-BY-HAND:<the fold sha>"))
+    if state == "FOLDED-OFF-TRACK" and is_reached:
+        return ("redpos", "STALE — the line says FOLDED-OFF-TRACK but the tip IS on a track now. " +
+                clears("FOLDED-BY-HAND:<the fold sha on the track>, or delete the line"))
     if is_reached:
         return ("ok", "")
     # tip agreement
@@ -241,6 +287,15 @@ def judge(ref, tip, subject, is_reached, ent):
                            "can fetch is not a fold. " % (state, arg) +
                     clears("the real fold sha, or LOST:<queue>"))
         return ("ok", "")
+    if state == "FOLDED-OFF-TRACK":
+        if ontrack(arg):
+            return ("redpos", "STALE — FOLDED-OFF-TRACK names `%s`, which IS on a track now. " % arg +
+                    clears("FOLDED-BY-HAND:%s" % arg))
+        lines = onoffline(arg)
+        if not lines:
+            return ("red", "FOLDED-OFF-TRACK names `%s`, which is on none of the accepted non-track lines (%s). "
+                    % (arg, " · ".join(OFFTRACK_LINES)) + clears("the real fold sha, or LOST:<queue>"))
+        return ("debt", " + ".join(lines))
     if state == "WIP-SURVIVOR":
         return ("ok", "")
     if state == "LOST":
@@ -259,6 +314,14 @@ try:
     _probe = [
         (judge("refs/heads/exec-CONTROL-PROBE", "0" * 40, "control", False, None)[0], "red"),
         (judge("refs/heads/exec-CONTROL-PROBE", "0" * 40, "control", True, None)[0], "ok"),
+        (judge("refs/heads/exec-CONTROL-PROBE", "0" * 40, "control", False,
+               (1, "0" * 40, "FOLDED-OFF-TRACK", "0" * 9, "2026-12-03"))[0], "red"),
+        (judge("refs/heads/exec-CONTROL-PROBE", "0" * 40, "control", True,
+               (1, "0" * 40, "FOLDED-OFF-TRACK", "0" * 9, "2026-12-03"))[0], "redpos"),
+        (posture("red", False, True), "nv"),
+        (posture("redpos", True, True), "red"),
+        (posture("red", False, False), "red"),
+        (posture("owed", False, True), "owed"),
     ]
 except Exception as e:                   # a throw inside the verdict is a NO VERDICT, never a red:
     _probe = [("threw: %s" % e, "red")]   # exit 1 would report a crash as a finding about the refs
@@ -269,6 +332,13 @@ if [a for a, b in _probe] != [b for a, b in _probe]:
 
 # ---------------------------------------------------------------- the walk
 registered = reached_registered = 0
+debts, nvs = [], {}
+def nvkind(msg):
+    for k, pat in (("UNREGISTERED", "UNREGISTERED"), ("STALE", "STALE"), ("IN-FLIGHT-age", "IN-FLIGHT for"),
+                   ("fold-off-track", "not a commit on any track"), ("off-line", "none of the accepted")):
+        if pat in msg:
+            return k
+    return "other"
 for ref in sorted(refs):
     tip, short, subject = refs[ref]
     ent = entries.get(ref)
@@ -278,7 +348,14 @@ for ref in sorted(refs):
         if is_reached:
             reached_registered += 1
     kind, msg = judge(ref, tip, subject, is_reached, ent)
+    kind = posture(kind, is_reached, SHALLOW)
     if kind == "ok":
+        continue
+    if kind == "debt":
+        debts.append((msg, "%s  %s  %s — FOLDED-OFF-TRACK %s, on %s" % (ref, short, subject[:60], ent[3], msg)))
+        continue
+    if kind == "nv":
+        nvs[nvkind(msg)] = nvs.get(nvkind(msg), 0) + 1
         continue
     line = "%s  %s  %s — %s" % (ref, short, subject[:60], msg)
     (red if kind == "red" else owed).append(line)
@@ -294,9 +371,10 @@ if STRICT:
 
 wall = time.time() - t0
 unreached = len(refs) - len(reached & set(refs))
-say("refs=%d reached=%d unreached=%d registered=%d (of them reached=%d) owed=%d red=%d "
-    "strict=%s wall=%.1fs" % (len(refs), len(reached & set(refs)), unreached, registered,
-                              reached_registered, len(owed), len(red),
+say("refs=%d reached=%d unreached=%d registered=%d (of them reached=%d) owed=%d debt=%d red=%d nv=%d "
+    "shallow=%s strict=%s wall=%.1fs" % (len(refs), len(reached & set(refs)), unreached, registered,
+                              reached_registered, len(owed), len(debts), len(red), sum(nvs.values()),
+                              "yes" if SHALLOW else "no",
                               "on" if STRICT else "off (UNAOS_BRANCH_STRICT=1 arms LOST)", wall))
 for n in notes:
     detail(n)
@@ -304,6 +382,22 @@ if owed:
     say("OWED — %d ref(s) registered LOST; NOT findings, each names the queue that owes the rescue:" % len(owed))
     for l in owed:
         detail(l)
+
+if debts:
+    _by = {}
+    for _l, _ in debts:
+        _by[_l] = _by.get(_l, 0) + 1
+    say("DEBT — %d fold(s) are on a non-track line and on no track (%s); they clear when a track reaches them. "
+        "NOT findings; the first 5 follow, the registry's FOLDED-OFF-TRACK lines are the full list:"
+        % (len(debts), " · ".join("%d on %s" % (n, l) for l, n in sorted(_by.items()))))
+    for _, l in debts[:5]:
+        detail(l)
+    if len(debts) > 5:
+        detail("… and %d more" % (len(debts) - 5))
+if nvs:
+    say("NO VERDICT — %d finding(s) rest on \"not an ancestor\" in a shallow clone (%s): a cut history cannot "
+        "prove it, so they were not judged and this run cannot pass (exit 2 when nothing is red)"
+        % (sum(nvs.values()), " · ".join("%s %d" % kv for kv in sorted(nvs.items()))))
 
 def _notation_note():
     if notation:
@@ -317,6 +411,9 @@ if red:
         detail(l)
     _notation_note()
     sys.exit(1)
+if nvs:
+    _notation_note()
+    sys.exit(2)
 say("OK — every exec tip is on a track or named by a registry line; no stale line, no fold sha off "
     "the tracks, no executor in flight past %d days" % INFLIGHT_DAYS)
 _notation_note()

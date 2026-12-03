@@ -1,0 +1,44 @@
+# BRANCHREG C4 go-red: each mutation applied to a COPY of branch-census.sh (or ledger-check.sh) beside a copy of
+# ledger-check.sh, run on this tree. rc 2 in every copy run also reflects the copy not finding tools/firmware-census.py
+# relative to itself; the verdict read is the 'control failed' lines. m2 (first form) was ineffective (placed after the
+# redpos return) and is replaced by m2b.
+m1-posture-never-nv rc=2
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW CONTROL: a shallow clone's unreached refs were not NO VERDICT (rc 2)
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: the full clone did not red exactly the ref on no track (rc 2)
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: a registry SHAPE red was excused in a shallow clone
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW CONTROL: a shallow fold-off-track answer was not NO VERDICT
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: the full clone did not red a fold on no track
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: a LOST line on a reached tip (a positive answer) was not red
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK CONTROL: a fold on the cloud trunk's line was not accepted as debt (rc 2)
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK PLANT: a fold sha on neither accepted line was not red
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK PLANT: a fold sha a track has reached was not red-stale
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK PLANT: a tip a track has reached was not red-stale
+GATE-BRANCH: NO VERDICT — the control probe did not judge its own fixtures: got ['red', 'ok', 'red', 'redpos', 'red', 'red', 'red', 'owed'], expected ['red', 'ok', 'red', 'redpos', 'nv', 'red', 'red
+m3-onoffline-any rc=2
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW CONTROL: a shallow clone's unreached refs were not NO VERDICT (rc 2)
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: the full clone did not red exactly the ref on no track (rc 2)
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: a registry SHAPE red was excused in a shallow clone
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW CONTROL: a shallow fold-off-track answer was not NO VERDICT
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: the full clone did not red a fold on no track
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: a LOST line on a reached tip (a positive answer) was not red
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK CONTROL: a fold on the cloud trunk's line was not accepted as debt (rc 2)
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK PLANT: a fold sha on neither accepted line was not red
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK PLANT: a fold sha a track has reached was not red-stale
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK PLANT: a tip a track has reached was not red-stale
+GATE-BRANCH: NO VERDICT — the control probe did not judge its own fixtures: got ['red', 'ok', 'debt', 'redpos', 'nv', 'red', 'red', 'owed'], expected ['red', 'ok', 'red', 'redpos', 'nv', 'red', 'red
+m4-no-ontrack-stale rc=2
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK PLANT: a fold sha a track has reached was not red-stale
+m5-foldin-reverted rc=2
+GATE-LEDGER: RED — 213 finding(s) across 5 file(s), 3709 rows:
+m2b-redpos-nv-shallow rc=2
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW CONTROL: a shallow clone's unreached refs were not NO VERDICT (rc 2)
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: the full clone did not red exactly the ref on no track (rc 2)
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: a registry SHAPE red was excused in a shallow clone
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW CONTROL: a shallow fold-off-track answer was not NO VERDICT
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: the full clone did not red a fold on no track
+GATE-LEDGER: NO VERDICT — control failed: BRANCH SHALLOW PLANT: a LOST line on a reached tip (a positive answer) was not red
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK CONTROL: a fold on the cloud trunk's line was not accepted as debt (rc 2)
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK PLANT: a fold sha on neither accepted line was not red
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK PLANT: a fold sha a track has reached was not red-stale
+GATE-LEDGER: NO VERDICT — control failed: OFF-TRACK PLANT: a tip a track has reached was not red-stale
+GATE-BRANCH: NO VERDICT — the control probe did not judge its own fixtures: got ['red', 'ok', 'red', 'redpos', 'nv', 'nv', 'red', 'owed'], expected ['red', 'ok', 'red', 'redpos', 'nv', 'red', 'red', 'owed']

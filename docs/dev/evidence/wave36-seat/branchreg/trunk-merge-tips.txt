@@ -1,0 +1,14 @@
+# BRANCHREG (SR1315) — the trunk-merge tips, measured only (the seat's condition b: nothing in the script).
+# Population: unreached exec refs whose tip subject is `Merge … claude/optimistic-ramanujan… / exec-keeper-trunk / trunk
+# … into exec-…` (an executor branch that pulled trunk), at refs=890 on this shallow clone after C3.
+# The candidate rule: a ref is closed when `git rev-list --no-merges <tip> --not <lines>` is empty (its own work is
+# on the lines) AND every merge in `git rev-list --merges <tip> --not <lines>` has an empty `git diff-tree --cc`
+# (a clean merge carries no resolution; a resolution is work).
+268 trunk-merge tips, unreached
+203 of them: the tip is already an ancestor of the cloud trunk -> registered FOLDED-OFF-TRACK by ancestry (C2)
+ 65 of them: the tip is on neither the cloud trunk nor the keeper line
+rule vs the four tracks:        closes 0 (268: own non-merge work is not on a track)
+rule vs keeper + cloud trunk:   closes 203 (exactly the 203 ancestry already closes); 65: own work not on the lines
+# Reading: the rule closes nothing that ancestry does not already close here, so it buys no change to the script.
+# The 65 carry own commits that no line holds by sha; whether their content landed under another sha is the
+# bench's question (they are listed in c3-unregistered-by-owner.txt).

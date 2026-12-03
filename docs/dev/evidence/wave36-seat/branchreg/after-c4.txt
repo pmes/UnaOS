@@ -1,0 +1,11 @@
+# GATE-BRANCH after C4 (new branch-census.sh) on this shallow clone, refs=890: the summary lines (rc=2: red 0, debt 364, NO VERDICT 442)
+GATE-BRANCH: refs=890 reached=33 unreached=857 registered=450 (of them reached=1) owed=7 debt=364 red=0 nv=442 shallow=yes strict=off (UNAOS_BRANCH_STRICT=1 arms LOST) wall=1.8s
+GATE-BRANCH: OWED — 7 ref(s) registered LOST; NOT findings, each names the queue that owes the rescue:
+GATE-BRANCH: DEBT — 364 fold(s) are on a non-track line and on no track (262 on claude/optimistic-ramanujan-r3qyu5 + origin/claude/optimistic-ramanujan-r3qyu5 + origin/exec-keeper-trunk · 102 on origin/exec-keeper-trunk); they clear when a track reaches them. NOT findings; the first 5 follow, the registry's FOLDED-OFF-TRACK lines are the full list:
+GATE-BRANCH: NO VERDICT — 442 finding(s) rest on "not an ancestor" in a shallow clone (IN-FLIGHT-age 12 · UNREGISTERED 408 · fold-off-track 22): a cut history cannot prove it, so they were not judged and this run cannot pass (exit 2 when nothing is red)
+    refs/heads/exec-rmbp-aetheranimationdisplaynonesubtree  7672e3bbc  Merge claude/optimistic-ramanujan-r3qyu5 (42dccb863) into ex — FOLDED-OFF-TRACK 1d3755032, on claude/optimistic-ramanujan-r3qyu5 + origin/claude/optimistic-ramanujan-r3qyu5 + origin/exec-keeper-trunk
+    refs/heads/exec-rmbp-aetheranimationeventssameframe  8e0bb8b2f  Merge branch 'claude/optimistic-ramanujan-r3qyu5' (186ba6e90 — FOLDED-OFF-TRACK ee3e75a2e, on claude/optimistic-ramanujan-r3qyu5 + origin/claude/optimistic-ramanujan-r3qyu5 + origin/exec-keeper-trunk
+    refs/heads/exec-rmbp-aetheranimperdocument  8a0d2f320  aether: AETHERANIMPERDOCUMENT — give anim_per_document_event — FOLDED-OFF-TRACK 68cc0d543, on claude/optimistic-ramanujan-r3qyu5 + origin/claude/optimistic-ramanujan-r3qyu5 + origin/exec-keeper-trunk
+    refs/heads/exec-rmbp-aetherauditcanvassvg  f48d5e618  Merge claude/optimistic-ramanujan-r3qyu5 into exec-rmbp-aeth — FOLDED-OFF-TRACK 96c65ab31, on claude/optimistic-ramanujan-r3qyu5 + origin/claude/optimistic-ramanujan-r3qyu5 + origin/exec-keeper-trunk
+    refs/heads/exec-rmbp-aetherauditcsspatterns  884b69dcf  Merge branch 'claude/optimistic-ramanujan-r3qyu5' into exec- — FOLDED-OFF-TRACK 4ff4d46c9, on claude/optimistic-ramanujan-r3qyu5 + origin/claude/optimistic-ramanujan-r3qyu5 + origin/exec-keeper-trunk
+    … and 359 more
