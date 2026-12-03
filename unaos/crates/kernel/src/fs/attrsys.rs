@@ -151,6 +151,11 @@ pub fn do_set(req: &[u8], principal: &str) -> i64 {
     }
     let (path, key) = (tryi!(user_path(p)), tryi!(user_key(k)));
     let v = tryi!(value_from_wire(tag, payload));
+    // PATHAUTH2 (SR10257): `una:trash-origin` is where the kernel's restore puts an item back; a program may stamp it on
+    // an object only as that object's own current path (what `trash_core::trash` writes just before its rename).
+    if key == una_abi::ATTR_KEY_TRASH_ORIGIN && principal != crate::fs::vfs::KERNEL_PRINCIPAL && !matches!(&v, AttrValue::Str(o) if pathauth_core::origin_stamp_ok(path, o)) {
+        return una_abi::EACCES;
+    }
     // SMALLFIX4 item 12: SECREVIEW F2's path check is gone — ROOTACL (B456) stamps the system trees `system`-owned and
     // `vfs::native_write_authz` -> `rootacl::write_verdict` refuses the set below (EACCES) for all but kernel + administrator.
     let mt = table();

@@ -918,6 +918,27 @@ ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a captu
   record, said; the kernel no longer appends the next boot's outcome into a program's record (bootwit's
   `fill_next_boot` reads only `/var/log`, where no program writes). Host test `the_panic_notice_acts_only_on_the_kernels_marker_and_log`;
   witness `varlog-plant` (the plant itself is refused).
+- [ ] **HIGH — one Restore click moved a program's file wherever it named (1d).** `trash_core::restore` renamed
+  `<home>/.Trash/<name>` to the item's `una:trash-origin` as KERNEL_PRINCIPAL, and that key was not reserved, so a
+  program stamped its own file `una:trash-origin=/apps/X.ELF` (or `/system/types/…`, `/lib/…`) and the restore moved
+  it there. Now: (a) `trash_core::restore` puts an item back only under the restoring person's home
+  (`pathauth_core::under_home`: whole components, case-insensitive, no `..`) and the index store's name is one
+  component — on both rings that link the core; (b) a ring-3 principal may stamp `una:trash-origin` on an object ONLY
+  as that object's own current path (`pathauth_core::origin_stamp_ok`, in `attrsys::do_set`, the one attribute
+  fulfiller of `SYS_ATTR_SET` and `BUS_VERB_ATTR_SET` — what UNA's own trash writes just before its rename, so UNA
+  keeps working); (c) the kernel Trash (`fs/trash.rs`: trash, restore, empty) acts AS THE LOGGED-IN PERSON on a native
+  root (`fs::pathauth::session_principal`, both arches: the aarch64 session is now read too), as the kernel only with no
+  session — the console's own Trash in `/home`, which is `machine`, so no program plants an item there — and on a FAT
+  root (no ACL; (a) is the guard). Host test `restore_refuses_a_forged_origin` (trash_core, with its mutation); witness
+  `trash-forge`, `trash-own-stamp`, `trash-restore`. Judged with it, every kernel action that takes a target from a
+  file or an attribute (`dev/evidence/wave36-local/pathauth/design2.md` §1d): APPRES — FIXED: a program a user put in a
+  home made the kernel write its signature and doc types into `/system/filetypes` (and attributes onto any image it
+  could read) as KERNEL; now the registry learns (cache, publish, the signature's opener, `registrants`) only from an
+  image under `/apps` or `/lib` (`pathauth_core::system_image`); wallpaper / ICC / Quarry favourites read a pref's path
+  at kernel authority for display to the same user (open, display-only); the apptrust decision prefs and a same-user
+  FAT home's row-less files are same-user trust (open, stated); login items, dock pins, clipboard file references,
+  launcher recency, screenshots, `TESTS.LIST`, the update staging path — fine (names into a static table, kernel-set,
+  R99, or the administrator's word).
 - [ ] **HIGH — an administrator's program could rename `/system` away (4b).** `/system` is `system`-owned (ROOTACL admits
   the administrator) and its parent `/` had no row, so the rename was admitted; the accounts then read as absent and the
   next boot showed the first-user form. Now `/` is `machine`, and a rename or removal asks the leaving directory: no

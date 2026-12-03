@@ -12,3 +12,4 @@ MUTATION system_image: any image: rc=101 RED test tests2::registry_learns_only_f
 MUTATION kernel_record: never: rc=101 RED test tests2::registry_learns_only_from_system_trees_and_records_are_the_kernels ... FAILED
 MUTATION own_fat_home: any home: rc=101 RED test tests2::boot_fat_writes_need_a_row_or_the_callers_home ... FAILED; test tests2::boot_fat_creates_only_in_the_home_or_a_fixture_name ... FAILED
 MUTATION panic_log_path: any /var/log file: rc=101 RED test tests2::the_panic_notice_acts_only_on_the_kernels_marker_and_log ... FAILED
+MUTATION trash_core restore without under_home: 1 red

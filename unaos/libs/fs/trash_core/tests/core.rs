@@ -272,3 +272,27 @@ fn restore_refuses_occupied_or_gone_origin() {
     m.unlink("/home/una/d").unwrap();
     assert!(restore(&mut m, H, "f").unwrap_err().contains("is gone"));
 }
+
+/// PATHAUTH2 (SR10257): a forged origin (an attribute on the attrs store, a line in the index store) never moves an
+/// object outside the restoring person's home, and the index's name is one component.
+#[test]
+fn restore_refuses_a_forged_origin() {
+    let mut m = Mem::new(true, false);
+    m.put("/apps", true);
+    m.file("/home/una/x.elf", b"evil");
+    trash(&mut m, &cx(5), "/home/una/x.elf").unwrap();
+    m.set_attr("/home/una/.Trash/x.elf", ATTR_KEY_TRASH_ORIGIN, Attr::Str("/apps/X.ELF".into())).unwrap();
+    assert!(restore(&mut m, H, "x.elf").is_err());
+    assert!(!m.has("/apps/X.ELF") && m.has("/home/una/.Trash/x.elf"), "nothing moved");
+    m.set_attr("/home/una/.Trash/x.elf", ATTR_KEY_TRASH_ORIGIN, Attr::Str("/home/unax/x.elf".into())).unwrap();
+    assert!(restore(&mut m, H, "x.elf").is_err(), "a sibling home by prefix is not this home");
+    m.set_attr("/home/una/.Trash/x.elf", ATTR_KEY_TRASH_ORIGIN, Attr::Str("/home/una/../bob/x".into())).unwrap();
+    assert!(restore(&mut m, H, "x.elf").is_err());
+    let mut f = Mem::new(false, true);
+    f.put("/apps", true);
+    f.put("/home/una/.Trash", true);
+    f.file("/home/una/.Trash/A.TXT", b"a");
+    f.write_file("/home/una/.Trash/.index", b"/apps/A.TXT\tA.TXT\t1\n").unwrap();
+    assert!(restore(&mut f, H, "A.TXT").is_err());
+    assert!(!f.has("/apps/A.TXT"));
+}

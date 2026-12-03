@@ -298,6 +298,10 @@ fn publish_doctypes(mt: &MountTable, app: &App) {
 /// Cache `app` as attributes: the program's inode (when its volume takes them) and its signature object.
 /// Returns (attributes written, where).
 fn cache(mt: &MountTable, app: &App) -> (usize, &'static str) {
+    if !pathauth_core::system_image(&app.path) { // PATHAUTH2 (SR10257): the registry learns only from /apps and /lib; a program a user put in a home is sighted in RAM for its own window and writes nothing as the kernel
+        serial_println!("[appres] cache skipped path={} reason=not-system-tree", app.path);
+        return (0, "none");
+    }
     let on_inode = if app.path.starts_with('/') { write_attrs(mt, &app.path, app) } else { 0 };
     let mut on_types = 0usize;
     if app.has_res && !app.signature.is_empty() {
@@ -713,7 +717,7 @@ pub use type_registry_core::builtin_doctypes;
 pub fn registrants(mt: &MountTable, mime: &str, type_obj: &str) -> Vec<Registrant> {
     let mut out: Vec<Registrant> = BUILTIN.iter().filter(|(_, b)| declares(b, mime)).map(|(k, b)| builtin_registrant(k, b)).collect();
     for p in get_str(mt, type_obj, KEY_APPS).unwrap_or_default().lines().filter(|l| !l.is_empty()) {
-        if out.iter().any(|r| r.opener == p) || crate::fs::apptrust::is_foreign(mt, p) { // APPTRUST (B467): a foreign path is never a registrant, whoever wrote the line
+        if out.iter().any(|r| r.opener == p) || crate::fs::apptrust::is_foreign(mt, p) || !pathauth_core::system_image(p) { // PATHAUTH2 (SR10257): only an image in a system tree (a line an older image published for a home program is skipped) // APPTRUST (B467): a foreign path is never a registrant, whoever wrote the line
             continue;
         }
         let (signature, name) = match app_at(p) {
@@ -736,10 +740,10 @@ pub fn opener_of_preferred(mt: &MountTable, v: &str) -> String {
         return String::from(*k);
     }
     if v.contains('.') && !v.starts_with('/') {
-        if let Some(a) = REG.lock().iter().find(|a| a.signature == v && !crate::fs::apptrust::sighted_foreign(&a.path)) { // APPTRUST (B467): a foreign program's signature never names an opener
+        if let Some(a) = REG.lock().iter().find(|a| a.signature == v && !crate::fs::apptrust::sighted_foreign(&a.path) && pathauth_core::system_image(&a.path)) { // PATHAUTH2 (SR10257): a home image's signature never names an opener // APPTRUST (B467): a foreign program's signature never names an opener
             return a.path.clone();
         }
-        if let Some(p) = get_str(mt, &signature_object(v), KEY_APP_PATH) {
+        if let Some(p) = get_str(mt, &signature_object(v), KEY_APP_PATH).filter(|p| pathauth_core::system_image(p)) { // PATHAUTH2 (SR10257)
             return p;
         }
     }
