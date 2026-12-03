@@ -1,4 +1,33 @@
-# :: AETHER lines (timings stripped), before vs after, x86 UNAOS_WC=1 UNAOS_AETHER=1 test lane
+# FINAL: :: AETHER lines (timings stripped), before (0451edaf) vs after (b2c08223), x86 UNAOS_WC=1 UNAOS_AETHER=1 ./arroyo test 300; load at start:  17:20:21 up 1 day, 22:44,  1 user,  load average: 5.21, 5.55, 5.87
+2c2
+< :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
+---
+> :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2025 faces=4 ::
+29c29
+< :: AETHER: nav -> PASS how=omnibox path=/boot/system/doc/panel.html lines=4 hist=4/4 ::
+---
+> :: AETHER: nav -> PASS how=omnibox path=/system/doc/panel.html lines=4 hist=4/4 ::
+52c52
+< :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1434 faces=2 ::
+---
+> :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=1769 faces=3 ::
+57c57
+< :: AETHER: page /system/doc/welcome.html -> PASS painted=13050 lines=58 blocks=21 elements=43 rules=15 doc_h=968  start_  ::
+---
+> :: AETHER: page /system/doc/welcome.html -> PASS painted=13112 lines=57 blocks=21 elements=43 rules=15 doc_h=949  start_  ::
+# -> FAIL first-24-char set, before vs after
+9a10
+> DESKTOPCRAFT: corners=ok
+14d14
+< PATHAUTH: root=boot hole
+19a20
+> STARFIELD: gen_ms=480 st
+34c35
+< pump=36@cpu3 passes=57 w
+---
+> pump=36@cpu3 passes=52 w
+
+# EARLIER, the no-selfdiag build (15cf2fe0, aether=[]), see after-aether-noselfdiag-serial.log:
 2c2
 < :: AETHER: start src=path bytes=3296 font=dejavu-sans font_kib=2095 faces=4 ::
 ---
