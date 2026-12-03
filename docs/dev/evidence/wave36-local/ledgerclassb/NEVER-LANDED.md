@@ -33,3 +33,12 @@ The shallow clone skipped 219 missing shas as no verdict. In the full clone the 
   3385 refs. These rows cite a commit nobody can fetch from this machine either. Most cited: `280080d2`
   (rmbp-ledger B460-B48x, many rows), `da1f6d20` (LEDGER SR63 SR81 SR87 SR144 SR145), `SR228` (five shas),
   `B1010` (four shas). Owner of each row decides: find the sha on another machine, or reword.
+
+## SR37's DOCSYNC.md (lookup for the seat, after merging 8b405f261)
+
+`git log --all --oneline -- docs/dev/evidence/host-1004/DOCSYNC.md` over all 3385 refs: 0 lines. No ref name
+contains `docsync`. `15ccbcc1` is no object here (`git rev-parse --disambiguate` empty; 0 hits in
+`git cat-file --batch-all-objects`). The only commits that mention DOCSYNC are ledger edits: 97641097a (2026-10-05,
+"LEDGER SR37 DOCSYNC", touches only docs/dev/LEDGER.md), c485afc6f and dcdc316dc. `docs/dev/evidence/host-1004/` on
+other refs holds AMBER1.md DEPS.md FACET.md HOLOCRON1.md PRINCIPIA2.md VEINTLS.md, never DOCSYNC.md. The file
+exists nowhere in this clone; nothing was added.
