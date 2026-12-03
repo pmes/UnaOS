@@ -38,3 +38,12 @@ A mutated file is restored by copy after each run, and the tree was clean before
 
 The un-mutated tip, the same lane, the same build line: `… contended=blocked nametie=true fence=true fence_attempts=2
 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true … -> PASS ::` (README).
+
+## R13: C1 on the tip 336ba82a5, the same lane
+
+| id | mutation | red on |
+|---|---|---|
+| C1 | put back the re-run in `publish_staged` (`if choose(&slots).map(\|c\| c.short) != Some(staged.short) { return Ok(PublishNew::NoRoom); }`) | `… spacer=true stagechoice=false … -> FAIL ::`, every other counter as in the PASS |
+
+The script is `exec/scratch/fatreplace/mut/c1.py`. The good file was restored by copy afterwards, and the tree read
+clean.

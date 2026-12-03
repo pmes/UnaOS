@@ -140,3 +140,30 @@ The capture also carries one `:: FATRACE: SECOND CONCURRENT x86 directory-sector
 fixture causes it: the reader leg's stale `write_grow` runs inside the swap's publish RMW, from the fixture's own
 callback in the same task. It is a deliberate nested write, not a second CPU, and the base capture has no such
 line. The same line was in the earlier FATREPLACE captures.
+
+## R13 (PUBLISH USES THE STAGE'S CHOICE, fatswap_core 077a0197c): the witness at 336ba82a5
+
+The merge 05d765b4e brought in the clause. At c870661f6 the kernel did not obey it:
+`fs/fat/replace.rs:846` re-ran `choose()` inside `publish_staged`. 336ba82a5 removes the re-run. The
+publish reads back only the recorded slots under the directory lock.
+
+Lane `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`, clean tree at 336ba82a5. The run reached its completion
+marker (serial.log line 1752, wall 300.7 s). Full capture: `r13-testfat-sf-serial.log`.
+
+```
+:: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=102 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=54 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
+```
+
+- `stagechoice=true`: the scratch directory FRSCH is set up like FRSPC. A write callback waits for the stage's
+  spacer write (slot 15 reads 0xE5), then frees the EARLIER slot of F00.TXT with a raw sector write. The answer is
+  Replaced at slot 0 of the grown cluster, which is the slot the stage recorded, and the file reads NEW.
+- Run rc=1. The red gates are the six base reds listed under "The lane" (VERDICTS, HELPVERB, TSTE
+  vfsroute.refuse, X86BIND, zeolite, TESTF). There is still one FATRACE line, from the same nested fixture write
+  described above. The stagechoice callback writes the raw sector and takes no directory lock.
+- Mutation C1 puts the re-run back. It goes red on `stagechoice=false … -> FAIL` alone; see mutations.md and
+  `r13-mutation-C1-excerpt.log`.
+- These lane runs did not hold to one QEMU at a time on this machine. The pre-commit run started while another
+  seat's QEMU was running. The wait loop before the tip and C1 runs used `pgrep -x` with a name longer than 15
+  characters, which matches nothing. The witness line is a property of this kernel's own run; timing-sensitive
+  legs (contended, xclaim) answered the same as at a08e83b94.
+- aarch64: compile-only, unshown.
