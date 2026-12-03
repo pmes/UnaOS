@@ -719,6 +719,10 @@ mod facedrag_tests {
             src_scrub: None, // STRIAFACEBIN (SR1309): `Face::new`'s `src_scrub: None` at d1e73a210
             src_snap: super::super::SrcSnap { off: false, guide: None }, // and its `src_snap: SrcSnap::default()`
             bin: super::super::BinState { buttons: false, top: 0, wheel: 0, grab: None }, // STRIAFACEBINB (SR1310): `with_bin`'s `buttons: false, top: 0, wheel: 0, grab: None` at a6e5181f2
+            crop_drag: None, // STRIAFACEBINC (SR1311): `Face::new`'s `crop_drag: None` at 8f337e86a
+            xform_drag: None, // its `xform_drag: None`
+            xform_at: None, // its `xform_at: None`
+            xform_cursor: "default", // and its `xform_cursor: "default"`
         };
         assert_eq!(State::default(), opening);
     }

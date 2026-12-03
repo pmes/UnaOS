@@ -1,0 +1,38 @@
+# STRIAFACEBINC cut c (SR1311): host suites at the SR1310 tip 8f337e86a (the b run, before any cut c edit) and on the cut c tree
+## rc (after cut c)
+free_before_timeline_core=15391
+timeline_core rc=0
+free_before_stria=15298
+stria rc=101
+free_before_stria-view=15286
+stria-view rc=0
+free_before_nle=15312
+nle rc=0
+DONE
+## counts
+b timeline_core: 1666 passed 0 failed
+b stria: 1804 passed 1 failed
+b stria-view: 391 passed 0 failed
+b nle: 60 passed 0 failed
+c timeline_core: 1673 passed 0 failed
+c stria: 1804 passed 1 failed
+c stria-view: 391 passed 0 failed
+c nle: 60 passed 0 failed
+## failing names
+FAILED striaentryusage_bare_word_refused_with_usage
+FAILED striaentryusage_bare_word_refused_with_usage
+## pass / fail NAME set diff (SR1310 tip -> cut c), per crate
+== timeline_core
+356a357,362
+> ok face::preview::facepreview_tests::facepreview_crop_drag_as_host
+> ok face::preview::facepreview_tests::facepreview_cursor_as_host
+> ok face::preview::facepreview_tests::facepreview_history_pick_as_host
+> ok face::preview::facepreview_tests::facepreview_meter_as_host
+> ok face::preview::facepreview_tests::facepreview_split_pointer_as_host
+> ok face::preview::facepreview_tests::facepreview_xform_drag_as_host
+361a368
+> ok face::route::faceroute_tests::faceroute_picture_asked_only_on_a_picture_press
+== stria
+== stria-view
+== nle
+## handlers/stria/tests/face_goldens.txt: git diff --exit-code empty (unchanged)

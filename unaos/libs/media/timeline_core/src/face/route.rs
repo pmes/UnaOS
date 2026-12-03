@@ -9,8 +9,11 @@
 //! CHARTER: Stria — shared-core. A child of [`super`] (the face core both Stria faces run). A second face cannot order the
 //! roads differently: it answers each row [`dispatch`] offers it, in [`ORDER`]. A row whose road the core holds is answered
 //! by calling the core's fn ([`leave`], [`drop_stale_grab`], [`super::source_scrub`], [`super::source_ruler`],
-//! [`super::source_drag`], [`super::bin`]); [`Road::Takes`] is answered by the core itself; the other rows are the face's own until the cut
-//! that moves them (each row's doc names it). A face that lacks a road answers its row `None`.
+//! [`super::source_drag`], [`super::bin`], [`super::xform_split`], [`super::preview_meter`], [`super::crop`], [`super::xform`],
+//! [`super::preview_history`], [`super::history`]); [`Road::Takes`] is answered by the core itself; after STRIAFACEBINC
+//! (SR1311) only two rows are the face's own: [`Road::Rest`] (the note, watch, preview-resize, help, clipboard, help-typing and
+//! entry roads: 4c HELP-ENTRY-NOTES and the platform's watch) and [`Road::Band`]'s non-pointer arms (its pointer arms are the
+//! core's). A face that lacks a road answers its row `None`.
 
 use super::{hover_moved, hovered_clip, track_drop, Input, State};
 use crate::editor::EditorState;
@@ -62,25 +65,25 @@ pub enum Road {
     SourceRuler,
     /// STRIASOURCEDRAG (SR9081): the split preview's source drag: the core's [`super::source_drag`].
     SourceDrag,
-    /// STRIAXFORMALIGNED (SR9126): the split preview's pointer kept for the placement hover: the host's `xform_split_pointer`
-    /// today; cut 4b-iii-c (PREVIEW) moves it.
+    /// STRIAXFORMALIGNED (SR9126): the split preview's pointer kept for the placement hover: the core's [`super::xform_split`]
+    /// (STRIAFACEBINC 4b-iii-c, SR1311, as the five rows below).
     XformSplit,
     /// STRIAPROJECTBIN (SR885): the bin Surface's pointer and the bin carry: the core's [`super::bin`] (STRIAFACEBINB 4b-iii-b,
     /// SR1310); a face with no bin answers nothing there.
     Bin,
-    /// The split preview's latched master meter: the host's `preview_meter_input` today; cut 4b-iii-c (PREVIEW) moves it.
+    /// The split preview's latched master meter: the core's [`super::preview_meter`] (the latch itself is the face's, 4e).
     PreviewMeter,
-    /// STRIACROPMORE (SR960): the crop drag on the preview picture: the host's `crop_drag_on` today; cut 4b-iii-c (PREVIEW).
+    /// STRIACROPMORE (SR960): the crop drag on the preview picture: the core's [`super::crop`].
     Crop,
-    /// STRIAXFORMTHREE (SR9033): the placement drag on the preview picture: the host's `xform_drag_on` today; cut 4b-iii-c
-    /// (PREVIEW).
+    /// STRIAXFORMTHREE (SR9033): the placement drag on the preview picture: the core's [`super::xform`].
     Xform,
-    /// STRIAHISTORYSPLIT (SR9056): the history line picked on the split preview: the host's `preview_history_input` today; cut
-    /// 4b-iii-c (PREVIEW).
+    /// STRIAHISTORYSPLIT (SR9056): the history line picked on the split preview: the core's [`super::preview_history`].
     PreviewHistory,
     /// SURFACEID (SR332): another Surface's pointer goes no further: answered by the core ([`Surfaces::takes`]), never offered.
     Takes,
-    /// STRIAUNDOMORE (SR973): the noted history line picked: the host's `history_pick` today; cut 4b-iii-c (PREVIEW).
+    /// STRIAUNDOMORE (SR973): the noted history line picked: the core's [`super::history`] for a press / click-only click; the
+    /// note's clear on the face's other acting inputs (its word, keys, select-all) and the re-offer stay the host's
+    /// `Face::history_pick` (4c HELP-ENTRY-NOTES, the history note's state).
     HistoryPick,
     /// The face's note, watch, preview-resize, help, clipboard, help-typing and entry-line roads: the host's (4c HELP-ENTRY-NOTES
     /// and the platform's: `laid_clear`, `clear_note`, `watch_sources`, `on_preview_resize`, `help_input`, `clipboard_key`,
@@ -157,7 +160,7 @@ pub fn drop_stale_grab(ev: &Event, st: &mut State, ed: &EditorState, l: &Layout)
 #[cfg(test)]
 mod faceroute_tests {
     use super::super::facepress_tests::fixture;
-    use super::super::{bin, bin_carry_kept_marks, release, source_drag, source_ruler, source_scrub, At, BinAct, BinAt, BinFacts, BinGrab, Mods, ReleaseArm, SourceAt, SourceDragged, HOVER_DWELL};
+    use super::super::{bin, bin_carry_kept_marks, crop, history, preview_history, preview_meter, release, source_drag, source_ruler, source_scrub, xform, xform_split, At, BinAct, BinAt, BinFacts, BinGrab, KeyIn, Mods, Note, Picked, Pictured, PreviewAt, ReleaseArm, SourceAt, SourceDragged, SplitPointer, HOVER_DWELL};
     use super::*;
     use crate::keys;
     use crate::view::{self, DragKind, Role, ROW_LADDER};
@@ -307,6 +310,43 @@ mod faceroute_tests {
         st: State,
         conf: Conf,
         labels: bool,
+        /// STRIAFACEBINC (SR1311): the rendered still's size, the master meter latched, the face's note.
+        still: Option<(u32, u32)>,
+        master: bool,
+        note: Option<&'static str>,
+    }
+
+    /// The picture the sweep's face renders (its `PreviewAt::picture` answer): wide, so its right edge's crop grab reaches the
+    /// master meter's bar at the band's right edge.
+    const PIC: (u32, u32) = (640, 80);
+    /// The history line's redo separator (the host's history text).
+    const SEP: &str = " || redo: ";
+    /// The sweep's history note: one undo entry, one redo entry.
+    const HISTORY: &str = "history: 1 track+ video || redo: r1 track+ audio";
+
+    /// The picture state one event carries across the rows (the host's still): its size, and how often the picture was asked.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Pic {
+        still: Option<(u32, u32)>,
+        calls: usize,
+    }
+
+    /// The face's preview layout on configuration `c` (`Face::layout_for(Role::Preview)`).
+    fn preview_layout(ed: &EditorState, c: Conf) -> Layout {
+        match c.split {
+            Some(_) => Layout::of_role(Role::Preview, 320, canvases(ed, c).1, ed),
+            None => Layout::of_role(Role::Preview, 320, 160, ed),
+        }
+    }
+
+    /// The picture's rect on the layout a picture press reads (labels as the scene's).
+    fn picture_rect(ed: &EditorState, st: &State, sc_conf: Conf, labels: bool) -> (Layout, crate::Place) {
+        let l = match sc_conf.split {
+            Some(_) => preview_layout(ed, sc_conf),
+            None => face_layout(ed, st, sc_conf),
+        }
+        .with_message(labels);
+        (l, crate::SizePolicy::Letterbox.place(PIC.0 as usize, PIC.1 as usize, l.w as usize, l.preview_h as usize))
     }
 
     fn loaded(ed: &mut EditorState) {
@@ -328,7 +368,7 @@ mod faceroute_tests {
                 let mut ed = EditorState::new(tl);
                 let mut st = State::default();
                 f(&mut ed, &mut st);
-                Scene { ed, st, conf, labels }
+                Scene { ed, st, conf, labels, still: None, master: false, note: None }
             };
             out.push(base(&|_, _| {}, false));
             out.push(base(&|ed, _| loaded(ed), false));
@@ -366,6 +406,44 @@ mod faceroute_tests {
                 c.st.bin_carried = true;
                 out.push(c);
             }
+            // STRIAFACEBINC (SR1311): the preview picture: a still and A@0 selected (crop handles), the same with no still yet
+            // (the picture asked), A placed at half scale (the placement rect), a live crop drag, a live placement drag, the
+            // master latched, the history note shown with labels on.
+            let pictured = |placed: bool, still: bool| {
+                let mut sc = base(&|ed, _| {
+                    ed.select(0, 0).unwrap();
+                    if placed {
+                        ed.timeline.tracks[0].clips[0].xform = crate::Xform { x: 0, y: 0, s: 600 }; // from the picture's corner: its edges' crop grab overlaps the rect
+                    }
+                }, false);
+                sc.still = still.then_some(PIC);
+                sc.master = true;
+                sc
+            };
+            out.push(pictured(false, true));
+            out.push(pictured(false, false));
+            out.push(pictured(true, true));
+            let mut c = pictured(false, true);
+            let (l, q) = picture_rect(&c.ed, &c.st, conf, false);
+            c.st.crop_drag = view::CropDrag::begin(&c.ed, l, PIC.0, PIC.1, q.dst.x as f64 + 0.5, (q.dst.y + q.dst.h / 2) as f64);
+            assert!(c.st.crop_drag.is_some(), "{conf:?}: a crop drag on the picture's left edge");
+            out.push(c);
+            let mut c = pictured(true, true);
+            let (l, q) = picture_rect(&c.ed, &c.st, conf, false);
+            let (cx, cy) = (q.dst.x as f64 + q.dst.w as f64 * 0.5, q.dst.y as f64 + q.dst.h as f64 * 0.5);
+            c.st.xform_drag = view::XformDrag::begin_nosnap(&c.ed, l, PIC.0, PIC.1, cx, cy, false);
+            assert!(c.st.xform_drag.is_some(), "{conf:?}: a placement drag inside the placed rect");
+            out.push(c);
+            let mut c = base(&|_, _| {}, false);
+            c.master = true;
+            out.push(c);
+            let mut c = base(&|ed, _| {
+                assert!(matches!(ed.verb("track+ video"), Some(Ok(()))));
+                assert!(matches!(ed.verb("track+ audio"), Some(Ok(()))));
+                assert!(matches!(ed.verb("undo"), Some(Ok(()))));
+            }, true);
+            c.note = Some(HISTORY);
+            out.push(c);
             for labels in [false, true] {
                 let mut h = base(&|_, _| {}, labels);
                 let l = face_layout(&h.ed, &h.st, conf);
@@ -378,10 +456,10 @@ mod faceroute_tests {
         out
     }
 
-    /// The host-held rows' stub claims: each answers `Some(true)` on Surface 7 inside its own 40 px column; the band answers
-    /// every input it is offered (`Some(false)`), as the host's match does.
+    /// The host-held row's stub claim (after STRIAFACEBINC SR1311 only `Rest`): it answers `Some(true)` on Surface 7 inside its
+    /// own 40 px column; the band answers every input it is offered (`Some(false)`), as the host's match does.
     fn stub(road: Road, ev: &Event) -> Option<bool> {
-        let host = [Road::XformSplit, Road::PreviewMeter, Road::Crop, Road::Xform, Road::PreviewHistory, Road::HistoryPick, Road::Rest];
+        let host = [Road::Rest];
         if road == Road::Band {
             return Some(false);
         }
@@ -394,8 +472,49 @@ mod faceroute_tests {
     }
 
     /// Row `road`'s answer on `ev` (the core rows' own fns, the stub for the host's), writing the states as the face would.
-    fn answer(road: Road, ev: &Event, sc: &Scene, st: &mut State, ed: &mut EditorState) -> Option<bool> {
+    fn answer(road: Road, ev: &Event, sc: &Scene, st: &mut State, ed: &mut EditorState, pic: &mut Pic) -> Option<bool> {
         let l = face_layout(ed, st, sc.conf);
+        let split = sc.conf.split.is_some();
+        let pl = preview_layout(ed, sc.conf);
+        let calls = core::cell::Cell::new(0);
+        let mut picture = |_: &EditorState| {
+            calls.set(calls.get() + 1);
+            Some(PIC)
+        };
+        let mut at = PreviewAt { help: false, labels: sc.labels, split, face: l, preview: pl, role: if split { Role::Tracks } else { Role::Whole }, master: sc.master, still: pic.still, picture: &mut picture };
+        let hit = |t: &str, x: f32| ((x.max(0.0) / 6.0) as usize).min(t.len()); // a 6 px fixed-width face
+        let note = Note { text: sc.note, shown: sc.note.is_some(), sep: SEP, hit: sc.labels.then_some(&hit as &dyn Fn(&str, f32) -> usize) };
+        let picked = |p: Picked| !matches!(p, Picked::Off);
+        let pictured = |p: Pictured| match p {
+            Pictured::Moved(r) => r,
+            _ => true,
+        };
+        let r = match road {
+            Road::XformSplit => xform_split(ev, st, ed, &at).map(|s| match s {
+                SplitPointer::Repaint(r) => r,
+                SplitPointer::Reoffer => true,
+            }),
+            Road::PreviewMeter => preview_meter(ev, &at).map(|m| m != super::super::Meter::Pressed),
+            Road::Crop => crop(ev, st, ed, &mut at).map(pictured),
+            Road::Xform => xform(ev, st, ed, &mut at).map(pictured),
+            Road::PreviewHistory => preview_history(ev, st, ed, &at, &note).map(picked),
+            Road::HistoryPick => history(ev, st, ed, &at, &note).map(picked),
+            _ => {
+                let still = at.still;
+                drop(at);
+                pic.still = still;
+                return answer_rest(road, ev, sc, st, ed, l);
+            }
+        };
+        let still = at.still;
+        drop(at);
+        pic.still = still;
+        pic.calls += calls.get();
+        r
+    }
+
+    /// The rows before STRIAFACEBINC's (the source, bin, leave, stale-grab, takes rows and the stubs).
+    fn answer_rest(road: Road, ev: &Event, sc: &Scene, st: &mut State, ed: &mut EditorState, l: Layout) -> Option<bool> {
         match road {
             Road::Leave => leave(ev, st, ed, &l, sc.labels).then_some(true),
             Road::StaleGrab => {
@@ -431,16 +550,16 @@ mod faceroute_tests {
     }
 
     /// The reference: `order` walked, the first row that answers wins (Takes answers `false` for an input the face does not read).
-    fn reference(order: &[Road], ev: &Event, sc: &Scene, st: &mut State, ed: &mut EditorState) -> (Road, bool) {
+    fn reference(order: &[Road], ev: &Event, sc: &Scene, st: &mut State, ed: &mut EditorState, pic: &mut Pic) -> (Road, bool) {
         for &road in order {
-            if let Some(r) = answer(road, ev, sc, st, ed) {
+            if let Some(r) = answer(road, ev, sc, st, ed, pic) {
                 return (road, r);
             }
         }
         unreachable!("the band answers")
     }
 
-    fn inputs(x: f64, y: f64) -> [Option<Input<'static>>; 10] {
+    fn inputs(x: f64, y: f64) -> [Option<Input<'static>>; 12] {
         [
             Some(Input::Press { x, y, mods: Mods::Known(0) }),
             Some(Input::Press { x, y, mods: Mods::Known(keys::ALT) }),
@@ -451,9 +570,14 @@ mod faceroute_tests {
             Some(Input::Release { x, y, mods: Mods::Known(keys::CTRL) }), // and its select
             Some(Input::Scroll { dy: 3.0 }),
             Some(Input::Resize { w: 320, h: 160 }),
+            Some(Input::Key(KeyIn::Host { name: "Escape", text: false })), // STRIAFACEBINC (SR1311): the picture drags' Escape
+            Some(Input::Key(KeyIn::Host { name: "j", text: true })),
             None,
         ]
     }
+
+    /// The first input of `inputs` that carries no position: swept once per scene and Surface, not per pixel.
+    const UNPLACED: usize = 7;
 
     /// Every swept event: the scene, the event (every second pixel centre of 320 x 160 and the 20 px above it (a bin carry
     /// leaves the bin upward), each input, from each Surface).
@@ -464,7 +588,10 @@ mod faceroute_tests {
                 for yi in -10..80 {
                     for xi in 0..160 {
                         let (x, y) = ((xi * 2) as f64 + 0.5, (yi * 2) as f64 + 0.5);
-                        for input in inputs(x, y) {
+                        for (k, input) in inputs(x, y).into_iter().enumerate() {
+                            if k >= UNPLACED && (xi, yi) != (0, -10) {
+                                continue;
+                            }
                             f(&sc, &Event { input, from: surf(got) });
                         }
                     }
@@ -484,34 +611,36 @@ mod faceroute_tests {
             o.swap(i, j);
             o
         };
-        let pins = [(Road::SourceRuler, Road::SourceDrag), (Road::SourceDrag, Road::Takes), (Road::SourceScrub, Road::Takes), (Road::Leave, Road::Band), (Road::Bin, Road::Takes)];
+        let pins = [(Road::SourceRuler, Road::SourceDrag), (Road::SourceDrag, Road::Takes), (Road::SourceScrub, Road::Takes), (Road::Leave, Road::Band), (Road::Bin, Road::Takes), (Road::Crop, Road::Xform), (Road::Xform, Road::Takes), (Road::PreviewMeter, Road::Crop), (Road::PreviewHistory, Road::Takes), (Road::HistoryPick, Road::Band)];
         let swapped: Vec<[Road; 15]> = pins.iter().map(|&(a, b)| swap(a, b)).collect();
         let mut won: Vec<Road> = Vec::new();
-        let mut pinned = [false; 5];
+        let mut pinned = [false; 10];
         let mut stale = false;
         sweep(|sc, ev| {
             let (mut st, mut ed) = (sc.st, sc.ed.clone());
+            let pic0 = Pic { still: sc.still, calls: 0 };
+            let mut pic = pic0;
             let mut row = None;
             let got = dispatch(ev, |road| {
-                let r = answer(road, ev, sc, &mut st, &mut ed);
+                let r = answer(road, ev, sc, &mut st, &mut ed, &mut pic);
                 if r.is_some() {
                     row = Some(road);
                 }
                 r
             });
             let row = row.unwrap_or(Road::Takes);
-            let (mut rst, mut red) = (sc.st, sc.ed.clone());
-            let want = reference(&HOST_ON, ev, sc, &mut rst, &mut red); // the host's sequence, so a reorder of ORDER reds here
+            let (mut rst, mut red, mut rpic) = (sc.st, sc.ed.clone(), pic0);
+            let want = reference(&HOST_ON, ev, sc, &mut rst, &mut red, &mut rpic); // the host's sequence, so a reorder of ORDER reds here
             assert_eq!((row, got), want, "{ev:?} {:?}", sc.conf);
-            assert_eq!((st, &ed), (rst, &red), "{ev:?} {:?}", sc.conf);
+            assert_eq!((st, &ed, pic), (rst, &red, rpic), "{ev:?} {:?}", sc.conf);
             if !won.contains(&row) {
                 won.push(row);
             }
             stale |= sc.st.track_grab.is_some() && st.track_grab.is_none() && matches!(ev.input, Some(Input::Press { .. }));
             for (k, o) in swapped.iter().enumerate() {
                 if !pinned[k] {
-                    let (mut s2, mut e2) = (sc.st, sc.ed.clone());
-                    pinned[k] = reference(o, ev, sc, &mut s2, &mut e2) != want;
+                    let (mut s2, mut e2, mut p2) = (sc.st, sc.ed.clone(), pic0);
+                    pinned[k] = reference(o, ev, sc, &mut s2, &mut e2, &mut p2) != want;
                 }
             }
         });
@@ -519,7 +648,7 @@ mod faceroute_tests {
             assert!(won.contains(&r) || r == Road::StaleGrab, "{r:?} never answers");
         }
         assert!(stale, "the stale grab dropped a hold somewhere");
-        assert_eq!(pinned, [true; 5], "{pins:?}");
+        assert_eq!(pinned, [true; 10], "{pins:?}");
     }
 
     /// `Mods::Unknown` at every press AND every release answers as `Known(0)` (row, answer, states); `Known(ALT)` at a press
@@ -537,9 +666,9 @@ mod faceroute_tests {
             let run = |m: Mods| {
                 let input = if press { Input::Press { x, y, mods: m } } else { Input::Release { x, y, mods: m } };
                 let e = Event { input: Some(input), from: ev.from };
-                let (mut st, mut ed) = (sc.st, sc.ed.clone());
-                let r = reference(&ORDER, &e, sc, &mut st, &mut ed);
-                (r, st, ed)
+                let (mut st, mut ed, mut pic) = (sc.st, sc.ed.clone(), Pic { still: sc.still, calls: 0 });
+                let r = reference(&ORDER, &e, sc, &mut st, &mut ed, &mut pic);
+                (r, st, ed, pic)
             };
             let k0 = run(Mods::Known(0));
             assert_eq!(run(Mods::Unknown), k0, "{ev:?}");
@@ -551,6 +680,30 @@ mod faceroute_tests {
             }
         });
         assert!(alt_differs && shift_differs && ctrl_differs, "{alt_differs} {shift_differs} {ctrl_differs}");
+    }
+
+    /// Condition (g), SR1311's MEASURE: across the sweep the picture callback (`PreviewAt::picture`, the host's still render) is
+    /// called ZERO times on every input that is not a press on the picture's Surface (not under help) with no still rendered,
+    /// and at most once on one that is (the crop road's ask is kept for the placement road, as the host keeps its still); it is
+    /// asked somewhere. The host's render is not asked more often than before the move.
+    #[test]
+    fn faceroute_picture_asked_only_on_a_picture_press() {
+        let mut asked = false;
+        sweep(|sc, ev| {
+            let (mut st, mut ed, mut pic) = (sc.st, sc.ed.clone(), Pic { still: sc.still, calls: 0 });
+            dispatch(ev, |road| answer(road, ev, sc, &mut st, &mut ed, &mut pic));
+            if pic.calls == 0 {
+                return;
+            }
+            asked = true;
+            let on_picture = match (ev.from.preview, ev.from.tracks) {
+                (Some(p), Some(t)) => ev.from.got == Some(p) && p != t,
+                _ => ev.from.takes(ev.input.as_ref()),
+            };
+            assert!(matches!(ev.input, Some(Input::Press { .. })) && sc.still.is_none() && on_picture, "{ev:?} {:?}", sc.conf);
+            assert_eq!(pic.calls, 1, "{ev:?}");
+        });
+        assert!(asked, "a picture press with no still asks once");
     }
 
     /// The host test `striaclipinfohoverleave_another_surface_clears_the_pointer` (stria tests/nle.rs), its numbers: split 0 / 1,

@@ -43,6 +43,12 @@
 //!   answers the order's `Bin` row (the thumb and row-range drag, the lay, the header sort, the wheel, the Shift load, the
 //!   Ctrl / Cmd select, the carry onto the tracks); the host's file facts enter through [`BinFacts`]; [`State`] gains the bin's
 //!   pointer state ([`BinState`]); [`Input::Release`] carries the release's modifiers.
+//! * 4b-iii-c (STRIAFACEBINC, LEDGER SR1311): the PREVIEW picture's interceptors, the child module [`preview`]: the split
+//!   preview's hover pointer ([`xform_split`]), the latched master meter's press ([`preview_meter`]), the crop and placement
+//!   drags ([`crop`], [`xform`]), the history line's pick on either Surface ([`history`], [`preview_history`]), the hover
+//!   lights ([`lit`]) and the cursor keyword ([`cursor`], [`cursor_changed`]); the picture's size is asked through ONE
+//!   callback ([`PreviewAt::picture`]); [`State`] gains the two picture drags, the split preview's pointer and the cursor
+//!   keyword last fired.
 
 use alloc::vec::Vec;
 use alloc::{format, string::{String, ToString}};
@@ -405,6 +411,14 @@ pub struct State {
     /// STRIAPROJECTBIN (SR885) / STRIABINSCROLL (SR939) / STRIABINTHREE (SR9025): the bin Surface's pointer state (STRIAFACEBINB
     /// 4b-iii-b).
     pub bin: BinState,
+    /// STRIACROPMORE (SR960): the live crop drag on the preview picture (STRIAFACEBINC 4b-iii-c, as the three below).
+    pub crop_drag: Option<view::CropDrag>,
+    /// STRIAXFORMTHREE (SR9033): the live placement drag on the preview picture.
+    pub xform_drag: Option<view::XformDrag>,
+    /// STRIAXFORMALIGNED (SR9126): the split preview Surface's own pointer (the placement hover reads it there).
+    pub xform_at: Option<(f64, f64)>,
+    /// STRIAXFORMALIGNMORE (SR9148): the pointer cursor keyword last fired.
+    pub xform_cursor: &'static str,
 }
 
 impl Default for State {
@@ -430,6 +444,10 @@ impl Default for State {
             src_scrub: None,
             src_snap: SrcSnap::default(),
             bin: BinState::default(),
+            crop_drag: None,
+            xform_drag: None,
+            xform_at: None,
+            xform_cursor: "default",
         }
     }
 }
@@ -440,6 +458,8 @@ pub mod route;
 pub use route::{dispatch, drop_stale_grab, drop_track_grab, leave, Dropped, Event, Road, Surfaces, ORDER};
 pub mod bin;
 pub use bin::{bin, bin_bar, bin_carry_cancel, bin_carry_kept_marks, bin_slots, select_source, BinAct, BinAt, BinFacts, BinGrab, BinState, Binned, Load};
+pub mod preview;
+pub use preview::{crop, crop_hover, cursor, cursor_changed, history, history_entry_at, lit, preview_history, preview_meter, redo_entry_at, xform, xform_hover, xform_split, Meter, Note, Picked, Pictured, PreviewAt, SplitPointer};
 pub mod source;
 pub use source::{source_drag, source_ruler, source_scrub, src_ruler_band, SourceAt, SourceDragged, Sourced, SrcSnap, SRC_RULER_H};
 
