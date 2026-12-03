@@ -30,7 +30,7 @@ fn xz() -> Result<Frame, Refusal> {
 
 fn revolve_z(loops: Vec<Vec<Seg2>>, tol: Tol) -> Result<crate::Brep, Refusal> {
     check_loops(&loops, tol)?;
-    revolve_loops(&loops, &xz()?, Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), TAU, tol)
+    revolve_loops(&loops, None, &xz()?, Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), TAU, tol)
 }
 
 /// The box [0, dx] x [0, dy] x [0, dz].
@@ -38,7 +38,7 @@ pub fn box_(dx: f64, dy: f64, dz: f64, tol: Tol) -> Result<crate::Brep, Refusal>
     let (dx, dy, dz) = (pos(dx, "box dx")?, pos(dy, "box dy")?, pos(dz, "box dz")?);
     let loops = vec![poly(&[(0.0, 0.0), (dx, 0.0), (dx, dy), (0.0, dy)])];
     check_loops(&loops, tol)?;
-    extrude_loops(&loops, &Frame::WORLD, Vec3::Z, dz, tol)
+    extrude_loops(&loops, None, &Frame::WORLD, Vec3::Z, dz, tol)
 }
 
 /// The cylinder of radius r about the z axis, from z = 0 to z = h.

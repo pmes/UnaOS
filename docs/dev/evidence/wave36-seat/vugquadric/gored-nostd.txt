@@ -1,0 +1,15 @@
+GO-RED nostd (VUGQUADRIC SR1325)
+file: unaos/libs/cad/geom_core/src/quadric.rs
+mutation: 'fn finite(ok: bool)'
+      -> 'pub fn zz_nostd_plant() -> std::vec::Vec<u8> { std::vec::Vec::new() }\nfn finite(ok: bool)'
+command: cargo check --offline --locked -p geom_core --no-default-features
+rc=101 (expected non-zero)
+sha256 before: 43e1efd8e0b149269ff3eee124a0509b665b60e12f89b1da85fe02c89c08c5ac
+sha256 after restore: 43e1efd8e0b149269ff3eee124a0509b665b60e12f89b1da85fe02c89c08c5ac
+restored byte-identical: True
+--- output (filtered) ---
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/cad/geom_core/src/quadric.rs:10:28
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/cad/geom_core/src/quadric.rs:10:48
+error: could not compile `geom_core` (lib) due to 2 previous errors

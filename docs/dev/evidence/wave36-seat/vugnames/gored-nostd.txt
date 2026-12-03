@@ -1,0 +1,17 @@
+GO-RED nostd (VUGNAMES SR1331)
+file: unaos/libs/cad/brep_core/src/names.rs
+mutation: 'fn word_of<T: Copy + PartialEq>' -> 'pub fn zz_nostd_plant() -> std::vec::Vec<u8> { std::vec::Vec::new() }\nfn word_of<T: Copy + PartialEq>'
+command: cargo check --offline --locked -p brep_core --no-default-features
+clean tree: rc=0, Checking brep_core v0.1.0 (/home/user/exec/vugnames/unaos/libs/cad/brep_core)
+mutated: rc=101 (expected non-zero)
+sha256 before: 0aa51819938e2a9258b6ac187fe970b21319592f0148446a8713858ccd510ce0
+sha256 after restore: 0aa51819938e2a9258b6ac187fe970b21319592f0148446a8713858ccd510ce0
+restored byte-identical: True
+--- output (filtered) ---
+error[E0433]: cannot find module or crate `std` in this scope
+   --> unaos/libs/cad/brep_core/src/names.rs:122:28
+--
+error[E0433]: cannot find module or crate `std` in this scope
+   --> unaos/libs/cad/brep_core/src/names.rs:122:48
+--
+error: could not compile `brep_core` (lib) due to 2 previous errors

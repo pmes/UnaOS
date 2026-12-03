@@ -1,0 +1,13 @@
+== go-red sourcegone-skipped: mutate unaos/libs/cad/brep_core/src/names.rs
+-- old:             Some(s) => Err(NameRefusal::SourceGone { src: (*s).clone() }),
+-- new:             Some(_) => Ok(()),
+sha256 before: 0aa51819938e2a9258b6ac187fe970b21319592f0148446a8713858ccd510ce0
+occurrences: 1
+cargo test -p brep_core --test names deleted_source -> rc=101 (mutated)
+test a_deleted_source_refuses_by_name ... FAILED
+thread 'a_deleted_source_refuses_by_name' (9947) panicked at unaos/libs/cad/brep_core/tests/names.rs:391:5:
+  left: Err(NoSuch { kind: Edge })
+ right: Err(SourceGone { src: Swept { op: Extrude, entity: EntityId(12) } })
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.16s
+error: test failed, to rerun pass `-p brep_core --test names`
+sha256 after restore: 0aa51819938e2a9258b6ac187fe970b21319592f0148446a8713858ccd510ce0 IDENTICAL

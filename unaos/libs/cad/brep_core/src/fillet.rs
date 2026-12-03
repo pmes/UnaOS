@@ -45,7 +45,10 @@
 //! end edges `Role::Blend` b 1 / 2, the trim lines `Role::Trim` b 1 (on F1) / 2 (on F2), the trim vertices
 //! `Role::Trim` b 0 (P1) 1 (P2) 2 (Q1) 3 (Q2). The blend is found by `faces_named`. A corner (SR512) names by the
 //! corner VERTEX's Id: its patch `Role::Blend` b 0, its shared trim vertices `Role::Trim` b 0 / 1 / 2 in mint order
-//! (Ids are unique across vertices, edges and faces, so no corner Name meets an edge's).
+//! (Ids are unique across vertices, edges and faces, so no corner Name meets an edge's). VUGNAMES (LEDGER SR1331): a
+//! blend face's `src` is `Source::Blend { op, edge }` with the replaced edge's reference read on the INPUT (its two
+//! faces), a corner patch's `Source::Corner { op, vertex }`, a ring's blend `Source::Blend`; every other face keeps its
+//! src through the clone; an input edge or vertex whose reference does not mint leaves the face's `Source::Name`.
 //!
 //! VUGBREP3TORUS (SR519), the ring road: a listed CLOSED circle edge e (one vertex V, span TAU) between a plane P and a
 //! coaxial cylinder C of the same radius R (a uv box of u span TAU, the circle at one v end, V the end of C's one seam
@@ -67,9 +70,11 @@ use crate::Refusal;
 use crate::build::Seg2;
 use crate::classify::{Where, area2, plane_frame, to2, where2};
 use crate::curve::{Curve, Frame};
+use crate::names::Source;
 use crate::surface::{Surface, SurfaceKind};
 use crate::topo::{Brep, CoEdge, Entity, Id, Loop, Name, OpKind, Role, UvBox};
 use crate::validate::validate;
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -654,9 +659,23 @@ fn build(b: &Brep, plans: &[Plan], rings: &[Ring], kind: Kind, rho: f64, tol: To
         dead_v[p.ends[1].v as usize] = true;
         dead_e[p.e as usize] = true;
     }
+    // VUGNAMES (SR1331): the new faces' sources, named on the INPUT, in the order `blends` is pushed (one per plan,
+    // then one per corner patch, then one per ring).
+    let mut blend_src: Vec<Option<Source>> =
+        plans.iter().map(|p| b.edge_key(p.e).ok().map(|edge| Source::Blend { op, edge: Box::new(edge) })).collect();
+    blend_src.extend(patches.iter().map(|x| b.vertex_key(x.0).ok().map(|vertex| Source::Corner { op, vertex: Box::new(vertex) })));
+    blend_src.extend(rings.iter().map(|g| b.edge_key(g.e).ok().map(|edge| Source::Blend { op, edge: Box::new(edge) })));
     corner_patches(b, &mut w, &mut lists, &mut blends, patches, kind, rho, op)?;
     // VUGBREP3TORUS (SR519): the rings, through the same clone, lists, moves and blends.
     ring_build(&mut w, &mut lists, &mut moves, &mut blends, &mut dead_v, &mut dead_e, rings, kind, rho, op)?;
+    if blends.len() != blend_src.len() {
+        return Err(Refusal::BadRef { what: "fillet blend sources" });
+    }
+    for (&(bf, _), src) in blends.iter().zip(blend_src) {
+        if let Some(src) = src {
+            w.faces[bf as usize].src = src;
+        }
+    }
 
     // Shorten the neighbours: the end at the dropped vertex moves to its trim vertex.
     for (a, old, new) in moves {

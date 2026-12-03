@@ -1,0 +1,21 @@
+== go-red operand-index: mutate unaos/libs/cad/brep_core/src/bool.rs
+-- old: Source::Operand { k: s.k as u8,
+-- new: Source::Operand { k: 0,
+sha256 before: c44fb68b11ac52fd6a70cd5314cc2dea885d9a6fec630116f241f5f90d4512f9
+occurrences: 1
+cargo test -p brep_core --test names -> rc=101 (mutated)
+test a_cut_edge_whose_index_name_is_ambiguous_has_a_unique_source_reference ... FAILED
+test every_reference_is_unique_and_resolves_to_itself ... FAILED
+test two_operands_with_identical_local_sources_do_not_collide ... FAILED
+test the_same_body_built_twice_gives_the_same_words_byte_for_byte ... FAILED
+test words_round_trip_and_are_stable ... FAILED
+thread 'a_cut_edge_whose_index_name_is_ambiguous_has_a_unique_source_reference' (9846) panicked at unaos/libs/cad/brep_core/tests/names.rs:330:5:
+thread 'every_reference_is_unique_and_resolves_to_itself' (9853) panicked at unaos/libs/cad/brep_core/tests/names.rs:147:48:
+thread 'two_operands_with_identical_local_sources_do_not_collide' (9856) panicked at unaos/libs/cad/brep_core/tests/names.rs:302:5:
+  left: (12, 0)
+ right: (6, 6)
+thread 'the_same_body_built_twice_gives_the_same_words_byte_for_byte' (9855) panicked at unaos/libs/cad/brep_core/tests/names.rs:147:48:
+thread 'words_round_trip_and_are_stable' (9857) panicked at unaos/libs/cad/brep_core/tests/names.rs:147:48:
+test result: FAILED. 7 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+error: test failed, to rerun pass `-p brep_core --test names`
+sha256 after restore: c44fb68b11ac52fd6a70cd5314cc2dea885d9a6fec630116f241f5f90d4512f9 IDENTICAL
