@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use amber_core::fat32_format::{self, FormatParams};
-use fatswap_core::{BarrierKind, ChainVolume, EntryFacts, Fault, Publish, SECTOR};
+use fatswap_core::{BarrierKind, ChainVolume, EntryFacts, EntryVolume, Fault, Lookup, Publish, PublishNew, Stage, SECTOR};
 
 pub type Sector = [u8; SECTOR];
 
@@ -202,6 +202,17 @@ pub struct Ram {
     /// (durably, straight to the medium).
     pub meddle: Option<u32>,
     pub meddled: bool,
+    // FATCREATE (SR1307) knobs
+    /// MEDDLE_NAME: (1 = at the stage, 2 = at the publish; an 8.3 name; its bytes): before the check,
+    /// someone else creates that name straight to the medium.
+    pub meddle_name: Option<(u8, String, Vec<u8>)>,
+    /// STEAL: at the stage, before the check, someone creates this (8.3, empty) file in the first free slot.
+    pub steal: Option<String>,
+    /// TAMPER: at the publish, before the check, someone tombstones the first staged component slot.
+    pub tamper: bool,
+    /// FIXED_ROOT: the directory cannot grow (a FAT16 fixed root): lookup answers Full.
+    pub fixed_root: bool,
+    pub stages: u32,
 }
 
 impl Ram {
@@ -227,6 +238,11 @@ impl Ram {
             corrupt_read: None,
             meddle: None,
             meddled: false,
+            meddle_name: None,
+            steal: None,
+            tamper: false,
+            fixed_root: false,
+            stages: 0,
         }
     }
 
@@ -539,6 +555,14 @@ pub struct Report {
     pub lost: usize,
     /// Clusters whose entry is 0 in copy 0.
     pub free: usize,
+    /// FATCREATE: every live file by the name a reader shows: the long name when a valid VFAT run
+    /// precedes the short entry, else the 8.3 text (`NAME.EXT`).
+    pub names: BTreeMap<String, Vec<u8>>,
+    /// FATCREATE: long-name component slots no valid run consumed (orphans: legal, not an error).
+    pub orphan_lfn: usize,
+    /// FATCREATE: directory-chain tails whose two FAT copies disagree as a cut link leaves them (one
+    /// copy EOC, the other naming a cluster); the walk followed copy 0. Never on a file chain.
+    pub mirror_tails: usize,
 }
 
 /// Check `img` as a FAT32 volume, reading it with its OWN parse of the boot sector (it shares no
@@ -580,7 +604,13 @@ pub fn check(img: &Img) -> Result<Report, String> {
     let clus_lba = |c: u32| data + (c as u64 - 2) * spc;
     let mut reached: BTreeSet<u32> = BTreeSet::new();
     // Walk a chain from `first`; Err on anything a reachable chain must not be.
-    let walk = |first: u32, what: &str, reached: &mut BTreeSet<u32>| -> Result<Vec<u32>, String> {
+    // FATCREATE: `dir` = a directory chain, whose TAIL may carry the one mirror mismatch a link
+    // can leave (two FAT copies are two sector writes): one copy EOC, the other naming a cluster.
+    // Followed by copy 0, as the kernel reads it (fat.rs `fat_entry_copy(tail, 0)`), and counted.
+    let mirror_tails = std::cell::Cell::new(0usize);
+    // The index in the directory chain of the first cluster past a tolerated mismatch.
+    let mirror_cell: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
+    let walk = |first: u32, what: &str, reached: &mut BTreeSet<u32>, dir: bool| -> Result<Vec<u32>, String> {
         let mut out = Vec::new();
         let mut c = first;
         loop {
@@ -590,9 +620,19 @@ pub fn check(img: &Img) -> Result<Report, String> {
             if !reached.insert(c) {
                 return Err(format!("{what}: cluster {c} reached twice (cross-link or loop)"));
             }
-            let (a, b) = (entry(0, c), entry(1, c));
+            let (mut a, b) = (entry(0, c), entry(1, c));
             if a != b {
-                return Err(format!("{what}: cluster {c} FAT copies differ ({a:#x} vs {b:#x})"));
+                let eoc = |v: u32| v >= 0x0FFF_FFF8;
+                let names = |v: u32| v >= 2 && v < count + 2;
+                if dir && mirror_cell.get().is_none() && ((eoc(b) && names(a)) || (eoc(a) && names(b))) {
+                    mirror_tails.set(mirror_tails.get() + 1);
+                    mirror_cell.set(Some(out.len() + 1));
+                    if eoc(a) {
+                        a = 0x0FFF_FFFF; // copy 0 ends the chain here
+                    }
+                } else {
+                    return Err(format!("{what}: cluster {c} FAT copies differ ({a:#x} vs {b:#x})"));
+                }
             }
             out.push(c);
             if a >= 0x0FFF_FFF8 {
@@ -604,8 +644,18 @@ pub fn check(img: &Img) -> Result<Report, String> {
             c = a;
         }
     };
-    let root_chain = walk(root, "root", &mut reached)?;
+    let root_chain = walk(root, "root", &mut reached, true)?;
+    let mirror_at = mirror_cell.get();
+    // Past a tolerated mismatch a link appended only what one create wrote: at most ONE live short
+    // entry may sit in the clusters beyond it, else the mismatch is not at the directory's tail.
+    let mut past_mirror = 0usize;
     let mut files = BTreeMap::new();
+    // FATCREATE: the checker's OWN VFAT reading (it shares no code with the device's encoder).
+    let mut names: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut seen_short: BTreeSet<[u8; 11]> = BTreeSet::new();
+    let mut seen_fold: BTreeSet<String> = BTreeSet::new();
+    let mut run: Vec<[u8; 32]> = Vec::new();
+    let mut orphan_lfn = 0usize;
     'dir: for &rc in &root_chain {
         for s in 0..spc {
             let sec = img.get(clus_lba(rc) + s);
@@ -614,10 +664,51 @@ pub fn check(img: &Img) -> Result<Report, String> {
                 if e[0] == 0 {
                     break 'dir;
                 }
-                if e[0] == 0xE5 || e[11] == 0x0F || e[11] & 0x08 != 0 {
+                if e[0] == 0xE5 || (e[11] & 0x0F != 0x0F && e[11] & 0x08 != 0) {
+                    orphan_lfn += run.len();
+                    run.clear();
+                    continue;
+                }
+                if e[11] & 0x0F == 0x0F {
+                    let slot: [u8; 32] = e.try_into().unwrap();
+                    let ord = slot[0] & 0x1F;
+                    if slot[0] & 0x40 != 0 {
+                        orphan_lfn += run.len();
+                        run.clear();
+                        run.push(slot);
+                    } else if run.last().is_some_and(|p| p[0] & 0x1F == ord + 1 && p[13] == slot[13]) && ord >= 1 {
+                        run.push(slot);
+                    } else {
+                        orphan_lfn += run.len() + 1;
+                        run.clear();
+                    }
                     continue;
                 }
                 let name: [u8; 11] = e[..11].try_into().unwrap();
+                if mirror_at.is_some_and(|m| root_chain.iter().position(|&x| x == rc).unwrap() >= m) {
+                    past_mirror += 1;
+                    if past_mirror > 1 {
+                        return Err("root: FAT mirror mismatch not at the directory's tail".into());
+                    }
+                }
+                let long = chk_long(&run, &name);
+                if long.is_none() {
+                    orphan_lfn += run.len();
+                }
+                run.clear();
+                let short = chk_short_text(&name);
+                let shown = long.clone().unwrap_or_else(|| short.clone());
+                if !seen_short.insert(name) {
+                    return Err(format!("duplicate short field {short:?}"));
+                }
+                let mut folds = BTreeSet::new();
+                folds.insert(short.to_ascii_lowercase());
+                folds.insert(shown.to_ascii_lowercase());
+                for f in folds {
+                    if !seen_fold.insert(f.clone()) {
+                        return Err(format!("duplicate name {f:?} (case-folded)"));
+                    }
+                }
                 let first = (u16::from_le_bytes([e[20], e[21]]) as u32) << 16 | u16::from_le_bytes([e[26], e[27]]) as u32;
                 let size = u32::from_le_bytes([e[28], e[29], e[30], e[31]]) as usize;
                 let label = String::from_utf8_lossy(&name).into_owned();
@@ -629,9 +720,10 @@ pub fn check(img: &Img) -> Result<Report, String> {
                         return Err(format!("{label}: size {size} with no chain"));
                     }
                     files.insert(name, Vec::new());
+                    names.insert(shown, Vec::new());
                     continue;
                 }
-                let chain = walk(first, &label, &mut reached)?;
+                let chain = walk(first, &label, &mut reached, false)?;
                 if chain.len() != size.div_ceil(cbytes) {
                     return Err(format!("{label}: chain {} clusters for size {size}", chain.len()));
                 }
@@ -642,6 +734,7 @@ pub fn check(img: &Img) -> Result<Report, String> {
                     }
                 }
                 bytes.truncate(size);
+                names.insert(shown, bytes.clone());
                 files.insert(name, bytes);
             }
         }
@@ -667,6 +760,575 @@ pub fn check(img: &Img) -> Result<Report, String> {
             }
         }
     }
+    orphan_lfn += run.len();
     let lost = alloc.iter().filter(|c| !reached.contains(c)).count();
-    Ok(Report { files, lost, free: count as usize - nonzero0 })
+    Ok(Report { files, lost, free: count as usize - nonzero0, names, orphan_lfn, mirror_tails: mirror_tails.get() })
+}
+
+/// FATCREATE: `check`, then every live name must be one of `allowed` (ASCII case-insensitive). So a
+/// short entry carrying the alias of a long name with no valid run in front of it is RED here: its
+/// name is the alias, which nobody asked for.
+pub fn check_names(img: &Img, allowed: &[String]) -> Result<Report, String> {
+    let rep = check(img)?;
+    for k in rep.names.keys() {
+        if !allowed.iter().any(|a| a.eq_ignore_ascii_case(k)) {
+            return Err(format!("unexpected name {k:?} on the volume"));
+        }
+    }
+    Ok(rep)
+}
+
+/// The checker's own short-field checksum (the FAT spec's rotate-right sum).
+fn chk_sum(s: &[u8; 11]) -> u8 {
+    s.iter().fold(0u8, |a, &b| (a >> 1 | a << 7).wrapping_add(b))
+}
+
+/// The checker's own 8.3 text: base and extension with the space padding removed.
+fn chk_short_text(s: &[u8; 11]) -> String {
+    let base = String::from_utf8_lossy(&s[..8]).trim_end().to_string();
+    let ext = String::from_utf8_lossy(&s[8..]).trim_end().to_string();
+    if ext.is_empty() { base } else { format!("{base}.{ext}") }
+}
+
+/// The checker's own run validation: `run` is the component slots directly before a short entry,
+/// highest ordinal first. Valid = LAST bit on the first, ordinals n..1 contiguous, one checksum equal
+/// to the short field's.
+fn chk_long(run: &[[u8; 32]], short: &[u8; 11]) -> Option<String> {
+    let n = run.len();
+    if n == 0 || run[0][0] & 0x40 == 0 || (run[0][0] & 0x1F) as usize != n {
+        return None;
+    }
+    let sum = chk_sum(short);
+    let mut units: Vec<u16> = Vec::new();
+    for (i, slot) in run.iter().rev().enumerate() {
+        if (slot[0] & 0x1F) as usize != i + 1 || slot[13] != sum {
+            return None;
+        }
+        for o in [1usize, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30] {
+            units.push(u16::from_le_bytes([slot[o], slot[o + 1]]));
+        }
+    }
+    if let Some(z) = units.iter().position(|&u| u == 0) {
+        units.truncate(z);
+    }
+    String::from_utf16(&units).ok()
+}
+
+// ---------------------------------------------------------------------------------------------
+// FATCREATE (SR1307): the device side of a first save — names, runs, LFN slots, the alias
+// ---------------------------------------------------------------------------------------------
+
+/// The FAT32 root cluster amber_core's formatter lays.
+pub const ROOT: u32 = 2;
+/// The FAT spec's directory cap.
+pub const MAX_DIR_SLOTS: usize = 65_536;
+const LFN_OFFS: [usize; 13] = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
+
+/// The device's short-field checksum.
+pub fn lfn_checksum(s: &[u8; 11]) -> u8 {
+    let mut sum = 0u8;
+    for &b in s {
+        sum = ((sum & 1) << 7).wrapping_add(sum >> 1).wrapping_add(b);
+    }
+    sum
+}
+
+/// An 8.3-clean name (upper case, digits, `_ - ~`, base 1-8, extension 0-3) as its 11-byte field.
+pub fn field_83(name: &str) -> Option<[u8; 11]> {
+    let (base, ext) = match name.split_once('.') {
+        Some((b, e)) => (b, e),
+        None => (name, ""),
+    };
+    let ok = |s: &str| s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b"_-~".contains(&b));
+    if base.is_empty() || base.len() > 8 || ext.len() > 3 || ext.contains('.') || !ok(base) || !ok(ext) {
+        return None;
+    }
+    let mut f = [b' '; 11];
+    f[..base.len()].copy_from_slice(base.as_bytes());
+    f[8..8 + ext.len()].copy_from_slice(ext.as_bytes());
+    Some(f)
+}
+
+pub fn short_text(f: &[u8; 11]) -> String {
+    let base = String::from_utf8_lossy(&f[..8]).trim_end().to_string();
+    let ext = String::from_utf8_lossy(&f[8..]).trim_end().to_string();
+    if ext.is_empty() { base } else { format!("{base}.{ext}") }
+}
+
+/// The component slots of a long name for `short`, in on-disk order (highest ordinal first).
+pub fn lfn_slots(long: &str, short: &[u8; 11]) -> Vec<[u8; 32]> {
+    let units: Vec<u16> = long.encode_utf16().collect();
+    let n = units.len().div_ceil(13);
+    let sum = lfn_checksum(short);
+    (0..n)
+        .map(|p| {
+            let ord = n - p;
+            let mut e = [0u8; 32];
+            e[0] = ord as u8 | if p == 0 { 0x40 } else { 0 };
+            e[11] = 0x0F;
+            e[13] = sum;
+            for (k, &o) in LFN_OFFS.iter().enumerate() {
+                let i = (ord - 1) * 13 + k;
+                let u = if i < units.len() { units[i] } else if i == units.len() { 0 } else { 0xFFFF };
+                e[o..o + 2].copy_from_slice(&u.to_le_bytes());
+            }
+            e
+        })
+        .collect()
+}
+
+/// The `BASIS~n.EXT` alias for a long name, `n` chosen against the short fields in use.
+pub fn alias(long: &str, used: &[[u8; 11]]) -> [u8; 11] {
+    let (b, e) = match long.rfind('.') {
+        Some(i) if i > 0 => (&long[..i], &long[i + 1..]),
+        _ => (long, ""),
+    };
+    let clean = |s: &str, n: usize| -> String {
+        s.bytes().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase() as char).take(n).collect()
+    };
+    let mut basis = clean(b, 6);
+    if basis.is_empty() {
+        basis.push('_');
+    }
+    let ext = clean(e, 3);
+    for n in 1..1000u32 {
+        let tail = format!("~{n}");
+        let head: String = basis.chars().take(8 - tail.len()).collect();
+        let cand = if ext.is_empty() { format!("{head}{tail}") } else { format!("{head}{tail}.{ext}") };
+        let f = field_83(&cand).expect("alias is 8.3");
+        if !used.contains(&f) {
+            return f;
+        }
+    }
+    panic!("alias space exhausted");
+}
+
+/// Slots a name needs: 1 for an 8.3-clean name, else its components + the short entry.
+pub fn slots_needed(name: &str) -> usize {
+    if field_83(name).is_some() { 1 } else { name.encode_utf16().count().div_ceil(13) + 1 }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Free,
+    Comp,
+    Live,
+}
+
+pub fn kind_of(e: &[u8]) -> Kind {
+    if e[0] == 0 || e[0] == 0xE5 {
+        Kind::Free
+    } else if e[11] & 0x0F == 0x0F {
+        Kind::Comp
+    } else {
+        Kind::Live
+    }
+}
+
+/// The first run of `need` free slots under the PLACEMENT RULE: a run never starts right after a
+/// component slot; there it claims one more slot in front, written as a 0xE5 spacer. Returns the
+/// run's first slot and whether that slot is the spacer.
+pub fn find_run(kinds: &[Kind], need: usize) -> Option<(usize, bool)> {
+    for i in 0..kinds.len() {
+        if kinds[i] != Kind::Free {
+            continue;
+        }
+        let spacer = i > 0 && kinds[i - 1] == Kind::Comp;
+        let total = need + spacer as usize;
+        if i + total <= kinds.len() && kinds[i..i + total].iter().all(|&k| k == Kind::Free) {
+            return Some((i, spacer));
+        }
+    }
+    None
+}
+
+/// What the stage chose: the run's first slot index (in directory order), its length INCLUDING the
+/// spacer and the short entry, whether it starts with the spacer, and the short field.
+#[derive(Clone, Copy, Debug)]
+pub struct StagedRun {
+    pub start: usize,
+    pub len: usize,
+    pub spacer: bool,
+    pub short: [u8; 11],
+}
+
+/// A live entry as the device's own lookup sees it.
+pub struct Named {
+    pub at: Slot,
+    pub long: Option<String>,
+    pub short: [u8; 11],
+    pub facts: EntryFacts,
+}
+
+impl Ram {
+    /// Every slot of a directory's chain, in directory order (dir 0 = the root).
+    pub fn dir_slots(&self, dir: u32) -> Result<Vec<Slot>, F> {
+        let start = if dir == 0 { ROOT } else { dir };
+        let mut v = Vec::new();
+        for c in self.chain(start)? {
+            for s in 0..self.geo.spc {
+                let lba = self.geo.cluster_lba(c) + s;
+                for i in 0..SECTOR / 32 {
+                    v.push((lba, i * 32));
+                }
+            }
+        }
+        Ok(v)
+    }
+
+    pub fn slot_bytes(&self, at: Slot) -> [u8; 32] {
+        self.get(at.0)[at.1..at.1 + 32].try_into().unwrap()
+    }
+
+    /// The live entries up to the 0x00 terminator, with their long names when a valid run precedes.
+    pub fn named(&self, slots: &[Slot]) -> Vec<Named> {
+        let mut out = Vec::new();
+        let mut run: Vec<[u8; 32]> = Vec::new();
+        for &at in slots {
+            let e = self.slot_bytes(at);
+            if e[0] == 0 {
+                break;
+            }
+            match kind_of(&e) {
+                Kind::Free => run.clear(),
+                Kind::Comp => run.push(e),
+                Kind::Live if e[11] & 0x08 != 0 => run.clear(),
+                Kind::Live => {
+                    let short: [u8; 11] = e[..11].try_into().unwrap();
+                    let n = run.len();
+                    let sum = lfn_checksum(&short);
+                    let valid = n > 0
+                        && run[0][0] == 0x40 | n as u8
+                        && run.iter().enumerate().all(|(p, r)| (r[0] & 0x1F) as usize == n - p && r[13] == sum);
+                    let long = valid.then(|| {
+                        let mut u: Vec<u16> = Vec::new();
+                        for r in run.iter().rev() {
+                            for &o in &LFN_OFFS {
+                                u.push(u16::from_le_bytes([r[o], r[o + 1]]));
+                            }
+                        }
+                        let end = u.iter().position(|&x| x == 0).unwrap_or(u.len());
+                        String::from_utf16_lossy(&u[..end])
+                    });
+                    run.clear();
+                    out.push(Named { at, long, short, facts: Self::entry_facts(&self.get(at.0), at.1) });
+                }
+            }
+        }
+        out
+    }
+
+    fn find_name<'a>(named: &'a [Named], name: &str) -> Option<&'a Named> {
+        named.iter().find(|n| {
+            short_text(&n.short).eq_ignore_ascii_case(name) || n.long.as_deref().is_some_and(|l| l.eq_ignore_ascii_case(name))
+        })
+    }
+
+    /// The run's slots in front of the short entry (the spacer, then the components).
+    fn run_payload(name: &str, st: &StagedRun) -> Vec<[u8; 32]> {
+        let mut v = Vec::new();
+        if st.spacer {
+            let mut e = [0u8; 32];
+            e[0] = 0xE5;
+            v.push(e);
+        }
+        if field_83(name).is_none() {
+            v.extend(lfn_slots(name, &st.short));
+        }
+        v
+    }
+
+    /// A concurrent writer's sector change: straight to the medium AND into every unflushed version
+    /// of that sector, so neither the device's view nor any landing loses it.
+    fn raw_edit(&mut self, lba: u64, f: impl Fn(&mut Sector)) {
+        let mut s = self.medium.get(lba);
+        f(&mut s);
+        self.medium.put(lba, s);
+        for (l, v) in self.overlay.iter_mut() {
+            if *l == lba {
+                f(v);
+            }
+        }
+    }
+
+    /// Someone else creates the 8.3 file `name` holding `bytes` in the root's first free slot.
+    pub fn lay_raw(&mut self, name: &str, bytes: &[u8]) {
+        let field = field_83(name).expect("meddler names are 8.3");
+        let cb = self.geo.cluster_bytes() as usize;
+        let need = bytes.len().div_ceil(cb);
+        let mut cl = Vec::new();
+        let mut c = self.geo.count + 1;
+        while cl.len() < need {
+            if self.fat(0, c) == 0 {
+                cl.push(c);
+            }
+            c -= 1;
+        }
+        for (i, &c) in cl.iter().enumerate() {
+            let v = cl.get(i + 1).copied().unwrap_or(EOC);
+            for copy in 0..2u64 {
+                let off = c as u64 * 4;
+                let lba = self.geo.fat_start + copy * self.geo.fat_sz + off / SECTOR as u64;
+                let w = (off % SECTOR as u64) as usize;
+                self.raw_edit(lba, |s| s[w..w + 4].copy_from_slice(&v.to_le_bytes()));
+            }
+            let mut sec = [0u8; SECTOR];
+            let at = i * cb;
+            let n = (bytes.len() - at).min(SECTOR);
+            sec[..n].copy_from_slice(&bytes[at..at + n]);
+            self.raw_edit(self.geo.cluster_lba(c), |s| *s = sec);
+        }
+        let slots = self.dir_slots(0).expect("root");
+        let at = *slots.iter().find(|&&a| kind_of(&self.slot_bytes(a)) == Kind::Free).expect("a free slot");
+        let first = cl.first().copied().unwrap_or(0);
+        let size = bytes.len() as u32;
+        self.raw_edit(at.0, |s| {
+            let o = at.1;
+            s[o..o + 32].fill(0);
+            s[o..o + 11].copy_from_slice(&field);
+            s[o + 11] = 0x20;
+            s[o + 20..o + 22].copy_from_slice(&((first >> 16) as u16).to_le_bytes());
+            s[o + 26..o + 28].copy_from_slice(&((first & 0xFFFF) as u16).to_le_bytes());
+            s[o + 28..o + 32].copy_from_slice(&size.to_le_bytes());
+        });
+    }
+
+    fn meddle_now(&mut self, when: u8) {
+        if self.meddle_name.as_ref().is_some_and(|m| m.0 == when) {
+            let (_, name, bytes) = self.meddle_name.take().unwrap();
+            self.lay_raw(&name, &bytes);
+            self.meddled = true;
+        }
+    }
+}
+
+impl EntryVolume for Ram {
+    type Dir = u32;
+    type Staged = StagedRun;
+
+    fn lookup_name(&mut self, dir: u32, name: &str) -> Result<Lookup<Slot>, F> {
+        self.call()?;
+        let slots = self.dir_slots(dir)?;
+        let named = self.named(&slots);
+        if let Some(n) = Self::find_name(&named, name) {
+            return Ok(Lookup::Present { at: n.at, facts: n.facts });
+        }
+        if self.fixed_root {
+            return Ok(Lookup::Full);
+        }
+        let need = slots_needed(name);
+        let per = self.geo.spc as usize * SECTOR / 32;
+        let mut kinds: Vec<Kind> = slots.iter().map(|&a| kind_of(&self.slot_bytes(a))).collect();
+        for g in 0..=need / per + 2 {
+            if slots.len() + g * per > MAX_DIR_SLOTS {
+                return Ok(Lookup::Full);
+            }
+            if find_run(&kinds, need).is_some() {
+                return Ok(Lookup::Absent { grow: g as u32 });
+            }
+            kinds.extend(std::iter::repeat(Kind::Free).take(per));
+        }
+        Ok(Lookup::Full)
+    }
+
+    fn link_dir(&mut self, dir: u32, first: u32) -> Result<(), F> {
+        self.call()?;
+        let chain = self.chain(if dir == 0 { ROOT } else { dir })?;
+        let tail = *chain.last().unwrap();
+        if self.fat(0, tail) < 0x0FFF_FFF8 {
+            return Err(Fault::Device(DevErr::Broken));
+        }
+        self.set_fat(&[(tail, first)])
+    }
+
+    fn stage_name(&mut self, dir: u32, name: &str) -> Result<Stage<Slot, StagedRun>, F> {
+        self.call()?;
+        self.stages += 1;
+        self.meddle_now(1);
+        if let Some(thief) = self.steal.take() {
+            self.lay_raw(&thief, &[]);
+        }
+        let slots = self.dir_slots(dir)?;
+        let named = self.named(&slots);
+        if let Some(n) = Self::find_name(&named, name) {
+            return Ok(Stage::Present { at: n.at, facts: n.facts });
+        }
+        let short = match field_83(name) {
+            Some(f) => f,
+            None => alias(name, &named.iter().map(|n| n.short).collect::<Vec<_>>()),
+        };
+        let kinds: Vec<Kind> = slots.iter().map(|&a| kind_of(&self.slot_bytes(a))).collect();
+        let Some((start, spacer)) = find_run(&kinds, slots_needed(name)) else {
+            return Ok(Stage::NoRoom);
+        };
+        let mut st = StagedRun { start, len: 0, spacer, short };
+        let payload = Self::run_payload(name, &st);
+        st.len = payload.len() + 1;
+        let short_lba = slots[start + st.len - 1].0;
+        // STAGE: the run's slots in sectors OTHER than the short entry's, one write per sector.
+        let mut separate = false;
+        let mut i = 0;
+        while i < payload.len() {
+            let lba = slots[start + i].0;
+            if lba == short_lba {
+                break; // the rest share the short entry's sector: the publish writes them
+            }
+            let mut s = self.get(lba);
+            let mut j = i;
+            while j < payload.len() && slots[start + j].0 == lba {
+                let o = slots[start + j].1;
+                s[o..o + 32].copy_from_slice(&payload[j]);
+                j += 1;
+            }
+            self.put(lba, s)?;
+            separate = true;
+            i = j;
+        }
+        Ok(Stage::Staged { staged: st, separate })
+    }
+
+    fn publish_staged(&mut self, dir: u32, name: &str, st: StagedRun, first: u32, size: u32) -> Result<PublishNew<Slot>, F> {
+        self.call()?;
+        self.publishes += 1;
+        self.meddle_now(2);
+        let slots = self.dir_slots(dir)?;
+        if self.tamper {
+            self.tamper = false;
+            let at = slots[st.start + st.spacer as usize];
+            self.raw_edit(at.0, |s| s[at.1] = 0xE5);
+        }
+        let named = self.named(&slots);
+        if let Some(n) = Self::find_name(&named, name) {
+            return Ok(PublishNew::Present { at: n.at, facts: n.facts });
+        }
+        if named.iter().any(|n| n.short == st.short) || st.start + st.len > slots.len() {
+            return Ok(PublishNew::Disturbed);
+        }
+        let payload = Self::run_payload(name, &st);
+        let short_at = slots[st.start + st.len - 1];
+        for (k, want) in payload.iter().enumerate() {
+            let at = slots[st.start + k];
+            let have = self.slot_bytes(at);
+            if at.0 != short_at.0 {
+                if have != *want {
+                    return Ok(PublishNew::Disturbed);
+                }
+            } else if kind_of(&have) != Kind::Free {
+                return Ok(PublishNew::NoRoom);
+            }
+        }
+        if kind_of(&self.slot_bytes(short_at)) != Kind::Free {
+            return Ok(PublishNew::NoRoom);
+        }
+        // THE COMMIT: the short entry's sector, once.
+        let mut s = self.get(short_at.0);
+        for (k, want) in payload.iter().enumerate() {
+            let at = slots[st.start + k];
+            if at.0 == short_at.0 {
+                s[at.1..at.1 + 32].copy_from_slice(want);
+            }
+        }
+        let o = short_at.1;
+        s[o..o + 32].fill(0);
+        s[o..o + 11].copy_from_slice(&st.short);
+        s[o + 11] = 0x20;
+        s[o + 20..o + 22].copy_from_slice(&((first >> 16) as u16).to_le_bytes());
+        s[o + 26..o + 28].copy_from_slice(&((first & 0xFFFF) as u16).to_le_bytes());
+        s[o + 28..o + 32].copy_from_slice(&size.to_le_bytes());
+        self.put(short_at.0, s)?;
+        Ok(PublishNew::Done(short_at))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// FATCREATE setup helpers (direct image edits, not counted)
+// ---------------------------------------------------------------------------------------------
+
+/// The root directory's chain read straight from the image (copy 0).
+pub fn root_chain(img: &Img, geo: &Geo) -> Vec<u32> {
+    let mut v = vec![ROOT];
+    loop {
+        let n = fat_get(img, geo, 0, *v.last().unwrap());
+        if n >= 0x0FFF_FFF8 {
+            return v;
+        }
+        v.push(n);
+    }
+}
+
+/// Every root slot in directory order.
+pub fn root_slots(img: &Img, geo: &Geo) -> Vec<Slot> {
+    let mut v = Vec::new();
+    for c in root_chain(img, geo) {
+        for s in 0..geo.spc {
+            for i in 0..SECTOR / 32 {
+                v.push((geo.cluster_lba(c) + s, i * 32));
+            }
+        }
+    }
+    v
+}
+
+pub fn put_slot(img: &mut Img, at: Slot, e: &[u8; 32]) {
+    let mut s = img.get(at.0);
+    s[at.1..at.1 + 32].copy_from_slice(e);
+    img.put(at.0, s);
+}
+
+pub fn short_slot(field: &[u8; 11], first: u32, size: u32) -> [u8; 32] {
+    let mut e = [0u8; 32];
+    e[..11].copy_from_slice(field);
+    e[11] = 0x20;
+    e[20..22].copy_from_slice(&((first >> 16) as u16).to_le_bytes());
+    e[26..28].copy_from_slice(&((first & 0xFFFF) as u16).to_le_bytes());
+    e[28..32].copy_from_slice(&size.to_le_bytes());
+    e
+}
+
+/// The first free root slot index (setup only; ignores the placement rule on purpose).
+pub fn first_free(img: &Img, geo: &Geo) -> usize {
+    try_first_free(img, geo).expect("a free root slot")
+}
+
+pub fn try_first_free(img: &Img, geo: &Geo) -> Option<usize> {
+    let slots = root_slots(img, geo);
+    (0..slots.len()).find(|&i| kind_of(&img.get(slots[i].0)[slots[i].1..]) == Kind::Free)
+}
+
+/// Lay an 8.3 file (its chain `clusters`, which must be free) in the first free root slot.
+pub fn lay_named(img: &mut Img, geo: &Geo, name: &str, clusters: &[u32], bytes: &[u8]) -> Slot {
+    let cb = geo.cluster_bytes() as usize;
+    assert_eq!(clusters.len(), bytes.len().div_ceil(cb));
+    set_chain(img, geo, clusters);
+    for (i, &c) in clusters.iter().enumerate() {
+        let mut sec = [0u8; SECTOR];
+        let at = i * cb;
+        let n = (bytes.len() - at).min(SECTOR);
+        sec[..n].copy_from_slice(&bytes[at..at + n]);
+        img.put(geo.cluster_lba(c), sec);
+    }
+    let at = root_slots(img, geo)[first_free(img, geo)];
+    let first = clusters.first().copied().unwrap_or(0);
+    put_slot(img, at, &short_slot(&field_83(name).expect("8.3"), first, bytes.len() as u32));
+    at
+}
+
+/// STALE: fill each free cluster in `range` with sectors that parse as directory entries naming an
+/// out-of-range cluster, as a freed directory's leftovers would. A cluster linked into a directory
+/// without being zeroed turns the checker red.
+pub fn fill_stale(img: &mut Img, geo: &Geo, range: std::ops::RangeInclusive<u32>) {
+    let mut sec = [0u8; SECTOR];
+    for i in 0..SECTOR / 32 {
+        let mut name = *b"STALE00 BIN";
+        name[5] = b'0' + (i / 10) as u8;
+        name[6] = b'0' + (i % 10) as u8;
+        sec[i * 32..i * 32 + 32].copy_from_slice(&short_slot(&name, 0x0FFF_FFF0, 1000));
+    }
+    for c in range {
+        if fat_get(img, geo, 0, c) == 0 {
+            for s in 0..geo.spc {
+                img.put(geo.cluster_lba(c) + s, sec);
+            }
+        }
+    }
 }
