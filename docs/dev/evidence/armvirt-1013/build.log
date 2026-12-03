@@ -1,3 +1,4 @@
+# host-log: cd unaos && ./arroyo test-arm 60 @ 2c538013f
 ⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,tests-at-boot,census,smolnet,sdwrite
 ⚡ Building aarch64 Kernel...
 ⚡ aarch64 effective features: witness,tests-at-boot,census,sdwrite

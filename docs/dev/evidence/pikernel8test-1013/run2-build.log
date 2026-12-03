@@ -1,3 +1,4 @@
+# host-log: set -a && . ./scripts/image-line-pi.env && set +a && ./arroyo kernel8-test @ f5dd50a63
 ⚡ Building EL0 user blob (crates/user-blob → target/user_blob.bin)...
     Finished `release` profile [optimized] target(s) in 0.05s
 ✅ EL0 user blob: 51 bytes

@@ -1,0 +1,254 @@
+docs/dev/LEDGER.md:153: SR37 evidence path docs/dev/evidence/host-1004/DOCSYNC.md does not exist in the tree
+docs/dev/OS/orin-ledger.md:117: A107 owner `shared (`unaos/crates/kernel/s` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/pi-ledger.md:44: PI9 owner `shared (`unaos/crates/kernel/s` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:337: B303 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:338: B304 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:339: B305 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:340: B306 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:341: B316 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:342: B307 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:343: B308 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:344: B309 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:345: B310 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:346: B311 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:347: B312 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:348: B313 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:349: B314 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:350: B315 status `flown boot 20 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:352: B318 status `flown boot 21 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:356: B322 status `flown boot 21 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:357: B323 status `flown boot 21 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:359: B325 status `flown boot 21 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:360: B326 status `flown boot 21 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:361: B327 status `flown boot 21 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:362: B328 status `flown boot 21 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:363: B329 status `flown boot 21 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:364: B330 status `flown boot 21 (2026-10-04, docs/dev/evid` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:380: B346 owner `shared (net_phy.rs, net_tick.r` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:384: B350 status `FLOWN 22 CURED (`:: BOOT: firmware->load` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:385: B351 status `FLOWN 22 CURED (`:: STORMFAULT: elfbss b` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:388: B354 status `FLOWN 22 GREEN (`:: UNAFSX86: root=unafs` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:389: B355 status `FLOWN 22 GREEN end to end (holocron init` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:390: B356 status `FLOWN 22 FAIL on metal (QEMU-gated only)` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:391: B357 status `FLOWN 22 FAIL on metal: mremap=fail(FAUL` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:392: B358 status `FLOWN 22 GREEN (`:: FACETANIM: gif=3 web` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:393: B359 status `FLOWN 22 GREEN (`:: KERNELFONT: faces=10` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:403: B370 status `compiled — GLASSLAG on branch exec-rmbp-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:406: B373 status `done, flown on flight 24 (image 17), whe` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:407: B374 status `done, flown on flight 24 (image 17) — LO` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:408: B375 status `done-unflown — INPUTSTALL on branch exec` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:409: B376 status `done-unflown — VOLUMES2 on branch exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:410: B377 status `done, flown on flight 24 (image 17) — BR` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:411: B378 status `done, flown on flight 24 (image 17) — WI` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:412: B379 status `done, flown on flight 24 (image 17) — OP` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:413: B380 status `done, flown on flight 24 (image 17) — SM` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:414: B381 status `done, flown on flight 24 (image 17) — US` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:415: B382 status `done, flown on flight 24 (image 17) — KF` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:416: B383 status `done, flown on flight 24 (image 17), whe` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:417: B384 status `done-unflown — USBSTOR on branch exec-rm` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:418: B385 status `done-unflown — USBNET9 on branch exec-rm` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:419: B386 status `done-unflown — DECJOBHANG on branch exec` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:420: B387 status `done-unflown — DESKTOPBUILT on branch ex` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:421: B388 status `done-unflown — INPUTSTALL2 on branch exe` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:422: B389 status `done-unflown — PREFSUI on branch exec-rm` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:423: B390 status `done-unflown — ROOTDISK on branch exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:424: B391 has 14 fields, header has 7 (+7) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:425: B392 status `done-unflown — EXFAT on branch exec-rmbp` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:426: B393 status `done-unflown — APPMENU2 on branch exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:427: B394 status `done-unflown — DOCK2 on branch exec-rmbp` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:428: B395 status `done-unflown — DIALOG on branch exec-rmb` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:429: B396 status `done-unflown — AUDIOCORE on branch exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:430: B397 status `done-unflown — CLOCKCORE on branch exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:431: B398 status `done-unflown — APPRES on branch exec-rmb` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:432: B399 status `done-unflown — WINDOWCAP3 on branch exec` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:433: B400 status `done-unflown — FLIGHTRING on branch exec` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:434: B401 status `done-unflown — ROOTDISK2 on branch exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:435: B402 status `done-unflown — ATTRCOLUMNS on branch exe` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:436: B403 status `done-unflown — STACKGUARD2 on branch exe` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:437: B404 status `done-unflown — DIALOG2 on branch exec-rm` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:438: B405 status `done-unflown — BEZEL on branch exec-rmbp` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:439: B406 status `done-unflown — ⟨q:P·ANIC⟩SCREEN on branch exe` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:440: B407 status `done-unflown — SETTINGSFILES on branch e` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:441: B408 status `built-unflown — APPEARANCE on exec-rmbp-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:442: B409 status `done-unflown — FIRSTUSER on branch exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:443: B410 status `built-unflown — GPUBLIT3 M1+M3 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:444: B411 status `built-unflown — GEN7 on exec-rmbp-gen7 @` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:446: B413 status `built-unflown — QUARRY3 on exec-rmbp-qua` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:447: B414 status `built-unflown — LOCKREG on exec-rmbp-loc` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:448: B415 status `built-unflown — WIFI5 M1–M5 on exec-rmbp` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:449: B416 status `built — SMALLFIX3 on exec-rmbp-smallfix3` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:450: B417 status `built-unflown — LAUNCHER on exec-rmbp-la` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:451: B418 status `built-unflown — NOTIFY on exec-rmbp-noti` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:452: B419 status `built-unflown — PLAYER on exec-rmbp-play` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:453: B420 status `built-unflown — QUERYFOLDER on exec-rmbp` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:455: B422 status `built-unflown — GEN7B on exec-rmbp-gen7b` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:456: B423 status `built-unflown — FILETYPES on exec-rmbp-f` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:457: B424 status `built-unflown — FOLDERVIEW on exec-rmbp-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:459: B426 status `built-unflown — STATUSTRAY on exec-rmbp-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:461: B428 status `built-unflown — APPSWITCH on exec-rmbp-a` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:462: B429 status `done-unflown — WINMEMORY on exec-rmbp-wi` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:463: B430 status `done-unflown — LOGINWINDOW on exec-rmbp-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:464: B431 status `built-unflown — LIDSLEEP M1–M2 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:465: B432 status `built-unflown — NAMEINDEX M1–M3 on exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:466: B433 status `built — SEEKTABLE M1–M6 on exec-rmbp-see` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:467: B434 status `built-unflown — VIDEOPLAYER M1–M5 on exe` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:468: B435 status `built-unflown — NOTIFYPANE M1–M5 on exec` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:469: B436 status `built-unflown — COLUMNSVIEW on exec-rmbp` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:470: B437 status `done — STATUSBASELINE on exec-rmbp-statu` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:471: B438 status `done-unflown — XHCIMEDIA on exec-rmbp-xh` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:472: B439 status `built-unflown — WIFI6 M1–M6 on exec-rmbp` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:473: B440 status `built-unflown — DRAGDROP M0–M4 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:474: B441 status `done — ARCHREVIEW on exec-rmbp-archrevie` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:475: B442 status `done — SECREVIEW on exec-rmbp-secreview ` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:476: B443 status `done — PERFREVIEW on exec-rmbp-perfrevie` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:477: B444 status `built-unflown — RAWCORE M1–M4 on exec-rm` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:478: B445 status `done-unflown — PRINCIPIAFILES on exec-rm` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:479: B446 status `done-unflown — BTKEYSEAL M1–M3 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:480: B447 status `done-unflown — OPENERTRUST on exec-rmbp-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:481: B448 status `done-unflown — HOLOCRONROOT on exec-rmbp` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:482: B449 status `done-unflown — TRASHCORE M1–M3 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:483: B450 status `done-unflown — TYPECORE M1–M4 on exec-rm` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:484: B451 status `done-unflown — LAUNCHERPREFS on exec-rmb` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:485: B452 status `done-unflown — ATTRKEYS M1–M3 on exec-rm` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:486: B453 status `done-unflown — BOOTFATSEAM M1–M3 on exec` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:487: B454 status `done-unflown — PREFSCAP M1–M3 on exec-rm` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:488: B455 status `done-unflown — FWPIN on exec-rmbp-fwpin ` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:489: B456 status `done-unflown — ROOTACL M1–M4 on exec-rmb` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:491: B458 status `done-unflown — SHELLTASK M1–M2 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:493: B460 status `built-unflown — ASSOCSTAMP M1–M2 on exec` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:495: B462 status `done-unflown — SVCLATCH M1–M5 on exec-rm` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:497: B464 status `built-unflown — MP4ONE M1–M4 on exec-rmb` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:498: B465 status `built-unflown — RINGLOGIN M1–M4 on exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:499: B466 status `done-unflown — SMALLFIX4 items 1–13 + 10` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:500: B467 status `built-unflown — APPTRUST M1–M3 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:501: B468 status `built-unflown — REFUSALUI M1–M3 on exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:502: B469 status `built-unflown — SEEKTABLE2 M1–M5 on exec` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:503: B470 status `built-unflown — DRAGDROP2 design + M1–M3` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:505: B472 status `built-unflown — BOOTVERDICTS M1–M4 on ex` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:506: B473 status `built-unflown — APPEARANCE2 M1 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:507: B474 status `built-unflown — SHELLTASK2 M0–M3 on exec` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:508: B475 status `done-unflown — VPLAYAUDIO M1–M4 on exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:510: B477 status `built-unflown — DROPTYPES M1–M3 on exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:511: B478 status `built-unflown — APPTRUST2 M1–M4 on exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:512: B479 status `done-unflown — RINGLOGIN2 M1–M5 on exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:513: B480 status `built-unflown — SMALLFIX5 M1–M6 on exec-` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:515: B482 status `built-unflown — PAINTERSCOPE M1–M2 on ex` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:516: B483 status `built-unflown — SETTINGSREKEY M1–M3 on e` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:517: B484 status `built-unflown — HOLOCRONARM M1–M3 on exe` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:520: B487 status `built-unflown — DOORHEADLESS M1–M3 on ex` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:522: B489 status `built-unflown — GEN7WAKE M1–M2 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:523: B490 status `built-unflown — LOADERSTALL M1–M3 on exe` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:525: B492 status `built-unflown — BATTLIVE M1–M3 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:527: B494 status `built-unflown — QUARRYLIVE M1–M3 on exec` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:532: B499 status `built-unflown — MENUBARSLOTS M1–M2 on ex` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:535: B502 status `built-unflown — USBNETRX M0–M3 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:537: B504 status `built-unflown — GEN7R9 on exec-rmbp-gen7` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:539: B506 status `built-unflown — JOBSNEXT M1–M3 on exec-r` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:546: B513 has 14 fields, header has 7 (+7) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:551: B518 has 9 fields, header has 7 (+2) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:554: B521 has 8 fields, header has 7 (+1) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:559: B526 has 10 fields, header has 7 (+3) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:563: B530 owner `shared (unaos/crates/kernel/sr` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:564: B531 owner `shared (unaos/crates/kernel/sr` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:650: B616 has 11 fields, header has 7 (+4) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:672: B647 owner `shared (video/quarry)` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:680: B645 has 8 fields, header has 7 (+1) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:681: B651 owner `shared (video/softy, video/sta` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:683: B649 owner `shared (video/, arch/x86_64/sy` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:684: B655 owner `shared (video/settings.rs, vid` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:685: B652 owner `shared (video/dock.rs, video/q` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:686: B650 owner `shared (video/text.rs, libs/te` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:689: B659 owner `shared (video/desktop.rs, vide` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:691: B660 owner `shared (video/quarry/columns.r` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:693: B661 owner `shared (video/wallpaper.rs, vi` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:694: B665 owner `shared (video/keymap.rs, video` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:695: B662 owner `shared (splash.rs, video/wallp` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:696: B672 owner `shared (net_tick.rs, smolnet.r` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:697: B664 owner `shared (video/theme.rs, libs/s` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:699: B667 owner `shared (video/wm.rs WCSER, arc` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:701: B670 owner `shared (fs/unafs.rs, tests.rs)` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:702: B668 owner `shared (video/wm.rs, video/des` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:703: B673 owner `shared (video/settings.rs, pre` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:704: B674 owner `shared (video/notify.rs, video` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:705: B679 owner `shared (install/, fs/)` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:706: B680 owner `shared (fs/nameindex*.rs, fs/u` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:707: B678 owner `shared (arch/x86_64/syscall.rs` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:708: B663 owner `shared (video/desktop.rs, vide` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:709: B677 owner `shared (allocator.rs, video/de` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:710: B676 owner `shared (video/text.rs, video/c` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:711: B682 owner `shared (boot.rs, bootpace.rs, ` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:713: B671 owner `shared (pal.rs, video/wm.rs, d` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:714: B684 owner `shared (fs/unafs.rs, keyring.r` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:715: B688 owner `shared (fs/unafs.rs, fs/users.` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:716: B690 owner `shared (install/abimage.rs, sh` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:717: B681 owner `shared (fs/apptrust.rs, prefs.` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:718: B685 owner `shared (arch/aarch64/mmu*.rs)` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:719: B689 owner `shared (libs/sys/crypto_core, ` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:720: B675 owner `shared (video/wm.rs, video/a11` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:721: B687 owner `shared (drivers/xhci/ptp.rs, d` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:723: B686 owner `shared (drivers/xhci/uvc.rs, d` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:724: B692 owner `shared (shell.rs, fs/trash*.rs` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:725: B694 owner `shared (video/softy/*, palette` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:726: B693 owner `shared (crates/user-abiprobe, ` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:728: B700 owner `shared (unaos/crates/kernel/sr` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:730: B704 has 8 fields, header has 7 (+1) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:748: B714 owner `shared (unaos/libs/fs/unafs, c` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:814: B785 has 9 fields, header has 7 (+2) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:824: B794 has 10 fields, header has 7 (+3) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:835: B808 has 10 fields, header has 7 (+3) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:854: B829 has 11 fields, header has 7 (+4) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:888: B854 has 8 fields, header has 7 (+1) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:889: B856 has 15 fields, header has 7 (+8) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:890: B852 has 13 fields, header has 7 (+6) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/OS/rmbp-ledger.md:902: B864 asserts an absence ('exists only on') and names no ENUMERATION — give the command that walks the population, or write "not found in <scope>"
+docs/dev/OS/rmbp-ledger.md:928: B952 status `rmbp` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:928: B952 owner `vplay.rs `Pic` carries the tra` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:1076: B1107 status `rMBP 2012 desktop, `tests menuscraft` fr` does not begin with one of open · fixed-unflown · flown · landed · dropped
+docs/dev/OS/rmbp-ledger.md:1076: B1107 owner `1>`; `sheet_probe` gains a fit` not in orin · pi · rmbp · shared-gate · zenbook
+docs/dev/OS/rmbp-ledger.md:1122: B1146 asserts an absence ('no new verb') and names no ENUMERATION — give the command that walks the population, or write "not found in <scope>"
+docs/dev/OS/rmbp-ledger.md:1128: B1155 asserts an absence ('no new verb') and names no ENUMERATION — give the command that walks the population, or write "not found in <scope>"
+docs/dev/OS/zenbook-ledger.md:107: Z79 has 10 fields, header has 7 (+3) — a literal PIPE character inside a cell splits the row, and a backslash does NOT save it — reword it
+docs/dev/evidence/aethera11y/check.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/aetherdevtools/check.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/aetherdevtools2/check.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/armvirt-1013/build.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/foldbuild/foldleg-9e3ae90e.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/h264core/check.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/pikernel8test-1013/run1-build.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/pikernel8test-1013/run2-build.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/pikernel8test-1013/serial-pi.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight21/f21-boots.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight22/f22-boots.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight23/f23-boots.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight24/f24-boots.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight25/f25-boots.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight26/f26-boot.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight26/f26-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight26/f26-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight27/f27-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight28/f28-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight29/f29-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight30/f30-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight31/f31-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight31/f31-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight32/f32-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight32/f32-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight33/f33-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight33/f33-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight34/f34-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight34/f34-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight35/f35-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight35/f35-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight35/f35-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight36/f36-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight36/f36-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight36/f36-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight37/f37-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight37/f37-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight39/f39-boot1.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight39/f39-boot2.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/rmbp-0915/flight39/f39-boot3.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/evidence/vp9core/check.log: evidence excerpt carries no boot anchor (`size 0x…`, `img=[…` or `KELF min=0x… max=0x…`) — unidentifiable
+docs/dev/OS/rmbp-queue.md:26: cites ledger id B643, which exists in no ledger file in this tree and on no enumerated head — a citation to nothing (LEDGER SR12's shape)
+docs/dev/OS/rmbp-queue.md:82: cites ledger id A097, which exists in no ledger file in this tree and on no enumerated head — a citation to nothing (LEDGER SR12's shape)
+docs/dev/OS/rmbp-queue.md:113: cites ledger id A097, which exists in no ledger file in this tree and on no enumerated head — a citation to nothing (LEDGER SR12's shape)
