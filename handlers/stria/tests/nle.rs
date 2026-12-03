@@ -14314,17 +14314,18 @@ fn striawavemulti_scan_reads_the_cache() {
     println!("striawavemulti: cache {} buckets={} lanes={}", cache.display(), three.buckets.len(), three.chans.len());
 }
 // ---- STRIAKXFORMKEYS (LEDGER SR9073): the placement key words on keys, the same byte pair on both faces (named tail block) ----
-/// STRIAKXFORMKEYS (SR9073): `p` / `P` (text) are `pip key` / `pip unkey` in the face's KEYS and in the kernel Player's
-/// EDIT_KEYS (vplay.rs, read as text: the kernel is not a host crate), each with a help phrase; `p` sets the point at the
+/// STRIAKXFORMKEYS (SR9073): `p` / `P` (text) are `pip key` / `pip unkey` in the face's KEYS and on the kernel Player's
+/// ring door (ONEKEYSKERNEL SR10254: the kernel reads the ONE table through `timeline_core::face::word`; it held EDIT_KEYS,
+/// read here as text, until then), each with a help phrase; `p` sets the point at the
 /// playhead (one undo step), `P` removes it (one more), and a `BrowserKey("p")` alone is not taken.
 #[test]
 fn striakxformkeys_p_keys_both_faces() {
     use stria::nle_face::{EditorState, Face, HELP, KEYS, PixelOrder, synth_fixture};
-    let vplay = include_str!("../../../unaos/crates/kernel/src/video/vplay.rs");
     for (k, w) in [("p", "pip key"), ("P", "pip unkey")] {
         assert!(KEYS.contains(&(k, w)), "host KEYS {k} -> {w}");
         assert_eq!(KEYS.iter().filter(|r| r.0 == k).count(), 1, "{k} is one row");
-        assert!(vplay.contains(&format!("(b'{k}', \"{w}\")")), "kernel EDIT_KEYS {k} -> {w}");
+        let ring = timeline_core::face::Input::Key(timeline_core::face::KeyIn::Ring(k.as_bytes()[0]));
+        assert_eq!(timeline_core::face::word(&ring, &timeline_core::face::Keymap::default(), KEYS), Some(w), "the kernel's ring door {k} -> {w}");
         assert!(HELP.iter().any(|(a, p)| *a == w && !p.is_empty()), "a help phrase for {w}");
     }
     let (tl0, src) = synth_fixture();
