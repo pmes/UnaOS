@@ -4428,32 +4428,19 @@ impl Face {
     /// STRIAINFOREEL (SR743) / STRIASOURCEINFO (SR875): clip `c`'s reel line, `<reel name>: <summary>` (`nle::Sources::summary`; a sequence reel's `Sources::summary_in`, fold3 r6);
     /// `None` for a reel with nothing to say. THE one formatter `reel_line` and `info` read.
     pub fn clip_reel_line(&self, c: Clip) -> Option<String> {
-        let s = if self.sources.is_seq(c.src) { self.sources.summary_in(&self.state.timeline, c.src) } else { self.pcache.summary(&self.sources, c.src) }; // STRIAPERFPREVIEWCACHE (SR918): read once per reel (file tail); fold3 r6 (SR9842 / SR9088's fold note): a sequence reel's line reads `Sources::summary_in` uncached, its tokens follow the timeline (owed NLE-SEQ-REEL-LINE-CACHE)
-        let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()); let name = format!("{}{}", reel_named(&c, name), label_tag(&c)); // STRIACLIPNAME (SR9221): a named clip reads `<name> (<reel>)`; STRIACLIPLABELMORE (SR9227): a labelled clip names its label (file tail)
-        let style = self.state.clip_title_style(c).map(timeline_core::editor::title_style_line); // fold3 r5 (SR9910): the title's style line, read once
-        let note = if style.is_some() { grade_note(c.grade).replacen("  ", " ", 1) } else { grade_note(c.grade) }; // fold3 r5 (SR9910): a title's style and its grade joined by one space, as the row's line reads
-        reel_words(name, style.or(s.map(|s| s + &self.seq_marks_fact(c.src))), note) // STRIATITLESTYLEHOVER (SR9910): a title clip's summary is its style line (timeline_core editor.rs tail); STRIAGRADEMORE (SR957): the summary-less arm (file tail); STRIAGRADEFACE (SR899): the clip's grade while not identity; STRIASEQHOLESCOUNTALL (SR9842): SR9194's mark counts on the line, the wire lost in the fold2 pick (file tail)
+        timeline_core::face::info::clip_reel_line(&self.state, c, &HostFacts(self)) // STRIAFACENOTES (SR1319): the line is timeline_core::face's; the summary is this face's fact (`HostFacts::reel_summary`)
     }
     /// STRIASOURCEINFO (SR875): the `info` word: the selected clip's reel line as `info: <reel>: <summary>`, standing
     /// [`INFO_SECS`] (a new `info` restarts it). Refused on the message line: nothing selected `info: no such clip`
     /// (`EditError::NoClip`), a reel with no summary `info: <reel>: no media summary`. `None` for any other word.
     fn info_verb(&mut self, v: &str) -> Option<bool> {
-        if v != "info" {
-            return None;
-        }
-        let (Some(sel), Some(c)) = (self.state.selection, self.state.selected()) else {
-            self.last_error = Some(format!("info: {}", EditError::NoClip));
-            return Some(true);
-        };
-        match self.clip_reel_line(c) {
-            Some(line) => {
+        match timeline_core::face::info::info_said(&self.state, v, &HostFacts(self))? { // STRIAFACENOTES (SR1319): the text is timeline_core::face's; the standing line and its clock stay here (4d)
+            Said::Note(text) => {
+                let Some(sel) = self.state.selection else { return Some(true) };
                 let left = INFO_SECS * self.state.timeline.fps().unwrap_or(25).max(1);
-                self.info = Some(SourceInfo { sel, text: format!("info: {line}"), left, since: std::time::Instant::now() }); // STRIASOURCEINFOKEY (SR942): the wall stamp
+                self.info = Some(SourceInfo { sel, text, left, since: std::time::Instant::now() }); // STRIASOURCEINFOKEY (SR942): the wall stamp
             }
-            None => {
-                let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone());
-                self.last_error = Some(format!("info: {name}: no media summary"));
-            }
+            Said::Error(e) => self.last_error = Some(e),
         }
         Some(true)
     }
@@ -4895,14 +4882,6 @@ pub fn remember_doc(path: &std::path::Path, stored: Option<&str>) -> Option<Stri
 }
 
 // ---- STRIAGRADEFACE (LEDGER SR899): the message row reads the clip's grade (named tail block) ----
-/// STRIAGRADEFACE (SR899): what [`Face::reel_line`] appends for a clip graded `g` (SR869's grade, the `bright` / `contrast`
-/// / `sat` words' three values in 1/1000): `"  bright <b> contrast <c> sat <s>"`; empty at identity (every line unchanged).
-pub fn grade_note(g: timeline_core::Grade) -> String {
-    if g == timeline_core::Grade::IDENTITY {
-        return String::new();
-    }
-    format!("  bright {} contrast {} sat {}", g.brightness, g.contrast, g.saturation)
-}
 
 // ---- STRIANORMALIZE (LEDGER SR878): the normalize word over the clip's exact peak (named tail block) ----
 // `normalize [<dBFS>]` (default -1 dBFS) sets the selected audio clip's gain so its peak lands on the target, never above
@@ -5141,7 +5120,12 @@ impl Face {
 // is taken whole or not at all: an unknown action, a key named twice, a key with no action, or a map under which no key
 // shows the help is refused by name and the static table stays.
 
-pub use timeline_core::face::{KEYMAP_UNBIND, Keymap, KeymapError, parse_keymap}; // STRIAFACECORE (LEDGER SR1304): the overlay, its parse and refusals live in timeline_core::face
+pub use timeline_core::face::{KEYMAP_UNBIND, Keymap, KeymapError, parse_keymap};
+pub use timeline_core::face::info::{grade_note, info_line, reel_places_line, reel_words, INFO_CAP, TRACK_INFO_BUTTON}; // STRIAFACENOTES (LEDGER SR1319): the info lines live in timeline_core::face::info (re-exported under the same names)
+use timeline_core::face::info::{clip_info_note, clip_info_reel, clip_info_time, clip_info_track, mark_text, marks_info_note, track_info_count, track_info_label, transition_info_label, transition_info_line, transition_info_more, transition_info_tc, view_info_time};
+#[cfg(test)]
+use timeline_core::face::info::view_info_more; // STRIAVIEWINFOMORE's inline KAT reads it
+use timeline_core::face::Said; // STRIAFACECORE (LEDGER SR1304): the overlay, its parse and refusals live in timeline_core::face
 
 impl Face {
     /// STRIAKEYBOARDMAP (SR886): the face with a person's key map ([`parse_keymap`]); a refused map leaves the static table
@@ -7250,16 +7234,6 @@ impl Face {
 // `Face::verb`, so the keys and the buttons are ONE road, and HELP carries their phrases. NLE-GRADE-NOTE-NOSUMMARY:
 // [`Face::reel_line`] reads its line through [`reel_words`], so a graded clip on a reel with nothing to say still shows its grade.
 
-/// STRIAGRADEMORE (SR957): the reel line from its reel `name`, the reel's `summary` and the grade `note` ([`grade_note`]):
-/// a summary gives `<name>: <summary><note>` (SR899's line); no summary and a grade gives `<name>: bright <b> contrast <c>
-/// sat <s>`; no summary and no grade gives `None`.
-pub fn reel_words(name: String, summary: Option<String>, note: String) -> Option<String> {
-    match summary {
-        Some(s) => Some(format!("{name}: {s}{note}")),
-        None if !note.is_empty() => Some(format!("{name}: {}", note.trim_start())),
-        None => None,
-    }
-}
 
 // ---- STRIALOUDNESSMORE (LEDGER SR961): the running measure on the export band (named tail block) ----
 
@@ -14528,10 +14502,6 @@ impl Face {
     }
 }
 
-/// STRIACLIPLABELMORE: the reel line's tag for `c`'s label: ` [<name>]`, empty for an unlabelled clip.
-fn label_tag(c: &timeline_core::Clip) -> String {
-    if c.label == 0 { String::new() } else { format!(" [{}]", timeline_core::clip_label_name(c.label)) }
-}
 // ---- STRIASELECTMORE (LEDGER SR9231): the select words name what they selected (named tail block) ----
 // NLE-SELECT-FWD-NOTE. The six `select-...` words (SR9216's three and SR9231's three) go through timeline_core's ONE verb
 // dispatch (view words: no commit, the document not dirtied); a success is the face note
@@ -14559,11 +14529,6 @@ impl Face {
 
 // STRIAFACECORE (LEDGER SR1304): `toptail_key` lives in timeline_core::face, read by its `route` (the key road)
 // ---- STRIACLIPNAME (LEDGER SR9221): the reel line names a named clip (named tail block) ----
-/// STRIACLIPNAME (SR9221): the reel line's head for clip `c` of reel `reel`: `<name> (<reel>)` when the clip is named
-/// (timeline_core's `Clip::name`), else `<reel>` as before.
-fn reel_named(c: &timeline_core::Clip, reel: String) -> String {
-    if c.name.is_empty() { reel } else { format!("{} ({reel})", c.name.as_str()) }
-}
 // ---- STRIATIMELINEINFO (LEDGER SR9228): the `stats` word, the document's facts on the note (named tail block) ----
 // NLE-TIMELINE-INFO. `stats` (VERBS, the `Stats` button) words timeline_core's ONE count (`Timeline::info`) on the face note
 // (SR993's success road): `stats: 3 tracks (2 V, 1 A), 12 clips, 00:00:41:10, 2 transitions, reels 4 used 1 unused (C)`;
@@ -14572,80 +14537,15 @@ fn reel_named(c: &timeline_core::Clip, reel: String) -> String {
 // [`INFO_CAP`] then `+N`. Refusals in `last_error` by name: `stats: <reel>: no such reel`, `stats: usage: stats [<reel>]`.
 // Reads only: no undo step, the document not dirtied, nothing painted.
 
-/// STRIATIMELINEINFO: the most names / places one `stats` line lists before `+N`.
-pub const INFO_CAP: usize = 8;
 
-/// STRIATIMELINEINFO: tick `t` as the line writes it (the timeline's timecode, or `<t> ticks` without a frame rate).
-fn info_time(tl: &Timeline, t: i64) -> String {
-    match tl.fps() {
-        Some(fps) => timeline_core::edl::timecode(t, fps),
-        None => format!("{t} ticks"),
-    }
-}
 
-/// STRIATIMELINEINFO: THE `stats` line of the whole document (see the block comment).
-pub fn info_line(tl: &Timeline) -> String {
-    let i = tl.info();
-    let unused: Vec<&str> = tl.sources.iter().zip(&i.uses).filter(|(_, n)| **n == 0).map(|(s, _)| s.reel.as_str()).collect();
-    let mut s = format!("stats: {} tracks ({} V, {} A), {} clips, {}, {} transitions", i.video + i.audio, i.video, i.audio, i.clips, info_time(tl, i.end), i.transitions);
-    if i.xfades > 0 {
-        s.push_str(&format!(", {} crossfades", i.xfades));
-    }
-    s.push_str(&format!(", reels {} used {} unused", tl.sources.len() - unused.len(), unused.len()));
-    if !unused.is_empty() {
-        let more = unused.len().saturating_sub(INFO_CAP);
-        s.push_str(&format!(" ({}{})", unused[..unused.len().min(INFO_CAP)].join(", "), if more > 0 { format!(", +{more}") } else { String::new() }));
-    }
-    s
-}
 
-/// STRIATIMELINEINFO: THE `stats <reel>` line: every place `src` is used, grouped by track (see the block comment).
-pub fn reel_places_line(tl: &Timeline, src: &timeline_core::Source) -> String {
-    let places = tl.reel_places(src.id);
-    if places.is_empty() {
-        return format!("stats: {} unused", src.reel);
-    }
-    let mut s = format!("stats: {} on ", src.reel);
-    let mut cur: Option<usize> = None;
-    for &(t, at) in places.iter().take(INFO_CAP) {
-        if cur != Some(t) {
-            if cur.is_some() {
-                s.push_str("; ");
-            }
-            let k = if tl.tracks[t].kind == Kind::Video { 'V' } else { 'A' };
-            s.push_str(&format!("{k}{} at ", tl.track_number(t).unwrap_or(t + 1)));
-            cur = Some(t);
-        } else {
-            s.push_str(", ");
-        }
-        s.push_str(&info_time(tl, at));
-    }
-    if places.len() > INFO_CAP {
-        s.push_str(&format!(", +{} more", places.len() - INFO_CAP));
-    }
-    s
-}
 
 impl Face {
     /// STRIATIMELINEINFO: `stats` / `stats <reel>` on the note; `None` for any other word.
     fn timeline_info_word(&mut self, v: &str) -> Option<bool> {
-        let mut w = v.split_ascii_whitespace();
-        if w.next()? != "stats" {
-            return None;
-        }
-        let tl = &self.state.timeline;
-        let line = match (w.next(), w.next()) {
-            (None, _) => Ok(info_line(tl)),
-            (Some(reel), None) => tl.source_by_reel(reel).map(|s| reel_places_line(tl, s)).ok_or_else(|| format!("stats: {reel}: no such reel")),
-            _ => Err("stats: usage: stats [<reel>]".to_string()),
-        };
-        match line {
-            Ok(l) => {
-                self.last_error = None;
-                self.note = Some(l);
-            }
-            Err(e) => self.last_error = Some(e),
-        }
+        let said = timeline_core::face::info::stats_said(&self.state.timeline, v)?; // STRIAFACENOTES (SR1319): timeline_core::face's text
+        self.info_say(said);
         Some(true)
     }
 }
@@ -15692,14 +15592,6 @@ fn marks_note(marks: (Option<i64>, Option<i64>), fps: Option<u32>) -> String {
 // [`mark_text`] (the rule `marks_note` uses, lifted here); a mark past the programme end seeks to the end and the note adds
 // ` (the mark <tc> is past the programme end)`. An unset mark reads `<word>: that mark is not set` in `last_error`.
 
-/// STRIAMARKSGOTO: one mark as text, a timecode at `fps` (the bare tick when `None`), `unset` when unset.
-fn mark_text(m: Option<i64>, fps: Option<u32>) -> String {
-    match (m, fps) {
-        (Some(t), Some(f)) => timeline_core::edl::timecode(t, f),
-        (Some(t), None) => t.to_string(),
-        (None, _) => String::from("unset"),
-    }
-}
 
 /// STRIAMARKSGOTO: `<word>: <tc>` for the playhead `ph`; when the word's mark is not the playhead (the seek clamped it to
 /// the programme end) the note names the mark.
@@ -16789,52 +16681,15 @@ impl Face {
 impl Face {
     /// STRIACLIPINFO: the `clip-info` word, the primary selected clip on the note; `None` for any other word.
     fn clip_info_word(&mut self, v: &str) -> Option<bool> {
-        if v != "clip-info" {
-            return None;
-        }
-        let tl = &self.state.timeline;
-        let Some((t, c)) = self.state.selection.and_then(|(t, i)| Some((t, *tl.tracks.get(t)?.clips.get(i)?))) else {
-            if let Some(note) = self.clip_info_hover() { self.last_error = None; self.note = Some(note); return Some(true); } // STRIACLIPINFOHOVER (SR9448): nothing selected: the clip under the pointer (file tail)
-            self.last_error = Some("clip-info: no clip selected".into());
-            return Some(true);
-        };
-        let note = clip_info_note(tl, "clip-info", t, c);
-        self.last_error = None;
-        self.note = Some(note);
+        let said = timeline_core::face::info::clip_info_said(&self.state, v, || self.hovered_clip())?; // STRIAFACENOTES (SR1319): timeline_core::face's text; STRIACLIPINFOHOVER (SR9448): nothing selected, the clip under the pointer
+        self.info_say(said);
         Some(true)
     }
 }
 
-/// STRIACLIPINFO: the note on clip `c` of track `t` under `head` (`clip-info`, or `clip-info (hover)` from
-/// [`Face::clip_info_hover`]): `<head>: <reel> on <V1|A1> at <start>, <length>, source <in> .. <out>[, linked]`.
-fn clip_info_note(tl: &Timeline, head: &str, t: usize, c: Clip) -> String {
-    let reel = clip_info_reel(tl, c); // STRIACLIPLIST (SR9485): the reel rule lifted into one fn (file tail)
-    let linked = if c.group != 0 { ", linked" } else { "" };
-    format!("{head}: {reel} on {} at {}, {}, source {} .. {}{linked}", clip_info_track(tl, t), clip_info_time(tl, c.at), clip_info_len(tl, c.len()), clip_info_time(tl, c.src_in), clip_info_time(tl, c.src_out))
-}
 
-/// STRIACLIPINFO: a tick by the face's timecode-or-tick rule (timecode at 1/fps, the bare tick otherwise). Fold swap:
-/// `timeline_core::editor::jump_tc`.
-fn clip_info_time(tl: &Timeline, t: i64) -> String {
-    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
-}
 
-/// STRIACLIPINFO: a length in ticks: timecode at 1/fps, else `1 tick` / `<n> ticks`.
-fn clip_info_len(tl: &Timeline, n: i64) -> String {
-    match tl.fps() {
-        Some(fps) => timeline_core::edl::timecode(n, fps),
-        None => format!("{n} tick{}", if n == 1 { "" } else { "s" }),
-    }
-}
 
-/// STRIACLIPINFO: a track's label `V<n>` / `A<n>` through `Timeline::track_number`. Fold swap: `Timeline::track_label`.
-fn clip_info_track(tl: &Timeline, t: usize) -> String {
-    let k = match tl.tracks.get(t).map(|tr| tr.kind) {
-        Some(Kind::Audio) => "A",
-        _ => "V",
-    };
-    format!("{k}{}", tl.track_number(t).unwrap_or(t + 1))
-}
 // ---- STRIASCROLLFOLLOWHIT (LEDGER SR9429): a widget off the canvas is not picked (named tail block) ----
 // NLE-TRACK-HEIGHT-SCROLL-FOLLOW-TRANSITION-HIT. timeline_core's `Layout::transition_at` now reads the clip hit's own
 // on-canvas test, so a click past the band bottom no longer picks a hidden row's widget. Tests only here.
@@ -16876,64 +16731,16 @@ mod striascrollfollowhit_tests {
 impl Face {
     /// STRIATRACKINFO: the `track-info` word, its track (the selection's, the hovered row's, the highest video) on the note; `None` for any other word.
     fn track_info_word(&mut self, v: &str) -> Option<bool> {
-        let button = v == TRACK_INFO_BUTTON; // STRIATRACKINFOHOVERBTN (SR9950): the Track ? button's form reads no pointer (file tail)
-        let v = if button { "track-info" } else { v };
-        if v != "track-info" {
-            return None;
-        }
-        let hover = if self.state.selection.is_none() && !button { self.track_info_hover_row() } else { None }; // STRIATRACKINFOHOVER (SR9467): the row under the pointer (file tail)
-        let tl = &self.state.timeline;
-        let t = match self.state.selection {
-            Some((t, _)) => Some(t),
-            None => hover.or_else(|| tl.tracks.iter().rposition(|tr| tr.kind == Kind::Video)),
-        };
-        let head = if hover.is_some() { format!("{v} (hover)") } else { v.to_string() }; // STRIATRACKINFOHOVER (SR9467): the hovered row's head
-        let line = t.and_then(|t| track_info_line(tl, &self.state.set, t, &head)); // NOTES TRACK-INFO: the set passed to the one line fn (STRIATRACKINFOMORE SR9452)
-        match line {
-            Some(n) => {
-                self.last_error = None;
-                self.note = Some(n);
-            }
-            None => self.last_error = Some(format!("{v}: {}", EditError::NoTrack)),
-        }
+        let row = || timeline_core::face::info::track_info_hover_row(&self.state.timeline, &self.layout(), self.core.pointer, self.core.drag.is_some()); // STRIATRACKINFOHOVER (SR9467): the row under the pointer
+        let said = timeline_core::face::info::track_info_said(&self.state, v, row)?; // STRIAFACENOTES (SR1319): timeline_core::face's text
+        self.info_say(said);
         Some(true)
     }
 }
 
-/// STRIATRACKINFO: track `t`'s note body under the head `v` (`track-info`, or `track-info (hover)`); `None` with no such track.
-fn track_info_line(tl: &Timeline, set: &[(usize, usize)], t: usize, v: &str) -> Option<String> { // NOTES TRACK-INFO: SR9452's set
-    tl.tracks.get(t).map(|tr| {
-            let label = track_info_label(tl, t);
-            match (tr.clips.first(), tr.clips.last()) {
-                (Some(a), Some(z)) => {
-                    let k = tr.transitions.len();
-                    let xs = if k == 0 { String::new() } else { format!(", {}", track_info_count(k, "transition")) };
-                    format!("{v}: {label}, {}, {} .. {}{xs}{}", track_info_count(tr.clips.len(), "clip"), track_info_time(tl, a.at), track_info_time(tl, z.end()), track_info_more(tl, set, t, tr)) // STRIATRACKINFOMORE (SR9452): the set's share of the track
-                }
-                _ => format!("{v}: {label}, empty"),
-            }
-    })
-}
 
-/// STRIATRACKINFO: a track's label, `V<n>` / `A<n>` through [`Timeline::track_number`]. Fold swap: `Timeline::track_label`.
-fn track_info_label(tl: &Timeline, t: usize) -> String {
-    let k = match tl.tracks.get(t).map(|tr| tr.kind) {
-        Some(Kind::Audio) => 'A',
-        _ => 'V',
-    };
-    format!("{k}{}", tl.track_number(t).unwrap_or(1))
-}
 
-/// STRIATRACKINFO: a tick as the face shows it: `HH:MM:SS:FF` when the time base is `1/fps`, else the bare tick.
-/// Fold swap: `timeline_core::editor::jump_tc`.
-fn track_info_time(tl: &Timeline, t: i64) -> String {
-    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
-}
 
-/// STRIATRACKINFO: a counted noun, pluralised (`1 clip`, `3 clips`).
-fn track_info_count(n: usize, noun: &str) -> String {
-    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
-}
 // ---- STRIAMARKSINFO (LEDGER SR9425): the export marks described on the note (named tail block) ----
 // `marks-info` (VERBS, the `Marks ?` button) is a view word of the face: it never reaches `EditorState::verb`, commits
 // nothing, pushes no undo step, leaves the document clean and the playhead, the selection and the marks untouched. The note
@@ -16950,22 +16757,6 @@ impl Face {
     }
 }
 
-/// STRIAMARKSINFO: `marks-info: <in> .. <out>, <length>` (plus `, <n> clip(s) inside` counting the clips on all tracks wholly
-/// inside the span, out exclusive, left out when zero) with both marks; `marks-info: in <in>, no out` / `out <out>, no in`
-/// with one; `marks-info: none` with neither.
-fn marks_info_note(tl: &Timeline, ph: i64) -> String {
-    let fps = tl.fps();
-    let s = match tl.marks {
-        (Some(a), Some(b)) => {
-            let n = tl.tracks.iter().flat_map(|t| t.clips.iter()).filter(|c| c.at >= a && c.end() <= b).count();
-            let inside = if n == 0 { String::new() } else { format!(", {n} clip{} inside", if n == 1 { "" } else { "s" }) };
-            format!("marks-info: {} .. {}, {}{inside}", mark_text(Some(a), fps), mark_text(Some(b), fps), mark_text(Some(b - a), fps))
-        }
-        (Some(a), None) => format!("marks-info: in {}, no out", mark_text(Some(a), fps)),
-        (None, Some(b)) => format!("marks-info: out {}, no in", mark_text(Some(b), fps)),
-        (None, None) => String::from("marks-info: none"),
-    }; s + &marks_playhead_text(tl.marks, ph, fps) // STRIAMARKSINFOMORE (SR9453): where the playhead stands, appended last (file tail)
-}
 
 // ---- STRIAMARKSINFOMORE (LEDGER SR9453): where the playhead stands against the marks (named tail block) ----
 // The `marks-info` note ends with the playhead against the export marks, every distance by the parent's [`mark_text`] as a
@@ -16973,33 +16764,6 @@ fn marks_info_note(tl: &Timeline, ph: i64) -> String {
 // / `, playhead <d> after the out mark`; one mark: `, playhead <d> before it` / `, playhead on it` / `, playhead <d> after it`;
 // no mark: nothing.
 
-/// STRIAMARKSINFOMORE: the playhead `ph` against `marks` (the suffix [`marks_info_note`] appends last).
-fn marks_playhead_text(marks: (Option<i64>, Option<i64>), ph: i64, fps: Option<u32>) -> String {
-    let len = |d: i64| mark_text(Some(d), fps);
-    match marks {
-        (Some(a), Some(b)) => {
-            if ph < a {
-                format!(", playhead {} before the in mark", len(a - ph))
-            } else if ph < b {
-                String::from(", playhead inside")
-            } else if ph == b {
-                String::from(", playhead at the out mark")
-            } else {
-                format!(", playhead {} after the out mark", len(ph - b))
-            }
-        }
-        (Some(m), None) | (None, Some(m)) => {
-            if ph < m {
-                format!(", playhead {} before it", len(m - ph))
-            } else if ph == m {
-                String::from(", playhead on it")
-            } else {
-                format!(", playhead {} after it", len(ph - m))
-            }
-        }
-        (None, None) => String::new(),
-    }
-}
 
 // ---- STRIAGAPSNOTEALL (LEDGER SR9437): gaps all and the lengths as timecode (named tail block) ----
 // `gaps all` (the parent `gaps_word` takes the argument through one folded call) counts every track that holds a gap in
@@ -17065,19 +16829,8 @@ impl Face {
         if v != "undo-info" {
             return None;
         }
-        let s = |k: usize| if k == 1 { "step" } else { "steps" };
-        let save = if !self.dirty() {
-            ", saved".to_string()
-        } else if let Some(k) = self.state.undo_holds(&self.clean) {
-            format!(", the save is {k} {} back", s(k))
-        } else if let Some(k) = self.state.redo_holds(&self.clean) {
-            format!(", the save is {k} {} forward", s(k))
-        } else {
-            ", the save is not in the history".to_string()
-        };
-        let (n, m) = (self.state.undo_depth(), self.state.redo_depth());
         self.last_error = None;
-        self.note = Some(format!("undo-info: {n} {} back, {m} forward{save}", s(n)));
+        self.note = Some(timeline_core::face::info::undo_info_note(&self.state, Some(&self.clean))); // STRIAFACENOTES (SR1319): timeline_core::face's text
         Some(true)
     }
 }
@@ -17100,32 +16853,8 @@ impl Face {
     }
 }
 
-/// STRIATRANSITIONINFO: the note for the selected transition, or the count of transitions when none is selected.
-fn transition_info_line(st: &EditorState) -> String {
-    let tl = &st.timeline;
-    if let (Some((t, _)), Some(x)) = (st.transition, st.selected_transition()) {
-        let kind = timeline_core::edl::kind_code(x.kind); let (black, names) = transition_info_more(tl, t, &x); // STRIATRANSITIONINFOMORE (SR9460): from / to black and the joined clips (file tail)
-        let (label, at, len) = (transition_info_label(tl, t), transition_info_tc(tl, x.at), transition_info_tc(tl, x.dur));
-        return format!("transition-info: {kind}{black} on {label} at {at}, {len}, {}{names}", x.ease.name());
-    }
-    match tl.tracks.iter().map(|tr| tr.transitions.len()).sum::<usize>() {
-        0 => "transition-info: no transition".to_string(),
-        n => format!("transition-info: none selected, {n} transition{}", if n == 1 { "" } else { "s" }),
-    }
-}
 
-/// STRIATRANSITIONINFO: tick `t` as the message row words it: `HH:MM:SS:FF`, or the tick when the time base is not an
-/// integer fps. The fold swaps this for `timeline_core::editor::jump_tc` (SR9303), the same rule.
-fn transition_info_tc(tl: &Timeline, t: i64) -> String {
-    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
-}
 
-/// STRIATRANSITIONINFO: track `t`'s label `V<n>` / `A<n>` (its number within its kind). The fold swaps this for
-/// `Timeline::track_label`, the same label.
-fn transition_info_label(tl: &Timeline, t: usize) -> String {
-    let k = if tl.tracks.get(t).is_some_and(|tr| tr.kind == Kind::Video) { "V" } else { "A" };
-    format!("{k}{}", tl.track_number(t).unwrap_or(0))
-}
 // ---- STRIAMARKERINFO (LEDGER SR9440): the marker-info view word's note (named tail block) ----
 // `marker-info` (the Marker ? button) is a face view word: no `EditorState::verb` call, no commit (no undo step, not
 // dirty), the playhead, the selection and the marks untouched. It notes the marker under the playhead, else the nearest
@@ -17140,21 +16869,7 @@ impl Face {
         if v.trim() != "marker-info" {
             return None;
         }
-        let ph = self.state.playhead;
-        let (t, k) = self.marker_near(); // STRIAMARKERLIST (SR9468): the one search, lifted (file tail)
-        let Some(k) = k else {
-            self.note = Some("marker-info: no marker".to_string());
-            return Some(true);
-        };
-        let at = t[k];
-        let name = self.state.timeline.marker_at(at).map(|m| m.name.clone()).unwrap_or_default();
-        let mut line = format!("marker-info: {name} at {}, {} of {}", self.marker_tc(at), k + 1, t.len());
-        if at != ph {
-            let d = (at - ph).abs();
-            let len = if self.state.timeline.fps().is_some() { self.marker_tc(d) } else { format!("{d} tick{}", if d == 1 { "" } else { "s" }) };
-            line.push_str(&format!(", {len} {} the playhead", if at < ph { "before" } else { "after" }));
-        }
-        self.note = Some(line);
+        self.note = Some(timeline_core::face::info::marker_info_note(&self.state)); // STRIAFACENOTES (SR1319): timeline_core::face's text
         Some(true)
     }
 }
@@ -17226,36 +16941,9 @@ fn playhead_info_track(tl: &Timeline, track: usize) -> String {
 impl Face {
     /// STRIASOURCESINFO: the `sources-info` word; `None` for any other word.
     fn sources_info_word(&mut self, v: &str) -> Option<bool> {
-        let rest = v.strip_prefix("sources-info")?;
-        if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
-            return None;
-        }
-        if !rest.trim().is_empty() {
-            self.last_error = Some("sources-info: usage: sources-info".into());
-            return Some(true);
-        }
-        self.last_error = None;
-        let tl = &self.state.timeline;
-        let n = tl.sources.len();
-        if n == 0 {
-            self.note = Some("sources-info: no source".to_string());
-            return Some(true);
-        }
-        let u = tl.unused_sources().len();
-        let total: i64 = tl.sources.iter().map(|s| s.duration).sum();
-        let count = if n == 1 { "1 source".to_string() } else { format!("{n} sources") };
-        let unused = if u == 0 { String::new() } else { format!(", {u} unused") };
-        self.note = Some(format!("sources-info: {count}{unused}, {}", self.sources_len_words(total)));
+        let said = timeline_core::face::info::sources_info_said(&self.state.timeline, v)?; // STRIAFACENOTES (SR1319): timeline_core::face's text
+        self.info_say(said);
         Some(true)
-    }
-    /// STRIASOURCESINFO: a length as the face reads it: `HH:MM:SS:FF` (`timeline_core::edl::timecode`) on a `1/fps` time
-    /// base, else `1 tick` / `<t> ticks`. The fold swaps this private fn for `timeline_core::editor::jump_tc`.
-    fn sources_len_words(&self, t: i64) -> String {
-        match self.state.timeline.fps() {
-            Some(fps) => timeline_core::edl::timecode(t, fps),
-            None if t == 1 => "1 tick".to_string(),
-            None => format!("{t} ticks"),
-        }
     }
 }
 // ---- STRIAMOVENOTEDRAG (LEDGER SR9443): a move drag's note (named tail block) ----
@@ -17287,13 +16975,6 @@ impl Face {
 // NLE-CLIP-INFO-HOVER-LEAVE built by SR9909 (`Face::pointer_leave`); owed NLE-CLIP-INFO-HOVER-LEAVE-BUS (a window leave has no bandy message).
 
 impl Face {
-    /// STRIACLIPINFOHOVER: the hovered clip's `clip-info (hover)` note; `None` with no pointer, a live drag, or no clip under it.
-    fn clip_info_hover(&self) -> Option<String> {
-        let (t, i) = self.hovered_clip()?;
-        let tl = &self.state.timeline;
-        let c = *tl.tracks.get(t)?.clips.get(i)?;
-        Some(clip_info_note(tl, "clip-info (hover)", t, c))
-    }
 }
 // ---- STRIAKEYFOR (LEDGER SR9450): the key-for word names a word's keys (named tail block) ----
 // `key-for <word>` (the Key ? button sends the bare word) is a view word: it touches no state, so no undo step and the
@@ -17350,32 +17031,18 @@ impl Face {
         if v != "view-info" {
             return None;
         }
-        let (l, first, last, shown) = self.view_shown(); // STRIASELECTVIEW (SR9473): the span and rows read once, shared with `select-view`
-        let tl = &self.state.timeline;
-        let rows = match (shown.len(), l.rows) {
-            (_, 0) => "no rows".to_string(),
-            (1, 1) => "the one row".to_string(),
-            (s, n) if s == n => "all rows".to_string(),
-            (1, n) => format!("row {} of {n}", shown.start + 1),
-            (_, n) => format!("rows {} to {} of {n}", shown.start + 1, shown.end),
-        };
-        self.note = Some(format!("view-info: {} .. {}, {rows}{}", view_info_time(tl, first), view_info_time(tl, last), view_info_more(tl, self.state.playhead, first, last)));
+        self.note = Some(timeline_core::face::info::view_info_note(&self.state, &self.layout())); // STRIAFACENOTES (SR1319): timeline_core::face's text
         Some(true)
     }
     /// STRIASELECTVIEW (SR9473): the face's one layout, the tick under the band's left edge and under its last pixel column,
     /// and the wholly shown track rows (`row0 ..` the fit read off `Layout::row0_max`); `view-info` and `select-view` read it.
     fn view_shown(&self) -> (Layout, i64, i64, core::ops::Range<usize>) {
         let l = self.layout();
-        let fit = l.rows - l.row0_max();
-        (l, l.tick_at(0.0), l.tick_at(l.w.saturating_sub(1) as f64), l.row0..l.row0 + fit)
+        let (first, last, rows) = timeline_core::face::info::view_shown(&l); // STRIAFACENOTES (SR1319): timeline_core::face's
+        (l, first, last, rows)
     }
 }
 
-/// STRIAVIEWINFO: a tick by the face's timecode-or-tick rule (timecode at 1/fps, the bare tick otherwise). Fold swap:
-/// `timeline_core::editor::jump_tc`.
-fn view_info_time(tl: &Timeline, t: i64) -> String {
-    timeline_core::editor::jump_tc(tl, t) // STRIAMARKSELNOTETC (SR9817): the fold swap done, THE tc rule (timeline_core editor.rs)
-}
 
 #[cfg(test)]
 mod striaviewinfo_tests {
@@ -17431,29 +17098,7 @@ mod striaviewinfo_tests {
 // the first clip is no gap here), `, <s> selected` (the selected set's members on the track, the primary included); each
 // part left out at zero. Read-only. NLE-TRACK-INFO-PAIRED (the implied crossfades) BUILT by SR9474.
 
-/// STRIATRACKINFOMORE: the crossfades, gaps and selected parts of track `t`'s note (empty when all three are zero).
-fn track_info_more(tl: &Timeline, set: &[(usize, usize)], t: usize, tr: &timeline_core::Track) -> String {
-    let mut s = String::new();
-    let (k, p, f) = track_info_paired(tl, t, tr);
-    if k > 0 {
-        s.push_str(&format!(", {}{}", track_info_count(k, "crossfade"), if p > 0 { format!(", {p} paired") } else { String::new() }));
-    } if f > 0 { s.push_str(&format!(", {}", track_info_count(f, "fade"))); } // STRIATRACKINFOBLACK (SR9483): the BL fades (file tail)
-    let g = track_info_gaps(tr);
-    if g > 0 {
-        s.push_str(&format!(", {}", track_info_count(g, "gap")));
-    }
-    let n = set.iter().filter(|m| m.0 == t).count();
-    if n > 0 {
-        s.push_str(&format!(", {n} selected"));
-    }
-    s
-}
 
-/// STRIATRACKINFOMORE: the gaps BETWEEN a track's clips (ordered, never overlapping): a clip starting after the previous
-/// one ends. Fold swap: `Timeline::track_gaps(t)` (SR9289) filtered to `start > 0` (that scan counts the leading gap).
-fn track_info_gaps(tr: &timeline_core::Track) -> usize {
-    tr.clips.windows(2).filter(|w| w[1].at > w[0].end()).count()
-}
 // ---- STRIADOCINFO (LEDGER SR9455): doc-info names the document and its saved state (named tail block) ----
 // NLE-DOC-INFO. A view word: the note reads `doc-info: <name>, <state>`, the name the document path's last component
 // (`untitled` without a path). The state: `never saved` without a path; `saved` when the face is clean; else where the
@@ -17464,24 +17109,8 @@ fn track_info_gaps(tr: &timeline_core::Track) -> usize {
 impl Face {
     /// STRIADOCINFO: the `doc-info` word; `None` for any other word.
     fn doc_info_word(&mut self, v: &str) -> Option<bool> {
-        if let Some(r) = self.doc_info_path_word(v) { return Some(r); } if v != "doc-info" { // STRIADOCINFOPATH (SR9475): `doc-info <arg>` (file tail)
-            return None;
-        }
-        let s = |k: usize| if k == 1 { "step" } else { "steps" };
-        let name = self.doc_info_name(); // STRIASAVENOTE (SR9508): the one name rule, lifted (file tail)
-        let state = if self.doc_path.is_none() {
-            "never saved".to_string()
-        } else if !self.dirty() {
-            "saved".to_string()
-        } else if let Some(k) = self.state.undo_holds(&self.clean) {
-            format!("{k} {} since the save", s(k))
-        } else if let Some(k) = self.state.redo_holds(&self.clean) {
-            format!("{k} {} before the save", s(k))
-        } else {
-            "changed".to_string()
-        };
-        self.last_error = None;
-        self.note = Some(format!("doc-info: {name}, {state}{}", self.doc_info_holds())); // STRIADOCINFOPATH (SR9475): what the document holds (file tail)
+        let said = timeline_core::face::info::doc_info_said(&self.state, v, &HostFacts(self))?; // STRIAFACENOTES (SR1319): timeline_core::face's text (`doc-info` and `doc-info path`)
+        self.info_say(said);
         Some(true)
     }
 }
@@ -17557,23 +17186,7 @@ impl Face {
 // the model's two flags) and, for a plain transition, names the clips it joins after the ease (`, <outgoing reel> to
 // <incoming reel>`), found by THE lookup `Track::transition_clips`.
 
-/// STRIATRANSITIONINFOMORE: the note's black words and its clip names for transition `x` on track `t`.
-fn transition_info_more(tl: &Timeline, t: usize, x: &timeline_core::Transition) -> (&'static str, String) {
-    if x.from_black {
-        return (" from black", String::new());
-    }
-    if x.to_black {
-        return (" to black", String::new());
-    }
-    let (out, inc) = tl.tracks.get(t).map_or((None, None), |tr| tr.transition_clips(x.at));
-    ("", format!(", {} to {}", transition_info_reel(tl, out), transition_info_reel(tl, inc)))
-}
 
-/// STRIATRANSITIONINFOMORE: a clip's source name, its reel (`Face::reel_line`'s rule: the source id when the source is
-/// missing; `?` with no clip).
-fn transition_info_reel(tl: &Timeline, c: Option<&Clip>) -> String {
-    c.map_or_else(|| "?".to_string(), |c| tl.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone()))
-}
 // ---- STRIAMARKERCLEARMARKS (LEDGER SR9457): the marker-clear-marks word's note and refusals (named tail block) ----
 // `marker-clear-marks` (the Clear Markers In Marks button) is timeline_core's `EditorState::verb` word (ONE commit); the
 // face words the result: a success is the face `note` (`marker-clear-marks: 1 marker removed` / `marker-clear-marks: <n>
@@ -17662,17 +17275,7 @@ impl Face {
     /// STRIAMARKERLIST (SR9468): the markers' ticks in time order (SR894's `EditorState::jump_targets(Jump::Marker)`) and
     /// the index of the marker under the playhead, else the nearest (a tie the earlier; markers past the end count).
     fn marker_near(&self) -> (Vec<i64>, Option<usize>) {
-        let ph = self.state.playhead;
-        let t = self.state.jump_targets(timeline_core::editor::Jump::Marker);
-        let i = t.partition_point(|&x| x < ph);
-        let k = match (i.checked_sub(1).map(|j| t[j]), t.get(i).copied()) {
-            _ if t.is_empty() => None,
-            (_, Some(a)) if a == ph => Some(i),
-            (Some(b), Some(a)) => Some(if a - ph < ph - b { i } else { i - 1 }),
-            (Some(_), None) => Some(i - 1),
-            (None, _) => Some(i),
-        };
-        (t, k)
+        timeline_core::face::info::marker_near(&self.state) // STRIAFACENOTES (SR1319): timeline_core::face's
     }
     /// STRIAMARKERLIST (SR9468): the `marker-list` word's note; `None` for any other word.
     fn marker_list_verb(&mut self, v: &str) -> Option<bool> {
@@ -17722,18 +17325,6 @@ fn around_no_tc(v: &str) -> String {
 // NLE-TRACK-INFO-HOVER-BUTTON built by SR9950 (`TRACK_INFO_BUTTON`: the Track ? button's form reads no pointer).
 
 impl Face {
-    /// STRIATRACKINFOHOVER: the track row under the pointer (a clip or an empty spot); `None` while a drag is live, with no
-    /// pointer, or over the ruler or off the track band.
-    fn track_info_hover_row(&self) -> Option<usize> {
-        if self.core.drag.is_some() {
-            return None;
-        }
-        let (x, y) = self.core.pointer?;
-        match self.layout().hit(&self.state.timeline, x, y) {
-            Hit::Clip(t, _, _) | Hit::Track(t, _) => Some(t),
-            _ => None,
-        }
-    }
 }
 
 // ---- STRIATRACKINFOPAIRED (LEDGER SR9474): the paired crossfades in the track note (named tail block) ----
@@ -17742,18 +17333,6 @@ impl Face {
 // crossfade, the explicit one (`Timeline::crossfade_at` takes the record first; the record overrides the implied one).
 // Read-only. NLE-TRACK-INFO-BLACK BUILT by SR9483 (`track_info_fades`: the fades from / to silence a BL transition implies).
 
-/// STRIATRACKINFOPAIRED: `(total, paired, fades)` of track `t`: the explicit records plus the implied crossfades on
-/// cuts with no record, those implied ones alone, and SR9483's BL fades; `(0, 0, 0)` on a video track.
-fn track_info_paired(tl: &Timeline, t: usize, tr: &timeline_core::Track) -> (usize, usize, usize) {
-    if tr.kind != Kind::Audio {
-        return (0, 0, 0);
-    }
-    let e = tl.audio_xfades.iter().filter(|x| x.track == t).count();
-    let p = (1..tr.clips.len())
-        .filter(|&ci| tl.audio_crossfade(t, ci).is_some() && !tl.audio_xfades.iter().any(|x| x.track == t && x.at == tr.clips[ci].at))
-        .count();
-    (e + p, p, track_info_fades(tl, t, tr))
-}
 
 // ---- STRIATRACKINFOBLACK (LEDGER SR9483): the BL fades in the track note (named tail block) ----
 // An audio track's fades from / to silence a video transition from / to black implies, read through the model's OWN
@@ -17761,14 +17340,6 @@ fn track_info_paired(tl: &Timeline, t: usize, tr: &timeline_core::Track) -> (usi
 // is `Partner::Silence`: that only sits where no clip butts the head) and `Timeline::fade_to_silence` at each clip's tail.
 // Printed `, <f> fade(s)` after the crossfade part, left out at zero. Read-only.
 
-/// STRIATRACKINFOBLACK: the fades from / to silence on track `t` (0 on a video track: both accessors give `None` there).
-fn track_info_fades(tl: &Timeline, t: usize, tr: &timeline_core::Track) -> usize {
-    (0..tr.clips.len())
-        .map(|ci| {
-            usize::from(tl.crossfade_at(t, ci).is_some_and(|x| x.partner == timeline_core::Partner::Silence)) + usize::from(tl.fade_to_silence(t, ci).is_some())
-        })
-        .sum()
-}
 
 // ---- STRIAVIEWINFOMORE (LEDGER SR9472): the playhead and coverage clauses (named tail block) ----
 // NLE-VIEW-INFO-PLAYHEAD. The `view-info` note (STRIAVIEWINFO above) gains, after its rows, how much of the timeline
@@ -17777,23 +17348,6 @@ fn track_info_fades(tl: &Timeline, t: usize, tr: &timeline_core::Track) -> usize
 // (`, playhead in view` / `, playhead <length> left of view` / `, playhead <length> right of view`). The edges are the
 // parent's two `Layout::tick_at` ticks and the length goes through the parent's one time rule [`view_info_time`].
 
-/// STRIAVIEWINFOMORE: the coverage and playhead clauses of the `view-info` note for the shown span `first..=last`.
-fn view_info_more(tl: &Timeline, ph: i64, first: i64, last: i64) -> String {
-    let end = tl.end();
-    let mut out = String::new();
-    if end > 0 {
-        let shown = ((last + 1).min(end) - first.max(0)).max(0);
-        out.push_str(&format!(", {}% of the timeline", (shown * 100 / end).min(100)));
-    }
-    if ph < first {
-        out.push_str(&format!(", playhead {} left of view", view_info_time(tl, first - ph)));
-    } else if ph > last {
-        out.push_str(&format!(", playhead {} right of view", view_info_time(tl, ph - last)));
-    } else {
-        out.push_str(", playhead in view");
-    }
-    out
-}
 
 #[cfg(test)]
 mod striaviewinfomore_tests {
@@ -18177,43 +17731,12 @@ impl Face {
 // `, <n> clips on <k> tracks, ends at <time>` (`, empty` for a timeline with no clip). A view word: no walk, no commit.
 
 impl Face {
-    /// STRIADOCINFOPATH: `doc-info <args>`; `None` for the bare word (the parent's) and any other word.
-    fn doc_info_path_word(&mut self, v: &str) -> Option<bool> {
-        let mut words = v.split_whitespace();
-        if words.next() != Some("doc-info") {
-            return None;
-        }
-        let arg = words.collect::<Vec<&str>>().join(" ");
-        if arg.is_empty() {
-            return None;
-        }
-        if arg != "path" {
-            self.last_error = Some(format!("doc-info: '{arg}' is not path"));
-            return Some(true);
-        }
-        let path = self.doc_path.as_deref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "untitled, no path".to_string());
-        self.last_error = None;
-        self.note = Some(format!("doc-info: {path}"));
-        Some(true)
-    }
     /// STRIADOCINFOPATH: `, <n> clip(s) on <k> track(s), ends at <time>`, or `, empty` with no clip on any track.
     fn doc_info_holds(&self) -> String {
-        let tl = &self.state.timeline;
-        let n: usize = tl.tracks.iter().map(|t| t.clips.len()).sum();
-        if n == 0 {
-            return ", empty".to_string();
-        }
-        let k = tl.tracks.len();
-        let (cs, ts) = (if n == 1 { "clip" } else { "clips" }, if k == 1 { "track" } else { "tracks" });
-        format!(", {n} {cs} on {k} {ts}, ends at {}", doc_info_tc(tl.end(), tl.fps().unwrap_or(25).max(1)))
+        timeline_core::face::info::doc_info_holds(&self.state.timeline) // STRIAFACENOTES (SR1319): timeline_core::face's
     }
 }
 
-/// STRIADOCINFOPATH: the end's time. Fold swap: `timeline_core::editor::jump_tc` when it lands; until then the EDL's
-/// one timecode writer (`HH:MM:SS:FF`).
-fn doc_info_tc(t: i64, fps: u32) -> String {
-    timeline_core::edl::timecode(t, fps)
-}
 // ---- STRIAMARKERKEEPMARKS (LEDGER SR9479): the marker-keep-marks word's note and refusals (named tail block) ----
 // `marker-keep-marks` (the Keep Markers In Marks button) is timeline_core's `EditorState::verb` word (ONE commit through the
 // parent's one removal walk); the face words the result: a success is the face `note` (`marker-keep-marks: 1 marker
@@ -18622,10 +18145,6 @@ mod striaviewselection_tests {
 // swaps `Timeline::track_label` / `timeline_core::editor::jump_tc`), the reel through `clip_info_reel`. No commit: undo,
 // dirty, playhead, selection and marks untouched. Owed NLE-CLIP-LIST-KEY, NLE-CLIP-LIST-KERNEL.
 
-/// STRIACLIPLIST: a clip's source name, the one rule both notes use (`?` when the source is gone).
-fn clip_info_reel(tl: &Timeline, c: Clip) -> &str {
-    tl.source(c.src).map_or("?", |s| s.reel.as_str())
-}
 
 impl Face {
     /// STRIACLIPLIST: the `clip-list` word, the clips around the playhead on the note; `None` for any other word.
@@ -19094,7 +18613,7 @@ impl Face {
     /// STRIASAVENOTE: the document's name, the path's last component (lossy), `untitled` without a path; the one name
     /// rule `doc-info` and the save note share (lifted from STRIADOCINFO's `doc_info_word`).
     fn doc_info_name(&self) -> String {
-        self.doc_path.as_deref().and_then(std::path::Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "untitled".to_string())
+        timeline_core::face::info::doc_info_name(&HostFacts(self)) // STRIAFACENOTES (SR1319): timeline_core::face's
     }
 }
 
@@ -21365,8 +20884,6 @@ pub fn action_of_in<S: AsRef<str>>(keys: &[(S, &'static str)], name: &str) -> Op
 // `track_info_word` reads it as `track-info` with no hover (the selection's track, else the highest video track; the note
 // head `track-info`). The bare word (typed, `--do track-info`) keeps SR9467's hover.
 
-/// STRIATRACKINFOHOVERBTN: the `Track ?` button's word, `track-info` that never reads the pointer.
-pub const TRACK_INFO_BUTTON: &str = "track-info button";
 // ---- STRIAKEYSSTORELIVE (LEDGER SR9905): the key map re-taken while open (named tail block) ----
 // NLE-KEYS-STORE-LIVE: a changed key map text (Principia's `stria.keys`, SR917) takes effect on an open face through
 // [`Face::set_keymap`], THE one road SR886's [`parse_keymap`] match lives on ([`Face::with_keymap`] is its delegate at the
@@ -23751,5 +23268,46 @@ mod keysdefault_tests {
         f.reopen(std::path::Path::new("keysdefault-no-such-dir/two.edl"), tl2, src2); // never read or written: reopen is handed the timeline
         assert_eq!(f.help_rows_shown(), fresh(&f), "the carried keys keep their rows");
         assert!(f.keys().iter().any(|k| *k == ("q".to_string(), "play")), "the keys were carried");
+    }
+}
+
+// ---- STRIAFACENOTES (LEDGER SR1319): the host face's platform facts and its info writes (named tail block) ----
+// The info lines are timeline_core::face::info's (FACECORE 4c-iv). What this face hands them is the platform: the reel's
+// media summary (its decoded `Sources`, a sequence reel's scan), the document's path and name, the saved timeline and the
+// face's timecode unit, through `NoteFacts`. A word road keeps its match and its writes: a `Said::Note` clears the error
+// line and stands on the note, a `Said::Error` stands on the error line.
+struct HostFacts<'a>(&'a Face);
+
+impl timeline_core::face::NoteFacts for HostFacts<'_> {
+    fn reel_summary(&self, ed: &EditorState, c: &Clip) -> Option<String> {
+        let f = self.0;
+        let s = if f.sources.is_seq(c.src) { f.sources.summary_in(&ed.timeline, c.src) } else { f.pcache.summary(&f.sources, c.src) }; // STRIAPERFPREVIEWCACHE (SR918): read once per reel; fold3 r6: a sequence reel's line reads `Sources::summary_in` uncached
+        s.map(|s| s + &f.seq_marks_fact(c.src)) // STRIASEQHOLESCOUNTALL (SR9842): SR9194's mark counts on the line
+    }
+    fn doc_path(&self) -> Option<String> {
+        self.0.doc_path.as_deref().map(|p| p.to_string_lossy().into_owned())
+    }
+    fn doc_name(&self) -> Option<String> {
+        self.0.doc_path.as_deref().and_then(std::path::Path::file_name).map(|n| n.to_string_lossy().into_owned())
+    }
+    fn saved(&self) -> Option<&Timeline> {
+        Some(&self.0.clean)
+    }
+    fn tc(&self) -> Option<view::TcUnit> {
+        self.0.tc
+    }
+}
+
+impl Face {
+    /// STRIAFACENOTES (SR1319): an info word's answer on the message row: a note clears the error line and stands on the
+    /// note; a refusal stands on the error line.
+    fn info_say(&mut self, said: Said) {
+        match said {
+            Said::Note(n) => {
+                self.last_error = None;
+                self.note = Some(n);
+            }
+            Said::Error(e) => self.last_error = Some(e),
+        }
     }
 }

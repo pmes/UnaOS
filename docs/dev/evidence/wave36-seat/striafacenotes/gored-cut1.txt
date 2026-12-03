@@ -1,0 +1,30 @@
+GO-RED commit 1 (SR1319): info_line's +<n> overflow clause dropped (face/info.rs), sha256 before ab00c02ddee3b399c680c5d7b8388d2a95a2092e76a49063079e61e1d33517b0
+test face::info::faceinfo_tests::faceinfo_host_table ... ok
+test face::info::faceinfo_tests::faceinfo_no_facts_table ... ok
+test face::info::faceinfo_tests::faceinfo_stats_cap ... FAILED
+thread 'face::info::faceinfo_tests::faceinfo_stats_cap' (32286) panicked at unaos/libs/media/timeline_core/src/face/info.rs:800:9:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 819 filtered out; finished in 0.07s
+rc=101
+restored sha256 ab00c02ddee3b399c680c5d7b8388d2a95a2092e76a49063079e61e1d33517b0 equal=yes
+GO-RED commit 1 host table: track_info_count always plural
+  mutation in unaos/libs/media/timeline_core/src/face/info.rs: 'format!("{n} {noun}{}", if n == 1 { "" } else { "s" })' -> 'format!("{n} {noun}s")'
+  sha256 before ab00c02ddee3b399c680c5d7b8388d2a95a2092e76a49063079e61e1d33517b0
+  test face::info::faceinfo_tests::faceinfo_no_facts_table ... ok
+  test face::info::faceinfo_tests::faceinfo_stats_cap ... ok
+  test face::info::faceinfo_tests::faceinfo_host_table ... FAILED
+  thread 'face::info::faceinfo_tests::faceinfo_host_table' (1882) panicked at unaos/libs/media/timeline_core/src/face/info.rs:659:9:
+  test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 819 filtered out; finished in 0.11s
+  error: test failed, to rerun pass `-p timeline_core --lib`
+  rc=101
+  restored sha256 ab00c02ddee3b399c680c5d7b8388d2a95a2092e76a49063079e61e1d33517b0 equal=yes
+GO-RED commit 1 NoFacts table: doc-info's never-saved state dropped
+  mutation in unaos/libs/media/timeline_core/src/face/info.rs: '(None, _) => Some("never saved".to_string()),' -> '(None, _) => None,'
+  sha256 before ab00c02ddee3b399c680c5d7b8388d2a95a2092e76a49063079e61e1d33517b0
+  test face::info::faceinfo_tests::faceinfo_stats_cap ... ok
+  test face::info::faceinfo_tests::faceinfo_host_table ... ok
+  test face::info::faceinfo_tests::faceinfo_no_facts_table ... FAILED
+  thread 'face::info::faceinfo_tests::faceinfo_no_facts_table' (3033) panicked at unaos/libs/media/timeline_core/src/face/info.rs:771:13:
+  test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 819 filtered out; finished in 0.14s
+  error: test failed, to rerun pass `-p timeline_core --lib`
+  rc=101
+  restored sha256 ab00c02ddee3b399c680c5d7b8388d2a95a2092e76a49063079e61e1d33517b0 equal=yes
