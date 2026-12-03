@@ -43,11 +43,15 @@ and carries six FAIL lines that are already on the base:
 - `zeolite`
 - `TESTF`
 
-The run with this code (`fatreplace-testfat-sf-serial.log`) carries the same six FAIL lines and nothing else.
+The run with this code (the 34dac8f03 copy of `fatreplace-testfat-sf-serial.log`) carries the same six FAIL lines and nothing else.
 An earlier run also printed the registered flakes `S5DRAIN` / `SINKDRAIN` (docs/dev/FIXTURE_FLAKES.md), early in
 the boot and before the fixture.
 
 ## The witness (the committed tree, with create)
+
+This witness is the capture committed at 34dac8f03: `git show 34dac8f03:docs/dev/evidence/wave36-local/fatreplace/fatreplace-testfat-sf-serial.log`.
+c870661f6 overwrote the working copy of that file with the R12 capture at a08e83b94, so the file as it is now
+does not carry this line.
 
 ```
 :: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=102 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=54 barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
@@ -148,7 +152,8 @@ The merge 05d765b4e brought in the clause. At c870661f6 the kernel did not obey 
 publish reads back only the recorded slots under the directory lock.
 
 Lane `UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300`, clean tree at 336ba82a5. The run reached its completion
-marker (serial.log line 1752, wall 300.7 s). Full capture: `r13-testfat-sf-serial.log`.
+marker (wall 300.7 s); the FATREPLACE PASS is line 1967 of the capture (line 1752, cited here before, is a
+zeolite metrics line, not a marker). Full capture: `r13-testfat-sf-serial.log`.
 
 ```
 :: FATREPLACE: writes=13 publish_at=4 cases=52 replaced=33 kept=16 unsure=3 mixed=0 reader_mixed=0 desc_mixed=0 desc_reverts=0 stale_refused=1 clobbered=0 lost_clusters=102 lost_max=6 reader_leg_lost=0 create_writes=5 create_cases=20 created=1 create_kept=16 create_unsure=3 create_mixed=0 create_lost=54 contended=blocked nametie=true fence=true fence_attempts=2 xclaim=ok xclaim_claims=800 xclaim_dup=0 spacer=true stagechoice=true barrier=issue-order-only order=issue-order-only src=global caller=trash:ok -> PASS ::
