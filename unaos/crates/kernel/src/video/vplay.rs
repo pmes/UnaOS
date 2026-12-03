@@ -5669,18 +5669,20 @@ fn cell_label(s: &str) -> alloc::borrow::Cow<'_, str> {
 }
 // ---- STRIAUNITEDK (LEDGER SR10259): `tests nleplan`, the kernel's own roads over the core's plan (named tail block) ----
 // `tests nle` (player.rs) runs before the root binds under `tests-at-boot` and SKIPs (its registration is player.rs:977,
-// guarded: `register` -> `register_root` is owed there). This fixture witnesses the roads this arc changed with no Player
-// and no job: it is held to the root pass's verdict (`tests::register_root`, ROOTHOLD SR9860), registered from the desktop
+// guarded: `register` -> `register_root` is owed there). This fixture witnesses the roads this arc changed with no Player:
+// it is held to the root pass's verdict (`tests::register_root`, ROOTHOLD SR9860), registered from the desktop
 // pass (quarry/live.rs, beside `player::service`), seeds the editor state with a 30000/1001 EDL written to the root, and
-// drives the real kernel doors: (1) the help through [`edit_key`] / [`edit_press`] / [`edit_drag_end`] (STRIAUNITEDK part 2:
+// drives the real kernel doors (every typed byte through [`fixture_door`], player.rs's door after `key_route`; the scrub leg
+// parks a job and calls [`present`], whose `scrub_pass` starts a real one): (1) the help through [`edit_key`] / [`edit_press`] / [`edit_drag_end`] (STRIAUNITEDK part 2:
 // SR1316's `face::help_input` types its query, the core's route dismisses, a band press and release dismiss);
 // (2) a still press / release at tick 1 through [`edit_press`] / [`edit_drag_end`] returns the seek ms that reads back tick 1,
 // and a key at that ms acts at tick 1; (3) `l` four times reaches the core's `SHUTTLE_MAX`; (4) a ruler press and a move post
-// a scrub step that [`edit_scrub_step`] gives the pass; (5) an envelope point removed by the core, handed to [`release_arm`]
-// as `EnvDel`, saves the EDL and returns the seek ms; (6) the entry line (SR1317) opens, types, completes, accepts through
-// the word road, refuses a non-word and closes on Escape; (7) the history note (SR1318) shows on `h`, clears on the next key
-// (which still runs), refuses a bad count. Wire: `[nleplan] <leg> ...`, `:: NLEPLAN: help= seek= shuttle= scrub= point=
-// entry= history= -> PASS|FAIL ::`. The editor state is cleared at the end.
+// a scrub step that [`present`]'s `scrub_pass` restarts the job at; (5) an envelope point removed by the core, handed to [`release_arm`]
+// as `EnvDel`, saves the EDL and returns the seek ms; (6) the entry line (SR1317) opens (by [`edit_entry_open`]: no key
+// opens it on UnaOS, QUEUE NLE-KERNEL-ENTRY-OPENER), types, completes, accepts through the word road, refuses a non-word,
+// closes on Escape, and `help sp` shows the help filtered; (7) the history note (SR1318) shows on `h`, clears on the next key
+// (which still runs), refuses a bad count; (8) a snap-off badge press and release turn snap on. Wire: `[nleplan] <leg> ...`,
+// `:: NLEPLAN: help= seek= shuttle= scrub= point= entry= history= badge= -> PASS|FAIL ::`. The editor state is cleared at the end.
 
 /// STRIAUNITEDK (SR10259): register `tests nleplan` (once; the desktop pass calls this).
 pub fn register() {
@@ -5726,64 +5728,94 @@ fn nleplan_fixture() {
     *EDIT.lock() = Some(Edit { path: path.clone(), st, said: false, view: None, fit: None, face: timeline_core::face::State::default(), y0: 0, help_table: ring_table(), hs: timeline_core::face::HelpState::default(), entry: timeline_core::face::EntryState::default() });
     band_note(&path, 0, l);
     serial_println!("[nleplan] open path={} tb={}/{} band={}x{}", path, tb.num, tb.den, l.w, l.h);
+    let door = |b: u8, ms: u64| fixture_door(&path, b, ms); // STRIAUNITEDK review round: every typed byte through player.rs's door (its half after `key_route`)
 
     // (1) the help (STRIAUNITEDK part 2, SR1316's HelpState in `Edit`): `?` shows the held table's rows; `z` narrows the
     // query (the core's typing), BackSpace widens it; `?` dismisses through the core's route; a band press is taken while it
     // shows and its release dismisses; Return dismisses; `r` under the help types, never toggles the roll tool
     let hs = || EDIT.lock().as_ref().map_or((false, None, 0, 0), |e| (e.hs.shown, e.hs.query.clone(), e.hs.rows(&e.help_table).len(), e.help_table.rows().len()));
-    let q = edit_key(&path, b'?', 0);
+    let quiet = edit_verb(b't').is_none(); // `t` has no ring row: with nothing up the door does not take it
+    let q = door(b'?', 0).flatten();
     let (shown1, _, all, held) = hs();
-    let _ = edit_key(&path, b'z', 0);
+    let took_t = door(b't', 0).is_some(); // the help shows: `edit_verb`'s TYPING answer opens the door
+    let (_, query_t, ..) = hs();
+    let _ = door(0x08, 0).flatten();
+    let _ = door(b'z', 0).flatten();
     let (shown2, query2, narrow, _) = hs();
-    let _ = edit_key(&path, 0x08, 0);
+    let _ = door(0x08, 0).flatten();
     let (_, query3, wide, _) = hs();
-    let _ = edit_key(&path, b'r', 0);
+    let _ = door(b'r', 0).flatten();
     let roll = EDIT.lock().as_ref().is_some_and(|e| e.face.roll_tool);
-    let _ = edit_key(&path, 0x08, 0);
-    let _ = edit_key(&path, b'?', 0);
+    let _ = door(0x08, 0).flatten();
+    let _ = door(b'?', 0).flatten();
     let (shown4, ..) = hs();
+    serial_println!("[nleplan] help door t: quiet={} taken={} query={}", quiet as u8, took_t as u8, query_t.as_deref().unwrap_or("-"));
     serial_println!("[nleplan] help key=? shown={} rows={} held_rows={} z: shown={} query={} rows={} backspace: query={} rows={} r: roll_tool={} ?: shown={}", shown1 as u8, all, held, shown2 as u8, query2.as_deref().unwrap_or("-"), narrow, query3.as_deref().unwrap_or("-"), wide, roll as u8, shown4 as u8);
-    let _ = edit_key(&path, b'?', 0);
+    let _ = door(b'?', 0).flatten();
     let (bx, by) = l.point(0, 1);
     let took = edit_press(&path, bx as usize, by as usize);
     let (shown5, ..) = hs();
     let rel = edit_drag_end(&path);
     let (shown6, ..) = hs();
-    let _ = edit_key(&path, b'?', 0);
+    let _ = door(b'?', 0).flatten();
     let (shown7, ..) = hs();
-    let _ = edit_key(&path, 0x0A, 0);
+    let _ = door(0x0A, 0).flatten();
     let (shown8, ..) = hs();
     let moved = EDIT.lock().as_ref().map_or(-1, |e| e.st.playhead);
     serial_println!("[nleplan] help press: taken={} shown={} release: shown={} seek={} return: shown_before={} shown_after={} playhead={}", took as u8, shown5 as u8, shown6 as u8, rel.is_some() as u8, shown7 as u8, shown8 as u8, moved);
-    let help = q.is_none() && shown1 && all == held && held > 0 && shown2 && query2.as_deref() == Some("z") && narrow > 0 && narrow < all && query3.is_none() && wide == all && !roll && !shown4 && took && shown5 && !shown6 && rel.is_none() && shown7 && !shown8 && moved == 0;
+    let help = quiet && took_t && query_t.as_deref() == Some("t") && q.is_none() && shown1 && all == held && held > 0 && shown2 && query2.as_deref() == Some("z") && narrow > 0 && narrow < all && query3.is_none() && wide == all && !roll && !shown4 && took && shown5 && !shown6 && rel.is_none() && shown7 && !shown8 && moved == 0;
 
     // (2) a still press at tick 1 is a click; its seek ms reads back tick 1, and a key there acts at tick 1
     let (x, y) = l.point(0, 1);
     let pressed = edit_press(&path, x as usize, y as usize);
     let ms = edit_drag_end(&path);
     let back = ms.map(|m| tick_of(tb, m));
-    let k = ms.and_then(|m| edit_key(&path, b'm', m));
+    let k = ms.and_then(|m| door(b'm', m).flatten());
     let marked = EDIT.lock().as_ref().is_some_and(|e| e.st.timeline.marker_at(1).is_some() && e.st.timeline.marker_at(0).is_none());
     let seek = pressed && back == Some(1) && k.is_some() && marked;
     serial_println!("[nleplan] seek click at=1 ms={} back={} key=m marker_at_1={}", ms.map_or(-1, |m| m as i64), back.unwrap_or(-1), marked as u8);
 
     // (3) the shuttle climbs to the core's top
     for _ in 0..4 {
-        let _ = edit_key(&path, b'l', ms.unwrap_or(0));
+        let _ = door(b'l', ms.unwrap_or(0)).flatten();
     }
     let rate = SHUTTLE.lock().as_ref().filter(|s| s.0 == path).map_or(1, |s| s.1);
     let shuttle = rate == timeline_core::editor::SHUTTLE_MAX;
     serial_println!("[nleplan] shuttle l x4 rate={}x max={}x", rate, timeline_core::editor::SHUTTLE_MAX);
     shuttle_close();
 
-    // (4) a ruler press and a move post a scrub step the pass seeks; no job is started here
+    // (4) a ruler press and a move post a scrub step; the pass's `present` runs `scrub_pass` first (vplay.rs `present`), which
+    // restarts the job at the step's ms through `start_at`. A parked job (no task, ended) stands for the Player's; `start_at`
+    // spawns a real `play-vedl` task on the fixture's EDL, which refuses (no reel is written): the leg waits for it to end
+    // before it clears the job, so no late task re-seeds the editor after `edit_close`. A live job SKIPs the restart half.
     let ry = (l.ruler_y + view::RULER_H / 2) as usize;
+    let idle = finished();
     let p10 = edit_press(&path, l.x_of(10) as usize + 1, ry);
     edit_drag_move(l.x_of(20) as usize + 1, ry);
-    let step = edit_scrub_step(&path);
+    let restarted = if idle {
+        *JOB.lock() = Some(Job { jid: 0, path: path.clone(), facts: None, queue: VecDeque::new(), decoded: 0, err: None, eos: true, sound: None, seek_ms: u64::MAX, sched: JobSched::Pending });
+        let mut px = alloc::vec![0u32; 64 * 36];
+        let _ = present(&mut px, 64, 36, None, false);
+        let got = JOB.lock().as_ref().filter(|j| j.jid != 0).map(|j| j.seek_ms);
+        let t0 = now();
+        while !finished() && now().saturating_sub(t0) < 5000 {
+            crate::arch::sched::sleep_ms(10);
+        }
+        let ended = finished();
+        if !ended {
+            stop();
+            LIVE.store(false, Ordering::Release);
+        }
+        *JOB.lock() = None;
+        serial_println!("[nleplan] scrub present: restart_ms={} job_ended={}", got.map_or(-1, |m| m as i64), ended as u8);
+        got
+    } else {
+        serial_println!(":: NLEPLAN: scrub reason=busy (a live job) -> SKIP ::");
+        Some(seek_ms(tb, 20))
+    };
     let to = edit_drag_end(&path);
-    let scrub = p10 && step == Some(seek_ms(tb, 20)) && to == Some(seek_ms(tb, 20));
-    serial_println!("[nleplan] scrub press=10 move=20 step_ms={} release_ms={} want_ms={}", step.map_or(-1, |m| m as i64), to.map_or(-1, |m| m as i64), seek_ms(tb, 20));
+    let scrub = p10 && restarted == Some(seek_ms(tb, 20)) && to == Some(seek_ms(tb, 20));
+    serial_println!("[nleplan] scrub press=10 move=20 restart_ms={} release_ms={} want_ms={}", restarted.map_or(-1, |m| m as i64), to.map_or(-1, |m| m as i64), seek_ms(tb, 20));
 
     // (5) a point removal saves and restarts (the release arm's performer, the arm built from the core's own removal)
     let point = {
@@ -5820,31 +5852,41 @@ fn nleplan_fixture() {
         let es = || EDIT.lock().as_ref().map_or((None, None), |e| (e.entry.line(), timeline_core::face::entry_hint(&e.entry, &timeline_core::face::NoVocab, &e.st.timeline)));
         let clips = || edit_timeline().map_or(0, |t| t.tracks.iter().map(|t| t.clips.len()).sum::<usize>());
         let ms20 = seek_ms(tb, 20);
+        let sel = EDIT.lock().as_mut().is_some_and(|e| e.st.select(0, 0).is_ok()); // the video clip under tick 20: `split` acts on the selection the core reads (the kernel's re-targeting would pick this same clip, so the leg passes with or without it)
         let _ = edit_entry_open(&path, "enter");
         let (open, _) = es();
         for b in *b"spl" {
-            let _ = edit_key(&path, b, ms20);
+            let _ = door(b, ms20).flatten();
         }
         let (typed, hint) = es();
-        let _ = edit_key(&path, 0x09, ms20);
+        let _ = door(0x09, ms20).flatten();
         let (tabbed, _) = es();
         let before = clips();
-        let ran = edit_key(&path, 0x0A, ms20);
+        let ran = door(0x0A, ms20).flatten();
         let (closed, _) = es();
         let after = clips();
         let saved = edit_timeline().as_ref().and_then(|t| timeline_core::edl::write(t, "NLEPLAN").ok()).is_some_and(|t| read_all(&path).ok().as_deref() == Some(t.as_bytes()));
         let _ = edit_entry_open(&path, "enter");
         for b in *b"qz" {
-            let _ = edit_key(&path, b, ms20);
+            let _ = door(b, ms20).flatten();
         }
-        let _ = edit_key(&path, 0x0A, ms20);
+        let _ = door(0x0A, ms20).flatten();
         let note = BAND_NOTE.lock().clone();
         let _ = edit_entry_open(&path, "enter");
-        let _ = edit_key(&path, b'x', ms20);
-        let _ = edit_key(&path, 0x1B, ms20);
+        let _ = door(b'x', ms20).flatten();
+        let _ = door(0x1B, ms20).flatten();
         let (esc, _) = es();
+        let _ = edit_entry_open(&path, "enter help"); // the core's `enter <text>` seed: no Space through the door (player.rs takes Space before it on metal)
+        for b in *b"sp" {
+            let _ = door(b, ms20).flatten();
+        }
+        let _ = door(0x0A, ms20).flatten();
+        let searched = EDIT.lock().as_ref().map(|e| (e.hs.shown, e.hs.query.clone()));
+        let _ = door(0x0A, ms20).flatten(); // Return closes the help
+        let help_closed = EDIT.lock().as_ref().is_some_and(|e| !e.hs.shown);
+        serial_println!("[nleplan] entry select=0,0:{} help sp: shown={} query={} return: closed={}", sel as u8, searched.as_ref().is_some_and(|s| s.0) as u8, searched.as_ref().and_then(|s| s.1.as_deref()).unwrap_or("-"), help_closed as u8);
         serial_println!("[nleplan] entry open={} typed={} hint={} tab={} return: restart={} closed={} clips={}->{} saved={} qz: note={} escape: closed={}", open.as_deref().unwrap_or("-"), typed.as_deref().unwrap_or("-"), hint.as_deref().unwrap_or("-"), tabbed.as_deref().unwrap_or("-"), ran.is_some() as u8, closed.is_none() as u8, before, after, saved as u8, note.as_deref().unwrap_or("-"), esc.is_none() as u8);
-        open.as_deref() == Some("_") && typed.as_deref() == Some("spl_") && hint.as_deref().is_some_and(|h| h.contains("split")) && tabbed.as_deref() == Some("split_") && ran.is_some() && closed.is_none() && after == before + 1 && saved && note == Some(timeline_core::face::not_a_word_note("qz")) && esc.is_none()
+        sel && searched == Some((true, Some(String::from("sp")))) && help_closed && open.as_deref() == Some("_") && typed.as_deref() == Some("spl_") && hint.as_deref().is_some_and(|h| h.contains("split")) && tabbed.as_deref() == Some("split_") && ran.is_some() && closed.is_none() && after == before + 1 && saved && note == Some(timeline_core::face::not_a_word_note("qz")) && esc.is_none()
     };
 
     // (7) the history note (STRIAUNITEDK part 2, SR1318): `h` puts the core's note on the band (`face::history_note`, after the
@@ -5853,25 +5895,49 @@ fn nleplan_fixture() {
     let history = {
         let ms20 = seek_ms(tb, 20);
         let note = || BAND_NOTE.lock().clone();
-        let _ = edit_key(&path, b'h', ms20);
+        let _ = door(b'h', ms20).flatten();
         let shown = note();
         let want = EDIT.lock().as_ref().map(|e| (timeline_core::face::history_note(&e.st, timeline_core::editor::HISTORY_N), e.st.undo_depth()));
-        let _ = edit_key(&path, b'l', ms20);
+        let _ = door(b'l', ms20).flatten();
         let after = note();
         let rate = SHUTTLE.lock().as_ref().filter(|s| s.0 == path).map_or(1, |s| s.1);
         shuttle_close();
-        let _ = edit_entry_open(&path, "enter");
-        for b in *b"history 0" {
-            let _ = edit_key(&path, b, ms20);
+        let _ = edit_entry_open(&path, "enter history"); // the core's seed `history `: no Space through the door
+        for b in *b"0" {
+            let _ = door(b, ms20).flatten();
         }
-        let _ = edit_key(&path, 0x0A, ms20);
+        let _ = door(0x0A, ms20).flatten();
         let refused = note();
         let want_refused = timeline_core::face::history_word("history 0").and_then(|r| r.err());
         let stack = EDIT.lock().as_ref().map(|e| stack_note_of(e.st.playhead, timeline_core::schedule::video_step(&e.st.timeline, e.st.playhead, &timeline_core::schedule::AnyFrame).as_ref()));
         serial_println!("[nleplan] history h: note={} undo={} key=l: cleared={} rate={}x history 0: note={} stack={}", shown.as_deref().unwrap_or("-"), want.as_ref().map_or(0, |w| w.1), after.as_deref().is_none_or(|n| !timeline_core::face::is_history_note(n)) as u8, rate, refused.as_deref().unwrap_or("-"), stack.clone().flatten().as_deref().unwrap_or("none"));
         shown.as_deref().is_some_and(timeline_core::face::is_history_note) && want.as_ref().is_some_and(|w| w.1 > 0 && shown.as_deref() == Some(w.0.as_str())) && after.as_deref().is_none_or(|n| !timeline_core::face::is_history_note(n)) && rate == 2 && want_refused.is_some() && refused == want_refused && stack == Some(None)
     };
+
+    // (8) the snap-off badge (STRIAUNITEDK review round): a press on it answers `Pressed::Verb("snap")`, posted for the pass;
+    // its release runs the word through the word road: snap turns on
+    let badge = {
+        let snap_off = || EDIT.lock().as_ref().is_some_and(|e| e.face.snap_off);
+        if let Some(e) = EDIT.lock().as_mut() {
+            e.face.snap_off = true;
+        }
+        let (x0, y0, x1, y1) = view::snap_badge_rect(&l);
+        let took = edit_press(&path, ((x0 + x1) / 2) as usize, ((y0 + y1) / 2) as usize);
+        let posted = PRESS_WORD.lock().is_some();
+        let off = snap_off();
+        let _ = edit_drag_end(&path);
+        let on = !snap_off();
+        serial_println!("[nleplan] badge press: taken={} posted={} snap_off={} release: snap_on={}", took as u8, posted as u8, off as u8, on as u8);
+        took && posted && off && on
+    };
     edit_close();
-    let ok = help && seek && shuttle && scrub && point && entry && history;
-    serial_println!(":: NLEPLAN: help={} seek={} shuttle={} scrub={} point={} entry={} history={} -> {} ::", help as u8, seek as u8, shuttle as u8, scrub as u8, point as u8, entry as u8, history as u8, if ok { "PASS" } else { "FAIL" });
+    let ok = help && seek && shuttle && scrub && point && entry && history && badge;
+    serial_println!(":: NLEPLAN: help={} seek={} shuttle={} scrub={} point={} entry={} history={} badge={} -> {} ::", help as u8, seek as u8, shuttle as u8, scrub as u8, point as u8, entry as u8, history as u8, badge as u8, if ok { "PASS" } else { "FAIL" });
+}
+
+/// STRIAUNITEDK review round (SR10259): player.rs's editing-key door, its half after `key_route` (player.rs `edit_post`
+/// posts a byte only when [`edit_verb`] answers and [`edit_live`] holds; `edit_pass` hands it to [`edit_key`]). `None`: the
+/// door did not take the byte; `Some(r)`: [`edit_key`]'s answer.
+fn fixture_door(path: &str, b: u8, ms: u64) -> Option<Option<u64>> {
+    (edit_verb(b).is_some() && edit_live(path)).then(|| edit_key(path, b, ms))
 }
