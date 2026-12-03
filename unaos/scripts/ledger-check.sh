@@ -23,6 +23,7 @@
 #     (SR1314) An ALL-DECIMAL token is a sha only if it resolves to a commit; `sha:<hex>` always counts; a
 #     shallow clone's missing sha or "not an ancestor", and a "not an ancestor" for a row whose track head
 #     is absent from this clone, are NO VERDICT — printed, counted, exit 2, never a pass.
+#     (SHAREG) A commit of THIS repository that no store holds is a SHA_REG entry, printed as registered.
 #   * evidence: any `unaos-bench/scratch` path in a row is RED (evidence outside git); every
 #     `docs/...` path in a row must exist in the tree (EVIDENCE_REG: a never-committed path, registered).
 #     Every evidence *.log carries a boot anchor, or line 1 `# host-log: <command> @ <sha>`, or a HOSTLOG_REG row.
@@ -119,6 +120,31 @@ EVIDENCE_REG = {
         "never committed; searched every ref and the object store of both seats' clones 2026-12-03",
 }
 ev_seen, ev_registered = set(), []
+# COMMITS THAT WERE NEVER PUSHED (SHAREG, part of SR1314's gate work). A row may cite a commit of THIS repository that
+# exists in no object store anywhere — made in a container that is gone, never pushed — and "names sha X which is not a
+# commit in this repo" can then never clear. Same falsifiable shape as EVIDENCE_REG:
+#   key   `<ledger file>:<row id>:<sha>`  (the sha exactly as the row writes it)
+#   value the reason, with the date and the command that proved it.
+# Each entry needs `git cat-file -e <sha>^{commit}` run in a FULL clone (both seats' stores) first. PRINTED every run
+# as registered, NOT a finding; RED as stale when the sha resolves to a commit in this clone, when the row no longer
+# cites it, or when the row is gone. In a SHALLOW clone a registered sha that does not resolve is still "registered":
+# the entry's claim is about both seats' full stores on its date, not about this clone.
+# READ THE ROW FIRST: of 19 cloud tokens the gate called shas, 11 were artifact digests and 7 were commits of other
+# repositories; only a commit of THIS repository that no store holds belongs here; a digest gets its `label:`, a
+# foreign commit its repository's label.
+SHA_REG = {
+}
+sha_seen, sha_registered = set(), []
+def sha_reg_verdict(key, exists, reg=None):
+    """-> None (not registered: judge_sha decides) · registered · stale-resolves (shared by the scan and the fixtures)."""
+    reg = SHA_REG if reg is None else reg
+    if key not in reg:
+        return None
+    return "stale-resolves" if exists else "registered"
+def sha_uncited(seen, files, reg=None):
+    """Registered keys whose ledger is in this tree but no row cites the sha any more (or the row is gone): stale."""
+    reg = SHA_REG if reg is None else reg
+    return [k for k in reg if k not in seen and k.split(":")[0] in files]
 def evidence_verdict(key, exists, reg=None):
     """-> ok · red-missing · registered · stale-exists (shared by the scan and the fixtures)."""
     reg = EVIDENCE_REG if reg is None else reg
@@ -618,6 +644,14 @@ for path in files:
             NUMBERS |= _nums
             _track = row_track(path, cells[ow] if ow is not None and ow < len(cells) else "")
             for s in sorted(bare):
+                _sk = f"{path}:{rid}:{s}"
+                if _sk in SHA_REG:
+                    sha_seen.add(_sk)
+                    if sha_reg_verdict(_sk, sha_exists(s)) == "stale-resolves":
+                        red.append(f"stale sha registration {_sk} — the sha resolves to a commit in this clone now; delete the entry")
+                    else:
+                        sha_registered.append(f"{where}: {rid} names sha {s} REGISTERED — {SHA_REG[_sk]}")
+                    continue
                 _v = judge_sha(s, head, _track)
                 if _v == "nv-shallow-missing":
                     SHALLOW_SKIP.add(s)
@@ -1176,6 +1210,21 @@ try:
     _fx(evidence_uncited(set(), ["docs/dev/LEDGER.md"], {_rk: "why"}) == [_rk]
         and evidence_uncited({_rk}, ["docs/dev/LEDGER.md"], {_rk: "why"}) == [],
         "RULE 4 PLANT: a registration no row cites was not stale")
+    # SHAREG — a registered never-pushed commit is printed, not red (full and shallow); the registry goes stale both ways.
+    _sk = "docs/dev/LEDGER.md:SR9:deadbee1"
+    _fx(sha_reg_verdict(_sk, sha_exists("deadbee1", _B), {_sk: "why"}) == "registered",
+        "SHA_REG CONTROL: a registered sha with no object was not registered (full clone)")
+    _fx(sha_reg_verdict(_sk, sha_exists("deadbee1", _C), {_sk: "why"}) == "registered",
+        "SHA_REG CONTROL: a registered sha with no object was not registered (shallow clone)")
+    _sr = f"docs/dev/LEDGER.md:SR9:{_c2[:9]}"
+    _fx(sha_reg_verdict(_sr, sha_exists(_c2[:9], _B), {_sr: "why"}) == "stale-resolves",
+        "SHA_REG PLANT: a registered sha that resolves to a commit was not stale")
+    _fx(sha_reg_verdict(_sk, sha_exists("deadbee1", _B), {}) is None
+        and judge_sha("deadbee1", "open", None, _B, _hB, False) == "red-missing",
+        "SHA_REG PLANT: an unregistered sha with no object was not red in a full clone")
+    _fx(sha_uncited(set(), ["docs/dev/LEDGER.md"], {_sk: "why"}) == [_sk]
+        and sha_uncited({_sk}, ["docs/dev/LEDGER.md"], {_sk: "why"}) == [],
+        "SHA_REG PLANT: a registration no row cites was not stale")
     # BRANCHREG (SR1315) — GATE-BRANCH in a shallow clone, and FOLDED-OFF-TRACK. branch-census.sh runs on the
     # full clone B2 and the shallow clone C2 below, with a registry written into each work tree per case.
     # Its own throwaway repo, built the same way (RULE 2's controls need c1 past the shallow cut, and a ref AT c1
@@ -1327,6 +1376,9 @@ for _k, _why in DEFERRAL_REG.items():
 for _k in evidence_uncited(ev_seen, files):
     red.append(f"stale evidence registration {_k} — no row cites that path any more; delete the entry ({EVIDENCE_REG[_k]})")
 
+for _k in sha_uncited(sha_seen, files):
+    red.append(f"stale sha registration {_k} — no row cites that sha any more (or the row is gone); delete the entry ({SHA_REG[_k]})")
+
 for p in skipped: say(f"SKIP {p} — not in this tree (arrives at the trunk sync)")
 if rows_seen == 0:
     say("NO VERDICT — no ledger rows found in", files or "(no ledger files)"); sys.exit(2)
@@ -1356,6 +1408,10 @@ if ev_registered:
     say(f"EVIDENCE — {len(ev_registered)} registered never-committed path(s); NOT findings, and not owed to zero "
         f"(a file that was never committed cannot arrive; SR1314):")
     for r in ev_registered: detail(r)
+if sha_registered:
+    say(f"SHA — {len(sha_registered)} registered never-pushed commit(s); NOT findings, and not owed to zero "
+        f"(an object that was never pushed cannot arrive; SHAREG, SR1314):")
+    for r in sha_registered: detail(r)
 if hostlog_registered:
     say(f"HOST LOGS — {len(hostlog_registered)} registered host log(s) with no recoverable `# host-log:` header; "
         f"NOT findings, each must reach zero (SR1314):")
@@ -1524,3 +1580,9 @@ exit "$rc"
 #   the ontrack(arg) stale arm removed   -> "OFF-TRACK PLANT: a fold sha a track has reached was not red-stale" (alone)
 # and the fold-in reverted to `[ "$brc" = 2 ] && exit 2` exits 2 on this shallow clone while GATE-LEDGER is RED 213.
 # The finding lists before and after each commit are in docs/dev/evidence/wave36-seat/branchreg/.
+#
+# GO-RED PROOF, SIXTH CUT (SHAREG, part of SR1314's gate work, 2026-12-03). SHA_REG's controls and plants are in `_CTL`
+# (full clone B and shallow clone C of SR1314's fixture repo); each mutation below, on a COPY of this script, fired:
+#   sha_reg_verdict() always None        -> "SHA_REG CONTROL: a registered sha with no object was not registered (full clone)"
+#   sha_reg_verdict() ignores `exists`   -> "SHA_REG PLANT: a registered sha that resolves to a commit was not stale"
+#   sha_uncited() returns nothing        -> "SHA_REG PLANT: a registration no row cites was not stale"
