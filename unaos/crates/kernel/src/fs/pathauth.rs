@@ -183,6 +183,14 @@ pub fn hide_absent(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, e: i6
     if mt.open_read(at, who).is_ok() { e } else { una_abi::EACCES }
 }
 
+/// PATHAUTH2 (SR10257): has [`stamp_trees_once`] completed on this boot? (A cheap test for doors that run often.)
+pub fn trees_stamped() -> bool {
+    STAMP_STATE.load(core::sync::atomic::Ordering::Acquire) == 2
+}
+
+/// [`stamp_trees_once`]'s state: 0 not yet, 1 running, 2 done.
+static STAMP_STATE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
 /// PATHAUTH2 (SR10257): stamp the kernel's own directories once per boot on a native root — `pathauth_core::
 /// KERNEL_TREES` take `machine` (any other row replaced: a squatted `/home` on an old volume is taken back; its homes
 /// are judged one by one at `ensure_home`), `/var/tmp` (the public scratch) is made and carries no row, and every
@@ -190,9 +198,10 @@ pub fn hide_absent(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, e: i6
 /// bootlog, the panic log, `ensure_home`) and before every ring-3 mutating door acts (the path door, the attribute
 /// set, the Linux ABI's writers) — not from the per-verb table builder, which must touch no disk. Kernel authority. One line, the first time.
 pub fn stamp_trees_once(mt: &crate::fs::vfs::MountTable) {
-    use core::sync::atomic::{AtomicU8, Ordering};
+    use core::sync::atomic::Ordering;
     use crate::fs::vfs::{AttrValue, NodeKind, KERNEL_PRINCIPAL as K};
-    static STATE: AtomicU8 = AtomicU8::new(0); // 0 not yet, 1 running, 2 done
+    #[allow(non_snake_case)]
+    let STATE = &STAMP_STATE;
     if STATE.load(Ordering::Acquire) == 2 || !matches!(mt.volume_name("/"), Ok(v) if v == "native") {
         return;
     }
