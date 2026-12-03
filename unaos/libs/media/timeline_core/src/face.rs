@@ -32,6 +32,13 @@
 //!   face's order; [`State`] gains the wheel's travel, the anchored view, the first shown row, the row step, the drag note
 //!   flag and the hover dwell count. The outcomes are data ([`Moved`], [`Released`]); the text, the sound and the meters
 //!   stay the face's (4c, the engine, 4e).
+//! * 4b-iii-a (STRIAFACEBIN, LEDGER SR1309): the INPUT ORDER, the child module [`route`]: the order in which a face offers
+//!   one input to its pointer interceptors and then to the band roads, as data ([`ORDER`]) and one walk ([`dispatch`]) over
+//!   an [`Event`] (the input and the [`Surfaces`] it came from; [`Input::Resize`] joins); the pointer leaving for another
+//!   Surface ([`leave`]), the stale header hold a press drops ([`drop_stale_grab`]); and the source monitor's pointer roads,
+//!   the child module [`source`] ([`source_ruler`], [`source_scrub`], [`source_drag`], [`Effect::SourceScrub`]). [`State`]
+//!   gains the live source scrub and its snap. The bin's and the preview's interceptors are offered to the face in their
+//!   rows until cuts 4b-iii-b / 4b-iii-c move them.
 
 use alloc::vec::Vec;
 use alloc::{format, string::{String, ToString}};
@@ -95,6 +102,9 @@ pub enum Input<'a> {
     Release { x: f64, y: f64 },
     /// The wheel moved `dy` (the surface's units; [`WHEEL_STEP`] a notch, up negative; [`scroll`]).
     Scroll { dy: f64 },
+    /// The surface was resized to `w` x `h` (the input order reads it: [`leave`] refuses it, [`Surfaces::takes`] lets the split
+    /// preview's through).
+    Resize { w: u32, h: u32 },
 }
 
 /// What a face asks the outside to do (the EFFECT seam): plain data, never performed inside the core.
@@ -105,6 +115,9 @@ pub enum Effect {
     /// The frame at the playhead sounds once (a scrub step; the host's `scrub_burst(from)`): `from` is the playhead before
     /// the step, `i64::MIN` for a click (the host's `click_burst`).
     Scrub(i64),
+    /// The source monitor's frame at its shown tick sounds once, over the reel (a source strip press or scrub step; the host's
+    /// `source_scrub_burst(from)`): `from` is the shown tick before the step.
+    SourceScrub(i64),
 }
 
 /// The road that answers a key's word ([`route`]).
@@ -153,7 +166,7 @@ pub fn word<S: AsRef<str>>(input: &Input, overlay: &Keymap, table: &[(S, &'stati
             }
         }
         Input::Key(KeyIn::Ring(b)) => keys::ring_row(b).map(|r| r.verb),
-        Input::Press { .. } | Input::Click { .. } | Input::Move { .. } | Input::Release { .. } | Input::Scroll { .. } => None,
+        Input::Press { .. } | Input::Click { .. } | Input::Move { .. } | Input::Release { .. } | Input::Scroll { .. } | Input::Resize { .. } => None,
     }
 }
 
@@ -377,6 +390,11 @@ pub struct State {
     pub drag_noted: bool,
     /// STRIAINFOREELHOVERDELAY (SR789): the hovered clip and the face ticks it has stood ([`HOVER_DWELL`]).
     pub hover_ticks: Option<((usize, usize), u16)>,
+    /// STRIASOURCESCRUB (SR9114): the live source ruler scrub, by the role whose layout maps its x (STRIAFACEBIN 4b-iii-a, as
+    /// the field below).
+    pub src_scrub: Option<view::Role>,
+    /// STRIASOURCESCRUBSNAP (SR9184): the source scrub's snap: off under Alt at the press, the guide while a snap holds.
+    pub src_snap: SrcSnap,
 }
 
 impl Default for State {
@@ -399,12 +417,18 @@ impl Default for State {
             row_step: view::ROW_DEFAULT,
             drag_noted: false,
             hover_ticks: None,
+            src_scrub: None,
+            src_snap: SrcSnap::default(),
         }
     }
 }
 
 pub mod drag;
 pub use drag::{drag_move, hover_moved, hovered_clip, release, scroll, track_drop, zoom_at, Moved, ReleaseArm, Released, HOVER_DWELL, WHEEL_STEP};
+pub mod route;
+pub use route::{dispatch, drop_stale_grab, drop_track_grab, leave, Dropped, Event, Road, Surfaces, ORDER};
+pub mod source;
+pub use source::{source_drag, source_ruler, source_scrub, src_ruler_band, SourceAt, SourceDragged, Sourced, SrcSnap, SRC_RULER_H};
 
 /// What the host answers for one pointer input, the facts the core does not hold yet: the face's geometry (the host's
 /// layout: its role, view, header column and rows), the audio peaks a snapping press reads its magnets from, whether the

@@ -716,6 +716,8 @@ mod facedrag_tests {
             row_step: ROW_DEFAULT,
             drag_noted: false,
             hover_ticks: None,
+            src_scrub: None, // STRIAFACEBIN (SR1309): `Face::new`'s `src_scrub: None` at d1e73a210
+            src_snap: super::super::SrcSnap { off: false, guide: None }, // and its `src_snap: SrcSnap::default()`
         };
         assert_eq!(State::default(), opening);
     }

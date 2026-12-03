@@ -1,0 +1,38 @@
+# suite rc, baseline at d1e73a210 then after (tree before the final route.rs test edit; timeline_core re-run on the final tree below)
+free_before_timeline_core=15362
+timeline_core rc=0
+free_before_stria=15179
+stria rc=101
+free_before_stria-view=15088
+stria-view rc=0
+free_before_nle=14957
+nle rc=0
+DONE
+---
+free_before_timeline_core=15256
+timeline_core rc=0
+free_before_stria=15287
+stria rc=101
+free_before_stria-view=15098
+stria-view rc=0
+free_before_nle=15136
+nle rc=0
+DONE
+--- final tree: cargo test -p timeline_core --no-fail-fast rc=0, 1659 ok / 0 failed
+stria: base 1804 ok / 1 failed; after 1804 ok / 1 failed; name sets identical
+stria-view: base 391 ok / 0 failed; after 391 ok / 0 failed; name sets identical
+nle: base 60 ok / 0 failed; after 60 ok / 0 failed; name sets identical
+timeline_core: name-set diff base -> final (only additions):
+> test face::route::faceroute_tests::faceroute_dispatch_offers_in_order_and_stops ok
+> test face::route::faceroute_tests::faceroute_input_seam ok
+> test face::route::faceroute_tests::faceroute_leave_as_host ok
+> test face::route::faceroute_tests::faceroute_order_is_the_host_on ok
+> test face::route::faceroute_tests::faceroute_order_table ok
+> test face::route::faceroute_tests::faceroute_stale_grab_as_host ok
+> test face::route::faceroute_tests::faceroute_takes_as_host ok
+> test face::route::faceroute_tests::faceroute_unknown_mods ok
+> test face::source::facesource_tests::facesource_drag_split_as_host ok
+> test face::source::facesource_tests::facesource_scrub_as_host ok
+> test face::source::facesource_tests::facesource_scrub_split_as_host ok
+> test face::source::facesource_tests::facesource_snap_as_host ok
+stria failing at both: test striaentryusage_bare_word_refused_with_usage FAILED
