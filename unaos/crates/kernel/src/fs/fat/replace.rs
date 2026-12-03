@@ -842,10 +842,10 @@ impl EntryVolume for FatSwapVol<'_> {
         if let Some((at, facts)) = self.present(dir, name).map_err(devf)? {
             return Ok(PublishNew::Present { at, facts });
         }
+        // PUBLISH USES THE STAGE'S CHOICE (fatswap_core, 077a0197c): the slot choice is never re-run here. The
+        // stage's own spacer changed the directory the choice was made on; "free" means the recorded slots, read
+        // back under the directory lock below.
         let slots = self.dir_slots(dir).map_err(devf)?;
-        if choose(&slots).map(|c| c.short) != Some(staged.short) {
-            return Ok(PublishNew::NoRoom); // the short slot is no longer the one the rule picks (a staged spacer is re-checked below)
-        }
         if slots.iter().any(|s| s.b0 != 0x00 && s.b0 != 0xE5 && s.attr != 0x0F && s.attr & 0x08 == 0 && {
             let mut b = [0u8; SECTOR_SIZE];
             self.fs.rd_sector(s.lba, &mut b).is_ok() && b[s.off..s.off + 11] == n11[..]
@@ -1087,6 +1087,56 @@ pub mod fixture {
             }
             core::hint::spin_loop();
         }
+    }
+
+    static SC_LBA: AtomicU64 = AtomicU64::new(0);
+    static SC_SPACER: AtomicU32 = AtomicU32::new(0);
+    static SC_EARLY: AtomicU32 = AtomicU32::new(0);
+    static SC_DONE: AtomicU32 = AtomicU32::new(0);
+
+    /// stagechoice: after the device write that set the stage's spacer (slot 15 of the directory's first sector now
+    /// 0xE5), mark an EARLIER entry (F00.TXT, empty) deleted in that sector — a raw sector write, so no directory
+    /// lock nests. A re-run of the slot choice would now pick that earlier slot; the recorded slots stay free.
+    fn stagechoice_cb(_i: u32) {
+        if SC_DONE.load(Ordering::SeqCst) != 0 {
+            return;
+        }
+        let Some(src) = src() else { return };
+        let Ok(fs) = crate::fs::fat::mount_source(src) else { return };
+        let lba = SC_LBA.load(Ordering::SeqCst);
+        let mut b = [0u8; SECTOR_SIZE];
+        if fs.rd_sector(lba, &mut b).is_err() || b[SC_SPACER.load(Ordering::SeqCst) as usize] != 0xE5 {
+            return;
+        }
+        let off = SC_EARLY.load(Ordering::SeqCst) as usize;
+        b[off] = 0xE5;
+        if fs.wr_sector(lba, &b).is_ok() {
+            SC_DONE.store(1, Ordering::SeqCst);
+        }
+    }
+
+    /// A directory `name` under the root whose next first save needs a spacer in another sector: F00..F12 created,
+    /// slot 14 (F12) made a live long-name component, slot 15 the 0x00 terminator (512-byte clusters).
+    /// The directory's first cluster, the first sector's lba, and whether every setup write went through.
+    fn spacer_dir(fs: &FatFs, name: &str) -> Option<(u32, u64, bool)> {
+        let _ = fs.create_dir(0, name);
+        let (d, _, _) = fs.locate_in_dir(0, name).ok()?;
+        let dc = d.first_cluster();
+        let mut ok = true;
+        for k in 0..13 {
+            let nm = alloc::format!("F{:02}.TXT", k);
+            ok &= fs.create_in_dir(dc, &nm, 0x20).is_ok();
+        }
+        let (_, l, o) = fs.locate_in_dir(dc, "F12.TXT").ok()?;
+        let mut b = [0u8; SECTOR_SIZE];
+        if fs.rd_sector(l, &mut b).is_ok() {
+            b[o] = 0x41; // a component's ordinal (first and last)
+            b[o + 11] = 0x0F; // the long-name attribute
+            ok &= fs.wr_sector(l, &b).is_ok();
+        } else {
+            ok = false;
+        }
+        Some((dc, l, ok))
     }
 
     /// Callback at write 0: rename the file in place behind the swap's back (a direct `rename_entry`, as an EL0 path would).
@@ -1451,24 +1501,34 @@ pub mod fixture {
         // the 0x00 terminator, 512-byte clusters: the entry goes into a grown cluster) must answer Replaced, not dir-full.
         let mut spacer = false;
         if let Ok(fs) = crate::fs::fat::mount_source(src) {
-            let _ = fs.create_dir(0, "FRSPC");
-            if let Ok((d, _, _)) = fs.locate_in_dir(0, "FRSPC") {
-                let dc = d.first_cluster();
-                let mut ok = true;
-                for k in 0..13 {
-                    let nm = alloc::format!("F{:02}.TXT", k);
-                    ok &= fs.create_in_dir(dc, &nm, 0x20).is_ok();
-                }
-                if let Ok((_, l, o)) = fs.locate_in_dir(dc, "F12.TXT") {
-                    let mut b = [0u8; SECTOR_SIZE];
-                    if fs.rd_sector(l, &mut b).is_ok() {
-                        b[o] = 0x41; // a component's ordinal (first and last)
-                        b[o + 11] = 0x0F; // the long-name attribute
-                        ok &= fs.wr_sector(l, &b).is_ok();
-                    }
-                }
+            if let Some((_, _, ok)) = spacer_dir(&fs, "FRSPC") {
                 let a = mt.replace("/FRSPC/FRPLS.TXT", &new, K, ReplaceOpts::default());
                 spacer = ok && matches!(a.outcome, ReplaceOutcome::Replaced) && mt.read("/FRSPC/FRPLS.TXT", 0, 1 << 20).ok() == Some(new.clone());
+            }
+        }
+
+        // R13 — stagechoice (PUBLISH USES THE STAGE'S CHOICE): the same first save, and after the stage's spacer write
+        // an EARLIER slot (F00.TXT) is freed. The publish must use the slots the stage recorded and answer Replaced
+        // there; a re-run of the choice would pick the freed slot and answer a false Kept(dir-full).
+        let mut stagechoice = false;
+        if let Ok(fs) = crate::fs::fat::mount_source(src) {
+            if let Some((dc, l, ok)) = spacer_dir(&fs, "FRSCH") {
+                let early = fs.locate_in_dir(dc, "F00.TXT").ok().filter(|&(_, el, _)| el == l).map(|(_, _, eo)| eo);
+                if let Some(eo) = early {
+                    SC_LBA.store(l, Ordering::SeqCst);
+                    SC_SPACER.store(15 * 32, Ordering::SeqCst);
+                    SC_EARLY.store(eo as u32, Ordering::SeqCst);
+                    SC_DONE.store(0, Ordering::SeqCst);
+                    fx::arm(src, fx::NONE, u32::MAX, Some(stagechoice_cb));
+                    let a = mt.replace("/FRSCH/FRPLC.TXT", &new, K, ReplaceOpts::default());
+                    fx::disarm();
+                    let at_stage = fs.locate_in_dir(dc, "FRPLC.TXT").ok().is_some_and(|(_, sl, so)| sl != l && so == 0);
+                    stagechoice = ok
+                        && SC_DONE.load(Ordering::SeqCst) == 1
+                        && matches!(a.outcome, ReplaceOutcome::Replaced)
+                        && at_stage
+                        && mt.read("/FRSCH/FRPLC.TXT", 0, 1 << 20).ok() == Some(new.clone());
+                }
             }
         }
 
@@ -1504,10 +1564,11 @@ pub mod fixture {
             && nametie
             && fence
             && xclaim != "bad"
-            && spacer;
+            && spacer
+            && stagechoice;
         serial_println!(
-            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} barrier={} order={} src={} caller=trash:{} -> {} ::",
-            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, barrier, order, src.name(),
+            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} stagechoice={} barrier={} order={} src={} caller=trash:{} -> {} ::",
+            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, stagechoice, barrier, order, src.name(),
             if caller_ok { "ok" } else { "bad" }, if pass { "PASS" } else { "FAIL" }
         );
         if let Some(b) = t.first_bad.or(c.first_bad) {
