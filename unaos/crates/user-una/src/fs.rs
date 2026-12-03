@@ -151,11 +151,20 @@ pub fn list(path: &str) -> Result<Vec<String>, i64> {
 pub fn read_file(path: &str, max: usize, strict: bool) -> Result<Vec<u8>, i64> {
     let mut out = Vec::new();
     let mut buf = alloc::vec![0u8; 4096];
+    let mut retries = 0u32;
     loop {
         let r = files::path_read(path.as_bytes(), out.len() as u64, &mut buf);
+        // AETHERFACES2 (SR10255): a chunk refused with EIO / EAGAIN, or any chunk after the first, is asked again at the
+        // same offset, twice, then the error is returned (MIDDEN.ELF's face read failed `font_code=-5` on the x86 lane
+        // with the block layer busy; this reader is the same loop). Never a truncated file. Goes with exec-readside.
+        if r < 0 && retries < 2 && (!out.is_empty() || r == una_abi::EIO || r == una_abi::EAGAIN) {
+            retries += 1;
+            continue;
+        }
         if r < 0 {
             return Err(r);
         }
+        retries = 0;
         if r == 0 {
             break;
         }

@@ -119,12 +119,13 @@ pub fn read_file(path: &[u8], max: usize) -> Result<(alloc::vec::Vec<u8>, Src), 
             if n == 0 && r == ENOSYS {
                 return read_open(path, max);
             }
-            if n == 0 {
+            if n == 0 && !(r == una_abi::EIO || r == una_abi::EAGAIN) {
                 return Err(r);
             }
             // AETHERFACES2 D4 (SR10255): a chunk that fails AFTER the first is asked again at the same offset, twice, then
             // the error is returned — never a truncated file (measured on the x86 aether lane: a mid-file refusal returned
-            // as Ok(short) put AETHER.ELF on the bitmap grid, `font_why=parse`). The kernel's SYS_PATH_READ does not retry
+            // as Ok(short) put AETHER.ELF on the bitmap grid, `font_why=parse`); a first chunk refused with EIO / EAGAIN
+            // the same (an absent file is ENOENT, never retried). The kernel's SYS_PATH_READ does not retry
             // on this base; exec-readside's does, and this retry goes when the branches meet.
             v.truncate(n);
             if retries >= 2 {

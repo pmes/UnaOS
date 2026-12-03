@@ -78,7 +78,7 @@ impl Why {
 
 /// Read one file whole over SYS_PATH_READ.
 fn read(path: &[u8]) -> Result<Vec<u8>, Why> {
-    // AETHERFACES2 D4 (SR10255): read WHOLE by Vein's own reader (`files::read(Files::Path, …)`: on to a chunk of 0) into
+    // AETHERFACES2 D4 (SR10255): read WHOLE over Vein's `files::path_read` (on to a chunk of 0) into
     // a FACE_MAX buffer, truncated to what was read; a file filling the buffer is refused, never truncated. font_core
     // reads no files.
     let mut v: Vec<u8> = Vec::new();
@@ -86,13 +86,30 @@ fn read(path: &[u8]) -> Result<Vec<u8>, Why> {
         return Err(Why::Heap);
     }
     v.resize(FACE_MAX, 0);
-    match files::read(files::Files::Path, path, 0, &mut v) {
+    // `files::read` returns a SHORT count when a chunk after the first fails (a truncated face): the loop is written
+    // here over `files::path_read` with the policy MIDDEN.ELF / UNA.ELF / AETHER.ELF use — a chunk refused with EIO /
+    // EAGAIN, or any chunk after the first, asked again twice, then the error; on to a chunk of 0.
+    let (mut got, mut retries) = (0usize, 0u32);
+    while got < FACE_MAX {
+        let r = files::path_read(path, got as u64, &mut v[got..]);
+        if r < 0 && retries < 2 && (got > 0 || r == una_abi::EIO || r == una_abi::EAGAIN) {
+            retries += 1;
+            continue;
+        }
+        if r < 0 {
+            return Err(if r == -38 { Why::NoSurface(r) } else { Why::Absent(r) });
+        }
+        retries = 0;
+        if r == 0 {
+            break;
+        }
+        got += r as usize;
+    }
+    match got {
         0 => Err(Why::Absent(0)),
-        r if r == -38 => Err(Why::NoSurface(r)),
-        r if r < 0 => Err(Why::Absent(r)),
-        r if r as usize >= FACE_MAX => Err(Why::Size),
-        r => {
-            v.truncate(r as usize);
+        n if n >= FACE_MAX => Err(Why::Size),
+        n => {
+            v.truncate(n);
             Ok(v)
         }
     }
