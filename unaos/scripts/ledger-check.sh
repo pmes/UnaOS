@@ -133,6 +133,8 @@ ev_seen, ev_registered = set(), []
 # repositories; only a commit of THIS repository that no store holds belongs here; a digest gets its `label:`, a
 # foreign commit its repository's label.
 SHA_REG = {
+    "docs/dev/LEDGER.md:SR37:15ccbcc1":
+        "no object in either seat's clone (git cat-file -e, 2026-12-03); the commit was never pushed from its container",
 }
 sha_seen, sha_registered = set(), []
 def sha_reg_verdict(key, exists, reg=None):
