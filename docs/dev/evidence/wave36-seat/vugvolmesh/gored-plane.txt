@@ -1,0 +1,15 @@
+GO-RED plane: tests/plane.rs
+mutation in src/cdt.rs:
+  - mid: seg.at(0.5 * (sub.t0 + sub.t1)),
+  + mid: (self.pts[sub.a as usize] + self.pts[sub.b as usize]) * 0.5,
+command: cargo test --offline --locked -p volmesh_core --test plane -- --test-threads=1
+rc=101
+test ninety_and_sixty_one_degree_corners_mesh ... ok
+test quality_triangulations_of_the_fixtures ... FAILED
+test triangulation_is_deterministic ... ok
+  linear area 599.9999999999998 vs chord polygon 600 (rel 3.789561257387201e-16)
+  six-node area 599.9999999999999 vs quadratic closed form 600 (rel 1.8947806286936006e-16); exact 600 (rel 1.8947806286936006e-16)
+thread 'quality_triangulations_of_the_fixtures' (18710) panicked at unaos/libs/cad/volmesh_core/tests/plane.rs:77:21:
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+error: test failed, to rerun pass `-p volmesh_core --test plane`
+restored: sha256 before 0b9cec476f2f6ead69995f97081312a46972debfc9698957a7fc6fd0bcbceefe after 0b9cec476f2f6ead69995f97081312a46972debfc9698957a7fc6fd0bcbceefe identical=True
