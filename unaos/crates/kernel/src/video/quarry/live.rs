@@ -3118,7 +3118,7 @@ pub fn service() {
         #[cfg(feature = "facet")]
         crate::video::facet::service();
         crate::video::fileview::service();
-        crate::video::player::service();
+        crate::video::player::service(); #[cfg(all(target_arch = "x86_64", feature = "wc", feature = "videoplayer"))] crate::video::vplay::register(); // STRIAUNITEDK (SR10259): `tests nleplan`, held to the root pass (vplay.rs tail)
     }
     {
         let _s = lr::stamp(lr::W_Q_SETTINGS);

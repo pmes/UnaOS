@@ -56,6 +56,29 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
 · ✓ DONE 2026-09-24 (SMALLFIX, cloud session — `strip::settle` pays the debt on the next paint pass, dock + menubar call it; fixture + go-red in x86-wc.spec, evidence `docs/dev/evidence/rmbp-0924/smallfix/SMALLFIX.md`)  B74  the TEARSCOPE FIX ARM: `strip::erase_rect` can DECLINE and the return is discarded — `video/dock.rs:853` and `video/menubar.rs:1020` call `strip::vacate(...)` as a statement, so the debt is forgotten and the uncovered pixels tear. The instrument landed (`scope=bar`, `bar_decline`); the pre-fix baseline is a COUNT of `[strip] vacate … owed=yes` lines. rmbp-ledger B74 (→ A5)
 · ✓ FIXED-UNFLOWN 2026-09-24 (CLOSESCOPE + SHOTVERB, rmbp-ledger B212, cloud session: `wc_close_click(win, owner)` on both arches so `[wm] close-scope` names the pressed window; the verb calls `Shot::report_ok`; pins + go-red in x86-wc.spec; `docs/dev/evidence/rmbp-0924/closescope/CLOSESCOPE.md`) — was: x86 `[wm] close-scope win=0` on the close-box path; `screenshot` verb prints OK with no device (shell.rs, two-line fix via Shot::report_ok; exec-orin25-shotverb is a non-compiling preserved edit)
 
+- **STRIA ON UNAOS: what still differs from the host face after STRIAUNITEDK (LEDGER SR10259, 2026-12-02)**, each needing a guarded file
+  or a platform piece; the kernel Player's EDL mode (`unaos/crates/kernel/src/video/vplay.rs`) is the on-UnaOS caller of `timeline_core`:
+  - NLE-SHUTTLE-KERNEL-PASS (player.rs, guarded): `k` does not stop and a paused `l` does not play on UnaOS (host: `Route::Shuttle` plays,
+    `Route::Stop` stops, nle_face.rs:559-568). The line: player.rs `edit_pass` `if !playing {` -> `if !crate::video::vplay::shuttle_play(playing) {`,
+    and in the same change vplay.rs `shuttle_key` drops its `(play && !playing)` refusal.
+  - NLE-KEYS-UNDER-HELP (player.rs, guarded): Space / Left / Right are taken by player.rs `key_route` before `edit_post`, so under the open help
+    they play / seek and the help stays (host: any taken key dismisses). The change: `key_route` hands them to `edit_post` while
+    `vplay::edit_live(&shown())`; vplay.rs `PLAYER_SEEK` goes in the same commit.
+  - NLE-FIXTURE-ROOT (player.rs, guarded): `tests nle` runs at registration under `tests-at-boot`, before the root binds, and SKIPs
+    (`reason=fixture-write`). The line: player.rs:977 `crate::tests::register("nle", ...)` -> `crate::tests::register_root("nle", ...)`
+    (ROOTHOLD SR9860). Until then `tests nleplan` (vplay.rs tail) witnesses the roads SR10259 changed.
+  - NLE-SCRUB-KERNEL-SOUND (vplay.rs `snd`, not audio_core): a paused scrub step on UnaOS sounds ON from the step (the restarted job's
+    stream), the host plays one frame (`scrub_burst`). Two parts: `snd::tick` / `snd::pass` write nothing while `PAUSED` (today a paused
+    EDL's sound runs on after every key restart: read from the code, not run); a burst mode that renders `[t, t + 1)` of
+    `schedule::audio_runs` into the mixer once for a paused step and stops.
+  - NLE-SCRUB-AFTER-END (player.rs, guarded): a scrub after the programme ended restarts the picture but player.rs keeps `ended` and its end
+    position until play (its `seek` door clears `ended`, the scrub restart does not).
+  - Platform, named: `j` refused (the job decodes forward only); Nx silent (the snd has no stretch); a playing scrub stalls per step on a
+    keyframe decode; a seek to the programme's end reads back end - 1 (player.rs `seek` clamps to `dur_ms - 1`).
+  - NOT YET (the other seat's per-word table first): the kernel's re-selection before every editing key (vplay.rs `edit_key`'s reselect
+    block, `edit_target`, `flag_target`, `edit_pan_target`, `off_clip`, `edit_undo_word`) is deleted; 39 of 66 ring words that edit today
+    are refused with nothing selected (docs/dev/evidence/wave36-local/striaunitedk/targeting.md).
+
 ## 2. INPUT AND USB — shared xHCI/EHCI
 · ✓ RESCUED  LUN2  (hw-rmbp 2026-09-22, STORGPU fold 3bbeb754: `exec-orin-lun2` bf45f7cb cherry-picked — a declining LUN answers, and a FAT32 label is not read at the wrong sector; registry line FOLDED-BY-HAND) — its ledger row is orin's to write; until then the citation is a registered grandfather entry, not an id this row names.
 · ✓ FIXED-UNFLOWN (re-derived 2026-09-24 from rmbp-ledger B44 `fixed-unflown` — XHCINTD, `KBD_INFLIGHT=4` Normal TRBs outstanding with the dup guard over the set, `drivers/xhci/mod.rs`; flies on the next rMBP/Orin boot) — was: A41 / B44  keyboard report loss: SET_IDLE 0 + one outstanding interrupt-IN TRB (both arches; the N-TD fix is the real one)

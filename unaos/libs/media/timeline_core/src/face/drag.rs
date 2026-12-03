@@ -723,6 +723,7 @@ mod facedrag_tests {
             xform_drag: None, // its `xform_drag: None`
             xform_at: None, // its `xform_at: None`
             xform_cursor: "default", // and its `xform_cursor: "default"`
+            magnets_at: None, // STRIAUNITEDK (SR10259): no magnets filled yet
         };
         assert_eq!(State::default(), opening);
     }

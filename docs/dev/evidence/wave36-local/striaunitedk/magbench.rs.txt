@@ -1,0 +1,39 @@
+// Host measure of timeline_core::view::magnets_of on a long timeline (scratch, not in the tree).
+use timeline_core::{Clip, Kind, Timeline, editor::EditorState, view::{magnets_of, PeakSource, Peaks}, SourceId};
+use std::time::Instant;
+struct P(Vec<(SourceId, Peaks)>);
+impl PeakSource for P {
+    fn peaks(&self, s: SourceId) -> Option<&Peaks> { self.0.iter().find(|p| p.0 == s).map(|p| &p.1) }
+    fn gain_q16(&self, _c: i32) -> i64 { 65536 }
+}
+fn main() {
+    for &(tracks, mins) in &[(1usize, 10u64), (2, 30), (4, 60), (8, 120)] {
+        let mut tl = Timeline::new(30);
+        tl.tb = timeline_core::Timebase { num: 1001, den: 30000 };
+        let secs = mins * 60;
+        let ticks = (secs * 30) as i64;
+        let mut peaks = Vec::new();
+        for t in 0..tracks {
+            let s = tl.add_source(&format!("R{t}"), ticks + 10);
+            // 100 buckets / s, a spike every 0.5 s (onsets)
+            let n = (secs * 100) as usize;
+            let b: Vec<u8> = (0..n).map(|i| if i % 50 == 0 { 250 } else { 10 }).collect();
+            peaks.push((s, Peaks { per_sec: 100, buckets: b, chans: Vec::new(), lod: Vec::new() }));
+            tl.add_track(Kind::Audio);
+            // clips of 10 s each
+            let mut at = 0i64; let mut clips = Vec::new();
+            while at + 300 <= ticks { clips.push(Clip::new(s, at, at + 300, at)); at += 300; }
+            let ti = tl.tracks.len() - 1;
+            tl.tracks[ti].clips = clips;
+        }
+        let st = EditorState::new(tl);
+        let src = P(peaks);
+        let _ = magnets_of(&st, &src);
+        let n = 20;
+        let t0 = Instant::now();
+        let mut m = 0;
+        for _ in 0..n { m = magnets_of(&st, &src).len(); }
+        let us = t0.elapsed().as_micros() as f64 / n as f64;
+        println!("tracks={tracks} minutes={mins} ticks_per_track={ticks} clips_per_track={} magnets={m} mean_us={us:.0}", ticks / 300);
+    }
+}

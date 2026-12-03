@@ -346,8 +346,11 @@ impl Face {
                 true
             }
             Some(timeline_core::face::Clicked::Seeked) => {
-                self.click_burst(); // STRIAAUDIOSCRUBMORE (SR947): a clip / track / ruler click sounds its frame (file tail)
-                true
+                let plan = timeline_core::face::perform::clicked(&c, &self.state); // STRIAUNITEDK (SR10259): the click's plan, the kernel Player's too
+                if let Some(timeline_core::face::Effect::Scrub(i64::MIN)) = plan.sound {
+                    self.click_burst(); // STRIAAUDIOSCRUBMORE (SR947): a clip / track / ruler click sounds its frame (file tail)
+                }
+                plan.repaint
             }
             Some(timeline_core::face::Clicked::Missed) | None => false,
         }
@@ -424,7 +427,7 @@ pub use timeline_core::face::KEYS; // STRIAFACECORE (LEDGER SR1304): declared in
 /// The wheel delta one zoom step takes (the AppKit surface sends 3 per notch).
 pub use timeline_core::face::WHEEL_STEP; // STRIAFACEDRAG (LEDGER SR1308): declared in timeline_core::face (the drag road)
 /// The fastest shuttle (frames per clock tick).
-pub const SHUTTLE_MAX: i64 = 8;
+pub use timeline_core::editor::SHUTTLE_MAX; // STRIAUNITEDK (LEDGER SR10259): the ONE shuttle ceiling both faces read (was a host const of the same value, 8)
 
 /// STRIAFACEPRESS (LEDGER SR1306): a press's bandy modifier bits (`MOD_SHIFT` 1, `MOD_CONTROL` 2, `MOD_ALT` 4, `MOD_SUPER` 8)
 /// as the face core's [`timeline_core::face::Mods`] (timeline_core `keys` bits: the host input source's own order differs).
@@ -461,11 +464,12 @@ impl Face {
                 self.last_error = Some(format!("transition: {e}"));
                 true
             }
-            Some(timeline_core::face::Pressed::Began(b)) => {
-                if let Some(timeline_core::face::Effect::Scrub(p)) = b.effect() {
+            Some(p @ timeline_core::face::Pressed::Began(_)) => {
+                let plan = timeline_core::face::perform::pressed(&p, &self.state); // STRIAUNITEDK (SR10259): the press's plan, the kernel Player's too
+                if let Some(timeline_core::face::Effect::Scrub(p)) = plan.sound {
                     self.scrub_burst(p); // STRIAAUDIOSCRUB (SR865): a ruler scrub step plays its frame through the play road (file tail)
                 }
-                b.repaint(&self.state)
+                plan.repaint
             }
             None => false,
         }
@@ -488,7 +492,7 @@ impl Face {
         match r.arm {
             ReleaseArm::Track { from, to, names, mark, result } => self.track_moved_note(from, to, &names, mark, result), // STRIATRACKORDERDRAG (SR9988): a header released on another same-kind header moves that track there (file tail)
             ReleaseArm::Graded { grade, result } => self.grade_slider_note(grade, result), // STRIAGRADESLIDER (SR9986): a live grade slider drag commits once (file tail)
-            ReleaseArm::Badge | ReleaseArm::Toggled | ReleaseArm::Scrubbed => true, // STRIAKSNAPSHOW (SR9104): the badge press's release is no ruler click; STRIAMULTISELECTMORE (SR950): a shift-click on a set member took it out
+            a @ (ReleaseArm::Badge | ReleaseArm::Toggled | ReleaseArm::Scrubbed) => timeline_core::face::perform::released(&a, &self.state, false).repaint, // STRIAUNITEDK (SR10259): the release's plan, the kernel Player's too; STRIAKSNAPSHOW (SR9104): the badge press's release is no ruler click; STRIAMULTISELECTMORE (SR950): a shift-click on a set member took it out
             ReleaseArm::Click(c) => self.clicked(c),
             ReleaseArm::EnvDel { clip, s, points, result } => self.gain_env_del_note(clip, s, points, result), // STRIAGAINENVDEL (SR9110): a Shift-click on an envelope point removed it (file tail)
             ReleaseArm::OpacityDel { clip, s, result } => self.opacity_key_del_note(clip, s, result), // STRIAOPACITYDRAGDEL (SR9138): a Shift-click on an opacity point removed it (file tail)
@@ -517,14 +521,15 @@ impl Face {
             Some(Moved::Header { was, now }) => self.track_drop_note(was, now), // STRIATRACKORDERDRAGPAINT (SR10021): a held header's move words the drop (file tail)
             Some(Moved::Grade(g)) => self.grade_slider_live(g), // STRIAGRADESLIDER (SR9986): a live grade slider drag follows the pointer's x (file tail)
             Some(Moved::Hover(dwelt)) => (dwelt && self.labels.is_some()) || self.hover_key() != hc, // STRIAINFOREELHOVER (SR762) / STRIAINFOREELHOVERDELAY (SR789): a dwelt hover ended, or the hovered placement handle / crop grab changed (file tail)
-            Some(m @ Moved::Drag { changed, .. }) => {
-                if let Some(timeline_core::face::Effect::Scrub(p)) = m.effect() {
+            Some(m @ Moved::Drag { .. }) => {
+                let plan = timeline_core::face::perform::moved(&m, &self.state); // STRIAUNITEDK (SR10259): the move's plan, the kernel Player's too
+                if let Some(timeline_core::face::Effect::Scrub(p)) = plan.sound {
                     self.scrub_burst(p); // STRIAAUDIOSCRUB (SR865): each tick-changing scrub step plays its frame (file tail)
                 }
-                if changed {
+                if plan.repaint {
                     self.drag_live(); // STRIADRAGLIVE (SR9491): a drag that changed on this move words what its release would do (file tail)
                 }
-                changed
+                plan.repaint
             }
             None => false,
         }
