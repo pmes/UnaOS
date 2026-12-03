@@ -434,6 +434,32 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
     let rf = "/pawit-root.txt";
     must_refuse(t, "root-create", "c", rf, ANON, door(w, rf, una_abi::PATH_W_TRUNC, 0, b"x", ANON));
     let _ = mt.unlink(rf, KERNEL_PRINCIPAL);
+    // 4a — a home the kernel never hands over: a squat at a user's home path (a stranger's row) is held aside and the
+    // user gets a fresh home of its own.
+    #[cfg(all(feature = "login", feature = "unafs"))]
+    if made.user {
+        let hp = "/home/pawitu";
+        let _ = mt.unlink("/home/pawitu/planted.txt", KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(hp, KERNEL_PRINCIPAL);
+        let squat = mt.create(hp, NodeKind::Dir, KERNEL_PRINCIPAL).is_ok()
+            && mt.set_attr(hp, "owner", AttrValue::Str(String::from(STRANGER)), KERNEL_PRINCIPAL).is_ok()
+            && mt.put_file("/home/pawitu/planted.txt", b"squat", KERNEL_PRINCIPAL).is_ok();
+        if squat {
+            let r = crate::fs::users::ensure_home(WIT_USER);
+            let row = match mt.get_attr(hp, "owner", KERNEL_PRINCIPAL) { Ok(AttrValue::Str(s)) => s, _ => String::from("none") };
+            let planted_gone = !exists(mt, "/home/pawitu/planted.txt");
+            let ok = r.is_ok() && row.starts_with("user:pawitu#") && planted_gone;
+            serial_println!("[pathauth] probe=home-held path={} ensure={:?} owner={} planted_in_new_home={} -> {}", hp, r.map(|_| ()), row, !planted_gone, if ok { "refused (held aside, fresh home)" } else { "SERVED (hole: the squat was adopted)" });
+            if ok { t.refused += 1 } else { t.hole("home-held") }
+            // cleanup: the fresh home and every held copy, at kernel authority
+            let _ = mt.remove_dir(hp, KERNEL_PRINCIPAL);
+            for k in 0..4 {
+                let h = alloc::format!("/home/.held-pawitu-{}", k);
+                let _ = mt.unlink(&alloc::format!("{}/planted.txt", h), KERNEL_PRINCIPAL);
+                let _ = mt.remove_dir(&h, KERNEL_PRINCIPAL);
+            }
+        }
+    }
     // 1c — /var/log: the panic marker the next boot acts on, and the kernel's own log.
     let mk = "/var/log/panic.last";
     let had = exists(mt, mk);
