@@ -1,0 +1,50 @@
+LEDGERCLASSB task 4 — the classes the other seat left to the bench, measured in the full clone at f5548c11c + patch
+(gate-after-patch.txt), what was changed (shape only) and what is listed for the seat (a judgment). Line numbers are
+at the tip of exec-ledgerclassb.
+
+STATUS (rmbp-ledger) measured 144 = the seat's 143 + B391 surfaced by the field-count patch.
+  CHANGED, one-to-one, own commits:
+    23  `flown boot N (...)` -> `flown — boot N (...)`  (B303-B316 B318 B322 B323 B325-B330)
+    88  `built-unflown — ...` / `done-unflown — ...` -> `fixed-unflown — <same cell>`
+  LISTED, a judgment about what happened (cell unchanged):
+     7  built/done-unflown whose cell also says the arc flew, was refuted or landed:
+        B375 :408 refuted · B400 :433 flown · B410 :443 flew · B415 :448 flew/flown/refuted · B417 :450 landed ·
+        B439 :472 flown · B453 :486 landed
+     8  `FLOWN 22 ...` whose cell carries a second status word later (`— fixed-unflown —` or `— open —`), and three
+        of them say FAIL on metal: B350 B351 B354 B355 B356 B357 B358 B359 (:384-:393)
+        e.g. B356 `FLOWN 22 FAIL on metal (QEMU-gated only): SYSKAT4 cow=fail(1) ... — open — SELFBUILD4 ...`
+     9  `done, flown on flight 24 (image 17)...`: B373 B374 B377-B383 (:406-:416); B373 and B383 add "where the
+        decoder job hangs" / "where the selftest still times out"
+     7  `done —` / `built —` / `compiled —` with no flight word: B370 :403, B416 :449, B433 :466, B437 :470,
+        B441 :474, B442 :475, B443 :476 (done/built could be fixed-unflown or landed: the seat's call)
+     2  shifted rows (item text in the owner cell, status cell holds another column): B952 :928 (status `rmbp`),
+        B1107 :1076 (status `rMBP 2012 desktop, ...`, owner `1>`; ...`) — a content restoration, not a shape fix
+
+OWNER measured 47: rmbp-ledger 45 (43 `shared (<files>)` + B952 + B1107 above), orin A107, pi PI9.
+  `shared (...)` is not in the gate's set {orin, pi, rmbp, shared-gate, zenbook}; `shared` -> `shared-gate` is not
+  one-to-one (shared-gate is the gates sheet) and picking a seat is a judgment. NOT changed. Rows:
+  A107 (orin-ledger :117) PI9 (pi-ledger :44) B346 B530 B531 B647 B649-B652 B655 B659-B665 B667 B668 B670-B682
+  B684-B690 B692-B694 B700 B714. Examples:
+    orin-ledger.md:117: A107 owner `shared (`unaos/crates/kernel/s`
+    pi-ledger.md:44: PI9 owner `shared (`unaos/crates/kernel/s`
+    rmbp-ledger.md:380: B346 owner `shared (net_phy.rs, net_tick.r`
+
+ABSENCE measured 3 (rmbp-ledger): B864 :902 'exists only on', B1146 :1122 'no new verb', B1155 :1128 'no new verb'.
+  Needs the enumerating command run and quoted, or a searched scope. NOT changed. (LEDGER.md has 7 more: SR33 SR111
+  SR124 SR403 SR573 SR613 SR9856.)
+
+QUEUE CITATIONS measured 3 (rmbp-queue).
+  CHANGED: A097 at :82 and :113 is the Kepler 3D class, not an orin row; written 0xA097 as the kernel writes it
+  (kepler_gr.rs:29). Own commit.
+  LISTED: B643 at :26 (SHOTSTAGE + QEMUIMAGE27). `git log --all -S'| B643 |' -- docs/dev/OS/rmbp-ledger.md` over all
+  3385 refs: empty. The row was never written on any branch here; rmbp writes it or the queue item drops the id.
+
+FLIGHT LOGS WITHOUT A BOOT ANCHOR measured 31 (docs/dev/evidence/rmbp-0915/flight21..39, f21-boots.log ...
+  f39-boot3.log) + 10 host/build logs. The x86 logs carry `img=8BA00003 ...` and `WXN-M3B: xseg=[0x...` but not the
+  gate's `img=[0x` / `size 0x` / `KELF min=0x... max=0x...`; f37/f39 mention KELF only as `KELF.SHA`. Adding an anchor
+  would be writing a boot line that the capture does not hold; renaming moves cited paths. NOT changed: a gate
+  question for the seat (teach the gate the x86 `xseg=[0x` or `match=/KERNEL.ELF sha=` identity, or register them).
+  Examples:
+    docs/dev/evidence/rmbp-0915/flight21/f21-boots.log  (4521 lines, line 1 `:: WXN-M3B: xseg=[0x78E10000,...`)
+    docs/dev/evidence/rmbp-0915/flight29/f29-boot1.log  (406 lines, no img= line)
+    docs/dev/evidence/rmbp-0915/flight39/f39-boot3.log  (1218 lines)
