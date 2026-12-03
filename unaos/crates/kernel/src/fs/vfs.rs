@@ -2158,7 +2158,7 @@ impl VfsBackend for NativeBackend {
                 }
                 if principal != KERNEL_PRINCIPAL && !crate::fs::rootacl::under_system(fs, dir) { // ROOTACL (B456): inherits `system`
                     attributes.insert(String::from("owner"), ::unafs::inode::AttributeValue::String(principal.to_string()));
-                } else if principal == KERNEL_PRINCIPAL { if let Some(r) = pathauth_core::create_row(&alloc::format!("{}/{}", path.trim_end_matches('/'), name), native_own_row(fs, dir).as_deref()).map(String::from) { attributes.insert(String::from("owner"), ::unafs::inode::AttributeValue::String(r)); } } // PATHAUTH2 (SR10257): create_row, as `create`
+                } else if principal == KERNEL_PRINCIPAL { if let Some(r) = pathauth_core::create_row(&alloc::format!("{}/{}", path.trim_end_matches('/'), name), native_own_row(fs, dir).as_deref()).map(String::from) { attributes.entry(String::from("owner")).or_insert(::unafs::inode::AttributeValue::String(r)); } } // PATHAUTH2 (SR10257): create_row, as `create` (a row the kernel names itself is kept)
                 batch.push(::unafs::BatchFile { name: name.clone(), data: Vec::new(), attributes });
             }
             match fs.create_files_batch(dir, batch) {
