@@ -5474,6 +5474,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "volmesh_core"
+version = "0.1.0"
+dependencies = [
+ "brep_core",
+ "geom_core",
+ "libm",
+ "sketch_core",
+]
+
+[[package]]
 name = "vp8_core"
 version = "0.1.0"
 dependencies = [

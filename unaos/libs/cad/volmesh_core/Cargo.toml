@@ -1,0 +1,21 @@
+[package]
+name = "volmesh_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "Vug's volume mesher for analysis: a Ruppert-refined constrained Delaunay triangulation of a sketch profile swept by extrude or revolve into conforming 10-node tetrahedra, boundary triangles tagged with the replayed brep face names — shared by Ring 0 and Ring 3."
+
+# VUGVOLMESH (LEDGER SR1329): `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, the timeline_core / brep_core shape: a
+# shared core under `unaos/libs/cad/`, a member of the ROOT host workspace, linkable by the kernel and the ring-3 face by
+# path with `default-features = false`. Its siblings are the real crates by path: geom_core the one Vec / Tol / exact
+# predicates, sketch_core the Profile it meshes, brep_core the body it replays for names, volume and the surface check.
+[dependencies]
+geom_core = { path = "../geom_core", default-features = false }
+sketch_core = { path = "../sketch_core", default-features = false }
+brep_core = { path = "../brep_core", default-features = false }
+libm = { version = "0.2", default-features = false }
+
+[features]
+default = ["std"]
+# The seam only: nothing in `src/` is std-gated (midden_core's spelling, so a kernel `default-features = false` is honest).
+std = []

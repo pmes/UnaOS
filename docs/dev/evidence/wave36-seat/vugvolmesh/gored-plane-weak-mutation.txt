@@ -1,0 +1,12 @@
+NOTE: this mutation did NOT go red (rc 0): with the angle criterion removed, the size criterion alone kept every fixture above 20 degrees, so it is not a falsifier of tests/plane.rs; it was replaced by the curve-midpoint mutation in gored-plane.txt. Kept as the record of a mutation that did not fire.
+GO-RED plane: tests/plane.rs
+mutation in src/cdt.rs:
+  - lmin < 4.0 * r2 * s * s || r2 > h * h / 3.0
+  + r2 > h * h / 3.0
+command: cargo test --offline --locked -p volmesh_core --test plane -- --test-threads=1
+rc=0
+test ninety_and_sixty_one_degree_corners_mesh ... ok
+test quality_triangulations_of_the_fixtures ... ok
+test triangulation_is_deterministic ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+restored: sha256 before 0b9cec476f2f6ead69995f97081312a46972debfc9698957a7fc6fd0bcbceefe after 0b9cec476f2f6ead69995f97081312a46972debfc9698957a7fc6fd0bcbceefe identical=True
