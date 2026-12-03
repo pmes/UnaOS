@@ -56,7 +56,9 @@ pub enum Fault {
     /// solid's names that resolve to one edge (VUGFACEJOURNALFAULTFIXREF, SR590).
     NoSuchEdge { name: String, edges: Vec<String> },
     /// More than one edge of the `on` solid carries this name (its four words); `edges` as for `NoSuchEdge`.
-    AmbiguousEdge { name: String, edges: Vec<String> },
+    /// VUGDOCNAMES (SR1339): `count` how many edges it names (index form: `Brep::edges_named`'s; source form:
+    /// `Brep::resolve_edge`'s); for a source word `name` and `edges` are source words without their outer brackets.
+    AmbiguousEdge { name: String, edges: Vec<String>, count: u32 },
     // VUGDOCBOOL (SR1332): a combine or boolean whose result is no one body.
     /// The result holds no solid (a cut that removes everything).
     EmptyBody,
@@ -68,6 +70,18 @@ pub enum Fault {
     /// brep_core's coincident-face refusal (`Refusal::Contact { what: "coincident faces", .. }`, brep_core
     /// `src/bool.rs:396`), kept whole, with what the person does about it ([`FLUSH_HINT`]).
     Flush { refusal: brep_core::Refusal, hint: &'static str },
+    // VUGDOCNAMES (SR1339): brep_core's `NameRefusal`s on an edge word, by name; `name` the word without its outer
+    // brackets.
+    /// A source the word names is on no face of the `on` solid (brep_core `SourceGone`): `source` that source's word
+    /// in the document's ids (outer brackets off, e.g. `swept extrude l3`), `entity` the sketch entity id it names, as
+    /// written (the entity was deleted, misspelt, or no longer in the profile).
+    SourceGone { name: String, source: String, entity: Option<String> },
+    /// The word names another kind of entity (a face or a vertex in `edges=`).
+    WrongKind { name: String, want: brep_core::RefKind, got: brep_core::RefKind },
+    /// The walk around a vertex the word needs does not close.
+    NotManifold { name: String, vertex: brep_core::Id },
+    /// A stored word that does not read (only a Doc built in code can hold one): brep_core's named reason.
+    BadEdgeWord { name: String, what: &'static str },
 }
 
 /// VUGDOCBOOL (SR1332): what to do about brep_core's coincident-face refusal on a combine or boolean (booleans with
@@ -373,13 +387,14 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
 
     // 3. Features, in document order.
     let bt = tol; // VUGBREPSWAP (SR492): the document's Tol is brep_core's (geom_core's one Tol).
+    let ids = Ids::of(doc); // VUGDOCNAMES (SR1339): one document id, one EntityId
     let mut built: BTreeSet<String> = BTreeSet::new();
     let mut bodies: Vec<Body> = Vec::new(); // VUGDOCBOOL (SR1332): the named bodies, in the order they opened
     for (i, s) in doc.stmts.iter().enumerate() {
-        let line = doc.line(i); if edit_step(&mut r, &mut built, s, line, bt) { stand(&mut bodies, s, &built, &r); continue; } // VUGFACEFILLET (SR511): fillet / chamfer after their feature; VUGDOCBOOL (SR1332): the edit stands in its body
+        let line = doc.line(i); if edit_step(&mut r, &mut built, s, (line, i), bt, &ids) { stand(&mut bodies, s, &built, &r); continue; } // VUGFACEFILLET (SR511): fillet / chamfer after their feature; VUGDOCBOOL (SR1332): the edit stands in its body
         match s {
             Stmt::Combined { feature, op, into } => {
-                combine(&mut r, &mut built, &mut bodies, (feature, *op, into), line, |f| sweep(f, &by_id, &work, bt), bt);
+                combine(&mut r, &mut built, &mut bodies, (feature, *op, into), line, |f| sweep(f, &by_id, &work, bt, &ids), bt);
                 continue;
             }
             Stmt::Boolean { id, op, a, b } => {
@@ -392,7 +407,7 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
             Stmt::Extrude { id, .. } | Stmt::Revolve { id, .. } => id,
             _ => continue,
         };
-        match sweep(s, &by_id, &work, bt) {
+        match sweep(s, &by_id, &work, bt, &ids) {
             None => continue,
             Some(Ok(brep)) => {
                 built.insert(id.clone());
@@ -453,37 +468,54 @@ pub fn replay(doc: &Doc, tol: Tol) -> Replay {
 // ---- VUGFACEFILLET (SR511): a fillet / chamfer replays onto its feature's solid ----
 
 /// The fillet / chamfer statement `s` (true; any other statement is false and untouched): its `on` solid must have
-/// replayed (else `Upstream(on)`); each edge `Name` resolves to the ONE edge of that solid carrying it (`NoSuchEdge` /
-/// `AmbiguousEdge` by its words; through brep_core's `Brep::edges_named`, VUGBREPEDGESNAMED SR524), and brep_core's
-/// `fillet` / `chamfer` runs on the resolved Ids. The result is this statement's own solid; the `on` solid stays.
-fn edit_step(r: &mut Replay, built: &mut BTreeSet<String>, s: &Stmt, line: u32, tol: Tol) -> bool {
-    let (id, on, edges) = match s {
-        Stmt::Fillet { id, on, edges, .. } | Stmt::Chamfer { id, on, edges, .. } => (id, on, edges),
+/// replayed (else `Upstream(on)`); each edge word resolves to the ONE edge of that solid it names through brep_core's
+/// `Brep::resolve_edge` (VUGDOCNAMES SR1339: an index word `[op role a b]` by today's exact-Name rule, `Ref::Name`; a
+/// source word read by `Ref::from_word_with` against the entities declared before the statement), a refusal mapped by
+/// name ([`name_fault`]), and brep_core's `fillet` / `chamfer` runs on the resolved Ids. The result is this statement's
+/// own solid; the `on` solid stays.
+fn edit_step(r: &mut Replay, built: &mut BTreeSet<String>, s: &Stmt, (line, at): (u32, usize), tol: Tol, ids: &Ids) -> bool {
+    let (edit, words): (&Stmt, Vec<Word>) = match s {
+        Stmt::Fillet { edges, .. } | Stmt::Chamfer { edges, .. } => (s, edges.iter().map(|n| Word::Index(*n)).collect()),
+        Stmt::Referenced { edit, edges } => (edit, edges.iter().map(|w| Word::Text(w)).collect()),
         _ => return false,
+    };
+    let (id, on) = match edit {
+        Stmt::Fillet { id, on, .. } | Stmt::Chamfer { id, on, .. } => (id, on),
+        other => {
+            let id = other.id().unwrap_or("");
+            fail(r, line, id, Fault::BadEdgeWord { name: String::new(), what: "not a fillet or chamfer" });
+            return true;
+        }
     };
     let src = if built.contains(on) { r.solids.iter().rev().find(|o| o.id == *on).map(|o| o.brep.clone()) } else { None };
     let Some(src) = src else {
         fail(r, line, id, Fault::Upstream(on.clone()));
         return true;
     };
-    let mut ids = Vec::new();
-    for n in edges {
-        let hits: Vec<brep_core::Id> = src.edges_named(*n).map(|i| src.edges[i as usize].id).collect();
-        match hits.len() {
-            1 => ids.push(hits[0]),
-            0 => {
-                fail(r, line, id, Fault::NoSuchEdge { name: crate::name_words(n), edges: unique_edges(&src) }); // VUGFACEJOURNALFAULTFIXREF (SR590)
-                return true;
-            }
-            _ => {
-                fail(r, line, id, Fault::AmbiguousEdge { name: crate::name_words(n), edges: unique_edges(&src) }); // VUGFACEJOURNALFAULTFIXREF (SR590)
+    let mut hits = Vec::new();
+    for w in &words {
+        let (rf, gone, name, index) = match w {
+            Word::Index(n) => (brep_core::Ref::Name(*n), Vec::new(), n.to_word(), true),
+            Word::Text(t) => match read_word(t, &|x: &str| ids.look(x, at)) {
+                Ok((rf, gone)) => (rf, gone, unbracket(t), false),
+                Err((e, _)) => {
+                    fail(r, line, id, Fault::BadEdgeWord { name: unbracket(t), what: e.what });
+                    return true;
+                }
+            },
+        };
+        match src.resolve_edge(&rf) {
+            Ok(e) => hits.push(src.edges[e as usize].id),
+            Err(e) => {
+                let f = name_fault(e, name, index, &src, &gone, &|k| ids.name(k, usize::MAX));
+                fail(r, line, id, f);
                 return true;
             }
         }
     }
-    let got = match s {
-        Stmt::Fillet { r: rad, .. } => brep_core::fillet(&src, &ids, *rad, tol),
-        Stmt::Chamfer { d1, d2, .. } => brep_core::chamfer(&src, &ids, *d1, *d2, tol),
+    let got = match edit {
+        Stmt::Fillet { r: rad, .. } => brep_core::fillet(&src, &hits, *rad, tol),
+        Stmt::Chamfer { d1, d2, .. } => brep_core::chamfer(&src, &hits, *d1, *d2, tol),
         _ => return false,
     };
     match got {
@@ -494,6 +526,236 @@ fn edit_step(r: &mut Replay, built: &mut BTreeSet<String>, s: &Stmt, line: u32, 
         Err(e) => fail(r, line, id, Fault::Brep(e)),
     }
     true
+}
+
+// ---- VUGDOCNAMES (SR1339, RD-2): the edge words, the document's ids, the upgrade ----
+
+/// One edge word of a fillet / chamfer: an index `Name`, or a stored canonical word.
+enum Word<'a> {
+    Index(brep_core::Name),
+    Text(&'a str),
+}
+
+/// A gone source's placeholder: `GONE - k` for the k-th id a word names that is no entity declared before it (every
+/// statement index is far below it), spelled back as that id's own text.
+pub(crate) const GONE: u32 = u32::MAX;
+
+/// What an id word of an edge word names.
+pub(crate) enum Look {
+    /// The entity declared by statement `i` (its EntityId).
+    Entity(u32),
+    /// An id declared earlier that is no entity: the word refuses.
+    Other,
+    /// No entity declared before the statement: a source that is gone.
+    Gone,
+}
+
+/// THE read of one edge word: brep_core's `Ref::from_word_with`, ids through `look`; the ids taken as gone in the
+/// order met (placeholder `GONE - k`); a refusal with the id that is no entity, if that was the reason.
+pub(crate) fn read_word(w: &str, look: &dyn Fn(&str) -> Look) -> Result<(brep_core::Ref, Vec<String>), (brep_core::WordRefusal, Option<String>)> {
+    let gone: core::cell::RefCell<Vec<String>> = core::cell::RefCell::new(Vec::new());
+    let other: core::cell::RefCell<Option<String>> = core::cell::RefCell::new(None);
+    let ent = |x: &str| -> Option<EntityId> {
+        match look(x) {
+            Look::Entity(i) => Some(EntityId(i)),
+            Look::Other => {
+                *other.borrow_mut() = Some(x.to_string());
+                None
+            }
+            Look::Gone => {
+                let mut g = gone.borrow_mut();
+                let k = match g.iter().position(|n| n == x) {
+                    Some(k) => k,
+                    None => {
+                        g.push(x.to_string());
+                        g.len() - 1
+                    }
+                };
+                Some(EntityId(GONE - k as u32))
+            }
+        }
+    };
+    match brep_core::Ref::from_word_with(w, &ent) {
+        Ok(r) => Ok((r, gone.into_inner())),
+        Err(e) => Err((e, other.into_inner())),
+    }
+}
+
+/// THE spelling of a reference: brep_core's `Ref::to_word_with`, an EntityId through `name` (a statement index) or
+/// `gone` (a placeholder); None when an entity has no spelling.
+pub(crate) fn spell_word(r: &brep_core::Ref, gone: &[String], name: &dyn Fn(u32) -> Option<String>) -> Option<String> {
+    let ok = core::cell::Cell::new(true);
+    let ent = |e: EntityId| -> String {
+        let k = GONE - e.0;
+        let got = if (k as usize) < gone.len() { Some(gone[k as usize].clone()) } else { name(e.0) };
+        got.unwrap_or_else(|| {
+            ok.set(false);
+            String::new()
+        })
+    };
+    let w = r.to_word_with(&ent);
+    if ok.get() { Some(w) } else { None }
+}
+
+/// A word without its outer brackets (the `name` a fault carries, the four words for an index word).
+fn unbracket(w: &str) -> String {
+    let t = w.trim();
+    t.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(t).to_string()
+}
+
+/// The document's entity ids: entity statement `i` (point / line / circle / arc, through `Stmt::plain`) is
+/// `EntityId(i)` — the one map replay stamps, the reader reads and [`upgrade`] / [`edge_word`] spell by.
+pub(crate) struct Ids {
+    ix: BTreeMap<String, u32>,
+    names: BTreeMap<u32, String>,
+}
+
+impl Ids {
+    pub(crate) fn of(doc: &Doc) -> Ids {
+        let mut ids = Ids { ix: BTreeMap::new(), names: BTreeMap::new() };
+        for (i, s) in doc.stmts.iter().enumerate() {
+            if let Stmt::Point { id, .. } | Stmt::Line { id, .. } | Stmt::Circle { id, .. } | Stmt::Arc { id, .. } = s.plain() {
+                ids.ix.insert(id.clone(), i as u32);
+                ids.names.insert(i as u32, id.clone());
+            }
+        }
+        ids
+    }
+    /// An id word of a statement at index `at`: an entity declared before it, else gone.
+    fn look(&self, w: &str, at: usize) -> Look {
+        match self.ix.get(w) {
+            Some(&i) if (i as usize) < at => Look::Entity(i),
+            _ => Look::Gone,
+        }
+    }
+    /// The id of entity statement `i`, if it is declared before `before`.
+    fn name(&self, i: u32, before: usize) -> Option<String> {
+        if (i as usize) < before { self.names.get(&i).cloned() } else { None }
+    }
+}
+
+/// A sketch_core profile with each segment's source restamped from its sketch-local EntityId to the document's
+/// (the declaring statement's index), so a body swept from two sketches never carries two entities under one number.
+fn restamp(mut p: sketch_core::Profile, wk: &Work, ids: &Ids) -> sketch_core::Profile {
+    let doc_id = |e: EntityId| ids.ix.get(&wk.name_of(e)).map(|&i| EntityId(i)).unwrap_or(e);
+    for l in core::iter::once(&mut p.outer).chain(p.holes.iter_mut()) {
+        for e in l.edges.iter_mut() {
+            match e {
+                sketch_core::Edge::Line { src, .. } | sketch_core::Edge::Arc { src, .. } => *src = doc_id(*src),
+            }
+        }
+    }
+    p
+}
+
+/// The first sketch entity a source names (its swept entity, through operands, blends and corners).
+fn entity_of(s: &brep_core::Source) -> Option<EntityId> {
+    use brep_core::Source;
+    match s {
+        Source::Name(_) => None,
+        Source::Swept { entity, .. } => Some(*entity),
+        Source::Operand { of, .. } => entity_of(of),
+        Source::Blend { edge, .. } => edge.faces.iter().find_map(entity_of),
+        Source::Corner { vertex, .. } => vertex.ring.iter().find_map(entity_of),
+    }
+}
+
+/// brep_core's `NameRefusal` on the word `name` as the replay fault, by name (index: the word is an index word).
+fn name_fault(e: brep_core::NameRefusal, name: String, index: bool, src: &Brep, gone: &[String], spell: &dyn Fn(u32) -> Option<String>) -> Fault {
+    use brep_core::NameRefusal as N;
+    let cands = || if index { unique_edges(src) } else { minted_edges(src, spell) };
+    match e {
+        N::NoSuch { .. } => Fault::NoSuchEdge { name, edges: cands() },
+        N::Ambiguous { count, .. } => Fault::AmbiguousEdge { name, edges: cands(), count },
+        N::SourceGone { src: s } => {
+            let source = spell_word(&brep_core::Ref::Face(s.clone()), gone, spell).map(|w| unbracket(&w)).unwrap_or_default();
+            let entity = entity_of(&s).and_then(|e| {
+                let k = GONE - e.0;
+                if (k as usize) < gone.len() { Some(gone[k as usize].clone()) } else { spell(e.0) }
+            });
+            Fault::SourceGone { name, source, entity }
+        }
+        N::WrongKind { want, got } => Fault::WrongKind { name, want, got },
+        N::NotManifold { vertex } => Fault::NotManifold { name, vertex },
+    }
+}
+
+/// The source words (outer brackets off) of every edge of `b` whose reference mints and spells, in edge order.
+fn minted_edges(b: &Brep, spell: &dyn Fn(u32) -> Option<String>) -> Vec<String> {
+    (0..b.edges.len() as u32).filter_map(|e| b.edge_ref(e).ok()).filter_map(|r| spell_word(&r, &[], spell)).map(|w| unbracket(&w)).collect()
+}
+
+/// VUGDOCNAMES (SR1339): the canonical word of a reference minted on a body this document replayed (each swept
+/// entity spelled by the id of the statement that declared it), or None when an entity names no entity statement.
+/// The face's edge tool: `brep.edge_ref(slot)`, then this, then a [`Stmt::Referenced`].
+pub fn edge_word(doc: &Doc, r: &brep_core::Ref) -> Option<String> {
+    let ids = Ids::of(doc);
+    spell_word(r, &[], &|i| ids.name(i, usize::MAX))
+}
+
+/// VUGDOCNAMES (SR1339): the document with each INDEX edge word that resolves on its replayed `on` solid replaced by
+/// the source word that edge mints (`Brep::edge_ref`), spelled with entities declared before the statement. A word
+/// stays as written when the `on` solid did not replay, the word does not resolve today (it keeps faulting by today's
+/// rule), the edge's reference does not mint (`Ambiguous`, `NotManifold`) or names an entity declared after the
+/// statement; a source word is never rewritten. A statement with any source word is a [`Stmt::Referenced`]; one nothing
+/// upgrades is returned unchanged. Pure: replays `doc` once under `tol`; [`crate::write`] of the result is the
+/// upgraded text (the face's save).
+pub fn upgrade(doc: &Doc, tol: Tol) -> Doc {
+    let r = replay(doc, tol);
+    let ids = Ids::of(doc);
+    let mut out = doc.clone();
+    for (i, s) in out.stmts.iter_mut().enumerate() {
+        upgrade_stmt(s, i, &r, &ids);
+    }
+    out
+}
+
+fn upgrade_stmt(s: &mut Stmt, at: usize, r: &Replay, ids: &Ids) {
+    if let Stmt::Driven { stmt, .. } = s {
+        return upgrade_stmt(stmt, at, r, ids);
+    }
+    let (edit, words): (&Stmt, Vec<Result<brep_core::Name, String>>) = match &*s {
+        Stmt::Fillet { edges, .. } | Stmt::Chamfer { edges, .. } => (&*s, edges.iter().map(|n| Ok(*n)).collect()),
+        Stmt::Referenced { edit, edges } => (&**edit, edges.iter().map(|w| match read_word(w, &|_| Look::Gone) {
+            Ok((brep_core::Ref::Name(n), _)) => Ok(n),
+            _ => Err(w.clone()),
+        }).collect()),
+        _ => return,
+    };
+    let on = match edit {
+        Stmt::Fillet { on, .. } | Stmt::Chamfer { on, .. } => on,
+        _ => return,
+    };
+    let Some(src) = r.solids.iter().rev().find(|o| o.id == *on).map(|o| &o.brep) else { return };
+    let mut changed = false;
+    let out: Vec<String> = words
+        .into_iter()
+        .map(|w| match w {
+            Err(t) => t,
+            Ok(n) => {
+                let up = src
+                    .resolve_edge(&brep_core::Ref::Name(n))
+                    .ok()
+                    .and_then(|e| src.edge_ref(e).ok())
+                    .and_then(|rf| spell_word(&rf, &[], &|i| ids.name(i, at)));
+                match up {
+                    Some(w) => {
+                        changed = true;
+                        w
+                    }
+                    None => alloc::format!("[{}]", n.to_word()),
+                }
+            }
+        })
+        .collect();
+    if !changed {
+        return;
+    }
+    let mut bare = edit.clone();
+    if let Stmt::Fillet { edges, .. } | Stmt::Chamfer { edges, .. } = &mut bare {
+        edges.clear();
+    }
+    *s = Stmt::Referenced { edit: alloc::boxed::Box::new(bare), edges: out };
 }
 
 // ---- VUGMAKEMACHINELIB (SR544): the one road from a document to make_core's Machine ----
@@ -569,7 +831,7 @@ fn loops_of(wk: &Work, tol: Tol) -> Vec<String> {
 
 /// The edge names of `b` that resolve to exactly one edge, as their four words, in edge order.
 fn unique_edges(b: &Brep) -> Vec<String> {
-    b.edges.iter().filter(|e| b.edges_named(e.name).count() == 1).map(|e| crate::name_words(&e.name)).collect()
+    b.edges.iter().filter(|e| b.edges_named(e.name).count() == 1).map(|e| e.name.to_word()).collect()
 }
 
 impl core::fmt::Debug for Fault {
@@ -587,6 +849,10 @@ impl core::fmt::Debug for Fault {
             Fault::NoMachine => f.write_str("NoMachine"),
             Fault::NoSuchEdge { name, .. } => write!(f, "NoSuchEdge({:?})", name),
             Fault::AmbiguousEdge { name, .. } => write!(f, "AmbiguousEdge({:?})", name),
+            Fault::SourceGone { source, .. } => write!(f, "SourceGone({:?})", source), // VUGDOCNAMES (SR1339)
+            Fault::WrongKind { name, .. } => write!(f, "WrongKind({:?})", name),
+            Fault::NotManifold { name, .. } => write!(f, "NotManifold({:?})", name),
+            Fault::BadEdgeWord { name, what } => write!(f, "BadEdgeWord({:?}: {})", name, what),
             Fault::EmptyBody => f.write_str("EmptyBody"), // VUGDOCBOOL (SR1332)
             Fault::MultipleSolids { solids } => write!(f, "MultipleSolids({})", solids),
             Fault::NotSweep => f.write_str("NotSweep"),
@@ -601,7 +867,7 @@ impl core::fmt::Debug for Fault {
 
 /// THE extrude / revolve build (step 3's arm, factored so the bare and the combining statement share one road): None
 /// when the sketch is absent (a Doc built in code; the reader refuses it), else the solid or the fault on its line.
-fn sweep(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol) -> Option<Result<Brep, Fault>> {
+fn sweep(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol, ids: &Ids) -> Option<Result<Brep, Fault>> {
     let (sketch, outer) = match s {
         Stmt::Extrude { sketch, outer, .. } | Stmt::Revolve { sketch, outer, .. } => (sketch, outer),
         _ => return Some(Err(Fault::NotSweep)),
@@ -616,6 +882,7 @@ fn sweep(s: &Stmt, by_id: &BTreeMap<String, usize>, work: &[Work], tol: Tol) -> 
     let Some(p) = sketch_core::profiles(&wk.sk, tol).into_iter().find(|p| p.outer.edges.iter().any(|e| e.src() == eo)) else {
         return Some(Err(Fault::NoProfile { loops: loops_of(wk, tol) })); // VUGFACEJOURNALFAULTFIXREF (SR590): the closed loops
     };
+    let p = restamp(p, wk, ids); // VUGDOCNAMES (SR1339): the segments' sources are the document's statements
     let (o, z, x) = wk.frame;
     let frame = match Frame::new(bv3(o), bv3(z), bv3(x)) {
         Ok(f) => f,
@@ -735,6 +1002,7 @@ fn boolean(
 fn stand(bodies: &mut [Body], s: &Stmt, built: &BTreeSet<String>, r: &Replay) {
     let (id, on) = match s {
         Stmt::Fillet { id, on, .. } | Stmt::Chamfer { id, on, .. } => (id, on),
+        Stmt::Referenced { edit, .. } => return stand(bodies, edit, built, r), // VUGDOCNAMES (SR1339)
         _ => return,
     };
     for b in bodies.iter_mut().filter(|b| b.at == *on && b.brep.is_ok()) {

@@ -1,0 +1,108 @@
+MUTATION m3-T3-source-words-unread: replay.rs
+- Word::Text(t) => match read_word(t, &|x: &str| ids.look(x, at)) {
++ Word::Text(t) => match read_word(t, &|_x: &str| { let _ = at; Look::Gone }) {
+rc=101
+red tests: ['test a_fillet_stays_on_its_edge_through_an_inserted_line_and_a_width_change_and_the_index_word_does_not ... FAILED', 'test edges_of_a_cut_body_fillet_and_chamfer_by_their_source_words_to_the_closed_form ... FAILED', 'test a_face_word_refuses_wrong_kind_a_bad_stored_word_refuses_by_name_and_an_index_shift_keeps_the_word ... FAILED', 'test an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count ... FAILED', 'test replay_with_overrides_that_change_the_profile_keep_every_reference_resolved ... FAILED', 'test one_sketch_in_two_features_resolves_per_body_or_refuses_by_name ... FAILED', 'test old_documents_read_replay_and_write_unchanged_and_upgrade_to_the_same_bodies ... FAILED']
+expected red: edges_of_a_cut_body
+sha256 before fcd2ca989602f1e6b43187cf246f3b258a602537236057109e9abc4b07615c87
+sha256 after restore fcd2ca989602f1e6b43187cf246f3b258a602537236057109e9abc4b07615c87 IDENTICAL
+
+ind_a_bad_stored_word_refuses_by_name_and_an_index_shift_keeps_the_word
+   3: names::a_face_word_refuses_wrong_kind_a_bad_stored_word_refuses_by_name_and_an_index_shift_keeps_the_word::{closure#0}
+   4: <names::a_face_word_refuses_wrong_kind_a_bad_stored_word_refuses_by_name_and_an_index_shift_keeps_the_word::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count stdout ----
+
+thread 'an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count' (8571) panicked at unaos/libs/cad/doc_core/tests/names.rs:487:71:
+SourceGone("operand 0 [swept extrude l1]")
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: names::an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count
+   3: names::an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count::{closure#0}
+   4: <names::an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- replay_with_overrides_that_change_the_profile_keep_every_reference_resolved stdout ----
+
+thread 'replay_with_overrides_that_change_the_profile_keep_every_reference_resolved' (8579) panicked at unaos/libs/cad/doc_core/tests/names.rs:509:9:
+w=40 h=30: [Failure { line: 16, id: "f1", fault: SourceGone("swept extrude l2") }, Failure { line: 17, id: "c1", fault: Upstream("f1") }]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: names::replay_with_overrides_that_change_the_profile_keep_every_reference_resolved
+   3: names::replay_with_overrides_that_change_the_profile_keep_every_reference_resolved::{closure#0}
+   4: <names::replay_with_overrides_that_change_the_profile_keep_every_reference_resolved::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- one_sketch_in_two_features_resolves_per_body_or_refuses_by_name stdout ----
+
+thread 'one_sketch_in_two_features_resolves_per_body_or_refuses_by_name' (8578) panicked at unaos/libs/cad/doc_core/tests/names.rs:447:5:
+[Failure { line: 15, id: "f1", fault: SourceGone("swept extrude l2") }, Failure { line: 16, id: "f2", fault: SourceGone("swept extrude l2") }]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: names::one_sketch_in_two_features_resolves_per_body_or_refuses_by_name
+   3: names::one_sketch_in_two_features_resolves_per_body_or_refuses_by_name::{closure#0}
+   4: <names::one_sketch_in_two_features_resolves_per_body_or_refuses_by_name::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- old_documents_read_replay_and_write_unchanged_and_upgrade_to_the_same_bodies stdout ----
+
+thread 'old_documents_read_replay_and_write_unchanged_and_upgrade_to_the_same_bodies' (8577) panicked at unaos/libs/cad/doc_core/tests/names.rs:400:9:
+assertion `left == right` failed: vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point p1 sketch=s1 x=0 y=0
+point p2 sketch=s1 x=10 y=0
+point p3 sketch=s1 x=10 y=10
+point p4 sketch=s1 x=0 y=10
+line l1 sketch=s1 a=p1 b=p2
+line l2 sketch=s1 a=p2 b=p3
+line l3 sketch=s1 a=p3 b=p4
+line l4 sketch=s1 a=p4 b=p1
+extrude e1 sketch=s1 outer=l1 dir=[0 0 1] length=10
+fillet f1 on=e1 edges=[[extrude cap_end 0 0] [extrude sweep 0 1]] r=1
+
+  left: [Failure { line: 12, id: "f1", fault: SourceGone("swept extrude l1") }]
+ right: [Failure { line: 12, id: "f1", fault: Brep(CornerNotBlended { vertex: Id(6), reason: "partial" }) }]
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<alloc::vec::Vec<doc_core::replay::Failure>, alloc::vec::Vec<doc_core::replay::Failure>>
+   4: names::old_documents_read_replay_and_write_unchanged_and_upgrade_to_the_same_bodies
+   5: names::old_documents_read_replay_and_write_unchanged_and_upgrade_to_the_same_bodies::{closure#0}
+   6: <names::old_documents_read_replay_and_write_unchanged_and_upgrade_to_the_same_bodies::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    a_face_word_refuses_wrong_kind_a_bad_stored_word_refuses_by_name_and_an_index_shift_keeps_the_word
+    a_fillet_stays_on_its_edge_through_an_inserted_line_and_a_width_change_and_the_index_word_does_not
+    an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count
+    edges_of_a_cut_body_fillet_and_chamfer_by_their_source_words_to_the_closed_form
+    old_documents_read_replay_and_write_unchanged_and_upgrade_to_the_same_bodies
+    one_sketch_in_two_features_resolves_per_body_or_refuses_by_name
+    replay_with_overrides_that_change_the_profile_keep_every_reference_resolved
+
+test result: FAILED. 5 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+   Compiling doc_core v0.1.0 (/home/user/exec/vugdocnames/unaos/libs/cad/doc_core)
+warning: method `look` is never used
+   --> unaos/libs/cad/doc_core/src/replay.rs:625:8
+    |
+613 | impl Ids {
+    | -------- method in this implementation
+...
+625 |     fn look(&self, w: &str, at: usize) -> Look {
+    |        ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `doc_core` (lib) generated 1 warning
+    Finished `test` profile [unoptimized] target(s) in 5.21s
+     Running tests/names.rs (tgt/debug/build/doc_core/b0fdfcffd577f587/out/names-b0fdfcffd577f587)
+error: test failed, to rerun pass `-p doc_core --test names`
+error: 1 target failed:
+    `-p doc_core --test names`

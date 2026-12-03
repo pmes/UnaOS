@@ -1269,7 +1269,7 @@ impl Journal {
                 let (Stmt::Extrude { outer, .. } | Stmt::Revolve { outer, .. }) = bare(self.doc.stmts.get(i)?) else { return None }; // VUGFACEBODIES (SR1340)
                 loops.iter().filter(|l| *l != outer).map(|l| renamed(&own, &[(outer.clone(), l.clone())])).collect()
             }
-            Fault::NoSuchEdge { name, edges } | Fault::AmbiguousEdge { name, edges } => {
+            Fault::NoSuchEdge { name, edges } | Fault::AmbiguousEdge { name, edges, .. } => {
                 let bad = format!("[{name}]");
                 if !own.contains(bad.as_str()) {
                     return None;

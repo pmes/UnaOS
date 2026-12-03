@@ -1,0 +1,13 @@
+VUGDOCNAMES (SR1339) suites, host only, private target dir, --offline --locked --no-fail-fast
+cargo test -p doc_core -p sketch_core -p brep_core -p make_core -p geom_core -p mesh_core -p vugface_core -p vug-view -p photo -p scan -p doc_host
+  before (f3bf6382e): rc 0, 503 passed, 0 failed, 0 ignored (suite-names-before.txt)
+  after  (this commit): rc 0, 515 passed, 0 failed, 0 ignored (suite-names-after.txt)
+  name sets: only before = a_fillet_on_a_cut_body_meets_ambiguous_edge_until_names_carry_their_source (the one flip, renamed);
+             only after  = its new name a_fillet_on_a_cut_body_resolves_by_its_source_to_the_closed_form + 12 tests in tests/names.rs
+cargo test -p doc_core alone: before 105 / 0, after 117 / 0 (12 added, 1 renamed)
+cargo check -p doc_core --no-default-features: rc 0; go-red (x.sqrt() appended to lib.rs) rc 101 "no method named sqrt found for type f64", restored by sha256
+fixture geometry: dump-base.txt (doc_core at f3bf6382e via git archive) and dump-tip.txt byte-identical (20 fixture literals, 12 solids: vertex bits, Names, curves, surfaces, volume bits, failures, bodies)
+older build: doc_core at f3bf6382e on four source-form documents refuses BadValue(edges) at the new word's column; the old-form control reads (older-reader.txt); this commit's reader reads all five
+mutations (gored-*.txt): seven, each red on its table, each file restored byte-identical by sha256
+./arroyo gates: before 25 run 23 green (deps, blueprint red: vug.md:40 anchor vessels/vug-view/src/journal.rs:566 past the file's 25 lines); after 25 run 24 green (deps red: deps-audit --check 90 crates, 25 failing)
+ledger-check: GATE-LEDGER RED 2960 before (3741 rows) and 2960 after (3742 rows)

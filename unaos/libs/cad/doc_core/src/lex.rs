@@ -17,7 +17,7 @@ use crate::{
     AXES, Cons, Doc, FACE_DIRS, FORMAT, KINEMATICS, MACHINE_KINDS, MachineStmt, POWER_KINDS, PRef, Pose, Refusal, SIDES, Stmt, YESNO,
     TOOL_KINDS, Tol, UNITS, VERSION, What, of_word,
 };
-use crate::{OP_KINDS, ROLES}; // VUGFACEFILLET (SR511)
+use crate::replay::{Look, read_word, spell_word}; // VUGDOCNAMES (SR1339): THE word road (brep_core's grammar)
 use crate::{Lib, MachineLib}; // VUGMAKEMACHINELIB (SR544)
 use crate::{BOOL_OPS, COMBINES}; // VUGDOCBOOL (SR1332)
 use crate::Slot; // VUGDOCPARAM (SR1334)
@@ -281,12 +281,13 @@ pub fn read_with(text: &str, lib: &dyn Lib) -> Result<Doc, Refusal> {
 /// expression parsed and resolved, never evaluated, and kept), every later expression reads it. [`crate::replay_with`]'s.
 pub(crate) fn read_in(text: &str, lib: &dyn Lib, overrides: &BTreeMap<String, f64>) -> Result<Doc, Refusal> {
     let mut doc: Option<Doc> = None;
-    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone() }; // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
+    let mut st = State { decls: BTreeMap::new(), machine: false, stock: false, photo: false, bodies: BTreeMap::new(), params: BTreeMap::new(), overrides: overrides.clone(), ents: BTreeMap::new(), at: 0 }; // VUGDOCNAMES (SR1339): ents, at // VUGDOCPHOTOREF (SR652): photo; VUGDOCBOOL (SR1332): bodies; VUGDOCPARAM (SR1334): params
     for (n, raw) in text.split('\n').enumerate() {
         let line = n as u32 + 1;
         let raw = raw.strip_suffix('\r').unwrap_or(raw);
         let Some(t) = lex_line(raw, line)? else { continue };
         if let Some(d) = doc.as_mut() {
+            st.at = d.stmts.len() as u32; // VUGDOCNAMES (SR1339): this statement's index
             let s = statement(t, line, &mut st, lib)?;
             d.stmts.push(s);
             d.lines.push(line);
@@ -342,6 +343,10 @@ struct State {
     /// VUGDOCPARAM (SR1334): each param's value so far, and the overrides a [`crate::replay_with`] re-read carries.
     params: BTreeMap<String, f64>,
     overrides: BTreeMap<String, f64>,
+    /// VUGDOCNAMES (SR1339): each entity id and the index of the statement that declared it (replay's `EntityId`), and
+    /// the index of the statement being read.
+    ents: BTreeMap<String, u32>,
+    at: u32,
 }
 
 impl State {
@@ -658,6 +663,7 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             };
             f.done()?;
             let name = st.declare(id, line, Kind::Entity, Some(sketch))?;
+            st.ents.insert(name.clone(), st.at); // VUGDOCNAMES (SR1339)
             with_id(s, name)
         }
         "extrude" | "revolve" => {
@@ -832,20 +838,27 @@ fn statement(t: Toks, line: u32, st: &mut State, lib: &dyn Lib) -> Result<Stmt, 
             f.done()?;
             Stmt::Op { id: st.declare(id, line, Kind::Op, None)?, on, op }
         }
-        // VUGFACEFILLET (SR511): `fillet <id> on=<feature> edges=[[op role a b] ...] r=` / `chamfer ... d1= d2=`; a
-        // feature itself, so an Op or a later edit may stand on it.
+        // VUGFACEFILLET (SR511): `fillet <id> on=<feature> edges=[<word> ...] r=` / `chamfer ... d1= d2=`; a feature
+        // itself, so an Op or a later edit may stand on it. VUGDOCNAMES (SR1339): every word index form -> the bare
+        // statement (today's Doc); any source word -> `Stmt::Referenced`, every word canonical.
         "fillet" | "chamfer" => {
             let id = need_id(tid, line, vcol)?;
             let on = f.target(st, "on", Kind::Feature)?;
             let ev = f.req("edges")?;
-            let edges = edge_names(&ev, "edges", line)?;
+            let words = edge_words(&ev, "edges", line, st)?;
             let vals = if verb == "fillet" { [f.f64("r")?, 0.0] } else { [f.f64("d1")?, f.f64("d2")?] };
             f.done()?;
             let id = st.declare(id, line, Kind::Feature, None)?;
-            if verb == "fillet" {
-                Stmt::Fillet { id, on, edges, r: vals[0] }
-            } else {
-                Stmt::Chamfer { id, on, edges, d1: vals[0], d2: vals[1] }
+            let edit = |edges: Vec<brep_core::Name>| {
+                if verb == "fillet" {
+                    Stmt::Fillet { id: id.clone(), on: on.clone(), edges, r: vals[0] }
+                } else {
+                    Stmt::Chamfer { id: id.clone(), on: on.clone(), edges, d1: vals[0], d2: vals[1] }
+                }
+            };
+            match words {
+                Words::Index(n) => edit(n),
+                Words::Source(t) => Stmt::Referenced { edit: Box::new(edit(Vec::new())), edges: t },
             }
         }
         "scan" => {
@@ -1135,29 +1148,87 @@ fn op_stmt(verb: &str, f: &mut Fields) -> Result<Op, Refusal> {
     })
 }
 
-// ---- VUGFACEFILLET (SR511): the edge names of a fillet / chamfer ----
+// ---- VUGFACEFILLET (SR511): the edge words of a fillet / chamfer; VUGDOCNAMES (SR1339): brep_core's word road ----
 
-/// `[[op role a b] ...]`: a non-empty list of brep_core `Name`s, each four words (the `OP_KINDS` / `ROLES` words and
-/// two u32); any other shape or word is `BadValue { key }` at the offending value.
-fn edge_names(v: &V, key: &str, line: u32) -> Result<Vec<brep_core::Name>, Refusal> {
+/// The edge words of one statement: all index words (today's `Name`s), or the canonical text of every word.
+enum Words {
+    Index(Vec<brep_core::Name>),
+    Source(Vec<String>),
+}
+
+/// The lexed word `v` as text for brep_core's reader, and each token's byte offset in it with its column on the line;
+/// an expression or a string inside a word refuses as before (`BadNumber` / `BadValue`).
+fn render(v: &V, key: &str, line: u32, out: &mut String, cols: &mut Vec<(usize, u32)>) -> Result<(), Refusal> {
+    match &v.val {
+        Val::List(xs) => {
+            cols.push((out.len(), v.col));
+            out.push('[');
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                render(x, key, line, out, cols)?;
+            }
+            out.push(']');
+            Ok(())
+        }
+        Val::Word(w) => {
+            cols.push((out.len(), v.col));
+            out.push_str(w);
+            Ok(())
+        }
+        Val::Expr { .. } => Err(Refusal { line, col: v.col, what: What::BadNumber }),
+        Val::Str(_) => Err(bad(v, key, line)),
+    }
+}
+
+/// `[<word> ...]`: a non-empty list of brep_core edge words, each read by `Ref::from_word_with` (THE grammar; an index
+/// word `[op role a b]` is `Ref::Name`) with each id word looked up among the entities declared on earlier lines (an id
+/// declared earlier that is no entity refuses `WrongTarget`; an id not declared earlier reads as a source that is gone,
+/// replay's `SourceGone`); brep_core's named reason maps to `BadNumber` (a bad number) or `BadValue { key }` at the
+/// offending token's column.
+fn edge_words(v: &V, key: &str, line: u32, st: &State) -> Result<Words, Refusal> {
     let xs = list(v, key, line)?;
     if xs.is_empty() {
         return Err(bad(v, key, line));
     }
-    let mut out = Vec::new();
+    let look = |w: &str| match st.decls.get(w) {
+        Some((Kind::Entity, _)) => st.ents.get(w).map(|&i| Look::Entity(i)).unwrap_or(Look::Gone),
+        Some(_) => Look::Other,
+        None => Look::Gone,
+    };
+    let name = |i: u32| st.ents.iter().find(|(_, k)| **k == i).map(|(n, _)| n.clone());
+    let mut names = Vec::new();
+    let mut texts = Vec::new();
+    let mut index = true;
     for x in xs {
-        let w = list(x, key, line)?;
-        if w.len() != 4 {
-            return Err(bad(x, key, line));
+        list(x, key, line)?;
+        let mut text = String::new();
+        let mut cols = Vec::new();
+        render(x, key, line, &mut text, &mut cols)?;
+        let col_of = |at: usize| cols.iter().rev().find(|(o, _)| *o <= at).map(|(_, c)| *c).unwrap_or(x.col);
+        match read_word(&text, &look) {
+            Ok((brep_core::Ref::Name(n), _)) => {
+                names.push(n);
+                texts.push(alloc::format!("[{}]", n.to_word()));
+            }
+            Ok((r, gone)) => {
+                index = false;
+                let w = spell_word(&r, &gone, &name).ok_or_else(|| bad(x, key, line))?;
+                texts.push(w);
+            }
+            Err((e, other)) => {
+                let col = col_of(e.at);
+                let what = match (e.what, other) {
+                    ("unknown entity", Some(id)) => What::WrongTarget(id),
+                    ("bad number", _) => What::BadNumber,
+                    _ => What::BadValue { key: key.to_string() },
+                };
+                return Err(Refusal { line, col, what });
+            }
         }
-        out.push(brep_core::Name {
-            op: pick(&w[0], key, line, &OP_KINDS)?,
-            role: pick(&w[1], key, line, &ROLES)?,
-            a: int_max(&w[2], key, line, u32::MAX as u64)? as u32,
-            b: int_max(&w[3], key, line, u32::MAX as u64)? as u32,
-        });
     }
-    Ok(out)
+    Ok(if index { Words::Index(names) } else { Words::Source(texts) })
 }
 
 // ---- VUGMAKEMACHINELIB (SR544): a machine from a library ----

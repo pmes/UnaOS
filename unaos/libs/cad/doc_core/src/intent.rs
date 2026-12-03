@@ -204,6 +204,11 @@ fn fault_name(f: &Fault) -> String {
         Fault::MultipleSolids { solids } => format!("multiple-solids({})", solids),
         Fault::NotSweep => String::from("not-sweep"),
         Fault::Flush { refusal, hint } => format!("brep {:?}: {}", refusal, hint),
+        // VUGDOCNAMES (SR1339): an edge word's named refusals.
+        Fault::SourceGone { source, .. } => format!("source-gone({})", source),
+        Fault::WrongKind { name: n, .. } => format!("wrong-kind({})", n),
+        Fault::NotManifold { name: n, .. } => format!("not-manifold({})", n),
+        Fault::BadEdgeWord { name: n, what } => format!("bad-edge-word({}: {})", n, what),
     }
 }
 

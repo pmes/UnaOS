@@ -129,6 +129,10 @@ pub fn diff(old: &Doc, new: &Doc) -> Diff {
     let old_ix: BTreeMap<&str, usize> = old_keys.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
     let new_ix: BTreeMap<&str, usize> = new_keys.iter().enumerate().map(|(i, k)| (k.as_str(), i)).collect();
     let moved = moves(old, &old_keys, new, &new_keys);
+    // VUGDOCNAMES (SR1339): the upgraded documents, made only when an `edges` field differs as text and then at most
+    // once per side for the whole call (`get_or_insert_with`): a diff with no `edges` difference replays nothing.
+    let mut up_old: Option<Doc> = None;
+    let mut up_new: Option<Doc> = None;
 
     for (i, s) in old.stmts.iter().enumerate() {
         if !new_ix.contains_key(old_keys[i].as_str()) {
@@ -148,7 +152,22 @@ pub fn diff(old: &Doc, new: &Doc) -> Diff {
         }
         let otext = stmt_text(&old.stmts[i]);
         let (overb, oitems) = split(&otext);
-        let fields = fields(overb, &oitems, nverb, &nitems, lin, ang);
+        let mut fields = fields(overb, &oitems, nverb, &nitems, lin, ang);
+        // VUGDOCNAMES (SR1339): an `edges` field compares on the UPGRADED form (the identity of an edge is only decidable
+        // on the replayed body; the upgraded word is that identity written down, the save's own road), so an
+        // upgrade-only rewrite (an index word -> the source word of the same edge) is no change; a real one is named
+        // with the original texts.
+        if fields.iter().any(|f| f.key == "edges") {
+            let uo = up_old.get_or_insert_with(|| crate::upgrade(old, old.tol));
+            let un = up_new.get_or_insert_with(|| crate::upgrade(new, new.tol));
+            let (ot, nt) = (stmt_text(&uo.stmts[i]), stmt_text(&un.stmts[j]));
+            let edges = |t: &str| split(t).1.iter().find(|(k, _)| *k == "edges").map(|(_, v)| v.to_string());
+            if let (Some(a), Some(b)) = (edges(&ot), edges(&nt)) {
+                if same_value(&a, &b, lin) {
+                    fields.retain(|f| f.key != "edges");
+                }
+            }
+        }
         if !fields.is_empty() {
             entries.push(Entry::Changed { id: key.clone(), verb: nverb.to_string(), fields });
         }
@@ -189,6 +208,7 @@ fn ordered(s: &Stmt) -> bool {
     // VUGBREPEDGESNAMED (SR524): fillet / chamfer join the set, so a reordered edit is a Moved, not silence.
     matches!(s, Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Op { .. })
         || matches!(s, Stmt::Combined { .. } | Stmt::Boolean { .. }) // VUGDOCBOOL (SR1332): replay reads their order
+        || matches!(s, Stmt::Referenced { .. }) // VUGDOCNAMES (SR1339): a fillet / chamfer in the source form
 }
 
 /// The ordered statements both documents hold that left the longest increasing run: key -> (old, new) 1-based

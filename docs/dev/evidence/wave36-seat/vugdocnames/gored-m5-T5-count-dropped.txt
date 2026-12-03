@@ -1,0 +1,54 @@
+MUTATION m5-T5-count-dropped: replay.rs
+- N::Ambiguous { count, .. } => Fault::AmbiguousEdge { name, edges: cands(), count },
++ N::Ambiguous { .. } => Fault::AmbiguousEdge { name, edges: cands(), count: 0 },
+rc=101
+red tests: ['test an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count ... FAILED']
+expected red: an_edge_word_on_a_split_face
+sha256 before fcd2ca989602f1e6b43187cf246f3b258a602537236057109e9abc4b07615c87
+sha256 after restore fcd2ca989602f1e6b43187cf246f3b258a602537236057109e9abc4b07615c87 IDENTICAL
+
+
+running 12 tests
+test a_deleted_sketch_line_refuses_source_gone_naming_it_at_the_fillets_line ... ok
+test a_misspelt_entity_reads_refuses_source_gone_by_its_spelling_and_is_never_upgraded ... ok
+test an_unrelated_upstream_edit_does_not_change_an_upgraded_word ... ok
+test a_face_word_refuses_wrong_kind_a_bad_stored_word_refuses_by_name_and_an_index_shift_keeps_the_word ... ok
+test a_fillet_stays_on_its_edge_through_an_inserted_line_and_a_width_change_and_the_index_word_does_not ... ok
+test edges_of_a_cut_body_fillet_and_chamfer_by_their_source_words_to_the_closed_form ... ok
+test one_sketch_in_two_features_resolves_per_body_or_refuses_by_name ... ok
+test old_documents_read_replay_and_write_unchanged_and_upgrade_to_the_same_bodies ... ok
+test replay_with_overrides_that_change_the_profile_keep_every_reference_resolved ... ok
+test the_words_round_trip_refuse_by_name_and_column_and_diff_sees_through_an_upgrade ... ok
+test an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count ... FAILED
+test every_swept_source_names_an_entity_statement_of_its_document ... ok
+
+failures:
+
+---- an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count stdout ----
+
+thread 'an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count' (8784) panicked at unaos/libs/cad/doc_core/tests/names.rs:488:5:
+assertion `left == right` failed: the top front edge is split in two by the slot
+  left: 0
+ right: 2
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<u32, u32>
+   4: names::an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count
+   5: names::an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count::{closure#0}
+   6: <names::an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    an_edge_word_on_a_split_face_pair_refuses_ambiguous_with_its_count
+
+test result: FAILED. 11 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+
+   Compiling doc_core v0.1.0 (/home/user/exec/vugdocnames/unaos/libs/cad/doc_core)
+    Finished `test` profile [unoptimized] target(s) in 5.43s
+     Running tests/names.rs (tgt/debug/build/doc_core/b0fdfcffd577f587/out/names-b0fdfcffd577f587)
+error: test failed, to rerun pass `-p doc_core --test names`
+error: 1 target failed:
+    `-p doc_core --test names`
