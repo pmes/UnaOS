@@ -23,6 +23,11 @@
 //!
 //! [`Section`], [`Answer`] and [`Faces`] are DATA ONLY in this arc: no caller branches on them (FACECORE, plan step 4,
 //! may change them freely); the tests hold them to the dispatch and to the kernel table they were measured from.
+//!
+//! STRIAKEYRULINGS (LEDGER SR1305, RULINGS R134): the two keys SR1301 found with two meanings are ruled. Left / Right
+//! step the playhead ONE frame on both faces (`prev` / `next`; Shift+Left / Shift+Right ten, `prev 10` / `next 10`),
+//! and b / B are the nudge on both; `h` is history and the digits stay grade / opacity on both, with no row for the
+//! kernel's "H then a digit" count undo. Nudge by ten is Ctrl+Left / Ctrl+Right on the host (Alt+arrows are pan).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -88,9 +93,9 @@ pub enum Answer {
     Face,
 }
 
-/// Which faces answered the key at SR1301's cut (data only): `Both` (the kernel Player's byte table fired the same
-/// word), `Host` (the host face alone, or the kernel binds the byte to another word: a ruling owed), `Ring` (the kernel
-/// alone; the row has no host spelling).
+/// Which faces answer the key (data only): `Both` (the kernel Player's byte table fired the same word at SR1301's cut,
+/// or R134 rules that both faces answer it: Left / Right, h and 1..6, whose kernel rewiring onto this table is owed to
+/// the bench), `Host` (the host face alone), `Ring` (the kernel alone; the row has no host spelling).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Faces {
     Both,
@@ -141,10 +146,17 @@ pub const ROWS: &[KeyRow] = &[
     row(Key::Char('Z'), SHIFT | META, &["Meta+Shift+Z"], "redo", Section::Edit, Answer::Editor, Faces::Host),
     row(Key::Char('s'), CTRL, &["Ctrl+s"], "save", Section::File, Answer::Face, Faces::Host),
     row(Key::Char('s'), META, &["Meta+s"], "save", Section::File, Answer::Face, Faces::Host),
-    row(Key::Named(Named::Left), 0, &["Left", "\u{f702}"], "nudge-", Section::Edit, Answer::Editor, Faces::Host),
-    row(Key::Named(Named::Right), 0, &["Right", "\u{f703}"], "nudge+", Section::Edit, Answer::Editor, Faces::Host),
-    row(Key::Named(Named::Left), SHIFT, &["Shift+Left"], "nudge-10", Section::Edit, Answer::Face, Faces::Host),
-    row(Key::Named(Named::Right), SHIFT, &["Shift+Right"], "nudge+10", Section::Edit, Answer::Face, Faces::Host),
+    // STRIAKEYRULINGS (LEDGER SR1305, R134): Left / Right step the playhead one frame (`prev` / `next`) and b / B nudge,
+    // on both faces; Shift+Left / Shift+Right step it ten frames (`prev 10` / `next 10`, editor.rs `step_words`); nudge
+    // by ten moves to Ctrl+Left / Ctrl+Right (the seat's MEASURE, decision 1A: Alt+arrows are pan, Alt+Shift+arrows src).
+    row(Key::Named(Named::Left), 0, &["Left", "\u{f702}"], "prev", Section::Play, Answer::Editor, Faces::Both),
+    row(Key::Named(Named::Right), 0, &["Right", "\u{f703}"], "next", Section::Play, Answer::Editor, Faces::Both),
+    row(Key::Named(Named::Left), SHIFT, &["Shift+Left"], "prev 10", Section::Play, Answer::Editor, Faces::Host),
+    row(Key::Named(Named::Right), SHIFT, &["Shift+Right"], "next 10", Section::Play, Answer::Editor, Faces::Host),
+    row(Key::Char('b'), 0, &["b"], "nudge-", Section::Edit, Answer::Editor, Faces::Both),
+    row(Key::Char('B'), 0, &["B"], "nudge+", Section::Edit, Answer::Editor, Faces::Both),
+    row(Key::Named(Named::Left), CTRL, &["Ctrl+Left"], "nudge-10", Section::Edit, Answer::Face, Faces::Host),
+    row(Key::Named(Named::Right), CTRL, &["Ctrl+Right"], "nudge+10", Section::Edit, Answer::Face, Faces::Host),
     row(Key::Char('['), 0, &["["], "[", Section::Edit, Answer::Editor, Faces::Both),
     row(Key::Char(']'), 0, &["]"], "]", Section::Edit, Answer::Editor, Faces::Both),
     row(Key::Char('I'), 0, &["I"], "mark in", Section::Marks, Answer::Editor, Faces::Host),
@@ -198,16 +210,16 @@ pub const ROWS: &[KeyRow] = &[
     row(Key::Char('"'), 0, &["\""], "track-gain+", Section::Audio, Answer::Editor, Faces::Both),
     row(Key::Char('Q'), 0, &["Q"], "mute", Section::Audio, Answer::Editor, Faces::Both),
     row(Key::Char('S'), 0, &["S"], "solo", Section::Audio, Answer::Editor, Faces::Both),
-    row(Key::Char('h'), 0, &["h"], "history", Section::View, Answer::Face, Faces::Host),
+    row(Key::Char('h'), 0, &["h"], "history", Section::View, Answer::Face, Faces::Both), // R134: `h` is history on both faces (no row for the kernel's H then a digit)
     row(Key::Char('i'), CTRL, &["Ctrl+i"], "info", Section::View, Answer::Face, Faces::Host),
     row(Key::Char('i'), META, &["Meta+i"], "info", Section::View, Answer::Face, Faces::Host),
     row(Key::Char('n'), 0, &["n"], "snap", Section::View, Answer::Face, Faces::Both),
-    row(Key::Char('1'), 0, &["1"], "bright-", Section::Picture, Answer::Editor, Faces::Host),
-    row(Key::Char('2'), 0, &["2"], "bright+", Section::Picture, Answer::Editor, Faces::Host),
-    row(Key::Char('3'), 0, &["3"], "contrast-", Section::Picture, Answer::Editor, Faces::Host),
-    row(Key::Char('4'), 0, &["4"], "contrast+", Section::Picture, Answer::Editor, Faces::Host),
-    row(Key::Char('5'), 0, &["5"], "sat-", Section::Picture, Answer::Editor, Faces::Host),
-    row(Key::Char('6'), 0, &["6"], "sat+", Section::Picture, Answer::Editor, Faces::Host),
+    row(Key::Char('1'), 0, &["1"], "bright-", Section::Picture, Answer::Editor, Faces::Both), // R134: the digits stay grade / opacity on both faces
+    row(Key::Char('2'), 0, &["2"], "bright+", Section::Picture, Answer::Editor, Faces::Both),
+    row(Key::Char('3'), 0, &["3"], "contrast-", Section::Picture, Answer::Editor, Faces::Both),
+    row(Key::Char('4'), 0, &["4"], "contrast+", Section::Picture, Answer::Editor, Faces::Both),
+    row(Key::Char('5'), 0, &["5"], "sat-", Section::Picture, Answer::Editor, Faces::Both),
+    row(Key::Char('6'), 0, &["6"], "sat+", Section::Picture, Answer::Editor, Faces::Both),
     row(Key::Char('8'), 0, &["8"], "opacity-", Section::Picture, Answer::Editor, Faces::Both),
     row(Key::Char('9'), 0, &["9"], "opacity+", Section::Picture, Answer::Editor, Faces::Both),
     row(Key::Char('e'), CTRL, &["Ctrl+e"], "clip-off", Section::Picture, Answer::Editor, Faces::Both),
@@ -409,8 +421,6 @@ pub const ROWS: &[KeyRow] = &[
     row(Key::Char('}'), 0, &[], "}", Section::Edit, Answer::Editor, Faces::Ring),
     row(Key::Char('0'), 0, &[], "zoom0", Section::View, Answer::Editor, Faces::Ring),
     row(Key::Char('f'), 0, &[], "size", Section::Edit, Answer::Editor, Faces::Ring),
-    row(Key::Char('b'), 0, &[], "nudge-", Section::Edit, Answer::Editor, Faces::Ring),
-    row(Key::Char('B'), 0, &[], "nudge+", Section::Edit, Answer::Editor, Faces::Ring),
     row(Key::Char('M'), 0, &[], "unmark", Section::Marks, Answer::Editor, Faces::Ring),
     row(Key::Char('g'), 0, &[], "gap", Section::Edit, Answer::Editor, Faces::Ring),
     row(Key::Char('G'), 0, &[], "close-gaps sync", Section::Edit, Answer::Editor, Faces::Ring),
@@ -660,6 +670,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("nudge+", "move the selection one frame later"),
     ("nudge-10", "move the selection 10 frames earlier"), // STRIANUDGE (SR855)
     ("nudge+10", "move the selection 10 frames later"),
+    ("prev", "playhead one frame back"), ("next", "playhead one frame on"), ("prev 10", "playhead 10 frames back"), ("next 10", "playhead 10 frames on"), // STRIAKEYRULINGS (SR1305, R134): Left / Right and Shift+Left / Shift+Right
     ("[", "clip start one frame earlier; a selected transition one frame shorter"), // STRIATRANSITIONMORE (SR956): the key's two roads (Face::transition_verb first)
     ("]", "clip start one frame later; a selected transition one frame longer"),
     ("mark in", "export from the playhead"),
@@ -803,7 +814,11 @@ mod onekeys_tests {
     use crate::{Clip, Kind, Timeline};
 
     /// The verbs reachable on the host but not on the UnaOS ring (no row of theirs has a ring byte), measured at
-    /// SR1301's cut: the cost of plan A1 (modifier bits on ring key events). The count may only shrink.
+    /// SR1301's cut: the cost of plan A1 (modifier bits on ring key events). The count may only shrink, except by a
+    /// ruling that adds verbs. SR1301 pinned 143 as a bound (`<=`); the count at its cut (5bb59bf55) measures 141. At
+    /// SR1305 (R134, the seat's MEASURE) it is 143 = 141 + `prev 10` / `next 10` (on Shift+Left / Shift+Right, modified
+    /// keys the ring cannot carry); `prev` / `next`, `nudge-` / `nudge+`, `history` and the digits keep or gain a ring
+    /// byte and `nudge-10` / `nudge+10` stay unreached on Ctrl+Left / Ctrl+Right. `keyrulings_r134_rows` holds it exact.
     const RING_UNREACHED_PIN: usize = 143;
 
     /// V1 and A1 hold A[0,20)@0 and B[0,10)@30, V2 holds B[0,10)@30; the playhead at 5, V1's first clip selected.
@@ -945,5 +960,75 @@ mod onekeys_tests {
         let unreached: Vec<&str> = verbs().into_iter().filter(|w| !ROWS.iter().any(|r| r.verb == *w && ring_byte(r.key, r.mods).is_some())).collect();
         assert!(unreached.len() <= RING_UNREACHED_PIN, "{} verbs unreached on the ring (pin {RING_UNREACHED_PIN}): {unreached:?}", unreached.len());
         assert!(!unreached.is_empty(), "a control: today's ABI carries no modifier");
+    }
+
+    /// STRIAKEYRULINGS (SR1305, R134): Left / Right are `prev` / `next` and b / B the nudge on BOTH faces (the host
+    /// spelling and the ring byte fire the same row), Shift+Left / Shift+Right step ten, Ctrl+Left / Ctrl+Right nudge ten,
+    /// h is history and the digits grade / opacity on both; no row is a count undo or plain H. The steps move only the
+    /// playhead (one frame, no commit); the nudge moves the selection (one commit).
+    #[test]
+    fn keyrulings_r134_rows() {
+        let both = [("Left", 0x1D, "prev"), ("Right", 0x1C, "next"), ("b", b'b', "nudge-"), ("B", b'B', "nudge+"), ("h", b'h', "history"), ("1", b'1', "bright-"), ("2", b'2', "bright+"), ("3", b'3', "contrast-"), ("4", b'4', "contrast+"), ("5", b'5', "sat-"), ("6", b'6', "sat+"), ("8", b'8', "opacity-"), ("9", b'9', "opacity+")];
+        for (h, b, w) in both {
+            assert_eq!(host_verb(h), Some(w), "{h}");
+            assert_eq!(ring_row(b).map(|r| (r.verb, r.faces)), Some((w, Faces::Both)), "byte {b:#04x}");
+        }
+        assert_eq!((host_verb("\u{f702}"), host_verb("\u{f703}")), (Some("prev"), Some("next")), "AppKit's arrows");
+        for (h, w) in [("Shift+Left", "prev 10"), ("Shift+Right", "next 10"), ("Ctrl+Left", "nudge-10"), ("Ctrl+Right", "nudge+10")] {
+            let r = host_row(h).expect(h);
+            assert_eq!((r.verb, r.faces, ring_byte(r.key, r.mods)), (w, Faces::Host, None), "{h}");
+        }
+        assert!(ROWS.iter().all(|r| !r.verb.starts_with("undo ")), "no count undo row (R134)");
+        assert!(!ROWS.iter().any(|r| r.key == Key::Char('H') && r.mods == 0), "no plain H row (R134)");
+        assert_eq!(ring_row(b'H'), None);
+
+        let mut st = fixture();
+        let (tl0, depth) = (st.timeline.clone(), st.undo_depth());
+        for (w, want) in [("next", 6), ("prev", 5), ("next 10", 15), ("prev 10", 5), ("prev 10", 0), ("next 3", 3)] {
+            assert_eq!(st.verb(w), Some(Ok(())), "{w}");
+            assert_eq!(st.playhead, want, "{w}");
+        }
+        assert_eq!((&st.timeline, st.undo_depth()), (&tl0, depth), "a playhead step commits nothing");
+        st.select(0, 0).unwrap(); // the nudge moves the selection set (`move_set`)
+        assert_eq!(st.verb("nudge+"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[0].clips[0].at, st.undo_depth()), (1, depth + 1));
+        assert_eq!(st.verb("nudge-"), Some(Ok(())));
+        assert_eq!((st.timeline.tracks[0].clips[0].at, st.undo_depth()), (0, depth + 2));
+
+        for (v, d) in [("prev 10", Some(-10)), ("next 10", Some(10)), ("next 1", Some(1)), ("prev 0", None), ("next -3", None), ("prev x", None), ("prev 1 2", None), ("prev", None), ("nudge 10", None)] {
+            assert_eq!(crate::editor::step_words(v), d, "{v}");
+        }
+        let unreached = verbs().into_iter().filter(|w| !ROWS.iter().any(|r| r.verb == *w && ring_byte(r.key, r.mods).is_some())).count();
+        assert_eq!(unreached, RING_UNREACHED_PIN, "the pin is the measured count");
+    }
+
+    /// STRIAKEYRULINGS (SR1305, R134): the words of the six keys the ruling moved (Left / Right, Shift+Left / Shift+Right,
+    /// b / B) and nudge by ten's chord.
+    const R134_WORDS: [&str; 8] = ["prev", "next", "prev 10", "next 10", "nudge-", "nudge+", "nudge-10", "nudge+10"];
+
+    /// The host help rows other than the rows of [`R134_WORDS`], as the help shows them (keys / phrase, one per line),
+    /// FNV-1a: pinned at SR1301's cut (5bb59bf55, measured on the unchanged table), so `h` and the digits becoming
+    /// `Faces::Both` change nothing a host user reads.
+    const HELP_REST_FNV: u64 = 0x313a3a81a1e0299d;
+
+    /// R134 moves only the six keys' rows on the host: every other help row is byte-identical to the cut's.
+    #[test]
+    fn keyrulings_host_help_rest_unchanged() {
+        let mut text = String::new();
+        let words: Vec<&'static str> = verbs();
+        let rows = help_rows(&HOST_KEYS);
+        let host_words: Vec<&'static str> = words.into_iter().filter(|w| ROWS.iter().any(|r| r.verb == *w && !r.host.is_empty())).collect();
+        assert_eq!(rows.len(), host_words.len());
+        for ((keys, phrase), w) in rows.iter().zip(&host_words) {
+            if R134_WORDS.contains(w) {
+                continue;
+            }
+            text.push_str(keys);
+            text.push_str(" | ");
+            text.push_str(phrase);
+            text.push('\n');
+        }
+        let h = crate::view::fnv1a(text.as_bytes());
+        assert_eq!(h, HELP_REST_FNV, "the host help rows outside R134's six keys moved: {h:#018x}");
     }
 }

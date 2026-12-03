@@ -5072,40 +5072,40 @@ fn striagapclose_face_words_ride_the_one_dispatch() {
     println!("striagapclose: VERBS[{i}] = close-gaps; V1 after gap 5 at 10: {:?}", face.state.timeline.tracks[0].clips);
 }
 
-// ---- STRIANUDGE (LEDGER SR855): Shift+Left / Shift+Right nudge the selection SLIP_STEP frames; the message reads the new `at` (named tail block) ----
+// ---- STRIANUDGE (LEDGER SR855): Ctrl+Left / Ctrl+Right (Shift+Left / Shift+Right until SR1305, R134) nudge the selection SLIP_STEP frames; the message reads the new `at` (named tail block) ----
 
-/// Shift+Right moves the selected clip SLIP_STEP frames as ONE commit (timeline_core's `nudge 10` = `move_many`), the
-/// message line reads its new `at`; Shift+Left moves it back; an overlap is refused by name with the state kept; with
+/// Ctrl+Right moves the selected clip SLIP_STEP frames as ONE commit (timeline_core's `nudge 10` = `move_many`), the
+/// message line reads its new `at`; Ctrl+Left moves it back (STRIAKEYRULINGS SR1305: was Shift+Right / Shift+Left); an overlap is refused by name with the state kept; with
 /// nothing selected the face says so.
 #[test]
 fn strianudge_shift_arrows_step_ten_through_one_commit() {
     let mut f = nle5dkeyshelp_face(640, 480, false);
     let tl0 = f.state.timeline.clone();
     f.state.select(0, 2).unwrap();
-    assert!(f.on(&bandy::SMessage::BrowserKey("Shift+Right".into())));
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Right".into())));
     assert_eq!(f.state.timeline, tl0.move_many(&[(0, 2)], SLIP_STEP).unwrap());
     assert_eq!((f.state.undo_depth(), f.state.selection), (1, Some((0, 2))));
     assert_eq!(f.message_text().as_deref(), Some("nudge: at 35 (00:00:01:10)"));
-    assert!(f.on(&bandy::SMessage::BrowserKey("Shift+Left".into())));
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Left".into())));
     assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 2));
     assert_eq!(f.last_error.take().as_deref(), Some("nudge: at 25 (00:00:01:00)"));
     f.state.select(0, 1).unwrap();
-    assert!(f.on(&bandy::SMessage::BrowserKey("Shift+Right".into())));
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Right".into())));
     assert_eq!(f.last_error.take().as_deref(), Some("nudge: clips overlap"));
     assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 2));
     f.state.deselect();
-    assert!(f.on(&bandy::SMessage::BrowserKey("Shift+Left".into())));
+    assert!(f.on(&bandy::SMessage::BrowserKey("Ctrl+Left".into())));
     assert_eq!(f.last_error.take().as_deref(), Some("nudge: no such clip"));
     assert_eq!(f.state.timeline, tl0);
-    println!("strianudge: Shift+Right 25 -> 35, Shift+Left back, overlap and no-clip refused, undo depth 2");
+    println!("strianudge: Ctrl+Right 25 -> 35, Ctrl+Left back, overlap and no-clip refused, undo depth 2");
 }
 
-/// The two KEYS rows (no VERBS word, no button) have their help phrases; Right still moves one frame and its message
+/// The two KEYS rows (no VERBS word, no button) have their help phrases; B moves one frame (R134: was Right) and its message
 /// reads the new `at`; a set of two says its count; `,` is still SR737's slip; other counts are not face words.
 #[test]
 fn strianudge_keys_help_and_the_collisions() {
     let rows = help_rows();
-    for (k, w, p) in [("Shift+Left", "nudge-10", "move the selection 10 frames earlier"), ("Shift+Right", "nudge+10", "move the selection 10 frames later")] {
+    for (k, w, p) in [("Ctrl+Left", "nudge-10", "move the selection 10 frames earlier"), ("Ctrl+Right", "nudge+10", "move the selection 10 frames later")] { // STRIAKEYRULINGS (SR1305, R134): was Shift+Left / Shift+Right
         assert!(KEYS.contains(&(k, w)), "{k}");
         assert!(!VERBS.contains(&w), "{w}: a key's word, no button");
         assert_eq!(help_phrase(w), p);
@@ -5116,13 +5116,13 @@ fn strianudge_keys_help_and_the_collisions() {
     let mut f = nle5dkeyshelp_face(640, 480, false);
     let tl0 = f.state.timeline.clone();
     f.state.select(0, 2).unwrap();
-    assert!(f.on(&bandy::SMessage::BrowserKey("Right".into())));
+    assert!(f.on(&bandy::SMessage::BrowserText("B".into()))); // STRIAKEYRULINGS (SR1305, R134): was BrowserKey("Right")
     assert_eq!(f.state.timeline, tl0.move_many(&[(0, 2)], 1).unwrap());
     assert_eq!(f.last_error.take().as_deref(), Some("nudge: at 26 (00:00:01:01)"));
     assert!(f.verb("undo"));
     f.state.select(0, 1).unwrap();
     f.state.select_add(0, 2).unwrap();
-    assert!(f.on(&bandy::SMessage::BrowserText("\u{f703}".into())));
+    assert!(f.on(&bandy::SMessage::BrowserText("B".into()))); // STRIAKEYRULINGS (SR1305, R134): was the AppKit Right U+F703
     assert_eq!(f.state.timeline, tl0.move_many(&[(0, 1), (0, 2)], 1).unwrap());
     assert_eq!(f.last_error.take().as_deref(), Some("nudge: 2 clips, at 26 (00:00:01:01)"));
     let tl1 = f.state.timeline.clone();
@@ -5130,7 +5130,7 @@ fn strianudge_keys_help_and_the_collisions() {
         assert!(!f.verb(v), "{v} is not a face word");
     }
     assert_eq!(f.state.timeline, tl1);
-    println!("strianudge: help rows={} keys={}; Right one frame, a set of two says its count", rows.len(), KEYS.len());
+    println!("strianudge: help rows={} keys={}; B one frame, a set of two says its count", rows.len(), KEYS.len());
 }
 
 // ---- STRIAEXPORTPRESETS (LEDGER SR871): the export presets through the face's verb and the one table (named tail block) ----
@@ -17013,7 +17013,7 @@ fn striaopacitydragdel_face_delete_and_snap() {
 // ---- STRIAKHELPTRANSPORT (LEDGER SR9147): the Player-only transport words stay off the host's help (named tail block) ----
 
 /// The one table carries the kernel Player's `seek-` / `seek+`, but no host KEYS action names them, so the face's help
-/// shows neither phrase (the host's Left / Right stay `nudge-` / `nudge+`).
+/// shows neither phrase (the host's Left / Right are `prev` / `next`, one frame, since SR1305 / R134).
 #[test]
 fn striakhelptransport_host_help_shows_no_player_transport_word() {
     for &(k, a) in stria::nle_face::KEYS {
@@ -27793,8 +27793,8 @@ fn striawordsargs_lists_the_key_actions() {
     assert_eq!(f.note.take(), Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), acts.len())));
     for (w, want) in [
         ("words shuttle", "words shuttle: shuttle- (j), shuttle+ (l)"),
-        ("words NUDGE", "words NUDGE: nudge- (Left), nudge+ (Right), nudge-10 (Shift+Left), nudge+10 (Shift+Right)"), // SR9837 (b): SR855 STRIANUDGE's two key rows legitimately changed it on the fold; was: "words NUDGE: nudge- (Left), nudge+ (Right)"
-        ("words 10", "words 10: nudge-10 (Shift+Left), nudge+10 (Shift+Right), slip-10 (Ctrl+comma), slip+10 (Ctrl+period), slide-10 (Ctrl+Shift+less), slide+10 (Ctrl+Shift+greater), roll-10 (Ctrl+Shift+parenleft), roll+10 (Ctrl+Shift+parenright)"),
+        ("words NUDGE", "words NUDGE: nudge- (b), nudge+ (B), nudge-10 (Ctrl+Left), nudge+10 (Ctrl+Right)"), // STRIAKEYRULINGS (SR1305, R134): was "nudge- (Left), nudge+ (Right), nudge-10 (Shift+Left), nudge+10 (Shift+Right)"; // SR9837 (b): SR855 STRIANUDGE's two key rows legitimately changed it on the fold; was: "words NUDGE: nudge- (Left), nudge+ (Right)"
+        ("words 10", "words 10: prev 10 (Shift+Left), next 10 (Shift+Right), nudge-10 (Ctrl+Left), nudge+10 (Ctrl+Right), slip-10 (Ctrl+comma), slip+10 (Ctrl+period), slide-10 (Ctrl+Shift+less), slide+10 (Ctrl+Shift+greater); 10 words and actions"), // STRIAKEYRULINGS (SR1305, R134): + prev 10 / next 10, nudge by ten on Ctrl+arrows, so the eight-item note ends in its count; was "nudge-10 (Shift+Left), nudge+10 (Shift+Right), slip-10 ... roll-10 (Ctrl+Shift+parenleft), roll+10 (Ctrl+Shift+parenright)"
         ("words stop", "words stop: stop (k)"),
     ] {
         assert!(f.verb(w), "{w}");

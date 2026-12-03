@@ -165,7 +165,7 @@ pub fn route(act: &'static str, help_shown: bool) -> Option<Route> {
     Some(match act {
         "shuttle+" | "shuttle-" => Route::Shuttle(act),
         "stop" => Route::Stop,
-        "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => Route::Editor(act),
+        "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "prev 10" | "next 10" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" => Route::Editor(act),
         "cancel" => Route::Cancel,
         _ => return None,
     })
