@@ -1,0 +1,26 @@
+# What user-vug (arc F2) maps its UnaOS input ring onto: vugface_core's key names (VUGFACECORE3, LEDGER SR1328).
+# Source of the ring bytes: unaos/libs/media/timeline_core/src/keys.rs `NAMED` / `ring_byte` / `ring_key` read READ-ONLY at
+# ebd115433 (origin/exec-rmbp-striafacehelp; the Stria line, not this cut: nothing here links it), itself held to the
+# kernel's keyboard fold (`hid_key_ascii`) by its test keysdefault_ring_map_is_the_fold. Vug's names: vugface_core
+# sketch.rs `FieldKey::of`, view.rs `View::key`, journal.rs `key`, fillet.rs `key`, help.rs SHORTCUTS.
+#
+# ring byte          -> Input::Key name       Vug reads it as
+# 0x20..=0x7E        -> the one character     every letter / digit / punctuation key: h H 0 1 3 7 p P l c a e d f F t u U
+#                                              i r ? , . - and typed values (the host's BrowserText spelling, one char)
+# 0x1B               -> "Escape"              back to select, cancel a pull / edit / tool, close the help
+# 0x0A               -> "Return"              commit a dimension / pull value / fillet / tree edit (the fold sends LF)
+# 0x08               -> "BackSpace"           erase in a field, erase the selected entity
+# 0x7F               -> "Delete"              delete the tree row; NEVER the raw char: FieldKey::of reads the one-char
+#                                              "\u{7f}" as Backspace (AppKit's backspace), the ring's 0x7F is the Delete key
+# 0x1D / 0x1C        -> "Left" / "Right"      caret moves in a field (the raw bytes are not names Vug reads)
+# 0x1F / 0x1E        -> "Up" / "Down"         the tree panel's cursor
+# 0x8F / 0x90        -> "Page_Up" / "Page_Down"  a proposal card's pages (the host's photo road only today: no row on UnaOS)
+# 0x01..=0x1A (Ctrl) -> no Vug road           Vug binds no Ctrl chord (its chords are Cmd: Meta+s save, Meta+Shift+s save as)
+# none               -> (owed)                Home / End (the fold sends no byte: owed NLE-JUMP-ENDS-KERNEL-BYTES, the bench's
+#                                              fold change; "h" / "0" still give the Home view), Tab (fix card / proposal
+#                                              choice: no ring byte, ring_key(0x09) is None), every Cmd chord (no modifier
+#                                              field on the ring yet, plan A1: save / save-as on UnaOS are F2's file road)
+#
+# Pointer: Input::Press / Release / Move / Wheel / Pinch carry surface pixels; the ring has no modifier field yet (plan A1),
+# so user-vug passes mods 0 and loses the modified presses (Alt+Left as the middle button, Shift+middle pan in una):
+# orbit / pan need the real middle / right buttons (Button::from_wire's numbers: 0 left, 1 right, 2 middle).

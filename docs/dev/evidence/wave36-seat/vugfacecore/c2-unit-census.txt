@@ -1,0 +1,263 @@
+# VUGFACECORE2 (SR1327) unit census: every item of the moved set, old path:line -> new path:line (declarations at
+# module level and fns inside impl blocks). The bodies are the cut's through t2.py's listed edits (t2-proof.txt).
+# Reproduce: copy t2.py.txt, t2-view-tail.rs.txt, t2-proof.sh.txt beside each other as t2.py, t2-view-tail.rs,
+# t2-proof.sh and run `bash t2-proof.sh <repo> <scratch>`.
+struct Drag                                     vessels/vug-view/src/view.rs:152 -> unaos/libs/cad/vugface_core/src/view.rs:175
+struct View                                     vessels/vug-view/src/view.rs:164 -> unaos/libs/cad/vugface_core/src/view.rs:187
+impl   impl View                                vessels/vug-view/src/view.rs:187 -> unaos/libs/cad/vugface_core/src/view.rs:206
+fn     new                                      vessels/vug-view/src/view.rs:189 -> unaos/libs/cad/vugface_core/src/view.rs:208
+fn     focal_px                                 vessels/vug-view/src/view.rs:197 -> unaos/libs/cad/vugface_core/src/view.rs:216
+fn     ray                                      vessels/vug-view/src/view.rs:203 -> unaos/libs/cad/vugface_core/src/view.rs:222
+fn     project                                  vessels/vug-view/src/view.rs:212 -> unaos/libs/cad/vugface_core/src/view.rs:231
+fn     basis_f64                                vessels/vug-view/src/view.rs:225 -> unaos/libs/cad/vugface_core/src/view.rs:244
+fn     ray_f64                                  vessels/vug-view/src/view.rs:238 -> unaos/libs/cad/vugface_core/src/view.rs:257
+fn     project_f64                              vessels/vug-view/src/view.rs:247 -> unaos/libs/cad/vugface_core/src/view.rs:266
+fn     overlay                                  vessels/vug-view/src/view.rs:260 -> unaos/libs/cad/vugface_core/src/view.rs:279
+fn     hit                                      vessels/vug-view/src/view.rs:269 -> unaos/libs/cad/vugface_core/src/view.rs:288
+fn     centre                                   vessels/vug-view/src/view.rs:274 -> unaos/libs/cad/vugface_core/src/view.rs:293
+fn     look                                     vessels/vug-view/src/view.rs:280 -> unaos/libs/cad/vugface_core/src/view.rs:299
+fn     home                                     vessels/vug-view/src/view.rs:292 -> unaos/libs/cad/vugface_core/src/view.rs:311
+fn     front                                    vessels/vug-view/src/view.rs:297 -> unaos/libs/cad/vugface_core/src/view.rs:316
+fn     right                                    vessels/vug-view/src/view.rs:302 -> unaos/libs/cad/vugface_core/src/view.rs:321
+fn     top                                      vessels/vug-view/src/view.rs:307 -> unaos/libs/cad/vugface_core/src/view.rs:326
+fn     key                                      vessels/vug-view/src/view.rs:312 -> unaos/libs/cad/vugface_core/src/view.rs:331
+fn     resize                                   vessels/vug-view/src/view.rs:339 -> unaos/libs/cad/vugface_core/src/view.rs:358
+fn     press                                    vessels/vug-view/src/view.rs:348 -> unaos/libs/cad/vugface_core/src/view.rs:367
+fn     motion                                   vessels/vug-view/src/view.rs:367 -> unaos/libs/cad/vugface_core/src/view.rs:386
+fn     release                                  vessels/vug-view/src/view.rs:397 -> unaos/libs/cad/vugface_core/src/view.rs:416
+fn     wheel                                    vessels/vug-view/src/view.rs:417 -> unaos/libs/cad/vugface_core/src/view.rs:436
+fn     pinch                                    vessels/vug-view/src/view.rs:428 -> unaos/libs/cad/vugface_core/src/view.rs:447
+fn     zoom_target                              vessels/vug-view/src/view.rs:439 -> unaos/libs/cad/vugface_core/src/view.rs:458
+fn     orbit                                    vessels/vug-view/src/view.rs:455 -> unaos/libs/cad/vugface_core/src/view.rs:474
+fn     pan                                      vessels/vug-view/src/view.rs:466 -> unaos/libs/cad/vugface_core/src/view.rs:485
+fn     dolly                                    vessels/vug-view/src/view.rs:475 -> unaos/libs/cad/vugface_core/src/view.rs:494
+impl   impl View                                vessels/vug-view/src/view.rs:482 -> unaos/libs/cad/vugface_core/src/view.rs:501
+fn     help_key                                 vessels/vug-view/src/view.rs:486 -> unaos/libs/cad/vugface_core/src/view.rs:505
+fn     help_overlay                             vessels/vug-view/src/view.rs:496 -> unaos/libs/cad/vugface_core/src/view.rs:515
+fn     shade                                    vessels/vug-view/src/raster.rs:74 -> unaos/libs/cad/vugface_core/src/raster.rs:76
+fn     shade_on                                 vessels/vug-view/src/raster.rs:79 -> unaos/libs/cad/vugface_core/src/raster.rs:81
+fn     tri_colour                               vessels/vug-view/src/raster.rs:94 -> unaos/libs/cad/vugface_core/src/raster.rs:96
+fn     render                                   vessels/vug-view/src/raster.rs:109 -> unaos/libs/cad/vugface_core/src/raster.rs:111
+struct Sv                                       vessels/vug-view/src/raster.rs:129 -> unaos/libs/cad/vugface_core/src/raster.rs:131
+fn     fill                                     vessels/vug-view/src/raster.rs:135 -> unaos/libs/cad/vugface_core/src/raster.rs:137
+fn     grid                                     vessels/vug-view/src/raster.rs:226 -> unaos/libs/cad/vugface_core/src/raster.rs:228
+fn     triad                                    vessels/vug-view/src/raster.rs:269 -> unaos/libs/cad/vugface_core/src/raster.rs:271
+const  SNAP_PX                                  vessels/vug-view/src/sketch.rs:38 -> unaos/libs/cad/vugface_core/src/sketch.rs:42
+const  HV_DEG                                   vessels/vug-view/src/sketch.rs:40 -> unaos/libs/cad/vugface_core/src/sketch.rs:44
+const  INK                                      vessels/vug-view/src/sketch.rs:44 -> unaos/libs/cad/vugface_core/src/sketch.rs:48
+const  ACTIVE                                   vessels/vug-view/src/sketch.rs:45 -> unaos/libs/cad/vugface_core/src/sketch.rs:49
+const  TINT                                     vessels/vug-view/src/sketch.rs:46 -> unaos/libs/cad/vugface_core/src/sketch.rs:50
+const  GLYPH                                    vessels/vug-view/src/sketch.rs:47 -> unaos/libs/cad/vugface_core/src/sketch.rs:51
+const  REFUSED                                  vessels/vug-view/src/sketch.rs:48 -> unaos/libs/cad/vugface_core/src/sketch.rs:52
+enum   Tool                                     vessels/vug-view/src/sketch.rs:52 -> unaos/libs/cad/vugface_core/src/sketch.rs:56
+enum   Snap                                     vessels/vug-view/src/sketch.rs:64 -> unaos/libs/cad/vugface_core/src/sketch.rs:68
+enum   Mark                                     vessels/vug-view/src/sketch.rs:71 -> unaos/libs/cad/vugface_core/src/sketch.rs:75
+impl   impl Mark                                vessels/vug-view/src/sketch.rs:81 -> unaos/libs/cad/vugface_core/src/sketch.rs:85
+fn     ch                                       vessels/vug-view/src/sketch.rs:83 -> unaos/libs/cad/vugface_core/src/sketch.rs:87
+struct Glyph                                    vessels/vug-view/src/sketch.rs:98 -> unaos/libs/cad/vugface_core/src/sketch.rs:102
+struct Hover                                    vessels/vug-view/src/sketch.rs:105 -> unaos/libs/cad/vugface_core/src/sketch.rs:109
+enum   Gesture                                  vessels/vug-view/src/sketch.rs:114 -> unaos/libs/cad/vugface_core/src/sketch.rs:118
+struct SketchFace                               vessels/vug-view/src/sketch.rs:134 -> unaos/libs/cad/vugface_core/src/sketch.rs:138
+struct Design                                   vessels/vug-view/src/sketch.rs:157 -> unaos/libs/cad/vugface_core/src/sketch.rs:161
+fn     world_planes                             vessels/vug-view/src/sketch.rs:170 -> unaos/libs/cad/vugface_core/src/sketch.rs:174
+fn     sub                                      vessels/vug-view/src/sketch.rs:180 -> unaos/libs/cad/vugface_core/src/sketch.rs:184
+fn     len                                      vessels/vug-view/src/sketch.rs:184 -> unaos/libs/cad/vugface_core/src/sketch.rs:188
+fn     snap_constraint                          vessels/vug-view/src/sketch.rs:188 -> unaos/libs/cad/vugface_core/src/sketch.rs:192
+fn     snap_mark                                vessels/vug-view/src/sketch.rs:195 -> unaos/libs/cad/vugface_core/src/sketch.rs:199
+fn     polygon                                  vessels/vug-view/src/sketch.rs:203 -> unaos/libs/cad/vugface_core/src/sketch.rs:207
+fn     inside                                   vessels/vug-view/src/sketch.rs:220 -> unaos/libs/cad/vugface_core/src/sketch.rs:224
+fn     centroid                                 vessels/vug-view/src/sketch.rs:233 -> unaos/libs/cad/vugface_core/src/sketch.rs:237
+impl   impl SketchFace                          vessels/vug-view/src/sketch.rs:251 -> unaos/libs/cad/vugface_core/src/sketch.rs:255
+fn     new                                      vessels/vug-view/src/sketch.rs:253 -> unaos/libs/cad/vugface_core/src/sketch.rs:257
+fn     settle                                   vessels/vug-view/src/sketch.rs:279 -> unaos/libs/cad/vugface_core/src/sketch.rs:283
+fn     solve                                    vessels/vug-view/src/sketch.rs:285 -> unaos/libs/cad/vugface_core/src/sketch.rs:289
+fn     apply                                    vessels/vug-view/src/sketch.rs:293 -> unaos/libs/cad/vugface_core/src/sketch.rs:297
+fn     apply_as                                 vessels/vug-view/src/sketch.rs:300 -> unaos/libs/cad/vugface_core/src/sketch.rs:304
+fn     drag_to                                  vessels/vug-view/src/sketch.rs:335 -> unaos/libs/cad/vugface_core/src/sketch.rs:339
+fn     world                                    vessels/vug-view/src/sketch.rs:343 -> unaos/libs/cad/vugface_core/src/sketch.rs:347
+fn     unproject                                vessels/vug-view/src/sketch.rs:350 -> unaos/libs/cad/vugface_core/src/sketch.rs:354
+fn     to_screen                                vessels/vug-view/src/sketch.rs:365 -> unaos/libs/cad/vugface_core/src/sketch.rs:369
+fn     px_dist                                  vessels/vug-view/src/sketch.rs:369 -> unaos/libs/cad/vugface_core/src/sketch.rs:373
+fn     mm_per_px                                vessels/vug-view/src/sketch.rs:374 -> unaos/libs/cad/vugface_core/src/sketch.rs:378
+fn     snap_at                                  vessels/vug-view/src/sketch.rs:383 -> unaos/libs/cad/vugface_core/src/sketch.rs:387
+fn     line_marks                               vessels/vug-view/src/sketch.rs:416 -> unaos/libs/cad/vugface_core/src/sketch.rs:420
+fn     glyphs                                   vessels/vug-view/src/sketch.rs:447 -> unaos/libs/cad/vugface_core/src/sketch.rs:451
+fn     hover_at                                 vessels/vug-view/src/sketch.rs:483 -> unaos/libs/cad/vugface_core/src/sketch.rs:487
+impl   impl Design                              vessels/vug-view/src/sketch.rs:489 -> unaos/libs/cad/vugface_core/src/sketch.rs:493
+fn     shown                                    vessels/vug-view/src/sketch.rs:491 -> unaos/libs/cad/vugface_core/src/sketch.rs:495
+fn     note                                     vessels/vug-view/src/sketch.rs:495 -> unaos/libs/cad/vugface_core/src/sketch.rs:499
+fn     plane_at                                 vessels/vug-view/src/sketch.rs:507 -> unaos/libs/cad/vugface_core/src/sketch.rs:511
+fn     key                                      vessels/vug-view/src/sketch.rs:527 -> unaos/libs/cad/vugface_core/src/sketch.rs:531
+fn     start_pull                               vessels/vug-view/src/sketch.rs:567 -> unaos/libs/cad/vugface_core/src/sketch.rs:571
+fn     erase_at                                 vessels/vug-view/src/sketch.rs:596 -> unaos/libs/cad/vugface_core/src/sketch.rs:600
+fn     pull_motion                              vessels/vug-view/src/sketch.rs:623 -> unaos/libs/cad/vugface_core/src/sketch.rs:627
+fn     press                                    vessels/vug-view/src/sketch.rs:643 -> unaos/libs/cad/vugface_core/src/sketch.rs:647
+fn     motion                                   vessels/vug-view/src/sketch.rs:693 -> unaos/libs/cad/vugface_core/src/sketch.rs:697
+fn     release                                  vessels/vug-view/src/sketch.rs:783 -> unaos/libs/cad/vugface_core/src/sketch.rs:787
+fn     with_design                              vessels/vug-view/src/sketch.rs:837 -> unaos/libs/cad/vugface_core/src/sketch.rs:841
+fn     press                                    vessels/vug-view/src/sketch.rs:845 -> unaos/libs/cad/vugface_core/src/sketch.rs:849
+fn     motion                                   vessels/vug-view/src/sketch.rs:850 -> unaos/libs/cad/vugface_core/src/sketch.rs:854
+fn     release                                  vessels/vug-view/src/sketch.rs:855 -> unaos/libs/cad/vugface_core/src/sketch.rs:859
+fn     key                                      vessels/vug-view/src/sketch.rs:860 -> unaos/libs/cad/vugface_core/src/sketch.rs:864
+fn     overlay                                  vessels/vug-view/src/sketch.rs:866 -> unaos/libs/cad/vugface_core/src/sketch.rs:870
+const  REOPEN_PX                                vessels/vug-view/src/sketch.rs:944 -> unaos/libs/cad/vugface_core/src/sketch.rs:948
+enum   Dim                                      vessels/vug-view/src/sketch.rs:948 -> unaos/libs/cad/vugface_core/src/sketch.rs:952
+struct Dimension                                vessels/vug-view/src/sketch.rs:963 -> unaos/libs/cad/vugface_core/src/sketch.rs:967
+struct DimEdit                                  vessels/vug-view/src/sketch.rs:972 -> unaos/libs/cad/vugface_core/src/sketch.rs:976
+struct DimensionGlyph                           vessels/vug-view/src/sketch.rs:983 -> unaos/libs/cad/vugface_core/src/sketch.rs:987
+fn     line_ends                                vessels/vug-view/src/sketch.rs:992 -> unaos/libs/cad/vugface_core/src/sketch.rs:996
+fn     midway                                   vessels/vug-view/src/sketch.rs:999 -> unaos/libs/cad/vugface_core/src/sketch.rs:1003
+fn     ccw                                      vessels/vug-view/src/sketch.rs:1004 -> unaos/libs/cad/vugface_core/src/sketch.rs:1008
+fn     fmt_value                                vessels/vug-view/src/sketch.rs:1012 -> unaos/libs/cad/vugface_core/src/sketch.rs:1016
+fn     refusal_word                             vessels/vug-view/src/sketch.rs:1019 -> unaos/libs/cad/vugface_core/src/sketch.rs:1023
+fn     type_into                                vessels/vug-view/src/sketch.rs:1024 -> unaos/libs/cad/vugface_core/src/sketch.rs:1028
+fn     char_byte                                vessels/vug-view/src/sketch.rs:1053 -> unaos/libs/cad/vugface_core/src/sketch.rs:1057
+fn     type_text_at                             vessels/vug-view/src/sketch.rs:1060 -> unaos/libs/cad/vugface_core/src/sketch.rs:1064
+enum   FieldKey                                 vessels/vug-view/src/sketch.rs:1096 -> unaos/libs/cad/vugface_core/src/sketch.rs:1100
+impl   impl FieldKey                            vessels/vug-view/src/sketch.rs:1109 -> unaos/libs/cad/vugface_core/src/sketch.rs:1113
+fn     of                                       vessels/vug-view/src/sketch.rs:1111 -> unaos/libs/cad/vugface_core/src/sketch.rs:1115
+fn     caret_key                                vessels/vug-view/src/sketch.rs:1130 -> unaos/libs/cad/vugface_core/src/sketch.rs:1134
+fn     field_char                               vessels/vug-view/src/sketch.rs:1148 -> unaos/libs/cad/vugface_core/src/sketch.rs:1152
+impl   impl Dim                                 vessels/vug-view/src/sketch.rs:1159 -> unaos/libs/cad/vugface_core/src/sketch.rs:1163
+fn     measure                                  vessels/vug-view/src/sketch.rs:1161 -> unaos/libs/cad/vugface_core/src/sketch.rs:1165
+fn     constraint                               vessels/vug-view/src/sketch.rs:1183 -> unaos/libs/cad/vugface_core/src/sketch.rs:1187
+fn     foot                                     vessels/vug-view/src/sketch.rs:1207 -> unaos/libs/cad/vugface_core/src/sketch.rs:1211
+fn     of                                       vessels/vug-view/src/sketch.rs:1222 -> unaos/libs/cad/vugface_core/src/sketch.rs:1226
+fn     label                                    vessels/vug-view/src/sketch.rs:1234 -> unaos/libs/cad/vugface_core/src/sketch.rs:1238
+impl   impl SketchFace                          vessels/vug-view/src/sketch.rs:1245 -> unaos/libs/cad/vugface_core/src/sketch.rs:1249
+fn     line_at                                  vessels/vug-view/src/sketch.rs:1247 -> unaos/libs/cad/vugface_core/src/sketch.rs:1251
+fn     round_at                                 vessels/vug-view/src/sketch.rs:1268 -> unaos/libs/cad/vugface_core/src/sketch.rs:1272
+fn     reopen_at                                vessels/vug-view/src/sketch.rs:1286 -> unaos/libs/cad/vugface_core/src/sketch.rs:1290
+fn     dim_press                                vessels/vug-view/src/sketch.rs:1300 -> unaos/libs/cad/vugface_core/src/sketch.rs:1304
+fn     refuse                                   vessels/vug-view/src/sketch.rs:1353 -> unaos/libs/cad/vugface_core/src/sketch.rs:1357
+fn     commit_edit                              vessels/vug-view/src/sketch.rs:1363 -> unaos/libs/cad/vugface_core/src/sketch.rs:1367
+fn     dimension_glyphs                         vessels/vug-view/src/sketch.rs:1406 -> unaos/libs/cad/vugface_core/src/sketch.rs:1410
+impl   impl Design                              vessels/vug-view/src/sketch.rs:1433 -> unaos/libs/cad/vugface_core/src/sketch.rs:1437
+fn     typed_key                                vessels/vug-view/src/sketch.rs:1436 -> unaos/libs/cad/vugface_core/src/sketch.rs:1440
+fn     pull_preview                             vessels/vug-view/src/sketch.rs:1493 -> unaos/libs/cad/vugface_core/src/sketch.rs:1497
+fn     commit_pull                              vessels/vug-view/src/sketch.rs:1507 -> unaos/libs/cad/vugface_core/src/sketch.rs:1511
+fn     dimension_overlay                        vessels/vug-view/src/sketch.rs:1521 -> unaos/libs/cad/vugface_core/src/sketch.rs:1525
+impl   impl SketchFace                          vessels/vug-view/src/sketch.rs:1555 -> unaos/libs/cad/vugface_core/src/sketch.rs:1559
+fn     over                                     vessels/vug-view/src/sketch.rs:1559 -> unaos/libs/cad/vugface_core/src/sketch.rs:1563
+fn     constrain                                vessels/vug-view/src/sketch.rs:1572 -> unaos/libs/cad/vugface_core/src/sketch.rs:1576
+fn     issued                                   vessels/vug-view/src/sketch.rs:1577 -> unaos/libs/cad/vugface_core/src/sketch.rs:1581
+const  UNDO_DEPTH                               vessels/vug-view/src/journal.rs:35 -> unaos/libs/cad/vugface_core/src/journal.rs:39
+const  FIRST_SKETCH                             vessels/vug-view/src/journal.rs:38 -> unaos/libs/cad/vugface_core/src/journal.rs:42
+const  ROW_PX                                   vessels/vug-view/src/journal.rs:41 -> unaos/libs/cad/vugface_core/src/journal.rs:45
+struct Open                                     vessels/vug-view/src/journal.rs:46 -> unaos/libs/cad/vugface_core/src/journal.rs:50
+impl   impl Open                                vessels/vug-view/src/journal.rs:55 -> unaos/libs/cad/vugface_core/src/journal.rs:59
+fn     fresh                                    vessels/vug-view/src/journal.rs:56 -> unaos/libs/cad/vugface_core/src/journal.rs:60
+fn     name_slots                               vessels/vug-view/src/journal.rs:62 -> unaos/libs/cad/vugface_core/src/journal.rs:66
+fn     ent                                      vessels/vug-view/src/journal.rs:73 -> unaos/libs/cad/vugface_core/src/journal.rs:77
+impl   impl SketchNames for Open                vessels/vug-view/src/journal.rs:83 -> unaos/libs/cad/vugface_core/src/journal.rs:87
+fn     sketch                                   vessels/vug-view/src/journal.rs:84 -> unaos/libs/cad/vugface_core/src/journal.rs:88
+fn     entity                                   vessels/vug-view/src/journal.rs:87 -> unaos/libs/cad/vugface_core/src/journal.rs:91
+fn     constraint                               vessels/vug-view/src/journal.rs:90 -> unaos/libs/cad/vugface_core/src/journal.rs:94
+fn     write_face                               vessels/vug-view/src/journal.rs:97 -> unaos/libs/cad/vugface_core/src/journal.rs:101
+fn     sketch_doc                               vessels/vug-view/src/journal.rs:105 -> unaos/libs/cad/vugface_core/src/journal.rs:109
+fn     free                                     vessels/vug-view/src/journal.rs:114 -> unaos/libs/cad/vugface_core/src/journal.rs:118
+fn     sketch_id                                vessels/vug-view/src/journal.rs:118 -> unaos/libs/cad/vugface_core/src/journal.rs:122
+fn     open_sketch                              vessels/vug-view/src/journal.rs:124 -> unaos/libs/cad/vugface_core/src/journal.rs:128
+struct Regen                                    vessels/vug-view/src/journal.rs:133 -> unaos/libs/cad/vugface_core/src/journal.rs:137
+fn     regenerate                               vessels/vug-view/src/journal.rs:146 -> unaos/libs/cad/vugface_core/src/journal.rs:150
+fn     value                                    vessels/vug-view/src/journal.rs:205 -> unaos/libs/cad/vugface_core/src/journal.rs:209
+fn     with_value                               vessels/vug-view/src/journal.rs:222 -> unaos/libs/cad/vugface_core/src/journal.rs:226
+struct Journal                                  vessels/vug-view/src/journal.rs:247 -> unaos/libs/cad/vugface_core/src/journal.rs:251
+impl   impl Default for Journal                 vessels/vug-view/src/journal.rs:280 -> unaos/libs/cad/vugface_core/src/journal.rs:284
+fn     default                                  vessels/vug-view/src/journal.rs:281 -> unaos/libs/cad/vugface_core/src/journal.rs:285
+impl   impl Journal                             vessels/vug-view/src/journal.rs:286 -> unaos/libs/cad/vugface_core/src/journal.rs:290
+fn     depth                                    vessels/vug-view/src/journal.rs:288 -> unaos/libs/cad/vugface_core/src/journal.rs:292
+fn     rows                                     vessels/vug-view/src/journal.rs:293 -> unaos/libs/cad/vugface_core/src/journal.rs:297
+fn     record                                   vessels/vug-view/src/journal.rs:299 -> unaos/libs/cad/vugface_core/src/journal.rs:303
+fn     commit                                   vessels/vug-view/src/journal.rs:326 -> unaos/libs/cad/vugface_core/src/journal.rs:330
+fn     adopt                                    vessels/vug-view/src/journal.rs:342 -> unaos/libs/cad/vugface_core/src/journal.rs:346
+fn     step                                     vessels/vug-view/src/journal.rs:354 -> unaos/libs/cad/vugface_core/src/journal.rs:358
+fn     delete                                   vessels/vug-view/src/journal.rs:385 -> unaos/libs/cad/vugface_core/src/journal.rs:389
+fn     commit_value                             vessels/vug-view/src/journal.rs:428 -> unaos/libs/cad/vugface_core/src/journal.rs:432
+fn     key                                      vessels/vug-view/src/journal.rs:445 -> unaos/libs/cad/vugface_core/src/journal.rs:449
+fn     overlay                                  vessels/vug-view/src/journal.rs:527 -> unaos/libs/cad/vugface_core/src/journal.rs:531
+fn     live_solids                              vessels/vug-view/src/journal.rs:566 -> unaos/libs/cad/vugface_core/src/journal.rs:570
+fn     live_breps                               vessels/vug-view/src/journal.rs:583 -> unaos/libs/cad/vugface_core/src/journal.rs:587
+fn     live_outs                                vessels/vug-view/src/journal.rs:591 -> unaos/libs/cad/vugface_core/src/journal.rs:595
+fn     solid_stmts                              vessels/vug-view/src/journal.rs:599 -> unaos/libs/cad/vugface_core/src/journal.rs:603
+impl   impl Journal                             vessels/vug-view/src/journal.rs:624 -> unaos/libs/cad/vugface_core/src/journal.rs:628
+fn     record_edit                              vessels/vug-view/src/journal.rs:629 -> unaos/libs/cad/vugface_core/src/journal.rs:633
+fn     type_pair                                vessels/vug-view/src/journal.rs:659 -> unaos/libs/cad/vugface_core/src/journal.rs:663
+fn     parse_pair                               vessels/vug-view/src/journal.rs:681 -> unaos/libs/cad/vugface_core/src/journal.rs:685
+fn     gesturing                                vessels/vug-view/src/journal.rs:697 -> unaos/libs/cad/vugface_core/src/journal.rs:701
+fn     busy                                     vessels/vug-view/src/journal.rs:702 -> unaos/libs/cad/vugface_core/src/journal.rs:706
+impl   impl Journal                             vessels/vug-view/src/journal.rs:706 -> unaos/libs/cad/vugface_core/src/journal.rs:710
+fn     dirty                                    vessels/vug-view/src/journal.rs:708 -> unaos/libs/cad/vugface_core/src/journal.rs:712
+fn     mark_saved                               vessels/vug-view/src/journal.rs:716 -> unaos/libs/cad/vugface_core/src/journal.rs:720
+fn     load                                     vessels/vug-view/src/journal.rs:723 -> unaos/libs/cad/vugface_core/src/journal.rs:727
+fn     disk_overlay                             vessels/vug-view/src/journal.rs:740 -> unaos/libs/cad/vugface_core/src/journal.rs:744
+struct SaveAs                                   vessels/vug-view/src/journal.rs:760 -> unaos/libs/cad/vugface_core/src/journal.rs:764
+fn     save_as_overlay                          vessels/vug-view/src/journal.rs:769 -> unaos/libs/cad/vugface_core/src/journal.rs:773
+impl   impl Journal                             vessels/vug-view/src/journal.rs:783 -> unaos/libs/cad/vugface_core/src/journal.rs:787
+fn     faulted                                  vessels/vug-view/src/journal.rs:785 -> unaos/libs/cad/vugface_core/src/journal.rs:789
+fn     select_line                              vessels/vug-view/src/journal.rs:792 -> unaos/libs/cad/vugface_core/src/journal.rs:796
+enum   FixRoad                                  vessels/vug-view/src/journal.rs:815 -> unaos/libs/cad/vugface_core/src/journal.rs:819
+struct Fix                                      vessels/vug-view/src/journal.rs:827 -> unaos/libs/cad/vugface_core/src/journal.rs:831
+fn     panel_x0                                 vessels/vug-view/src/journal.rs:835 -> unaos/libs/cad/vugface_core/src/journal.rs:839
+fn     stmt_text                                vessels/vug-view/src/journal.rs:840 -> unaos/libs/cad/vugface_core/src/journal.rs:844
+impl   impl Journal                             vessels/vug-view/src/journal.rs:846 -> unaos/libs/cad/vugface_core/src/journal.rs:850
+fn     fix_choices                              vessels/vug-view/src/journal.rs:851 -> unaos/libs/cad/vugface_core/src/journal.rs:855
+fn     offered                                  vessels/vug-view/src/journal.rs:893 -> unaos/libs/cad/vugface_core/src/journal.rs:897
+fn     accept_fix                               vessels/vug-view/src/journal.rs:906 -> unaos/libs/cad/vugface_core/src/journal.rs:910
+fn     decline_fix                              vessels/vug-view/src/journal.rs:923 -> unaos/libs/cad/vugface_core/src/journal.rs:927
+fn     fix_overlay                              vessels/vug-view/src/journal.rs:932 -> unaos/libs/cad/vugface_core/src/journal.rs:936
+impl   impl Journal                             vessels/vug-view/src/journal.rs:948 -> unaos/libs/cad/vugface_core/src/journal.rs:952
+fn     fixes_for                                vessels/vug-view/src/journal.rs:950 -> unaos/libs/cad/vugface_core/src/journal.rs:954
+fn     fix_for                                  vessels/vug-view/src/journal.rs:955 -> unaos/libs/cad/vugface_core/src/journal.rs:959
+fn     pick_of                                  vessels/vug-view/src/journal.rs:962 -> unaos/libs/cad/vugface_core/src/journal.rs:966
+fn     choosing_fix                             vessels/vug-view/src/journal.rs:971 -> unaos/libs/cad/vugface_core/src/journal.rs:975
+fn     next_fix                                 vessels/vug-view/src/journal.rs:976 -> unaos/libs/cad/vugface_core/src/journal.rs:980
+fn     shelf_id                                 vessels/vug-view/src/journal.rs:988 -> unaos/libs/cad/vugface_core/src/journal.rs:992
+fn     choosing                                 vessels/vug-view/src/journal.rs:996 -> unaos/libs/cad/vugface_core/src/journal.rs:1000
+fn     fix_card                                 vessels/vug-view/src/journal.rs:1002 -> unaos/libs/cad/vugface_core/src/journal.rs:1006
+fn     panel_fit                                vessels/vug-view/src/journal.rs:1021 -> unaos/libs/cad/vugface_core/src/journal.rs:1025
+fn     panel_cols                               vessels/vug-view/src/journal.rs:1026 -> unaos/libs/cad/vugface_core/src/journal.rs:1030
+fn     paint_panel                              vessels/vug-view/src/journal.rs:1033 -> unaos/libs/cad/vugface_core/src/journal.rs:1037
+fn     field_line_at                            vessels/vug-view/src/journal.rs:1057 -> unaos/libs/cad/vugface_core/src/journal.rs:1061
+impl   impl Journal                             vessels/vug-view/src/journal.rs:1080 -> unaos/libs/cad/vugface_core/src/journal.rs:1084
+fn     replace                                  vessels/vug-view/src/journal.rs:1083 -> unaos/libs/cad/vugface_core/src/journal.rs:1087
+fn     ref_fixes                                vessels/vug-view/src/journal.rs:1091 -> unaos/libs/cad/vugface_core/src/journal.rs:1095
+fn     beside                                   vessels/vug-view/src/journal.rs:1121 -> STAYS HOST vessels/vug-view/src/journal.rs (DROP)
+type   Split                                    vessels/vug-view/src/journal.rs:1143 -> unaos/libs/cad/vugface_core/src/journal.rs:1133
+fn     hold                                     vessels/vug-view/src/journal.rs:1149 -> unaos/libs/cad/vugface_core/src/journal.rs:1139
+fn     standing                                 vessels/vug-view/src/journal.rs:1174 -> unaos/libs/cad/vugface_core/src/journal.rs:1164
+impl   impl Journal                             vessels/vug-view/src/journal.rs:1179 -> unaos/libs/cad/vugface_core/src/journal.rs:1169
+fn     retyped                                  vessels/vug-view/src/journal.rs:1183 -> unaos/libs/cad/vugface_core/src/journal.rs:1173
+fn     solid_fixes                              vessels/vug-view/src/journal.rs:1193 -> unaos/libs/cad/vugface_core/src/journal.rs:1183
+fn     root_kind                                vessels/vug-view/src/journal.rs:1236 -> unaos/libs/cad/vugface_core/src/journal.rs:1226
+fn     held_roots                               vessels/vug-view/src/journal.rs:1243 -> unaos/libs/cad/vugface_core/src/journal.rs:1233
+impl   impl Journal                             vessels/vug-view/src/journal.rs:1247 -> unaos/libs/cad/vugface_core/src/journal.rs:1237
+fn     to_held                                  vessels/vug-view/src/journal.rs:1250 -> unaos/libs/cad/vugface_core/src/journal.rs:1240
+fn     fixable                                  vessels/vug-view/src/journal.rs:1261 -> unaos/libs/cad/vugface_core/src/journal.rs:1251
+impl   impl Journal                             vessels/vug-view/src/journal.rs:1276 -> unaos/libs/cad/vugface_core/src/journal.rs:1266
+fn     note_row                                 vessels/vug-view/src/journal.rs:1279 -> unaos/libs/cad/vugface_core/src/journal.rs:1269
+const  SAMPLES                                  vessels/vug-view/src/fillet.rs:26 -> unaos/libs/cad/vugface_core/src/fillet.rs:30
+enum   Mode                                     vessels/vug-view/src/fillet.rs:30 -> unaos/libs/cad/vugface_core/src/fillet.rs:34
+struct Picked                                   vessels/vug-view/src/fillet.rs:38 -> unaos/libs/cad/vugface_core/src/fillet.rs:42
+struct Note                                     vessels/vug-view/src/fillet.rs:47 -> unaos/libs/cad/vugface_core/src/fillet.rs:51
+struct EdgeTool                                 vessels/vug-view/src/fillet.rs:54 -> unaos/libs/cad/vugface_core/src/fillet.rs:58
+fn     xyz                                      vessels/vug-view/src/fillet.rs:61 -> unaos/libs/cad/vugface_core/src/fillet.rs:65
+fn     edge_points                              vessels/vug-view/src/fillet.rs:66 -> unaos/libs/cad/vugface_core/src/fillet.rs:70
+fn     midpoint                                 vessels/vug-view/src/fillet.rs:75 -> unaos/libs/cad/vugface_core/src/fillet.rs:79
+fn     seg_dist                                 vessels/vug-view/src/fillet.rs:84 -> unaos/libs/cad/vugface_core/src/fillet.rs:88
+fn     edge_at                                  vessels/vug-view/src/fillet.rs:93 -> unaos/libs/cad/vugface_core/src/fillet.rs:97
+fn     refusal_note                             vessels/vug-view/src/fillet.rs:117 -> unaos/libs/cad/vugface_core/src/fillet.rs:121
+fn     key                                      vessels/vug-view/src/fillet.rs:135 -> unaos/libs/cad/vugface_core/src/fillet.rs:139
+fn     press                                    vessels/vug-view/src/fillet.rs:169 -> unaos/libs/cad/vugface_core/src/fillet.rs:173
+fn     commit                                   vessels/vug-view/src/fillet.rs:186 -> unaos/libs/cad/vugface_core/src/fillet.rs:190
+fn     overlay                                  vessels/vug-view/src/fillet.rs:227 -> unaos/libs/cad/vugface_core/src/fillet.rs:231
+fn     record                                   vessels/vug-view/src/fillet.rs:261 -> unaos/libs/cad/vugface_core/src/fillet.rs:265
+const  SHORTCUTS                                vessels/vug-view/src/lib.rs:33 -> unaos/libs/cad/vugface_core/src/help.rs:14
+struct Help                                     vessels/vug-view/src/lib.rs:470 -> unaos/libs/cad/vugface_core/src/help.rs:55
+impl   impl Help                                vessels/vug-view/src/lib.rs:474 -> unaos/libs/cad/vugface_core/src/help.rs:59
+fn     rows                                     vessels/vug-view/src/lib.rs:477 -> unaos/libs/cad/vugface_core/src/help.rs:62
+fn     pages                                    vessels/vug-view/src/lib.rs:489 -> unaos/libs/cad/vugface_core/src/help.rs:74
+fn     next                                     vessels/vug-view/src/lib.rs:494 -> unaos/libs/cad/vugface_core/src/help.rs:79
+fn     split_faults                             vessels/vug-view/src/deviation.rs:706 -> unaos/libs/cad/vugface_core/src/journal.rs:1288
+fn     renamed                                  vessels/vug-view/src/photo.rs:1020 -> unaos/libs/cad/vugface_core/src/journal.rs:1295
+# items: 258 (one of them beside, which stays); DROPPED (stays host): journal.rs:1121 fn beside -> vessels/vug-view/src/journal.rs

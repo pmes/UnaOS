@@ -1,0 +1,43 @@
+// std (platform libm) vs the libm crate on the transcendental calls vug-view's moved code makes.
+fn rng(s: &mut u64) -> f64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17; (*s >> 11) as f64 / (1u64 << 53) as f64 }
+fn sweep32(name: &str, lo: f32, hi: f32, n: usize, a: impl Fn(f32) -> f32, b: impl Fn(f32) -> f32) {
+    let mut s = 0x9E3779B97F4A7C15u64; let mut bad = 0;
+    for _ in 0..n { let x = lo + (hi - lo) * rng(&mut s) as f32; if a(x).to_bits() != b(x).to_bits() { bad += 1; } }
+    println!("{name:8} f32 [{lo},{hi}] n={n} mismatches={bad}");
+}
+fn sweep64(name: &str, lo: f64, hi: f64, n: usize, a: impl Fn(f64) -> f64, b: impl Fn(f64) -> f64) {
+    let mut s = 0x9E3779B97F4A7C15u64; let mut bad = 0;
+    for _ in 0..n { let x = lo + (hi - lo) * rng(&mut s); if a(x).to_bits() != b(x).to_bits() { bad += 1; } }
+    println!("{name:8} f64 [{lo},{hi}] n={n} mismatches={bad}");
+}
+fn sweep2(name: &str, lo: f64, hi: f64, n: usize, a: impl Fn(f64, f64) -> f64, b: impl Fn(f64, f64) -> f64) {
+    let mut s = 0x1234567u64; let mut bad = 0;
+    for _ in 0..n { let x = lo + (hi - lo) * rng(&mut s); let y = lo + (hi - lo) * rng(&mut s); if a(x, y).to_bits() != b(x, y).to_bits() { bad += 1; } }
+    println!("{name:8} f64x2 [{lo},{hi}] n={n} mismatches={bad}");
+}
+fn main() {
+    let n = 2_000_000;
+    let pi = std::f32::consts::PI;
+    sweep32("sin", -2.0 * pi, 2.0 * pi, n, |x| x.sin(), libm::sinf);
+    sweep32("cos", -2.0 * pi, 2.0 * pi, n, |x| x.cos(), libm::cosf);
+    sweep32("tan", 0.0, 1.5, n, |x| x.tan(), libm::tanf);
+    sweep32("atan", 0.0, 2.0, n, |x| x.atan(), libm::atanf);
+    sweep32("asin", -1.0, 1.0, n, |x| x.asin(), libm::asinf);
+    sweep32("exp", -0.7, 0.7, n, |x| x.exp(), libm::expf);
+    sweep32("sqrt", 0.0, 1e6, n, |x| x.sqrt(), libm::sqrtf);
+    let dpi = std::f64::consts::PI;
+    sweep64("sin", -2.0 * dpi, 2.0 * dpi, n, |x| x.sin(), libm::sin);
+    sweep64("cos", -2.0 * dpi, 2.0 * dpi, n, |x| x.cos(), libm::cos);
+    sweep64("tan", 0.0, 1.5, n, |x| x.tan(), libm::tan);
+    sweep64("sqrt", 0.0, 1e6, n, |x| x.sqrt(), libm::sqrt);
+    sweep64("floor", -1e6, 1e6, n, |x| x.floor(), libm::floor);
+    sweep64("round", -1e6, 1e6, n, |x| x.round(), libm::round);
+    sweep2("hypot", -500.0, 500.0, n, |x, y| x.hypot(y), libm::hypot);
+    sweep2("atan2", -500.0, 500.0, n, |x, y| x.atan2(y), libm::atan2);
+    // The exact inputs of the PNG guard (front view, 160x120, fov 30 deg) and Home.
+    let fov = 30f32.to_radians();
+    let ins: [(&str, f32); 6] = [("yaw front 90", 90f32.to_radians()), ("yaw home 135", 135f32.to_radians()), ("pitch home", -(1.0f32 / 3f32.sqrt()).asin()), ("yaw right 180", 180f32.to_radians()), ("pitch top", 89.5 * pi / 180.0), ("half fov", fov * 0.5)];
+    for (k, x) in ins { println!("{k:14} sin {} cos {} tan {}", x.sin().to_bits() == libm::sinf(x).to_bits(), x.cos().to_bits() == libm::cosf(x).to_bits(), x.tan().to_bits() == libm::tanf(x).to_bits()); }
+    let half_y = fov * 0.5; let t = half_y.tan() * 160.0 / 120.0;
+    println!("atan(tan*4/3) {}  asin(1/sqrt3) {}  sin(min) {}", t.atan().to_bits() == libm::atanf(t).to_bits(), (1.0f32 / 3f32.sqrt()).asin().to_bits() == libm::asinf(1.0f32 / 3f32.sqrt()).to_bits(), half_y.min(t.atan()).sin().to_bits() == libm::sinf(half_y.min(t.atan())).to_bits());
+}

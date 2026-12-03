@@ -5479,7 +5479,6 @@ dependencies = [
  "brep_core",
  "doc_core",
  "doc_host",
- "euclase",
  "geom_core",
  "gneiss_pal",
  "log",
@@ -5492,6 +5491,20 @@ dependencies = [
  "scan_core",
  "sketch_core",
  "tokio",
+ "vugface_core",
+]
+
+[[package]]
+name = "vugface_core"
+version = "0.1.0"
+dependencies = [
+ "brep_core",
+ "doc_core",
+ "geom_core",
+ "libm",
+ "mesh_core",
+ "palette_core",
+ "sketch_core",
 ]
 
 [[package]]

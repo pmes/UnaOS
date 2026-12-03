@@ -259,7 +259,7 @@ fn files_open_through_mesh_core() {
     // STL: a soup of 36 corners, welded to 8 vertices by the model seam.
     let stl_path = dir.join("vug-cube.stl");
     std::fs::write(&stl_path, stl::write_binary(&stl::Stl::from_mesh(&mesh, Tol::DEFAULT))).expect("write stl");
-    let m = Model::open(stl_path.to_str().unwrap()).expect("open stl");
+    let m = vug_view::model::open(stl_path.to_str().unwrap()).expect("open stl");
     assert_eq!((m.triangle_count(), m.positions().len() / 3), (12, 8));
     assert_eq!(m.bounds(), ([-10.0; 3], [10.0; 3]));
     // OBJ, by extension.
@@ -272,13 +272,13 @@ fn files_open_through_mesh_core() {
         text += &format!("f {} {} {}\n", tri[0] + 1, tri[1] + 1, tri[2] + 1);
     }
     std::fs::write(&obj_path, text).expect("write obj");
-    let o = Model::open(obj_path.to_str().unwrap()).expect("open obj");
+    let o = vug_view::model::open(obj_path.to_str().unwrap()).expect("open obj");
     assert_eq!(o.triangle_count(), 12);
     // A refusal is named, never a panic.
     let bad = dir.join("vug-bad.stl");
     std::fs::write(&bad, b"not a mesh").expect("write");
-    assert!(Model::open(bad.to_str().unwrap()).err().expect("refused").contains("STL"));
-    assert!(Model::open(dir.join("vug-missing.stl").to_str().unwrap()).is_err());
+    assert!(vug_view::model::open(bad.to_str().unwrap()).err().expect("refused").contains("STL"));
+    assert!(vug_view::model::open(dir.join("vug-missing.stl").to_str().unwrap()).is_err());
 }
 
 #[test]

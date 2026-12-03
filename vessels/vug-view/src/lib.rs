@@ -24,44 +24,14 @@ pub mod deviation; // VUGFACEDEVIATION (SR525): a scan against its design docume
 
 use bandy::SMessage;
 use model::Model;
-use view::{Button, Preset, View};
+use view::{Button, Input, Preset, View};
 
 /// The surface this vessel paints (quartzite's image surface id).
 pub const SURFACE: &str = "vug://view";
 
-/// The shortcuts, for `--help`.
-pub const SHORTCUTS: &[(&str, &str)] = &[
-    ("h / 0", "Home (isometric)"),
-    ("1", "front view"),
-    ("3", "right view"),
-    ("7", "top view"),
-    ("p", "next navigation preset (inside a sketch: the point tool)"),
-    // VUGFACE2 (SR485): the sketch face's keys.
-    ("l / c / a", "sketch a line / circle / arc (opens a sketch on the face under the cursor, else the plane facing you)"),
-    ("e", "extrude the profile under the cursor: drag the distance, click to commit"),
-    ("d", "dimension: a line, two points, a point and a line, two lines, a circle (d again: radius / diameter); type the value, Enter; while pulling, type the distance, Enter"), // VUGFACEDIMENSION (SR494)
-    ("Esc", "back to select (again: clear the selection; cancels a pull)"),
-    ("click", "pick a face"),
-    ("middle / right drag", "orbit / pan / zoom per the preset"),
-    ("Alt+drag", "the middle button, for a trackpad (orbit / pan / zoom per the preset)"),
-    ("wheel / pinch", "zoom to the cursor"),
-    ("f / Shift+f", "fillet / chamfer the body edge under the cursor (a click re-picks): type r (chamfer d1,d2), Enter; Esc cancels"), // VUGFACEFILLET (SR511)
-    // VUGFACEPHOTO (SR506): a photo on graph paper opens as its measured sketch over the dimmed photo.
-    ("i", "ask Vein for design intent on the photo's sketch (over the bus; the corner shows the request, then the proposals or the refusal)"), // VUGFACEINTENTSEND (SR514)
-    ("Tab", "focus the next proposal; on the panel's fix card, the next choice"),
-    ("Enter / Backspace", "on the focused proposal: apply it (verified against the photo) / reject it"),
-    ("Escape", "on a focused proposal set (one card): reject the whole set (Backspace too); off a card, the sketch's Esc"), // VUGINTENTSINGLERENAMED (SR577): VUG-FACE-KEYS-CARD
-    ("PageDown / PageUp", "on a focused proposal card taller than the window: the next / previous page of its lines"), // VUGINTENTSETFACESCROLL (SR583): VUG-FACE-KEYS-PAGE
-    ("r", "on a photo: crop (the :crop line): drag a rectangle, Return saves <stem>.crop.png beside the photo and re-opens it measured, Esc cancels"), // VUGFACEPHOTOCROPKEYPREF (SR645): VUG-FACE-PHOTO-CROP-KEY
-    // VUGFACETREE (SR513): the feature tree over doc_core.
-    ("t", "the feature tree panel (the document's statements)"),
-    ("u / U", "undo / redo (the document's snapshots; the face regenerates)"),
-    ("Up / Down, Delete, Enter", "in the tree panel: move, delete the row with its dependants, edit its value (type, Enter)"),
-    ("s / Cmd+S", "save the document: the opened .vug, else <file stem>.vug beside the opened file (a sibling .tmp renamed over it); the title shows * while unsaved; a write error is named in the corner"), // VUGFACESAVE (SR534)
-    ("Cmd+Shift+S", "save as: type a path (relative: beside the opened file; no extension: .vug), Enter; an existing file is refused once, Enter again overwrites; Esc or Cmd+Shift+S cancels"), // VUGFACESAVEAS (SR539)
-    ("d (outside a sketch)", "the deviation map on / off (a scan opened with --against <design.vugdoc>; the corner names the worst faces)"), // VUGFACEDEVIATION (SR525)
-    ("?", "these keys over the face (again: the next page; Esc closes)"), // VUGFACEHELPOVERLAY (SR650): SHORTCUTS' in-face reader
-];
+/// The shortcuts, for `--help`: THE key table, in the face core since VUGFACECORE2 (SR1327) (`vugface_core::help`), with
+/// its in-face reader [`Help`].
+pub use vugface_core::help::{Help, SHORTCUTS};
 
 /// The controller: owns the model and the view (one task, no lock).
 pub struct Viewer {
@@ -117,9 +87,9 @@ impl Viewer {
         }
         let mut v = match v {
             Some(v) => v,
-            None => Viewer::new(Model::open(path)?, &title, size, preset),
+            None => Viewer::new(model::open(path)?, &title, size, preset),
         };
-        v.save_to = Some(p.with_extension("vug")); if let Some(ph) = v.view.photo.as_mut() { ph.crop.source = Some(p.to_path_buf()); } v.photo_doc = v.view.photo.is_some().then(|| (p.to_path_buf(), photo::PITCH_MM)); // VUGDOCPHOTOREF (SR652): the photo the document is drawn over; VUGFACESAVE (SR534): `<stem>.vug` beside a mesh / photo; VUGFACEPHOTOCROPSAVE (SR640): the photo's own file, where its crop is saved beside
+        v.save_to = Some(p.with_extension("vug")); if let Some(ph) = v.view.ext.photo.as_mut() { ph.crop.source = Some(p.to_path_buf()); } v.photo_doc = v.view.ext.photo.is_some().then(|| (p.to_path_buf(), photo::PITCH_MM)); // VUGDOCPHOTOREF (SR652): the photo the document is drawn over; VUGFACESAVE (SR534): `<stem>.vug` beside a mesh / photo; VUGFACEPHOTOCROPSAVE (SR640): the photo's own file, where its crop is saved beside
         Ok(v)
     }
 
@@ -135,7 +105,7 @@ impl Viewer {
         let mut v = Viewer::new(model, title, size, preset);
         v.view.top(&v.model);
         v.view.design.face = Some(face);
-        v.view.photo = Some(photo);
+        v.view.ext.photo = Some(photo);
         Ok(v)
     }
 
@@ -163,7 +133,7 @@ impl Viewer {
     fn open_road(scan: scan_core::ScanMesh, doc: &doc_core::Doc, title: &str, size: (u32, u32), preset: Preset, margin_mm: Option<f64>, coarse: bool) -> Result<Viewer, String> {
         let (model, map) = deviation::open_road(&scan, doc, deviation::BAND_MM, margin_mm.unwrap_or(deviation::GDT_MARGIN_MM), coarse)?;
         let mut v = Viewer::new(model, title, size, preset);
-        v.view.deviation = Some(map);
+        v.view.ext.deviation = Some(map);
         Ok(v)
     }
 
@@ -186,22 +156,24 @@ impl Viewer {
     pub fn input(&mut self, msg: &SMessage) -> bool {
         let r = match msg {
             // The left button (Alt+Left is still the middle one, for a trackpad: `Preset::resolve`).
-            SMessage::BrowserButton { down: true, x, y, mods, .. } => self.view.press(&self.model, Button::Left, *mods, *x, *y),
-            SMessage::BrowserButton { down: false, x, y, .. } => self.view.release(&self.model, *x, *y),
+            // VUGFACECORE2 (SR1327): the surface wire mapped onto the face core's input vocabulary (`view::Input`); the core's
+            // `View::input` holds the order.
+            SMessage::BrowserButton { down: true, x, y, mods, .. } => self.view.input(&self.model, Input::Press { button: Button::Left, mods: *mods, x: *x, y: *y }),
+            SMessage::BrowserButton { down: false, x, y, .. } => self.view.input(&self.model, Input::Release { x: *x, y: *y }),
             // VUG-FACE-BUTTONS (SR477): the right and middle buttons; an extra button (3 and up) does nothing.
             SMessage::BrowserAuxButton { button, down: true, x, y, mods, .. } => match Button::from_wire(*button) {
-                Some(b) => self.view.press(&self.model, b, *mods, *x, *y),
+                Some(b) => self.view.input(&self.model, Input::Press { button: b, mods: *mods, x: *x, y: *y }),
                 None => false,
             },
-            SMessage::BrowserAuxButton { button, down: false, x, y, .. } => Button::from_wire(*button).is_some() && self.view.release(&self.model, *x, *y),
-            SMessage::BrowserPinch { scale, x, y, .. } => self.view.pinch(&self.model, *scale, *x, *y),
-            SMessage::BrowserMouseMove(x, y, _) => self.view.motion(*x, *y),
-            SMessage::BrowserScroll(_, dy, _) => self.view.wheel(&self.model, *dy),
+            SMessage::BrowserAuxButton { button, down: false, x, y, .. } => Button::from_wire(*button).is_some() && self.view.input(&self.model, Input::Release { x: *x, y: *y }),
+            SMessage::BrowserPinch { scale, x, y, .. } => self.view.input(&self.model, Input::Pinch { scale: *scale, x: *x, y: *y }),
+            SMessage::BrowserMouseMove(x, y, _) => self.view.input(&self.model, Input::Move { x: *x, y: *y }),
+            SMessage::BrowserScroll(_, dy, _) => self.view.input(&self.model, Input::Wheel { dy: *dy }),
             SMessage::BrowserText(t) => t.chars().fold(false, |acc, c| self.key(&c.to_string()) | acc),
             SMessage::BrowserKey(k) => self.key(k),
             // Always a frame: the surface's first resize is also the first moment it is subscribed and can take one.
             SMessage::BrowserResize(w, h, _) => {
-                self.view.resize(*w, *h);
+                self.view.input(&self.model, Input::Resize { w: *w, h: *h });
                 true
             }
             SMessage::SurfaceResend { url } => url == SURFACE,
@@ -222,7 +194,7 @@ impl Viewer {
     /// VUGFACEINTENTSEND (SR514): THE send road — what the face asked since the last drain (`Photo::outbox`), as bus
     /// messages for the controller to fire; empty with no photo.
     pub fn outbox(&mut self) -> Vec<SMessage> {
-        self.view.photo.as_mut().map(|ph| ph.outbox.drain(..).map(SMessage::Intent).collect()).unwrap_or_default()
+        self.view.ext.photo.as_mut().map(|ph| ph.outbox.drain(..).map(SMessage::Intent).collect()).unwrap_or_default()
     }
 }
 
@@ -451,7 +423,7 @@ impl Viewer {
     pub fn swap_photo(&mut self, path: &std::path::Path, at: (u32, u32)) -> Result<(), String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let image = pixel_core::decode(&bytes).map_err(|e| format!("{}: image {e:?}", path.display()))?;
-        let ph = self.view.photo.as_mut().ok_or("no photo is open")?;
+        let ph = self.view.ext.photo.as_mut().ok_or("no photo is open")?;
         photo::slid(ph, image, at, path.to_path_buf()); let h = ph.h; self.refer_crop(path, h); // VUGDOCPHOTOREFCROP (SR660): the document names the crop in its slid frame
         self.name = path.file_name().and_then(|s| s.to_str()).unwrap_or("vug").to_string();
         self.retitle();
@@ -459,46 +431,7 @@ impl Viewer {
     }
 }
 
-// ---- VUGFACEHELPOVERLAY (LEDGER SR650): SHORTCUTS' in-face reader ----
-// [`SHORTCUTS`] had one reader, main.rs's `--help`. `?` (view.rs, the base match's tail: any layer that types or owns
-// `?` takes it first) opens it over the face in the report sheet's style through journal.rs `paint_panel`, THE panel
-// painter; `?` again turns the page, past the last one it closes; Escape closes it (view.rs `View::help_key`, the head of
-// [`Viewer::key`]); every other key passes, so the face underneath stays live. The table stays the one source.
-
-/// The help overlay while it is open: the page shown (rows `page * panel_fit ..`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Help {
-    pub page: usize,
-}
-
-impl Help {
-    /// [`SHORTCUTS`] in its own order as two columns, `<key> <word>`, the key padded to the longest key (capped at half
-    /// of `cols`; a longer key is clipped to it), upper-cased (the bitmap font's case). The panel clips each row to `cols`.
-    pub fn rows(cols: usize) -> Vec<String> {
-        let kw = SHORTCUTS.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0).min((cols / 2).max(1));
-        SHORTCUTS
-            .iter()
-            .map(|(k, what)| {
-                let key: String = k.chars().take(kw).collect();
-                format!("{key:<kw$} {what}").to_uppercase()
-            })
-            .collect()
-    }
-
-    /// The pages [`SHORTCUTS`] takes in the panel on a frame `height` tall (journal.rs `panel_fit` rows a page), at least one.
-    pub fn pages(height: u32) -> usize {
-        SHORTCUTS.len().div_ceil(journal::panel_fit(height)).max(1)
-    }
-
-    /// `?`: closed opens the first page, a page turns to the next, the last page closes.
-    pub fn next(cur: Option<Help>, height: u32) -> Option<Help> {
-        match cur {
-            None => Some(Help { page: 0 }),
-            Some(h) if h.page + 1 < Help::pages(height) => Some(Help { page: h.page + 1 }),
-            Some(_) => None,
-        }
-    }
-}
+// ---- VUGFACEHELPOVERLAY (LEDGER SR650): SHORTCUTS' in-face reader: `vugface_core::help::Help` (re-exported above). ----
 
 // ---- VUGDOCPHOTOREF (LEDGER SR652): the document names its photo; a re-open lays the underlay (named tail block) ----
 // The .vug's `photo path="<file>" pitch=<mm>` (doc_core `Stmt::Photo`) is the photo the document was drawn over: the
@@ -582,7 +515,7 @@ impl Viewer {
                 next.claimed = self.claimed;
                 next.name = std::mem::take(&mut self.name);
                 next.photo_doc = self.photo_doc.take(); next.photo_frame = self.photo_frame; // VUGDOCPHOTOREFCROP (SR660)
-                if let Some(ph) = next.view.photo.as_mut() {
+                if let Some(ph) = next.view.ext.photo.as_mut() {
                     ph.crop.source = Some(path);
                 }
                 next.retitle();
@@ -617,7 +550,7 @@ impl Viewer {
     /// document's paper frame and gives the sheet, the camera re-homed on it; a frame that does not hold names why.
     fn framed_by(mut self, h: Option<[[f64; 3]; 3]>, pitch_mm: f64) -> Result<Viewer, String> {
         let Some(h) = h else { return Ok(self) };
-        let ph = self.view.photo.as_mut().ok_or("no photo")?;
+        let ph = self.view.ext.photo.as_mut().ok_or("no photo")?;
         self.model = photo::framed(ph, h, pitch_mm)?;
         self.view.top(&self.model);
         Ok(self)
