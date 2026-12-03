@@ -6,8 +6,9 @@
 //!   persistent [`Id`], minted once in a fixed order (the same input gives the same Ids), plus a [`Name`] saying which
 //!   generator made it;
 //! - the analytic surfaces (plane, cylinder, cone, sphere, torus), the analytic curves (line, circle, ellipse) and a
-//!   rational NURBS curve (de Boor evaluation only), with the closed-form surface/surface intersections among planes,
-//!   cylinders and spheres; every other pair is refused by name;
+//!   rational NURBS curve (de Boor evaluation only), with the closed-form surface/surface intersections through
+//!   geom_core's one table (VUGQUADRIC, LEDGER SR1325: planes, cylinders, spheres, plane / cone, plane / torus on the
+//!   axis, the coaxial pairs); every other pair is refused by name;
 //! - [`validate`] (references, vertex-on-curve, edge-on-surface, loop closure, co-edge pairing, Euler-Poincaré per
 //!   shell, planar loop direction, outward shell);
 //! - [`primitives`], plus [`extrude`] / [`revolve`] of a sketch_core `Profile` (holes become inner loops);
@@ -78,6 +79,10 @@ pub enum Refusal {
     Unsupported(&'static str),
     /// No closed-form intersection is implemented for this surface pair (VUG-BREP-SSI owed).
     NotClosedForm { a: SurfaceKind, b: SurfaceKind },
+    /// VUGQUADRIC (SR1325): the closed form's branch for this surface pair falls inside the Tol band (geom_core's
+    /// `Undecided`: a tangent contact, or a contact on the common axis beside circles), so the pair is refused rather
+    /// than given a branch.
+    Undecided { a: SurfaceKind, b: SurfaceKind, why: geom_core::Undecided },
     /// An arena index points outside its table (named by the table).
     BadRef { what: &'static str },
     /// An edge's curve does not start or end on its vertex within `Tol.lin`.

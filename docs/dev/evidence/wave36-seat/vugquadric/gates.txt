@@ -1,0 +1,8 @@
+VUGQUADRIC (SR1325) — pre-commit legs
+./arroyo gates (from unaos/), at the cut 99a98dab6: GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+  red row at the cut: gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing
+./arroyo gates on this commit's tree: GATES: 25 run 24 green -> FAIL  (logs: target/gates/)
+  red row: gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing (the same row, red at the cut)
+bash unaos/scripts/ledger-check.sh, before: GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3734 rows:
+bash unaos/scripts/ledger-check.sh, after:  GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3735 rows:
+findings naming SR1325: 0
