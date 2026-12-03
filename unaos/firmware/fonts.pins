@@ -1,7 +1,8 @@
 # FONTSCRAFT (rmbp-ledger B640, R124, DESIGN-LANGUAGE §2.2) — SHA-256 pins for the UI faces staged from the
 # tree's `fonts/` directory (the b43.pins shape: one fact per row, `<file> <64 lowercase hex>`). The builder
 # (`builder/src/main.rs` stage_fonts) puts a `fonts/<family>/<file>` on the image ONLY when its SHA-256 equals its
-# row here, and refuses it on the console otherwise (`FONTS: <file> sha256=<have> != pin <want> — NOT staged`);
+# row here; a missing face, licence or row, or a mismatch, REFUSES the build (`FONTS: REQUIRED vendored face <name>
+# (<file>) sha256=<have> != pin <want> (…) — build refused`, AETHERFACES SR10252 / AETHERFACES2 SR10255);
 # arroyo's FONTS line (`ensure_kfont_noto`) prints the same verdict before every media build.
 # All three families are SIL Open Font License 1.1; each directory carries its licence as `LICENSE`, staged beside
 # the faces as `system/fonts/LICENSES/<family>.txt`.

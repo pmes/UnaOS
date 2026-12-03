@@ -109,13 +109,22 @@ const SCRIPT_FONT_HOST_DIRS: &[&str] = &[
     "/usr/share/fonts/TTF",
     "/usr/share/fonts/noto",
 ];
-const SCRIPT_FONT_LICENCES: &[&str] = &[
-    "/usr/share/doc/fonts-noto-core/copyright",
-    "/usr/share/doc/fonts-noto/copyright",
-    "/usr/share/doc/fonts-noto-cjk/copyright",
-    "/usr/share/licenses/noto-fonts/LICENSE",
-    "/usr/share/licenses/google-noto-sans-fonts/OFL.txt",
+/// AETHERFACES2 D8 (SR10255): each package licence with whether it is the CJK package's — the CJK collection takes only
+/// a CJK licence, every other script face only a non-CJK one (fonts-noto-core's copyright came first in the list and
+/// was staged as LICENSES/noto-cjk.txt: the wrong package's).
+const SCRIPT_FONT_LICENCES: &[(&str, bool)] = &[
+    ("/usr/share/doc/fonts-noto-core/copyright", false),
+    ("/usr/share/doc/fonts-noto/copyright", false),
+    ("/usr/share/doc/fonts-noto-cjk/copyright", true),
+    ("/usr/share/licenses/noto-fonts/LICENSE", false),
+    ("/usr/share/licenses/noto-fonts-cjk/LICENSE", true),
+    ("/usr/share/licenses/google-noto-sans-fonts/OFL.txt", false),
 ];
+
+/// [`SCRIPT_FONT_LICENCES`] as paths (the tests hand [`stage_fonts_from`] their own).
+fn script_font_licences() -> Vec<(std::path::PathBuf, bool)> {
+    SCRIPT_FONT_LICENCES.iter().map(|&(p, cjk)| (std::path::PathBuf::from(p), cjk)).collect()
+}
 
 /// AETHERMETAL (LEDGER SR66): the page APPS/AETHER.ELF opens — `crates/user-aether/doc/welcome.html`, the M1
 /// fixture and demo (headings, paragraphs with em/strong/a/code, a nested ul/ol, a blockquote, a pre block, author
@@ -181,7 +190,7 @@ fn script_font_host_dirs() -> (Vec<std::path::PathBuf>, bool) {
 fn stage_fonts(extra_dirs: &[std::path::PathBuf], volume: &std::path::Path) -> Vec<String> {
     let (repo, pins) = kfont_repo();
     let (host, replaced) = script_font_host_dirs();
-    match stage_fonts_from(&repo, &pins, extra_dirs, &host, replaced, volume) {
+    match stage_fonts_from(&repo, &pins, extra_dirs, &host, replaced, &script_font_licences(), volume) {
         Ok(v) => v,
         Err(e) => {
             println!("   {e}");
@@ -199,6 +208,7 @@ fn stage_fonts_from(
     extra_dirs: &[std::path::PathBuf],
     host_dirs: &[std::path::PathBuf],
     host_replaced: bool,
+    licences: &[(std::path::PathBuf, bool)],
     volume: &std::path::Path,
 ) -> Result<Vec<String>, String> {
     let pins = kfont_pins_at(pins_file);
@@ -249,22 +259,23 @@ fn stage_fonts_from(
             absent.push(format!("{name}(not-found)"));
             continue;
         };
+        let cjk = name == "noto-cjk";
         let lic = src.parent().map(|d| d.join("LICENSE")).filter(|p| p.is_file())
-            .or_else(|| if host_replaced { None } else { SCRIPT_FONT_LICENCES.iter().map(std::path::PathBuf::from).find(|p| p.is_file()) });
+            .or_else(|| if host_replaced { None } else { licences.iter().find(|(p, c)| *c == cjk && p.is_file()).map(|(p, _)| p.clone()) });
         let Some(lic) = lic else {
             absent.push(format!("{name}(no-licence)"));
             continue;
         };
         let bytes = std::fs::read(&src).unwrap();
         let sha = sha_of(&bytes);
-        let fam = if name == "noto-cjk" { "noto-cjk" } else { "noto" };
+        let fam = if cjk { "noto-cjk" } else { "noto" };
         put(file, &bytes, &sha, &src, &lic, &format!("LICENSES/{fam}.txt"), "script", &mut manifest);
         got.push(format!("{name}<-{}", src.parent().map_or(String::new(), |p| p.display().to_string())));
         staged.push(file.to_string());
     }
     let shown: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
     println!(
-        "   FONTS: script faces (optional, R85 item 12) staged={}/{} searched=[{}]{}: {}; absent: {}",
+        "   FONTS: script faces (optional, R85 item 12; unpinned, from the build host) staged={}/{} searched=[{}]{}: {}; absent: {}",
         got.len(), scripts.len(), shown.join(":"), if host_replaced { " (UNAOS_SCRIPT_FONT_HOST_DIRS)" } else { "" },
         if got.is_empty() { "none".to_string() } else { got.join(", ") },
         if absent.is_empty() { "none".to_string() } else { absent.join(", ") }
@@ -2920,7 +2931,7 @@ mod kernelfont_tests {
         let (repo, pins) = super::kfont_repo();
         let empty = scratch("empty");
         let out = scratch("ui");
-        let staged = super::stage_fonts_from(&repo, &pins, &[], &[empty.clone()], true, &out).unwrap();
+        let staged = super::stage_fonts_from(&repo, &pins, &[], &[empty.clone()], true, &super::script_font_licences(), &out).unwrap();
         let ui: Vec<&str> = font_core::ui::FACES.iter().filter(|r| font_core::ui::vendored_dir(r).is_some()).map(|r| r.0).collect();
         assert_eq!(ui.len(), 3);
         assert_eq!(staged, ui, "the host unreachable: the UI faces and nothing else");
@@ -2935,7 +2946,7 @@ mod kernelfont_tests {
         // with the host's default script directories the UI rows are byte-identical
         let out2 = scratch("ui2");
         let (host, _) = super::script_font_host_dirs();
-        let staged2 = super::stage_fonts_from(&repo, &pins, &[], &host, false, &out2).unwrap();
+        let staged2 = super::stage_fonts_from(&repo, &pins, &[], &host, false, &super::script_font_licences(), &out2).unwrap();
         for f in &ui {
             assert!(staged2.iter().any(|s| s == f));
             assert_eq!(std::fs::read(out.join("system/fonts").join(f)).unwrap(), std::fs::read(out2.join("system/fonts").join(f)).unwrap());
@@ -2952,16 +2963,51 @@ mod kernelfont_tests {
         let (repo, pins) = super::kfont_repo();
         let empty = scratch("norepo");
         let out = scratch("refused");
-        let e = super::stage_fonts_from(&empty, &pins, &[], &[], true, &out).unwrap_err();
+        let e = super::stage_fonts_from(&empty, &pins, &[], &[], true, &[], &out).unwrap_err();
         assert!(e.contains("REQUIRED vendored face inter") && e.contains("absent") && e.contains("build refused"), "{e}");
         let bad = empty.join("fonts.pins");
         std::fs::write(&bad, "InterVariable.ttf 0000000000000000000000000000000000000000000000000000000000000000\n").unwrap();
-        let e = super::stage_fonts_from(&repo, &bad, &[], &[], true, &out).unwrap_err();
+        let e = super::stage_fonts_from(&repo, &bad, &[], &[], true, &[], &out).unwrap_err();
         assert!(e.contains("inter") && e.contains("!= pin"), "{e}");
         std::fs::write(&bad, "").unwrap();
-        let e = super::stage_fonts_from(&repo, &bad, &[], &[], true, &out).unwrap_err();
+        let e = super::stage_fonts_from(&repo, &bad, &[], &[], true, &[], &out).unwrap_err();
         assert!(e.contains("has no row"), "{e}");
         for d in [empty, out] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// AETHERFACES2 D8 (SR10255): a vendored face present with its pin row but WITHOUT its LICENSE refuses the build,
+    /// naming the licence.
+    #[test]
+    fn missing_licence_refuses_the_build() {
+        let (repo, pins) = super::kfont_repo();
+        let fake = scratch("nolicence");
+        std::fs::create_dir_all(fake.join("inter")).unwrap();
+        std::fs::copy(repo.join("inter/InterVariable.ttf"), fake.join("inter/InterVariable.ttf")).unwrap();
+        let out = scratch("nolicence-out");
+        let e = super::stage_fonts_from(&fake, &pins, &[], &[], true, &[], &out).unwrap_err();
+        assert!(e.contains("REQUIRED vendored face inter") && e.contains("has no licence") && e.contains("inter/LICENSE") && e.contains("build refused"), "{e}");
+        for d in [fake, out] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// AETHERFACES2 D8 (SR10255): the CJK collection takes the CJK package's licence, never the first copyright found — a
+    /// fake host directory holding the collection and both packages' copyrights (non-CJK listed first).
+    #[test]
+    fn cjk_face_takes_the_cjk_licence() {
+        let (repo, pins) = super::kfont_repo();
+        let host = scratch("cjkhost");
+        std::fs::write(host.join("NotoSansCJK-Regular.ttc"), b"fake collection").unwrap();
+        let (core, cjk) = (host.join("core-copyright"), host.join("cjk-copyright"));
+        std::fs::write(&core, b"fonts-noto-core copyright").unwrap();
+        std::fs::write(&cjk, b"fonts-noto-cjk copyright").unwrap();
+        let out = scratch("cjkout");
+        let staged = super::stage_fonts_from(&repo, &pins, &[], &[host.clone()], false, &[(core, false), (cjk, true)], &out).unwrap();
+        assert!(staged.iter().any(|f| f == "NotoSansCJK-Regular.ttc"), "{staged:?}");
+        assert_eq!(std::fs::read(out.join("system/fonts/LICENSES/noto-cjk.txt")).unwrap(), b"fonts-noto-cjk copyright");
+        for d in [host, out] {
             let _ = std::fs::remove_dir_all(d);
         }
     }
@@ -2974,7 +3020,7 @@ mod kernelfont_tests {
         let out = scratch("noto");
         let fallback = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/fonts-noto");
         let (host, _) = super::script_font_host_dirs();
-        let staged = super::stage_fonts_from(&repo, &pins, &[fallback], &host, false, &out).unwrap();
+        let staged = super::stage_fonts_from(&repo, &pins, &[fallback], &host, false, &super::script_font_licences(), &out).unwrap();
         let noto = staged.iter().filter(|f| f.starts_with("NotoSans") && *f != "NotoSans-Variable.ttf").count();
         println!("KERNELFONT2 builder: faces={}/{} script={}", staged.len(), font_core::ui::FACES.len(), noto);
         if noto == 0 {
