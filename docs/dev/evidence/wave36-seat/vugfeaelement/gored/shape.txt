@@ -1,0 +1,39 @@
+GO-RED shape: src/shape.rs
+mutation: 'let g = 4.0 * l[i] - 1.0;\n                s.dn[i] = [g * DL' -> 'let g = 4.0 * l[i] + 1.0;\n                s.dn[i] = [g * DL'
+command: cargo test --offline --locked -p fea_core --test shape
+rc=101
+sha256 before 431f4d78907de95de86a7f277e0e3c86f556136e90ec30ccfe5bae47271be3ff
+sha256 after restore 431f4d78907de95de86a7f277e0e3c86f556136e90ec30ccfe5bae47271be3ff
+restored byte-identical: True
+--- output (tail) ---
+
+running 2 tests
+test partition_of_unity_and_kronecker ... ok
+test linear_completeness_and_derivatives ... FAILED
+
+failures:
+
+---- linear_completeness_and_derivatives stdout ----
+linear completeness 4.58e-16 mm, central difference 2.00e0
+
+thread 'linear_completeness_and_derivatives' (18398) panicked at unaos/libs/cad/fea_core/tests/shape.rs:99:5:
+assertion failed: worst_fd <= 1e-8
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: shape::linear_completeness_and_derivatives
+   4: shape::linear_completeness_and_derivatives::{closure#0}
+   5: <shape::linear_completeness_and_derivatives::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    linear_completeness_and_derivatives
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.01s
+     Running tests/shape.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/0e071942b437aa1a/out/shape-0e071942b437aa1a)
+error: test failed, to rerun pass `-p fea_core --test shape`

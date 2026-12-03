@@ -1,0 +1,20 @@
+[package]
+name = "fea_core"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+description = "Vug's finite-element core: the T4 / T10 tetrahedron element layer (shape functions, the strain-displacement matrix, Gauss rules, element stiffness, consistent loads, assembly into geom_core's sparse matrix, Gauss-point stress) — shared by Ring 0 and Ring 3."
+
+# VUGFEAELEMENT (LEDGER SR1330): `#![no_std]` + `alloc`, `#![forbid(unsafe_code)]`, the timeline_core / midden_core shape: a
+# shared core under `unaos/libs/cad/`, a member of the ROOT host workspace, linkable by path with `default-features =
+# false`. geom_core (SR464 / SR1324) for Vec3 / Mat3 / Tol, `SymCsr` and `jacobi_sym`; material_core (SR1323) for the
+# stiffness D and its Bond rotation; libm for the one sqrt (von Mises), MATH-ONE SR362. No private stand-in.
+[dependencies]
+geom_core = { path = "../geom_core", default-features = false }
+material_core = { path = "../material_core", default-features = false }
+libm = { version = "0.2", default-features = false }
+
+[features]
+default = ["std"]
+# The seam only: nothing in `src/` is std-gated (midden_core's spelling, so a kernel `default-features = false` is honest).
+std = []

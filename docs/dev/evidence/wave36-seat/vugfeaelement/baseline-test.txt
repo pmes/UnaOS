@@ -1,0 +1,146 @@
+   Compiling geom_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/geom_core)
+   Compiling material_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/material_core)
+    Finished `test` profile [unoptimized] target(s) in 4.58s
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/34ac8d6fc6b8f8a7/out/geom_core-34ac8d6fc6b8f8a7)
+
+running 3 tests
+test predicates::tests::exponent_and_scale ... ok
+test predicates::tests::expansions_carry_what_doubles_drop ... ok
+test predicates::tests::two_product_is_exact ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/dense_bits.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/8cddf936ecb8023e/out/dense_bits-8cddf936ecb8023e)
+
+running 2 tests
+test dense_callers_bits_pinned_at_cut ... ok
+test dense_callers_bits_pinned_at_cut_16 ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/kat.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/1be521a90362ece2/out/kat-1be521a90362ece2)
+
+running 14 tests
+test bounds ... ok
+test incircle_cocircular_and_one_ulp ... ok
+test orient2d_near_1e300 ... ok
+test orient2d_near_1e_minus_300 ... ok
+test orient3d_coplanar_and_one_ulp ... ok
+test predicate_refusals_are_named ... ok
+test ray_box_and_sphere ... ok
+test ray_triangle_edges ... ok
+test three_four_five ... ok
+test tol_default_and_refusals ... ok
+test transforms_and_matrices ... ok
+test unit_circle ... ok
+test lines_planes_segments ... ok
+test orient2d_kettner_grid ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/linalg.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/d30f26c593e32ffd/out/linalg-d30f26c593e32ffd)
+
+running 5 tests
+test cholesky_profile_keeps_the_envelope ... ok
+test jacobi_3x3_known_eigenpairs ... ok
+test splitmix64_reference_words ... ok
+test cholesky_solves_spd_and_refuses ... ok
+test jacobi_9x9_dlt_shape_reconstructs ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/prop.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/fdebf9f9a606eaae/out/prop-fdebf9f9a606eaae)
+
+running 6 tests
+test directions_are_unit_and_normalize_holds ... ok
+test orient3d_is_antisymmetric ... ok
+test plane_distances ... ok
+test rays_from_every_direction ... ok
+test rotations_keep_lengths_and_axes ... ok
+test transform_round_trips ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sparse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/fd48260f9ca0b1b9/out/sparse-fd48260f9ca0b1b9)
+
+running 9 tests
+test full_triplets_keep_the_upper_and_refuse_asymmetry ... ok
+test indefinite_refuses_by_name ... ok
+test bad_parameters_and_dimensions_refuse ... ok
+test poisson_2d_manufactured_both_roads ... ok
+test rcm_profile_beats_natural_on_a_3d_grid ... ok
+test triplets_sum_duplicates_and_refuse_by_name ... ok
+test poisson_3d_manufactured_both_roads ... ok
+test pcg_and_envelope_agree_on_three_dof_nodes ... ok
+test same_bits_every_run ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s
+
+     Running tests/sparse_budget.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/geom_core/98fb2c913b67817d/out/sparse_budget-98fb2c913b67817d)
+
+running 1 test
+test budget_refuses_before_allocating ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running unittests src/lib.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/605780c315c44c45/out/material_core-605780c315c44c45)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/library.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/5602f5305185b8d5/out/library-5602f5305185b8d5)
+
+running 6 tests
+test a_checked_figure_is_reported_checked ... ok
+test bad_entries_are_refused_by_name ... ok
+test derived_shear_modulus_agrees_with_the_published_figure ... ok
+test library_lookup_and_add_refuse_by_name ... ok
+test the_starting_set_carries_exactly_its_sourced_fields ... ok
+test no_builtin_figure_claims_checked ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/matrix.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/984466fb16fd60f6/out/matrix-984466fb16fd60f6)
+
+running 6 tests
+test bond_rotation ... ok
+test compliance_and_stiffness_are_symmetric_bitwise ... ok
+test isotropic_eigenvalues_are_the_bulk_and_shear_moduli ... ok
+test isotropic_stiffness_is_the_closed_form_and_inverts_the_compliance ... ok
+test transverse_compliance_and_stiffness ... ok
+test positive_definiteness_matches_the_closed_form_condition ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/strength.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/c8f587503ee290da/out/strength-c8f587503ee290da)
+
+running 3 tests
+test a_printed_part_uses_its_weakest_known_strength_and_says_so ... ok
+test bulk_metals_use_their_yield ... ok
+test infill_below_solid_is_refused_by_name ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/units.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/material_core/46b167ad6ac8aafa/out/units-46b167ad6ac8aafa)
+
+running 4 tests
+test a_unit_of_the_wrong_kind_is_refused_by_name ... ok
+test every_builtin_figure_and_every_unit_round_trips ... ok
+test factors_are_the_exact_definitions ... ok
+test factors_match_nist_sp811_appendix_b ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests geom_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests material_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

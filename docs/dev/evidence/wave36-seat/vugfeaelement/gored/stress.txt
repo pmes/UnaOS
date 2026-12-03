@@ -1,0 +1,38 @@
+GO-RED stress: src/stress.rs
+mutation: '+ 3.0 * (yz' -> '+ 2.0 * (yz'
+command: cargo test --offline --locked -p fea_core --test stress
+rc=101
+sha256 before 08c86776192f5d701735465ff827b02bdf733a1580274e7654cd9dfb1d697ea8
+sha256 after restore 08c86776192f5d701735465ff827b02bdf733a1580274e7654cd9dfb1d697ea8
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test principal_recovers_the_eigenpairs_and_von_mises_its_forms ... FAILED
+
+failures:
+
+---- principal_recovers_the_eigenpairs_and_von_mises_its_forms stdout ----
+principal / von Mises: worst relative error 3.18e-1
+
+thread 'principal_recovers_the_eigenpairs_and_von_mises_its_forms' (19289) panicked at unaos/libs/cad/fea_core/tests/stress.rs:50:5:
+assertion failed: worst <= 1e-14
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: stress::principal_recovers_the_eigenpairs_and_von_mises_its_forms
+   4: stress::principal_recovers_the_eigenpairs_and_von_mises_its_forms::{closure#0}
+   5: <stress::principal_recovers_the_eigenpairs_and_von_mises_its_forms::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    principal_recovers_the_eigenpairs_and_von_mises_its_forms
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.09s
+     Running tests/stress.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/78efec5106f6bbbf/out/stress-78efec5106f6bbbf)
+error: test failed, to rerun pass `-p fea_core --test stress`

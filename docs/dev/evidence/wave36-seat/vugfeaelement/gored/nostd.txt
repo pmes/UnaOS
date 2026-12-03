@@ -1,0 +1,16 @@
+GO-RED nostd: src/lib.rs
+mutation: 'extern crate alloc;\n' -> 'extern crate alloc;\nfn _planted() { println!("std"); }\n'
+command: cargo check --offline --locked -p fea_core --no-default-features
+rc=101
+sha256 before 006705bb0e68897465c83a4a76ba3fcef399e2eb127fd19cfb8ff439484b2ebe
+sha256 after restore 006705bb0e68897465c83a4a76ba3fcef399e2eb127fd19cfb8ff439484b2ebe
+restored byte-identical: True
+--- output (tail) ---
+    Checking fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+error: cannot find macro `println` in this scope
+  --> unaos/libs/cad/fea_core/src/lib.rs:30:17
+   |
+30 | fn _planted() { println!("std"); }
+   |                 ^^^^^^^
+
+error: could not compile `fea_core` (lib) due to 1 previous error

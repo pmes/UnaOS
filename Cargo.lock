@@ -1587,6 +1587,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fea_core"
+version = "0.1.0"
+dependencies = [
+ "geom_core",
+ "libm",
+ "material_core",
+]
+
+[[package]]
 name = "ff"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

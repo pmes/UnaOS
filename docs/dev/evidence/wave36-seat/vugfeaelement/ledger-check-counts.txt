@@ -1,0 +1,9 @@
+ledger-check.sh at the cut 06d7d2f35 (before any edit):
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3736 rows:
+GATE-BRANCH: RED — 2460 finding(s):
+
+ledger-check.sh with the SR1330 row (after):
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3737 rows:
+GATE-BRANCH: RED — 2461 finding(s):
+
+GATE-LEDGER unchanged at 2960 (rows 3736 -> 3737: the SR1330 row adds no finding). GATE-BRANCH +1 is refs/remotes/origin/exec-rmbp-vugquadric, another arc's ref that appeared between the two runs; this arc made no remote ref.

@@ -1,0 +1,39 @@
+GO-RED cantilever: src/quad.rs
+mutation: '([T4A, T4B, T4B, T4B], 0.25),' -> '([T4A, T4B, T4B, T4B], 0.29),'
+command: cargo test --offline --locked -p fea_core --test cantilever
+rc=101
+sha256 before 4a4d8f41cff4108c5f912ddaa164234a777451c851e12f43cd73eba824169c99
+sha256 after restore 4a4d8f41cff4108c5f912ddaa164234a777451c851e12f43cd73eba824169c99
+restored byte-identical: True
+--- output (tail) ---
+
+running 1 test
+test t4_locks_in_bending_and_t10_converges_to_timoshenko ... FAILED
+
+failures:
+
+---- t4_locks_in_bending_and_t10_converges_to_timoshenko stdout ----
+cantilever L 100 b 10 h 10, E 200000 nu 0.3, P 100: Euler-Bernoulli 0.20000 mm, Timoshenko 0.20156 mm
+mesh 10x1x2 cubes (120 tets, 2 through h): T4 0.07347 mm = 0.367 x EB (198 DOF); T10 0.19068 mm = 0.9460 x Timoshenko, -5.40 % (945 DOF)
+mesh 20x2x4 cubes (960 tets, 4 through h): T4 0.13582 mm = 0.679 x EB (945 DOF); T10 0.19196 mm = 0.9524 x Timoshenko, -4.76 % (5535 DOF)
+
+thread 't4_locks_in_bending_and_t10_converges_to_timoshenko' (22154) panicked at unaos/libs/cad/fea_core/tests/cantilever.rs:76:9:
+ratio 0.9460309999284586 vs pinned 0.9817
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: cantilever::t4_locks_in_bending_and_t10_converges_to_timoshenko
+   3: cantilever::t4_locks_in_bending_and_t10_converges_to_timoshenko::{closure#0}
+   4: <cantilever::t4_locks_in_bending_and_t10_converges_to_timoshenko::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    t4_locks_in_bending_and_t10_converges_to_timoshenko
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.97s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.17s
+     Running tests/cantilever.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/a6631460d7b14918/out/cantilever-a6631460d7b14918)
+error: test failed, to rerun pass `-p fea_core --test cantilever`

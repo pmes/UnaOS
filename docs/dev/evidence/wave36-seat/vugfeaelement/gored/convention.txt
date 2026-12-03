@@ -1,0 +1,48 @@
+GO-RED convention: src/element.rs
+mutation: 'b[5][u] = g.y;\n        b[5][v] = g.x;' -> 'b[5][u] = 0.5 * g.y;\n        b[5][v] = 0.5 * g.x;'
+command: cargo test --offline --locked -p fea_core --test convention
+rc=101
+sha256 before d45b6696cb3e66cd287c602cba956c34464b8b90787cf38714cac92c08524791
+sha256 after restore d45b6696cb3e66cd287c602cba956c34464b8b90787cf38714cac92c08524791
+restored byte-identical: True
+--- output (tail) ---
+
+---- a_general_linear_field_gives_its_engineering_strain_everywhere stdout ----
+general linear field: worst relative error 3.00e-1
+
+thread 'a_general_linear_field_gives_its_engineering_strain_everywhere' (18574) panicked at unaos/libs/cad/fea_core/tests/convention.rs:88:5:
+assertion failed: worst <= 1e-14
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: convention::a_general_linear_field_gives_its_engineering_strain_everywhere
+   4: convention::a_general_linear_field_gives_its_engineering_strain_everywhere::{closure#0}
+   5: <convention::a_general_linear_field_gives_its_engineering_strain_everywhere::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- pure_shear_gives_the_engineering_strain_and_g_gamma stdout ----
+pure shear: worst relative error 5.00e-1 (G = 80769.23076923077 MPa)
+
+thread 'pure_shear_gives_the_engineering_strain_and_g_gamma' (18575) panicked at unaos/libs/cad/fea_core/tests/convention.rs:68:5:
+assertion failed: worst <= 2e-14
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::panic
+   3: convention::pure_shear_gives_the_engineering_strain_and_g_gamma
+   4: convention::pure_shear_gives_the_engineering_strain_and_g_gamma::{closure#0}
+   5: <convention::pure_shear_gives_the_engineering_strain_and_g_gamma::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    a_general_linear_field_gives_its_engineering_strain_everywhere
+    pure_shear_gives_the_engineering_strain_and_g_gamma
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.14s
+     Running tests/convention.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/84b745e89c904204/out/convention-84b745e89c904204)
+error: test failed, to rerun pass `-p fea_core --test convention`

@@ -1,0 +1,42 @@
+GO-RED assembly: src/assemble.rs
+mutation: 'TooLarge { n, bytes: triplet_bytes, budget }' -> 'TooLarge { n, bytes: triplet_bytes + 1, budget }'
+command: cargo test --offline --locked -p fea_core --test assembly
+rc=101
+sha256 before a85b4e39e2fb319cc2c431ac0e900ac0abbe0bb939d3a0014f2aaec881d2ecee
+sha256 after restore a85b4e39e2fb319cc2c431ac0e900ac0abbe0bb939d3a0014f2aaec881d2ecee
+restored byte-identical: True
+--- output (tail) ---
+
+running 3 tests
+test recalled_is_carried_to_the_assembled_model ... ok
+test one_element_lands_node_major_bit_for_bit ... ok
+test refusals_by_name_before_any_answer ... FAILED
+
+failures:
+
+---- refusals_by_name_before_any_answer stdout ----
+
+thread 'refusals_by_name_before_any_answer' (22491) panicked at unaos/libs/cad/fea_core/tests/assembly.rs:93:5:
+assertion `left == right` failed
+  left: Err(Solve(TooLarge { n: 36, bytes: 41473, budget: 41471 }))
+ right: Err(Solve(TooLarge { n: 36, bytes: 41472, budget: 41471 }))
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::panicking::assert_failed_inner
+   3: core::panicking::assert_failed::<core::result::Result<fea_core::assemble::Assembled, fea_core::FeaError>, core::result::Result<fea_core::assemble::Assembled, fea_core::FeaError>>
+   4: assembly::refusals_by_name_before_any_answer
+   5: assembly::refusals_by_name_before_any_answer::{closure#0}
+   6: <assembly::refusals_by_name_before_any_answer::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    refusals_by_name_before_any_answer
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+   Compiling fea_core v0.1.0 (/home/user/exec/vugfeaelement/unaos/libs/cad/fea_core)
+    Finished `test` profile [unoptimized] target(s) in 1.32s
+     Running tests/assembly.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugA/debug/build/fea_core/82dab5dffa9dc2f9/out/assembly-82dab5dffa9dc2f9)
+error: test failed, to rerun pass `-p fea_core --test assembly`
