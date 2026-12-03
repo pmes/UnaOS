@@ -2166,16 +2166,17 @@ pub fn edit_key(path: &str, b: u8, ms: u64) -> Option<u64> {
     };
     match next {
         Next::Done(r) => r,
-        Next::Band => edit_route(path, ring_word(b)?, ms, false),
+        Next::Band => edit_route(path, ring_word(b)?, ms),
         Next::Line(line) => edit_line(path, &line, ms),
     }
 }
 
 /// STRIAUNITEDK part 2 (SR10259): an accepted entry line (SR1317's `Entered::Accept`) through this face's word road, the
-/// host's order: `help <q>` is SR1316's `face::help_search`; a word the key road answers runs that road ([`edit_route`]; its
-/// `&'static` spelling is looked up in `face::VERBS` and the key table's words only because `face::route` takes one); any
-/// other line is the word road's ([`edit_word_road`]; a line the editor answers no word for is
-/// `face::not_a_word_note` on the band).
+/// host's road (nle_face.rs:11259 `self.verb(&line)`): `help <q>` is SR1316's `face::help_search` (the host's
+/// `help_search_verb`, first in its word road); every other line is [`edit_word_road`]'s, and a line it answers no word for
+/// is `face::not_a_word_note` on the band. A line is never routed as a key (`face::route` is the key road's): review round,
+/// the seat's decision 1. The core holds no face word road both faces call (the host's `Face::verb` is `std`), so the
+/// kernel's word road is this face's.
 fn edit_line(path: &str, line: &str, ms: u64) -> Option<u64> {
     use timeline_core::face::Searched;
     serial_println!("[nle] entry accept line={}", line);
@@ -2200,29 +2201,26 @@ fn edit_line(path: &str, line: &str, ms: u64) -> Option<u64> {
             None => {}
         }
     }
-    match timeline_core::face::VERBS.iter().copied().chain(timeline_core::keys::ROWS.iter().map(|r| r.verb)).find(|v| *v == line) {
-        Some(w) => edit_route(path, w, ms, true),
-        None => edit_word_road(path, line, ms, true),
-    }
+    edit_word_road(path, line, ms, true)
 }
 
 /// `face::route` on a word (a key's, or an accepted line's) and its road, every road the core answers, no wildcard
-/// (STRIAUNITEDK SR10259; part 2: the help shown is the `Edit`'s `HelpState`). `line`: the word came from the entry line.
-fn edit_route(path: &str, verb: &'static str, ms: u64, line: bool) -> Option<u64> {
+/// (STRIAUNITEDK SR10259; part 2: the help shown is the `Edit`'s `HelpState`). A key's word only: an accepted line takes
+/// the word road ([`edit_line`]).
+fn edit_route(path: &str, verb: &'static str, ms: u64) -> Option<u64> {
     use timeline_core::face::Route;
     let shown = EDIT.lock().as_ref().filter(|e| e.path == path)?.hs.shown;
     let route = timeline_core::face::route(verb, shown)?; // STRIAUNITEDK (SR10259): the core's ONE order, the host `Face::key`'s: the help answers first (a key it did not type dismisses it), then the key's road; `None`: not taken
     let effects = route.effects();
     let verb = match route { // every road the core answers, no wildcard
         Route::Dismiss => return help_hidden(path, verb),
-        Route::Verb("help") => return help_toggled(path),
         Route::Shuttle(w) => { let r = shuttle_key(path, w, ms); effects.iter().for_each(|e| edit_effect(Some(*e))); return r; } // STRIAKSHUTTLE (SR9061): J / K / L are transport, not an edit (file tail)
         Route::Stop => { let r = shuttle_key(path, "stop", ms); effects.iter().for_each(|e| edit_effect(Some(*e))); return r; }
         Route::Entry(_) => return edit_entry_open(path, verb), // STRIAUNITEDK part 2 (SR1317): the entry line opens; the ring door answers no `enter` row yet (`Faces::Host` until a goto performer exists)
         Route::Cancel => return None, // the ring door answers no Escape row (`Faces::Host`); an open entry line takes Escape first
         Route::Verb(w) | Route::Editor(w) => w,
     };
-    edit_word_road(path, verb, ms, line)
+    edit_word_road(path, verb, ms, false)
 }
 
 /// STRIAUNITEDK part 2 (SR10259): `Route::Entry` performed: SR1317's `EntryState::open` (the `enter <text>` seed rule is the
@@ -2240,6 +2238,7 @@ fn edit_entry_open(path: &str, act: &str) -> Option<u64> {
 /// the editor's verb, its notes, the save and the seek door's ms. `line`: an entry line's word, whose refusal as no word
 /// is `face::not_a_word_note` (SR1317, the host's accept).
 fn edit_word_road(path: &str, verb: &str, ms: u64, line: bool) -> Option<u64> {
+    if verb == "help" { return help_toggled(path); } // STRIAUNITEDK review round (SR10259): the bare word toggles the help, the host word road's own arm (nle_face.rs:305); a key's `?` reaches it through `Route::Verb`
     if verb == "roll-tool" { return edit_roll_tool(path); } band_note_clear(); if verb == "target" { return edit_target_key(path); } // STRIAKROLL (LEDGER SR9003): the roll tool is face state, not an editor word (file tail) // STRIAKINSERTALL (SR9090): any editing key ends the band's note, the host's taken input (file tail); STRIAKTARGET (SR9182): `target` is session state: no reselect, no save, no restart (file tail); R134: no history count arm
     let (at, tl, clips, undo, back) = {
         let mut g = EDIT.lock();
@@ -3817,8 +3816,9 @@ const HELP_COL_GAP: usize = 16;
 /// One help line: the `Face::Body` cell's height (px).
 const HELP_PITCH: usize = 16;
 
-/// `face::route`'s `Route::Verb("help")`, performed (STRIAUNITEDK SR10259: [`edit_key`]'s match on the core's route;
-/// part 2, SR1316: `HelpState::toggle`, the query goes): the band is marked for the pass's repaint. Nothing to save or seek.
+/// The word `help`, performed (STRIAUNITEDK SR10259; part 2, SR1316: `HelpState::toggle`, the query goes; review round: the
+/// word road's `help` arm, reached by a key's `Route::Verb("help")`, a typed `help`, or a blank `help <q>`'s
+/// `Searched::Toggle`): the band is marked for the pass's repaint. Nothing to save or seek.
 fn help_toggled(path: &str) -> Option<u64> {
     let mut g = EDIT.lock();
     let e = g.as_mut().filter(|e| e.path == path)?;
