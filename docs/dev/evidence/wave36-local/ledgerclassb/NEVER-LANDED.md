@@ -30,6 +30,6 @@ The shallow clone skipped 219 missing shas as no verdict. In the full clone the 
 * 61 tokens are all decimal digits (`1115012`, `9999989`, ...): numbers the bare-hex regex reads as short shas.
   A gate question (or an author's label such as `n:`), not a lost commit.
 * 32 tokens are hex and `git rev-parse --disambiguate` finds no object of any kind on any of the clone's
-  ~3000 refs. These rows cite a commit nobody can fetch from this machine either. Most cited: `280080d2`
+  3385 refs. These rows cite a commit nobody can fetch from this machine either. Most cited: `280080d2`
   (rmbp-ledger B460-B48x, many rows), `da1f6d20` (LEDGER SR63 SR81 SR87 SR144 SR145), `SR228` (five shas),
   `B1010` (four shas). Owner of each row decides: find the sha on another machine, or reword.
