@@ -7,7 +7,7 @@ use crate::glyf::Glyf;
 use crate::layout::{Gdef, Gpos, Gsub, Kern};
 use crate::path::{OutlineSink, Path};
 use crate::reader::{i16_at, slice, u16_at, u32_at};
-use crate::var::{f2dot14_round, Avar, Axis, Fvar, Gvar, Hvar, ItemVariationStore, Mvar, NamedInstance, MAX_AXES};
+use crate::var::{f2dot14_round, Avar, Axis, Fvar, Gvar, Hvar, ItemVariationStore, Mvar, NamedInstance, RegionScalars, MAX_AXES};
 use crate::var::{MVAR_CPHT, MVAR_HASC, MVAR_HCLA, MVAR_HCLD, MVAR_HDSC, MVAR_HLGP, MVAR_UNDO, MVAR_UNDS, MVAR_XHGT};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -98,6 +98,11 @@ pub struct Font<'a> {
     pub layout_store: Option<ItemVariationStore<'a>>,
     /// … and this instance's normalized coordinates, one per `fvar` axis (all 0 = the default instance).
     coords: [f32; MAX_AXES],
+    /// AETHERFACES-VARSPEED (SR10255): the region scalars of `HVAR`'s and `GDEF`'s variation stores at `coords`,
+    /// recomputed whenever `coords` change ([`Font::rescale_regions`]); `None` = not instanced, or a store with more
+    /// regions than are held inline (its deltas are then evaluated per call, as before).
+    hvar_sc: Option<RegionScalars>,
+    layout_sc: Option<RegionScalars>,
 }
 
 const TTCF: u32 = 0x7474_6366;
@@ -165,6 +170,8 @@ impl<'a> Font<'a> {
             mvar: None,
             layout_store: None,
             coords: [0.0; MAX_AXES],
+            hvar_sc: None,
+            layout_sc: None,
         };
         // head
         let head = f.table_req(b"head")?;
@@ -268,6 +275,21 @@ impl<'a> Font<'a> {
         if i < MAX_AXES {
             self.coords[i] = fv.normalize(i, value, self.avar.as_ref());
         }
+        self.rescale_regions();
+    }
+
+    /// AETHERFACES-VARSPEED (SR10255): the variation stores' region scalars for the current `coords` — once per
+    /// instance, so an advance or a GPOS device delta is a dot product (`ItemVariationStore::delta_scaled`).
+    fn rescale_regions(&mut self) {
+        if !self.is_instanced() {
+            self.hvar_sc = None;
+            self.layout_sc = None;
+            return;
+        }
+        let c = self.coords;
+        let n = self.fvar.map_or(0, |f| (f.axis_count as usize).min(MAX_AXES));
+        self.hvar_sc = self.hvar.and_then(|h| h.store.scalars(&c[..n]));
+        self.layout_sc = self.layout_store.and_then(|st| st.scalars(&c[..n]));
     }
 
     /// A copy of this face at the instance `settings` (each `(axis tag, user value)`), other axes as they are.
@@ -282,6 +304,7 @@ impl<'a> Font<'a> {
     /// Back to the default instance.
     pub fn reset_variations(&mut self) {
         self.coords = [0.0; MAX_AXES];
+        self.rescale_regions();
     }
 
     /// FVAR (SR150): this face at the design-space position `user` — one USER coordinate per `fvar` axis, in axis
@@ -298,6 +321,7 @@ impl<'a> Font<'a> {
                 f.coords[i] = fv.normalize(i, v, self.avar.as_ref());
             }
         }
+        f.rescale_regions();
         f
     }
 
@@ -310,6 +334,7 @@ impl<'a> Font<'a> {
         for (i, &v) in n.iter().enumerate().take(axes) {
             f.coords[i] = if v.is_finite() { f2dot14_round(v.clamp(-1.0, 1.0)) } else { 0.0 };
         }
+        f.rescale_regions();
         f
     }
 
@@ -344,8 +369,9 @@ impl<'a> Font<'a> {
         if u16_at(d, 4) != Some(0x8000) {
             return 0.0;
         }
-        match (u16_at(d, 0), u16_at(d, 2)) {
-            (Some(outer), Some(inner)) => store.delta(outer, inner, self.coords()),
+        match (u16_at(d, 0), u16_at(d, 2), &self.layout_sc) {
+            (Some(outer), Some(inner), Some(sc)) => store.delta_scaled(outer, inner, sc),
+            (Some(outer), Some(inner), None) => store.delta(outer, inner, self.coords()),
             _ => 0.0,
         }
     }
@@ -419,7 +445,10 @@ impl<'a> Font<'a> {
             return 0.0;
         }
         if let Some(h) = &self.hvar {
-            return h.advance_delta(gid, self.coords());
+            return match &self.hvar_sc {
+                Some(sc) => h.advance_delta_scaled(gid, sc),
+                None => h.advance_delta(gid, self.coords()),
+            };
         }
         if let (Some(gv), Outlines::Glyf(g)) = (&self.gvar, &self.outlines) {
             if let Some(n) = g.var_point_count(gid) {

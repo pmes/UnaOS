@@ -152,6 +152,9 @@ pub struct Apply<'b, 'f> {
     per_syllable: bool,
     next_lig_id: u8,
     depth: u32,
+    /// AETHERFACES-VARSPEED (SR10255): per lookup index, the glyphs that can START a match ([`lookup_gate`]); a glyph
+    /// outside its lookup's gate is passed over before any subtable is read. Empty = no gate (every glyph tried).
+    gates: &'b [Gate],
 }
 
 impl<'b, 'f> Apply<'b, 'f> {
@@ -183,6 +186,25 @@ impl<'b, 'f> Apply<'b, 'f> {
             per_syllable: false,
             next_lig_id,
             depth: 0,
+            gates: &[],
+        }
+    }
+
+    /// AETHERFACES-VARSPEED (SR10255): the lookups' start gates ([`lookup_gate`], indexed by lookup index).
+    pub fn with_gates(mut self, gates: &'b [Gate]) -> Self {
+        self.gates = gates;
+        self
+    }
+
+    /// The glyph at `i` cannot start a match of lookup `index` (its gate is known and does not hold the glyph).
+    #[inline]
+    fn gated_out(&self, index: u16, i: usize) -> bool {
+        match self.gates.get(index as usize) {
+            Some(Some(bits)) => {
+                let g = self.info[i].glyph as usize;
+                bits.get(g / 64).is_none_or(|w| (w >> (g % 64)) & 1 == 0)
+            }
+            _ => false,
         }
     }
 
@@ -290,6 +312,11 @@ impl<'b, 'f> Apply<'b, 'f> {
 
     /// Apply one lookup across the whole buffer.
     pub fn apply_lookup(&mut self, req: &LookupReq) {
+        // AETHERFACES-VARSPEED (SR10255): no glyph of the buffer can start a match: the lookup is a no-op, and its
+        // subtables are not even read (a glyph a match would substitute is never in the buffer before a match).
+        if (0..self.info.len()).all(|i| self.gated_out(req.index, i)) {
+            return;
+        }
         let Some(l) = self.table.lookup(req.index) else { return };
         self.mask = req.mask;
         self.auto_zwj = req.auto_zwj;
@@ -301,7 +328,7 @@ impl<'b, 'f> Apply<'b, 'f> {
             let mut i = self.info.len();
             while i > 0 {
                 i -= 1;
-                if self.info[i].mask & self.mask != 0 && self.check_props(i, self.flag, self.mark_set) {
+                if !self.gated_out(req.index, i) && self.info[i].mask & self.mask != 0 && self.check_props(i, self.flag, self.mark_set) {
                     for st in &l.subtables {
                         if self.reverse_chain(st, i) {
                             break;
@@ -313,7 +340,7 @@ impl<'b, 'f> Apply<'b, 'f> {
         }
         let mut i = 0;
         while i < self.info.len() {
-            if self.info[i].mask & self.mask != 0 && self.check_props(i, self.flag, self.mark_set) {
+            if !self.gated_out(req.index, i) && self.info[i].mask & self.mask != 0 && self.check_props(i, self.flag, self.mark_set) {
                 if let Some(next) = self.apply_at(&l, i) {
                     i = next.max(i + 1).min(self.info.len().max(i + 1));
                     continue;
@@ -1163,4 +1190,73 @@ fn propagate(pos: &mut [GlyphPosition], i: usize, rtl: bool, nesting: u32) {
             }
         }
     }
+}
+
+// ---- AETHERFACES-VARSPEED (LEDGER SR10255): a lookup's start gate (named tail block) ----
+
+/// A lookup's start gate: a bit per glyph id that can START a match of the lookup (the union of its subtables' first
+/// coverage), or `None` when it cannot be read (every glyph is then tried, as before the gate). HarfBuzz keeps the same
+/// shape of accelerator (a set digest per lookup) for the same reason: a face with many lookups (Inter's GSUB/GPOS)
+/// otherwise reads every subtable's coverage for every glyph.
+pub type Gate = Option<Vec<u64>>;
+
+/// The byte offset (in subtable `st` of lookup type `kind`) of the Offset16 to the coverage the glyph at the match
+/// START must be in — what every subtable reader in [`Apply`] checks first. `None` = a type this gate does not know.
+fn gate_coverage_at(gpos: bool, kind: u16, st: &[u8]) -> Option<usize> {
+    let fmt = u16_at(st, 0)?;
+    let (ctx, chain) = if gpos { (kind == 7, kind == 8) } else { (kind == 5, kind == 6) };
+    let known = if gpos { (1..=8).contains(&kind) } else { (1..=8).contains(&kind) && kind != 7 };
+    if !known {
+        return None;
+    }
+    if ctx && fmt == 3 {
+        return Some(6); // format, glyphCount, seqLookupCount, coverageOffsets[0]
+    }
+    if chain && fmt == 3 {
+        let nb = u16_at(st, 2)? as usize; // backtrackGlyphCount, its coverages, inputGlyphCount, inputCoverages[0]
+        return Some(4 + 2 * nb + 2);
+    }
+    Some(2)
+}
+
+/// Every glyph a Coverage table lists, set in `bits` (format 1 glyph array, format 2 ranges). `None` on another format.
+fn gate_add_coverage(bits: &mut Vec<u64>, cov: &[u8]) -> Option<()> {
+    let mut set = |g: u16| {
+        let w = g as usize / 64;
+        if bits.len() <= w {
+            bits.resize(w + 1, 0);
+        }
+        bits[w] |= 1u64 << (g as usize % 64);
+    };
+    match u16_at(cov, 0)? {
+        1 => {
+            for k in 0..u16_at(cov, 2)? as usize {
+                set(u16_at(cov, 4 + 2 * k)?);
+            }
+        }
+        2 => {
+            for k in 0..u16_at(cov, 2)? as usize {
+                let (s, e) = (u16_at(cov, 4 + 6 * k)?, u16_at(cov, 6 + 6 * k)?);
+                for g in s..=e.max(s) {
+                    set(g);
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+/// AETHERFACES-VARSPEED (SR10255): lookup `index`'s start gate in `table` (GSUB, or GPOS when `gpos`). A SUPERSET of
+/// the glyphs any of its subtables can apply at (every listed glyph, not only those a binary search finds), so gating
+/// never drops a match the ungated loop makes: the shaped output is unchanged, byte for byte (font_core test
+/// `shape_gate_cache_is_bit_identical`).
+pub fn lookup_gate(table: &LayoutTable, gpos: bool, index: u16) -> Gate {
+    let l = table.lookup(index)?;
+    let mut bits: Vec<u64> = Vec::new();
+    for st in &l.subtables {
+        let at = gate_coverage_at(gpos, l.kind, st)?;
+        gate_add_coverage(&mut bits, sub(st, 0, at)?)?;
+    }
+    Some(bits)
 }

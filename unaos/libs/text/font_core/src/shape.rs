@@ -500,7 +500,36 @@ pub fn shape_run_with(
     opts: &ShapeOptions,
     extra: &[Tag],
 ) -> Vec<GlyphPos> {
-    let plan = Plan::new(font, script, rtl, opts, extra);
+    shape_run_cached(font, text, start, end, script, rtl, opts, extra, None)
+}
+
+/// [`shape_run_with`] through a [`ShapeCache`] for `font` (AETHERFACES-VARSPEED, SR10255): the plan for this
+/// (script, direction, options, features, instance) is built once, and each lookup's start gate ([`ot::lookup_gate`])
+/// is read once. Without a cache, the plan is built for this call and no gate is used — the output is the same.
+#[allow(clippy::too_many_arguments)]
+fn shape_run_cached(
+    font: &Font,
+    text: &str,
+    start: usize,
+    end: usize,
+    script: Script,
+    rtl: bool,
+    opts: &ShapeOptions,
+    extra: &[Tag],
+    cache: Option<&mut ShapeCache>,
+) -> Vec<GlyphPos> {
+    let owned;
+    let (plan, gates): (&Plan, [&[ot::Gate]; 2]) = match cache {
+        Some(c) => {
+            let i = c.plan(font, script, rtl, opts, extra);
+            let c = &*c;
+            (&c.plans[i].1, [&c.gates[0], &c.gates[1]])
+        }
+        None => {
+            owned = Plan::new(font, script, rtl, opts, extra);
+            (&owned, [&[], &[]])
+        }
+    };
     let mut chars: Vec<(u32, usize)> = text[start..end].char_indices().map(|(i, c)| (c as u32, start + i)).collect();
     if chars.is_empty() {
         return Vec::new();
@@ -552,7 +581,7 @@ pub fn shape_run_with(
     let mut lig_id = 1u8;
     for (s, stage) in plan.gsub.iter().enumerate() {
         if let Some(g) = font.gsub {
-            let mut a = Apply::new(font, g.0, false, &mut info, &mut pos, rtl, lig_id);
+            let mut a = Apply::new(font, g.0, false, &mut info, &mut pos, rtl, lig_id).with_gates(gates[0]);
             for l in stage {
                 a.apply_lookup(l);
             }
@@ -571,7 +600,7 @@ pub fn shape_run_with(
     }
     let zero_marks = plan.shaper != Shaper::Indic;
     if let Some(gp) = font.gpos {
-        let mut a = Apply::new(font, gp.0, true, &mut info, &mut pos, rtl, lig_id);
+        let mut a = Apply::new(font, gp.0, true, &mut info, &mut pos, rtl, lig_id).with_gates(gates[1]);
         for l in &plan.gpos {
             a.apply_lookup(l);
         }
@@ -652,6 +681,19 @@ pub fn shape_fallback(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Dir
 
 /// [`shape_fallback`] with user features `extra` (FONTSCRAFT, B640); AETHERFONTFACEURANGESHAPING (SR1260): a font draws a cluster only where `usable(font index, char)`.
 pub fn shape_fallback_masked(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag], usable: &dyn Fn(usize, char) -> bool) -> Vec<(usize, GlyphPos)> {
+    fallback_impl(fonts, None, text, opts, dir, extra, usable)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fallback_impl(
+    fonts: &[&Font],
+    mut caches: Option<(&mut [ShapeCache], &[usize])>,
+    text: &str,
+    opts: &ShapeOptions,
+    dir: Direction,
+    extra: &[Tag],
+    usable: &dyn Fn(usize, char) -> bool,
+) -> Vec<(usize, GlyphPos)> {
     let mut out = Vec::new();
     if text.is_empty() || fonts.is_empty() {
         return out;
@@ -686,7 +728,11 @@ pub fn shape_fallback_masked(fonts: &[&Font], text: &str, opts: &ShapeOptions, d
                     segs.reverse();
                 }
                 for (a, b, f) in segs {
-                    out.extend(shape_run_with(fonts[f], text, a, b, sc, rtl, opts, extra).into_iter().map(|g| (f, g)));
+                    let cache = match caches.as_mut() {
+                        Some((c, map)) => map.get(f).and_then(|&k| c.get_mut(k)),
+                        None => None,
+                    };
+                    out.extend(shape_run_cached(fonts[f], text, a, b, sc, rtl, opts, extra, cache).into_iter().map(|g| (f, g)));
                 }
             }
         }
@@ -822,4 +868,97 @@ pub fn draw_text(
 /// [`shape_fallback`] with user features `extra` (FONTSCRAFT, B640).
 pub fn shape_fallback_with(fonts: &[&Font], text: &str, opts: &ShapeOptions, dir: Direction, extra: &[Tag]) -> Vec<(usize, GlyphPos)> {
     shape_fallback_masked(fonts, text, opts, dir, extra, &|_, _| true)
+}
+
+// ---- AETHERFACES-VARSPEED (LEDGER SR10255): the per-face shaping cache (named tail block) ----
+
+/// The plan key: everything [`Plan::new`] reads besides the face's tables — script, direction, options, the user
+/// features and the instance's normalized coordinates (a FeatureVariations record holds at some coordinates only).
+#[derive(Clone, PartialEq)]
+struct PlanKey {
+    script: Script,
+    rtl: bool,
+    kerning: bool,
+    ligatures: bool,
+    extra: Vec<Tag>,
+    coords: [u32; crate::var::MAX_AXES],
+}
+
+/// AETHERFACES-VARSPEED (SR10255): what shaping ONE face learns once and reuses — its compiled plans (at most
+/// [`ShapeCache::PLANS`], the oldest replaced) and its GSUB / GPOS lookups' start gates ([`ot::lookup_gate`]). Measured
+/// on the welcome page with Inter (font_core `tests/speed.rs`): rebuilding the plan per word and reading every
+/// lookup's coverage for every glyph were what made the variable faces about twice as slow as DejaVu. One cache
+/// belongs to ONE face (slot): a cache handed another face's runs would apply that face's gates — the caller keeps
+/// them paired ([`crate::ui::Engine`] holds one per slot).
+#[derive(Default)]
+pub struct ShapeCache {
+    plans: Vec<(PlanKey, Plan)>,
+    next: usize,
+    /// [0] GSUB, [1] GPOS: per lookup index, the gate once read.
+    gates: [Vec<ot::Gate>; 2],
+    read: [Vec<bool>; 2],
+}
+
+impl ShapeCache {
+    /// The most plans kept per face (a page draws a handful of sizes x weights, each its own instance).
+    pub const PLANS: usize = 24;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The index of the plan for this shaping, built (and its lookups' gates read) on a miss.
+    fn plan(&mut self, font: &Font, script: Script, rtl: bool, opts: &ShapeOptions, extra: &[Tag]) -> usize {
+        let mut coords = [0u32; crate::var::MAX_AXES];
+        for (c, v) in coords.iter_mut().zip(font.coords()) {
+            *c = v.to_bits();
+        }
+        let hit = self.plans.iter().position(|(k, _)| {
+            k.script == script && k.rtl == rtl && k.kerning == opts.kerning && k.ligatures == opts.ligatures && k.coords == coords && k.extra == extra
+        });
+        if let Some(i) = hit {
+            return i;
+        }
+        let key = PlanKey { script, rtl, kerning: opts.kerning, ligatures: opts.ligatures, extra: extra.to_vec(), coords };
+        let plan = Plan::new(font, script, rtl, opts, extra);
+        for (t, table) in [(0usize, font.gsub.map(|g| g.0)), (1, font.gpos.map(|g| g.0))] {
+            let Some(table) = table else { continue };
+            let n = table.lookup_count();
+            if self.gates[t].len() < n {
+                self.gates[t].resize(n, None);
+                self.read[t].resize(n, false);
+            }
+            let reqs: Vec<u16> = if t == 0 { plan.gsub.iter().flatten().map(|l| l.index).collect() } else { plan.gpos.iter().map(|l| l.index).collect() };
+            for li in reqs {
+                let k = li as usize;
+                if k < n && !self.read[t][k] {
+                    self.gates[t][k] = ot::lookup_gate(&table, t == 1, li);
+                    self.read[t][k] = true;
+                }
+            }
+        }
+        if self.plans.len() < Self::PLANS {
+            self.plans.push((key, plan));
+            self.plans.len() - 1
+        } else {
+            let i = self.next % Self::PLANS;
+            self.plans[i] = (key, plan);
+            self.next = (i + 1) % Self::PLANS;
+            i
+        }
+    }
+}
+
+/// [`shape_fallback_with`] through per-face [`ShapeCache`]s: `cache_of[i]` is the index in `caches` of font `i`'s
+/// cache (AETHERFACES-VARSPEED, SR10255). The glyphs are exactly [`shape_fallback_with`]'s.
+pub fn shape_fallback_cached(
+    fonts: &[&Font],
+    caches: &mut [ShapeCache],
+    cache_of: &[usize],
+    text: &str,
+    opts: &ShapeOptions,
+    dir: Direction,
+    extra: &[Tag],
+) -> Vec<(usize, GlyphPos)> {
+    fallback_impl(fonts, Some((caches, cache_of)), text, opts, dir, extra, &|_, _| true)
 }

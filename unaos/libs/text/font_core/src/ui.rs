@@ -45,7 +45,7 @@ use crate::bidi::Direction;
 use crate::cache::{split_position, CacheKey, SUBPIXEL_STEPS};
 use crate::fmath::{floor, round};
 use crate::raster::{rasterize_glyph_mode, GlyphBitmap, RenderMode};
-use crate::shape::{shape_fallback_with, ShapeOptions};
+use crate::shape::{shape_fallback_cached, ShapeCache, ShapeOptions};
 use crate::Font;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -174,6 +174,8 @@ pub struct Resolved {
 }
 
 struct Run {
+    /// AETHERFACES-VARSPEED (SR10255): the run's key in [`Engine`]'s run index ([`run_key`]).
+    key: u64,
     style: Style,
     size_64: u32,
     text: Vec<u8>,
@@ -200,7 +202,9 @@ pub struct Stats {
 
 /// Bookkeeping charged per cache entry on top of its coverage bytes (key, map node, bitmap header).
 pub const ENTRY_OVERHEAD: usize = 64;
-const RUN_CAP: usize = 64;
+/// The shaped-run cache's default size (the kernel's strip painter's working set); a caller laying out pages raises it
+/// ([`Engine::set_run_cap`]).
+pub const RUN_CAP: usize = 64;
 /// FONTSCRAFT (B640): the most per-role atlases kept at once (the §2.2 ramp has ten roles; a frame draws a few).
 pub const ATLAS_MAX: usize = 12;
 
@@ -229,6 +233,10 @@ pub struct Engine<'a> {
     tick: u64,
     runs: Vec<Run>,
     run_next: usize,
+    /// AETHERFACES-VARSPEED (SR10255): run key -> slot in `runs` (a page's runs are found in O(log n), not by a scan
+    /// that compares every cached text), and the cache's size.
+    run_index: BTreeMap<u64, usize>,
+    run_cap: usize,
     pub mode: RenderMode,
     /// Glyph hinting (FONTHINT SR62). `None` (the KERNELFONT default) draws unhinted outlines; `Slight` is what a
     /// Linux desktop's fontconfig `hintslight` gives installed faces — the light auto-hinter on TrueType faces.
@@ -240,6 +248,9 @@ pub struct Engine<'a> {
     /// DESIGN-LANGUAGE §2.2's "semibold, not bold, for emphasis below 20 pt".
     pub bold_weight: u16,
     pub stats: Stats,
+    /// AETHERFACES-VARSPEED (SR10255): one shaping cache per slot (plans + lookup gates), in slot order. In a cell
+    /// because [`Engine::resolve`] shapes through `&self`.
+    shapers: core::cell::RefCell<Vec<ShapeCache>>,
 }
 
 const WGHT: [u8; 4] = *b"wght";
@@ -254,20 +265,23 @@ impl<'a> Engine<'a> {
             tick: 0,
             runs: Vec::new(),
             run_next: 0,
+            run_index: BTreeMap::new(),
+            run_cap: RUN_CAP,
             mode: RenderMode::SkiaAaa,
             hinting: crate::hint::Hinting::None,
             hinters: BTreeMap::new(),
             px_per_pt: 1.0,
             bold_weight: 600,
             stats: Stats { cap_bytes: cap_bytes.max(4096), ..Stats::default() },
+            shapers: core::cell::RefCell::new(Vec::new()),
         }
     }
 
     pub fn add_face(&mut self, name: &'static str, role: Role, bold: bool, font: Font<'a>) {
         if self.slots.len() < 255 {
             self.slots.push(Slot { name, role, bold, font });
-            self.runs.clear();
-            self.run_next = 0;
+            self.shapers.get_mut().push(ShapeCache::new());
+            self.clear_runs();
         }
     }
 
@@ -292,8 +306,7 @@ impl<'a> Engine<'a> {
         if k != self.px_per_pt {
             self.px_per_pt = k;
             self.flush_all();
-            self.runs.clear();
-            self.run_next = 0;
+            self.clear_runs();
         }
     }
 
@@ -458,8 +471,10 @@ impl<'a> Engine<'a> {
     /// cached. `None` when no face of the role (or sans) is loaded.
     fn shape_run(&mut self, text: &[u8], style: Style) -> Option<usize> {
         let size_64 = floor(style.size * 64.0 + 0.5) as u32;
-        if let Some(i) = self.runs.iter().position(|r| {
-            r.size_64 == size_64
+        let key = run_key(text, &style, size_64);
+        if let Some(&i) = self.run_index.get(&key) {
+            let r = &self.runs[i];
+            if r.size_64 == size_64
                 && r.style.role == style.role
                 && r.style.bold == style.bold
                 && r.style.weight == style.weight
@@ -467,23 +482,43 @@ impl<'a> Engine<'a> {
                 && r.style.tracking == style.tracking
                 && r.style.opsz == style.opsz
                 && r.text == text
-        }) {
-            return Some(i);
+            {
+                return Some(i);
+            }
         }
         let (resolved, pen) = self.shape_glyphs(text, style, size_64)?;
         let glyphs = resolved.into_iter().map(|r| Placed { face: r.face, glyph: r.glyph, x: r.x, y: r.y, adv: r.adv }).collect();
         self.stats.runs_shaped += 1;
-        let run = Run { style, size_64, text: text.to_vec(), glyphs, width: pen };
-        let i = if self.runs.len() < RUN_CAP {
+        let run = Run { key, style, size_64, text: text.to_vec(), glyphs, width: pen };
+        let i = if self.runs.len() < self.run_cap {
             self.runs.push(run);
             self.runs.len() - 1
         } else {
-            let i = self.run_next % RUN_CAP;
-            self.runs[i] = run;
+            let i = self.run_next % self.run_cap;
+            let old = core::mem::replace(&mut self.runs[i], run);
+            if self.run_index.get(&old.key) == Some(&i) {
+                self.run_index.remove(&old.key);
+            }
             i
         };
-        self.run_next = (i + 1) % RUN_CAP;
+        self.run_index.insert(key, i);
+        self.run_next = (i + 1) % self.run_cap;
         Some(i)
+    }
+
+    /// AETHERFACES-VARSPEED (SR10255): drop every cached run (a face added or moved, the scale changed).
+    fn clear_runs(&mut self) {
+        self.runs.clear();
+        self.run_index.clear();
+        self.run_next = 0;
+    }
+
+    /// AETHERFACES-VARSPEED (SR10255): the shaped-run cache holds `n` runs (at least 16; default [`RUN_CAP`]). A page
+    /// lays out and paints hundreds of runs (every word, every line, every fragment it paints): with 64 the paint
+    /// re-shaped what the layout had just shaped. The cached runs are dropped.
+    pub fn set_run_cap(&mut self, n: usize) {
+        self.run_cap = n.max(16);
+        self.clear_runs();
     }
 
     /// The one shaping path (bidi, script runs, per-cluster fallback over [`Engine::stack`], variable instances,
@@ -507,7 +542,8 @@ impl<'a> Engine<'a> {
         let track = style.tracking * size;
         let mut pen = 0f32;
         let mut glyphs = Vec::new();
-        for (fi, g) in shape_fallback_with(&fonts, &s, &ShapeOptions::default(), Direction::Auto, &extra) {
+        let shaped = shape_fallback_cached(&fonts, &mut self.shapers.borrow_mut(), &stack, &s, &ShapeOptions::default(), Direction::Auto, &extra);
+        for (fi, g) in shaped {
             let f = fonts[fi];
             let sc = size / f.units_per_em.max(1) as f32;
             let mut adv = g.x_advance as f32 * sc;
@@ -852,12 +888,12 @@ impl<'a> Engine<'a> {
         let at = at.min(self.slots.len());
         let shifted = at < self.slots.len();
         self.slots.insert(at, Slot { name, role, bold, font });
+        self.shapers.get_mut().insert(at, ShapeCache::new());
         if shifted {
             self.flush_all();
             self.hinters.clear();
         }
-        self.runs.clear();
-        self.run_next = 0;
+        self.clear_runs();
     }
 }
 
@@ -1247,4 +1283,33 @@ impl<'a> Engine<'a> {
     pub fn draw_role(&self, role: Role) -> Role {
         if self.has(role) { role } else { Role::Sans }
     }
+}
+
+/// AETHERFACES-VARSPEED (SR10255): FNV-1a over a run's text and the style fields its glyphs depend on — the key the
+/// run index files it under (a collision is caught by the full compare in `Engine::shape_run`).
+fn run_key(text: &[u8], st: &Style, size_64: u32) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |b: u8| {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    };
+    for &b in text {
+        eat(b);
+    }
+    let role = match st.role {
+        Role::Sans => 0u8,
+        Role::Serif => 1,
+        Role::Mono => 2,
+        Role::Script => 3,
+        Role::Fallback => 4,
+    };
+    for b in [role, st.bold as u8, st.features] {
+        eat(b);
+    }
+    for v in [size_64, st.weight as u32, st.tracking.to_bits(), st.opsz.to_bits()] {
+        for b in v.to_le_bytes() {
+            eat(b);
+        }
+    }
+    h
 }

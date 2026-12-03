@@ -28,6 +28,9 @@ use layout_core::{Adv, FontSel};
 const FACE_MAX: usize = 4 * 1024 * 1024;
 /// The glyph cache bound (bytes): a page uses a handful of sizes x the loaded faces.
 const CACHE: usize = 1024 * 1024;
+/// AETHERFACES-VARSPEED (SR10255): the shaped-run cache a page needs — its layout measures every word and line and its
+/// paint draws the same runs again; at the engine's default 64 the paint re-shaped what the layout had just shaped.
+const RUNS: usize = 1024;
 /// AETHERFACES (SR10252): the roles a page draws, in load order (the first, Sans, is required).
 const ROLES: [Role; 5] = [Role::Sans, Role::Mono, Role::Serif, Role::Fallback, Role::Script];
 
@@ -68,6 +71,7 @@ impl Why {
 /// Load the faces. `Err` = the font8x8 grid (the `Txt` it carries draws with it).
 pub fn load() -> (Txt, Option<Why>) {
     let mut eng = Engine::new(CACHE);
+    eng.set_run_cap(RUNS);
     let none = |w| (Txt { eng: None, mono: false, bytes: 0, faces: 0, sans_face: None, mono_face: None, names: Vec::new() }, Some(w));
     // A face is read WHOLE (font_core::ui::read_whole: a short chunk is not the end); without SYS_PATH_READ, the classic
     // handle verbs, a file at or over FACE_MAX refused, never truncated (read_file stops at the cap).

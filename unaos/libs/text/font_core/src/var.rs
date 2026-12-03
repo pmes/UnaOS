@@ -313,6 +313,32 @@ impl<'a> ItemVariationStore<'a> {
 
     /// The interpolated delta of item (`outer`, `inner`) at `coords`. 0 for an index outside the store.
     pub fn delta(&self, outer: u16, inner: u16, coords: &[f32]) -> f32 {
+        self.delta_by(outer, inner, &mut |ri| self.region(ri, coords))
+    }
+
+    /// AETHERFACES-VARSPEED (SR10255): [`ItemVariationStore::delta`] with the region scalars taken from `sc`, computed
+    /// once for the instance ([`ItemVariationStore::scalars`]) instead of per delta from the raw region bytes — each
+    /// delta is then a dot product of the row with the scalars. The same arithmetic in the same order: the result is
+    /// bit-identical to [`ItemVariationStore::delta`] at the coordinates `sc` was taken at.
+    pub fn delta_scaled(&self, outer: u16, inner: u16, sc: &RegionScalars) -> f32 {
+        self.delta_by(outer, inner, &mut |ri| sc.s.get(ri as usize).copied().filter(|_| (ri as usize) < sc.n as usize).unwrap_or(0.0))
+    }
+
+    /// AETHERFACES-VARSPEED (SR10255): every region's scalar at `coords` ([`region_scalar`]), when the store has at most
+    /// [`RegionScalars::MAX`] regions (Inter's HVAR and GDEF stores have 5, JetBrains Mono's 2, Noto Sans's 1).
+    pub fn scalars(&self, coords: &[f32]) -> Option<RegionScalars> {
+        let n = self.region_count as usize;
+        if n > RegionScalars::MAX {
+            return None;
+        }
+        let mut sc = RegionScalars { n: n as u8, s: [0.0; RegionScalars::MAX] };
+        for r in 0..n {
+            sc.s[r] = self.region(r as u16, coords);
+        }
+        Some(sc)
+    }
+
+    fn delta_by(&self, outer: u16, inner: u16, region: &mut dyn FnMut(u16) -> f32) -> f32 {
         if outer >= self.data_count || outer == 0xFFFF {
             return 0.0;
         }
@@ -349,13 +375,25 @@ impl<'a> ItemVariationStore<'a> {
                 continue;
             }
             let Some(ri) = u16_at(ivd, 6 + 2 * k) else { return 0.0 };
-            let s = self.region(ri, coords);
+            let s = region(ri);
             if s != 0.0 {
                 sum += d as f32 * s;
             }
         }
         sum
     }
+}
+
+/// AETHERFACES-VARSPEED (SR10255): an ItemVariationStore's region scalars at one instance (the first `n` of `s`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RegionScalars {
+    pub n: u8,
+    pub s: [f32; RegionScalars::MAX],
+}
+
+impl RegionScalars {
+    /// The most regions held inline (a store with more is evaluated per delta, as before).
+    pub const MAX: usize = 16;
 }
 
 /// A DeltaSetIndexMap: glyph (or item) → (outer, inner). `None` means the implicit map (outer 0, inner = index).
@@ -417,14 +455,25 @@ impl<'a> Hvar<'a> {
 
     /// The advance-width delta of `gid` at `coords`, in font units (fractional).
     pub fn advance_delta(&self, gid: u16, coords: &[f32]) -> f32 {
-        let (outer, inner) = match &self.advance_map {
-            Some(m) => match m.get(gid as u32) {
-                Some(e) => e,
-                None => return 0.0,
-            },
-            None => (0, gid),
-        };
-        self.store.delta(outer, inner, coords)
+        match self.item(gid) {
+            Some((outer, inner)) => self.store.delta(outer, inner, coords),
+            None => 0.0,
+        }
+    }
+
+    /// AETHERFACES-VARSPEED (SR10255): [`Hvar::advance_delta`] over the instance's precomputed region scalars.
+    pub fn advance_delta_scaled(&self, gid: u16, sc: &RegionScalars) -> f32 {
+        match self.item(gid) {
+            Some((outer, inner)) => self.store.delta_scaled(outer, inner, sc),
+            None => 0.0,
+        }
+    }
+
+    fn item(&self, gid: u16) -> Option<(u16, u16)> {
+        match &self.advance_map {
+            Some(m) => m.get(gid as u32),
+            None => Some((0, gid)),
+        }
     }
 }
 
