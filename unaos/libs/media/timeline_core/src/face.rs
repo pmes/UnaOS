@@ -64,6 +64,8 @@
 //! * 4c-iv (STRIAFACENOTES, LEDGER SR1319): the INFO lines, the child module [`info`] (the clip, track, transition, marks,
 //!   marker, view, undo, sources and document lines and the `stats` / `info` words), and [`notes`]' one shape: a fn takes the
 //!   word or outcome, the states and the face's platform facts ([`NoteFacts`], [`NoFacts`] the face with none) and answers.
+//! * 4c-v-a (STRIAFACENOTES, LEDGER SR1320): the message row's STORAGE ([`NoteState`] beside [`State`]: one writer, one clear,
+//!   one clear rule) and the release's `Commit` PERFORMED in the core ([`perform::commit`]: the ONE `Drag::finish` and its notes).
 
 use alloc::vec::Vec;
 use alloc::{format, string::{String, ToString}};
@@ -492,7 +494,7 @@ pub mod source;
 pub mod perform; // STRIAUNITEDK (SR10259): what a face performs after an answer (both faces read it)
 pub mod info; // STRIAFACENOTES (SR1319): the info lines (4c-iv)
 pub mod notes; // STRIAFACENOTES (SR1319 .. SR1322): the message row's text and storage (4c-iv .. 4c-vi)
-pub use notes::{NoFacts, NoteFacts, Said};
+pub use notes::{NoFacts, NoteFacts, NoteState, Said};
 pub use source::{source_drag, source_ruler, source_scrub, src_ruler_band, SourceAt, SourceDragged, Sourced, SrcSnap, SRC_RULER_H};
 
 /// What the host answers for one pointer input, the facts the core does not hold yet: the face's geometry (the host's

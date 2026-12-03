@@ -160,8 +160,7 @@ pub struct Face {
     pub playing: bool,
     labels: Option<TextStyle>,
     still: Option<Still>,
-    pub last_error: Option<String>,
-    pub note: Option<String>, // STRIATRACKSMORE (SR955): a success line, read by `message_text` after `last_error`; STRIANOTEONE (SR9243): THE one success line, written by `set_note`, cleared by `laid_clear` (file tail)
+    pub notes: timeline_core::face::NoteState, // STRIAFACENOTES (LEDGER SR1320): the message row's stored lines (error, note, the placement and preset lines), timeline_core::face's: ONE writer `NoteState::set`, ONE clear, ONE rule `NoteState::clear_on` (STRIATRACKSMORE SR955 / STRIANOTEONE SR9243's note, `last_error`, STRIAXFORMPRESETS SR938's `xform_note`, STRIAEXPORTPRESETSMORE SR948's `preset_note`)
     /// The shuttle rate in frames per clock tick (J/K/L; 1 for play).
     pub rate: i64,
     core: timeline_core::face::State, // STRIAFACEPRESS (LEDGER SR1306): the pointer state the press / click / move / release / wheel roads read and write (drag, pointer, buttons, headers, snap_off, roll_tool, ripple_all, track_grab, grade_slider, bin_carried; STRIAFACEDRAG SR1308: wheel, view, row0, row_step, drag_noted, hover_ticks), timeline_core::face's
@@ -204,8 +203,7 @@ pub struct Face {
     pcache: PreviewCache, // STRIAPERFPREVIEWCACHE (SR918): the preview still's key and the reel summaries (file tail)
     laid: Option<String>, keys: Vec<(String, &'static str)>, looping: bool, // STRIAINSERTMARKSKEYS (SR924): the last laid insert's line (file tail); STRIAPLAYLOOP (SR9253): `loop` is on: a forward play wraps at the out mark (or the end) to the in mark (or 0) (file tail)
     lcache: LabelCache, // STRIAPERFLABELSHAPE (SR935): the shaped label lines by text (file tail)
-    xform_note: Option<String>, // STRIAXFORMPRESETS (SR938): the placement line after a pip / scale word, until the next message (file tail)
-    export_preset: Option<&'static crate::nle_export::ExportPreset>, preset_note: Option<String>, // STRIAEXPORTPRESETSMORE (SR948): the picked entry of THE preset table a bare `export` takes, and the `preset` word's success note (cleared by the next taken input) (file tail)
+    export_preset: Option<&'static crate::nle_export::ExportPreset>, // STRIAEXPORTPRESETSMORE (SR948): the picked entry of THE preset table a bare `export` takes, and the `preset` word's success note (cleared by the next taken input) (file tail)
     slip_hold: Option<SlipHold>, // STRIASLIPVIEWMORE (SR946): a word slip / slide's pair held until the next action (file tail)
     watched: Vec<(String, String)>, // STRIAPROXYTHREE (SR9026): each reel's file stamp as last opened (file tail)
     entry: timeline_core::face::EntryState, // STRIAGOTOMORE (SR9097) / STRIAENTRYMORE (SR9118): the entry line (its text, caret, fired lines, Tab cycle); STRIAFACEENTRY (LEDGER SR1317): timeline_core::face's EntryState, its roads the core's
@@ -224,7 +222,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: timeline_core::face::HelpState::default(), frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: timeline_core::face::EntryState::default(), seq_offer: None, watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
+        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, notes: timeline_core::face::NoteState { error: lost, ..Default::default() }, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: timeline_core::face::HelpState::default(), frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), export_preset: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: timeline_core::face::EntryState::default(), seq_offer: None, watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
             .through_marks_opened() // STRIACLIPTHROUGHMARKSAVE (SR9913): the document's saved through-marks flag (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
@@ -259,11 +257,12 @@ impl Face {
             Road::Takes => None, // answered by the core (`Surfaces::takes`), never offered
             Road::HistoryPick => self.history_pick(msg),
             Road::Rest => {
-                self.laid_clear(msg); self.xform_note = None; self.preset_note = None; self.clear_note(msg); self.watch_sources(Some(msg)); if let Some(r) = self.on_preview_resize(msg) { return Some(r); } if let Some(r) = self.help_input(msg) { return Some(r); } if let Some(r) = self.clipboard_key(msg) { return Some(r); } if let Some(r) = self.entry_input(msg) { return Some(r); } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail); SR9837 COMPOSED: SR973's history_pick runs before SR9026's clear_note and before SR9243's laid_clear, which since STRIANOTEONE clears the same `note` (it reads the note a press picks from, then clears it and re-dispatches); SR9837 COMPOSED: SR9114 / SR9080 / SR9081's source scrub, ruler and drag inputs ahead of SR9126's xform_split_pointer (its base, orig 0e032735f, had none of them; it takes every move on the split preview Surface)
+                self.notes.clear_on(self.note_input(msg).as_ref(), &mut self.core); // STRIAFACENOTES (LEDGER SR1320): THE clear rule is timeline_core::face's (`NoteState::clear_on`: the placement and preset lines on every input here, the note on an acting one, the drag note's spare reset)
+                self.watch_sources(Some(msg)); if let Some(r) = self.on_preview_resize(msg) { return Some(r); } if let Some(r) = self.help_input(msg) { return Some(r); } if let Some(r) = self.clipboard_key(msg) { return Some(r); } if let Some(r) = self.entry_input(msg) { return Some(r); } // STRIAPASTEKEYS (SR921): BrowserCopy / BrowserPaste reach Face::key as the Ctrl+c / Ctrl+v chords (file tail); NLE2-SPLIT (SR339): the preview Surface's resize; SURFACEID (SR332): another Surface's pointer is not this face's; STRIAPROJECTBIN (SR885): the bin Surface's pointer first (file tail); STRIATRACKGAINTHREE (SR9024): an acting input clears the note (file tail); STRIATITLESTYLEFACE (SR9077): an input clears the note (file tail); STRIASOURCEDRAG (SR9081): the split preview Surface's source drag (file tail); STRIAXFORMALIGNED (SR9126): the split preview Surface's pointer kept for the hover (file tail); SR9837 COMPOSED: SR973's history_pick runs before SR9026's clear_note and before SR9243's laid_clear, which since STRIANOTEONE clears the same `note` (it reads the note a press picks from, then clears it and re-dispatches); SR9837 COMPOSED: SR9114 / SR9080 / SR9081's source scrub, ruler and drag inputs ahead of SR9126's xform_split_pointer (its base, orig 0e032735f, had none of them; it takes every move on the split preview Surface)
                 None
             }
             Road::Band => {
-                if acting(msg) { self.seq_follow_owed(); } // STRIASEQUNDOEXPORT (SR9936): an acting input runs a follow a held clone refused (file tail)
+                if self.acting(msg) { self.seq_follow_owed(); } // STRIASEQUNDOEXPORT (SR9936): an acting input runs a follow a held clone refused (file tail)
                 let primary = (self.state.selection, self.state.transition); let taken = match msg { // STRIATRACKSCROLLFOLLOW (SR9382): the primary before the input (file tail); STRIASCROLLFOLLOWMORE (SR9404): and the selected transition
                     SMessage::Input { target, text } if target == SURFACE => self.verb(text), SMessage::ConsoleInput(q) => self.help_field(q), // STRIAHELPMORE (SR977): the bar's help query field, its Enter (file tail)
                     SMessage::BrowserClick(x, y, _) if !self.core.buttons => self.click(*x, *y),
@@ -311,9 +310,9 @@ impl Face {
                 None => return self.usage_refusal(v), // STRIAENTRYUSAGE (SR9210): a bare or unparsed argument word names its usage (file tail)
             },
         };
-        if r.is_ok() { if let Some(s) = self.state.xfade_reading(v) { self.note = Some(format!("xfade: {s}")); } } if r.is_ok() { self.title_style_note(v); } if let Err(e) = r { // STRIAXFADECURVEBUTTON (SR925): after any xfade word the message row reads the crossfade (`xfade: 12 equal`); STRIATITLESTYLEFACE (SR9077): a title step word's note (file tail)
-            self.last_error = Some(match self.state.xfade_refusal(v, e).or_else(|| self.state.xfade_curve_refusal(v, e)) { Some(s) => format!("{v}: {s}"), None => format!("{}{}", timeline_core::editor::refusal_note(v, &e), self.refusal_usage(v, &e)) }); // STRIAXFADECURVE (SR904): an `xfade` refusal's audio wording (timeline_core editor.rs tail); STRIAXFADECURVEBUTTON (SR925): and `xfade-curve`'s; STRIAENTRYUSAGE (SR9210): the usage tail (file tail); SR9837 COMPOSED: SR9156's refusal_note on the general arm (the fold stacked its line after this one and overwrote the xfade text)
-            if let Some(s) = self.state.paste_gone_note(v) { self.last_error = Some(s); } // STRIACLIPBOARDSTALEPASTE (SR9846): a paste refused for a removed copied track names the count (timeline_core editor.rs tail)
+        if r.is_ok() { if let Some(s) = self.state.xfade_reading(v) { self.notes.set(Some(format!("xfade: {s}"))); } } if r.is_ok() { self.title_style_note(v); } if let Err(e) = r { // STRIAXFADECURVEBUTTON (SR925): after any xfade word the message row reads the crossfade (`xfade: 12 equal`); STRIATITLESTYLEFACE (SR9077): a title step word's note (file tail)
+            self.notes.error = Some(match self.state.xfade_refusal(v, e).or_else(|| self.state.xfade_curve_refusal(v, e)) { Some(s) => format!("{v}: {s}"), None => format!("{}{}", timeline_core::editor::refusal_note(v, &e), self.refusal_usage(v, &e)) }); // STRIAXFADECURVE (SR904): an `xfade` refusal's audio wording (timeline_core editor.rs tail); STRIAXFADECURVEBUTTON (SR925): and `xfade-curve`'s; STRIAENTRYUSAGE (SR9210): the usage tail (file tail); SR9837 COMPOSED: SR9156's refusal_note on the general arm (the fold stacked its line after this one and overwrote the xfade text)
+            if let Some(s) = self.state.paste_gone_note(v) { self.notes.error = Some(s); } // STRIACLIPBOARDSTALEPASTE (SR9846): a paste refused for a removed copied track names the count (timeline_core editor.rs tail)
         }
         true
     }
@@ -331,17 +330,17 @@ impl Face {
             Some(timeline_core::face::Clicked::Meter(k)) => self.meter_hold.unclip(k), // a click on a latched meter clears its latch
             Some(timeline_core::face::Clicked::Target(w, r)) => {
                 match r {
-                    Ok(()) => self.set_note(timeline_core::editor::edit_note(&self.state, &w)), // STRIAKBANDSAVE (SR9140): the target note is timeline_core's edit_note (both faces)
+                    Ok(()) => self.notes.set(timeline_core::editor::edit_note(&self.state, &w)), // STRIAKBANDSAVE (SR9140): the target note is timeline_core's edit_note (both faces)
                     Err(e) => {
-                        self.set_note(None);
-                        self.last_error = Some(timeline_core::editor::refusal_note(&w, &e)); // STRIAKBANDREFUSAL (SR9156)
+                        self.notes.set(None);
+                        self.notes.error = Some(timeline_core::editor::refusal_note(&w, &e)); // STRIAKBANDREFUSAL (SR9156)
                     }
                 }
                 true
             }
             Some(timeline_core::face::Clicked::Picked(r)) => {
                 if let Err(e) = r {
-                    self.last_error = Some(format!("transition: {e}"));
+                    self.notes.error = Some(format!("transition: {e}"));
                 }
                 true
             }
@@ -397,7 +396,7 @@ pub async fn serve(bus: Synapse, mut rx: tokio::sync::broadcast::Receiver<SMessa
                     if face.on(&m) {
                         for m in face.frames() { bus.fire(m); }
                     }
-                    if let Some(c) = face.cursor_changed() { bus.fire(c); } if let Some(e) = face.last_error.take() { // STRIAXFORMALIGNMORE (SR9148): the placement cursor fired on a change (file tail)
+                    if let Some(c) = face.cursor_changed() { bus.fire(c); } if let Some(e) = face.notes.error.take() { // STRIAXFORMALIGNMORE (SR9148): the placement cursor fired on a change (file tail)
                         log::warn!("[nle-face] {e}");
                     }
                 }
@@ -461,7 +460,7 @@ impl Face {
             Some(timeline_core::face::Pressed::Taken(r)) => r,
             Some(timeline_core::face::Pressed::Verb(w)) => self.verb(w), // STRIAKSNAPSHOW (SR9104): the snap-off badge's `snap`
             Some(timeline_core::face::Pressed::Refused(e)) => {
-                self.last_error = Some(format!("transition: {e}"));
+                self.notes.error = Some(format!("transition: {e}"));
                 true
             }
             Some(p @ timeline_core::face::Pressed::Began(_)) => {
@@ -487,7 +486,7 @@ impl Face {
         use timeline_core::face::ReleaseArm;
         let Some(r) = r else { return false };
         if r.quiet {
-            self.note = None; // STRIADRAGLIVE (SR9491) / STRIATRACKORDERDRAGPAINT (SR10021): the live line goes; the arm's note replaces it (file tail)
+            self.notes.clear(); // STRIADRAGLIVE (SR9491) / STRIATRACKORDERDRAGPAINT (SR10021): the live line goes; the arm's note replaces it (file tail)
         }
         match r.arm {
             ReleaseArm::Track { from, to, names, mark, result } => self.track_moved_note(from, to, &names, mark, result), // STRIATRACKORDERDRAG (SR9988): a header released on another same-kind header moves that track there (file tail)
@@ -496,11 +495,8 @@ impl Face {
             ReleaseArm::Click(c) => self.clicked(c),
             ReleaseArm::EnvDel { clip, s, points, result } => self.gain_env_del_note(clip, s, points, result), // STRIAGAINENVDEL (SR9110): a Shift-click on an envelope point removed it (file tail)
             ReleaseArm::OpacityDel { clip, s, result } => self.opacity_key_del_note(clip, s, result), // STRIAOPACITYDRAGDEL (SR9138): a Shift-click on an opacity point removed it (file tail)
-            ReleaseArm::Commit(d) => { // the ONE `Drag::finish` (`finish_drag`), its notes read on both sides of it (4c)
-                let t0 = drag_transition_len(&self.state, &d); // SR10228: a transition edge's length before the commit, for the drag note's `by`
-                let land = self.gain_env_land(&d); let oland = d.finish_note(&self.state, &|t: i64| self.note_tick(t)); let r = self.finish_drag(d).inspect(|_| self.gain_env_drag_note(land)).inspect(|_| { if let Some(n) = oland { self.note = Some(n); } }).inspect(|_| self.drag_move_note(&d, t0)); self.pan_drag_note(d.kind, &r); if let Err(e) = r { // STRIAMOVENOTEDRAG (SR9443) / STRIADRAGNOTE (SR9466): the drag's own note after SR9170's (DRAG-NOTES-TWO); STRIAGAINENVDRAG (SR9082): an envelope drag's note (file tail); STRIAOPACITYDRAGPT (SR9113): an opacity point drag's note (file tail); STRIAPANNEXT (SR994): a committed pan drag reads its pan on the note (file tail); STRIATRANSITIONKERNEL (SR9057): an edge drag's commit sets the length note (file tail); STRIAKOPACITYNOTE (SR9157): the finished opacity point drag's note, timeline_core's one fn (file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; file tail); STRIAKDRAGNOTES (SR9170): every finished drag's note, timeline_core's one dispatch (STRIAKOPACITYNOTE SR9157's arm; STRIADRAGNOTETC SR9190: the one formatter; STRIADRAGNOTESTCHOST SR9969: the face's tc unit; file tail)
-                    self.last_error = Some(timeline_core::editor::drag_refusal_note(&e)); // STRIAKBANDDRAGREFUSAL (SR9171): timeline_core's drag_refusal_note, the text the kernel Player's band shows too
-                }
+            ReleaseArm::Commit(d) => {
+                let _ = timeline_core::face::perform::commit(&mut self.core, &mut self.state, &mut self.notes, d, self.tc); // STRIAFACENOTES (LEDGER SR1320): the ONE `Drag::finish` and its notes are timeline_core::face's (`perform::commit`, the kernel Player's too); this face repaints on every committed release, as before
                 true
             }
         }
@@ -583,7 +579,7 @@ impl Face {
             }
         }
         if let Err(e) = r {
-            self.last_error = Some(timeline_core::editor::refusal_note(act.trim_end_matches(['-', '+']), &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
+            self.notes.error = Some(timeline_core::editor::refusal_note(act.trim_end_matches(['-', '+']), &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
         }
         true
     }
@@ -613,7 +609,7 @@ impl Face {
             _ => return None,
         };
         if let Err(e) = r {
-            self.last_error = Some(format!("{}{}", timeline_core::editor::refusal_note(v, &e), self.refusal_usage(v, &e))); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too; STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
+            self.notes.error = Some(format!("{}{}", timeline_core::editor::refusal_note(v, &e), self.refusal_usage(v, &e))); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too; STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
         }
         Some(true)
     }
@@ -625,7 +621,7 @@ impl Face {
             let s = match preview(&self.state.timeline, &self.sources, transition_mid(&x)) {
                 Ok(s) => s,
                 Err(e) => {
-                    self.last_error = Some(format!("transition preview: {e}"));
+                    self.notes.error = Some(format!("transition preview: {e}"));
                     None
                 }
             };
@@ -822,7 +818,7 @@ mod tests {
         }
         assert_eq!(crop, still.rgba);
         assert_eq!(TestPattern::read_counter(&crop, 64, 48), Some(1002));
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     }
 
     /// M2: the painted editor (no glyphs, no preview) for one fixture matches its golden; the BGRA paint is the same
@@ -892,7 +888,7 @@ mod tests {
         by_hand.trim(Edge::Out, -2).unwrap();
         assert_eq!(face.state.timeline, by_hand.timeline);
         assert_eq!(face.state.undo_depth(), 2);
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     }
 
     /// NLE2B M1: a press on a clip body selects it and drags it; the release is ONE `move_clip`; a video clip dragged
@@ -996,7 +992,7 @@ mod tests {
         assert_eq!(face.state.zoom, 8);
         assert!(!face.on(&SMessage::BrowserKey("x".into())));
         assert!(!face.on(&SMessage::BrowserText("q".into()))); // STRIAKEYSDEFAULT (SR1312): `x` is now the delete key (was asserted unbound); `q` is unbound
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     }
 
     /// NLE2B M2: the wheel zooms one step per notch about the pointer: the tick under it stays under it.
@@ -1049,7 +1045,7 @@ mod tests {
         assert!(face.verb("lift"));
         assert_eq!(face.state.timeline, tl0.lift_many(&[(1, 0), (1, 2)]).unwrap());
         assert_eq!(face.state.timeline.tracks[1].clips, vec![tl0.tracks[1].clips[1]], "the holes stay");
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     }
 
     /// NLE2c M1/M3: dragging a two-clip set onto a neighbour is refused and changes nothing (timeline, undo, set); a legal
@@ -1065,7 +1061,7 @@ mod tests {
         face.on(&SMessage::BrowserMouseMove(x + 48.0, y, 0));
         assert_eq!(face.dragging().map(|d| (d.kind, d.delta, d.snap)), Some((DragKind::Move, 6, false)));
         face.on(&btn(false, x + 48.0, y));
-        assert_eq!(face.last_error.take().as_deref(), Some("drag: clips overlap"));
+        assert_eq!(face.notes.error.take().as_deref(), Some("drag: clips overlap"));
         assert_eq!((&face.state.timeline, face.state.undo_depth()), (&tl0, 0));
         assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1)]));
         face.on(&btn_mods(true, x, y, bandy::MOD_ALT));
@@ -1075,13 +1071,13 @@ mod tests {
         assert_eq!((&face.state.timeline, face.state.undo_depth()), (&want, 1));
         assert_eq!((face.state.selection, face.state.set.clone()), (Some((0, 1)), vec![(0, 0), (0, 1)]));
         assert!(face.on(&SMessage::BrowserText("B".into()))); // STRIAKEYRULINGS (SR1305, R134): b / B nudge (was Right / U+F702 / Left)
-        assert_eq!(face.last_error.take().as_deref(), Some("nudge: clips overlap"));
+        assert_eq!(face.notes.error.take().as_deref(), Some("nudge: clips overlap"));
         assert!(face.on(&SMessage::BrowserText("b".into())));
         assert_eq!(face.state.timeline, want.move_many(&[(0, 0), (0, 1)], -1).unwrap());
         assert_eq!(face.state.undo_depth(), 2);
         face.state.deselect();
         assert!(face.on(&SMessage::BrowserText("b".into())));
-        assert_eq!(face.last_error.take().as_deref(), Some("nudge: no such clip"));
+        assert_eq!(face.notes.error.take().as_deref(), Some("nudge: no such clip"));
     }
 
     /// NLE2c M1: a marquee from an empty spot selects the clips its rect crosses (shift adds), a press that barely moves
@@ -1235,7 +1231,7 @@ mod tests {
         assert!(face.on(&SMessage::BrowserKey("Delete".into())));
         assert_eq!(face.state.timeline, tl0.remove_transition(0, 10).unwrap());
         assert_eq!((face.state.transition, face.state.undo_depth()), (None, 1));
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         assert!(face.state.undo());
         assert_eq!(face.state.timeline, tl0);
     }
@@ -1258,12 +1254,12 @@ mod tests {
         let before = face.state.clone();
         assert!(face.verb("["));
         assert_eq!(face.state, before);
-        assert!(face.last_error.take().is_some_and(|e| e.starts_with("[:")));
+        assert!(face.notes.error.take().is_some_and(|e| e.starts_with("[:")));
         face.state.set_transition_dur(10).unwrap();
         let before = face.state.clone();
         assert!(face.verb("]"));
         assert_eq!(face.state, before, "11 ticks is longer than B[0,10)");
-        assert_eq!(face.last_error.take(), Some(format!("]: {}", EditError::Handle)));
+        assert_eq!(face.notes.error.take(), Some(format!("]: {}", EditError::Handle)));
         // From black: the length change keeps `from_black`.
         let (mut st, _) = state();
         st.timeline = st.timeline.add_transition_from_black(0, 0, TransitionKind::Wipe(WipeDir::Box), 3).unwrap();
@@ -1303,7 +1299,7 @@ mod tests {
         assert_eq!(face.transition_key(), Some((0, 0, 5, 10)));
         let want = preview(&face.state.timeline, &face.sources, transition_mid(&face.state.selected_transition().unwrap()));
         assert_eq!(face.transition_still(), want.unwrap().as_ref());
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     }
 
     /// NLE3d M3: the painted widgets (a selected dissolve on the cut at 10, a from-black box wipe on A at 0); golden.
@@ -1370,7 +1366,7 @@ impl Face {
             return;
         }
         if let Err(e) = self.meters.feed(programme(&mut self.play.view, &mut self.play.views, &self.state), from..end, &self.sources) { // STRIACLIPOFFKERNEL (SR9245): the one cached playing view (file tail)
-            self.last_error = Some(format!("meters: {e}"));
+            self.notes.error = Some(format!("meters: {e}"));
             self.meters.reset();
         }
     }
@@ -1442,7 +1438,7 @@ mod nle4c_tests {
         assert!(face.meters().levels().is_empty());
         face.verb("play");
         assert!(face.tick());
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         let lv = face.meters().levels();
         assert_eq!(lv.len(), 2);
         assert_eq!((lv[0].track, lv[1].track), (Some(1), None));
@@ -1632,7 +1628,7 @@ impl Face {
             self.still = match if st.source_view().is_some() { preview_shown(st, &self.sources) } else { preview_in(preview_programme(&mut self.play.view, &mut self.play.views, &mut self.play.video, &mut self.play.video_views, &self.state, self.core.drag.as_ref().zip(shown.as_deref())), &self.sources, st.playhead) } { // STRIASOURCEVIEWER (SR9045): a loaded source shows through the same frame road (file tail); STRIACLIPONKERNEL (SR9264): no drag: the one cached video-only playing view (file tail); STRIADRAGPREVIEWCOST (SR9282): a live drag too, one view per change of the drag; SR9837 COMPOSED: SR9045 STRIASOURCEVIEWER's preview_shown (a loaded source) ahead of the cached programme road, which lost it
                 Ok(s) => s,
                 Err(e) => {
-                    self.pcache.miss(); self.last_error = Some(format!("preview: {e}")); // STRIAPERFPREVIEWCACHE (SR918): an error is never cached (file tail)
+                    self.pcache.miss(); self.notes.error = Some(format!("preview: {e}")); // STRIAPERFPREVIEWCACHE (SR918): an error is never cached (file tail)
                     None
                 }
             };
@@ -1969,7 +1965,7 @@ impl Face {
         match r {
             Ok(_) => self.play.pending = Some((ph, still)),
             Err(e) => {
-                self.last_error = Some(format!("meters: {e}"));
+                self.notes.error = Some(format!("meters: {e}"));
                 self.meters.reset();
             }
         }
@@ -1993,7 +1989,7 @@ impl Face {
         }
         self.play.no_picture = Some(src);
         let reel = self.state.timeline.source(src).map_or_else(|| String::from("the source"), |s| s.reel.clone());
-        self.last_error = Some(format!("play: {reel} has no picture"));
+        self.notes.error = Some(format!("play: {reel} has no picture"));
     }
 }
 
@@ -2066,7 +2062,7 @@ mod playaudio_tests {
         assert_eq!((f.state.playhead, f.played().renders), (1, 2));
         assert_eq!(f.still().cloned(), still_at(1));
         assert_eq!(TestPattern::read_counter(&f.still().unwrap().rgba, 64, 48), Some(14), "reel A, source tick 14");
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
     }
 
     /// NLEPLAYAUDIO M3: each played tick hands the device rate / fps frames (48000 / 25 = 1920), stereo, L = R = the mono
@@ -2197,16 +2193,16 @@ impl Face {
         if words.next() != Some("export") {
             return None;
         }
-        let all = v.split_whitespace().any(|w| w == EXPORT_ALL); let args: Vec<&str> = words.filter(|w| *w != EXPORT_ALL).collect(); if let Some(e) = preset_plan_refusal(&args, self.export_preset.map(|p| p.name)) { self.last_error = Some(format!("export: {e}")); return Some(true); } let args = self.picked_preset_words(args); let preset = args.contains(&"--preset"); let (args, opts) = export_preset_words(args, self.presets); let (args, plan) = export_plan_words(args); let Ok(plan) = plan.map_err(|e| self.last_error = Some(format!("export: {e}"))) else { return Some(true) }; let (args, audio) = export_audio_word(args); // STRIAENTRYWORDS (SR9169): the `--all` word is one const (file tail); H264ENCTWOPASSQCOMPFACE (SR1076): the rate and plan words first, a bad one refused by name; fold3-trunk: the preset first, so a rate word beside `--preset` is refused by SR871's text and the two never both set the options; keeper fold SR10233: a rate or plan word beside a preset (named or picked) is refused by the word typed, never dropped (file tail)
+        let all = v.split_whitespace().any(|w| w == EXPORT_ALL); let args: Vec<&str> = words.filter(|w| *w != EXPORT_ALL).collect(); if let Some(e) = preset_plan_refusal(&args, self.export_preset.map(|p| p.name)) { self.notes.error = Some(format!("export: {e}")); return Some(true); } let args = self.picked_preset_words(args); let preset = args.contains(&"--preset"); let (args, opts) = export_preset_words(args, self.presets); let (args, plan) = export_plan_words(args); let Ok(plan) = plan.map_err(|e| self.notes.error = Some(format!("export: {e}"))) else { return Some(true) }; let (args, audio) = export_audio_word(args); // STRIAENTRYWORDS (SR9169): the `--all` word is one const (file tail); H264ENCTWOPASSQCOMPFACE (SR1076): the rate and plan words first, a bad one refused by name; fold3-trunk: the preset first, so a rate word beside `--preset` is refused by SR871's text and the two never both set the options; keeper fold SR10233: a rate or plan word beside a preset (named or picked) is refused by the word typed, never dropped (file tail)
         if let Some((d, t)) = self.export_progress().filter(|_| self.export_queue.len() >= EXPORT_QUEUE_MAX) { // STRIAEXPORTQUEUE (SR881): busy = running and the queue full
-            self.last_error = Some(format!("export: busy ({d}/{t})"));
+            self.notes.error = Some(format!("export: busy ({d}/{t})"));
             return Some(true);
         }
-        if let Err(e) = &audio { self.last_error = Some(format!("export: {e}")); return Some(true); } // fold3 r5 (SR9856): a bad audio word is refused by name before the directory is asked for (`aac:0` with no document)
-        if let Err(e) = &opts { self.last_error = Some(format!("export: {e}")); return Some(true); } // fold3 r5 (SR9856): and `--preset` beside a lone audio or format word, by SR871's text
-        let (dir, fmt) = match self.export_args(&args) { Ok(x) => x, Err(e) => { self.last_error = Some(format!("export: {e}")); return Some(true); } }; // STRIAEXPORTRANGE (SR9075): the dir / format grammar lifted once (file tail)
+        if let Err(e) = &audio { self.notes.error = Some(format!("export: {e}")); return Some(true); } // fold3 r5 (SR9856): a bad audio word is refused by name before the directory is asked for (`aac:0` with no document)
+        if let Err(e) = &opts { self.notes.error = Some(format!("export: {e}")); return Some(true); } // fold3 r5 (SR9856): and `--preset` beside a lone audio or format word, by SR871's text
+        let (dir, fmt) = match self.export_args(&args) { Ok(x) => x, Err(e) => { self.notes.error = Some(format!("export: {e}")); return Some(true); } }; // STRIAEXPORTRANGE (SR9075): the dir / format grammar lifted once (file tail)
         if let Err(e) = plan_check(&plan, &fmt).and(audio).and_then(|a| opts.and_then(|(o, s)| self.export_or_queue(&dir, &fmt, if all { None } else { self.export_range() }, a, (if preset { o } else { plan.opts.clone() }, s), plan))) { // STRIAEXPORTPRESETS (SR871): a preset's H.264 options (file tail) // STRIAEXPORTQUEUE (SR881): a running job queues the request (file tail); H264ENCTWOPASSQCOMPFACE (SR1076): plan_check and the plan beside the options
-            self.last_error = Some(format!("export: {e}"));
+            self.notes.error = Some(format!("export: {e}"));
         }
         Some(true)
     }
@@ -2312,7 +2308,7 @@ impl Face {
             Some(Ok(Err(e))) => format!("export: {e}"),
             _ => "export: the export thread panicked".to_string(),
         };
-        self.last_error = Some(marker_line(line, j.marker.as_deref())); self.watch_seen.export = Some(Vec::new()); self.export_stale(j.sgen, j.used.as_deref()); self.remember_export(&j); // STRIAPROXYSCAN (SR9116): an export cloned before a reload says so (file tail); STRIAEXPORTNAMES (SR9124): a marker entry's line names its marker (file tail); STRIAPROXYWORKERSCAN (SR9132): only the range's reels; STRIAEXPORTAGAIN (SR9183): the ended request kept for export-again (file tail)
+        self.notes.error = Some(marker_line(line, j.marker.as_deref())); self.watch_seen.export = Some(Vec::new()); self.export_stale(j.sgen, j.used.as_deref()); self.remember_export(&j); // STRIAPROXYSCAN (SR9116): an export cloned before a reload says so (file tail); STRIAEXPORTNAMES (SR9124): a marker entry's line names its marker (file tail); STRIAPROXYWORKERSCAN (SR9132): only the range's reels; STRIAEXPORTAGAIN (SR9183): the ended request kept for export-again (file tail)
         self.seq_follow_owed(); // STRIASEQUNDOEXPORT (SR9936): a follow the export refused runs now, before a queued export takes the sources (file tail)
     }
 }
@@ -2340,24 +2336,24 @@ impl Face {
             "out" => false,
             _ => return None,
         };
-        if let Some(r) = self.source_in_out(v) { return Some(r); } let ph = match arg.map(|a| timeline_core::edl::tc_entry(a, &self.state.timeline)) { None => self.state.playhead, Some(Ok(t)) => t, Some(Err(m)) => { self.last_error = Some(format!("{v}: {m}{}", usage_tail(v))); return Some(true); } }; // STRIADROPFRAMEFACE (SR9078): `in` / `out <timecode|frames>` marks at the typed tick (file tail); STRIASOURCEMEMORY (SR9129): with a source loaded `in` / `out` mark the source (file tail); STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
+        if let Some(r) = self.source_in_out(v) { return Some(r); } let ph = match arg.map(|a| timeline_core::edl::tc_entry(a, &self.state.timeline)) { None => self.state.playhead, Some(Ok(t)) => t, Some(Err(m)) => { self.notes.error = Some(format!("{v}: {m}{}", usage_tail(v))); return Some(true); } }; // STRIADROPFRAMEFACE (SR9078): `in` / `out <timecode|frames>` marks at the typed tick (file tail); STRIASOURCEMEMORY (SR9129): with a source loaded `in` / `out` mark the source (file tail); STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
         let (a, b) = self.state.timeline.marks; let (mine, other) = if is_in { (a, b) } else { (b, a) }; // NLE5DRANGESAVE (SR723): the marks are the timeline's
         let set = if timeline_core::editor::mark_toggle(if is_in { (mine, other) } else { (other, mine) }, if is_in { Edge::In } else { Edge::Out }, ph).is_some() && arg.is_none() { // STRIADROPFRAMEFACE (SR9078): a typed timecode always sets; STRIAMARKKEYSTOGGLE (SR9163): the one mark toggle rule (editor.rs tail)
             None
         } else {
             match other {
                 Some(o) if is_in && ph >= o => {
-                    self.last_error = Some(format!("in: tick {ph} is not before the out mark {o}"));
+                    self.notes.error = Some(format!("in: tick {ph} is not before the out mark {o}"));
                     return Some(true);
                 }
                 Some(o) if !is_in && ph <= o => {
-                    self.last_error = Some(format!("out: tick {ph} is not after the in mark {o}"));
+                    self.notes.error = Some(format!("out: tick {ph} is not after the in mark {o}"));
                     return Some(true);
                 }
                 _ => Some(ph),
             }
         };
-        if let Err(e) = self.state.set_marks(if is_in { (set, other) } else { (other, set) }) { self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); } // NLE5DRANGESAVE (SR723): one commit; STRIAKBANDREFUSAL (SR9156): the refusal text is timeline_core's refusal_note
+        if let Err(e) = self.state.set_marks(if is_in { (set, other) } else { (other, set) }) { self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)); } // NLE5DRANGESAVE (SR723): one commit; STRIAKBANDREFUSAL (SR9156): the refusal text is timeline_core's refusal_note
         Some(true)
     }
     /// The marks `(in, out)` as set (either may be `None`).
@@ -2432,7 +2428,7 @@ impl Face {
     }
     /// The face's message line: the last error while one stands, else [`Face::reel_line`].
     pub fn message_text(&self) -> Option<String> {
-        self.entry_line().or_else(|| self.last_error.clone().or_else(|| self.info_text()).or_else(|| self.xform_note.clone()).or_else(|| self.preset_note.clone()).or_else(|| self.note.clone())).or_else(|| self.export.as_ref().map(|j| job_line(j) + &self.running_note() + &self.waiting_note())).or_else(|| self.shuttle_line()).or_else(|| self.roll_tool_note()).or_else(|| self.ripple_all_note()).or_else(|| self.state.source_line()).or_else(|| self.stack_note()).or_else(|| self.marks_loop_line()).or_else(|| self.reel_line()).or_else(|| self.picked_line()) // STRIAXFORMPRESETS (SR938): the placement line after a pip / scale word (file tail) // STRIAJKLMORE (SR945): the shuttle rate after the export line (file tail); STRIAEXPORTQUEUEMORE (SR971): the running row names the waiting count (file tail); STRIAEXPORTPRESETSNEXT (SR989): the picked preset as the last fallback (file tail); STRIAOPACITYNEXT (SR993): a standing note after the error (file tail); STRIAGAPSTHREE (SR9028): the face note after the error (file tail); STRIARIPPLETHREE (SR9034): the tool's line while it is on; STRIASOURCEVIEWER (SR9045): the loaded source's standing line (timeline_core editor.rs tail); STRIASTACKTOOL (SR9093): the layer count under the playhead (file tail).; STRIAGOTOMORE (SR9097): the open entry line wins the row (file tail); STRIAEXPORTRANGEBAND (SR9099): the running entry's name (file tail); STRIALOOPMARKSPAINT (SR9349): a running loop-marks names its range before the reel line (file tail)
+        self.entry_line().or_else(|| self.notes.error.clone().or_else(|| self.info_text()).or_else(|| self.notes.xform.clone()).or_else(|| self.notes.preset.clone()).or_else(|| self.notes.note.clone())).or_else(|| self.export.as_ref().map(|j| job_line(j) + &self.running_note() + &self.waiting_note())).or_else(|| self.shuttle_line()).or_else(|| self.roll_tool_note()).or_else(|| self.ripple_all_note()).or_else(|| self.state.source_line()).or_else(|| self.stack_note()).or_else(|| self.marks_loop_line()).or_else(|| self.reel_line()).or_else(|| self.picked_line()) // STRIAXFORMPRESETS (SR938): the placement line after a pip / scale word (file tail) // STRIAJKLMORE (SR945): the shuttle rate after the export line (file tail); STRIAEXPORTQUEUEMORE (SR971): the running row names the waiting count (file tail); STRIAEXPORTPRESETSNEXT (SR989): the picked preset as the last fallback (file tail); STRIAOPACITYNEXT (SR993): a standing note after the error (file tail); STRIAGAPSTHREE (SR9028): the face note after the error (file tail); STRIARIPPLETHREE (SR9034): the tool's line while it is on; STRIASOURCEVIEWER (SR9045): the loaded source's standing line (timeline_core editor.rs tail); STRIASTACKTOOL (SR9093): the layer count under the playhead (file tail).; STRIAGOTOMORE (SR9097): the open entry line wins the row (file tail); STRIAEXPORTRANGEBAND (SR9099): the running entry's name (file tail); STRIALOOPMARKSPAINT (SR9349): a running loop-marks names its range before the reel line (file tail)
     }
     /// The message over a painted canvas: one line at x 4, baseline the message row's foot - 4, clipped to the canvas width, through
     /// [`Labels`]; unchanged with labels off, on the tracks Surface, or a band under [`MESSAGE_H`].
@@ -2495,7 +2491,7 @@ mod transitionface_tests {
         assert!(face.on(&btn(false, 134.0, 113.0, 0)));
         assert_eq!(face.state.timeline, tl0.add_transition(0, 10, TransitionKind::Dissolve, 7).unwrap());
         assert_eq!((face.state.transition, face.state.undo_depth()), (Some((0, 0)), 1));
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         assert!(face.state.undo());
         assert_eq!(face.state.timeline, tl0);
     }
@@ -2526,7 +2522,7 @@ mod transitionface_tests {
         assert_eq!(face.dragging().map(|d| (d.delta, d.guide)), Some((8, None)));
         assert!(face.on(&btn(false, 168.0, 113.0, 0)));
         assert_eq!(face.state, before);
-        assert_eq!(face.last_error.take(), Some(format!("drag: {}", EditError::Handle)));
+        assert_eq!(face.notes.error.take(), Some(format!("drag: {}", EditError::Handle)));
     }
 
     /// M3: the left edge zone (x 80..84) is `TransitionIn`; with Alt (no snap) -16 px is -2 ticks: dur 4 + 2 = 6 at the
@@ -2552,7 +2548,7 @@ mod transitionface_tests {
         let mut face = dissolve_face();
         let tl0 = face.state.timeline.clone();
         assert!(face.verb("kind"));
-        assert_eq!(face.last_error.take(), Some(format!("kind: {}", EditError::Transition)), "no transition selected");
+        assert_eq!(face.notes.error.take(), Some(format!("kind: {}", EditError::Transition)), "no transition selected");
         assert_eq!(face.state.timeline, tl0);
         face.state.select_transition(0, 0).unwrap();
         let kind = |f: &Face| f.state.selected_transition().map(|x| (x.kind, x.dur, x.ease));
@@ -2565,7 +2561,7 @@ mod transitionface_tests {
             let before = face.state.clone();
             assert!(face.verb(bad), "{bad}");
             assert_eq!(face.state, before, "{bad}");
-            assert!(face.last_error.take().is_some(), "{bad}");
+            assert!(face.notes.error.take().is_some(), "{bad}");
         }
         assert!(face.verb("kind D"));
         assert!(face.verb("kind"));
@@ -2580,7 +2576,7 @@ mod transitionface_tests {
         assert!(face.verb("ease in"));
         assert!(face.verb("kind W001"));
         assert_eq!(kind(&face), Some((TransitionKind::Wipe(WipeDir::LeftToRight), 4, Ease::In)), "a kind change keeps the ease");
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         let depth = face.state.undo_depth();
         assert!(face.verb("kind W001"));
         assert_eq!(face.state.undo_depth(), depth, "the same kind commits nothing");
@@ -2644,7 +2640,7 @@ impl Face {
         Some(match timeline_core::face::help_input(&ev, &mut self.core, &mut self.help, &self.help_table)? {
             timeline_core::face::HelpAct::Taken(r) => r,
             timeline_core::face::HelpAct::Refused(note) => {
-                self.last_error = Some(note);
+                self.notes.error = Some(note);
                 true
             }
         })
@@ -3122,7 +3118,7 @@ impl Face {
             let tc = self.state.timeline.fps().map_or_else(|| ph.to_string(), |f| timeline_core::edl::timecode(ph, f));
             frame_path(self.doc_path.as_deref(), &tc)
         } else {
-            self.last_error = Some("frame: no file (no document path)".into());
+            self.notes.error = Some("frame: no file (no document path)".into());
             self.frame_saved = None;
             return Some(true);
         };
@@ -3133,7 +3129,7 @@ impl Face {
                 self.frame_saved = Some(path);
             }
             Err(e) => {
-                self.last_error = Some(format!("frame: {e}"));
+                self.notes.error = Some(format!("frame: {e}"));
                 self.frame_saved = None;
             }
         }
@@ -3141,7 +3137,7 @@ impl Face {
     }
     /// The message while it is a `frame` line (`frame: <why>` on `last_error`, `frame: <name>` on the note since SR9938).
     pub fn frame_message(&self) -> Option<&str> {
-        self.last_error.as_deref().filter(|m| m.starts_with("frame: ")).or_else(|| self.note.as_deref().filter(|m| m.starts_with("frame: "))) // STRIAFACENOTEUSERS (SR9938): a saved frame's line is the note
+        self.notes.error.as_deref().filter(|m| m.starts_with("frame: ")).or_else(|| self.notes.note.as_deref().filter(|m| m.starts_with("frame: "))) // STRIAFACENOTEUSERS (SR9938): a saved frame's line is the note
     }
     /// The file the last `frame` verb wrote (`None` on a fresh face or after a refused `frame`).
     pub fn frame_saved(&self) -> Option<&std::path::Path> {
@@ -3239,22 +3235,14 @@ impl Face {
         if let Some(r) = self.tc_amount_verb(v) { return Some(r); } // STRIATCENTRYFADE (SR9904): a timecode length through the typed reader, its fault named (file tail)
         match self.state.verb(v) {
             Some(Ok(())) => self.track_gain_note(self.state.selected().map(|c| audio_line(word, &c, &self.set_clips()))), // STRIAFADESLINE (SR9254): the line names the set (file tail); STRIACLIPGAINMSG (SR9893): the success line is the face note (file tail)
-            Some(Err(e)) => self.last_error = Some(format!("{word}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(format!("{word}: {e}")),
             None => return None,
         }
         Some(true)
     }
 }
 
-/// A gain in centi-dB as a person reads it: `+3.0 dB`, `-3.5 dB`, `0.0 dB` (the tenth rounded half up on the magnitude).
-pub fn db_words(cdb: i32) -> String {
-    format!("{} dB", view::db_text(cdb)) // STRIATRACKGAINSTEP (SR901): the rule lifted to timeline_core view (the badge reads it too)
-}
 
-/// The message line after a gain / fade word: `gain <db_words>` or `fade-in <n>, fade-out <m>` (ticks).
-fn audio_line(word: &str, c: &Clip, set: &[Clip]) -> String { // STRIAFADESLINE (SR9254): the selection's clips (file tail)
-    if word.starts_with("gain") { set_words(format!("gain {}", db_words(c.gain_cdb)), &format!("gain {} dB", range_words(set, |k| k.gain_cdb, |v| db_words(v).replace(" dB", ""))), set.len(), set.iter().all(|k| k.gain_cdb == c.gain_cdb)) } else { fades_words(c, set) } // STRIAGAINRANGE (SR9284): the range; STRIAGAINSLINE (SR9267): the gain line names the set; STRIAFADESLINE (SR9254): ` on <n> clips` / `fades differ on <n> clips` (file tail)
-}
 
 // ---- STRIAFADESLINE (LEDGER SR9254): the set's fades on the message line and the fade-both chord (named tail block) ----
 // `audio_line` (THE one writer of the gain / fade message) reads every clip of NLE2c's `set`: after a fade word on a set of
@@ -3268,11 +3256,6 @@ impl Face {
     }
 }
 
-/// The fade half of [`audio_line`]: `fade-in <n>, fade-out <m>` for the primary `c`, plus ` on <k> clips` when the set
-/// holds k >= 2 clips all with those fades, or each side's range (`fade-in 2..5, fade-out 3 on <k> clips`, STRIAGAINRANGE SR9284) when they differ.
-fn fades_words(c: &Clip, set: &[Clip]) -> String {
-    set_words(format!("fade-in {}, fade-out {}", c.fade_in, c.fade_out), &format!("fade-in {}, fade-out {}", range_words(set, |k| k.fade_in, |v| v.to_string()), range_words(set, |k| k.fade_out, |v| v.to_string())), set.len(), set.iter().all(|k| (k.fade_in, k.fade_out) == (c.fade_in, c.fade_out))) // STRIAGAINRANGE (SR9284): the range; STRIAGAINSLINE (SR9267): the three cases live in `set_words`
-}
 
 #[cfg(test)]
 mod striafadesline_tests {
@@ -3298,17 +3281,6 @@ mod striafadesline_tests {
 // `fades_words` call. `gain+` / `gain-` step every clip by its own gain (`EditorState::gain_set`), so a set whose gains
 // differed reads `gain <lo>..<hi> dB on <n> clips` (STRIAGAINRANGE SR9284); an absolute `gain [<dB>]` reads `gain <dB> on <n> clips`.
 
-/// A set's message line: `line` (the primary's) for a set of at most one clip, `<line> on <n> clips` when every clip of
-/// the set shares the primary's value (`same`), else `<differ> on <n> clips`.
-fn set_words(line: String, differ: &str, n: usize, same: bool) -> String {
-    if n <= 1 {
-        line
-    } else if same {
-        format!("{line} on {n} clips")
-    } else {
-        format!("{differ} on {n} clips")
-    }
-}
 
 #[cfg(test)]
 mod striagainsline_tests {
@@ -3521,7 +3493,7 @@ impl Face {
         if ok { // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
             self.track_gain_note(Some(line));
         } else {
-            self.last_error = Some(line);
+            self.notes.error = Some(line);
         }
         Some(true)
     }
@@ -3541,7 +3513,7 @@ impl Face {
         let w = self.layout().w;
         match self.state.fit(w, v == "zoom-sel") {
             Ok(t0) => { self.core.view = Some((t0, self.state.playhead)); self.fit_mark(v) }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -3625,7 +3597,7 @@ impl Face {
         }
         let w = slipslide_word(v).or_else(|| timeline_core::editor::nudge_words(v).map(|d| format!("nudge {d}")))?; // STRIANUDGEMORE (SR944): and a free `nudge <d>` (its message line too)
         let r = self.state.verb(&w).unwrap_or(Err(EditError::NoClip));
-        self.last_error = match r {
+        self.notes.error = match r {
             Ok(()) => self.nudge_line(),
             Err(e) => Some(format!("nudge: {e}")),
         };
@@ -3743,7 +3715,7 @@ mod audioscrub_tests {
         f.on(&btn(false, 126.0, 70.0));
         assert_eq!((f.state.playhead, f.played().renders, f.played().pushed), (15, 2, 3840));
         assert!(!f.playing && !f.played().live);
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
     }
 
     /// STRIAAUDIOSCRUB M3: no burst without a device (the paint is `preview`'s, as before), while playing (the play road
@@ -3858,7 +3830,7 @@ impl Face {
             pair[i] = match preview(&one, &self.sources, t) {
                 Ok(s) => s,
                 Err(e) => {
-                    self.last_error = Some(format!("preview: {e}"));
+                    self.notes.error = Some(format!("preview: {e}"));
                     None
                 }
             };
@@ -3951,9 +3923,9 @@ impl Face {
         let tl = &self.state.timeline;
         let named = target.ok().and_then(|t| tl.track_removed_note(t)); // STRIAKTRACKADD (SR9007): the note's one text, timeline_core's (lib.rs tail)
         match (self.state.verb(v)?, named) {
-            (Ok(()), Some(note)) => self.note = Some(note),
+            (Ok(()), Some(note)) => self.notes.set(Some(note)),
             (Ok(()), None) => {}
-            (Err(e), _) => self.last_error = Some(format!("{v}: {e}")),
+            (Err(e), _) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -3983,14 +3955,14 @@ impl Face {
         }
         let range = self.export_range();
         if let Err(e) = self.range_check(&range) {
-            self.last_error = Some(format!("loudness: {e}"));
+            self.notes.error = Some(format!("loudness: {e}"));
             return Some(true);
         }
         let span = range.clone().unwrap_or(0..self.state.timeline.end());
         let (tl, sources) = (self.state.timeline.clone(), Arc::clone(&self.sources)); let (watch, total) = (crate::nle::LoudnessWatch::new(&span), (span.end - span.start).max(0) as u64); let w = watch.clone(); let used = audio_sources(&tl, &span, &*sources); // STRIANORMALIZESTALE (SR9168): the reels the measure reads, taken at the clone (file tail); STRIALOUDNESSCANCEL (SR903)
         match std::thread::Builder::new().name("nle-loudness".into()).spawn(move || crate::nle::loudness_reading(&tl, span, &sources, Some(w))) { // STRIALOUDNESSNEXT (SR995): the measure with its range and true peak (file tail)
             Ok(h) => self.loudness = Some(LoudnessJob { handle: Some(h), range, watch, total, shown: String::new(), sgen: self.sources_gen, used }), // STRIANORMALIZESTALE (SR9168): the generation at the clone (file tail)
-            Err(e) => self.last_error = Some(format!("loudness: {e}")),
+            Err(e) => self.notes.error = Some(format!("loudness: {e}")),
         }
         Some(true)
     }
@@ -4018,7 +3990,7 @@ impl Face {
         let Some(mut j) = self.loudness.take() else { return };
         let joined = j.handle.take().map(|h| h.join()); // STRIAFACENOTEJOBS (SR10033): the join taken first so its outcome is known
         let ok = matches!(&joined, Some(Ok(Ok(_)))) && !j.watch.cancel.load(Relaxed); // STRIAFACENOTEJOBS (SR10033): a reading (Ok), not cancelled
-        self.last_error = Some(match joined { // STRIAFACENOTEJOBS (SR10033)
+        self.notes.error = Some(match joined { // STRIAFACENOTEJOBS (SR10033)
             Some(Ok(_)) if j.watch.cancel.load(Relaxed) => "loudness: cancelled".to_string(), Some(Ok(r)) => loudness_reading_line(&r, &j.range), // STRIALOUDNESSNEXT (SR995): the range and true peak after the LUFS (file tail); STRIALOUDNESSCANCEL (SR903): the job's own flag names the cancel, as the export's
             _ => "loudness: the measure thread panicked".to_string(),
         }); let c = self.loudness_stale(&j); self.stale_say(&c); // STRIANORMALIZESTALE (SR9168): a measure cloned before a reload of a reel it read says so (file tail)
@@ -4135,7 +4107,7 @@ mod striameterscliphold_tests {
         face.verb("play");
         face.tick();
         face.tick();
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         assert_eq!(face.meter_clipped(), &[Some(1), None]);
         face.verb("play");
         assert!(!face.playing);
@@ -4387,7 +4359,7 @@ impl Face {
         Some(match timeline_core::face::help_search(&mut self.help, &self.help_table, v)? { // STRIAFACEHELP (SR1316): the search and its no-match rule are timeline_core::face's
             timeline_core::face::Searched::Toggle => self.verb("help"),
             timeline_core::face::Searched::Refused(note) => {
-                self.last_error = Some(note);
+                self.notes.error = Some(note);
                 true
             }
             timeline_core::face::Searched::Shown => true,
@@ -4440,7 +4412,7 @@ impl Face {
                 let left = INFO_SECS * self.state.timeline.fps().unwrap_or(25).max(1);
                 self.info = Some(SourceInfo { sel, text, left, since: std::time::Instant::now() }); // STRIASOURCEINFOKEY (SR942): the wall stamp
             }
-            Said::Error(e) => self.last_error = Some(e),
+            Said::Error(e) => self.notes.error = Some(e),
         }
         Some(true)
     }
@@ -4522,7 +4494,7 @@ impl Face {
         self.range_check(&range)?;
         self.striaaacratecapface_check(&range, audio)?; // STRIAAACRATECAPFACE (SR9871): an aac word above the mix's own cap is refused before it queues (file tail)
         self.export_queue.push_back(ExportRequest { dir: dir.to_path_buf(), fmt: fmt.to_string(), range, audio, opts, plan, timeline: self.state.timeline.clone(), marker: None }); // STRIAEXPORTQUEUESKIP (SR914): the queued snapshot
-        self.last_error = Some(format!("export: queued ({} waiting)", self.export_queue.len()));
+        self.notes.error = Some(format!("export: queued ({} waiting)", self.export_queue.len()));
         Ok(())
     }
     /// Start the next queued request through [`Face::start_export`] (no job runs: called after `finish_export`). A request
@@ -4532,8 +4504,8 @@ impl Face {
         while self.export.is_none() {
             let Some(mut r) = self.export_queue.pop_front() else { return }; // STRIAEXPORTQUEUESKIP (SR914): mutable for the timeline swap
             if let Err(e) = self.start_request(&mut r) { // STRIAEXPORTQUEUESKIP (SR914): the request's own timeline (file tail)
-                let prev = self.last_error.take().map(|l| format!("{l}; ")).unwrap_or_else(|| "export: ".to_string());
-                self.last_error = Some(format!("{prev}queued {}: {e}", r.dir.display()));
+                let prev = self.notes.error.take().map(|l| format!("{l}; ")).unwrap_or_else(|| "export: ".to_string());
+                self.notes.error = Some(format!("{prev}queued {}: {e}", r.dir.display()));
             }
         }
     }
@@ -4598,7 +4570,7 @@ mod striameterclipverb_tests {
         assert!(face.meter_clipped().is_empty());
         assert!(!face.meter_hold_pending());
         assert_eq!((face.state.undo_depth(), face.dirty(), &face.state.timeline), (undo, dirty, &tl));
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         never.state.seek(ph);
         assert_eq!(face.paint(), never.paint(), "a reset strip paints as one that never latched");
     }
@@ -4821,8 +4793,8 @@ impl Face {
         if !matches!(v, "opacity-" | "opacity+") {
             return None;
         }
-        self.last_error = Some(match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
-            Ok(()) => { self.last_error = None; self.note = Some(format!("opacity: {} %", self.state.selected().map_or(timeline_core::OPAQUE, |c| c.opacity_at(self.state.playhead)))); return Some(true); } // STRIAOPACITYKEYSFACE (SR9085): a keyed clip names its curve at the playhead; STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error (file tail)
+        self.notes.error = Some(match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
+            Ok(()) => { self.notes.error = None; self.notes.set(Some(format!("opacity: {} %", self.state.selected().map_or(timeline_core::OPAQUE, |c| c.opacity_at(self.state.playhead))))); return Some(true); } // STRIAOPACITYKEYSFACE (SR9085): a keyed clip names its curve at the playhead; STRIAOPACITYNEXT (SR993): the step's percent is a note, not an error (file tail)
             Err(e) => format!("opacity: {e}"),
         });
         Some(true)
@@ -4841,7 +4813,7 @@ impl Face {
             return None;
         }
         self.core.snap_off = !self.core.snap_off;
-        self.note = Some(format!("snap: {}", if self.core.snap_off { "off" } else { "on" })); // STRIASNAPNEXT (SR990): a success line is a note, not an error
+        self.notes.set(Some(format!("snap: {}", if self.core.snap_off { "off" } else { "on" }))); // STRIASNAPNEXT (SR990): a success line is a note, not an error
         Some(true)
     }
     /// A plain press snaps (the default; Alt at the press inverts it).
@@ -5003,9 +4975,9 @@ impl Face {
         }
         self.autosave.ticks = 0;
         self.autosave.depth = self.state.commits();
-        let noted = self.note.clone(); // SR10224: the keep is the note
+        let noted = self.notes.note.clone(); // SR10224: the keep is the note
         match self.write_autosave(&doc) { // STRIAAUTOSAVEKEEPREAD (SR933): a keep note repaints
-            Ok(()) => self.note != noted,
+            Ok(()) => self.notes.note != noted,
             Err(e) => {
                 self.save_failed(format!("autosave: {e}"));
                 true
@@ -5052,7 +5024,7 @@ impl Face {
         let newer = autosave_newer(&doc, 0); // STRIAAUTOSAVEMORE (SR972): the one mtime rule (file tail)
         if newer {
             let name = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
-            self.set_note(Some(format!("autosave: {} is newer than {}; the word recover loads it", name(&path), name(&doc)))); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the face note; a refusal at open stays on last_error
+            self.notes.set(Some(format!("autosave: {} is newer than {}; the word recover loads it", name(&path), name(&doc)))); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the face note; a refusal at open stays on last_error
         }
     }
     /// STRIAAUTOSAVE (SR883): the `recover` word; a refusal is `recover: <why>` on the message row.
@@ -5061,7 +5033,7 @@ impl Face {
             return None;
         }
         if let Err(e) = self.recover_from(recover_generation(v).unwrap_or(0)) {
-            self.last_error = Some(format!("recover: {e}"));
+            self.notes.error = Some(format!("recover: {e}"));
         }
         Some(true)
     }
@@ -5125,7 +5097,11 @@ pub use timeline_core::face::info::{grade_note, info_line, reel_places_line, ree
 use timeline_core::face::info::{clip_info_note, clip_info_reel, clip_info_time, clip_info_track, mark_text, marks_info_note, track_info_count, track_info_label, transition_info_label, transition_info_line, transition_info_more, transition_info_tc, view_info_time};
 #[cfg(test)]
 use timeline_core::face::info::view_info_more; // STRIAVIEWINFOMORE's inline KAT reads it
-use timeline_core::face::Said; // STRIAFACECORE (LEDGER SR1304): the overlay, its parse and refusals live in timeline_core::face
+use timeline_core::face::Said;
+pub use timeline_core::face::notes::db_words; // STRIAFACENOTES (LEDGER SR1320): the gain words' text lives in timeline_core::face::notes (re-exported under the same name)
+use timeline_core::face::notes::{audio_line, move_note};
+#[cfg(test)]
+use timeline_core::face::notes::{fades_words, range_words, set_words}; // the gain / fade line KATs read them // STRIAFACECORE (LEDGER SR1304): the overlay, its parse and refusals live in timeline_core::face
 
 impl Face {
     /// STRIAKEYBOARDMAP (SR886): the face with a person's key map ([`parse_keymap`]); a refused map leaves the static table
@@ -5151,8 +5127,8 @@ impl Face {
             return None;
         }
         let Some(r) = self.state.verb(v) else { return Some(false) };
-        if r.is_ok() { self.note = Some(self.pan_reading()); return Some(true); } self.note = None; self.last_error = Some(match r { // STRIAPANAUTOWRITE (SR9084): the pan shown at the playhead (file tail); STRIAPANNEXT (SR994): the reading is the note, a refusal last_error (file tail)
-            Ok(()) => self.pan_reading(), // STRIAPANAUTOWRITE (SR9084): the pan shown at the playhead (file tail)
+        if r.is_ok() { self.notes.set(Some(self.state.pan_note())); return Some(true); } self.notes.set(None); self.notes.error = Some(match r { // STRIAPANAUTOWRITE (SR9084): the pan shown at the playhead (file tail); STRIAPANNEXT (SR994): the reading is the note, a refusal last_error (file tail)
+            Ok(()) => self.state.pan_note(), // STRIAPANAUTOWRITE (SR9084): the pan shown at the playhead (file tail)
             Err(e) => format!("pan: {e}"),
         });
         Some(true)
@@ -5230,18 +5206,18 @@ impl Face {
             return None;
         }
         let Some(c) = self.state.selected() else {
-            self.last_error = Some("proxy: no clip selected".into());
+            self.notes.error = Some("proxy: no clip selected".into());
             return Some(true);
         };
         if let Some((d, t)) = self.proxy_progress() {
-            self.last_error = Some(format!("proxy: busy ({d}/{t})"));
+            self.notes.error = Some(format!("proxy: busy ({d}/{t})"));
             return Some(true);
         }
         let reel = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone());
         let r = self.proxy_start(c.src, &reel); // STRIAFACENOTEJOBS (SR10033): the start's outcome kept
         let ok = r.is_ok(); // STRIAFACENOTEJOBS (SR10033)
         let line = r.unwrap_or_else(|e| e); // STRIAFACENOTEJOBS (SR10033)
-        self.last_error = Some(format!("proxy: {reel}: {line}"));
+        self.notes.error = Some(format!("proxy: {reel}: {line}"));
         self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a start (reused / building) is the face note (file tail)
         Some(true)
     }
@@ -5316,7 +5292,7 @@ impl Face {
             _ => Err("the proxy thread panicked".to_string()),
         };
         let ok = r.is_ok(); // STRIAFACENOTEJOBS (SR10033)
-        self.last_error = Some(format!("proxy: {}: {}", j.reel, r.unwrap_or_else(|e| e)));
+        self.notes.error = Some(format!("proxy: {}: {}", j.reel, r.unwrap_or_else(|e| e)));
         self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): a finished build is the face note (file tail)
         self.proxy_next(); // STRIAPROXYOFF (SR915): `proxy all` chains the next reel (file tail)
     }
@@ -5410,8 +5386,8 @@ impl Face {
         use timeline_core::face::{BinAct, Load};
         match b.load {
             Some(Load::Loaded) => self.forget_source_play(), // STRIASOURCEMARKS (SR9145): a load starts its play memory fresh
-            Some(Load::Refused(e)) => self.last_error = Some(format!("source: {e}")),
-            Some(Load::Lost(r)) => if let Some(e) = self.bin_lost_row(r) { self.last_error = Some(format!("source: {e}")); }, // STRIABINMONITOR (SR9919): a lost sequence row is refused, nothing loaded
+            Some(Load::Refused(e)) => self.notes.error = Some(format!("source: {e}")),
+            Some(Load::Lost(r)) => if let Some(e) = self.bin_lost_row(r) { self.notes.error = Some(format!("source: {e}")); }, // STRIABINMONITOR (SR9919): a lost sequence row is refused, nothing loaded
             Some(Load::Missed) | None => {}
         }
         match b.act {
@@ -5422,11 +5398,11 @@ impl Face {
             }
             BinAct::Verb(w) => self.verb(&w), // a row's word, the header's `bin-sort` (STRIABINSORTMORE SR9240)
             BinAct::Lost(r) => {
-                if let Some(e) = self.bin_lost_row(r) { self.last_error = Some(e); } // STRIASEQBIN (SR9187) / STRIABINLOSTRANGE (SR10019)
+                if let Some(e) = self.bin_lost_row(r) { self.notes.error = Some(e); } // STRIASEQBIN (SR9187) / STRIABINLOSTRANGE (SR10019)
                 true
             }
             BinAct::LayRefused { word, e } => {
-                self.last_error = Some(format!("{word}: {e}")); // STRIABINSCROLL (SR939): an unused reel's lay refused by its word
+                self.notes.error = Some(format!("{word}: {e}")); // STRIABINSCROLL (SR939): an unused reel's lay refused by its word
                 true
             }
             BinAct::Picked { row, n } => {
@@ -5511,7 +5487,7 @@ mod striaprojectbin_tests {
         f.state.deselect();
         f.state.seek(15);
         assert!(f.on(&click(2, view::bin_point(1))));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!(f.state.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 50, 15), Mode::Insert).unwrap());
         assert_eq!(f.state.timeline.tracks[1], tl0.tracks[1], "only the reel's first track moves");
         assert_eq!((f.state.selected(), f.state.playhead, f.state.undo_depth()), (Some(Clip::new(SourceId(1), 0, 50, 15)), 65, 1));
@@ -5538,7 +5514,7 @@ mod striaprojectbin_tests {
         let mut g = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
         assert_eq!(g.bin().unwrap().canvas, (320, 3 * view::BIN_ROW_H));
         assert!(g.on(&click(2, view::bin_point(2))));
-        assert_eq!(g.last_error.take(), Some(format!("insert C 0 25: {}", EditError::NoTrack)));
+        assert_eq!(g.notes.error.take(), Some(format!("insert C 0 25: {}", EditError::NoTrack)));
         assert_eq!((&g.state.timeline, g.state.undo_depth()), (&tl, 0));
     }
 
@@ -5584,7 +5560,7 @@ impl Face {
         }
         match (args.len(), tc_unit_of(args[0])) {
             (1, Some(u)) => self.tc = u,
-            _ => self.last_error = Some(format!("tc: unknown unit {} ({})", args.join(" "), tc_units())), // STRIAENTRYHINT (SR9193): the one unit list the hint reads too (file tail)
+            _ => self.notes.error = Some(format!("tc: unknown unit {} ({})", args.join(" "), tc_units())), // STRIAENTRYHINT (SR9193): the one unit list the hint reads too (file tail)
         }
         Some(true)
     }
@@ -5642,7 +5618,7 @@ impl Face {
             Some(Ok(())) => {
                 self.track_gain_note(self.gain_track(v).and_then(|t| self.state.timeline.tracks.get(t).map(|tr| format!("track-gain: {} {}", track_word(&self.state.timeline, t), db_words(tr.gain_cdb))))); // STRIATRACKGAINMSG (SR9880): the success line is the face note (file tail); STRIACLIPGAINMSG (SR9893): the line built here, handed in
             }
-            Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
             None => return None,
         }
         Some(true)
@@ -5668,12 +5644,12 @@ impl Face {
         let count = |tl: &Timeline, t: Option<usize>| t.and_then(|t| tl.tracks.get(t)).map_or(0, |k| k.transitions.len());
         let (gaps, fades) = (track.map_or(0, |t| self.state.timeline.gap_count(t)), count(&self.state.timeline, track));
         match self.state.verb(v) {
-            Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
             Some(Ok(())) => {
                 let gone = fades.saturating_sub(count(&self.state.timeline, track));
                 if gone > 0 {
                     let s = |n: usize| if n == 1 { "" } else { "s" };
-                    self.note = Some(format!("{v}: closed {gaps} gap{}, removed {gone} fade{}", s(gaps), s(gone))); // STRIAGAPSTHREE (SR9028): a success line is a note
+                    self.notes.set(Some(format!("{v}: closed {gaps} gap{}, removed {gone} fade{}", s(gaps), s(gone)))); // STRIAGAPSTHREE (SR9028): a success line is a note
                 }
             }
             None => return Some(false),
@@ -5784,7 +5760,7 @@ mod striaperfpreviewcache_tests {
         f.frames();
         assert!(f.verb("help"));
         f.frames();
-        f.last_error = Some("a message".into());
+        f.notes.error = Some("a message".into());
         f.frames();
         f.state.select(0, 0).expect("clip 0 on V1");
         f.frames();
@@ -5874,15 +5850,15 @@ impl Face {
         match v {
             "export-skip" => {
                 let line = if self.export_skip() { format!("export: skipping ({} waiting)", self.export_queue.len()) } else { "export-skip: no export running".to_string() };
-                self.last_error = Some(line);
+                self.notes.error = Some(line);
                 Some(true)
             }
             "export-clear" => {
                 let n = self.export_clear();
-                self.last_error = Some(format!("export: dropped {n} waiting"));
+                self.notes.error = Some(format!("export: dropped {n} waiting"));
                 Some(true)
             }
-            "export-list" => { self.last_error = Some(self.export_list()); Some(true) } // STRIAEXPORTQUEUELIST (SR932): the waiting requests on the message row, a view word (file tail)
+            "export-list" => { self.notes.error = Some(self.export_list()); Some(true) } // STRIAEXPORTQUEUELIST (SR932): the waiting requests on the message row, a view word (file tail)
             _ => self.export_move_verb(v), // STRIAEXPORTNAMES (SR9124): export-up / export-down (file tail)
         }
     }
@@ -5940,7 +5916,7 @@ impl Face {
         match timeline_core::face::history_word(v)? { // STRIAFACEHISTORY (LEDGER SR1318): `history` and `history <n>` read by timeline_core::face (bare `history` too, the verb's old arm)
             Ok(n) => self.history_note(n), // STRIAUNDOTHREE (SR9027): the redo entries ride the note (file tail); STRIAFACENOTEHISTORY (SR10051): the line on the note alone, last_error untouched by success (file tail)
             Err(refusal) => {
-                self.last_error = Some(refusal);
+                self.notes.error = Some(refusal);
                 Some(true)
             }
         }
@@ -6010,7 +5986,7 @@ impl Face {
     /// and a failed write in the same call stands beside it; a `save` joins it to its own note (`save_noted`).
     fn note_keep(&mut self, keep: &std::path::Path) {
         let name = keep.file_name().map_or_else(|| keep.display().to_string(), |n| n.to_string_lossy().into_owned());
-        self.set_note(Some(format!("autosave: kept the older autosave as {name}")));
+        self.notes.set(Some(format!("autosave: kept the older autosave as {name}")));
     }
 }
 
@@ -6028,7 +6004,7 @@ impl Face {
         };
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => self.track_gain_note(self.state.track_move_line(up)), // STRIAFACENOTEUSERS (SR9938): the success line is the face note (file tail)
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -6068,7 +6044,7 @@ impl Face {
             [] => return None,
             ["off"] => self.proxy_off(),
             ["all"] => self.proxy_all(), ["purge"] => self.proxy_purge(), ["purge", "all"] | ["purge-all"] => self.proxy_purge_all(), // STRIAPROXYMORE (SR979): purge every source (file tail); STRIAPROXYBUTTONS (SR930): purge detaches then removes the files (file tail)
-            _ => self.last_error = Some("proxy: usage: proxy [off|all|purge [all]]".into()), // STRIAPROXYMORE (SR979): purge all joins the usage
+            _ => self.notes.error = Some("proxy: usage: proxy [off|all|purge [all]]".into()), // STRIAPROXYMORE (SR979): purge all joins the usage
         }
         Some(true)
     }
@@ -6076,32 +6052,32 @@ impl Face {
     /// attached`; refused while that source's own proxy is building.
     fn proxy_off(&mut self) {
         let Some(c) = self.state.selected() else {
-            self.last_error = Some("proxy: no clip selected".into());
+            self.notes.error = Some("proxy: no clip selected".into());
             return;
         };
         let reel = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |s| s.reel.clone());
         if let (Some(j), Some((d, t))) = (self.proxy.as_ref(), self.proxy_progress()) {
             if j.src == c.src {
-                self.last_error = Some(format!("proxy: {reel}: busy ({d}/{t}): Esc cancels the build"));
+                self.notes.error = Some(format!("proxy: {reel}: busy ({d}/{t}): Esc cancels the build"));
                 return;
             }
         }
         let line = if self.sources.clear_proxy(c.src) { "off (the preview reads the original)" } else { "no proxy attached" };
-        self.last_error = Some(format!("proxy: {reel}: {line}"));
+        self.notes.error = Some(format!("proxy: {reel}: {line}"));
         self.job_say(true); // STRIAFACENOTEPROXYWORDS (SR10045): the completion line is the face note; the refusals above returned (file tail)
     }
     /// `proxy all`: every source whose reel has a path, in source order, through [`Face::proxy_next`].
     fn proxy_all(&mut self) {
         if let Some((d, t)) = self.proxy_progress() {
-            self.last_error = Some(format!("proxy: busy ({d}/{t})"));
+            self.notes.error = Some(format!("proxy: busy ({d}/{t})"));
             return;
         }
         let queue: Vec<(timeline_core::SourceId, String)> = self.state.timeline.sources.iter().filter(|s| self.reel_paths.iter().any(|(r, _)| *r == s.reel)).map(|s| (s.id, s.reel.clone())).collect();
         if queue.is_empty() {
-            self.last_error = Some("proxy: all: no reel has a source path".into());
+            self.notes.error = Some("proxy: all: no reel has a source path".into());
             return;
         }
-        self.last_error = Some(format!("proxy: all: {} reels", queue.len()));
+        self.notes.error = Some(format!("proxy: all: {} reels", queue.len()));
         self.job_say(true); // STRIAFACENOTEJOBS (SR10033): the queue's head is the face note (file tail)
         self.proxy_queue = queue;
         self.proxy_next();
@@ -6120,7 +6096,7 @@ impl Face {
                 None => format!("proxy: {reel}: {r}"),
             });
         }
-        self.last_error = line;
+        self.notes.error = line;
         self.job_say(ok); // STRIAFACENOTEJOBS (SR10033): an all-success chain headed by a note is the face note (file tail)
     }
     /// Esc's proxy arm: ask the running job to stop (its next frame refuses) and drop the `proxy all` queue; false when
@@ -6163,7 +6139,7 @@ impl Face {
             line.push_str("; ");
             line.push_str(&r);
         }
-        self.last_error = Some(line);
+        self.notes.error = Some(line);
         self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): an all-attached line is the face note (file tail)
     }
 }
@@ -6181,20 +6157,20 @@ impl Face {
         let (j, _) = timeline_core::editor::jump_word(v).or_else(|| timeline_core::editor::marker_edge_word(v).map(|l| (timeline_core::editor::Jump::Marker, l)))?; // STRIAMARKEREDGE (SR9354): the edge words take the marker jump road (timeline_core editor.rs tail)
         let ph = self.state.playhead;
         if let Err(e) = self.state.verb(v).unwrap_or(Ok(())) {
-            self.last_error = Some(format!("{}: {e}", v.trim()));
+            self.notes.error = Some(format!("{}: {e}", v.trim()));
             return Some(true);
         }
         let now = self.state.playhead;
         if now != ph {
             let tc = timeline_core::editor::jump_tc(&self.state.timeline, now); // STRIAJUMPTCONE (SR9319): THE tc rule (timeline_core editor.rs)
-            self.last_error = Some(match j {
+            self.notes.error = Some(match j {
                 timeline_core::editor::Jump::Marker => {
                     let name = self.marker_jump_name(now); // STRIAMARKERRANGES (SR9052): `M1` at a marker, `M1 end` at a range end (file tail)
                     format!("{}: {name} at {tc}", v.trim())
                 }
                 timeline_core::editor::Jump::Cut => format!("{}: {tc}", v.trim()),
             });
-        } else { self.last_error = self.state.jump_refusal(v); } // STRIAJUMPREFUSE (SR9303): a still jump says why (timeline_core editor.rs tail)
+        } else { self.notes.error = self.state.jump_refusal(v); } // STRIAJUMPREFUSE (SR9303): a still jump says why (timeline_core editor.rs tail)
         Some(true)
     }
 }
@@ -6213,10 +6189,10 @@ impl Face {
             return None;
         }
         match self.state.verb(v)? {
-            Ok(()) => self.set_note(timeline_core::editor::edit_note(&self.state, v)), // STRIAKINSERTALL (SR9090): timeline_core's ONE laid line (the kernel Player paints it too); STRIAKBANDSAVE (SR9140): through edit_note, the one note fn
+            Ok(()) => self.notes.set(timeline_core::editor::edit_note(&self.state, v)), // STRIAKINSERTALL (SR9090): timeline_core's ONE laid line (the kernel Player paints it too); STRIAKBANDSAVE (SR9140): through edit_note, the one note fn
             Err(e) => {
-                self.set_note(None);
-                self.last_error = Some(timeline_core::editor::insert_all_refusal_note(&self.state, v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too; STRIAINSERTALLRATEDROOM (SR9841): an off-grid all-track insert names the refusing track (timeline_core editor.rs tail)
+                self.notes.set(None);
+                self.notes.error = Some(timeline_core::editor::insert_all_refusal_note(&self.state, v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too; STRIAINSERTALLRATEDROOM (SR9841): an off-grid all-track insert names the refusing track (timeline_core editor.rs tail)
             }
         }
         Some(true)
@@ -6228,19 +6204,6 @@ impl Face {
         let tc = |t: i64| fps.map_or_else(|| t.to_string(), |f| timeline_core::edl::timecode(t, f));
         let name = self.state.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone());
         Some(format!("{w}: {name} {} at {}", tc(c.len()), tc(c.at)))
-    }
-    /// The laid line stands until the next taken input: a word, a click, a press, or a key the face binds (GTK's
-    /// `BrowserKey` twin of a text key is not one).
-    fn laid_clear(&mut self, msg: &SMessage) {
-        let taken = match msg {
-            SMessage::Input { .. } | SMessage::BrowserButton { down: true, .. } => true, SMessage::BrowserClick(..) => !self.core.buttons, // STRIANOTEONE (SR9243): a click while the surface sends buttons is the release's twin, not a taken input
-            SMessage::BrowserKey(k) => k.chars().count() != 1 && self.keys().iter().any(|(name, _)| name == k),
-            SMessage::BrowserText(t) => t.chars().count() == 1 && self.keys().iter().any(|(name, _)| name == t),
-            _ => false,
-        };
-        if taken {
-            self.set_note(None);
-        }
     }
 }
 // ---- STRIAGAPSALLTRACKS (LEDGER SR929): the `close-gaps all` message row over every track (named tail block) ----
@@ -6267,13 +6230,13 @@ impl Face {
                     }
                     Ok(_) => String::new(),
                 };
-                self.last_error = Some(format!("close-gaps all: {name}{e}"));
+                self.notes.error = Some(format!("close-gaps all: {name}{e}"));
             }
             Some(Ok(())) => {
                 let gone = before.saturating_sub(fades(&self.state.timeline));
                 if gone > 0 {
                     let s = |n: usize| if n == 1 { "" } else { "s" };
-                    self.note = Some(format!("close-gaps all: closed {gaps} gap{}, removed {gone} fade{}", s(gaps), s(gone))); // STRIAGAPSTHREE (SR9028): a success line is a note
+                    self.notes.set(Some(format!("close-gaps all: closed {gaps} gap{}, removed {gone} fade{}", s(gaps), s(gone)))); // STRIAGAPSTHREE (SR9028): a success line is a note
                 }
             }
             None => return Some(false),
@@ -6312,7 +6275,7 @@ impl Face {
         let tail = self.purge_files(src); // STRIAPROXYMORE (SR979): the one file removal (file tail)
         let (line, ok) = self.proxy_line_take(); // STRIAFACENOTEPROXYWORDS (SR10045): proxy_off's line from last_error or the note (file tail)
         let line = line.unwrap_or_else(|| "proxy:".to_string()); // STRIAFACENOTEPROXYWORDS (SR10045)
-        self.last_error = Some(format!("{line}; {tail}"));
+        self.notes.error = Some(format!("{line}; {tail}"));
         self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): a completed purge is the face note (file tail)
     }
     /// The reels whose source has an attached proxy, in source order (the witness's `"proxy"` field).
@@ -6359,7 +6322,7 @@ impl Face {
         let progress = self.proxy_progress();
         let sources: Vec<(timeline_core::SourceId, String)> = self.state.timeline.sources.iter().map(|s| (s.id, s.reel.clone())).collect();
         if sources.is_empty() {
-            self.last_error = Some("proxy: purge all: no reels".into());
+            self.notes.error = Some("proxy: purge all: no reels".into());
             return;
         }
         let mut parts = Vec::new();
@@ -6374,7 +6337,7 @@ impl Face {
             let off = if self.sources.clear_proxy(src) { "off, " } else { "" };
             parts.push(format!("{reel}: {off}{}", self.purge_files(src)));
         }
-        self.last_error = Some(format!("proxy: purge all: {}", parts.join("; ")));
+        self.notes.error = Some(format!("proxy: purge all: {}", parts.join("; ")));
         self.job_say(ok); // STRIAFACENOTEPROXYWORDS (SR10045): a completed purge all is the face note (file tail)
     }
 }
@@ -6619,9 +6582,9 @@ impl Face {
         }
         match self.state.verb(v)? {
             Ok(()) => {
-                self.xform_note = self.state.selected().map(|c| (c.xform_at(self.state.playhead), c.xkeys.len(), c.xkeys.ease())).map(|(xf, n, e)| format!("pip: x {} y {} scale {}{}{}", xf.x, xf.y, xf.s, if n > 0 { format!(" keys {n}") } else { String::new() }, if e != timeline_core::Ease::Linear { format!(" ease {}", e.name()) } else { String::new() })); // STRIAXFORMKEYS (SR9049): the placement shown at the playhead, its key count when keyed; STRIAXFORMKEYSEASE (SR9070): its ease when not linear
+                self.notes.xform = self.state.selected().map(|c| (c.xform_at(self.state.playhead), c.xkeys.len(), c.xkeys.ease())).map(|(xf, n, e)| format!("pip: x {} y {} scale {}{}{}", xf.x, xf.y, xf.s, if n > 0 { format!(" keys {n}") } else { String::new() }, if e != timeline_core::Ease::Linear { format!(" ease {}", e.name()) } else { String::new() })); // STRIAXFORMKEYS (SR9049): the placement shown at the playhead, its key count when keyed; STRIAXFORMKEYSEASE (SR9070): its ease when not linear
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -6678,7 +6641,7 @@ mod striabinscroll_tests {
         f.state.deselect();
         f.state.seek(15);
         assert!(f.on(&click(2, view::bin_point(0))));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!(f.state.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 50, 15), Mode::Insert).unwrap(), "row 1 (B) under the first row's pixels");
         assert!(f.on(&wheel(-WHEEL_STEP)));
         assert_eq!(f.bin().unwrap().top, 0);
@@ -6694,7 +6657,7 @@ mod striabinscroll_tests {
         f.state.deselect();
         f.state.seek(15);
         assert!(f.on(&click(2, view::bin_point(2))));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!(f.state.timeline, tl0.place(0, Clip::new(c, 0, 50, 15), Mode::Insert).unwrap().place(1, Clip::new(c, 0, 50, 15), Mode::Insert).unwrap().link_laid(&[0, 1], Clip::new(c, 0, 50, 15))); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert_eq!(f.state.timeline.tracks[1].clips.iter().filter(|x| x.src == c).count(), 1, "the audio track too (STRIABINMORE SR976)");
         assert_eq!((f.state.selected(), f.state.playhead, f.state.undo_depth()), (Some(Clip { group: 1, ..Clip::new(c, 0, 50, 15) }), 65, 1)); // STRIALINKAUTOINSERT (SR9811): the laid clip carries its link
@@ -6710,7 +6673,7 @@ mod striabinscroll_tests {
         f.state.timeline.tracks.clear();
         let tl0 = f.state.timeline.clone();
         assert!(f.on(&click(2, view::bin_point(2))));
-        assert_eq!(f.last_error.take(), Some(format!("insert C 0 50: {}", EditError::NoTrack)));
+        assert_eq!(f.notes.error.take(), Some(format!("insert C 0 50: {}", EditError::NoTrack)));
         assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 0));
         let (mut g, c2) = with_unused();
         assert_eq!(c, c2);
@@ -6719,7 +6682,7 @@ mod striabinscroll_tests {
         g.state.deselect();
         g.state.seek(0);
         assert!(g.on(&click(2, view::bin_point(2))));
-        assert!(g.last_error.is_none(), "{:?}", g.last_error);
+        assert!(g.notes.error.is_none(), "{:?}", g.notes.error);
         assert_eq!(g.state.timeline, tl1.place(0, Clip::new(c, 0, 50, 0), Mode::Insert).unwrap(), "the audio track");
     }
 }
@@ -6846,7 +6809,7 @@ impl Face {
         match r {
             Ok(_) => self.play.pending = Some((lo, still)),
             Err(e) => {
-                self.last_error = Some(format!("meters: {e}"));
+                self.notes.error = Some(format!("meters: {e}"));
                 self.meters.reset();
             }
         }
@@ -6966,7 +6929,7 @@ mod striajklmore_tests {
         assert_eq!((f.playing, f.rate, f.played().live), (true, -1, true));
         assert_eq!(dev.lock().unwrap().paused.last(), Some(&false), "J releases the device");
         assert!(f.tick());
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!(f.state.playhead, 19);
         {
             let d = dev.lock().unwrap();
@@ -7041,9 +7004,9 @@ mod striajklmore_tests {
         assert_eq!(f.message_text().as_deref(), Some("shuttle 8x"));
         key(&mut f, "j");
         assert_eq!(f.message_text().as_deref(), Some("shuttle -1x"));
-        f.last_error = Some("split: no such clip".into());
+        f.notes.error = Some("split: no such clip".into());
         assert_eq!(f.message_text().as_deref(), Some("split: no such clip"), "an error wins");
-        f.last_error = None;
+        f.notes.error = None;
         key(&mut f, "k");
         assert_eq!(f.message_text(), None);
     }
@@ -7195,17 +7158,17 @@ impl Face {
             (Some(w), None) => match crate::nle_export::preset_in(presets, w) { // STRIAEXPORTPRESETUSER (SR9891): THE lookup over the face's table
                 Some(p) => Some(p),
                 None => {
-                    self.last_error = Some(format!("preset: unknown preset {w} ({})", crate::nle_export::preset_words_in(presets))); // STRIAEXPORTPRESETUSER (SR9891)
+                    self.notes.error = Some(format!("preset: unknown preset {w} ({})", crate::nle_export::preset_words_in(presets))); // STRIAEXPORTPRESETUSER (SR9891)
                     return Some(true);
                 }
             },
             (Some(_), Some(_)) => {
-                self.last_error = Some(format!("preset: usage: preset [none|{}]", crate::nle_export::preset_words_in(presets))); // STRIAEXPORTPRESETUSER (SR9891)
+                self.notes.error = Some(format!("preset: usage: preset [none|{}]", crate::nle_export::preset_words_in(presets))); // STRIAEXPORTPRESETUSER (SR9891)
                 return Some(true);
             }
         };
         self.export_preset = next;
-        self.preset_note = Some(match next {
+        self.notes.preset = Some(match next {
             Some(p) => format!("preset {}", p.words()),
             None => "preset none: export's own words".to_string(),
         });
@@ -7282,7 +7245,7 @@ mod striametersmore_tests {
         face.tick();
         face.verb("play");
         assert!(!face.playing);
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
     }
     /// M3: no hold, nothing held; two played ticks at +24 dB hold track 1 and the master (each at least its reading);
     /// `2 * fps` idle ticks age every hold out.
@@ -7312,7 +7275,7 @@ mod striametersmore_tests {
             assert!(face.on(&SMessage::BrowserKey(k.into())), "{k}");
             assert!(face.meter_clipped().is_empty() && !face.meter_hold_pending(), "{k}");
             assert_eq!((face.state.undo_depth(), face.dirty()), (undo, dirty));
-            assert!(face.last_error.is_none(), "{:?}", face.last_error);
+            assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         }
         let rows = help_rows();
         let row = rows.iter().find(|r| r.1 == help_phrase("meters-reset")).expect("a meters-reset help row");
@@ -7532,12 +7495,12 @@ impl Face {
         }
         let name = |p: &std::path::Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
         let keep = autosave_keep_path(&doc);
-        let line = match self.note.take() { // STRIAFACENOTEAUTOSAVE (SR10053): the offer rides the note
+        let line = match self.notes.note.take() { // STRIAFACENOTEAUTOSAVE (SR10053): the offer rides the note
             None => format!("autosave: {} is newer than {}; the word recover 1 loads it", name(&keep), name(&doc)),
             Some(offer) if autosave_newer(&doc, 0) => format!("{offer}; {} too: the word recover 1 loads it", name(&keep)), // STRIAFACENOTEAUTOSAVE (SR10053): SR883's offer stands by the mtime rule, never by its wording
             Some(other) => other,
         };
-        self.set_note(Some(line)); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the face note
+        self.notes.set(Some(line)); // STRIAFACENOTEAUTOSAVE (SR10053): the offer is the face note
     }
 }
 // ---- STRIAEXPORTQUEUEMORE (LEDGER SR971): the queue's range / audio on the list, the Esc and running counts (named tail block) ----
@@ -7562,7 +7525,7 @@ impl Face {
         let n = self.export_queue.len();
         self.export_queue.clear();
         if n > 0 {
-            self.last_error = Some(format!("export: cancelling (dropped {n} waiting)"));
+            self.notes.error = Some(format!("export: cancelling (dropped {n} waiting)"));
         }
     }
     /// The running row's waiting count: ` (<n> waiting)` while requests wait, else empty.
@@ -7598,12 +7561,12 @@ impl Face {
             timeline_core::face::Pictured::Moved(r) => r,
             timeline_core::face::Pictured::Done { result, .. } => {
                 if let Err(e) = result {
-                    self.last_error = Some(format!("crop-drag: {e}"));
+                    self.notes.error = Some(format!("crop-drag: {e}"));
                 }
                 true
             }
             timeline_core::face::Pictured::Escaped(d) => {
-                if d.noted { self.note = None; } // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too, its live note with it
+                if d.noted { self.notes.set(None); } // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too, its live note with it
                 true
             }
             timeline_core::face::Pictured::Began => true,
@@ -7624,7 +7587,7 @@ impl Face {
     /// message that keeps it. STRIAFACEBINC (LEDGER SR1311): the pointer pick is timeline_core::face's `history`; the clear on
     /// the face's word, a key and select-all, and the re-offer, stay here (4c: the history note's state).
     fn history_pick(&mut self, msg: &SMessage) -> Option<bool> {
-        self.note.as_deref().filter(|n| timeline_core::face::is_history_note(n))?; // SR9837 COMPOSED: only the history note (never SR9079's watch note); the core's one rule, asked first so no other message builds the pick's facts
+        self.notes.note.as_deref().filter(|n| timeline_core::face::is_history_note(n))?; // SR9837 COMPOSED: only the history note (never SR9079's watch note); the core's one rule, asked first so no other message builds the pick's facts
         let p = self.history_road(msg, false)?; // STRIAFACEHISTORY (LEDGER SR1318): the note guard (SR9837 COMPOSED: only the history note, never SR9079's watch note), the pick and the clear on the word / a key / select-all are timeline_core::face's `history`
         self.history_picked(msg, p)
     }
@@ -7633,7 +7596,7 @@ impl Face {
     /// `face::history`).
     fn history_road(&mut self, msg: &SMessage, preview: bool) -> Option<timeline_core::face::Picked> {
         let ev = self.event(msg);
-        let text = self.note.clone();
+        let text = self.notes.note.clone();
         let shown = text.is_some() && self.message_text() == text;
         let mut none = |_: &EditorState| None;
         let at = self.preview_at(&mut none);
@@ -7650,18 +7613,18 @@ impl Face {
     fn history_picked(&mut self, msg: &SMessage, p: timeline_core::face::Picked) -> Option<bool> {
         match p {
             timeline_core::face::Picked::Undo(k) => {
-                self.note = None;
+                self.notes.clear();
                 self.verb(&format!("undo {k}"));
                 Some(true)
             }
             timeline_core::face::Picked::Redo(q) => {
-                self.note = None;
+                self.notes.clear();
                 self.verb(&format!("redo {q}")); // STRIAUNDOTHREE (SR9027)
                 Some(true)
             }
             timeline_core::face::Picked::Off => Some(false),
             timeline_core::face::Picked::Clear => {
-                self.note = None;
+                self.notes.clear(); // STRIAFACENOTES (SR1320): the ONE clear (timeline_core::face::NoteState)
                 self.on(msg);
                 Some(true)
             }
@@ -7685,12 +7648,12 @@ impl Face {
         let fades = |tl: &Timeline| tl.tracks.iter().map(|k| k.transitions.len()).sum::<usize>();
         let (gaps, before) = (self.state.timeline.sync_gaps().len(), fades(&self.state.timeline));
         match self.state.verb(v) {
-            Some(Err(e)) => self.last_error = Some(format!("close-gaps sync: {e}")),
+            Some(Err(e)) => self.notes.error = Some(format!("close-gaps sync: {e}")),
             Some(Ok(())) => {
                 let gone = before.saturating_sub(fades(&self.state.timeline));
                 if gone > 0 {
                     let s = |n: usize| if n == 1 { "" } else { "s" };
-                    self.note = Some(format!("close-gaps sync: closed {gaps} gap{}, removed {gone} fade{}", s(gaps), s(gone))); // STRIAGAPSTHREE (SR9028): a success line is a note
+                    self.notes.set(Some(format!("close-gaps sync: closed {gaps} gap{}, removed {gone} fade{}", s(gaps), s(gone)))); // STRIAGAPSTHREE (SR9028): a success line is a note
                 }
             }
             None => return Some(false),
@@ -7719,12 +7682,12 @@ impl Face {
         let gaps = |tl: &Timeline| track.map_or(0, |t| tl.gap_count(t));
         let before = gaps(&self.state.timeline);
         match self.state.verb(v) {
-            Some(Err(e)) => self.last_error = Some(format!("close-gaps keep: {e}")),
+            Some(Err(e)) => self.notes.error = Some(format!("close-gaps keep: {e}")),
             Some(Ok(())) => {
                 let kept = gaps(&self.state.timeline);
                 if kept > 0 {
                     let closed = before.saturating_sub(kept);
-                    self.note = Some(format!("close-gaps keep: closed {closed} gap{}, kept {kept}", if closed == 1 { "" } else { "s" }));
+                    self.notes.set(Some(format!("close-gaps keep: closed {closed} gap{}, kept {kept}", if closed == 1 { "" } else { "s" })));
                 }
             }
             None => return Some(false),
@@ -7907,7 +7870,7 @@ mod striabinmore_tests {
         f.state.deselect();
         f.state.seek(15);
         assert!(f.on(&click(2, view::bin_point(2))));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         let laid = Clip::new(c, 0, 50, 15);
         assert_eq!(f.state.timeline, tl0.place(0, laid, Mode::Insert).unwrap().place(1, laid, Mode::Insert).unwrap().link_laid(&[0, 1], laid)); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert_eq!((f.state.selection.map(|p| p.0), f.state.selected(), f.state.playhead, f.state.undo_depth()), (Some(0), Some(Clip { group: 1, ..laid }), 65, 1)); // STRIALINKAUTOINSERT (SR9811): the laid clip carries its link
@@ -8035,8 +7998,6 @@ mod audioscrubnext_tests {
 // ---- STRIASNAPNEXT (LEDGER SR990): the face note — a success line on the message row (named tail block) ----
 // `Face.note` is read by `message_text` after `last_error` (an error wins) and before the export line and the reel
 // line; `serve` and the witness never take it, so it stands across repaints until the next acting input clears it.
-impl Face {
-}
 // ---- STRIAXFADEMORE (LEDGER SR980): the face's note — a success reading on the message row, not an error (named tail block) ----
 // SR925 owed NLE-XFADE-READING-STATUS: the crossfade reading (`xfade: 10 equal`) rode `last_error`, so `serve` logged a
 // success as a warn and the witness listed it under `"errors"`. It is now `Face::note`, which `message_text` reads after
@@ -8044,8 +8005,6 @@ impl Face {
 // taken key by `Face::key`'s rule: a one-character key from `BrowserText`, a named one from `BrowserKey`); a pointer move,
 // a wheel, a resize or a zoom leaves it. Owed: NLE-FACE-NOTE-USERS (the export's done line still rides `last_error`).
 
-impl Face {
-}
 // ---- STRIATRANSITIONNEXT (LEDGER SR991): the new transition length on the message row (named tail block) ----
 // A successful length change of the selected transition (`dur ...`, `[` / `]` by button, witness or key: one road through
 // `Face::verb`) sets the face `note` `transition: HH:MM:SS:FF (<n> ticks)` (`edl::timecode` at the timeline's fps;
@@ -8062,21 +8021,21 @@ impl Face {
         self.state.selected_transition()?;
         let failed = match v {
             "[" | "]" => {
-                let e0 = self.last_error.clone();
+                let e0 = self.notes.error.clone();
                 self.transition_verb(v)?;
-                self.last_error.is_some() && self.last_error != e0
+                self.notes.error.is_some() && self.notes.error != e0
             }
             _ if v.split_ascii_whitespace().next() == Some("dur") => match self.state.verb(v)? {
                 Ok(()) => false,
                 Err(e) => {
-                    self.last_error = Some(format!("{v}: {e}"));
+                    self.notes.error = Some(format!("{v}: {e}"));
                     true
                 }
             },
             _ => return None,
         };
         if !failed {
-            self.note = self.transition_note();
+            self.notes.set(self.transition_note());
         }
         Some(true)
     }
@@ -8137,10 +8096,10 @@ impl Face {
             return None;
         }
         match self.state.verb(v)? {
-            Ok(()) => self.set_note(timeline_core::editor::edit_note(&self.state, v)), // STRIAKBANDSAVE (SR9140): the target note is timeline_core's edit_note (both faces)
+            Ok(()) => self.notes.set(timeline_core::editor::edit_note(&self.state, v)), // STRIAKBANDSAVE (SR9140): the target note is timeline_core's edit_note (both faces)
             Err(e) => {
-                self.set_note(None);
-                self.last_error = Some(timeline_core::editor::refusal_note(v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
+                self.notes.set(None);
+                self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)); // STRIAKBANDREFUSAL (SR9156): timeline_core's refusal_note, the text the kernel Player's band shows too
             }
         }
         Some(true)
@@ -8315,9 +8274,6 @@ mod striajklnext_tests {
 // after `last_error`, so the witness and `serve`, which take `last_error`, never report it as an error. The next taken
 // input clears it: a typed word, a click, a press, select-all, a named key, a one-character text; a pointer move, a
 // release, the wheel, a zoom or a resize keeps it.
-
-impl Face {
-}
 
 // ---- STRIAROLLNEXT (LEDGER SR999): the roll tool's cue and GTK's order for the slide-ten chords (named tail block) ----
 // While the roll tool is on and no drag is live, `paint_role` paints timeline_core's `view::paint_roll_cue` under the drag
@@ -8545,14 +8501,6 @@ pub fn loudness_reading_line(r: &Result<Option<crate::nle::LoudnessReading>, Ren
 // `last_error` and before the export / reel lines; `serve` and the witness do not take it (they take `last_error`), so it stays on
 // the message row until the next taken input clears it: an `Input`, a `BrowserClick`, a button press, `BrowserSelectAll`, a
 // named `BrowserKey` or a one-character `BrowserText` (a pointer move, a button release, a resize keep it).
-impl Face {
-    /// A pan drag ([`DragKind::Pan`], timeline_core's grip) that committed: the note reads the primary's pan ([`pan_line`]).
-    fn pan_drag_note(&mut self, kind: DragKind, r: &Result<(), EditError>) {
-        if kind == DragKind::Pan && r.is_ok() { // STRIAPANAUTOPTNOTE (SR9955): a point drag's note is timeline_core's `Drag::finish_note` (the landed point), kept from `release`
-            self.note = Some(self.pan_reading()); // STRIAPANAUTOWRITE (SR9084): the pan shown at the playhead (file tail)
-        }
-    }
-}
 // ---- STRIAMARKERJUMPKEYSNEXT (LEDGER SR984): the marker style words' note and refusals; the face note (named tail block) ----
 // `marker colour [<name>]` / `marker range` (the Marker Colour / Marker Range buttons) are timeline_core's `EditorState::verb`
 // words (ONE commit each); the face words the result: a success is the face `note` (`marker M1 colour red at <tc>`,
@@ -8573,7 +8521,7 @@ impl Face {
         let Some(word) = timeline_core::editor::marker_style_word(v) else {
             let mut w = v.split_ascii_whitespace();
             if let (Some("marker"), Some("colour"), Some(x), None) = (w.next(), w.next(), w.next(), w.next()) {
-                self.last_error = Some(format!("marker colour: no colour {x} ({})", timeline_core::MARKER_COLOURS.join(", ")));
+                self.notes.error = Some(format!("marker colour: no colour {x} ({})", timeline_core::MARKER_COLOURS.join(", ")));
                 return Some(true);
             }
             return None;
@@ -8585,21 +8533,21 @@ impl Face {
                 let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
                 let now = self.state.timeline.marker_at(ph).map(|m| (m.name.clone(), m.colour));
                 match (r, before, now) {
-                    (Ok(()), _, Some((name, k))) => self.note = Some(format!("marker {name} colour {} at {}", colour_name(k), self.marker_tc(ph))),
-                    (Err(EditError::Marker), None, _) => self.last_error = Some(format!("marker colour: no marker at {}", self.marker_tc(ph))),
-                    (Err(EditError::Marker), Some((name, k)), _) if c == Some(k) => self.last_error = Some(format!("marker colour: {name} is already {}", colour_name(k))),
-                    (r, _, _) => self.last_error = Some(format!("marker colour: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
+                    (Ok(()), _, Some((name, k))) => self.notes.set(Some(format!("marker {name} colour {} at {}", colour_name(k), self.marker_tc(ph)))),
+                    (Err(EditError::Marker), None, _) => self.notes.error = Some(format!("marker colour: no marker at {}", self.marker_tc(ph))),
+                    (Err(EditError::Marker), Some((name, k)), _) if c == Some(k) => self.notes.error = Some(format!("marker colour: {name} is already {}", colour_name(k))),
+                    (r, _, _) => self.notes.error = Some(format!("marker colour: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
                 }
             }
             timeline_core::editor::MarkerStyle::Range => {
                 let before = self.state.timeline.marker_before(ph).map(|m| (m.name.clone(), m.at, m.len));
                 let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
                 match (r, before) {
-                    (Ok(()), Some((name, at, _))) if ph == at => self.note = Some(format!("marker {name} range cleared at {}", self.marker_tc(at))),
-                    (Ok(()), Some((name, at, _))) => self.note = Some(format!("marker {name} range {}..{}", self.marker_tc(at), self.marker_tc(ph))),
-                    (Err(EditError::Marker), None) => self.last_error = Some(format!("marker range: no marker at or before {}", self.marker_tc(ph))),
-                    (Err(EditError::Marker), Some((name, at, len))) => self.last_error = Some(format!("marker range: {name} already ends at {}", self.marker_tc(at + len))),
-                    (r, _) => self.last_error = Some(format!("marker range: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
+                    (Ok(()), Some((name, at, _))) if ph == at => self.notes.set(Some(format!("marker {name} range cleared at {}", self.marker_tc(at)))),
+                    (Ok(()), Some((name, at, _))) => self.notes.set(Some(format!("marker {name} range {}..{}", self.marker_tc(at), self.marker_tc(ph)))),
+                    (Err(EditError::Marker), None) => self.notes.error = Some(format!("marker range: no marker at or before {}", self.marker_tc(ph))),
+                    (Err(EditError::Marker), Some((name, at, len))) => self.notes.error = Some(format!("marker range: {name} already ends at {}", self.marker_tc(at + len))),
+                    (r, _) => self.notes.error = Some(format!("marker range: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
                 }
             }
         }
@@ -8625,9 +8573,9 @@ impl Face {
         match self.state.verb(v) {
             Some(Ok(())) => {
                 let tl = &self.state.timeline;
-                self.note = track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" })));
+                self.notes.set(track.and_then(|t| tl.tracks.get(t).map(|tr| format!("{word}: {} {}", track_word(tl, t), if (if word == "solo" { tr.solo } else { tr.muted }) { "on" } else { "off" }))));
             }
-            Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
             None => return None,
         }
         Some(true)
@@ -8661,28 +8609,8 @@ impl Face {
 // `proxy_queue`, so SR882's one `proxy_start` rebuilds it. The timeline is untouched (Source.duration is the document's; a
 // file whose length moved only says so, STRIAPROXYWATCHLENGTH SR9958, file tail): no undo step, the document clean.
 
-/// STRIAPROXYTHREE (LEDGER SR9026): an acting input (SR994's set): an `Input`, a `BrowserClick`, a button press,
-/// `BrowserSelectAll`, a named `BrowserKey` or a one-character `BrowserText` (a pointer move, a release, a resize are not).
-fn acting(msg: &SMessage) -> bool {
-    match msg {
-        SMessage::Input { .. } | SMessage::BrowserClick(..) | SMessage::BrowserButton { down: true, .. } | SMessage::BrowserSelectAll => true,
-        SMessage::BrowserKey(k) => k.chars().count() > 1,
-        SMessage::BrowserText(t) => t.chars().count() == 1,
-        _ => false,
-    }
-}
 
 impl Face {
-    /// Clear the note on a taken acting input ([`Face::on`], after the `takes` check).
-    fn clear_note(&mut self, msg: &SMessage) {
-        if self.drag_note_spared(msg) { return; } // STRIADRAGNOTE (SR9466): the click that trails a drag's release keeps its note (file tail)
-        if matches!(msg, SMessage::BrowserClick(..)) && self.core.buttons {
-            return; // SR10224: STRIANOTEONE's (SR9243) one rule for the one note: a click while the surface sends buttons is the release's twin, not a taken input
-        }
-        if acting(msg) {
-            self.note = None;
-        }
-    }
     /// Record each reel file's stamp as opened; a file whose length is not the opened bytes' records "" (reloads at once).
     fn watch_arm(&mut self) {
         let mut watched = Vec::new();
@@ -8697,7 +8625,7 @@ impl Face {
     /// `watch: A: reloaded <n> bytes[, proxy rebuilds]; ..` (or `watch: A: changed on disk; reloads after the running job`);
     /// a refusal is `watch: A: <why>` on `last_error`; a queued rebuild runs SR915's `proxy_next`.
     fn watch_sources(&mut self, msg: Option<&SMessage>) { // STRIAPROXYWORKERSCAN (SR9132): `None` is the clock's idle scan (file tail)
-        if !msg.is_none_or(|m| acting(m)) || self.reel_paths.is_empty() { // STRIAPROXYWORKERSCAN (SR9132): an idle scan passes the gate (file tail)
+        if !msg.is_none_or(|m| self.acting(m)) || self.reel_paths.is_empty() { // STRIAPROXYWORKERSCAN (SR9132): an idle scan passes the gate (file tail)
             return;
         }
         let (mut changed, mut gone) = (Vec::new(), Vec::new()); // STRIAWATCHRELINK (SR9181): the reels whose file vanished (file tail)
@@ -8713,7 +8641,7 @@ impl Face {
         }
         self.bg_release(); let Some(sources) = Arc::get_mut(&mut self.sources) else { // STRIAPROXYWATCH (SR9079): the decode worker's parked lease released first (file tail)
             let reels: Vec<String> = changed.into_iter().map(|(_, r, _, _)| r).collect();
-            self.note = Some(format!("watch: {}: changed on disk; reloads after the running job", reels.join(", "))); self.watch_seen.note = self.note.clone();
+            self.notes.set(Some(format!("watch: {}: changed on disk; reloads after the running job", reels.join(", ")))); self.watch_seen.note = self.notes.note.clone();
             return;
         };
         let (mut parts, mut refused, mut queue) = (Vec::new(), Vec::new(), Vec::new());
@@ -8743,11 +8671,11 @@ impl Face {
         self.meters.reset();
         self.watch_length(lengths, &mut parts); // STRIAPROXYWATCHLENGTH (SR9958): a file whose length moved says so on its part (file tail)
         if !parts.is_empty() {
-            self.note = Some(format!("watch: {}", parts.join("; "))); self.watch_seen.note = self.note.clone();
+            self.notes.set(Some(format!("watch: {}", parts.join("; ")))); self.watch_seen.note = self.notes.note.clone();
         }
         if !refused.is_empty() {
             let line = refused.join("; ");
-            self.last_error = Some(match self.last_error.take() {
+            self.notes.error = Some(match self.notes.error.take() {
                 Some(l) => format!("{l}; {line}"),
                 None => line,
             });
@@ -8843,7 +8771,7 @@ mod striabinthree_tests {
         assert_eq!(f.paint_role(Role::Bin), view::paint_bin_range(&f.state.timeline, rest.clone(), (w, h), 0, Order::Rgba, 1, (20, 168)));
         assert_eq!(view::bin_range(&f.state.timeline, w, 1, 20.0, 168.0), Some((0, 25)));
         assert!(f.on(&button(false, (168.0, y))));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!(f.state.timeline, tl0.place(0, Clip::new(SourceId(1), 0, 25, 15), Mode::Insert).unwrap());
         assert_eq!(f.state.undo_depth(), 1);
         assert_eq!(f.core.bin.grab, None);
@@ -8877,7 +8805,7 @@ mod striabinthree_tests {
         f.on(&button(true, (168.0, y)));
         f.on(&mv((316.0, y)));
         assert!(f.on(&button(false, (316.0, y))));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         let laid = Clip::new(c, 25, 50, 15);
         assert_eq!(f.state.timeline, tl0.place(0, laid, Mode::Insert).unwrap().place(1, laid, Mode::Insert).unwrap().link_laid(&[0, 1], laid)); // STRIALINKAUTOINSERT (SR9811): the AV lay links its pair
         assert_eq!(f.state.undo_depth(), 1);
@@ -9483,10 +9411,10 @@ impl Face {
         let before = self.state.timeline.marker_before(ph).map(|m| (m.name.clone(), m.at, m.len));
         let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
         match (r, before) {
-            (Ok(()), Some((name, at, len))) => self.note = Some(format!("marks {}..{} from marker {name}", self.marker_tc(at), self.marker_tc(at + len))),
-            (Err(EditError::Marker), None) => self.last_error = Some(format!("marker marks: no marker at or before {}", self.marker_tc(ph))),
-            (Err(EditError::Marker), Some((name, _, 0))) => self.last_error = Some(format!("marker marks: {name} is a point marker (no range)")),
-            (r, _) => self.last_error = Some(format!("marker marks: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
+            (Ok(()), Some((name, at, len))) => self.notes.set(Some(format!("marks {}..{} from marker {name}", self.marker_tc(at), self.marker_tc(at + len)))),
+            (Err(EditError::Marker), None) => self.notes.error = Some(format!("marker marks: no marker at or before {}", self.marker_tc(ph))),
+            (Err(EditError::Marker), Some((name, _, 0))) => self.notes.error = Some(format!("marker marks: {name} is a point marker (no range)")),
+            (r, _) => self.notes.error = Some(format!("marker marks: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
         }
         Some(true)
     }
@@ -9523,18 +9451,18 @@ impl Face {
             timeline_core::face::Pictured::Moved(r) => r,
             timeline_core::face::Pictured::Done { moved, result } => {
                 match result {
-                    Ok(()) if moved => self.xform_note = self.state.selected().map(|c| placement_note(&c)),
+                    Ok(()) if moved => self.notes.xform = self.state.selected().map(|c| placement_note(&c)),
                     Ok(()) => {}
-                    Err(e) => self.last_error = Some(format!("xform-drag: {e}")),
+                    Err(e) => self.notes.error = Some(format!("xform-drag: {e}")),
                 }
                 true
             }
             timeline_core::face::Pictured::Escaped(d) => {
-                if d.noted { self.note = None; } // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too
+                if d.noted { self.notes.set(None); } // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too
                 true
             }
             timeline_core::face::Pictured::Began => {
-                self.xform_note = None;
+                self.notes.xform = None;
                 true
             }
         })
@@ -9600,14 +9528,14 @@ impl Face {
         let ph = self.state.playhead;
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) if word != "opacity-unkey" => { // STRIAOPACITYEASEFACE (SR9212): `opacity-key` and `opacity-ease`
-                self.last_error = None;
-                self.note = Some(self.state.opacity_key_note()); // STRIAOPACITYEASEFACE (SR9212): the key with its leave (timeline_core editor.rs)
+                self.notes.error = None;
+                self.notes.set(Some(self.state.opacity_key_note())); // STRIAOPACITYEASEFACE (SR9212): the key with its leave (timeline_core editor.rs)
             }
             Ok(()) => {
-                self.last_error = None;
-                self.note = Some(format!("opacity key cleared at {ph}"));
+                self.notes.error = None;
+                self.notes.set(Some(format!("opacity key cleared at {ph}")));
             }
-            Err(e) => self.last_error = Some(format!("{word}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{word}: {e}")),
         }
         Some(true)
     }
@@ -9652,7 +9580,7 @@ mod striasourceviewer_tests {
         for v in ["source B", "src-next", "src-next", "src-next"] {
             assert!(f.verb(v), "{v}");
         }
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         f.paint();
         let want = preview(&f.state.source_view().unwrap(), &f.sources, 0).unwrap();
         assert!(want.is_some(), "B's frame 3");
@@ -9680,7 +9608,7 @@ mod striasourceviewer_tests {
         f.state.deselect();
         f.state.seek(15);
         assert!(f.verb("insert"));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         let c = Clip::new(SourceId(1), 1, 3, 15);
         assert_eq!(f.state.timeline, tl0.set_source_marks(SourceId(1), (Some(1), Some(3))).unwrap().place(0, c, Mode::Insert).unwrap().place(1, c, Mode::Insert).unwrap().link_laid(&[0, 1], c)); // STRIASOURCEMARKSDOC (SR9180): B keeps its marks on the document
         assert_eq!((f.state.undo_depth(), f.state.playhead), (1, 17));
@@ -9697,7 +9625,7 @@ mod striasourceviewer_tests {
     fn striasourceviewer_message_line_reads_the_source() {
         let mut f = plain();
         assert!(f.verb("src-in"));
-        assert_eq!(f.last_error.take(), Some(format!("src-in: {}", EditError::NoSource)));
+        assert_eq!(f.notes.error.take(), Some(format!("src-in: {}", EditError::NoSource)));
         for v in ["source B", "src-next", "src-next", "src-next", "src-in"] {
             assert!(f.verb(v), "{v}");
         }
@@ -9793,10 +9721,10 @@ impl Face {
     fn normalize_lufs_say(&mut self, r: Result<String, String>) -> bool {
         match r {
             Ok(line) => {
-                self.last_error = None;
-                self.note = Some(format!("normalize: {line}"));
+                self.notes.error = None;
+                self.notes.set(Some(format!("normalize: {line}")));
             }
-            Err(line) => self.last_error = Some(format!("normalize: {line}")),
+            Err(line) => self.notes.error = Some(format!("normalize: {line}")),
         }
         true
     }
@@ -9805,8 +9733,6 @@ impl Face {
 // The face note (the settled SR990 shape; this branch had none): `Face.note` is read by `message_text` after
 // `last_error` (an error wins) and before the export line and the reel line; it stands across repaints until the next
 // acting input clears it.
-impl Face {
-}
 
 // ---- STRIAPLAYSYNCPACE (LEDGER SR9055): NLEPLAY-SYNC-PACE, the played still shown at the AudioClock's tick (named tail block) ----
 // The render and push cadence stay as they are (the device ring keeps its fill); only what is SHOWN is paced. Each forward 1x
@@ -10047,9 +9973,9 @@ impl Face {
         match self.state.verb(v) {
             Some(Ok(())) => {
                 let ph = self.state.playhead;
-                self.note = self.state.selected().map(|c| format!("env: {} at {ph}, {} points", db_words(c.gain_env.at(c.key_tick(ph))), c.gain_env.points().len()));
+                self.notes.set(self.state.selected().map(|c| format!("env: {} at {ph}, {} points", db_words(c.gain_env.at(c.key_tick(ph))), c.gain_env.points().len())));
             }
-            Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
             None => return None,
         }
         Some(true)
@@ -10060,13 +9986,6 @@ impl Face {
 // SR10228: the committed edge drag's note is STRIADRAGNOTE's one drag wording (`Face::drag_note_text`):
 // `transition: out by +00:00:00:03, duration 00:00:00:07`, the edge, its signed move and the length it lands.
 // A refused drag sets none (the error stays `drag: <e>`); the next press drops the note (`clear_note`).
-
-impl Face {
-    /// The drag's ONE commit (`Drag::finish`); the note is written by `release` (STRIADRAGNOTE).
-    fn finish_drag(&mut self, d: Drag) -> Result<(), EditError> {
-        d.finish(&mut self.state)
-    }
-}
 
 // ---- STRIAKMETER (LEDGER SR9058): the strip, hold and clip latch moved to timeline_core::view, both faces call them (named tail block) ----
 
@@ -10106,7 +10025,7 @@ impl Face {
             return;
         }
         if let Ok(s) = self.state.selected_title_style() {
-            self.note = Some(timeline_core::editor::title_style_line(s)); // STRIATITLESTYLEHOVER (SR9910): the one style line (timeline_core editor.rs tail)
+            self.notes.set(Some(timeline_core::editor::title_style_line(s))); // STRIATITLESTYLEHOVER (SR9910): the one style line (timeline_core editor.rs tail)
         }
     }
 }
@@ -10160,9 +10079,9 @@ impl Face {
         match args.as_slice() {
             [a] => match goto_target(a, self.state.playhead, &self.state.timeline) { // STRIAGOTOMORE (SR9097): `goto +<tc>` / `goto -<tc>` from the playhead (file tail)
                 Ok(t) => self.state.seek(t),
-                Err(m) => self.last_error = Some(format!("goto: {m}{}", usage_tail("goto"))), // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
+                Err(m) => self.notes.error = Some(format!("goto: {m}{}", usage_tail("goto"))), // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
             },
-            _ => self.last_error = Some(String::from(GOTO_USAGE)),
+            _ => self.notes.error = Some(String::from(GOTO_USAGE)),
         }
         Some(true)
     }
@@ -10238,7 +10157,7 @@ impl Face {
         let (ev, at) = (self.event(msg), self.source_at());
         let s = timeline_core::face::source_ruler(&ev, &mut self.core, &mut self.state, &at)?; // STRIAFACEBIN (LEDGER SR1309): the strip press is timeline_core::face's
         if let Some(e) = s.refused {
-            self.last_error = Some(format!("source: {e}"));
+            self.notes.error = Some(format!("source: {e}"));
         }
         self.sourced(&s); // STRIASOURCESCRUB (SR9114): the press sounds its frame through the one scrub burst
         Some(s.repaint)
@@ -10274,7 +10193,7 @@ mod striasourceplay_tests {
         let want = preview(&f.state.source_view().unwrap(), &f.sources, 0).unwrap();
         assert_eq!(played, want, "the played render is B's frame 2");
         assert_eq!((f.state.playhead, &f.state.timeline, f.state.undo_depth(), f.dirty()), (4, &tl0, 0, false));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert!(f.verb("play"));
         assert!(!f.tick(), "paused: nothing moves");
         assert_eq!(f.state.source.as_ref().map(|m| m.at), Some(2));
@@ -10356,7 +10275,7 @@ mod striasourceplay_tests {
         assert_eq!(f.state.source.as_ref().map(|m| (m.at, m.marks)), Some((5, (Some(4), Some(6)))));
         key(&mut f, "Alt+u");
         assert_eq!(f.state.source, None);
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, true)); // STRIASOURCEMARKSDOC (SR9180): the reel's marks are the document's
     }
 }
@@ -10373,8 +10292,8 @@ impl Face {
             return None;
         }
         match self.state.verb(v)? {
-            Ok(()) => self.note = self.transition_note(),
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Ok(()) => self.notes.set(self.transition_note()),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -10389,12 +10308,12 @@ impl Face {
         v.split_ascii_whitespace().next().filter(|w| *w == "env-curve")?;
         match self.state.verb(v) {
             Some(Ok(())) => {
-                self.note = self.state.selected().map(|c| {
+                self.notes.set(self.state.selected().map(|c| {
                     let name = if c.gain_env.curve() == timeline_core::Curve::EqualPower { "equal-power" } else { "linear" };
                     format!("env curve: {name}, {} points", c.gain_env.points().len())
-                });
+                }));
             }
-            Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
             None => return None,
         }
         Some(true)
@@ -10461,7 +10380,7 @@ mod striasourcedrag_tests {
         assert!(f.on(&SMessage::BrowserMouseMove(x, y, 0)));
         assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 0));
         assert!(f.on(&SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 }));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!(f.state.timeline, laid(&tl0, 15, Mode::Overwrite));
         assert_eq!((f.state.undo_depth(), f.dragging().is_none()), (1, true));
     }
@@ -10506,12 +10425,6 @@ mod striasourcedrag_tests {
 // ---- STRIAPANAUTOWRITE (LEDGER SR9084): the pan reading at the playhead (named tail block) ----
 // The pan words' and the pan drag's note read the pan the selected clip SHOWS at the playhead (`Clip::pan_at`: its curve
 // when keyed, else its static pan) through SR897's [`pan_line`], with ` keys <n>` after it on a keyed clip.
-impl Face {
-    /// The message row's pan reading of the selected clip at the playhead (`pan: centre` with nothing selected).
-    fn pan_reading(&self) -> String {
-        self.state.pan_note() // STRIAPANKEYNOTE (SR9177): the one reading, lifted to timeline_core editor.rs tail
-    }
-}
 // ---- STRIAEXPORTRANGE (LEDGER SR9075): export marker / export markers as export-queue entries (named tail block) ----
 // `export marker [<dir>] [fmt] [audio]` exports the range of the marker at or before the playhead (SR9052's
 // `Timeline::marker_before`; its range `at..min(at + len, end)`) and `export markers [..]` every ranged marker in tick
@@ -10579,27 +10492,27 @@ impl Face {
         let (list, past) = if all {
             let (list, past) = self.export_marker_ranges();
             if list.is_empty() {
-                self.last_error = Some(format!("{word}: no ranged marker"));
+                self.notes.error = Some(format!("{word}: no ranged marker"));
                 return Some(true);
             }
             if let Some((_, safe, _)) = list.iter().enumerate().find(|(i, e)| list[..*i].iter().any(|p| p.1 == e.1)).map(|(_, e)| e) {
-                self.last_error = Some(format!("{word}: two markers named {safe}"));
+                self.notes.error = Some(format!("{word}: two markers named {safe}"));
                 return Some(true);
             }
             (list, past)
         } else {
             let end = self.state.timeline.end();
             let Some(m) = self.state.timeline.marker_before(ph).cloned() else {
-                self.last_error = Some(format!("{word}: no marker at or before {}", self.marker_tc(ph)));
+                self.notes.error = Some(format!("{word}: no marker at or before {}", self.marker_tc(ph)));
                 return Some(true);
             };
             let r = m.at..(m.at + m.len).min(end);
             if m.len == 0 {
-                self.last_error = Some(format!("{word}: {} is a point marker (no range)", m.name));
+                self.notes.error = Some(format!("{word}: {} is a point marker (no range)", m.name));
                 return Some(true);
             }
             if r.is_empty() {
-                self.last_error = Some(format!("{word}: {}'s range {}..{} is past the timeline's end {end}", m.name, m.at, m.at + m.len));
+                self.notes.error = Some(format!("{word}: {}'s range {}..{} is past the timeline's end {end}", m.name, m.at, m.at + m.len));
                 return Some(true);
             }
             (vec![(m.name.clone(), export_safe_name(&m.name), r)], 0)
@@ -10607,25 +10520,25 @@ impl Face {
         let room = EXPORT_QUEUE_MAX.saturating_sub(self.export_queue.len()) + usize::from(self.export.is_none());
         if list.len() > room {
             let (d, t) = self.export_progress().unwrap_or((0, 0));
-            self.last_error = Some(if all { format!("{word}: {} ranges, room for {room}", list.len()) } else { format!("{word}: busy ({d}/{t})") });
+            self.notes.error = Some(if all { format!("{word}: {} ranges, room for {room}", list.len()) } else { format!("{word}: busy ({d}/{t})") });
             return Some(true);
         }
         let (base, fmt) = match self.export_args(&args) {
             Ok(x) => x,
             Err(e) => {
-                self.last_error = Some(format!("{word}: {e}"));
+                self.notes.error = Some(format!("{word}: {e}"));
                 return Some(true);
             }
         };
         let audio = match audio {
             Ok(a) => a,
             Err(e) => {
-                self.last_error = Some(format!("{word}: {e}"));
+                self.notes.error = Some(format!("{word}: {e}"));
                 return Some(true);
             }
         };
         if !VIDEO_NAMES.contains(&fmt.as_str()) {
-            self.last_error = Some(format!("{word}: unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
+            self.notes.error = Some(format!("{word}: unknown format {fmt} ({})", VIDEO_NAMES.join("|")));
             return Some(true);
         }
         let mut started = None;
@@ -10633,18 +10546,18 @@ impl Face {
             let dir = base.join(safe);
             let idle = self.export.is_none();
             if let Err(e) = self.export_or_queue(&dir, &fmt, Some(r.clone()), audio, (H264Opts::default(), 1), ExportPlan::default()) {
-                self.last_error = Some(if all { format!("{word}: {safe}: {e} ({i} queued before it)") } else { format!("{word}: {e}") });
+                self.notes.error = Some(if all { format!("{word}: {safe}: {e} ({i} queued before it)") } else { format!("{word}: {e}") });
                 return Some(true);
             }
             self.tag_marker(idle, name); if idle { // STRIAEXPORTNAMES (SR9124): the entry carries the marker's real name (file tail)
                 started = Some(dir); self.mark_named(&Ok(())); // STRIAEXPORTRANGEBAND (SR9099): a lone marker entry started idle is named on the running row (file tail)
             }
         }
-        if self.last_error.as_deref().is_some_and(|l| l.starts_with("export: queued")) {
-            self.last_error = None; // SR881's `export: queued (<n> waiting)`: the note below says it
+        if self.notes.error.as_deref().is_some_and(|l| l.starts_with("export: queued")) {
+            self.notes.error = None; // SR881's `export: queued (<n> waiting)`: the note below says it
         }
         let n = self.export_queue.len();
-        self.note = Some(if all {
+        self.notes.set(Some(if all {
             let names: Vec<&str> = list.iter().map(|e| e.0.as_str()).collect();
             let skipped = if past > 0 { format!(", {past} past the end skipped") } else { String::new() };
             format!("{word}: {} entries ({}){skipped}", list.len(), names.join(", "))
@@ -10654,7 +10567,7 @@ impl Face {
                 Some(d) => format!("{word}: {name} ticks {}..{} started -> {}", r.start, r.end, d.display()),
                 None => format!("{word}: {name} ticks {}..{} queued ({n} waiting)", r.start, r.end),
             }
-        });
+        }));
         Some(true)
     }
 }
@@ -10711,9 +10624,9 @@ impl Face {
         }
         let _ = j.handle.take().map(|h| h.join());
         if j.cancel.load(Relaxed) {
-            self.last_error = Some(format!("proxy: {}: cancelled (the reel reloaded)", j.reel));
+            self.notes.error = Some(format!("proxy: {}: cancelled (the reel reloaded)", j.reel));
         } else {
-            self.last_error = Some(format!("proxy: {}: built before the reel reloaded; rebuilds", j.reel));
+            self.notes.error = Some(format!("proxy: {}: built before the reel reloaded; rebuilds", j.reel));
             self.proxy_queue.insert(0, (j.src, j.reel.clone()));
         }
         self.proxy_next();
@@ -10739,20 +10652,6 @@ impl Face {
 // (`Drag::begin_gain_env` through `Drag::begin_grab`, STRIAKGAINENV SR9111, before `begin_with`); the release's generic `Drag::finish` is its ONE
 // `set_selected_gain_env`, `Drag::shown` its preview. After the commit the NOTE reads `env: <db_words> at <tick>, <n> points`
 // (the landed point's offset and timeline tick, the point count); a refusal stays `drag: <EditError>` on `last_error`.
-impl Face {
-    /// Where an envelope drag's point lands `(source tick, offset)`, read before its commit; `None` for any other drag.
-    fn gain_env_land(&self, d: &Drag) -> Option<(i64, i32)> {
-        if d.kind != DragKind::GainEnv {
-            return None;
-        }
-        d.gain_env_landing(&self.state).ok().map(|(_, s, v)| (s, v))
-    }
-    /// The note after an envelope drag's commit.
-    fn gain_env_drag_note(&mut self, land: Option<(i64, i32)>) {
-        let (Some((s, v)), Some(c)) = (land, self.state.selected()) else { return };
-        self.note = Some(format!("env: {} at {}, {} points", db_words(v), c.key_at(s), c.gain_env.points().len()));
-    }
-}
 // ---- STRIANORMALIZELUFSMORE (LEDGER SR9086): Esc cancels the clip measure, its progress line, and normalize over a selection in one undo step (named tail block) ----
 // The `normalize lufs` scan now carries SR903's `LoudnessWatch` (one per clip, all sharing ONE cancel flag): Esc's
 // `cancel` sets the flag (`RenderSink::stop` reads it before the next step's decode), the join names it `cancelled` by
@@ -11212,7 +11111,7 @@ impl Face {
         match amount_reader(&word)(x, &self.state.timeline) { // STRIATCENTRYFADE (SR9904): a fade length reads unsigned through `tc_entry` (file tail)
             Ok(d) => Some(self.verb(&format!("{word} {}", self.src_rate_amount(&w, d)))), // STRIATCENTRYSRCRATE (SR9991): slip / rtrim amounts as the selected clip's source ticks (file tail)
             Err(m) => {
-                self.last_error = Some(format!("{}: {m}{}", w[0], usage_tail(w[0]))); // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
+                self.notes.error = Some(format!("{}: {m}{}", w[0], usage_tail(w[0]))); // STRIAENTRYUSAGE (SR9210): the usage tail (file tail)
                 Some(true)
             }
         }
@@ -11232,7 +11131,7 @@ impl Face {
             timeline_core::face::Entered::Taken(r) => r,
             timeline_core::face::Entered::Accept(line) => {
                 if !self.verb(&line) {
-                    self.last_error = Some(timeline_core::face::not_a_word_note(&line));
+                    self.notes.error = Some(timeline_core::face::not_a_word_note(&line));
                 }
                 true
             }
@@ -11353,7 +11252,7 @@ impl Face {
         }
         let (arg, extra) = (w.next(), w.next());
         if let Err(e) = self.seqrate(arg, extra.is_some()) {
-            self.last_error = Some(format!("seqrate: {e}"));
+            self.notes.error = Some(format!("seqrate: {e}"));
         }
         Some(true)
     }
@@ -11393,7 +11292,7 @@ mod striakmeterreset_tests {
         assert!(face.on(&SMessage::BrowserText("!".into())));
         assert!(face.meter_clipped().is_empty() && !face.meter_hold_pending());
         assert_eq!((face.state.undo_depth(), face.dirty()), (undo, dirty));
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         let rows = help_rows();
         let row = rows.iter().find(|r| r.1 == help_phrase("meters-reset")).expect("a meters-reset help row");
         assert!(row.0.split(" / ").any(|k| k == "!"), "{:?}", row.0);
@@ -11524,7 +11423,7 @@ impl Face {
             return;
         }
         let clause = format!("{} reloaded after the export started (it holds the old media)", reels.join(", ")); self.watch_seen.export = Some(reels);
-        self.last_error = Some(match self.last_error.take() {
+        self.notes.error = Some(match self.notes.error.take() {
             Some(l) => format!("{l}; {clause}"),
             None => clause,
         });
@@ -11538,9 +11437,9 @@ impl Face {
 impl Face {
     /// The note of a Shift-click's envelope point removal (`face::release`'s `EnvDel`, committed or refused; STRIAFACEDRAG SR1308).
     fn gain_env_del_note(&mut self, c: timeline_core::Clip, s: i64, points: usize, r: Result<(), EditError>) -> bool {
-        match r {
-            Ok(()) => self.note = Some(format!("env: removed at {}, {} points", c.key_at(s), points)),
-            Err(e) => self.last_error = Some(format!("drag: {e}")),
+        match timeline_core::face::notes::gain_env_del_said(&c, s, points, &r) { // STRIAFACENOTES (SR1320): timeline_core::face's text
+            Said::Note(n) => self.notes.set(Some(n)),
+            Said::Error(e) => self.notes.error = Some(e),
         }
         true
     }
@@ -11705,7 +11604,7 @@ mod striasourcescrub_tests {
         f.on(&SMessage::BrowserMouseMove(32.0, y0 as f64 + 1.0, 0));
         assert_eq!(at(&f), Some(49), "the scrub ended");
         assert_eq!((f.state.playhead, &f.state.timeline, f.state.undo_depth(), f.dirty()), (0, &tl0, 0, false));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
     }
 
     /// On the split preview Surface the press, its moves and its release scrub the source; a move from the tracks Surface is
@@ -11746,7 +11645,7 @@ mod striasourcescrub_tests {
         assert!(!f.scrub_pending(), "no retry recorded for a source step");
         assert!(f.on(&btn(false, 160.0, 2.0, 0)));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.playing), (0, 0, false));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
     }
 
     /// Unload during the drag ends the scrub: the next move is not the strip's.
@@ -11944,7 +11843,7 @@ impl Face {
                 Err(e) => e,
             }
         };
-        self.last_error = Some(line);
+        self.notes.error = Some(line);
         Some(true)
     }
     /// Swap waiting entry `n` (1-based, export-list's numbers) with the one before it (`up`) or after it. Refused by name:
@@ -12047,7 +11946,7 @@ impl Face {
         self.state.source.as_ref()?; // STRIASOURCEMARKS (SR9145): the same tick again clears that source mark; STRIAMARKWORDTOGGLE (SR9807): through the editor's own mark word (timeline_core editor.rs tail)
         let w = if v == "in" { "mark in" } else { "mark out" };
         if let Some(Err(e)) = self.state.verb(w) {
-            self.last_error = Some(format!("{v}: {e}"));
+            self.notes.error = Some(format!("{v}: {e}"));
         }
         Some(true)
     }
@@ -12082,7 +11981,7 @@ mod striasourcememory_tests {
         assert_eq!((f.state.playhead, f.played().renders), (2, 4), "the timeline's first played tick is shown at 2");
         f.paint();
         assert_eq!(f.still().cloned(), preview(&f.state.timeline, &f.sources, 2).unwrap());
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
     }
 
     /// The timeline played to 2 and paused, B loaded at 2 and played: its first tick renders B's 2 (not 3); the timeline's
@@ -12131,14 +12030,14 @@ mod striasourcememory_tests {
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), Some(3))));
         assert!(f.verb("src-next"));
         text(&mut f, "I");
-        assert_eq!(f.last_error.take(), Some(format!("mark in: {}", EditError::Marks)), "in not before out");
+        assert_eq!(f.notes.error.take(), Some(format!("mark in: {}", EditError::Marks)), "in not before out");
         text(&mut f, "O");
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), Some(4))));
         text(&mut f, "X");
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)));
         assert!(f.verb("out") && f.verb("src-prev") && f.verb("in"));
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(3), Some(4))));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, true)); // STRIASOURCEMARKSDOC (SR9180): the reel's marks are the document's
         assert!(f.verb("unload") && f.verb("in"));
         assert_eq!((f.marks(), f.state.undo_depth()), ((Some(7), None), 1));
@@ -12163,7 +12062,7 @@ impl Face {
         let (reel, pat) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(r, p)| (r, p.trim()));
         let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_USAGE)) } else { self.seq_import(reel, &self.seqrelink_docrel(pat)) }; // STRIASEQRELINKDOCREL (SR9942): a relative pattern read against the document's folder (file tail)
         if let Err(e) = r {
-            self.last_error = Some(format!("seq: {e}"));
+            self.notes.error = Some(format!("seq: {e}"));
         }
         Some(true)
     }
@@ -12235,9 +12134,9 @@ impl Face {
             return false;
         }
         self.watch_at = Some(now);
-        let (g0, note, err) = (self.sources_gen, self.note.clone(), self.last_error.clone());
+        let (g0, note, err) = (self.sources_gen, self.notes.note.clone(), self.notes.error.clone());
         self.watch_sources(None);
-        self.sources_gen != g0 || self.note != note || self.last_error != err
+        self.sources_gen != g0 || self.notes.note != note || self.notes.error != err
     }
 }
 // ---- STRIASEQHOLES (LEDGER SR9137): the `seq-holes` word on the selected clip's sequence reel (named tail block) ----
@@ -12255,7 +12154,7 @@ impl Face {
         }
         let (arg, extra) = (w.next(), w.next());
         if let Err(e) = self.seqholes(arg, extra.is_some()) {
-            self.last_error = Some(format!("seq-holes: {e}"));
+            self.notes.error = Some(format!("seq-holes: {e}"));
         }
         Some(true)
     }
@@ -12288,9 +12187,9 @@ impl Face {
 impl Face {
     /// The note of a Shift-click's opacity point removal (`face::release`'s `OpacityDel`, committed or refused; STRIAFACEDRAG SR1308).
     fn opacity_key_del_note(&mut self, c: timeline_core::Clip, s: i64, r: Result<(), EditError>) -> bool {
-        match r {
-            Ok(()) => self.note = Some(format!("opacity key cleared at {}", c.key_at(s))), // STRIAOPACITYUNKEYNOTERATE (SR10017): the tick that shows the point, where it painted (file tail)
-            Err(e) => self.last_error = Some(format!("drag: {e}")),
+        match timeline_core::face::notes::opacity_key_del_said(&c, s, &r) { // STRIAFACENOTES (SR1320): timeline_core::face's text; STRIAOPACITYUNKEYNOTERATE (SR10017): the tick that shows the point
+            Said::Note(n) => self.notes.set(Some(n)),
+            Said::Error(e) => self.notes.error = Some(e),
         }
         true
     }
@@ -12478,7 +12377,7 @@ mod striasourcemarks_tests {
         assert_eq!(src_marks(&f), Some((None, None)), "in again at 1 clears in");
         assert!(f.verb("in"));
         assert_eq!(src_marks(&f), Some((Some(1), None)), "and sets it again");
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, true)); // STRIASOURCEMARKSDOC (SR9180): the reel's marks are the document's
     }
 
@@ -12503,7 +12402,7 @@ mod striasourcemarks_tests {
         assert_eq!(f.state.source_seek(2), Ok(()));
         assert!(f.verb("play") && f.tick());
         assert_eq!((f.state.source.as_ref().map(|m| m.at), f.played().renders), (Some(2), 5), "loaded again while loaded: 2 is played");
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false));
     }
 
@@ -12727,7 +12626,7 @@ mod striamarkkeystoggle_tests {
         assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 4), "O again at 15 clears out");
         assert!(f.on(&SMessage::BrowserKey("Ctrl+z".into())));
         assert_eq!(f.marks(), (None, Some(15)), "undo restores the cleared out mark");
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
     }
 
     /// With B loaded, `I` / `O` again at the source tick the mark sits on clear the source's mark; the timeline's marks,
@@ -12745,7 +12644,7 @@ mod striamarkkeystoggle_tests {
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, Some(3))));
         text(&mut f, "O");
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "O again at 3 clears out");
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
     }
 }
@@ -13003,7 +12902,7 @@ impl Face {
                 self.help_table = timeline_core::face::HelpTable::host(&keys); // STRIAKEYSDEFAULT (SR1312): the help follows the table
                 self.keys = keys;
             }
-            Err(e) => self.last_error = Some(e),
+            Err(e) => self.notes.error = Some(e),
         }
         self
     }
@@ -13123,7 +13022,7 @@ impl Face {
             return None;
         }
         if let Err(e) = match w.next() { Some("all") => self.seqretry_all(w.next().is_some()), a => self.seqretry(a.is_some()) } { // STRIASEQHOLESALL (SR9194): `seq-retry all` clears every sequence reel (file tail)
-            self.last_error = Some(format!("seq-retry: {e}"));
+            self.notes.error = Some(format!("seq-retry: {e}"));
         }
         Some(true)
     }
@@ -13228,7 +13127,7 @@ impl Face {
             return None;
         }
         if path.is_empty() {
-            self.last_error = Some(format!("{word}: no path"));
+            self.notes.error = Some(format!("{word}: no path"));
             return Some(true);
         }
         let r = match word {
@@ -13252,7 +13151,7 @@ impl Face {
             },
         };
         if let Err(e) = r {
-            self.last_error = Some(format!("{word}: {path}: {e}"));
+            self.notes.error = Some(format!("{word}: {path}: {e}"));
         }
         Some(true)
     }
@@ -13275,7 +13174,7 @@ impl Face {
         let (reel, pat) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(r, p)| (r, p.trim()));
         let r = if reel.is_empty() || pat.is_empty() { Err(String::from(SEQ_RELINK_USAGE)) } else { self.seq_relink(reel, &self.seqrelink_docrel(pat)) }; // STRIASEQRELINKDOCREL (SR9942): a relative pattern read against the document's folder (file tail)
         if let Err(e) = r {
-            self.last_error = Some(format!("seq-relink: {e}"));
+            self.notes.error = Some(format!("seq-relink: {e}"));
         }
         Some(true)
     }
@@ -13352,7 +13251,7 @@ impl Face {
             return self.export_again_snapshot_verb(v); // STRIAEXPORTAGAINSNAPSHOT (SR9887): `export-again as-exported` and the usage (file tail)
         }
         let Some(a) = self.last_export.clone() else {
-            self.last_error = Some("export-again: nothing finished yet".to_string());
+            self.notes.error = Some("export-again: nothing finished yet".to_string());
             return Some(true);
         };
         Some(self.replay_export("export-again", a))
@@ -13361,7 +13260,7 @@ impl Face {
     /// queue road, its range re-read now; every outcome is the message row, each refusal prefixed `<word>: `. True always.
     fn replay_export(&mut self, word: &str, a: ExportAgain) -> bool {
         if let Some((d, t)) = self.export_progress().filter(|_| self.export_queue.len() >= EXPORT_QUEUE_MAX) {
-            self.last_error = Some(format!("{word}: busy ({d}/{t})"));
+            self.notes.error = Some(format!("{word}: busy ({d}/{t})"));
             return true;
         }
         let range = match &a.range {
@@ -13369,21 +13268,21 @@ impl Face {
             AgainRange::Marks(old) => match self.export_range() {
                 Some(r) => Some(r),
                 None => {
-                    self.last_error = Some(format!("{word}: no marks (the last export took ticks {}..{})", old.start, old.end));
+                    self.notes.error = Some(format!("{word}: no marks (the last export took ticks {}..{})", old.start, old.end));
                     return true;
                 }
             },
             AgainRange::Marker(name) => match self.export_marker_ranges().0.into_iter().find(|e| e.0 == *name) {
                 Some((_, _, r)) => Some(r),
                 None => {
-                    self.last_error = Some(format!("{word}: no ranged marker named {name}"));
+                    self.notes.error = Some(format!("{word}: no ranged marker named {name}"));
                     return true;
                 }
             },
         };
         let idle = self.export.is_none();
         if let Err(e) = self.export_or_queue(&a.dir, &a.fmt, range, a.audio, a.opts.clone(), ExportPlan { opts: a.opts.0.clone(), two_pass: a.two_pass }) { // STRIAEXPORTAGAINOPTS (SR9908): the settings the replayed job ran with (file tail); keeper fold SR10233: and its plan, so a two-pass job replays both passes
-            self.last_error = Some(format!("{word}: {e}"));
+            self.notes.error = Some(format!("{word}: {e}"));
             return true;
         }
         if let AgainRange::Marker(name) = &a.range {
@@ -13424,7 +13323,7 @@ impl Face {
     fn export_preset_verb(&mut self, v: &str) -> Option<bool> {
         let v = v.trim();
         if v == "export-presets" {
-            self.last_error = Some(self.export_presets_line());
+            self.notes.error = Some(self.export_presets_line());
             return Some(true);
         }
         let rest = v.strip_prefix("export-preset")?;
@@ -13434,55 +13333,55 @@ impl Face {
         let rest = rest.trim();
         let (sub, name) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
         match sub {
-            _ if name.is_empty() => self.last_error = Some(EXPORT_PRESET_USAGE.to_string()),
-            "save" => match preset_name_refusal(name) { Some(e) => self.last_error = Some(e), None => self.save_preset(name) }, // STRIAEXPORTPRESETWITNESS (SR9234): a name holding `:` or `,` refused by name (file tail)
+            _ if name.is_empty() => self.notes.error = Some(EXPORT_PRESET_USAGE.to_string()),
+            "save" => match preset_name_refusal(name) { Some(e) => self.notes.error = Some(e), None => self.save_preset(name) }, // STRIAEXPORTPRESETWITNESS (SR9234): a name holding `:` or `,` refused by name (file tail)
             "run" => self.run_preset(name),
             "drop" => {
                 if self.state.drop_export_preset(name) {
-                    self.note = Some(format!("export-preset: dropped {name}"));
+                    self.notes.set(Some(format!("export-preset: dropped {name}")));
                 } else {
-                    self.last_error = Some(format!("export-preset drop: no preset named {name}"));
+                    self.notes.error = Some(format!("export-preset drop: no preset named {name}"));
                 }
             }
-            _ => self.last_error = Some(EXPORT_PRESET_USAGE.to_string()),
+            _ => self.notes.error = Some(EXPORT_PRESET_USAGE.to_string()),
         }
         Some(true)
     }
     /// `export-preset save <name>`: the last ended export request onto the document as ONE commit.
     fn save_preset(&mut self, name: &str) {
         let Some(a) = self.last_export.clone() else {
-            self.last_error = Some("export-preset save: nothing finished yet".to_string());
+            self.notes.error = Some("export-preset save: nothing finished yet".to_string());
             return;
         };
         let Some(dir) = a.dir.to_str() else {
-            self.last_error = Some(format!("export-preset save: {} is not UTF-8", a.dir.display()));
+            self.notes.error = Some(format!("export-preset save: {} is not UTF-8", a.dir.display()));
             return;
         };
         let range = match &a.range {
             AgainRange::Whole => timeline_core::PresetRange::Whole,
             AgainRange::Marks(r) if r.start >= 0 && r.start < r.end => timeline_core::PresetRange::Marks(r.start, r.end),
             AgainRange::Marks(r) => {
-                self.last_error = Some(format!("export-preset save: the last export's range {}..{} is empty", r.start, r.end));
+                self.notes.error = Some(format!("export-preset save: the last export's range {}..{} is empty", r.start, r.end));
                 return;
             }
             AgainRange::Marker(m) => timeline_core::PresetRange::Marker(m.clone()),
         };
         let p = timeline_core::ExportPreset { name: name.to_string(), dir: crate::nle::preset_store_dir(std::path::Path::new(dir), self.doc_path.as_deref()), fmt: a.fmt.clone(), audio: crate::nle_export::audio_word(&a.audio), range, knob: knob_word(&a.opts).map(String::from) }; // STRIAEXPORTPRESETOPTS (SR9917): the knob preset's word the settings match (file tail); STRIAEXPORTPRESETDIR (SR9218): the directory made absolute, then relative to the document's folder when under it (nle.rs tail)
         if self.state.save_export_preset(p) {
-            self.note = Some(format!("export-preset: saved {name}{}", opts_not_kept(&a.opts))); // STRIAEXPORTAGAINOPTS (SR9908): a non-default export says its settings are not kept (file tail)
+            self.notes.set(Some(format!("export-preset: saved {name}{}", opts_not_kept(&a.opts)))); // STRIAEXPORTAGAINOPTS (SR9908): a non-default export says its settings are not kept (file tail)
         } else {
-            self.last_error = Some(format!("export-preset save: {name} is already saved"));
+            self.notes.error = Some(format!("export-preset save: {name} is already saved"));
         }
     }
     /// `export-preset run <name>`: the preset replayed through [`Face::replay_export`] (idle starts, running queues).
     fn run_preset(&mut self, name: &str) {
         let word = format!("export-preset run {name}");
         let Some(p) = self.state.timeline.export_preset(name).cloned() else {
-            self.last_error = Some(format!("export-preset run: no preset named {name}"));
+            self.notes.error = Some(format!("export-preset run: no preset named {name}"));
             return;
         };
         let Some(audio) = crate::nle_export::audio_named(&p.audio) else {
-            self.last_error = Some(format!("{word}: unknown audio {}", p.audio));
+            self.notes.error = Some(format!("{word}: unknown audio {}", p.audio));
             return;
         };
         let range = match p.range {
@@ -13662,7 +13561,7 @@ impl Face {
         }
         if !said.is_empty() {
             let line = said.join("; ");
-            self.last_error = Some(match self.last_error.take() {
+            self.notes.error = Some(match self.notes.error.take() {
                 Some(l) => format!("{l}; {line}"),
                 None => line,
             });
@@ -13678,12 +13577,12 @@ impl Face {
         let reel = it.next().filter(|s| !s.is_empty());
         let path = it.next().map(str::trim).filter(|s| !s.is_empty());
         let (Some(reel), Some(path)) = (reel, path) else {
-            self.last_error = Some("relink: usage: relink <reel> <path>".into());
+            self.notes.error = Some("relink: usage: relink <reel> <path>".into());
             return Some(true);
         };
         let reel = reel.to_string();
         if let Err(e) = self.relink(&reel, std::path::Path::new(path)) {
-            self.last_error = Some(format!("relink: {reel}: {e}"));
+            self.notes.error = Some(format!("relink: {reel}: {e}"));
         }
         Some(true)
     }
@@ -13731,7 +13630,7 @@ mod striasourcemarksdoc_tests {
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)), "B's marks again");
         assert!(f.verb("source A"));
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, Some(2))), "A's marks again");
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         let text = timeline_core::edl::write(&f.state.timeline, "SRCMARK").unwrap();
         assert!(text.contains("* UNA SRCMARK A - 2\n* UNA SRCMARK B 1 -\n"), "{text}");
         let (_, src) = synth_fixture();
@@ -13818,12 +13717,12 @@ impl Face {
     /// note); true when a clause was appended.
     fn stale_say(&mut self, clause: &Option<String>) -> bool {
         let Some(c) = clause else { return false };
-        if let Some(l) = self.last_error.as_mut() {
+        if let Some(l) = self.notes.error.as_mut() {
             *l = format!("{l}; {c}");
-        } else if let Some(n) = self.note.as_mut() {
+        } else if let Some(n) = self.notes.note.as_mut() {
             *n = format!("{n}; {c}");
         } else {
-            self.last_error = Some(c.clone());
+            self.notes.error = Some(c.clone());
         }
         true
     }
@@ -13917,7 +13816,7 @@ mod striaentryhint_tests {
         assert!(ENTRY_USAGE.iter().all(|(v, _)| VERBS.contains(v) || ["mark", "rtrim", "slip", "slide"].contains(v))); // STRIAENTRYUSAGE (SR9210): and the typed-only argument words
         f.entry.text = None;
         assert!(f.verb("tc x"));
-        assert_eq!(f.last_error.take().as_deref(), Some("tc: unknown unit x (timecode / frames / seconds / off)"));
+        assert_eq!(f.notes.error.take().as_deref(), Some("tc: unknown unit x (timecode / frames / seconds / off)"));
         assert_eq!(f.state.undo_depth(), 0);
     }
 }
@@ -13991,7 +13890,7 @@ impl Face {
         }
         let before = self.state.timeline.sources.clone();
         if let Some(Err(e)) = self.state.verb(v) {
-            self.last_error = Some(format!("{v}: {e}"));
+            self.notes.error = Some(format!("{v}: {e}"));
         }
         self.seq_follow(&before, v);
         Some(true)
@@ -14006,13 +13905,13 @@ impl Face {
         self.bg_release(); // STRIASEQLEASEREFUSAL (SR9925): the decode worker's parked lease released first, as watch_sources does (file tail)
         let Some(sources) = std::sync::Arc::get_mut(&mut self.sources) else {
             self.seq_owe(&moved); // STRIASEQUNDOEXPORT (SR9936): the refused follow is kept, run when the holder lets go (file tail)
-            self.last_error = Some(format!("{v}: {SEQ_SOURCES_BUSY}; the reel follows after it ends")); // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
+            self.notes.error = Some(format!("{v}: {SEQ_SOURCES_BUSY}; the reel follows after it ends")); // STRIASEQLEASEREFUSAL (SR9925): the one busy clause (file tail)
             return;
         };
         let errs: Vec<String> = moved.iter().filter_map(|s| sources.seq_reopen(s, self.doc_path.as_deref()).err()).collect();
         for s in &moved { self.pcache.drop_summary(s.id); } // fold3 r6 (SR918): each moved reel was reopened, or dropped as lost on a refusal; its line is read again
         if !errs.is_empty() {
-            self.last_error = Some(format!("{v}: {}", errs.join("; ")));
+            self.notes.error = Some(format!("{v}: {}", errs.join("; ")));
         }
     }
 }
@@ -14027,7 +13926,7 @@ impl Face {
     /// The face with the document's saved source monitor loaded; a refusal is `last_error`.
     fn source_mon_opened(mut self) -> Face {
         if let Err(e) = self.state.open_source_mon() {
-            self.last_error = Some(format!("{SOURCEMON_REFUSED}{e}")); // STRIAVIEWSTATEAUTOSAVE (SR9927): the one refusal text, shared with recover (file tail)
+            self.notes.error = Some(format!("{SOURCEMON_REFUSED}{e}")); // STRIAVIEWSTATEAUTOSAVE (SR9927): the one refusal text, shared with recover (file tail)
         }
         self
     }
@@ -14047,14 +13946,14 @@ mod striasourcekept_tests {
     fn striasourcekept_face_reopens_the_saved_monitor() {
         let mut f = plain();
         assert!(f.verb("source B") && f.verb("src-next") && f.verb("src-next") && f.verb("src-next"));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false), "a monitor change is not an edit");
         f.state.keep_source_mon();
         let text = timeline_core::edl::write(&f.state.timeline, "SOURCEMON").unwrap();
         assert!(text.contains("* UNA SOURCEMON B 3\n"), "{text}");
         let (_, src) = synth_fixture();
         let g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(g.last_error.is_none(), "{:?}", g.last_error);
+        assert!(g.notes.error.is_none(), "{:?}", g.notes.error);
         assert_eq!(g.state.source_line().as_deref(), Some("source B 00:00:00:03  in --  out --"));
         assert_eq!((g.state.undo_depth(), g.dirty()), (0, false), "opened: clean");
     }
@@ -14066,7 +13965,7 @@ mod striasourcekept_tests {
         tl.source_mon = Some(("Z".to_string(), 1));
         let f = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(f.state.source, None);
-        assert_eq!(f.last_error.as_deref(), Some("sourcemon: no such source"));
+        assert_eq!(f.notes.error.as_deref(), Some("sourcemon: no such source"));
         assert_eq!((f.state.timeline.clone(), f.dirty()), (tl, false));
     }
 }
@@ -14134,7 +14033,7 @@ mod striamatchframe_tests {
         let mut f = plain();
         f.state.seek(15);
         assert!(f.verb("match"));
-        assert_eq!(f.last_error, None);
+        assert_eq!(f.notes.error, None);
         assert_eq!(f.state.source.as_ref().map(|m| (m.at, m.marks, m.matched)), Some((5, (Some(0), Some(10)), Some(5))));
         assert_eq!(f.state.source_seek(30), Ok(()));
         let y = strip_y(&f);
@@ -14161,7 +14060,7 @@ mod striamatchframe_tests {
         let mut g = plain();
         g.state.seek(22);
         assert!(g.verb("match"));
-        assert_eq!(g.last_error.as_deref(), Some("match: no such clip"));
+        assert_eq!(g.notes.error.as_deref(), Some("match: no such clip"));
         assert_eq!(g.state.source, None);
     }
 }
@@ -14181,15 +14080,15 @@ impl Face {
         }
         let text = rest.trim();
         if text.is_empty() {
-            self.last_error = Some(FIND_CLIP_USAGE.into()); // STRIACLIPFINDMARKER (SR9805): the one usage text names both forms (file tail)
+            self.notes.error = Some(FIND_CLIP_USAGE.into()); // STRIACLIPFINDMARKER (SR9805): the one usage text names both forms (file tail)
         } else if let Some(e) = text.strip_prefix('@').and_then(|m| self.find_marker_refusal(m)) { // STRIACLIPFINDMARKER (SR9805): `@<marker text>` refused by true texts, else the parent's find (file tail)
-            self.last_error = Some(e);
+            self.notes.error = Some(e);
         } else {
             match self.state.find(text, false).1 {
-                0 => self.last_error = Some(format!("find-clip: no clip of {text}")),
+                0 => self.notes.error = Some(format!("find-clip: no clip of {text}")),
                 n => {
-                    self.last_error = None; self.find_text = Some(text.to_string()); // STRIAFINDNEXT (SR9225): the matched text is kept for find-next / find-prev
-                    self.note = Some(format!("find-clip: {n} clip{} of {text}", if n == 1 { "" } else { "s" }));
+                    self.notes.error = None; self.find_text = Some(text.to_string()); // STRIAFINDNEXT (SR9225): the matched text is kept for find-next / find-prev
+                    self.notes.set(Some(format!("find-clip: {n} clip{} of {text}", if n == 1 { "" } else { "s" })));
                 }
             }
         }
@@ -14234,7 +14133,7 @@ impl Face {
     fn usage_refusal(&mut self, v: &str) -> bool {
         let word = v.split_whitespace().next().unwrap_or("");
         let Some(u) = entry_usage(word) else { return false };
-        self.last_error = Some(format!("{word}: usage: {u}"));
+        self.notes.error = Some(format!("{word}: usage: {u}"));
         true
     }
     /// STRIAENTRYUSAGE (SR9210): the usage tail for the refusal `e` of `v`, only when `v` carries an argument and `e` is that
@@ -14265,19 +14164,19 @@ mod striaentryusage_tests {
         let before = f.state.timeline.clone();
         for (v, want) in [("rtrim", "rtrim: usage: rtrim in|out <delta>"), ("rtrim in", "rtrim: usage: rtrim in|out <delta>"), ("slip", "slip: usage: slip <delta>"), ("slide sideways", "slide: usage: slide <delta>")] {
             assert!(f.verb(v), "{v}");
-            assert_eq!(f.last_error.take().as_deref(), Some(want), "{v}");
+            assert_eq!(f.notes.error.take().as_deref(), Some(want), "{v}");
         }
         for v in ["slip+7", "tcx", "bogus"] {
             assert!(!f.verb(v), "{v}");
-            assert_eq!(f.last_error.take(), None, "{v}");
+            assert_eq!(f.notes.error.take(), None, "{v}");
         }
         assert!(f.verb("size Z fill"));
-        assert_eq!(f.last_error.take(), Some(format!("size Z fill: {}; usage: {}", EditError::NoSource, timeline_core::editor::SIZE_USAGE)));
+        assert_eq!(f.notes.error.take(), Some(format!("size Z fill: {}; usage: {}", EditError::NoSource, timeline_core::editor::SIZE_USAGE)));
         assert!(f.verb("kind W007"));
-        assert_eq!(f.last_error.take(), Some(format!("kind W007: {}", EditError::Transition)), "nothing selected: no tail");
+        assert_eq!(f.notes.error.take(), Some(format!("kind W007: {}", EditError::Transition)), "nothing selected: no tail");
         for (v, u) in [("in 1:2:3:4:5", IN_USAGE), ("goto x", "goto <timecode|frames>")] {
             assert!(f.verb(v), "{v}");
-            let e = f.last_error.take().unwrap_or_default();
+            let e = f.notes.error.take().unwrap_or_default();
             assert!(e.ends_with(&format!("; usage: {u}")), "{e}");
         }
         assert_eq!((&f.state.timeline, f.state.undo_depth()), (&before, 0));
@@ -14292,10 +14191,10 @@ mod striaentryusage_tests {
         let (tl, src) = synth_fixture(); // SR10226: bare `mark` and `mark <name>` are SR835's marker words (LEDGER SR835), never a usage refusal
         let mut g = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(g.verb("mark"));
-        assert_eq!(g.last_error.take(), None);
+        assert_eq!(g.notes.error.take(), None);
         assert!(g.verb("next"));
         assert!(g.verb("mark x"));
-        assert_eq!(g.last_error.take(), None);
+        assert_eq!(g.notes.error.take(), None);
         assert_eq!(g.state.timeline.markers.len(), 2);
         let st = TextStyle::new(&["sans"], 11.0);
         let s = "size [<reel> letterbox|fill|stretch|adopt]";
@@ -14328,13 +14227,13 @@ mod striamatchreverse_tests {
         assert!(f.verb("match"));
         f.state.seek(0);
         assert!(f.verb("match-back"));
-        assert_eq!(f.last_error, None);
+        assert_eq!(f.notes.error, None);
         assert_eq!(f.state.playhead, 15);
         assert_eq!(f.state.selected().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 10)));
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
         assert!(f.verb("unload"));
         assert!(f.verb("match-back"));
-        assert_eq!(f.last_error.as_deref(), Some("match-back: no such source"));
+        assert_eq!(f.notes.error.as_deref(), Some("match-back: no such source"));
         assert_eq!(f.state.playhead, 15);
     }
 }
@@ -14384,7 +14283,7 @@ impl Face {
         }
         if let Err(e) = self.state.verb(v).unwrap_or(Err(EditError::Transition)) {
             let cut = self.state.transition_all_args(v).and_then(|(kind, dur)| self.state.transition_all_fold(kind, dur).err());
-            self.last_error = Some(match cut {
+            self.notes.error = Some(match cut {
                 Some((t, at, why)) => format!("transition-all: cut at {} {at}: {why}", self.state.timeline.track_label(t)), // STRIATRANSITIONALLMORE (SR9236): the track by kind and number
                 None => format!("transition-all: {e}"),
             });
@@ -14416,7 +14315,7 @@ impl Face {
             "bin-sort" if rest.is_empty() => { self.bin_view.sort = self.bin_view.sort.next(); self.bin_view.desc = false; } // STRIABINSORTMORE (SR9240): the cycle is ascending (file tail)
             "bin-sort" => match self.bin_view.sort_word(rest) { // STRIABINSORTMORE (SR9240): `<order> [desc]`, a repeat toggles (timeline_core view)
                 Some((s, d)) => { self.bin_view.sort = s; self.bin_view.desc = d; } // STRIABINSORTMORE (SR9240): the order and its direction (timeline_core view)
-                None => self.last_error = Some(format!("bin-sort: unknown order {rest} ({})", view::BinSort::NAMES.join("|"))),
+                None => self.notes.error = Some(format!("bin-sort: unknown order {rest} ({})", view::BinSort::NAMES.join("|"))),
             },
             "bin-filter" => self.bin_view.filter = rest.to_string(),
             _ => return None,
@@ -14437,10 +14336,10 @@ impl Face {
         }
         match self.state.verb(v).unwrap_or(Err(EditError::NoTrack)) {
             Ok(()) => {
-                self.last_error = None;
-                self.note = Some(self.state.timeline.locked_line()); // STRIATRACKLOCKKERNEL (SR9241): the ONE wording is timeline_core's
+                self.notes.error = None;
+                self.notes.set(Some(self.state.timeline.locked_line())); // STRIATRACKLOCKKERNEL (SR9241): the ONE wording is timeline_core's
             }
-            Err(e) => self.last_error = Some(format!("track-lock: {e}")),
+            Err(e) => self.notes.error = Some(format!("track-lock: {e}")),
         }
         Some(true)
     }
@@ -14461,14 +14360,14 @@ impl Face {
             _ => return None,
         };
         let Some(text) = self.find_text.clone() else {
-            self.last_error = Some(format!("{v}: find-clip <text> first"));
+            self.notes.error = Some(format!("{v}: find-clip <text> first"));
             return Some(true);
         };
         match self.state.find(&text, back) {
-            (_, 0) => self.last_error = Some(format!("{v}: no clip of {text}")),
+            (_, 0) => self.notes.error = Some(format!("{v}: no clip of {text}")),
             (k, n) => {
-                self.last_error = None;
-                self.note = Some(format!("find-clip: {k} of {n} clip{} of {text}", if n == 1 { "" } else { "s" }));
+                self.notes.error = None;
+                self.notes.set(Some(format!("find-clip: {k} of {n} clip{} of {text}", if n == 1 { "" } else { "s" })));
             }
         }
         Some(true)
@@ -14493,10 +14392,10 @@ impl Face {
         }
         match self.state.verb(v).unwrap_or(Err(EditError::Label)) {
             Ok(()) => {
-                self.last_error = None;
-                self.note = self.state.label_note(v);
+                self.notes.error = None;
+                self.notes.set(self.state.label_note(v));
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -14515,10 +14414,10 @@ impl Face {
         }
         match self.state.verb(v)? {
             Ok(()) => {
-                self.last_error = None;
-                self.note = Some(self.state.select_note(v));
+                self.notes.error = None;
+                self.notes.set(Some(self.state.select_note(v)));
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -14571,11 +14470,11 @@ mod striamatchkeys_tests {
         let mut f = plain();
         f.state.seek(15);
         assert!(f.on(&SMessage::BrowserKey("Alt+f".into())));
-        assert_eq!(f.last_error, None);
+        assert_eq!(f.notes.error, None);
         assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.matched)), Some((timeline_core::SourceId(1), Some(5))));
         f.state.seek(0);
         assert!(f.on(&SMessage::BrowserKey("Alt+Shift+F".into())));
-        assert_eq!(f.last_error, None);
+        assert_eq!(f.notes.error, None);
         assert_eq!(f.state.playhead, 15);
         assert_eq!(f.state.selected().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 10)));
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
@@ -14590,11 +14489,11 @@ mod striamatchkeys_tests {
     fn striamatchkeys_refusal_lands_by_name() {
         let mut f = plain();
         assert!(f.on(&SMessage::BrowserKey("Alt+Shift+F".into())));
-        assert_eq!(f.last_error.as_deref(), Some("match-back: no such source"));
+        assert_eq!(f.notes.error.as_deref(), Some("match-back: no such source"));
         let mut g = plain();
         g.state.seek(22);
         assert!(g.on(&SMessage::BrowserKey("Alt+f".into())));
-        assert_eq!(g.last_error.as_deref(), Some("match: no such clip"));
+        assert_eq!(g.notes.error.as_deref(), Some("match: no such clip"));
         assert_eq!(g.state.source, None);
     }
 
@@ -14639,9 +14538,9 @@ mod striaentryusagekernel_tests {
         let (tl, src) = synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(f.verb("size Z fill"));
-        assert_eq!(f.last_error.take(), Some(format!("size Z fill: {}; usage: {}", EditError::NoSource, timeline_core::editor::SIZE_USAGE)));
+        assert_eq!(f.notes.error.take(), Some(format!("size Z fill: {}; usage: {}", EditError::NoSource, timeline_core::editor::SIZE_USAGE)));
         assert!(f.verb("rtrim")); // SR10226: bare `mark` is SR835's marker word (LEDGER SR835); `rtrim` is a core word with no bare form
-        assert_eq!(f.last_error.take(), Some(format!("rtrim: usage: {}", timeline_core::editor::RTRIM_USAGE)));
+        assert_eq!(f.notes.error.take(), Some(format!("rtrim: usage: {}", timeline_core::editor::RTRIM_USAGE)));
         assert_eq!(f.state.undo_depth(), 0);
     }
 }
@@ -14673,12 +14572,6 @@ fn preset_name_refusal(name: &str) -> Option<String> {
 // of SR856 / SR955): every writer goes through `set_note`, `laid_clear` (the next taken input: a word, a click, a press, a
 // bound key; a click twin of a buttons surface's release is not one) is its one clear rule, and `message_text` shows it after
 // `last_error`, over a running export's line. The text is still timeline_core's `edit_note` / the `track-` format.
-impl Face {
-    /// THE writer of the success line.
-    fn set_note(&mut self, line: Option<String>) {
-        self.note = line;
-    }
-}
 // ---- STRIATRANSITIONALLMORE (LEDGER SR9236): the transition-all / transition-none count note (named tail block) ----
 // Both words (now VERBS words, the transport's `All Trans` / `No Trans` buttons) count the selected cuts carrying a
 // transition before the word; a success is the face note timeline_core writes (`EditorState::transition_all_note`:
@@ -14693,14 +14586,14 @@ impl Face {
             return None;
         }
         let before = self.state.selected_transitions();
-        self.last_error = None;
+        self.notes.error = None;
         if word == "transition-all" {
             self.transition_all_word(v);
         } else if let Err(e) = self.state.verb(v).unwrap_or(Err(EditError::Transition)) {
-            self.last_error = Some(format!("{v}: {e}"));
+            self.notes.error = Some(format!("{v}: {e}"));
         }
-        if self.last_error.is_none() {
-            self.note = Some(self.state.transition_all_note(word, before));
+        if self.notes.error.is_none() {
+            self.notes.set(Some(self.state.transition_all_note(word, before)));
         }
         Some(true)
     }
@@ -14721,16 +14614,16 @@ impl Face {
         let name = v.trim_start()[word.len()..].trim().to_string();
         match self.state.verb(v).unwrap_or(Err(EditError::Snapshot)) {
             Ok(()) => {
-                self.last_error = None;
-                self.note = Some(match word {
+                self.notes.error = None;
+                self.notes.set(Some(match word {
                     "snapshot" => format!("snapshot kept: {}", self.snapshot_shown(&name)), // STRIASNAPSHOTPICK (SR9273): a bare keep names its snap-N
                     "snapshot-restore" => format!("snapshot restored: {}", self.snapshot_shown(&name)), // STRIASNAPSHOTPICK (SR9273): a bare restore names the newest
                     "snapshot-drop" => format!("snapshot dropped: {name}"), // STRIASNAPSHOTFACE (SR9258): the drop's note
                     _ if self.state.snapshot_names().is_empty() => "snapshots: none".to_string(),
                     _ => format!("snapshots: {}", self.state.snapshot_names().join(", ")),
-                });
+                }));
             }
-            Err(e) => self.last_error = Some(format!("{}: {e}", v.trim())),
+            Err(e) => self.notes.error = Some(format!("{}: {e}", v.trim())),
         }
         Some(true)
     }
@@ -14783,8 +14676,8 @@ impl Face {
             return None;
         }
         self.looping = !self.looping;
-        self.last_error = None;
-        self.note = Some(if self.looping { "loop: on" } else { "loop: off" }.to_string());
+        self.notes.error = None;
+        self.notes.set(Some(if self.looping { "loop: on" } else { "loop: off" }.to_string()));
         Some(true)
     }
     /// STRIAPLAYLOOP: the loop is on.
@@ -14921,16 +14814,16 @@ impl Face {
         if around_len(v, 1).is_none() { // STRIAPLAYAROUNDFRAMES (SR9445): the gate reads the word only; STRIAPLAYAROUNDLEN (SR9395): the bare word or `play-around <secs>` (file tail)
             return None;
         }
-        let fps = self.state.timeline.fps().unwrap_or(25).max(1); if self.state.timeline.fps().is_none() && v.contains(':') { self.last_error = Some(around_no_tc(v)); return Some(true); } // STRIAPLAYAROUNDTC (SR9465): a timecode needs a whole frame rate (file tail)
-        let (pre, post) = match around_len(v, fps) { Some(Ok(s)) => s, Some(Err(e)) => { self.last_error = Some(e); return Some(true); } None => return None }; let (pre, post) = (around_ticks(pre, fps), around_ticks(post, fps)); if pre + post == 0 { self.last_error = Some(around_short(v, fps)); return Some(true); } // STRIAPLAYAROUNDFRAC (SR9426): tenths to the nearest tick, a half up; under one frame both sides refuses (file tail); STRIAPLAYAROUNDASYM (SR9414): the pre- and post-roll; STRIAPLAYAROUNDLEN (SR9395): the length from the word; a bad one refuses and starts nothing (file tail)
+        let fps = self.state.timeline.fps().unwrap_or(25).max(1); if self.state.timeline.fps().is_none() && v.contains(':') { self.notes.error = Some(around_no_tc(v)); return Some(true); } // STRIAPLAYAROUNDTC (SR9465): a timecode needs a whole frame rate (file tail)
+        let (pre, post) = match around_len(v, fps) { Some(Ok(s)) => s, Some(Err(e)) => { self.notes.error = Some(e); return Some(true); } None => return None }; let (pre, post) = (around_ticks(pre, fps), around_ticks(post, fps)); if pre + post == 0 { self.notes.error = Some(around_short(v, fps)); return Some(true); } // STRIAPLAYAROUNDFRAC (SR9426): tenths to the nearest tick, a half up; under one frame both sides refuses (file tail); STRIAPLAYAROUNDASYM (SR9414): the pre- and post-roll; STRIAPLAYAROUNDLEN (SR9395): the length from the word; a bad one refuses and starts nothing (file tail)
         let at = self.around.map_or(self.state.playhead, |a| a.return_to);
         let (from, to) = ((at - pre).max(0), (at + post).min(self.state.timeline.end())); // STRIAPLAYAROUNDASYM (SR9414): each side its own length (file tail)
         if from >= to {
-            self.last_error = Some(format!("play-around: nothing to play around tick {at}"));
+            self.notes.error = Some(format!("play-around: nothing to play around tick {at}"));
             return Some(true);
         }
         self.around_start(from, to, at); // STRIAPLAYMARKS (SR9313): the one start of the bound (file tail)
-        self.note = Some(format!("play-around: {} .. {}", timeline_core::edl::timecode(from, fps), timeline_core::edl::timecode(to, fps)));
+        self.notes.set(Some(format!("play-around: {} .. {}", timeline_core::edl::timecode(from, fps), timeline_core::edl::timecode(to, fps))));
         Some(true)
     }
     /// STRIAPLAYAROUND: at a tick, before the play step: a changed rate or a playhead moved since the last bounded tick drops
@@ -14968,16 +14861,6 @@ impl Face {
 // on <n> clips`. `range_words` prints each span; a side whose values print the same prints once (`fade-out 2`), and two
 // gains that round to one tenth print once too (honest at display precision).
 
-/// `lo..hi` of `key` over `set` as `show` prints it, or the one value when lo and hi print the same (empty set: empty).
-fn range_words<T: Ord + Copy>(set: &[Clip], key: impl Fn(&Clip) -> T, show: impl Fn(T) -> String) -> String {
-    match (set.iter().map(&key).min(), set.iter().map(&key).max()) {
-        (Some(lo), Some(hi)) => {
-            let (a, b) = (show(lo), show(hi));
-            if a == b { a } else { format!("{a}..{b}") }
-        }
-        _ => String::new(),
-    }
-}
 
 #[cfg(test)]
 mod striagainrange_tests {
@@ -15018,7 +14901,7 @@ mod striareplacekeys_tests {
         assert!(f.state.select(0, 0).is_ok());
         let depth = f.state.undo_depth();
         assert!(f.on(&SMessage::BrowserKey("Alt+c".into())));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         let c = f.state.timeline.tracks[0].clips[0];
         assert_eq!((c.src, c.src_in, c.src_out, c.at), (timeline_core::SourceId(1), 3, 13, 0));
         assert_eq!(f.state.undo_depth(), depth + 1);
@@ -15039,10 +14922,10 @@ impl Face {
         }
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
-                self.last_error = None;
-                self.note = Some(format!("through edits: {} clips", self.state.set.len()));
+                self.notes.error = None;
+                self.notes.set(Some(format!("through edits: {} clips", self.state.set.len())));
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -15059,18 +14942,18 @@ impl Face {
     /// STRIAGOTOSELECTION: a `goto-sel` word through the one seek, the tick as timecode on the note; `None` for any other word.
     fn goto_sel_word(&mut self, v: &str) -> Option<bool> {
         let Some(how) = timeline_core::editor::goto_sel_words(v)? else {
-            self.last_error = Some(String::from(GOTO_SEL_USAGE));
+            self.notes.error = Some(String::from(GOTO_SEL_USAGE));
             return Some(true);
         };
         match self.state.goto_selection(how) {
             Ok(t) => {
-                self.last_error = None;
-                self.note = Some(match self.state.timeline.fps() {
+                self.notes.error = None;
+                self.notes.set(Some(match self.state.timeline.fps() {
                     Some(fps) => format!("goto-sel: {} (tick {t})", timeline_core::edl::timecode(t, fps)),
                     None => format!("goto-sel: tick {t}"),
-                });
+                }));
             }
-            Err(e) => self.last_error = Some(format!("goto-sel: {e}")),
+            Err(e) => self.notes.error = Some(format!("goto-sel: {e}")),
         }
         Some(true)
     }
@@ -15153,7 +15036,7 @@ mod striatrackheight_tests {
         assert_eq!(f.row_h(), 24);
         assert!(f.verb("rows0"));
         assert_eq!(f.row_h(), ROW_H);
-        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.notes.error.take()), (0, false, None));
         f.state.deselect();
         f.state.seek(0);
         assert_eq!(f.paint(), before, "the default paint is unchanged");
@@ -15181,10 +15064,10 @@ impl Face {
         }
         match self.state.verb(v).unwrap_or(Err(EditError::NoTransition)) {
             Ok(()) => {
-                self.last_error = None;
-                self.note = self.transition_seek_line();
+                self.notes.error = None;
+                self.notes.set(self.transition_seek_line());
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -15214,8 +15097,8 @@ impl Face {
             return None;
         }
         self.through_marks = !self.through_marks;
-        self.last_error = None;
-        self.note = Some(format!("through marks: {}", if self.through_marks { "on" } else { "off" }));
+        self.notes.error = None;
+        self.notes.set(Some(format!("through marks: {}", if self.through_marks { "on" } else { "off" })));
         Some(true)
     }
 }
@@ -15237,8 +15120,8 @@ impl Face {
             Ok(()) => {
                 let n = w.next().and_then(|len| self.state.short_len(len).ok()).unwrap_or(0);
                 let tl = &self.state.timeline;
-                self.last_error = None;
-                self.note = Some(if word == "select-short" {
+                self.notes.error = None;
+                self.notes.set(Some(if word == "select-short" {
                     let k = self.state.set.len();
                     format!("select-short: {k} clip{} shorter than {n}", if k == 1 { "" } else { "s" })
                 } else {
@@ -15246,9 +15129,9 @@ impl Face {
                         Some((t, start, len)) => format!("select-gaps-short: {len}-tick gap at {start} on {}", tl.track_label(t)),
                         None => format!("select-gaps-short: at {}", self.state.playhead),
                     }
-                });
+                }));
             }
-            Err(e) => self.last_error = Some(format!("{word}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{word}: {e}")),
         }
         Some(true)
     }
@@ -15272,10 +15155,10 @@ impl Face {
         let r = if v.trim() == "duration" { Ok(()) } else { self.state.verb(v).unwrap_or(Err(EditError::NoClip)) };
         match r.and_then(|()| self.state.duration_note().ok_or(EditError::NoClip)) {
             Ok(n) => {
-                self.last_error = None;
-                self.note = Some(n);
+                self.notes.error = None;
+                self.notes.set(Some(n));
             }
-            Err(e) => self.last_error = Some(format!("{word}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{word}: {e}")),
         }
         Some(true)
     }
@@ -15299,10 +15182,10 @@ impl Face {
     fn goto_note(&mut self, word: &str, r: Result<i64, EditError>) -> Option<bool> {
         match r {
             Ok(t) => {
-                self.last_error = None;
-                self.note = Some(format!("{word}: {}", self.tick_words(t)));
+                self.notes.error = None;
+                self.notes.set(Some(format!("{word}: {}", self.tick_words(t))));
             }
-            Err(e) => self.last_error = Some(format!("{word}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{word}: {e}")),
         }
         Some(true)
     }
@@ -15346,12 +15229,12 @@ impl Face {
         let (from, to) = (a.unwrap_or(0), b.unwrap_or(end).min(end));
         let tc = |t: i64| timeline_core::edl::timecode(t, fps);
         if from >= to {
-            self.last_error = Some(format!("{v}: nothing to play in {} .. {}", tc(from), tc(to)));
+            self.notes.error = Some(format!("{v}: nothing to play in {} .. {}", tc(from), tc(to)));
             return Some(true);
         }
         self.around_start(from, to, to); self.marks_loop_arm(v, from); // STRIAPLAYMARKSLOOP (SR9328): `loop-marks` arms the repeat on the same bound (file tail)
         let whole = if (a, b) == (None, None) { " (no marks: the whole programme)" } else { "" };
-        self.note = Some(format!("{v}: {} .. {}{whole}", tc(from), tc(to)));
+        self.notes.set(Some(format!("{v}: {} .. {}{whole}", tc(from), tc(to))));
         Some(true)
     }
 }
@@ -15375,10 +15258,10 @@ impl Face {
                 let span = if v == "gap-close" { before } else { self.state.gap_here() };
                 let fps = self.state.timeline.fps();
                 let at = |t: i64| gaps_at(fps, t); // STRIAGAPSNOTELEN (SR9454): the point-in-time rule, one fn (file tail)
-                self.last_error = None;
-                self.note = if v == "gap-close-sync" { Some(format!("{v}: {sn} span{} closed, {st} ticks{}", if sn == 1 { "" } else { "s" }, sync_markers_note(&mk))) } else if v == "gap-close-tracks" { Some(format!("{v}: {gn} gap{} closed on {gm} track{}", if gn == 1 { "" } else { "s" }, if gm == 1 { "" } else { "s" })) } else if v == "gap-close-all" { Some(format!("{v}: {n} gap{} closed", if n == 1 { "" } else { "s" })) } else { span.map(|(a, b)| format!("{v}: gap {} - {}", at(a), at(b))) }; // STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks closed (file tail); STRIAGAPCLOSEALL (SR9329): the count closed (file tail); STRIAGAPCLOSESYNC (SR9375): the spans and ticks closed (file tail); STRIAGAPSYNCMARKERS (SR9812): `, <k> markers moved` when k > 0 (file tail)
+                self.notes.error = None;
+                self.notes.set(if v == "gap-close-sync" { Some(format!("{v}: {sn} span{} closed, {st} ticks{}", if sn == 1 { "" } else { "s" }, sync_markers_note(&mk))) } else if v == "gap-close-tracks" { Some(format!("{v}: {gn} gap{} closed on {gm} track{}", if gn == 1 { "" } else { "s" }, if gm == 1 { "" } else { "s" })) } else if v == "gap-close-all" { Some(format!("{v}: {n} gap{} closed", if n == 1 { "" } else { "s" })) } else { span.map(|(a, b)| format!("{v}: gap {} - {}", at(a), at(b))) }); // STRIAGAPCLOSETRACKS (SR9351): the gaps and tracks closed (file tail); STRIAGAPCLOSEALL (SR9329): the count closed (file tail); STRIAGAPCLOSESYNC (SR9375): the spans and ticks closed (file tail); STRIAGAPSYNCMARKERS (SR9812): `, <k> markers moved` when k > 0 (file tail)
             }
-            Err(e) => self.last_error = Some(self.link_split_text(v, e).unwrap_or_else(|| self.gap_sync_error(v, &e, &mk))), // STRIAGAPTRACKSLINK (SR9813): a LinkSplit refusal names the clip (file tail); STRIAGAPSYNCMARKERS (SR9812): the two markers that would share a tick, else `<word>: <EditError>` (file tail)
+            Err(e) => self.notes.error = Some(self.link_split_text(v, e).unwrap_or_else(|| self.gap_sync_error(v, &e, &mk))), // STRIAGAPTRACKSLINK (SR9813): a LinkSplit refusal names the clip (file tail); STRIAGAPSYNCMARKERS (SR9812): the two markers that would share a tick, else `<word>: <EditError>` (file tail)
         }
         Some(true)
     }
@@ -15400,16 +15283,16 @@ impl Face {
             _ => return None,
         };
         if depth == 0 {
-            self.last_error = Some(format!("{word}: nothing to {}", &word[..4])); // STRIAUNDOALL (SR9330): the stack's name (`undo-all: nothing to undo`)
+            self.notes.error = Some(format!("{word}: nothing to {}", &word[..4])); // STRIAUNDOALL (SR9330): the stack's name (`undo-all: nothing to undo`)
             return Some(true);
         }
         let before = (word == "undo" || word == "redo").then(|| self.state.timeline.sources.clone()); // fold3 r6 (SR9311 x SR9196): the reels before the swap, for SR9196's follow; fold3 r7: taken for the two words that follow only, none for `undo-all` / `redo-all`
         if let Some(Err(e)) = self.state.verb(word) {
-            self.last_error = Some(format!("{word}: {e}"));
+            self.notes.error = Some(format!("{word}: {e}"));
             return Some(true);
         }
-        self.last_error = None;
-        self.note = Some(format!("{word}: {}", self.depths_text())); // STRIAUNDOSTATUSJUMP (SR9934): the depth words from ONE fn (file tail)
+        self.notes.error = None;
+        self.notes.set(Some(format!("{word}: {}", self.depths_text()))); // STRIAUNDOSTATUSJUMP (SR9934): the depth words from ONE fn (file tail)
         if let Some(before) = before { self.seq_follow(&before, word); } // fold3 r6 (SR9311 x SR9196): STRIASEQRELINKUNDO's follow after the one step; its refusal rides `last_error`, the note keeps the depths
         Some(true)
     }
@@ -15427,10 +15310,10 @@ impl Face {
         }
         match self.state.verb(v).unwrap_or(Err(EditError::Match)) {
             Ok(()) => {
-                self.last_error = None;
-                self.note = self.state.match_attrs_note(v).or_else(|| self.state.reset_attrs_note(v)).or_else(|| self.state.attrs_clip_note(v)).or_else(|| self.select_same_note(v)); // STRIASELECTSAMEATTRS (SR9480): the count note (file tail); STRIAATTRSCLIP (SR9358): the copy / paste note (timeline_core tail); STRIARESETATTRSNOTE (SR9331): the reset note (timeline_core tail)
+                self.notes.error = None;
+                self.notes.set(self.state.match_attrs_note(v).or_else(|| self.state.reset_attrs_note(v)).or_else(|| self.state.attrs_clip_note(v)).or_else(|| self.select_same_note(v))); // STRIASELECTSAMEATTRS (SR9480): the count note (file tail); STRIAATTRSCLIP (SR9358): the copy / paste note (timeline_core tail); STRIARESETATTRSNOTE (SR9331): the reset note (timeline_core tail)
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -15462,7 +15345,7 @@ mod striatrackheightmore_tests {
         assert!(key(&mut f, "Ctrl+Alt+0"));
         assert_eq!(f.row_h(), ROW_H);
         assert!(!f.on(&SMessage::BrowserText("Ctrl+Alt+0".into())), "a named chord is read from BrowserKey only");
-        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.notes.error.take()), (0, false, None));
         let rows = help_rows();
         for (k, w) in [("Ctrl+Alt+minus", "rows-"), ("Ctrl+Alt+equal", "rows+"), ("Ctrl+Alt+0", "rows0")] {
             assert!(KEYS.contains(&(k, w)), "{k}");
@@ -15490,23 +15373,23 @@ impl Face {
             "" => false,
             "all" => true,
             _ => {
-                self.last_error = Some("used: usage: used [all]".into());
+                self.notes.error = Some("used: usage: used [all]".into());
                 return Some(true);
             }
         };
         match self.state.used(all) {
-            Err(_) => self.last_error = Some("used: no clip selected".into()),
+            Err(_) => self.notes.error = Some("used: no clip selected".into()),
             Ok(n) => {
-                self.last_error = None;
+                self.notes.error = None;
                 let c = self.state.selected();
                 let reel = c.and_then(|c| self.state.timeline.source(c.src)).map_or(String::new(), |s| s.reel.clone());
                 let (i, o) = c.map_or((0, 0), |c| (c.src_in, c.src_out));
-                self.note = Some(match (all, n > 1) {
+                self.notes.set(Some(match (all, n > 1) {
                     (false, true) => format!("used: {n} clips of {reel} overlap {i}..{o}"),
                     (true, true) => format!("used all: {n} clips of {reel}"),
                     (false, false) => format!("used: only this clip plays {reel} {i}..{o}"),
                     (true, false) => format!("used all: only this clip uses {reel}"),
-                });
+                }));
             }
         }
         Some(true)
@@ -15529,8 +15412,8 @@ impl Face {
         if v != "transitions" {
             return None;
         }
-        self.last_error = None;
-        self.note = Some(self.transitions_line());
+        self.notes.error = None;
+        self.notes.set(Some(self.transitions_line()));
         Some(true)
     }
     /// The note's text: the total and each kind's count, D first, then the wipes by code ascending.
@@ -15571,10 +15454,10 @@ impl Face {
         }
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
-                self.last_error = None;
-                self.note = Some(marks_note(self.state.timeline.marks, self.state.timeline.fps())); if v.starts_with("goto-") { self.note = Some(goto_note(v, self.state.timeline.marks, self.state.playhead, self.state.timeline.fps())); } // STRIAMARKSGOTO (SR9388): the goto words note the tick (file tail)
+                self.notes.error = None;
+                self.notes.set(Some(marks_note(self.state.timeline.marks, self.state.timeline.fps()))); if v.starts_with("goto-") { self.notes.set(Some(goto_note(v, self.state.timeline.marks, self.state.playhead, self.state.timeline.fps()))); } // STRIAMARKSGOTO (SR9388): the goto words note the tick (file tail)
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -15663,10 +15546,10 @@ impl Face {
             return None;
         }
         if !rest.trim().is_empty() {
-            self.last_error = Some("unused: usage: unused".into());
+            self.notes.error = Some("unused: usage: unused".into());
             return Some(true);
         }
-        self.last_error = None;
+        self.notes.error = None;
         let tl = &self.state.timeline;
         let names: Vec<String> = tl.unused_sources().into_iter().filter_map(|id| tl.source(id)).map(|s| s.reel.clone()).collect();
         let n = names.len();
@@ -15674,11 +15557,11 @@ impl Face {
         if n > 4 {
             list.push_str(", ..");
         }
-        self.note = Some(match n {
+        self.notes.set(Some(match n {
             0 => "unused: every reel is used".to_string(),
             1 => format!("unused: 1 reel: {list}"),
             _ => format!("unused: {n} reels: {list}"),
-        });
+        }));
         Some(true)
     }
 }
@@ -15706,10 +15589,10 @@ impl Face {
                 let tl = &self.state.timeline;
                 let (a, b) = tl.marks;
                 let (a, b) = (a.map_or_else(String::new, |t| span_tc(tl, t)), b.map_or_else(String::new, |t| span_tc(tl, t)));
-                self.last_error = None;
-                self.note = Some(format!("{v}: {a} .. {b}"));
+                self.notes.error = None;
+                self.notes.set(Some(format!("{v}: {a} .. {b}")));
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -15757,7 +15640,7 @@ impl Face {
         if v.trim() != "markers" {
             return None;
         }
-        self.note = Some(self.state.markers_note());
+        self.notes.set(Some(self.state.markers_note()));
         Some(true)
     }
 }
@@ -15791,12 +15674,12 @@ impl Face {
         }
         match self.state.verb(v).unwrap_or(Err(EditError::Center)) {
             Ok(()) => {
-                self.last_error = None;
+                self.notes.error = None;
                 if let Some(c) = self.state.selected() {
-                    self.note = Some(format!("{v}: {}", center_tc(&self.state.timeline, c.at))); // STRIACLIPCENTERMARKS (SR9390): the note carries the word pressed
+                    self.notes.set(Some(format!("{v}: {}", center_tc(&self.state.timeline, c.at)))); // STRIACLIPCENTERMARKS (SR9390): the note carries the word pressed
                 }
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -15821,16 +15704,16 @@ impl Face {
             return None;
         }
         if !self.dirty() {
-            self.last_error = Some("undo-saved: nothing changed since the save".into());
+            self.notes.error = Some("undo-saved: nothing changed since the save".into());
             return Some(true);
         }
         if self.state.undo_holds(&self.clean).is_none() {
-            self.last_error = Some(if self.state.redo_holds(&self.clean).is_some() { "undo-saved: the saved state is ahead: redo-saved" } else { "undo-saved: the saved state is not in the undo history" }.into()); // STRIAUNDOSAVEDREDO (SR9392): a save ahead names the word that reaches it
+            self.notes.error = Some(if self.state.redo_holds(&self.clean).is_some() { "undo-saved: the saved state is ahead: redo-saved" } else { "undo-saved: the saved state is not in the undo history" }.into()); // STRIAUNDOSAVEDREDO (SR9392): a save ahead names the word that reaches it
             return Some(true);
         }
         self.state.walk_until("undo", Some(&self.clean));
-        self.last_error = None;
-        self.note = Some(format!("undo-saved: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
+        self.notes.error = None;
+        self.notes.set(Some(format!("undo-saved: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth())));
         Some(true)
     }
 }
@@ -15853,20 +15736,20 @@ impl Face {
         let Some(to) = to else {
             let _ = self.state.verb(v);
             let rest = v.trim().strip_prefix(w).unwrap_or("").trim();
-            self.last_error = Some(self.marker_move_refusal(w, rest));
+            self.notes.error = Some(self.marker_move_refusal(w, rest));
             return Some(true);
         };
         let before = self.state.timeline.marker_at(ph).map(|m| m.name.clone());
         let r = self.state.verb(v).unwrap_or(Err(EditError::Marker));
         let other = self.state.timeline.marker_at(to).map(|m| m.name.clone());
         match (r, before) {
-            (Ok(()), Some(name)) => self.note = Some(format!("{w}: {name} at {}", self.marker_tc(self.state.playhead))),
-            (Err(EditError::Marker), None) => self.last_error = Some(format!("{w}: no marker at {}", self.marker_tc(ph))),
-            (Err(EditError::Negative), Some(name)) => self.last_error = Some(format!("{w}: {name} is at the start {}", self.marker_tc(ph))),
-            (Err(EditError::Marker), Some(_)) if w == "marker-move" && other.is_none() && to > self.state.timeline.end().max(0) => self.last_error = Some(format!("{w}: {} is past the end {}", self.marker_tc(to), self.marker_tc(self.state.timeline.end().max(0)))),
-            (Err(EditError::Marker), Some(_)) if other.is_some() => self.last_error = Some(format!("{w}: {} is already at {}", other.unwrap_or_default(), self.marker_tc(to))),
-            (Err(EditError::Marker), Some(name)) => self.last_error = Some(format!("{w}: {name} is at the end {}", self.marker_tc(ph))),
-            (r, _) => self.last_error = Some(format!("{w}: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
+            (Ok(()), Some(name)) => self.notes.set(Some(format!("{w}: {name} at {}", self.marker_tc(self.state.playhead)))),
+            (Err(EditError::Marker), None) => self.notes.error = Some(format!("{w}: no marker at {}", self.marker_tc(ph))),
+            (Err(EditError::Negative), Some(name)) => self.notes.error = Some(format!("{w}: {name} is at the start {}", self.marker_tc(ph))),
+            (Err(EditError::Marker), Some(_)) if w == "marker-move" && other.is_none() && to > self.state.timeline.end().max(0) => self.notes.error = Some(format!("{w}: {} is past the end {}", self.marker_tc(to), self.marker_tc(self.state.timeline.end().max(0)))),
+            (Err(EditError::Marker), Some(_)) if other.is_some() => self.notes.error = Some(format!("{w}: {} is already at {}", other.unwrap_or_default(), self.marker_tc(to))),
+            (Err(EditError::Marker), Some(name)) => self.notes.error = Some(format!("{w}: {name} is at the end {}", self.marker_tc(ph))),
+            (r, _) => self.notes.error = Some(format!("{w}: {}", r.err().map_or_else(String::new, |e| e.to_string()))),
         }
         Some(true)
     }
@@ -15884,17 +15767,17 @@ impl Face {
             return None;
         }
         if !rest.trim().is_empty() {
-            self.last_error = Some("purge-unused: usage: purge-unused".into());
+            self.notes.error = Some("purge-unused: usage: purge-unused".into());
             return Some(true);
         }
         let before = self.state.timeline.sources.len();
         match self.state.verb("purge-unused").unwrap_or(Err(EditError::NothingUnused)) {
             Ok(()) => {
                 let n = before - self.state.timeline.sources.len();
-                self.last_error = None;
-                self.note = Some(if n == 1 { "purge-unused: 1 reel removed".to_string() } else { format!("purge-unused: {n} reels removed") });
+                self.notes.error = None;
+                self.notes.set(Some(if n == 1 { "purge-unused: 1 reel removed".to_string() } else { format!("purge-unused: {n} reels removed") }));
             }
-            Err(e) => self.last_error = Some(format!("purge-unused: {e}")),
+            Err(e) => self.notes.error = Some(format!("purge-unused: {e}")),
         }
         Some(true)
     }
@@ -15921,13 +15804,13 @@ impl Face {
         let saved = self.saved_timeline();
         let first = self.state.timeline.first_difference(saved);
         let tracks = changed_what(&self.state.timeline, saved);
-        self.last_error = None;
-        self.note = Some(match first {
+        self.notes.error = None;
+        self.notes.set(Some(match first {
             None => "changed: nothing since the save".to_string(),
             Some(t) => {
                 format!("changed: {tracks}, first at {}", self.tick_words(t))
             }
-        });
+        }));
         Some(true)
     }
 }
@@ -15943,7 +15826,7 @@ impl Face {
     fn rows_scroll_word(&mut self, v: &str) -> Option<bool> {
         match view::row0_step(&self.layout(), v)? {
             Ok(r) => self.core.row0 = r,
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -15964,21 +15847,21 @@ mod striatrackheightscroll_tests {
         let (tl, src) = synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
         assert!(f.verb("rows-down"));
-        assert_eq!((f.row0(), f.last_error.take()), (0, Some("rows-down: the last track row is in view".to_string())));
+        assert_eq!((f.row0(), f.notes.error.take()), (0, Some("rows-down: the last track row is in view".to_string())));
         assert!(f.verb("rows+"));
         assert!(f.verb("rows-down"));
-        assert_eq!((f.row0(), f.last_error.take()), (1, None));
+        assert_eq!((f.row0(), f.notes.error.take()), (1, None));
         let l = f.layout();
         assert_eq!(l.row_y(1), l.tracks_y as i64);
         let (x, y) = l.point(1, 12);
         assert!(f.on(&SMessage::BrowserClick(x, y, 0)));
         assert_eq!(f.state.selection, Some((1, 1)));
         assert!(f.verb("rows-down"));
-        assert_eq!((f.row0(), f.last_error.take()), (1, Some("rows-down: the last track row is in view".to_string())));
+        assert_eq!((f.row0(), f.notes.error.take()), (1, Some("rows-down: the last track row is in view".to_string())));
         assert!(f.verb("rows-up"));
-        assert_eq!((f.row0(), f.last_error.take()), (0, None));
+        assert_eq!((f.row0(), f.notes.error.take()), (0, None));
         assert!(f.verb("rows-up"));
-        assert_eq!((f.row0(), f.last_error.take()), (0, Some("rows-up: the first track row is at the top".to_string())));
+        assert_eq!((f.row0(), f.notes.error.take()), (0, Some("rows-up: the first track row is at the top".to_string())));
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
         println!("striatrackheightscroll: rows+ rows-down -> row0 1, both ends refused");
     }
@@ -16010,10 +15893,10 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let (a, b) = self.state.timeline.marks;
-                self.note = Some(format!("mark-markers: {} .. {}", self.marker_tc(a.unwrap_or(0)), self.marker_tc(b.unwrap_or(0))));
+                self.notes.set(Some(format!("mark-markers: {} .. {}", self.marker_tc(a.unwrap_or(0)), self.marker_tc(b.unwrap_or(0)))));
             }
-            Err(_) if self.state.timeline.markers.is_empty() => self.last_error = Some(String::from("mark-markers: no marker on the timeline")),
-            Err(e) => self.last_error = Some(format!("mark-markers: {e}")),
+            Err(_) if self.state.timeline.markers.is_empty() => self.notes.error = Some(String::from("mark-markers: no marker on the timeline")),
+            Err(e) => self.notes.error = Some(format!("mark-markers: {e}")),
         }
         Some(true)
     }
@@ -16062,7 +15945,7 @@ mod striatrackscrollfollow_tests {
         assert!(f.on(&SMessage::BrowserSelectAll));
         assert_eq!((f.state.selection, f.row0()), (Some((0, 0)), 0));
         assert!(word(&mut f, "rows-down"));
-        assert_eq!((f.row0(), f.last_error.take()), (1, None));
+        assert_eq!((f.row0(), f.notes.error.take()), (1, None));
         let (x, y) = f.layout().point(1, 12);
         assert!(f.on(&SMessage::BrowserClick(x, y, 0)));
         assert_eq!((f.state.selection, f.row0()), (Some((1, 1)), 1));
@@ -16120,16 +16003,16 @@ impl Face {
             return None;
         }
         if !rest.trim().is_empty() {
-            self.last_error = Some(format!("{word}: usage: {word}"));
+            self.notes.error = Some(format!("{word}: usage: {word}"));
             return Some(true);
         }
         let reel = self.state.selected().and_then(|c| self.state.timeline.source(c.src)).map_or(String::new(), |s| s.reel.clone());
         match self.state.used_step(forward) {
-            Err(_) => self.last_error = Some(format!("{word}: no clip selected")),
-            Ok(None) => self.last_error = Some(format!("{word}: no {} clip of {reel}", if forward { "later" } else { "earlier" })),
+            Err(_) => self.notes.error = Some(format!("{word}: no clip selected")),
+            Ok(None) => self.notes.error = Some(format!("{word}: no {} clip of {reel}", if forward { "later" } else { "earlier" })),
             Ok(Some(_)) => {
-                self.last_error = None;
-                self.note = Some(format!("{word}: {reel} at {}", self.state.playhead));
+                self.notes.error = None;
+                self.notes.set(Some(format!("{word}: {reel} at {}", self.state.playhead)));
             }
         }
         Some(true)
@@ -16149,16 +16032,16 @@ impl Face {
             return None;
         }
         if !self.dirty() {
-            self.last_error = Some("redo-saved: nothing changed since the save".into());
+            self.notes.error = Some("redo-saved: nothing changed since the save".into());
             return Some(true);
         }
         if self.state.redo_holds(&self.clean).is_none() {
-            self.last_error = Some("redo-saved: the saved state is not in the redo history".into());
+            self.notes.error = Some("redo-saved: the saved state is not in the redo history".into());
             return Some(true);
         }
         self.state.walk_until("redo", Some(&self.clean));
-        self.last_error = None;
-        self.note = Some(format!("redo-saved: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth()));
+        self.notes.error = None;
+        self.notes.set(Some(format!("redo-saved: {} back, {} forward", self.state.undo_depth(), self.state.redo_depth())));
         Some(true)
     }
 }
@@ -16207,13 +16090,13 @@ mod striarowskeys_tests {
         let key = |f: &mut Face, k: &str| f.on(&SMessage::BrowserKey(k.into()));
         assert!(f.verb("rows+"));
         assert!(key(&mut f, "Alt+Shift+Page_Down"));
-        assert_eq!((f.row0(), f.last_error.take()), (1, None));
+        assert_eq!((f.row0(), f.notes.error.take()), (1, None));
         assert!(key(&mut f, "Alt+Shift+Page_Down"));
-        assert_eq!((f.row0(), f.last_error.take()), (1, Some("rows-down: the last track row is in view".to_string())));
+        assert_eq!((f.row0(), f.notes.error.take()), (1, Some("rows-down: the last track row is in view".to_string())));
         assert!(key(&mut f, "Alt+Shift+Page_Up"));
-        assert_eq!((f.row0(), f.last_error.take()), (0, None));
+        assert_eq!((f.row0(), f.notes.error.take()), (0, None));
         assert!(key(&mut f, "Alt+Shift+Page_Up"));
-        assert_eq!((f.row0(), f.last_error.take()), (0, Some("rows-up: the first track row is at the top".to_string())));
+        assert_eq!((f.row0(), f.notes.error.take()), (0, Some("rows-up: the first track row is at the top".to_string())));
         assert!(!f.on(&SMessage::BrowserText("Alt+Shift+Page_Up".into())), "a named chord is read from BrowserKey only");
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
         let rows = help_rows();
@@ -16249,11 +16132,11 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let n = self.state.timeline.markers.len().saturating_sub(before);
-                self.note = Some(if n == 1 { String::from("marker-clips: 1 marker added") } else { format!("marker-clips: {n} markers added") });
+                self.notes.set(Some(if n == 1 { String::from("marker-clips: 1 marker added") } else { format!("marker-clips: {n} markers added") }));
             }
-            Err(EditError::Marker) if empty => self.last_error = Some(String::from("marker-clips: no clip on the track")),
-            Err(EditError::Marker) => self.last_error = Some(String::from("marker-clips: every clip start is marked")),
-            Err(e) => self.last_error = Some(format!("marker-clips: {e}")),
+            Err(EditError::Marker) if empty => self.notes.error = Some(String::from("marker-clips: no clip on the track")),
+            Err(EditError::Marker) => self.notes.error = Some(String::from("marker-clips: every clip start is marked")),
+            Err(e) => self.notes.error = Some(format!("marker-clips: {e}")),
         }
         Some(true)
     }
@@ -16273,11 +16156,11 @@ impl Face {
         let before = if v == "unlink" { self.state.linked_count() } else { 0 }; // STRIALINKNOTECOUNTUNLINK (SR9884): the clips `unlink` will unlink, read before the dispatch
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
-                self.last_error = None;
+                self.notes.error = None;
                 let n = self.state.set.len();
-                self.note = Some(format!("{v}: {n} clip{} selected, {}", if n == 1 { "" } else { "s" }, if before > 0 { format!("{before} unlinked") } else { format!("{} linked", self.state.linked_count()) }));
+                self.notes.set(Some(format!("{v}: {n} clip{} selected, {}", if n == 1 { "" } else { "s" }, if before > 0 { format!("{before} unlinked") } else { format!("{} linked", self.state.linked_count()) })));
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -16421,7 +16304,7 @@ mod striascrollfollowat_tests {
         assert_eq!(f.row0(), 0);
         assert!(!f.show_row(9));
         assert_eq!(f.row0(), 0);
-        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.notes.error.take()), (0, false, None));
         println!("striascrollfollowat: row0 1 -> show_row(0) -> 0; show_row(9) refused");
     }
 
@@ -16509,10 +16392,10 @@ impl Face {
                 if m > 0 {
                     note.push_str(&format!("; {m} common, {}", gaps_len(tl, u))); // STRIAGAPSNOTEALL (SR9437): the length by the timecode-or-tick rule (file tail)
                 }
-                self.last_error = None;
-                self.note = Some(note);
+                self.notes.error = None;
+                self.notes.set(Some(note));
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -16530,7 +16413,7 @@ impl Face {
         if v != "selection" {
             return None;
         }
-        self.last_error = None;
+        self.notes.error = None;
         let tl = &self.state.timeline;
         let clips: Vec<(usize, Clip)> = self.state.set.iter().filter_map(|&(t, i)| tl.tracks.get(t)?.clips.get(i).map(|c| (t, *c))).collect();
         let note = match (clips.iter().map(|(_, c)| c.at).min(), clips.iter().map(|(_, c)| c.end()).max()) {
@@ -16551,7 +16434,7 @@ impl Face {
             }
             _ => String::from("selection: none"),
         };
-        self.note = Some(note);
+        self.notes.set(Some(note));
         Some(true)
     }
 }
@@ -16583,11 +16466,11 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let n = self.state.timeline.markers.len().saturating_sub(before);
-                self.note = Some(if n == 1 { String::from("marker-selection: 1 marker added") } else { format!("marker-selection: {n} markers added") });
+                self.notes.set(Some(if n == 1 { String::from("marker-selection: 1 marker added") } else { format!("marker-selection: {n} markers added") }));
             }
-            Err(EditError::NoClip) => self.last_error = Some(String::from("marker-selection: nothing selected")),
-            Err(EditError::Marker) => self.last_error = Some(String::from("marker-selection: every selected clip start is marked")),
-            Err(e) => self.last_error = Some(format!("marker-selection: {e}")),
+            Err(EditError::NoClip) => self.notes.error = Some(String::from("marker-selection: nothing selected")),
+            Err(EditError::Marker) => self.notes.error = Some(String::from("marker-selection: every selected clip start is marked")),
+            Err(e) => self.notes.error = Some(format!("marker-selection: {e}")),
         }
         Some(true)
     }
@@ -16608,31 +16491,16 @@ impl Face {
         match self.state.verb(v) {
             None => return Some(false),
             Some(Ok(())) => {
-                self.last_error = None;
-                self.note = Some(move_note(word, &self.state.timeline, &self.state.set));
+                self.notes.error = None;
+                self.notes.set(Some(move_note(word, &self.state.timeline, &self.state.set)));
             }
-            Some(Err(e)) => self.last_error = Some(format!("{v}: {e}")),
+            Some(Err(e)) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
 }
 
-/// STRIAMOVEHOPNOTE: the note for a move of `set` (the picks after the move) by `word`; see the block comment.
-fn move_note(word: &str, tl: &Timeline, set: &[(usize, usize)]) -> String {
-    let n = set.len();
-    let one = set.first().map(|p| p.0).filter(|&t| set.iter().all(|p| p.0 == t));
-    match one.and_then(|t| move_note_label(tl, t)) {
-        Some(l) if n == 1 => format!("{word}: 1 clip to {l}"),
-        Some(l) => format!("{word}: {n} clips to {l}"),
-        None => format!("{word}: {n} clips moved"),
-    }
-}
 
-/// STRIAMOVEHOPNOTE: track `t`'s label in the `clips-to` grammar, always numbered (`V1`, `A2`); `None` for no such track.
-/// STRIATRACKLABELONE (SR10172): a delegate of SR9248's `Timeline::track_label`, the one label rule (NLE-TRACK-LABEL-CORE).
-fn move_note_label(tl: &Timeline, t: usize) -> Option<String> {
-    tl.tracks.get(t).map(|_| tl.track_label(t))
-}
 // ---- STRIAPLAYAROUNDFRAC (LEDGER SR9426): play-around in tenths of a second (named tail block) ----
 // `play-around 0.5` / `play-around 1.5 0`: the parent `around_len` reads `<digits>` or `<digits>.<one digit>` as tenths
 // (integer math, no float; 0.1 to 30 for one number, 0 to 30 each for the pair, not both 0) and `around_word`'s scale line
@@ -16659,14 +16527,14 @@ impl Face {
     /// STRIAFILLGAPSALL: the `fill-gaps` word, its counts on the note; `None` for any other word.
     fn fill_gaps_word(&mut self, v: &str) -> Option<bool> {
         let Some((w, edge, partial)) = timeline_core::editor::fill_gaps_args(v) else { // STRIAFILLGAPSPARTIAL (SR9470): the word and `partial` (timeline_core editor.rs tail); STRIAFILLGAPSBEFORE (SR9446): the in-edge twin rides this fn
-            return timeline_core::editor::fill_gaps_bad_arg(v).map(|e| { self.last_error = Some(e); true }); // STRIAFILLGAPSPARTIAL (SR9470): another argument is refused by name, nothing changed
+            return timeline_core::editor::fill_gaps_bad_arg(v).map(|e| { self.notes.error = Some(e); true }); // STRIAFILLGAPSPARTIAL (SR9470): another argument is refused by name, nothing changed
         }; if !w.starts_with("fill-gaps") { return None; } // STRIAFILLGAPPARTIAL (SR9498): `fill-gap[-before] [partial]` rides THE verb dispatch (`state.verb`); STRIAFILLGAPSPARTIAL (SR9470): the let-else
         match self.state.fill_gaps_with(edge, partial) { // STRIAFILLGAPSPARTIAL (SR9470): the walk with its mode
             Ok((filled, parts, skipped)) => { // STRIAFILLGAPSPARTIAL (SR9470): part fills counted apart
-                self.last_error = None;
-                self.note = Some(timeline_core::editor::fill_gaps_note_parts(w, filled, parts, skipped)); // STRIAFILLGAPSPARTIAL (SR9470): `, <k> part(s) filled`
+                self.notes.error = None;
+                self.notes.set(Some(timeline_core::editor::fill_gaps_note_parts(w, filled, parts, skipped))); // STRIAFILLGAPSPARTIAL (SR9470): `, <k> part(s) filled`
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -16751,8 +16619,8 @@ impl Face {
         if v != "marks-info" {
             return None;
         }
-        self.last_error = None;
-        self.note = Some(marks_info_note(&self.state.timeline, self.state.playhead)); // STRIAMARKSINFOMORE (SR9453): the playhead too (file tail)
+        self.notes.error = None;
+        self.notes.set(Some(marks_info_note(&self.state.timeline, self.state.playhead))); // STRIAMARKSINFOMORE (SR9453): the playhead too (file tail)
         Some(true)
     }
 }
@@ -16796,7 +16664,7 @@ impl Face {
             return None;
         }
         if rest == ["longest"] || rest == ["shortest"] { return Some(self.gaps_longest_word(rest[0])); } if rest != ["all"] { // STRIAGAPSHORTEST (SR9499): `gaps shortest` too; STRIAGAPSNOTELEN (SR9454): `gaps longest` (file tail)
-            self.last_error = Some(format!("gaps: '{}' is not all, longest or shortest", rest.join(" "))); // STRIAGAPSHORTEST (SR9499): the refusal names all three; STRIAGAPSNOTELEN (SR9454): the refusal names both
+            self.notes.error = Some(format!("gaps: '{}' is not all, longest or shortest", rest.join(" "))); // STRIAGAPSHORTEST (SR9499): the refusal names all three; STRIAGAPSNOTELEN (SR9454): the refusal names both
             return Some(true);
         }
         let tl = &self.state.timeline;
@@ -16812,8 +16680,8 @@ impl Face {
         if !common.is_empty() {
             note.push_str(&format!("; {} common, {}", common.len(), gaps_len(tl, common.iter().map(|(a, b)| b - a).sum::<i64>())));
         }
-        self.last_error = None;
-        self.note = Some(note);
+        self.notes.error = None;
+        self.notes.set(Some(note));
         Some(true)
     }
 }
@@ -16829,8 +16697,8 @@ impl Face {
         if v != "undo-info" {
             return None;
         }
-        self.last_error = None;
-        self.note = Some(timeline_core::face::info::undo_info_note(&self.state, Some(&self.clean))); // STRIAFACENOTES (SR1319): timeline_core::face's text
+        self.notes.error = None;
+        self.notes.set(Some(timeline_core::face::info::undo_info_note(&self.state, Some(&self.clean)))); // STRIAFACENOTES (SR1319): timeline_core::face's text
         Some(true)
     }
 }
@@ -16847,8 +16715,8 @@ impl Face {
         if v != "transition-info" {
             return None;
         }
-        self.last_error = None;
-        self.note = Some(transition_info_line(&self.state));
+        self.notes.error = None;
+        self.notes.set(Some(transition_info_line(&self.state)));
         Some(true)
     }
 }
@@ -16869,7 +16737,7 @@ impl Face {
         if v.trim() != "marker-info" {
             return None;
         }
-        self.note = Some(timeline_core::face::info::marker_info_note(&self.state)); // STRIAFACENOTES (SR1319): timeline_core::face's text
+        self.notes.set(Some(timeline_core::face::info::marker_info_note(&self.state))); // STRIAFACENOTES (SR1319): timeline_core::face's text
         Some(true)
     }
 }
@@ -16887,8 +16755,8 @@ impl Face {
         if v != "playhead-info" {
             return None;
         }
-        self.last_error = None;
-        self.note = Some(playhead_info_line(&self.state.timeline, self.state.playhead));
+        self.notes.error = None;
+        self.notes.set(Some(playhead_info_line(&self.state.timeline, self.state.playhead)));
         Some(true)
     }
 }
@@ -16953,13 +16821,6 @@ impl Face {
 // `move: 1 clip to V2` / `move: <n> clips to V2` / `move: <n> clips moved`, and clears a stale `last_error`. A drag that
 // stays on its rows, a trim, slip, slide or marquee leaves no note.
 
-impl Face {
-    /// STRIAMOVENOTEDRAG: the note for the committed drag `d`; see the block comment.
-    fn drag_move_note(&mut self, d: &Drag, t0: Option<i64>) {
-        self.drag_note(d, t0) // STRIADRAGNOTE (SR9466) / STRIADRAGLIVE (SR9491): every finished drag's note through the one `drag_note_text` (file tail)
-    }
-}
-
 // ---- STRIAPLAYAROUNDFRAMES (LEDGER SR9445): play-around in frames (named tail block) ----
 // `play-around 12f` / `play-around 5f 1.5` / `play-around 0f 8f`: the parent `around_len`'s one closure reads `<digits>f` as
 // frames and returns which unit it read (true: frames); the parent `around_ticks` passes frames through as ticks (a timeline
@@ -16974,8 +16835,6 @@ impl Face {
 // parent's one note fn `clip_info_note`; no clip under it: the parent's refusal stands. No dwell (an explicit word). Owed
 // NLE-CLIP-INFO-HOVER-LEAVE built by SR9909 (`Face::pointer_leave`); owed NLE-CLIP-INFO-HOVER-LEAVE-BUS (a window leave has no bandy message).
 
-impl Face {
-}
 // ---- STRIAKEYFOR (LEDGER SR9450): the key-for word names a word's keys (named tail block) ----
 // `key-for <word>` (the Key ? button sends the bare word) is a view word: it touches no state, so no undo step and the
 // document is not dirty. It reads the ONE key table by `help_rows`'s own rule (table order, per action, each key through
@@ -17006,13 +16865,13 @@ impl Face {
         let arg = w.collect::<Vec<_>>().join(" ");
         let keys = keys_for_in(self.keys(), &arg); // STRIAKEYFORHELP (SR9889): the face's own table, the one the help reads
         if arg.is_empty() {
-            self.last_error = Some(String::from("key-for: name a word (key-for <word>)"));
+            self.notes.error = Some(String::from("key-for: name a word (key-for <word>)"));
         } else if !keys.is_empty() {
-            self.note = Some(format!("key-for {arg}: {}", keys.join(", ")));
+            self.notes.set(Some(format!("key-for {arg}: {}", keys.join(", "))));
         } else if VERBS.contains(&arg.as_str()) || key_table().iter().any(|(_, a)| *a == arg) {
-            self.note = Some(format!("key-for {arg}: no key"));
+            self.notes.set(Some(format!("key-for {arg}: no key")));
         } else {
-            self.last_error = Some(format!("key-for: '{arg}' is not a word"));
+            self.notes.error = Some(format!("key-for: '{arg}' is not a word"));
         }
         Some(true)
     }
@@ -17031,7 +16890,7 @@ impl Face {
         if v != "view-info" {
             return None;
         }
-        self.note = Some(timeline_core::face::info::view_info_note(&self.state, &self.layout())); // STRIAFACENOTES (SR1319): timeline_core::face's text
+        self.notes.set(Some(timeline_core::face::info::view_info_note(&self.state, &self.layout()))); // STRIAFACENOTES (SR1319): timeline_core::face's text
         Some(true)
     }
     /// STRIASELECTVIEW (SR9473): the face's one layout, the tick under the band's left edge and under its last pixel column,
@@ -17056,11 +16915,11 @@ mod striaviewinfo_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let before = f.paint();
         assert!(f.verb("view-info"));
-        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows, 100% of the timeline, playhead in view"));
-        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        assert_eq!(f.notes.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows, 100% of the timeline, playhead in view"));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.notes.error.take()), (0, false, None));
         assert_eq!((f.state.playhead, f.state.selection, f.state.zoom, f.row0()), (0, None, timeline_core::editor::ZOOM_DEFAULT, 0));
         assert_eq!(f.paint(), before, "the paint is unchanged");
-        println!("striaviewinfo: {:?}", f.note);
+        println!("striaviewinfo: {:?}", f.notes.note);
     }
 
     /// 320x100 at 64 px shows one of two rows: `row 1 of 2`, then `row 2 of 2` after `rows-down`; at zoom 16 with the
@@ -17071,16 +16930,16 @@ mod striaviewinfo_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
         assert!(f.verb("rows+"));
         assert!(f.verb("view-info"));
-        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, row 1 of 2, 100% of the timeline, playhead in view"));
+        assert_eq!(f.notes.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, row 1 of 2, 100% of the timeline, playhead in view"));
         assert!(f.verb("rows-down"));
         assert!(f.verb("view-info"));
-        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, row 2 of 2, 100% of the timeline, playhead in view"));
+        assert_eq!(f.notes.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, row 2 of 2, 100% of the timeline, playhead in view"));
         assert!(f.verb("zoom+"));
         f.state.seek(25);
         assert!(f.verb("view-info"));
-        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:20 .. 00:00:01:14, row 2 of 2, 42% of the timeline, playhead in view"));
-        assert_eq!((f.state.playhead, f.row0(), f.last_error.take()), (25, 1, None));
-        println!("striaviewinfo: {:?}", f.note);
+        assert_eq!(f.notes.note.as_deref(), Some("view-info: 00:00:00:20 .. 00:00:01:14, row 2 of 2, 42% of the timeline, playhead in view"));
+        assert_eq!((f.state.playhead, f.row0(), f.notes.error.take()), (25, 1, None));
+        println!("striaviewinfo: {:?}", f.notes.note);
     }
 
     /// `view-info` is a VERBS word before `help`, and `help` stays last.
@@ -17147,10 +17006,10 @@ impl Face {
                     None => format!("gaps: none on {label}"),
                     Some((a, b)) => format!("gaps: {end} on {label} is {} at {}", gaps_len(tl, b - a), gaps_at(tl.fps(), a)),
                 };
-                self.last_error = None;
-                self.note = Some(note);
+                self.notes.error = None;
+                self.notes.set(Some(note));
             }
-            Err(e) => self.last_error = Some(format!("gaps: {e}")),
+            Err(e) => self.notes.error = Some(format!("gaps: {e}")),
         }
         true
     }
@@ -17171,11 +17030,11 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let n = self.state.timeline.markers.len().saturating_sub(before);
-                self.note = Some(if n == 1 { String::from("marker-at-marks: 1 marker added") } else { format!("marker-at-marks: {n} markers added") });
+                self.notes.set(Some(if n == 1 { String::from("marker-at-marks: 1 marker added") } else { format!("marker-at-marks: {n} markers added") }));
             }
-            Err(EditError::Marks) => self.last_error = Some(String::from("marker-at-marks: no in or out mark is set")),
-            Err(EditError::Marker) => self.last_error = Some(String::from("marker-at-marks: every set mark already has a marker")),
-            Err(e) => self.last_error = Some(format!("marker-at-marks: {e}")),
+            Err(EditError::Marks) => self.notes.error = Some(String::from("marker-at-marks: no in or out mark is set")),
+            Err(EditError::Marker) => self.notes.error = Some(String::from("marker-at-marks: every set mark already has a marker")),
+            Err(e) => self.notes.error = Some(format!("marker-at-marks: {e}")),
         }
         Some(true)
     }
@@ -17203,11 +17062,11 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let n = before.saturating_sub(self.state.timeline.markers.len());
-                self.note = Some((if n == 1 { String::from("marker-clear-marks: 1 marker removed") } else { format!("marker-clear-marks: {n} markers removed") }) + &straddle_note(self.state.marker_straddles())); // STRIAMARKERMARKSRANGES (SR9495): the straddlers kept (file tail)
+                self.notes.set(Some((if n == 1 { String::from("marker-clear-marks: 1 marker removed") } else { format!("marker-clear-marks: {n} markers removed") }) + &straddle_note(self.state.marker_straddles()))); // STRIAMARKERMARKSRANGES (SR9495): the straddlers kept (file tail)
             }
-            Err(e @ EditError::NoMarks(_)) => self.last_error = Some(format!("marker-clear-marks: {e}")), // SR10230: the refusal names the missing mark
-            Err(EditError::Marker) => self.last_error = Some(String::from("marker-clear-marks: no marker between the marks") + &straddle_refusal(self.state.marker_straddles())), // STRIAMARKERMARKSRANGES (SR9495): the straddlers named (file tail)
-            Err(e) => self.last_error = Some(format!("marker-clear-marks: {e}")),
+            Err(e @ EditError::NoMarks(_)) => self.notes.error = Some(format!("marker-clear-marks: {e}")), // SR10230: the refusal names the missing mark
+            Err(EditError::Marker) => self.notes.error = Some(String::from("marker-clear-marks: no marker between the marks") + &straddle_refusal(self.state.marker_straddles())), // STRIAMARKERMARKSRANGES (SR9495): the straddlers named (file tail)
+            Err(e) => self.notes.error = Some(format!("marker-clear-marks: {e}")),
         }
         Some(true)
     }
@@ -17227,12 +17086,12 @@ impl Face {
         }
         match self.state.select_at_markers() {
             Ok(n) => {
-                self.last_error = None;
-                self.note = Some(format!("select-at-markers: {n} clip{} selected", if n == 1 { "" } else { "s" }));
+                self.notes.error = None;
+                self.notes.set(Some(format!("select-at-markers: {n} clip{} selected", if n == 1 { "" } else { "s" })));
             }
-            Err(EditError::Marker) => self.last_error = Some("select-at-markers: no marker".to_string()),
-            Err(EditError::NoClip) => self.last_error = Some("select-at-markers: no clip starts on a marker".to_string()),
-            Err(e) => self.last_error = Some(format!("select-at-markers: {e}")),
+            Err(EditError::Marker) => self.notes.error = Some("select-at-markers: no marker".to_string()),
+            Err(EditError::NoClip) => self.notes.error = Some("select-at-markers: no clip starts on a marker".to_string()),
+            Err(e) => self.notes.error = Some(format!("select-at-markers: {e}")),
         }
         Some(true)
     }
@@ -17252,12 +17111,12 @@ impl Face {
         }
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
-                self.last_error = None;
+                self.notes.error = None;
                 let n = self.state.set.len();
-                self.note = Some(format!("select-here: {n} clip{} selected", if n == 1 { "" } else { "s" }));
+                self.notes.set(Some(format!("select-here: {n} clip{} selected", if n == 1 { "" } else { "s" })));
             }
-            Err(EditError::NoClip) => self.last_error = Some(String::from("select-here: no clip under the playhead")),
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(EditError::NoClip) => self.notes.error = Some(String::from("select-here: no clip under the playhead")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -17284,7 +17143,7 @@ impl Face {
         }
         let (t, k) = self.marker_near();
         let Some(k) = k else {
-            self.note = Some("marker-list: no marker".to_string());
+            self.notes.set(Some("marker-list: no marker".to_string()));
             return Some(true);
         };
         let n = t.len();
@@ -17301,7 +17160,7 @@ impl Face {
         if n > 5 {
             line.push_str(&format!("; {n} markers"));
         }
-        self.note = Some(line);
+        self.notes.set(Some(line));
         Some(true)
     }
 }
@@ -17323,9 +17182,6 @@ fn around_no_tc(v: &str) -> String {
 // (`Layout::hit` through `Face::layout` at `Face::pointer`, the call `hovered_clip` makes) on a clip or an empty spot of a
 // track. The ruler, off the band, no pointer or a live drag: no row, the parent's fallback. A selection wins.
 // NLE-TRACK-INFO-HOVER-BUTTON built by SR9950 (`TRACK_INFO_BUTTON`: the Track ? button's form reads no pointer).
-
-impl Face {
-}
 
 // ---- STRIATRACKINFOPAIRED (LEDGER SR9474): the paired crossfades in the track note (named tail block) ----
 // An audio track's crossfade count is its explicit `Timeline::audio_xfades` records plus the crossfades a video transition
@@ -17361,9 +17217,9 @@ mod striaviewinfomore_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(f.zoom_at(1, 319.0));
         assert!(f.verb("view-info"));
-        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:20 .. 00:00:01:14, all rows, 42% of the timeline, playhead 00:00:00:20 left of view"));
-        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, 0, false, None));
-        println!("striaviewinfomore: {:?}", f.note);
+        assert_eq!(f.notes.note.as_deref(), Some("view-info: 00:00:00:20 .. 00:00:01:14, all rows, 42% of the timeline, playhead 00:00:00:20 left of view"));
+        assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty(), f.notes.error.take()), (0, 0, false, None));
+        println!("striaviewinfomore: {:?}", f.notes.note);
     }
 
     /// The playhead at the end (35), then a wheel zoom about x 0: the view is ticks 0..19, the playhead 16 ticks right
@@ -17375,9 +17231,9 @@ mod striaviewinfomore_tests {
         f.state.seek(35);
         assert!(f.zoom_at(1, 0.0));
         assert!(f.verb("view-info"));
-        assert_eq!(f.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:00:19, all rows, 57% of the timeline, playhead 00:00:00:16 right of view"));
+        assert_eq!(f.notes.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:00:19, all rows, 57% of the timeline, playhead 00:00:00:16 right of view"));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (35, 0, false));
-        println!("striaviewinfomore: {:?}", f.note);
+        println!("striaviewinfomore: {:?}", f.notes.note);
     }
 
     /// An empty timeline (every clip cleared) has no coverage clause; the playhead at 0 is in view.
@@ -17389,7 +17245,7 @@ mod striaviewinfomore_tests {
         }
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(f.verb("view-info"));
-        let note = f.note.clone().unwrap_or_default();
+        let note = f.notes.note.clone().unwrap_or_default();
         assert!(note.starts_with("view-info: ") && note.ends_with(", playhead in view") && !note.contains("% of the timeline"), "{note}");
         println!("striaviewinfomore: {note:?}");
     }
@@ -17424,13 +17280,13 @@ impl Face {
         }
         let text = w.collect::<Vec<_>>().join(" ");
         if text.is_empty() {
-            self.note = Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), key_actions().len()));
+            self.notes.set(Some(format!("words: {} words, {} key actions, try words <text>", VERBS.len(), key_actions().len())));
             return Some(true);
         }
         let low = text.to_ascii_lowercase();
         let hits: Vec<&'static str> = VERBS.iter().copied().chain(key_actions()).filter(|x| x.to_ascii_lowercase().contains(low.as_str())).collect();
         if hits.is_empty() {
-            self.last_error = Some(format!("words: nothing matches '{text}'"));
+            self.notes.error = Some(format!("words: nothing matches '{text}'"));
             return Some(true);
         }
         let shown: Vec<String> = hits
@@ -17442,7 +17298,7 @@ impl Face {
             })
             .collect();
         let more = if hits.len() > WORDS_SHOWN { format!("; {} {}", hits.len(), words_noun(&hits)) } else { String::new() };
-        self.note = Some(self.words_fit(format!("words {text}: {}{more}", shown.iter().zip(&hits).map(|(s, x)| format!("{x}{}{}", words_syntax(x), &s[x.len()..])).collect::<Vec<String>>().join(", ")))); // STRIAWORDSSYNTAX (SR9937): each listed word's argument form before its key, the note fitted to the row (file tail)
+        self.notes.set(Some(self.words_fit(format!("words {text}: {}{more}", shown.iter().zip(&hits).map(|(s, x)| format!("{x}{}{}", words_syntax(x), &s[x.len()..])).collect::<Vec<String>>().join(", "))))); // STRIAWORDSSYNTAX (SR9937): each listed word's argument form before its key, the note fitted to the row (file tail)
         Some(true)
     }
 }
@@ -17462,7 +17318,7 @@ impl Face {
         let step = timeline_core::editor::marker_every_word(v)?;
         let w = v.trim();
         if let Err(why) = self.state.marker_every_ticks(step) {
-            self.last_error = Some(match why {
+            self.notes.error = Some(match why {
                 MarkerEvery::Step => format!("{w}: {MARKER_EVERY_FORMS}"),
                 MarkerEvery::NoRate => format!("{w}: the timeline has no whole-number frame rate, so a step does not map to frames"),
                 MarkerEvery::Empty => format!("{w}: the timeline is empty and no range is marked"),
@@ -17475,10 +17331,10 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let k = self.state.timeline.markers.len().saturating_sub(before);
-                self.note = Some(if k == 1 { format!("marker-every {n}: 1 marker added") } else { format!("marker-every {n}: {k} markers added") });
+                self.notes.set(Some(if k == 1 { format!("marker-every {n}: 1 marker added") } else { format!("marker-every {n}: {k} markers added") }));
             }
-            Err(EditError::Marker) => self.last_error = Some(format!("{w}: every {unit} tick is marked")),
-            Err(e) => self.last_error = Some(format!("{w}: {e}")),
+            Err(EditError::Marker) => self.notes.error = Some(format!("{w}: every {unit} tick is marked")),
+            Err(e) => self.notes.error = Some(format!("{w}: {e}")),
         }
         Some(true)
     }
@@ -17508,12 +17364,12 @@ impl Face {
             }
         }
         if picks.is_empty() {
-            self.last_error = Some("select-view: no clip lies wholly in view".to_string());
+            self.notes.error = Some("select-view: no clip lies wholly in view".to_string());
             return Some(true);
         }
         self.state.select_many(&picks, false);
         let n = picks.len();
-        self.note = Some(if n == 1 { "select-view: 1 clip selected".to_string() } else { format!("select-view: {n} clips selected") });
+        self.notes.set(Some(if n == 1 { "select-view: 1 clip selected".to_string() } else { format!("select-view: {n} clips selected") }));
         Some(true)
     }
 }
@@ -17529,12 +17385,12 @@ mod striaselectview_tests {
         let (tl, src) = synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(f.verb("select-view"));
-        assert_eq!(f.note.as_deref(), Some("select-view: 6 clips selected"));
+        assert_eq!(f.notes.note.as_deref(), Some("select-view: 6 clips selected"));
         assert_eq!(f.state.set, vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]);
         assert_eq!(f.state.selection, Some((0, 0)));
-        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.notes.error.take()), (0, false, None));
         assert_eq!((f.state.playhead, f.state.zoom, f.row0()), (0, timeline_core::editor::ZOOM_DEFAULT, 0));
-        println!("striaselectview: {:?}", f.note);
+        println!("striaselectview: {:?}", f.notes.note);
     }
 
     /// 320x100 at 64 px shows one row: track 0's three clips, then track 1's after `rows-down`; at zoom 16 with the playhead
@@ -17545,16 +17401,16 @@ mod striaselectview_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 100), PixelOrder::Rgba, false);
         assert!(f.verb("rows+"));
         assert!(f.verb("select-view"));
-        assert_eq!((f.note.as_deref(), f.state.set.clone()), (Some("select-view: 3 clips selected"), vec![(0, 0), (0, 1), (0, 2)]));
+        assert_eq!((f.notes.note.as_deref(), f.state.set.clone()), (Some("select-view: 3 clips selected"), vec![(0, 0), (0, 1), (0, 2)]));
         assert!(f.verb("rows-down"));
         assert!(f.verb("select-view"));
-        assert_eq!((f.note.as_deref(), f.state.set.clone()), (Some("select-view: 3 clips selected"), vec![(1, 0), (1, 1), (1, 2)]));
+        assert_eq!((f.notes.note.as_deref(), f.state.set.clone()), (Some("select-view: 3 clips selected"), vec![(1, 0), (1, 1), (1, 2)]));
         assert!(f.verb("zoom+"));
         f.state.seek(25);
         assert!(f.verb("select-view"));
-        assert_eq!((f.note.as_deref(), f.state.set.clone(), f.state.selection), (Some("select-view: 1 clip selected"), vec![(1, 2)], Some((1, 2))));
-        assert_eq!((f.state.playhead, f.row0(), f.state.undo_depth(), f.last_error.take()), (25, 1, 0, None));
-        println!("striaselectview: {:?}", f.note);
+        assert_eq!((f.notes.note.as_deref(), f.state.set.clone(), f.state.selection), (Some("select-view: 1 clip selected"), vec![(1, 2)], Some((1, 2))));
+        assert_eq!((f.state.playhead, f.row0(), f.state.undo_depth(), f.notes.error.take()), (25, 1, 0, None));
+        println!("striaselectview: {:?}", f.notes.note);
     }
 
     /// At 32 px per tick with the playhead at 22 the page is ticks 20..29: no clip lies wholly in it, so the word refuses
@@ -17567,7 +17423,7 @@ mod striaselectview_tests {
         f.state.zoom = 32;
         f.state.seek(22);
         assert!(f.verb("select-view"));
-        assert_eq!(f.last_error.take(), Some("select-view: no clip lies wholly in view".to_string()));
+        assert_eq!(f.notes.error.take(), Some("select-view: no clip lies wholly in view".to_string()));
         assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 0)), 0, false));
         println!("striaselectview: refused at ticks 20..29");
     }
@@ -17594,69 +17450,6 @@ mod striaselectview_tests {
 // note sets `drag_noted`, so the `BrowserClick` a surface sends after the button-up does not clear it; the next taken
 // message resets the flag and an input clears the note as before.
 
-impl Face {
-    /// STRIADRAGNOTE: the note for the committed drag `d` (every kind, through [`Face::drag_note_text`]); see the block comment.
-    fn drag_note(&mut self, d: &Drag, t0: Option<i64>) {
-        let Some(note) = self.drag_note_text(&self.state, d, t0) else { return };
-        self.last_error = None;
-        self.core.drag_noted = true;
-        self.note = Some(note);
-    }
-    /// STRIADRAGNOTE / STRIADRAGLIVE (SR9491): THE wording of drag `d` read from `st`, the state AFTER that drag's commit:
-    /// the committed state for the finished note, `Drag::shown`'s scratch commit for the live line; `None`: no note.
-    /// `t0`: a transition edge drag's length before the drag (`drag_transition_len` on the uncommitted state).
-    fn drag_note_text(&self, st: &EditorState, d: &Drag, t0: Option<i64>) -> Option<String> {
-        if d.kind == DragKind::Move && d.to_track != d.track {
-            return Some(move_note("move", &st.timeline, &st.set));
-        }
-        let sel = st.selected();
-        let reel = sel.map(|c| st.timeline.source(c.src).map_or_else(|| c.src.0.to_string(), |x| x.reel.clone()));
-        let by = self.drag_note_len(d.delta, true);
-        Some(match (d.kind, sel, reel) {
-            (DragKind::Move, c, _) => {
-                let n = st.set.len().max(1);
-                let at = c.filter(|_| n == 1).map_or_else(String::new, |c| format!(", at {}", self.drag_note_len(c.at, false)));
-                format!("move: {n} clip{} by {by}{at}", if n == 1 { "" } else { "s" })
-            }
-            (DragKind::TrimIn, Some(c), Some(r)) => format!("trim: {r} in by {by}, duration {}", self.drag_note_len(c.len(), false)),
-            (DragKind::TrimOut, Some(c), Some(r)) => format!("trim: {r} out by {by}, duration {}", self.drag_note_len(c.len(), false)),
-            (DragKind::Slip, Some(c), Some(r)) => format!("slip: {r} by {by}, source in {}", self.drag_note_len(c.src_in, false)),
-            (DragKind::Slide, Some(c), Some(r)) => format!("slide: {r} by {by}, at {}", self.drag_note_len(c.at, false)),
-            (DragKind::TransitionIn | DragKind::TransitionOut, _, _) => {
-                let len = drag_transition_len(st, d)?;
-                let edge = if d.kind == DragKind::TransitionIn { "in" } else { "out" };
-                let moved = t0.map_or(d.delta, |was| if d.kind == DragKind::TransitionIn { was - len } else { len - was });
-                format!("transition: {edge} by {}, duration {}", self.drag_note_len(moved, true), self.drag_note_len(len, false))
-            }
-            (DragKind::TrackGain, _, _) => d.track_gain_note(&st.timeline)?, // STRIATRACKGAINDRAG (SR9987): timeline_core's line, live and finished
-            (DragKind::GainEnv, _, _) if d.at.1 != d.origin.1 && st.selected().is_some_and(|c| c.gain_env.is_empty()) => audio_line("gain", &st.selected()?, &[]), // STRIACLIPGAINDRAG (SR9982): a gain line drag reads `gain <dB>` (timeline_core view.rs tail)
-            _ => return None,
-        })
-    }
-    /// The face's timecode-or-tick rule (`HH:MM:SS:FF`, the tick count when the rate is not an integer fps) on `|t|`,
-    /// `+` / `-` first when `signed`. The fold swap: `timeline_core::editor::jump_tc` (STRIAJUMPTCONE SR9319).
-    fn drag_note_len(&self, t: i64, signed: bool) -> String {
-        let sign = if !signed { "" } else if t < 0 { "-" } else { "+" };
-        let a = t.saturating_abs();
-        let len = self.state.timeline.fps().map_or_else(|| a.to_string(), |f| timeline_core::edl::timecode(a, f));
-        format!("{sign}{len}")
-    }
-    /// The head of [`Face::clear_note`]: true (the note kept) for the `BrowserClick` right after a drag note; every
-    /// taken message resets the flag.
-    fn drag_note_spared(&mut self, msg: &SMessage) -> bool {
-        let spare = self.core.drag_noted && matches!(msg, SMessage::BrowserClick(..));
-        self.core.drag_noted = false;
-        spare
-    }
-}
-
-/// SR10228: the length of the transition a transition edge drag `d` holds, read from `st`; `None` for any other drag.
-fn drag_transition_len(st: &EditorState, d: &Drag) -> Option<i64> {
-    if !matches!(d.kind, DragKind::TransitionIn | DragKind::TransitionOut) {
-        return None;
-    }
-    Some(st.timeline.tracks.get(d.track)?.transitions.get(d.idx)?.dur)
-}
 
 #[cfg(test)]
 mod striadragnote_tests {
@@ -17675,10 +17468,10 @@ mod striadragnote_tests {
         face.on(&SMessage::BrowserMouseMove(134.0, 113.0, 0));
         face.on(&SMessage::BrowserButton { down: false, x: 134.0, y: 113.0, mods: 0, surface: 0 });
         assert_eq!(face.state.selected_transition().map(|x| x.dur), Some(7));
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
-        assert_eq!(face.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07"));
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
+        assert_eq!(face.notes.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07"));
         face.on(&SMessage::BrowserClick(134.0, 113.0, 0));
-        assert_eq!(face.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07"), "the trailing click keeps it");
+        assert_eq!(face.notes.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07"), "the trailing click keeps it");
     }
 
     /// SR10228: the left edge dragged +48 px (6 ticks) past the 4-tick dissolve's far side lands the one-tick floor, and
@@ -17691,9 +17484,9 @@ mod striadragnote_tests {
         face.on(&SMessage::BrowserButton { down: true, x: 82.0, y: 113.0, mods: 0, surface: 0 });
         face.on(&SMessage::BrowserMouseMove(130.0, 113.0, 0));
         face.on(&SMessage::BrowserButton { down: false, x: 130.0, y: 113.0, mods: 0, surface: 0 });
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         assert_eq!(face.state.selected_transition().map(|x| x.dur), Some(1));
-        assert_eq!(face.note.as_deref(), Some("transition: in by +00:00:00:03, duration 00:00:00:01"));
+        assert_eq!(face.notes.note.as_deref(), Some("transition: in by +00:00:00:03, duration 00:00:00:01"));
     }
 }
 // ---- STRIARAZORNOTE (LEDGER SR9469): split-all / split-sel name what they cut on the face note (named tail block) ----
@@ -17714,13 +17507,13 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
                 let n = if v == "split-marks" { self.state.timeline.tracks.iter().map(|t| t.clips.len()).sum::<usize>() - n0 } else { self.state.set.len() }; // STRIASPLITMARKSNOTE (SR9493): split-marks counts its cuts
-                self.last_error = None;
-                self.note = Some(format!("{v}: {n} clip{} split{}", if n == 1 { "" } else { "s" }, razor_skip_note(k))); // STRIARAZORALLLOCK (SR9820): `, <k> locked track(s) skipped`, nothing at 0 (file tail)
+                self.notes.error = None;
+                self.notes.set(Some(format!("{v}: {n} clip{} split{}", if n == 1 { "" } else { "s" }, razor_skip_note(k)))); // STRIARAZORALLLOCK (SR9820): `, <k> locked track(s) skipped`, nothing at 0 (file tail)
             }
             Err(EditError::NoClip) => {
-                self.last_error = Some(match v { "split-all" => "split-all: no clip under the playhead", "split-sel" => "split-sel: no selected clip under the playhead", _ => "split-marks: no clip under the in or out mark" }.to_string()); // STRIASPLITMARKSNOTE (SR9493): the third word
+                self.notes.error = Some(match v { "split-all" => "split-all: no clip under the playhead", "split-sel" => "split-sel: no selected clip under the playhead", _ => "split-marks: no clip under the in or out mark" }.to_string()); // STRIASPLITMARKSNOTE (SR9493): the third word
             }
-            Err(e) => self.last_error = Some(razor_locked_text(v, e, k)), // STRIARAZORALLLOCK (SR9820): every track to cut locked names the count, else `<word>: <e>` (file tail)
+            Err(e) => self.notes.error = Some(razor_locked_text(v, e, k)), // STRIARAZORALLLOCK (SR9820): every track to cut locked names the count, else `<word>: <e>` (file tail)
         }
         Some(true)
     }
@@ -17753,11 +17546,11 @@ impl Face {
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
             Ok(()) => {
                 let n = before.saturating_sub(self.state.timeline.markers.len());
-                self.note = Some((if n == 1 { String::from("marker-keep-marks: 1 marker removed") } else { format!("marker-keep-marks: {n} markers removed") }) + &straddle_note(self.state.marker_straddles())); // STRIAMARKERMARKSRANGES (SR9495): the straddlers kept (file tail)
+                self.notes.set(Some((if n == 1 { String::from("marker-keep-marks: 1 marker removed") } else { format!("marker-keep-marks: {n} markers removed") }) + &straddle_note(self.state.marker_straddles()))); // STRIAMARKERMARKSRANGES (SR9495): the straddlers kept (file tail)
             }
-            Err(e @ EditError::NoMarks(_)) => self.last_error = Some(format!("marker-keep-marks: {e}")), // SR10230: the refusal names the missing mark
-            Err(EditError::Marker) => self.last_error = Some(String::from("marker-keep-marks: no marker outside the marks") + &straddle_refusal(self.state.marker_straddles())), // STRIAMARKERMARKSRANGES (SR9495): the straddlers named (file tail)
-            Err(e) => self.last_error = Some(format!("marker-keep-marks: {e}")),
+            Err(e @ EditError::NoMarks(_)) => self.notes.error = Some(format!("marker-keep-marks: {e}")), // SR10230: the refusal names the missing mark
+            Err(EditError::Marker) => self.notes.error = Some(String::from("marker-keep-marks: no marker outside the marks") + &straddle_refusal(self.state.marker_straddles())), // STRIAMARKERMARKSRANGES (SR9495): the straddlers named (file tail)
+            Err(e) => self.notes.error = Some(format!("marker-keep-marks: {e}")),
         }
         Some(true)
     }
@@ -17780,10 +17573,10 @@ impl Face {
         }
         match transition_list_line(&self.state) {
             Ok(s) => {
-                self.last_error = None;
-                self.note = Some(s);
+                self.notes.error = None;
+                self.notes.set(Some(s));
             }
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -17830,12 +17623,12 @@ impl Face {
                 Some((a, b)) => {
                     self.state.seek(a);
                     let fps = self.state.timeline.fps();
-                    self.last_error = None;
-                    self.note = Some(format!("{v}: gap {} - {}", gaps_at(fps, a), gaps_at(fps, b)));
+                    self.notes.error = None;
+                    self.notes.set(Some(format!("{v}: gap {} - {}", gaps_at(fps, a), gaps_at(fps, b))));
                 }
-                None => self.last_error = Some(format!("{v}: no gap on {}", gaps_note_label(&self.state.timeline, t))),
+                None => self.notes.error = Some(format!("{v}: no gap on {}", gaps_note_label(&self.state.timeline, t))),
             },
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         true
     }
@@ -17857,11 +17650,11 @@ impl Face {
             Ok(()) => {
                 // A landing tick held no marker before (a marker on an edge never moves), so this counts the moves.
                 let n = self.state.timeline.markers.iter().filter(|m| before.binary_search(&m.at).is_err()).count();
-                self.note = Some(if n == 1 { String::from("marker-snap: 1 marker moved") } else { format!("marker-snap: {n} markers moved") });
+                self.notes.set(Some(if n == 1 { String::from("marker-snap: 1 marker moved") } else { format!("marker-snap: {n} markers moved") }));
             }
-            Err(EditError::Marker) if before.is_empty() => self.last_error = Some(String::from("marker-snap: no marker")),
-            Err(EditError::Marker) => self.last_error = Some(String::from("marker-snap: no marker within one second of a free clip edge")),
-            Err(e) => self.last_error = Some(format!("marker-snap: {e}")),
+            Err(EditError::Marker) if before.is_empty() => self.notes.error = Some(String::from("marker-snap: no marker")),
+            Err(EditError::Marker) => self.notes.error = Some(String::from("marker-snap: no marker within one second of a free clip edge")),
+            Err(e) => self.notes.error = Some(format!("marker-snap: {e}")),
         }
         Some(true)
     }
@@ -17916,8 +17709,8 @@ impl Face {
         }
         let sel = self.state.selection.map(|(t, _)| t);
         let n = track_list_line(&self.state.timeline, sel);
-        self.last_error = None;
-        self.note = Some(format!("{v}: {n}"));
+        self.notes.error = None;
+        self.notes.set(Some(format!("{v}: {n}")));
         Some(true)
     }
 }
@@ -17959,7 +17752,7 @@ impl Face {
         if v != "selection-list" {
             return None;
         }
-        self.last_error = None;
+        self.notes.error = None;
         let tl = &self.state.timeline;
         let primary = self.state.selection;
         let mut first = None; // the primary's entry index
@@ -17986,7 +17779,7 @@ impl Face {
                 _ => format!("selection-list: {} ..; {n} clips", entries[..5].join(", ")),
             }
         };
-        self.note = Some(note);
+        self.notes.set(Some(note));
         Some(true)
     }
 }
@@ -18004,14 +17797,14 @@ impl Face {
             return None;
         }
         if !rest.trim().is_empty() {
-            self.last_error = Some("source-list: usage: source-list".into());
+            self.notes.error = Some("source-list: usage: source-list".into());
             return Some(true);
         }
-        self.last_error = None;
+        self.notes.error = None;
         let counts = self.source_clip_counts();
         let n = counts.len();
         if n == 0 {
-            self.note = Some("source-list: no source".to_string());
+            self.notes.set(Some("source-list: no source".to_string()));
             return Some(true);
         }
         let mut list = counts
@@ -18027,7 +17820,7 @@ impl Face {
         if n > 6 {
             list.push_str(&format!(" ..; {n} sources"));
         }
-        self.note = Some(format!("source-list: {list}"));
+        self.notes.set(Some(format!("source-list: {list}")));
         Some(true)
     }
     /// STRIASOURCELIST: each source's reel and the number of clips on every track that play it, in bin order.
@@ -18051,13 +17844,13 @@ impl Face {
             return None;
         }
         let Some((row, s, e)) = self.view_selection_span() else {
-            self.last_error = Some("view-selection: nothing is selected".to_string());
+            self.notes.error = Some("view-selection: nothing is selected".to_string());
             return Some(true);
         };
         let (_, first, last, shown) = self.view_shown();
         let span_in = s >= first && e <= last + 1;
         if span_in && shown.contains(&row) {
-            self.note = Some("view-selection: the selection is already in view".to_string());
+            self.notes.set(Some("view-selection: the selection is already in view".to_string()));
             return Some(true);
         }
         self.show_row(row);
@@ -18066,7 +17859,7 @@ impl Face {
         }
         let (_, first, last, _) = self.view_shown();
         let tl = &self.state.timeline;
-        self.note = Some(format!("view-selection: showing {} .. {}, row {}", view_info_time(tl, first), view_info_time(tl, last), row + 1));
+        self.notes.set(Some(format!("view-selection: showing {} .. {}, row {}", view_info_time(tl, first), view_info_time(tl, last), row + 1)));
         Some(true)
     }
 }
@@ -18079,7 +17872,7 @@ mod striaviewselection_tests {
         let (tl, src) = synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(f.verb("view-selection"));
-        assert_eq!(f.last_error.take(), Some("view-selection: nothing is selected".to_string()));
+        assert_eq!(f.notes.error.take(), Some("view-selection: nothing is selected".to_string()));
         assert_eq!((f.layout().t0, f.row0(), f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, 0, 0, false));
         println!("striaviewselection: refused with nothing selected");
     }
@@ -18090,9 +17883,9 @@ mod striaviewselection_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         f.state.select(0, 0).unwrap();
         assert!(f.verb("view-selection"));
-        assert_eq!(f.note.as_deref(), Some("view-selection: the selection is already in view"));
-        assert_eq!((f.layout().t0, f.row0(), f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, 0, 0, false, None));
-        println!("striaviewselection: {:?}", f.note);
+        assert_eq!(f.notes.note.as_deref(), Some("view-selection: the selection is already in view"));
+        assert_eq!((f.layout().t0, f.row0(), f.state.undo_depth(), f.dirty(), f.notes.error.take()), (0, 0, 0, false, None));
+        println!("striaviewselection: {:?}", f.notes.note);
     }
     /// At 32 px per tick the page is 10 ticks: selecting (1,2) [25,35) moves the page to start at 25 with the playhead
     /// left at 0; a set (0,1) [10,20) + (1,2) from page 0 starts the page at 10 and names the primary's row 1.
@@ -18103,17 +17896,17 @@ mod striaviewselection_tests {
         f.state.zoom = 32;
         f.state.select(1, 2).unwrap();
         assert!(f.verb("view-selection"));
-        assert_eq!(f.note.as_deref(), Some("view-selection: showing 00:00:01:00 .. 00:00:01:09, row 2"));
+        assert_eq!(f.notes.note.as_deref(), Some("view-selection: showing 00:00:01:00 .. 00:00:01:09, row 2"));
         assert_eq!((f.layout().t0, f.state.playhead, f.state.zoom, f.state.selection), (25, 0, 32, Some((1, 2))));
-        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.notes.error.take()), (0, false, None));
         let (_, src) = synth_fixture();
         let mut g = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         g.state.zoom = 32;
         g.state.select_many(&[(0, 1), (1, 2)], false);
         assert!(g.verb("view-selection"));
-        assert_eq!(g.note.as_deref(), Some("view-selection: showing 00:00:00:10 .. 00:00:00:19, row 1"));
+        assert_eq!(g.notes.note.as_deref(), Some("view-selection: showing 00:00:00:10 .. 00:00:00:19, row 1"));
         assert_eq!((g.layout().t0, g.state.playhead, g.state.set.clone()), (10, 0, vec![(0, 1), (1, 2)]));
-        println!("striaviewselection: {:?} / {:?}", f.note, g.note);
+        println!("striaviewselection: {:?} / {:?}", f.notes.note, g.notes.note);
     }
     /// 320x100 at 64 px shows one row: selecting (1,0) [0,10) moves the band to row 1 and leaves the page at 0.
     #[test]
@@ -18124,9 +17917,9 @@ mod striaviewselection_tests {
         f.state.select(1, 0).unwrap();
         assert_eq!(f.row0(), 0);
         assert!(f.verb("view-selection"));
-        assert_eq!(f.note.as_deref(), Some("view-selection: showing 00:00:00:00 .. 00:00:01:14, row 2"));
-        assert_eq!((f.row0(), f.layout().t0, f.state.playhead, f.state.undo_depth(), f.last_error.take()), (1, 0, 0, 0, None));
-        println!("striaviewselection: {:?}", f.note);
+        assert_eq!(f.notes.note.as_deref(), Some("view-selection: showing 00:00:00:00 .. 00:00:01:14, row 2"));
+        assert_eq!((f.row0(), f.layout().t0, f.state.playhead, f.state.undo_depth(), f.notes.error.take()), (1, 0, 0, 0, None));
+        println!("striaviewselection: {:?}", f.notes.note);
     }
     /// `view-selection` is a VERBS word before `help`, and `help` stays last.
     #[test]
@@ -18155,7 +17948,7 @@ impl Face {
         let tl = &self.state.timeline;
         let track = self.clip_list_track(); // STRIACLIPPICK (SR9509): the track rule lifted into one fn both words call (file tail)
         let Some(t) = track else {
-            self.last_error = Some("clip-list: no such track".into());
+            self.notes.error = Some("clip-list: no such track".into());
             return Some(true);
         };
         let clips = &tl.tracks[t].clips;
@@ -18180,8 +17973,8 @@ impl Face {
             let count = if n > 5 { format!("; {n} clip{}", if n == 1 { "" } else { "s" }) } else { String::new() };
             format!("clip-list: {label}: {before}{}{after}{count}", items.join(", "))
         };
-        self.last_error = None;
-        self.note = Some(note);
+        self.notes.error = None;
+        self.notes.set(Some(note));
         Some(true)
     }
 }
@@ -18221,13 +18014,13 @@ impl Face {
         }
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
-                self.last_error = None;
+                self.notes.error = None;
                 let n = self.state.set.len();
-                self.note = Some(format!("select-here {arg}: {n} clip{} selected", if n == 1 { "" } else { "s" }));
+                self.notes.set(Some(format!("select-here {arg}: {n} clip{} selected", if n == 1 { "" } else { "s" })));
             }
-            Err(EditError::NoClip) => self.last_error = Some(format!("select-here {arg}: no {arg} clip under the playhead")),
-            Err(EditError::NotKind) => self.last_error = Some(format!("select-here: '{arg}' is not video or audio")),
-            Err(e) => self.last_error = Some(format!("{v}: {e}")),
+            Err(EditError::NoClip) => self.notes.error = Some(format!("select-here {arg}: no {arg} clip under the playhead")),
+            Err(EditError::NotKind) => self.notes.error = Some(format!("select-here: '{arg}' is not video or audio")),
+            Err(e) => self.notes.error = Some(format!("{v}: {e}")),
         }
         Some(true)
     }
@@ -18258,12 +18051,12 @@ impl Face {
             None
         };
         if let Some(r) = refusal {
-            self.last_error = Some(r);
+            self.notes.error = Some(r);
             return Some(true);
         }
         match self.state.verb(v).unwrap_or(Err(EditError::Marker)) {
-            Ok(()) => self.note = Some(if n == 1 { format!("{w}: 1 marker renamed") } else { format!("{w}: {n} markers renamed") }),
-            Err(e) => self.last_error = Some(format!("{w}: {e}")),
+            Ok(()) => self.notes.set(Some(if n == 1 { format!("{w}: 1 marker renamed") } else { format!("{w}: {n} markers renamed") })),
+            Err(e) => self.notes.error = Some(format!("{w}: {e}")),
         }
         Some(true)
     }
@@ -18290,8 +18083,7 @@ impl Face {
     /// STRIADRAGLIVE: the live line for the live drag; see the block comment.
     fn drag_live(&mut self) {
         let Some(d) = self.core.drag else { return };
-        let t0 = drag_transition_len(&self.state, &d); // SR10228: the edge's length before the drag
-        self.note = d.shown(&self.state).and_then(|st| self.drag_note_text(&st, &d, t0)).map(|n| format!("{n} .."));
+        self.notes.set(timeline_core::face::notes::drag_live(&self.state, &d)); // STRIAFACENOTES (SR1320): timeline_core::face's live line
     }
 }
 
@@ -18309,12 +18101,12 @@ mod striadraglive_tests {
         let tl = tl.add_transition(0, 10, TransitionKind::Dissolve, 4).unwrap();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         face.on(&SMessage::BrowserButton { down: true, x: 110.0, y: 113.0, mods: 0, surface: 0 });
-        assert_eq!(face.note, None, "a drag that has not moved shows nothing");
+        assert_eq!(face.notes.note, None, "a drag that has not moved shows nothing");
         face.on(&SMessage::BrowserMouseMove(134.0, 113.0, 0));
-        assert_eq!(face.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07 .."));
+        assert_eq!(face.notes.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07 .."));
         assert_eq!((face.state.selected_transition().map(|x| x.dur), face.state.undo_depth()), (Some(4), 0), "nothing committed yet");
         face.on(&SMessage::BrowserButton { down: false, x: 134.0, y: 113.0, mods: 0, surface: 0 });
-        assert_eq!(face.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07"));
+        assert_eq!(face.notes.note.as_deref(), Some("transition: out by +00:00:00:03, duration 00:00:00:07"));
     }
 }
 
@@ -18343,7 +18135,7 @@ impl Face {
         let t = match transition_list_track(&self.state) {
             Ok(t) => t,
             Err(e) => {
-                self.last_error = Some(format!("transition-pick: {e}"));
+                self.notes.error = Some(format!("transition-pick: {e}"));
                 return Some(true);
             }
         };
@@ -18358,15 +18150,15 @@ impl Face {
             Some(_) => None,
         };
         if let Some(r) = refusal {
-            self.last_error = Some(r);
+            self.notes.error = Some(r);
             return Some(true);
         }
         match self.state.select_transition(t, k.unwrap_or(1) - 1) {
             Ok(()) => {
-                self.last_error = None;
-                self.note = Some(transition_info_line(&self.state));
+                self.notes.error = None;
+                self.notes.set(Some(transition_info_line(&self.state)));
             }
-            Err(e) => self.last_error = Some(format!("transition-pick: {e}")),
+            Err(e) => self.notes.error = Some(format!("transition-pick: {e}")),
         }
         Some(true)
     }
@@ -18396,13 +18188,13 @@ impl Face {
         }
         let name = w.collect::<Vec<_>>().join(" ");
         if name.is_empty() {
-            self.last_error = Some(String::from("key-of: name a key (key-of <key name>)"));
+            self.notes.error = Some(String::from("key-of: name a key (key-of <key name>)"));
         } else if let Some(act) = action_of_in(self.keys(), &name) { // STRIAKEYFORHELP (SR9889): the face's own table, the one the help reads
             let phrase = help_phrase(act);
             let tail = if phrase != act { format!(" ({phrase})") } else { String::new() };
-            self.note = Some(format!("key-of {name}: {act}{tail}"));
+            self.notes.set(Some(format!("key-of {name}: {act}{tail}")));
         } else {
-            self.note = Some(format!("key-of {name}: no action"));
+            self.notes.set(Some(format!("key-of {name}: no action")));
         }
         Some(true)
     }
@@ -18423,16 +18215,16 @@ impl Face {
         }
         let ph = self.state.playhead;
         if let Err(e) = self.state.verb(v).unwrap_or(Ok(())) {
-            self.last_error = Some(format!("playhead-snap: {e}"));
+            self.notes.error = Some(format!("playhead-snap: {e}"));
             return Some(true);
         }
         let now = self.state.playhead;
         if now != ph {
             let tl = &self.state.timeline;
             let dir = if now < ph { "earlier" } else { "later" };
-            self.note = Some(format!("playhead-snap: {}, {} {dir}", timeline_core::editor::jump_tc(tl, now), timeline_core::editor::jump_tc(tl, (now - ph).abs())));
+            self.notes.set(Some(format!("playhead-snap: {}, {} {dir}", timeline_core::editor::jump_tc(tl, now), timeline_core::editor::jump_tc(tl, (now - ph).abs()))));
         } else {
-            self.last_error = self.state.playhead_snap_target().err().map(|e| format!("playhead-snap: {e}"));
+            self.notes.error = self.state.playhead_snap_target().err().map(|e| format!("playhead-snap: {e}"));
         }
         Some(true)
     }
@@ -18468,8 +18260,8 @@ impl Face {
             }
             _ => String::from("clipboard-info: empty"),
         };
-        self.last_error = None;
-        self.note = Some(note);
+        self.notes.error = None;
+        self.notes.set(Some(note));
         Some(true)
     }
 }
@@ -18531,10 +18323,10 @@ mod striaviewtransition_tests {
         let mut f = transition_face((320, 160));
         f.state.zoom = 32;
         assert!(f.verb("view-selection"));
-        assert_eq!(f.note.as_deref(), Some("view-selection: showing 00:00:00:10 .. 00:00:00:19, row 1"));
+        assert_eq!(f.notes.note.as_deref(), Some("view-selection: showing 00:00:00:10 .. 00:00:00:19, row 1"));
         assert_eq!((f.layout().t0, f.state.playhead, f.state.zoom, f.state.transition, f.state.selection), (10, 0, 32, Some((0, 0)), None));
-        assert_eq!((f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, false, None));
-        println!("striaviewtransition: {:?}", f.note);
+        assert_eq!((f.state.undo_depth(), f.dirty(), f.notes.error.take()), (0, false, None));
+        println!("striaviewtransition: {:?}", f.notes.note);
     }
 
     /// At the default zoom the face shows ticks 0..39 and both rows: the transition is already in view.
@@ -18542,9 +18334,9 @@ mod striaviewtransition_tests {
     fn striaviewtransition_already_in_view() {
         let mut f = transition_face((320, 160));
         assert!(f.verb("view-selection"));
-        assert_eq!(f.note.as_deref(), Some("view-selection: the selection is already in view"));
-        assert_eq!((f.layout().t0, f.row0(), f.state.undo_depth(), f.dirty(), f.last_error.take()), (0, 0, 0, false, None));
-        println!("striaviewtransition: {:?}", f.note);
+        assert_eq!(f.notes.note.as_deref(), Some("view-selection: the selection is already in view"));
+        assert_eq!((f.layout().t0, f.row0(), f.state.undo_depth(), f.dirty(), f.notes.error.take()), (0, 0, 0, false, None));
+        println!("striaviewtransition: {:?}", f.notes.note);
     }
 
     /// A clip selected beside the transition wins: (1,2) [25,35) at 32 px starts the page at 25; the transition stays selected.
@@ -18554,9 +18346,9 @@ mod striaviewtransition_tests {
         f.state.zoom = 32;
         f.state.select(1, 2).unwrap();
         assert!(f.verb("view-selection"));
-        assert_eq!(f.note.as_deref(), Some("view-selection: showing 00:00:01:00 .. 00:00:01:09, row 2"));
+        assert_eq!(f.notes.note.as_deref(), Some("view-selection: showing 00:00:01:00 .. 00:00:01:09, row 2"));
         assert_eq!((f.layout().t0, f.state.playhead, f.state.transition), (25, 0, Some((0, 0))));
-        println!("striaviewtransition: {:?}", f.note);
+        println!("striaviewtransition: {:?}", f.notes.note);
     }
 
     /// 320x100 after `rows+` shows one row: with the band on row 1, the transition on row 0 moves the band back to 0.
@@ -18567,9 +18359,9 @@ mod striaviewtransition_tests {
         f.show_row(1);
         assert_eq!(f.row0(), 1);
         assert!(f.verb("view-selection"));
-        assert_eq!(f.note.as_deref(), Some("view-selection: showing 00:00:00:00 .. 00:00:01:14, row 1"));
-        assert_eq!((f.row0(), f.layout().t0, f.state.playhead, f.state.undo_depth(), f.last_error.take()), (0, 0, 0, 0, None));
-        println!("striaviewtransition: {:?}", f.note);
+        assert_eq!(f.notes.note.as_deref(), Some("view-selection: showing 00:00:00:00 .. 00:00:01:14, row 1"));
+        assert_eq!((f.row0(), f.layout().t0, f.state.playhead, f.state.undo_depth(), f.notes.error.take()), (0, 0, 0, 0, None));
+        println!("striaviewtransition: {:?}", f.notes.note);
     }
 }
 
@@ -18586,19 +18378,19 @@ impl Face {
     /// save's or autosave's own failure (`save_failed`), which the written document makes moot: the user reads the save line.
     fn save_noted(&mut self) -> Result<usize, String> {
         let changed = self.dirty();
-        let before = self.note.take();
+        let before = self.notes.note.take();
         let r = self.save();
-        let keep = self.note.take();
+        let keep = self.notes.note.take();
         if r.is_err() {
-            self.set_note(keep.or(before));
+            self.notes.set(keep.or(before));
             return r;
         }
         let failed = self.autosave.failed.take();
-        if failed.is_some() && self.last_error == failed {
-            self.last_error = None;
+        if failed.is_some() && self.notes.error == failed {
+            self.notes.error = None;
         }
         let line = if changed { format!("save: {}{}", self.doc_info_name(), self.doc_info_holds()) } else { format!("save: {}, nothing changed", self.doc_info_name()) };
-        self.set_note(Some(match keep {
+        self.notes.set(Some(match keep {
             Some(k) => format!("{line}; {k}"),
             None => line,
         }));
@@ -18608,7 +18400,7 @@ impl Face {
     /// clears it (and only it: a message that replaced it stands).
     fn save_failed(&mut self, line: String) {
         self.autosave.failed = Some(line.clone());
-        self.last_error = Some(line);
+        self.notes.error = Some(line);
     }
     /// STRIASAVENOTE: the document's name, the path's last component (lossy), `untitled` without a path; the one name
     /// rule `doc-info` and the save note share (lifted from STRIADOCINFO's `doc_info_word`).
@@ -18634,11 +18426,11 @@ impl Face {
         let label = self.state.selection.map(|(t, _)| track_info_label(&self.state.timeline, t));
         match (self.state.deselect_track(), label) {
             (Ok((n, m)), Some(label)) => {
-                self.last_error = None;
-                self.note = Some(format!("{v}: {} on {label} dropped, {m} kept", track_info_count(n, "clip")));
+                self.notes.error = None;
+                self.notes.set(Some(format!("{v}: {} on {label} dropped, {m} kept", track_info_count(n, "clip"))));
             }
-            (Err(EditError::OneTrack), Some(label)) => self.last_error = Some(format!("{v}: every selected clip is on {label}")),
-            _ => self.last_error = Some(format!("{v}: nothing selected")),
+            (Err(EditError::OneTrack), Some(label)) => self.notes.error = Some(format!("{v}: every selected clip is on {label}")),
+            _ => self.notes.error = Some(format!("{v}: nothing selected")),
         }
         Some(true)
     }
@@ -18673,7 +18465,7 @@ impl Face {
         }
         let arg: Vec<&str> = words.collect();
         let Some(t) = self.clip_list_track() else {
-            self.last_error = Some("clip-pick: no such track".into());
+            self.notes.error = Some("clip-pick: no such track".into());
             return Some(true);
         };
         let tl = &self.state.timeline;
@@ -18693,19 +18485,19 @@ impl Face {
         let i = match pick {
             Ok(i) => i,
             Err(e) => {
-                self.last_error = Some(e);
+                self.notes.error = Some(e);
                 return Some(true);
             }
         };
         self.state.transition = None;
         if let Err(e) = self.state.select(t, i) {
-            self.last_error = Some(format!("clip-pick: {e}"));
+            self.notes.error = Some(format!("clip-pick: {e}"));
             return Some(true);
         }
         let tl = &self.state.timeline;
         let note = clip_info_note(tl, "clip-pick", t, tl.tracks[t].clips[i]);
-        self.last_error = None;
-        self.note = Some(note);
+        self.notes.error = None;
+        self.notes.set(Some(note));
         Some(true)
     }
 }
@@ -18730,12 +18522,12 @@ impl Face {
         }
         let name = rest.trim();
         if name.is_empty() {
-            self.last_error = Some("source-select: usage: source-select <name>".into());
+            self.notes.error = Some("source-select: usage: source-select <name>".into());
             return Some(true);
         }
         let tl = &self.state.timeline;
         let Some(id) = tl.source_by_reel(name).map(|s| s.id) else {
-            self.last_error = Some(format!("source-select: no source named {name}"));
+            self.notes.error = Some(format!("source-select: no source named {name}"));
             return Some(true);
         };
         Some(self.source_select_pick(id, name))
@@ -18752,14 +18544,14 @@ impl Face {
     /// count note with the refusal line cleared.
     fn source_select_noted(&mut self, name: &str, n: Option<usize>) -> bool {
         let Some(n) = n else {
-            self.last_error = Some(format!("source-select: {name} is unused"));
+            self.notes.error = Some(format!("source-select: {name} is unused"));
             return true;
         };
-        self.last_error = None;
-        self.note = Some(match n {
+        self.notes.error = None;
+        self.notes.set(Some(match n {
             1 => format!("source-select {name}: 1 clip selected"),
             _ => format!("source-select {name}: {n} clips selected"),
-        });
+        }));
         true
     }
 }
@@ -18783,12 +18575,12 @@ impl Face {
             Ok(()) => {
                 let left = self.state.marker_straddles();
                 let n = before.saturating_sub(left);
-                self.note = Some((if n == 1 { String::from("marker-trim-marks: 1 marker trimmed") } else { format!("marker-trim-marks: {n} markers trimmed") }) + &trim_left(left));
+                self.notes.set(Some((if n == 1 { String::from("marker-trim-marks: 1 marker trimmed") } else { format!("marker-trim-marks: {n} markers trimmed") }) + &trim_left(left)));
             }
-            Err(e @ EditError::NoMarks(_)) => self.last_error = Some(format!("marker-trim-marks: {e}")), // SR10230: the refusal names the missing mark
-            Err(EditError::Marker) if before == 0 => self.last_error = Some(String::from("marker-trim-marks: no marker straddles a mark")),
-            Err(EditError::Marker) => self.last_error = Some(String::from("marker-trim-marks: no marker trimmed") + &trim_left(before)),
-            Err(e) => self.last_error = Some(format!("marker-trim-marks: {e}")),
+            Err(e @ EditError::NoMarks(_)) => self.notes.error = Some(format!("marker-trim-marks: {e}")), // SR10230: the refusal names the missing mark
+            Err(EditError::Marker) if before == 0 => self.notes.error = Some(String::from("marker-trim-marks: no marker straddles a mark")),
+            Err(EditError::Marker) => self.notes.error = Some(String::from("marker-trim-marks: no marker trimmed") + &trim_left(before)),
+            Err(e) => self.notes.error = Some(format!("marker-trim-marks: {e}")),
         }
         Some(true)
     }
@@ -18824,28 +18616,28 @@ impl Face {
         let t = self.state.jump_targets(timeline_core::editor::Jump::Marker);
         let n = t.len();
         if n == 0 {
-            self.last_error = Some("marker-pick: no marker".to_string());
+            self.notes.error = Some("marker-pick: no marker".to_string());
             return Some(true);
         }
         let range = format!("1 to {n}, {n} marker{}", if n == 1 { "" } else { "s" });
         let k = match rest.parse::<i64>() {
             Ok(k) if k >= 1 && k <= n as i64 => k as usize,
             Ok(k) => {
-                self.last_error = Some(format!("marker-pick: {k} is not {range}"));
+                self.notes.error = Some(format!("marker-pick: {k} is not {range}"));
                 return Some(true);
             }
             Err(_) if rest.is_empty() => {
-                self.last_error = Some(format!("marker-pick: no number, {range}"));
+                self.notes.error = Some(format!("marker-pick: no number, {range}"));
                 return Some(true);
             }
             Err(_) => {
-                self.last_error = Some(format!("marker-pick: '{rest}' is not {range}"));
+                self.notes.error = Some(format!("marker-pick: '{rest}' is not {range}"));
                 return Some(true);
             }
         };
         let x = t[k - 1];
         if x > self.state.jump_end() {
-            self.last_error = Some(format!("marker-pick: marker past the end at {}", self.marker_tc(x)));
+            self.notes.error = Some(format!("marker-pick: marker past the end at {}", self.marker_tc(x)));
             return Some(true);
         }
         self.state.seek(x);
@@ -18869,12 +18661,12 @@ impl Face {
         };
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
-                self.last_error = None;
+                self.notes.error = None;
                 let mut ts: Vec<usize> = self.state.set.iter().map(|p| p.0).collect();
                 ts.dedup();
-                self.note = Some(format!("{v}: {} selected on {}", track_info_count(self.state.set.len(), "clip"), track_info_count(ts.len(), "track")));
+                self.notes.set(Some(format!("{v}: {} selected on {}", track_info_count(self.state.set.len(), "clip"), track_info_count(ts.len(), "track"))));
             }
-            Err(_) => self.last_error = Some(format!("{v}: no {kind} clip")),
+            Err(_) => self.notes.error = Some(format!("{v}: no {kind} clip")),
         }
         Some(true)
     }
@@ -18936,7 +18728,7 @@ mod striabindrag_tests {
         assert_eq!(f.core.bin.grab, None, "the range bar goes");
         assert_eq!((&f.state.timeline, f.state.undo_depth()), (&tl0, 0));
         assert!(f.on(&button(false, (x, yt - th))));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!(f.state.timeline, laid(&tl0, 0, 50, 10));
         assert_eq!((f.state.undo_depth(), f.dragging().is_none()), (1, true));
         assert!(f.verb("undo"));
@@ -19042,7 +18834,7 @@ mod striabindragkeptmarks_tests {
         assert_eq!(f.dragging().map(|d| d.kind), Some(DragKind::Source));
         assert_eq!(f.state.source.as_ref().map(|m| (m.src, m.marks)), Some((SourceId(1), (Some(5), Some(20)))));
         assert!(f.on(&button(false, (x, yt - th))));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!(f.state.timeline, laid(&tl0, 5, 20, 10));
         assert_eq!(f.state.undo_depth(), 1);
         assert!(f.verb("undo"));
@@ -19308,23 +19100,13 @@ impl Face {
 // `track drag: <why>` (kinds differ, a locked track, an implied crossfade). The drop line and live note while held are
 // NLE-TRACK-ORDER-DRAG-PAINT (SR10021's block below); Escape drops the hold (NLE-TRACK-ORDER-DRAG-ESC, SR10005's block below).
 
-/// STRIATRACKORDERDRAG: the message row's word for the header drag.
-const TRACK_DRAG: &str = "track drag";
 
-/// The header drag's words for moving `from` (named `a`) to `to` (named `b`): `track drag: A1 below A2`.
-fn track_drag_words(from: usize, to: usize, a: &str, b: &str) -> String {
-    let rel = if to < from { "above" } else { "below" };
-    format!("{TRACK_DRAG}: {a} {rel} {b}")
-}
 
 impl Face {
     /// The release of a held header on another header (`face::release`'s `Track`, STRIAFACEDRAG SR1308): the move (or its
     /// refusal) on the message row, the tracks named as they were before it; the meters follow the move.
     fn track_moved_note(&mut self, from: usize, to: usize, names: &(String, String), mark: (usize, usize), r: Result<(), EditError>) -> bool {
-        self.last_error = Some(match r {
-            Ok(()) => track_drag_words(from, to, &names.0, &names.1), // STRIATRACKORDERDRAGPAINT (SR10021): named as the tracks were before the move
-            Err(e) => format!("{TRACK_DRAG}: {e}"),
-        });
+        self.notes.error = Some(timeline_core::face::notes::track_moved_note(from, to, names, &r)); // STRIAFACENOTES (SR1320): timeline_core::face's text; STRIATRACKORDERDRAGPAINT (SR10021): named as the tracks were before the move, on the error line as before
         self.meters_follow(mark); // STRIATRACKDUPMETERSDRAG (SR10181): the move's TrackMap::Move takes the meters, holds and latches with their tracks; a refusal commits nothing and moves nothing (file tail)
         true
     }
@@ -19342,7 +19124,7 @@ impl Face {
     fn drop_track_grab(&mut self) -> bool {
         let l = self.layout();
         let d = timeline_core::face::drop_track_grab(&mut self.core, &self.state, &l); // STRIAFACEBIN (LEDGER SR1309): timeline_core::face's
-        if d.noted { self.note = None; } // FOLD famorder (SR10021's fold note x the SR10022 / SR10040 clears): a dropped hold takes its live note with it
+        if d.noted { self.notes.set(None); } // FOLD famorder (SR10021's fold note x the SR10022 / SR10040 clears): a dropped hold takes its live note with it
         d.held
     }
 }
@@ -19361,7 +19143,7 @@ impl Face {
     fn drop_stale_grab(&mut self, msg: &SMessage) {
         let (ev, l) = (self.event(msg), self.layout());
         if timeline_core::face::drop_stale_grab(&ev, &mut self.core, &self.state, &l).noted { // STRIAFACEBIN (LEDGER SR1309): timeline_core::face's
-            self.note = None;
+            self.notes.set(None);
         }
     }
     /// With the help shown, the bound "cancel" action (KEYS `Escape`) drops a held header before the help dismiss.
@@ -19401,17 +19183,11 @@ impl Face {
     fn track_drop(&self) -> Option<(usize, usize)> {
         timeline_core::face::track_drop(&self.core, &self.state, &self.layout()) // STRIAFACEDRAG (LEDGER SR1308): timeline_core::face's
     }
-    /// The header drag's words for moving `from` to `to`, the tracks named as they are before the move:
-    /// `track drag: A1 below A2` (the release's line and, with ` ..`, the live note).
-    fn track_drag_text(&self, from: usize, to: usize) -> String {
-        let tl = &self.state.timeline;
-        track_drag_words(from, to, &tl.track_name(from).unwrap_or_default(), &tl.track_name(to).unwrap_or_default())
-    }
     /// A pointer move with a header held: the pointer follows and the live note is the drop target's words with ` ..`
     /// (none off a target). Written on EVERY held move: `Face::on` clears `note` before each input (STRIATITLESTYLEFACE
     /// SR9077), so a move that keeps its target keeps its note. The repaint: the target changed (`face::drag_move`'s `Header`).
     fn track_drop_note(&mut self, was: Option<(usize, usize)>, now: Option<(usize, usize)>) -> bool {
-        self.note = now.map(|(from, to)| format!("{} ..", self.track_drag_text(from, to)));
+        self.notes.set(timeline_core::face::notes::track_drop_live(&self.state.timeline, now)); // STRIAFACENOTES (SR1320): timeline_core::face's live line
         now != was
     }
     /// The drop line over the painted canvas; `px` untouched with no drop target (see the block comment).
@@ -19441,19 +19217,19 @@ impl Face {
 impl Face {
     /// A job's line already on `last_error` moves to the face note when `ok` (a success or progress line).
     fn job_say(&mut self, ok: bool) {
-        if ok && self.last_error.is_some() {
-            let l = self.last_error.take();
+        if ok && self.notes.error.is_some() {
+            let l = self.notes.error.take();
             self.track_gain_note(l);
         }
     }
     /// `proxy_next`'s head (and `proxy_purge`'s, SR10045): a standing `last_error` (`false`: it stays there), else a `proxy: ` note taken (`true`), else
     /// none (`false`: the watch path keeps today's road).
     fn proxy_line_take(&mut self) -> (Option<String>, bool) {
-        if let Some(l) = self.last_error.take() {
+        if let Some(l) = self.notes.error.take() {
             return (Some(l), false);
         }
-        if self.note.as_deref().is_some_and(|n| n.starts_with("proxy: ")) {
-            return (self.note.take(), true);
+        if self.notes.note.as_deref().is_some_and(|n| n.starts_with("proxy: ")) {
+            return (self.notes.note.take(), true);
         }
         (None, false)
     }
@@ -19478,7 +19254,7 @@ impl Face {
         let was = (self.state.undo_depth(), self.state.redo_depth());
         let line = self.undo_jump_status(v)?; // fold line (SR10044 x SR9934 STRIAUNDOSTATUSJUMP): the core call through SR9934's status, so a landing carries both depths
         if (self.state.undo_depth(), self.state.redo_depth()) == was {
-            self.last_error = Some(line);
+            self.notes.error = Some(line);
         } else {
             self.track_gain_note(Some(line));
         }
@@ -19817,10 +19593,10 @@ impl Face {
         let (line, refusal): (fn(timeline_core::TitleStyle) -> String, &str) = if v == "title-size-edit" { (title_size_line, TITLE_SIZE_EDIT_REFUSAL) } else { (title_ink_line, TITLE_INK_EDIT_REFUSAL) }; // STRIATITLESIZEFIELD (SR9940): the word's line writer and refusal (file tail)
         match self.state.selected_title_style() {
             Ok(s) => {
-                self.last_error = None;
+                self.notes.error = None;
                 self.entry_open(&format!("enter {}", line(s)));
             }
-            Err(_) => self.last_error = Some(String::from(refusal)),
+            Err(_) => self.notes.error = Some(String::from(refusal)),
         }
         Some(true)
     }
@@ -19850,7 +19626,7 @@ mod striatitleinkfield_tests {
         let (tl, src) = synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.verb("title-ink-edit"));
-        assert_eq!(face.last_error.as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
+        assert_eq!(face.notes.error.as_deref(), Some(TITLE_INK_EDIT_REFUSAL));
         assert_eq!((face.entry(), face.state.undo_depth(), face.dirty()), (None, 0, false));
     }
 }
@@ -19903,7 +19679,7 @@ mod striatitlesizefield_tests {
         let (tl, src) = synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.verb("title-size-edit"));
-        assert_eq!(face.last_error.as_deref(), Some(TITLE_SIZE_EDIT_REFUSAL));
+        assert_eq!(face.notes.error.as_deref(), Some(TITLE_SIZE_EDIT_REFUSAL));
         assert_eq!((face.entry(), face.state.undo_depth(), face.dirty()), (None, 0, false));
     }
 }
@@ -19967,7 +19743,7 @@ impl Face {
             self.entry.insert(&format!("{}/{}", d.display(), offer.as_ref().map_or("", |o| o.0.as_str()))); // STRIASEQFACEDIALOGSCAN (SR10014): the offered run (file tail)
         }
         self.seq_offer_keep(offer.map(|o| (o.1, o.2, o.3))); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's index and counts for the entry hint, None with no offer (file tail)
-        self.last_error = None;
+        self.notes.error = None;
         Some(true)
     }
 }
@@ -19987,7 +19763,7 @@ mod striaseqfacedialog_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let depth = f.state.undo_depth();
         assert!(f.verb("seq-edit"));
-        assert_eq!(f.last_error, None);
+        assert_eq!(f.notes.error, None);
         assert_eq!(f.entry(), Some("seq SEQ1 "));
         assert_eq!(f.state.undo_depth(), depth, "the press commits nothing");
         assert!(!f.dirty());
@@ -20128,10 +19904,6 @@ pub const GRADE_SLIDER_USAGE: &str = "grade-slider: grade-slider | grade-slider 
 const GRADE_SLIDER_CH: [&str; 3] = ["bright", "contrast", "sat"];
 
 
-/// STRIAGRADESLIDER (SR9986): the slider's note for grade `g`.
-fn grade_slider_line(g: timeline_core::Grade) -> String {
-    format!("grade-slider: bright {} contrast {} sat {}", g.brightness, g.contrast, g.saturation)
-}
 
 impl Face {
     /// STRIAGRADESLIDER (SR9986): the `grade-slider` words (see the block head); `None` for any other word.
@@ -20151,28 +19923,28 @@ impl Face {
             [name] => match GRADE_SLIDER_CH.iter().position(|n| n == name) {
                 Some(i) => Some(i as u8),
                 None => {
-                    self.set_note(None);
-                    self.last_error = Some(GRADE_SLIDER_USAGE.into());
+                    self.notes.set(None);
+                    self.notes.error = Some(GRADE_SLIDER_USAGE.into());
                     return Some(true);
                 }
             },
             _ => {
-                self.set_note(None);
-                self.last_error = Some(GRADE_SLIDER_USAGE.into());
+                self.notes.set(None);
+                self.notes.error = Some(GRADE_SLIDER_USAGE.into());
                 return Some(true);
             }
         };
         self.core.grade_slider.ch = ch;
         self.core.grade_slider.drag = None;
-        self.last_error = None;
-        self.set_note(Some(format!("grade-slider: {}", ch.map_or("off", |c| GRADE_SLIDER_CH[c as usize]))));
+        self.notes.error = None;
+        self.notes.set(Some(format!("grade-slider: {}", ch.map_or("off", |c| GRADE_SLIDER_CH[c as usize]))));
         Some(true)
     }
     /// STRIAGRADESLIDER (SR9986): a move while a grade slider drag is live (`face::drag_move`'s `Grade`): the note reads the
     /// reached grade with ` ..` when it changed (the repaint).
     fn grade_slider_live(&mut self, g: Option<timeline_core::Grade>) -> bool {
         let Some(g) = g else { return false };
-        self.set_note(Some(format!("{} ..", grade_slider_line(g))));
+        self.notes.set(Some(timeline_core::face::notes::grade_slider_live(g))); // STRIAFACENOTES (SR1320): timeline_core::face's live line
         true
     }
     /// STRIAGRADESLIDER (SR9986): the note of a moved grade slider drag's ONE commit (`face::release`'s `Graded`), or
@@ -20180,10 +19952,10 @@ impl Face {
     fn grade_slider_note(&mut self, g: timeline_core::Grade, r: Result<(), EditError>) -> bool {
         match r {
             Ok(()) => {
-                self.last_error = None;
-                self.set_note(Some(grade_slider_line(g)));
+                self.notes.error = None;
+                self.notes.set(Some(timeline_core::face::notes::grade_slider_line(g))); // STRIAFACENOTES (SR1320): timeline_core::face's text
             }
-            Err(e) => self.last_error = Some(timeline_core::editor::drag_refusal_note(&e)),
+            Err(e) => self.notes.error = Some(timeline_core::editor::drag_refusal_note(&e)),
         }
         true
     }
@@ -20246,11 +20018,11 @@ mod striatrackgaindrag_tests {
         face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
         assert_eq!(face.dragging().map(|d| d.kind), Some(DragKind::TrackGain));
         face.on(&SMessage::BrowserMouseMove(x, y - 6.0, 0));
-        assert_eq!(face.note.as_deref(), Some("track-gain: A1 -3.0 dB .."));
+        assert_eq!(face.notes.note.as_deref(), Some("track-gain: A1 -3.0 dB .."));
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-600, 0), "nothing committed yet");
         face.on(&SMessage::BrowserButton { down: false, x, y: y - 6.0, mods: 0, surface: 0 });
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-300, 1));
-        assert_eq!(face.note.as_deref(), Some("track-gain: A1 -3.0 dB"));
+        assert_eq!(face.notes.note.as_deref(), Some("track-gain: A1 -3.0 dB"));
         face.on(&SMessage::BrowserButton { down: true, x, y, mods: 0, surface: 0 });
         face.on(&SMessage::BrowserButton { down: false, x, y, mods: 0, surface: 0 });
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-300, 1), "a still click sets nothing");
@@ -20365,11 +20137,11 @@ impl Face {
             return;
         }
         let clause = format!("export-presets: {}: {PRESET_UNREACHABLE_NOTE}", names.join(", "));
-        let line = match self.last_error.take() {
+        let line = match self.notes.error.take() {
             None => clause,
             Some(offer) => format!("{offer}; {clause}"),
         };
-        self.last_error = Some(line);
+        self.notes.error = Some(line);
     }
 }
 
@@ -20389,7 +20161,7 @@ impl Face {
             ["close-gaps", "keep", "all"] => false,
             ["close-gaps", "keep", "sync"] => true,
             ["close-gaps", "keep", _, ..] => {
-                self.last_error = Some(format!("close-gaps keep: say {GAPS_KEEP_FORMS}"));
+                self.notes.error = Some(format!("close-gaps keep: say {GAPS_KEEP_FORMS}"));
                 return Some(true);
             }
             _ => return None,
@@ -20404,14 +20176,14 @@ impl Face {
                     (false, Err((t, _))) => tl.track_name(t).map_or(String::new(), |n| format!("{n}: ")),
                     _ => String::new(),
                 };
-                self.last_error = Some(format!("{word}: {name}{e}"));
+                self.notes.error = Some(format!("{word}: {name}{e}"));
             }
             Some(Ok(())) => {
                 let kept = gaps(&self.state.timeline);
                 if kept > 0 {
                     let s = |n: usize| if n == 1 { "" } else { "s" };
                     let closed = before.saturating_sub(kept);
-                    self.note = Some(format!("{word}: closed {closed} gap{}, kept {kept} gap{}", s(closed), s(kept)));
+                    self.notes.set(Some(format!("{word}: closed {closed} gap{}, kept {kept} gap{}", s(closed), s(kept))));
                 }
             }
             None => return Some(false),
@@ -20468,7 +20240,7 @@ impl Face {
                     self.bin_view.sort = s;
                     self.bin_view.desc = d;
                 }
-                None => self.last_error = Some(format!("bin-sort: stored stria.binsort {row} unknown ({} [desc])", view::BinSort::NAMES.join("|"))),
+                None => self.notes.error = Some(format!("bin-sort: stored stria.binsort {row} unknown ({} [desc])", view::BinSort::NAMES.join("|"))),
             }
         }
         self.binsort_sink = Some(Box::new(sink));
@@ -20557,13 +20329,13 @@ impl Face {
         }
         let k = self.recent.len();
         if k == 0 {
-            self.last_error = Some("open-recent: no recent document".to_string());
+            self.notes.error = Some("open-recent: no recent document".to_string());
             return Some(true);
         }
         let n = match rest.trim().parse::<usize>() {
             Ok(n) if (1..=k).contains(&n) => n,
             _ => {
-                self.last_error = Some(format!("open-recent: usage: open-recent <n>, 1 to {k}, {k} recent document{}", if k == 1 { "" } else { "s" }));
+                self.notes.error = Some(format!("open-recent: usage: open-recent <n>, 1 to {k}, {k} recent document{}", if k == 1 { "" } else { "s" }));
                 return Some(true);
             }
         };
@@ -20572,9 +20344,9 @@ impl Face {
             Ok(()) => {
                 let clips: usize = self.state.timeline.tracks.iter().map(|t| t.clips.len()).sum();
                 let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-                self.note = Some(format!("open-recent: {name} opened, {clips} clip{}", if clips == 1 { "" } else { "s" }));
+                self.notes.set(Some(format!("open-recent: {name} opened, {clips} clip{}", if clips == 1 { "" } else { "s" })));
             }
-            Err(e) => self.last_error = Some(format!("open-recent: {e}")),
+            Err(e) => self.notes.error = Some(format!("open-recent: {e}")),
         }
         Some(true)
     }
@@ -20729,10 +20501,10 @@ impl Face {
         let text = self.state.selected_title_style().ok().and_then(|_| self.state.selected()).and_then(|c| self.state.timeline.source(c.src)).and_then(|s| s.title.clone());
         match text {
             Some(t) => {
-                self.last_error = None;
+                self.notes.error = None;
                 self.entry_open(&format!("enter {}", retitle_line(&t)));
             }
-            None => self.last_error = Some(String::from(RETITLE_EDIT_REFUSAL)),
+            None => self.notes.error = Some(String::from(RETITLE_EDIT_REFUSAL)),
         }
         Some(true)
     }
@@ -20763,7 +20535,7 @@ mod striatitleeditbutton_tests {
         let (tl, src) = synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.verb("retitle-edit"));
-        assert_eq!(face.last_error.as_deref(), Some(RETITLE_EDIT_REFUSAL));
+        assert_eq!(face.notes.error.as_deref(), Some(RETITLE_EDIT_REFUSAL));
         assert_eq!((face.entry(), face.state.undo_depth(), face.dirty()), (None, 0, false));
     }
 }
@@ -20794,9 +20566,9 @@ impl Face {
         match found {
             Some((reel, file)) => {
                 self.entry_open(&format!("enter relink {reel} {}", file.display()));
-                self.last_error = None;
+                self.notes.error = None;
             }
-            None => self.last_error = Some(RELINK_EDIT_REFUSAL.into()),
+            None => self.notes.error = Some(RELINK_EDIT_REFUSAL.into()),
         }
         Some(true)
     }
@@ -20818,7 +20590,7 @@ mod striawatchrelinkbutton_tests {
         f.state.select(0, 0).unwrap();
         let depth = f.state.undo_depth();
         assert!(f.verb("relink-edit"));
-        assert_eq!(f.last_error.as_deref(), Some(RELINK_EDIT_REFUSAL));
+        assert_eq!(f.notes.error.as_deref(), Some(RELINK_EDIT_REFUSAL));
         assert_eq!(f.entry(), None);
         assert_eq!(f.state.undo_depth(), depth);
     }
@@ -20899,7 +20671,7 @@ impl Face {
     pub fn set_keymap(&mut self, text: &str) {
         match parse_keymap(text) {
             Ok(m) => self.keymap = m,
-            Err(e) => self.last_error = Some(e.to_string()),
+            Err(e) => self.notes.error = Some(e.to_string()),
         }
     }
 }
@@ -20986,7 +20758,7 @@ mod striaclipthroughmarksave_tests {
         assert!(text.contains("* UNA THROUGHMARKS\n"), "{text}");
         let (_, src) = synth_fixture();
         let mut g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(g.through_marks && g.last_error.is_none(), "{:?}", g.last_error);
+        assert!(g.through_marks && g.notes.error.is_none(), "{:?}", g.notes.error);
         assert_eq!((g.state.undo_depth(), g.dirty()), (0, false), "opened: clean");
         assert_eq!(g.paint_role(Role::Whole), f.paint_role(Role::Whole), "the same ticks");
     }
@@ -21029,7 +20801,7 @@ impl Face {
     fn view_state_recovered(&mut self) {
         self.through_marks = self.state.timeline.through_marks;
         if let Err(e) = self.state.open_source_mon() {
-            self.last_error = Some(format!("{SOURCEMON_REFUSED}{e}"));
+            self.notes.error = Some(format!("{SOURCEMON_REFUSED}{e}"));
         }
     }
 }
@@ -21057,7 +20829,7 @@ mod striaviewstateautosave_tests {
         let mut f = split();
         assert!(f.verb("through-marks"));
         assert!(f.verb("source B") && f.verb("src-next"));
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         let (depth, dirty, live) = (f.state.undo_depth(), f.dirty(), f.state.timeline.clone());
         let text = f.doc_text(std::path::Path::new("cut.edl")).unwrap();
         assert!(text.contains("* UNA THROUGHMARKS\n"), "{text}");
@@ -21068,7 +20840,7 @@ mod striaviewstateautosave_tests {
         assert_eq!((f.state.timeline.through_marks, f.state.timeline.source_mon.clone()), (false, None));
         let (_, src) = synth_fixture();
         let g = Face::new(EditorState::open(&text, 25).unwrap(), src, (320, 160), PixelOrder::Rgba, false);
-        assert!(g.through_marks && g.last_error.is_none(), "{:?}", g.last_error);
+        assert!(g.through_marks && g.notes.error.is_none(), "{:?}", g.notes.error);
         assert_eq!(g.state.source_line().as_deref(), Some("source B 00:00:00:01  in --  out --"));
         assert_eq!((g.state.undo_depth(), g.dirty()), (0, false), "opened: clean");
     }
@@ -21180,16 +20952,16 @@ impl Face {
         }
         let mut it = rest.split_ascii_whitespace();
         let (Some(reel), None) = (it.next(), it.next()) else {
-            self.last_error = Some(REEL_LENGTH_USAGE.into());
+            self.notes.error = Some(REEL_LENGTH_USAGE.into());
             return Some(true);
         };
         let reel = reel.to_string();
         match self.reel_length(&reel) {
             Ok(n) => {
-                self.last_error = None;
-                self.note = Some(format!("reel-length: {reel}: {n}"));
+                self.notes.error = None;
+                self.notes.set(Some(format!("reel-length: {reel}: {n}")));
             }
-            Err(e) => self.last_error = Some(format!("reel-length: {reel}: {e}")),
+            Err(e) => self.notes.error = Some(format!("reel-length: {reel}: {e}")),
         }
         Some(true)
     }
@@ -21324,7 +21096,7 @@ impl Face {
             return;
         }
         let tail = format!("{SEQ_FOLLOW_TAG}: {}", errs.join("; "));
-        self.last_error = Some(match self.last_error.take() {
+        self.notes.error = Some(match self.notes.error.take() {
             Some(l) => format!("{l}; {tail}"),
             None => tail,
         });
@@ -21365,15 +21137,15 @@ impl Face {
             return None;
         }
         if form != [AGAIN_AS_EXPORTED] {
-            self.last_error = Some(EXPORT_AGAIN_USAGE.to_string());
+            self.notes.error = Some(EXPORT_AGAIN_USAGE.to_string());
             return Some(true);
         }
         let Some(mut a) = self.last_export.clone() else {
-            self.last_error = Some(AGAIN_AS_EXPORTED_NONE.to_string());
+            self.notes.error = Some(AGAIN_AS_EXPORTED_NONE.to_string());
             return Some(true);
         };
         let Some(mut tl) = a.timeline.take() else {
-            self.last_error = Some(AGAIN_AS_EXPORTED_NO_TIMELINE.to_string());
+            self.notes.error = Some(AGAIN_AS_EXPORTED_NO_TIMELINE.to_string());
             return Some(true);
         };
         let word = format!("export-again {AGAIN_AS_EXPORTED}");
@@ -21419,7 +21191,7 @@ impl Face {
             return;
         }
         let clause = format!("{} {AGAIN_AS_EXPORTED_STALE}", stale.join(", "));
-        self.last_error = Some(match self.last_error.take() {
+        self.notes.error = Some(match self.notes.error.take() {
             Some(l) => format!("{l}; {clause}"),
             None => clause,
         });
@@ -21534,7 +21306,7 @@ impl Face {
         let rows = match timeline_core::export_presets::parse_user_presets(text, &crate::nle_export::PRESETS) {
             Ok(rows) => rows,
             Err(e) => {
-                self.last_error = Some(e);
+                self.notes.error = Some(e);
                 return self;
             }
         };
@@ -21546,7 +21318,7 @@ impl Face {
             } else {
                 continue;
             };
-            self.last_error = Some(timeline_core::export_presets::user_preset_refusal(row, &why));
+            self.notes.error = Some(timeline_core::export_presets::user_preset_refusal(row, &why));
             return self;
         }
         self.presets = Vec::leak(crate::nle_export::PRESETS.iter().copied().chain(rows).collect());
@@ -21861,11 +21633,11 @@ impl Face {
             Ok(()) => {
                 if let (Some((a, b)), Ok(k)) = (ab, &mk) {
                     if *k > 0 {
-                        self.note = Some(format!("{v}: {} closed{}", gaps_len(&self.state.timeline, b - a), sync_markers_note(&mk)));
+                        self.notes.set(Some(format!("{v}: {} closed{}", gaps_len(&self.state.timeline, b - a), sync_markers_note(&mk))));
                     }
                 }
             }
-            Err(e) => self.last_error = Some(self.gap_sync_error(v, &e, &mk)),
+            Err(e) => self.notes.error = Some(self.gap_sync_error(v, &e, &mk)),
         }
         Some(true)
     }
@@ -21893,14 +21665,14 @@ impl Face {
         let (k, s) = (ks.len(), if ks.len() == 1 { "" } else { "s" });
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
-                self.last_error = None;
-                self.note = Some(format!("{v}: {k} locked track{s} skipped ({tags})"));
+                self.notes.error = None;
+                self.notes.set(Some(format!("{v}: {k} locked track{s} skipped ({tags})")));
             }
             Err(EditError::Locked) if v == "extract-marks" => {
-                self.last_error = Some(format!("{v}: {tags} locked; extract closes the gap on every track, unlock {} or use lift-marks", if k == 1 { "it" } else { "them" }));
+                self.notes.error = Some(format!("{v}: {tags} locked; extract closes the gap on every track, unlock {} or use lift-marks", if k == 1 { "it" } else { "them" }));
             }
-            Err(EditError::Locked) => self.last_error = Some(format!("{v}: {k} locked track{s} between the marks ({tags}), nothing else to lift")),
-            Err(e) => self.last_error = Some(timeline_core::editor::refusal_note(v, &e)),
+            Err(EditError::Locked) => self.notes.error = Some(format!("{v}: {k} locked track{s} between the marks ({tags}), nothing else to lift")),
+            Err(e) => self.notes.error = Some(timeline_core::editor::refusal_note(v, &e)),
         }
         Some(true)
     }
@@ -21930,17 +21702,17 @@ impl Face {
             Some(r) => r,
             None => {
                 if let Some(Err(e)) = self.state.verb(v) {
-                    self.last_error = Some(timeline_core::editor::refusal_note(v, &e));
+                    self.notes.error = Some(timeline_core::editor::refusal_note(v, &e));
                 }
                 true
             }
         };
         if self.state.commits() != mark {
-            let note = match self.note.take() {
+            let note = match self.notes.note.take() {
                 Some(n) => format!("{n}, {line}"),
                 None => format!("{v}: {line}"),
             };
-            self.set_note(Some(note));
+            self.notes.set(Some(note));
         }
         Some(taken)
     }
@@ -21971,7 +21743,7 @@ fn duration_ripple_alias(v: &str) -> &str {
 impl Face {
     /// STRIACLIPDURNOTEALL: the selection set, its clip lengths and the note, read before a word.
     fn duration_before(&self) -> (Vec<(usize, usize)>, Vec<i64>, Option<String>) {
-        (self.state.set.clone(), self.state.selection_lens(), self.note.clone())
+        (self.state.set.clone(), self.state.selection_lens(), self.notes.note.clone())
     }
     /// STRIACLIPDURNOTEALL: after a taken word that changed the selection's lengths (set unchanged, no refusal, no note of
     /// its own) the note is the length line. SR10228: a bare undo / redo (and `undo-all` / `redo-all`) always leaves its
@@ -21980,14 +21752,14 @@ impl Face {
     fn duration_after(&mut self, v: &str, taken: bool, before: (Vec<(usize, usize)>, Vec<i64>, Option<String>)) {
         let (set, lens, note) = before;
         let stepped = matches!(v, "undo" | "redo" | "undo-all" | "redo-all");
-        if taken && self.last_error.is_none() && (self.note == note || stepped) && self.state.set == set && self.state.selection_lens() != lens {
+        if taken && self.notes.error.is_none() && (self.notes.note == note || stepped) && self.state.set == set && self.state.selection_lens() != lens {
             let line = self.state.duration_note();
             if let Some(line) = line {
-                let joined = match self.note.take() {
+                let joined = match self.notes.note.take() {
                     Some(own) if stepped && note.as_deref() != Some(own.as_str()) => format!("{own}; {line}"),
                     _ => line,
                 };
-                self.set_note(Some(joined));
+                self.notes.set(Some(joined));
             }
         }
     }
@@ -22017,14 +21789,14 @@ impl Face {
         };
         match self.state.verb(v).unwrap_or(Err(EditError::NoClip)) {
             Ok(()) => {
-                self.last_error = None;
+                self.notes.error = None;
                 let n = self.state.set.len();
-                self.note = Some(format!("select-here {kind} alone: {n} clip{} selected", if n == 1 { "" } else { "s" }));
+                self.notes.set(Some(format!("select-here {kind} alone: {n} clip{} selected", if n == 1 { "" } else { "s" })));
             }
-            Err(EditError::NoClip) => self.last_error = Some(format!("select-here {kind} alone: no {kind} clip under the playhead")),
-            Err(EditError::NotKind) if kind.is_empty() => self.last_error = Some(format!("select-here alone: name a kind ({SELECT_HERE_ALONE_USAGE})")),
-            Err(EditError::NotKind) => self.last_error = Some(format!("select-here: '{kind}' is not video or audio ({SELECT_HERE_ALONE_USAGE})")),
-            Err(e) => self.last_error = Some(format!("{}: {e}", v.trim())),
+            Err(EditError::NoClip) => self.notes.error = Some(format!("select-here {kind} alone: no {kind} clip under the playhead")),
+            Err(EditError::NotKind) if kind.is_empty() => self.notes.error = Some(format!("select-here alone: name a kind ({SELECT_HERE_ALONE_USAGE})")),
+            Err(EditError::NotKind) => self.notes.error = Some(format!("select-here: '{kind}' is not video or audio ({SELECT_HERE_ALONE_USAGE})")),
+            Err(e) => self.notes.error = Some(format!("{}: {e}", v.trim())),
         }
         Some(true)
     }
@@ -22038,8 +21810,8 @@ impl Face {
 impl Face {
     /// STRIATRACKGAINMSG (SR9880): the success line of a track or clip gain word, built by its caller, on the note.
     fn track_gain_note(&mut self, line: Option<String>) {
-        self.last_error = None;
-        self.set_note(line);
+        self.notes.error = None;
+        self.notes.set(line);
     }
 }
 // ---- STRIADRAGNOTESTCHOST (LEDGER SR9969): the drag note's tick in the face's tc unit (named tail block) ----
@@ -22048,15 +21820,6 @@ impl Face {
 // NTSC base), so the note and the readout say one time; with the unit off it is `note_ticks`, byte for byte as before. No
 // word of any note changes.
 
-impl Face {
-    /// STRIADRAGNOTESTCHOST: tick `t` as a drag note spells it: the face's tc unit, plain ticks with the unit off.
-    fn note_tick(&self, t: i64) -> String {
-        match self.tc {
-            Some(u) => view::tc_readout(&self.state.timeline, t, u),
-            None => timeline_core::view::note_ticks(t),
-        }
-    }
-}
 // ---- STRIATHUMBSBGCANCEL (LEDGER SR9935): a queued head the view no longer shows is not decoded (named tail block) ----
 // SR997's worker decoded every queued job in order, so a head asked by one paint and scrolled off by the next still ran its
 // decode ahead of the heads the view now shows. RULES:
@@ -22251,12 +22014,12 @@ mod striatrackheightwheel_tests {
         assert!(f.on(&wheel(WHEEL_STEP)));
         assert_eq!((f.row0(), f.state.scale()), (1, z));
         assert!(!f.on(&wheel(WHEEL_STEP)), "the last row is in view: swallowed");
-        assert_eq!((f.row0(), f.state.scale(), f.last_error.clone()), (1, z, None));
+        assert_eq!((f.row0(), f.state.scale(), f.notes.error.clone()), (1, z, None));
         assert!(!f.on(&wheel(-WHEEL_STEP / 2.0)), "half a notch is no step");
         assert!(f.on(&wheel(-WHEEL_STEP / 2.0)));
         assert_eq!((f.row0(), f.state.scale()), (0, z));
         assert!(!f.on(&wheel(-WHEEL_STEP)), "the first row is at the top: swallowed");
-        assert_eq!((f.row0(), f.state.scale(), f.last_error.clone()), (0, z, None));
+        assert_eq!((f.row0(), f.state.scale(), f.notes.error.clone()), (0, z, None));
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false));
         println!("striatrackheightwheel: header wheel down -> row0 1, both ends swallowed, zoom {z:?} kept");
     }
@@ -22303,11 +22066,11 @@ mod striamarkwordtoggle_tests {
         assert!(f.verb("mark in"));
         assert_eq!(f.marks(), (Some(5), None));
         assert!(f.verb("mark in"));
-        assert_eq!((f.marks(), f.state.undo_depth(), f.last_error.take()), ((None, None), 2, None), "mark in again at 5 clears in");
+        assert_eq!((f.marks(), f.state.undo_depth(), f.notes.error.take()), ((None, None), 2, None), "mark in again at 5 clears in");
         assert!(f.verb("mark in"));
         f.state.seek(2);
         assert!(f.verb("mark out"));
-        assert_eq!(f.last_error.take().as_deref(), Some("mark out: the in mark is not before the out mark"));
+        assert_eq!(f.notes.error.take().as_deref(), Some("mark out: the in mark is not before the out mark"));
         assert_eq!(f.marks(), (Some(5), None));
     }
 
@@ -22320,7 +22083,7 @@ mod striamarkwordtoggle_tests {
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((Some(1), None)));
         assert!(f.verb("in"));
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "in again at 1 clears B's in");
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!((f.marks(), f.state.undo_depth(), f.dirty()), ((None, None), 0, false));
     }
 }
@@ -22359,7 +22122,7 @@ mod striamarkkeyundoname_tests {
         assert_eq!(f.state.history(1), vec![(4, Some("mark out"))]);
         assert!(f.on(&SMessage::BrowserKey("Ctrl+z".into())));
         assert_eq!(f.marks(), (None, Some(15)), "undo restores the cleared out mark");
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
     }
 
     /// The key road and the typed word leave the same marks, undo depth, history and dirty.
@@ -22373,7 +22136,7 @@ mod striamarkkeyundoname_tests {
         assert!(w.verb("mark in") && w.verb("mark in"));
         assert_eq!((k.marks(), k.state.undo_depth(), k.dirty()), (w.marks(), w.state.undo_depth(), w.dirty()));
         assert_eq!(k.state.history(2), w.state.history(2));
-        assert!(k.last_error.is_none() && w.last_error.is_none());
+        assert!(k.notes.error.is_none() && w.notes.error.is_none());
     }
 
     /// With B loaded, `I` again at the source tick clears B's in mark: no commit, no undo step, no history entry.
@@ -22387,7 +22150,7 @@ mod striamarkkeyundoname_tests {
         assert_eq!(f.state.source.as_ref().map(|m| m.marks), Some((None, None)), "I again at 1 clears B's in");
         assert_eq!((f.marks(), f.state.undo_depth()), ((None, None), 0));
         assert!(f.state.history(1).is_empty());
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
     }
 }
 
@@ -22466,11 +22229,11 @@ impl Face {
         match goto_target(x, self.state.playhead, &self.state.timeline) {
             Ok(t) if t >= 0 => self.verb(&format!("marker-move {t}")),
             Ok(_) => {
-                self.last_error = Some(format!("marker-move: {x} {MARKER_TC_BEFORE}{}", usage_tail("marker-move")));
+                self.notes.error = Some(format!("marker-move: {x} {MARKER_TC_BEFORE}{}", usage_tail("marker-move")));
                 true
             }
             Err(m) => {
-                self.last_error = Some(format!("marker-move: {m}{}", usage_tail("marker-move")));
+                self.notes.error = Some(format!("marker-move: {m}{}", usage_tail("marker-move")));
                 true
             }
         }
@@ -22615,7 +22378,7 @@ mod striatrackdupmeters_tests {
         assert_eq!(keys(&face), vec![Some(1), None]);
         let a1 = face.meters().levels()[0];
         assert!(face.verb("track-dup"));
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         assert_eq!(face.state.timeline.tracks.len(), 3);
         assert_eq!(keys(&face), vec![Some(2), None], "A1's meter follows A1 to index 2");
         let moved = face.meters().levels()[0];
@@ -22672,7 +22435,7 @@ mod striatrackdupmeters_tests {
         let mid = |row: usize| l.row_y(row) as f64 + 1.0;
         face.on(&button(true, 5.0, mid(1)));
         assert!(face.on(&button(false, 5.0, mid(2))));
-        assert_eq!(face.last_error.take().as_deref(), Some("track drag: A1 below A2"));
+        assert_eq!(face.notes.error.take().as_deref(), Some("track drag: A1 below A2"));
         assert_eq!(reading(&face, 2), Some(a1), "A1's meter follows A1 to index 2");
         assert_eq!(hold(&face, 2), Some(h1), "A1's hold moved with it");
         assert!(face.verb("undo"));
@@ -22720,8 +22483,8 @@ impl Face {
         let fps = self.state.timeline.fps().unwrap_or(25);
         let r = timeline_core::edl::parse_kept(text, fps).map_err(|e| e.to_string()).and_then(|kept| self.state.keep_snapshots(kept).map_err(|e| e.to_string()));
         if let Err(e) = r {
-            if self.last_error.is_none() {
-                self.last_error = Some(format!("{SNAPSHOT_LOAD}: {}: {e}", path.display()));
+            if self.notes.error.is_none() {
+                self.notes.error = Some(format!("{SNAPSHOT_LOAD}: {}: {e}", path.display()));
             }
         }
     }
@@ -22900,7 +22663,7 @@ mod redreview_gap_tests {
         f.state.seek(12);
         f.verb("play");
         assert!(f.tick());
-        assert_eq!(f.last_error, None);
+        assert_eq!(f.notes.error, None);
         let p = pushes(&log);
         assert_eq!(p.len(), 1, "one push for one tick");
         assert_eq!(p[0].len(), 2 * PER);
@@ -22925,7 +22688,7 @@ mod redreview_gap_tests {
         assert!(f.on(&SMessage::BrowserText("j".into())));
         assert_eq!((f.playing, f.rate, f.played().live), (true, -1, true));
         assert!(f.tick());
-        assert_eq!(f.last_error, None);
+        assert_eq!(f.notes.error, None);
         let p = pushes(&log);
         assert_eq!(p.len(), 1, "one push for one tick");
         assert_eq!(p[0], reversed_frames(&ahead), "the full fixture's sound, frames reversed");
@@ -22955,9 +22718,9 @@ mod redreview_gap_tests {
         f.state.seek(12);
         f.verb("play");
         assert!(f.tick());
-        assert_eq!(f.last_error.take().as_deref(), Some("play: C has no picture"));
+        assert_eq!(f.notes.error.take().as_deref(), Some("play: C has no picture"));
         assert!(f.tick());
-        assert_eq!(f.last_error.take(), None, "said once, not every tick");
+        assert_eq!(f.notes.error.take(), None, "said once, not every tick");
         let (mut full, flog) = face();
         full.state.seek(12);
         full.verb("play");
@@ -22968,14 +22731,14 @@ mod redreview_gap_tests {
         f.state.seek(15);
         f.verb("play");
         assert!(f.tick());
-        assert_eq!(f.last_error.take().as_deref(), Some("play: C has no picture"), "a new run says it again");
+        assert_eq!(f.notes.error.take().as_deref(), Some("play: C has no picture"), "a new run says it again");
         f.verb("play");
         f.state.seek(18);
         assert!(f.on(&SMessage::BrowserText("j".into())));
         assert!(f.tick());
-        assert_eq!((f.state.playhead, f.last_error.take().as_deref()), (17, Some("play: C has no picture")), "reverse too");
+        assert_eq!((f.state.playhead, f.notes.error.take().as_deref()), (17, Some("play: C has no picture")), "reverse too");
         assert!(f.tick());
-        assert_eq!(f.last_error.take(), None, "once a run in reverse");
+        assert_eq!(f.notes.error.take(), None, "once a run in reverse");
         println!("redreview: picture-less reel -> said once a run");
     }
 }
@@ -23237,11 +23000,11 @@ mod keeperpresetplan_tests {
         let (tl, src) = synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.verb("export --preset web scenecut"));
-        assert_eq!(face.last_error.take().as_deref(), Some("export: scenecut cannot go with --preset web: the preset sets the H.264 options (drop scenecut or the preset)"));
+        assert_eq!(face.notes.error.take().as_deref(), Some("export: scenecut cannot go with --preset web: the preset sets the H.264 options (drop scenecut or the preset)"));
         assert!(face.export_progress().is_none());
         assert!(face.verb("preset web"));
         assert!(face.verb("export aq"));
-        assert_eq!(face.last_error.take().as_deref(), Some("export: aq cannot go with the picked preset web: the preset sets the H.264 options (pick preset none to use aq)"));
+        assert_eq!(face.notes.error.take().as_deref(), Some("export: aq cannot go with the picked preset web: the preset sets the H.264 options (pick preset none to use aq)"));
         assert!(face.export_progress().is_none());
     }
 }
@@ -23261,7 +23024,7 @@ mod keysdefault_tests {
         assert_eq!(f.help_rows_shown(), fresh(&f));
         assert_eq!(f.help_rows_shown(), help_rows(), "the built-in table's rows");
         f = f.with_keys("q = play\n? = help\n");
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         assert_eq!(f.help_rows_shown(), fresh(&f));
         assert_ne!(f.help_rows_shown(), help_rows(), "a keys file changes the rows");
         let (tl2, src2) = synth_fixture();
@@ -23299,15 +23062,27 @@ impl timeline_core::face::NoteFacts for HostFacts<'_> {
 }
 
 impl Face {
+    /// STRIAFACENOTES (SR1320): `msg` as the note rule reads it: every `Input` message is a word (whatever its target, as
+    /// STRIANOTEONE's rule read it), else the face's input mapping ([`Face::event`]).
+    fn note_input<'m>(&self, msg: &'m SMessage) -> Option<timeline_core::face::Input<'m>> {
+        match msg {
+            SMessage::Input { text, .. } => Some(timeline_core::face::Input::Word(text)),
+            _ => self.event(msg).input,
+        }
+    }
+    /// STRIAPROXYTHREE (SR9026): an acting input, by timeline_core::face's rule (`notes::acting`).
+    fn acting(&self, msg: &SMessage) -> bool {
+        self.note_input(msg).as_ref().is_some_and(timeline_core::face::notes::acting)
+    }
     /// STRIAFACENOTES (SR1319): an info word's answer on the message row: a note clears the error line and stands on the
     /// note; a refusal stands on the error line.
     fn info_say(&mut self, said: Said) {
         match said {
             Said::Note(n) => {
-                self.last_error = None;
-                self.note = Some(n);
+                self.notes.error = None;
+                self.notes.set(Some(n));
             }
-            Said::Error(e) => self.last_error = Some(e),
+            Said::Error(e) => self.notes.error = Some(e),
         }
     }
 }

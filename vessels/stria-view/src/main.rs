@@ -263,7 +263,7 @@ fn drive_on(face: &mut Face, script: &str, surfaces: Option<(u32, u32)>, presses
             }
             None => errors.push(format!("bad token {tok}")),
         }
-        if let Some(e) = face.last_error.take() {
+        if let Some(e) = face.notes.error.take() {
             errors.push(e);
         }
     }
@@ -283,7 +283,7 @@ fn witness(c: &Cli, mut face: Face) -> i32 {
     let t0 = std::time::Instant::now(); let blits = face.frames(); let paint = paint_ms_json(paint_ms_on(), t0.elapsed()); // STRIAPERFPAINTBUDGET (SR890): the wall time of the one repaint `serve` pays (file tail)
     let fnvs = blits_json(c, &blits);
     let Some(SMessage::SurfaceBlit { width, height, pixels, .. }) = blits.into_iter().filter(|m| !matches!(m, SMessage::SurfaceBlit { url, .. } if url == nle_face::BIN_SURFACE)).last() else { return 1 }; // STRIAPROJECTBIN (SR885): w / h / fnv stay the tracks blit's with --bin
-    if let Some(e) = face.last_error.take() {
+    if let Some(e) = face.notes.error.take() {
         errors.push(e);
     }
     if let Some(out) = &c.out {
@@ -1152,7 +1152,7 @@ mod striaexportframe_tests {
         assert_eq!(face.frame_message(), Some("frame: reel-00-00-00-00.png"));
         assert_eq!(frame_json(&face), format!(",\"frame\":\"{}\"", png.display()));
         std::fs::remove_file(&png).unwrap();
-        assert_eq!((drive(&mut face, "frame"), face.note.as_deref()), (Vec::<String>::new(), Some("frame: reel-00-00-00-00.png"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
+        assert_eq!((drive(&mut face, "frame"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("frame: reel-00-00-00-00.png"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
         assert!(png.exists());
         assert_eq!(frame_json(&face), format!(",\"frame\":\"{}\"", png.display()), "the key outlives the taken message");
         let (tl, src) = nle_face::synth_fixture();
@@ -1192,12 +1192,12 @@ mod striamarkers_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(markers_json(&face), "");
-        assert_eq!((drive(&mut face, "mark"), face.note.as_deref()), (Vec::<String>::new(), Some("marked M1 at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
+        assert_eq!((drive(&mut face, "mark"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("marked M1 at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"}]"#);
-        assert_eq!((drive(&mut face, "ruler:12,mark"), face.note.as_deref()), (Vec::<String>::new(), Some("marked M2 at 00:00:00:12")));
+        assert_eq!((drive(&mut face, "ruler:12,mark"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("marked M2 at 00:00:00:12")));
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"M1"},{"t":12,"name":"M2"}]"#);
         println!("striamarkers witness: {}", markers_json(&face));
-        assert_eq!((drive(&mut face, "unmark,ruler:0,unmark"), face.note.as_deref()), (Vec::<String>::new(), Some("unmarked M1 at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the ruler click clears the first unmark's note (`laid_clear`), the last one stands
+        assert_eq!((drive(&mut face, "unmark,ruler:0,unmark"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("unmarked M1 at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the ruler click clears the first unmark's note (`laid_clear`), the last one stands
         assert_eq!(markers_json(&face), "");
     }
 }
@@ -1313,7 +1313,7 @@ mod striacopypaste_tests {
         let v1 = &face.state.timeline.tracks[0].clips;
         assert_eq!(v1.last().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 35)));
         assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
-        assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+        assert_eq!((face.state.undo_depth(), face.notes.error.clone()), (1, None));
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
@@ -1383,7 +1383,7 @@ mod striatrackaddremove_tests {
         assert!(drive(&mut face, "track+:audio").is_empty());
         assert_eq!(face.state.timeline.tracks.len(), 3);
         assert!(face.dirty());
-        assert_eq!((drive(&mut face, "track-:A2"), face.note.as_deref()), (Vec::<String>::new(), Some("track-: removed A2 (0 clips)")), "the note road");
+        assert_eq!((drive(&mut face, "track-:A2"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-: removed A2 (0 clips)")), "the note road");
         assert_eq!((face.state.timeline.tracks.len(), face.state.undo_depth()), (2, 2));
         assert_eq!(face.state.timeline, tl);
         assert_eq!(drive(&mut face, "track-:V9"), vec![format!("track- V9: {}", timeline_core::EditError::NoTrack)]);
@@ -1409,10 +1409,10 @@ mod striatrackgain_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:1,track-gain:-6");
-        assert_eq!((errors, face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -6.0 dB")), "STRIATRACKGAINMSG (SR9880): the success line is the note");
+        assert_eq!((errors, face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -6.0 dB")), "STRIATRACKGAINMSG (SR9880): the success line is the note");
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.timeline.tracks[0].gain_cdb, face.state.undo_depth()), (-600, 0, 1));
         assert!(face.state.timeline.tracks[1].clips.iter().all(|c| c.gain_cdb == 0));
-        assert_eq!((drive(&mut face, "track-gain"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB"))); // STRIATRACKGAINSTEP (SR901): the success line
+        assert_eq!((drive(&mut face, "track-gain"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB"))); // STRIATRACKGAINSTEP (SR901): the success line
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (0, 2));
         let (tl, src) = nle_face::synth_fixture();
         let mut none = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -1519,7 +1519,7 @@ mod strialoudnessreadout_tests {
         assert!(f.loudness_pending());
         assert!(f.wait_loudness());
         let want = nle_face::loudness_reading_line(&stria::nle::loudness_reading(&tl2, 0..tl2.end(), &src2, None), &None); // STRIALOUDNESSNEXT (SR995): the line carries the range and true peak
-        assert_eq!(f.note.take(), Some(want.clone())); // STRIAFACENOTEJOBS (SR10033): the job line is the note
+        assert_eq!(f.notes.note.take(), Some(want.clone())); // STRIAFACENOTEJOBS (SR10033): the job line is the note
         println!("strialoudnessreadout witness: button {id} {label:?} -> {want}");
     }
 }
@@ -1807,7 +1807,7 @@ mod striapasteinsert_tests {
         let v1: Vec<(i64, i64, i64)> = face.state.timeline.tracks[0].clips.iter().map(|c| (c.src_in, c.src_out, c.at)).collect();
         assert!(v1.contains(&(0, 10, 12)) && v1.contains(&(2, 10, 22)), "{v1:?}");
         assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
-        assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+        assert_eq!((face.state.undo_depth(), face.notes.error.clone()), (1, None));
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
@@ -1834,9 +1834,9 @@ mod striasnaptoggle_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(f.snap_on());
-        assert_eq!((drive(&mut f, text), f.note.as_deref()), (Vec::<String>::new(), Some("snap: off"))); // STRIASNAPNEXT (SR990): the snap line is a note, not an error
+        assert_eq!((drive(&mut f, text), f.notes.note.as_deref()), (Vec::<String>::new(), Some("snap: off"))); // STRIASNAPNEXT (SR990): the snap line is a note, not an error
         assert!(!f.snap_on());
-        assert_eq!((drive(&mut f, text), f.note.as_deref()), (Vec::<String>::new(), Some("snap: on"))); // STRIASNAPNEXT (SR990): the snap line is a note, not an error
+        assert_eq!((drive(&mut f, text), f.notes.note.as_deref()), (Vec::<String>::new(), Some("snap: on"))); // STRIASNAPNEXT (SR990): the snap line is a note, not an error
         assert!(f.snap_on());
         println!("striasnaptoggle witness: button {id} {label:?} -> snap: off, again -> snap: on");
     }
@@ -1948,7 +1948,7 @@ mod striaundohistory_tests {
         { let w: Vec<String> = ["history"].map(String::from).to_vec(); let p: Vec<usize> = w.iter().map(|x| ids.iter().position(|i| *i == *x).expect(x)).collect(); assert!(p.windows(2).all(|q| q[0] < q[1]), "{w:?} in this relative order"); } assert_eq!(ids[ids.len() - 1], "help"); // SR9837 (b): the words in this relative order, help last (seat ruling 9's precedent, d7c7fe82e), later arcs' buttons sit between them on the fold
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let errors = (drive(&mut f, "at:12:0,split,history"), f.note.as_deref().map(str::to_string)); // STRIAFACENOTEHISTORY (SR10051): the line is the note
+        let errors = (drive(&mut f, "at:12:0,split,history"), f.notes.note.as_deref().map(str::to_string)); // STRIAFACENOTEHISTORY (SR10051): the line is the note
         assert_eq!(errors, (Vec::<String>::new(), Some("history: 1 split".to_string())));
         assert_eq!(f.state.undo_depth(), 1);
     }
@@ -1965,13 +1965,13 @@ mod striakeyboardmap_tests {
     fn keys_overlay_through_the_script() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_keymap("p play");
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         assert!(!face.playing);
         assert!(drive(&mut face, "key:p").is_empty());
         assert!(face.playing, "p plays through the overlay");
         let (tl, src) = nle_face::synth_fixture();
         let face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_keymap("p spilt");
-        assert_eq!(face.last_error.as_deref(), Some("keys: line 1: unknown action \"spilt\""));
+        assert_eq!(face.notes.error.as_deref(), Some("keys: line 1: unknown action \"spilt\""));
         assert!(face.keymap().is_empty());
         println!("striakeyboardmap witness: --keys \"p play\" + key:p -> playing");
     }
@@ -1992,7 +1992,7 @@ mod striapanface_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let lines = drive(&mut face, "at:12:1,pan+,pan+");
-        assert!(lines.is_empty(), "{lines:?}"); assert_eq!(face.note.as_deref(), Some("pan: R 25")); // STRIAPANNEXT (SR994): the reading is the face note, not an error line
+        assert!(lines.is_empty(), "{lines:?}"); assert_eq!(face.notes.note.as_deref(), Some("pan: R 25")); // STRIAPANNEXT (SR994): the reading is the face note, not an error line
         assert_eq!(face.state.timeline.tracks[1].clips[1].pan_cq8, 32);
         println!("striapanface witness: pan+ x2 -> {lines:?}");
     }
@@ -2183,7 +2183,7 @@ mod striainsertmarks_tests {
         let a1 = f.state.timeline.tracks[1].clone();
         let errors = drive(&mut f, "at:12:0,ruler:5,in,ruler:9,out,insert-marked");
         assert!(errors.is_empty(), "{errors:?}");
-        assert!(f.last_error.is_none(), "{:?}", f.last_error);
+        assert!(f.notes.error.is_none(), "{:?}", f.notes.error);
         let c = f.state.selected().expect("the laid clip selected");
         assert_eq!(format!("{}:{}:{}", c.at, c.src_in, c.src_out), "5:0:4");
         assert_eq!((c.src, f.state.playhead, f.state.timeline.marks), (SourceId(1), 9, (Some(5), Some(9))));
@@ -2209,9 +2209,9 @@ mod striatrackgainstep_tests {
         assert!(matches!(row.last(), Some(TetraNode::Button { id, .. }) if id == "help"));
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!((drive(&mut face, "at:12:1,track-gain-"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -1.0 dB")));
+        assert_eq!((drive(&mut face, "at:12:1,track-gain-"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -1.0 dB")));
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (-100, 1));
-        assert_eq!((drive(&mut face, "track-gain+"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB")));
+        assert_eq!((drive(&mut face, "track-gain+"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB")));
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (0, 2));
         println!("striatrackgainstep witness: track-gain- -> A1 -1.0 dB; track-gain+ -> 0.0 dB");
     }
@@ -2277,7 +2277,7 @@ mod striapastekeys_tests {
         let v1 = &face.state.timeline.tracks[0].clips;
         assert_eq!(v1.last().map(|c| (c.src_in, c.src_out, c.at)), Some((0, 10, 35)));
         assert_eq!(face.state.timeline.tracks[1], tl0.tracks[1]);
-        assert_eq!((face.state.undo_depth(), face.last_error.clone()), (1, None));
+        assert_eq!((face.state.undo_depth(), face.notes.error.clone()), (1, None));
         let mut face = Face::new(EditorState::new(tl0.clone()), nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:12,rawkey:Ctrl+Shift+V");
         assert!(errors.is_empty(), "{errors:?}");
@@ -2298,7 +2298,7 @@ mod striaundohistorydrag_tests {
     fn striaundohistorydrag_count_token() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        let errors = (drive(&mut f, "at:12:0,split,history:1"), f.note.as_deref().map(str::to_string)); // STRIAFACENOTEHISTORY (SR10051): the line is the note
+        let errors = (drive(&mut f, "at:12:0,split,history:1"), f.notes.note.as_deref().map(str::to_string)); // STRIAFACENOTEHISTORY (SR10051): the line is the note
         assert_eq!(errors, (Vec::<String>::new(), Some("history: 1 split".to_string())));
         assert_eq!(f.state.undo_depth(), 1);
         let errors = drive(&mut f, "history:0");
@@ -2357,8 +2357,8 @@ mod striatrackgainkeys_tests {
     fn striatrackgainkeys_witness_key_tokens() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!((drive(&mut face, "at:12:1,key:v"), face.note.as_deref()), (Vec::<String>::new(), Some("gain -1.0 dB"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
-        assert_eq!((drive(&mut face, "key::"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -1.0 dB")));
+        assert_eq!((drive(&mut face, "at:12:1,key:v"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("gain -1.0 dB"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
+        assert_eq!((drive(&mut face, "key::"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -1.0 dB")));
         assert!(drive(&mut face, "key:Q").is_empty());
         assert_eq!((face.state.timeline.tracks[1].muted, face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth()), (true, -100, 3));
         println!("striatrackgainkeys witness: key:v -> gain -1.0 dB; key:: -> A1 -1.0 dB; key:Q mutes A1");
@@ -2487,9 +2487,9 @@ mod striaundojump_tests {
     fn striaundojump_count_tokens() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!((drive(&mut f, "at:12:0,split,undo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("undo 1: back to before \"split\" (0 back, 1 forward)"))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note; STRIAUNDOSTATUSJUMP (SR9934): both depths on the landing
+        assert_eq!((drive(&mut f, "at:12:0,split,undo:1"), f.notes.note.as_deref()), (Vec::<String>::new(), Some("undo 1: back to before \"split\" (0 back, 1 forward)"))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note; STRIAUNDOSTATUSJUMP (SR9934): both depths on the landing
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (0, 1));
-        assert_eq!((drive(&mut f, "redo:1"), f.note.as_deref()), (Vec::<String>::new(), Some("redo 1: forward to after \"split\" (1 back, 0 forward)"))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note; STRIAUNDOSTATUSJUMP (SR9934): both depths on the landing
+        assert_eq!((drive(&mut f, "redo:1"), f.notes.note.as_deref()), (Vec::<String>::new(), Some("redo 1: forward to after \"split\" (1 back, 0 forward)"))); // STRIAFACENOTEUNDO (SR10044): the landing line is the note; STRIAUNDOSTATUSJUMP (SR9934): both depths on the landing
         assert_eq!((f.state.undo_depth(), f.state.redo_depth()), (1, 0));
     }
 }
@@ -2644,9 +2644,9 @@ mod striasnapmore_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(snap_json(&f), "");
-        assert_eq!((drive(&mut f, "key:n"), f.note.as_deref()), (Vec::<String>::new(), Some("snap: off"))); // STRIASNAPNEXT (SR990): the snap line is a note, not an error
+        assert_eq!((drive(&mut f, "key:n"), f.notes.note.as_deref()), (Vec::<String>::new(), Some("snap: off"))); // STRIASNAPNEXT (SR990): the snap line is a note, not an error
         assert_eq!(snap_json(&f), ",\"snap\":false");
-        assert_eq!((drive(&mut f, "snap"), f.note.as_deref()), (Vec::<String>::new(), Some("snap: on"))); // STRIASNAPNEXT (SR990): the snap line is a note, not an error
+        assert_eq!((drive(&mut f, "snap"), f.notes.note.as_deref()), (Vec::<String>::new(), Some("snap: on"))); // STRIASNAPNEXT (SR990): the snap line is a note, not an error
         assert_eq!(snap_json(&f), "");
         println!("striasnapmore witness: key:n -> \"snap\":false, snap -> absent");
     }
@@ -2761,12 +2761,12 @@ mod striamarkersmore_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(matches!(token(&mut face, "mark").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark"));
-        assert_eq!((drive(&mut face, "mark:Intro"), face.note.as_deref()), (Vec::<String>::new(), Some("marked Intro at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
-        assert_eq!((drive(&mut face, "ruler:12,mark:Outro"), face.note.as_deref()), (Vec::<String>::new(), Some("marked Outro at 00:00:00:12")));
-        assert_eq!((drive(&mut face, "mark:Opening"), face.note.as_deref()), (Vec::<String>::new(), Some("renamed Outro to Opening at 00:00:00:12")));
+        assert_eq!((drive(&mut face, "mark:Intro"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("marked Intro at 00:00:00:00"))); // STRIAFACENOTEUSERS (SR9938): the success line is the note
+        assert_eq!((drive(&mut face, "ruler:12,mark:Outro"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("marked Outro at 00:00:00:12")));
+        assert_eq!((drive(&mut face, "mark:Opening"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("renamed Outro to Opening at 00:00:00:12")));
         assert_eq!(markers_json(&face), r#","markers":[{"t":0,"name":"Intro"},{"t":12,"name":"Opening"}]"#);
         println!("striamarkersmore witness: {}", markers_json(&face));
-        assert_eq!((drive(&mut face, "unmark all"), face.note.as_deref()), (Vec::<String>::new(), Some("unmarked 2 markers")));
+        assert_eq!((drive(&mut face, "unmark all"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("unmarked 2 markers")));
         assert_eq!(markers_json(&face), "");
     }
 }
@@ -2961,7 +2961,7 @@ mod striaclipinfo_tests {
         f.state.select(0, 1).unwrap();
         let errors = drive(&mut f, "clip-info");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("clip-info: B on V1 at 00:00:00:10, 00:00:00:10, source 00:00:00:00 .. 00:00:00:10"));
+        assert_eq!(f.notes.note.as_deref(), Some("clip-info: B on V1 at 00:00:00:10, 00:00:00:10, source 00:00:00:00 .. 00:00:00:10"));
         assert_eq!((f.state.undo_depth(), f.dirty()), (0, false), "a view word");
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
@@ -3126,7 +3126,7 @@ mod striatrackgainkeysnext_tests {
 /// The witness's `"note"` field, only while a face note stands (`Face.note`, read by `message_text` after
 /// `last_error`); `"` becomes `'` as in `errors`. The default line is unchanged.
 fn note_json(face: &Face) -> String {
-    face.note.as_ref().map_or_else(String::new, |n| format!(",\"note\":\"{}\"", json_str(n))) // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
+    face.notes.note.as_ref().map_or_else(String::new, |n| format!(",\"note\":\"{}\"", json_str(n))) // STRIAWITNESSESCAPE (SR9283): JSON-escaped through the one escape fn (file tail)
 }
 
 #[cfg(test)]
@@ -3185,7 +3185,7 @@ mod striatransitionnext_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert!(transition_json(&face).contains(r#""at":10,"dur":7,"#), "{}", transition_json(&face));
         assert_eq!(face.state.undo_depth(), 1);
-        assert_eq!(face.note.as_deref(), Some("transition: 00:00:00:07 (7 ticks)"));
+        assert_eq!(face.notes.note.as_deref(), Some("transition: 00:00:00:07 (7 ticks)"));
         assert!(drive(&mut face, "dur:00:00:08").is_empty());
         assert!(transition_json(&face).contains(r#""at":10,"dur":8,"#), "{}", transition_json(&face));
         let before = face.state.clone();
@@ -3318,10 +3318,10 @@ mod striatrackgainthree_tests {
     fn striatrackgainthree_witness_track_gain_channel() {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!((drive(&mut face, "track-gain:A1:-6"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -6.0 dB")));
-        assert_eq!((drive(&mut face, "track-gain+:A1"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -5.0 dB")));
+        assert_eq!((drive(&mut face, "track-gain:A1:-6"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -6.0 dB")));
+        assert_eq!((drive(&mut face, "track-gain+:A1"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 -5.0 dB")));
         assert_eq!((face.state.timeline.tracks[1].gain_cdb, face.state.undo_depth(), face.state.selection), (-500, 2, None));
-        assert_eq!((drive(&mut face, "track-gain:A1"), face.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB")));
+        assert_eq!((drive(&mut face, "track-gain:A1"), face.notes.note.as_deref()), (Vec::<String>::new(), Some("track-gain: A1 0.0 dB")));
         assert_eq!(drive(&mut face, "track-gain:A9:-6"), vec![format!("track-gain A9 -6: {}", timeline_core::EditError::NoTrack)]);
         assert_eq!(face.state.undo_depth(), 3);
         println!("striatrackgainthree witness: track-gain:A1:-6 -> A1 -6.0 dB, +1 step, unity; A9 -> {}", timeline_core::EditError::NoTrack);
@@ -3422,7 +3422,7 @@ mod striaxformthree_tests {
             let TetraNode::Button { action, .. } = b else { panic!("not a button") };
             assert!(face.on(action));
         }
-        assert_eq!(face.last_error, None);
+        assert_eq!(face.notes.error, None);
         assert_eq!(face.state.undo_depth(), 5);
         assert_eq!(face.state.selected().map(|c| c.xform), Some(timeline_core::Xform::PIP));
     }
@@ -3562,7 +3562,7 @@ mod striagainenvelope_tests {
         let c = face.state.selected().unwrap();
         let s = c.src_tick(face.state.playhead);
         assert_eq!((c.gain_env.points(), face.state.undo_depth()), (&[(s, -600)][..], 1));
-        assert!(face.note.as_deref().is_some_and(|n| n.starts_with("env: -6.0 dB at ")));
+        assert!(face.notes.note.as_deref().is_some_and(|n| n.starts_with("env: -6.0 dB at ")));
         assert!(drive(&mut face, "env+").is_empty());
         assert_eq!(face.state.selected().unwrap().gain_env.points(), &[(s, -500)]);
         assert!(drive(&mut face, "env-del").is_empty());
@@ -3695,7 +3695,7 @@ mod striagainenvcurve_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "at:12:1,env:-6,env-curve").is_empty());
         assert_eq!(face.state.selected().unwrap().gain_env.curve(), timeline_core::Curve::EqualPower);
-        assert_eq!(face.note.as_deref(), Some("env curve: equal-power, 1 points"));
+        assert_eq!(face.notes.note.as_deref(), Some("env curve: equal-power, 1 points"));
         assert!(drive(&mut face, "env-curve").is_empty());
         assert_eq!(face.state.selected().unwrap().gain_env.curve(), timeline_core::Curve::Linear);
         println!("striagainenvcurve witness: at:12:1,env:-6,env-curve -> equal-power; env-curve -> linear");
@@ -3915,7 +3915,7 @@ mod striaseqpath_tests {
         let (opened, sources) = load(&c);
         assert_eq!(opened, tl, "the document loaded whole");
         let mut face = Face::new(EditorState::new(opened), sources, (320, 160), PixelOrder::Rgba, false);
-        let err = face.last_error.take().expect("the refusal on the message row");
+        let err = face.notes.error.take().expect("the refusal on the message row");
         assert!(err.starts_with("SHOT: ") && err.contains(&gone), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3969,7 +3969,7 @@ fn keys_file(c: &Cli, face: Face) -> Face {
         Ok(text) => face.with_keys(&text),
         Err(e) => {
             let mut face = face;
-            face.last_error = Some(format!("keys: {path}: {e}"));
+            face.notes.error = Some(format!("keys: {path}: {e}"));
             face
         }
     }
@@ -3987,12 +3987,12 @@ mod striakeysconfig_tests {
         let c = Cli { edl: None, synth: true, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: false, mute: false, keys: Some(path.into()), served: false, clips: false, keymap: None, bin: false, peak_cache: false };
         let (tl, src) = nle_face::synth_fixture();
         let mut face = route(&c, Face::new(EditorState::new(tl), src, c.size, PixelOrder::Rgba, false));
-        let e = face.last_error.take().expect("a refusal");
+        let e = face.notes.error.take().expect("a refusal");
         assert!(e.starts_with(&format!("keys: {path}: ")), "{e}");
         assert!(face.keys().iter().map(|(k, a)| (k.as_str(), *a)).eq(nle_face::KEYS.iter().copied()));
         let (tl, src) = nle_face::synth_fixture();
         let plain = route(&Cli { keys: None, ..c }, Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false));
-        assert!(plain.last_error.is_none());
+        assert!(plain.notes.error.is_none());
         assert_eq!(plain.keys().len(), nle_face::KEYS.len());
         println!("striakeysconfig witness: --keys {path} -> {e}");
     }
@@ -4093,7 +4093,7 @@ mod striaseqrelink_tests {
         let (opened, sources) = load(&c);
         assert_eq!(opened, tl, "the model keeps the relative text");
         let mut face = Face::new(EditorState::new(opened), sources, (320, 160), PixelOrder::Rgba, false);
-        let err = face.last_error.take().expect("the refusal on the message row");
+        let err = face.notes.error.take().expect("the refusal on the message row");
         assert!(err.contains(&format!("{}/gone/f_%04d.png", dir.display())), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4208,7 +4208,7 @@ mod striaseqbin_tests {
         let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
         let (opened, sources) = load(&c);
         let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
-        let _ = face.last_error.take();
+        let _ = face.notes.error.take();
         let j = bin_json(&c, &face);
         assert!(j.starts_with(r#","bin":[{"reel":"SHOT","dur":"00:00:00:03","kind":"V","facts":"lost: "#), "{j}");
         assert!(j.contains("gone"), "names the pattern: {j}");
@@ -4275,7 +4275,7 @@ mod striastalewitness_tests {
         assert_eq!(scan_json(&f), "");
         assert!(f.verb("loudness"));
         assert!(f.wait_loudness());
-        let _ = f.last_error.take();
+        let _ = f.notes.error.take();
         assert_eq!(scan_json(&f), r#","scan":{"kind":"loudness","stale":false}"#);
         println!("striastalewitness witness: {}", scan_json(&f));
     }
@@ -4527,7 +4527,7 @@ fn wait_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<Ve
             let _ = face.frames();
         }
         striawitnesswaitwatch_pass(face, n, errors); // STRIAWITNESSWAITWATCH (SR9979): a served face runs SR9255's watch pass once every fps ticks, as `serve`'s 1 s arm does (file tail)
-        if let Some(e) = face.last_error.take() {
+        if let Some(e) = face.notes.error.take() {
             errors.push(e);
         }
     }
@@ -4549,7 +4549,7 @@ mod striawitnesswait_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "loudness,wait:loudness");
         assert!(!errors.iter().any(|e| e.contains("still running")), "{errors:?}");
-        assert!(!errors.iter().any(|e| e.starts_with("loudness: ")) && f.note.as_deref().is_some_and(|n| n.starts_with("loudness: ")), "{errors:?} {:?}", f.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note
+        assert!(!errors.iter().any(|e| e.starts_with("loudness: ")) && f.notes.note.as_deref().is_some_and(|n| n.starts_with("loudness: ")), "{errors:?} {:?}", f.notes.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note
         assert!(!f.busy(""));
         assert_eq!(scan_json(&f), r#","scan":{"kind":"loudness","stale":false}"#);
         println!("striawitnesswait witness: {}", scan_json(&f));
@@ -4755,11 +4755,11 @@ mod striafadeboth_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:15:0,fade-both:2");
-        assert_eq!((errors, face.note.as_deref()), (Vec::<String>::new(), Some("fade-in 2, fade-out 2"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
+        assert_eq!((errors, face.notes.note.as_deref()), (Vec::<String>::new(), Some("fade-in 2, fade-out 2"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
         let c = face.state.selected().expect("a clip selected");
         assert_eq!((c.fade_in, c.fade_out), (2, 2));
         let errors = drive(&mut face, "fade-both");
-        assert_eq!((errors, face.note.as_deref()), (Vec::<String>::new(), Some("fade-in 0, fade-out 0"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
+        assert_eq!((errors, face.notes.note.as_deref()), (Vec::<String>::new(), Some("fade-in 0, fade-out 0"))); // STRIACLIPGAINMSG (SR9893): the success line is the note
         let c = face.state.selected().expect("a clip selected");
         assert_eq!((c.fade_in, c.fade_out), (0, 0));
         println!("striafadeboth witness: fade-both:2 -> (2, 2), bare -> (0, 0)");
@@ -4817,7 +4817,7 @@ mod striawitnesswaitmore_tests {
         f.serve_threads();
         assert!(f.scan.thread);
         let errors = drive(&mut f, "at:5:1,normalize,wait:normalize");
-        assert!(!errors.iter().any(|e| e == "normalize: measuring") && errors.iter().map(String::as_str).chain(f.note.as_deref()).any(|e| e.starts_with("normalize: ")), "{errors:?} {:?}", f.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note: `measuring` left the errors
+        assert!(!errors.iter().any(|e| e == "normalize: measuring") && errors.iter().map(String::as_str).chain(f.notes.note.as_deref()).any(|e| e.starts_with("normalize: ")), "{errors:?} {:?}", f.notes.note); // STRIAFACENOTEJOBS (SR10033): the job line is the note: `measuring` left the errors
         assert!(!errors.iter().any(|e| e.contains("still running")), "{errors:?}");
         assert!(!f.busy("normalize"));
         assert_eq!(scan_json(&f), r#","scan":{"kind":"normalize","stale":false}"#);
@@ -4998,7 +4998,7 @@ fn watch_token(face: &mut Face, tok: &str, errors: &mut Vec<String>) -> Option<V
         return None;
     }
     if face.watch_wake() {
-        if let Some(n) = face.note.clone().filter(|n| n.starts_with("watch:")) {
+        if let Some(n) = face.notes.note.clone().filter(|n| n.starts_with("watch:")) {
             errors.push(n);
         }
     }
@@ -5150,7 +5150,7 @@ mod striawitnessnote_tests {
     fn striawitnessnote_quotes() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        f.note = Some("a \"b\"".into());
+        f.notes.note = Some("a \"b\"".into());
         assert_eq!(note_json(&f), r#","note":"a \"b\"""#);
     }
 
@@ -5370,7 +5370,7 @@ mod striawitnessescape_tests {
     fn striawitnessescape_note() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        f.note = Some("q \"x\" \\ y\nz".into());
+        f.notes.note = Some("q \"x\" \\ y\nz".into());
         assert_eq!(note_json(&f), r#","note":"q \"x\" \\ y\nz""#);
     }
 
@@ -5993,7 +5993,7 @@ mod striagapwordskeys_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-next".into() }));
-        assert_eq!((face.last_error.take(), face.state.playhead), (None, 20));
+        assert_eq!((face.notes.error.take(), face.state.playhead), (None, 20));
         assert_eq!(face.message_text().as_deref(), Some("gap-next: gap 00:00:00:20 - 00:00:01:00"));
         println!("striagapwordskeys: buttons {:?}", &ids[n - 5..]);
     }
@@ -6412,7 +6412,7 @@ mod striagapcloseall_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-close-all".into() }));
-        assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+        assert_eq!((face.notes.error.take(), face.state.undo_depth()), (None, 1));
         assert_eq!(face.state.timeline.tracks[0].clips[2].at, 20);
         assert_eq!(face.message_text().as_deref(), Some("gap-close-all: 1 gap closed"));
         let errors = drive(&mut face, "gap-close-all");
@@ -6675,7 +6675,7 @@ mod striagapclosetracks_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-close-tracks".into() }));
-        assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+        assert_eq!((face.notes.error.take(), face.state.undo_depth()), (None, 1));
         assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.timeline.tracks[1].clips[2].at), (20, 20));
         assert_eq!(face.message_text().as_deref(), Some("gap-close-tracks: 2 gaps closed on 2 tracks"));
         let errors = drive(&mut face, "gap-close-tracks");
@@ -6796,7 +6796,7 @@ mod striagapclosesync_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gap-close-sync".into() }));
-        assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 1));
+        assert_eq!((face.notes.error.take(), face.state.undo_depth()), (None, 1));
         assert_eq!((face.state.timeline.tracks[0].clips[2].at, face.state.timeline.tracks[1].clips[2].at), (20, 20));
         assert_eq!(face.message_text().as_deref(), Some("gap-close-sync: 1 span closed, 5 ticks"));
         let errors = drive(&mut face, "gap-close-sync");
@@ -6914,7 +6914,7 @@ mod striamarkermove_tests {
         assert!(!nle_face::VERBS.contains(&"marker-move"));
         face.state.seek(12);
         assert!(face.verb("mark"));
-        let _ = face.last_error.take();
+        let _ = face.notes.error.take();
         let errors = drive(&mut face, "marker-move:20");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.playhead, face.state.timeline.marker_at(20).map(|m| m.name.clone())), (20, Some("M1".to_string())));
@@ -7085,7 +7085,7 @@ mod striamarkermovetc_tests {
         assert!(token(&mut face, "marker-move:00:20").is_none());
         face.state.seek(12);
         assert!(face.verb("mark"));
-        let _ = face.last_error.take();
+        let _ = face.notes.error.take();
         let errors = drive(&mut face, "marker-move:00:00:00:20");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!((face.state.playhead, face.state.timeline.marker_at(20).map(|m| m.name.clone())), (20, Some("M1".to_string())));
@@ -7270,7 +7270,7 @@ mod striagapsnote_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl.clone()), src, (320, 160), PixelOrder::Rgba, false);
         assert!(face.on(&SMessage::Input { target: SURFACE.into(), text: "gaps".into() }));
-        assert_eq!((face.last_error.take(), face.state.undo_depth()), (None, 0));
+        assert_eq!((face.notes.error.take(), face.state.undo_depth()), (None, 0));
         assert_eq!(face.state.timeline, tl);
         assert_eq!(face.message_text().as_deref(), Some("gaps: 1 gap on V1, 00:00:00:05; 1 common, 00:00:00:05")); // STRIAGAPSNOTEALL (SR9437): lengths as timecode at fps 25
         println!("striagapsnote: buttons {:?}", &ids[n - 2..]);
@@ -7355,7 +7355,7 @@ mod striawitnessemptypaste_tests {
         assert!(matches!(token(&mut face, "emptykey:x").as_deref(), Some([SMessage::BrowserKey(k), SMessage::BrowserText(t)]) if k == "x" && t == "x"));
         let errors = drive(&mut face, "at:12:0,key:Ctrl+c,ruler:35,emptykey:Ctrl+v");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.last_error, None);
+        assert_eq!(face.notes.error, None);
         assert_eq!(face.state.timeline.tracks, tl0.tracks);
         assert_eq!(face.state.undo_depth(), 0);
         let mut face = Face::new(EditorState::new(tl0.clone()), nle_face::synth_fixture().1, (320, 160), PixelOrder::Rgba, false);
@@ -7601,7 +7601,7 @@ mod striamarkerinfo_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(matches!(token(&mut face, "marker-info").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-info"));
         assert!(face.verb("mark"));
-        let _ = face.last_error.take();
+        let _ = face.notes.error.take();
         let depth = face.state.undo_depth();
         let errors = drive(&mut face, "marker-info");
         assert!(errors.is_empty(), "{errors:?}");
@@ -7624,7 +7624,7 @@ mod striaplayheadinfo_tests {
         f.state.seek(12);
         let errors = drive(&mut f, "playhead-info");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("playhead-info: 00:00:00:12, 2 clips: B on V1, B on A1"));
+        assert_eq!(f.notes.note.as_deref(), Some("playhead-info: 00:00:00:12, 2 clips: B on V1, B on A1"));
         assert_eq!((f.state.playhead, f.state.selection, f.state.undo_depth(), f.dirty()), (12, Some((0, 1)), 0, false), "a view word");
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
@@ -7690,7 +7690,7 @@ mod striaclipinfohover_tests {
         let (x, y) = (l.x_of(15) as f64 + 0.5, l.tracks_y as f64 + 10.0);
         let errors = drive(&mut f, &format!("move:{x}:{y},clip-info"));
         assert!(errors.is_empty(), "{errors:?}");
-        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-info (hover): B on V1")), "{:?}", f.note);
+        assert!(f.notes.note.as_deref().is_some_and(|n| n.starts_with("clip-info (hover): B on V1")), "{:?}", f.notes.note);
         assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
     }
 }
@@ -7761,10 +7761,10 @@ mod striakeyfor_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         drive(&mut face, "key-for:marker-clips");
-        assert_eq!(face.note.as_deref(), Some("key-for marker-clips: Ctrl+Alt+Shift+I"));
+        assert_eq!(face.notes.note.as_deref(), Some("key-for marker-clips: Ctrl+Alt+Shift+I"));
         assert_eq!(drive(&mut face, "key-for"), ["key-for: name a word (key-for <word>)"]); // SR9837 round seven (d1): `drive_on` takes `last_error` into its returned errors after every token, so the refusal is read there (was `face.last_error.take()` after the drive)
         assert!(!face.dirty());
-        println!("striakeyfor witness: key-for:marker-clips -> {:?}", face.note);
+        println!("striakeyfor witness: key-for:marker-clips -> {:?}", face.notes.note);
     }
 }
 
@@ -7814,9 +7814,9 @@ mod striaviewinfo_tests {
         assert!(pos("view-info").is_some_and(|i| Some(i) < pos("help")));
         let errors = drive(&mut face, "view-info");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows, 100% of the timeline, playhead in view"));
+        assert_eq!(face.notes.note.as_deref(), Some("view-info: 00:00:00:00 .. 00:00:01:14, all rows, 100% of the timeline, playhead in view"));
         assert_eq!((face.state.undo_depth(), face.dirty()), (0, false));
-        println!("striaviewinfo: button -> {:?}", face.note);
+        println!("striaviewinfo: button -> {:?}", face.notes.note);
     }
 }
 // ---- STRIADOCINFO (LEDGER SR9455): the Doc ? button and its `--do` token (named tail block) ----
@@ -7881,9 +7881,9 @@ mod striaselectmarkerclips_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(matches!(token(&mut face, "select-at-markers").as_deref(), Some([SMessage::Input { text, .. }]) if text == "select-at-markers"));
         assert!(face.verb("select-at-markers"));
-        assert_eq!(face.last_error.take().as_deref(), Some("select-at-markers: no marker"));
+        assert_eq!(face.notes.error.take().as_deref(), Some("select-at-markers: no marker"));
         assert!(face.verb("mark"));
-        let _ = face.last_error.take();
+        let _ = face.notes.error.take();
         let depth = face.state.undo_depth();
         let errors = drive(&mut face, "select-at-markers");
         assert!(errors.is_empty(), "{errors:?}");
@@ -7907,7 +7907,7 @@ mod striaselecthere_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "select-here");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("select-here: 2 clips selected"));
+        assert_eq!(f.notes.note.as_deref(), Some("select-here: 2 clips selected"));
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((0, 0)), vec![(0, 0), (1, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
@@ -7937,7 +7937,7 @@ mod striamarkerlist_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(matches!(token(&mut face, "marker-list").as_deref(), Some([SMessage::Input { text, .. }]) if text == "marker-list"));
         assert!(face.verb("mark"));
-        let _ = face.last_error.take();
+        let _ = face.notes.error.take();
         let depth = face.state.undo_depth();
         let errors = drive(&mut face, "marker-list");
         assert!(errors.is_empty(), "{errors:?}");
@@ -7979,7 +7979,7 @@ mod striatrackinfohover_tests {
         let (x, y) = f.layout().point(1, 5);
         let errors = drive(&mut f, &format!("move:{x}:{y},track-info"));
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap")); // SR9837 (b): the track-info gap count legitimately changed it on the fold; was: Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10")
+        assert_eq!(f.notes.note.as_deref(), Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10, 1 gap")); // SR9837 (b): the track-info gap count legitimately changed it on the fold; was: Some("track-info (hover): A1, 3 clips, 00:00:00:00 .. 00:00:01:10")
         assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }
@@ -8002,9 +8002,9 @@ mod striawords_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         drive(&mut face, "words:zoom");
-        assert_eq!(face.note.as_deref(), Some("words zoom: zoom- (-), zoom+ (+), zoom-fit (\\), zoom-sel (|), zoom0 (0)")); // STRIAKEYSDEFAULT (SR1312): zoom0's 0 key legitimately changed it; SR9837 (b): SR907 STRIAZOOMFITKEYS' two key rows legitimately changed it on the fold; was: Some("words zoom: zoom- (-), zoom+ (+)")
+        assert_eq!(face.notes.note.as_deref(), Some("words zoom: zoom- (-), zoom+ (+), zoom-fit (\\), zoom-sel (|), zoom0 (0)")); // STRIAKEYSDEFAULT (SR1312): zoom0's 0 key legitimately changed it; SR9837 (b): SR907 STRIAZOOMFITKEYS' two key rows legitimately changed it on the fold; was: Some("words zoom: zoom- (-), zoom+ (+)")
         drive(&mut face, "words");
-        assert_eq!(face.note.as_deref(), Some(format!("words: {} words, {} key actions, try words <text>", nle_face::VERBS.len(), nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !nle_face::VERBS.contains(&a) && !nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count()).as_str()));
+        assert_eq!(face.notes.note.as_deref(), Some(format!("words: {} words, {} key actions, try words <text>", nle_face::VERBS.len(), nle_face::KEYS.iter().map(|k| k.1).enumerate().filter(|&(i, a)| !nle_face::VERBS.contains(&a) && !nle_face::KEYS[..i].iter().any(|k| k.1 == a)).count()).as_str()));
         assert!(!face.dirty());
         println!("striawords witness: words:zoom -> zoom- (-), zoom+ (+)");
     }
@@ -8050,9 +8050,9 @@ mod striaselectview_tests {
         assert!(pos("select-view").is_some_and(|i| Some(i) < pos("help")));
         let errors = drive(&mut face, "select-view");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.note.as_deref(), Some("select-view: 6 clips selected"));
+        assert_eq!(face.notes.note.as_deref(), Some("select-view: 6 clips selected"));
         assert_eq!((face.state.set.len(), face.state.undo_depth(), face.dirty()), (6, 0, false));
-        println!("striaselectview: button -> {:?}", face.note);
+        println!("striaselectview: button -> {:?}", face.notes.note);
     }
 }
 // ---- STRIADRAGNOTE (LEDGER SR9466): a drag's note survives the `release` token's trailing click (named tail block) ----
@@ -8071,9 +8071,9 @@ mod striadragnote_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:0,press:81:100,move:105:100,release");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.note.as_deref(), Some("trim: B in by +00:00:00:03, duration 00:00:00:07"));
+        assert_eq!(face.notes.note.as_deref(), Some("trim: B in by +00:00:00:03, duration 00:00:00:07"));
         assert!(drive(&mut face, "zoom+").is_empty());
-        assert_eq!(face.note, None, "the next input clears it");
+        assert_eq!(face.notes.note, None, "the next input clears it");
         println!("striadragnote: release token -> trim: B in by +00:00:00:03, duration 00:00:00:07 kept; zoom+ clears it");
     }
 }
@@ -8148,7 +8148,7 @@ mod striatracklist_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "track-list");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("track-list: V1 3 clips, A1 3 clips"));
+        assert_eq!(f.notes.note.as_deref(), Some("track-list: V1 3 clips, A1 3 clips"));
         assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
 }
@@ -8216,9 +8216,9 @@ mod striaviewselection_tests {
         face.state.select(1, 2).unwrap();
         let errors = drive(&mut face, "view-selection");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.note.as_deref(), Some("view-selection: showing 00:00:01:00 .. 00:00:01:09, row 2"));
+        assert_eq!(face.notes.note.as_deref(), Some("view-selection: showing 00:00:01:00 .. 00:00:01:09, row 2"));
         assert_eq!((face.layout().t0, face.state.playhead, face.state.undo_depth(), face.dirty()), (25, 0, 0, false));
-        println!("striaviewselection: button -> {:?}", face.note);
+        println!("striaviewselection: button -> {:?}", face.notes.note);
     }
 }
 // ---- STRIACLIPLIST (LEDGER SR9485): the `Clips ?` button through `--do` (named tail block) ----
@@ -8234,7 +8234,7 @@ mod striacliplist_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "clip-list");
         assert!(errors.is_empty(), "{errors:?}");
-        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-list: V1: [A")), "{:?}", f.note);
+        assert!(f.notes.note.as_deref().is_some_and(|n| n.starts_with("clip-list: V1: [A")), "{:?}", f.notes.note);
         assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
@@ -8276,7 +8276,7 @@ mod striaselectherekind_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "select-here:audio");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("select-here audio: 1 clip selected"));
+        assert_eq!(f.notes.note.as_deref(), Some("select-here audio: 1 clip selected"));
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
         assert_eq!(drive(&mut f, "select-here:up"), vec![String::from("select-here: 'up' is not video or audio")]);
@@ -8366,9 +8366,9 @@ mod striadraglive_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut face, "at:12:0,press:81:100,move:105:100");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!((face.note.as_deref(), face.state.undo_depth()), (Some("trim: B in by +00:00:00:03, duration 00:00:00:07 .."), 0));
+        assert_eq!((face.notes.note.as_deref(), face.state.undo_depth()), (Some("trim: B in by +00:00:00:03, duration 00:00:00:07 .."), 0));
         assert!(drive(&mut face, "release").is_empty());
-        assert_eq!(face.note.as_deref(), Some("trim: B in by +00:00:00:03, duration 00:00:00:07"));
+        assert_eq!(face.notes.note.as_deref(), Some("trim: B in by +00:00:00:03, duration 00:00:00:07"));
         println!("striadraglive: press,move -> trim: B in by +00:00:00:03, duration 00:00:00:07 ..; release -> trim: B in by +00:00:00:03, duration 00:00:00:07");
     }
 }
@@ -8416,12 +8416,12 @@ mod striakeyof_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         drive(&mut face, "key-of:Ctrl+Alt+Shift+I");
-        assert_eq!(face.note.as_deref(), Some("key-of Ctrl+Alt+Shift+I: marker-clips (drop a marker at every clip start)"));
+        assert_eq!(face.notes.note.as_deref(), Some("key-of Ctrl+Alt+Shift+I: marker-clips (drop a marker at every clip start)"));
         drive(&mut face, "key-of:Space");
-        assert_eq!(face.note.as_deref(), Some("key-of Space: play (play / pause)"));
+        assert_eq!(face.notes.note.as_deref(), Some("key-of Space: play (play / pause)"));
         assert_eq!(drive(&mut face, "key-of"), ["key-of: name a key (key-of <key name>)"]); // SR9837 round seven (d1): `drive_on` takes `last_error` into its returned errors after every token, so the refusal is read there (was `face.last_error.take()` after the drive)
         assert!(!face.dirty());
-        println!("striakeyof witness: key-of:Space -> {:?}", face.note);
+        println!("striakeyof witness: key-of:Space -> {:?}", face.notes.note);
     }
 }
 // ---- STRIACLIPBOARDNOTE (LEDGER SR9501): the Clipboard ? button and the `clipboard-info` `--do` word (named tail block) ----
@@ -8438,17 +8438,17 @@ mod striaclipboardnote_tests {
         let tl0 = tl.clone();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(drive(&mut face, "clipboard-info").is_empty());
-        assert_eq!(face.note.as_deref(), Some("clipboard-info: empty"));
+        assert_eq!(face.notes.note.as_deref(), Some("clipboard-info: empty"));
         let errors = drive(&mut face, "at:12:0,copy,clipboard-info");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(face.note.as_deref(), Some("clipboard-info: 1 clip from V1, 00:00:00:10"));
-        assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.last_error.clone()), (tl0, 0, None));
+        assert_eq!(face.notes.note.as_deref(), Some("clipboard-info: 1 clip from V1, 00:00:00:10"));
+        assert_eq!((face.state.timeline.clone(), face.state.undo_depth(), face.notes.error.clone()), (tl0, 0, None));
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         let words: Vec<String> = row.iter().filter_map(|b| match b { TetraNode::Button { action: SMessage::Input { text, .. }, .. } => Some(text.clone()), _ => None }).collect();
         let c = words.iter().position(|w| w == "clipboard-info").expect("clipboard-info");
         assert!(c < words.iter().position(|w| w == "help").expect("help"));
-        println!("striaclipboardnote witness: {:?}", face.note);
+        println!("striaclipboardnote witness: {:?}", face.notes.note);
     }
 }
 // ---- STRIASELECTSAMEFAMILY (LEDGER SR9503): `--do select-same-attrs:<family>` (named tail block) ----
@@ -8482,7 +8482,7 @@ mod striadeselecttrack_tests {
         f.state.select_all();
         let errors = drive(&mut f, "deselect-track");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("deselect-track: 3 clips on V1 dropped, 3 kept"));
+        assert_eq!(f.notes.note.as_deref(), Some("deselect-track: 3 clips on V1 dropped, 3 kept"));
         assert_eq!(f.state.set, vec![(1, 0), (1, 1), (1, 2)]);
         assert_eq!(f.state.undo_depth(), 0, "a view word");
     }
@@ -8501,7 +8501,7 @@ mod striaclippick_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "clip-pick:2");
         assert!(errors.is_empty(), "{errors:?}");
-        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: B on V1")), "{:?}", f.note);
+        assert!(f.notes.note.as_deref().is_some_and(|n| n.starts_with("clip-pick: B on V1")), "{:?}", f.notes.note);
         assert_eq!((f.state.selection, f.state.undo_depth(), f.dirty()), (Some((0, 1)), 0, false), "a view word");
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
@@ -8510,7 +8510,7 @@ mod striaclippick_tests {
         assert!(at(("clip-list", "Clips ?")).is_some() && at(("clip-list", "Clips ?")) < at(("clip-pick", "Pick Clip")) && at(("clip-pick", "Pick Clip")) < at(("help", "?")), "{pairs:?}");
         let text = row.iter().find_map(|b| match b { TetraNode::Button { id, action: SMessage::Input { text, .. }, .. } if id == "clip-pick" => Some(text.clone()), _ => None });
         assert_eq!(text.as_deref(), Some("clip-pick 1"));
-        assert!(f.verb("clip-pick 1") && f.last_error.is_none() && f.state.selection == Some((0, 0)));
+        assert!(f.verb("clip-pick 1") && f.notes.error.is_none() && f.state.selection == Some((0, 0)));
     }
 }
 
@@ -8586,7 +8586,7 @@ mod striaselectkind_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "select-video");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("select-video: 3 clips selected on 1 track"));
+        assert_eq!(f.notes.note.as_deref(), Some("select-video: 3 clips selected on 1 track"));
         assert_eq!(f.state.set, vec![(0, 0), (0, 1), (0, 2)]);
         assert_eq!(f.state.undo_depth(), 0, "a view word");
         let errors = drive(&mut f, "select-audio");
@@ -8668,9 +8668,9 @@ mod striafacenoteundo_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut f, "at:12:0,split,undo:1"), Vec::<String>::new());
-        assert_eq!(f.note.as_deref(), Some("undo 1: back to before \"split\" (0 back, 1 forward)")); // SR10044's fold line: SR9934's depths ride the note
+        assert_eq!(f.notes.note.as_deref(), Some("undo 1: back to before \"split\" (0 back, 1 forward)")); // SR10044's fold line: SR9934's depths ride the note
         assert_eq!(drive(&mut f, "undo:1"), vec!["undo: nothing to undo".to_string()]);
-        assert_eq!(f.note.as_deref(), None);
+        assert_eq!(f.notes.note.as_deref(), None);
         println!("striafacenoteundo witness: undo:1 landing -> note; undo:1 of nothing -> errors");
     }
 }
@@ -8686,9 +8686,9 @@ mod striafacenotehistory_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert_eq!(drive(&mut f, "at:12:0,split,history"), Vec::<String>::new());
-        assert_eq!(f.note.as_deref(), Some("history: 1 split"));
+        assert_eq!(f.notes.note.as_deref(), Some("history: 1 split"));
         assert_eq!(drive(&mut f, "history:x"), vec!["history: \"x\" is not a count 1..=256".to_string()]);
-        assert_eq!(f.note.as_deref(), None);
+        assert_eq!(f.notes.note.as_deref(), None);
         println!("striafacenotehistory witness: history -> note; history:x -> errors");
     }
 }
@@ -8713,7 +8713,7 @@ mod striafacenoteautosave_tests {
         let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
         std::fs::File::options().write(true).open(&doc).unwrap().set_modified(past).unwrap();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).with_doc(Some(doc.as_path()));
-        assert_eq!(face.last_error, None);
+        assert_eq!(face.notes.error, None);
         assert_eq!(note_json(&face), r#","note":"autosave: cut.autosave.edl is newer than cut.edl; the word recover loads it""#);
         assert_eq!(drive(&mut face, "recover"), Vec::<String>::new());
         assert_eq!(note_json(&face), "", "the taken input cleared the offer");
@@ -8788,7 +8788,7 @@ mod striatitleinkfieldnote_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "title:Hello,title-style:size=20");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("title style: 20 centre FFFFFF"));
+        assert_eq!(f.notes.note.as_deref(), Some("title style: 20 centre FFFFFF"));
         assert_eq!(note_json(&f), ",\"note\":\"title style: 20 centre FFFFFF\"");
     }
 }
@@ -8830,10 +8830,10 @@ mod striagradeslider_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "grade-slider:contrast");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("grade-slider: contrast"));
+        assert_eq!(f.notes.note.as_deref(), Some("grade-slider: contrast"));
         let errors = drive(&mut f, "grade-slider");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!((f.note.as_deref(), f.state.undo_depth()), (Some("grade-slider: sat"), 0));
+        assert_eq!((f.notes.note.as_deref(), f.state.undo_depth()), (Some("grade-slider: sat"), 0));
         let TetraNode::VStack(top) = editor_tree() else { panic!("not a VStack") };
         let TetraNode::HStack(row) = &top[1] else { panic!("no transport row") };
         assert!(row.iter().any(|b| matches!(b, TetraNode::Button { id, label, .. } if id == "grade-slider" && label == "Grade Slider")));
@@ -9742,7 +9742,7 @@ mod striasourceselectbin_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false).on_surfaces(0, 1).with_bin(2);
         assert!(drive(&mut face, "binselect:0").is_empty());
-        assert_eq!(face.note.take().as_deref(), Some("source-select A: 4 clips selected"));
+        assert_eq!(face.notes.note.take().as_deref(), Some("source-select A: 4 clips selected"));
         assert_eq!(face.state.set, vec![(0, 0), (0, 2), (1, 0), (1, 2)]);
         assert!(drive(&mut face, "binselect:1").is_empty());
         assert_eq!((face.state.set.clone(), face.state.undo_depth()), (vec![(0, 1), (1, 1)], 0));
@@ -9772,8 +9772,8 @@ mod striatrackinfohoverbtn_tests {
         let errors = drive(&mut f, &format!("move:{x}:{y}"));
         assert!(errors.is_empty(), "{errors:?}");
         assert!(f.on(action));
-        assert_eq!(f.last_error, None);
-        assert!(f.note.as_deref().is_some_and(|n| n.starts_with("track-info: V1,")), "{:?}", f.note);
+        assert_eq!(f.notes.error, None);
+        assert!(f.notes.note.as_deref().is_some_and(|n| n.starts_with("track-info: V1,")), "{:?}", f.notes.note);
         assert_eq!((f.state.undo_depth(), f.dirty(), f.state.selection), (0, false, None), "a view word");
     }
 }
@@ -9851,7 +9851,7 @@ mod striaexportqueuereorder_tests {
         for x in [&b, &c, &d] {
             assert!(face.verb(&format!("export {} png", x.display())));
         }
-        let _ = face.last_error.take();
+        let _ = face.notes.error.take();
         let field = |names: [&str; 3]| format!(",\"queue\":[{}]", names.iter().map(|n| format!("{{\"name\":\"striaexportqueuereorder-witness-{n}\",\"fmt\":\"png\"}}")).collect::<Vec<_>>().join(","));
         let list = |names: [&str; 3]| format!("export: 3 waiting: {}", names.iter().enumerate().map(|(i, n)| format!("#{} striaexportqueuereorder-witness-{n} png", i + 1)).collect::<Vec<_>>().join(", "));
         assert_eq!(queue_json(&face), field(["b", "c", "d"]));
@@ -9945,7 +9945,7 @@ mod striaselectherekindalone_tests {
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let errors = drive(&mut f, "select-here:audio:alone");
         assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(f.note.as_deref(), Some("select-here audio alone: 1 clip selected"));
+        assert_eq!(f.notes.note.as_deref(), Some("select-here audio alone: 1 clip selected"));
         assert_eq!((f.state.selection, f.state.set.clone()), (Some((1, 0)), vec![(1, 0)]));
         assert_eq!((f.state.playhead, f.state.undo_depth(), f.dirty()), (0, 0, false), "a view word");
         assert_eq!(drive(&mut f, "select-here:up:alone"), vec![String::from("select-here: 'up' is not video or audio (select-here video alone | select-here audio alone)")]);
@@ -10003,9 +10003,9 @@ mod striaclipgainset_tests {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         assert!(matches!(token(&mut f, "gain:-6").as_deref(), Some([SMessage::Input { text, .. }]) if text == "gain -6"));
-        assert_eq!((drive(&mut f, "at:12:1,gain:-6"), f.note.as_deref()), (Vec::<String>::new(), Some("gain -6.0 dB")));
+        assert_eq!((drive(&mut f, "at:12:1,gain:-6"), f.notes.note.as_deref()), (Vec::<String>::new(), Some("gain -6.0 dB")));
         assert_eq!((f.state.selected().map(|c| c.gain_cdb), f.state.undo_depth()), (Some(-600), 1));
-        assert_eq!((drive(&mut f, "gain:-3.5"), f.note.as_deref()), (Vec::<String>::new(), Some("gain -3.5 dB")));
+        assert_eq!((drive(&mut f, "gain:-3.5"), f.notes.note.as_deref()), (Vec::<String>::new(), Some("gain -3.5 dB")));
         assert_eq!((f.state.selected().map(|c| c.gain_cdb), f.state.undo_depth()), (Some(-350), 2));
         println!("striaclipgainset witness: gain:-6 -> -6.0 dB, gain:-3.5 -> -3.5 dB, 2 undo steps");
     }
@@ -10016,7 +10016,7 @@ mod striaclipgainset_tests {
     fn striaclipgainset_do_gain_out_of_range_refused() {
         let (tl, src) = nle_face::synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        assert_eq!((drive(&mut f, "at:12:1,gain:-6"), f.note.as_deref()), (Vec::<String>::new(), Some("gain -6.0 dB")));
+        assert_eq!((drive(&mut f, "at:12:1,gain:-6"), f.notes.note.as_deref()), (Vec::<String>::new(), Some("gain -6.0 dB")));
         let refusal = format!("gain: {}", timeline_core::EditError::Gain);
         assert_eq!(refusal, "gain: gain out of range");
         assert_eq!(drive(&mut f, "gain:30"), vec![refusal.clone()]);
@@ -10147,7 +10147,7 @@ mod striamarkerstokenquote_tests {
         assert!(matches!(token(&mut face, "mark:Intro").as_deref(), Some([SMessage::Input { text, .. }]) if text == "mark Intro"), "one part: its own arm, unchanged");
         let depth = face.state.undo_depth();
         let msgs = drive(&mut face, &tok);
-        assert!(msgs.is_empty() && face.note.as_deref().is_some_and(|n| n.starts_with("marked ")), "{msgs:?} {:?}", face.note); // fold3 r5: SR9938's `(errors, note)` form, the success line is the note
+        assert!(msgs.is_empty() && face.notes.note.as_deref().is_some_and(|n| n.starts_with("marked ")), "{msgs:?} {:?}", face.notes.note); // fold3 r5: SR9938's `(errors, note)` form, the success line is the note
         assert_eq!(face.state.undo_depth(), depth + 1, "one undo step");
         assert_eq!(face.state.timeline.markers.len(), 1);
         assert_eq!(face.state.timeline.markers[0].name.as_str(), want);
@@ -10157,7 +10157,7 @@ mod striamarkerstokenquote_tests {
         assert_eq!(back.markers, face.state.timeline.markers);
         assert_eq!(edl::write(&back, "X").unwrap(), text, "write(parse(write)) byte-identical");
         let msgs = drive(&mut face, "mark:e:f");
-        assert!(msgs.is_empty() && face.note.as_deref().is_some_and(|n| n.starts_with("renamed ")), "{msgs:?} {:?}", face.note); // fold3 r5: SR9938's `(errors, note)` form
+        assert!(msgs.is_empty() && face.notes.note.as_deref().is_some_and(|n| n.starts_with("renamed ")), "{msgs:?} {:?}", face.notes.note); // fold3 r5: SR9938's `(errors, note)` form
         assert_eq!(face.state.undo_depth(), depth + 2, "the rename is one more undo step");
         assert_eq!(face.state.timeline.markers[0].name.as_str(), "e:f");
         println!("striamarkerstokenquote: mark token kept the colon: {text:?}");
@@ -10308,7 +10308,7 @@ mod striabinlostrangewit_tests {
         let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
         let (opened, sources) = load(&c);
         let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
-        let _ = face.last_error.take();
+        let _ = face.notes.error.take();
         let mut presses = Vec::new();
         let click = drive_on(&mut face, "bin:0", Some((1, 0)), &mut presses); // fold3 r7: the click before the drag: after a `binpress` the bin sends buttons and drops a click as the release's twin (nle_face.rs `SMessage::BrowserClick(x, y, _) if !b.buttons => self.bin_click(x, y)`)
         assert_eq!((&face.state.timeline, face.state.undo_depth()), (&opened, 0));
@@ -10360,9 +10360,9 @@ mod striabinlostrangepaintwit_tests {
         let c = Cli { edl: Some(edl_path.display().to_string()), synth: false, fps: 25, srcs: Vec::new(), size: (320, 160), script: None, out: None, labels: false, two: false, split: true, mute: false, keys: None, served: false, clips: false, keymap: None, bin: true, peak_cache: false };
         let (opened, sources) = load(&c);
         let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
-        let _ = face.last_error.take();
+        let _ = face.notes.error.take();
         let rest = striabinlostrangepaintwit_bin_px(&mut face);
-        let _ = face.last_error.take(); // fold3 r7: `Face::frames` paints the preview too, and a lost reel's preview leaves `preview: schedule: source 0 has no stream to seek` on the row; taken as after `route`
+        let _ = face.notes.error.take(); // fold3 r7: `Face::frames` paints the preview too, and a lost reel's preview leaves `preview: schedule: source 0 has no stream to seek` on the row; taken as after `route`
         let w = face.bin().expect("a bin").canvas.0;
         assert_eq!(timeline_core::view::bin_point(0).1, 9.0);
         assert!(timeline_core::view::bin_range(&face.state.timeline, w, 0, 20.0, 316.0).is_some(), "a range, not the click");
@@ -10466,7 +10466,7 @@ mod striabinmonitorwitness_tests {
         assert_eq!(r.frames, 3);
         let (opened, sources) = load(&c);
         let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
-        assert_eq!(face.last_error.take(), None, "the sequence opened");
+        assert_eq!(face.notes.error.take(), None, "the sequence opened");
         let mut presses = Vec::new();
         let errors = drive_on(&mut face, "binload:0,src-next", Some((1, 0)), &mut presses);
         assert!(errors.is_empty(), "{errors:?}");
@@ -10491,7 +10491,7 @@ mod striabinmonitorwitness_tests {
         let gone = format!("{}/gone/f_%04d.png", dir.display());
         let (opened, sources) = load(&c);
         let mut face = route(&c, Face::new(EditorState::new(opened.clone()), sources, c.size, PixelOrder::Rgba, false));
-        let _ = face.last_error.take();
+        let _ = face.notes.error.take();
         let mut presses = Vec::new();
         let errors = drive_on(&mut face, "binload:0", Some((1, 0)), &mut presses);
         assert_eq!(errors.len(), 1, "{errors:?}");
@@ -10641,7 +10641,7 @@ mod striaexportdurationwit_tests {
         let mut face = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
         let t0 = std::time::Instant::now();
         assert!(face.verb(&format!("export {} png", dir.display())));
-        assert!(face.last_error.is_none(), "{:?}", face.last_error);
+        assert!(face.notes.error.is_none(), "{:?}", face.notes.error);
         let errors = drive(&mut face, "wait:export");
         let outer = t0.elapsed();
         assert!(!face.busy("export"), "{errors:?}");

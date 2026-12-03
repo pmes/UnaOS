@@ -1,0 +1,46 @@
+GO-RED commit 2 clear_on table: the click-with-buttons exception dropped
+  mutation in unaos/libs/media/timeline_core/src/face/notes.rs: 'if acting(i) && !(matches!(i, super::Input::Click { .. }) && st.buttons) {' -> 'if acting(i) {'
+  sha256 before 3d6df97d05dda56ca483737e5702f4a913f284b1a969312feed1def1e930262a
+  test face::notes::facenotes_clear_tests::facenotes_set_and_clear ... ok
+  test face::notes::facenotes_outcome_tests::facenotes_outcome_host_table ... ok
+  test face::notes::facenotes_outcome_tests::facenotes_outcome_no_facts ... ok
+  test face::notes::facenotes_clear_tests::facenotes_clear_on_table ... FAILED
+  thread 'face::notes::facenotes_clear_tests::facenotes_clear_on_table' (28833) panicked at unaos/libs/media/timeline_core/src/face/notes.rs:408:29:
+  test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 824 filtered out; finished in 0.09s
+  error: test failed, to rerun pass `-p timeline_core --lib`
+  rc=101
+  restored sha256 3d6df97d05dda56ca483737e5702f4a913f284b1a969312feed1def1e930262a equal=yes
+GO-RED commit 2 outcome host table: set_words' 'on <n> clips' dropped
+  mutation in unaos/libs/media/timeline_core/src/face/notes.rs: '        format!("{line} on {n} clips")' -> '        line'
+  sha256 before 3d6df97d05dda56ca483737e5702f4a913f284b1a969312feed1def1e930262a
+  test face::notes::facenotes_clear_tests::facenotes_clear_on_table ... ok
+  test face::notes::facenotes_clear_tests::facenotes_set_and_clear ... ok
+  test face::notes::facenotes_outcome_tests::facenotes_outcome_no_facts ... ok
+  test face::notes::facenotes_outcome_tests::facenotes_outcome_host_table ... FAILED
+  thread 'face::notes::facenotes_outcome_tests::facenotes_outcome_host_table' (30790) panicked at unaos/libs/media/timeline_core/src/face/notes.rs:469:13:
+  test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 824 filtered out; finished in 0.14s
+  error: test failed, to rerun pass `-p timeline_core --lib`
+  rc=101
+  restored sha256 3d6df97d05dda56ca483737e5702f4a913f284b1a969312feed1def1e930262a equal=yes
+GO-RED commit 2 perform::commit table: the drag note's spare not set
+  mutation in unaos/libs/media/timeline_core/src/face/perform.rs: '                st.drag_noted = true;' -> ''
+  sha256 before 5b3e4efd4ad7ab42ee651097d033d57b8ba7b89e1fc9d7e523ef135e7ab4cee2
+  test face::perform::perform_commit_tests::perform_commit_refusal ... ok
+  test face::perform::perform_commit_tests::perform_commit_trim_move_edge_as_host ... FAILED
+  thread 'face::perform::perform_commit_tests::perform_commit_trim_move_edge_as_host' (315) panicked at unaos/libs/media/timeline_core/src/face/perform.rs:459:9:
+  test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 826 filtered out; finished in 0.14s
+  error: test failed, to rerun pass `-p timeline_core --lib`
+  rc=101
+  restored sha256 5b3e4efd4ad7ab42ee651097d033d57b8ba7b89e1fc9d7e523ef135e7ab4cee2 equal=yes
+GO-RED commit 2 NoFacts table: note_tick without a unit answers empty
+  mutation in unaos/libs/media/timeline_core/src/face/notes.rs: '        None => crate::view::note_ticks(t),' -> '        None => String::new(),'
+  sha256 before 3d6df97d05dda56ca483737e5702f4a913f284b1a969312feed1def1e930262a
+  test face::notes::facenotes_clear_tests::facenotes_set_and_clear ... ok
+  test face::notes::facenotes_clear_tests::facenotes_clear_on_table ... ok
+  test face::notes::facenotes_outcome_tests::facenotes_outcome_host_table ... ok
+  test face::notes::facenotes_outcome_tests::facenotes_outcome_no_facts ... FAILED
+  thread 'face::notes::facenotes_outcome_tests::facenotes_outcome_no_facts' (1480) panicked at unaos/libs/media/timeline_core/src/face/notes.rs:483:13:
+  test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 824 filtered out; finished in 0.21s
+  error: test failed, to rerun pass `-p timeline_core --lib`
+  rc=101
+  restored sha256 3d6df97d05dda56ca483737e5702f4a913f284b1a969312feed1def1e930262a equal=yes

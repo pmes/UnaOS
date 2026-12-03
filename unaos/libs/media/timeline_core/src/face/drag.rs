@@ -117,10 +117,10 @@ pub enum ReleaseArm {
     Toggled,
     /// A ruler scrub released: the playhead seeked to the released tick.
     Scrubbed,
-    /// A drag that moved: it commits ONCE. The performer's contract: call `Drag::finish` exactly once, on this drag, with
-    /// nothing between this return and that call that changes the [`EditorState`] (the face may READ the state before it
-    /// for its notes, as the host's `release` does). 4c (HELP-ENTRY-NOTES) is the step that moves the finish and its notes
-    /// into the core.
+    /// A drag that moved: it commits ONCE. The performer is [`super::perform::commit`] (STRIAFACENOTES, LEDGER SR1320): it
+    /// runs the ONE `Drag::finish` on this drag and writes its notes into the face's `NoteState`; a face calls it with
+    /// nothing between this return and that call that changes the [`EditorState`]. A face with no note row passes a
+    /// `NoteState` it never paints.
     Commit(Drag),
 }
 

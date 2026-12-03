@@ -1,0 +1,34 @@
+SUITES commit 2 (SR1320), CARGO_TARGET_DIR tgt-striafacepress
+rc=0 timeline_core
+rc=101 stria
+rc=101 stria-view
+rc=0 nle
+DONE
+timeline_core: 1716 passed 0 failed
+stria: 1805 passed 2 failed
+stria-view: 390 passed 1 failed
+nle: 60 passed 0 failed
+== name-set diff c1 -> c2
+251c251
+< stria-view|unittests|striaperfpaintbudget_tests::striaperfpaintbudget_sixty_clips_paint|ok
+---
+> stria-view|unittests|striaperfpaintbudget_tests::striaperfpaintbudget_sixty_clips_paint|FAILED
+465c465
+< stria|tests/media.rs|av1playercolour_untagged_720p_converts_bt709_by_the_size_default|ok
+---
+> stria|tests/media.rs|av1playercolour_untagged_720p_converts_bt709_by_the_size_default|FAILED
+3505a3506,3509
+> timeline_core|unittests|face::notes::facenotes_clear_tests::facenotes_clear_on_table|ok
+> timeline_core|unittests|face::notes::facenotes_clear_tests::facenotes_set_and_clear|ok
+> timeline_core|unittests|face::notes::facenotes_outcome_tests::facenotes_outcome_host_table|ok
+> timeline_core|unittests|face::notes::facenotes_outcome_tests::facenotes_outcome_no_facts|ok
+3508a3513,3514
+> timeline_core|unittests|face::perform::perform_commit_tests::perform_commit_refusal|ok
+> timeline_core|unittests|face::perform::perform_commit_tests::perform_commit_trim_move_edge_as_host|ok
+== the two load reds re-run alone (LAWS §5), load average 15 on 4 cores during the suite:
+rerun2a.log:test striaperfpaintbudget_tests::striaperfpaintbudget_sixty_clips_paint ... ok
+rerun2a.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 390 filtered out; finished in 3.74s
+rerun2b.log:test av1playercolour_untagged_720p_converts_bt709_by_the_size_default ... ok
+rerun2b.log:test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 16.76s
+== goldens: git diff --exit-code handlers/stria/tests/face_goldens.txt rc=0
+== field-path rename (rename-notes.py forward, CODE ONLY): handlers/stria/tests/nle.rs 2651 lines, vessels/stria-view/src/main.rs 125 lines, handlers/stria/src/nle_face.rs 743 lines; reverse applied to each new file == the old file byte for byte (cmp rc 0, all three)
