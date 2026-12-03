@@ -25002,7 +25002,7 @@ fn closebox_real_leg(_w: WinId, _owner: u64) -> Option<bool> {
 
 #[cfg(feature = "witness")]
 pub fn hittest_selftest() {
-    use core::sync::atomic::{AtomicBool, Ordering};
+    use core::sync::atomic::{AtomicBool, Ordering}; let _battery = WindowBatteryDone; // AETHERFACES2 (SR10255): the done latch, set on every exit (file tail). LINE-NEUTRAL
     static DONE: AtomicBool = AtomicBool::new(false);
     if DONE.swap(true, Ordering::Relaxed) {
         return;
@@ -34125,4 +34125,37 @@ pub fn app_mint_restore(owner: u64, note: Option<(u64, u64)>) -> Option<(u64, u6
         t.push((owner, g, m));
     }
     prev
+}
+
+// ── AETHERFACES2 (LEDGER SR10255): the window battery's done latch (file tail) ─────────────────────────────────────
+// The x86 window battery (`hittest_selftest` and the fixtures at its tail: CLOSEMIN, WINTITLE, WINCYCLE, WINID) raises
+// and focuses windows of its own; AETHER.ELF's drive held during it lost its keystrokes (the PDF step never reached the
+// wire on tip2-4). `aether::boot_held` holds the drive while the battery is registered and not done, bounded.
+
+/// Registration time of the window battery (ms; 0 = not registered on this build, which reads as done).
+static WINDOW_BATTERY_AT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static WINDOW_BATTERY_DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// The longest the drive waits for the battery (it waits up to 20 s for the login to settle, then runs in seconds).
+const WINDOW_BATTERY_MAX_MS: u64 = 120_000;
+
+/// The window battery was registered (x86 `winx_launcher`).
+pub fn window_battery_registered() {
+    let _ = WINDOW_BATTERY_AT.compare_exchange(0, crate::arch::ms().max(1), core::sync::atomic::Ordering::AcqRel, core::sync::atomic::Ordering::Acquire);
+}
+
+/// The battery is registered, not done, and inside its bound.
+pub fn window_battery_running() -> bool {
+    use core::sync::atomic::Ordering;
+    let at = WINDOW_BATTERY_AT.load(Ordering::Acquire);
+    at != 0 && !WINDOW_BATTERY_DONE.load(Ordering::Acquire) && crate::arch::ms().saturating_sub(at) < WINDOW_BATTERY_MAX_MS
+}
+
+/// Dropped at every exit of `hittest_selftest`: the battery is done.
+struct WindowBatteryDone;
+impl Drop for WindowBatteryDone {
+    fn drop(&mut self) {
+        if !WINDOW_BATTERY_DONE.swap(true, core::sync::atomic::Ordering::AcqRel) {
+            serial_println!("[wm] window-battery done at={}ms", crate::arch::ms());
+        }
+    }
 }

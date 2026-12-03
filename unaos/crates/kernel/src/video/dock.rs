@@ -4953,7 +4953,7 @@ fn dockpins_register() {
     {
         static DONE: AtomicBool = AtomicBool::new(false);
         if !DONE.load(Ordering::Relaxed) && !DONE.swap(true, Ordering::AcqRel) {
-            crate::tests::register("dockpins", dockpins_selftest);
+            crate::tests::register_root("dockpins", dockpins_selftest); // AETHERFACES2 (SR10255): after the root pass
         }
     }
 }

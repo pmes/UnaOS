@@ -225,6 +225,13 @@ struct Drive {
 /// owner, resolved by the arch), wait up to `STEP_MS` for the line, and return its verdict tail.
 fn step(slot: u64, prefix: &'static str, evs: &[u64]) -> Option<alloc::string::String> {
     const STEP_MS: u64 = 3_000;
+    // AETHERFACES2 D6 (SR10255): the program's window takes the input before each step's events (a window fixture
+    // may have moved it), said once per step that needed it.
+    let owner = sc::owner_of_launch(slot);
+    if owner != 0 && sc::user_input_active() != owner {
+        sc::user_input_set_active(owner);
+        serial_println!("[aetherapp] refocus step={} owner={}", prefix, owner);
+    }
     crate::serial_line::line_watch_arm(prefix);
     crate::serial_line::tail_arm();
     if !push(slot, evs) {
@@ -452,7 +459,9 @@ fn panel_drive(slot: u64) {
 fn boot_held() -> bool {
     #[cfg(all(feature = "tests-at-boot", target_arch = "x86_64"))]
     {
-        !crate::fs::bootdisk::root_pass_open("tests-aether")
+        // AETHERFACES2 D6 (SR10255): and while the window battery (hittest -> wintitle / wincycle / winid, which raise and
+        // focus other windows) is registered and not done, so the drive gets its own slot after it.
+        !crate::fs::bootdisk::root_pass_open("tests-aether") || crate::video::wm::window_battery_running()
     }
     #[cfg(not(all(feature = "tests-at-boot", target_arch = "x86_64")))]
     {

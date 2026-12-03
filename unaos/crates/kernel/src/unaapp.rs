@@ -128,7 +128,7 @@ pub fn ensure() {
     use core::sync::atomic::{AtomicBool, Ordering};
     static DONE: AtomicBool = AtomicBool::new(false);
     if !DONE.swap(true, Ordering::AcqRel) {
-        crate::tests::register("una", selftest);
+        crate::tests::register_root("una", selftest); // AETHERFACES2 (SR10255): after the root pass (/apps mounted), not before
     }
 }
 

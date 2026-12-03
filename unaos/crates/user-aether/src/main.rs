@@ -1203,7 +1203,8 @@ fn wheel_wire(app: &App, page: &Page, cv: &paint::Canvas) {
     let ink = (0..cv.h).find(|&y| cv.px[(y * cv.w + x) as usize] == 0x0000FF).map_or(-1, |y| y as i64);
     let above = (ptop.clamp(0, cv.h as i64) * cv.w as i64) as usize;
     let leak = cv.px[..above].iter().filter(|&&p| p == 0xFF0000).count() as i64;
-    let mut l = Line::new(b":: AETHER: wheel -> PASS panel=");
+    // AETHERFACES2 D5 (SR10255): no scroller under the pointer is not a pass (tip4 printed `PASS panel=-1`).
+    let mut l = Line::new(if s.is_some() { b":: AETHER: wheel -> PASS panel=" } else { b":: AETHER: wheel -> FAIL reason=no-scroller panel=" });
     l.dec(panel).put(b" page=").dec(app.scroll as i64).put(b" ink=").dec(ink).put(b" ptop=").dec(ptop).put(b" leak=").dec(leak).put(b" ::");
     l.wire();
 }
