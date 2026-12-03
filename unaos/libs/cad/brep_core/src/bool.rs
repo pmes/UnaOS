@@ -2,45 +2,63 @@
 //! and `intersection` of two solids whose meeting faces are planes and cylinders, every other case refused by name.
 //!
 //! The road, in order (each step's refusal is the answer; nothing is nudged):
-//! 1. Both operands validate. Face pairs whose boxes overlap go through THE closed-form table, `surface::intersect`
-//!    (`NotClosedForm` by pair name propagates); coincident surfaces refuse `Contact "coincident faces"`
-//!    (VUG-BREP-COPLANAR owed), an ellipse or a section on a cone / sphere / torus face refuses `Unsupported`.
-//! 2. A vertex on a face of the other operand refuses `Contact "vertex on face"`.
+//! 0. Both operands validate. Working vertices: the first operand's, then the second's; a vertex of the second
+//!    within Tol.lin of one of the first IS that vertex (VUGCOINCIDENT, LEDGER SR1337).
+//! 1. Face pairs whose boxes overlap go through THE closed-form table, `surface::intersect` (`NotClosedForm` by pair
+//!    name propagates). A co-surface pair (SR1337) is recorded, not refused: two faces on one plane (either normal),
+//!    or two cylinder uv-rectangles on one cylinder that touch along a circle or share their u-range; another
+//!    co-surface cylinder pair refuses `Contact "partial overlap of coincident cylinder faces"`, a cone / sphere /
+//!    torus pair `Contact "coincident cone, sphere or torus faces"`. An ellipse or a section on a cone / sphere /
+//!    torus face refuses `Unsupported`.
+//! 2. Contacts on edges (SR1337): a vertex of one operand on an edge of the other splits that edge at the vertex; an
+//!    edge of each crossing at interior points of both is ONE new vertex splitting both (a tangent crossing refuses
+//!    `Contact "tangent edges"`).
 //! 3. Pierce: every edge against every face of the other operand it may meet; a crossing inside the face is a NEW
-//!    vertex, one on the face's boundary refuses `Contact "edge meets edge"`, an edge lying in or tangent to the face
-//!    refuses by name.
-//! 4. Sections: on each intersection curve the pierce points of both faces' edges, sorted; each interval whose
-//!    midpoint lies inside both faces is a section edge. Sections end only at pierce vertices (one operand's faces
-//!    meet only at its edges), so they never need splitting.
-//! 5. Every source edge splits at its pierce points; every face splits by its sections: a planar face by a 2D dart
-//!    arrangement, a cylinder face (a uv-rectangle: mass.rs and tess.rs read no other curved face) only by full-span
-//!    iso lines into its uv grid; an untouched face is copied.
-//! 6. Each sub-face's interior sample is classified against the other operand (classify.rs) and the table selects:
-//!    union A Out / OnSame + B Out, intersection A In / OnSame + B In, difference A Out / OnOpposite + B In flipped.
-//! 7. Sew: every result edge used once each way, else `NotClosed`; shells are the connected components, a shell of
-//!    positive volume starts a solid, a void joins the solid that contains it; `validate` judges the result.
+//!    vertex; an edge lying in the face is an imprint (step 4); a crossing on the face's boundary not split at step 2
+//!    refuses `Contact "edge meets edge"`; a tangent touch inside the face refuses `"edge tangent to face"`.
+//! 4. Sections: on each intersection curve every working vertex lying in both faces, sorted; each interval whose
+//!    midpoint lies inside both faces is a section edge; one on the boundary of one face and inside the other is a
+//!    piece of an existing edge, an IMPRINT on the second face (SR1337); on both boundaries, two coincident pieces.
+//!    Each co-surface pair imprints every boundary piece of one face whose midpoint lies inside the other.
+//! 5. Every source edge splits at its split points; a piece of the second operand with the same end vertices and
+//!    midpoint as one of the first IS that piece. Every face splits by its sections and imprints: a planar face by a
+//!    2D dart arrangement, a cylinder face (a uv-rectangle: mass.rs and tess.rs read no other curved face) only by
+//!    full-span iso lines into its uv grid, each side of a cell the chain of pieces along it; an untouched face is
+//!    copied.
+//! 6. Each sub-face's interior sample is classified against the other operand (classify.rs) and [`select`] keeps or
+//!    drops it (the table lives there and nowhere else). 6b: an imprint every kept use of which is by pieces of ONE
+//!    source face is erased and that face re-split, so a face is split only where a kept part meets a dropped one.
+//! 7. Sew: every result edge used once each way, else `NotClosed`, or `CoEdgeCount` when more than twice (two solids
+//!    joined along an edge only); shells are the connected components, a shell of positive volume starts a solid, a
+//!    void joins the solid that contains it; a vertex two shells share, or one inside a result face or edge it does
+//!    not bound, refuses `Contact "solids meet at a vertex"`; `validate` judges the result.
 //!
 //! Names: a kept sub-face keeps its source face's `Name` (the persistent reference across a boolean, resolved by
 //! [`faces_named`]); a kept piece of a source edge keeps its edge's; a section edge is `Boolean / Section` with the
-//! two source face Ids, a pierce vertex `Boolean / Section` with (edge Id, face Id). Result Ids are minted fresh in a
-//! fixed order, so the same inputs give the same Ids; Ids across two operands collide, and so do two operands' Names.
+//! two source face Ids, a pierce vertex `Boolean / Section` with (edge Id, face Id), an edge / edge crossing vertex
+//! (edge Id, edge Id). Result Ids are minted fresh in a fixed order, so the same inputs give the same Ids; Ids across
+//! two operands collide, and so do two operands' Names.
 //! VUGNAMES (LEDGER SR1331): a kept face's `src` is `Source::Operand { k, of }` (k = 0 for the first argument), so
 //! the persistent reference (src/names.rs) of every result face, and of every edge and vertex by its faces, tells the
 //! operands apart; a face SPLIT into pieces keeps one source on each piece, and its reference refuses `Ambiguous`.
-//! A union of disjoint solids is two solids of one shell each; an empty result is an empty Brep.
+//! A same-side overlap is kept from the first operand only, as one face with step 6b (SR1337).
+//! A union of disjoint solids is two solids of one shell each; an empty result (zero volume) is an empty Brep.
 
 use crate::Refusal;
 use crate::build::Seg2;
 use crate::classify::{
     Body, Class, FaceGeo, Located, Where, all_faces, area2, axis_cylinder, class_of, face_geo, from2, in_face, inner_point,
-    outward, plane_frame, seg2, start_angle, where2,
+    outward, plane_frame, seg2, start_angle, to2, where2,
 };
-use crate::curve::Curve;
-use geom_core::{CirclePlane, Line, LineCylinder, LinePlane, Plane, Tol, Vec3, circle_plane, line_cylinder, line_plane};
+use crate::curve::{Curve, Frame};
+use geom_core::{
+    Circle2, CircleCircle, CirclePlane, Line, Line2, LineCircle, LineCylinder, LinePlane, Plane, Tol, Vec2, Vec3,
+    circle_circle2, circle_plane, line_circle2, line_cylinder, line_plane,
+};
 use crate::mass::shell_volume;
 use crate::names::Source;
 use crate::surface::{Intersection, Surface, intersect};
-use crate::topo::{Brep, Id, Name, OpKind, Role, UvBox};
+use crate::topo::{Brep, Face, Id, Name, OpKind, Role, UvBox};
 use crate::validate::validate;
 use alloc::boxed::Box;
 use alloc::vec;
@@ -76,11 +94,45 @@ pub fn faces_named(b: &Brep, name: Name) -> Vec<u32> {
     (0..b.faces.len() as u32).filter(|&i| b.faces[i as usize].name == name).collect()
 }
 
+/// THE selection table of the booleans (VUGCOINCIDENT, LEDGER SR1337): whether a fragment of operand `operand`
+/// (0 = A, the first argument; 1 = B) classified `class` against the other solid is kept by `op`. `Some(flip)` keeps
+/// it (`flip`: its orientation reversed, B's part of A − B), `None` drops it.
+///
+/// ```text
+///   fragment of        union        intersection    difference A - B
+///   A, In              drop         keep            drop
+///   A, Out             keep         drop            keep
+///   A, OnSame          keep         keep            drop
+///   A, OnOpposite      drop         drop            keep
+///   B, In              drop         keep            keep, flipped
+///   B, Out             keep         drop            drop
+///   B, OnSame          drop         drop            drop
+///   B, OnOpposite      drop         drop            drop
+/// ```
+///
+/// On = the fragment lies on a face of the other solid (within Tol, snapped, never a coin flip); Same / Opposite =
+/// that face's outward normal points the fragment's way or the other way. The regularised set operations (Requicha &
+/// Voelcker, "Boolean operations in solid modeling: boundary evaluation and merging algorithms", Proc. IEEE 73(1),
+/// 1985; Mäntylä, An Introduction to Solid Modeling, 1988, ch. 15): union keeps ONE copy of a same-side overlap (A's)
+/// and drops an opposite one (the solids touch across it); A − B keeps A's part of an opposite overlap and drops a
+/// same-side one; intersection keeps a same-side overlap (A's) and drops an opposite one.
+pub fn select(op: Op, operand: usize, class: Class) -> Option<bool> {
+    match (op, operand, class) {
+        (Op::Union, 0, Class::Out | Class::OnSame) | (Op::Union, 1, Class::Out) => Some(false),
+        (Op::Intersection, 0, Class::In | Class::OnSame) | (Op::Intersection, 1, Class::In) => Some(false),
+        (Op::Difference, 0, Class::Out | Class::OnOpposite) => Some(false),
+        (Op::Difference, 1, Class::In) => Some(true),
+        _ => None,
+    }
+}
+
 type Bx = (Vec3, Vec3);
 
 struct WVert {
     p: Vec3,
     name: Name,
+    /// The operand vertices this working vertex is (both when snapped), for a refusal's names.
+    ids: [Option<Id>; 2],
 }
 
 struct WEdge {
@@ -91,15 +143,13 @@ struct WEdge {
     name: Name,
 }
 
-struct Pierce {
-    /// The operand of the edge.
+/// A point where an edge of operand `k` is split: a vertex of the other operand on it, an edge / edge crossing, or a
+/// pierce of a face of the other operand.
+struct Split {
     k: usize,
     edge: u32,
-    /// The face of the other operand it crosses.
-    face: u32,
     t: f64,
     v: u32,
-    p: Vec3,
 }
 
 struct Sub {
@@ -268,43 +318,47 @@ fn wrap(a: f64) -> f64 {
 }
 
 /// The parameters strictly inside edge `ei` (of operand `k`) where it crosses face `fo` of the other operand.
-fn edge_meets(src: &Brep, ei: usize, k: usize, oth: &Brep, fo: usize, g: &FaceGeo, tol: Tol) -> Result<Vec<f64>, Refusal> {
+/// `split` holds the points already splitting the edge (step 2): a crossing there is owned by step 2. An edge lying
+/// on the face's surface gives none (SR1337: its pieces inside the face are imprints, step 4).
+#[allow(clippy::too_many_arguments)]
+fn edge_meets(
+    src: &Brep,
+    ei: usize,
+    k: usize,
+    oth: &Brep,
+    fo: usize,
+    g: &FaceGeo,
+    split: &[Vec3],
+    tol: Tol,
+) -> Result<Vec<f64>, Refusal> {
     let e = &src.edges[ei];
     let face = &oth.faces[fo];
-    let span = e.t1 - e.t0;
     let mut out = Vec::new();
-    match curve_surface(&e.curve, &face.surface, tol)? {
-        Meet::On => {
-            for i in 1..4 {
-                let p = e.curve.point(e.t0 + span * i as f64 / 4.0);
-                if in_face(g, p, tol)? != Where::Outside {
-                    return Err(contact("edge on face", k, e.id, face.id));
-                }
+    if let Meet::At(ts) = curve_surface(&e.curve, &face.surface, tol)? {
+        let (p0, p1) = (src.vertices[e.v[0] as usize].p, src.vertices[e.v[1] as usize].p);
+        for (t, tangent) in ts {
+            let t = match e.curve {
+                Curve::Line { .. } => t,
+                _ => e.t0 + wrap(t - e.t0),
+            };
+            if !(t > e.t0 && t < e.t1) {
+                continue;
             }
-        }
-        Meet::At(ts) => {
-            let (p0, p1) = (src.vertices[e.v[0] as usize].p, src.vertices[e.v[1] as usize].p);
-            for (t, tangent) in ts {
-                let t = match e.curve {
-                    Curve::Line { .. } => t,
-                    _ => e.t0 + wrap(t - e.t0),
-                };
-                if !(t > e.t0 && t < e.t1) {
-                    continue;
-                }
-                let p = e.curve.point(t);
-                if p.dist(p0) <= tol.lin || p.dist(p1) <= tol.lin {
-                    continue; // a vertex: the vertex-on-face step owns it
-                }
-                match in_face(g, p, tol)? {
-                    Where::Outside => {}
-                    Where::Boundary => return Err(contact("edge meets edge", k, e.id, face.id)),
-                    Where::Inside => {
-                        if tangent {
-                            return Err(contact("edge tangent to face", k, e.id, face.id));
-                        }
-                        out.push(t);
+            let p = e.curve.point(t);
+            if p.dist(p0) <= tol.lin || p.dist(p1) <= tol.lin {
+                continue; // a vertex: its contacts are the vertex snap, the vertex-on-edge split or a section end
+            }
+            if split.iter().any(|q| q.dist(p) <= tol.lin) {
+                continue; // split at step 2 (a vertex of the other operand, or an edge / edge crossing)
+            }
+            match in_face(g, p, tol)? {
+                Where::Outside => {}
+                Where::Boundary => return Err(contact("edge meets edge", k, e.id, face.id)),
+                Where::Inside => {
+                    if tangent {
+                        return Err(contact("edge tangent to face", k, e.id, face.id));
                     }
+                    out.push(t);
                 }
             }
         }
@@ -337,6 +391,14 @@ fn curve_param(c: &Curve, p: Vec3) -> f64 {
     }
 }
 
+/// The parameter of a point on an edge's curve, in the edge's own range (a circle's angle unwrapped from t0).
+fn edge_param(c: &Curve, t0: f64, p: Vec3) -> f64 {
+    match c {
+        Curve::Circle { .. } => t0 + wrap(curve_param(c, p) - t0),
+        _ => curve_param(c, p),
+    }
+}
+
 fn param_tol(c: &Curve, tol: Tol) -> f64 {
     match c {
         Curve::Circle { r, .. } => tol.lin / *r,
@@ -348,6 +410,182 @@ fn by_first(x: &(f64, u32), y: &(f64, u32)) -> Ordering {
     x.0.partial_cmp(&y.0).unwrap_or(Ordering::Equal)
 }
 
+/// A point on a circle frame's circle within Tol.
+fn on_circle(f: &Frame, r: f64, p: Vec3, tol: Tol) -> bool {
+    let (x, y, z) = f.local(p);
+    libm::fabs(z) <= tol.lin && libm::fabs(libm::hypot(x, y) - r) <= tol.lin
+}
+
+/// A line (o, dir) against a circle: the meeting points, each with `true` when the touch is tangent.
+fn line_circle3(o: Vec3, dir: Vec3, cf: &Frame, r: f64, tol: Tol) -> Result<Vec<(Vec3, bool)>, Refusal> {
+    let pl = Plane::from_point_normal(cf.o, cf.z)?;
+    Ok(match line_plane(&Line::new(o, dir)?, &pl, tol) {
+        LinePlane::Point { p, .. } => {
+            if on_circle(cf, r, p, tol) {
+                vec![(p, false)]
+            } else {
+                Vec::new()
+            }
+        }
+        LinePlane::Parallel => Vec::new(),
+        LinePlane::InPlane => {
+            let (x, y, _) = cf.local(o);
+            let l2 = Line2::new(Vec2::new(x, y), Vec2::new(dir.dot(cf.x), dir.dot(cf.y)))?;
+            let at = |q: Vec2| cf.at(q.x, q.y, 0.0);
+            match line_circle2(&l2, &Circle2::new(Vec2::new(0.0, 0.0), r)?, tol) {
+                LineCircle::Miss => Vec::new(),
+                LineCircle::Tangent(q) => vec![(at(q), true)],
+                LineCircle::Two(p, q) => vec![(at(p), false), (at(q), false)],
+            }
+        }
+    })
+}
+
+/// Two circles: the meeting points, each with `true` when the touch is tangent (coincident circles: none).
+fn circle_circle3(f1: &Frame, r1: f64, f2: &Frame, r2: f64, tol: Tol) -> Result<Vec<(Vec3, bool)>, Refusal> {
+    if f1.z.cross(f2.z).mag() <= tol.ang && libm::fabs((f2.o - f1.o).dot(f1.z)) <= tol.lin {
+        let (x, y, _) = f1.local(f2.o);
+        let at = |q: Vec2| f1.at(q.x, q.y, 0.0);
+        let (k1, k2) = (Circle2::new(Vec2::new(0.0, 0.0), r1)?, Circle2::new(Vec2::new(x, y), r2)?);
+        return Ok(match circle_circle2(&k1, &k2, tol) {
+            CircleCircle::Two(p, q) => vec![(at(p), false), (at(q), false)],
+            CircleCircle::Tangent(p) => vec![(at(p), true)],
+            _ => Vec::new(),
+        });
+    }
+    let c1 = Curve::Circle { f: *f1, r: r1 };
+    let pl = Plane { normal: f2.z, d: f2.z.dot(f2.o) };
+    let ts = match circle_plane(f1.o, f1.x, f1.y, r1, &pl, tol) {
+        CirclePlane::Two(a, b) => vec![(a, false), (b, false)],
+        CirclePlane::Tangent(a) => vec![(a, true)],
+        _ => Vec::new(),
+    };
+    Ok(ts.into_iter().map(|(t, tg)| (c1.point(t), tg)).filter(|(p, _)| on_circle(f2, r2, *p, tol)).collect())
+}
+
+/// Where two edge curves cross (lines and circles; any other curve kind: none, as `curve_dist` reads them).
+fn edge_cross(c1: &Curve, c2: &Curve, tol: Tol) -> Result<Vec<(Vec3, bool)>, Refusal> {
+    match (c1, c2) {
+        (Curve::Line { o: o1, dir: d1 }, Curve::Line { o: o2, dir: d2 }) => {
+            if d1.cross(*d2).mag() <= tol.ang {
+                return Ok(Vec::new());
+            }
+            // The closest points of the two lines (unit directions).
+            let w = *o1 - *o2;
+            let (b, d, e) = (d1.dot(*d2), d1.dot(w), d2.dot(w));
+            let den = 1.0 - b * b;
+            let (s, t) = ((b * e - d) / den, (e - b * d) / den);
+            let (p1, p2) = (*o1 + *d1 * s, *o2 + *d2 * t);
+            Ok(if p1.dist(p2) <= tol.lin { vec![(p1, false)] } else { Vec::new() })
+        }
+        (Curve::Line { o, dir }, Curve::Circle { f, r }) | (Curve::Circle { f, r }, Curve::Line { o, dir }) => {
+            line_circle3(*o, *dir, f, *r, tol)
+        }
+        (Curve::Circle { f: f1, r: r1 }, Curve::Circle { f: f2, r: r2 }) => circle_circle3(f1, *r1, f2, *r2, tol),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// A co-surface face pair the road settles (SR1337), or the refusal by name: two faces on one plane; two cylinder
+/// uv-rectangles on one cylinder whose axial overlap is at most Tol.lin (they touch along a circle) or whose u-ranges
+/// are the same set in a common frame (full / full with the seams on one generator, or equal partial ranges).
+fn cosurface(fa: &Face, fb: &Face, tol: Tol) -> Result<(), Refusal> {
+    let refuse = |what| Err(contact(what, 0, fa.id, fb.id));
+    match (fa.surface, fb.surface) {
+        (Surface::Plane { .. }, Surface::Plane { .. }) => Ok(()),
+        (Surface::Cylinder { f: f1, r }, Surface::Cylinder { f: f2, .. }) => {
+            let (Some(u1), Some(u2)) = (fa.uv, fb.uv) else { return Err(Refusal::Unsupported("trimmed curved face")) };
+            let z = |v: f64| (f2.o + f2.z * v - f1.o).dot(f1.z);
+            let (zb0, zb1) = (z(u2.v0), z(u2.v1));
+            let lo = u1.v0.max(zb0.min(zb1));
+            let hi = u1.v1.min(zb0.max(zb1));
+            if hi - lo <= tol.lin {
+                return Ok(());
+            }
+            let ang = |p: Vec3| {
+                let (x, y, _) = f1.local(p);
+                libm::atan2(y, x)
+            };
+            let (pb0, pb1) = (fb.surface.point(u2.u0, u2.v0), fb.surface.point(u2.u1, u2.v0));
+            let start = if f2.z.dot(f1.z) > 0.0 { ang(pb0) } else { ang(pb1) };
+            let tu = tol.lin / r;
+            let d = wrap(start - u1.u0);
+            let same_start = d <= tu || d >= TAU - tu;
+            if same_start && libm::fabs((u1.u1 - u1.u0) - (u2.u1 - u2.u0)) <= tu {
+                Ok(())
+            } else {
+                refuse("partial overlap of coincident cylinder faces")
+            }
+        }
+        _ => refuse("coincident cone, sphere or torus faces"),
+    }
+}
+
+/// The boundary pieces (working edges) of a face, from its edges' piece rows.
+fn bound_of(fedges: &[u32], pieces: &[Vec<(u32, bool)>]) -> Vec<u32> {
+    fedges.iter().flat_map(|&e| pieces[e as usize].iter().map(|p| p.0)).collect()
+}
+
+fn mid(w: &WEdge) -> Vec3 {
+    w.curve.point((w.t0 + w.t1) * 0.5)
+}
+
+/// The sub-faces of operand `k`'s face `fi`, split by its sections and imprints.
+#[allow(clippy::too_many_arguments)]
+fn face_subs(
+    src: &Brep,
+    k: usize,
+    fi: usize,
+    g: &FaceGeo,
+    fedges: &[u32],
+    pieces: &[Vec<(u32, bool)>],
+    secs: &[u32],
+    imps: &[u32],
+    we: &[WEdge],
+    tol: Tol,
+) -> Result<Vec<Sub>, Refusal> {
+    let face = &src.faces[fi];
+    let mut subs = Vec::new();
+    let pierced = fedges.iter().any(|&e| pieces[e as usize].len() > 1);
+    if secs.is_empty() && imps.is_empty() && !pierced {
+        let mut loops = Vec::new();
+        for lp in src.face_loops(fi as u32) {
+            let l: Vec<(u32, bool)> = src.loops[lp as usize]
+                .coedges
+                .iter()
+                .map(|&ce| {
+                    let c = src.coedges[ce as usize];
+                    let (w, against) = pieces[c.edge as usize][0];
+                    (w, c.reversed != against)
+                })
+                .collect();
+            loops.push(l);
+        }
+        let (sample, normal) = match g {
+            FaceGeo::Planar { f, segs } => (from2(f, inner_point(segs, tol)?), f.z),
+            FaceGeo::Box { surface, uv } => {
+                let (um, vm) = ((uv.u0 + uv.u1) * 0.5, (uv.v0 + uv.v1) * 0.5);
+                let sgn = if face.reversed { -1.0 } else { 1.0 };
+                (surface.point(um, vm), surface.normal(um, vm)? * sgn)
+            }
+            FaceGeo::Other => return Err(Refusal::Unsupported("trimmed curved face")),
+        };
+        subs.push(Sub { k, src: fi as u32, surface: face.surface, reversed: face.reversed, uv: face.uv, loops, sample, normal });
+        return Ok(subs);
+    }
+    let bound = bound_of(fedges, pieces);
+    let mut extra: Vec<u32> = secs.iter().chain(imps.iter()).copied().collect();
+    extra.sort_unstable();
+    extra.dedup();
+    extra.retain(|w| !bound.contains(w));
+    match (face.surface, face.uv) {
+        (Surface::Plane { .. }, _) => split_planar(src, k, fi, &bound, &extra, we, g, tol, &mut subs)?,
+        (Surface::Cylinder { .. }, Some(_)) => split_cylinder(src, k, fi, &bound, &extra, we, tol, &mut subs)?,
+        _ => return Err(Refusal::Unsupported("split of a cone, sphere or torus face")),
+    }
+    Ok(subs)
+}
+
 fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
     validate(a, tol)?;
     validate(b, tol)?;
@@ -357,11 +595,13 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
     // Per face: classification geometry and box; the edges each face uses and the faces each edge borders.
     let mut geo: [Vec<FaceGeo>; 2] = [Vec::new(), Vec::new()];
     let mut fbox: [Vec<Bx>; 2] = [Vec::new(), Vec::new()];
+    let mut ebox: [Vec<Bx>; 2] = [Vec::new(), Vec::new()];
     let mut fedges: [Vec<Vec<u32>>; 2] = [Vec::new(), Vec::new()];
     let mut efaces: [Vec<Vec<u32>>; 2] = [Vec::new(), Vec::new()];
     for k in 0..2 {
         let s = ops[k];
         efaces[k] = vec![Vec::new(); s.edges.len()];
+        ebox[k] = (0..s.edges.len()).map(|ei| edge_box(s, ei, tol)).collect();
         for fi in 0..s.faces.len() as u32 {
             geo[k].push(face_geo(s, fi)?);
             fbox[k].push(face_box(s, fi, tol));
@@ -379,8 +619,25 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
         }
     }
 
-    // 1. Face pairs through the closed-form table.
+    // 0. Working vertices; a vertex of B within Tol.lin of a vertex of A is that vertex.
+    let mut wv: Vec<WVert> = a.vertices.iter().map(|v| WVert { p: v.p, name: v.name, ids: [Some(v.id), None] }).collect();
+    let mut vw: [Vec<u32>; 2] = [(0..a.vertices.len() as u32).collect(), Vec::new()];
+    for v in &b.vertices {
+        match (0..a.vertices.len()).find(|&i| wv[i].p.dist(v.p) <= tol.lin) {
+            Some(i) => {
+                wv[i].ids[1] = Some(v.id);
+                vw[1].push(i as u32);
+            }
+            None => {
+                vw[1].push(wv.len() as u32);
+                wv.push(WVert { p: v.p, name: v.name, ids: [None, Some(v.id)] });
+            }
+        }
+    }
+
+    // 1. Face pairs through the closed-form table; co-surface pairs recorded.
     let mut sects: Vec<(usize, usize, Curve)> = Vec::new();
+    let mut cosurf: Vec<(usize, usize)> = Vec::new();
     let mut met = vec![vec![false; nb]; na];
     for fa in 0..na {
         for fb in 0..nb {
@@ -391,7 +648,10 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
             let (ida, idb) = (a.faces[fa].id, b.faces[fb].id);
             match intersect(sa, sb, tol)? {
                 Intersection::Empty => {}
-                Intersection::Coincident => return Err(contact("coincident faces", 0, ida, idb)),
+                Intersection::Coincident => {
+                    cosurface(&a.faces[fa], &b.faces[fb], tol)?;
+                    cosurf.push((fa, fb));
+                }
                 Intersection::Point(p) => {
                     if in_face(&geo[0][fa], p, tol)? != Where::Outside && in_face(&geo[1][fb], p, tol)? != Where::Outside {
                         return Err(contact("faces touch at a point", 0, ida, idb));
@@ -414,57 +674,86 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
         }
     }
 
-    // 2. A vertex on a face of the other operand.
+    // 2. Contacts on edges: a vertex of one operand on an edge of the other; an edge / edge crossing.
+    let mut splits: Vec<Split> = Vec::new();
+    let interior = |k: usize, ei: usize, p: Vec3| -> Option<f64> {
+        let e = &ops[k].edges[ei];
+        if curve_dist(&e.curve, p) > tol.lin {
+            return None;
+        }
+        let t = edge_param(&e.curve, e.t0, p);
+        let (p0, p1) = (ops[k].vertices[e.v[0] as usize].p, ops[k].vertices[e.v[1] as usize].p);
+        if t > e.t0 && t < e.t1 && p.dist(p0) > tol.lin && p.dist(p1) > tol.lin { Some(t) } else { None }
+    };
     for k in 0..2 {
         let o = 1 - k;
-        for v in &ops[k].vertices {
-            for (fo, f) in ops[o].faces.iter().enumerate() {
-                if contains(&fbox[o][fo], v.p) && f.surface.distance(v.p) <= tol.lin && in_face(&geo[o][fo], v.p, tol)? != Where::Outside {
-                    return Err(contact("vertex on face", k, v.id, f.id));
+        for (vi, v) in ops[o].vertices.iter().enumerate() {
+            let w = vw[o][vi];
+            for ei in 0..ops[k].edges.len() {
+                let e = &ops[k].edges[ei];
+                if !contains(&ebox[k][ei], v.p) || vw[k][e.v[0] as usize] == w || vw[k][e.v[1] as usize] == w {
+                    continue;
                 }
+                if let Some(t) = interior(k, ei, v.p) {
+                    splits.push(Split { k, edge: ei as u32, t, v: w });
+                }
+            }
+        }
+    }
+    for ea in 0..a.edges.len() {
+        for eb in 0..b.edges.len() {
+            if !overlap(&ebox[0][ea], &ebox[1][eb]) {
+                continue;
+            }
+            for (p, tangent) in edge_cross(&a.edges[ea].curve, &b.edges[eb].curve, tol)? {
+                let (Some(ta), Some(tb)) = (interior(0, ea, p), interior(1, eb, p)) else { continue };
+                let (ida, idb) = (a.edges[ea].id, b.edges[eb].id);
+                if tangent {
+                    return Err(contact("tangent edges", 0, ida, idb));
+                }
+                let v = wv.len() as u32;
+                wv.push(WVert { p, name: section_name(ida, idb)?, ids: [None, None] });
+                splits.push(Split { k: 0, edge: ea as u32, t: ta, v });
+                splits.push(Split { k: 1, edge: eb as u32, t: tb, v });
             }
         }
     }
 
     // 3. Pierce: edges against the faces of the other operand that their own faces met.
-    let mut wv: Vec<WVert> = Vec::new();
-    for s in ops {
-        wv.extend(s.vertices.iter().map(|v| WVert { p: v.p, name: v.name }));
-    }
-    let vbase = [0u32, a.vertices.len() as u32];
-    let mut pierce: Vec<Pierce> = Vec::new();
+    let mut pierce: Vec<Split> = Vec::new();
     for k in 0..2 {
         let (src, oth, o) = (ops[k], ops[1 - k], 1 - k);
         for ei in 0..src.edges.len() {
-            let ebox = edge_box(src, ei, tol);
+            let at: Vec<Vec3> = splits.iter().filter(|s| s.k == k && s.edge == ei as u32).map(|s| wv[s.v as usize].p).collect();
             for fo in 0..oth.faces.len() {
                 let meets = efaces[k][ei].iter().any(|&fs| if k == 0 { met[fs as usize][fo] } else { met[fo][fs as usize] });
-                if !meets || !overlap(&ebox, &fbox[o][fo]) {
+                if !meets || !overlap(&ebox[k][ei], &fbox[o][fo]) {
                     continue;
                 }
-                for t in edge_meets(src, ei, k, oth, fo, &geo[o][fo], tol)? {
+                for t in edge_meets(src, ei, k, oth, fo, &geo[o][fo], &at, tol)? {
                     let p = src.edges[ei].curve.point(t);
-                    pierce.push(Pierce { k, edge: ei as u32, face: fo as u32, t, v: wv.len() as u32, p });
-                    wv.push(WVert { p, name: section_name(src.edges[ei].id, oth.faces[fo].id)? });
+                    pierce.push(Split { k, edge: ei as u32, t, v: wv.len() as u32 });
+                    wv.push(WVert { p, name: section_name(src.edges[ei].id, oth.faces[fo].id)?, ids: [None, None] });
                 }
             }
         }
     }
+    splits.extend(pierce);
 
-    // 4. Sections.
+    // 4. Sections: spans between the working vertices on each curve that lie in both faces.
     let mut we: Vec<WEdge> = Vec::new();
     let mut sections: Vec<(u32, u32, u32)> = Vec::new();
+    // Imprints awaiting their piece: (face operand, face, the bounding face's operand and face, end vertices, midpoint).
+    let mut pend: Vec<(usize, usize, usize, usize, u32, u32, Vec3)> = Vec::new();
     for (fa, fb, c) in &sects {
         let (fa, fb) = (*fa, *fb);
         let mut pts: Vec<(f64, u32)> = Vec::new();
-        for pc in &pierce {
-            let mine = if pc.k == 0 {
-                pc.face as usize == fb && fedges[0][fa].contains(&pc.edge)
-            } else {
-                pc.face as usize == fa && fedges[1][fb].contains(&pc.edge)
-            };
-            if mine && curve_dist(c, pc.p) <= tol.lin {
-                pts.push((curve_param(c, pc.p), pc.v));
+        for (wi, w) in wv.iter().enumerate() {
+            if !contains(&fbox[0][fa], w.p) || !contains(&fbox[1][fb], w.p) || curve_dist(c, w.p) > tol.lin {
+                continue;
+            }
+            if in_face(&geo[0][fa], w.p, tol)? != Where::Outside && in_face(&geo[1][fb], w.p, tol)? != Where::Outside {
+                pts.push((curve_param(c, w.p), wi as u32));
             }
         }
         pts.sort_by(by_first);
@@ -490,18 +779,23 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
             }
             let m = c.point((t0 + t1) * 0.5);
             let (wa, wb) = (in_face(&geo[0][fa], m, tol)?, in_face(&geo[1][fb], m, tol)?);
-            if wa == Where::Outside || wb == Where::Outside {
+            if wa == Where::Outside || wb == Where::Outside || (wa == Where::Boundary && wb == Where::Boundary) {
                 continue;
-            }
-            if wa == Where::Boundary || wb == Where::Boundary {
-                return Err(contact("section along an edge", 0, ida, idb));
             }
             if outward(&a.faces[fa], m)?.cross(outward(&b.faces[fb], m)?).mag() <= tol.ang {
                 return Err(contact("tangent faces", 0, ida, idb));
             }
+            if wa == Where::Boundary || wb == Where::Boundary {
+                if v0 == u32::MAX {
+                    return Err(contact("section along an edge", 0, ida, idb));
+                }
+                let (ki, fi, kb, fbd) = if wa == Where::Boundary { (1, fb, 0, fa) } else { (0, fa, 1, fb) };
+                pend.push((ki, fi, kb, fbd, v0, v1, m));
+                continue;
+            }
             let name = section_name(ida, idb)?;
             let (v0, v1) = if v0 == u32::MAX {
-                wv.push(WVert { p: c.point(t0), name });
+                wv.push(WVert { p: c.point(t0), name, ids: [None, None] });
                 ((wv.len() - 1) as u32, (wv.len() - 1) as u32)
             } else {
                 (v0, v1)
@@ -511,84 +805,152 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
         }
     }
 
-    // 5. Source edges split at their pierce points.
-    let mut pieces: [Vec<Vec<u32>>; 2] = [Vec::new(), Vec::new()];
+    // 5. Source edges split at their split points; a piece of B that is a piece of A is that piece.
+    let mut pieces: [Vec<Vec<(u32, bool)>>; 2] = [Vec::new(), Vec::new()];
+    let a_start = we.len();
+    let mut a_end = we.len();
     for k in 0..2 {
         for (ei, e) in ops[k].edges.iter().enumerate() {
-            let mut ts: Vec<(f64, u32)> = vec![(e.t0, vbase[k] + e.v[0])];
+            let mut ts: Vec<(f64, u32)> = vec![(e.t0, vw[k][e.v[0] as usize])];
             let mut cuts: Vec<(f64, u32)> =
-                pierce.iter().filter(|pc| pc.k == k && pc.edge == ei as u32).map(|pc| (pc.t, pc.v)).collect();
+                splits.iter().filter(|s| s.k == k && s.edge == ei as u32).map(|s| (s.t, s.v)).collect();
             cuts.sort_by(by_first);
             ts.extend(cuts);
-            ts.push((e.t1, vbase[k] + e.v[1]));
+            ts.push((e.t1, vw[k][e.v[1] as usize]));
             let mut row = Vec::new();
             for w in ts.windows(2) {
-                we.push(WEdge { curve: e.curve.clone(), t0: w[0].0, t1: w[1].0, v: [w[0].1, w[1].1], name: e.name });
-                row.push((we.len() - 1) as u32);
+                let piece = WEdge { curve: e.curve.clone(), t0: w[0].0, t1: w[1].0, v: [w[0].1, w[1].1], name: e.name };
+                if k == 1 {
+                    let pm = mid(&piece);
+                    let same = (a_start..a_end).find(|&x| {
+                        let q = &we[x];
+                        let ends = q.v == piece.v || (q.v[0] == piece.v[1] && q.v[1] == piece.v[0]);
+                        ends && mid(q).dist(pm) <= tol.lin
+                    });
+                    if let Some(x) = same {
+                        let q = &we[x];
+                        let tq = q.curve.tangent((q.t0 + q.t1) * 0.5).unwrap_or(Vec3::ZERO);
+                        let tp = piece.curve.tangent((piece.t0 + piece.t1) * 0.5).unwrap_or(Vec3::ZERO);
+                        row.push((x as u32, tq.dot(tp) < 0.0));
+                        continue;
+                    }
+                }
+                we.push(piece);
+                row.push(((we.len() - 1) as u32, false));
             }
             pieces[k].push(row);
         }
+        if k == 0 {
+            a_end = we.len();
+        }
     }
 
-    // 5. Faces split by their sections.
-    let mut subs: Vec<Sub> = Vec::new();
-    for k in 0..2 {
-        let src = ops[k];
-        for fi in 0..src.faces.len() {
-            let face = &src.faces[fi];
-            let secs: Vec<u32> =
-                sections.iter().filter(|s| if k == 0 { s.0 as usize == fi } else { s.1 as usize == fi }).map(|s| s.2).collect();
-            let pierced = fedges[k][fi].iter().any(|&e| pieces[k][e as usize].len() > 1);
-            if secs.is_empty() && !pierced {
-                let mut loops = Vec::new();
-                for lp in src.face_loops(fi as u32) {
-                    let l: Vec<(u32, bool)> = src.loops[lp as usize]
-                        .coedges
-                        .iter()
-                        .map(|&ce| {
-                            let c = src.coedges[ce as usize];
-                            (pieces[k][c.edge as usize][0], c.reversed)
-                        })
-                        .collect();
-                    loops.push(l);
+    // 4 (continued). Imprints: the existing piece each boundary span is; then every boundary piece of a co-surface
+    // face whose midpoint lies inside the other face.
+    let mut imps: [Vec<Vec<u32>>; 2] = [vec![Vec::new(); na], vec![Vec::new(); nb]];
+    for (ki, fi, kb, fbd, v0, v1, m) in pend {
+        let hit = bound_of(&fedges[kb][fbd], &pieces[kb]).into_iter().find(|&w| {
+            let q = &we[w as usize];
+            ((q.v[0] == v0 && q.v[1] == v1) || (q.v[0] == v1 && q.v[1] == v0)) && mid(q).dist(m) <= tol.lin
+        });
+        match hit {
+            Some(w) => imps[ki][fi].push(w),
+            None => {
+                let (ida, idb) = if ki == 0 { (a.faces[fi].id, b.faces[fbd].id) } else { (a.faces[fbd].id, b.faces[fi].id) };
+                return Err(contact("section along an edge", 0, ida, idb));
+            }
+        }
+    }
+    for &(fa, fb) in &cosurf {
+        for (ki, fi, kb, fbd) in [(0usize, fa, 1usize, fb), (1, fb, 0, fa)] {
+            for w in bound_of(&fedges[kb][fbd], &pieces[kb]) {
+                if in_face(&geo[ki][fi], mid(&we[w as usize]), tol)? == Where::Inside {
+                    imps[ki][fi].push(w);
                 }
-                let (sample, normal) = match &geo[k][fi] {
-                    FaceGeo::Planar { f, segs } => (from2(f, inner_point(segs, tol)?), f.z),
-                    FaceGeo::Box { surface, uv } => {
-                        let (um, vm) = ((uv.u0 + uv.u1) * 0.5, (uv.v0 + uv.v1) * 0.5);
-                        let sgn = if face.reversed { -1.0 } else { 1.0 };
-                        (surface.point(um, vm), surface.normal(um, vm)? * sgn)
-                    }
-                    FaceGeo::Other => return Err(Refusal::Unsupported("trimmed curved face")),
-                };
-                subs.push(Sub { k, src: fi as u32, surface: face.surface, reversed: face.reversed, uv: face.uv, loops, sample, normal });
-                continue;
-            }
-            let bound: Vec<u32> = fedges[k][fi].iter().flat_map(|&e| pieces[k][e as usize].iter().copied()).collect();
-            match (face.surface, face.uv) {
-                (Surface::Plane { .. }, _) => split_planar(src, k, fi, &bound, &secs, &we, &geo[k][fi], tol, &mut subs)?,
-                (Surface::Cylinder { .. }, Some(_)) => split_cylinder(src, k, fi, &bound, &secs, &we, tol, &mut subs)?,
-                _ => return Err(Refusal::Unsupported("split of a cone, sphere or torus face")),
             }
         }
+    }
+    for l in imps.iter_mut().flatten() {
+        l.sort_unstable();
+        l.dedup();
     }
 
-    // 6. Classify and select.
+    // 5 (continued) and 6. Faces split by their sections and imprints; each sub-face classified and selected.
     let body = [Body::new(a, all_faces(a).into_iter())?, Body::new(b, all_faces(b).into_iter())?];
-    let mut kept: Vec<(Sub, bool)> = Vec::new();
-    for s in subs {
-        let c = class_of(&body[1 - s.k], s.sample, s.normal, tol)?;
-        let keep = match (op, s.k, c) {
-            (Op::Union, 0, Class::Out | Class::OnSame) | (Op::Union, 1, Class::Out) => Some(false),
-            (Op::Intersection, 0, Class::In | Class::OnSame) | (Op::Intersection, 1, Class::In) => Some(false),
-            (Op::Difference, 0, Class::Out | Class::OnOpposite) => Some(false),
-            (Op::Difference, 1, Class::In) => Some(true),
-            _ => None,
-        };
-        if let Some(flip) = keep {
-            kept.push((s, flip));
+    let secs_of = |k: usize, fi: usize| -> Vec<u32> {
+        sections.iter().filter(|s| if k == 0 { s.0 as usize == fi } else { s.1 as usize == fi }).map(|s| s.2).collect()
+    };
+    let subs_of = |k: usize, fi: usize, imps: &[u32]| {
+        face_subs(ops[k], k, fi, &geo[k][fi], &fedges[k][fi], &pieces[k], &secs_of(k, fi), imps, &we, tol)
+    };
+    // Every sub-face with its decision (`select`'s answer for its class).
+    let mut kept: Vec<Vec<(Sub, Option<bool>)>> = Vec::new();
+    for k in 0..2 {
+        for fi in 0..ops[k].faces.len() {
+            let mut row = Vec::new();
+            for s in subs_of(k, fi, &imps[k][fi])? {
+                let c = classify(&body[1 - k], &s, ops[k], tol)?;
+                row.push((s, select(op, k, c)));
+            }
+            kept.push(row);
         }
     }
+    let slot = |k: usize, fi: usize| if k == 0 { fi } else { na + fi };
+    // 6b. An imprint every kept use of which is by pieces of its own face (two sides, or both sides of a slit) is
+    // erased, and the face re-split without it.
+    loop {
+        let mut redo: Vec<(usize, usize)> = Vec::new();
+        for k in 0..2 {
+            for fi in 0..ops[k].faces.len() {
+                let mut keep_w = Vec::new();
+                for &w in &imps[k][fi] {
+                    let (mut own, mut other) = (0u32, 0u32);
+                    for (s_slot, row) in kept.iter().enumerate() {
+                        for (s, _) in row.iter().filter(|x| x.1.is_some()) {
+                            let n = s.loops.iter().flatten().filter(|c| c.0 == w).count() as u32;
+                            if s_slot == slot(k, fi) {
+                                own += n;
+                            } else {
+                                other += n;
+                            }
+                        }
+                    }
+                    if !(own == 2 && other == 0) {
+                        keep_w.push(w);
+                    }
+                }
+                if keep_w.len() != imps[k][fi].len() {
+                    imps[k][fi] = keep_w;
+                    redo.push((k, fi));
+                }
+            }
+        }
+        if redo.is_empty() {
+            break;
+        }
+        // A re-merged piece takes the decision of the pieces it is made of (their samples lie inside it), never a fresh
+        // sample: its interior now holds the erased imprint, on the other solid's boundary by construction.
+        for (k, fi) in redo {
+            let old = core::mem::take(&mut kept[slot(k, fi)]);
+            let mut row = Vec::new();
+            for s in subs_of(k, fi, &imps[k][fi])? {
+                let mut d = None;
+                for (o, od) in &old {
+                    if sub_holds(&s, o.sample, &we, tol)? {
+                        d = Some(*od);
+                        break;
+                    }
+                }
+                let d = match d {
+                    Some(d) => d,
+                    None => select(op, k, classify(&body[1 - k], &s, ops[k], tol)?),
+                };
+                row.push((s, d));
+            }
+            kept[slot(k, fi)] = row;
+        }
+    }
+    let kept: Vec<(Sub, bool)> = kept.into_iter().flatten().filter_map(|(s, d)| d.map(|f| (s, f))).collect();
     if kept.is_empty() {
         return Ok(Brep::new());
     }
@@ -598,6 +960,7 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
     let mut vmap = vec![u32::MAX; wv.len()];
     let mut emap = vec![u32::MAX; we.len()];
     let mut uses: Vec<[u32; 2]> = Vec::new();
+    let mut fsrc: Vec<(usize, u32)> = Vec::new();
     for (s, flip) in &kept {
         let mut loops: Vec<Vec<(u32, bool)>> = Vec::new();
         for l in &s.loops {
@@ -633,8 +996,12 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
         let name = ops[s.k].faces[s.src as usize].name;
         let f = out.add_face(name, s.surface, s.reversed != *flip, s.uv, &loops);
         out.faces[f as usize].src = Source::Operand { k: s.k as u8, of: Box::new(ops[s.k].faces[s.src as usize].src.clone()) };
+        fsrc.push((s.k, s.src));
     }
     for (e, u) in uses.iter().enumerate() {
+        if u[0] + u[1] > 2 {
+            return Err(Refusal::CoEdgeCount { edge: out.edges[e].id, uses: u[0] + u[1] });
+        }
         if u[0] != 1 || u[1] != 1 {
             return Err(Refusal::NotClosed { edge: out.edges[e].id });
         }
@@ -673,6 +1040,7 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
         }
     }
     let shells: Vec<u32> = comps.into_iter().map(|c| out.add_shell(c.1)).collect();
+    manifold_vertices(&out, &ops, &wv, &vmap, &fsrc, tol)?;
     let mut vol = Vec::new();
     for &sh in &shells {
         vol.push(shell_volume(&out, sh)?);
@@ -708,6 +1076,119 @@ fn boolean(a: &Brep, b: &Brep, op: Op, tol: Tol) -> Result<Brep, Refusal> {
     }
     validate(&out, tol)?;
     Ok(out)
+}
+
+/// The sliver refusal's `what` (SR1337): the name and what to do.
+pub const SLIVER: &str = "sliver thinner than the tolerance: make the offset zero or more than twice the tolerance";
+
+/// A sub-face's class against the other solid (classify.rs `class_of`). SR1337: a sample ON a face of the other solid
+/// that is not co-surface with the sub-face (their normals not parallel within Tol.ang) means every point of the
+/// sub-face lies within Tol of that face: a sliver thinner than the tolerance, which no sample can classify. It
+/// refuses `Contact` [`SLIVER`] (a: the first operand's face) rather than guess; the text says what a person does, since
+/// doc_core carries it through verbatim.
+fn classify(body: &Body, s: &Sub, mine: &Brep, tol: Tol) -> Result<Class, Refusal> {
+    if let Located::On(f) = body.locate(s.sample, tol)? {
+        let other = &body.b.faces[f as usize];
+        if outward(other, s.sample)?.cross(s.normal).mag() > tol.ang {
+            return Err(contact(SLIVER, s.k, mine.faces[s.src as usize].id, other.id));
+        }
+    }
+    class_of(body, s.sample, s.normal, tol)
+}
+
+/// Whether point `p` (on the sub-face's surface) lies inside the sub-face: its loops in its plane frame by `where2`, or
+/// its uv-rectangle.
+fn sub_holds(s: &Sub, p: Vec3, we: &[WEdge], tol: Tol) -> Result<bool, Refusal> {
+    match (s.surface, s.uv) {
+        (Surface::Plane { f }, _) => {
+            let sg = if s.reversed { -1.0 } else { 1.0 };
+            let fr = Frame { o: f.o, x: f.x, y: f.y * sg, z: f.z * sg };
+            let mut segs = Vec::new();
+            for &(w, rev) in s.loops.iter().flatten() {
+                let e = &we[w as usize];
+                let (ta, tb) = if rev { (e.t1, e.t0) } else { (e.t0, e.t1) };
+                segs.push(seg2(&fr, &e.curve, ta, tb)?);
+            }
+            Ok(where2(&segs, to2(&fr, p), tol)? == Where::Inside)
+        }
+        (Surface::Cylinder { .. }, Some(uv)) => Ok(in_face(&FaceGeo::Box { surface: s.surface, uv }, p, tol)? == Where::Inside),
+        _ => Ok(false),
+    }
+}
+
+/// SR1337: a result joined only at a vertex is not a manifold solid. A vertex two shells share, or one lying inside a
+/// result face (plane or cylinder) or on the interior of a result edge that it does not bound, refuses
+/// `Contact "solids meet at a vertex"` (a, b: the operand entities, the first operand's first).
+fn manifold_vertices(out: &Brep, ops: &[&Brep; 2], wv: &[WVert], vmap: &[u32], fsrc: &[(usize, u32)], tol: Tol) -> Result<(), Refusal> {
+    let mut from = vec![usize::MAX; out.vertices.len()];
+    for (x, &v) in vmap.iter().enumerate() {
+        if v != u32::MAX {
+            from[v as usize] = x;
+        }
+    }
+    let hit = |v: usize, other: Id| -> Refusal {
+        match wv[from[v]].ids {
+            [Some(x), Some(y)] => Refusal::Contact { what: "solids meet at a vertex", a: x, b: y },
+            [Some(x), None] => contact("solids meet at a vertex", 0, x, other),
+            [None, Some(y)] => contact("solids meet at a vertex", 1, y, other),
+            [None, None] => contact("solids meet at a vertex", 0, out.vertices[v].id, other),
+        }
+    };
+    // Per face: the vertices it bounds; per vertex: its shell.
+    let mut fverts: Vec<Vec<u32>> = vec![Vec::new(); out.faces.len()];
+    for (fi, fv) in fverts.iter_mut().enumerate() {
+        for lp in out.face_loops(fi as u32) {
+            for &ce in &out.loops[lp as usize].coedges {
+                for v in out.edges[out.coedges[ce as usize].edge as usize].v {
+                    if !fv.contains(&v) {
+                        fv.push(v);
+                    }
+                }
+            }
+        }
+    }
+    let mut vshell = vec![u32::MAX; out.vertices.len()];
+    for (si, sh) in out.shells.iter().enumerate() {
+        for &f in &sh.faces {
+            for &v in &fverts[f as usize] {
+                let s = &mut vshell[v as usize];
+                if *s == u32::MAX {
+                    *s = si as u32;
+                } else if *s != si as u32 {
+                    return Err(hit(v as usize, out.vertices[v as usize].id));
+                }
+            }
+        }
+    }
+    for (vi, v) in out.vertices.iter().enumerate() {
+        for (fi, f) in out.faces.iter().enumerate() {
+            if fverts[fi].contains(&(vi as u32)) || !matches!(f.surface, Surface::Plane { .. } | Surface::Cylinder { .. }) {
+                continue;
+            }
+            if f.surface.distance(v.p) > tol.lin || !contains(&face_box(out, fi as u32, tol), v.p) {
+                continue;
+            }
+            let g = face_geo(out, fi as u32)?;
+            if matches!(g, FaceGeo::Other) {
+                continue;
+            }
+            if in_face(&g, v.p, tol)? == Where::Inside {
+                let (k, s) = fsrc[fi];
+                return Err(hit(vi, ops[k].faces[s as usize].id));
+            }
+        }
+        for e in &out.edges {
+            if e.v.contains(&(vi as u32)) || curve_dist(&e.curve, v.p) > tol.lin {
+                continue;
+            }
+            let t = edge_param(&e.curve, e.t0, v.p);
+            let (p0, p1) = (out.vertices[e.v[0] as usize].p, out.vertices[e.v[1] as usize].p);
+            if t > e.t0 && t < e.t1 && v.p.dist(p0) > tol.lin && v.p.dist(p1) > tol.lin {
+                return Err(hit(vi, e.id));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A planar face split by a 2D dart arrangement of its edge pieces and sections.
@@ -880,27 +1361,62 @@ fn split_cylinder(
     lvl(&mut us, tu);
     lvl(&mut vs, tol.lin);
     let cand: Vec<u32> = bound.iter().chain(secs.iter()).copied().collect();
-    // The ONE piece whose midpoint is the side's midpoint; reversed when it runs against the side.
-    let side = |ua: f64, va: f64, ub: f64, vb: f64| -> Result<(u32, bool), Refusal> {
-        let (um, vm) = ((ua + ub) * 0.5, (va + vb) * 0.5);
-        let mid = s.point(um, vm);
-        let dir = s.du(um, vm) * (ub - ua) + s.dv(um, vm) * (vb - va);
+    // SR1337: the CHAIN of pieces along one side of a cell (one piece unless a vertex of the other operand split the
+    // side), in order from (ua, va) to (ub, vb), each reversed when it runs against the side; their spans add up to
+    // the side's length within Tol.lin per piece.
+    let side = |ua: f64, va: f64, ub: f64, vb: f64| -> Result<Vec<(u32, bool)>, Refusal> {
+        let along_u = libm::fabs(vb - va) <= tol.lin;
+        let mut hits: Vec<(f64, u32, bool)> = Vec::new();
+        let mut total = 0.0;
         for &w in &cand {
             let e = &we[w as usize];
             let tm = (e.t0 + e.t1) * 0.5;
-            if e.curve.point(tm).dist(mid) <= tol.lin {
-                let tg = e.curve.tangent(tm).unwrap_or(Vec3::ZERO);
-                return Ok((w, tg.dot(dir) < 0.0));
+            let pm = e.curve.point(tm);
+            if s.distance(pm) > tol.lin {
+                continue;
             }
+            let (x, y, c) = f.local(pm);
+            let mut u = libm::atan2(y, x);
+            while u < uv.u0 - tu {
+                u += TAU;
+            }
+            while u >= uv.u0 + TAU - tu {
+                u -= TAU;
+            }
+            let (key, dir, len) = if along_u {
+                let (lo, hi) = (ua.min(ub), ua.max(ub));
+                if !matches!(e.curve, Curve::Circle { .. }) || libm::fabs(c - va) > tol.lin || !(u > lo && u < hi) {
+                    continue;
+                }
+                ((u - ua) * (ub - ua).signum(), s.du(u, va) * (ub - ua).signum(), (e.t1 - e.t0) * r)
+            } else {
+                let du = wrap(u - ua);
+                let (lo, hi) = (va.min(vb), va.max(vb));
+                if !matches!(e.curve, Curve::Line { .. }) || !(du <= tu || du >= TAU - tu) || !(c > lo && c < hi) {
+                    continue;
+                }
+                ((c - va) * (vb - va).signum(), f.z * (vb - va).signum(), e.t1 - e.t0)
+            };
+            let tg = e.curve.tangent(tm).unwrap_or(Vec3::ZERO);
+            hits.push((key, w, tg.dot(dir) < 0.0));
+            total += len;
         }
-        Err(Refusal::Unsupported("pierced curved face boundary off the cut grid"))
+        let want = if along_u { libm::fabs(ub - ua) * r } else { libm::fabs(vb - va) };
+        if hits.is_empty() || libm::fabs(total - want) > tol.lin * (hits.len() + 1) as f64 {
+            return Err(Refusal::Unsupported("pierced curved face boundary off the cut grid"));
+        }
+        hits.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(Ordering::Equal));
+        Ok(hits.into_iter().map(|h| (h.1, h.2)).collect())
     };
     let sgn = if face.reversed { -1.0 } else { 1.0 };
     for j in 0..vs.len() - 1 {
         for i in 0..us.len() - 1 {
             let (u0, u1, v0, v1) = (us[i], us[i + 1], vs[j], vs[j + 1]);
             // Counter-clockwise about S_u x S_v: +u, +v, -u, -v; reversed with the face.
-            let mut lp = vec![side(u0, v0, u1, v0)?, side(u1, v0, u1, v1)?, side(u1, v1, u0, v1)?, side(u0, v1, u0, v0)?];
+            let mut lp = side(u0, v0, u1, v0)?;
+            lp.extend(side(u1, v0, u1, v1)?);
+            lp.extend(side(u1, v1, u0, v1)?);
+            lp.extend(side(u0, v1, u0, v0)?);
             if face.reversed {
                 lp.reverse();
                 for c in &mut lp {

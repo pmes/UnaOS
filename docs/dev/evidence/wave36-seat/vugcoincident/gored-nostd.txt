@@ -1,0 +1,11 @@
+    Checking brep_core v0.1.0 (/home/user/exec/vugcoincident/unaos/libs/cad/brep_core)
+error[E0433]: cannot find module or crate `std` in this scope
+    --> unaos/libs/cad/brep_core/src/bool.rs:1438:21
+     |
+1438 | fn _nostd_probe() { std::println!("x"); }
+     |                     ^^^ use of unresolved module or unlinked crate `std`
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `brep_core` (lib) due to 1 previous error
+rc=101
+mutation: appended fn _nostd_probe() { std::println!("x"); } to unaos/libs/cad/brep_core/src/bool.rs; restored sha256 5edd1deccdfcaab5d46b3ba41a2b134ba4f3feca7c7e841d4578c35b63260e8b == 5edd1deccdfcaab5d46b3ba41a2b134ba4f3feca7c7e841d4578c35b63260e8b: true
