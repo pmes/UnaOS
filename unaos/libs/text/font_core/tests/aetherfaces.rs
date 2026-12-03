@@ -182,11 +182,14 @@ fn short_read_refused() {
     assert!(matches!(load_faces(&mut e, &[Role::Sans, Role::Mono], &mut read), Err(LoadErr::Parse)));
 }
 
-/// The one table agrees with the host lib tests' vendored font set (AETHERFONTHERMETIC SR1303's `TEST_GENERICS`,
-/// handlers/aether/src/fonts/mod.rs on exec-rmbp-aetherfonthermetic): each generic's role, drawn through the stand-in
-/// rule over the vendored faces, is the face whose name-table family that const names first — serif, sans-serif,
-/// cursive, fantasy, system-ui and the standard font Inter Variable, monospace JetBrains Mono. Written out here so a
-/// change on either side reds one of the two.
+/// AETHERFACES2 D11 (SR10255): a LITERAL COPY of the six generic -> first-family pairs of the host lib tests' vendored
+/// font set (AETHERFONTHERMETIC SR1303's `TEST_GENERICS`, handlers/aether/src/fonts/mod.rs on
+/// exec-rmbp-aetherfonthermetic), checked against this branch's shared table: each keyword's role
+/// (`Generic::parse(..).role()`), drawn through `Engine::draw_role` over the vendored faces, is the face whose name-table
+/// family the copy names — serif, sans-serif, cursive, fantasy, system-ui and the standard font Inter Variable,
+/// monospace JetBrains Mono. It does NOT read the other branch: a change to the table reds it here; a change to
+/// `TEST_GENERICS` is caught only by the tie that branch carries (a test beside its const deriving each row's first
+/// family from `font_core::ui` the same way). First families only.
 #[test]
 fn agrees_with_the_host_test_generics() {
     let want: [(&str, &str); 6] = [
