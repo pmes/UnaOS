@@ -96,6 +96,29 @@ fn cube_document_text() -> String {
 /// document 800 x 600 5,775,389 B. A frame's three buffers are 12 B a pixel (5,760,000 B at 800 x 600) and dominate.
 const MESH_CEILING: usize = 7208960; // 5,761,328 x 1.25 -> 7208960 B (110 x 64 KiB)
 const DOC_CEILING: usize = 7274496; // 5,775,389 x 1.25 -> 7274496 B (111 x 64 KiB)
+/// VUGFACEBODIES (SR1340): the param plate (SR1334's `PLATE`: three params, two sketches, a driven extrude, a driven cut)
+/// opened and drawn at 800 x 600, the face now drawing doc_core's body table. MEASURED on the first run; pinned x 1.25.
+const PLATE_CEILING: usize = 7274496; // 5,794,015 x 1.25 -> 7274496 B (111 x 64 KiB); the cube document re-measured 5,775,485 B (was 5,775,389), under its pin
+
+const PLATE: &str = "vug-doc version=1 lin=1e-6 ang=1e-9
+param w value=40
+param h value=(w*0.75)
+param t value=10
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1a sketch=s1 x=0 y=0
+point s1b sketch=s1 x=(w) y=0
+point s1c sketch=s1 x=(w) y=(h)
+point s1d sketch=s1 x=0 y=(h)
+line s1l1 sketch=s1 a=s1a b=s1b
+line s1l2 sketch=s1 a=s1b b=s1c
+line s1l3 sketch=s1 a=s1c b=s1d
+line s1l4 sketch=s1 a=s1d b=s1a
+extrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=(t)
+sketch s2 o=[0 0 -1] z=[0 0 1] x=[1 0 0]
+point s2p sketch=s2 x=(w/2) y=(h/2)
+circle s2o sketch=s2 centre=s2p r=(min(w,h)/8)
+extrude hole sketch=s2 outer=s2o dir=[0 0 1] length=(t+2) as=cut into=plate
+";
 
 #[test]
 fn peak_heap_for_the_cube_mesh_and_the_cube_document() {
@@ -129,6 +152,25 @@ fn peak_heap_for_the_cube_mesh_and_the_cube_document() {
         v.design.body.as_ref().unwrap().volume().unwrap()
     });
     assert!((vol - 8000.0).abs() < 1e-4);
+    // Case 3 (VUGFACEBODIES, SR1340): the param plate opened from its text and one 800 x 600 frame.
+    let (pvol, plate800) = peak_of(|| {
+        let doc = doc_core::read(PLATE).expect("PLATE reads");
+        let g = 50.0;
+        let ground = Model::from_triangles(&[[-g, -g, 0.0], [g, -g, 0.0], [g, g, 0.0], [-g, g, 0.0]], &[[0, 1, 2], [0, 2, 3]]).unwrap();
+        let mut v: View = View::new(&ground, (800, 600), Preset::Una);
+        let r = v.design.journal.load(doc).expect("the journal loads it");
+        v.design.face = r.face;
+        v.design.body = r.body;
+        let shown = v.design.shown().expect("the body");
+        v.home(&shown);
+        let f = raster::render(&ground, &v);
+        assert_eq!(f.rgba.len(), 800 * 600 * 4);
+        v.design.body.as_ref().unwrap().volume().unwrap()
+    });
+    let pwant = 40.0 * 30.0 * 10.0 - std::f64::consts::PI * 3.75 * 3.75 * 10.0;
+    assert!((pvol - pwant).abs() <= 1e-14 * pwant, "PLATE volume {pvol}");
+    println!("VUGFACE HEAP: param plate 800x600 peak={plate800} B (cube document before this arc 5,775,389 B, now {doc800} B)");
+    assert!(plate800 <= PLATE_CEILING, "param plate at 800x600: {plate800} B over the ceiling {PLATE_CEILING} B");
     println!("VUGFACE HEAP: cube mesh 160x120 peak={mesh160} B; cube mesh 800x600 peak={mesh800} B; cube document 800x600 peak={doc800} B (text {} B)", text.len());
     // The frame alone is w * h * 12 bytes (RGBA + the f32 1/z buffer + the u32 id buffer): 800 x 600 -> 5,760,000 B.
     assert!(mesh800 >= 800 * 600 * 12 && doc800 >= 800 * 600 * 12, "a frame's three buffers are counted");

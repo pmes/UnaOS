@@ -331,7 +331,9 @@ impl<X: Face> View<X> {
     pub fn key(&mut self, model: &Model, k: &str) -> bool {
         // VUGFACE2 (SR485): the body replaces the drawn model; the sketch face takes its keys first (l c a p e Esc).
         let shown = self.design.shown();
-        let model = shown.as_deref().unwrap_or(model); if let Some(r) = crate::fillet::key(self, model, k) { return r; } // VUGFACEFILLET (SR511): the edge tool's keys first
+        let model = shown.as_deref().unwrap_or(model);
+        if self.design.journal.edit.is_some() { if let Some(r) = crate::journal::key(&mut self.design, k) { return r; } } // VUGFACEBODIES (SR1340): an open row edit is a field: it takes every key first
+        if let Some(r) = crate::fillet::key(self, model, k) { return r; } // VUGFACEFILLET (SR511): the edge tool's keys first
         // VUGFACEPHOTO (SR506): the proposal keys (i, Tab, Enter / Backspace on the focused one) before the sketch's.
         if let Some(r) = X::key_first(self, k) {
             return r;
@@ -368,6 +370,7 @@ impl<X: Face> View<X> {
         // VUGFACE2 (SR485): the body replaces the drawn model; a bare left press is the sketch face's first.
         let shown = self.design.shown();
         let model = shown.as_deref().unwrap_or(model);
+        crate::journal::cancel_edit(&mut self.design); // VUGFACEBODIES (SR1340): a click elsewhere closes a row edit, a preview dropped
         self.cursor = (x, y); if let Some(r) = X::press_first(self, button, x, y) { return r; } if let Some(r) = crate::fillet::press(self, model, button, mods, x, y) { return r; } // VUGINTENTSETFACELISTROWS (SR589): a click on a card's more line turns its page, photo first; VUGFACEFILLET (SR511): a click re-picks the edge
         if let Some(r) = crate::sketch::press(self, button, mods, x, y) {
             return r;

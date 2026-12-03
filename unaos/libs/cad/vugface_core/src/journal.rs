@@ -15,7 +15,8 @@
 //! and keeps the last good geometry and document. A deleted statement takes its dependants with it through doc_core's
 //! own reader (`What::UnknownRef` by line) and replay (`Fault::Upstream` by line); `diff`'s Removed names them.
 //! A committed fillet / chamfer of the face (fillet.rs) enters by [`Journal::record_edit`] after the frozen features
-//! (VUGFACETREEFILLET, SR518); in the Body an edit's solid stands in its `on` solid's place ([`live_solids`]).
+//! (VUGFACETREEFILLET, SR518); in the Body an edit's solid stands in its `on` solid's place (VUGFACEBODIES, SR1340:
+//! doc_core's own body table, [`live_bodies`]).
 //! Its row's value is its radius (a chamfer's `d1`, typed `d1,d2` through [`type_pair`]): an edit re-fillets through
 //! replay, and a brep_core refusal (`RadiusTooLarge`) names the line and keeps the last good body (VUGFACETREEEDITR, SR528).
 //!
@@ -31,7 +32,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use brep_core::Frame;
-use doc_core::{Cons, Doc, Entry, Fault, PRef, PlainNames, SketchNames, Stmt, Tol, What};
+use doc_core::{BodyOut, Cons, Doc, Entry, Expr, Fault, PRef, PlainNames, Replay, SketchNames, Slot, Stmt, Tol, What};
 use sketch_core::{ConstraintId, EntityId, Vec2};
 
 /// The snapshots kept for undo (and for redo): one per committed action that changed the document, the oldest
@@ -54,6 +55,9 @@ struct Open {
     cons: Vec<String>,
     next_e: u32,
     next_k: u32,
+    /// VUGFACEBODIES (SR1340): the face's own writing of the open sketch at the last regenerate / record: a statement the
+    /// document holds driven is kept while the face's writing of it has not moved from this ([`Journal::try_record`]).
+    base: Vec<Stmt>,
 }
 
 impl Open {
@@ -126,10 +130,62 @@ fn sketch_id(j: u32) -> String {
 /// The open sketch: the LAST sketch statement, when no extrude / revolve names it (its statements are the document's
 /// tail: a sketch opens only after the previous one closed with its feature).
 fn open_sketch(doc: &Doc) -> Option<usize> {
-    let j = doc.stmts.iter().rposition(|s| matches!(s, Stmt::Sketch { .. }))?;
+    // VUGFACEBODIES (SR1340): read through `bare`: a driven sketch, and an extrude / revolve under `as=` or driven, count.
+    let j = doc.stmts.iter().rposition(|s| matches!(bare(s), Stmt::Sketch { .. }))?;
     let id = doc.stmts[j].id()?;
-    let used = doc.stmts.iter().any(|s| matches!(s, Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } if sketch == id));
+    let used = doc.stmts.iter().any(|s| matches!(bare(s), Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } if sketch == id));
     if used { None } else { Some(j) }
+}
+
+// ---- VUGFACEBODIES (LEDGER SR1340): THE statement reader and THE body list ----
+// The face matched statements by variant, so a cut (`Stmt::Combined`) drew the uncut body and a param-driven statement
+// (`Stmt::Driven`) drew nothing and read as an open sketch the next `record` rewrote as literals. Every reader of a
+// statement goes through [`bare`] (doc_core's `Stmt::plain`, then a combining feature's own statement); the body list
+// is doc_core's `Replay::bodies` ([`live_bodies`]): the face rule `live_solids` / `live_outs` that SR1332 transcribed
+// into replay is retired from the face.
+
+/// The statement a reader of the face reads: `Stmt::plain` (a driven statement's evaluated values), and a `Combined`'s
+/// feature (its own extrude / revolve). The writer still writes the statement whole.
+pub fn bare(s: &Stmt) -> &Stmt {
+    match s.plain() {
+        Stmt::Combined { feature, .. } => feature.plain(),
+        x => x,
+    }
+}
+
+/// THE body list the face draws, in Body order: doc_core's `Replay::bodies` of `rep` (the replay of `doc`) when no
+/// statement is held, else of the [`standing`] document (the held roots and their `Upstream` chains dropped, so the
+/// bodies they did not touch still draw and a held edit's body shows its `on` solid). `None` replays the standing
+/// document. Each body's `id` is the statement that opened it (what an `into=` names), `at` the statement standing in
+/// it now (what an edge edit's `on=` names).
+pub fn live_bodies(doc: &Doc, faults: &[doc_core::Failure], rep: Option<&Replay>) -> Vec<BodyOut> {
+    match rep {
+        Some(r) if held_roots(faults).is_empty() => r.bodies.clone(),
+        _ => doc_core::replay(&standing(doc, faults), doc.tol).bodies,
+    }
+}
+
+/// The sketch a sketch statement (the sketch itself, an entity, a constraint) belongs to.
+fn sketch_of(s: &Stmt) -> Option<&str> {
+    match s {
+        Stmt::Sketch { id, .. } => Some(id),
+        Stmt::Point { sketch, .. } | Stmt::Line { sketch, .. } | Stmt::Circle { sketch, .. } | Stmt::Arc { sketch, .. } | Stmt::Constraint { sketch, .. } => Some(sketch),
+        _ => None,
+    }
+}
+
+/// Two statements say the same thing under `tol` (doc_core's `diff`, the one field comparison).
+fn same(a: &Stmt, b: &Stmt, tol: Tol) -> bool {
+    let one = |s: &Stmt| Doc { tol, stmts: vec![s.clone()], lines: Vec::new() };
+    doc_core::diff(&one(a), &one(b)).is_empty()
+}
+
+/// The refusal a driven statement gives a face action that would move it: its first expression named.
+fn driven_note(s: &Stmt) -> Option<String> {
+    match s {
+        Stmt::Driven { exprs, .. } => exprs.values().next().map(|e| format!("driven by ({}): edit the row", e.text())),
+        _ => None,
+    }
 }
 
 /// What a regenerate gives: the face (the open sketch, if any) and the body (the solids, if any) for the design, and
@@ -153,18 +209,18 @@ pub fn regenerate(doc: &Doc) -> Result<Regen, String> {
     if let Some(f) = on_solid.first() {
         return Err(format!("line {}: {:?} {}", f.line, f.fault, f.id));
     }
-    let breps = live_breps(&standing(doc, &faults), &rep.solids); // VUGFACETREEFILLET (SR518): an edit's solid stands in its on solid's place; VUGFACEJOURNALSOLIDFAULTFIX (SR598): the held chain dropped
+    let breps: Vec<brep_core::Brep> = live_bodies(doc, &faults, Some(&rep)).into_iter().map(|b| b.brep).collect(); // VUGFACEBODIES (SR1340): doc_core's body table (a cut draws cut, a driven feature draws); VUGFACEJOURNALSOLIDFAULTFIX (SR598): the held chain dropped
     let body = if breps.is_empty() { None } else { Some(Body::from_breps(breps, doc.tol)?) };
     let Some(j) = open_sketch(doc) else {
         return Ok(Regen { face: None, body, open: None, closed: doc.stmts.len(), faults });
     };
-    let Stmt::Sketch { id, o, z, x } = &doc.stmts[j] else { return Err(format!("line {}: not a sketch", doc.line(j))) };
+    let Stmt::Sketch { id, o, z, x } = bare(&doc.stmts[j]) else { return Err(format!("line {}: not a sketch", doc.line(j))) }; // VUGFACEBODIES (SR1340)
     let v = |a: &[f64; 3]| brep_core::Vec3::new(a[0], a[1], a[2]);
     let plane = Frame::new(v(o), v(z), v(x)).map_err(|e| format!("line {}: {e:?} {id}", doc.line(j)))?;
     let sk = rep.sketches.iter().find(|s| s.id == *id).map(|s| s.sketch.clone()).ok_or_else(|| format!("line {}: Diverged {id}", doc.line(j)))?;
     let (mut ents, mut kons, mut origin) = (Vec::new(), Vec::new(), None);
     for s in &doc.stmts[j + 1..] {
-        match s {
+        match bare(s) { // VUGFACEBODIES (SR1340): a driven entity is a slot too
             Stmt::Point { id: e, sketch, .. } | Stmt::Line { id: e, sketch, .. } | Stmt::Circle { id: e, sketch, .. } | Stmt::Arc { id: e, sketch, .. }
                 if sketch == id =>
             {
@@ -200,14 +256,18 @@ pub fn regenerate(doc: &Doc) -> Result<Regen, String> {
         names.iter().filter_map(|n| n.strip_prefix(prefix.as_str())?.strip_prefix(tag)?.parse::<u32>().ok()).max().map_or(0, |m| m + 1)
     };
     let (next_e, next_k) = (next(&ents, 'e'), next(&kons, 'k'));
-    let open = Open { sketch: id.clone(), prefix: prefix.clone(), ents, cons: kons, next_e, next_k };
+    let mut open = Open { sketch: id.clone(), prefix: prefix.clone(), ents, cons: kons, next_e, next_k, base: Vec::new() };
+    let mut base = Vec::new();
+    write_face(&open, &face, &mut base);
+    open.base = base; // VUGFACEBODIES (SR1340): the face's writing the keep rule compares against
     Ok(Regen { face: Some(face), body, open: Some(open), closed: j, faults })
 }
 
 /// The value a row edits, as shown: a dimension constraint's mm (an angle in degrees), an extrude's length, a
 /// revolve's angle in degrees, a fillet's radius, a chamfer's `d1` (VUGFACETREEEDITR, SR528); None for a row without one.
 pub fn value(s: &Stmt) -> Option<f64> {
-    match s {
+    match bare(s) { // VUGFACEBODIES (SR1340): a driven / combined row has its value; a param row its value
+        Stmt::Param { value, .. } => Some(*value),
         Stmt::Constraint { c, .. } => match c {
             Cons::Distance(_, _, v) | Cons::DistancePointLine(_, _, v) | Cons::Radius(_, v) | Cons::Diameter(_, v) => Some(*v),
             Cons::Angle(_, _, t) => Some(t.abs().to_degrees()),
@@ -279,11 +339,17 @@ pub struct Journal {
     pub shelf: Vec<Stmt>,
     /// VUGFACEJOURNALFAULTFIXMANY (SR584): the faulted statement id and the choice Tab picked on its fix card (cleared by a commit).
     pub pick: Option<(String, usize)>,
+    /// VUGFACEBODIES (SR1340): the row a refused value edit names (a statement index) and the refusal's name, painted
+    /// ` ! <NAME>` after the row; cleared by the next commit, edit, step or load.
+    pub refused: Option<(usize, String)>,
+    /// VUGFACEBODIES (SR1340): while a param edit is previewed, the committed body the preview stands in for (restored by
+    /// Escape, a click, a refusal; replaced by the commit). The document is never touched by a preview.
+    pub preview: Option<Option<Body>>,
 }
 
 impl Default for Journal {
     fn default() -> Journal {
-        Journal { doc: Doc::new(Tol::DEFAULT), closed: 0, open: None, undo: Vec::new(), redo: Vec::new(), panel: false, cursor: 0, edit: None, note: None, saved: None, disk: None, save_as: None, faults: Vec::new(), declined: None, shelf: Vec::new(), pick: None }
+        Journal { doc: Doc::new(Tol::DEFAULT), closed: 0, open: None, undo: Vec::new(), redo: Vec::new(), panel: false, cursor: 0, edit: None, note: None, saved: None, disk: None, save_as: None, faults: Vec::new(), declined: None, shelf: Vec::new(), pick: None, refused: None, preview: None }
     }
 }
 
@@ -295,21 +361,45 @@ impl Journal {
 
     /// The panel rows: the writer's lines (the header skipped), upper-cased (the raster font's case).
     pub fn rows(&self) -> Vec<String> {
-        doc_core::write(&self.doc).lines().skip(1).map(str::to_uppercase).collect()
+        // VUGFACEBODIES (SR1340): a param row `id = expr = value`, a driven row its evaluated values, angles in degrees.
+        doc_core::write(&self.doc).lines().skip(1).zip(self.doc.stmts.iter()).map(|(l, s)| row_text(l, s).to_uppercase()).collect()
     }
 
     /// A committed face action: the open sketch re-written from `face` behind the frozen statements, and a committed
     /// `pull` appended as `extrude x<n>` (closing the sketch). A changed document is a snapshot.
     pub fn record(&mut self, face: Option<&SketchFace>, pull: Option<&Pull>) {
-        let Some(f) = face else { return };
-        let mut stmts: Vec<Stmt> = self.doc.stmts[..self.closed.min(self.doc.stmts.len())].to_vec();
+        let _ = self.try_record(face, pull); // VUGFACEBODIES (SR1340): the face's tools call `Design::record_face`, which puts a refused face back
+    }
+
+    /// VUGFACEBODIES (SR1340): [`Journal::record`], refused when the face moved a statement the document holds driven
+    /// (`driven by (<expr>): edit the row`; nothing is committed). The statements after the frozen ones that are not the
+    /// open sketch's own (a param, a machine, an Op) stay byte-identical, before the face's sketch block; an open-sketch
+    /// statement the document holds driven is written back as the document's own while the face's writing of it equals
+    /// `Open::base` under the document's Tol.
+    pub fn try_record(&mut self, face: Option<&SketchFace>, pull: Option<&Pull>) -> Result<(), String> {
+        let Some(f) = face else { return Ok(()) };
+        let at = self.closed.min(self.doc.stmts.len());
+        let mut stmts: Vec<Stmt> = self.doc.stmts[..at].to_vec();
+        let tail: Vec<Stmt> = self.doc.stmts[at..].to_vec();
         if self.open.is_none() {
-            let id = free(&stmts, sketch_id);
+            let id = free(&self.doc.stmts, sketch_id);
             self.open = Some(Open::fresh(id));
         }
-        let Some(open) = self.open.as_mut() else { return };
+        let tol = self.doc.tol;
+        let Some(open) = self.open.as_mut() else { return Ok(()) };
         open.name_slots(f);
-        write_face(open, f, &mut stmts);
+        stmts.extend(tail.iter().filter(|s| sketch_of(bare(s)) != Some(open.sketch.as_str())).cloned());
+        let mut written = Vec::new();
+        write_face(open, f, &mut written);
+        for w in &written {
+            let held = w.id().and_then(|id| tail.iter().find(|s| s.id() == Some(id))).filter(|s| matches!(s, Stmt::Driven { .. }));
+            match (held, open.base.iter().find(|b| b.id().is_some() && b.id() == w.id())) {
+                (Some(o), Some(b)) if same(b, w, tol) => stmts.push(o.clone()),
+                (Some(o), Some(_)) => return Err(driven_note(o).unwrap_or_default()),
+                _ => stmts.push(w.clone()),
+            }
+        }
+        open.base = written;
         let mut closing = false;
         if let Some(p) = pull {
             if let Some(src) = p.profile.outer.edges.first().map(|e| e.src()) {
@@ -325,6 +415,24 @@ impl Journal {
             self.open = None;
         }
         self.commit(Doc { tol: self.doc.tol, stmts, lines: Vec::new() });
+        Ok(())
+    }
+
+    /// VUGFACEBODIES (SR1340): the document regenerated as it stands (a refused record's face put back): the open sketch
+    /// maps, the frozen count and the carried failures re-read; the document and the snapshots unchanged.
+    pub fn restore(&mut self) -> Result<Regen, String> {
+        let mut r = regenerate(&self.doc)?;
+        self.open = r.open.take();
+        self.closed = r.closed;
+        self.faults = r.faults.clone();
+        Ok(r)
+    }
+
+    /// VUGFACEBODIES (SR1340): the refusal for dragging face slot `e` of the open sketch when the document holds its
+    /// statement driven (`driven by (<expr>): edit the row`); None for a literal one.
+    pub fn driven_by(&self, e: EntityId) -> Option<String> {
+        let id = self.open.as_ref()?.ent(e);
+        driven_note(self.doc.stmts.iter().find(|s| s.id() == Some(id.as_str()))?)
     }
 
     fn commit(&mut self, new: Doc) {
@@ -338,6 +446,7 @@ impl Journal {
         }
         self.redo.clear();
         self.cursor = self.doc.stmts.len().saturating_sub(1);
+        self.refused = None; // VUGFACEBODIES (SR1340)
         self.note = None; self.declined = None; self.pick = None; // VUGFACEJOURNALFAULTFIXMANY (SR584): the card's pick asked again; VUGFACEJOURNALFAULTFIX (SR578): a new document, the offers asked again
     }
 
@@ -369,6 +478,7 @@ impl Journal {
                 self.closed = r.closed; self.faults = r.faults.clone(); // VUGFACEJOURNALSOLIDFAULT (SR572): the carried failures
                 self.cursor = self.doc.stmts.len().saturating_sub(1);
                 self.note = None;
+                self.refused = None; // VUGFACEBODIES (SR1340)
                 Some(r)
             }
             Err(e) => {
@@ -388,8 +498,8 @@ impl Journal {
     /// until both are clean. Another refusal keeps everything and names its line. The origin point stays.
     pub fn delete(&mut self, i: usize) -> Result<Regen, String> {
         let row = self.doc.stmts.get(i).ok_or("no row")?;
-        if let Stmt::Point { id, .. } = row {
-            let fixed = self.doc.stmts.iter().any(|s| matches!(s, Stmt::Constraint { c: Cons::Fix(PRef::Point(p), at), .. } if p == id && at[0] == 0.0 && at[1] == 0.0));
+        if let Stmt::Point { id, .. } = bare(row) { // VUGFACEBODIES (SR1340)
+            let fixed = self.doc.stmts.iter().any(|s| matches!(bare(s), Stmt::Constraint { c: Cons::Fix(PRef::Point(p), at), .. } if p == id && at[0] == 0.0 && at[1] == 0.0));
             if fixed {
                 return Err(format!("line {}: the origin stays", self.doc.line(i)));
             }
@@ -430,16 +540,18 @@ impl Journal {
     /// Enter on an open row edit: the typed value replaces the row's, through `regenerate` (a refusal names its line
     /// and nothing changes). A chamfer row's `d1,d2` sets both (VUGFACETREEEDITR, SR528).
     fn commit_value(&mut self) -> Result<Regen, String> {
+        // VUGFACEBODIES (SR1340): a literal or an expression, one line, THE apply road (`edit_line`, `apply_line`).
         let buf = self.edit.take().unwrap_or_default();
         let i = self.cursor;
-        let (v, second) = parse_pair(&buf).ok_or_else(|| format!("line {}: Invalid", self.doc.line(i)))?;
-        let mut s = self.doc.stmts.get(i).and_then(|s| with_value(s, v)).ok_or_else(|| format!("line {}: no value", self.doc.line(i)))?;
-        match (&mut s, second) {
-            (Stmt::Chamfer { d2, .. }, Some(b)) => *d2 = b,
-            (_, Some(_)) => return Err(format!("line {}: Invalid", self.doc.line(i))),
-            _ => {}
-        }
-        self.replace(i, s) // VUGFACEJOURNALFAULTFIXREF (SR590): THE statement replace, the fix road's too
+        let t = match typed(&buf) {
+            Ok(t) => t,
+            Err((col, what)) => {
+                self.refused = Some((i, format!("{what:?}")));
+                return Err(format!("line {}: {what:?} at col {col}", self.doc.line(i)));
+            }
+        };
+        let line = self.edit_line(i, &t)?;
+        self.apply_line(&line)
     }
 }
 
@@ -455,21 +567,11 @@ pub fn key(d: &mut Design, k: &str) -> Option<bool> {
     let enter = fk == Some(FieldKey::Enter);
     let back = fk == Some(FieldKey::Backspace);
     let ch = crate::sketch::field_char(k); // VUGFACEFIELDKEYSREST (SR605): the one typed char
+    if d.journal.edit.is_some() {
+        return edit_key(d, enter, fk == Some(FieldKey::Escape), back, ch); // VUGFACEBODIES (SR1340): the row edit's own road
+    }
     let j = &mut d.journal;
-    let pair = matches!(j.doc.stmts.get(j.cursor), Some(Stmt::Chamfer { .. })); // VUGFACETREEEDITR (SR528): a chamfer row takes d1,d2
-    let outcome: Result<Regen, String> = if let Some(buf) = j.edit.as_mut() {
-        if enter {
-            j.commit_value()
-        } else if fk == Some(FieldKey::Escape) { // VUGFACEFIELDKEYSREST (SR605)
-            j.edit = None;
-            return Some(true);
-        } else if type_pair(buf, ch, back, pair) {
-            return Some(true);
-        } else {
-            j.edit = None;
-            return None;
-        }
-    } else {
+    let outcome: Result<Regen, String> = {
         match k {
             "u" | "U" => {
                 let had = j.note.clone();
@@ -506,6 +608,7 @@ pub fn key(d: &mut Design, k: &str) -> Option<bool> {
                     Some(_) => {
                         j.edit = Some(String::new());
                         j.note = None;
+                        j.refused = None; // VUGFACEBODIES (SR1340)
                     }
                     None => j.note = Some(format!("line {}: no value", j.doc.line(j.cursor))),
                 }
@@ -543,8 +646,12 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
     let cols = panel_cols(fr.width);
     let clip = |s: &str| s.chars().take(cols).collect::<String>();
     paint_panel(fr, &rows, first, &|i, row| {
-        let mut col = if j.faulted(i) { rgba(REFUSED) } else { rgba(INK) };
-        let mut text = row.to_string();
+        let refused = j.refused.as_ref().filter(|(k, _)| *k == i).map(|(_, w)| w.to_uppercase()); // VUGFACEBODIES (SR1340)
+        let mut col = if j.faulted(i) || refused.is_some() { rgba(REFUSED) } else { rgba(INK) };
+        let mut text = match refused {
+            Some(w) => format!("{row} ! {w}"),
+            None => row.to_string(),
+        };
         if i == j.cursor {
             if let Some(buf) = &j.edit {
                 let head = text.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
@@ -563,38 +670,10 @@ pub fn overlay<X: Face>(view: &View<X>, fr: &mut Raster) {
 
 // ---- VUGFACETREEFILLET (SR518): an edge edit enters the document ----
 
-/// The Body's solids as document ids, in Body order: THE body-index rule the face (fillet.rs, `Picked::brep`) and
-/// [`regenerate`] share. An extrude / revolve appends its id (the pull's brep is appended, its statement too); a
-/// fillet / chamfer replaces the id equal to its `on` in place (the face's edit replaces `breps[k]`; replay keeps the
-/// `on` solid and pushes the edit's at the end, so the order is the document's, not replay's).
-pub fn live_solids(doc: &Doc) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    for s in &doc.stmts {
-        match s {
-            Stmt::Extrude { id, .. } | Stmt::Revolve { id, .. } => ids.push(id.clone()),
-            Stmt::Fillet { id, on, .. } | Stmt::Chamfer { id, on, .. } => {
-                if let Some(slot) = ids.iter_mut().find(|i| i.as_str() == on.as_str()) {
-                    *slot = id.clone();
-                }
-            }
-            _ => {}
-        }
-    }
-    ids
-}
+// VUGFACEBODIES (SR1340): `live_solids` / `live_outs` / `live_breps` (THE body-index rule SR518 / SR558 kept here) are
+// retired: the Body's order and each body's standing statement are doc_core's `Replay::bodies` ([`live_bodies`]).
 
-/// The replayed Breps in Body order ([`live_solids`]): each id's LAST solid (as replay's `edit_step` reads its `on`).
-fn live_breps(doc: &Doc, solids: &[doc_core::SolidOut]) -> Vec<brep_core::Brep> {
-    live_outs(doc, solids).into_iter().map(|o| o.brep.clone()).collect() // VUGFACEDEVIATIONLIVE (SR558): the lookup is live_outs'
-}
-
-// ---- VUGFACEDEVIATIONLIVE (SR558): the live solids and the solid statements, for the deviation map too ----
-
-/// The replayed solids in Body order ([`live_solids`]): each live id's LAST solid (as replay's `edit_step` reads its
-/// `on`). [`live_breps`] (the Body) and deviation.rs `design` (the measured design) both read it.
-pub fn live_outs<'a>(doc: &Doc, solids: &'a [doc_core::SolidOut]) -> Vec<&'a doc_core::SolidOut> {
-    live_solids(doc).iter().filter_map(|id| solids.iter().rev().find(|o| o.id == *id)).collect()
-}
+// ---- VUGFACEDEVIATIONLIVE (SR558): the solid statements, for the deviation map too ----
 
 /// The statements doc_core's `replay` feeds into solids, in document order: every extrude / revolve and fillet /
 /// chamfer, and each sketch an extrude / revolve names with its entities and constraints (its solve, its profiles and
@@ -604,15 +683,15 @@ pub fn solid_stmts(doc: &Doc) -> Vec<Stmt> {
     let named: Vec<&str> = doc
         .stmts
         .iter()
-        .filter_map(|s| match s {
+        .filter_map(|s| match bare(s) { // VUGFACEBODIES (SR1340): a combining / driven feature names its sketch too
             Stmt::Extrude { sketch, .. } | Stmt::Revolve { sketch, .. } => Some(sketch.as_str()),
             _ => None,
         })
         .collect();
     doc.stmts
         .iter()
-        .filter(|s| match s {
-            Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } => true,
+        .filter(|s| match bare(s) { // VUGFACEBODIES (SR1340): a cut, a join, a boolean and a driven feature feed a solid
+            Stmt::Extrude { .. } | Stmt::Revolve { .. } | Stmt::Fillet { .. } | Stmt::Chamfer { .. } | Stmt::Boolean { .. } => true,
             Stmt::Sketch { id: sk, .. }
             | Stmt::Point { sketch: sk, .. }
             | Stmt::Line { sketch: sk, .. }
@@ -631,7 +710,7 @@ impl Journal {
     /// after the frozen features (an open sketch stays the tail) as a snapshot; the cursor moves to its row. Returns
     /// the id; None when the Body's solid is not the document's (a body set from outside) or `stmt` is no edit.
     pub fn record_edit(&mut self, brep: u32, stmt: Stmt) -> Option<String> {
-        let on = live_solids(&standing(&self.doc, &self.faults)).get(brep as usize)?.clone(); // VUGFACEJOURNALSOLIDFAULTFIX (SR598): the Body's index rule over the standing document
+        let on = live_bodies(&self.doc, &self.faults, None).get(brep as usize)?.at.clone(); // VUGFACEBODIES (SR1340): the Body's index is doc_core's body table, `on` the statement standing in it; VUGFACEJOURNALSOLIDFAULTFIX (SR598): over the standing document
         let at = self.closed.min(self.doc.stmts.len());
         let mut stmts = self.doc.stmts.clone();
         let mut stmt = stmt;
@@ -735,6 +814,8 @@ impl Journal {
         self.cursor = self.doc.stmts.len().saturating_sub(1); self.to_held(); // VUGFACEJOURNALHOLDMANY (SR609): a held document opens on its first root
         self.edit = None;
         self.note = None;
+        self.refused = None; // VUGFACEBODIES (SR1340)
+        self.preview = None;
         Ok(r)
     }
 }
@@ -860,7 +941,7 @@ impl Journal {
             Fault::NoMachine => {
                 let mut held: Vec<&Stmt> = Vec::new();
                 for d in self.undo.iter().rev() {
-                    for s in d.stmts.iter().filter(|s| matches!(s, Stmt::Machine(_))) {
+                    for s in d.stmts.iter().filter(|s| matches!(bare(s), Stmt::Machine(_))) { // VUGFACEBODIES (SR1340)
                         if !held.contains(&s) {
                             held.push(s);
                         }
@@ -873,14 +954,14 @@ impl Journal {
                 if held.is_empty() {
                     return None;
                 }
-                let at = self.doc.stmts.iter().position(|s| matches!(s, Stmt::Op { .. }))?;
+                let at = self.doc.stmts.iter().position(|s| matches!(bare(s), Stmt::Op { .. }))?; // VUGFACEBODIES (SR1340)
                 Some(held.into_iter().map(|m| Fix { line, text: stmt_text(&m), road: FixRoad::Insert(at, m) }).collect())
             }
             Fault::Conflicting => {
-                let Stmt::Constraint { sketch, .. } = &self.doc.stmts[i] else { return None };
+                let Stmt::Constraint { sketch, .. } = bare(&self.doc.stmts[i]) else { return None }; // VUGFACEBODIES (SR1340)
                 let conflicting = |k: &str| self.faults.iter().any(|f| f.fault == Fault::Conflicting && f.id == k);
                 let k = (0..self.doc.stmts.len()).rev().find(|&k| {
-                    matches!(&self.doc.stmts[k], Stmt::Constraint { id: kid, sketch: s, c: Cons::Fix(_, at) }
+                    matches!(bare(&self.doc.stmts[k]), Stmt::Constraint { id: kid, sketch: s, c: Cons::Fix(_, at) }
                         if s == sketch && !(at[0] == 0.0 && at[1] == 0.0) && conflicting(kid.as_str()))
                 })?;
                 let rid = self.doc.stmts[k].id()?;
@@ -1103,7 +1184,7 @@ impl Journal {
         let mut out = Vec::new();
         for s in &self.doc.stmts[..i] {
             let Some(id) = s.id() else { continue };
-            if !kind.holds(s) || s.refs().first() != Some(&sketch) || faulted(id) || refs.contains(&id) {
+            if !kind.holds(bare(s)) || s.refs().first() != Some(&sketch) || faulted(id) || refs.contains(&id) { // VUGFACEBODIES (SR1340): a driven entity is its kind
                 continue;
             }
             let new = renamed(&own, &[(bad.to_string(), id.to_string())]);
@@ -1185,7 +1266,7 @@ impl Journal {
         let own = text.lines().nth(i + 1)?.to_string();
         let news: Vec<String> = match fault {
             Fault::NoProfile { loops } => {
-                let (Stmt::Extrude { outer, .. } | Stmt::Revolve { outer, .. }) = self.doc.stmts.get(i)? else { return None };
+                let (Stmt::Extrude { outer, .. } | Stmt::Revolve { outer, .. }) = bare(self.doc.stmts.get(i)?) else { return None }; // VUGFACEBODIES (SR1340)
                 loops.iter().filter(|l| *l != outer).map(|l| renamed(&own, &[(outer.clone(), l.clone())])).collect()
             }
             Fault::NoSuchEdge { name, edges } | Fault::AmbiguousEdge { name, edges } => {
@@ -1315,4 +1396,333 @@ pub fn renamed(stmt: &str, names: &[(String, String)]) -> String { // VUGFACEJOU
         })
         .collect();
     if changed { words.join(" ") } else { stmt.to_string() }
+}
+
+// ---- VUGFACEBODIES (LEDGER SR1340): the param and driven rows, the expression edit, the param preview ----
+// THE TREE: a param row reads `param <id> = <expr> = <value>` (a literal param `param <id> = <value>`); a driven row is
+// the writer's line (its expressions as written) then ` = ` and each driven slot's evaluated value in Slot order; an
+// ANGLE row (a revolve's, an angle constraint's) shows its angle in degrees on the glass: a literal as `<deg>°`, a
+// stored `deg(X)` as `(X)°`, any other stored expression verbatim with `rad` after it. Every other row is the writer's.
+// THE ENTRY RULE: a row edit's buffer takes `type_pair`'s keys while it holds a number (today's rows unchanged), past that
+// every printable character (it is a field: the tool keys type into it); Enter reads a number or a chamfer pair as a
+// LITERAL, anything else WHOLE through doc_core's `Expr::parse` (`w/2` and `(w/2)` are one tree; a bare number tree is a
+// literal); in an angle row what the person types is DEGREES: a literal is converted as today, an expression is stored
+// `(deg(<typed>))`. The commit is ONE line (the writer's line with the value key's token replaced) through doc_core's
+// `apply` (the same id replaces in place, THE reader re-evaluates every dependant, any refusal returns no document)
+// then `adopt` (regenerate first, one snapshot). A param row's buffer previews through `replay_with`; the document is
+// not touched until Enter.
+
+/// A row's statement is an angle row: its value is an angle (degrees on the glass, radians in the document).
+fn angle_row(s: &Stmt) -> bool {
+    matches!(bare(s), Stmt::Revolve { .. } | Stmt::Constraint { c: Cons::Angle(..), .. })
+}
+
+/// A stored angle expression `deg(X)` (or `-deg(X)`, a negative angle constraint's) as (negated, X).
+fn deg_arg(e: &Expr) -> Option<(bool, &Expr)> {
+    match e {
+        Expr::Call(doc_core::Func::Deg, a) if a.len() == 1 => Some((false, &a[0])),
+        Expr::Neg(x) => match &**x {
+            Expr::Call(doc_core::Func::Deg, a) if a.len() == 1 => Some((true, &a[0])),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The token after ` <key>=` on a writer's line, its number `at` in a list (`dir=[0 0 10]` is `dir` 2).
+fn slot_token(line: &str, slot: &Slot) -> Option<String> {
+    let head = format!(" {}=", slot.key);
+    let rest = &line[line.find(head.as_str())? + head.len()..];
+    match rest.strip_prefix('[') {
+        Some(r) => r[..r.find(']')?].split(' ').filter(|t| !t.is_empty()).nth(slot.at as usize).map(String::from),
+        None => (slot.at == 0).then(|| rest.split(' ').next().unwrap_or_default().to_string()),
+    }
+}
+
+/// Radians text as the glass's degrees, `<deg>°` (the text unchanged when it is no number).
+fn degrees(t: &str) -> String {
+    t.parse::<f64>().map(|r| format!("{}°", doc_core::f64_text(r.to_degrees()))).unwrap_or_else(|_| t.to_string())
+}
+
+/// THE row of statement `s` whose writer's line is `line` (before the panel upper-cases it).
+pub fn row_text(line: &str, s: &Stmt) -> String {
+    if let Stmt::Param { id, value, expr } = s {
+        return match expr {
+            Some(e) => format!("param {id} = {} = {}", e.text(), doc_core::f64_text(*value)),
+            None => format!("param {id} = {}", doc_core::f64_text(*value)),
+        };
+    }
+    let exprs = match s {
+        Stmt::Driven { exprs, .. } => Some(exprs),
+        _ => None,
+    };
+    let angle = angle_row(s);
+    let angle_slot = Slot { key: "angle".to_string(), at: 0 };
+    let words: Vec<String> = line
+        .split(' ')
+        .map(|w| match w.strip_prefix("angle=") {
+            Some(t) if angle => match exprs.and_then(|m| m.get(&angle_slot)) {
+                Some(e) => match deg_arg(e) {
+                    Some((neg, x)) => format!("angle={}({})°", if neg { "-" } else { "" }, x.text()),
+                    None => format!("angle=({})rad", e.text()),
+                },
+                None => format!("angle={}", degrees(t)),
+            },
+            _ => w.to_string(),
+        })
+        .collect();
+    let mut out = words.join(" ");
+    if let Some(m) = exprs {
+        let plain = stmt_text(s.plain());
+        let vals: Vec<String> = m
+            .keys()
+            .filter_map(|k| {
+                let v = slot_token(&plain, k)?;
+                let name = if k.at == 0 { k.key.clone() } else { format!("{}.{}", k.key, k.at) };
+                Some(if angle && *k == angle_slot { format!("{name}={}", degrees(&v)) } else { format!("{name}={v}") })
+            })
+            .collect();
+        if !vals.is_empty() {
+            out.push_str(" = ");
+            out.push_str(&vals.join(" "));
+        }
+    }
+    out
+}
+
+/// What a row edit's buffer says at Enter.
+#[derive(Clone, Debug, PartialEq)]
+enum Typed {
+    /// A number, or a chamfer's pair.
+    Literal(f64, Option<f64>),
+    /// An expression (as typed: an angle row wraps it in `deg`).
+    Expr(Expr),
+}
+
+/// THE entry rule's reading: a number or pair is a literal; anything else is parsed whole by `Expr::parse` (a bare
+/// number tree is a literal); its refusal is the column and the reader's name.
+fn typed(buf: &str) -> Result<Typed, (u32, What)> {
+    if let Some((v, w)) = parse_pair(buf) {
+        return Ok(Typed::Literal(v, w));
+    }
+    match Expr::parse(buf)? {
+        Expr::Num(v) => Ok(Typed::Literal(v, None)),
+        e => Ok(Typed::Expr(e)),
+    }
+}
+
+/// The keys a row's value is written under (a chamfer's both distances, the edge tool's one-value rule).
+fn value_keys(s: &Stmt) -> &'static [&'static str] {
+    match bare(s) {
+        Stmt::Param { .. } => &["value"],
+        Stmt::Constraint { c, .. } => match c {
+            Cons::Distance(..) | Cons::DistancePointLine(..) | Cons::Diameter(..) => &["d"],
+            Cons::Radius(..) => &["r"],
+            Cons::Angle(..) => &["angle"],
+            _ => &[],
+        },
+        Stmt::Extrude { .. } => &["length"],
+        Stmt::Revolve { .. } => &["angle"],
+        Stmt::Fillet { .. } => &["r"],
+        Stmt::Chamfer { .. } => &["d1", "d2"],
+        _ => &[],
+    }
+}
+
+fn proposal(line: &str) -> doc_core::Proposal {
+    doc_core::Proposal { stmt: line.to_string(), confidence: 1.0, why: String::new(), shapes: Vec::new() }
+}
+
+impl Journal {
+    /// The ONE line a row edit commits: statement `i`'s writer's line with each value key's token replaced — a literal's
+    /// token from the writer's line of `with_value` (today's degree / sign / chamfer rules), an expression as
+    /// `(<text>)` (`(deg(<text>))` in an angle row, negated where the angle constraint's angle is).
+    fn edit_line(&self, i: usize, t: &Typed) -> Result<String, String> {
+        let s = self.doc.stmts.get(i).ok_or("no row")?;
+        let n = self.doc.line(i);
+        let keys = value_keys(s);
+        if keys.is_empty() {
+            return Err(format!("line {n}: no value"));
+        }
+        let toks: Vec<String> = match t {
+            Typed::Literal(v, second) if matches!(s, Stmt::Param { .. }) => {
+                if second.is_some() {
+                    return Err(format!("line {n}: Invalid"));
+                }
+                vec![doc_core::f64_text(*v)]
+            }
+            Typed::Literal(v, second) => {
+                let mut w = with_value(bare(s), *v).ok_or_else(|| format!("line {n}: no value"))?;
+                match (&mut w, second) {
+                    (Stmt::Chamfer { d2, .. }, Some(b)) => *d2 = *b,
+                    (_, Some(_)) => return Err(format!("line {n}: Invalid")),
+                    _ => {}
+                }
+                let wl = stmt_text(&w);
+                keys.iter().map(|k| slot_token(&wl, &Slot { key: k.to_string(), at: 0 })).collect::<Option<Vec<_>>>().ok_or_else(|| format!("line {n}: no value"))?
+            }
+            Typed::Expr(e) => {
+                let e = if angle_row(s) {
+                    let d = Expr::Call(doc_core::Func::Deg, vec![e.clone()]);
+                    let neg = matches!(bare(s), Stmt::Constraint { c: Cons::Angle(_, _, a), .. } if *a < 0.0);
+                    if neg { Expr::Neg(alloc::boxed::Box::new(d)) } else { d }
+                } else {
+                    e.clone()
+                };
+                vec![format!("({})", e.text()); keys.len()]
+            }
+        };
+        let own = stmt_text(s);
+        let mut words: Vec<String> = own.split(' ').map(String::from).collect();
+        for (k, tok) in keys.iter().zip(toks) {
+            let head = format!("{k}=");
+            let w = words.iter_mut().find(|w| w.starts_with(head.as_str())).ok_or_else(|| format!("line {n}: no value"))?;
+            *w = format!("{head}{tok}");
+        }
+        Ok(words.join(" "))
+    }
+
+    /// `line` into the document through doc_core's `apply` (THE reader re-reads the whole document: the same id is
+    /// replaced in place, every dependant re-evaluated), then [`Journal::adopt`]. A reader refusal names the statement on
+    /// its line ([`Journal::refused`]) and returns `line N: <name>`; nothing changes on any refusal.
+    fn apply_line(&mut self, line: &str) -> Result<Regen, String> {
+        match doc_core::apply(&self.doc, &proposal(line)) {
+            Ok(d) => self.adopt(d),
+            Err(doc_core::Reason::Lex(r)) => {
+                // The candidate line appended past the document's last (the reader read it before it saw its id held) is the
+                // edited statement itself; any other line is the statement on it (a dependant).
+                let k = match (r.line as usize).checked_sub(2) {
+                    Some(k) if k < self.doc.stmts.len() => Some(k),
+                    Some(k) if k == self.doc.stmts.len() => Some(self.cursor),
+                    _ => None,
+                };
+                if let Some(k) = k {
+                    self.refused = Some((k, format!("{:?}", r.what)));
+                }
+                Err(format!("line {}: {:?}", k.map_or(r.line, |k| self.doc.line(k)), r.what))
+            }
+            Err(e) => Err(format!("line {}: {}", self.doc.line(self.cursor), e.text())),
+        }
+    }
+
+    /// The param row's typed value as THE reader gives it (a literal as typed; an expression through `apply` on a copy,
+    /// the document untouched); None off a param row or for a buffer that does not read.
+    fn preview_value(&self) -> Option<(String, f64)> {
+        let Some(Stmt::Param { id, .. }) = self.doc.stmts.get(self.cursor) else { return None };
+        let t = typed(self.edit.as_deref()?).ok()?;
+        let v = match &t {
+            Typed::Literal(v, None) => *v,
+            Typed::Literal(_, Some(_)) => return None,
+            Typed::Expr(_) => {
+                let d = doc_core::apply(&self.doc, &proposal(&self.edit_line(self.cursor, &t).ok()?)).ok()?;
+                match d.stmts.get(self.cursor)? {
+                    Stmt::Param { value, .. } => *value,
+                    _ => return None,
+                }
+            }
+        };
+        Some((id.clone(), v))
+    }
+}
+
+/// THE param preview: the drawn body is `replay_with` of the document with the typed value (its text untouched); a
+/// buffer that does not read, or a value whose replay fails on a solid, shows the committed body (the note names a
+/// failure). The committed body is held in [`Journal::preview`].
+fn preview(d: &mut Design) {
+    let Some((id, v)) = d.journal.preview_value() else { return restore_preview(d) };
+    let j = &d.journal;
+    let got: Result<Option<Body>, String> = match doc_core::replay_with(&j.doc, j.doc.tol, &[(id.as_str(), v)]) {
+        Ok(r) => match split_faults(&j.doc, r.failures.clone()).0.first() {
+            Some(f) => Err(format!("line {}: {:?} {}", f.line, f.fault, f.id)),
+            None => {
+                let breps: Vec<brep_core::Brep> = r.bodies.into_iter().map(|b| b.brep).collect();
+                if breps.is_empty() { Ok(None) } else { Body::from_breps(breps, j.doc.tol).map(Some) }
+            }
+        },
+        Err(o) => Err(format!("{o:?}")),
+    };
+    match got {
+        Ok(b) => {
+            if d.journal.preview.is_none() {
+                d.journal.preview = Some(d.body.take());
+            }
+            d.body = b;
+            d.journal.note = None;
+        }
+        Err(e) => {
+            restore_preview(d);
+            d.journal.note = Some(format!("preview {e}"));
+        }
+    }
+}
+
+/// The committed body back in place of a preview (nothing when none stands).
+fn restore_preview(d: &mut Design) {
+    if let Some(b) = d.journal.preview.take() {
+        d.body = b;
+    }
+}
+
+/// A press while a row edit is open: the edit closes with nothing committed and a preview dropped (view.rs
+/// `View::press`); no-op otherwise.
+pub fn cancel_edit(d: &mut Design) {
+    if d.journal.edit.take().is_some() {
+        restore_preview(d);
+    }
+}
+
+/// A key while a row edit is open: Enter commits (a refusal named, the committed body back), Escape closes it, a typed
+/// key goes into the buffer ([`type_value`]) and a param row previews; any other key closes it and passes on (None).
+fn edit_key(d: &mut Design, enter: bool, esc: bool, back: bool, ch: Option<char>) -> Option<bool> {
+    if enter {
+        match d.journal.commit_value() {
+            Ok(r) => {
+                d.journal.preview = None;
+                d.face = r.face;
+                d.body = r.body;
+                d.pull = None;
+                d.refusal = None;
+            }
+            Err(e) => {
+                restore_preview(d);
+                d.journal.note = Some(e);
+            }
+        }
+        return Some(true);
+    }
+    if esc {
+        d.journal.edit = None;
+        restore_preview(d);
+        return Some(true);
+    }
+    let pair = matches!(d.journal.doc.stmts.get(d.journal.cursor).map(bare), Some(Stmt::Chamfer { .. })); // VUGFACETREEEDITR (SR528): a chamfer row takes d1,d2
+    let buf = d.journal.edit.as_mut()?;
+    if type_value(buf, ch, back, pair) {
+        d.journal.refused = None;
+        preview(d);
+        return Some(true);
+    }
+    d.journal.edit = None;
+    restore_preview(d);
+    None
+}
+
+/// THE row edit's buffer: `type_pair`'s keys while the buffer is a number (today's rows unchanged), past that every
+/// printable character (an expression; Enter reads it through `Expr::parse` and names a refusal).
+pub fn type_value(buf: &mut String, ch: Option<char>, back: bool, pair: bool) -> bool {
+    let number = buf.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-'));
+    if number && type_pair(buf, ch, back, pair) {
+        return true;
+    }
+    if back {
+        buf.pop();
+        return true;
+    }
+    match ch {
+        Some(c) if !c.is_control() => {
+            buf.push(c);
+            true
+        }
+        _ => false,
+    }
 }

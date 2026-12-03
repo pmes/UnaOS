@@ -617,7 +617,7 @@ impl Design {
         face.hover = None;
         let r = face.solve().map(|_| ()).map_err(|e| format!("{e:?}"));
         self.note(r);
-        self.journal.record(self.face.as_ref(), None); // VUGFACETREE (SR513): an erase commits
+        self.record_face(None); // VUGFACETREE (SR513): an erase commits; VUGFACEBODIES (SR1340): through the driven check
         Some(true)
     }
 
@@ -662,6 +662,10 @@ impl Design {
             Tool::Dimension => Some(face.dim_press(view, x, y, q)), // VUGFACEDIMENSION (SR494)
             Tool::Select => match face.snap_at(view, x, y, &[], false) {
                 Some((Snap::Point(id), _)) => {
+                    if let Some(n) = self.journal.driven_by(id) { // VUGFACEBODIES (SR1340): a driven point is edited in its row, never dragged
+                        self.refusal = Some(n);
+                        return Some(true);
+                    }
                     face.selection = Some(id);
                     face.gesture = Some(Gesture::Move { p: id });
                     Some(true)
@@ -674,7 +678,7 @@ impl Design {
             Tool::Arc if matches!(face.gesture, Some(Gesture::ArcEnd { .. })) => {
                 face.gesture = None;
                 face.hover = None;
-                self.journal.record(self.face.as_ref(), None); // VUGFACETREE (SR513): the arc's end click commits
+                self.record_face(None); // VUGFACETREE (SR513): the arc's end click commits
                 Some(true)
             }
             Tool::Point => {
@@ -831,7 +835,7 @@ impl Design {
         };
         face.hover = None;
         self.note(r);
-        self.journal.record(self.face.as_ref(), None); // VUGFACETREE (SR513): a released gesture commits
+        self.record_face(None); // VUGFACETREE (SR513): a released gesture commits
         Some(true)
     }
 }
@@ -1468,7 +1472,7 @@ impl Design {
         if enter {
             let r = face.commit_edit();
             self.note(r);
-            self.journal.record(self.face.as_ref(), None); // VUGFACETREE (SR513): a dimension's Enter commits
+            self.record_face(None); // VUGFACETREE (SR513): a dimension's Enter commits
             return Some(true);
         }
         if matches!(k, "d" | "D") {
@@ -1491,6 +1495,22 @@ impl Design {
         None
     }
 
+    /// VUGFACEBODIES (SR1340): THE committed face action (a stroke, an arc's end, an erase, a dimension, a pull): the
+    /// journal's record; a refused one (the face moved a statement the document holds driven) puts the face back as the
+    /// document says and names the expression in the refusal. False when refused.
+    fn record_face(&mut self, pull: Option<&Pull>) -> bool {
+        match self.journal.try_record(self.face.as_ref(), pull) {
+            Ok(()) => true,
+            Err(e) => {
+                if let Ok(r) = self.journal.restore() {
+                    self.face = r.face;
+                }
+                self.refusal = Some(e);
+                false
+            }
+        }
+    }
+
     /// The pull's preview at its distance: every Brep of the design plus this extrude (`pull_motion` and the typed
     /// pull, the one extrude road).
     fn pull_preview(&mut self) {
@@ -1509,7 +1529,7 @@ impl Design {
     /// the plane is dropped.
     fn commit_pull(&mut self) {
         if let Some(pull) = self.pull.take() {
-            if pull.preview.is_some() { self.journal.record(self.face.as_ref(), Some(&pull)); } // VUGFACETREE (SR513): the pull's extrude
+            if pull.preview.is_some() && !self.record_face(Some(&pull)) { self.pull_text.clear(); return; } // VUGFACETREE (SR513): the pull's extrude; VUGFACEBODIES (SR1340): a refused record commits nothing
             if let Some(b) = pull.preview {
                 self.body = Some(b);
                 self.face = None;

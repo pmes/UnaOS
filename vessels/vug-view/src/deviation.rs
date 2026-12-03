@@ -6,7 +6,7 @@
 //!
 //! VUGSCANDEVIATION (SR510) measured the made part against its model in tools/scan; this is the same measurement in
 //! the face, built EXACTLY as tools/scan builds it: doc_core `replay` of the document (the first failing statement
-//! refuses by line, no solid refuses `DesignEmpty`), every live solid (journal.rs live_solids) through scan_core's ONE builder `design_of`,
+//! refuses by line, no solid refuses `DesignEmpty`), every live body (journal.rs live_bodies, VUGFACEBODIES SR1340) through scan_core's ONE builder `design_of`,
 //! `measure` from the identity with `AlignParams::DEFAULT` at [`BAND_MM`] (tools/scan's default `--band`). The model
 //! the face draws is the scan at the aligned pose (the design's frame); each scan vertex's colour is scan_core's ONE
 //! ramp `colour(shade(d, band))` (palette_core's status rows), and raster.rs paints each triangle on the per-channel
@@ -84,6 +84,8 @@ pub struct Map {
     /// VUGSCANDEVIATIONCOARSE (SR615): how the registration started: `Fine` for the identity road ([`open`]), the coarse
     /// start kept or refused for [`open_coarse`]; named on the corner by [`align_line`].
     pub road: scan_core::deviation::Road,
+    /// VUGFACEBODIES (SR1340): the measured design's live body count (journal.rs `live_bodies`), the corner's `solids=`.
+    pub solids: usize,
 }
 
 /// A scan mesh read from a file (a PLY carries no normals, no confidence and no intrinsics): mesh_core's
@@ -97,22 +99,23 @@ pub fn scan_mesh(mesh: Mesh) -> ScanMesh {
 }
 
 /// The design of `doc` as tools/scan builds it: doc_core `replay`, the first failure on a statement a solid reads
-/// (journal.rs solid_stmts) refused by line, no solid refused, every live solid (journal.rs live_solids) through
+/// (journal.rs solid_stmts) refused by line, no solid refused, every live body (journal.rs live_bodies) through
 /// scan_core's `design_of`; VUGFACEDEVIATIONSOLIDFAULT (SR565): every other failure (an Op, an unnamed sketch) is
 /// returned, counted on the corner ([`fault_lines`]), and the design still measures. VUGFACEDEVIATIONHELD (SR600): ONE
 /// held solid fault (journal.rs `hold`, regenerate's rule) is carried too, the design is the standing document's solids
 /// and the held root's id is returned.
-pub fn design(doc: &Doc) -> Result<(Design, Vec<String>, Vec<doc_core::Failure>, Option<String>), String> {
-    let rp = doc_core::replay(doc, doc.tol);
-    let (on_solid, faults, held) = held_split(doc, rp.failures); // VUGFACEDEVIATIONHELD (SR600): split_faults then journal.rs hold
+pub fn design(doc: &Doc) -> Result<(Design, Vec<String>, Vec<doc_core::Failure>, Option<String>, usize), String> {
+    let mut rp = doc_core::replay(doc, doc.tol);
+    let (on_solid, faults, held) = held_split(doc, std::mem::take(&mut rp.failures)); // VUGFACEDEVIATIONHELD (SR600): split_faults then journal.rs hold
     if let Some(f) = on_solid.first() {
         return Err(fault_text(f));
     }
     if rp.solids.is_empty() {
         return Err("DesignEmpty".into());
     }
-    let (design, names) = design_of(live_of(&crate::journal::standing(doc, &faults), &rp.solids), doc.tol).map_err(|e| format!("{e:?}"))?; // VUGFACEDEVIATIONLIVE (SR558): the live solids only, never a fillet's on solid beside it; VUGFACEDEVIATIONHELD (SR600): over the standing document
-    Ok((design, names, faults, held))
+    let bodies = crate::journal::live_bodies(doc, &faults, Some(&rp)); // VUGFACEBODIES (SR1340): doc_core's body table, the face's one road
+    let (design, names) = design_of(bodies.iter().map(|b| (b.at.as_str(), &b.brep)), doc.tol).map_err(|e| format!("{e:?}"))?; // VUGFACEDEVIATIONLIVE (SR558): the live solids only, never a fillet's on solid beside it; VUGFACEDEVIATIONHELD (SR600): over the standing document
+    Ok((design, names, faults, held, bodies.len()))
 }
 
 /// The per-channel mean of three `0x00RRGGBB` colours.
@@ -130,7 +133,7 @@ fn mean3(a: u32, b: u32, c: u32) -> u32 {
 /// VUGSCANDEVIATIONCOARSE (SR615): `coarse` starts from scan_core's principal axes instead ([`open_coarse`]).
 /// VUGFACEDEVIATIONPRBPOSES (SR621): pub(crate), so lib.rs opens a tracked .prb through the same switch.
 pub(crate) fn open_road(scan: &ScanMesh, doc: &Doc, band_mm: f64, margin_mm: f64, coarse: bool) -> Result<(Model, Map), String> {
-    let (design, names, faults, held) = design(doc)?; // VUGFACEDEVIATIONHELD (SR600): the held root; VUGFACEDEVIATIONSOLIDFAULT (SR565): the faults no solid reads
+    let (design, names, faults, held, solids) = design(doc)?; // VUGFACEDEVIATIONHELD (SR600): the held root; VUGFACEDEVIATIONSOLIDFAULT (SR565): the faults no solid reads
     let (road, result) = road_measure(scan, &design, band_mm, coarse); // VUGSCANDEVIATIONCOARSE (SR615): the identity road or the coarse one
     let (positions, vertex): (Vec<_>, Vec<u32>) = match &result {
         Ok(d) => (
@@ -148,7 +151,7 @@ pub(crate) fn open_road(scan: &ScanMesh, doc: &Doc, band_mm: f64, margin_mm: f64
     };
     let model = Model::from_mesh(mesh)?;
     let on = result.is_ok();
-    let mut map = Map { on, band_mm, names, gdt: Vec::new(), result, vertex, tri, pick: None, source: None, callouts: Vec::new(), margin_mm, basis: std::sync::Arc::new((scan.clone(), design)), datums: None, frame: None, chosen: [None; 3], lost: Vec::new(), faults, scan_name: None, design_path: None, reported: None, conf: None, held, road }; reframe(&mut map); Ok((model, map)) // VUGFACEDEVIATIONJOURNAL (SR550) + VUGFACEGDT (SR553): no source, no callouts yet; VUGFACEGDTREMEASURE (SR560): the gdt read once per build through reframe
+    let mut map = Map { on, band_mm, names, gdt: Vec::new(), result, vertex, tri, pick: None, source: None, callouts: Vec::new(), margin_mm, basis: std::sync::Arc::new((scan.clone(), design)), datums: None, frame: None, chosen: [None; 3], lost: Vec::new(), faults, scan_name: None, design_path: None, reported: None, conf: None, held, road, solids }; reframe(&mut map); Ok((model, map)) // VUGFACEDEVIATIONJOURNAL (SR550) + VUGFACEGDT (SR553): no source, no callouts yet; VUGFACEGDTREMEASURE (SR560): the gdt read once per build through reframe
 }
 
 /// The corner's lines: the statistics and the worst [`WORST`] faces (matched ones, by rms) with their signed mean, or
@@ -332,7 +335,7 @@ pub struct Source {
 
 /// `JournalEmpty` unless `doc` has a statement that makes a body; any other refusal is [`design`]'s, by line.
 fn journal_body(doc: &Doc) -> Result<(), String> {
-    if doc.stmts.iter().any(|s| matches!(s, Stmt::Extrude { .. } | Stmt::Revolve { .. })) { Ok(()) } else { Err(JOURNAL_EMPTY.to_string()) }
+    if doc.stmts.iter().any(|s| matches!(crate::journal::bare(s), Stmt::Extrude { .. } | Stmt::Revolve { .. })) { Ok(()) } else { Err(JOURNAL_EMPTY.to_string()) } // VUGFACEBODIES (SR1340): a driven / combined feature makes a body
 }
 
 /// A journal map on: the body cleared, so the scan is drawn in the band's colours; off: the journal's body back.
@@ -345,7 +348,7 @@ fn show(view: &mut View) {
 fn source_line(map: &Map) -> Option<String> {
     let s = map.source.as_ref()?;
     Some(match &s.refused {
-        None => format!("design=journal@{} solids={}{}", s.generation, crate::journal::live_solids(&crate::journal::standing(&s.doc, &map.faults)).len(), fault_count(map)), // VUGFACEDEVIATIONHELD (SR600): the standing document's solids, a held one not counted // VUGFACEDEVIATIONLIVE (SR558): the measured design's solid count; VUGFACEDEVIATIONSOLIDFAULT (SR565): ` faults=<m>` when any
+        None => format!("design=journal@{} solids={}{}", s.generation, map.solids, fault_count(map)), // VUGFACEBODIES (SR1340): the count `design` measured (journal.rs live_bodies) // VUGFACEDEVIATIONHELD (SR600): the standing document's solids, a held one not counted // VUGFACEDEVIATIONLIVE (SR558): the measured design's solid count; VUGFACEDEVIATIONSOLIDFAULT (SR565): ` faults=<m>` when any
         Some(why) => format!("design=journal@{} refused {why} map@{}", s.generation, s.measured),
     })
 }
@@ -504,16 +507,11 @@ pub fn retint(map: &mut Map, model: &Model) {
 }
 
 // ---- VUGFACEDEVIATIONLIVE (LEDGER SR558): the live solids, re-measured only when a solid's statements change ----
-// [`design`] builds from journal.rs `live_outs` (THE body rule `live_solids`: a fillet / chamfer stands in its `on`
+// [`design`] builds from journal.rs `live_bodies` (doc_core's body table, VUGFACEBODIES SR1340: a fillet / chamfer stands in its `on`
 // solid's place), so a filleted document is measured against the fillet's solid, not the original beside it.
 // [`follow`] re-measures only when journal.rs `solid_stmts` (what replay feeds into solids) or the Tol moved, or when
 // the map's newest document refused; any other change (a stroke in a sketch no feature names, an Op, the machine) is
 // taken as seen with the generation kept.
-
-/// The live solids of `doc` as (id, brep) for scan_core's `design_of`, in Body order.
-fn live_of<'a>(doc: &Doc, solids: &'a [doc_core::SolidOut]) -> Vec<(&'a str, &'a brep_core::Brep)> {
-    crate::journal::live_outs(doc, solids).into_iter().map(|o| (o.id.as_str(), &o.brep)).collect()
-}
 
 /// `doc` builds the same solids as the document the map last saw: its newest measured (no refusal), the same Tol and
 /// the same solid statements.
