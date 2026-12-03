@@ -229,3 +229,36 @@ fn read_whole_short_chunks() {
     assert_eq!(read_whole(b"/f", 1 << 20, 32 * 1024, &mut absent), Err(-2));
     assert_eq!(read_whole(b"/f", 50_000, 32 * 1024, &mut short), Err(-34), "the cap refuses");
 }
+
+/// The one table agrees with the host lib tests' vendored font set (AETHERFONTHERMETIC SR1303's `TEST_GENERICS`,
+/// handlers/aether/src/fonts/mod.rs on exec-rmbp-aetherfonthermetic): each generic's role, drawn through the stand-in
+/// rule over the vendored faces, is the face whose name-table family that const names first — serif, sans-serif,
+/// cursive, fantasy, system-ui and the standard font Inter Variable, monospace JetBrains Mono. Written out here so a
+/// change on either side reds one of the two.
+#[test]
+fn agrees_with_the_host_test_generics() {
+    let want: [(&str, &str); 6] = [
+        ("serif", "Inter Variable"),
+        ("sans-serif", "Inter Variable"),
+        ("monospace", "JetBrains Mono"),
+        ("cursive", "Inter Variable"),
+        ("fantasy", "Inter Variable"),
+        ("system-ui", "Inter Variable"),
+    ];
+    let mut e = Engine::new(1 << 20);
+    for row in FACES.iter().filter(|r| vendored_dir(r).is_some()) {
+        let b: &'static [u8] = Box::leak(std::fs::read(repo().join("fonts").join(vendored_dir(row).unwrap()).join(row.0)).unwrap().into_boxed_slice());
+        e.add_face(row.1, row.2, row.3, Font::parse(b).unwrap());
+    }
+    let family_of = |role: Role| -> String {
+        let drew = e.draw_role(role);
+        let row = primary_row(drew).unwrap();
+        let b = std::fs::read(repo().join("fonts").join(vendored_dir(row).unwrap()).join(row.0)).unwrap();
+        font_core::name::family(&Font::parse(&b).unwrap()).unwrap()
+    };
+    for (k, fam) in want {
+        assert_eq!(family_of(Generic::parse(k).unwrap().role()), fam, "{k}");
+    }
+    assert_eq!(family_of(STANDARD_ROLE), "Inter Variable", "the standard font");
+    assert_eq!(family_of(role_of_family_list("No Such Face").unwrap()), "Inter Variable", "an unknown family is the standard font");
+}

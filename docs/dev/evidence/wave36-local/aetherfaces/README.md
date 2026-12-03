@@ -74,3 +74,19 @@ mbench verdict over `scripts/specs/x86-aether.spec` as of 2499b1874.
 layout_core -p svg_core` (all green), builder `cargo test --release kernelfont_tests` (4), host `cargo test -p aether
 --lib font_family` (11 pass; `audit_text_font_family_serif_differs` and `audit_text_font_family_system_ui` fail, both in
 the cut's own failing list, docs/dev/evidence/keeper/NOTES.md). Mutations, each red then reverted: [mutations.txt](mutations.txt).
+
+## 6. Agreement with the host lib tests' font set (SR1303, origin/exec-rmbp-aetherfonthermetic e608224b2)
+
+That branch's `TEST_GENERICS` (handlers/aether/src/fonts/mod.rs, about :847, `#[cfg(test)]`) maps serif, sans-serif,
+cursive, fantasy, system-ui (and `sans`) to Inter Variable, monospace to JetBrains Mono, sans-serif then Noto Sans; its
+`stacks_resolve_like_chromium` adds the standard font and an unknown family as Inter Variable. The one table here says
+the same for the vendored set: `font_core` test `agrees_with_the_host_test_generics` resolves each keyword through
+`Generic::role`, `Engine::draw_role` and the role's row, reads the face's name-table family, and asserts those
+names (a mutation saying serif is Noto Sans goes red). `TEST_GENERICS` is not on this branch's base and is not moved.
+
+When the branches meet: keep `TEST_GENERICS` a literal (the oracle's `runtime.js` `readGenerics()` parses its text),
+and add beside it a `#[cfg(test)]` test that, for each row, takes `font_core::ui::Generic::parse(key)` (the `sans` row:
+`Role::Sans`), draws the role through `Engine::draw_role` over the vendored faces, and asserts the row's FIRST family
+equals `font_core::name::family` of that role's `font_core::ui::primary_row` face — so the const can never fork the
+table. If the const is ever generated instead of written, its text changes and `readGenerics()` must change with it in
+the same commit.

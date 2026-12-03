@@ -7,3 +7,4 @@ MUTATION first-entry-only rc=101 test family_lists ... FAILED test result: FAILE
 MUTATION loader-skips-sfnt_whole rc=101 test short_read_refused ... FAILED test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s 
 MUTATION read_whole-short-is-eof rc=101 test read_whole_short_chunks ... FAILED test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s 
 MUTATION builder-skips-missing-required rc=101 test kernelfont_tests::missing_vendored_face_refuses_the_build ... FAILED test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.02s 
+MUTATION host-test-generics-says-serif-is-noto-sans rc=101 test agrees_with_the_host_test_generics ... FAILED test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s 
