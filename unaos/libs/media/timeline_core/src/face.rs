@@ -53,6 +53,10 @@
 //!   beside [`State`]: shown and the search query), the pointer and the typing while it shows ([`help_input`]), the
 //!   `help <q>` search and its no-match rule ([`help_search`]), the rows it shows ([`HelpState::rows`] over the ONE cached
 //!   [`HelpTable`]); a key's dismiss stays [`route`]'s. The paint stays the face's.
+//! * 4c-ii (STRIAFACEENTRY, LEDGER SR1317): the ENTRY LINE, the child module [`entry`]: its state ([`EntryState`], held
+//!   beside [`State`]: the text, caret, fired lines, recall draft and Tab cycle), its keys ([`entry_input`]: caret, edit,
+//!   recall, completion, accept as one word for the face's word road, cancel; a ring byte through the same arms) and its
+//!   hint ([`entry_hint`]); the face's argument vocabulary enters through [`EntryFacts`]. The paint stays the face's.
 
 use alloc::vec::Vec;
 use alloc::{format, string::{String, ToString}};
@@ -469,6 +473,8 @@ pub use bin::{bin, bin_bar, bin_carry_cancel, bin_carry_kept_marks, bin_slots, s
 pub mod preview;
 pub use preview::{crop, crop_hover, cursor, cursor_changed, history, history_entry_at, lit, preview_history, preview_meter, redo_entry_at, xform, xform_hover, xform_split, Meter, Note, Picked, Pictured, PreviewAt, SplitPointer};
 pub mod help; // STRIAFACEHELP (SR1316): the keys help overlay's state and roads (4c-i)
+pub mod entry; // STRIAFACEENTRY (SR1317): the entry line's state and roads (4c-ii)
+pub use entry::{entry_hint, entry_input, not_a_word_note, EntryFacts, EntryState, Entered, NoVocab, ENTRY_HINT_SHOWN, ENTRY_HIST};
 pub use help::{help_field_word, help_filter, help_input, help_search, no_match_note, HelpAct, HelpState, Searched};
 pub mod source;
 pub mod perform; // STRIAUNITEDK (SR10259): what a face performs after an answer (both faces read it)

@@ -856,7 +856,7 @@ impl Performer {
             Performer::Save => "need the save command, not on this face yet (WORDROADS)",
             Performer::Timecode => "need the timecode readout, not on this face yet (WORDROADS)",
             Performer::RippleAll => "need the ripple-all tool, not on this face yet (WORDROADS)",
-            Performer::EntryLine => "need the entry line, not on this face yet (plan 4c)",
+            Performer::EntryLine => "need the entry line's paint and the goto word, not on this face yet (the line is face::entry, 4c)", // STRIAFACEENTRY (SR1317): the core performs the line; the UnaOS face lacks its paint and a performer for `goto` (the host word road, WORDROADS)
             Performer::Find => "need find, not on this face yet (WORDROADS)",
             Performer::ExportQueue => "need the export queue, not on this face yet (WORDROADS)",
         }

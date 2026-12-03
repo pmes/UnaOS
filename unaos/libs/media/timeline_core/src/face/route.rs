@@ -89,8 +89,8 @@ pub enum Road {
     /// [`super::help_input`] (its pointer and its typing, one fn since STRIAFACEHELP SR1316: the host's `help_type_input`
     /// folded in; `clipboard_key`, which sat between them, takes neither's inputs). Still the host's: the notes
     /// (`laid_clear`, `clear_note`: 4c-v NOTES), the watch (`watch_sources`: the platform's file stamps), the preview resize
-    /// (`on_preview_resize`: the host canvas), the clipboard (`clipboard_key`: the platform's copy / paste messages) and the
-    /// entry line (`entry_input`: 4c-ii).
+    /// (`on_preview_resize`: the host canvas), the clipboard (`clipboard_key`: the platform's copy / paste messages). The entry
+    /// line is the core's [`super::entry_input`] (STRIAFACEENTRY SR1317), after the help: the help shown takes the typing first.
     Rest,
     /// The band: the click, the resize, the press, release, move, wheel, zoom, select-all and keys (the host's message match;
     /// its pointer arms are the core's [`super::click`], [`super::press`], [`super::release`], [`super::drag_move`],

@@ -208,8 +208,8 @@ pub struct Face {
     export_preset: Option<&'static crate::nle_export::ExportPreset>, preset_note: Option<String>, // STRIAEXPORTPRESETSMORE (SR948): the picked entry of THE preset table a bare `export` takes, and the `preset` word's success note (cleared by the next taken input) (file tail)
     slip_hold: Option<SlipHold>, // STRIASLIPVIEWMORE (SR946): a word slip / slide's pair held until the next action (file tail)
     watched: Vec<(String, String)>, // STRIAPROXYTHREE (SR9026): each reel's file stamp as last opened (file tail)
-    entry: Option<String>, // STRIAGOTOMORE (SR9097): the open entry line's text (`None`: closed, the default) (file tail)
-    entry_ed: EntryEd, // STRIAENTRYMORE (SR9118): the entry line's caret, fired-line history and Tab cycle (face-owned, never saved) (file tail)
+    entry: timeline_core::face::EntryState, // STRIAGOTOMORE (SR9097) / STRIAENTRYMORE (SR9118): the entry line (its text, caret, fired lines, Tab cycle); STRIAFACEENTRY (LEDGER SR1317): timeline_core::face's EntryState, its roads the core's
+    seq_offer: Option<(String, usize, usize, u64)>, // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the line the Seq File press opened, the offered run's index, the run count and its file count (was EntryEd's; the host's file scan) (file tail)
     /// STRIAKSTACKPAINT (SR9143): the paint's ONE one-tick video step, set and cleared on `paint_role`'s paint line ([`Face::stack_cache`]).
     stack_paint: Option<Result<Option<timeline_core::schedule::Step>, timeline_core::schedule::ScheduleError>>, // STRIASTACKINDEX (SR9173): a refusal the real index makes rides the cache (file tail)
     find_text: Option<String>, // STRIAFINDNEXT (SR9225): the last matched `find-clip` text, stepped by `find-next` / `find-prev`, cleared by Escape (file tail)
@@ -224,7 +224,7 @@ impl Face {
     /// `labels`: name the clips through the host font stack (off for a golden).
     pub fn new(state: EditorState, sources: Sources, canvas: (u32, u32), order: PixelOrder, labels: bool) -> Face {
         let labels = labels.then(|| TextStyle::new(&["sans"], 11.0));
-        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: timeline_core::face::HelpState::default(), frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: None, entry_ed: EntryEd::default(), watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
+        let lost = sources.seq_lost(); Face { core: timeline_core::face::State::default(), help_table: timeline_core::face::HelpTable::host(&keys_builtin()), clean: state.timeline.clone(), doc_path: None, state, sources: std::sync::Arc::new(sources), export: None, canvas, order, playing: false, labels, still: None, last_error: lost, note: None, rate: 1, trans_still: None, meters: MixMeters::default(), surface: None, split: None, play: PlayAudio::default(), help: timeline_core::face::HelpState::default(), frame_saved: None, peaks: WavePeaks::default(), tc: None, slip_view: None, loudness: None, meter_hold: MeterHold::default(), info: None, export_queue: std::collections::VecDeque::new(), autosave: Autosave::default(), keymap: Keymap::default(), proxy: None, reel_paths: Vec::new(), zoom_fit: None, pcache: PreviewCache::default(), proxy_queue: Vec::new(), proxy_hold: None, lcache: LabelCache::default(), xform_note: None, export_preset: None, preset_note: None, slip_hold: None, watched: Vec::new(), scan: NormalizeScan::default(), sources_gen: 0, reloaded: Vec::new(), entry: timeline_core::face::EntryState::default(), seq_offer: None, watch_at: None, stack_paint: None, watch_seen: WatchSeen::default(), laid: None, keys: keys_builtin(), seq_hole_cache: None, seq_count_cache: None, last_export: None, bin_view: Default::default(), binsort_sink: None, find_text: None, looping: false, around: None, drag_shown: DragShown::default(), through_marks: false, recent: Vec::new(), seq_owed: Vec::new(), presets: &crate::nle_export::PRESETS }.source_mon_opened() // STRIASEQUNDOEXPORT (SR9936): no follow owed (file tail); STRIASEQPATH (SR9144): a document sequence pattern that failed to open is on the message row (nle.rs `Sources::seq_lost`); STRIASOURCEKEPT (SR9206): the document's saved source monitor loaded (file tail); STRIABINDRAGCANCELMARKS (SR10039): no bin carry (file tail); STRIASEQHOLESCOUNTALL (SR9842): no count kept (file tail)
             .through_marks_opened() // STRIACLIPTHROUGHMARKSAVE (SR9913): the document's saved through-marks flag (file tail)
     }
     /// The preview frame of the last [`Face::frame`].
@@ -559,7 +559,7 @@ impl Face {
             }
             timeline_core::face::Route::Verb(w) => return self.verb(w), // STRIACROPMORE (SR960) .. STRIASWAPSYNCKEYS (SR9297): every key word of the face's one verb road (timeline_core::face::route)
             timeline_core::face::Route::Entry(t) => {
-                self.entry = Some(t);
+                self.entry.text = Some(t); // STRIAFACEENTRY (SR1317): timeline_core::face's EntryState
                 return true;
             }
             timeline_core::face::Route::Shuttle(w) => {
@@ -11266,43 +11266,58 @@ impl Face {
     }
     /// A KEYS action `enter <text>` opens the entry line holding `<text> `; `enter` opens it empty. `None` for any other action.
     fn entry_open(&mut self, act: &str) -> Option<bool> {
-        let text = timeline_core::face::entry_text(act)?; // STRIAFACECORE (LEDGER SR1304): the ONE `enter` rule, `face::route`'s too
-        self.entry = Some(text);
-        Some(true)
+        self.entry.open(act) // STRIAFACECORE (LEDGER SR1304): the ONE `enter` rule, `face::route`'s too; STRIAFACEENTRY (SR1317): timeline_core::face's EntryState
     }
-    /// While the entry line is open: the typed text, BackSpace, Return (fire), Escape (close); any other key is taken and
-    /// ignored (`Some(false)`). `None` with the line closed, and for every message that is not a key.
+    /// While the entry line is open: the typed text, the caret / edit / recall / Tab keys, Return (fire), Escape (close); any
+    /// other key is taken and ignored (`Some(false)`). `None` with the line closed, and for every message that is not a key.
+    /// STRIAFACEENTRY (LEDGER SR1317): the road is timeline_core::face's `entry_input`; the face performs an accepted line
+    /// through its word road (`<line>: not a face word` when it refuses) and an Escape's header drop (SR10040).
     fn entry_input(&mut self, msg: &SMessage) -> Option<bool> {
-        self.entry.as_ref()?; if let Some(r) = self.entry_edit(msg) { return Some(r); } // STRIAENTRYMORE (SR9118): caret, history and Tab completion (file tail)
-        match msg {
-            SMessage::BrowserText(t) => Some(self.entry_insert(t)), // STRIAENTRYMORE (SR9118): inserted at the caret (file tail)
-            SMessage::BrowserKey(k) => match k.as_str() {
-                "Return" | "KP_Enter" => {
-                    let owned = self.entry.take().unwrap_or_default();
-                    let line = owned.trim();
-                    if !line.is_empty() && !self.verb(line) {
-                        self.last_error = Some(format!("{line}: not a face word"));
-                    }
-                    Some(true)
+        let ev = self.event(msg);
+        let vocab = EntryVocab { offer: &self.seq_offer };
+        Some(match timeline_core::face::entry_input(&ev, &mut self.entry, &vocab, &self.state.timeline)? {
+            timeline_core::face::Entered::Taken(r) => r,
+            timeline_core::face::Entered::Accept(line) => {
+                if !self.verb(&line) {
+                    self.last_error = Some(timeline_core::face::not_a_word_note(&line));
                 }
-                "BackSpace" => Some(self.entry_delete(true)), // STRIAENTRYMORE (SR9118): the char before the caret (file tail)
-                "Escape" => {
-                    self.entry = None;
-                    self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
-                    Some(true)
-                }
-                _ => Some(false),
-            },
-            _ => None,
-        }
+                true
+            }
+            timeline_core::face::Entered::Cancelled => {
+                self.drop_track_grab(); // STRIATRACKORDERDRAGESCMORE (SR10040): the Escape this road takes drops a held header too (file tail)
+                true
+            }
+        })
     }
     /// The open entry line as the message row shows it (`<text>_`); `None` while closed.
     fn entry_line(&self) -> Option<String> {
-        self.entry.as_ref().map(|e| caret_line(e, self.entry_ed.caret)) // STRIAENTRYMORE (SR9118): `<text>_` at the end, `<before>|<after>` inside (file tail)
+        self.entry.line() // STRIAENTRYMORE (SR9118): `<text>_` at the end, `<before>|<after>` inside; STRIAFACEENTRY (SR1317): timeline_core::face's
     }
     /// The open entry line's text; `None` while closed.
     pub fn entry(&self) -> Option<&str> {
-        self.entry.as_deref()
+        self.entry.text.as_deref()
+    }
+}
+
+/// STRIAFACEENTRY (LEDGER SR1317): the host face's entry vocabulary (timeline_core::face's `EntryFacts`): its ONE argument
+/// table (`arg_matches` over `ENTRY_ARGS`), its usage table (`entry_usage`), the AAC rate hint and the Seq File offer's note.
+struct EntryVocab<'a> {
+    offer: &'a Option<(String, usize, usize, u64)>,
+}
+
+impl timeline_core::face::EntryFacts for EntryVocab<'_> {
+    fn args(&self, tl: &Timeline, verb: &str, k: usize, prefix: &str) -> Vec<String> {
+        arg_matches(tl, verb, k, prefix)
+    }
+    fn usage(&self, verb: &str) -> Option<String> {
+        entry_usage(verb)
+    }
+    fn arg_hint(&self, verb: &str, k: usize, prefix: &str) -> Option<String> {
+        aac_rate_hint(verb, k, prefix)
+    }
+    fn offer(&self, line: &str) -> Option<String> {
+        let (l, i, n, f) = self.offer.as_ref()?;
+        (l == line).then(|| seq_offer_text(*i, *n, *f))
     }
 }
 
@@ -11879,189 +11894,16 @@ pub fn normalize_lufs_read(tl: &Timeline, track: usize, idx: usize, sources: &So
 // line, byte-for-byte) and `<before>|<after>` inside. Nothing here runs while the entry is closed.
 // Owed: NLE-ENTRY-APPKIT-KEYS, NLE-ENTRY-ARG-COMPLETE, NLE-ENTRY-HIST-SAVE.
 
-/// STRIAENTRYMORE (SR9118): the fired entry lines a face keeps (the oldest dropped; never saved).
-pub const ENTRY_HIST: usize = 16;
-
-/// STRIAENTRYMORE (SR9118): the entry line's editing state, face-owned.
-#[derive(Default)]
-struct EntryEd {
-    /// The caret as a char index into the line; `None` at the end.
-    caret: Option<usize>,
-    /// The fired lines, oldest first.
-    hist: Vec<String>,
-    /// While recalling: the recalled index and the draft the first Up kept.
-    back: Option<(usize, String)>,
-    /// While Tab cycles: the typed prefix and the match index shown.
-    tab: Option<(String, usize)>,
-    /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the line the Seq File press opened, the offered run's index, the run count and its file count.
-    seq_offer: Option<(String, usize, usize, u64)>,
-}
-
-use timeline_core::keys::{appkit_name as appkit_key, appkit_private}; // ONEKEYS (LEDGER SR1301): AppKit's private-use key characters as the GTK names the entry reads, the core map's alias column (keys.rs NAMED)
-
-/// The byte offset of char index `ci` in `s` (`s.len()` past the end).
-fn byte_at(s: &str, ci: usize) -> usize {
-    s.char_indices().nth(ci).map_or(s.len(), |(b, _)| b)
-}
-
-/// The entry line as the message row shows it: `<text>_` with the caret at the end, `<before>|<after>` inside.
-fn caret_line(e: &str, caret: Option<usize>) -> String {
-    match caret {
-        Some(c) if c < e.chars().count() => {
-            let b = byte_at(e, c);
-            format!("{}|{}", &e[..b], &e[b..])
-        }
-        _ => format!("{e}_"),
-    }
-}
-
-/// The VERBS words starting with `prefix`, in VERBS order (an empty prefix: all of them).
-fn verb_matches(prefix: &str) -> Vec<&'static str> {
-    VERBS.iter().copied().filter(|v| v.starts_with(prefix)).collect()
-}
+pub use timeline_core::face::ENTRY_HIST; // STRIAENTRYMORE (SR9118): the fired entry lines a face keeps; STRIAFACEENTRY (SR1317): timeline_core::face's
+#[cfg(test)]
+use timeline_core::face::entry::{byte_at, caret_line, verb_matches}; // the entry tests read them; STRIAFACEENTRY (LEDGER SR1317): the entry line's editing (EntryEd, entry_edit, the caret / insert / delete / recall / complete keys) moved to timeline_core::face::entry
+#[cfg(test)]
+use timeline_core::keys::appkit_name as appkit_key; // ONEKEYS (LEDGER SR1301): AppKit's private-use key characters as the GTK names (the entry tests read the core map's alias column)
 
 impl Face {
-    /// The entry's caret, history and completion keys (the line is open). `None` hands the message to the parent's arms:
-    /// a plain `BrowserText`, BackSpace, Return / KP_Enter (history pushed first), Escape (state reset first), every other key.
-    fn entry_edit(&mut self, msg: &SMessage) -> Option<bool> {
-        let k: &str = match msg {
-            SMessage::BrowserKey(k) => k.as_str(),
-            SMessage::BrowserText(t) => {
-                self.entry_ed.tab = None;
-                let mut cs = t.chars();
-                return match (cs.next(), cs.next()) {
-                    (Some(c), None) if appkit_private(c) => Some(appkit_key(c).and_then(|k| self.entry_caret_key(k)).unwrap_or(false)),
-                    _ => None,
-                };
-            }
-            _ => return None,
-        };
-        if k != "Tab" {
-            self.entry_ed.tab = None;
-        }
-        match k {
-            "Return" | "KP_Enter" => {
-                let line = self.entry.as_deref().unwrap_or("").trim().to_string();
-                let ed = &mut self.entry_ed;
-                if !line.is_empty() && ed.hist.last() != Some(&line) {
-                    ed.hist.push(line);
-                    if ed.hist.len() > ENTRY_HIST {
-                        ed.hist.remove(0);
-                    }
-                }
-                ed.caret = None;
-                ed.back = None;
-                None
-            }
-            "Escape" => {
-                self.entry_ed.caret = None;
-                self.entry_ed.back = None;
-                None
-            }
-            "Tab" => Some(self.entry_complete()),
-            _ => self.entry_caret_key(k),
-        }
-    }
-    /// Left / Right / Home / End move the caret, Delete removes the char at it, Up / Down recall; true when the line or
-    /// the caret changed. `None` for any other key.
-    fn entry_caret_key(&mut self, k: &str) -> Option<bool> {
-        let n = self.entry.as_deref()?.chars().count();
-        let at = self.entry_ed.caret.unwrap_or(n).min(n);
-        let to = match k {
-            "Left" | "KP_Left" => at.saturating_sub(1),
-            "Right" | "KP_Right" => (at + 1).min(n),
-            "Home" | "KP_Home" => 0,
-            "End" | "KP_End" => n,
-            "Delete" | "KP_Delete" => return Some(self.entry_delete(false)),
-            "Up" | "KP_Up" => return Some(self.entry_recall(true)),
-            "Down" | "KP_Down" => return Some(self.entry_recall(false)),
-            _ => return None,
-        };
-        self.entry_ed.caret = (to < n).then_some(to);
-        Some(to != at)
-    }
-    /// The typed text inserted at the caret (control and AppKit private-use chars dropped); true when the line changed.
-    fn entry_insert(&mut self, t: &str) -> bool {
-        let add: String = t.chars().filter(|&c| !c.is_control() && !appkit_private(c)).collect();
-        let Some(e) = self.entry.as_mut() else { return false };
-        if add.is_empty() {
-            return false;
-        }
-        let n = e.chars().count();
-        match self.entry_ed.caret {
-            Some(c) if c < n => {
-                let b = byte_at(e, c);
-                e.insert_str(b, &add);
-                self.entry_ed.caret = Some(c + add.chars().count());
-            }
-            _ => e.push_str(&add),
-        }
-        self.entry_ed.back = None;
-        true
-    }
-    /// BackSpace (`before`) removes the char before the caret, Delete the char at it; true when one was removed.
-    fn entry_delete(&mut self, before: bool) -> bool {
-        let Some(e) = self.entry.as_mut() else { return false };
-        let n = e.chars().count();
-        let at = self.entry_ed.caret.unwrap_or(n).min(n);
-        let gone = if before { at.checked_sub(1) } else { (at < n).then_some(at) };
-        let Some(g) = gone else { return false };
-        let b = byte_at(e, g);
-        e.remove(b);
-        self.entry_ed.caret = (g + 1 < n).then_some(g);
-        self.entry_ed.back = None;
-        true
-    }
-    /// Up (`older`) / Down through the fired lines; Down past the newest restores the draft. True when the line changed.
-    fn entry_recall(&mut self, older: bool) -> bool {
-        let Some(cur) = self.entry.as_mut() else { return false };
-        let ed = &mut self.entry_ed;
-        let next = match (ed.back.as_ref().map(|b| b.0), older) {
-            (None, true) => ed.hist.len().checked_sub(1),
-            (None, false) => return false,
-            (Some(0), true) => return false,
-            (Some(i), true) => Some(i - 1),
-            (Some(i), false) => (i + 1 < ed.hist.len()).then_some(i + 1),
-        };
-        match next {
-            Some(i) => {
-                let draft = ed.back.take().map_or_else(|| cur.clone(), |b| b.1);
-                *cur = ed.hist[i].clone();
-                ed.back = Some((i, draft));
-            }
-            None => {
-                let Some((_, draft)) = ed.back.take() else { return false };
-                *cur = draft;
-            }
-        }
-        ed.caret = None;
-        true
-    }
-    /// Tab: the line (no whitespace in it) completes to the first VERBS word it starts; a repeated Tab cycles the matches.
-    /// False with a space in the line or no match.
-    fn entry_complete(&mut self) -> bool {
-        if let Some(r) = self.entry_arg_complete() { return r; } let Some(cur) = self.entry.as_mut() else { return false }; // STRIAENTRYARGS (SR9141): a Tab past the first word completes an argument (file tail)
-        let ed = &mut self.entry_ed;
-        let (prefix, i) = match ed.tab.take() {
-            Some((p, i)) => (p, i + 1),
-            None if cur.contains(char::is_whitespace) => return false,
-            None => (cur.clone(), 0),
-        };
-        let m = verb_matches(&prefix);
-        if m.is_empty() {
-            return false;
-        }
-        let i = i % m.len();
-        *cur = m[i].to_string();
-        ed.tab = Some((prefix, i));
-        ed.caret = None;
-        ed.back = None;
-        true
-    }
     /// The entry's caret as a char index (the line's length at the end); 0 while closed.
     pub fn entry_caret(&self) -> usize {
-        let n = self.entry.as_deref().map_or(0, |e| e.chars().count());
-        self.entry_ed.caret.unwrap_or(n).min(n)
+        self.entry.caret() // STRIAFACEENTRY (SR1317): timeline_core::face's EntryState
     }
 }
 
@@ -12861,49 +12703,8 @@ fn arg_values(tl: &Timeline, verb: &str, k: usize) -> Vec<String> {
     }
 }
 
-/// The word under char index `caret` of `e`: its start and end char indices (from after the last whitespace before the
-/// caret to the next whitespace or the end) and the words before it.
-fn word_at(e: &str, caret: usize) -> (usize, usize, Vec<&str>) {
-    let cs: Vec<char> = e.chars().collect();
-    let at = caret.min(cs.len());
-    let s = cs[..at].iter().rposition(|c| c.is_whitespace()).map_or(0, |i| i + 1);
-    let end = cs[at..].iter().position(|c| c.is_whitespace()).map_or(cs.len(), |i| at + i);
-    (s, end, e[..byte_at(e, s)].split_whitespace().collect())
-}
-
-impl Face {
-    /// A Tab with the caret past the first word: the word under it completes through `ENTRY_ARGS` (the prefix is the word up
-    /// to the caret, the whole word is replaced; a repeated Tab cycles the matches and wraps). `None` while the text before
-    /// the caret has no whitespace, so the parent's VERBS completion runs.
-    fn entry_arg_complete(&mut self) -> Option<bool> {
-        let e = self.entry.as_deref()?;
-        let n = e.chars().count();
-        let at = self.entry_ed.caret.unwrap_or(n).min(n);
-        if !e[..byte_at(e, at)].contains(char::is_whitespace) {
-            return None;
-        }
-        let (s, end, before) = word_at(e, at);
-        let (prefix, i) = match self.entry_ed.tab.take() {
-            Some((p, i)) => (p, i + 1),
-            None => (e.chars().skip(s).take(at - s).collect::<String>(), 0),
-        };
-        let Some(&verb) = before.first() else { return Some(false) };
-        let m = arg_matches(&self.state.timeline, verb, before.len() - 1, &prefix); // STRIAENTRYARGAACRATE (SR9907): the one filtered list, aac:<k> rates included (file tail)
-        if m.is_empty() {
-            return Some(false);
-        }
-        let i = i % m.len();
-        let line = format!("{}{}{}", &e[..byte_at(e, s)], m[i], &e[byte_at(e, end)..]);
-        let caret = s + m[i].chars().count();
-        let len = line.chars().count();
-        self.entry = Some(line);
-        let ed = &mut self.entry_ed;
-        ed.caret = (caret < len).then_some(caret);
-        ed.tab = Some((prefix, i));
-        ed.back = None;
-        Some(true)
-    }
-}
+#[cfg(test)]
+use timeline_core::face::entry::word_at; // the args tests read it; STRIAENTRYARGS (SR9141): the word under the caret; STRIAFACEENTRY (LEDGER SR1317): it and `entry_arg_complete` moved to timeline_core::face::entry (the argument values stay this file's `arg_matches`, behind `EntryVocab`)
 
 #[cfg(test)]
 mod striaentryargs_tests {
@@ -14103,7 +13904,7 @@ fn tc_usage() -> String {
 const ENTRY_USAGE: [(&str, fn() -> String); 5] = [("goto", goto_usage), ("export", export_usage), ("tc", tc_usage), ("in", || String::from(IN_USAGE)), ("out", || String::from(OUT_USAGE))]; // STRIAENTRYUSAGE (SR9210): a row per argument word, each reading its one usage const (file tail); STRIAENTRYUSAGEKERNEL (SR9238): the core words' rows are timeline_core's usage_of (file tail)
 
 /// STRIAENTRYHINT (SR9193): how many candidates the hint names after their count.
-pub const ENTRY_HINT_SHOWN: usize = 3;
+pub use timeline_core::face::ENTRY_HINT_SHOWN; // STRIAFACEENTRY (SR1317): timeline_core::face's
 
 /// STRIAENTRYHINT (SR9193): the gap (px) between the typed text and the hint.
 const ENTRY_HINT_GAP: f32 = 8.0;
@@ -14113,34 +13914,11 @@ fn entry_usage(verb: &str) -> Option<String> {
     ENTRY_USAGE.iter().find(|(v, _)| *v == verb).map(|(_, f)| f()).or_else(|| timeline_core::editor::usage_of(verb).map(String::from)) // STRIAENTRYUSAGEKERNEL (SR9238): the core words' rows are timeline_core's usage_of (file tail)
 }
 
-/// `<count>: <the first ENTRY_HINT_SHOWN, space-separated>`; `None` when there are none.
-fn hint_list<S: AsRef<str>>(m: &[S]) -> Option<String> {
-    if m.is_empty() {
-        return None;
-    }
-    let first: Vec<&str> = m.iter().take(ENTRY_HINT_SHOWN).map(|s| AsRef::<str>::as_ref(s)).collect();
-    Some(format!("{}: {}", m.len(), first.join(" ")))
-}
-
 impl Face {
     /// STRIAENTRYHINT (SR9193): what the word under the entry's caret can be (see the block comment); `None` while the
     /// entry is closed or holds nothing but whitespace, and when nothing is known; first the Seq File offer's run note (STRIASEQFACEDIALOGSCANCOUNT SR10032, file tail).
     pub fn entry_hint(&self) -> Option<String> {
-        if let Some(h) = self.seq_offer_hint() { return Some(h); } // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's place and the press-again cycle while the entry holds the offered line (file tail)
-        let e = self.entry.as_deref().filter(|e| !e.trim().is_empty())?;
-        let n = e.chars().count();
-        let at = self.entry_ed.caret.unwrap_or(n).min(n);
-        let (s, _, before) = word_at(e, at);
-        let prefix = match &self.entry_ed.tab {
-            Some((p, _)) => p.clone(),
-            None => e.chars().skip(s).take(at - s).collect::<String>(),
-        };
-        let Some(&verb) = before.first() else {
-            let first = e.split_whitespace().next().unwrap_or("");
-            return entry_usage(first).or_else(|| hint_list(&verb_matches(&prefix)));
-        };
-        let m = arg_matches(&self.state.timeline, verb, before.len() - 1, &prefix); // STRIAENTRYARGAACRATE (SR9907): the one filtered list, aac:<k> rates included (file tail)
-        hint_list(&m).or_else(|| aac_rate_hint(verb, before.len() - 1, &prefix)).or_else(|| entry_usage(verb)) // STRIAENTRYARGAACRATE (SR9907): an unmatched aac:<k> names the rate rule (file tail)
+        timeline_core::face::entry_hint(&self.entry, &EntryVocab { offer: &self.seq_offer }, &self.state.timeline) // STRIAFACEENTRY (LEDGER SR1317): timeline_core::face's hint over this face's vocabulary (the Seq File offer first: SR10032)
     }
     /// STRIAENTRYHINT (SR9193): the hint after the painted entry `text` on the message row, in `view::TICK`, at the entry's
     /// own baseline and clip; nothing with labels off, the entry closed, or no hint.
@@ -14159,8 +13937,8 @@ mod striaentryhint_tests {
 
     /// The entry set to `e` (caret at the end, no cycle), then its hint.
     fn hint(f: &mut Face, e: &str) -> Option<String> {
-        f.entry = Some(e.to_string());
-        f.entry_ed = EntryEd::default();
+        f.entry.text = Some(e.to_string());
+        (f.entry.caret, f.entry.hist, f.entry.back, f.entry.tab) = Default::default();
         f.entry_hint()
     }
 
@@ -14184,7 +13962,7 @@ mod striaentryhint_tests {
         let n = VIDEO_NAMES.len() + crate::nle_export::AUDIO_NAMES.len() + 1;
         assert!(hint(&mut f, "export ").is_some_and(|h| h.starts_with(&format!("{n}: "))));
         assert!(ENTRY_USAGE.iter().all(|(v, _)| VERBS.contains(v) || ["mark", "rtrim", "slip", "slide"].contains(v))); // STRIAENTRYUSAGE (SR9210): and the typed-only argument words
-        f.entry = None;
+        f.entry.text = None;
         assert!(f.verb("tc x"));
         assert_eq!(f.last_error.take().as_deref(), Some("tc: unknown unit x (timecode / frames / seconds / off)"));
         assert_eq!(f.state.undo_depth(), 0);
@@ -14553,10 +14331,10 @@ mod striaentryusage_tests {
         for w in ["goto", "export", "tc", "size", "kind", "ease", "mark", "rtrim", "slip", "slide", "in", "out"] {
             assert!(entry_usage(w).is_some_and(|u| u.starts_with(w)), "{w}");
         }
-        f.entry = Some("mark".into());
-        f.entry_ed = EntryEd::default();
+        f.entry.text = Some("mark".into());
+        (f.entry.caret, f.entry.hist, f.entry.back, f.entry.tab) = Default::default();
         assert_eq!(f.entry_hint().as_deref(), Some("mark in|out|clear"));
-        f.entry = Some("rtrim in ".into());
+        f.entry.text = Some("rtrim in ".into());
         assert_eq!(f.entry_hint().as_deref(), Some("rtrim in|out <delta>"));
         let (tl, src) = synth_fixture(); // SR10226: bare `mark` and `mark <name>` are SR835's marker words (LEDGER SR835), never a usage refusal
         let mut g = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
@@ -20686,9 +20464,9 @@ impl Face {
         let folder = self.doc_path().and_then(std::path::Path::parent).filter(|p| !p.as_os_str().is_empty()).map(std::path::Path::to_path_buf);
         let offer = folder.as_deref().and_then(|d| self.seq_scan_offer(d, &reel)); // STRIASEQFACEDIALOGSCAN (SR10014): the folder's run to offer, read before the line is replaced (file tail)
         self.entry_open(&format!("enter seq {reel}"));
-        self.entry_ed.caret = None;
+        self.entry.caret = None;
         if let Some(d) = folder {
-            self.entry_insert(&format!("{}/{}", d.display(), offer.as_ref().map_or("", |o| o.0.as_str()))); // STRIASEQFACEDIALOGSCAN (SR10014): the offered run (file tail)
+            self.entry.insert(&format!("{}/{}", d.display(), offer.as_ref().map_or("", |o| o.0.as_str()))); // STRIASEQFACEDIALOGSCAN (SR10014): the offered run (file tail)
         }
         self.seq_offer_keep(offer.map(|o| (o.1, o.2, o.3))); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's index and counts for the entry hint, None with no offer (file tail)
         self.last_error = None;
@@ -20748,7 +20526,7 @@ impl Face {
             return None;
         }
         let base = format!("seq {reel} {}/", dir.display());
-        let shown = self.entry.as_deref().and_then(|e| e.strip_prefix(base.as_str())).and_then(|p| pats.iter().position(|q| q.0 == p)); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the pattern of the pair
+        let shown = self.entry.text.as_deref().and_then(|e| e.strip_prefix(base.as_str())).and_then(|p| pats.iter().position(|q| q.0 == p)); // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the pattern of the pair
         let i = shown.map_or(0, |k| (k + 1) % pats.len());
         Some((pats[i].0.clone(), i, pats.len(), pats[i].1)) // STRIASEQFACEDIALOGSCANCOUNT (SR10032): the index, run count and file count for the hint
     }
@@ -20795,14 +20573,8 @@ impl Face {
     /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): keep the offer the Seq File press just opened (the entry line as it stands, with
     /// `at` = (index, run count, file count)); `None` clears it.
     fn seq_offer_keep(&mut self, at: Option<(usize, usize, u64)>) {
-        let line = self.entry.clone().unwrap_or_default();
-        self.entry_ed.seq_offer = at.map(|(i, n, f)| (line, i, n, f));
-    }
-    /// STRIASEQFACEDIALOGSCANCOUNT (SR10032): the offered run's note while the open entry holds exactly the offered line;
-    /// `None` otherwise.
-    fn seq_offer_hint(&self) -> Option<String> {
-        let (line, i, n, f) = self.entry_ed.seq_offer.as_ref()?;
-        (self.entry.as_deref() == Some(line.as_str())).then(|| seq_offer_text(*i, *n, *f))
+        let line = self.entry.text.clone().unwrap_or_default();
+        self.seq_offer = at.map(|(i, n, f)| (line, i, n, f));
     }
 }
 
@@ -20825,14 +20597,14 @@ mod striaseqfacedialogscancount_tests {
     fn striaseqfacedialogscancount_hint_only_on_the_offered_line() {
         let (tl, src) = synth_fixture();
         let mut f = Face::new(EditorState::new(tl), src, (320, 160), PixelOrder::Rgba, false);
-        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
+        f.entry.text = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
         f.seq_offer_keep(Some((0, 2, 3)));
         assert_eq!(f.entry_hint().as_deref(), Some("run 1 of 2 runs, 3 files; Seq File again: the next"));
-        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.pngx"));
+        f.entry.text = Some(String::from("seq SEQ1 /d/frame_%04d.pngx"));
         assert_eq!(f.entry_hint(), None);
-        f.entry = None;
+        f.entry.text = None;
         assert_eq!(f.entry_hint(), None);
-        f.entry = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
+        f.entry.text = Some(String::from("seq SEQ1 /d/frame_%04d.png"));
         f.seq_offer_keep(None);
         assert_eq!(f.entry_hint(), None);
         assert_eq!(f.state.undo_depth(), 0);
@@ -21366,7 +21138,8 @@ impl Face {
         self.core.row_step = old.core.row_step;
         self.through_marks = old.through_marks;
         self.tc = old.tc;
-        self.entry_ed = std::mem::take(&mut old.entry_ed);
+        self.entry = timeline_core::face::EntryState { text: None, ..std::mem::take(&mut old.entry) }; // STRIAFACEENTRY (SR1317): the caret / fired lines / cycle carry, the open text does not (as EntryEd did)
+        self.seq_offer = std::mem::take(&mut old.seq_offer);
         self.export_preset = old.export_preset;
         self.presets = old.presets; // STRIARECENTCARRYSINKS (SR10080): the operator's preset table (SR9891) the carried pick may name
         self.recent = std::mem::take(&mut old.recent);
@@ -21399,7 +21172,7 @@ mod striarecentopen_tests {
         f.core.row_step = view::ROW_DEFAULT + 1;
         f.through_marks = true;
         f.tc = Some(TcUnit::Frames);
-        f.entry_ed.hist.push("goto 10".to_string());
+        f.entry.hist.push("goto 10".to_string());
         f.export_preset = crate::nle_export::preset_named("web");
         f.state.seek(17);
         let two = std::path::PathBuf::from("striarecentopen-no-such-dir/two.edl");
@@ -21413,7 +21186,7 @@ mod striarecentopen_tests {
         assert_eq!(f.bin_view.filter, "B");
         assert_eq!(f.core.row_step, view::ROW_DEFAULT + 1);
         assert_eq!(f.tc, Some(TcUnit::Frames));
-        assert_eq!(f.entry_ed.hist, vec!["goto 10".to_string()]);
+        assert_eq!(f.entry.hist, vec!["goto 10".to_string()]);
         assert_eq!(f.export_preset.map(|p| p.name), Some("web"));
         assert_eq!(f.recent()[0], two.to_string_lossy(), "the list refolded, the opened document first");
         assert_eq!(f.recent()[1..], ["/a.edl".to_string(), "/b.edl".to_string()]);

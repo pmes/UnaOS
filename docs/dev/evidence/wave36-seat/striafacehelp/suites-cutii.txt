@@ -1,0 +1,26 @@
+# cut ii (SR1317) suites, CARGO_TARGET_DIR tgt-striafacepress, CARGO_BUILD_JOBS=2
+timeline_core rc=0
+stria rc=101
+stria-view rc=0
+nle rc=0
+done
+timeline_core: 1703 ok, 0 failed
+stria: 1806 ok, 1 failed
+stria-view: 391 ok, 0 failed
+nle: 60 ok, 0 failed
+FAILED striaentryusage_bare_word_refused_with_usage
+## name-set diff i -> ii
+-- timeline_core
+343a344,349
+> ok face::entry::faceentry_tests::faceentry_arg_complete_and_hint
+> ok face::entry::faceentry_tests::faceentry_caret_and_recall
+> ok face::entry::faceentry_tests::faceentry_default_facts
+> ok face::entry::faceentry_tests::faceentry_escape_cancels_only_the_line
+> ok face::entry::faceentry_tests::faceentry_goto_opened_typed_completed_accepted
+> ok face::entry::faceentry_tests::faceentry_input_table
+-- stria
+-- stria-view
+-- nle
+goldens: git diff --exit-code handlers/stria/tests/face_goldens.txt empty
+carry_session (condition d): pinned by the existing host test nle_face::striarecentopen_tests::striarecentopen_carry_session_keeps_every_field (pushes a fired entry line, asserts the reopened face holds it): ok
+keys reason text (data): keysdefault_no_ring_reasons_are_the_fold ok
