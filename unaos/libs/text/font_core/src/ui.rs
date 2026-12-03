@@ -1252,19 +1252,32 @@ const NAMED_FAMILIES: &[(&str, Role)] = &[
     ("montserrat", Role::Sans), ("-apple-system", Role::Sans), ("blinkmacsystemfont", Role::Sans),
 ];
 
-/// AETHERFACES (SR10252): the role a NAMED family's design is — the well-known table, then the name's own words (mono /
-/// code / courier / consol: Mono; serif without sans: Serif; sans / grotesk / gothic: Sans); `None` = undecided.
+/// AETHERFACES (SR10252) / AETHERFACES2 D10 (SR10255): the role a NAMED family's design is, by WHOLE WORDS — the name
+/// lower-cased and split into words on every non-alphanumeric; the well-known table on the words joined by one space
+/// (exact), else the longest LEADING run of words that is a well-known name ("Arial Black", "Helvetica-Bold"), else the
+/// name's own words: mono / monospace / code / courier / consolas -> Mono; serif (without sans) -> Serif; sans /
+/// grotesk / grotesque / gothic -> Sans; `None` = undecided. A word is never matched inside another ("Encode Sans" is a
+/// sans, "Monotype Corsiva" is undecided).
 pub fn named_family_role(name: &str) -> Option<Role> {
-    let n = name.trim().to_ascii_lowercase();
-    if let Some(&(_, r)) = NAMED_FAMILIES.iter().find(|(k, _)| *k == n) {
-        return Some(r);
+    let words = |s: &str| -> Vec<alloc::string::String> { s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect() };
+    let w = words(name);
+    if w.is_empty() {
+        return None;
     }
-    let has = |w: &str| n.contains(w);
-    if has("mono") || has("code") || has("courier") || has("consol") {
+    let known = |run: &[alloc::string::String]| -> Option<Role> {
+        NAMED_FAMILIES.iter().find(|(k, _)| words(k) == run).map(|&(_, r)| r)
+    };
+    for n in (1..=w.len()).rev() {
+        if let Some(r) = known(&w[..n]) {
+            return Some(r);
+        }
+    }
+    let has = |x: &str| w.iter().any(|y| y == x);
+    if ["mono", "monospace", "code", "courier", "consolas"].iter().any(|x| has(x)) {
         Some(Role::Mono)
     } else if has("serif") && !has("sans") {
         Some(Role::Serif)
-    } else if has("sans") || has("grotesk") || has("gothic") {
+    } else if ["sans", "grotesk", "grotesque", "gothic"].iter().any(|x| has(x)) {
         Some(Role::Sans)
     } else {
         None

@@ -280,3 +280,31 @@ fn ui_families_offered_are_the_filled_roles() {
     assert_eq!(ui_family_role("mono"), Role::Mono);
     assert_eq!(ui_family_role("bogus"), Role::Sans);
 }
+
+/// AETHERFACES2 D10 (SR10255): family names by WHOLE words and known names (a word never matched inside another).
+#[test]
+fn named_family_role_whole_words() {
+    use font_core::ui::{named_family_role as n, role_of_family_list as list};
+    for (name, want) in [
+        ("Encode Sans", Some(Role::Sans)),
+        ("Source Code Pro", Some(Role::Mono)),
+        ("Fira Code", Some(Role::Mono)),
+        ("Noto Sans Mono", Some(Role::Mono)),
+        ("Courier New", Some(Role::Mono)),
+        ("Monotype Corsiva", None),
+        ("PT Sans", Some(Role::Sans)),
+        ("Arial", Some(Role::Sans)),
+        ("Helvetica Neue", Some(Role::Sans)),
+        ("Times New Roman", Some(Role::Serif)),
+        ("Georgia", Some(Role::Serif)),
+        ("Arial Black", Some(Role::Sans)),
+        ("Helvetica-Bold", Some(Role::Sans)),
+        ("-apple-system", Some(Role::Sans)),
+        ("system-ui", None),
+    ] {
+        assert_eq!(n(name), want, "{name}");
+    }
+    assert_eq!(list("system-ui"), Some(Role::Sans), "system-ui is a generic through the list");
+    assert_eq!(list("ui-monospace"), Some(Role::Mono), "ui-monospace is a generic through the list");
+    assert_eq!(list("'Encode Sans', sans-serif"), Some(Role::Sans), "the review's case: not JetBrains Mono");
+}
