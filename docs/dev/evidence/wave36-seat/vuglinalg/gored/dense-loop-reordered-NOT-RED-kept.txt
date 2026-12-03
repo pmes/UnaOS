@@ -1,0 +1,15 @@
+mutation dense-loop-reordered on unaos/libs/cad/geom_core/src/linalg.rs
+sha256 before 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6
+sha256 after restore 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6 IDENTICAL
+command cargo test -p geom_core --test dense_bits -- dense_callers_bits_pinned_at_cut --exact
+rc 0
+--- output ---
+
+running 1 test
+test dense_callers_bits_pinned_at_cut ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling geom_core v0.1.0 (/home/user/exec/vuglinalg/unaos/libs/cad/geom_core)
+    Finished `test` profile [unoptimized] target(s) in 1.21s
+     Running tests/dense_bits.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugB/debug/build/geom_core/8cddf936ecb8023e/out/dense_bits-8cddf936ecb8023e)

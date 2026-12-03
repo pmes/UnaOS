@@ -1,0 +1,35 @@
+mutation rcm-natural-order on unaos/libs/cad/geom_core/src/linalg.rs
+sha256 before 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6
+sha256 after restore 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6 IDENTICAL
+command cargo test -p geom_core --test sparse -- rcm_profile_beats_natural_on_a_3d_grid --exact
+rc 101
+--- output ---
+
+running 1 test
+test rcm_profile_beats_natural_on_a_3d_grid ... FAILED
+
+failures:
+
+---- rcm_profile_beats_natural_on_a_3d_grid stdout ----
+profile k=10 grid: natural 90909 (closed form 90909) rcm 90909 shuffled 370595 rcm-of-shuffled 370595
+
+thread 'rcm_profile_beats_natural_on_a_3d_grid' (4908) panicked at unaos/libs/cad/geom_core/tests/sparse.rs:406:5:
+rcm 90909 not below natural 90909
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: sparse::rcm_profile_beats_natural_on_a_3d_grid
+   3: sparse::rcm_profile_beats_natural_on_a_3d_grid::{closure#0}
+   4: <sparse::rcm_profile_beats_natural_on_a_3d_grid::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    rcm_profile_beats_natural_on_a_3d_grid
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.35s
+
+   Compiling geom_core v0.1.0 (/home/user/exec/vuglinalg/unaos/libs/cad/geom_core)
+    Finished `test` profile [unoptimized] target(s) in 1.75s
+     Running tests/sparse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugB/debug/build/geom_core/fd48260f9ca0b1b9/out/sparse-fd48260f9ca0b1b9)
+error: test failed, to rerun pass `-p geom_core --test sparse`

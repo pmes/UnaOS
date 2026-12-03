@@ -1,0 +1,38 @@
+mutation mul-drops-transpose-3d on unaos/libs/cad/geom_core/src/linalg.rs
+sha256 before 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6
+sha256 after restore 1a603ede02d62a876799f8dc4580ad5e6783a535543b54c38e29bfdd7340b7d6 IDENTICAL
+command cargo test -p geom_core --test sparse -- poisson_3d_manufactured_both_roads --exact
+rc 101
+--- output ---
+
+running 1 test
+test poisson_3d_manufactured_both_roads ... FAILED
+
+failures:
+
+---- poisson_3d_manufactured_both_roads stdout ----
+
+thread 'poisson_3d_manufactured_both_roads' (3747) panicked at unaos/libs/cad/geom_core/tests/sparse.rs:75:59:
+pcg jacobi3: NotConverged { iterations: 10000, residual: 7.213012070548853 }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::result::unwrap_failed::unwrap_failed_inner
+   3: core::result::unwrap_failed::<geom_core::linalg::SolveRefusal>
+   4: <core::result::Result<geom_core::linalg::Solution, geom_core::linalg::SolveRefusal>>::expect
+   5: sparse::three_roads
+   6: sparse::poisson_3d_manufactured_both_roads
+   7: sparse::poisson_3d_manufactured_both_roads::{closure#0}
+   8: <sparse::poisson_3d_manufactured_both_roads::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    poisson_3d_manufactured_both_roads
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 5.69s
+
+   Compiling geom_core v0.1.0 (/home/user/exec/vuglinalg/unaos/libs/cad/geom_core)
+    Finished `test` profile [unoptimized] target(s) in 1.74s
+     Running tests/sparse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugB/debug/build/geom_core/fd48260f9ca0b1b9/out/sparse-fd48260f9ca0b1b9)
+error: test failed, to rerun pass `-p geom_core --test sparse`
