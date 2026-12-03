@@ -66,20 +66,46 @@ file lists JOBS, ranked, and a ledger row that is a record rather than a job sta
     `vplay::edit_live(&shown())`; vplay.rs `PLAYER_SEEK` goes in the same commit.
   - NLE-FIXTURE-ROOT (player.rs, guarded): `tests nle` runs at registration under `tests-at-boot`, before the root binds, and SKIPs
     (`reason=fixture-write`). The line: player.rs:977 `crate::tests::register("nle", ...)` -> `crate::tests::register_root("nle", ...)`
-    (ROOTHOLD SR9860). Until then `tests nleplan` (vplay.rs tail) witnesses the roads SR10259 changed.
+    (ROOTHOLD SR9860). Today every `tests-at-boot` run reads `:: NLE: reason=fixture-write (neither /home nor / took the reels) -> SKIP ::`,
+    so the player.rs key door, `edit_pass`, a live job restart and the painted band are witnessed by nothing in QEMU. Until then
+    `tests nleplan` (vplay.rs tail) witnesses the roads SR10259 changed, through vplay.rs's doors.
   - NLE-SCRUB-KERNEL-SOUND (vplay.rs `snd`, not audio_core): a paused scrub step on UnaOS sounds ON from the step (the restarted job's
-    stream), the host plays one frame (`scrub_burst`). Two parts: `snd::tick` / `snd::pass` write nothing while `PAUSED` (today a paused
+    stream), the host plays one frame (`scrub_burst`); a click's burst is not performed either (NLE-KERNEL-CLICK-SOUND). Two parts: `snd::tick` / `snd::pass` write nothing while `PAUSED` (today a paused
     EDL's sound runs on after every key restart: read from the code, not run); a burst mode that renders `[t, t + 1)` of
     `schedule::audio_runs` into the mixer once for a paused step and stops.
   - NLE-SCRUB-AFTER-END (player.rs, guarded): a scrub after the programme ended restarts the picture but player.rs keeps `ended` and its end
     position until play (its `seek` door clears `ended`, the scrub restart does not).
-  - NLE-KERNEL-TYPING-DOOR (player.rs, guarded; STRIAUNITEDK part 2, 2026-12-03):
-    - The problem: player.rs `edit_post` posts only a byte `vplay::edit_verb` answers. So vplay.rs answers a local `TYPING` for any byte
-      while the help shows or the entry line is open.
-    - The change: `edit_post` asks `vplay::edit_takes(b)`, and the `TYPING` answer in `edit_verb` goes in the same commit.
-    - Space / Left / Right are taken by `key_route` first (the NLE-KEYS-UNDER-HELP change): until then no entry line or help query
-      holding a space can be typed on metal, and Left / Right do not move the entry caret. `tests nleplan` types its space through
-      `edit_key` directly.
+  - NLE-KERNEL-ENTRY-OPENER (timeline_core keys.rs, the cloud seat's row; STRIAUNITEDK review round, 2026-12-03): on UnaOS today NO
+    key opens the entry line. Every `enter` row is `Faces::Host` (keys.rs:273-276, Ctrl+g / Ctrl+Return), the ring door skips host
+    rows (face.rs `ring_word_row`), though the fold sends 0x8E for Ctrl+Return. So the entry line (SR1317's `EntryState` in vplay.rs),
+    `help <q>` from it and every typed word are unreachable on metal; `tests nleplan` opens the line by calling `edit_entry_open`.
+    The change: a ring row for Ctrl+Return as `Faces::Both` (the row's "until a goto performer exists" reason, keys.rs:872-873, is
+    stale: the kernel holds an `EntryState`).
+  - NLE-KERNEL-ESC-HELP (timeline_core keys.rs:141, the cloud seat's row): Escape does not close the help on UnaOS. `help_input`
+    leaves Escape to the key road (help.rs:132-133) and the Escape row is `Faces::Host`, so `ring_word(0x1B)` is none and the help
+    stays up (host: Escape closes it). An open entry line does take Escape (the core's `entry_input`).
+  - NLE-KERNEL-ENTRY-VOCAB (handlers/stria nle_face.rs `EntryVocab`, the cloud seat's): the UnaOS entry line has no argument vocabulary.
+    vplay.rs passes `face::NoVocab`; the host passes `EntryVocab` (argument completion, usage lines, the AAC hint, the Seq offer;
+    nle_face.rs:11256, 11280-11298). Tab and the hint differ for every word that takes arguments. `ENTRY_ARGS` / `entry_usage` live
+    in the host face, not the core.
+  - NLE-KERNEL-LINE-WORDS (the core lacks a shared face word road): an accepted line runs the kernel's word road (`edit_word_road`)
+    as the host runs `Face::verb`, but the two roads differ: a typed `play`, `stop`, `shuttle+` or `enter` gets the not-a-word note
+    on UnaOS; the host runs `play` (nle_face.rs:300). Which words are face state is decided in both faces (`help`, `roll-tool`,
+    `target`, `snap`, `meters-reset`, `zoom*`, `point `, `seqrate`). The change: a face word road in timeline_core both call.
+  - NLE-KERNEL-TYPING-DOOR (player.rs, guarded; STRIAUNITEDK part 2, review round 2026-12-03): player.rs `edit_post` posts only a byte
+    `vplay::edit_verb` answers, so vplay.rs answers a local `TYPING` for any byte while the help shows or the entry line is open.
+    Today this door matters for the help's query only (no key opens the entry line: NLE-KERNEL-ENTRY-OPENER). The design, player.rs
+    lines verbatim: docs/dev/evidence/wave36-local/striaunitedk/DESIGN-TYPINGDOOR.md (one predicate `vplay::edit_takes`, Space / Left /
+    Right to the editor while a line or the help is up, a byte queue, `tests nle` on the root).
+  - NLE-KERNEL-TYPED-LOSS (player.rs, guarded): typed bytes can be lost on metal. player.rs keeps ONE pending key (`EDIT_KEY`, :2287):
+    two bytes before one pass overwrite each other; and `edit_verb` only try-locks EDIT for a typing byte, so a byte that arrives
+    while the band paint holds EDIT is refused and falls through. The change is in DESIGN-TYPINGDOOR.md (c).
+  - NLE-KERNEL-CLICK-SOUND (vplay.rs `snd`): a band click's sound (`Effect::Scrub(i64::MIN)`, the host's `click_burst`) is not
+    performed on UnaOS, as the scrub step's is not (NLE-SCRUB-KERNEL-SOUND): `snd` streams from a seek point and has no bounded mode;
+    the burst mode named there serves both.
+  - NLE-KERNEL-BADGE-TIMING (vplay.rs, router depth): a press on the snap-off badge turns snap on at the RELEASE on UnaOS (the press
+    posts the word, the pass runs it through the word road, which may save and so never runs at router depth); the host turns it on
+    at the press (nle_face.rs:462).
   - NLE-KERNEL-MESSAGE-ROW (vplay.rs paint): the kernel band is `Role::Tracks`, which has no message row (`view::Layout::with_message`
     needs a preview band), and paints its notes in the ruler row with no text hit.
     - So `face::history`'s pointer pick never lands on UnaOS; a press clears the history note instead (host: a press on an entry

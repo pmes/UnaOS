@@ -33,3 +33,17 @@ error[E0004]: non-exhaustive patterns: `&ReleaseArm::Toggled` not covered
 --
 
 M1: perform.rs released() EnvDel save=false; M2: EnvDel seek=None; M3b: core released() Toggled arm deleted; M4: ms_tick as the old floor.
+
+## Review round (STRIAUNITEDK, the FAIL of 7e53fb323): the four go-reds in QEMU, each restored by copying the kept file back (cmp equal)
+
+Kept copy: scratch/striaunitedk/vplay.rs.keep (= vplay.rs at 597e80796). Same knobs as the lane (UNAOS_WC=1, kepler takeover,
+one QEMU, CARGO_BUILD_JOBS=4).
+
+Run A (scratch/striaunitedk/mutA.diff, serial-mutA.log, sidecar completion=complete): three mutations, each read on its own leg.
+- A1, `scrub_pass();` at the head of `present` commented out (review A5a: "deleting line 516 stays green"):
+  `[nleplan] scrub present: restart_ms=-1 job_ended=1` and `scrub=0`.
+- A2, `edit_line`'s `face::help_search` replaced by `None` (review A5c):
+  `[nleplan] entry select=0,0:1 help sp: shown=0 query=- return: closed=1` and `entry=0`.
+- A3, the press's `Pressed::Verb(w) => press_word_post(*w)` replaced by `{}` (review A6):
+  `[nleplan] badge press: taken=1 posted=0 snap_off=1 release: snap_on=0` and `badge=0`.
+- Verdict: `:: NLEPLAN: help=1 seek=1 shuttle=1 scrub=0 point=1 entry=0 history=1 badge=0 -> FAIL ::`.

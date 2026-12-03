@@ -13,7 +13,7 @@ commit for step 1. At 87f80afbb the same command is rc 0, 164 warnings, as at th
 ## What a person using Stria on UnaOS gets, item by item, and where it is shown
 | item | now | shown by |
 |---|---|---|
-| (a) a key while the help is open | any key the ring sends only dismisses the help (`r` no longer toggles the roll tool under it) | QEMU tip lines 1746-1747 `[nle] edit roll-tool not applied (help hidden)`, `[nleplan] route help=shown key=r dismissed=1 roll_tool=0`; compile |
+| (a) a key while the help is open | SUPERSEDED by part 2 (cut i: typing narrows the query; see below). Part 1 read: any key the ring sends only dismisses the help (`r` no longer toggles the roll tool under it) | QEMU tip lines 1746-1747 `[nle] edit roll-tool not applied (help hidden)`, `[nleplan] route help=shown key=r dismissed=1 roll_tool=0`; compile |
 | (b) the next key after a click / drag / jump / point seek | acts on the frame the picture shows (30000/1001: a click at tick 1 seeks 33 ms, read back tick 1; before: tick 0) | QEMU tip line 1760 `[nleplan] seek click at=1 ms=33 back=1 key=m marker_at_1=1`; host test perform_ms_tick_is_out_ms_inverse (8 rates) |
 | (c) `l` | 1x, 2x, 4x, 8x as on the host | QEMU tip lines 1763, 1765 `[nle] shuttle shuttle+ rate=8x`, `[nleplan] shuttle l x4 rate=8x max=8x` |
 | (d) a ruler scrub | the picture follows each step (the job restarts at the step on the pass); paused stays paused, playing plays on from the step | QEMU tip lines 1767, 1769 `[nle] drag scrub step at=20 ms=667` (the step given to the pass; no job runs in the fixture, so the restart itself is shown by compile only) |
@@ -85,7 +85,7 @@ SR1312 (origin/exec-rmbp-striaunited2 0274a9afb), which is the kernel leg of rec
 - The whole `./arroyo check` on the clean tip ace4e4013, with UNAOS_MEDIA_VECTORS set (nothing downloaded), `CARGO_BUILD_JOBS=4`, 07:20 to 08:50 UTC:
   - 98 kernel cfg legs, every one rc 0 ("kernel cfg coverage OK (98 legs)")
   - GATE-BRACES: 516 files balance
-  - x86_64 OK, aarch64 OK, bootloader OK
+  - x86_64 OK, aarch64 OK, bootloader OK (aarch64 compiles none of the EDL editor code: x86_64-only cfg)
   - userspace x86_64 OK (15 crates), aarch64 OK (11 crates)
   - GATE-HOSTTESTS: host suites green (root workspace 20 crates, kernel workspace net and rast); 115 `test result: ok`, 0 FAILED
   - check rc=1 from one red gate, `deps` ("deps-audit --check (policy any): 90 crates, 25 failing"), which is red at the base too; no Cargo file is touched. The other 25 gates are green, oneface 20/20.
@@ -104,13 +104,14 @@ The cuts, each its own commit, and what a person using Stria on UnaOS gets:
     - 1778 `[nleplan] help press: taken=1 shown=1 release: shown=0 seek=0 return: shown_before=1 shown_after=0 playhead=0`
 - **(ii) 539de6a61, the entry line: SR1317's `face::EntryState` in Edit. Before, there was no entry line on UnaOS.**
   - What changes:
-    - The line opens empty and types. The core's hint names the matches, and Tab completes.
+    - On UnaOS today NO key opens the entry line (every `enter` row is Faces::Host, keys.rs:273-276; QUEUE NLE-KERNEL-ENTRY-OPENER). So the entry line, `help <q>` from it and every typed word are unreachable on metal. Everything below is reached only by `tests nleplan`, which opens the line by calling `edit_entry_open`.
+    - Once open, the line types. The core's hint names the matches, and Tab completes.
     - Return runs the line through the word road (a split: one clip more, saved, restarted).
     - A non-word gets the core's note. Escape closes the line.
   - Shown by QEMU, serial:
     - 1796-1810: the `[nle] entry` lines
     - 1811 `[nleplan] entry open=_ typed=spl_ hint=4: split split-all split-sel tab=split_ return: restart=1 closed=1 clips=2->3 saved=1 qz: note=qz: not a face word escape: closed=1`
-  - The ring door answers no `enter` row yet (Faces::Host), so the fixture opens the line through the fn the Route::Entry arm calls. On metal no line holding a space can be typed (player.rs takes Space): QUEUE NLE-KERNEL-TYPING-DOOR.
+  - The ring door answers no `enter` row (Faces::Host), so the fixture opens the line through the fn the Route::Entry arm calls. Even with an opener, player.rs takes Space / Left / Right first (QUEUE NLE-KERNEL-TYPING-DOOR).
 - **(iii) b5961035d, the history note: SR1318's `face::history_word` / `history_note` / `history` / `stack_note`.**
   - What changes:
     - `h` shows the core's history note on the band (undo entries plus the redo part).
@@ -134,7 +135,7 @@ Verdict, QEMU lane on b5961035d (same knobs, `CARGO_BUILD_JOBS=4`, one QEMU):
 Whole `./arroyo check` on the clean tip 663ed2e62, with UNAOS_MEDIA_VECTORS set (nothing downloaded), `CARGO_BUILD_JOBS=4`, 09:38 to 10:58 UTC:
 - 98 cfg legs, every one rc 0.
 - GATE-BRACES: 516 files balance.
-- x86_64 / aarch64 / bootloader OK; userspace 15 + 11 crates OK.
+- x86_64 / aarch64 / bootloader OK; userspace 15 + 11 crates OK. aarch64 compiles none of the EDL editor code (it is `cfg(all(target_arch = "x86_64", feature = "videoplayer"))`, player.rs:2286): its OK says nothing about it.
 - Host suites green: 115 `test result: ok`, 0 FAILED.
 - rc=1 only from the `deps` gate (90 crates, 25 failing), which is red at the base too. 25 of 26 gates green, oneface 20/20.
 
