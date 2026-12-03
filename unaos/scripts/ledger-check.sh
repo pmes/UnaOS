@@ -873,6 +873,19 @@ QUEUECITE_REG = {
     for _i in ("A70 A71 A76 A78 A79 "
                "A92 A94 S33 S34 SO48 SO49").split()
 }
+# LASTCLASSES (part of SR1314's gate work, 2026-12-03): B643 was reserved for SHOTSTAGE and held for R78, and no row with
+# that id exists on any ref of the bench's FULL clone. Same shape as the entries above: stale the day the id resolves
+# (here or on an enumerated head); idle, not stale, where the queue does not cite it (see IDLE IS NOT STALE below).
+QUEUECITE_REG["docs/dev/OS/rmbp-queue.md:B643"] = (
+    "the id was reserved for SHOTSTAGE and held for R78; no row with it exists on any ref of the bench's full clone "
+    "(searched 2026-12-03)")
+def queuecite_verdict(key, in_tree, on_heads, reg=None):
+    """THE ONE queue-citation decision, shared by the scan and the fixtures (LASTCLASSES):
+    ok · stale (registered, but the id resolves here or on a head) · deferred · registered · red."""
+    reg = QUEUECITE_REG if reg is None else reg
+    if in_tree or on_heads:
+        return "stale" if key in reg else ("ok" if in_tree else "deferred")
+    return "registered" if key in reg else "red"
 # COLLAPSED BY (file, id), NOT one line per occurrence: the first cut printed 202 identical-shaped
 # REGISTERED lines on every green run, which is LAWS §5's "22 names on every run trains the eye to
 # skip the region" four times over. The population was 35 ids when registered; A72 and A73 now
@@ -896,19 +909,20 @@ for p in QUEUES:
                 # lands in THIS tree's ledger could never go stale — the registration would quietly
                 # outlive the defect, which is the "allowlist nothing can falsify" this lane keeps
                 # convicting. Local resolution is the commonest way one of these will close.
-                if _k in QUEUECITE_REG:
+                if queuecite_verdict(_k, True, []) == "stale":
                     qc_seen.add(_k)
                     red.append(f"stale queue-citation registration {_k} — {cid} resolves in this tree's ledgers now; delete the entry")
                 continue
             if _peer_ids is None:          # paid for once, and only if something actually misses
                 _peer_ids = {h: _ids_at(h) for h in HEADS}
             on = [h for h, s in sorted(_peer_ids.items()) if cid in s]
+            _qv = queuecite_verdict(_k, False, on)
             if on:
                 queue_deferred.setdefault((p, cid), [on, 0, ln])[1] += 1
-                if _k in QUEUECITE_REG:
+                if _qv == "stale":
                     qc_seen.add(_k)
                     red.append(f"stale queue-citation registration {_k} — {cid} resolves on {on[0]} now; delete the entry")
-            elif _k in QUEUECITE_REG:
+            elif _qv == "registered":
                 qc_seen.add(_k)
                 queue_registered.setdefault((p, cid), [0, ln])[0] += 1
             else:
@@ -1218,6 +1232,18 @@ try:
     _fx(evidence_uncited(set(), ["docs/dev/LEDGER.md"], {_rk: "why"}) == [_rk]
         and evidence_uncited({_rk}, ["docs/dev/LEDGER.md"], {_rk: "why"}) == [],
         "RULE 4 PLANT: a registration no row cites was not stale")
+    # LASTCLASSES A1 — a registered queue citation to nothing is printed, not red; it goes stale when the id resolves.
+    _qk = "docs/dev/OS/rmbp-queue.md:B9"
+    _fx(queuecite_verdict(_qk, False, [], {_qk: "why"}) == "registered",
+        "QUEUECITE CONTROL: a registered citation to nothing was not registered")
+    _fx(queuecite_verdict(_qk, True, [], {_qk: "why"}) == "stale",
+        "QUEUECITE PLANT: a registered citation whose id resolves in this tree was not stale")
+    _fx(queuecite_verdict(_qk, False, ["hw-jetson"], {_qk: "why"}) == "stale",
+        "QUEUECITE PLANT: a registered citation whose id resolves on a head was not stale")
+    _fx(queuecite_verdict(_qk, False, [], {}) == "red",
+        "QUEUECITE PLANT: an unregistered citation to nothing was not red")
+    _fx(queuecite_verdict(_qk, False, ["hw-jetson"], {}) == "deferred" and queuecite_verdict(_qk, True, [], {}) == "ok",
+        "QUEUECITE CONTROL: a citation resolving on a head / in this tree was not deferred / ok")
     # SHAREG — a registered never-pushed commit is printed, not red (full and shallow); the registry goes stale both ways.
     _sk = "docs/dev/LEDGER.md:SR9:deadbee1"
     _fx(sha_reg_verdict(_sk, sha_exists("deadbee1", _B), {_sk: "why"}) == "registered",
