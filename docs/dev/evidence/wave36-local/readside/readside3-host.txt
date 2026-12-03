@@ -1,0 +1,51 @@
+READSIDE3 host set (SR10256), exec-readside 448abf312, clean tracked tree, CARGO_BUILD_JOBS=4, cargo test -j4 --no-fail-fast per package
+Script: each package to its end; WHOLE = every 'running N' test printed a result line.
+The machine ran out of memory and rebooted during hevc_core on the first pass. hevc_core and everything after it were run again whole from a fresh start; the packages before it are from the first pass on the same HEAD.
+
+HEAD 448abf312f82b76e8f307aa46918b67f83b58546 status_lines=0
+-- touched crates
+wholefile_core rc=0 passed 56 failed 0 running 57 testlines 57 WHOLE
+vein_ring3 rc=0 passed 22 failed 0 running 22 testlines 22 WHOLE
+vein_core rc=0 passed 57 failed 0 running 57 testlines 57 WHOLE
+trash_core rc=0 passed 10 failed 0 running 10 testlines 10 WHOLE
+matrix rc=0 passed 57 failed 0 running 57 testlines 57 WHOLE
+unafs rc=0 passed 280 failed 0 running 281 testlines 281 WHOLE
+ldso_core rc=0 passed 8 failed 0 running 8 testlines 8 WHOLE
+unafs-cli rc=0 passed 4 failed 0 running 4 testlines 4 WHOLE
+-- seat-line packages
+layout_core rc=0 passed 445 failed 0 running 445 testlines 445 WHOLE
+css_core rc=0 passed 17 failed 0 running 17 testlines 17 WHOLE
+h264enc_core rc=0 passed 144 failed 0 running 144 testlines 144 WHOLE
+-- resumed after the machine rebooted; hevc_core run was cut, rerun whole
+RESUME HEAD 448abf312f82b76e8f307aa46918b67f83b58546 status_lines=0
+-- seat-line packages
+hevc_core rc=0 passed 182 failed 0 running 182 testlines 182 WHOLE
+text_host rc=101 passed 85 failed 1 running 86 testlines 86 WHOLE
+  FAIL db::tests::resolution_and_fallback_vs_fontconfig
+doc_core rc=0 passed 77 failed 0 running 77 testlines 77 WHOLE
+midden_core rc=0 passed 42 failed 0 running 42 testlines 42 WHOLE
+palette_core rc=0 passed 0 failed 0 running 0 testlines 0 WHOLE
+aether rc=101 passed 1390 failed 7 running 1398 testlines 1398 WHOLE
+  FAIL engine_tests::tests::aethersee_text_is_measured_with_the_face_it_is_painted_with
+  FAIL engine_tests::tests::color_scheme_light_twins
+  FAIL engine_tests::tests::color_scheme_meta_author_root_wins
+  FAIL engine_tests::tests::color_scheme_normal_resets_under_dark
+  FAIL engine_tests::tests::cssom_minmax_used_shrink_parent_kept
+  FAIL engine_tests::tests::submit_caption_paints
+  FAIL text_widths_vs_chromium_frozen
+-- Stria
+timeline_core rc=0 passed 1613 failed 0 running 1613 testlines 1613 WHOLE
+stria-nle rc=0 passed 1394 failed 0 running 1394 testlines 1394 WHOLE
+stria-view rc=0 passed 391 failed 0 running 391 testlines 391 WHOLE
+stria-lib rc=0 passed 308 failed 0 running 308 testlines 308 WHOLE
+nle-cli rc=0 passed 60 failed 0 running 60 testlines 60 WHOLE
+stria-nle_export rc=0 passed 41 failed 0 running 41 testlines 41 WHOLE
+demux_core rc=0 passed 78 failed 0 running 78 testlines 78 WHOLE
+stria-media rc=0 passed 54 failed 0 running 54 testlines 54 WHOLE
+stria-audio rc=0 passed 7 failed 0 running 7 testlines 7 WHOLE
+stria-doc rc=0 passed 0 failed 0 running 0 testlines 0 WHOLE
+av1_core rc=0 passed 50 failed 0 running 50 testlines 50 WHOLE
+done
+
+Reds: text_host 1 (resolution_and_fallback_vs_fontconfig) and aether 7 (font and colour-scheme tests), the known inherited font failures. Stria: 0 failing (timeline_core, stria nle/lib/nle_export/media/audio/doc, stria-view, nle, demux_core, av1_core).
+wholefile_core 56 passed, 1 ignored (enumerate_every_world, run separately in release on bbffe8c0e; seat.rs and seat_check.rs are unchanged from bbffe8c0e to 448abf312, see readside3-enum.txt).

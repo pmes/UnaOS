@@ -1,0 +1,31 @@
+READSIDE3 whole ./arroyo check (SR10256): exec-readside 448abf312f82b76e8f307aa46918b67f83b58546, clean tracked tree, CARGO_BUILD_JOBS=4
+start Thu Dec  3 09:44:29 UTC 2026; end and rc=1 Thu Dec  3 10:57:15 UTC 2026
+The first whole check on this HEAD was cut when the machine ran out of memory and rebooted; this is a fresh run from the beginning, no other build of this branch alongside it.
+
+cfg legs:
+⚡ Syntax Check: kernel cfg-gated coverage (98 legs)...
+  witness census — legs ON 84 / OFF 14 (OFF: aarch64 7, x86_64 7); the 2 default legs are witness OFF
+  legs printed 98 nonzero rc 0
+
+GATE-HOSTTESTS: no test FAILED line, no 'test result: FAILED', no download or Text-file-busy error in the log.
+
+Red gates, with their lines:
+GATE-FAMILY FAILED — a platform-split symbol family changed.
+
+@@ -1,4 +1,7 @@
++current	2	current pi_current
+ fault_handler	2	aarch64_fault_handler tegra_fault_handler
+ on_block	2	on_block pi_on_block
++release	2	pi_release release
+ render_service	3	orin_render_service render_service x86_render_service
+ run_bsp	2	run_bsp run_bsp_tegra
++sample	2	sample sample_x86
+GATE-ROOTS FAILED — binary target(s) that no leg of `./arroyo check` names: crates/user-linux-rust
+gate=status rc=1 status-check: rows=417 confirmed=173 open=12 parked=4 refuted=17 unflown=211 claiming-uncited=0 baseline=0 -> FAIL
+gate=deps rc=1 deps-audit --check (policy any): 90 crates, 25 failing
+GATES: 25 run 23 green -> FAIL  (logs: target/gates/)
+❌ check FAILED — a host gate is red or missing (./arroyo gates rc=1; see target/gates/<name>.log)
+  status: the not-pinned lines name docs/dev/evidence/rmbp-0915/flight39/*.log (rmbp evidence, not touched here).
+  deps: lock resolutions of external crates (e.g. unafs, unafs-cli, unafs_bench lock resolved 1.0.104 < 1.0.105).
+
+None of the four red gates names a symbol or file this branch changed: the family members current/release/sample and crates/user-linux-rust are untouched by git diff d63dae472..HEAD. They are inherited from the base.
