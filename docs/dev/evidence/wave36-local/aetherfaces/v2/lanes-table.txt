@@ -1,0 +1,12 @@
+# x86 lanes on this machine, 2026-12-03 (and 12-02): label head lines zeolite DIMIDLE U6gx-verdict [clickroute] AETHERAPP-line
+base-aether 99a98dab6 lines=6618 zeolite=yes dimidle=PASS u6gx_verdict=yes clickroute_at=2026 aetherapp_at=1872 u6gx_at=1943
+base-aether2 99a98dab6 lines=6604 zeolite=yes dimidle=PASS u6gx_verdict=yes clickroute_at=2018 aetherapp_at=2117 u6gx_at=1913
+base-apps 99a98dab6 lines=6556 zeolite=yes dimidle=PASS u6gx_verdict=yes clickroute_at=2071 aetherapp_at=1882 u6gx_at=1976
+tip-aether d6b366d4b lines=2418 zeolite=NO dimidle=FAIL u6gx_verdict=NO clickroute_at= aetherapp_at=1855 u6gx_at=1936
+tip-aether2 0d90fbbd4 lines=6763 zeolite=yes dimidle=PASS u6gx_verdict=yes clickroute_at=2062 aetherapp_at=1889 u6gx_at=1978
+tip-aether4 a9de6bcb4 lines=2451 zeolite=NO dimidle=FAIL u6gx_verdict=NO clickroute_at= aetherapp_at=1847 u6gx_at=1929
+tip-aether5 a9de6bcb4 lines=2458 zeolite=NO dimidle=FAIL u6gx_verdict=NO clickroute_at= aetherapp_at=1852 u6gx_at=1936
+tip-aether6 91d44984f lines=2462 zeolite=NO dimidle=FAIL u6gx_verdict=NO clickroute_at= aetherapp_at=1862 u6gx_at=1942
+tip-aether7 796ee03c0 lines=2435 zeolite=NO dimidle=FAIL u6gx_verdict=NO clickroute_at= aetherapp_at=2010 u6gx_at=1835
+tip-apps 0d90fbbd4 lines=6932 zeolite=yes dimidle=PASS u6gx_verdict=yes clickroute_at=2392 aetherapp_at=2427 u6gx_at=2218
+tip-apps3 a9de6bcb4 lines=6798 zeolite=yes dimidle=PASS u6gx_verdict=yes clickroute_at=2357 aetherapp_at=2193 u6gx_at=2275

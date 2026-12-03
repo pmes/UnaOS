@@ -1,0 +1,21 @@
+# AETHERFACES2 (SR10255) mutations: each applied by mut2/run.py (textual replace), the named test run, the file restored and its bytes checked equal to before.
+## d7
+MUTATION gate-ctx3-offset: rc=0 GREEN (survived) | 
+MUTATION gate-chain3-offset: rc=101 RED | test every_lookup_has_a_gate ... FAILED
+MUTATION plan-key-without-coords: rc=101 RED | test plan_cache_keys_on_coordinates ... FAILED
+MUTATION delta-scaled-x1.0001: rc=101 RED | test delta_scaled_equals_delta_bit_for_bit ... FAILED
+MUTATION run-index-no-full-compare: rc=101 RED | test run_index_collision_returns_the_right_run ... FAILED
+MUTATION skip-lookup-if-any-gated: rc=101 RED | test shape_gate_cache_is_bit_identical ... FAILED / test engine_shaped_output_matches_the_tree_before_the_speed_work ... FAILED
+MUTATION gate-ctx3-offset: rc=101 RED | test context_format3_gate_reads_the_first_input_coverage ... FAILED
+## d3
+MUTATION d3-extend-appends-not-table-position: rc=0 GREEN (survived) | 
+MUTATION d3-load-chain-without-chain: rc=101 RED | test one_chain_eager_and_lazy ... FAILED
+MUTATION d3-extend-appends-not-table-position: rc=101 RED | test one_chain_eager_and_lazy ... FAILED
+## d2
+MUTATION d2-offer-serif: rc=101 RED | test ui_families_offered_are_the_filled_roles ... FAILED
+## d10
+MUTATION d10-substring-match: rc=101 RED | test named_family_role_whole_words ... FAILED
+## d8
+MUTATION d8-first-licence-for-cjk: rc=101 RED | test kernelfont_tests::cjk_face_takes_the_cjk_licence ... FAILED
+MUTATION d8-no-licence-check: rc=101 RED | test kernelfont_tests::missing_licence_refuses_the_build ... FAILED
+# note: the two GREEN (survived) lines are the first runs, before 73270922b (D7) and the D3 test change; each is followed by its rerun against the stronger test, RED.

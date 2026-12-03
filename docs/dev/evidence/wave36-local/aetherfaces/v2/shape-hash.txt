@@ -1,0 +1,7 @@
+# the golden hash, rerun by AETHERFACES2 in a detached 1f053f240 checkout with shape_cache-base-copy.rs.txt as tests/shape_cache.rs: cargo test --release -p font_core --test shape_cache -- --nocapture
+     Running tests/shape_cache.rs (/home/pmes/src/github.com/pmes/exec/target-aetherfaces2-base/release/build/font_core/5d223a5cd3f2a2e8/out/shape_cache-5d223a5cd3f2a2e8)
+SHAPE_HASH 0x193268bd7c27f065 glyphs=56360
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+# the same test on the D7 tip (cached engine):
+SHAPE_HASH 0x193268bd7c27f065 glyphs=56360
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s

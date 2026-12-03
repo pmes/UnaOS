@@ -1,0 +1,61 @@
+# tip 0d90fbbd4, x86 four-app lane: UNAOS_WC=1 UNAOS_AETHER=1 UNAOS_MIDDEN=1 UNAOS_UNA=1 UNAOS_LUMEN=1 UNAOS_QEMU_FULL=1 ./arroyo test 300 (load 10.9 at start, 15.2 at end)
+# 6932 serial lines; completion marker (x86-test.spec COMPLETE, zeolite: metrics):
+#   :: zeolite: metrics — 0 queries seen, 0 blocked (sinkholed), 0 forwarded upstream ::
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xbebfd8 pg=3052
+[tests] hold midden at=5319ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+[tests] hold una at=5319ms :: ROOTHOLD: the fixture reads the root volume and runs on the root pass's verdict ::
+:: MIDDEN: start window=0 font=font8x8 font_why=absent font_code=-5 facts=ring3 cwd=/ ::
+:: MIDDENAPP: image=/apps/MIDDEN.ELF window=elf lines=349 plan=wc run=ok drives=cd:ok,complete:ok,complete-run:ok,search:ok,search-run:ok,up:ok,prog-pipe:ok,launch:ok,kill:ok,pipe:ok -> PASS ::
+:: UNA: start window=0 font=jetbrains-mono font_kib=296 panes=3 root=/ entries=18 cwd=/ ::
+:: UNAAPP: image=/apps/UNA.ELF window=elf panes=3 lines=225 saved=skip highlight=0 ide=skip run=ok -> PASS ::
+:: AETHER: theme mode=light accent=crispy bus=0 ::
+:: AETHER: start src=path bytes=3296 font=inter font_kib=2376 faces=7 face_names=inter+jetbrains-mono+noto-sans+noto-arabic+noto-hebrew+noto-devanagari+noto-thai ::
+:: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+:: AETHER: justify -> PASS lines=2 right=190.39 box=190.00 gaps=5 gap=2.86 spread=0.73 last_gaps=0 last_max=0.00 each=2.74,2.71,3.45,2.71,3.07 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=189 box_r=190 ul_holes=0 ul=0..189 find_holes=0 find=25..88 plain=0..47 plain_ink=47 ::
+:: AETHER: families -> PASS str=Hamburgefonstiv px=16 serif=serif:sans:inter:128.96 sans-serif=sans:sans:inter:128.96 monospace=mono:mono:jetbrains-mono:144.00 serif_face=owed ::
+:: AETHER: families-named -> PASS times=serif:sans:inter:128.96 arial=sans:sans:inter:128.96 courier=mono:mono:jetbrains-mono:144.00 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13194 lines=56 blocks=21 elements=43 rules=15 doc_h=942 ms=557 start_ms=1549 heap_kib=4716 ::
+[aetherapp] refocus step=:: AETHER: focus owner=1
+:: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+:: AETHER: focus -> PASS href=keys.html at=46,112,131 ::
+:: AETHER: hover -> PASS href=keys.html ::
+:: AETHER: select -> PASS chars=12 ::
+:: AETHER: clip -> PASS set=12 chars=12 ::
+:: AETHER: nav -> PASS how=click path=/system/doc/keys.html lines=83 hist=2/2 ::
+:: AETHER: nav -> PASS how=newtab path=/aether:newtab lines=13 hist=1/1 ::
+:: AETHER: tab -> PASS how=new tabs=2 active=2 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/welcome.html ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/welcome.html lines=56 hist=2/2 ::
+:: AETHER: find -> PASS hits=3 cur=2 ::
+:: AETHER: nav -> PASS how=back path=/aether:newtab lines=13 hist=1/2 ::
+:: AETHER: zoom -> PASS pct=110 w=261 h=210 ::
+:: AETHER: tab -> PASS how=close tabs=1 active=1 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/fixture.pdf ::
+:: AETHER: pdf -> PASS pages=2 page=1/2 dpi=88 w=245 h=123 painted=9310 bytes=952 ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/fixture.pdf lines=0 hist=3/3 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/panel.html ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/panel.html lines=4 hist=4/4 ::
+:: AETHER: focus -> PASS href=keys.html at=1,254,78 ::
+:: AETHER: hover -> PASS href=keys.html ::
+:: AETHER: wheel -> PASS panel=60 page=0 ink=190 ptop=150 leak=0 ::
+:: AETHER: wheel -> PASS panel=60 page=60 ink=130 ptop=90 leak=0 ::
+:: AETHER: omnibox -> PASS how=enter kind=url text=https://example.org ::
+:: AETHER: net url=https://example.org/ status=0 bytes=0 ms=6 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-38 ::
+:: AETHER: nav -> FAIL reason=no-page code=-38 how=omnibox path=https://example.org/ lines=6 hist=5/5 ::
+:: AETHERPDF: tail=Some("PASS pages=2 page=1/2 dpi=88 w=245 h=123 painted=9310 bytes=952") -> PASS ::
+:: AETHERAPP: image=/apps/AETHER.ELF window=elf painted=13194 lines=56 hover=1 nav=1 select=12 tab=1 url=1 back=1 find=3 -> PASS ::
+[wm] window-battery done at=17515ms
+[kfont] load dir=/system/fonts faces=7/8 fallback=none scripts_missing=noto-cjk font_kib=2376 cache_kib=2048 ppi=0 scale=1.0 cell=7x16 grid=182x50 panel=1280x800 font=sans font_size=13 body=jetbrains-mono-11.50 chrome=inter-16.25 ui=inter-13.00 console=jetbrains-mono-11.50 ms=285
+[font] face=Inter file=InterVariable.ttf axes=opsz:14-32,wght:100-900 ui=13.00 wght=400.0 opsz=14.0 bold_wght=600 mono=jetbrains-mono chain=inter>noto-sans>font8x8 title=20.0/26@600 look=una base_pt=13 features=kern,liga,calt+tnum,zero,ss01,ss02,cv01,cv05,cv08,case-on-request atlases=per-role reason=ok
+:: AETHER: theme mode=light accent=crispy bus=0 ::
+:: AETHER: start src=path bytes=3296 font=inter font_kib=2376 faces=7 face_names=inter+jetbrains-mono+noto-sans+noto-arabic+noto-hebrew+noto-devanagari+noto-thai ::
+:: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+:: AETHER: justify -> PASS lines=2 right=190.39 box=190.00 gaps=5 gap=2.86 spread=0.73 last_gaps=0 last_max=0.00 each=2.74,2.71,3.45,2.71,3.07 ::
+:: AETHER: justify-paint -> PASS runs=6/6 ink_r=189 box_r=190 ul_holes=0 ul=0..189 find_holes=0 find=25..88 plain=0..47 plain_ink=47 ::
+:: AETHER: families -> PASS str=Hamburgefonstiv px=16 serif=serif:sans:inter:128.96 sans-serif=sans:sans:inter:128.96 monospace=mono:mono:jetbrains-mono:144.00 serif_face=owed ::
+:: AETHER: families-named -> PASS times=serif:sans:inter:128.96 arial=sans:sans:inter:128.96 courier=mono:mono:jetbrains-mono:144.00 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=13194 lines=56 blocks=21 elements=43 rules=15 doc_h=942 ms=489 start_ms=611 heap_kib=4716 ::
+:: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::

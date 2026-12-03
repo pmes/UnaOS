@@ -1,0 +1,42 @@
+# tip d6b366d4b (before the D4 correction), x86 aether lane, same knobs
+# 2418 serial lines; completion marker (x86-test.spec COMPLETE, zeolite: metrics):
+#   ABSENT: the run did not reach it (truncated, never a pass)
+[ INFO]: crates/bootloader/src/main.rs@795: KELF min=0x0 max=0xbb0018 pg=2993
+:: AETHER: theme mode=light accent=crispy bus=0 ::
+:: AETHER: start src=path bytes=3296 font=font8x8 font_why=parse font_code=0 ::
+:: AETHER: radius -> PASS rx=40 ry=10 row0_x=23 col0_y=8 covered=9324 ::
+:: AETHER: justify -> PASS lines=2 right=190.00 box=190.00 gaps=5 gap=1.20 spread=1.00 last_gaps=0 last_max=0.00 each=1.00,1.00,2.00,1.00,1.00 ::
+:: AETHER: justify-paint -> FAIL reason=ul-hole,find-hole runs=6/6 ink_r=187 box_r=190 ul_holes=103 ul=1..185 find_holes=9 find=28..81 plain=3..39 plain_ink=38 ::
+:: AETHER: families -> FAIL reason=drew,mono-same str=Hamburgefonstiv px=16 serif=serif:sans:font8x8:120.00 sans-serif=sans:sans:font8x8:120.00 monospace=mono:sans:font8x8:120.00 serif_face=owed ::
+:: AETHER: families-named -> FAIL times=serif:sans:font8x8:120.00 arial=sans:sans:font8x8:120.00 courier=mono:sans:font8x8:120.00 ::
+:: AETHER: store home=none bookmarks=0 history=0 code=-2 ::
+:: AETHER: page /system/doc/welcome.html -> PASS painted=6039 lines=57 blocks=21 elements=43 rules=15 doc_h=798 ms=236 start_ms=279 heap_kib=1600 ::
+:: AETHER: fixed -> PASS fixed=10/10 flow=900/500 sticky=300/0 hit=11 ::
+[aetherapp] refocus step=:: AETHER: focus owner=1
+:: AETHER: focus -> PASS href=keys.html at=51,96,154 ::
+:: AETHER: hover -> PASS href=keys.html ::
+:: AETHER: select -> PASS chars=13 ::
+:: AETHER: clip -> PASS set=13 chars=13 ::
+:: AETHER: nav -> PASS how=click path=/system/doc/keys.html lines=85 hist=2/2 ::
+:: AETHER: nav -> PASS how=newtab path=/aether:newtab lines=13 hist=1/1 ::
+:: AETHER: tab -> PASS how=new tabs=2 active=2 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/welcome.html ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/welcome.html lines=57 hist=2/2 ::
+:: AETHER: find -> PASS hits=3 cur=2 ::
+:: AETHER: nav -> PASS how=back path=/aether:newtab lines=13 hist=1/2 ::
+:: AETHER: zoom -> PASS pct=110 w=261 h=210 ::
+:: AETHER: tab -> PASS how=close tabs=1 active=1 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/fixture.pdf ::
+:: AETHER: pdf -> PASS pages=2 page=1/2 dpi=88 w=245 h=123 painted=8398 bytes=952 ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/fixture.pdf lines=0 hist=3/3 ::
+:: AETHER: omnibox -> PASS how=enter kind=path text=/system/doc/panel.html ::
+:: AETHER: nav -> PASS how=omnibox path=/system/doc/panel.html lines=4 hist=4/4 ::
+:: AETHER: focus -> PASS href=keys.html at=1,248,88 ::
+:: AETHER: hover -> PASS href=keys.html ::
+:: AETHER: wheel -> PASS panel=60 page=0 ink=190 ptop=150 leak=0 ::
+:: AETHER: wheel -> PASS panel=60 page=60 ink=130 ptop=90 leak=0 ::
+:: AETHER: omnibox -> PASS how=enter kind=url text=https://example.org ::
+:: AETHER: net url=https://example.org/ status=0 bytes=0 ms=3 tls=off proto=h1 hops=0 conn=new coding=identity -> FAIL reason=dns code=-38 ::
+:: AETHER: nav -> FAIL reason=no-page code=-38 how=omnibox path=https://example.org/ lines=6 hist=5/5 ::
+:: AETHERPDF: tail=Some("PASS pages=2 page=1/2 dpi=88 w=245 h=123 painted=8398 bytes=952") -> PASS ::
+:: AETHERAPP: image=/apps/AETHER.ELF window=elf painted=6039 lines=57 hover=1 nav=1 select=13 tab=1 url=1 back=1 find=3 -> PASS ::

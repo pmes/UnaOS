@@ -1,0 +1,26 @@
+# AETHERFACES2 (SR10255) D7: font_core tests/speed.rs, the before binary (1f053f240 + the bench copy, speed-base-copy.rs) and the after binary (tip of the D7 commit) alternating, fastest of 100 passes each, this box (20 cpus; load per round on the round line).
+# script: speedab2.sh (below)
+#   #!/bin/bash
+#   # alternate the before (1f053f240 + the bench copy) and after binaries of font_core tests/speed.rs, N rounds, fastest pass of 100 each
+#   B=/home/pmes/src/github.com/pmes/exec/target-aetherfaces2-base/release/build/font_core/d08486feeac97649/out/speed-d08486feeac97649
+#   A=/home/pmes/src/github.com/pmes/exec/target-aetherfaces2/release/build/font_core/d08486feeac97649/out/speed-d08486feeac97649
+#   for r in $(seq 1 ${1:-3}); do
+#     echo "round $r load=$(cut -d' ' -f1-3 /proc/loadavg) nproc=$(nproc)"
+#     SPEED_PASSES=100 $B speed_welcome --ignored --nocapture 2>&1 | awk 'index($0,"SPEED"){print "BEFORE " $0}'
+#     SPEED_PASSES=100 $A speed_welcome --ignored --nocapture 2>&1 | awk 'index($0,"SPEED"){print "AFTER  " $0}'
+#   done
+round 1 load=6.41 5.41 5.29 nproc=20
+BEFORE SPEED vendored inter+jetbrains-mono+noto-sans: blocks=17 words=167 lines=22 | words-measure 2792 us/page 3485.6 ns/glyph | page load (measure+lines+paint) 7518 us 2791.7 ns/glyph-measured (1747) 442235 ns/paragraph | passes=100
+BEFORE SPEED dejavu-era dejavu-sans+dejavu-mono (host files): blocks=17 words=167 lines=24 | words-measure 1120 us/page 1398.9 ns/glyph | page load (measure+lines+paint) 3718 us 1382.7 ns/glyph-measured (1745) 218713 ns/paragraph | passes=100
+AFTER  SPEED vendored inter+jetbrains-mono+noto-sans: blocks=17 words=167 lines=22 | words-measure 1321 us/page 1649.8 ns/glyph | page load (measure+lines+paint) 4727 us 1755.3 ns/glyph (1747 measured + 946 painted) 278055 ns/paragraph | passes=100
+AFTER  SPEED dejavu-era dejavu-sans+dejavu-mono (host files): blocks=17 words=167 lines=24 | words-measure 648 us/page 809.4 ns/glyph | page load (measure+lines+paint) 2969 us 1104.0 ns/glyph (1745 measured + 944 painted) 174630 ns/paragraph | passes=100
+round 2 load=6.41 5.41 5.29 nproc=20
+BEFORE SPEED vendored inter+jetbrains-mono+noto-sans: blocks=17 words=167 lines=22 | words-measure 2790 us/page 3482.9 ns/glyph | page load (measure+lines+paint) 7499 us 2784.8 ns/glyph-measured (1747) 441146 ns/paragraph | passes=100
+BEFORE SPEED dejavu-era dejavu-sans+dejavu-mono (host files): blocks=17 words=167 lines=24 | words-measure 1103 us/page 1377.2 ns/glyph | page load (measure+lines+paint) 3650 us 1357.3 ns/glyph-measured (1745) 214689 ns/paragraph | passes=100
+AFTER  SPEED vendored inter+jetbrains-mono+noto-sans: blocks=17 words=167 lines=22 | words-measure 947 us/page 1182.5 ns/glyph | page load (measure+lines+paint) 3435 us 1275.5 ns/glyph (1747 measured + 946 painted) 202048 ns/paragraph | passes=100
+AFTER  SPEED dejavu-era dejavu-sans+dejavu-mono (host files): blocks=17 words=167 lines=24 | words-measure 474 us/page 591.7 ns/glyph | page load (measure+lines+paint) 2164 us 804.7 ns/glyph (1745 measured + 944 painted) 127291 ns/paragraph | passes=100
+round 3 load=6.54 5.45 5.31 nproc=20
+BEFORE SPEED vendored inter+jetbrains-mono+noto-sans: blocks=17 words=167 lines=22 | words-measure 2728 us/page 3406.3 ns/glyph | page load (measure+lines+paint) 7365 us 2734.9 ns/glyph-measured (1747) 433238 ns/paragraph | passes=100
+BEFORE SPEED dejavu-era dejavu-sans+dejavu-mono (host files): blocks=17 words=167 lines=24 | words-measure 1097 us/page 1369.3 ns/glyph | page load (measure+lines+paint) 3653 us 1358.4 ns/glyph-measured (1745) 214872 ns/paragraph | passes=100
+AFTER  SPEED vendored inter+jetbrains-mono+noto-sans: blocks=17 words=167 lines=22 | words-measure 1307 us/page 1631.9 ns/glyph | page load (measure+lines+paint) 4603 us 1709.3 ns/glyph (1747 measured + 946 painted) 270775 ns/paragraph | passes=100
+AFTER  SPEED dejavu-era dejavu-sans+dejavu-mono (host files): blocks=17 words=167 lines=24 | words-measure 645 us/page 805.2 ns/glyph | page load (measure+lines+paint) 2942 us 1094.1 ns/glyph (1745 measured + 944 painted) 173066 ns/paragraph | passes=100
