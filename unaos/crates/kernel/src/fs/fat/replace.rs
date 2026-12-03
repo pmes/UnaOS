@@ -8,8 +8,8 @@
 //! this file supplies the device calls (through the existing `FatFs` primitives, a child module so it
 //! calls them rather than copying them) and the kernel's own concurrency:
 //!
-//! * the FAT write gate ([`gate_wait`] / [`gate_try`]): every `FatBackend` mutator and `replace` take it,
-//!   so a mount-table unlink, write, truncate, rename or create never interleaves a swap;
+//! * the per-volume FAT lock ([`vol_lock`]): every `FatBackend` mutator, `replace` and a FAT composite take
+//!   it, so a mount-table unlink, write, truncate, rename or create never interleaves a swap;
 //! * the slot compare ([`slot_matches`]): the swap's publish, `write_grow`'s publish
 //!   ([`publish_dirent_if`]) and the deferred SD publish write a directory slot only while it still names
 //!   the chain the writer started from; a stale writer gets `FatError::Stale` and publishes nothing;
@@ -19,8 +19,9 @@
 //!
 //! Every FAT source answers `IssueOrderOnly` except the two with a real device flush (AHCI under
 //! `ahciroot`, NVMe), where FAT writes are refused anyway: no FAT replace today is `Durable`.
-//! X86 ROSTER: the gate serializes the `FatBackend` mutators and `replace` among themselves only; the
-//! direct `FatFs` writers of the roster (fs/fat.rs `with_fat_lock`) are not behind it.
+//! X86 ROSTER: the volume lock serializes the `FatBackend` mutators and `replace` among themselves; the direct
+//! `FatFs` writers of the roster are not behind it, but since R12 every FAT-table write on x86 passes the REAL
+//! `with_fat_lock` (preempt-off + `FAT_MUTATION`), so no two writers can claim one cluster.
 
 use super::{with_dir_lock_src, BlockSource, FatError, FatFs, FatKind, SECTOR_SIZE};
 use alloc::vec::Vec;
@@ -91,28 +92,38 @@ pub(crate) fn slot_read(fs: &FatFs, lba: u64, off: usize) -> Result<Option<([u8;
     Ok(Some((n, slot_first(&buf, off))))
 }
 
-// ───────────────────────────── the FAT volume mutation lock ─────────────────────────────
+// ───────────────────────────── the FAT volume mutation lock (one per volume) ─────────────────────────────
 //
-// ONE per-boot try-lock for every FAT volume (FATREPLACE Revision 4, the seat's ruling): `FatBackend::replace`
-// holds it from its locate to the old chain's free; every other `FatBackend` mutator holds it for its body;
-// `MountTable::put_file` / `put_file_atomic` / `write_all_at` hold it across their steps when their path is on
-// FAT (`VfsBackend::fat_source`), so a composite answers busy only before its first step. Re-entrant by owner:
-// the owner is `(current task id)` or `cpu | 1<<63` outside a task, READ WITH INTERRUPTS MASKED (no steal
-// between the CPU read and the id load). Release decrements the depth and, at 0, clears the owner BEFORE the
-// flag. A waiter retries (`hlt` when interrupts are on, `spin_loop` when masked) for 4 x `hw_wait_budget()`, then
-// answers busy with nothing written, and says the holder once. Never held masked by its holder, never taken
-// from IRQ context, never slept on. Order: SAVE_LOCK -> FAT_VOL_LOCK -> NAMESPACE -> DIR, FAT_VOL_LOCK -> UnaFS
-// MOUNT; no MOUNT or NAMESPACE holder may call a `MountTable` composite or a `FatBackend` mutator. A lock
-// leaked by a dead holder makes every FAT mutator answer busy until reboot (bounded, true). Why the x86
-// FAT_MUTATION stays inert and this is not: that lock is held MASKED, and an x86 `hlt` with IF=0 never wakes;
-// this one is never held or waited on masked by a sleeper. X86 ROSTER: the direct `FatFs` writers (rows 3,
-// 4/5, 7, 9; fs/users.rs, video/prtscr.rs, selfhost/extract.rs, fs/holocron.rs, the shell's own) are NOT
-// behind it. `RemFat`'s dirty-bit write runs outside it (sticks have no `replace`).
+// A per-VOLUME try-lock (FATREPLACE R4/R12, the seat's ruling): `FatBackend::replace` holds its volume's slot from
+// its locate to the old chain's free; every other `FatBackend` mutator holds it for its body; `MountTable::put_file`
+// / `put_file_atomic` / `write_all_at` hold it across their steps when their path is on FAT (`VfsBackend::fat_source`),
+// so a composite answers busy only before its first step. A composite holds only ITS volume's slot (its temp and its
+// target are one volume, and `MountTable::rename` refuses a cross-volume move), so no slot order is needed. Slot =
+// the source's kind/index (`slot_of`), an overflow folded onto a shared slot. Re-entrant by owner: the owner is the
+// current task id, or `cpu | 1<<63` outside a task, READ WITH INTERRUPTS MASKED (no steal between the CPU read and the
+// id load). Release decrements the depth and, at 0, clears the owner BEFORE the flag. A waiter retries (`hlt` when
+// interrupts are on, `spin_loop` when masked) for 4 x `hw_wait_budget()`, then answers busy with nothing written, and
+// says the holder once. Never held masked by its holder, never taken from IRQ context, never slept on. A task that
+// dies holding a slot has it released by `lockowner::release_dead` (x86; aarch64 still leaks it, stated). Order:
+// SAVE_LOCK -> FAT volume slot -> NAMESPACE -> DIR / FAT_MUTATION, slot -> UnaFS MOUNT; no MOUNT or NAMESPACE holder may
+// call a `MountTable` composite or a `FatBackend` mutator. The x86 FAT-table lock itself (`fs/fat.rs` `with_fat_lock`)
+// is REAL since R12 (preempt-off + `FAT_MUTATION`), so every cluster claim on x86 is exclusive across CPUs, the direct
+// `FatFs` writers' included; this slot is the coarser exclusion that keeps mount-table writers off a file mid-swap.
 
-static VOL_LOCK: AtomicBool = AtomicBool::new(false);
-static VOL_OWNER: AtomicU64 = AtomicU64::new(0);
-static VOL_DEPTH: AtomicU32 = AtomicU32::new(0);
-static VOL_SITE: AtomicU64 = AtomicU64::new(0);
+const SLOTS: usize = 10;
+static VOL_LOCK: [AtomicBool; SLOTS] = [const { AtomicBool::new(false) }; SLOTS];
+static VOL_OWNER: [AtomicU64; SLOTS] = [const { AtomicU64::new(0) }; SLOTS];
+static VOL_DEPTH: [AtomicU32; SLOTS] = [const { AtomicU32::new(0) }; SLOTS];
+
+fn slot_of(source: BlockSource) -> usize {
+    match source {
+        BlockSource::Default => 0,
+        BlockSource::Usb => 1,
+        BlockSource::UsbN(n) => 2 + (n as usize % 4),
+        #[allow(unreachable_patterns)]
+        _ => SLOTS - 1, // the card, SATA and NVMe sources share the last slot
+    }
+}
 
 fn me() -> u64 {
     crate::arch::without_interrupts(|| {
@@ -121,39 +132,40 @@ fn me() -> u64 {
     })
 }
 
-/// The held FAT volume lock (one level of it); released on drop.
-pub(crate) struct VolGuard(());
+/// One level of a held FAT volume slot; released on drop.
+pub(crate) struct VolGuard(usize);
 
 impl Drop for VolGuard {
     fn drop(&mut self) {
-        if VOL_DEPTH.fetch_sub(1, Ordering::SeqCst) == 1 {
-            VOL_OWNER.store(0, Ordering::SeqCst);
-            VOL_LOCK.store(false, Ordering::SeqCst);
+        let i = self.0;
+        if VOL_DEPTH[i].fetch_sub(1, Ordering::SeqCst) == 1 {
+            VOL_OWNER[i].store(0, Ordering::SeqCst);
+            VOL_LOCK[i].store(false, Ordering::SeqCst);
         }
     }
 }
 
-/// Take the FAT volume lock for `by`; `None` = held by another owner past the budget (the caller answers busy,
+/// Take `source`'s FAT volume slot for `by`; `None` = held by another owner past the budget (the caller answers busy,
 /// nothing written).
-pub(crate) fn vol_lock(by: &'static str) -> Option<VolGuard> {
+pub(crate) fn vol_lock(by: &'static str, source: BlockSource) -> Option<VolGuard> {
+    let i = slot_of(source);
     let id = me();
-    if VOL_LOCK.load(Ordering::SeqCst) && VOL_OWNER.load(Ordering::SeqCst) == id {
-        VOL_DEPTH.fetch_add(1, Ordering::SeqCst);
-        return Some(VolGuard(()));
+    if VOL_LOCK[i].load(Ordering::SeqCst) && VOL_OWNER[i].load(Ordering::SeqCst) == id {
+        VOL_DEPTH[i].fetch_add(1, Ordering::SeqCst);
+        return Some(VolGuard(i));
     }
     let start = crate::arch::now_cycles();
     let budget = crate::arch::hw_wait_budget().saturating_mul(4);
     loop {
-        if VOL_LOCK.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-            VOL_OWNER.store(id, Ordering::SeqCst);
-            VOL_DEPTH.store(1, Ordering::SeqCst);
-            VOL_SITE.store(by.as_ptr() as u64, Ordering::Relaxed);
-            return Some(VolGuard(()));
+        if VOL_LOCK[i].compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+            VOL_OWNER[i].store(id, Ordering::SeqCst);
+            VOL_DEPTH[i].store(1, Ordering::SeqCst);
+            return Some(VolGuard(i));
         }
         if crate::arch::now_cycles().wrapping_sub(start) >= budget {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
-                serial_println!("[fatreplace] FAT volume lock busy by={} holder={:#x} (bounded wait over; nothing written)", by, VOL_OWNER.load(Ordering::SeqCst));
+                serial_println!("[fatreplace] FAT volume lock busy by={} slot={} holder={:#x} (bounded wait over; nothing written)", by, i, VOL_OWNER[i].load(Ordering::SeqCst));
             }
             return None;
         }
@@ -163,6 +175,28 @@ pub(crate) fn vol_lock(by: &'static str) -> Option<VolGuard> {
             crate::hlt();
         }
     }
+}
+
+/// `lockowner::release_dead`: every FAT volume slot the dead task `tid` holds goes back, said once.
+pub(crate) fn release_dead(tid: u64) {
+    if tid == 0 {
+        return;
+    }
+    for i in 0..SLOTS {
+        if VOL_LOCK[i].load(Ordering::SeqCst) && VOL_OWNER[i].load(Ordering::SeqCst) == tid {
+            VOL_DEPTH[i].store(0, Ordering::SeqCst);
+            VOL_OWNER[i].store(0, Ordering::SeqCst);
+            VOL_LOCK[i].store(false, Ordering::SeqCst);
+            serial_println!("[fatreplace] FAT volume lock released on death slot={} tid={}", i, tid);
+        }
+    }
+}
+
+/// The 32-byte slot's attribute byte at `(lba, off)` (`None` when it is not a live file).
+pub(crate) fn slot_attr(fs: &FatFs, lba: u64, off: usize) -> Option<u8> {
+    let mut buf = [0u8; SECTOR_SIZE];
+    fs.rd_sector(lba, &mut buf).ok()?;
+    if slot_live_file(&buf, off) { Some(buf[off + 11]) } else { None }
 }
 
 // ───────────────────────────── the reader fence ─────────────────────────────
@@ -210,6 +244,9 @@ fn publish_if_inner(fs: &FatFs, expect: u32, lba: u64, off: usize, first: u32, s
     let ok = with_dir_lock_src(fs.source, "write_grow_publish_if", || {
         let mut buf = [0u8; SECTOR_SIZE];
         fs.rd_sector(lba, &mut buf)?;
+        if buf[off] == 0xE5 && expect != 0 && slot_first(&buf, off) == expect {
+            return Ok(true); // the writer's own file was unlinked while it held it: its chain grows, nothing is published (POSIX)
+        }
         if !slot_matches(&buf, off, None, expect, None) {
             return Ok(false);
         }
@@ -806,8 +843,8 @@ impl EntryVolume for FatSwapVol<'_> {
             return Ok(PublishNew::Present { at, facts });
         }
         let slots = self.dir_slots(dir).map_err(devf)?;
-        if choose(&slots) != Some(staged) {
-            return Ok(PublishNew::NoRoom);
+        if choose(&slots).map(|c| c.short) != Some(staged.short) {
+            return Ok(PublishNew::NoRoom); // the short slot is no longer the one the rule picks (a staged spacer is re-checked below)
         }
         if slots.iter().any(|s| s.b0 != 0x00 && s.b0 != 0xE5 && s.attr != 0x0F && s.attr & 0x08 == 0 && {
             let mut b = [0u8; SECTOR_SIZE];
@@ -1011,6 +1048,117 @@ pub mod fixture {
                 CONC_OK.fetch_add(1, Ordering::SeqCst);
             }
         }
+    }
+
+    // ── R12 legs: the volume lock contended from another CPU, the name tie, the reader fence, x86 claim exclusion ──
+    static CON_GO: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    static CON_DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    static CON_EARLY: AtomicU32 = AtomicU32::new(0);
+    static XC_DUP: AtomicU32 = AtomicU32::new(0);
+    static XC_CLAIMS: AtomicU32 = AtomicU32::new(0);
+    static XC_DONE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+    static XC_HELD: [[AtomicU32; 8]; 2] = [[const { AtomicU32::new(0) }; 8], [const { AtomicU32::new(0) }; 8]];
+    static XC_TOUCHED: crate::sync::Mutex<Vec<u32>> = crate::sync::Mutex::new(Vec::new());
+
+    /// Another CPU: on GO, a `FatBackend` create through its own mount table (must wait for the swap's volume lock).
+    #[cfg(target_arch = "x86_64")]
+    fn contend_task(_: usize) {
+        let t0 = crate::arch::ms();
+        while !CON_GO.load(Ordering::SeqCst) && crate::arch::ms().saturating_sub(t0) < 60_000 {
+            crate::hlt();
+        }
+        if let Some(src) = src() {
+            let _ = reader_table(src).create("/FRPLX.TXT", crate::fs::vfs::NodeKind::File, K);
+        }
+        CON_DONE.store(true, Ordering::SeqCst);
+    }
+
+    /// Callback at the publish index: start the other CPU's create, and see that it stays blocked ~50 ms.
+    fn contend_cb(i: u32) {
+        if i != fx::publish_at() {
+            return;
+        }
+        CON_GO.store(true, Ordering::SeqCst);
+        let t0 = crate::arch::ms();
+        while crate::arch::ms().saturating_sub(t0) < 50 {
+            if CON_DONE.load(Ordering::SeqCst) {
+                CON_EARLY.fetch_add(1, Ordering::SeqCst);
+                return;
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    /// Callback at write 0: rename the file in place behind the swap's back (a direct `rename_entry`, as an EL0 path would).
+    fn nametie_cb(i: u32) {
+        if i != 0 {
+            return;
+        }
+        if let Some(src) = src() {
+            if let Ok(fs) = crate::fs::fat::mount_source(src) {
+                let _ = fs.rename_entry(0, LEAF, "FRPLN.TXT");
+            }
+        }
+    }
+
+    /// One side of `xclaim`: a fixed count of 1-cluster claims, each checked EOC in both copies and absent from the other
+    /// side's held set, held up to 8, then freed (checked EOC before the free).
+    fn xclaim_side(side: usize) {
+        let Some(src) = src() else { return };
+        let Ok(fs) = crate::fs::fat::mount_source(src) else { return };
+        let other = 1 - side;
+        let mut held: Vec<u32> = Vec::new();
+        let mut n = 0u32;
+        let mut tries = 0u32;
+        while n < 400 && tries < 4000 {
+            tries += 1;
+            let c = match fs.claim_run(1, None, false) {
+                Ok(r) => r[0],
+                Err(_) => continue, // Busy (every run lost a race): a retry, not a duplicate
+            };
+            n += 1;
+            XC_CLAIMS.fetch_add(1, Ordering::SeqCst);
+            XC_TOUCHED.lock().push(c);
+            let eoc = |c: u32| (0..fs.num_fats()).all(|k| fs.fat_entry_copy(c, k).map_or(false, |e| fs.is_eoc(e)));
+            if !eoc(c) || XC_HELD[other].iter().any(|h| h.load(Ordering::SeqCst) == c) {
+                XC_DUP.fetch_add(1, Ordering::SeqCst);
+            }
+            if let Some(slot) = XC_HELD[side].iter().find(|h| h.load(Ordering::SeqCst) == 0) {
+                slot.store(c, Ordering::SeqCst);
+            }
+            held.push(c);
+            if held.len() >= 8 {
+                for &h in &held {
+                    if !eoc(h) {
+                        XC_DUP.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if let Some(slot) = XC_HELD[side].iter().find(|x| x.load(Ordering::SeqCst) == h) {
+                        slot.store(0, Ordering::SeqCst);
+                    }
+                    let _ = fs.set_fat_entry(h, 0);
+                }
+                held.clear();
+            }
+        }
+        for &h in &held {
+            if let Some(slot) = XC_HELD[side].iter().find(|x| x.load(Ordering::SeqCst) == h) {
+                slot.store(0, Ordering::SeqCst);
+            }
+            let _ = fs.set_fat_entry(h, 0);
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    fn xclaim_task(_: usize) {
+        xclaim_side(1);
+        XC_DONE.store(true, Ordering::SeqCst);
+    }
+
+    /// The other CPU for a spawned leg (`None` = a uniprocessor boot: the leg says `skip`).
+    #[cfg(target_arch = "x86_64")]
+    fn other_cpu() -> Option<usize> {
+        let me = crate::arch::percpu::this_cpu().cpu_index as usize;
+        crate::arch::smp::online_aps().into_iter().find(|&c| c != me)
     }
 
     #[derive(Default)]
@@ -1217,6 +1365,113 @@ pub mod fixture {
             }
         }
 
+        // R12 — contended: a FatBackend create from another CPU during the swap must wait for the volume lock.
+        #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
+        let mut contended = "skip";
+        #[cfg(target_arch = "x86_64")]
+        if let Some(cpu) = other_cpu() {
+            let _ = mt.put_file(PATH, &old, K);
+            let _ = mt.unlink("/FRPLX.TXT", K);
+            CON_GO.store(false, Ordering::SeqCst);
+            CON_DONE.store(false, Ordering::SeqCst);
+            CON_EARLY.store(0, Ordering::SeqCst);
+            crate::arch::sched::spawn("frpl-contend", contend_task, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+            fx::arm(src, fx::NONE, u32::MAX, Some(contend_cb));
+            let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
+            fx::disarm();
+            let t0 = crate::arch::ms();
+            while !CON_DONE.load(Ordering::SeqCst) && crate::arch::ms().saturating_sub(t0) < 15_000 {
+                crate::hlt();
+            }
+            let created = mt.stat("/FRPLX.TXT").is_ok();
+            contended = if CON_EARLY.load(Ordering::SeqCst) == 0 && CON_DONE.load(Ordering::SeqCst) && created && matches!(a.outcome, ReplaceOutcome::Replaced) { "blocked" } else { "interleaved" };
+            let _ = mt.unlink("/FRPLX.TXT", K);
+        }
+
+        // R12 — nametie: an in-place rename between the locate and the publish must make the swap answer Kept.
+        let _ = mt.put_file(PATH, &old, K);
+        let _ = mt.unlink("/FRPLN.TXT", K);
+        fx::arm(src, fx::NONE, u32::MAX, Some(nametie_cb));
+        let a = mt.replace(PATH, &new, K, ReplaceOpts::default());
+        fx::disarm();
+        let renamed = mt.read("/FRPLN.TXT", 0, 1 << 20).ok();
+        let nametie = matches!(a.outcome, ReplaceOutcome::Kept(_)) && observe(src) == Err("absent") && renamed.as_deref() == Some(&old[..]);
+        if let Ok(fs) = crate::fs::fat::mount_source(src) {
+            let _ = fs.rename_entry(0, "FRPLN.TXT", LEAF);
+        }
+
+        // R12 — fence: a reader whose first attempt resolved the OLD entry, then the swap published and freed it, then the
+        // freed clusters were overwritten: the fence must re-run it and return the NEW bytes.
+        let _ = mt.put_file(PATH, &old, K);
+        let mut attempts = 0u32;
+        let fenced = super::seq_read(|| {
+            attempts += 1;
+            let fs = crate::fs::fat::mount_source(src).map_err(|_| crate::fs::vfs::VfsError::Backend("mount"))?;
+            let (de, _, _) = fs.locate_in_dir(0, LEAF).map_err(|_| crate::fs::vfs::VfsError::NoSuchPath)?;
+            let mut v = Vec::new();
+            if attempts == 1 {
+                let chain = fs.chain_clusters(de.first_cluster()).unwrap_or_default();
+                let _ = mt.replace(PATH, &new, K, ReplaceOpts::default());
+                let junk = alloc::vec![b'#'; chain.len() * 512];
+                let _ = fs.write_span(&chain, 0, &junk);
+                let _ = fs.read_span(&chain, 0, de.size as usize, &mut v);
+                return Ok(v);
+            }
+            fs.read_at(de.first_cluster(), de.size, 0, &mut v, de.size as usize).map_err(|_| crate::fs::vfs::VfsError::Backend("read"))?;
+            Ok(v)
+        });
+        let fence = fenced.as_deref() == Ok(&new[..]) && attempts >= 2;
+
+        // R12 — xclaim: two writers on two CPUs claim and free 1-cluster chains; no cluster may be claimed twice.
+        #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
+        let mut xclaim = "skip";
+        #[cfg(target_arch = "x86_64")]
+        if let Some(cpu) = other_cpu() {
+            XC_DUP.store(0, Ordering::SeqCst);
+            XC_CLAIMS.store(0, Ordering::SeqCst);
+            XC_DONE.store(false, Ordering::SeqCst);
+            XC_TOUCHED.lock().clear();
+            crate::arch::sched::spawn("frpl-xclaim", xclaim_task, 0, cpu, crate::arch::sched::PRIO_NORMAL);
+            xclaim_side(0);
+            let t0 = crate::arch::ms();
+            while !XC_DONE.load(Ordering::SeqCst) && crate::arch::ms().saturating_sub(t0) < 60_000 {
+                crate::hlt();
+            }
+            if let Ok(fs) = crate::fs::fat::mount_source(src) {
+                for &c in XC_TOUCHED.lock().iter() {
+                    if (0..fs.num_fats()).any(|k| fs.fat_entry_copy(c, k).map_or(true, |e| e != 0)) {
+                        XC_DUP.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            }
+            xclaim = if XC_DONE.load(Ordering::SeqCst) && XC_DUP.load(Ordering::SeqCst) == 0 && XC_CLAIMS.load(Ordering::SeqCst) >= 400 { "ok" } else { "bad" };
+        }
+
+        // R12 — spacer: a first save whose spacer lands in another sector (slot 14 a live long-name component, slot 15
+        // the 0x00 terminator, 512-byte clusters: the entry goes into a grown cluster) must answer Replaced, not dir-full.
+        let mut spacer = false;
+        if let Ok(fs) = crate::fs::fat::mount_source(src) {
+            let _ = fs.create_dir(0, "FRSPC");
+            if let Ok((d, _, _)) = fs.locate_in_dir(0, "FRSPC") {
+                let dc = d.first_cluster();
+                let mut ok = true;
+                for k in 0..13 {
+                    let nm = alloc::format!("F{:02}.TXT", k);
+                    ok &= fs.create_in_dir(dc, &nm, 0x20).is_ok();
+                }
+                if let Ok((_, l, o)) = fs.locate_in_dir(dc, "F12.TXT") {
+                    let mut b = [0u8; SECTOR_SIZE];
+                    if fs.rd_sector(l, &mut b).is_ok() {
+                        b[o] = 0x41; // a component's ordinal (first and last)
+                        b[o + 11] = 0x0F; // the long-name attribute
+                        ok &= fs.wr_sector(l, &b).is_ok();
+                    }
+                }
+                let a = mt.replace("/FRSPC/FRPLS.TXT", &new, K, ReplaceOpts::default());
+                spacer = ok && matches!(a.outcome, ReplaceOutcome::Replaced) && mt.read("/FRSPC/FRPLS.TXT", 0, 1 << 20).ok() == Some(new.clone());
+            }
+        }
+
         // The real caller: the trash index writer, first write (create) then a second (the replace).
         let tp = "/FRPLTR.IDX";
         let _ = mt.unlink(tp, K);
@@ -1244,10 +1499,15 @@ pub mod fixture {
             && create_clean_ok
             && c.mixed == 0
             && c.replaced > 0
-            && c.kept > 0;
+            && c.kept > 0
+            && contended != "interleaved"
+            && nametie
+            && fence
+            && xclaim != "bad"
+            && spacer;
         serial_println!(
-            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} barrier={} order={} src={} caller=trash:{} -> {} ::",
-            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, barrier, order, src.name(),
+            ":: FATREPLACE: writes={} publish_at={} cases={} replaced={} kept={} unsure={} mixed={} reader_mixed={} desc_mixed={} desc_reverts={} stale_refused={} clobbered={} lost_clusters={} lost_max={} reader_leg_lost={} create_writes={} create_cases={} created={} create_kept={} create_unsure={} create_mixed={} create_lost={} contended={} nametie={} fence={} fence_attempts={} xclaim={} xclaim_claims={} xclaim_dup={} spacer={} barrier={} order={} src={} caller=trash:{} -> {} ::",
+            n, p, t.cases, t.replaced, t.kept, t.unsure, t.mixed, rmix, dmix, rev, stale, clobbered, t.lost, t.lost_max, rd_lost, cn, c.cases, c.replaced, c.kept, c.unsure, c.mixed, c.lost, contended, nametie, fence, attempts, xclaim, XC_CLAIMS.load(Ordering::SeqCst), XC_DUP.load(Ordering::SeqCst), spacer, barrier, order, src.name(),
             if caller_ok { "ok" } else { "bad" }, if pass { "PASS" } else { "FAIL" }
         );
         if let Some(b) = t.first_bad.or(c.first_bad) {

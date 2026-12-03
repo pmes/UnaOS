@@ -27912,7 +27912,7 @@ pub(crate) fn fat_replace_rekey(dir_lba: u64, dir_off: u32, first: u32, only_if_
             return true;
         }
         let Some(existing) = crate::fs::unafs::native_acl_read_on(fs, dir_lba, dir_off) else {
-            return true;
+            return false; // FATREPLACE R12: a named owner's row that cannot be read fails CLOSED (the replace answers Kept("acl"))
         };
         if only_if_zero && existing.first_cluster != 0 {
             return true;
@@ -27923,7 +27923,7 @@ pub(crate) fn fat_replace_rekey(dir_lba: u64, dir_off: u32, first: u32, only_if_
         let grefs: alloc::vec::Vec<(&[u8], &[u8])> = gv.iter().map(|(k, v)| (k.as_slice(), v.as_slice())).collect();
         crate::fs::unafs::native_acl_write_on(fs, dir_lba, dir_off, &existing.name, first, &owner_bytes, &grefs)
     })
-    .unwrap_or(true)
+    .unwrap_or(false) // FATREPLACE R12: no UnaFS volume bound for a named owner's row: fail CLOSED
 }
 
 /// A mount-table delete of an owned file: its durable row cleared first (K1-F2's order). Public file: zero I/O.

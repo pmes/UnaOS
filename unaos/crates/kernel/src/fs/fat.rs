@@ -983,7 +983,7 @@ fn write_sectors(source: BlockSource, lba: u64, buf: &[u8]) -> Result<(), FatErr
 /// x86 is EXCLUDED because its `hlt` under a cleared IF never wakes — masking IRQs across it would hang; the
 /// x86 side carries its own U11x concurrency model in `arch/x86_64` regardless. Full traced citation chain:
 /// `docs/dev/OS/01_BOOT_HAL/arch_arm64.md` ("PH-3 — is the aarch64 block-write path 'fully polled emmc2'?").
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))] // FATREPLACE R12 (SR10253): both arches take it now (x86 under preempt-off, never masked)
 static FAT_MUTATION: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
 
 /// Run `f` under the FAT-table mutation lock (aarch64), or unchanged (other arches).
@@ -1095,11 +1095,11 @@ fn with_fat_lock<R>(f: impl FnOnce() -> R) -> R {
 ///
 /// THE RULE FOR A NEW X86 FAT WRITER: join one of the schemes above (submit through the storage service task,
 /// or run in program order on the BSP main loop ahead of the launchers), and add yourself to this roster.
-/// Do NOT make this lock real here: masking IRQs across the `hlt`-driven xHCI BOT pump would hang the core.
+/// FATREPLACE R12 (SR10253) MADE THIS LOCK REAL, WITHOUT MASKING: x86 takes `FAT_MUTATION` under this CPU's preempt-off hold, interrupts as the caller had them (the old objection was to MASKING across the `hlt`-driven BOT pump, which this does not do). Every FAT-table write on x86 (set_fat_entry, alloc_cluster's and claim_run's compare-and-claim) is therefore exclusive across CPUs whoever the caller is (rows 1-12 alike); a dead holder is released by `sync::release_task`; a waiter spins preempt-off, bounded by the holder's device calls (a failing stick's per-sector BOT deadline is the worst case), as on aarch64. The witness tripwire below counts INSIDE the lock, so its FAT-table overlap count now reads 0 by construction (the directory count is still evidence).
 #[cfg(all(not(target_arch = "aarch64"), not(feature = "witness")))]
 #[inline(always)]
 fn with_fat_lock<R>(f: impl FnOnce() -> R) -> R {
-    f()
+    let h = crate::arch::sched::preemptoff::hold(); let r = { let _guard = FAT_MUTATION.lock(); f() }; crate::arch::sched::preemptoff::put(h); r // FATREPLACE R12: the real x86 FAT lock (see the rule above)
 }
 
 /// Witness-build x86 [`with_fat_lock`]: the passthrough PLUS the roster tripwire (see
@@ -1107,7 +1107,7 @@ fn with_fat_lock<R>(f: impl FnOnce() -> R) -> R {
 #[cfg(all(not(target_arch = "aarch64"), feature = "witness"))]
 #[inline]
 fn with_fat_lock<R>(f: impl FnOnce() -> R) -> R {
-    x86_rmw_tripwire(&FAT_RMW_INFLIGHT, &FAT_RMW_OVERLAPS, "FAT-table", f)
+    let h = crate::arch::sched::preemptoff::hold(); let r = { let _guard = FAT_MUTATION.lock(); x86_rmw_tripwire(&FAT_RMW_INFLIGHT, &FAT_RMW_OVERLAPS, "FAT-table", f) }; crate::arch::sched::preemptoff::put(h); r // FATREPLACE R12: the real lock, the tripwire inside it
 }
 
 /// F3-M2: the DIRECTORY-sector mutation lock — the twin of [`FAT_MUTATION`] for the three directory-sector

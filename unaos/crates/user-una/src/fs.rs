@@ -148,7 +148,40 @@ pub fn list(path: &str) -> Result<Vec<String>, i64> {
 }
 
 /// The whole file, up to `max` bytes. `Err(E2BIG)` when the file is longer than `max` and `strict`.
+/// FATREPLACE (LEDGER SR10253): the Trash index (`trash_core::INDEX`), which the kernel replaces whole, is re-read when
+/// its `stat` (size, id, mtime) differs before and after the chunked read (at most 3 tries, then -EAGAIN), so ring 3
+/// never takes an old prefix with a new suffix. On FAT the stat compares size and mtime only (no id; a 2 s mtime;
+/// none while the clock is unset): enough for the index, whose size changes on every kernel trash op.
 pub fn read_file(path: &str, max: usize, strict: bool) -> Result<Vec<u8>, i64> {
+    if trash_core::leaf(path) != trash_core::INDEX {
+        return read_file_once(path, max, strict);
+    }
+    for _ in 0..3 {
+        let before = stat_mark(path)?;
+        let out = read_file_once(path, max, strict)?;
+        if stat_mark(path)? == before {
+            return Ok(out);
+        }
+    }
+    Err(una_abi::EAGAIN)
+}
+
+/// `(size, id, mtime)` from `SYS_STAT`, for [`read_file`]'s re-read rule.
+fn stat_mark(path: &str) -> Result<(u64, u64, u64), i64> {
+    let mut st = [0u8; una_abi::USER_STAT_LEN];
+    let r = sys(una_abi::SYS_STAT, path.as_ptr() as u64, path.len() as u64, st.as_mut_ptr() as u64, 0);
+    if r < 0 {
+        return Err(r);
+    }
+    let u64_at = |o: usize| {
+        let mut b = [0u8; 8];
+        b.copy_from_slice(&st[o..o + 8]);
+        u64::from_le_bytes(b)
+    };
+    Ok((u64_at(8), u64_at(16), u64_at(24)))
+}
+
+fn read_file_once(path: &str, max: usize, strict: bool) -> Result<Vec<u8>, i64> {
     let mut out = Vec::new();
     let mut buf = alloc::vec![0u8; 4096];
     loop {
@@ -386,9 +419,15 @@ impl trash_core::TrashFs for PathTrash {
         read_file(path, CAT_MAX, true).ok()
     }
     fn write_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        if trash_core::leaf(path) == trash_core::INDEX {
+            return Err(alloc::format!("write {}: the kernel owns the Trash index (one writer, FATREPLACE SR10253)", path));
+        }
         write_file(path, bytes).map(|_| ()).map_err(|e| alloc::format!("write {} {}", errno_word(e), e))
     }
     fn append_file(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        if trash_core::leaf(path) == trash_core::INDEX {
+            return Err(alloc::format!("append {}: the kernel owns the Trash index (one writer, FATREPLACE SR10253)", path));
+        }
         let mut all = read_file(path, CAT_MAX, true).unwrap_or_default();
         all.extend_from_slice(bytes);
         self.write_file(path, &all)

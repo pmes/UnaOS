@@ -1450,7 +1450,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn create(&self, rel: &str, kind: NodeKind, principal: &str) -> Result<Stat, VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("create").ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("create", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         // Reject an existing name (create is not idempotent-overwrite).
@@ -1474,7 +1474,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn write(&self, rel: &str, offset: u64, data: &[u8], principal: &str) -> Result<usize, VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("write").ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("write", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let off32: u32 = offset.try_into().map_err(|_| VfsError::Unsupported)?;
@@ -1496,7 +1496,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn truncate(&self, rel: &str, size: u64, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("truncate").ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("truncate", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
@@ -1530,7 +1530,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn unlink(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("unlink").ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("unlink", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, dir_lba, dir_off) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
@@ -1553,7 +1553,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn rename(&self, from_rel: &str, to_rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(from_rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("rename").ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(from_rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("rename", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (sparent, sleaf) = self.parent(&fs, from_rel)?;
         let (dparent, dleaf) = self.parent(&fs, to_rel)?;
@@ -1589,7 +1589,7 @@ impl VfsBackend for FatBackend {
     }
 
     fn remove_dir(&self, rel: &str, principal: &str) -> Result<(), VfsError> {
-        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("remove_dir").ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
+        self.authorize_write(rel, principal)?; let _vl = crate::fs::fat::replace::vol_lock("remove_dir", self.source).ok_or(VfsError::Backend("busy"))?; // FATREPLACE (SR10253): the FAT volume try-lock for the verb's whole body
         let fs = crate::fs::fat::mount_source(self.source).map_err(fat_err)?;
         let (parent, leaf) = self.parent(&fs, rel)?;
         let (de, _, _) = fs.locate_in_dir(parent, &leaf).map_err(fat_err)?;
@@ -4195,8 +4195,11 @@ impl MountTable {
     /// its own steps never meet it); `Err(busy)` before the first step; `None` off FAT.
     pub(crate) fn fat_hold(&self, path: &str) -> Result<Option<crate::fs::fat::replace::VolGuard>, VfsError> {
         match self.resolve(path) {
-            Ok((b, _)) if b.fat_source().is_some() => crate::fs::fat::replace::vol_lock("composite").map(Some).ok_or(VfsError::Backend("busy")),
-            _ => Ok(None),
+            Ok((b, _)) => match b.fat_source() {
+                Some(src) => crate::fs::fat::replace::vol_lock("composite", src).map(Some).ok_or(VfsError::Backend("busy")),
+                None => Ok(None),
+            },
+            Err(_) => Ok(None),
         }
     }
 }
@@ -4218,7 +4221,7 @@ impl FatBackend {
         if data.len() > FAT_REPLACE_MAX_BYTES {
             return kept(VfsError::Unsupported);
         }
-        let Some(_vl) = fr::vol_lock("replace") else { return kept(VfsError::Backend("busy")) };
+        let Some(_vl) = fr::vol_lock("replace", self.source) else { return kept(VfsError::Backend("busy")) };
         let fs = match crate::fs::fat::mount_source(self.source) {
             Ok(f) => f,
             Err(e) => return kept(fat_err(e)),
@@ -4246,6 +4249,9 @@ impl FatBackend {
             Ok(c) if c.len() <= FAT_REPLACE_MAX_OLD_CLUSTERS => {}
             Ok(_) => return kept(VfsError::Unsupported),
             Err(e) => return kept(fat_err(e)),
+        }
+        if fr::slot_attr(&fs, lba, off).is_some_and(|a| a & 0x05 != 0) {
+            return kept(VfsError::Backend("read-only")); // the read-only or system bit: the file is not ours to replace
         }
         let name = match fr::slot_read(&fs, lba, off) {
             Ok(Some((n, _))) => n,
