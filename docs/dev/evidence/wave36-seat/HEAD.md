@@ -71,3 +71,13 @@
     logs your row cites are COPIED into `docs/dev/evidence/wave36-seat/<your arc>/` in the same commit and the row
     cites that path. Run `bash unaos/scripts/ledger-check.sh` before the commit and state in the hand-back that your
     row adds no GATE-LEDGER finding (give the RED count before and after).
+21. THE BRANCH REGISTRY (docs/dev/exec-branches.txt; the rule is its own header and unaos/scripts/branch-census.sh;
+    SR1315 repaired 1,596 lines the seat's tooling wrote wrong and a hand `sort -u` that destroyed the header). ONE
+    shape, one line per REF: `<full refname> <tip-sha> <STATE> <arg> <YYYY-MM-DD>`, STATE one of IN-FLIGHT,
+    FOLDED-BY-HAND, FOLDED-OFF-TRACK, SUPERSEDED, WIP-SURVIVOR, LOST. The SEAT writes it, never an executor: at the
+    cut (`refs/heads/exec-rmbp-<n> <cut-sha> IN-FLIGHT rmbp <cut date>`, and the origin ref's own line once pushed),
+    and in the commit right after a fold, rewriting that same line in place (`<tip> FOLDED-OFF-TRACK <fold-sha> <date>`
+    while the fold sits on the cloud trunk or the united line, FOLDED-BY-HAND once a track holds it). Never sorted,
+    never unioned with `sort -u`, never resolved with `checkout --theirs`: a conflict keeps both sides' lines in file
+    order, then `bash unaos/scripts/branch-census.sh` runs before the commit. Nothing else feeds it: no pasted pending
+    list, no `git add -A` sweep. An executor does not touch this file and says in its hand-back which refs it made.
