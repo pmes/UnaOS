@@ -8,11 +8,12 @@
 //! `tests/sweep.rs`, so a change of convention on either side refuses or reds by name.
 
 use crate::profile::{Curve, Loops};
-use crate::{Entity, MAX_ARC_STEP, Refusal, Sweep, Tri2};
+use crate::size::Field;
+use crate::{ASPECT_LAYER, Entity, MAX_ARC_STEP, Refusal, Sweep, Tri2};
 use alloc::vec;
 use alloc::vec::Vec;
 use brep_core::{Frame, OpKind};
-use core::f64::consts::{PI, TAU};
+use core::f64::consts::{FRAC_PI_2, PI, TAU};
 use geom_core::{Arc2, Predicate, Tol, Vec2, Vec3, orient3d};
 use sketch_core::Edge;
 
@@ -117,13 +118,7 @@ impl Map {
         let n = match *self {
             Map::Extrude { length, .. } => libm::ceil(length / h).max(1.0),
             Map::Revolve { alpha, .. } => {
-                let mut rmax: f64 = 0.0;
-                for s in loops.iter().flatten() {
-                    rmax = rmax.max(self.rho(s.start())).max(self.rho(s.end()));
-                    if let Curve::Arc { c, r, .. } = s.curve {
-                        rmax = rmax.max(self.rho(c) + r);
-                    }
-                }
+                let rmax = self.rmax(loops);
                 let m = libm::ceil(rmax * alpha / h).max(1.0);
                 if alpha / m > MAX_ARC_STEP + tol.ang {
                     let kmin = libm::ceil((alpha - tol.ang) / MAX_ARC_STEP).max(1.0);
@@ -133,6 +128,48 @@ impl Map {
             }
         };
         Ok(if n >= 1.8e19 { u64::MAX } else { n as u64 })
+    }
+
+    /// The profile's farthest meridian radius (segment ends, and an arc's centre radius plus its radius).
+    fn rmax(&self, loops: &Loops) -> f64 {
+        let mut rmax: f64 = 0.0;
+        for s in loops.iter().flatten() {
+            rmax = rmax.max(self.rho(s.start())).max(self.rho(s.end()));
+            if let Curve::Arc { c, r, .. } = s.curve {
+                rmax = rmax.max(self.rho(c) + r);
+            }
+        }
+        rmax
+    }
+
+    /// VUGVOLGRADED (SR1336): the layer count under a size field. Every 2D node keeps the SAME layers (the diagonal
+    /// rule conforms two prisms' shared quad only when both columns carry one layer partition; a per-column grading
+    /// would need transition elements). The count is the largest of: the uniform rule at the far field (`layers`;
+    /// for a revolve with `per_quarter_turn` n its MeshTooCoarse is replaced by the curvature count ceil(alpha /
+    /// (pi / 2) x n), so no layer spans more than a quarter turn / n); and ceil(max over `pts` of span(q) /
+    /// (ASPECT_LAYER x h(q))), span the length (extrude) or rho(q) alpha (revolve): no prism taller than
+    /// ASPECT_LAYER x the size at its column.
+    pub fn layers_sized(&self, loops: &Loops, field: &Field, pts: &[Vec2], tol: Tol) -> Result<u64, Refusal> {
+        let base = match (*self, field.quarter) {
+            (Map::Revolve { alpha, .. }, Some(n)) => {
+                let m = libm::ceil(self.rmax(loops) * alpha / field.h_far).max(1.0);
+                let q = libm::ceil(alpha / FRAC_PI_2 * n as f64);
+                let v = m.max(q);
+                if v >= 1.8e19 { u64::MAX } else { v as u64 }
+            }
+            _ => self.layers(loops, field.h_far, tol)?,
+        };
+        let mut worst: f64 = 0.0;
+        for &q in pts {
+            let span = match *self {
+                Map::Extrude { length, .. } => length,
+                Map::Revolve { alpha, .. } => self.rho(q).max(0.0) * alpha,
+            };
+            worst = worst.max(span / (ASPECT_LAYER * field.at(q)));
+        }
+        let a = libm::ceil(worst);
+        let a = if a >= 1.8e19 { u64::MAX } else { a as u64 };
+        Ok(base.max(a))
     }
 }
 

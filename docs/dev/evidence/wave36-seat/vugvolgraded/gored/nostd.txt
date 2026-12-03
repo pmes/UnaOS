@@ -1,0 +1,24 @@
+go-red nostd
+file unaos/libs/cad/volmesh_core/src/lib.rs
+sha256 before 447a38f43205e46f441b405272088901ed8086feb4ff0610377fad793465108b
+mutation: replace
+  'extern crate alloc;'
+with
+  'extern crate alloc;\nuse std::vec::Vec as GoRedStd;'
+command: cargo check --offline --locked -p volmesh_core --no-default-features
+
+    Checking volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+error[E0433]: cannot find module or crate `std` in this scope
+  --> unaos/libs/cad/volmesh_core/src/lib.rs:49:5
+   |
+49 | use std::vec::Vec as GoRedStd;
+   |     ^^^ use of unresolved module or unlinked crate `std`
+   |
+   = help: if you wanted to use a crate named `std`, use `cargo add std` to add it to your `Cargo.toml`
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `volmesh_core` (lib) due to 1 previous error
+
+rc=101
+sha256 after restore 447a38f43205e46f441b405272088901ed8086feb4ff0610377fad793465108b
+restored byte-identical: True

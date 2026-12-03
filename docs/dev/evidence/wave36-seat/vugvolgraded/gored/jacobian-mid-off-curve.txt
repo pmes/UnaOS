@@ -1,0 +1,44 @@
+go-red jacobian-mid-off-curve
+file unaos/libs/cad/volmesh_core/src/quadratic.rs
+sha256 before 9221e252b064327ee2fa3efac52dafa07da7f21213fd86d746c7858b77f27957
+mutation: replace
+  'Some(&m) => m,'
+with
+  'Some(&m) => m * 1.3,'
+command: timeout 3000 cargo test --offline --locked -p volmesh_core --test jacobian -- --test-threads=1
+
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.44s
+     Running tests/jacobian.rs (<scratch>)
+
+running 1 test
+test every_element_of_every_fixture_has_a_positive_jacobian ... FAILED
+
+failures:
+
+---- every_element_of_every_fixture_has_a_positive_jacobian stdout ----
+
+thread 'every_element_of_every_fixture_has_a_positive_jacobian' (22546) panicked at unaos/libs/cad/volmesh_core/tests/jacobian.rs:95:94:
+called `Result::unwrap()` on an `Err` value: ElementInverted { element: 0 }
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: core::result::unwrap_failed::unwrap_failed_inner
+   3: core::result::unwrap_failed::<volmesh_core::Refusal>
+   4: jacobian::every_element_of_every_fixture_has_a_positive_jacobian::{closure#0}
+   5: jacobian::every_element_of_every_fixture_has_a_positive_jacobian
+   6: jacobian::every_element_of_every_fixture_has_a_positive_jacobian::{closure#0}
+   7: <jacobian::every_element_of_every_fixture_has_a_positive_jacobian::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    every_element_of_every_fixture_has_a_positive_jacobian
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+error: test failed, to rerun pass `-p volmesh_core --test jacobian`
+
+rc=101
+sha256 after restore 9221e252b064327ee2fa3efac52dafa07da7f21213fd86d746c7858b77f27957
+restored byte-identical: True

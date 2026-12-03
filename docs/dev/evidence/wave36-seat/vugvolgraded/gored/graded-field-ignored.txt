@@ -1,0 +1,151 @@
+go-red graded-field-ignored
+file unaos/libs/cad/volmesh_core/src/cdt.rs
+sha256 before bafcbb6aab8539718ef2c65917f4ecdbb0c7e1af69709052c3aa76b892e4877f
+mutation: replace
+  'Size::Field(f) => f.at((a + b + c) / 3.0),'
+with
+  'Size::Field(f) => f.h_far,'
+command: timeout 3000 cargo test --offline --locked -p volmesh_core --test graded -- --test-threads=1
+
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugvolgraded/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 1.98s
+     Running tests/graded.rs (<scratch>)
+
+running 4 tests
+test graded_annulus ... FAILED
+test graded_quarter_annulus_toward_the_bore ... FAILED
+test graded_quarter_plate ... FAILED
+test graded_revolved_wall ... ok
+
+failures:
+
+---- graded_annulus stdout ----
+annulus n 2 h_far 8: mesh: 700 nodes (123 corners), 348 T10, min 2D angle 36.34 deg, min dihedral 27.52 deg, volume 9426.603297 mm3 (body 9424.777961); 2 layers; 322 ms
+  volume 9426.603296503079 vs quadratic closed form 9426.603296503083 (rel 3.859267959691554e-16); vs exact (rel 1.936741365470664e-4)
+  total area 3770.006729272075 vs brep 3769.9111843077544 (rel 2.53440889319509e-5)
+  size conformance edge / h(mid) 0.580 .. 1.115; gradation: field 1.0186 (grade 1.3), boundary consecutive 1.000, interior adjacent 1.371; dihedral 27.52 .. 127.48
+  estimate 576 vs 348 elements: ratio 1.655
+annulus n 4 h_far 8: mesh: 845 nodes (153 corners), 402 T10, min 2D angle 35.68 deg, min dihedral 28.63 deg, volume 9424.620822 mm3 (body 9424.777961); 2 layers; 170 ms
+  volume 9424.62082181785 vs quadratic closed form 9424.620821817873 (rel 2.316047855423429e-15); vs exact (rel 1.667296059201458e-5)
+  total area 3769.848826196433 vs brep 3769.9111843077544 (rel 1.6541002764452017e-5)
+  size conformance edge / h(mid) 0.817 .. 1.379; gradation: field 1.2966 (grade 1.3), boundary consecutive 1.000, interior adjacent 1.310; dihedral 28.63 .. 131.56
+  estimate 1176 vs 402 elements: ratio 2.925
+annulus n 8 h_far 8: mesh: 1460 nodes (267 corners), 684 T10, min 2D angle 21.96 deg, min dihedral 14.09 deg, volume 9424.748810 mm3 (body 9424.777961); 2 layers; 173 ms
+  volume 9424.748809925652 vs quadratic closed form 9424.748809925723 (rel 7.527053311338862e-15); vs exact (rel 3.093000583033468e-6)
+  total area 3769.902443600771 vs brep 3769.9111843077544 (rel 2.3185445374874903e-6)
+  size conformance edge / h(mid) 0.991 .. 2.144; gradation: field 1.0000 (grade 1.3), boundary consecutive 1.000, interior adjacent 1.575; dihedral 14.09 .. 154.10
+  estimate 3120 vs 684 elements: ratio 4.561
+annulus n 16 h_far 8: mesh: 6444 nodes (1055 corners), 3528 T10, min 2D angle 20.43 deg, min dihedral 14.24 deg, volume 9424.776137 mm3 (body 9424.777961); 4 layers; 305 ms
+  volume 9424.776137272993 vs quadratic closed form 9424.776137273102 (rel 1.1580048440739835e-14); vs exact (rel 1.934789757319375e-7)
+  total area 3769.910637330161 vs brep 3769.9111843077544 (rel 1.4509031289847337e-7)
+  size conformance edge / h(mid) 0.974 .. 2.392; gradation: field 1.0000 (grade 1.3), boundary consecutive 1.000, interior adjacent 2.140; dihedral 14.24 .. 152.75
+  estimate 17040 vs 3528 elements: ratio 4.830
+  annulus: n 2 -> 4: volume error 1.936741365470664e-4 -> 1.667296059201458e-5, observed rate 3.538 (curvature count binding at both: false)
+  annulus: n 4 -> 8: volume error 1.667296059201458e-5 -> 3.093000583033468e-6, observed rate 2.430 (curvature count binding at both: false)
+  annulus: n 8 -> 16: volume error 3.093000583033468e-6 -> 1.934789757319375e-7, observed rate 3.999 (curvature count binding at both: true)
+SEEN annulus: min 2D angle 20.429; conformance 0.5801 .. 2.3923; gradation field 1.2966 boundary 1.0000 interior 2.1403; dihedral 14.094 .. 154.099; estimate ratio >= 1.655
+
+thread 'graded_annulus' (22433) panicked at unaos/libs/cad/volmesh_core/tests/graded.rs:275:5:
+annulus: conformance
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: graded::print_seen
+   3: graded::graded_annulus
+   4: graded::graded_annulus::{closure#0}
+   5: <graded::graded_annulus::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- graded_quarter_annulus_toward_the_bore stdout ----
+quarter annulus toward r_i n 2 h_far 5: mesh: 480 nodes (87 corners), 234 T10, min 2D angle 34.79 deg, min dihedral 21.17 deg, volume 2356.216654 mm3 (body 2356.194490); 2 layers; 54 ms
+  volume 2356.2166535514007 vs quadratic closed form 2356.2166535514007 (rel 0e0); vs exact (rel 9.406421731364575e-6)
+  total area 1142.4775542486152 vs brep 1142.4777960769375 (rel 2.1167004128220452e-7)
+  size conformance edge / h(mid) 0.582 .. 1.075; gradation: field 1.2448 (grade 1.3), boundary consecutive 1.141, interior adjacent 1.271; dihedral 21.17 .. 137.99
+  estimate 396 vs 234 elements: ratio 1.692
+quarter annulus toward r_i n 4 h_far 5: mesh: 585 nodes (108 corners), 276 T10, min 2D angle 22.17 deg, min dihedral 13.75 deg, volume 2356.182568 mm3 (body 2356.194490); 2 layers; 55 ms
+  volume 2356.1825677124193 vs quadratic closed form 2356.182567712419 (rel 1.9300174660402962e-16); vs exact (rel 5.060057637480822e-6)
+  total area 1142.4744529092238 vs brep 1142.4777960769375 (rel 2.9262430527031465e-6)
+  size conformance edge / h(mid) 0.453 .. 1.897; gradation: field 1.2663 (grade 1.3), boundary consecutive 1.997, interior adjacent 1.743; dihedral 13.75 .. 149.80
+  estimate 774 vs 276 elements: ratio 2.804
+quarter annulus toward r_i n 8 h_far 5: mesh: 1539 nodes (260 corners), 816 T10, min 2D angle 21.61 deg, min dihedral 14.92 deg, volume 2356.184925 mm3 (body 2356.194490); 4 layers; 75 ms
+  volume 2356.184925202483 vs quadratic closed form 2356.1849252024763 (rel 2.8950233024306395e-15); vs exact (rel 4.059507778969619e-6)
+  total area 1142.4753828212476 vs brep 1142.4777960769375 (rel 2.1122998609717717e-6)
+  size conformance edge / h(mid) 0.918 .. 2.088; gradation: field 1.0000 (grade 1.3), boundary consecutive 1.323, interior adjacent 1.821; dihedral 14.92 .. 151.88
+  estimate 3480 vs 816 elements: ratio 4.265
+quarter annulus toward r_i n 16 h_far 5: mesh: 4905 nodes (784 corners), 2772 T10, min 2D angle 20.27 deg, min dihedral 12.85 deg, volume 2356.193892 mm3 (body 2356.194490); 7 layers; 174 ms
+  volume 2356.193891859664 vs quadratic closed form 2356.1938918596593 (rel 1.930008190147494e-15); vs exact (rel 2.539402767709116e-7)
+  total area 1142.4776450811762 vs brep 1142.4777960769375 (rel 1.3216516047686593e-7)
+  size conformance edge / h(mid) 0.933 .. 2.863; gradation: field 1.0000 (grade 1.3), boundary consecutive 1.339, interior adjacent 2.126; dihedral 12.85 .. 153.77
+  estimate 14217 vs 2772 elements: ratio 5.129
+  quarter annulus toward r_i: n 2 -> 4: volume error 9.406421731364575e-6 -> 5.060057637480822e-6, observed rate 0.894 (curvature count binding at both: false)
+  quarter annulus toward r_i: n 4 -> 8: volume error 5.060057637480822e-6 -> 4.059507778969619e-6, observed rate 0.318 (curvature count binding at both: false)
+  quarter annulus toward r_i: n 8 -> 16: volume error 4.059507778969619e-6 -> 2.539402767709116e-7, observed rate 3.999 (curvature count binding at both: false)
+  n 8: r_i arc 16 pieces, r_o arc 8 pieces
+SEEN quarter annulus: min 2D angle 20.266; conformance 0.4527 .. 2.8633; gradation field 1.2663 boundary 1.9969 interior 2.1258; dihedral 12.847 .. 153.772; estimate ratio >= 1.692
+
+thread 'graded_quarter_annulus_toward_the_bore' (22434) panicked at unaos/libs/cad/volmesh_core/tests/graded.rs:275:5:
+quarter annulus: conformance
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: graded::print_seen
+   3: graded::graded_quarter_annulus_toward_the_bore
+   4: graded::graded_quarter_annulus_toward_the_bore::{closure#0}
+   5: <graded::graded_quarter_annulus_toward_the_bore::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- graded_quarter_plate stdout ----
+quarter plate n 2 h_far 10: mesh: 2562 nodes (454 corners), 1203 T10, min 2D angle 24.74 deg, min dihedral 10.63 deg, volume 19843.042621 mm3 (body 19842.920367); 1 layers; 56 ms
+  volume 19843.04262148439 vs quadratic closed form 19843.04262148439 (rel 0e0); vs exact (rel 6.161097339252454e-6)
+  total area 20634.446632595475 vs brep 20634.336293856402 (rel 5.347336473576244e-6)
+  size conformance edge / h(mid) 0.455 .. 1.135; gradation: field 1.2372 (grade 1.3), boundary consecutive 2.000, interior adjacent 1.491; dihedral 10.63 .. 117.69
+  estimate 1557 vs 1203 elements: ratio 1.294
+quarter plate n 4 h_far 10: mesh: 2658 nodes (474 corners), 1239 T10, min 2D angle 24.67 deg, min dihedral 10.43 deg, volume 19842.928114 mm3 (body 19842.920367); 1 layers; 57 ms
+  volume 19842.928114164828 vs quadratic closed form 19842.928114164817 (rel 5.500164269347051e-16); vs exact (rel 3.904084768060179e-7)
+  total area 20634.343270693866 vs brep 20634.336293856402 (rel 3.38117851911517e-7)
+  size conformance edge / h(mid) 0.459 .. 1.708; gradation: field 1.2305 (grade 1.3), boundary consecutive 2.000, interior adjacent 1.696; dihedral 10.43 .. 119.36
+  estimate 1680 vs 1239 elements: ratio 1.356
+quarter plate n 8 h_far 10: mesh: 2850 nodes (510 corners), 1323 T10, min 2D angle 22.53 deg, min dihedral 10.53 deg, volume 19842.920853 mm3 (body 19842.920367); 1 layers; 61 ms
+  volume 19842.920853167907 vs quadratic closed form 19842.920853167896 (rel 5.500166281988039e-16); vs exact (rel 2.448467190769347e-8)
+  total area 20634.336731193256 vs brep 20634.336293856402 (rel 2.119461695130312e-8)
+  size conformance edge / h(mid) 0.489 .. 2.347; gradation: field 1.2809 (grade 1.3), boundary consecutive 2.000, interior adjacent 1.925; dihedral 10.53 .. 142.55
+  estimate 2007 vs 1323 elements: ratio 1.517
+quarter plate n 16 h_far 10: mesh: 2859 nodes (516 corners), 1314 T10, min 2D angle 20.72 deg, min dihedral 10.29 deg, volume 19842.920398 mm3 (body 19842.920367); 1 layers; 62 ms
+  volume 19842.920397712125 vs quadratic closed form 19842.92039771213 (rel 1.833388802744564e-16); vs exact (rel 1.5316098913976734e-9)
+  total area 20634.33632121004 vs brep 20634.336293856402 (rel 1.325636961657591e-9)
+  size conformance edge / h(mid) 0.490 .. 2.749; gradation: field 1.2646 (grade 1.3), boundary consecutive 2.000, interior adjacent 2.232; dihedral 10.29 .. 149.89
+  estimate 2736 vs 1314 elements: ratio 2.082
+  quarter plate: n 2 -> 4: volume error 6.161097339252454e-6 -> 3.904084768060179e-7, observed rate 3.980 (curvature count binding at both: true)
+  quarter plate: n 4 -> 8: volume error 3.904084768060179e-7 -> 2.448467190769347e-8, observed rate 3.995 (curvature count binding at both: true)
+  quarter plate: n 8 -> 16: volume error 2.448467190769347e-8 -> 1.5316098913976734e-9, observed rate 3.999 (curvature count binding at both: true)
+  n 2: hole face nodes largest |r - 10| = 0e0; 2 element edges on the quarter circle
+  n 4: hole face nodes largest |r - 10| = 0e0; 4 element edges on the quarter circle
+  n 8: hole face nodes largest |r - 10| = 0e0; 8 element edges on the quarter circle
+  n 16: hole face nodes largest |r - 10| = 0e0; 16 element edges on the quarter circle
+  uniform h 3.93 interior adjacent ratio 1.621
+SEEN quarter plate: min 2D angle 20.716; conformance 0.4545 .. 2.7489; gradation field 1.2809 boundary 2.0000 interior 2.2315; dihedral 10.286 .. 149.893; estimate ratio >= 1.294
+
+thread 'graded_quarter_plate' (22435) panicked at unaos/libs/cad/volmesh_core/tests/graded.rs:275:5:
+quarter plate: conformance
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: graded::print_seen
+   3: graded::graded_quarter_plate
+   4: graded::graded_quarter_plate::{closure#0}
+   5: <graded::graded_quarter_plate::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    graded_annulus
+    graded_quarter_annulus_toward_the_bore
+    graded_quarter_plate
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.23s
+
+error: test failed, to rerun pass `-p volmesh_core --test graded`
+
+rc=101
+sha256 after restore bafcbb6aab8539718ef2c65917f4ecdbb0c7e1af69709052c3aa76b892e4877f
+restored byte-identical: True

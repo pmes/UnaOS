@@ -17,10 +17,15 @@
 //! A new triangle's inside flag is its cavity-boundary neighbour's, flipped when that edge is a subsegment.
 //! Encroachment and quality are float measures that only choose where to refine; topology is exact.
 //!
+//! VUGVOLGRADED (SR1336): the size test reads `Size`: one h, or the size field at the triangle's centroid (Ruppert,
+//! J. Algorithms 18 (1995) 548-585, and Shewchuk, Comput. Geom. 22 (2002) 21-74: a size function bounded below by a
+//! positive size keeps the angle bound and termination); everything else is unchanged.
+//!
 //! The arena's capacity is grown by hand and never past its cap (2 x the budget's triangle share + 8 per boundary
 //! node + 64), so a refused mesh never allocated past its budget's share.
 
 use crate::profile::{Loops, Pieces};
+use crate::size::Field;
 use crate::{BoundaryEdge2, MIN_ANGLE_DEG, Refusal, Tri2};
 use alloc::collections::VecDeque;
 use alloc::vec;
@@ -86,9 +91,17 @@ struct Cdt<'a> {
     fresh: Vec<u32>,
 }
 
+/// The size Ruppert's quality test refines to (VUGVOLGRADED, SR1336): one `h` everywhere (the uniform mesh), or the
+/// size field read at the triangle's centroid. ONE test serves both (`Cdt::bad`).
+#[derive(Clone, Copy)]
+pub(crate) enum Size<'f> {
+    Uniform(f64),
+    Field(&'f Field),
+}
+
 /// Triangulate and refine. `budget` / `factor` is the number of inside triangles allowed (`factor` = 3 x layers for
 /// a sweep, 1 for a plain triangulation); past it the refinement refuses TooLarge with `inside x factor`.
-pub(crate) fn refine(loops: &Loops, pieces: &Pieces, h: f64, budget: u64, factor: u64, _tol: Tol) -> Result<Tri2, Refusal> {
+pub(crate) fn refine(loops: &Loops, pieces: &Pieces, h: Size<'_>, budget: u64, factor: u64, _tol: Tol) -> Result<Tri2, Refusal> {
     let cap_inside = budget / factor.max(1);
     let p0 = pieces.nodes.len();
     let cap_tris = (cap_inside as usize).saturating_mul(2).saturating_add(8 * p0 + 64);
@@ -565,7 +578,7 @@ impl<'a> Cdt<'a> {
         Ok(false)
     }
 
-    fn bad(&self, t: u32, h: f64) -> bool {
+    fn bad(&self, t: u32, size: Size<'_>) -> bool {
         let v = self.tv[t as usize];
         let (a, b, c) = (self.pts[v[0] as usize], self.pts[v[1] as usize], self.pts[v[2] as usize]);
         let (la, lb, lc) = ((b - c).mag_sq(), (c - a).mag_sq(), (a - b).mag_sq());
@@ -577,6 +590,11 @@ impl<'a> Cdt<'a> {
         let r2 = la * lb * lc / (4.0 * area2 * area2);
         let lmin = la.min(lb).min(lc);
         let s = libm::sin(MIN_ANGLE_DEG.to_radians());
+        // The size test: circumradius above h / sqrt(3), the equilateral of edge h; h the field at the centroid.
+        let h = match size {
+            Size::Uniform(h) => h,
+            Size::Field(f) => f.at((a + b + c) / 3.0),
+        };
         lmin < 4.0 * r2 * s * s || r2 > h * h / 3.0
     }
 
@@ -636,7 +654,7 @@ impl<'a> Cdt<'a> {
         Ok(())
     }
 
-    fn ruppert(&mut self, h: f64) -> Result<(), Refusal> {
+    fn ruppert(&mut self, h: Size<'_>) -> Result<(), Refusal> {
         let mut segq: VecDeque<u32> = (0..self.subs.len() as u32).collect();
         let mut triq: VecDeque<u32> = (0..self.tv.len() as u32).filter(|&t| self.alive[t as usize] && self.inside[t as usize]).collect();
         loop {
