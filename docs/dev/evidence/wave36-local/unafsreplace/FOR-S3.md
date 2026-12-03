@@ -1,6 +1,10 @@
 # FOR S3 — what the kernel step must do with the UnaFS result contract
 
 Rewritten whole by UNAFSCONTRACT3 (LEDGER SR10250) after the third independent S2 review; it replaces the SR10246 version.
+Corrected by UNAFSCONTRACT4 (LEDGER SR10258) after the fourth review (origin/exec-rmbp-sheets
+docs/dev/evidence/wave36-seat/unafsreview4/REVIEW.md): the lines it found false or unprovable (15, 20, 47, 54-60, 72, 79,
+130, 167 of the SR10250 text) now say only what the code and the tests show; section 9 answers S3-KERNEL-REPLACE.md
+section 9. Design and measure: docs/dev/evidence/wave36-local/unafscontract4/design.md (MEASURE: PASS after two FAIL rounds).
 The crate API: `unafs::fs::{Replaced, Landing, Standing, Doubt, CommitError, CommitFate, CommitStats, OpAgain}`;
 `UnaFS::{commit_answer, stage_answer, flip_answer, standing, resolve_doubt, commit_stats, superblock, device, into_device, read_block_raw}`;
 `unafs::storage::Latch`, `unafs::FileDevice`.
@@ -12,13 +16,14 @@ The design: `contract3-design.md` here (MEASURE: PASS after two FAIL rounds).
 
 ## 1. The device contract, and what each machine's driver does today
 
-The contract (stated on `BlockDevice` in `unaos/libs/fs/unafs/src/storage.rs` and on `Doubt`); every answer about the medium holds only under it:
+The contract (stated on `BlockDevice` in `unaos/libs/fs/unafs/src/storage.rs` and on `Doubt`); every answer about the medium holds only under W, F, R, and — for a power cut, which returns no error — under S (below):
 - W: a write that returned Ok is what later reads of that block return until it is written again; it is durable (survives a power cut) only after a flush that returned Ok.
 - F: `flush` returns Ok only when every write issued before it is settled on the medium: each write that returned Ok is on the medium, and each write that returned an error is on the medium in some form (whole, torn, other bytes) or will never reach it.
 - R: a read returns the bytes on the medium, or the bytes of a write that returned Ok and is not yet flushed; an error is an error, never other bytes.
 - SR10246's clause E ("a write that errors did not and will not land, or the device fails every later call") is dropped: every answer is decided after a flush that returned Ok, so F carries what E carried, and E forbade a harmless case (a write that errored after reaching the medium with the device still up, the AHCI read-back mismatch below), which the crate answers correctly.
-- The suite shows it: `Mode::ErrAfter` and `Mode::Torn` with the device left up (replace_logic, replace_cache, replace_review, replace_review2, replace_review3 x4) are writes that errored and reached the medium with no device failure; every such run is judged against the medium and passes.
-- Crash consistency (a remount finds the old tree or the new) also assumes S: each 512 B sector a write covers lands whole (the old bytes or the new) or not at all. The root flip is one sector (the kernel adapter's single-sector write); a block-0 rewrite is eight.
+- A write that returned an error may leave anything over the bytes it covers (F's "in some form": old, new, zeros, a torn mix). No answer assumes otherwise (UNAFSCONTRACT4): after a failed root-slot write or block-0 rewrite the crate flushes and reads the block back; if it holds neither the old nor the new bytes it puts the old bytes back once (write, flush, read back); when it cannot show either it answers with cause `FileSystemError::VolumeAtRisk` (the doubt answers `at_risk()`), never Landed and never a plain NotLanded. A failed write of any other block leaves a block no committed root reaches.
+- What the tests show: `tests/fault_kinds.rs` (UNAFSCONTRACT4) at every write index of replace_data, replace_data keeping a version, replace_fresh, a split replace_data, create + write + `commit_answer`, on v7, v6 (the migration) and a full versioned volume (the drop commit), with the write answering Err and leaving the old bytes, the new bytes, zeros, two torn mixes, or the old bytes with the active slot's sector zeroed, then the device healthy / every flush failing / the next read failing / the next write failing, plus a read error at every read index, on four shapes (write-through and write-back, single-sector and read-modify-write slot write): the run count and the result are in docs/dev/evidence/wave36-local/unafscontract4/. The earlier suite's `Mode::Torn` keeps sector 0 new (`block[512..].fill(0xE7)`) and never put other bytes over the active slot or block 0; it did not show this (the fourth review).
+- S, what no call can detect: a POWER CUT during a write that leaves other bytes in a sector. Crash consistency (a remount finds the old tree or the new) assumes each 512 B sector a write covers lands whole (old or new) or not at all. Sites that depend on it: the root block — one sector with the kernel adapter's single-sector write, the whole block (both slots) on a device whose slot write is the trait default's read-modify-write — and block 0 (one superblock, no backup in the format; rewritten only by the v6 -> v7 migration, grow and the key slots). What a driver must give: a true single-sector root write and a sector that lands whole or not at all at a cut.
 
 `SdSectorDevice::flush` (fs/unafs.rs:372-375) issues a real flush only for an `ahciroot` AHCI port and the NVMe (:373); for every other handle it returns Ok at :374.
 The comment above it (:361-371) says every write is synchronous to the medium; the table shows where that is false today, and S3 must correct that comment.
@@ -44,7 +49,7 @@ Per driver, against W, F, R (the SD specification's write busy bound is 250 ms f
   - F broken: the DAT0 busy bound is `DATA_TIMEOUT_MS` = 200 (:499, used at :3806), below the specification's 250 ms (SDHC) and 500 ms (SDXC); the WRITE_RDY and DATA_DONE timeouts (:3783-3786, :3793-3796) and a data error (:3799-3802) return false while the card may still program; the next flush is the no-op Ok.
 - Zenbook NVMe, `drivers/nvme.rs` `submit` (:204-260):
   - A timeout sets `DEAD` (:240-246) and every later command is refused (:206-211): no flush answers Ok this boot, F kept for the boot.
-  - The timed-out command is not aborted and can still complete before power is lost; the next boot's resolve reads the medium as it is then.
+  - The timed-out command is not aborted and can still complete before power is lost. A `Doubt` is RAM only: no doubt survives a reboot, and the next boot mounts whatever the medium then holds; nothing answers for the earlier save after it.
   - The read-back mismatch (`drivers/block.rs` `write_blocks_nvme` :4079-4085) errs with the controller up: F kept (NVM Flush, nvme.rs:720-727 through block.rs:4107-4109, settles it).
 - USB mass storage (the x86 boot stick on the Global handle, `drivers/block.rs` `write_block` :1413-1431; the Pi's Usb handle; any UnaFS volume on a USB disk, an Orin root on USB included):
   - No SYNCHRONIZE CACHE anywhere under drivers/ or fs/ (grep: 0 hits; control: `storage_write10` at drivers/xhci/mod.rs:12185); the flush is the no-op Ok.
@@ -58,6 +63,7 @@ The false answer a person can be given TODAY by the code on the base (the kernel
 - Orin: "saved" (Landed) for a slot write the card rejected in its programming phase; "not saved" (NotLanded) for a write that took 200-500 ms and landed, with the block-reuse risk after it.
 - Zenbook NVMe: "save failed" for a timed-out slot write that completes (the crate answers Unknown, which is true; the kernel's reading is what is false).
 - Any machine writing UnaFS through USB: "saved" for a save the device's cache loses at a cut.
+- Every driver above whose timed-out or failed write can still land later (Pi emmc2, rMBP card, Orin): a timed-out write of a TREE block (not the slot) answers NotLanded (true) with the instance Settled; the next save reuses the block (it is free in the committed tree) and answers Landed; the late write then lands over it and the file holds neither contents (the fourth review's weak-device table, `r4_outside_contract_weak_devices`, small/data/auto ErrLate).
 
 What each kernel path must do (S3; driver work needs metal):
 - emmc2 and sdhc CMD24 / CMD25 timeout and error paths: before returning the error, wait (bounded, at least 500 ms) until DAT0 releases and CMD13 reports the card out of `prg`; or make `flush` do that wait after any write error since the last flush and answer an error when it cannot; or mark the card failed (every later command refused) as AHCI and NVMe do.
@@ -70,13 +76,18 @@ The host `FileDevice` (crate side, done here): the first write or flush error la
 ## 2. The answers, and whose doubt it is
 
 - The rule: the verb's or call's own answer is final; resolve only a doubt that the answer itself carried; `standing()` decides only whether the instance may be used again (Settled: yes; Poisoned or Unknown: discard it).
+- Settled is usable (UNAFSCONTRACT4): a refcount-map read error belongs to the call that met it — that call answers `Storage(Io)` (never NoSpace) and, when nothing was staged before it, its transaction is unwound so the next call reads the leaf again; inside a caller's open transaction the fault stays until that transaction's commit refuses (NotLanded) and unwinds. Shown by `r4_settled_instance_refuses_after_one_read_fault`, `one_read_fault_is_one_call`, `open_transaction_keeps_its_work_and_its_fault`. Before, one read error left a Settled instance refusing every replace and `create_file` answering NoSpace.
+- After a Result op's `Err` inside a caller's open transaction, `has_staged()` false = the op discarded the caller's whole transaction (an op that staged something and failed unwinds, as before this arc); a `commit_answer` Ok after that landed an empty transaction.
 - A `Doubt` reaches a caller only inside the answer of the call that issued the commit: `Replaced::Unknown { doubt }`, `CommitError { fate: CommitFate::Unknown(doubt) }` (and `Landing::Unknown`, the same doubt handed back by its resolve).
 - `UnaFS::doubt()` / `UnaFS::resolve()` are gone: the instance's pending doubt could be the v6 -> v7 migration's second commit (after the save answered Landed), a version drop's commit (before the save answered NotLanded), or `snapshot_drop`'s drain commit (after the drop landed); resolving it would report another commit's fate as the save's (the review's x8; tests/replace_review3.rs x8 holds all four shapes).
 - `UnaFS::resolve_doubt(&doubt)` resolves an answer's own doubt through the instance's device (partition span and cipher included); it takes the doubt as an argument and settles that commit only.
 - `Replaced::Landed`, `commit()` Ok, `commit_answer` Ok, `flip_answer` `Ok(Landed)`: the commit's tree is the active tree on the medium, durably — its slot write and a flush after it returned Ok, or a flush after the failed write returned Ok and the read-back holds the active record and every block of the commit's identity.
 - `NotLanded` only for N1 (no root-slot write issued) and N2 (a failed slot write, a flush that returned Ok, the old record active).
 - `Unknown { doubt }` / `CommitFate::Unknown(doubt)`: this call's slot write is in doubt; a resolve of THAT doubt settles it when it can.
-- Under the device contract, and with nothing writing the volume outside the crate's commits, a resolve (early or late) answers Unknown or the truth: a false Landed would need a SHA-256 collision (the identity is SHA-256 of each written block, RAM only; SR10246's 64-bit digest had a second preimage the review solved in one step).
+- A resolve is bound to the medium the commit wrote (UNAFSCONTRACT4): block 0 must be the block 0 the instance knew (SHA-256), and NotLanded needs the commit's own blocks to read back with their digests (they passed the barrier flush before the slot write: on that medium they hold the commit's bytes, on an older copy they do not); Landed needs the same. Otherwise `Unknown` with `why()`: `OtherVolume`, `Behind` (generation older than the doubt's old root), `NoRoot`, `Superblock`, `Read`, `Flush`, `Neither`, `NoIdentity`.
+- Under the device contract, with nothing writing the volume outside the crate's commits, on that medium, a resolve answers Unknown or the truth about the BYTES (a false Landed would need a SHA-256 collision). A late Landed is a fact about the bytes, not about the first commit: a commit that never landed, then the same bytes saved again with the same clock stamp, resolves Landed (`r4_late_resolve_after_the_same_bytes_are_saved_again`). Never read a late Landed as "the first save survived".
+- Residue: the format has no volume identity (the superblock holds magic, version, geometry and two inode ids: superblock.rs:160-173; two unkeyed volumes of one size have byte-identical block 0). A copy holding the commit's blocks byte for byte (taken after the barrier, a mirror half) cannot be told from the medium: NotLanded through it is true of the copy only.
+- A doubt of the v6 -> v7 migration's flag-clear commit carries the first commit (`carries_landed()`): it answers only Landed or Unknown, never NotLanded (the first commit already carried the save).
 - `CommitFate::Refused`: the instance was not Settled when the call began; it wrote nothing and says nothing about what was staged before.
 - `Landed` can come with the instance Poisoned (the reload after a read-back landing failed) or Unknown (the migration's second commit); `NotLanded` with the instance Unknown (a version drop's commit in doubt, cause `MustRemount`). The answer stands; the standing only decides that the instance must be discarded.
 - `CommitStats::commits`: every landed commit, however settled. `CommitStats::slot_writes_issued`: every root-slot write, counted before it is called.
@@ -127,7 +138,8 @@ The Result ops (`Result<_, FileSystemError>`), read with `commits` taken before 
 
 - After ANY call that can leave the instance non-Settled (every commit, flip, stage, every op under autocommit, every mount), read `fs.standing()` inside the SAME `MOUNT` hold.
 - Not Settled: keep the call's own answer (section 2) and discard the instance in the hold: `request_mount_discard()` (:996), which `with_unafs_attempt` consumes before it releases the hold (:842-844).
-- If the answer carried a doubt (`Replaced::Unknown`, `CommitFate::Unknown`): `fs.resolve_doubt(&doubt)` in the same hold, BEFORE the discard and before any remount (a new mount can commit at once: the reclaim drain). Landed / NotLanded from it is the answer; Unknown again: carry the `Doubt` out (it is `Clone`, RAM only) and resolve it before any remount through a device built the same way (`SdSectorDevice::open_on(handle)` :232, `BlockAdapter::for_partition(dev, &span)` :451, on a ciphered volume the cipher as `mount_with_key` :3611 installs it; a device without the cipher reads ciphertext and every resolve answers Unknown).
+- If the answer carried a doubt (`Replaced::Unknown`, `CommitFate::Unknown`): `fs.resolve_doubt(&doubt)` in the same hold, BEFORE the discard and before any remount (a new mount can commit at once: the reclaim drain). Landed / NotLanded from it is the answer; Unknown again: a second resolve through a device built the same way (`SdSectorDevice::open_on(handle)` :232, `BlockAdapter::for_partition(dev, &span)` :451, on a ciphered volume with the cipher as `mount_with_key` :3611 installs it; without it the root block reads as no record and the answer is Unknown). Nothing in the kernel checks that the handle still names the same disk (fs/unafs.rs:227-231); the crate's binding (section 2) makes a resolve through another disk answer Unknown (`OtherVolume`, `Behind`), never Landed or NotLanded, except through a byte copy of the commit's blocks or a same-size blank unkeyed volume answering `Behind` (both Unknown).
+- An answer with cause `VolumeAtRisk` (or a doubt with `at_risk()`): a resolve cannot help until the medium is repaired; the instance is Unknown; tell the person the volume may need repair (section 8).
 - Never resolve anything for an answer that carried no doubt: Landed is saved, NotLanded is not saved, a Result op's Err with standing Unknown is "may or may not".
 - Never `force_remount` (:1015) after the hold for this: a reader on another core could be shown the instance between the two.
 - What the kernel does today (base): `write_root` (fs/unafs.rs:3801-3806), the truncate shrink (fs/vfs.rs:1937), `set_attrs` (fs/vfs.rs:2088-2091), the ACL persist (`native_acl_write_on`, fs/unafs.rs:1136-1143) and `restore_version` (fs/unafs.rs:3910) call `request_mount_discard` on any Err.
@@ -164,6 +176,43 @@ Each path: read the answer as section 2 says; discard on a non-Settled standing 
 ## 8. The words a person is shown
 
 - Landed: saved.
-- NotLanded: not saved; the old file is untouched (for a chunked write whose earlier chunks landed: not saved; the file holds its old contents and the part already written).
+- NotLanded: not saved; the file's contents are the old ones (for a chunked write whose earlier chunks landed: the old contents and the part already written). If `CommitStats::commits` moved across the call, version drops landed: kept versions (this file's or the oldest on the volume) may be gone (`r4_notlanded_after_a_version_drop_landed`: versions 1 -> 0).
+- NotLanded with cause `VolumeAtRisk`: not saved, and the volume may need repair before it opens. Never "the old file is untouched", never "trying again is safe".
+- Unknown with cause `VolumeAtRisk`: the save may or may not be on the medium, and the volume may need repair before it opens.
 - Unknown, until its own doubt is resolved, and a Result op's Err with standing Unknown: the save may or may not have landed; never "your old file is untouched".
 - A Busy that is NotLanded (section 4): not saved; try again.
+
+## 9. Answers to S3-KERNEL-REPLACE.md section 9
+
+Read at origin/exec-rmbp-sheets `docs/dev/evidence/wave36-seat/S3-KERNEL-REPLACE.md` section 9; each difference judged
+from the crate's code at this branch's tip (nothing here ran in a kernel or on hardware).
+1. One entry (`MountTable::replace`) choosing the verb, against "the writers move onto `replace_data` / `replace_fresh`":
+   no conflict in the code. Both verbs are the crate's (fs.rs `replace_data`, `replace_fresh`); the crate does not
+   constrain how the kernel routes callers to them. The sheet is right; FOR-S3 §6 is satisfied by it.
+2. `standing()` read once in `with_unafs_attempt` after the closure, against per path: the standing is per instance and
+   readable after any call; one read after the closure inside the same `MOUNT` hold sees what every per-path read would
+   see, provided no path releases the hold between its call and that read and the resolve of an answer's doubt runs
+   before the discard. The sheet is right (same rule, one site).
+3. Resolve inside the hold, no `Doubt` handed to callers, against carrying it out: `Doubt` is `Clone` and RAM only;
+   resolving in the hold is valid, and with UNAFSCONTRACT4 a second resolve through a fresh device is bound to the
+   medium (block 0 and the commit's identity), so a handle that names another disk answers Unknown, not a certainty.
+   The sheet is right. Two crate facts it must add: an answer with cause `VolumeAtRisk` / `at_risk()` is not settled by
+   any resolve until the medium is repaired; a doubt with `carries_landed()` never resolves NotLanded.
+4. Driver fixes out of S3, `Unsure(Unsettled)` on a medium whose driver does not settle a failed write: the crate's N2
+   NotLanded (fs.rs `txn_unwind`: a flush that returned Ok, then the old root read back with the commit's blocks) is true
+   only under clause F, which those drivers break (section 1). The sheet is right. It must also map the new cause:
+   `NotLanded { cause: VolumeAtRisk }` is neither `Kept` ("the old file is untouched; trying again is safe" is false
+   when the volume may not mount) nor `Replaced`; and `Unknown { cause: VolumeAtRisk }` is not `Unsure`'s "each
+   complete": both need an outcome that says the volume may need repair.
+5. Splitting `MustRemount` / I/O from `NoSuchPath` in `fs/vfs.rs` after `exec-pathauth`: kernel code only; the crate
+   returns them as distinct `FileSystemError` values (and, from UNAFSCONTRACT4, never `NoSpace` for a read error). No
+   crate-side objection.
+6. FAT: the crate is UnaFS only; nothing in it decides this.
+7. Ring 3 (`SYS_PATH_WRITE`): outside the crate.
+8. BP-storage-21 (`NoSpace` through diskfull's one note): consistent with the crate — from UNAFSCONTRACT4 a refcount-map
+   read error answers `Storage(Io)`, so `NoSpace` reaches the note only for a full volume (or the metadata reserve).
+9. S1 as a prerequisite: kernel-side (the read error folded into "absent" is in `fs/vfs.rs`); the crate distinguishes the
+   errors. No crate-side objection.
+10. Kept as FOR-S3 says: the fence (§3) and the split mapping (§4) stand; the words (§8) changed in UNAFSCONTRACT4
+    (NotLanded may come with dropped versions; `VolumeAtRisk` has its own words), so the sheet's copy of the words must
+    take section 8 as it now stands.

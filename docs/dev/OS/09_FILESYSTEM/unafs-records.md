@@ -583,6 +583,13 @@ and fsck's such an image clean: `docs/dev/evidence/wave36-local/unafsreplace/`).
   every answer is decided after a flush that returned Ok, so F carries it, and E forbade a write that errored after
   reaching the medium with the device up, which the crate answers correctly. Crash consistency also assumes S: each
   512 B sector a write covers lands whole or not at all.
+  UNAFSCONTRACT4 (LEDGER SR10258): S binds only a POWER CUT (no call returns an error for it); a write that returns an
+  error may leave any bytes. After a failed root-slot write or block-0 rewrite the crate reads the block back and puts
+  the old bytes back; when it cannot show the old or the new bytes the answer carries `FileSystemError::VolumeAtRisk`
+  (the volume may not mount until repaired; `Doubt::at_risk`), never Landed. A doubt is bound to the medium: block 0
+  as a mount reads it, and NotLanded (like Landed) needs the commit's own blocks to read back; else Unknown with
+  `Doubt::why`. A refcount-map read fault belongs to the call that met it (`Storage(Io)`, never `NoSpace`). No on-disk
+  change.
 * The Result ops (corrected by UNAFSCONTRACT3, LEDGER SR10250; SR10246's "any other Err = no commit carrying them
   landed" was false for `snapshot_drop`), read with `CommitStats::commits` taken before the call:
   * Single-commit ops (all but the four below): `Ok` = the commit carrying the change landed; `Err` with cause

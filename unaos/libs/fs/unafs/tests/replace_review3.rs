@@ -470,7 +470,19 @@ fn x8_a_doubt_the_answer_did_not_carry_never_answers_the_save() {
     let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
     let saved = data_of(&mut m, doc) == new;
     eprintln!("[x8a] v6 second migration commit in doubt: verb={r:?} standing={:?} medium has the save={saved}", fs.standing());
-    assert!(matches!(r, Ans::Landed(_)) && saved && fs.standing() == Standing::Unknown);
+    // UNAFSCONTRACT4 (SR10258): CHANGED. The slot write itself failed and the settle could not read block 1 back, so the
+    // crate cannot show the root block whole (on a read-modify-write device both slots could be gone): Unknown with
+    // VolumeAtRisk carrying the landed first commit (R0, R1) — conservative where Landed was true — and that doubt resolves
+    // Landed on the medium, never NotLanded.
+    assert!(saved && fs.standing() == Standing::Unknown);
+    match &r {
+        Ans::Landed(_) => {}
+        Ans::Unknown(d) => {
+            assert!(d.at_risk() && d.carries_landed(), "{d:?}");
+            assert_eq!(d.resolve(&mut fs.test_device_mut().medium()), Landing::Landed);
+        }
+        r => panic!("v6 second commit in doubt: {r:?}"),
+    }
 
     // (b) and (d): a full versioned volume, the version-drop commit's slot write in doubt, autocommit and split.
     for path in [Path::Auto, Path::Split] {
@@ -498,7 +510,9 @@ fn x8_a_doubt_the_answer_did_not_carry_never_answers_the_save() {
         let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
         let saved = data_of(&mut m, doc) == new;
         eprintln!("[x8{}] full volume, the drop's slot write in doubt, {path:?}: verb={r:?} standing={:?} medium has the save={saved}", if path == Path::Auto { "b" } else { "d" }, fs.standing());
-        assert!(matches!(r, Ans::NotLanded { .. }), "{path:?}: the save never ran: {r:?}");
+        // UNAFSCONTRACT4 (SR10258): NotLanded, its cause MustRemount or (the drop's slot write failed and block 1 could not
+        // be read back) VolumeAtRisk.
+        assert!(matches!(&r, Ans::NotLanded { cause, .. } if cause == "MustRemount" || cause == "VolumeAtRisk"), "{path:?}: the save never ran: {r:?}");
         assert!(!saved && fs.standing() == Standing::Unknown);
     }
 

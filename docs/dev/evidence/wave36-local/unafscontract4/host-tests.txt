@@ -1,0 +1,105 @@
+# UNAFSCONTRACT4 (SR10258) host tests. Nothing here ran in a kernel or on hardware.
+## step 1: the reviewer's tests/zz_review4_faults.rs on the base code (211ecbe09), cargo test --offline --release -p unafs --test zz_review4_faults -- --nocapture
+test r4_settled_instance_refuses_after_one_read_fault ... FAILED
+test r4_late_resolve_after_the_same_bytes_are_saved_again ... ok
+test r4_notlanded_after_a_version_drop_landed ... FAILED
+test r4_doubt_resolved_through_an_older_copy_of_the_volume ... FAILED
+test r4_v6_landed_then_block0_holds_other_bytes ... FAILED
+test r4_barrier_flush_error_then_a_cut_at_the_slot_write ... ok
+test r4_outside_contract_weak_devices ... ok
+test r4_inside_contract_random_multi_fault ... ok
+test r4_result_ops_by_the_for_s3_rule ... FAILED
+test r4_inside_contract_every_write_flush_read ... ok
+test r4_big_replace_sampled ... ok
+test result: FAILED. 6 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 570.18s
+rc=101
+
+## the whole crate suite after: cargo test --offline --release -p unafs --no-fail-fast -- --nocapture (rc and per-target results)
+rc=0
+targets=47 passed=373 failed=0 ignored=2
+unittests: test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/adapter.rs: test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/attrkeys_pin.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/batch_logic.rs: test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+tests/boot80_logic.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+tests/btree_kats.rs: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/btree_logic.rs: test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+tests/codec_fuzz.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+tests/codec_oracle.rs: test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+tests/codec_volume.rs: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+tests/commit_split.rs: test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+tests/contract_api.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+tests/core_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/extent_indirection.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.08s
+tests/fault_kinds.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 229.21s
+tests/find_names.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+tests/format_entry.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+tests/genesis.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+tests/grow_logic.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+tests/hostile_volume.rs: test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+tests/index_logic.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+tests/kat_vectors.rs: test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+tests/map_bench.rs: test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.94s
+tests/map_tree.rs: test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+tests/migration_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+tests/mutation_logic.rs: test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+tests/name_index.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+tests/path_logic.rs: test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+tests/query_kats.rs: test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+tests/recovery_logic.rs: test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+tests/refmap_two_level.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.07s
+tests/replace_cache.rs: test result_ops_write_through_and_write_back_every_write_and_flush ... ok
+tests/replace_cache.rs: test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s
+tests/replace_logic.rs: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1059.47s
+tests/replace_review.rs: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 255.95s
+tests/replace_review2.rs: test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.45s
+tests/replace_review3.rs: test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.25s
+tests/reserve_logic.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+tests/snapshot_logic.rs: test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+tests/snapshot_read.rs: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+tests/soul_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+tests/time_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+tests/tree_logic.rs: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+tests/versions.rs: test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+tests/xts.rs: test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+tests/zz_review4_faults.rs: test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 587.33s
+tests/zz_review4_faults.rs: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+## the reviewer's file after (11 of 11)
+test r4_settled_instance_refuses_after_one_read_fault ... ok
+test r4_notlanded_after_a_version_drop_landed ... ok
+test r4_v6_landed_then_block0_holds_other_bytes ... ok
+test r4_doubt_resolved_through_an_older_copy_of_the_volume ... ok
+test r4_late_resolve_after_the_same_bytes_are_saved_again ... ok
+[r4 barrier] runs=640 FALSE=0
+test r4_barrier_flush_error_then_a_cut_at_the_slot_write ... ok
+test r4_outside_contract_weak_devices ... ok
+test r4_result_ops_by_the_for_s3_rule ... ok
+[r4] RANDOM TOTAL: runs=20400 FALSE=0
+test r4_inside_contract_random_multi_fault ... ok
+[r4] INSIDE TOTAL: runs=33842 Landed=2832 NotLanded=27905 Unknown=3105 | standing settled=14727 poisoned=14766 unknown=4349 | resolves=34001 (Landed=11060 NotLanded=5524 Unknown=17417) | same-bytes-again: Landed=1356 Unknown=6422 | wrong-device: certain=0 false=0 | FALSE=0 | W,F,R kept and S broken by the failed write: 199 | Settled-but-refusing: 0
+test r4_inside_contract_every_write_flush_read ... ok
+test r4_big_replace_sampled ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 587.33s
+
+## the new tests (tests/fault_kinds.rs), their own lines
+[fk r1] flag-clear slot write 9 zeros + failed put-back: Unknown(Doubt { old: RootRecord { generation: 6, imap_block: 29, imap_leaves: 1, next_inode: 7, refmap_block: 31, refmap_leaves: 2, free_blocks: 2024, flags: 2 }, new: RootRecord { generation: 7, imap_block: 29, imap_leaves: 1, next_inode: 7, refmap_block: 31, refmap_leaves: 2, free_blocks: 2024, flags: 0 }, ident: Some([]), b0: [121, 214, 1
+[fk slot] slot write 8 leaves zeros over block 1, the put-back fails: Unknown(Doubt { old: RootRecord { generation: 18, imap_block: 38, imap_leaves: 1, next_inode: 10, refmap_block: 40, refmap_leaves: 12, free_blocks: 12252, flags: 4294967296 }, new: RootRecord { generation: 19, imap_block: 41, imap_leaves: 1, next_inode: 10, refmap_block: 43, refmap_leaves: 12, free_blocks: 12253, flags: 42949672
+[fk read] create_file: 14 read indexes, 14 answered an error, none NoSpace, every next call landed
+[fk m11] identity capped, slot write ErrAfter: Unknown(Doubt { old: RootRecord { generation: 18, imap_block: 38, imap_leaves: 1, next_inode: 10, refmap_block: 40, refmap_leaves: 12, free_blocks: 12252, flags: 4294967296 }, new: RootRecord { generation: 19, imap_block: 41, imap_leaves: 1, next_inode: 10, refmap_block: 43, refmap_leaves: 12, free_blocks: 12253, flags: 4294967296 }, ident: None, b0: 
+[fk m11] identity capped, slot write ErrBefore: Unknown(Doubt { old: RootRecord { generation: 18, imap_block: 38, imap_leaves: 1, next_inode: 10, refmap_block: 40, refmap_leaves: 12, free_blocks: 12252, flags: 4294967296 }, new: RootRecord { generation: 19, imap_block: 41, imap_leaves: 1, next_inode: 10, refmap_block: 43, refmap_leaves: 12, free_blocks: 12253, flags: 4294967296 }, ident: None, b0:
+[fk b0] block-0 write 8 leaves zeros, the put-back fails: Unknown(Doubt { old: RootRecord { generation: 5, imap_block: 18, imap_leaves: 1, next_inode: 7, refmap_block: 20, refmap_leaves: 2, free_blocks: 2023, flags: 0 }, new: RootRecord { generation: 6, imap_block: 29, imap_leaves: 1, next_inode: 7, refmap_block: 31, refmap_leaves: 2, free_blocks: 2024, flags: 2 }, ident: Some([(16, [59, 227, 204,
+[fk m14] flush 1 fails for good: the drop commit is in doubt -> NotLanded(MustRemount)
+[fk bind] medium NotLanded older copy Unknown(Some(OtherVolume)) behind Unknown(Some(Behind)) another volume Unknown(Some(Behind))
+[fk txn] 9 read indexes inside the caller's write_data; 0 met the refcount-map fault and kept the transaction (its commit NotLanded); 8 discarded it
+test migration_second_commit_at_risk_resolves_landed ... ok
+test one_read_fault_is_one_call ... ok
+test incomplete_identity_never_settles ... ok
+test b0_rewrite_put_back_fails_is_at_risk ... ok
+test drop_commit_doubt_answers_mustremount ... ok
+test slot_repair_write_fails_is_at_risk ... ok
+test resolve_through_another_volume_is_unknown ... ok
+test open_transaction_keeps_its_work_and_its_fault ... ok
+test fault_kinds_every_write_and_read_index has been running for over 60 seconds
+test fault_kinds_every_write_and_read_index ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 229.21s

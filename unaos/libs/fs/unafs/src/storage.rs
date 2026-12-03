@@ -132,7 +132,8 @@ impl VolumeCipher {
 ///
 /// THE DEVICE CONTRACT (UNAFSCONTRACT3, LEDGER SR10250; it replaces SR10246's W, F, E, R — no answer needs E, and E
 /// forbade a harmless case). Every answer UnaFS gives about the medium (a commit's `Ok`, `Replaced::Landed` / `NotLanded`,
-/// `Doubt::resolve`, the read view) is true only for a device that keeps these three clauses; the crate cannot check them:
+/// `Doubt::resolve`, the read view) is true only for a device that keeps these three clauses (and, after a power cut, S
+/// below); the crate cannot check them:
 /// * W — a write that returned Ok is what later reads of that block return until it is written again; it is durable
 ///   (survives a power cut) only after a flush that returned Ok (F).
 /// * F — `flush` returns Ok only when every write issued before it is settled on the medium: each write that returned Ok
@@ -142,9 +143,20 @@ impl VolumeCipher {
 /// * R — a read returns the bytes on the medium, or the bytes of a write that returned Ok and is not yet flushed; an
 ///   error is an error, never other bytes (a read-ahead window filled before another device wrote the medium breaks it).
 ///
-/// Crash consistency (a remount finds the old tree or the new) also assumes S: each 512 B sector a write covers lands
-/// whole (the old bytes or the new) or not at all. The default [`write_sector_in_block`](BlockDevice::write_sector_in_block)
-/// rewrites the whole block, so on a device that uses it S of the root sector is S of that block's eight sectors.
+/// A write that RETURNS AN ERROR may leave anything over the bytes it covers (F: "in some form"): UNAFSCONTRACT4 (LEDGER
+/// SR10258) makes no assumption about it. After a failed write of block 0 or of the root block the crate reads the block
+/// back, puts the old bytes back if it holds neither the old nor the new bytes, and when it cannot show either it answers
+/// `FileSystemError::VolumeAtRisk` (never Landed, never a plain NotLanded); a failed write of any other block leaves a
+/// block no committed root reaches.
+///
+/// S — what the crate cannot detect, because no call returns an error: a POWER CUT during a write that leaves other bytes
+/// in a sector. Crash consistency (a remount finds the old tree or the new) assumes each 512 B sector a write covers lands
+/// whole (the old bytes or the new) or not at all. The sites that depend on it: the root block (on a device whose slot
+/// write is the default [`write_sector_in_block`](BlockDevice::write_sector_in_block), a read-modify-write of the whole
+/// block, a torn block can destroy BOTH slots; a driver must give a true single-sector write, as the kernel's sector
+/// adapter does, and a sector that lands whole or not at all) and block 0 (the superblock: one copy, no backup in the
+/// format; rewritten only by the v6 -> v7 migration, grow and the key slots). Every other block a commit writes is
+/// unreachable until its root lands.
 pub trait BlockDevice {
     /// Read a block from the device.
     ///

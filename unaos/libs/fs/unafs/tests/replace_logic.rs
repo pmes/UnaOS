@@ -568,15 +568,31 @@ fn a_v6_volume_whose_first_commit_is_a_replace_answers_landed_when_the_second_mi
         let slots = fs.test_device_mut().slot_writes.clone();
         let st = fs.standing();
         let mut m = UnaFS::mount(fs.test_device_mut().medium()).unwrap();
-        (a, slots, st, data_of(&mut m, doc) == new)
+        // UNAFSCONTRACT4 (SR10258): an at-risk doubt, resolved on the medium with the power back, must answer Landed (R1).
+        let resolved = match &a {
+            Ans::Unknown(d) => Some(d.resolve(&mut fs.test_device_mut().medium())),
+            _ => None,
+        };
+        (a, slots, st, data_of(&mut m, doc) == new, resolved)
     };
-    let (a, slots, _, landed) = go(None);
+    let (a, slots, _, landed, _) = go(None);
     assert!(matches!(a, Ans::Landed(_)) && landed);
     assert_eq!(slots.len(), 2, "the migration's two commits");
     for mode in MODES {
-        let (a, _, st, landed) = go(Some((slots[1], mode)));
+        let (a, _, st, landed, resolved) = go(Some((slots[1], mode)));
         assert!(landed, "{mode:?}: commit 1 carried the replace");
-        assert!(matches!(a, Ans::Landed(_)), "{mode:?}: the answer is {a:?}, the replace is on the medium");
+        // UNAFSCONTRACT4 (SR10258): CHANGED. A cut at commit 2's slot write leaves a device that cannot be read back; the
+        // crate cannot tell a sector-precise device from one that rewrote both slots, so it answers Unknown with
+        // VolumeAtRisk carrying commit 1 (R0, R1) — conservative, never NotLanded — and that doubt resolves Landed once the
+        // medium can be read. Every mode with the device left up still answers Landed.
+        match &a {
+            Ans::Landed(_) => {}
+            Ans::Unknown(d) if matches!(mode, Mode::CutBefore | Mode::CutAfter | Mode::Torn) => {
+                assert!(d.at_risk() && d.carries_landed(), "{mode:?}: {d:?}");
+                assert_eq!(resolved, Some(Landing::Landed), "{mode:?}: the carried doubt on the medium");
+            }
+            a => panic!("{mode:?}: the answer is {a:?}, the replace is on the medium"),
+        }
         if matches!(mode, Mode::CutBefore | Mode::CutAfter | Mode::Torn) {
             assert_ne!(st, Standing::Settled, "{mode:?}: commit 2 in doubt or unreloadable: the instance refuses");
         }

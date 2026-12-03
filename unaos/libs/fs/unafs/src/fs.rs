@@ -153,6 +153,13 @@ pub enum FileSystemError {
     /// slots could not be read back ([`Standing::Unknown`]). [`UnaFS::standing`] says which.
     #[error("This mount refuses changes until it is remounted (its last failed commit could not be settled against the medium)")]
     MustRemount,
+    /// UNAFSCONTRACT4 (SR10258): a write of block 0 or of the root block returned an error and the crate could not show
+    /// afterwards that the block holds the old or the new bytes (it read back other bytes and putting the old bytes back
+    /// failed, or the read-back itself failed): the volume MAY NOT MOUNT until it is repaired. Never paired with Landed;
+    /// on [`Replaced::NotLanded`] it means "not saved, and the volume may need repair before it opens". The instance is
+    /// [`Standing::Unknown`] and the doubt it holds answers [`Doubt::at_risk`] `true`.
+    #[error("A write of the superblock or root block failed and could not be checked: the volume may not mount until it is repaired")]
+    VolumeAtRisk,
 }
 
 /// A directory entry pointing to an inode (by stable LOGICAL id).
@@ -433,7 +440,16 @@ pub struct UnaFS<D: BlockDevice> {
     doubt: Option<Doubt>,
     /// UNAFSCONTRACT (SR10245): armed by `commit_flip` just before its root-slot write (the old and the new root), cleared
     /// after its flush returned Ok; an error leaves it for `txn_unwind`, which settles it ([`Doubt::resolve`]).
-    armed: Option<(RootRecord, RootRecord)>,
+    /// UNAFSCONTRACT4 (SR10258): plus whether the slot WRITE itself returned the error (not only its flush).
+    armed: Option<Armed>,
+    /// UNAFSCONTRACT4 (SR10258): block 0 as it is on the medium (read at mount, written at format, replaced by a block-0
+    /// rewrite that ended with the new bytes) — the bytes a failed rewrite is put back to, and the volume binding of every
+    /// [`Doubt`] (its SHA-256).
+    b0: Vec<u8>,
+    /// UNAFSCONTRACT4 (SR10258): the identity of the commit of THIS call that landed (moved aside by `commit_flip`, no
+    /// copy); a later doubt of the same call carries it (R1: the v6 -> v7 migration's flag-clear commit). Cleared at the
+    /// entry of every commit call.
+    landed_written: Written,
     /// UNAFSCONTRACT2 (SR10246): a commit of the current `commit` / `stage` / `flip` call landed (its slot write and flush
     /// returned Ok, or the unwind's read-back answered Landed). Reset at the entry of those calls; never cleared within one
     /// (the v6 -> v7 migration's first commit carries everything staged; its second commit's failure cannot unland it).
@@ -465,15 +481,26 @@ pub(crate) fn block_digest(block: u64, bytes: &[u8]) -> [u8; 32] {
 /// wrote for it, in write order (the LAST entry per block is the bytes on the medium). Block 0 (superblock, key slot)
 /// and the root block are not tree blocks and are never recorded. `ok = false` once an entry could not be stored (a
 /// refused allocation): the identity is then incomplete and a resolve can never answer `Landed` from it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Written {
     v: Vec<(u64, [u8; 32])>,
     ok: bool,
+    /// UNAFSCONTRACT4 (SR10258): the test seam [`UnaFS::test_identity_cap`] — past this many entries a record is refused
+    /// exactly as a refused allocation refuses it (`None` in every shipped build).
+    cap: Option<usize>,
 }
 
 impl Written {
     fn new() -> Self {
-        Self { v: Vec::new(), ok: true }
+        Self { v: Vec::new(), ok: true, cap: None }
+    }
+
+    fn with_cap(cap: Option<usize>) -> Self {
+        Self { v: Vec::new(), ok: true, cap }
+    }
+
+    fn capped(&self) -> bool {
+        self.cap.is_some_and(|c| self.v.len() >= c)
     }
 
     /// Record one written block.
@@ -481,7 +508,7 @@ impl Written {
         if !self.ok {
             return;
         }
-        if self.v.try_reserve(1).is_err() {
+        if self.capped() || self.v.try_reserve(1).is_err() {
             self.ok = false;
             self.v = Vec::new();
             return;
@@ -495,7 +522,7 @@ impl Written {
         if !self.ok {
             return;
         }
-        if self.v.try_reserve(1).is_err() {
+        if self.capped() || self.v.try_reserve(1).is_err() {
             self.ok = false;
             self.v = Vec::new();
             return;
@@ -729,9 +756,15 @@ pub enum FlipOutcome {
 /// write that errored after its bytes reached the medium (a read-back mismatch with the device still up) is inside this
 /// contract: the resolve reads what is there.
 ///
-/// Crash consistency (a remount finds the old tree or the new) rests on one more assumption, S: each 512 B sector a device
-/// write covers lands whole (the old bytes or the new) or not at all. The root flip is one sector; a block-0 rewrite is
-/// eight, sector 0 rewritten byte-identical.
+/// UNAFSCONTRACT4 (SR10258): a write that returned an error may leave any bytes over what it covers; no answer assumes
+/// otherwise. After a failed root-slot write or block-0 rewrite the crate reads the block back and, if it holds neither the
+/// old nor the new bytes, puts the old bytes back; when it cannot show either, the answer carries
+/// [`FileSystemError::VolumeAtRisk`] and the doubt is [`at_risk`](Doubt::at_risk).
+///
+/// Crash consistency (a remount after a POWER CUT finds the old tree or the new) rests on one more assumption, S: each
+/// 512 B sector a device write covers lands whole (the old bytes or the new) or not at all. No call returns an error for a
+/// cut, so this is not detected. The sites: the root block (one sector on a device with a true single-sector write; the
+/// whole block, both slots, on a read-modify-write device) and block 0 (eight sectors; one copy, no backup).
 ///
 /// UNAFSCONTRACT (SR10245) / UNAFSCONTRACT2 (SR10246): a commit whose root-slot write was issued and answered an error
 /// (or whose flush after it did) — the root this instance had committed (`old`), the record the write carried (`new`),
@@ -748,6 +781,66 @@ pub struct Doubt {
     old: RootRecord,
     new: RootRecord,
     ident: Option<Vec<(u64, [u8; 32])>>,
+    /// UNAFSCONTRACT4 (SR10258): block 0 as the instance knew it on the medium when the doubt was made, as a mount reads it
+    /// ([`b0_view`]), and the view of the bytes a block-0 rewrite of the same call tried (block-0 doubts) — the binding.
+    b0: [u8; 32],
+    b0_alt: Option<[u8; 32]>,
+    /// UNAFSCONTRACT4 (SR10258): the write of the block in doubt (root slot, block 0) itself returned an error.
+    write_failed: bool,
+    /// UNAFSCONTRACT4 (SR10258): R1 — the root and identity of a commit of the SAME call that already landed and carried
+    /// the call's change (the v6 -> v7 migration's MIGRATE commit). A doubt that carries one never answers NotLanded.
+    carried: Option<(RootRecord, Option<Vec<(u64, [u8; 32])>>)>,
+    /// UNAFSCONTRACT4 (SR10258): why the last look at the medium could not settle it (`None`: not looked at yet).
+    why: Option<Unsettled>,
+}
+
+/// UNAFSCONTRACT4 (SR10258): why a [`Doubt::resolve`] answered [`Landing::Unknown`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsettled {
+    /// The flush before the read-back failed.
+    Flush,
+    /// Block 0 or the root block could not be read.
+    Read,
+    /// A block of the commit's identity could not be read.
+    IdentityRead,
+    /// Block 0 holds no superblock: the volume does not mount through this device until block 0 is repaired.
+    Superblock,
+    /// The root block holds no valid record: the volume does not mount through this device until it is repaired.
+    NoRoot,
+    /// The device does not hold this volume as the commit left it — another superblock in block 0, or the old root active
+    /// while the commit's own blocks do not read back (the commit was not written to this device): cannot tell here.
+    OtherVolume,
+    /// The active record is older than the root before the commit (an older copy, or a rollback on this medium).
+    Behind,
+    /// The active record is neither root (a later commit landed), or the new root's identity does not read back.
+    Neither,
+    /// The commit's identity could not be kept (a refused allocation): no answer can be certain.
+    NoIdentity,
+}
+
+impl Unsettled {
+    /// The look could not show that block 0 holds this volume's superblock and the root block a valid old-or-new record.
+    fn about_the_medium(self) -> bool {
+        matches!(self, Unsettled::Flush | Unsettled::Read | Unsettled::Superblock | Unsettled::NoRoot | Unsettled::Behind)
+    }
+}
+
+/// UNAFSCONTRACT4 (SR10258): where [`UnaFS::rewrite_block0`] left block 0.
+enum Block0 {
+    /// The new bytes are on the medium.
+    New,
+    /// The write failed and the old bytes are on the medium (as found, or put back): the write's error.
+    Old(FileSystemError),
+    /// Neither could be shown: the SHA-256 of the bytes the write tried.
+    AtRisk([u8; 32]),
+}
+
+/// UNAFSCONTRACT4 (SR10258): the armed root-slot write of `commit_flip`.
+#[derive(Debug, Clone, Copy)]
+struct Armed {
+    old: RootRecord,
+    new: RootRecord,
+    write_failed: bool,
 }
 
 impl Doubt {
@@ -767,48 +860,141 @@ impl Doubt {
         self.ident.as_ref().map(|v| v.len())
     }
 
+    /// UNAFSCONTRACT4 (SR10258): why the last look at the medium left this doubt unsettled (`None`: never looked at).
+    pub fn why(&self) -> Option<Unsettled> {
+        self.why
+    }
+
+    /// UNAFSCONTRACT4 (SR10258): `true` = the write of the block in doubt itself returned an error AND the last look could
+    /// not show that block 0 holds this volume's superblock and the root block the old or the new root (or a later one):
+    /// the volume may not mount until it is repaired. A person is told so ([`FileSystemError::VolumeAtRisk`]).
+    pub fn at_risk(&self) -> bool {
+        self.write_failed && self.why.is_some_and(Unsettled::about_the_medium)
+    }
+
+    /// UNAFSCONTRACT4 (SR10258): `true` = the call that carried this doubt had already landed its change in an earlier
+    /// commit (R1); this doubt then answers only `Landed` or `Unknown`.
+    pub fn carries_landed(&self) -> bool {
+        self.carried.is_some()
+    }
+
+    fn unsettled(&self, why: Unsettled) -> Landing {
+        let mut d = self.clone();
+        d.why = Some(why);
+        Landing::Unknown(d)
+    }
+
     /// Settle the doubt through `device` (the volume's device: the same partition span, and on a ciphered volume the
-    /// volume cipher — without it every answer is `Unknown`). Writes nothing.
-    /// 1. `flush` — an error is [`Landing::Unknown`] (a write-back cache may still hold the slot: never Landed by a read
-    ///    of the cache alone).
-    /// 2. `root::read_active` (the rule a mount uses) — a read error or no valid slot is `Unknown`.
-    /// 3. The active record equal to `old` is [`Landing::NotLanded`]: after that flush the slot write is on the medium or
-    ///    never will be (clause F), and it is not.
-    /// 4. The active record equal to `new` is [`Landing::Landed`] only when EVERY block of the identity reads back with
-    ///    its SHA-256 digest: then the blocks the commit wrote hold its bytes, and every other block the active root
-    ///    reaches is a block of the committed tree before it, which copy-on-write never rewrites (two commits from the
-    ///    same root can write records equal in every field; their blocks differ). A missing identity, a read error or one
-    ///    digest that differs is `Unknown`.
-    /// 5. Any other record is `Unknown`.
+    /// volume cipher — without it the root block reads as no valid record and the answer is `Unknown`). Writes nothing.
+    /// UNAFSCONTRACT4 (SR10258) binds it to the medium the commit wrote:
+    /// 1. `flush` — an error is `Unknown(Flush)` (a write-back cache may still hold the slot).
+    /// 2. block 0 must be the block 0 the doubt recorded (SHA-256): no superblock there is `Unknown(Superblock)`, another
+    ///    one `Unknown(OtherVolume)`; a read error `Unknown(Read)`.
+    /// 3. `root::read_active` (the rule a mount uses) — a read error is `Unknown(Read)`, no valid slot `Unknown(NoRoot)`.
+    /// 4. A doubt that carries a landed root (R1): that root active is `Landed` only when its commit's identity reads back,
+    ///    else `Unknown`; such a doubt NEVER answers NotLanded.
+    /// 5. The active record equal to `new` is [`Landing::Landed`] only when EVERY block of the identity reads back with its
+    ///    SHA-256 digest; else `Unknown(Neither)` (`IdentityRead`, `NoIdentity`).
+    /// 6. The active record equal to `old` is [`Landing::NotLanded`] only when every block of the identity reads back: the
+    ///    commit's own blocks passed the barrier flush before its slot write, so on the medium the commit wrote they hold
+    ///    its bytes, and on an older copy of the volume they do not; a mismatch is `Unknown(OtherVolume)`.
+    /// 7. An active record older than `old` is `Unknown(Behind)`; any other `Unknown(Neither)`.
     ///
-    /// Run early or late (after other commits landed on the volume), under the device contract and with nothing writing
-    /// the volume outside this crate's commits, it answers `Unknown` or the truth: a false `Landed` would need a SHA-256
-    /// collision. Resolve only the doubt an answer carried (see the type's rustdoc).
+    /// Run early or late, under the device contract, with nothing writing the volume outside this crate's commits, on the
+    /// medium the commit wrote, it answers `Unknown` or the truth. Residue: a copy that holds the commit's blocks
+    /// byte-for-byte (taken after the barrier) cannot be told from that medium. Resolve only the doubt an answer carried.
     pub fn resolve<B: BlockDevice>(&self, device: &mut B) -> Landing {
-        if device.flush().is_err() {
-            return Landing::Unknown(self.clone());
-        }
-        match crate::root::read_active(device) {
-            Ok(Some((rec, _))) if rec == self.old => Landing::NotLanded,
-            Ok(Some((rec, _))) if rec == self.new => {
-                if self.ident_matches(device) {
-                    Landing::Landed
-                } else {
-                    Landing::Unknown(self.clone())
-                }
-            }
-            _ => Landing::Unknown(self.clone()),
+        match self.look(device) {
+            Ok(l) => l,
+            Err(why) => self.unsettled(why),
         }
     }
 
-    /// Every identity block reads back with its digest.
-    fn ident_matches<B: BlockDevice>(&self, device: &mut B) -> bool {
-        let Some(ident) = &self.ident else {
-            return false;
+    fn look<B: BlockDevice>(&self, device: &mut B) -> Result<Landing, Unsettled> {
+        device.flush().map_err(|_| Unsettled::Flush)?;
+        let mut b0 = alloc::vec![0u8; BLOCK_SIZE as usize];
+        device.read_block(0, &mut b0).map_err(|_| Unsettled::Read)?;
+        match b0_view(&b0) {
+            None => return Err(Unsettled::Superblock),
+            Some(v) if v != self.b0 && Some(v) != self.b0_alt => return Err(Unsettled::OtherVolume),
+            Some(_) => {}
+        }
+        let active = match crate::root::read_active(device) {
+            Err(_) => return Err(Unsettled::Read),
+            Ok(None) => return Err(Unsettled::NoRoot),
+            Ok(Some((rec, _))) => rec,
+        };
+        if let Some((root, ident)) = &self.carried {
+            if active == *root {
+                return Self::ident_check(ident, device).map(|()| Landing::Landed).map_err(|e| if e == Unsettled::OtherVolume { Unsettled::Neither } else { e });
+            }
+        }
+        if active == self.new {
+            return Self::ident_check(&self.ident, device).map(|()| Landing::Landed).map_err(|e| if e == Unsettled::OtherVolume { Unsettled::Neither } else { e });
+        }
+        if active == self.old {
+            if self.carried.is_some() {
+                return Err(Unsettled::Neither);
+            }
+            return Self::ident_check(&self.ident, device).map(|()| Landing::NotLanded);
+        }
+        Err(if active.generation < self.old.generation { Unsettled::Behind } else { Unsettled::Neither })
+    }
+
+    /// Every identity block reads back with its digest: `Ok`; a mismatch `OtherVolume`; a read error `IdentityRead`; no
+    /// identity `NoIdentity`.
+    fn ident_check<B: BlockDevice>(ident: &Option<Vec<(u64, [u8; 32])>>, device: &mut B) -> Result<(), Unsettled> {
+        let Some(ident) = ident else {
+            return Err(Unsettled::NoIdentity);
         };
         let mut buf = alloc::vec![0u8; BLOCK_SIZE as usize];
-        ident.iter().all(|&(b, h)| device.read_block(b, &mut buf).is_ok() && block_digest(b, &buf) == h)
+        for &(b, h) in ident {
+            device.read_block(b, &mut buf).map_err(|_| Unsettled::IdentityRead)?;
+            if block_digest(b, &buf) != h {
+                return Err(Unsettled::OtherVolume);
+            }
+        }
+        Ok(())
     }
+}
+
+/// UNAFSCONTRACT4 (SR10258): block 0 AS A MOUNT READS IT — the superblock and the key slot parsed the way `mount_keyed`
+/// parses them, rebuilt canonically, hashed (SHA-256). `None`: block 0 does not mount (no superblock, a refused slot, a
+/// ciphered slot under the wrong stamp). Bytes a mount never reads (the rest of the block) do not count.
+pub(crate) fn b0_view(bytes: &[u8]) -> Option<[u8; 32]> {
+    if bytes.len() != BLOCK_SIZE as usize {
+        return None;
+    }
+    let slot = crate::keyslot::KeySlot::parse(bytes).ok()?;
+    let ciphered = slot.as_ref().is_some_and(|s| s.cipher == crate::keyslot::CIPHER_AES256_XTS);
+    let mut b = bytes.to_vec();
+    if ciphered {
+        if stamp_of(&b) != crate::keyslot::VERSION_CIPHERED {
+            return None;
+        }
+        set_stamp(&mut b, crate::superblock::VERSION_PAGED_MAPS);
+    }
+    let sb = Superblock::from_bytes(&b).ok()?;
+    let sbb = sb.to_bytes().ok()?;
+    let mut c = alloc::vec![0u8; BLOCK_SIZE as usize];
+    c[..sbb.len()].copy_from_slice(&sbb);
+    if let Some(s) = &slot {
+        s.encode_into(&mut c);
+        if ciphered {
+            set_stamp(&mut c, crate::keyslot::VERSION_CIPHERED);
+        }
+    }
+    Some(block_digest(0, &c))
+}
+
+/// UNAFSCONTRACT4 (SR10258): the binding digest of block 0 bytes — its mount view, or (a block that does not mount) the
+/// raw SHA-256, which no mount view can equal.
+fn b0_bind(bytes: &[u8]) -> [u8; 32] {
+    b0_view(bytes).unwrap_or_else(|| {
+        let mut h = block_digest(0, bytes);
+        h[0] ^= 0xA5; // domain-separated from every view digest
+        h
+    })
 }
 
 /// UNAFSCONTRACT (SR10245): where a commit attempt left the medium — what [`Doubt::resolve`] answers.
@@ -900,13 +1086,18 @@ pub enum Replaced<T> {
     /// Ok and the root slots hold the root before it (N2). `unwound` = this instance's open transaction was discarded back to the committed
     /// root — EVERYTHING staged before the call (a caller's open transaction included) is gone; `false` = the call staged
     /// nothing and left what was staged before it. Version-drop commits `nospace_room` landed before the failure stay
-    /// landed (they change versions, never the file). The instance may be Unknown because a version-drop commit is in
-    /// doubt (`cause` is then `MustRemount`): that doubt is not this answer's and changes nothing about it.
+    /// landed (they change versions, never the file): the file's contents are the old ones, but its kept versions (and
+    /// other files' oldest versions) may be gone — [`CommitStats::commits`] moved across the call says a drop landed.
+    /// The instance may be Unknown because a version-drop commit is in doubt (`cause` is then `MustRemount`): that doubt
+    /// is not this answer's and changes nothing about it. UNAFSCONTRACT4 (SR10258): `cause` =
+    /// [`FileSystemError::VolumeAtRisk`] = not saved, AND a drop commit's root-slot write left a root block the crate could
+    /// not show whole: the volume may not mount until it is repaired.
     NotLanded { cause: FileSystemError, unwound: bool },
     /// The replace's root-slot write was issued and failed (or its flush did) and the medium could not be settled: it holds
     /// the old tree or the new one. The instance answers [`FileSystemError::MustRemount`] to every change;
     /// [`Doubt::resolve`] of THIS doubt settles the replace when the medium allows (under the device contract it answers
-    /// `Unknown` or the truth; a false `Landed` would need a SHA-256 collision).
+    /// `Unknown` or the truth; a false `Landed` would need a SHA-256 collision). UNAFSCONTRACT4 (SR10258): `cause` =
+    /// [`FileSystemError::VolumeAtRisk`] (and [`Doubt::at_risk`]) = the volume may not mount until it is repaired.
     Unknown { cause: FileSystemError, doubt: Doubt },
 }
 
@@ -1036,6 +1227,8 @@ impl<D: BlockDevice> UnaFS<D> {
             readbacks: 0,
             written: Written::new(),
             read_view: false,
+            b0: sb_block, // UNAFSCONTRACT4 (SR10258): the bytes just written
+            landed_written: Written::new(),
         };
 
         // The reserved system objects, in id order (1..=4).
@@ -1113,6 +1306,7 @@ impl<D: BlockDevice> UnaFS<D> {
     fn mount_keyed(mut device: D, unlock: Option<&crate::keyslot::Unlock<'_>>, key: Option<&crate::keyslot::VolumeKey>) -> Result<Self, FileSystemError> {
         let mut sb_block = alloc::vec![0u8; BLOCK_SIZE as usize];
         device.read_block(0, &mut sb_block)?;
+        let b0_raw = sb_block.clone(); // UNAFSCONTRACT4 (SR10258)
         // XTS (B689): a ciphered slot sits under a v8 stamp and the layout beneath is v7's; any other pairing
         // (a v8 stamp without the slot, a ciphered slot under 3..=7) is refused, never read.
         let key_slot = crate::keyslot::KeySlot::parse(&sb_block).map_err(FileSystemError::KeySlot)?;
@@ -1177,6 +1371,8 @@ impl<D: BlockDevice> UnaFS<D> {
             readbacks: 0,
             written: Written::new(),
             read_view: false,
+            b0: b0_raw, // UNAFSCONTRACT4 (SR10258): block 0 as read, before the v8 stamp is rewritten in RAM
+            landed_written: Written::new(),
         };
 
         // Persistent reclaim queue: v1 drains eagerly on mount (crash-safe —
@@ -1489,6 +1685,14 @@ impl<D: BlockDevice> UnaFS<D> {
         &mut self.device
     }
 
+    /// UNAFSCONTRACT4 (SR10258): the identity seam — past `cap` entries the transaction's identity record is refused as a
+    /// refused allocation refuses it (the identity is then incomplete). Compiled only under the non-default `test-device`
+    /// feature (the M11 survivor's test); no shipped build has it.
+    #[cfg(feature = "test-device")]
+    pub fn test_identity_cap(&mut self, cap: Option<usize>) {
+        self.written.cap = cap;
+    }
+
     /// UNAFSCONTRACT2 (SR10246): THE read check. Settled, or a read view already installed: go on. Otherwise install the
     /// read view: `flush` (an error answers `MustRemount`), then `load_committed` (an error answers `MustRemount`), and
     /// the loaded root, slot, inode map and map tree become what reads see; the loaded refcount map is poisoned again
@@ -1643,6 +1847,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(CommitError { cause: FileSystemError::MustRemount, fate: CommitFate::Refused });
         }
         self.call_landed = false;
+        self.landed_written.clear(); // UNAFSCONTRACT4 (SR10258): R1 is per call
         // VERSIONSCOMPAT (SR154): a read-only mount never flips the root; what was staged is discarded.
         let r = match self.write_gate() {
             Err(e) => {
@@ -1666,14 +1871,19 @@ impl<D: BlockDevice> UnaFS<D> {
     /// UNAFSCONTRACT2 (SR10246): a commit call's `Result` as its answer — Landed if any commit of the call landed
     /// (`call_landed`, monotone within the call); else the doubt it left (the instance was Settled at entry, so a doubt
     /// now is this call's), else NotLanded.
+    /// UNAFSCONTRACT4 (SR10258): a doubt that is [`at_risk`](Doubt::at_risk) wins over `call_landed` — Landed is never
+    /// given while the instance knows the medium may not mount; the cause is then [`FileSystemError::VolumeAtRisk`].
     fn answer<T>(&mut self, r: Result<T, FileSystemError>) -> Result<T, CommitError>
     where
         T: Default,
     {
         match r {
             Ok(v) => Ok(v),
-            Err(_) if self.call_landed => Ok(T::default()),
             Err(cause) => match (&self.standing, &self.doubt) {
+                (Standing::Unknown, Some(d)) if d.at_risk() => {
+                    Err(CommitError { cause: FileSystemError::VolumeAtRisk, fate: CommitFate::Unknown(d.clone()) })
+                }
+                _ if self.call_landed => Ok(T::default()),
                 (Standing::Unknown, Some(d)) => Err(CommitError { cause, fate: CommitFate::Unknown(d.clone()) }),
                 _ => Err(CommitError { cause, fate: CommitFate::NotLanded }),
             },
@@ -1686,7 +1896,11 @@ impl<D: BlockDevice> UnaFS<D> {
     /// (2) rewrite block 0 as v7; (3) commit with the flag clear. A cut after
     /// (1) mounts the v6 superblock over a MIGRATE root as paged and finishes
     /// on the next commit; after (2) the volume is v7.
+    /// UNAFSCONTRACT4 (SR10258): step (2) goes through [`rewrite_block0`](Self::rewrite_block0): a failed write is read
+    /// back and put back to the v6 bytes (the migration then stops there, as a cut after (1) does); only when the crate
+    /// cannot show block 0 holds the v6 or the v7 superblock is the call answered [`FileSystemError::VolumeAtRisk`].
     fn migrate_maps(&mut self) -> Result<(), FileSystemError> {
+        let before = self.root;
         if self.refmap.shape() == Shape::Legacy {
             self.refmap.convert_to_paged(&mut self.device)?;
             for b in self.imap_tree.convert_to_paged()? {
@@ -1703,7 +1917,28 @@ impl<D: BlockDevice> UnaFS<D> {
         self.write_gate()?;
         let mut sb = self.superblock.clone();
         sb.version = crate::superblock::VERSION_PAGED_MAPS;
-        self.write_superblock(&sb)?;
+        let bytes = self.block0(&sb)?;
+        let b0_was = b0_bind(&self.b0);
+        match self.rewrite_block0(bytes) {
+            Block0::New => {}
+            Block0::Old(e) => return Err(e),
+            Block0::AtRisk(alt) => {
+                // The first commit landed and carried the call's change; block 0 may not hold a superblock. The doubt binds
+                // to that commit (its root and identity) and to either block 0.
+                let d = Doubt {
+                    old: before,
+                    new: self.root,
+                    ident: self.landed_written.ident(),
+                    b0: b0_was,
+                    b0_alt: Some(alt),
+                    write_failed: true,
+                    carried: None,
+                    why: Some(Unsettled::Superblock),
+                };
+                self.hold_at_risk(d);
+                return Err(FileSystemError::VolumeAtRisk);
+            }
+        }
         self.superblock = sb;
         self.root_flags &= !crate::root::ROOT_FLAG_MIGRATE;
         self.commit_inner()?;
@@ -1711,13 +1946,70 @@ impl<D: BlockDevice> UnaFS<D> {
         Ok(())
     }
 
-    /// Rewrite block 0 (grow and migration only — the superblock is
-    /// otherwise written once) and flush.
-    fn write_superblock(&mut self, sb: &Superblock) -> Result<(), FileSystemError> {
-        let sb_block = self.block0(sb)?;
-        self.device.write_block(0, &sb_block)?;
-        self.device.flush()?;
-        Ok(())
+    /// UNAFSCONTRACT4 (SR10258): THE rewrite of block 0 (the migration, grow, and the key slots — the superblock is
+    /// otherwise written once). Write `new`, flush: `New`. On an error (rule R0): flush, read block 0 back — the new bytes
+    /// `New`, the old bytes ([`b0`](Self::b0), as read) `Old`; anything else (other bytes, an unreadable block): put the old
+    /// bytes back once (write, flush, read back) — then `Old` (or `New`), else `AtRisk` (with the SHA-256 of `new`). `self.b0`
+    /// follows the medium (`New` installs `new`).
+    fn rewrite_block0(&mut self, new: Vec<u8>) -> Block0 {
+        let first = self.device.write_block(0, &new).and_then(|_| self.device.flush());
+        let Err(e) = first else {
+            self.b0 = new;
+            return Block0::New;
+        };
+        let (dn, dold) = (b0_bind(&new), b0_bind(&self.b0));
+        match self.block0_now() {
+            Some(d) if d == dn => {
+                self.b0 = new;
+                return Block0::New;
+            }
+            Some(d) if d == dold => return Block0::Old(e.into()),
+            _ => {}
+        }
+        let old = self.b0.clone();
+        if self.device.write_block(0, &old).and_then(|_| self.device.flush()).is_ok() {
+            match self.block0_now() {
+                Some(d) if d == dold => return Block0::Old(e.into()),
+                Some(d) if d == dn => {
+                    self.b0 = new;
+                    return Block0::New;
+                }
+                _ => {}
+            }
+        }
+        crate::warnlog::warn("[UNAFS] :: block 0 rewrite failed and could not be put back — the volume may not mount");
+        Block0::AtRisk(dn)
+    }
+
+    /// UNAFSCONTRACT4 (SR10258): flush, read block 0, its binding digest ([`b0_bind`]; `None` on any I/O error).
+    fn block0_now(&mut self) -> Option<[u8; 32]> {
+        self.device.flush().ok()?;
+        let mut buf = alloc::vec![0u8; BLOCK_SIZE as usize];
+        self.device.read_block(0, &mut buf).ok()?;
+        Some(b0_bind(&buf))
+    }
+
+    /// UNAFSCONTRACT4 (SR10258): the medium may not mount (R0): keep `d`, refuse every change until a new mount.
+    fn hold_at_risk(&mut self, d: Doubt) {
+        self.standing = Standing::Unknown;
+        self.doubt = Some(d);
+        self.refmap.poison();
+    }
+
+    /// UNAFSCONTRACT4 (SR10258): a block-0 rewrite that is not a commit (grow, the key slots) left the medium at risk: the
+    /// doubt binds to the committed root with no identity, so it never answers Landed or NotLanded.
+    fn block0_at_risk(&mut self, alt: [u8; 32], was: [u8; 32]) {
+        let d = Doubt {
+            old: self.root,
+            new: self.root,
+            ident: None,
+            b0: was,
+            b0_alt: Some(alt),
+            write_failed: true,
+            carried: None,
+            why: Some(Unsettled::Superblock),
+        };
+        self.hold_at_risk(d);
     }
 
     /// VOLKEY (B684): block 0 as it must be on disk — the superblock in sector 0 and, on a keyed volume, the
@@ -1762,11 +2054,8 @@ impl<D: BlockDevice> UnaFS<D> {
         }
         let sb = self.superblock.clone();
         self.key_slot = Some(slot);
-        let wrote = self.block0(&sb).and_then(|b| {
-            self.device.write_block(0, &b)?;
-            self.device.flush()?;
-            Ok(())
-        });
+        let wrote = self.block0(&sb).map(|b| self.rewrite_block0_op(b));
+        let wrote = wrote.and_then(|r| r);
         if wrote.is_err() {
             self.key_slot = None;
         }
@@ -1781,15 +2070,26 @@ impl<D: BlockDevice> UnaFS<D> {
         self.write_gate()?; // VERSIONSCOMPAT (SR154)
         let sb = self.superblock.clone();
         let prev = self.key_slot.replace(slot);
-        let wrote = self.block0(&sb).and_then(|b| {
-            self.device.write_block(0, &b)?;
-            self.device.flush()?;
-            Ok(())
-        });
+        let wrote = self.block0(&sb).map(|b| self.rewrite_block0_op(b));
+        let wrote = wrote.and_then(|r| r);
         if wrote.is_err() {
             self.key_slot = prev;
         }
         wrote
+    }
+
+    /// UNAFSCONTRACT4 (SR10258): a block-0 rewrite that is not a commit (the key slots, grow) as a `Result`: `New` = Ok,
+    /// `Old(e)` = `Err(e)` (block 0 holds the old bytes), `AtRisk` = `Err(VolumeAtRisk)` with the instance Unknown.
+    fn rewrite_block0_op(&mut self, new: Vec<u8>) -> Result<(), FileSystemError> {
+        let was = b0_bind(&self.b0);
+        match self.rewrite_block0(new) {
+            Block0::New => Ok(()),
+            Block0::Old(e) => Err(e),
+            Block0::AtRisk(alt) => {
+                self.block0_at_risk(alt, was);
+                Err(FileSystemError::VolumeAtRisk)
+            }
+        }
     }
 
     /// One commit; a failure re-derives RAM from the committed disk state
@@ -1964,17 +2264,27 @@ impl<D: BlockDevice> UnaFS<D> {
     fn commit_flip(&mut self, new_root: RootRecord, slot: RootSlot) -> Result<(), FileSystemError> {
         // UNAFSCONTRACT (SR10245): from here the medium may hold either root — armed until the flush returns Ok; an error
         // leaves it armed for `txn_unwind` (every error path out of here reaches it), which settles it.
-        self.armed = Some((self.root, new_root));
+        self.armed = Some(Armed { old: self.root, new: new_root, write_failed: false });
         // UNAFSCONTRACT2 (SR10246): counted BEFORE the write is called, whatever it answers.
         self.stats.slot_writes_issued += 1;
         // 5. The atomic point: ONE 512 B write to the INACTIVE slot.
-        crate::root::write_slot(&mut self.device, slot, &new_root)?;
+        if let Err(e) = crate::root::write_slot(&mut self.device, slot, &new_root) {
+            // UNAFSCONTRACT4 (SR10258): the write itself failed — on a read-modify-write device it may have left other
+            // bytes over BOTH slots; the settle reads the block back and puts the old record back (R0).
+            if let Some(a) = self.armed.as_mut() {
+                a.write_failed = true;
+            }
+            return Err(e.into());
+        }
         // Same contract as the pre-flip barrier above (clause F). UNAFSCONTRACT2 (SR10246): a slot write whose flush
         // failed is never Landed here.
         self.device.flush()?;
         self.armed = None;
         self.call_landed = true;
-        self.written.clear(); // UNAFSCONTRACT2 (SR10246): the transaction is on the medium
+        // UNAFSCONTRACT2 (SR10246): the transaction is on the medium. UNAFSCONTRACT4 (SR10258): its identity moves aside for
+        // the rest of the call (R1: a later doubt of the same call carries it).
+        let cap = self.written.cap;
+        self.landed_written = core::mem::replace(&mut self.written, Written::with_cap(cap));
 
         // 6. The new tree is the committed tree.
         self.fresh_held.clear(); // UNAFSWRITE2 (B844): the held blocks are on the medium and now reachable
@@ -2007,6 +2317,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(CommitError { cause: FileSystemError::MustRemount, fate: CommitFate::Refused });
         }
         self.call_landed = false;
+        self.landed_written.clear(); // UNAFSCONTRACT4 (SR10258): R1 is per call
         let r = self.stage_inner();
         match r {
             Ok(s) => Ok(s),
@@ -2071,6 +2382,7 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(CommitError { cause: FileSystemError::MustRemount, fate: CommitFate::Refused });
         }
         self.call_landed = false;
+        self.landed_written.clear(); // UNAFSCONTRACT4 (SR10258): R1 is per call
         let r = self.flip_inner(s);
         match r {
             Ok(o) => Ok(o),
@@ -2194,13 +2506,33 @@ impl<D: BlockDevice> UnaFS<D> {
     /// committed root as `create_files_batch` does. A refusal that staged
     /// nothing (a missing name, a taken name) unwinds nothing, so an
     /// auto-commit-off caller keeps its staged work on a plain refusal.
+    ///
+    /// UNAFSCONTRACT4 (SR10258): a refcount-map READ fault belongs to the call that met it. At entry, a fault recorded with
+    /// nothing staged (a read outside any transaction) is dropped: no staged count can be incomplete. At exit, an `Err` with
+    /// a fault recorded answers `Storage(Io)` instead of `NoSpace` (the volume is not known full), and when nothing was
+    /// staged at entry the call's own transaction is unwound (the reload builds a map with no fault; the next call reads
+    /// the leaf again). With a caller's transaction staged before the call nothing is unwound: its commit refuses at
+    /// `take_fault` and answers NotLanded, which unwinds and clears the fault. A failed reload is Poisoned (`MustRemount`).
     fn txn_guard<T>(&mut self, op: impl FnOnce(&mut Self) -> Result<T, FileSystemError>) -> Result<T, FileSystemError> {
         self.write_gate()?; // VERSIONSCOMPAT (SR154): a read-only mount stages nothing
+        let staged0 = self.has_staged();
+        if !staged0 && self.refmap.faulted() {
+            let _ = self.refmap.take_fault();
+        }
         let (epoch, ids) = (self.refmap.epoch(), self.imap.len());
         let r = op(self);
+        let faulted = self.refmap.faulted();
+        let r = match r {
+            Err(FileSystemError::NoSpace) if faulted => Err(FileSystemError::Storage(StorageError::Io("refcount map leaf unreadable".into()))),
+            r => r,
+        };
         let grew = self.imap.len() != ids;
-        if r.is_err() && (self.refmap.epoch() != epoch || grew) && (self.refmap.staged() || grew) {
-            self.txn_unwind();
+        if r.is_err() {
+            if faulted && !staged0 && self.standing == Standing::Settled {
+                self.txn_unwind();
+            } else if (self.refmap.epoch() != epoch || grew) && (self.refmap.staged() || grew) {
+                self.txn_unwind();
+            }
         }
         r
     }
@@ -2836,7 +3168,7 @@ impl<D: BlockDevice> UnaFS<D> {
                     self.txn_unwind();
                     // UNAFSCONTRACT2 (SR10246): the drop's own error, never the stale NoSpace; MustRemount wins on a
                     // non-Settled instance.
-                    r = Err(if self.standing == Standing::Settled { e } else { FileSystemError::MustRemount });
+                    r = Err(Self::drop_cause(self.standing, e));
                     break;
                 }
             }
@@ -2851,7 +3183,7 @@ impl<D: BlockDevice> UnaFS<D> {
                 // UNAFSCONTRACT2 (SR10246): the drop commit's own cause while the instance is still Settled (N1, or N2 with
                 // the reload working), never the earlier NoSpace; on a non-Settled instance MustRemount wins — a drop
                 // commit in doubt never carries the op's changes, so its doubt must not read as the op's.
-                r = Err(if self.standing == Standing::Settled { e } else { FileSystemError::MustRemount });
+                r = Err(Self::drop_cause(self.standing, e));
                 break;
             }
             if self.standing != Standing::Settled {
@@ -2865,6 +3197,17 @@ impl<D: BlockDevice> UnaFS<D> {
             r = self.no_space_or_fault(r1);
         }
         r
+    }
+
+    /// UNAFSCONTRACT2 (SR10246): a version drop's error as the op's cause — the drop's own cause on a Settled instance,
+    /// `MustRemount` on a non-Settled one (a drop commit in doubt never carries the op's changes). UNAFSCONTRACT4
+    /// (SR10258): `VolumeAtRisk` is kept — the volume may not mount, and the op's answer must say so.
+    fn drop_cause(standing: Standing, e: FileSystemError) -> FileSystemError {
+        match e {
+            FileSystemError::VolumeAtRisk => e,
+            e if standing == Standing::Settled => e,
+            _ => FileSystemError::MustRemount,
+        }
     }
 
     /// UNAFSCONTRACT (SR10245, D6): a `NoSpace` that a refcount-map leaf READ FAULT produced (`RefMap::allocate` answers
@@ -4431,22 +4774,55 @@ impl<D: BlockDevice> UnaFS<D> {
         let mut reloaded = false;
         if self.standing == Standing::Settled {
             let mut reload = true;
-            if let Some((old, new)) = armed {
-                let d = Doubt { old, new, ident: self.written.ident() };
-                match d.resolve(&mut self.device) {
+            if let Some(a) = armed {
+                // UNAFSCONTRACT4 (SR10258): the PLAIN doubt of this commit (never `carried`: "this commit landed" stays apart
+                // from "the call's save is on the medium", R1), bound to block 0 as the instance knows it.
+                let d = Doubt {
+                    old: a.old,
+                    new: a.new,
+                    ident: self.written.ident(),
+                    b0: b0_bind(&self.b0),
+                    b0_alt: None,
+                    write_failed: a.write_failed,
+                    carried: None,
+                    why: None,
+                };
+                let mut l = d.resolve(&mut self.device);
+                // R0: the slot write itself failed and the root block holds no valid old or new record (other bytes over
+                // it, or an older record left active): put the OLD record back into its own slot once, then look again.
+                // Never the slot of a valid old or new record: this runs only when neither is active.
+                if let Landing::Unknown(u) = &l {
+                    if a.write_failed && matches!(u.why, Some(Unsettled::NoRoot) | Some(Unsettled::Behind)) {
+                        let why = u.why;
+                        let put = crate::root::write_slot(&mut self.device, self.active_slot, &a.old).and_then(|_| self.device.flush());
+                        l = match put {
+                            Ok(()) => d.resolve(&mut self.device),
+                            Err(_) => d.unsettled(why.unwrap_or(Unsettled::NoRoot)),
+                        };
+                    }
+                }
+                match l {
                     Landing::Landed => {
                         landed = true;
-                        self.root = new;
+                        self.root = a.new;
                         self.stats.commits += 1;
                         self.readbacks += 1;
                         self.call_landed = true;
                     }
                     Landing::NotLanded => {}
-                    Landing::Unknown(_) => {
+                    Landing::Unknown(mut u) => {
+                        if self.call_landed {
+                            // R1: a commit of this call already landed the call's change (its root is this commit's old).
+                            u.carried = Some((a.old, self.landed_written.ident()));
+                        }
                         self.standing = Standing::Unknown;
-                        self.doubt = Some(d);
                         reload = false;
-                        crate::warnlog::warn("[UNAFS] :: root slot write in doubt and not settled — changes refused until remount");
+                        if u.at_risk() {
+                            crate::warnlog::warn("[UNAFS] :: root slot write failed and the root block could not be shown whole — the volume may not mount");
+                        } else {
+                            crate::warnlog::warn("[UNAFS] :: root slot write in doubt and not settled — changes refused until remount");
+                        }
+                        self.doubt = Some(u);
                     }
                 }
             }
@@ -5679,16 +6055,13 @@ impl<D: BlockDevice> UnaFS<D> {
             return Err(FileSystemError::MustRemount);
         }
         // 4: the superblock, last.
-        let wrote = self
-            .device
-            .write_block(0, &sb_block)
-            .and_then(|_| self.device.flush());
-        if let Err(e) = wrote {
-            // On disk (under S, [`Doubt`]): the old or the new superblock under a GROW root — mountable at the old
-            // size, or the grow done. Re-derive RAM from the disk the same way.
+        // UNAFSCONTRACT4 (SR10258): through the one block-0 rewrite (R0): a failed write is read back and put back.
+        if let Err(e) = self.rewrite_block0_op(sb_block) {
+            // On disk: the old superblock under a GROW root — mountable at the old size; re-derive RAM from the disk. Or
+            // VolumeAtRisk: the instance is Unknown (the unwind below only drops its read view).
             self.root_flags = 0;
             self.txn_unwind();
-            return Err(e.into());
+            return Err(e);
         }
         self.superblock = grown;
         // 5: lift the ceiling, clear the flag.
@@ -5729,6 +6102,7 @@ impl<D: BlockDevice> UnaFS<D> {
     pub fn migrate_interrupted_before_superblock(&mut self) -> Result<(), FileSystemError> {
         self.write_gate()?; // UNAFSCONTRACT (SR10245): it reaches `commit_flip`
         self.call_landed = false; // UNAFSCONTRACT2 (SR10246): a commit call like `commit`
+        self.landed_written.clear(); // UNAFSCONTRACT4 (SR10258): R1 is per call
         if self.refmap.shape() == Shape::Legacy {
             self.refmap.convert_to_paged(&mut self.device)?;
             for b in self.imap_tree.convert_to_paged()? {

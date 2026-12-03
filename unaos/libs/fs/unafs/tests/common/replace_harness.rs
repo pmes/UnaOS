@@ -44,6 +44,27 @@ pub enum Mode {
     CutBefore,
     CutAfter,
     Torn,
+    /// UNAFSCONTRACT4 (SR10258): the write answers Err and leaves OTHER bytes on the medium, inside the bytes it covers
+    /// (the whole block, or the one sector of a sector-precise slot write): zeros.
+    ErrZeros,
+    /// UNAFSCONTRACT4: Err, a torn mix by 512 B sector — old, new, old, new ... (within the bytes it covers).
+    ErrMixON,
+    /// UNAFSCONTRACT4: Err, a torn mix by sector — new, old, new, old ...
+    ErrMixNO,
+    /// UNAFSCONTRACT4: Err, the old bytes with one sector zeroed: on a read-modify-write slot write the OTHER slot's sector
+    /// (the active record), on a block write sector 0, on a sector-precise slot write the written sector.
+    ErrStaleZero,
+}
+
+/// UNAFSCONTRACT4 (SR10258): the write fault kinds of the fault-kind enumeration — a write that answers Err and leaves the
+/// old bytes, the new bytes, zeros, two torn mixes, and the old bytes with the active slot's sector zeroed.
+pub const ERR_KINDS: [Mode; 6] = [Mode::ErrBefore, Mode::ErrAfter, Mode::ErrZeros, Mode::ErrMixON, Mode::ErrMixNO, Mode::ErrStaleZero];
+
+impl Mode {
+    /// A new UNAFSCONTRACT4 kind: Err, other bytes put straight on the medium.
+    fn other_bytes(self) -> bool {
+        matches!(self, Mode::ErrZeros | Mode::ErrMixON | Mode::ErrMixNO | Mode::ErrStaleZero)
+    }
 }
 pub const MODES: [Mode; 5] = [Mode::ErrBefore, Mode::ErrAfter, Mode::CutBefore, Mode::CutAfter, Mode::Torn];
 
@@ -86,6 +107,11 @@ pub struct Dev {
     pub flush_fault: Option<(u64, bool)>,
     /// When the first write fault fires, every flush from then on fails too (a device that stays failed).
     pub fail_flushes_after_fault: bool,
+    /// UNAFSCONTRACT4 (SR10258): the root-slot write is the trait default's read-modify-write of the whole block (a read,
+    /// then one block write) instead of a single-sector write — `MemDevice` and `FileDevice` are this shape.
+    pub rmw: bool,
+    /// UNAFSCONTRACT4: the block id of every write, in order (write number = index).
+    pub wrote: Vec<u64>,
 }
 
 pub fn io(s: &str) -> StorageError {
@@ -121,6 +147,8 @@ impl Dev {
             flushes: 0,
             flush_fault: None,
             fail_flushes_after_fault: false,
+            rmw: false,
+            wrote: Vec::new(),
         }
     }
 
@@ -176,8 +204,9 @@ impl Dev {
         }
     }
 
-    /// One write: count it, apply the fault, land `land(block)` when the mode lets it.
-    fn write_with(&mut self, id: u64, slot: bool, land: impl FnOnce(&mut Vec<u8>, bool)) -> Result<(), StorageError> {
+    /// One write: count it, apply the fault, land `land(block)` when the mode lets it. `span` = the bytes the write covers
+    /// (other bytes stay inside it); `stale` = the sector `ErrStaleZero` zeroes.
+    fn write_with(&mut self, id: u64, slot: bool, span: core::ops::Range<usize>, stale: usize, land: impl Fn(&mut Vec<u8>, bool)) -> Result<(), StorageError> {
         if self.dead {
             return Err(io("device stopped"));
         }
@@ -185,6 +214,7 @@ impl Dev {
             return Err(StorageError::OutOfBounds(id));
         }
         let k = self.writes;
+        self.wrote.push(id);
         if slot {
             self.slot_issued = true;
             self.slot_writes.push(k);
@@ -195,6 +225,48 @@ impl Dev {
             (_, Some((at, m))) if at == k => Some(m),
             _ => None,
         };
+        if let Some(m) = mode.filter(|m| m.other_bytes()) {
+            // UNAFSCONTRACT4: other bytes, straight on the medium (a write that reached it and errored).
+            let old = self.visible(id).to_vec();
+            let mut new = old.clone();
+            land(&mut new, false);
+            let mut out = old.clone();
+            for sec in 0..BLK / 512 {
+                let r = sec * 512..(sec + 1) * 512;
+                if r.start < span.start || r.end > span.end {
+                    continue;
+                }
+                match m {
+                    Mode::ErrZeros => out[r].fill(0),
+                    Mode::ErrMixON => {
+                        if sec % 2 == 1 {
+                            out[r.clone()].copy_from_slice(&new[r]);
+                        }
+                    }
+                    Mode::ErrMixNO => {
+                        if sec % 2 == 0 {
+                            out[r.clone()].copy_from_slice(&new[r]);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if m == Mode::ErrStaleZero {
+                out[stale * 512..(stale + 1) * 512].fill(0);
+            }
+            self.cache.remove(&id);
+            self.over.insert(id, out);
+            self.check_watch();
+            if self.fail_flushes_after_fault && self.flush_fault.is_none() {
+                self.flush_fault = Some((self.flushes, true));
+            }
+            self.fired();
+            if self.reads_at_fault.is_none() {
+                self.reads_at_fault = Some(self.reads);
+            }
+            self.read_fail = self.arm_read_fail;
+            return Err(io("write fault (other bytes)"));
+        }
         let lands = !matches!(mode, Some(Mode::ErrBefore) | Some(Mode::CutBefore));
         if lands {
             let mut block = self.visible(id).to_vec();
@@ -253,7 +325,7 @@ impl BlockDevice for Dev {
         if buf.len() != BLK {
             return Err(StorageError::BadBlockSize(buf.len(), BLOCK_SIZE));
         }
-        self.write_with(id, false, |block, torn| {
+        self.write_with(id, false, 0..BLK, 0, |block, torn| {
             block.copy_from_slice(buf);
             if torn {
                 // A torn block: its first sector new, the rest garbage.
@@ -291,7 +363,20 @@ impl BlockDevice for Dev {
         if buf.len() != 512 || sector >= BLK / 512 {
             return Err(StorageError::BadBlockSize(buf.len(), 512));
         }
-        self.write_with(id, id == unafs::root::ROOT_BLOCK, |block, torn| {
+        if self.rmw {
+            // UNAFSCONTRACT4: the trait default's shape — read the block (a counted read), then ONE whole-block write.
+            let mut block = vec![0u8; BLK];
+            self.read_block(id, &mut block)?;
+            block[sector * 512..(sector + 1) * 512].copy_from_slice(buf);
+            let other = if sector < 2 { 1 - sector } else { 0 };
+            return self.write_with(id, id == unafs::root::ROOT_BLOCK, 0..BLK, other, |b, torn| {
+                b.copy_from_slice(&block);
+                if torn {
+                    b[512..].fill(0xE7);
+                }
+            });
+        }
+        self.write_with(id, id == unafs::root::ROOT_BLOCK, sector * 512..(sector + 1) * 512, sector, |block, torn| {
             let s = &mut block[sector * 512..(sector + 1) * 512];
             if torn { s.fill(0xE7) } else { s.copy_from_slice(buf) }
         })

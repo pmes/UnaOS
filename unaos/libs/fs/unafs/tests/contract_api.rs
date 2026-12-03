@@ -79,6 +79,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("read_block_raw", Read),
     ("resolve_doubt", Resolve),
     ("test_device_mut", TestOnly),
+    ("test_identity_cap", TestOnly),
     ("Drop::drop", Trait),
     ("BandyMember::publish", Trait),
     ("free::grow", Lifecycle),
@@ -162,7 +163,7 @@ const CLASSES: &[(&str, Class)] = &[
 
 /// Pinned counts per class: a change here is a deliberate classification, never an accident.
 const PINNED: &[(Class, usize)] =
-    &[(Mutate, 38), (Read, 23), (Accessor, 20), (Config, 6), (Lifecycle, 9), (Trait, 2), (TestOnly, 1), (Resolve, 1)];
+    &[(Mutate, 38), (Read, 23), (Accessor, 20), (Config, 6), (Lifecycle, 9), (Trait, 2), (TestOnly, 2), (Resolve, 1)];
 
 /// UNAFSCONTRACT3 (SR10250): names that must not exist on the type — an instance-level doubt or resolve could hand a
 /// caller another commit's fate as its own (D1); `last_commit` was SR10246's.
@@ -465,6 +466,19 @@ fn scan_file(file: &str, src: &str, names: &[String], out: &mut Scan) {
             if ty.as_ref().is_some_and(|n| names.contains(n)) {
                 out.impls += 1;
                 items(file, tr.as_deref(), &inner, out);
+            } else {
+                // UNAFSCONTRACT4 (SR10258), the fourth review's G2, G3, G6: an impl of ANOTHER type is a route to the
+                // instance too when its header names the type (a trait impl such as `From<&UnaFS<D>> for X`: G3) or a
+                // `pub fn` of it names the type in its signature (an associated fn of `Doubt` or `StagedCommit` taking
+                // `&UnaFS` / `&mut UnaFS`: G2, G6). Each is listed as `<Self>::<Trait>` / `<Self>::<fn>` and must be classified.
+                let ty = ty.unwrap_or_else(|| "?".into());
+                if t[i + 1..k].iter().any(|x| matches!(x, Tok::Id(n) if names.contains(n))) {
+                    out.traits.push((file.into(), format!("{ty}::impl {}", tr.as_deref().unwrap_or("inherent"))));
+                } else {
+                    for name in sig_fns(&inner, names, tr.is_some()) {
+                        out.inherent.push((file.into(), format!("{ty}::{name}")));
+                    }
+                }
             }
             i = end;
             continue;
@@ -519,6 +533,42 @@ fn items(file: &str, tr: Option<&str>, inner: &[Tok], out: &mut Scan) {
             _ => {}
         }
     }
+}
+
+/// UNAFSCONTRACT4 (SR10258): the fns at depth 0 of an impl body whose signature (name to body) names the type: in an
+/// inherent impl only `pub` ones, in a trait impl every one (a trait method is as public as the trait).
+fn sig_fns(inner: &[Tok], names: &[String], trait_impl: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut d = 0i32;
+    for j in 0..inner.len() {
+        match &inner[j] {
+            Tok::P('{') => d += 1,
+            Tok::P('}') => d -= 1,
+            Tok::Id(f) if f == "fn" && d == 0 => {
+                let mut b = j;
+                while b > 0 && matches!(&inner[b - 1], Tok::Id(q) if ["const", "async", "unsafe", "extern", "default"].contains(&q.as_str())) {
+                    b -= 1;
+                }
+                if !trait_impl && !(b > 0 && is_id(inner.get(b - 1), "pub")) {
+                    continue;
+                }
+                let Some(Tok::Id(name)) = inner.get(j + 1) else { continue };
+                let mut k = j + 1;
+                let mut hit = false;
+                while k < inner.len() && inner[k] != Tok::P('{') && inner[k] != Tok::P(';') {
+                    if matches!(&inner[k], Tok::Id(x) if names.contains(x)) {
+                        hit = true;
+                    }
+                    k += 1;
+                }
+                if hit {
+                    out.push(name.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Every `type X = UnaFS<...>` alias in the sources (with `UnaFS` itself).
@@ -903,6 +953,10 @@ fn the_scanner_finds_every_impl_shape() {
         ("return impl", "impl<D: BlockDevice> UnaFS<D> { pub fn planted_j(&self) -> impl Iterator<Item = u64> + '_ { core::iter::empty() } }", "planted_j"),
         ("trait", "impl<D: BlockDevice> core::fmt::Debug for UnaFS<D> { fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { Ok(()) } }", "Debug::fmt"),
         ("free", "pub fn planted_k<D: BlockDevice>(fs: &mut UnaFS<D>) {}", "free::planted_k"),
+        // UNAFSCONTRACT4 (SR10258): the fourth review's plants G2, G3, G6 — routes through impls of other types.
+        ("G2 assoc fn of another type", "impl Doubt { pub fn of<D: BlockDevice>(fs: &UnaFS<D>) -> Option<Doubt> { None } }", "Doubt::of"),
+        ("G3 trait impl for another type", "impl<D: BlockDevice> From<&UnaFS<D>> for Option<Doubt> { fn from(fs: &UnaFS<D>) -> Self { None } }", "Option::impl From"),
+        ("G6 method on StagedCommit", "impl StagedCommit { pub fn force_flip<D: BlockDevice>(&self, fs: &mut UnaFS<D>) {} }", "StagedCommit::force_flip"),
     ];
     for (shape, src, want) in shapes {
         let srcs = vec![("planted.rs".to_string(), src.to_string())];
@@ -930,7 +984,90 @@ fn test_device_mut_is_behind_a_non_default_feature() {
     let at = fs.find("pub fn test_device_mut").expect("test_device_mut");
     let before: Vec<&str> = fs[..at].lines().rev().take(3).collect();
     assert!(before.iter().any(|l| l.trim() == "#[cfg(feature = \"test-device\")]"), "test_device_mut must sit under the feature: {before:?}");
+    for f in ["pub fn test_device_mut", "pub fn test_identity_cap"] {
+        let at = fs.find(f).expect(f);
+        let before: Vec<&str> = fs[..at].lines().rev().take(4).collect();
+        assert!(before.iter().any(|l| l.trim() == "#[cfg(feature = \"test-device\")]"), "{f} must sit under the feature: {before:?}");
+    }
     let toml = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
-    let default = toml.lines().find(|l| l.trim_start().starts_with("default")).unwrap();
-    assert!(!default.contains("test-device"), "test-device must not be default: {default}");
+    let reach = feature_closure(&toml, "default");
+    assert!(!reach.contains("test-device"), "test-device is reachable from the default features: {reach:?}");
+    // UNAFSCONTRACT4 (SR10258), the fourth review's G5: the gate reads the CLOSURE (a feature that lists another), not the
+    // `default` line alone. Control: a planted `std = [.., "test-device"]` must be caught.
+    let planted = toml.replacen("std = [", "std = [\n    \"test-device\",", 1);
+    assert!(feature_closure(&planted, "default").contains("test-device"), "the closure misses a feature enabled through std");
+    // No other manifest in the repository turns it on (only this crate's own dev-dependency).
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    let mut hits = Vec::new();
+    let mut stack = vec![repo.clone()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let n = e.file_name().to_string_lossy().to_string();
+            if p.is_dir() {
+                if !(n.starts_with('.') || n == "target" || n.starts_with("target-") || n == "node_modules") {
+                    stack.push(p);
+                }
+            } else if n == "Cargo.toml" {
+                let t = std::fs::read_to_string(&p).unwrap_or_default();
+                if t.contains("test-device") && p.canonicalize().ok() != std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml").canonicalize().ok() {
+                    hits.push(p.display().to_string());
+                }
+            }
+        }
+    }
+    assert!(hits.is_empty(), "manifests that name test-device: {hits:?}");
+}
+
+/// UNAFSCONTRACT4 (SR10258): every feature `root` enables, transitively, from the `[features]` table of `toml`
+/// (`dep:` entries and `crate/feature` entries are not features of this crate and are skipped).
+fn feature_closure(toml: &str, root: &str) -> BTreeSet<String> {
+    let mut table: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut in_features = false;
+    let mut cur: Option<(String, String)> = None;
+    for line in toml.lines() {
+        let l = line.split('#').next().unwrap_or("").trim();
+        if l.starts_with('[') && cur.is_none() {
+            in_features = l == "[features]";
+            continue;
+        }
+        if !in_features {
+            continue;
+        }
+        if let Some((name, acc)) = cur.as_mut() {
+            acc.push_str(l);
+            if l.contains(']') {
+                let (n, a) = (name.clone(), acc.clone());
+                table.insert(n, list_of(&a));
+                cur = None;
+            }
+            continue;
+        }
+        if let Some((k, v)) = l.split_once('=') {
+            let (k, v) = (k.trim().to_string(), v.trim().to_string());
+            if v.contains(']') {
+                table.insert(k, list_of(&v));
+            } else {
+                cur = Some((k, v));
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![root.to_string()];
+    while let Some(f) = stack.pop() {
+        if !seen.insert(f.clone()) {
+            continue;
+        }
+        for g in table.get(&f).cloned().unwrap_or_default() {
+            if !g.starts_with("dep:") && !g.contains('/') {
+                stack.push(g);
+            }
+        }
+    }
+    seen
+}
+
+fn list_of(v: &str) -> Vec<String> {
+    v.trim_matches(|c| c == '[' || c == ']').split(',').map(|x| x.trim().trim_matches('"').to_string()).filter(|x| !x.is_empty()).collect()
 }

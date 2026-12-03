@@ -318,7 +318,9 @@ fn r7_reads_on_a_non_settled_instance_show_only_the_committed_tree() {
     let rf = fs.test_device_mut().reads_at_fault.unwrap();
     // (i) Poisoned: the read-back works (old = NotLanded), the reload fails. Every read: the OLD bytes (the medium).
     let mut poisoned = 0;
-    for skip in 1..8u64 {
+    // UNAFSCONTRACT4 (SR10258): the settle now also reads block 0 and every identity block (NotLanded is bound to the
+    // medium), so the reload's reads start later: the window is widened from 1..8.
+    for skip in 1..64u64 {
         let mut fs = mount(&base, NV);
         fs.test_device_mut().fault = Some((k, Mode::ErrBefore));
         fs.test_device_mut().read_fault = Some(rf + skip);
