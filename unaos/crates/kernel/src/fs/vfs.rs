@@ -4170,3 +4170,16 @@ impl MountTable {
         Err(VfsError::Denied)
     }
 }
+
+// ── PATHAUTH2 (LEDGER SR10257) — TAIL-APPENDED ─────────────────────────────────────────────────────────────────────────
+// The path door AUTHORIZES FIRST (`fs::pathauth::may_write_at`): it asks the volume's write posture at the path (or its
+// nearest existing ancestor) before any answer can depend on what the path holds. This is that question through the
+// mount table: the resolve, the path wall the mutating verbs ask, then the backend's own `authorize_write`.
+impl MountTable {
+    /// `Ok` = `principal` may write `path` (an existing object: write it; a directory: create in it).
+    pub fn authorize_write(&self, path: &str, principal: &str) -> Result<(), VfsError> {
+        let (b, rel) = self.resolve(path)?;
+        self.machine_store_wall(b, rel, principal)?;
+        b.authorize_write(rel, principal)
+    }
+}

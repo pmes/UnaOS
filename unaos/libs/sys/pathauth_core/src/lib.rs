@@ -17,6 +17,17 @@
 //!   public → anything else is the kernel's (fail closed on doubt).
 //! * [`public_face`] — a path whose kernel-resident face copy (LUMENFAST) any principal may be served.
 //!
+//! PATHAUTH2 (LEDGER SR10257) widens it to the whole rule — a ring-3 program acts as its own principal on every door;
+//! the kernel never acts on a path, name or value a program supplied or could have written with more authority than
+//! that program; the kernel's own directories and files carry the kernel's owner; on doubt, refusal:
+//! [`boot_fat_write`] / [`boot_fat_create`] (the descriptor surface and the bus verbs on the boot FAT),
+//! [`MACHINE_OWNER`] / [`owner_reads_public`] / [`KERNEL_TREES`] / [`PUBLIC_SCRATCH`] / [`create_row`] (the kernel's
+//! own directories and the row a kernel-made object takes), [`home_verdict`] (a home the kernel never hands over),
+//! [`nearest_existing`] (the path door authorizes first), [`marker_verdict`] (the panic notice), [`under_home`] /
+//! [`origin_stamp_ok`] (the trash), [`system_image`] (the type registry), [`kernel_record`] (the K1 ACL records).
+//! Its callers are the kernel's doors only: the rule is the kernel's wall, and a ring-3 copy would be advice; the
+//! one piece a ring-3 program also applies to itself, [`under_home`], is linked by `trash_core` (UNA.ELF and the kernel).
+//!
 //! Every comparison is ASCII case-insensitive: FAT stores 8.3 names upper-case and programs name `/system`, `/home`.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -244,6 +255,243 @@ pub fn public_face(path: &str) -> bool {
     leaf_ok && sys.eq_ignore_ascii_case("system") && fonts.eq_ignore_ascii_case("fonts")
 }
 
+// ======================================================================================================================
+// PATHAUTH2 (LEDGER SR10257) — the rest of the one rule: the boot FAT's write and create posture for the descriptor
+// surface and the bus verbs, the owner value of the kernel's own directories and files, the row a kernel-made object
+// takes, a home that is not the kernel's to hand over, the path door's authorize-first target, the panic notice's only
+// path, the trash's destination and origin stamps, and the images the type registry may learn from.
+// ======================================================================================================================
+
+/// The owner value of the kernel's own directories (and the kernel's files in them): READ by everyone, WRITTEN (create
+/// under, write, truncate, unlink, rename, rmdir, attribute set) by the kernel principal only — the administrator
+/// included. No principal is ever spelled `machine` (`user:<n>#<uid>`, `anon`, `kernel`, `prog:<NAME>`,
+/// `sha256:<hex>`), so the ordinary owner rule refuses everyone else with no new arm.
+pub const MACHINE_OWNER: &str = "machine";
+/// The system trees' owner value (ROOTACL B456; the kernel's `rootacl::SYSTEM_OWNER` const-asserts the two agree).
+pub const SYSTEM_OWNER: &str = "system";
+
+/// Does an object whose own owner row is `row` read for everyone? (No row, `system`, `machine`.)
+pub fn owner_reads_public(row: Option<&str>) -> bool {
+    matches!(row, None | Some(SYSTEM_OWNER) | Some(MACHINE_OWNER))
+}
+
+/// The kernel's own directories on a native root, stamped [`MACHINE_OWNER`] every boot (any other row replaced).
+pub const KERNEL_TREES: [&str; 4] = ["/", "/home", "/var", "/var/log"];
+/// The one kernel-made directory that carries NO row: the public scratch (as `/tmp` is elsewhere).
+pub const PUBLIC_SCRATCH: &str = "/var/tmp";
+
+/// The row an object the KERNEL creates at `path` takes, given its parent directory's own row: the parent's, except
+/// under a `system` tree (the parent walk already covers it) and for [`PUBLIC_SCRATCH`] itself (no row).
+pub fn create_row<'a>(path: &str, parent_row: Option<&'a str>) -> Option<&'a str> {
+    if same_path(path, PUBLIC_SCRATCH) {
+        return None;
+    }
+    match parent_row {
+        Some(SYSTEM_OWNER) | None => None,
+        Some(r) => Some(r),
+    }
+}
+
+fn same_path(a: &str, b: &str) -> bool {
+    let mut x = comps(a);
+    let mut y = comps(b);
+    loop {
+        match (x.next(), y.next()) {
+            (None, None) => return true,
+            (Some(p), Some(q)) if p == q => {}
+            _ => return false,
+        }
+    }
+}
+
+/// What the kernel does with an existing `/home/<n>` before it is `want`'s home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Home {
+    /// Its row is `want`: nothing to do.
+    Keep,
+    /// No row, or `machine` (the kernel made it before the row landed), and nothing inside carries another's row:
+    /// the row is written.
+    Adopt,
+    /// Any other row on it or inside it (a program's, a deleted uid's), or the inside walk overflowed: never adopted —
+    /// held aside under its own rows and a fresh home made.
+    Hold,
+}
+
+/// `row` = the home's own row; `inside` = every row found inside it by a bounded walk (`overflow` when the walk hit its
+/// bound); `want` = `user:<n>#<uid>`.
+pub fn home_verdict<'a>(row: Option<&str>, inside: impl IntoIterator<Item = &'a str>, overflow: bool, want: &str) -> Home {
+    match row {
+        Some(r) if r == want => return Home::Keep,
+        None | Some(MACHINE_OWNER) => {}
+        Some(_) => return Home::Hold,
+    }
+    if overflow {
+        return Home::Hold;
+    }
+    for r in inside {
+        if r != want && r != MACHINE_OWNER {
+            return Home::Hold;
+        }
+    }
+    Home::Adopt
+}
+
+/// The nearest existing path at or above `path` (`/` at worst), by the caller's `exists` probe. The path door
+/// authorizes THERE before it says anything about `path`.
+pub fn nearest_existing<'a>(path: &'a str, mut exists: impl FnMut(&str) -> bool) -> &'a str {
+    let mut p = path;
+    loop {
+        if p.len() <= 1 || exists(p) {
+            return if p.is_empty() { "/" } else { p };
+        }
+        p = match p.rfind('/') {
+            Some(0) => "/",
+            Some(i) => &p[..i],
+            None => "/",
+        };
+    }
+}
+
+/// The root names (and only these) where a principal with no home of its own may create on the boot FAT, and whose
+/// row-less copies it may write: every EL0 fixture name in the tree (the aarch64 battery's `.ascii` operands, the
+/// user-blob fixtures, ABIPROBE). No firmware, loader or kernel reads any of them. A host test holds this list to the
+/// sources: a new fixture name reds it until it is listed.
+///
+/// Convention the test relies on: a fixture's file name is written as an `.ascii` operand or a `const <X>: &str`
+/// in `arch/aarch64/syscall.rs`, or as a quoted literal in the user-blob / ABIPROBE sources — never a literal passed
+/// straight into a request builder (the test could not see it).
+pub const FIXTURE_LEAVES: [&str; 24] = [
+    "SCRATCH.BIN", "GROW.BIN", "FRESH.BIN", "DELME.BIN", "A11.BIN", "B11.BIN", "DEFER.BIN", "DEFER2.BIN", "OWNED.BIN",
+    "S2MVA.BIN", "S2MVB.BIN", "S2MVC.BIN", "S2MVD.BIN", "LongNameViaSysRename.txt", "K2PRIV.BIN", "MIDTXT.TXT",
+    "MIDCPY.TXT", "WRT.TXT", "MVA.TXT", "MVB.TXT", "BUSPRIV.BIN", "STOLEN.BIN", "ABIPROBE.CFG", "GRNT.BIN",
+];
+/// Root names the EL0 fixtures only read or execute (program images).
+pub const READ_ONLY_LEAVES: [&str; 4] = ["HELLO.BIN", "MIDDEN.BIN", "K2OWN.BIN", "K2IMP.BIN"];
+/// Names the aarch64 fixtures handle AS THE KERNEL (`create_in_root` / `create_in_dir` / `open_locate` called
+/// directly), where no ring-3 rule applies; listed so the test can still go red on an unclassified new name.
+pub const KERNEL_SIDE_LEAVES: [&str; 16] = [
+    "UNAFS.ATR", "PERSF.BIN", "PERSPUB.BIN", "CORRF.BIN", "K3REV.BIN", "K9PA.BIN", "K9PB.BIN", "K5LCK.BIN", "FDF.BIN",
+    "FDFT.BIN", "FMA.BIN", "FMB.BIN", "FMC.BIN", "FMD.BIN", "FME.BIN", "CLK3.BIN",
+];
+
+fn root_fixture(vol_path: &str) -> bool {
+    let mut it = comps(vol_path);
+    match (it.next(), it.next()) {
+        (Some(leaf), None) => FIXTURE_LEAVES.iter().any(|f| f.eq_ignore_ascii_case(leaf)),
+        _ => false,
+    }
+}
+
+/// Is `vol_path` inside `principal`'s own boot-FAT home (`/HOME/<n>/…`, the home itself excluded)?
+fn own_fat_home(vol_path: &str, principal: &str) -> bool {
+    let mut it = comps(vol_path);
+    match (it.next(), it.next(), it.next(), user_name_of(principal)) {
+        (Some(h), Some(n), Some(_), Some(me)) => h.eq_ignore_ascii_case(HOME_DIR) && n.eq_ignore_ascii_case(me),
+        _ => false,
+    }
+}
+
+/// The boot FAT's WRITE posture for an EXISTING file (descriptor surface and bus verbs; the path door never writes a
+/// FAT for ring 3): written, replaced, unlinked or renamed by a non-kernel principal only when the descriptor owner
+/// row admits it for that right — or, row-less, inside the caller's own home (the home rule: a FAT keeps no owner
+/// attribute, so a home file is its user's by name) or a root fixture leaf. "No owner row" never means "anyone".
+pub fn boot_fat_write(vol_path: &str, principal: &str, row: Row) -> Verdict {
+    if !vol_path.starts_with('/') || vol_path[1..].split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+        return Verdict::Deny("doubt");
+    }
+    if kernel_only(vol_path) {
+        return Verdict::Deny("kernel-only");
+    }
+    match row {
+        Row::Admits => Verdict::Permit("owner-row"),
+        Row::Refuses => Verdict::Deny("owner-row"),
+        Row::Unknown => Verdict::Deny("owner-row-unknown"),
+        Row::None if own_fat_home(vol_path, principal) => Verdict::Permit("own-home"),
+        Row::None if root_fixture(vol_path) => Verdict::Permit("root-fixture"),
+        Row::None => Verdict::Deny("rowless"),
+    }
+}
+
+/// Where a non-kernel principal may CREATE on the boot FAT: inside its own home, or a root fixture leaf. Nothing else
+/// (no directory of the boot chain or the system, no other root name: an absent `recovery.bin`, `kernel8.img`,
+/// `*.dtb`, `KERNEL.NEW` or `/APPS/X.ELF` is never planted).
+pub fn boot_fat_create(vol_path: &str, principal: &str) -> Verdict {
+    if !vol_path.starts_with('/') || vol_path[1..].split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+        return Verdict::Deny("doubt");
+    }
+    if kernel_only(vol_path) {
+        return Verdict::Deny("kernel-only");
+    }
+    if own_fat_home(vol_path, principal) {
+        return Verdict::Permit("own-home");
+    }
+    if root_fixture(vol_path) {
+        return Verdict::Permit("root-fixture");
+    }
+    Verdict::Deny("not-a-create-place")
+}
+
+/// The only file the "Last session" notice opens: `/var/log/panic-<n>.txt`, `n` decimal.
+pub fn panic_log_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/var/log/panic-") else { return false };
+    let Some(n) = rest.strip_suffix(".txt") else { return false };
+    !n.is_empty() && n.len() <= 20 && n.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The marker's verdict: trusted only when the kernel wrote it (its own row `machine`), and then only its path field
+/// when [`panic_log_path`] admits it.
+pub fn marker_verdict(marker_row: Option<&str>, path: &str) -> Verdict {
+    if marker_row != Some(MACHINE_OWNER) {
+        return Verdict::Deny("marker-not-the-kernels");
+    }
+    if !panic_log_path(path) {
+        return Verdict::Deny("marker-path");
+    }
+    Verdict::Permit("kernel-marker")
+}
+
+/// Is `path` strictly under `home` (whole components, ASCII case-insensitive, no empty / `.` / `..` component)?
+pub fn under_home(path: &str, home: &str) -> bool {
+    if !path.starts_with('/') || !home.starts_with('/') {
+        return false;
+    }
+    if path[1..].split('/').any(|c| c.is_empty() || c == "." || c == "..") {
+        return false;
+    }
+    let mut p = comps(path);
+    for h in comps(home) {
+        match p.next() {
+            Some(c) if c.eq_ignore_ascii_case(h) => {}
+            _ => return false,
+        }
+    }
+    p.next().is_some()
+}
+
+/// May a non-kernel principal stamp `una:trash-origin` = `value` on the object at `target`? Only its own current path
+/// (what `trash_core::trash` writes immediately before its rename), exactly.
+pub fn origin_stamp_ok(target: &str, value: &str) -> bool {
+    !value.is_empty() && value == target
+}
+
+/// May the type registry learn from (publish, cache attributes for) the image at `path`? Only an image in a system
+/// tree (`/apps`, `/lib`: placed by the kernel or the administrator, ROOTACL), never one a program put in a home.
+pub fn system_image(path: &str) -> bool {
+    let mut it = comps(path);
+    let ok_tree = matches!(it.next(), Some(t) if t.eq_ignore_ascii_case("apps") || t.eq_ignore_ascii_case("lib"));
+    ok_tree && it.next().is_some() && path.starts_with('/') && !path[1..].split('/').any(|c| c.is_empty() || c == "." || c == "..")
+}
+
+/// A kernel record on the native root no principal but the kernel touches: the aarch64 K1 persisted descriptor ACL
+/// rows `/acl-<lba>-<off>` (their `owner`, `name`, `fc` are DATA the kernel rebuilds owner rows from).
+pub fn kernel_record(vol_path: &str) -> bool {
+    let mut it = comps(vol_path);
+    match (it.next(), it.next()) {
+        (Some(leaf), None) => leaf.len() > 4 && leaf[..4].eq_ignore_ascii_case("acl-"),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,5 +617,180 @@ mod tests {
     extern crate std;
     fn alloc_free_vec() -> std::vec::Vec<u8> {
         std::vec::Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests2 {
+    //! PATHAUTH2 (SR10257): one test per rule; `core-mutations2.log` (evidence) records each going red.
+    use super::*;
+    extern crate std;
+    use std::string::String;
+    use std::vec::Vec;
+
+    const UNA: &str = "user:una#1001";
+
+    #[test]
+    fn machine_reads_public_and_rows() {
+        assert!(owner_reads_public(None));
+        assert!(owner_reads_public(Some("system")));
+        assert!(owner_reads_public(Some("machine")));
+        assert!(!owner_reads_public(Some("kernel")), "the stores' row is private");
+        assert!(!owner_reads_public(Some(UNA)));
+        // no principal spelling is the owner value
+        for p in ["anon", "kernel", UNA, "prog:MIDDEN.BIN", "sha256:00"] {
+            assert_ne!(p, MACHINE_OWNER);
+        }
+    }
+
+    #[test]
+    fn kernel_made_objects_take_the_parents_row() {
+        assert_eq!(create_row("/var/log/panic.last", Some("machine")), Some("machine"));
+        assert_eq!(create_row("/home/una/.Trash", Some(UNA)), Some(UNA));
+        assert_eq!(create_row("/system/filetypes", Some("system")), None, "a system tree inherits by walk");
+        assert_eq!(create_row("/var/tmp/una", None), None);
+        assert_eq!(create_row("/var/tmp", Some("machine")), None, "the public scratch carries no row");
+        assert_eq!(create_row("//var/tmp", Some("machine")), None);
+        assert_eq!(create_row("/var/tmpx", Some("machine")), Some("machine"));
+    }
+
+    #[test]
+    fn homes_are_never_handed_over() {
+        let want = "user:una#1001";
+        assert_eq!(home_verdict(Some(want), [], false, want), Home::Keep);
+        assert_eq!(home_verdict(None, [], false, want), Home::Adopt);
+        assert_eq!(home_verdict(Some("machine"), [want, "machine"], false, want), Home::Adopt);
+        assert_eq!(home_verdict(Some("anon"), [], false, want), Home::Hold, "a program's squat");
+        assert_eq!(home_verdict(Some("user:una#999"), [], false, want), Home::Hold, "a deleted uid's home");
+        assert_eq!(home_verdict(None, ["anon"], false, want), Home::Hold, "a planted child");
+        assert_eq!(home_verdict(None, [], true, want), Home::Hold, "the walk overflowed");
+    }
+
+    #[test]
+    fn the_door_authorizes_at_the_nearest_existing_path() {
+        let have = ["/", "/system", "/system/USERS.DAT", "/home"];
+        let ex = |p: &str| have.contains(&p);
+        assert_eq!(nearest_existing("/system/USERS.DAT", ex), "/system/USERS.DAT");
+        assert_eq!(nearest_existing("/system/NO.DAT", ex), "/system");
+        assert_eq!(nearest_existing("/system/USERS.DAT/x/y", ex), "/system/USERS.DAT");
+        assert_eq!(nearest_existing("/HCRON/x/y", ex), "/");
+        assert_eq!(nearest_existing("/home/bob/a/b", ex), "/home");
+        assert_eq!(nearest_existing("/", ex), "/");
+    }
+
+    #[test]
+    fn boot_fat_writes_need_a_row_or_the_callers_home() {
+        assert!(boot_fat_write("/K2PRIV.BIN", "anon", Row::Admits).permitted());
+        assert!(!boot_fat_write("/CONFIG.TXT", "anon", Row::None).permitted(), "no row never means anyone");
+        assert!(!boot_fat_write("/KERNEL8.IMG", UNA, Row::None).permitted());
+        assert!(!boot_fat_write("/APPS/MIDDEN.ELF", UNA, Row::None).permitted());
+        assert!(!boot_fat_write("/SYSTEM/TRUST/ROOTS.PEM", UNA, Row::None).permitted());
+        assert!(!boot_fat_write("/X.BIN", UNA, Row::Refuses).permitted());
+        assert!(!boot_fat_write("/X.BIN", UNA, Row::Unknown).permitted());
+        assert!(!boot_fat_write("/USERS.DAT", UNA, Row::Admits).permitted(), "kernel-only beats a row");
+        assert!(boot_fat_write("/HOME/UNA/NOTE.TXT", UNA, Row::None).permitted(), "own home by name");
+        assert!(!boot_fat_write("/HOME/BOB/NOTE.TXT", UNA, Row::None).permitted());
+        assert!(!boot_fat_write("/HOME/UNA/NOTE.TXT", "anon", Row::None).permitted());
+        assert!(boot_fat_write("/scratch.bin", "anon", Row::None).permitted(), "the host-planted U9 scratch");
+        assert!(!boot_fat_write("/HOME/UNA/../BOB/X", UNA, Row::None).permitted());
+    }
+
+    #[test]
+    fn boot_fat_creates_only_in_the_home_or_a_fixture_name() {
+        for p in ["/RECOVERY.BIN", "/DT-BLOB.BIN", "/VL805.BIN", "/AUTOBOOT.TXT", "/TRYBOOT.TXT", "/KERNEL8.IMG", "/KERNEL.NEW",
+            "/X.DTB", "/APPS/X.ELF", "/SYSTEM/X", "/CONFIG.TXT", "/HCRON/X", "/HOME/BOB/X", "/OVERLAYS/X.DTBO", "/NOTES.TXT"] {
+            assert!(!boot_fat_create(p, UNA).permitted(), "{p}");
+        }
+        assert!(boot_fat_create("/HOME/UNA/NOTES.TXT", UNA).permitted());
+        assert!(boot_fat_create("/home/una/sub/x.txt", UNA).permitted());
+        assert!(!boot_fat_create("/HOME/UNA", UNA).permitted(), "the home itself is the kernel's to make");
+        assert!(boot_fat_create("/FRESH.BIN", "anon").permitted());
+        assert!(boot_fat_create("/longnameviasysrename.txt", "anon").permitted());
+        assert!(!boot_fat_create("/SUB/FRESH.BIN", "anon").permitted());
+    }
+
+    /// Every EL0 fixture file name in the tree is classified (FIXTURE / READ_ONLY / KERNEL_SIDE). Sources: `.ascii`
+    /// operands and `const <X>: &str = "<name.ext>"` in the aarch64 syscall layer (names holding a `/` are paths of
+    /// kernel-side fixtures and are skipped), and quoted names in the user-blob and ABIPROBE sources.
+    #[test]
+    fn every_el0_fixture_name_is_classified() {
+        let k = include_str!("../../../../crates/kernel/src/arch/aarch64/syscall.rs");
+        let blob = [
+            include_str!("../../../../crates/user-blob/src/midden.rs"),
+            include_str!("../../../../crates/user-blob/src/owner.rs"),
+            include_str!("../../../../crates/user-blob/src/imp.rs"),
+            include_str!("../../../../crates/user-abiprobe/src/main.rs"),
+        ];
+        fn is_name(s: &str) -> bool {
+            let Some((stem, ext)) = s.rsplit_once('.') else { return false };
+            !stem.is_empty() && stem.len() <= 24 && (1..=3).contains(&ext.len())
+                && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'~')
+                && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        }
+        fn quoted(line: &str) -> Vec<String> {
+            line.split('"').skip(1).step_by(2).filter(|q| is_name(q)).map(String::from).collect()
+        }
+        let mut names: Vec<String> = Vec::new();
+        for l in k.lines() {
+            let t = l.trim_start();
+            if t.starts_with(".ascii") || (t.starts_with("const ") && t.contains(": &str = \"")) {
+                names.extend(quoted(t).into_iter().take(1));
+            }
+        }
+        for src in blob {
+            for l in src.lines() {
+                if l.trim_start().starts_with("//") {
+                    continue;
+                }
+                names.extend(quoted(l).into_iter().filter(|n| n.bytes().any(|b| b.is_ascii_uppercase())));
+            }
+        }
+        assert!(names.iter().any(|n| n == "GRNT.BIN"), "control: the extractor must see the bus fixture's const");
+        assert!(names.iter().any(|n| n == "SCRATCH.BIN"), "control: the extractor must see an .ascii operand");
+        let known = |n: &str| {
+            FIXTURE_LEAVES.iter().chain(READ_ONLY_LEAVES.iter()).chain(KERNEL_SIDE_LEAVES.iter()).any(|f| f.eq_ignore_ascii_case(n))
+        };
+        let bad: Vec<&String> = names.iter().filter(|n| !known(n)).collect();
+        assert!(bad.is_empty(), "unclassified EL0 fixture names: {bad:?}");
+    }
+
+    #[test]
+    fn the_panic_notice_acts_only_on_the_kernels_marker_and_log() {
+        assert!(panic_log_path("/var/log/panic-12.txt"));
+        for p in ["/system/USERS.DAT", "/var/log/panic-.txt", "/var/log/panic-1.txt/x", "/var/log/panic-1a.txt", "/var/log/../panic-1.txt", "/home/bob/x", "/var/log/7.txt"] {
+            assert!(!panic_log_path(p), "{p}");
+        }
+        assert!(marker_verdict(Some("machine"), "/var/log/panic-3.txt").permitted());
+        assert!(!marker_verdict(None, "/var/log/panic-3.txt").permitted(), "a row-less (planted) marker");
+        assert!(!marker_verdict(Some("anon"), "/var/log/panic-3.txt").permitted());
+        assert!(!marker_verdict(Some("machine"), "/system/USERS.DAT").permitted());
+    }
+
+    #[test]
+    fn restore_goes_only_under_the_home() {
+        assert!(under_home("/home/alice/a.txt", "/home/alice"));
+        assert!(under_home("/HOME/ALICE/a", "/home/alice"));
+        assert!(!under_home("/home/alicex/a", "/home/alice"), "whole components");
+        assert!(!under_home("/home/alice", "/home/alice"), "strictly under");
+        assert!(!under_home("/home/alice/../bob/x", "/home/alice"));
+        assert!(!under_home("/home/alice//x", "/home/alice"));
+        assert!(!under_home("/apps/X.ELF", "/home/alice"));
+        assert!(!under_home("home/alice/x", "/home/alice"));
+        assert!(origin_stamp_ok("/home/a/x.txt", "/home/a/x.txt"));
+        assert!(!origin_stamp_ok("/home/a/x.txt", "/apps/X.ELF"));
+        assert!(!origin_stamp_ok("/home/a/x.txt", ""));
+    }
+
+    #[test]
+    fn registry_learns_only_from_system_trees_and_records_are_the_kernels() {
+        assert!(system_image("/apps/AETHER.ELF"));
+        assert!(system_image("/lib/rust/x"));
+        assert!(!system_image("/home/una/X.ELF"));
+        assert!(!system_image("/apps"));
+        assert!(!system_image("/apps/../home/x"));
+        assert!(kernel_record("/acl-1f-20"));
+        assert!(kernel_record("/ACL-1F-20"));
+        assert!(!kernel_record("/home/acl-1"));
+        assert!(!kernel_record("/acl-"));
     }
 }

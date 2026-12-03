@@ -63,12 +63,12 @@ fn read_as(path: &str, flags: u16, off: u64, cap: usize, who: &str) -> Result<(V
     }
     let mt = crate::shell::vfs_mount_table();
     if list {
-        let ents = mt.list_as(path, who).map_err(errno)?;
+        let ents = mt.list_as(path, who).map_err(|e| hide_absent(&mt, path, who, errno(e)))?;
         let out = crate::fs::vfs::listing_window(&ents, off, cap);
         let n = out.len() as i64;
         return Ok((out, n));
     }
-    let st = mt.open_read(path, who).map_err(errno)?;
+    let st = mt.open_read(path, who).map_err(|e| hide_absent(&mt, path, who, errno(e)))?;
     if st.kind == NodeKind::Dir {
         return Err(una_abi::EISDIR);
     }
@@ -88,9 +88,18 @@ pub fn write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64
     if !pathauth_core::path_ok(path, una_abi::PATH_IO_PATH_MAX) || data.len() > una_abi::PATH_IO_MAX {
         return una_abi::EINVAL;
     }
+    let mt = crate::shell::vfs_mount_table();
+    // PATHAUTH2 (SR10257) 1e: AUTHORIZE FIRST, every sub-verb. Before anything is said about `path` (its kind, its size,
+    // whether it exists) the caller must hold WRITE where the verb acts: the path when it exists, else its nearest
+    // existing ancestor (where a create or MKDIRS lands). An unauthorized caller gets `-EACCES` whatever the path holds.
+    if !may_write_at(&mt, path, who) {
+        return una_abi::EACCES;
+    }
+    if flags == una_abi::PATH_W_RENAME && !may_write_at(&mt, core::str::from_utf8(data).unwrap_or("/"), who) {
+        return una_abi::EACCES; // the destination's directory is asked too, before EEXIST / ENOENT can answer
+    }
     #[cfg(feature = "selfdiag")]
     crate::video::text::resident_forget(path); // LUMENFAST (B507): the file changes; the resident copy no longer stands for it
-    let mt = crate::shell::vfs_mount_table();
     if flags == una_abi::PATH_W_RENAME {
         #[cfg(feature = "selfdiag")]
         crate::video::text::resident_forget(core::str::from_utf8(data).unwrap_or(""));
@@ -153,6 +162,24 @@ pub fn write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64
         }
     }
     done as i64
+}
+
+/// PATHAUTH2 (SR10257): does `who` hold WRITE at `path` — the path itself when it exists, else its nearest existing
+/// ancestor (`pathauth_core::nearest_existing`)? The volume's own write posture answers (`MountTable::authorize_write`:
+/// the machine-store and kernel-record wall, then the backend's ACL).
+pub fn may_write_at(mt: &crate::fs::vfs::MountTable, path: &str, who: &str) -> bool {
+    let at = pathauth_core::nearest_existing(path, |p| mt.stat(p).is_ok());
+    mt.authorize_write(at, who).is_ok()
+}
+
+/// PATHAUTH2 (SR10257): a `-ENOENT` is said only to a caller who may READ (list) the nearest existing ancestor; anyone
+/// else learns `-EACCES`, so another home's files are not an existence oracle. Every other errno passes through.
+pub fn hide_absent(mt: &crate::fs::vfs::MountTable, path: &str, who: &str, e: i64) -> i64 {
+    if e != una_abi::ENOENT || who == crate::fs::vfs::KERNEL_PRINCIPAL {
+        return e;
+    }
+    let at = pathauth_core::nearest_existing(path, |p| mt.stat(p).is_ok());
+    if mt.open_read(at, who).is_ok() { e } else { una_abi::EACCES }
 }
 
 // The core's header length is una-abi's (the core has no dependency to read it from).
