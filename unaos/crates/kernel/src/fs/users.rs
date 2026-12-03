@@ -4233,7 +4233,7 @@ fn rung_probe(i: usize) -> (seatm::Rung, Option<alloc::vec::Vec<u8>>) {
                 Ok(Some(b)) => (file_of_image(&b), Some(b)),
                 Err(e) => (fat_file_err(e), None),
             };
-            (seatm::Rung { mount: Answer::Read, file, writable, kind }, img)
+            (seatm::Rung { mount: Answer::Read, file, writable, kind, vol: store_fp(&fs) }, img) // READSIDE4: the volume identity from THIS mount
         }
     }
 }

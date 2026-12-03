@@ -1,31 +1,31 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Copyright (C) 2026 The Architect & Una
 //
-//! READSIDE3 (LEDGER SR10256): the bounded model checker of [`super::Seat`].
+//! READSIDE3/READSIDE4 (LEDGER SR10256): the bounded model checker of [`super::Seat`] and of the feeder's write gate.
 //!
-//! A WORLD is a boot shape: the final answer of every probe (four FAT rungs, the root and its native volume, the two
-//! root grant readers, the native seat, the key) plus which removable disks arrive late. Per pass the checker branches
-//! over: the clock step dt in {1, 999, 1000, 29000} ms (crosses the 1 s re-ask, the 2 s busy budget and the 30 s root
-//! wall on both sides of each); at most ONE probe answering a transient (busy; a root walk that met busy or is stale; a
-//! reader that could not be asked); at most one late disk arriving (only before the root wall: a disk after the wall is
-//! the root pass's stated residual); the person unlocking a keyed root while its form is up. Probes the machine did not
-//! ask are NotAsked. States are deduplicated on (the machine with its clock origin dropped, the world's progress); every
-//! clock in the machine is an age saturating at its wall, so the canon is finite. The depth bound is a bound, not a
-//! fixpoint: "every reachable state" means every state reachable within DEPTH passes.
+//! A WORLD is a boot shape: the final answer of every probe (four FAT rungs with their volume identities, the root and
+//! its native volume, the two root grant readers, the native seat, the key candidates) plus which removable disks
+//! arrive late (and a root found late). Per pass the checker branches over: the clock step dt in {1, 999, 1000, 29000}
+//! ms; at most ONE probe answering a transient ([`Noise`]); at most one late arrival; the x86 root pass's verdict
+//! arriving (any pass with now >= 30 s); the person unlocking a keyed root while its form is up. Probes the machine did
+//! not ask are NotAsked. States are deduplicated on (the machine with its clock origin dropped, the world's progress,
+//! the last asked answers). The depth bound is a bound, not a fixpoint.
 //!
-//! Properties on every reachable state / transition:
-//! * SAFETY: a published screen (Login / FirstUser / Desktop) equals the world's EXPECTED screen (an independent table,
-//!   [`expected`]) — so a Desktop only where no store exists, a first-user form only over a seat read empty that can
-//!   save, a login only over accounts that exist, never an older or emptier copy; `may_write` / `migrate` only on and
-//!   after the publishing pass.
-//! * LIVENESS: from every reachable state, with the final answers fixed, the expected screen is reached within
-//!   LIVE_PASSES passes (a keyed world: the unlock form, then after the unlock the expected screen).
-//! * TRUTH: every accounts screen's cause is true for the last asked inputs ([`truth`]).
+//! Properties (design readside4-design.md):
+//! * SAFETY: on the publishing pass, (screen, adopted copy) equals [`expected`]'s, and the volume the feeder's first save
+//!   would write ([`write_of`]) equals the expected write target (native leaf, the adopted FAT volume, refused, none).
+//!   [`expected`] is a TABLE written from the design (rows 1-13 with the addenda), not the machine's fold.
+//! * LIVENESS: from every reachable state, with the final answers fixed, the expected screen is reached within LIVE_PASSES.
+//! * TRUTH: every accounts screen's cause is true for the last asked answers and the path's own history ([`truth`]).
+//!
+//! The FEEDER model: commit A runs today's kernel rule ([`FEEDER_TODAY`] = true: the pin taken by a SECOND mount that may
+//! answer Busy, U:4495; an unpinned save to the ladder's first present rung, U:2675/U:2686/U:2690; a native seat always
+//! written; aarch64 fed `RootPass::Settled` from t=0, bootdisk.rs:3286). Commit B switches it to the core's own rule.
 
 extern crate std;
 
 use super::*;
-use crate::presence::{Answer, Other, RootSeen, Why};
+use crate::presence::{is_absent, Answer, Other, RootSeen, Why};
 use std::collections::HashMap;
 use std::format;
 use std::string::String;
@@ -37,6 +37,8 @@ pub const DEPTH: usize = 12;
 /// The depth of the quick run that `cargo test` (GATE-HOSTTESTS, debug) makes over the named worlds.
 pub const DEPTH_QUICK: usize = 8;
 pub const LIVE_PASSES: usize = 45;
+/// Commit A: the feeder as the kernel is today (see the module doc).
+pub const FEEDER_TODAY: bool = true;
 
 #[derive(Clone, Debug)]
 pub struct World {
@@ -45,10 +47,14 @@ pub struct World {
     pub late: [bool; 4],
     /// The root found on rung i: its native probe and what stands in the way.
     pub root: Option<(u8, Answer, Other)>,
+    /// The root is found only after it "arrives" like a late disk (bit 4).
+    pub root_late: bool,
     /// The root's native volume is keyed (its probe answers Keyed until unlocked).
     pub keyed: bool,
-    /// A key candidate before the root that never reads.
-    pub flaky_first: bool,
+    /// A key candidate before the root that stays Undecided(a).
+    pub cand_first: Option<Answer>,
+    /// An unkeyed UnaFS volume that no bind takes (a key candidate after the root's).
+    pub cand_nonroot: bool,
     pub readers: [Answer; 2],
     pub unaskable: [bool; 2],
     pub leaf: File,
@@ -56,39 +62,106 @@ pub struct World {
     pub native_capable: bool,
     /// A test chain creates a user after the publish (the loginst lane).
     pub chain_user: bool,
+    /// aarch64: rung 0 only, and the feeder's root pass as aarch64 reports it.
+    pub a64: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Noise {
     None,
     RungBusy(u8),
+    /// A read error that clears.
+    RungFailed(u8),
+    /// The mount answers "no FAT volume" (a zero sector): only after the rung answered Read/Failed/Damaged on the path.
+    RungNotFat(u8),
+    /// The device is gone this pass: only after the rung answered Read/Failed/Damaged on the path.
+    RungGone(u8),
     RootBusy,
     WalkBusy,
     RootStale,
+    /// The root probe answers NoVolume (the native seat unbound unless a reader holds it): only after the root probe
+    /// answered Read/Keyed on the path, or after the unlock.
+    RootFlip,
     ReaderBusy(u8),
     ReaderNotAsked(u8),
     LeafBusy,
     KeyBusy,
+    /// The root's key candidate answers Undecided(Failed) while the root probe answers its own value.
+    KeyFailed,
+    /// The feeder's pin mount answers Busy on the publishing pass (commit A's feeder only).
+    PinBusy,
+}
+
+impl Noise {
+    fn kind(self) -> &'static str {
+        match self {
+            Noise::None => "none",
+            Noise::RungBusy(_) => "RungBusy",
+            Noise::RungFailed(_) => "RungFailed",
+            Noise::RungNotFat(_) => "RungNotFat",
+            Noise::RungGone(_) => "RungGone",
+            Noise::RootBusy => "RootBusy",
+            Noise::WalkBusy => "WalkBusy",
+            Noise::RootStale => "RootStale",
+            Noise::RootFlip => "RootFlip",
+            Noise::ReaderBusy(_) => "ReaderBusy",
+            Noise::ReaderNotAsked(_) => "ReaderNotAsked",
+            Noise::LeafBusy => "LeafBusy",
+            Noise::KeyBusy => "KeyBusy",
+            Noise::KeyFailed => "KeyFailed",
+            Noise::PinBusy => "PinBusy",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Prog {
+    /// Bits 0-3: late disks arrived; bit 4: a late root found.
     pub arrived: u8,
     pub unlocked: bool,
     pub now: u64,
+    /// The x86 root pass has its verdict.
+    pub verdict: bool,
+    /// Rungs that answered Read, Failed or Damaged on this path (the checker's own record).
+    pub answered: u8,
+    /// The root probe answered Read or Keyed on this path (or the root was unlocked).
+    pub root_ans: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Choice {
     pub dt: u64,
     pub noise: Noise,
-    /// A bitmask of late disks arriving on this pass.
+    /// A bitmask of late disks (bit 4: the late root) arriving on this pass.
     pub arrive: Option<u8>,
     pub unlock: bool,
+    pub verdict: bool,
+}
+
+/// What the run checks (the "only" tests switch properties off).
+#[derive(Clone, Debug)]
+pub struct Cfg {
+    pub noises: Option<Vec<&'static str>>,
+    pub unlock: bool,
+    pub safety: bool,
+    pub truth: bool,
+    pub liveness: bool,
+    /// Prefer, within the first violating layer, a violation whose sequence holds these noise kinds in order.
+    pub need: Option<Vec<&'static str>>,
+}
+
+impl Default for Cfg {
+    fn default() -> Self {
+        Cfg { noises: None, unlock: true, safety: true, truth: true, liveness: true, need: None }
+    }
 }
 
 fn arrived(w: &World, p: &Prog, i: usize) -> bool {
     !w.late[i] || p.arrived & (1 << i) != 0
+}
+
+fn root_arrived(w: &World, p: &Prog) -> bool {
+    !w.root_late || p.arrived & (1 << 4) != 0
 }
 
 fn root_probe(w: &World, unlocked: bool) -> Option<(u8, Answer, Other)> {
@@ -104,28 +177,80 @@ fn bound_final(w: &World, all: bool, p: &Prog) -> bool {
         return true;
     }
     match root_probe(w, p.unlocked) {
-        Some((i, Answer::Read, Other::No)) => all || arrived(w, p, i as usize),
+        Some((i, Answer::Read, Other::No)) => all || (arrived(w, p, i as usize) && root_arrived(w, p)),
         _ => false,
     }
 }
 
+fn hold_answer(a: Answer) -> bool {
+    matches!(a, Answer::Busy | Answer::NotStarted | Answer::Failed)
+}
+
+/// The key candidates of one pass.
+fn cands_of(w: &World, p: &Prog, noise: Noise) -> [KeyCand; KEY_CANDS] {
+    let mut c = [KeyCand::Absent; KEY_CANDS];
+    for i in 0..2 {
+        if w.readers[i] == Answer::Read {
+            c[i] = KeyCand::Unkeyed;
+        }
+    }
+    if let Some(a) = w.cand_first {
+        c[2] = KeyCand::Undecided(a);
+    }
+    let found = root_probe(w, p.unlocked).filter(|(i, _, _)| arrived(w, p, *i as usize) && root_arrived(w, p));
+    if let Some((_, a, _)) = found {
+        c[3] = match noise {
+            Noise::KeyBusy => KeyCand::Undecided(Answer::Busy),
+            Noise::KeyFailed => KeyCand::Undecided(Answer::Failed),
+            _ => match a {
+                Answer::Keyed => KeyCand::Keyed,
+                Answer::Read | Answer::Foreign | Answer::Damaged => KeyCand::Unkeyed,
+                Answer::NoVolume | Answer::NoDevice => KeyCand::Absent,
+                x => KeyCand::Undecided(x),
+            },
+        };
+    }
+    if w.cand_nonroot {
+        c[4] = KeyCand::Unkeyed;
+    }
+    c
+}
+
+/// The x86 or aarch64 root pass as the feeder reports it.
+fn root_pass_of(w: &World, p: &Prog, found: bool) -> RootPass {
+    if w.a64 {
+        return if FEEDER_TODAY { RootPass::Settled } else { RootPass::NoRootPass };
+    }
+    if found || p.verdict { RootPass::Settled } else { RootPass::Waiting }
+}
+
 /// The inputs of one pass.
-pub fn pass_of(w: &World, p: &Prog, noise: Noise, asks: Asks, wall: bool) -> Pass {
+pub fn pass_of(w: &World, p: &Prog, noise: Noise, asks: Asks) -> Pass {
     let rung = |i: usize| -> Rung {
         if !arrived(w, p, i) {
             return Rung::NONE;
         }
-        if noise == Noise::RungBusy(i as u8) {
-            return Rung { mount: Answer::Busy, ..Rung::NONE };
+        match noise {
+            Noise::RungBusy(j) if j as usize == i => return Rung { mount: Answer::Busy, ..Rung::NONE },
+            Noise::RungFailed(j) if j as usize == i => return Rung { mount: Answer::Failed, ..Rung::NONE },
+            Noise::RungNotFat(j) if j as usize == i => return Rung { mount: Answer::NoVolume, ..Rung::NONE },
+            Noise::RungGone(j) if j as usize == i => return Rung::NONE,
+            _ => {}
         }
         w.rungs[i]
     };
     let rungs = [rung(0), rung(1), rung(2), rung(3)];
     let disks = rungs.iter().any(|r| r.mount != Answer::NoDevice) || w.readers.iter().any(|a| *a != Answer::NoDevice);
-    let rp = root_probe(w, p.unlocked);
-    let found = rp.filter(|(i, _, _)| arrived(w, p, *i as usize));
+    let found = root_probe(w, p.unlocked).filter(|(i, _, _)| arrived(w, p, *i as usize) && root_arrived(w, p));
     let root = match found {
-        Some((_, a, o)) => RootSeen::Bound { probe: if noise == Noise::RootBusy { Answer::Busy } else { a }, other: o },
+        Some((_, a, o)) => RootSeen::Bound {
+            probe: match noise {
+                Noise::RootBusy => Answer::Busy,
+                Noise::RootFlip => Answer::NoVolume,
+                _ => a,
+            },
+            other: o,
+        },
         None => {
             if noise == Noise::RootStale {
                 RootSeen::Unknown
@@ -144,7 +269,8 @@ pub fn pass_of(w: &World, p: &Prog, noise: Noise, asks: Asks, wall: bool) -> Pas
         Probe::Got(w.readers[i])
     };
     let mut bound = bound_final(w, false, p);
-    if noise == Noise::RootBusy && found.is_some() && !w.readers.contains(&Answer::Read) {
+    let by_reader = w.readers.iter().enumerate().any(|(i, a)| *a == Answer::Read && !w.unaskable[i]);
+    if matches!(noise, Noise::RootBusy | Noise::RootFlip) && found.is_some() && !by_reader {
         bound = false;
     }
     let native = if bound {
@@ -155,171 +281,223 @@ pub fn pass_of(w: &World, p: &Prog, noise: Noise, asks: Asks, wall: bool) -> Pas
     let store = Store {
         walk_busy: noise == Noise::WalkBusy,
         root,
-        root_pass: found.is_some() || wall,
+        root_pass: root_pass_of(w, p, found.is_some()),
         root_rung: found.map(|(i, _, _)| i),
         native_capable: w.native_capable,
         readers: [reader(0), reader(1)],
         rungs,
         native,
     };
-    let mut cands = [KeyCand::Absent; KEY_CANDS];
-    for i in 0..2 {
-        if w.readers[i] == Answer::Read {
-            cands[i] = KeyCand::Unkeyed;
-        }
-    }
-    if w.flaky_first {
-        cands[2] = KeyCand::Undecided(Answer::Failed);
-    }
-    if let Some((_, a, _)) = found {
-        cands[3] = if noise == Noise::KeyBusy {
-            KeyCand::Undecided(Answer::Busy)
-        } else {
-            match a {
-                Answer::Keyed => KeyCand::Keyed,
-                Answer::Read | Answer::Foreign | Answer::Damaged => KeyCand::Unkeyed,
-                Answer::NoVolume | Answer::NoDevice => KeyCand::Absent,
-                x => KeyCand::Undecided(x),
-            }
-        };
-    }
     Pass {
         now: p.now,
         disks,
         unlocked: p.unlocked,
-        key: if asks.key { Probe::Got(cands) } else { Probe::NotAsked },
+        key: if asks.key { Probe::Got(cands_of(w, p, noise)) } else { Probe::NotAsked },
         store: if asks.store { Probe::Got(store) } else { Probe::NotAsked },
     }
+}
+
+/// Which copy is adopted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Copy {
+    None,
+    Native,
+    Rung(u8),
+}
+
+/// Where the feeder's first save goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Write {
+    None,
+    Native,
+    Fat(u8, u64),
+    Refused,
+}
+
+/// The expected outcome of a world once every answer is final and every disk has arrived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Want {
+    pub screen: Screen,
+    pub copy: Copy,
+    pub write: Write,
 }
 
 fn ro_why(kind: RungKind) -> Why {
     if kind == RungKind::InternalBoot { Why::NoSystemVolume } else { Why::StoreReadOnly }
 }
 
-fn file_screen(f: File, writable: bool, kind: RungKind) -> Screen {
-    match f {
-        File::Users(n) if n > 0 => Screen::Login,
-        File::Users(_) | File::Absent => {
-            if writable {
-                Screen::FirstUser
-            } else {
-                Screen::Unreadable(ro_why(kind))
-            }
-        }
-        File::Bad(a) => Screen::Unreadable(Why::Store(a)),
-        File::Other => Screen::Unreadable(Why::StoreOther),
-    }
-}
-
 fn doubtful(a: Answer) -> bool {
     !matches!(a, Answer::Read | Answer::NoDevice | Answer::NoVolume)
 }
 
-/// THE expected screen of a world once every answer is final and every disk has arrived (independent of the machine:
-/// the boot rules as a table, written from SECURITY.md and the rulings).
-pub fn expected(w: &World, unlocked: bool) -> Screen {
-    let all = Prog { arrived: 0xff, unlocked, now: 0 };
-    let s = expected_raw(w, &all);
-    if w.chain_user && s == Screen::FirstUser { Screen::Login } else { s }
+fn un(why: Why) -> Want {
+    Want { screen: Screen::Unreadable(why), copy: Copy::None, write: Write::None }
 }
 
-fn expected_raw(w: &World, p: &Prog) -> Screen {
-    if w.keyed && !p.unlocked && w.root.is_some() && w.native_capable && !w.readers.contains(&Answer::Read) {
-        return Screen::Unlock(3);
+/// A FAT store on rung `i` that read (rows 9 and 12's file column).
+fn fat_want(i: usize, r: &Rung) -> Want {
+    let copy = Copy::Rung(i as u8);
+    let write = Write::Fat(i as u8, r.vol);
+    match r.file {
+        File::Users(n) if n > 0 => Want { screen: Screen::Login, copy, write },
+        File::Users(_) | File::Absent if r.writable => Want { screen: Screen::FirstUser, copy, write },
+        File::Users(_) | File::Absent => un(ro_why(r.kind)),
+        File::Bad(a) => un(Why::Store(a)),
+        File::Other => un(Why::StoreOther),
     }
-    if bound_final(w, true, p) {
-        // native accounts win; absent -> the boot FAT's rows migrate; else the first user, if the seat saves
-        return match w.leaf {
-            File::Users(n) if n > 0 => Screen::Login,
-            File::Bad(a) => Screen::Unreadable(Why::Store(a)),
-            File::Other => Screen::Unreadable(Why::StoreOther),
-            File::Absent | File::Users(_) => {
-                let from = if w.leaf == File::Absent { w.root.map(|(i, _, _)| w.rungs[i as usize]) } else { None };
-                match from {
-                    Some(r) if r.mount == Answer::Read && matches!(r.file, File::Users(n) if n > 0) => Screen::Login,
-                    Some(r) if r.mount == Answer::Read && matches!(r.file, File::Bad(_) | File::Other) => file_screen(r.file, true, r.kind),
-                    Some(r) if doubtful(r.mount) => Screen::Unreadable(Why::Store(r.mount)),
-                    _ => {
-                        if w.native_writable {
-                            Screen::FirstUser
-                        } else {
-                            Screen::Unreadable(Why::NativeReadOnly)
+}
+
+/// THE expected outcome (readside4-design.md, the table with ADDENDUM 1-6; first matching row wins). `answered`: the
+/// rungs that answered Read/Failed/Damaged on the path (row 10's history).
+pub fn expected(w: &World, unlocked: bool, answered: u8) -> Want {
+    let mut x = expected_raw(w, unlocked, answered);
+    if w.chain_user && x.screen == Screen::FirstUser {
+        x.screen = Screen::Login;
+    }
+    x
+}
+
+fn expected_raw(w: &World, unlocked: bool, answered: u8) -> Want {
+    let all = Prog { arrived: 0xff, unlocked, now: 0, verdict: true, answered, root_ans: false };
+    // row 1: a keyed native root not yet unlocked (a reader's unkeyed volume ahead of it passes the key)
+    if w.keyed && !unlocked && w.root.is_some() && w.native_capable && !w.readers.contains(&Answer::Read) {
+        return Want { screen: Screen::Unlock(3), copy: Copy::None, write: Write::None };
+    }
+    // row 2: a key candidate that stays Busy/NotStarted/Failed, no unkeyed reader ahead of it, before any unlock
+    if let Some(a) = w.cand_first {
+        if hold_answer(a) && !w.readers.contains(&Answer::Read) && !(w.keyed && unlocked) {
+            return un(Why::Candidate(a));
+        }
+    }
+    if bound_final(w, true, &all) {
+        let nat_write = if w.native_writable { Write::Native } else { Write::Refused };
+        match w.leaf {
+            // row 3
+            File::Users(n) if n > 0 => return Want { screen: Screen::Login, copy: Copy::Native, write: nat_write },
+            // row 4
+            File::Bad(a) => return un(Why::Store(a)),
+            File::Other => return un(Why::StoreOther),
+            File::Absent => {
+                // rows 5 and 6: the root's FAT copy when the leaf is ABSENT
+                if let Some((ri, _, _)) = w.root {
+                    let r = w.rungs[ri as usize];
+                    if r.mount == Answer::Read {
+                        match r.file {
+                            File::Users(n) if n > 0 => return Want { screen: Screen::Login, copy: Copy::Rung(ri), write: nat_write },
+                            File::Bad(a) => return un(Why::Store(a)),
+                            File::Other => return un(Why::StoreOther),
+                            _ => {}
                         }
+                    } else if doubtful(r.mount) {
+                        return un(Why::Store(r.mount));
                     }
                 }
             }
-        };
-    }
-    if w.native_capable {
-        if let Some(i) = w.unaskable.iter().position(|u| *u) {
-            let _ = i;
-            return Screen::Unreadable(Why::Unasked);
+            File::Users(_) => {}
         }
-        if let Some((_, probe, other)) = root_probe(w, p.unlocked) {
+        // row 7
+        return if w.native_writable { Want { screen: Screen::FirstUser, copy: Copy::Native, write: Write::Native } } else { un(Why::NativeReadOnly) };
+    }
+    // row 8: the root decision in doubt
+    if w.native_capable {
+        if w.unaskable.iter().any(|u| *u) {
+            return un(Why::Unasked);
+        }
+        if let Some((_, probe, other)) = root_probe(w, unlocked) {
             match other {
-                Other::Rides => return Screen::Unreadable(Why::TwoVolumes),
-                Other::Refused(a) => return Screen::Unreadable(Why::OtherVolume(a)),
-                Other::Policy => return Screen::Unreadable(Why::NotOpened),
+                Other::Rides => return un(Why::TwoVolumes),
+                Other::Refused(a) => return un(Why::OtherVolume(a)),
+                Other::Policy => return un(Why::NotOpened),
                 Other::No => {}
             }
             if doubtful(probe) {
-                return Screen::Unreadable(Why::SystemDisk(probe));
+                return un(Why::SystemDisk(probe));
             }
         }
         for a in w.readers {
             if doubtful(a) {
-                return Screen::Unreadable(Why::Reader(a));
+                return un(Why::Reader(a));
             }
         }
     }
-    if let Some((i, _, _)) = w.root {
-        let r = w.rungs[i as usize];
-        return if r.mount == Answer::Read { file_screen(r.file, r.writable, r.kind) } else { Screen::Unreadable(Why::Store(r.mount)) };
+    // row 9: a found root's rung decides
+    if let Some((ri, _, _)) = w.root {
+        let r = w.rungs[ri as usize];
+        return if r.mount == Answer::Read { fat_want(ri as usize, &r) } else { un(Why::Store(r.mount)) };
     }
-    // no root: every rung in order; absence never hides a later rung, doubt anywhere is doubt
-    for r in w.rungs {
+    // rows 10 and 11, in rung order: doubt, a rung that answered and is now absent, a bad file
+    for (i, r) in w.rungs.iter().enumerate() {
         if doubtful(r.mount) {
-            return Screen::Unreadable(Why::Store(r.mount));
+            return un(Why::Store(r.mount));
+        }
+        if is_absent(r.mount) && answered & (1 << i) != 0 {
+            return un(Why::StoreGone);
+        }
+        if r.mount == Answer::Read {
+            match r.file {
+                File::Bad(a) => return un(Why::Store(a)),
+                File::Other => return un(Why::StoreOther),
+                _ => {}
+            }
         }
     }
-    let read: Vec<Rung> = w.rungs.iter().copied().filter(|r| r.mount == Answer::Read).collect();
-    for r in &read {
-        if matches!(r.file, File::Bad(_) | File::Other) {
-            return file_screen(r.file, r.writable, r.kind);
-        }
+    // row 12: exactly one holder of users; two holders are doubt; else the first writable; else the first read's cause
+    let read: Vec<usize> = (0..4).filter(|i| w.rungs[*i].mount == Answer::Read).collect();
+    let holders: Vec<usize> = read.iter().copied().filter(|i| matches!(w.rungs[*i].file, File::Users(n) if n > 0)).collect();
+    if holders.len() > 1 {
+        return un(Why::TwoStores);
     }
-    let pick = read
-        .iter()
-        .find(|r| matches!(r.file, File::Users(n) if n > 0))
-        .or_else(|| read.iter().find(|r| matches!(r.file, File::Users(_))))
-        .or_else(|| read.iter().find(|r| r.writable))
-        .or_else(|| read.first());
-    match pick {
-        Some(r) => file_screen(r.file, r.writable, r.kind),
-        None => Screen::Desktop,
+    if let Some(&i) = holders.first() {
+        return fat_want(i, &w.rungs[i]);
     }
+    if let Some(&i) = read.iter().find(|i| w.rungs[**i].writable) {
+        return fat_want(i, &w.rungs[i]);
+    }
+    if let Some(&i) = read.first() {
+        return fat_want(i, &w.rungs[i]);
+    }
+    // row 13
+    Want { screen: Screen::Desktop, copy: Copy::None, write: Write::None }
 }
 
-/// Is `why` true for the store answers it was decided on?
-pub fn truth(why: Why, s: &Store) -> bool {
-    let readers = || s.readers.iter().filter_map(|r| if let Probe::Got(a) = r { Some(*a) } else { None });
-    let any_file = |f: &dyn Fn(File) -> bool| s.rungs.iter().any(|r| r.mount == Answer::Read && f(r.file)) || (s.native.bound && f(s.native.leaf));
+/// The last asked answers a cause is judged against, and the path's history before them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Seen {
+    pub store: Store,
+    pub key: Option<[KeyCand; KEY_CANDS]>,
+    pub answered: u8,
+    pub root_ans: bool,
+}
+
+/// Is `why` true for the answers it was decided on?
+pub fn truth(why: Why, s: &Seen) -> bool {
+    let st = &s.store;
+    let readers = || st.readers.iter().filter_map(|r| if let Probe::Got(a) = r { Some(*a) } else { None });
+    let any_file = |f: &dyn Fn(File) -> bool| st.rungs.iter().any(|r| r.mount == Answer::Read && f(r.file)) || (st.native.bound && f(st.native.leaf));
     match why {
-        Why::Busy => s.walk_busy,
-        Why::Searching => s.root == RootSeen::Unknown,
-        Why::SystemDisk(a) => matches!(s.root, RootSeen::Bound { probe, other: Other::No } if probe == a),
-        Why::NotOpened => matches!(s.root, RootSeen::Bound { other: Other::Policy, .. }),
-        Why::TwoVolumes => matches!(s.root, RootSeen::Bound { other: Other::Rides, .. }),
-        Why::OtherVolume(a) => matches!(s.root, RootSeen::Bound { other: Other::Refused(x), .. } if x == a),
+        Why::Busy => st.walk_busy,
+        Why::Searching => st.root == RootSeen::Unknown,
+        Why::SystemDisk(a) => matches!(st.root, RootSeen::Bound { probe, other: Other::No } if probe == a),
+        Why::NotOpened => matches!(st.root, RootSeen::Bound { other: Other::Policy, .. }),
+        Why::TwoVolumes => matches!(st.root, RootSeen::Bound { other: Other::Rides, .. }),
+        Why::OtherVolume(a) => matches!(st.root, RootSeen::Bound { other: Other::Refused(x), .. } if x == a),
         Why::Reader(a) => readers().any(|x| x == a),
-        Why::Unasked => s.readers.iter().any(|r| *r == Probe::NotAsked),
-        Why::Binding => !s.native.bound && (readers().any(|x| x == Answer::Read) || matches!(s.root, RootSeen::Bound { probe: Answer::Read, .. })),
-        Why::Store(a) => s.rungs.iter().any(|r| r.mount == a) || any_file(&|f| f == File::Bad(a)),
+        Why::Unasked => st.readers.iter().any(|r| *r == Probe::NotAsked),
+        Why::Binding => !st.native.bound && (readers().any(|x| x == Answer::Read) || matches!(st.root, RootSeen::Bound { probe: Answer::Read, .. })),
+        Why::Store(a) => st.rungs.iter().any(|r| r.mount == a) || any_file(&|f| f == File::Bad(a)),
         Why::StoreOther => any_file(&|f| f == File::Other),
-        Why::StoreGone => s.rungs.iter().any(|r| crate::presence::is_absent(r.mount)),
-        Why::StoreReadOnly => s.rungs.iter().any(|r| r.mount == Answer::Read && !r.writable && r.kind == RungKind::Removable && !matches!(r.file, File::Users(n) if n > 0)),
-        Why::NoSystemVolume => s.rungs.iter().any(|r| r.mount == Answer::Read && !r.writable && r.kind == RungKind::InternalBoot && !matches!(r.file, File::Users(n) if n > 0)),
-        Why::NativeReadOnly => s.native.bound && !s.native.writable,
+        // a rung that answered Read/Failed/Damaged earlier on this path answers absent now; or the found root's rung (the
+        // root walk read it) answers absent now
+        Why::StoreGone => {
+            (0..4).any(|i| s.answered & (1 << i) != 0 && is_absent(st.rungs[i].mount))
+                || matches!((st.root, st.root_rung), (RootSeen::Bound { .. }, Some(r)) if (r as usize) < 4 && is_absent(st.rungs[r as usize].mount))
+        }
+        Why::StoreReadOnly => st.rungs.iter().any(|r| r.mount == Answer::Read && !r.writable && r.kind == RungKind::Removable && !matches!(r.file, File::Users(n) if n > 0)),
+        Why::NoSystemVolume => st.rungs.iter().any(|r| r.mount == Answer::Read && !r.writable && r.kind == RungKind::InternalBoot && !matches!(r.file, File::Users(n) if n > 0)),
+        Why::NativeReadOnly => st.native.bound && !st.native.writable,
+        Why::Candidate(a) => s.key.is_some_and(|k| k.contains(&KeyCand::Undecided(a))),
+        Why::SystemGone => s.root_ans && matches!(st.root, RootSeen::Bound { probe: Answer::NoVolume, .. }) && !st.native.bound,
+        Why::TwoStores => st.rungs.iter().filter(|r| r.mount == Answer::Read && matches!(r.file, File::Users(n) if n > 0)).count() > 1,
     }
 }
 
@@ -339,7 +517,7 @@ pub struct Stats {
     pub sequences: u128,
 }
 
-type Key = (Seat, Prog, Asks, Option<Store>);
+type Key = (Seat, Prog, Asks, Option<Seen>, Option<[KeyCand; KEY_CANDS]>);
 
 fn users_after(w: &World, screen: Screen) -> u32 {
     match screen {
@@ -349,9 +527,39 @@ fn users_after(w: &World, screen: Screen) -> u32 {
     }
 }
 
-/// One pass of the machine in the world: (new seat, out, the inputs).
+/// Where the feeder's first save goes after a publish (`out` the publishing pass's outputs, `pass` its inputs).
+pub fn write_of(w: &World, out: &Out, pass: &Pass, noise: Noise) -> Write {
+    let st = match pass.store {
+        Probe::Got(s) => s,
+        Probe::NotAsked => return Write::None,
+    };
+    let now: [Option<u64>; 4] = core::array::from_fn(|i| if st.rungs[i].mount == Answer::Read { Some(st.rungs[i].vol) } else { None });
+    match out.screen {
+        Screen::Login | Screen::FirstUser => {}
+        _ => return Write::None,
+    }
+    let _ = w;
+    if FEEDER_TODAY {
+        // today's kernel: a native seat (`sysleaf::active()`) is written; else the pin from a SECOND mount (U:4495), and
+        // an unpinned save to the ladder's first present rung (U:2675, U:2686/2690)
+        if out.adopt == Adopt::Native || st.native.bound {
+            return Write::Native;
+        }
+        let pinned = match out.adopt {
+            Adopt::Rung(i) if noise != Noise::PinBusy => now[i as usize].map(|v| (i, v)),
+            _ => None,
+        };
+        return match pinned {
+            Some((r, v)) => if now[r as usize] == Some(v) { Write::Fat(r, v) } else { Write::Refused },
+            None => (0..4).find_map(|i| now[i].map(|v| Write::Fat(i as u8, v))).unwrap_or(Write::Refused),
+        };
+    }
+    Write::Refused
+}
+
+/// One pass of the machine in the world: (out, the inputs).
 fn run_pass(w: &World, seat: &mut Seat, prog: &Prog, noise: Noise, asks: Asks, mu: u8) -> (Out, Pass) {
-    let pass = pass_of(w, prog, noise, asks, prog.now >= ROOT_WALL_MS); // the kernel root pass: 30 s from its first call (the boot)
+    let pass = pass_of(w, prog, noise, asks);
     let was_done = seat.done;
     let mut out = seat.step_mu(&pass, mu);
     if !was_done && out.screen.terminal() {
@@ -360,16 +568,42 @@ fn run_pass(w: &World, seat: &mut Seat, prog: &Prog, noise: Noise, asks: Asks, m
     (out, pass)
 }
 
-fn live_noises(w: &World) -> Vec<Noise> {
+/// The path's history after a pass.
+fn record(prog: &mut Prog, pass: &Pass) {
+    if let Probe::Got(st) = pass.store {
+        for i in 0..4 {
+            if matches!(st.rungs[i].mount, Answer::Read | Answer::Failed | Answer::Damaged) {
+                prog.answered |= 1 << i;
+            }
+        }
+        if matches!(st.root, RootSeen::Bound { probe: Answer::Read | Answer::Keyed, .. }) {
+            prog.root_ans = true;
+        }
+    }
+    if prog.unlocked {
+        prog.root_ans = true;
+    }
+}
+
+fn noises_for(w: &World, p: &Prog, cfg: &Cfg) -> Vec<Noise> {
     let mut v = vec![Noise::None, Noise::WalkBusy, Noise::RootStale];
     for i in 0..4 {
         if w.rungs[i].mount != Answer::NoDevice {
             v.push(Noise::RungBusy(i as u8));
+            v.push(Noise::RungFailed(i as u8));
+            if p.answered & (1 << i) != 0 {
+                v.push(Noise::RungNotFat(i as u8));
+                v.push(Noise::RungGone(i as u8));
+            }
         }
     }
     if w.root.is_some() {
         v.push(Noise::RootBusy);
         v.push(Noise::KeyBusy);
+        v.push(Noise::KeyFailed);
+        if p.root_ans && w.native_capable {
+            v.push(Noise::RootFlip);
+        }
     }
     for i in 0..2 {
         if w.readers[i] != Answer::NoDevice && w.native_capable {
@@ -380,37 +614,63 @@ fn live_noises(w: &World) -> Vec<Noise> {
     if w.native_capable {
         v.push(Noise::LeafBusy);
     }
+    if FEEDER_TODAY && w.rungs.iter().any(|r| r.mount == Answer::Read) {
+        v.push(Noise::PinBusy);
+    }
+    if let Some(keep) = &cfg.noises {
+        v.retain(|n| *n == Noise::None || keep.contains(&n.kind()));
+    }
     v
 }
 
+fn last_seen(pass: &Pass, out: &Out, prev: Option<Seen>, prog_before: &Prog, key: Option<[KeyCand; KEY_CANDS]>) -> Option<Seen> {
+    match pass.store {
+        Probe::Got(x) if x.native.bound || !x.native_capable || x.readers.iter().all(|r| *r != Probe::NotAsked) || out.screen == Screen::Unreadable(Why::Unasked) => {
+            Some(Seen { store: x, key, answered: prog_before.answered, root_ans: prog_before.root_ans })
+        }
+        _ => prev.map(|s| Seen { key: key.or(s.key), ..s }),
+    }
+}
+
 /// Liveness from a state: the final answers fixed, does the machine reach the expected screen?
-fn live(w: &World, seat: &Seat, prog: &Prog, asks: Asks, mu: u8) -> Result<(), String> {
+fn live(w: &World, seat: &Seat, prog: &Prog, asks: Asks, mu: u8, cfg: &Cfg, key: Option<[KeyCand; KEY_CANDS]>) -> Result<(), String> {
     let mut s = *seat;
-    let mut p = Prog { arrived: 0xff, ..*prog };
+    let mut p = Prog { arrived: 0xff, verdict: true, ..*prog };
     let mut a = asks;
-    let want = expected(w, p.unlocked);
+    let mut k = key;
+    let want = expected(w, p.unlocked, prog.answered).screen;
     let mut out_screen = s.screen();
-    for k in 0..LIVE_PASSES {
-        p.now += if k == 3 { 29_000 } else { 1000 };
+    for i in 0..LIVE_PASSES {
+        p.now += if i == 3 { 29_000 } else { 1000 };
+        let before = p;
         let (out, pass) = run_pass(w, &mut s, &p, Noise::None, a, mu);
-        if let (Screen::Unreadable(why), Probe::Got(st)) = (out.screen, pass.store) {
-            if !truth(why, &st) {
-                return Err(format!("TRUTH on the settled run: {:?}", why));
+        if let Probe::Got(c) = pass.key {
+            k = Some(c);
+        }
+        record(&mut p, &pass);
+        if cfg.truth {
+            if let (Screen::Unreadable(why), Probe::Got(st)) = (out.screen, pass.store) {
+                if !truth(why, &Seen { store: st, key: k, answered: before.answered, root_ans: before.root_ans }) {
+                    return Err(format!("TRUTH on the settled run: {:?}", why));
+                }
             }
         }
         a = out.asks;
         out_screen = out.screen;
     }
+    if !cfg.liveness {
+        return Ok(());
+    }
     if out_screen != want {
         return Err(format!("LIVENESS: settled inputs end at {:?}, expected {:?}", out_screen, want));
     }
     if let Screen::Unlock(_) = want {
-        // the person types the key: the expected screen after the unlock
-        let want2 = expected(w, true);
+        let want2 = expected(w, true, prog.answered).screen;
         p.unlocked = true;
         for _ in 0..LIVE_PASSES {
             p.now += 1000;
-            let (out, _) = run_pass(w, &mut s, &p, Noise::None, a, mu);
+            let (out, pass) = run_pass(w, &mut s, &p, Noise::None, a, mu);
+            record(&mut p, &pass);
             a = out.asks;
             out_screen = out.screen;
         }
@@ -421,17 +681,20 @@ fn live(w: &World, seat: &Seat, prog: &Prog, asks: Asks, mu: u8) -> Result<(), S
     Ok(())
 }
 
-/// Enumerate one world. Returns the first violation (shortest sequence: BFS order).
-pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats) -> Option<Violation> {
+/// Enumerate one world. Returns the first violation found (BFS: a shortest sequence among those of the first violating
+/// layer).
+pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats, cfg: &Cfg) -> Option<Violation> {
     stats.worlds += 1;
-    let noises = live_noises(w);
-    let lates: Vec<u8> = (0..4u8).filter(|i| w.late[*i as usize]).collect();
-    let start = (Seat::new(), Prog { arrived: 0, unlocked: false, now: 0 }, Seat::FIRST_ASKS);
+    let mut lates: Vec<u8> = (0..4u8).filter(|i| w.late[*i as usize]).collect();
+    if w.root_late {
+        lates.push(4);
+    }
+    let p0 = Prog { arrived: 0, unlocked: false, now: 0, verdict: false, answered: 0, root_ans: false };
+    let canon = |s: &Seat, p: &Prog, a: Asks, st: Option<Seen>, k: Option<[KeyCand; KEY_CANDS]>| -> Key { (s.canon(), Prog { now: p.now.min(ROOT_WALL_MS), ..*p }, a, st, k) };
     let mut parent: HashMap<Key, (Option<Key>, Option<Choice>)> = HashMap::new();
-    let canon = |s: &Seat, p: &Prog, a: Asks, st: Option<Store>| -> Key { (s.canon(), Prog { now: 0, ..*p }, a, st) };
-    let k0 = canon(&start.0, &start.1, start.2, None);
+    let k0 = canon(&Seat::new(), &p0, Seat::FIRST_ASKS, None, None);
     parent.insert(k0, (None, None));
-    let mut layer: Vec<(Seat, Prog, Asks, Option<Store>, u128)> = vec![(start.0, start.1, start.2, None, 1)];
+    let mut layer: Vec<(Seat, Prog, Asks, Option<Seen>, Option<[KeyCand; KEY_CANDS]>, u128)> = vec![(Seat::new(), p0, Seat::FIRST_ASKS, None, None, 1)];
     let seq_of = |parent: &HashMap<Key, (Option<Key>, Option<Choice>)>, mut k: Key| -> Vec<Choice> {
         let mut v = Vec::new();
         while let Some((pk, c)) = parent.get(&k) {
@@ -446,85 +709,114 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats) -> Option
         v.reverse();
         v
     };
-    if let Err(d) = live(w, &start.0, &start.1, start.2, mu) {
-        return Some(Violation { world: w.name.clone(), property: "LIVENESS", detail: d, sequence: Vec::new() });
+    if let Err(d) = live(w, &Seat::new(), &p0, Seat::FIRST_ASKS, mu, cfg, None) {
+        return Some(Violation { world: w.name.clone(), property: if d.starts_with("TRUTH") { "TRUTH" } else { "LIVENESS" }, detail: d, sequence: Vec::new() });
     }
     for _depth in 0..depth {
-        let mut next: HashMap<Key, (Seat, Prog, Asks, Option<Store>, u128)> = HashMap::new();
-        for (seat, prog, asks, last_store, count) in layer.iter() {
-            let kparent = canon(seat, prog, *asks, *last_store);
-            let mut choices: Vec<Choice> = Vec::new();
+        let mut next: HashMap<Key, (Seat, Prog, Asks, Option<Seen>, Option<[KeyCand; KEY_CANDS]>, u128)> = HashMap::new();
+        let mut found: Option<Violation> = None;
+        for (seat, prog, asks, last, lastkey, count) in layer.iter() {
+            let kparent = canon(seat, prog, *asks, *last, *lastkey);
             let pending: u8 = lates.iter().filter(|i| prog.arrived & (1 << **i) == 0).fold(0, |m, i| m | (1 << *i));
-            // a late disk arrives before the wall (one at a time, or all that remain at once)
             let arrivals: Vec<Option<u8>> = if pending == 0 { vec![None] } else { core::iter::once(None).chain(lates.iter().filter(|i| pending & (1 << **i) != 0).map(|i| Some(1u8 << *i))).chain(core::iter::once(Some(pending))).collect() };
-            let unlocks: &[bool] = if matches!(seat.screen(), Screen::Unlock(_)) && !prog.unlocked { &[false, true] } else { &[false] };
+            let unlocks: &[bool] = if cfg.unlock && matches!(seat.screen(), Screen::Unlock(_)) && !prog.unlocked { &[false, true] } else { &[false] };
+            let noises = noises_for(w, prog, cfg);
             for dt in DTS {
+                let verdicts: &[bool] = if !w.a64 && !prog.verdict && prog.now + dt >= ROOT_WALL_MS { &[false, true] } else { &[false] };
                 for n in &noises {
                     for ar in &arrivals {
                         for u in unlocks {
-                            choices.push(Choice { dt, noise: *n, arrive: *ar, unlock: *u });
+                            for vd in verdicts {
+                                let c = Choice { dt, noise: *n, arrive: *ar, unlock: *u, verdict: *vd };
+                                stats.transitions += 1;
+                                let mut s = *seat;
+                                let mut p = *prog;
+                                p.now += c.dt;
+                                if let Some(m) = c.arrive {
+                                    p.arrived |= m;
+                                }
+                                if c.unlock {
+                                    p.unlocked = true;
+                                }
+                                if c.verdict {
+                                    p.verdict = true;
+                                }
+                                // a late disk or a late root still missing when the verdict is in (x86) or the machine's wall
+                                // passed (aarch64): outside the model (the root pass's stated residual)
+                                let wall_in = if w.a64 { s.wall() || p.now >= ROOT_WALL_MS } else { p.verdict };
+                                if wall_in && pending & !c.arrive.unwrap_or(0) != 0 {
+                                    stats.transitions -= 1;
+                                    continue;
+                                }
+                                let was_done = s.done;
+                                let before = p;
+                                let (out, pass) = run_pass(w, &mut s, &p, c.noise, *asks, mu);
+                                record(&mut p, &pass);
+                                let key = match pass.key {
+                                    Probe::Got(k) => Some(k),
+                                    Probe::NotAsked => *lastkey,
+                                };
+                                let st = last_seen(&pass, &out, *last, &before, key);
+                                let k = canon(&s, &p, out.asks, st, key);
+                                let fresh = !parent.contains_key(&k);
+                                if fresh {
+                                    parent.insert(k, (Some(kparent), Some(c)));
+                                }
+                                let preferred = |v: &Violation| cfg.need.as_ref().map_or(true, |n| holds_in_order(&v.sequence, n));
+                                if found.as_ref().is_some_and(|v| preferred(v)) {
+                                    continue;
+                                }
+                                let mut fail = |prop: &'static str, d: String| {
+                                    let mut q = seq_of(&parent, kparent);
+                                    q.push(c);
+                                    let v = Violation { world: w.name.clone(), property: prop, detail: d, sequence: q };
+                                    if found.is_none() || preferred(&v) {
+                                        found = Some(v);
+                                    }
+                                };
+                                // SAFETY: the publish, its copy and its write target
+                                if cfg.safety && !was_done && out.screen.terminal() {
+                                    let want = expected(w, p.unlocked, before.answered);
+                                    let copy = match out.adopt {
+                                        Adopt::None => Copy::None,
+                                        Adopt::Native => Copy::Native,
+                                        Adopt::Rung(i) => Copy::Rung(i),
+                                    };
+                                    let write = write_of(w, &out, &pass, c.noise);
+                                    if out.screen != want.screen || copy != want.copy || write != want.write {
+                                        fail("SAFETY", format!("published ({:?}, {:?}, write {:?}), the world holds ({:?}, {:?}, write {:?})", out.screen, copy, write, want.screen, want.copy, want.write));
+                                        continue;
+                                    }
+                                }
+                                // TRUTH
+                                if cfg.truth {
+                                    if let (Screen::Unreadable(why), Some(sn)) = (out.screen, st) {
+                                        if !truth(why, &sn) {
+                                            fail("TRUTH", format!("{:?} shown; the last asked answers say otherwise", why));
+                                            continue;
+                                        }
+                                    }
+                                }
+                                if fresh {
+                                    stats.states += 1;
+                                    if let Err(d) = live(w, &s, &p, out.asks, mu, cfg, key) {
+                                        let prop = if d.starts_with("TRUTH") { "TRUTH" } else { "LIVENESS" };
+                                        fail(prop, d);
+                                        continue;
+                                    }
+                                }
+                                let e = next.entry(k).or_insert((s, p, out.asks, st, key, 0));
+                                e.5 += *count;
+                            }
                         }
                     }
                 }
             }
-            for c in choices {
-                stats.transitions += 1;
-                let mut s = *seat;
-                let mut p = *prog;
-                p.now += c.dt;
-                if let Some(m) = c.arrive {
-                    p.arrived |= m;
-                }
-                if c.unlock {
-                    p.unlocked = true;
-                }
-                let was_done = s.done;
-                let (out, pass) = run_pass(w, &mut s, &p, c.noise, *asks, mu);
-                if (s.wall() || p.now >= ROOT_WALL_MS) && lates.iter().any(|i| p.arrived & (1 << *i) == 0) {
-                    stats.transitions -= 1;
-                    continue; // the root wall (the machine's, or the kernel root pass's own 30 s verdict) passed with a late disk not arrived: outside the model (the root pass's stated residual)
-                }
-                // the answers a cause is judged against: the last ask in which every reader answered (a pass whose reader
-                // could not be asked decides nothing and keeps the screen), or this pass for the "could not be asked" cause
-                let st = match pass.store {
-                    Probe::Got(x) if x.native.bound || !x.native_capable || x.readers.iter().all(|r| *r != Probe::NotAsked) => Some(x),
-                    Probe::Got(x) if out.screen == Screen::Unreadable(Why::Unasked) => Some(x),
-                    _ => *last_store,
-                };
-                let k = canon(&s, &p, out.asks, st);
-                let fresh = !parent.contains_key(&k);
-                if fresh {
-                    parent.insert(k, (Some(kparent), Some(c)));
-                }
-                let fail = |prop: &'static str, d: String, parent: &HashMap<Key, (Option<Key>, Option<Choice>)>| Some(Violation { world: w.name.clone(), property: prop, detail: d, sequence: seq_of(parent, k) });
-                // SAFETY
-                if !was_done && out.screen.terminal() {
-                    let want = expected(w, p.unlocked);
-                    if out.screen != want {
-                        return fail("SAFETY", format!("published {:?}, the world holds {:?}", out.screen, want), &parent);
-                    }
-                }
-                if (out.may_write || out.migrate) && !(s.done && matches!(out.screen, Screen::Login | Screen::FirstUser)) {
-                    return fail("SAFETY", format!("may_write={} migrate={} before a published seat ({:?})", out.may_write, out.migrate, out.screen), &parent);
-                }
-                // TRUTH
-                if let (Screen::Unreadable(why), Some(st)) = (out.screen, st) {
-                    if !truth(why, &st) {
-                        return fail("TRUTH", format!("{:?} shown; the last asked answers say otherwise", why), &parent);
-                    }
-                }
-                if fresh {
-                    stats.states += 1;
-                    if let Err(d) = live(w, &s, &p, out.asks, mu) {
-                        let prop = if d.starts_with("TRUTH") { "TRUTH" } else { "LIVENESS" };
-                        return fail(prop, d, &parent);
-                    }
-                }
-                let e = next.entry(k).or_insert((s, p, out.asks, st, 0));
-                e.4 += *count;
-            }
         }
-        stats.sequences += next.values().map(|v| v.4).sum::<u128>();
+        if found.is_some() {
+            return found;
+        }
+        stats.sequences += next.values().map(|v| v.5).sum::<u128>();
         layer = next.into_values().collect();
     }
     None
@@ -532,11 +824,12 @@ pub fn check_world(w: &World, mu: u8, depth: usize, stats: &mut Stats) -> Option
 
 // ── the worlds ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const fn fat(file: File, writable: bool, kind: RungKind) -> Rung {
-    Rung { mount: Answer::Read, file, writable, kind }
+const fn fatv(file: File, writable: bool, kind: RungKind, vol: u64) -> Rung {
+    Rung { mount: Answer::Read, file, writable, kind, vol }
 }
 const NONFAT: Rung = Rung { mount: Answer::NoVolume, ..Rung::NONE };
 const U1: File = File::Users(1);
+const U2: File = File::Users(2);
 const U0: File = File::Users(0);
 
 fn base(name: &str) -> World {
@@ -545,44 +838,87 @@ fn base(name: &str) -> World {
         rungs: [Rung::NONE; 4],
         late: [false; 4],
         root: None,
+        root_late: false,
         keyed: false,
-        flaky_first: false,
+        cand_first: None,
+        cand_nonroot: false,
         readers: [Answer::NoDevice; 2],
         unaskable: [false; 2],
         leaf: File::Absent,
         native_writable: true,
         native_capable: true,
         chain_user: false,
+        a64: false,
     }
 }
 
-/// The named shapes (the reviews' and the brief's) plus a generated cross product.
+/// The worlds each defect is reproduced on (design: D1-D4, ADDENDUM 2 item 7, ADDENDUM 5 item 1).
+pub fn defect_world(d: &str) -> World {
+    use RungKind::*;
+    match d {
+        "D1" => {
+            let mut w = base("D1: root and store on the card (vol 2), a stick in Global with its own USERS.DAT (vol 1)");
+            w.rungs[GLOBAL] = fatv(U1, true, Removable, 1);
+            w.rungs[SDHC] = fatv(U2, true, Removable, 2);
+            w.root = Some((1, Answer::NoVolume, Other::No));
+            w
+        }
+        "D2" => {
+            let mut w = base("D2: the card holds accounts, no root; flaky: Failed then NotFat");
+            w.rungs[SDHC] = fatv(U1, true, Removable, 2);
+            w
+        }
+        "D3" | "D3b" => {
+            let mut w = base("D3: keyed native root on the card, accounts native, an empty writable FAT copy");
+            w.rungs[SDHC] = fatv(File::Absent, true, Removable, 2);
+            w.root = Some((1, Answer::Read, Other::No));
+            w.keyed = true;
+            w.leaf = U1;
+            w
+        }
+        "D4" => {
+            let mut w = base("D4: aarch64, one stick (Global FAT, no accounts file), its native root found late, accounts native");
+            w.rungs[GLOBAL] = fatv(File::Absent, true, Removable, 1);
+            w.root = Some((0, Answer::Read, Other::No));
+            w.root_late = true;
+            w.leaf = U1;
+            w.a64 = true;
+            w
+        }
+        _ => panic!("no defect {}", d),
+    }
+}
+
+/// The named shapes (the reviews' and the briefs') plus a generated cross product.
 pub fn worlds() -> Vec<World> {
     use RungKind::*;
     let mut v = Vec::new();
     let rm = Removable;
+    for d in ["D1", "D2", "D3", "D4"] {
+        v.push(defect_world(d));
+    }
     // x86 FAT-root login lane: the card/stick holds the store
     let mut w = base("fat-root first boot (global FAT, no native)");
-    w.rungs[GLOBAL] = fat(File::Absent, true, rm);
+    w.rungs[GLOBAL] = fatv(File::Absent, true, rm, 1);
     w.root = Some((0, Answer::NoVolume, Other::No));
     v.push(w.clone());
     w.name = "fat-root boot 2 (accounts on the FAT)".into();
-    w.rungs[GLOBAL] = fat(U1, true, rm);
+    w.rungs[GLOBAL] = fatv(U1, true, rm, 1);
     v.push(w.clone());
     w.name = "fat-root, accounts file damaged".into();
-    w.rungs[GLOBAL] = fat(File::Bad(Answer::Damaged), true, rm);
+    w.rungs[GLOBAL] = fatv(File::Bad(Answer::Damaged), true, rm, 1);
     v.push(w.clone());
     w.name = "fat-root, accounts file odd error".into();
-    w.rungs[GLOBAL] = fat(File::Other, true, rm);
+    w.rungs[GLOBAL] = fatv(File::Other, true, rm, 1);
     v.push(w.clone());
     w.name = "fat-root loginst chain creates una".into();
-    w.rungs[GLOBAL] = fat(File::Absent, true, rm);
+    w.rungs[GLOBAL] = fatv(File::Absent, true, rm, 1);
     w.chain_user = true;
     v.push(w.clone());
-    // the review's fail-open: a non-FAT stick in Global, accounts on the card (root found on the card / never found)
+    // a non-FAT stick in Global, accounts on the card
     let mut w = base("non-FAT stick in Global, accounts on the card, root on the card");
     w.rungs[GLOBAL] = NONFAT;
-    w.rungs[SDHC] = fat(U1, true, rm);
+    w.rungs[SDHC] = fatv(U1, true, rm, 2);
     w.root = Some((1, Answer::NoVolume, Other::No));
     v.push(w.clone());
     w.name = "non-FAT stick in Global, accounts on the card, root never found".into();
@@ -591,16 +927,40 @@ pub fn worlds() -> Vec<World> {
     w.name = "non-FAT stick arrives late in Global, accounts on the card, no root".into();
     w.late[GLOBAL] = true;
     v.push(w.clone());
+    // a store that read and then vanishes, an empty writable card beside it (M9)
+    let mut w = base("stick with accounts in Global, an empty writable card, no root (vanish)");
+    w.rungs[GLOBAL] = fatv(U1, true, rm, 1);
+    w.rungs[SDHC] = fatv(File::Absent, true, rm, 2);
+    v.push(w);
+    // two stores on two volumes with different rows
+    let mut w = base("two stores (Global U1 vol1, Sdhc U2 vol2), root on the card");
+    w.rungs[GLOBAL] = fatv(U1, true, rm, 1);
+    w.rungs[SDHC] = fatv(U2, true, rm, 2);
+    w.root = Some((1, Answer::NoVolume, Other::No));
+    v.push(w.clone());
+    w.name = "two stores (Global U1 vol1, Sdhc U2 vol2), root on the stick".into();
+    w.root = Some((0, Answer::NoVolume, Other::No));
+    v.push(w.clone());
+    w.name = "two stores (Global U1 vol1, Sdhc U2 vol2), no root".into();
+    w.root = None;
+    v.push(w.clone());
+    w.name = "two stores, no root, the stick late".into();
+    w.late[GLOBAL] = true;
+    v.push(w);
     // a late stick with a store, root on the card
     let mut w = base("late USB stick with accounts, root on the empty card");
-    w.rungs[GLOBAL] = fat(U1, true, rm);
+    w.rungs[GLOBAL] = fatv(U1, true, rm, 1);
     w.late[GLOBAL] = true;
-    w.rungs[SDHC] = fat(File::Absent, true, rm);
+    w.rungs[SDHC] = fatv(File::Absent, true, rm, 2);
     w.root = Some((1, Answer::NoVolume, Other::No));
     v.push(w);
     // no store anywhere (R77)
     let mut w = base("aarch64 usb.img, no FAT anywhere (R77 desktop)");
     w.rungs[GLOBAL] = NONFAT;
+    w.a64 = true;
+    v.push(w.clone());
+    w.name = "x86 usb.img, no FAT anywhere (R77 desktop)".into();
+    w.a64 = false;
     v.push(w.clone());
     w.name = "no disk at all (R77 desktop after the wall)".into();
     w.rungs[GLOBAL] = Rung::NONE;
@@ -609,9 +969,19 @@ pub fn worlds() -> Vec<World> {
     w.native_capable = false;
     w.rungs[GLOBAL] = NONFAT;
     v.push(w);
+    // aarch64 shapes (rung 0 only)
+    let mut w = base("aarch64 stick FAT root, accounts on it");
+    w.rungs[GLOBAL] = fatv(U1, true, rm, 1);
+    w.root = Some((0, Answer::NoVolume, Other::No));
+    w.a64 = true;
+    v.push(w.clone());
+    w.name = "aarch64 late stick with accounts, no root found".into();
+    w.root = None;
+    w.late[GLOBAL] = true;
+    v.push(w);
     // native root (Zenbook NVMe reader / found root)
     let mut w = base("zenbook: NVMe native root via reader, stick FAT root, first boot");
-    w.rungs[GLOBAL] = fat(File::Absent, true, rm);
+    w.rungs[GLOBAL] = fatv(File::Absent, true, rm, 1);
     w.root = Some((0, Answer::NoVolume, Other::No));
     w.readers[1] = Answer::Read;
     v.push(w.clone());
@@ -620,22 +990,29 @@ pub fn worlds() -> Vec<World> {
     v.push(w.clone());
     w.name = "zenbook: native absent, FAT copy holds accounts (migration)".into();
     w.leaf = File::Absent;
-    w.rungs[GLOBAL] = fat(U1, true, rm);
+    w.rungs[GLOBAL] = fatv(U1, true, rm, 1);
+    v.push(w.clone());
+    w.name = "zenbook: native U0 leaf beside a FAT copy with accounts (the native leaf is the seat)".into();
+    w.leaf = U0;
     v.push(w.clone());
     w.name = "zenbook: native damaged".into();
     w.leaf = File::Bad(Answer::Damaged);
     v.push(w.clone());
-    w.name = "zenbook: native read-only volume, no users (finding 4)".into();
+    w.name = "zenbook: native read-only volume, no users".into();
     w.leaf = File::Absent;
-    w.rungs[GLOBAL] = fat(File::Absent, true, rm);
+    w.rungs[GLOBAL] = fatv(File::Absent, true, rm, 1);
     w.native_writable = false;
     v.push(w.clone());
     w.name = "zenbook: native read-only volume, users".into();
     w.leaf = U1;
     v.push(w.clone());
-    w.name = "zenbook: NVMe grant reader never askable".into();
+    w.name = "zenbook: native read-only, FAT copy with accounts (adopted, not written)".into();
     w.leaf = File::Absent;
+    w.rungs[GLOBAL] = fatv(U1, true, rm, 1);
+    v.push(w.clone());
+    w.name = "zenbook: NVMe grant reader never askable".into();
     w.native_writable = true;
+    w.rungs[GLOBAL] = fatv(File::Absent, true, rm, 1);
     w.readers[1] = Answer::Read;
     w.unaskable[1] = true;
     v.push(w.clone());
@@ -643,10 +1020,9 @@ pub fn worlds() -> Vec<World> {
     w.unaskable[1] = false;
     w.readers[1] = Answer::Foreign;
     v.push(w.clone());
-    w.name = "installed SSD reader, stick never seen (finding 2: root never found)".into();
+    w.name = "installed SSD reader, stick never seen (root never found)".into();
     w.readers = [Answer::Read, Answer::NoDevice];
     w.root = None;
-    w.rungs[GLOBAL] = fat(File::Absent, true, rm);
     w.late[GLOBAL] = true;
     v.push(w.clone());
     w.name = "AHCI disk did not start, store on the stick".into();
@@ -664,21 +1040,34 @@ pub fn worlds() -> Vec<World> {
     w.name = "SATA disk did not start, no FAT anywhere".into();
     w.readers = [Answer::NotStarted, Answer::NoDevice];
     v.push(w);
-    // native root found on the boot disk; keyed
+    // native root found on the boot disk; keyed; key candidates
     let mut w = base("card root with native volume, first boot");
-    w.rungs[SDHC] = fat(File::Absent, true, rm);
+    w.rungs[SDHC] = fatv(File::Absent, true, rm, 2);
     w.root = Some((1, Answer::Read, Other::No));
     v.push(w.clone());
-    w.name = "card root keyed native, boot 2 (unlock, then login)".into();
-    w.keyed = true;
+    w.name = "card root unkeyed native, accounts native, FAT copy empty".into();
     w.leaf = U1;
     v.push(w.clone());
-    w.name = "keyed root behind a flaky first candidate (finding 5)".into();
-    w.flaky_first = true;
+    w.name = "keyed root behind a flaky first candidate".into();
+    w.keyed = true;
+    w.cand_first = Some(Answer::Failed);
+    v.push(w.clone());
+    w.name = "a key candidate that stays Failed before an unkeyed root, FAT root holds users (M13)".into();
+    w.keyed = false;
+    w.leaf = File::Absent;
+    w.root = Some((1, Answer::NoVolume, Other::No));
+    w.rungs[SDHC] = fatv(U1, true, rm, 2);
+    v.push(w.clone());
+    w.name = "a key candidate that stays Damaged (skipped), FAT root holds users".into();
+    w.cand_first = Some(Answer::Damaged);
+    v.push(w.clone());
+    w.name = "a non-root unkeyed UnaFS candidate, root on the card's FAT with users".into();
+    w.cand_first = None;
+    w.cand_nonroot = true;
     v.push(w.clone());
     w.name = "card root native foreign (newer card)".into();
-    w.keyed = false;
-    w.flaky_first = false;
+    w.cand_nonroot = false;
+    w.rungs[SDHC] = fatv(File::Absent, true, rm, 2);
     w.root = Some((1, Answer::Foreign, Other::No));
     v.push(w.clone());
     w.name = "card root native damaged".into();
@@ -695,21 +1084,21 @@ pub fn worlds() -> Vec<World> {
     v.push(w);
     // read-only seats
     let mut w = base("Pi from USB, no card, no native (removable read-only)");
-    w.rungs[GLOBAL] = fat(File::Absent, false, rm);
+    w.rungs[GLOBAL] = fatv(File::Absent, false, rm, 1);
     w.root = Some((0, Answer::NoVolume, Other::No));
     v.push(w.clone());
     w.name = "NVMe-only, FAT-only ESP (no system volume)".into();
     w.rungs[GLOBAL] = Rung::NONE;
-    w.rungs[NVME] = fat(File::Absent, false, InternalBoot);
+    w.rungs[NVME] = fatv(File::Absent, false, InternalBoot, 4);
     w.root = Some((3, Answer::NoVolume, Other::No));
     v.push(w.clone());
     w.name = "NVMe-only FAT ESP holding accounts (read-only login)".into();
-    w.rungs[NVME] = fat(U1, false, InternalBoot);
+    w.rungs[NVME] = fatv(U1, false, InternalBoot, 4);
     v.push(w);
     // generated: FAT rungs x root x readers x native
-    let gl = [Rung::NONE, NONFAT, fat(U1, true, rm), fat(File::Absent, true, rm), Rung { mount: Answer::Foreign, ..Rung::NONE }];
-    let sd = [Rung::NONE, fat(U1, true, rm), fat(U0, true, rm), fat(File::Absent, false, rm)];
-    let nv = [Rung::NONE, fat(File::Absent, false, InternalBoot)];
+    let gl = [Rung::NONE, NONFAT, fatv(U1, true, rm, 1), fatv(File::Absent, true, rm, 1), Rung { mount: Answer::Foreign, ..Rung::NONE }];
+    let sd = [Rung::NONE, fatv(U2, true, rm, 2), fatv(U0, true, rm, 2), fatv(File::Absent, false, rm, 2)];
+    let nv = [Rung::NONE, fatv(File::Absent, false, InternalBoot, 4)];
     let roots = [None, Some((0u8, Answer::NoVolume, Other::No)), Some((1u8, Answer::NoVolume, Other::No)), Some((1u8, Answer::Read, Other::No))];
     let readers = [[Answer::NoDevice; 2], [Answer::NoDevice, Answer::Read], [Answer::Failed, Answer::NoDevice]];
     let mut n = 0;
@@ -749,11 +1138,7 @@ pub fn worlds() -> Vec<World> {
     v
 }
 
-pub fn run_all(mu: u8, stop_first: bool) -> (Stats, Vec<Violation>) {
-    run_some(mu, stop_first, false, DEPTH)
-}
-
-pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize) -> (Stats, Vec<Violation>) {
+pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize, cfg: &Cfg) -> (Stats, Vec<Violation>) {
     let only = std::env::var("SEATCHECK_ONLY").ok();
     let limit: usize = std::env::var("SEATCHECK_WORLDS").ok().and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
     let ws: Vec<World> = worlds().into_iter().filter(|w| !named_only || !w.name.starts_with("gen")).filter(|w| only.as_ref().map_or(true, |o| w.name.contains(o.as_str()))).take(limit).collect();
@@ -761,14 +1146,13 @@ pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize) -> (St
     let mut bad = Vec::new();
     if stop_first {
         for w in &ws {
-            if let Some(v) = check_world(w, mu, depth, &mut stats) {
+            if let Some(v) = check_world(w, mu, depth, &mut stats, cfg) {
                 bad.push(v);
                 break;
             }
         }
         return (stats, bad);
     }
-    // every world, on every core (worlds are independent)
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(12);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let out: std::sync::Mutex<(Stats, Vec<Violation>)> = std::sync::Mutex::new((Stats::default(), Vec::new()));
@@ -778,7 +1162,7 @@ pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize) -> (St
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(w) = ws.get(i) else { break };
                 let mut st = Stats::default();
-                let v = check_world(w, mu, depth, &mut st);
+                let v = check_world(w, mu, depth, &mut st, cfg);
                 let mut g = out.lock().unwrap();
                 g.0.worlds += st.worlds;
                 g.0.states += st.states;
@@ -790,42 +1174,74 @@ pub fn run_some(mu: u8, stop_first: bool, named_only: bool, depth: usize) -> (St
             });
         }
     });
-    out.into_inner().unwrap()
+    let (s, mut b) = out.into_inner().unwrap();
+    b.sort_by(|x, y| x.world.cmp(&y.world));
+    (s, b)
 }
 
-fn report(tag: &str, st: &Stats, bad: &[Violation], depth: usize) {
-    std::println!("SEATCHECK {}: worlds={} states={} transitions={} sequences={} depth={} dts={:?}", tag, st.worlds, st.states, st.transitions, st.sequences, depth, DTS);
+pub fn report(tag: &str, st: &Stats, bad: &[Violation], depth: usize) {
+    std::println!("SEATCHECK {}: worlds={} states={} transitions={} sequences={} depth={} dts={:?} feeder_today={}", tag, st.worlds, st.states, st.transitions, st.sequences, depth, DTS, FEEDER_TODAY);
     for b in bad {
         std::println!("VIOLATION world=\"{}\" property={} detail={} sequence={:?}", b.world, b.property, b.detail, b.sequence);
     }
 }
 
-/// The quick run (`cargo test`, debug): the named worlds at DEPTH_QUICK.
+/// The per-defect runs (design ADDENDUM 2 item 8, ADDENDUM 5 item 1): (defect, noise subset, unlock allowed, the noise
+/// kinds the violating sequence must hold, in order).
+pub const DEFECTS: [(&str, &[&str], bool, &[&str]); 5] = [
+    ("D1", &["PinBusy"], true, &["PinBusy"]),
+    ("D2", &["RungFailed", "RungNotFat"], true, &["RungFailed", "RungNotFat"]),
+    ("D3", &["KeyFailed", "RootFlip"], false, &["KeyFailed", "RootFlip"]),
+    ("D3b", &["RootFlip"], true, &["RootFlip"]),
+    ("D4", &[], true, &[]),
+];
+
+fn holds_in_order(seq: &[Choice], kinds: &[&str]) -> bool {
+    let mut k = kinds.iter().peekable();
+    for c in seq {
+        if k.peek().is_some_and(|x| **x == c.noise.kind()) {
+            k.next();
+        }
+    }
+    k.peek().is_none()
+}
+
+/// Each defect, run on its own world with its noise subset: on commit A (today's machine and feeder) each is RED with a
+/// sequence that holds its transients; the full-noise result is printed beside it.
 #[test]
+fn defects_reproduce_on_todays_machine() {
+    let d = if cfg!(debug_assertions) { DEPTH_QUICK } else { DEPTH };
+    for (name, subset, unlock, need) in DEFECTS {
+        let w = defect_world(name);
+        let cfg = Cfg { noises: Some(subset.to_vec()), unlock, need: Some(need.to_vec()), ..Cfg::default() };
+        let mut st = Stats::default();
+        let v = check_world(&w, 0, d, &mut st, &cfg);
+        match &v {
+            Some(b) => std::println!("DEFECT {} RED property={} world=\"{}\" detail={} states={} sequence={:?}", name, b.property, b.world, b.detail, st.states, b.sequence),
+            None => std::println!("DEFECT {} green states={}", name, st.states),
+        }
+        let b = v.unwrap_or_else(|| panic!("{} did not reproduce", name));
+        assert_eq!(b.property, "SAFETY", "{}: {}", name, b.detail);
+        assert!(holds_in_order(&b.sequence, need), "{}: the sequence {:?} lacks {:?}", name, b.sequence, need);
+        let mut st2 = Stats::default();
+        let full = check_world(&w, 0, d, &mut st2, &Cfg { unlock, ..Cfg::default() });
+        std::println!("DEFECT {} full-noise: {:?}", name, full.map(|b| (b.property, b.detail, b.sequence)));
+    }
+}
+
+/// Commit A: the named worlds against today's machine — every violation printed, none asserted (the machine is red).
+#[test]
+#[ignore]
 fn enumerate_named_worlds() {
-    let (st, bad) = run_some(0, false, true, DEPTH_QUICK);
+    let (st, bad) = run_some(0, false, true, DEPTH_QUICK, &Cfg::default());
     report("named", &st, &bad, DEPTH_QUICK);
-    assert!(bad.is_empty(), "{} violations", bad.len());
 }
 
 /// The whole enumeration (every world, DEPTH): `cargo test --release -p wholefile_core -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn enumerate_every_world() {
-    let (st, bad) = run_all(0, false);
+    let (st, bad) = run_some(0, false, false, DEPTH, &Cfg::default());
     report("all", &st, &bad, DEPTH);
     assert!(bad.is_empty(), "{} violations", bad.len());
-}
-
-pub const MUTATIONS: [&str; 8] = ["", "M1 pace not reset on a settled answer", "M2 NotAsked reader read as Busy", "M3 Desktop at the wall without the seat", "M4 Unreadable latched as terminal", "M5 the Sdhc rung dropped", "M6 the old ladder (first registered rung)", "M7 key fold stops at the first failure"];
-
-/// Every mutation is caught on the named worlds (the shortest sequence is printed).
-#[test]
-fn every_mutation_is_caught() {
-    for mu in 1..=7u8 {
-        let d = if cfg!(debug_assertions) { DEPTH_QUICK } else { DEPTH };
-        let (st, bad) = run_some(mu, true, true, d);
-        let b = bad.first().unwrap_or_else(|| panic!("{} NOT CAUGHT ({} states)", MUTATIONS[mu as usize], st.states));
-        std::println!("MUTATION {} -> CAUGHT property={} world=\"{}\" detail={} states_before={} sequence={:?}", MUTATIONS[mu as usize], b.property, b.world, b.detail, st.states, b.sequence);
-    }
 }

@@ -3229,6 +3229,9 @@ pub fn settle_word(w: wholefile_core::presence::Why) -> &'static str {
         Why::StoreOther => "store-other",
         Why::NoSystemVolume => "no-system-volume",
         Why::NativeReadOnly => "native-read-only",
+        Why::Candidate(_) => "candidate",
+        Why::SystemGone => "system-gone",
+        Why::TwoStores => "two-stores",
     }
 }
 
@@ -3255,7 +3258,7 @@ fn rung_of(src: BlockSource) -> Option<u8> {
 
 /// READSIDE3: (the last walk met busy, the root as seen, the root pass's verdict, the found root's rung). Call after a
 /// fresh bind (`shell::vfs_mount_table`). No disk registered at all: the walk is current and found nothing.
-pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, bool, Option<u8>) {
+pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, wholefile_core::seat::RootPass, Option<u8>) {
     use core::sync::atomic::Ordering::Acquire;
     #[allow(unused_imports)]
     use wholefile_core::presence::{Answer, Other, RootSeen};
@@ -3281,8 +3284,8 @@ pub fn root_seen() -> (bool, wholefile_core::presence::RootSeen, bool, Option<u8
         }
     };
     #[cfg(target_arch = "x86_64")]
-    let pass = ROOT_PASS.load(Acquire) != 0;
+    let pass = if ROOT_PASS.load(Acquire) != 0 { wholefile_core::seat::RootPass::Settled } else { wholefile_core::seat::RootPass::Waiting };
     #[cfg(not(target_arch = "x86_64"))]
-    let pass = true; // no root pass on this arch
+    let pass = wholefile_core::seat::RootPass::Settled; // no root pass on this arch (READSIDE4 commit A: as today; D4)
     (LAST_WALK_BUSY.load(Acquire), root, pass, found.and_then(rung_of))
 }

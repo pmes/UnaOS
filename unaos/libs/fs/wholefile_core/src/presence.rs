@@ -281,6 +281,12 @@ pub enum Why {
     NoSystemVolume,
     /// READSIDE3: a native root with no users that this build mounts read-only (a newer ROCOMPAT volume).
     NativeReadOnly,
+    /// READSIDE4: a key candidate (a disk that may hold the system) answered this (Busy, NotStarted, Failed): the boot holds.
+    Candidate(Answer),
+    /// READSIDE4: the found root's native volume answered earlier this boot and now answers "no volume".
+    SystemGone,
+    /// READSIDE4: no root was found and more than one disk holds accounts.
+    TwoStores,
 }
 
 /// The seat's decision.
@@ -371,6 +377,11 @@ pub fn words(w: Why) -> (&'static str, &'static str) {
         Why::StoreOther => ("The accounts could not be read.", ""),
         Why::NoSystemVolume => ("This disk has no UnaOS system volume", "to keep accounts on."),
         Why::NativeReadOnly => ("The system disk opens read-only in", "this build."),
+        Why::Candidate(Busy) => ("A disk that may hold the system", "is busy."),
+        Why::Candidate(NotStarted) => ("A disk that may hold the system", "did not start."),
+        Why::Candidate(_) => ("A disk that may hold the system", "could not be read."),
+        Why::SystemGone => ("The system volume that answered earlier", "no longer answers."),
+        Why::TwoStores => ("Two disks hold accounts.", ""),
         Why::SystemDisk(a) => match a {
             Busy => ("The system disk is busy.", ""),
             Failed => ("The system disk reported a read error.", ""),
@@ -622,11 +633,11 @@ mod tests {
     #[test]
     fn every_cause_string_is_true() {
         let mut causes: alloc::vec::Vec<(Why, Option<Answer>)> = alloc::vec::Vec::new();
-        for w in [Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly] {
+        for w in [Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores] {
             causes.push((w, None));
         }
         for a in ANSWERS {
-            for mk in [Why::SystemDisk as fn(Answer) -> Why, Why::Reader, Why::OtherVolume, Why::Store] {
+            for mk in [Why::SystemDisk as fn(Answer) -> Why, Why::Reader, Why::OtherVolume, Why::Store, Why::Candidate] {
                 causes.push((mk(a), Some(a)));
             }
         }

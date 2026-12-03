@@ -64,6 +64,9 @@ fn why_enc(o: &mut String, w: Why) {
         Why::StoreOther => ('O', None),
         Why::NoSystemVolume => ('V', None),
         Why::NativeReadOnly => ('N', None),
+        Why::Candidate(a) => ('c', Some(a)),
+        Why::SystemGone => ('Y', None),
+        Why::TwoStores => ('T', None),
     };
     o.push(c);
     if let Some(a) = a {
@@ -110,7 +113,7 @@ pub fn encode(p: &Pass, out: &Out) -> String {
                     }
                 }
             }
-            let _ = write!(o, "p{}g", s.root_pass as u8);
+            let _ = write!(o, "p{}g", match s.root_pass { RootPass::Waiting => 0, RootPass::Settled => 1, RootPass::NoRootPass => 2 });
             match s.root_rung {
                 Some(i) => {
                     let _ = write!(o, "{}", i.min(9));
@@ -133,6 +136,9 @@ pub fn encode(p: &Pass, out: &Out) -> String {
                 file_enc(&mut o, r.file);
                 o.push(if r.writable { '1' } else { '0' });
                 o.push(if r.kind == RungKind::InternalBoot { 'i' } else { 'r' });
+                if r.vol != 0 {
+                    let _ = write!(o, "v{:x}", r.vol); // READSIDE4: the volume's identity (absent in older traces: 0)
+                }
             }
             let _ = write!(o, "n{}", s.native.bound as u8);
             file_enc(&mut o, s.native.leaf);
@@ -229,6 +235,9 @@ impl<'a> Rd<'a> {
             'O' => Why::StoreOther,
             'V' => Why::NoSystemVolume,
             'N' => Why::NativeReadOnly,
+            'c' => Why::Candidate(self.ans()?),
+            'Y' => Why::SystemGone,
+            'T' => Why::TwoStores,
             _ => return None,
         })
     }
@@ -285,7 +294,7 @@ pub fn decode(line: &str) -> Option<(Pass, Out)> {
             _ => return None,
         };
         r.lit("p")?;
-        let root_pass = r.bit()?;
+        let root_pass = match r.c()? { '0' => RootPass::Waiting, '1' => RootPass::Settled, '2' => RootPass::NoRootPass, _ => return None };
         r.lit("g")?;
         let root_rung = match r.c()? {
             '-' => None,
@@ -315,7 +324,16 @@ pub fn decode(line: &str) -> Option<(Pass, Out)> {
                 'r' => RungKind::Removable,
                 _ => return None,
             };
-            *x = Rung { mount, file, writable, kind };
+            let mut vol = 0u64;
+            if r.b.get(r.i) == Some(&b'v') {
+                r.i += 1;
+                let st = r.i;
+                while r.b.get(r.i).is_some_and(|c| c.is_ascii_hexdigit()) {
+                    r.i += 1;
+                }
+                vol = u64::from_str_radix(core::str::from_utf8(&r.b[st..r.i]).ok()?, 16).ok()?;
+            }
+            *x = Rung { mount, file, writable, kind, vol };
         }
         r.lit("n")?;
         let bound = r.bit()?;
@@ -391,17 +409,17 @@ mod tests {
             let mut seat = Seat::new();
             let mut asks = Seat::FIRST_ASKS;
             for k in 0..50u64 {
-                for noise in [super::super::check::Noise::None, super::super::check::Noise::WalkBusy, super::super::check::Noise::ReaderNotAsked(1), super::super::check::Noise::RungBusy(0)] {
-                    let prog = super::super::check::Prog { arrived: 0xff, unlocked: k > 30, now: k * 1000 };
-                    let p = super::super::check::pass_of(w, &prog, noise, Asks { key: true, store: true }, k > 30);
+                for noise in [super::super::check::Noise::None, super::super::check::Noise::WalkBusy, super::super::check::Noise::ReaderNotAsked(1), super::super::check::Noise::RungBusy(0), super::super::check::Noise::RungFailed(1), super::super::check::Noise::RootFlip, super::super::check::Noise::KeyFailed] {
+                    let prog = super::super::check::Prog { arrived: 0xff, unlocked: k > 30, now: k * 1000, verdict: k > 30, answered: 0xf, root_ans: true };
+                    let p = super::super::check::pass_of(w, &prog, noise, Asks { key: true, store: true });
                     let mut s2 = seat;
                     let out = s2.step(&p);
                     let line = encode(&p, &out);
                     assert_eq!(decode(&line), Some((p, out)), "{}", line);
                     n += 1;
                 }
-                let prog = super::super::check::Prog { arrived: 0xff, unlocked: k > 30, now: k * 1000 };
-                let p = super::super::check::pass_of(w, &prog, super::super::check::Noise::None, asks, k > 30);
+                let prog = super::super::check::Prog { arrived: 0xff, unlocked: k > 30, now: k * 1000, verdict: k > 30, answered: 0xf, root_ans: true };
+                let p = super::super::check::pass_of(w, &prog, super::super::check::Noise::None, asks);
                 asks = seat.step(&p).asks;
             }
         }
@@ -410,13 +428,13 @@ mod tests {
 
     #[test]
     fn a_trace_replays_and_a_wrong_output_is_caught() {
-        let w = &super::super::check::worlds()[1];
+        let w = &super::super::check::worlds()[5];
         let mut seat = Seat::new();
         let mut asks = Seat::FIRST_ASKS;
         let mut text = String::new();
         for k in 0..20u64 {
-            let prog = super::super::check::Prog { arrived: 0xff, unlocked: false, now: k * 1000 };
-            let p = super::super::check::pass_of(w, &prog, super::super::check::Noise::None, asks, false);
+            let prog = super::super::check::Prog { arrived: 0xff, unlocked: false, now: k * 1000, verdict: k > 30, answered: 0, root_ans: false };
+            let p = super::super::check::pass_of(w, &prog, super::super::check::Noise::None, asks);
             let out = seat.step(&p);
             asks = out.asks;
             let _ = writeln!(text, "[  1.0] [seat] {}", encode(&p, &out));

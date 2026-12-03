@@ -65,11 +65,13 @@ pub struct Rung {
     pub file: File,
     pub writable: bool,
     pub kind: RungKind,
+    /// READSIDE4: the volume's identity (the kernel's `store_fp`: FAT serial << 32 | cluster count), read only on Read.
+    pub vol: u64,
 }
 
 impl Rung {
     /// A rung with no disk.
-    pub const NONE: Rung = Rung { mount: Answer::NoDevice, file: File::Absent, writable: false, kind: RungKind::Removable };
+    pub const NONE: Rung = Rung { mount: Answer::NoDevice, file: File::Absent, writable: false, kind: RungKind::Removable, vol: 0 };
 }
 
 /// The rungs, in precedence order.
@@ -132,14 +134,25 @@ impl Native {
     pub const NONE: Native = Native { bound: false, leaf: File::Absent, writable: false };
 }
 
+/// READSIDE4: the kernel's root pass, as the feeder reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RootPass {
+    /// The root pass has no verdict yet.
+    Waiting,
+    /// The root pass has its verdict (bound, or settled with none).
+    Settled,
+    /// This machine has no kernel root pass (aarch64).
+    NoRootPass,
+}
+
 /// The accounts ask: every field fresh this pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Store {
     /// The last root walk met a busy disk.
     pub walk_busy: bool,
     pub root: RootSeen,
-    /// The kernel's root pass has its verdict (bound, or settled with none). A machine with no root pass: true.
-    pub root_pass: bool,
+    /// The kernel's root pass.
+    pub root_pass: RootPass,
     /// The rung the FOUND root's FAT volume is on (meaningful when `root` is Bound).
     pub root_rung: Option<u8>,
     /// This build can bind a native root (x86 `unafs`, aarch64).
@@ -552,7 +565,7 @@ impl Seat {
         // "no root found" is settled by the KERNEL's root pass only (its 30 s from its own first call; a machine with no
         // root pass answers true). The machine's own wall is NOT a second verdict: on the QEMU login lane it fell 0.7 s
         // before the root bound on a late USB stick and the first-user form opened on the card (run L1, readside3-runs).
-        let pass_verdict = s.root_pass;
+        let pass_verdict = s.root_pass != RootPass::Waiting; // READSIDE4 commit A: NoRootPass reads as Settled, as today
         // M3: the Desktop at the wall on the FAT rungs alone, the seat not consulted
         if mu == 3 && wall && s.rungs.iter().all(|r| is_absent(r.mount)) {
             return Decision::Publish { screen: Screen::Desktop, adopt: Adopt::None, migrate: false, writable: false };
@@ -696,7 +709,8 @@ pub struct Text {
 /// Does UnaOS keep asking for this cause with any chance that it ends by itself this boot?
 pub fn lasting(w: Why) -> bool {
     match w {
-        Why::Busy | Why::Searching | Why::Binding | Why::Unasked | Why::StoreGone => false,
+        Why::Busy | Why::Searching | Why::Binding | Why::Unasked | Why::StoreGone | Why::SystemGone => false,
+        Why::Candidate(a) => !matches!(a, Answer::Busy | Answer::NotStarted),
         Why::SystemDisk(a) | Why::Reader(a) | Why::OtherVolume(a) | Why::Store(a) => a != Answer::Busy,
         _ => true,
     }
@@ -712,6 +726,8 @@ pub fn screen_text(w: Why) -> Text {
     };
     let action = match w {
         Why::StoreReadOnly => ("Start UnaOS from a disk it can", "write to."),
+        Why::TwoStores => ("Shut Down, remove the disk you did not", "start from, and start again."),
+        Why::Candidate(_) => ("UnaOS asks again every second. If", "it stays, Shut Down and check the disk."),
         Why::NoSystemVolume => ("Install UnaOS on this disk again, or", "start from the UnaOS stick."),
         Why::NativeReadOnly => ("Start a newer UnaOS to create the", "first user."),
         Why::NotOpened => ("Start UnaOS from the internal disk,", "or use a newer UnaOS."),
@@ -741,7 +757,7 @@ mod tests {
     use crate::presence::ANSWERS;
 
     fn all_whys() -> alloc::vec::Vec<Why> {
-        let mut v = alloc::vec![Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly];
+        let mut v = alloc::vec![Why::Busy, Why::Searching, Why::NotOpened, Why::TwoVolumes, Why::Binding, Why::StoreReadOnly, Why::Unasked, Why::StoreGone, Why::StoreOther, Why::NoSystemVolume, Why::NativeReadOnly, Why::SystemGone, Why::TwoStores];
         for a in ANSWERS {
             v.extend([Why::SystemDisk(a), Why::Reader(a), Why::OtherVolume(a), Why::Store(a)]);
         }
