@@ -43,3 +43,11 @@ readsidefix-design.md.
 Files added: readsidefix-design.md, readsidefix-tables.txt (every boot shape, what a person sees, how it is shown),
 f3-sites.txt, core-mutations.txt, readsidefix-host.txt, run-aether-a2.txt, run-aether-m1.txt, run-login-l3.txt,
 run-login-i1.txt, readsidefix-check.txt; run-login-m1.txt corrected (F5a); sites.txt 1 and 5, hunks.md (F5e).
+
+== READSIDE3 (LEDGER SR10256, the third review: the accounts seat as ONE pure, enumerated machine)
+  70437e585  the machine (wholefile_core::seat), the kernel feeder, the fixes (review3 1-5, the read-only seats, the screens' actions, the Global non-FAT fail-open), the model checker + mutations M1..M7, the [seat] trace + replay, the zenbook lane's boot-2 harness
+  bbffe8c0e  "no root found" is the kernel root pass's verdict alone (found by the QEMU capture L1pre)
+  26423f262  the ACCTBUSY witness no longer judges the gone 30 s wall
+Files added: readside3-design.md (the design and its three measures), readside3-enum.txt (the enumeration and the mutations),
+readside3-tables.txt (every boot shape and what a person sees), readside3-runs.txt (the QEMU captures, bases, FAIL sets),
+readside3-host.txt (the host set), readside3-check.txt (the whole ./arroyo check). The captured traces: unaos/libs/fs/wholefile_core/traces/.

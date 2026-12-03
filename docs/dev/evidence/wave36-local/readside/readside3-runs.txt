@@ -1,0 +1,502 @@
+READSIDE3 (LEDGER SR10256) — the QEMU captures, x86 only (aarch64: compile-checked only; the pi lane's lines are QUEUE SEAT3-PI).
+Every run: one lane at a time from this session (other agents' QEMUs ran beside them: the "qemu at start" lines name them; the
+load is printed). Serial logs read with awk index(). A capture's COMPLETION is stated per lane: the seat's own marker (the line
+the lane exists to show) and arroyo's spec verdict, separately; a capture that did not reach its marker is not evidence of it.
+Bases: L1base and Z1base/Z2base were run here at d63dae472 (worktree scratch/readside3/base; Z1base/Z2base with this branch's
+arroyo zenbook hunks applied to it so the same harness runs). Every tip [seat] trace is replayed by the host test
+wholefile_core seat::trace every_captured_qemu_trace_replays (traces/x86-*.txt): every printed pass gives the same Out.
+
+SUMMARY (what a person sees; seat marker; arroyo spec verdict):
+  L1base  d63dae472 login lane, fresh card: the 30 s no-store wall published a DESKTOP WITH NO LOGIN (FIRSTBOOT stage=desktop why=no-store) before the store read — the old fail-open, on the base; spec: REACHED completion; rc=1 (fixture FAILs)
+  L1pre   70437e585 login lane: the first-user form — but on the card while the root bound 0.7 s later on the late stick: the machine's own wall ran from the first disk (found here; fixed in bbffe8c0e)
+  L1      bbffe8c0e login lane: the first-user form (seat marker 1); the stick enumerated after the root pass's 30 s NONE verdict, so the form is on the card (the root pass's residual, QUEUE LOGIN-LANE-LATE-STICK; base: the same rung, via=sdhc); spec REACHED completion; rc=1 (fixture FAILs, see the FAIL sets vs L1base)
+  L2pre   bbffe8c0e login lane, UNAOS_ACCTBUSY=fat:35000: splash, "The disk is busy." at 36.9 s, closed by itself at 67.2 s, then the form; the witness read FAIL only on its old wall term (fixed in 26423f262)
+  L2      26423f262 the same: :: ACCTBUSY: ... desktop_while=0 first_user_while=0 past_wall=1 recovered=1 -> PASS (seat marker 1); spec REACHED completion
+  D       26423f262 no store anywhere (a zero stick, a blank card, no unafs): after the root pass's NONE verdict, R77's desktop (FIRSTBOOT stage=desktop why=no-store -> coherent; [users] no accounts store on any disk) (seat marker 1); spec 'truncated': it reached its end-of-run marker but requires the SDHCBLK FAT witness a blank card cannot give (expected for this shape)
+  Z1      26423f262 zenbook line, native NVMe root, boot 1: the first-user form, una created, the root keyed, the words dismissed, [desktop] built, :: BOOTLIST: (seat marker 1); spec 'truncated': the lane's typed `tests ec` never answers (the same on the base: Z1base; QUEUE ZENBOOK-TESTS-EC)
+  Z2      26423f262 zenbook boot 2 ON THE CARD Z1 WROTE (reused, stamp kept): the keyed root's UNLOCK FORM, unlocked with una's password, the seat machine reads /system/USERS.DAT users=1, THE LOGIN SCREEN (FIRSTBOOT stage=login-screen -> coherent); the typed login was NOT taken (no [users] login ok; seat marker 0; QUEUE BOOT2-LOGIN-KEYS); spec 'truncated'
+  Z1base  d63dae472 boot 1: the same as Z1 (form, keyed, words, desktop built; tests ec hangs)
+  Z2base  d63dae472 boot 2 on its own boot-1 card: the unlock form, unlocked — then a DESKTOP WITH NO LOGIN over the existing account (FIRSTBOOT stage=desktop users=0 why=no-store -> incoherent): the base fails open here; the tip shows the login screen
+  Z1pre/Z2pre (26423f262 with docs edited between them): boot 2 laid a FRESH card because a tracked-file edit changed the kernel's dirty-sha stamp between the boots (arroyo BUILD-SHA-1) — not evidence of boot 2; the Z1/Z2 pair above ran on a clean tracked tree
+  NVMe-only boot: NOT run (the zenbook lane's ESP is on the NVMe and the root is found there — rungs Global/Sdhc read absent/empty in Z1 — but the lane still attaches the stick and the card; no knob drops them without editing the builder)
+
+== L1base
+lane=L1base marker=[login] installer: first-user form open
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD d63dae472b97ae8c0bd284df2a1fbd25bbaabf61; git status --short lines: 0
+Thu Dec  3 03:56:22 UTC 2026
+ 20:56:22 up 2 days,  2:20,  1 user,  load average: 12.57, 13.80, 14.55
+qemu at start:
+[0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,login,tests-at-boot,census,smolnet,wc,sdwrite[0m
+[0;33m⚡ Building x86 ring-3 user blob (crates/user-blob-x86 → target/hello.bin)...[0m
+   Compiling compiler_builtins v0.1.160 (/home/pmes/.rustup/toolchains/nightly-2026-10-26-x86_64-unknown-linux-gnu/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins)
+[0;32m⚡ test: the run REACHED its completion marker (serial.log line 2766); full wall 345.1s.[0m
+arroyo: rc=1
+mode=full
+completion_at=-
+wall=345.1
+sha=d63dae47
+completion=complete
+marker '[login] installer: first-user form open' lines: 0
+  awk index() lines ([seat], [keyboot], [users] load/seat/pinned/accounts, FIRSTBOOT, ACCTBUSY, accounts screen, first-user form, login ok, desktop built, root-pass verdict):
+    [users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)
+    [users] load volume=el0-fat(rw) via=sdhc src=none users=0 (fresh store) next_uid=1119900
+    [users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+    :: FIRSTBOOT: stage=desktop root=locked users=1 desktop_ignited=true why=no-store -> coherent ::
+    [login] installer: stage=desktop (R77: the desktop ignites)
+    [vfs] root-pass NONE reason=kernel-not-found-on-any-volume waited=63896ms threshold=30000ms pass=2 held=witness-fixture,tests-root disks=global=absent usb=absent sdhc=present tegra-sd=unbuilt :: BOOTSLOW: settled without a root; the held pr
+  FAIL tags (awk index "-> FAIL"): :: APPMENU2: :: BEZEL: :: BOOTLIST: :: BRIGHTKEYS: :: BRIGHTSTEP: :: CONSOLEPICK: :: DOCKGONE: :: FIRSTUSER: :: GATESTEAL: :: HELPF1: :: HELPSEARCH: :: HELPVERB: :: I8042: :: KEYCHARS: :: MACHINE-KEY-UNSET: :: NOTELEMETRY: :: PINCHZOOM: :: POWER-UI: :: PREFS-FIXTURE: :: PREFS-UNSET-BUS: :: PREFS-UNSET: :: PREFSCAP: :: PUMPWEDGE: :: REASK: :: SCROLLVIEW: :: SETTINGS-USERS: :: SETTINGS: :: SETTINGSFILES: :: SETTINGSMAP: :: TESTF: :: TEXTSCALE2: :: TOASTCAP: :: TSTE: :: VERDICTS: :: X86BIND: 
+
+== L1pre
+lane=L1 marker=[login] installer: first-user form open
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD 70437e5856f47275a9b9b5c0b4290d1a90a0dd61; git status --short lines: 4
+Thu Dec  3 03:39:34 UTC 2026
+ 20:39:34 up 2 days,  2:03,  1 user,  load average: 17.63, 20.52, 17.66
+qemu at start:
+[0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,login,tests-at-boot,census,smolnet,wc,sdwrite[0m
+[0;33m⚡ Building x86 ring-3 user blob (crates/user-blob-x86 → target/hello.bin)...[0m
+    Finished `release` profile [optimized] target(s) in 0.06s
+[0;32m⚡ test: the run REACHED its completion marker (serial.log line 3132); full wall 302.8s.[0m
+arroyo: rc=1
+mode=full
+completion_at=-
+wall=302.8
+sha=70437e58-dc9871d
+completion=complete
+marker '[login] installer: first-user form open' lines: 1
+  awk index() lines ([seat], [keyboot], [users] load/seat/pinned/accounts, FIRSTBOOT, ACCTBUSY, accounts screen, first-user form, login ok, desktop built, root-pass verdict):
+    [seat] t=3756 d1 u0 k=- s=- o=Sd/-/00/10
+    [seat] t=34065 d1 u0 k=........ s=- o=Sd/-/00/01
+    [seat] t=34069 d1 u0 k=- s=w0rCp0g-c0aDDfDa0r,Ra1r,Da0i,Da0in0a0 o=F/1/01/00
+    [users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: chosen by the seat machine; every later mount asks this rung and this volume)
+    [users] load volume=el0-fat(rw) via=sdhc src=none users=0 (fresh store) next_uid=1807889
+    [users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+    [vfs] root-pass BOUND source=global match=/KERNEL.ELF at=34808ms source_seen_at=7807ms wait_ms=27001ms pass=475 held=witness-fixture,tests-root :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+    [seat] after-writes users=0 screen=FirstUser
+    :: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+    [login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+    [login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+  FAIL tags (awk index "-> FAIL"): :: APPMENU2: :: BEZEL: :: BOOTLIST: :: BRIGHTKEYS: :: BRIGHTSTEP: :: CONSOLEPICK: :: DHCPRENEW: :: DIMIDLE: :: DOCKGONE: :: FIRSTUSER: :: HELPF1: :: HELPSEARCH: :: HELPVERB: :: I8042: :: KEYCHARS: :: LOGINWINDOW: :: MACHINE-KEY-UNSET: :: POWER-UI: :: PREFS-FIXTURE: :: PREFS-UNSET-BUS: :: PREFS-UNSET: :: PREFSCAP: :: REASK: :: SCROLLVIEW: :: SETTINGS-USERS: :: SETTINGS: :: SETTINGSFILES: :: SETTINGSMAP: :: STARFIELD: :: TEXTSCALE2: :: TOASTCAP: :: VERDICTS: 
+
+== L1
+lane=L1 marker=[login] installer: first-user form open
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD bbffe8c0e50c4a5b2e66fd62fd55776f4df47e39; git status --short lines: 4
+Thu Dec  3 04:18:53 UTC 2026
+ 21:18:53 up 2 days,  2:43,  1 user,  load average: 10.95, 14.21, 16.96
+qemu at start:
+1799854 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+[0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,login,tests-at-boot,census,smolnet,wc,sdwrite[0m
+[0;33m⚡ Building x86 ring-3 user blob (crates/user-blob-x86 → target/hello.bin)...[0m
+[0;32m⚡ test: the run REACHED its completion marker (serial.log line 3123); full wall 301.0s.[0m
+arroyo: rc=1
+mode=full
+completion_at=-
+wall=301.0
+sha=bbffe8c0-dc9871d
+completion=complete
+marker '[login] installer: first-user form open' lines: 1
+  awk index() lines ([seat], [keyboot], [users] load/seat/pinned/accounts, FIRSTBOOT, ACCTBUSY, accounts screen, first-user form, login ok, desktop built, root-pass verdict):
+    [seat] t=3915 d1 u0 k=- s=- o=Sd/-/00/10
+    [seat] t=43093 d1 u0 k=........ s=- o=Sd/-/00/01
+    [vfs] root-pass NONE reason=kernel-not-found-on-any-volume waited=35638ms threshold=30000ms pass=2 held=witness-fixture,tests-root disks=global=absent usb=absent sdhc=present tegra-sd=unbuilt :: BOOTSLOW: settled without a root; the held pr
+    [seat] t=43111 d1 u0 k=- s=w0rCp1g-c0aDDfDa0r,Ra1r,Da0i,Da0in0a0 o=F/1/01/00
+    [users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: chosen by the seat machine; every later mount asks this rung and this volume)
+    [users] load volume=el0-fat(rw) via=sdhc src=none users=0 (fresh store) next_uid=8282170
+    [users] seat store=fat:/USERS.DAT (no UnaFS root: the FAT is /) ::
+    [seat] after-writes users=0 screen=FirstUser
+    :: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+    [login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+    [login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+  FAIL tags (awk index "-> FAIL"): :: APPMENU2: :: BEZEL: :: BOOTLIST: :: BRIGHTKEYS: :: BRIGHTSTEP: :: CONSOLEPICK: :: DHCPRENEW: :: DOCKGONE: :: FIRSTUSER: :: HELPF1: :: HELPSEARCH: :: HELPVERB: :: I8042: :: KEYCHARS: :: LOGINWINDOW: :: MACHINE-KEY-UNSET: :: POWER-UI: :: PREFS-FIXTURE: :: PREFS-UNSET-BUS: :: PREFS-UNSET: :: PREFSCAP: :: REASK: :: SCROLLVIEW: :: SETTINGS-USERS: :: SETTINGS: :: SETTINGSFILES: :: SETTINGSMAP: :: STARFIELD: :: TESTF: :: TEXTSCALE2: :: TOASTCAP: :: VERDICTS: 
+
+== L2pre
+lane=L2 marker=:: ACCTBUSY:
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_ACCTBUSY=fat:35000 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD bbffe8c0e50c4a5b2e66fd62fd55776f4df47e39; git status --short lines: 6
+Thu Dec  3 04:27:50 UTC 2026
+ 21:27:50 up 2 days,  2:52,  1 user,  load average: 9.06, 12.02, 14.61
+qemu at start:
+1834840 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+⚡ accounts busy injection: fat:35000 (witness QEMU builds only; never media)
+[0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,login,tests-at-boot,census,smolnet,wc,sdwrite[0m
+[0;32m⚡ test: the run REACHED its completion marker (serial.log line 3190); full wall 301.1s.[0m
+arroyo: rc=1
+mode=full
+completion_at=-
+wall=301.1
+sha=bbffe8c0-d75896d
+completion=complete
+marker ':: ACCTBUSY:' lines: 1
+  awk index() lines ([seat], [keyboot], [users] load/seat/pinned/accounts, FIRSTBOOT, ACCTBUSY, accounts screen, first-user form, login ok, desktop built, root-pass verdict):
+    [seat] t=3137 d1 u0 k=- s=- o=Sd/-/00/10
+    [seat] t=31916 d1 u0 k=........ s=- o=Sd/-/00/01
+    [seat] t=31922 d1 u0 k=- s=w0rCp0g-c0aDDfDa0r,RbB1r,Da0i,Da0in0a0 o=Ss/-/00/01
+    [seat] t=32602 d1 u0 k=- s=w0rBVnp0g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=Sa/-/00/01
+    [vfs] root-pass BOUND source=global match=/KERNEL.ELF at=32686ms source_seen_at=6016ms wait_ms=26670ms pass=450 held=witness-fixture,tests-root :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+    [seat] t=36927 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [users] accounts UNREADABLE store=fat at=store (no desktop, no first-user form, no account change; asked again every 1000 ms)
+    :: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+    [login] installer: stage=unreadable (R77: BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking)
+    [login] accounts screen open state=unreadable cause="The disk is busy." action="" (no form, no desktop; it closes by itself when the store reads)
+    [seat] t=38193 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=38194 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=38196 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=39194 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=39195 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=39198 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=40195 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=40196 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=40198 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=41196 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=41197 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=41199 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=42197 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=42198 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=42200 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=43198 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=43199 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=43202 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=44199 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=44200 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=44202 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=45200 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=45201 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=45203 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=46201 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=46202 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=46204 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=47202 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=47203 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=47206 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=48203 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=48204 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=48208 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=49204 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=49204 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=49206 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=50204 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=50205 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=50208 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=51205 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=51205 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=51223 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=52205 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=52206 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=52215 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=53206 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=53207 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=53210 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=54207 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=54208 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    ... (49 more)
+  FAIL tags (awk index "-> FAIL"): :: ACCTBUSY: :: APPMENU2: :: BEZEL: :: BOOTLIST: :: BRIGHTKEYS: :: BRIGHTSTEP: :: CONSOLEPICK: :: DESKTOPCRAFT: :: DIMIDLE: :: DOCKGONE: :: FIRSTUSER: :: HELPF1: :: HELPSEARCH: :: HELPVERB: :: I8042: :: KEYCHARS: :: LOGINWINDOW: :: MACHINE-KEY-UNSET: :: POWER-UI: :: PREFS-FIXTURE: :: PREFS-UNSET-BUS: :: PREFS-UNSET: :: PREFSCAP: :: REASK: :: SCROLLVIEW: :: SETTINGS-USERS: :: SETTINGS: :: SETTINGSFILES: :: SETTINGSMAP: :: STARFIELD: :: TEXTSCALE2: :: TOASTCAP: :: VERDICTS: 
+
+== L2
+lane=L2 marker=:: ACCTBUSY:
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_ACCTBUSY=fat:35000 UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD 26423f2623d8c3c62e912aa0f10abd30c2f309ec; git status --short lines: 4
+Thu Dec  3 05:32:08 UTC 2026
+ 22:32:08 up 2 days,  3:56,  1 user,  load average: 13.73, 15.50, 16.06
+qemu at start:
+2111018 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+2143557 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+⚡ accounts busy injection: fat:35000 (witness QEMU builds only; never media)
+[0;32m⚡ test: the run REACHED its completion marker (serial.log line 3196); full wall 301.3s.[0m
+arroyo: rc=1
+mode=full
+completion_at=-
+wall=301.3
+sha=26423f26
+completion=complete
+marker ':: ACCTBUSY:' lines: 1
+  awk index() lines ([seat], [keyboot], [users] load/seat/pinned/accounts, FIRSTBOOT, ACCTBUSY, accounts screen, first-user form, login ok, desktop built, root-pass verdict):
+    [seat] t=4142 d1 u0 k=- s=- o=Sd/-/00/10
+    [seat] t=35018 d1 u0 k=........ s=- o=Sd/-/00/01
+    [seat] t=35029 d1 u0 k=- s=w0rCp0g-c0aDDfDa0r,RbB1r,Da0i,Da0in0a0 o=Ss/-/00/01
+    [seat] t=35711 d1 u0 k=- s=w0rBVnp0g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=Sa/-/00/01
+    [vfs] root-pass BOUND source=global match=/KERNEL.ELF at=35811ms source_seen_at=7584ms wait_ms=28227ms pass=376 held=witness-fixture,tests-root :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+    [seat] t=41710 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [users] accounts UNREADABLE store=fat at=store (no desktop, no first-user form, no account change; asked again every 1000 ms)
+    :: FIRSTBOOT: stage=unreadable root=locked users=0 desktop_ignited=false why=store-unreadable -> coherent ::
+    [login] installer: stage=unreadable (R77: BUSYACCOUNTS: the accounts store cannot be read — no desktop, no first-user form, no account change; the safe screen keeps asking)
+    [login] accounts screen open state=unreadable cause="The disk is busy." action="" (no form, no desktop; it closes by itself when the store reads)
+    [seat] t=42956 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=42957 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=42960 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=43957 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=43958 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=43961 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=44958 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=44959 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=44961 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=45959 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=45960 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=45962 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=46960 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=46961 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=46964 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=47961 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=47962 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=47965 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=48962 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=48963 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=48965 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=49963 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=49964 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=49967 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=50964 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=50965 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=50968 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=51965 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=51966 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=51968 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=52966 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=52967 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=52969 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=53967 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=53968 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=53971 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=54968 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=54969 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=54971 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=55969 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=55970 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=55972 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=56970 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=56971 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=56973 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=57971 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=57972 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    [seat] t=57974 d1 u0 k=- s=- o=ESB/-/00/00
+    [seat] t=58972 d1 u0 k=- s=- o=ESB/-/00/01
+    [seat] t=58973 d1 u0 k=- s=w0rBVnp1g0c0aDDfRbB1r,RbB1r,Da0i,Da0in0a0 o=ESB/-/00/00
+    ... (46 more)
+  FAIL tags (awk index "-> FAIL"): :: APPMENU2: :: BEZEL: :: BOOTLIST: :: BRIGHTKEYS: :: BRIGHTSTEP: :: CONSOLEPICK: :: DIMIDLE: :: DOCKGONE: :: FIRSTUSER: :: HELPF1: :: HELPSEARCH: :: HELPVERB: :: I8042: :: KEYCHARS: :: LOGINWINDOW: :: MACHINE-KEY-UNSET: :: POWER-UI: :: PREFS-FIXTURE: :: PREFS-UNSET-BUS: :: PREFS-UNSET: :: PREFSCAP: :: REASK: :: SCROLLVIEW: :: SETTINGS-USERS: :: SETTINGS: :: SETTINGSFILES: :: SETTINGSMAP: :: STARFIELD: :: TEXTSCALE2: :: TOASTCAP: :: VERDICTS: 
+
+== D
+lane=D marker=[users] no accounts store on any disk
+command: env UNAOS_LOGIN=1 UNAOS_WC=1 UNAOS_SDCARD_BLANK=1 UNAOS_FATIMG=/home/pmes/src/github.com/pmes/exec/scratch/readside3/zero-stick.img UNAOS_QEMU_FULL=1 ./arroyo test 300
+tree: HEAD 26423f2623d8c3c62e912aa0f10abd30c2f309ec; git status --short lines: 4
+Thu Dec  3 05:40:01 UTC 2026
+ 22:40:01 up 2 days,  4:04,  1 user,  load average: 11.53, 14.02, 15.43
+qemu at start:
+[0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,login,tests-at-boot,census,smolnet,wc,sdwrite[0m
+[0;33m⚡ Building x86 ring-3 user blob (crates/user-blob-x86 → target/hello.bin)...[0m
+    Finished `release` profile [optimized] target(s) in 0.06s
+[0;33m⚡ test: completion verdict 'truncated' after a full wall of 301.2s — see the verdict below.[0m
+  awk index() lines ([seat], [keyboot], [users] load/seat/pinned/accounts, FIRSTBOOT, ACCTBUSY, accounts screen, first-user form, login ok, desktop built, root-pass verdict):
+    [seat] t=4040 d1 u0 k=- s=- o=Sd/-/00/10
+    [seat] t=36019 d1 u0 k=........ s=- o=Sd/-/00/01
+    [seat] t=36027 d1 u0 k=- s=w0rCp0g-c0aDDfDa0r,Va0r,Da0i,Da0in0a0 o=Ss/-/00/01
+    [seat] t=36582 d1 u0 k=- s=w0rCp0g-c0aDDfVa0r,Va0r,Da0i,Da0in0a0 o=Ss/-/00/01
+    [vfs] root-pass NONE reason=kernel-not-found-on-any-volume waited=30000ms threshold=30000ms pass=652 held=witness-fixture,tests-root disks=global=present usb=present sdhc=present tegra-sd=unbuilt :: BOOTSLOW: settled without a root; the hel
+    [seat] t=37516 d1 u0 k=- s=w0rCp1g-c0aDDfVa0r,Va0r,Da0i,Da0in0a0 o=D/-/00/00
+    :: FIRSTBOOT: stage=desktop root=locked users=0 desktop_ignited=true why=no-store -> coherent ::
+    [login] installer: stage=desktop (R77: the desktop ignites)
+    [users] no accounts store on any disk (rungs=[NoVolume, NoVolume, NoDevice, NoDevice]) — store unavailable this boot (R77: the desktop)
+    [desktop] built at=stage bar_ms=1242 battery=unpainted dock=painted pins=6 held_ms=2 batt_ms=1205 gap_max_ms=1205 heap_kb=47086 high_kb=47086 furniture_kb=304 high_delta_pct=0
+  FAIL tags (awk index "-> FAIL"): :: APPMENU2: :: BATTERY: :: BEZEL: :: BRIGHTKEYS: :: BRIGHTSTEP: :: CONSOLEPICK: :: DESKTOPBUILT: :: DESKTOPCRAFT: :: DOCKGONE: :: GATESTEAL: :: HELPF1: :: HELPSEARCH: :: HELPVERB: :: I8042: :: KEYCHARS: :: LOGINWINDOW: :: MACHINE-KEY-UNSET: :: POWER-UI: :: PREFS-FIXTURE: :: PREFS-UNSET-BUS: :: PREFS-UNSET: :: PREFSCAP: :: PUMPWEDGE: :: REASK: :: SCROLLVIEW: :: SETTINGS-USERS: :: SETTINGS: :: SETTINGSFILES: :: SETTINGSMAP: :: STARFIELD: :: TESTF: :: TEXTSCALE2: :: TOASTCAP: :: TSTE: :: USBSTOR: :: VERDICTS: :: X86BIND: :: ZOOM: 
+
+== Z1
+lane=Z1 marker=[keyboot] root keyed user=una
+command: env  ./arroyo test-zenbook 240
+tree: HEAD 26423f2623d8c3c62e912aa0f10abd30c2f309ec; git status --short lines: 4
+Thu Dec  3 04:58:21 UTC 2026
+ 21:58:21 up 2 days,  3:22,  1 user,  load average: 10.99, 11.05, 11.24
+qemu at start:
+1959707 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+[0;33m⚡ kernel features: ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite[0m
+[0;36m⚡ test-zenbook: line=scripts/image-line-zenbook.env (minus [media]) scrubbed=[GIT_SHA] platform=zenbook_um5606w[0m
+[0;36m⚡ UNAFSLANEQEMU: native root — fresh lay nvme_disk=target/zenbook-lane-card.img kernel=c108b5a7a3422c681d1ebe719c21d5dc09976eaa9452f5bbc2dd35d869376a23 lba=512[0m
+[0;33m⚡ test: completion verdict 'truncated' after a fastcap wall of 241.5s — see the verdict below.[0m
+ZENBOOKLANE:   [typist] connected :4470; waiting up to 240s for '[login] installer: first-user form open'
+ZENBOOKLANE:   [typist] form open at +7.3s; settling 4s
+ZENBOOKLANE:   [typist] typed name + Tab + password + Tab + retype + Enter (32 keys) at +15.1s
+ZENBOOKLANE:   [typist] the screen took a key
+ZENBOOKLANE:   [typist] waiting up to 240s for '[login] recovery words shown'
+ZENBOOKLANE:   [typist] form open at +19.4s; settling 4s
+ZENBOOKLANE:   [typist] typed Continue on the recovery words (Enter after the dwell) (1 keys) at +23.5s
+ZENBOOKLANE:   [typist] the screen took a key
+ZENBOOKLANE:   [typist] waiting up to 240s for ':: BOOTLIST: ran='
+ZENBOOKLANE:   [typist] form open at +23.7s; settling 4s
+ZENBOOKLANE:   [typist] typed tests platform (15 keys) at +29.6s
+ZENBOOKLANE:   [typist] tests platform: saw ':: PLATFORM: ' at +29.6s
+ZENBOOKLANE:   [typist] waiting up to 240s for ':: PLATFORM: '
+ZENBOOKLANE:   [typist] form open at +29.6s; settling 4s
+ZENBOOKLANE:   [typist] typed tests ec (9 keys) at +34.6s
+ZENBOOKLANE:   [typist] tests ec: did NOT see ':: EC: ' at +274.9s
+ZENBOOKLANE:   [typist] ':: EC: ' not seen in 240s after tests ec — the chain stops here
+arroyo: rc=1
+mode=full
+completion_at=-
+wall=241.5
+sha=26423f26
+completion=truncated
+marker '[keyboot] root keyed user=una' lines: 1
+  awk index() lines ([seat], [keyboot], [users] load/seat/pinned/accounts, FIRSTBOOT, ACCTBUSY, accounts screen, first-user form, login ok, desktop built, root-pass verdict):
+    [05:03:28Z] [seat] t=1842 d1 u0 k=- s=- o=Sd/-/00/10
+    [05:03:28Z] [vfs] root-pass BOUND source=nvme match=/KERNEL.ELF at=1995ms source_seen_at=1995ms wait_ms=0ms pass=1 held=witness-fixture :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+    [seat] t=2019 d1 u0 k=U....... s=- o=Sd/-/00/01
+    [keyboot] root=unkeyed hold=none
+    [05:03:30Z] [seat] t=3244 d1 u0 k=- s=w0rBRnp1g3c1aDRfDa0r,Ra1r,Da0i,Ra0in1a1 o=F/n/01/00
+    [05:03:30Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=0 (FAT copy read-only: installer bare-boot path, R99) ::
+    [05:03:30Z] [seat] after-writes users=0 screen=FirstUser
+    [05:03:30Z] :: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+    [05:03:30Z] [login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+    [05:03:30Z] [login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+    [05:03:41Z] [keyboot] root keyed user=una handle=Nvme kdf=argon2id m=49152KiB t=3 p=4 seal_ms=940 words=held-for-the-glass (shown once there; never on the wire)
+    [05:03:41Z] [users] login ok user=una id=7736559 principal=user:una#7736559
+    [05:03:46Z] [desktop] built at=login ok bar_ms=157 battery=absent dock=painted pins=8 held_ms=41 batt_ms=8 gap_max_ms=8 heap_kb=69491 high_kb=69522 furniture_kb=369 high_delta_pct=0
+  FAIL tags (awk index "-> FAIL"): :: INPUTSTALL: :: USBSTOR: 
+
+== Z2
+lane=Z2 marker=[users] login ok user=una
+command: env UNAOS_ZENBOOK_BOOT2=1 ./arroyo test-zenbook 240
+tree: HEAD 26423f2623d8c3c62e912aa0f10abd30c2f309ec; git status --short lines: 4
+Thu Dec  3 05:08:00 UTC 2026
+ 22:08:00 up 2 days,  3:32,  1 user,  load average: 8.06, 10.52, 11.50
+qemu at start:
+1959707 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+2034745 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+[0;33m⚡ kernel features: ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite[0m
+[0;36m⚡ ZENBOOKLANE boot 2: boot 1's written card a0403553c2a01e38 over target/zenbook-lane-card.img (stamp kept: c108b5a7a3422c681d1ebe719c21d5dc09976eaa9452f5bbc2dd35d869376a23 lba=512)[0m
+[0;36m⚡ UNAFSLANEQEMU: native root — reuse nvme_disk=target/zenbook-lane-card.img kernel=c108b5a7a3422c681d1ebe719c21d5dc09976eaa9452f5bbc2dd35d869376a23 lba=512[0m
+[0;36m⚡ ZENBOOKLANE boot 2: typist armed on QMP :4470 — the unlock form, then the login screen (transcript target/zenbook-typist.log)[0m
+[0;33m⚡ test: completion verdict 'truncated' after a fastcap wall of 241.4s — see the verdict below.[0m
+ZENBOOKLANE:   [typist] connected :4470; waiting up to 240s for '[keyboot] unlock form up kdf_pending=1'
+ZENBOOKLANE:   [typist] form open at +6.3s; settling 4s
+ZENBOOKLANE:   [typist] typed the root's password + Enter (14 keys) at +11.9s
+ZENBOOKLANE:   [typist] the screen took a key
+ZENBOOKLANE:   [typist] waiting up to 240s for 'modal=true power_row=1'
+ZENBOOKLANE:   [typist] form open at +13.2s; settling 4s
+ZENBOOKLANE:   [typist] typed name + Tab + password + Enter (18 keys) at +19.4s
+ZENBOOKLANE:   [typist] name + Tab + password + Enter: did NOT see '[users] login ok user=una' at +259.6s
+ZENBOOKLANE:   [typist] '[users] login ok user=una' not seen in 240s after name + Tab + password + Enter — the chain stops here
+arroyo: rc=1
+mode=full
+completion_at=-
+wall=241.4
+sha=26423f26
+completion=truncated
+marker '[users] login ok user=una' lines: 0
+  awk index() lines ([seat], [keyboot], [users] load/seat/pinned/accounts, FIRSTBOOT, ACCTBUSY, accounts screen, first-user form, login ok, desktop built, root-pass verdict):
+    [05:08:42Z] [seat] t=1918 d1 u0 k=- s=- o=Sd/-/00/10
+    [05:08:43Z] [vfs] root-pass BOUND source=nvme match=/KERNEL.ELF at=2238ms source_seen_at=2237ms wait_ms=1ms pass=1 held=witness-fixture :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+    [seat] t=2361 d1 u0 k=K....... s=- o=L0/-/00/00
+    [keyboot] hold OPEN root=keyed cand=0 (the unlock form is up; nothing binds the root until its password or its recovery words open it)
+    [05:08:43Z] [keyboot] unlock form up kdf_pending=1 on=worker (KEYBOOT3: the boot holds here until the root's password or words; the KDF runs after Enter)
+    [05:08:44Z] [seat] t=3708 d1 u0 k=- s=- o=L0/-/00/00
+    [05:08:49Z] [keyboot] unlock kdf_ms=967 -> ok (KEYBOOT3: the key is unwrapped; the bind follows on the render task)
+    [05:08:50Z] [keyboot] root unlocked handle=nvme via=password bound=now (the data key lives only with the open root, in RAM, wiped on drop)
+    [05:08:50Z] [keyboot] unlock kdf_ms=964 read_ms=2 bind_ms=31 masked_max_us=558 kdf_if=1 target=nvme -> ok
+    [05:08:50Z] [seat] t=9244 d1 u1 k=- s=- o=L0/-/00/01
+    [05:08:50Z] [seat] t=9245 d1 u1 k=- s=w0rBRnp1g3c1aDRfVa0r,Ra1r,Da0i,Ra0in1u11 o=I/n/01/00
+    [05:08:50Z] [keyboot] hold released held_ms=6904 (the root is bound with its key; the boot goes on: users-load, root-mount, stage-resolve)
+    [05:08:50Z] [users] seat store=unafs:/system/USERS.DAT src=unafs users=1 (FAT copy read-only: installer bare-boot path, R99) ::
+    [05:08:50Z] [seat] after-writes users=1 screen=Login
+    [05:08:50Z] :: FIRSTBOOT: stage=login-screen root=locked users=1 desktop_ignited=false why=store-has-users -> coherent ::
+    [05:08:50Z] [login] installer: stage=login-screen (R86: the login dialog only; the desktop ignites at the first login)
+  FAIL tags (awk index "-> FAIL"): :: USBSTOR: 
+
+== Z1base
+lane=Z1base marker=[keyboot] root keyed user=una
+command: env  ./arroyo test-zenbook 240
+tree: HEAD d63dae472b97ae8c0bd284df2a1fbd25bbaabf61; git status --short lines: 1
+Thu Dec  3 05:14:31 UTC 2026
+ 22:14:31 up 2 days,  3:38,  1 user,  load average: 34.92, 20.51, 14.82
+qemu at start:
+2090093 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+2094804 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+[0;33m⚡ kernel features: ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite[0m
+[0;36m⚡ UNAFSLANEQEMU: native root — fresh lay nvme_disk=target/zenbook-lane-card.img kernel=1c00a758a002beb107858101c81232feaba76926454670c65565e98df832eabb lba=512[0m
+[0;33m⚡ test: completion verdict 'truncated' after a fastcap wall of 242.3s — see the verdict below.[0m
+ZENBOOKLANE:   [typist] connected :4470; waiting up to 240s for '[login] installer: first-user form open'
+ZENBOOKLANE:   [typist] form open at +14.3s; settling 4s
+ZENBOOKLANE:   [typist] typed name + Tab + password + Tab + retype + Enter (32 keys) at +22.2s
+ZENBOOKLANE:   [typist] the screen took a key
+ZENBOOKLANE:   [typist] waiting up to 240s for '[login] recovery words shown'
+ZENBOOKLANE:   [typist] form open at +27.7s; settling 4s
+ZENBOOKLANE:   [typist] typed Continue on the recovery words (Enter after the dwell) (1 keys) at +31.8s
+ZENBOOKLANE:   [typist] the screen took a key
+ZENBOOKLANE:   [typist] waiting up to 240s for ':: BOOTLIST: ran='
+ZENBOOKLANE:   [typist] form open at +32.4s; settling 4s
+ZENBOOKLANE:   [typist] typed tests platform (15 keys) at +38.2s
+ZENBOOKLANE:   [typist] tests platform: saw ':: PLATFORM: ' at +38.2s
+ZENBOOKLANE:   [typist] waiting up to 240s for ':: PLATFORM: '
+ZENBOOKLANE:   [typist] form open at +38.2s; settling 4s
+ZENBOOKLANE:   [typist] typed tests ec (9 keys) at +43.3s
+ZENBOOKLANE:   [typist] tests ec: did NOT see ':: EC: ' at +283.5s
+ZENBOOKLANE:   [typist] ':: EC: ' not seen in 240s after tests ec — the chain stops here
+arroyo: rc=1
+mode=full
+completion_at=-
+wall=242.3
+sha=d63dae47-dc1ef80
+completion=truncated
+marker '[keyboot] root keyed user=una' lines: 1
+  awk index() lines ([seat], [keyboot], [users] load/seat/pinned/accounts, FIRSTBOOT, ACCTBUSY, accounts screen, first-user form, login ok, desktop built, root-pass verdict):
+    [05:22:07Z] [keyboot] root=unkeyed hold=none
+    [05:22:07Z] [users] store pinned via=sdhc vol=0x4c43344300001fe7 (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)
+    [05:22:07Z] [users] seat store=unafs:/system/USERS.DAT src=fresh users=0 (the first save writes it; FAT copy untouched, R99) ::
+    [05:22:07Z] [vfs] root-pass BOUND source=nvme match=/KERNEL.ELF at=3389ms source_seen_at=3389ms wait_ms=0ms pass=1 held=witness-fixture :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+    [05:22:09Z] :: FIRSTBOOT: stage=installer root=locked users=0 desktop_ignited=false why=store-loaded -> coherent ::
+    [05:22:09Z] [login] installer: stage=installer (R77: R100: no user — the first-user form is the whole glass (that user is the administrator; root is locked); no desktop, no programs, no fixtures)
+    [05:22:09Z] [login] installer: first-user form open (R100: name, password, retype; that user is the administrator; root is locked; the desktop ignites for them)
+    [05:22:10Z] [users] store pinned via=sdhc ladder=global -> stays (STOREMOVE B530: the ladder moved after the first load; the store does not)
+    [05:22:15Z] [keyboot] root keyed user=una handle=Nvme kdf=argon2id m=49152KiB t=3 p=4 seal_ms=1720 words=held-for-the-glass (shown once there; never on the wire)
+    [05:22:16Z] [users] login ok user=una id=12119159 principal=user:una#12119159
+    [05:22:22Z] [desktop] built at=login ok bar_ms=273 battery=absent dock=painted pins=8 held_ms=84 batt_ms=0 gap_max_ms=0 heap_kb=69473 high_kb=69605 furniture_kb=369 high_delta_pct=0
+  FAIL tags (awk index "-> FAIL"): :: INPUTSTALL: :: USBSTOR: :: WCPAR: 
+
+== Z2base
+lane=Z2base marker=[users] login ok user=una
+command: env UNAOS_ZENBOOK_BOOT2=1 ./arroyo test-zenbook 240
+tree: HEAD d63dae472b97ae8c0bd284df2a1fbd25bbaabf61; git status --short lines: 1
+Thu Dec  3 05:26:42 UTC 2026
+ 22:26:42 up 2 days,  3:50,  1 user,  load average: 15.89, 18.38, 16.94
+qemu at start:
+2111018 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+2143557 qemu-system-x86_64 -machine pc-q35-10.0 -cpu qemu64,+x2apic -drive if=pflash,unit=0,format=raw,readonly=on,file=
+[0;33m⚡ kernel features: ehcihid,kbdwit,sdw,sdhcblk,smolnet,sdwrite[0m
+[0;36m⚡ ZENBOOKLANE boot 2: boot 1's written card 41d6e964f391375f over target/zenbook-lane-card.img (stamp kept: 1c00a758a002beb107858101c81232feaba76926454670c65565e98df832eabb lba=512)[0m
+[0;36m⚡ UNAFSLANEQEMU: native root — reuse nvme_disk=target/zenbook-lane-card.img kernel=1c00a758a002beb107858101c81232feaba76926454670c65565e98df832eabb lba=512[0m
+[0;36m⚡ ZENBOOKLANE boot 2: typist armed on QMP :4470 — the unlock form, then the login screen (transcript target/zenbook-typist.log)[0m
+[0;33m⚡ test: completion verdict 'truncated' after a fastcap wall of 241.9s — see the verdict below.[0m
+ZENBOOKLANE:   [typist] connected :4470; waiting up to 240s for '[keyboot] unlock form up kdf_pending=1'
+ZENBOOKLANE:   [typist] form open at +8.3s; settling 4s
+ZENBOOKLANE:   [typist] typed the root's password + Enter (14 keys) at +13.9s
+ZENBOOKLANE:   [typist] the screen took a key
+ZENBOOKLANE:   [typist] waiting up to 240s for 'modal=true power_row=1'
+ZENBOOKLANE:   [typist] 'modal=true power_row=1' not seen in 240s — nothing typed
+arroyo: rc=1
+mode=full
+completion_at=-
+wall=241.9
+sha=d63dae47-dc1ef80
+completion=truncated
+marker '[users] login ok user=una' lines: 0
+  awk index() lines ([seat], [keyboot], [users] load/seat/pinned/accounts, FIRSTBOOT, ACCTBUSY, accounts screen, first-user form, login ok, desktop built, root-pass verdict):
+    [05:27:40Z] [keyboot] hold OPEN root=keyed (the unlock form is up; nothing binds the root until its password or its recovery words open it)
+    [05:27:40Z] [keyboot] unlock form up kdf_pending=1 on=worker (KEYBOOT3: the boot holds here until the root's password or words; the KDF runs after Enter)
+    [05:27:41Z] [vfs] root-pass BOUND source=nvme match=/KERNEL.ELF at=3071ms source_seen_at=3071ms wait_ms=0ms pass=1 held=witness-fixture :: BOOTSLOW: the root is bound on its own pass; the probes named in held= run after it ::
+    [05:27:47Z] [keyboot] unlock kdf_ms=1098 -> ok (KEYBOOT3: the key is unwrapped; the bind follows on the render task)
+    [05:27:47Z] [keyboot] root unlocked handle=nvme via=password bound=now (the data key lives only with the open root, in RAM, wiped on drop)
+    [05:27:47Z] [keyboot] hold released held_ms=7291 (the root is bound with its key; the boot goes on: users-load, root-mount, stage-resolve)
+    [05:27:47Z] [keyboot] unlock kdf_ms=1094 read_ms=2 bind_ms=60 masked_max_us=648 kdf_if=1 target=nvme -> ok
+    [05:27:52Z] :: FIRSTBOOT: stage=desktop root=locked users=0 desktop_ignited=true why=no-store -> incoherent ::
+    [05:27:52Z] [login] installer: stage=desktop (R77: the desktop ignites)
+    [05:27:53Z] [desktop] built at=stage bar_ms=650 battery=unpainted dock=painted pins=8 held_ms=3 batt_ms=497 gap_max_ms=149 heap_kb=66277 high_kb=66416 furniture_kb=369 high_delta_pct=0
+  FAIL tags (awk index "-> FAIL"): :: INPUTSTALL: :: USBSTOR: 
+
+FAIL-set comparison (tags, awk index "-> FAIL"), tip vs base on the same lane:
+  L1 only (not on L1base): :: DHCPRENEW: :: LOGINWINDOW: :: STARFIELD: 
+  L1base only (not on L1): :: GATESTEAL: :: NOTELEMETRY: :: PINCHZOOM: :: PUMPWEDGE: :: TSTE: :: X86BIND: 
+  L2 only (not on L1base): :: DIMIDLE: :: LOGINWINDOW: :: STARFIELD: 
+  L1base only (not on L2): :: GATESTEAL: :: NOTELEMETRY: :: PINCHZOOM: :: PUMPWEDGE: :: TESTF: :: TSTE: :: X86BIND: 
+  Z1 only (not on Z1base): 
+  Z1base only (not on Z1): :: WCPAR: 
+  Z2 only (not on Z2base): 
+  Z2base only (not on Z2): :: INPUTSTALL: 
+  Reading: the login-lane fixture battery runs under a different stage on the tip (the first-user form is up: LOGINWINDOW users=0 keys=FAIL, DIMIDLE, DHCPRENEW timing) than on the base (the no-store desktop with no login, a test user created under it); no tip-only FAIL names the accounts seat. Z1 vs Z1base: the same set. Z2 vs Z2base: the base published a desktop with no login (its desktop fixtures ran); the tip holds the login screen.

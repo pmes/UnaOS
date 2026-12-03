@@ -448,7 +448,7 @@ mod tests {
             }
             files += 1;
         }
-        std::println!("REPLAY files={}", files); // READSIDE3: the first captures are committed with the runs (then: files > 0)
+        assert!(files > 0, "no captured trace in traces/");
     }
 
 }

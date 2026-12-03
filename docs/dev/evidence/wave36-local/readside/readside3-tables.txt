@@ -1,0 +1,42 @@
+READSIDE3 (LEDGER SR10256) — every boot shape and what a person sees, from ONE machine (`wholefile_core::seat::Seat::step`).
+"Backed by" = the enumeration world of that name (seat_check.rs `worlds()`; every one passes SAFETY / LIVENESS / TRUTH at
+depth 12 in the full run, readside3-enum.txt) and, where named, a QEMU capture (readside3-runs.txt). aarch64: compile-checked
+only, nothing aarch64 is shown.
+
+| boot shape | what a person sees | backed by |
+|---|---|---|
+| FAT root (card or stick), no native volume, no accounts | the first-user form | world "fat-root first boot"; QEMU login lane (run L1) |
+| FAT root, accounts on it | the login screen | world "fat-root boot 2" |
+| FAT root, accounts file damaged / a read error / an odd error | the accounts screen: "The accounts file is damaged." / "The disk reported a read error." / "The accounts could not be read." + what to do | worlds "fat-root, accounts file damaged" / "... odd error" |
+| FAT root, accounts busy for a while | the splash, then (past 2 s) the accounts screen "The disk is busy.", closing by itself, then the stage from the real store | world noise RungBusy; QEMU login lane with UNAOS_ACCTBUSY=fat:35000 (run L2) |
+| a test chain creates a user after the read (loginst) | the login screen (the stage after the last write) | world "fat-root loginst chain creates una" |
+| a non-FAT USB stick in the Global slot, accounts on the card, root on the card | the login screen (the store is the found root's rung) | world "non-FAT stick in Global ... root on the card" (old ladder M6: Desktop with no login — caught) |
+| the same, root never found (or the stick arrives late) | after the root wall: the login screen (absent rungs never hide a later one) | worlds "... root never found", "... arrives late" (M5: Desktop — caught) |
+| a late USB stick with accounts, root on the empty card | the first-user form on the card (the stick is another machine's store) | world "late USB stick with accounts, root on the empty card" |
+| no FAT volume anywhere, no native volume (QEMU aarch64 usb.img; x86 with a zero stick and a blank card) | R77's desktop (no store anywhere) | worlds "aarch64 usb.img ...", "x86 no-unafs build, no FAT"; QEMU x86 no-store lane (run D) |
+| no disk at all | the splash "Waiting for the disk", then after 30 s R77's desktop | world "no disk at all" |
+| native root (NVMe reader / SATA reader / the boot disk's own volume), first boot | the first-user form (fresh /system/USERS.DAT) | worlds "zenbook: ... first boot", "card root with native volume, first boot", "NVMe-only boot: ... first boot"; QEMU zenbook boot 1 (run Z1) |
+| native root with accounts | the login screen | worlds "zenbook boot 2: native accounts", "NVMe-only boot ... accounts native" |
+| native root, keyed, accounts | the unlock form, then the login screen | world "card root keyed native, boot 2"; QEMU zenbook boot 2 on boot 1's card (run Z2) |
+| keyed root behind a disk that does not read (review3 finding 5) | the unlock form | world "keyed root behind a flaky first candidate" (M7: "locked and its unlock form could not be opened" — caught) |
+| native root, /system/USERS.DAT absent, accounts in the FAT copy | the login screen; the rows migrate once (after the seat is published) | world "zenbook: native absent, FAT copy holds accounts" |
+| native root damaged accounts file | the accounts screen "The accounts file is damaged." + "Start from the UnaOS stick to repair or reinstall." | world "zenbook: native damaged" |
+| native root this build mounts read-only (newer ROCOMPAT), no users (review3 finding 4) | "Accounts cannot be saved" — "The system disk opens read-only in this build." / "Start a newer UnaOS to create the first user." | world "zenbook: native read-only volume, no users" |
+| the same with users | the login screen | world "... read-only volume, users" |
+| an NVMe grant reader that can never be asked | after 2 s: "A disk did not answer when it was asked." (keeps trying) — never a silent splash | world "zenbook: NVMe grant reader never askable" (M2 Busy guess: "A disk is busy." — caught by TRUTH) |
+| a reader holding a volume this build cannot open | "A disk holds a system volume this build cannot open." / "Start UnaOS from that disk, or use a newer UnaOS." | world "zenbook: NVMe reader foreign volume" |
+| an installed SSD, the boot stick never seen within the wall (review3 finding 2) | the reader asked afresh each pass (the bind attempted): the native root's first-user form / login screen; never a frozen "A disk is busy." | world "installed SSD reader, stick never seen" |
+| a SATA disk that did not start | "A disk did not start." / "Check the disk's connection, then start again." | worlds "AHCI disk did not start ...", "SATA disk did not start, no FAT anywhere" (M3 Desktop at the wall — caught) |
+| the boot disk's native volume foreign / damaged | "This build of UnaOS cannot open the system disk." + newer-UnaOS action / "The system disk is damaged." + repair action | worlds "card root native foreign", "card root native damaged" |
+| the boot disk's native volume not opened by this build (policy) | "This build does not open this disk's system volume." / "Start UnaOS from the internal disk, or use a newer UnaOS." | world "boot disk volume not opened by this build" |
+| two disks hold a system volume | "Two disks hold a system volume..." / "Remove the disk you did not start from, then start again." | world "two disks hold a system volume" |
+| another disk refused (a keyed card in the slot) | "Another disk holds a locked system volume. Remove it." | world "another disk refused" |
+| a Pi booted from USB with no card, no native volume (the boot FAT not writable here) | "Accounts cannot be saved" — "The disk that holds the accounts cannot be written here." / "Start UnaOS from a disk it can write to." (R77/R100: never the desktop on a fresh machine; making the Pi's USB boot FAT writable is a write-posture change: QUEUE SEAT-RO-USB) | world "Pi from USB, no card ..." |
+| an NVMe-only machine with a FAT-only ESP (no native volume) | "Accounts cannot be saved" — "This disk has no UnaOS system volume to keep accounts on." / "Install UnaOS on this disk again, or start from the UnaOS stick." (R99: the internal ESP is sacred; the accounts belong on the system volume) | world "NVMe-only, FAT-only ESP" |
+| the same ESP holding accounts | the login screen (logging in writes nothing) | world "NVMe-only FAT ESP holding accounts" |
+| a disk arriving AFTER the 30 s root wall | outside the machine's "settled" (the root pass's own definition, unchanged): stated residual | — |
+
+Generated worlds (gen*): the cross product of Global {none, non-FAT, FAT+users, FAT empty, unsupported FAT} x card {none,
+users, users=0 (root row only), absent read-only} x NVMe ESP {none, read-only} x root {never, Global, card, card native} x
+readers {none, NVMe native, SATA read error} x late Global {no, yes} (+ native leaf with users where a native root exists),
+inconsistent ones dropped (a root only on a FAT volume).

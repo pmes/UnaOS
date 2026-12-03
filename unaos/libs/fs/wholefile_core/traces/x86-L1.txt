@@ -1,0 +1,5 @@
+# READSIDE3: the [seat] lines of run L1 (x86 login lane, tip bbffe8c0e; the seat core is unchanged since), cut from its serial log with awk 'index($0,"[seat] ")'
+[seat] t=3915 d1 u0 k=- s=- o=Sd/-/00/10
+[seat] t=43093 d1 u0 k=........ s=- o=Sd/-/00/01
+[seat] t=43111 d1 u0 k=- s=w0rCp1g-c0aDDfDa0r,Ra1r,Da0i,Da0in0a0 o=F/1/01/00
+[seat] after-writes users=0 screen=FirstUser
