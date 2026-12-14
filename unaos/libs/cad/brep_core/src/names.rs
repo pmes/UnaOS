@@ -18,8 +18,15 @@
 //! `SourceGone` (never the nearest survivor), more than one match is `Ambiguous`. `Ref::Name` is today's four-word
 //! index form, resolved by today's exact-Name rule (`Brep::edges_named`), so an old reference resolves as before.
 //! The word form ([`Ref::to_word`] / [`Ref::from_word`]) is bracketed lists of words in doc_core's lexical shape.
+//!
+//! VUGMERGEEDGE (LEDGER SR1348), THE LIFT RULE: a face a boolean merged from parts of both operands keeps ONE `src`
+//! (operand 0's part when operand 0 contributed) and lists its other parts' sources in `Face::also`. A face ANSWERS a
+//! source when its `src` equals it or `also` holds it ([`answers`]); face references, and the two faces of an edge
+//! reference, resolve by answering, so a reference minted on either part before the merge resolves to the merged
+//! face after it. A source two faces answer is `Ambiguous` with the count, never the first match. Minting still
+//! writes a face's `src`, so no word changes. Vertex rings are compared exactly (owed VUG-BREP-MERGE-VERTEX-LIFT).
 
-use crate::topo::{Brep, Entity, Id, Name, OpKind, Role};
+use crate::topo::{Brep, Entity, Face, Id, Name, OpKind, Role};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -530,6 +537,11 @@ fn face_of(b: &Brep, ce: u32) -> Option<u32> {
     if (f as usize) < b.faces.len() { Some(f) } else { None }
 }
 
+/// VUGMERGEEDGE (SR1348), the lift rule: whether `face` answers to source `s` (its own `src`, or a part merged into it).
+pub fn answers(face: &Face, s: &Source) -> bool {
+    face.src == *s || face.also.contains(s)
+}
+
 fn src_of(b: &Brep, ce: u32) -> Option<&Source> {
     face_of(b, ce).map(|f| &b.faces[f as usize].src)
 }
@@ -557,6 +569,18 @@ impl Brep {
         let mut p = [a, c];
         p.sort();
         Ok(p)
+    }
+
+    /// VUGMERGEEDGE (SR1348): whether edge `e`'s two faces answer the pair's two sources, in either order (with every
+    /// `also` empty this is exactly `pair(e) == faces`, the sorted pair).
+    fn pair_answers(&self, adj: &Adj, e: u32, faces: &[Source; 2]) -> bool {
+        let Some(us) = adj.uses.get(e as usize) else { return false };
+        if us.len() != 2 {
+            return false;
+        }
+        let (Some(a), Some(b)) = (face_of(self, us[0]), face_of(self, us[1])) else { return false };
+        let (fa, fb) = (&self.faces[a as usize], &self.faces[b as usize]);
+        (answers(fa, &faces[0]) && answers(fb, &faces[1])) || (answers(fa, &faces[1]) && answers(fb, &faces[0]))
     }
 
     /// The ring of vertex `v`: from a co-edge ending at v, the next co-edge of its loop (leaving v), then that edge's
@@ -696,7 +720,7 @@ impl Brep {
 
     /// Every source named must be on some face of this body; the first missing (in sorted order) is gone.
     fn present<'a>(&self, srcs: impl Iterator<Item = &'a Source>) -> Result<(), NameRefusal> {
-        let mut missing: Vec<&Source> = srcs.filter(|s| !self.faces.iter().any(|f| f.src == **s)).collect();
+        let mut missing: Vec<&Source> = srcs.filter(|s| !self.faces.iter().any(|f| answers(f, s))).collect();
         missing.sort();
         match missing.first() {
             Some(s) => Err(NameRefusal::SourceGone { src: (*s).clone() }),
@@ -710,7 +734,7 @@ impl Brep {
             Ref::Name(n) => Self::one(RefKind::Face, (0..self.faces.len() as u32).filter(|&i| self.faces[i as usize].name == *n).collect()),
             Ref::Face(s) => {
                 self.present(core::iter::once(s))?;
-                Self::one(RefKind::Face, (0..self.faces.len() as u32).filter(|&i| self.faces[i as usize].src == *s).collect())
+                Self::one(RefKind::Face, (0..self.faces.len() as u32).filter(|&i| answers(&self.faces[i as usize], s)).collect())
             }
             _ => Err(Self::wrong(RefKind::Face, r)),
         }
@@ -732,7 +756,7 @@ impl Brep {
                 }
                 self.present(named.into_iter())?;
                 let hits = (0..self.edges.len() as u32)
-                    .filter(|&i| self.pair(adj, i).ok().as_ref() == Some(&k.faces))
+                    .filter(|&i| self.pair_answers(adj, i, &k.faces))
                     .filter(|&i| match &k.ends {
                         None => true,
                         Some(e) => self.ends(adj, i).ok().as_ref() == Some(e),

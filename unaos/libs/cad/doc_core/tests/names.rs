@@ -456,13 +456,12 @@ fn one_sketch_in_two_features_resolves_per_body_or_refuses_by_name() {
     //   so the bare W12 names a source on no face: `SourceGone("swept extrude l1")` at the fillet's line, by name;
     //   the word a face mints for the edge at (40, 0) (edge_word of brep_core's edge_ref) is OP0, operand 0's.
     // - CUT: OP0 RESOLVES to the intended edge (z 5..10) and the r 2 fillet removes (1 - pi/4) 2^2 5 (rel 0).
-    // - JOIN: the union keeps the pad's corner vertex (40, 0, 5) on that edge, so two edges carry the face pair and
-    //   OP0 refuses `AmbiguousEdge` with count 2; its candidates are the two halves, each word with its end rings, each
-    //   resolving to the half it names; a fillet on either half refuses by brep_core's own name "fillet end vertex
-    //   where more than three faces meet" (pinned as it is today; the text is itself wrong for this vertex, where only
-    //   TWO faces meet). On this base an edge of a pad joined from its own sketch cannot be rounded: owed
-    //   VUG-BREP-MERGE-EDGE (re-merge an edge split by a vertex only two faces meet; the whole-edge fillet then reaches
-    //   12000 - (4 - pi) 10).
+    // - JOIN: VUGMERGEEDGE (SR1348) re-merges the edge the union split at the pad's corner (40, 0, 5) (a vertex only
+    //   its two faces meet at): the joined body is the pad itself (6 faces, 12 edges, 8 vertices), the face mints OP0
+    //   for the edge at (40, 0) and OP0 RESOLVES; the r 2 fillet removes (1 - pi/4) 2^2 10 (12000 - (4 - pi) 10).
+    //   BEFORE SR1348: OP0 refused `AmbiguousEdge` count 2 (the halves z 0..5 and 5..10), and a fillet on either half
+    //   refused "fillet end vertex where more than three faces meet". AFTER: those half words (each with its end rings)
+    //   name a vertex ring that no longer exists, so each refuses `NoSuchEdge` by name at the fillet's line.
     const OP0: &str = "[edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]]";
     for (tail, z0, want) in [(" as=join into=e1", 0.0, 12000.0), (" as=cut into=e1", 5.0, 6000.0)] {
         let e2 = format!("extrude e2 sketch=s1 outer=l1 dir=[0 0 1] length=5{tail}\n");
@@ -487,29 +486,83 @@ fn one_sketch_in_two_features_resolves_per_body_or_refuses_by_name() {
             continue;
         }
         let b = solid(&r, "e2");
-        let halves: Vec<String> = [[p3(40.0, 0.0, 0.0), p3(40.0, 0.0, 5.0)], [p3(40.0, 0.0, 5.0), p3(40.0, 0.0, 10.0)]]
-            .iter()
-            .map(|h| {
-                let e = edge_at(b, *h) as u32;
-                let rf = b.edge_ref(e).expect("the half mints");
-                assert_eq!(b.resolve_edge(&rf), Ok(e), "the half's word resolves to the half it names");
-                edge_word(&d, &rf).expect("spelled")
-            })
-            .collect();
+        assert_eq!((b.faces.len(), b.edges.len(), b.vertices.len()), (6, 12, 8), "the joined pad is the pad");
+        assert!(b.vertices.iter().all(|v| (v.p - p3(40.0, 0.0, 5.0)).mag() > 1e-9), "no vertex at (40, 0, 5)");
+        assert_eq!(word_at(&d, &r, "e2", vertical(40.0, 0.0)), OP0, "the face mints OP0 for the whole edge");
+        assert!(or.failures.is_empty(), "{:?}", or.failures);
+        assert!(write(&od).ends_with(&format!("fillet f1 on=e2 edges=[{OP0}] r=2\n")), "the document carries OP0");
+        assert!(rel(vol(solid(&or, "f1")), 12000.0 - (4.0 - PI) * 10.0) <= VOL_PIN);
         let ring = |cap: &str, a: &str, b: &str| {
             format!("[edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]] [vertex [operand 0 [extrude {cap} 0 0]] [operand 0 [swept extrude {a}]] [operand 0 [swept extrude {b}]]] [vertex [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]]]")
         };
-        assert_eq!(halves, [ring("cap_start", "l1", "l2"), ring("cap_end", "l2", "l1")]);
-        assert_eq!(or.failures.len(), 1, "{:?}", or.failures);
-        assert_eq!((or.failures[0].line, or.failures[0].id.as_str()), (od.line(od.stmts.len() - 1), "f1"));
-        let Fault::AmbiguousEdge { name, edges, count } = &or.failures[0].fault else { panic!("{:?}", or.failures) };
-        assert_eq!((*count, name.as_str()), (2, &OP0[1..OP0.len() - 1]));
-        for h in &halves {
-            assert!(edges.iter().any(|e| *e == h[1..h.len() - 1]), "candidate {h} in {edges:?}");
-            let (hd, hr) = fillet(h);
+        for h in [ring("cap_start", "l1", "l2"), ring("cap_end", "l2", "l1")] {
+            let (hd, hr) = fillet(&h);
             assert_eq!(hr.failures.len(), 1, "{:?}", hr.failures);
             assert_eq!(hr.failures[0].line, hd.line(hd.stmts.len() - 1));
-            assert_eq!(hr.failures[0].fault, Fault::Brep(brep_core::Refusal::Unsupported("fillet end vertex where more than three faces meet")));
+            assert!(matches!(&hr.failures[0].fault, Fault::NoSuchEdge { .. }), "{h}: {:?}", hr.failures);
+        }
+    }
+}
+
+// ---- VUGMERGEEDGE (SR1348): a fillet on a merged face's edge while the second body overlaps, touches, parts ----
+
+/// Two 40 x 30 x 10 pads: e1 at x 0..40 and e2 at x dx..dx + 20 joined into it (sketch s2's lines m1 front, m2 far
+/// side, m3 back, m4 near side), then `fillet f1 on=e2 edges=[word] r=2`.
+fn two_pads(word: &str) -> String {
+    format!(
+        "{HEAD}param dx value=40\nsketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint a sketch=s1 x=0 y=0\npoint b sketch=s1 x=40 y=0\n\
+         point c sketch=s1 x=40 y=30\npoint d sketch=s1 x=0 y=30\nline l1 sketch=s1 a=a b=b\nline l2 sketch=s1 a=b b=c\n\
+         line l3 sketch=s1 a=c b=d\nline l4 sketch=s1 a=d b=a\nextrude e1 sketch=s1 outer=l1 dir=[0 0 1] length=10\n\
+         sketch s2 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint e sketch=s2 x=(dx) y=0\npoint f sketch=s2 x=(dx+20) y=0\n\
+         point g sketch=s2 x=(dx+20) y=30\npoint h sketch=s2 x=(dx) y=30\nline m1 sketch=s2 a=e b=f\nline m2 sketch=s2 a=f b=g\n\
+         line m3 sketch=s2 a=g b=h\nline m4 sketch=s2 a=h b=e\n\
+         extrude e2 sketch=s2 outer=m1 dir=[0 0 1] length=10 as=join into=e1\nfillet f1 on=e2 edges=[{word}] r=2\n"
+    )
+}
+
+#[test]
+fn a_fillet_on_a_merged_face_edge_follows_its_edge_while_the_second_pad_overlaps_touches_and_parts() {
+    // Closed forms: for dx in [20, 40] the joined body is the box x 0..dx + 20, y 0..30, z 0..10, V = 300 (dx + 20); an
+    // r 2 fillet on a convex right-angle edge of length L removes (4 - pi) L (the 2 x 2 square less the quarter disc).
+    // FAR: the top edge over e2's far side (x = dx + 20, length 30), named by the merged top (operand 0's source) and
+    // that side. FRONT: the whole top front edge (y = 0), named by the merged top and the merged front; the face mints
+    // operand 0's sources (FRONT0) and the word naming e2's part of the front (FRONT1) lifts to the same edge.
+    const FAR: &str = "[edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude m2]]]";
+    const FRONT0: &str = "[edge [operand 0 [extrude cap_end 0 0]] [operand 0 [swept extrude l1]]]";
+    const FRONT1: &str = "[edge [operand 0 [extrude cap_end 0 0]] [operand 1 [swept extrude m1]]]";
+    // The words the face mints, read on the flush body.
+    let d = canonical(&two_pads(FAR));
+    let r = replay(&d, d.tol);
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    let b = solid(&r, "e2");
+    assert_eq!((b.faces.len(), b.edges.len(), b.vertices.len()), (6, 12, 8), "flush: one 60 x 30 x 10 box");
+    assert_eq!(word_at(&d, &r, "e2", [p3(60.0, 0.0, 10.0), p3(60.0, 30.0, 10.0)]), FAR);
+    assert_eq!(word_at(&d, &r, "e2", [p3(0.0, 0.0, 10.0), p3(60.0, 0.0, 10.0)]), FRONT0);
+    // Per state: (dx, what the person sees). Every fillet that applies rounds the SAME physical edge to its closed
+    // form; a state with no body refuses by name, never another edge.
+    for word in [FAR, FRONT0, FRONT1] {
+        let d = canonical(&two_pads(word));
+        for dx in [30.0, 35.0, 40.0, 50.0] {
+            let r = replay_with(&d, d.tol, &[("dx", dx)]).expect("override");
+            if dx > 40.0 {
+                // PARTED: e2 no longer touches e1, so the join has two solids: the join refuses `MultipleSolids` at its
+                // own line and the fillet waits on it (`Upstream("e2")`). A person sees that the join is the thing to
+                // fix; no edge of either pad is rounded.
+                assert_eq!(r.failures.len(), 2, "{word} dx {dx}: {:?}", r.failures);
+                assert!(matches!(r.failures[0].fault, Fault::MultipleSolids { solids: 2 }), "{:?}", r.failures);
+                assert_eq!(r.failures[0].id, "e2");
+                assert_eq!((r.failures[1].id.as_str(), &r.failures[1].fault), ("f1", &Fault::Upstream("e2".into())));
+                continue;
+            }
+            // OVERLAPPING (dx 30, 35) or FLUSH (dx 40): one box x 0..dx + 20 (e2 reaches past e1's x = 40 face), its
+            // top, front and back each ONE face; FAR is the far top edge, FRONT the whole front top edge.
+            assert!(r.failures.is_empty(), "{word} dx {dx}: {:?}", r.failures);
+            let len = dx + 20.0;
+            let body = solid(&r, "e2");
+            assert_eq!((body.faces.len(), body.edges.len(), body.vertices.len()), (6, 12, 8), "dx {dx}: a box");
+            let removed = if word == FAR { (4.0 - PI) * 30.0 } else { (4.0 - PI) * len };
+            let got = vol(solid(&r, "f1"));
+            assert!(rel(got, 300.0 * len - removed) <= VOL_PIN, "{word} dx {dx}: {got}");
         }
     }
 }

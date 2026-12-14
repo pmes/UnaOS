@@ -8,7 +8,8 @@
 //! `Name` records the generator (operation, role, loop index, segment index) a later operation re-resolves against.
 //! `Name` holds the profile's loop and segment INDICES, so it moves when a segment is inserted upstream; VUGNAMES
 //! (LEDGER SR1331) adds the reference that does not move: each face carries its `Source` (`Face::src`, src/names.rs)
-//! beside its unchanged Name, and edges and vertices are named by the faces that bound them.
+//! beside its unchanged Name, and edges and vertices are named by the faces that bound them. VUGMERGEEDGE (LEDGER
+//! SR1348): a face a boolean merged from several faces keeps one `src` and lists the others in `Face::also`.
 
 use crate::curve::Curve;
 use crate::names::Source;
@@ -123,6 +124,10 @@ pub struct Face {
     pub outer: u32,
     pub inner: Vec<u32>,
     pub uv: Option<UvBox>,
+    /// VUGMERGEEDGE (SR1348): the sources of the other faces a boolean merged into this one (each `Source::Operand`,
+    /// sorted, no repeats; empty for a face nothing was merged into). `src` stays the primary part's (operand 0's when
+    /// operand 0 contributed); a reference naming any source here resolves to this face (the lift rule, src/names.rs).
+    pub also: Vec<Source>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -204,7 +209,7 @@ impl Brep {
         }
         let outer = ls.first().copied().unwrap_or(u32::MAX);
         let inner = ls.iter().skip(1).copied().collect();
-        self.faces.push(Face { id, name, src: Source::Name(name), surface, reversed, outer, inner, uv });
+        self.faces.push(Face { id, name, src: Source::Name(name), surface, reversed, outer, inner, uv, also: Vec::new() });
         face
     }
 

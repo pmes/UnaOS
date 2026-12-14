@@ -568,12 +568,12 @@ fn after_a_commit_the_drawn_bodies_are_the_documents_replay() {
 
 /// SR1344's body (docs/dev/evidence/wave36-seat/vugflushfold/): the plate's sketch extruded 10, and again 5 `as=join
 /// into=` it. The union keeps the pad's corner vertex (40, 0, 5), so the vertical edge at (40, 0) is two halves carrying
-/// one face pair. TODAY (pinned; brep_core's VUGMERGEEDGE, SR1348, re-merges the edge and flips this test): the lower
-/// half under the cursor mints its own source word (the face pair plus its end rings), so the edge tool's word is that
-/// word (the index-word fallback is not reached on this body: every half mints); its r 2 fillet is refused by brep_core
-/// `Unsupported("fillet end vertex where more than three faces meet")`, shown at the tool by name, nothing recorded.
+/// one face pair: so SR1343 pinned it, with the half's own word and its fillet refused. brep_core's VUGMERGEEDGE (SR1348)
+/// re-merges the edge (no vertex at (40, 0, 5): the joined pad is the plain pad), and the seat flipped this test at the
+/// fold: the edge under the cursor is the WHOLE edge, its source word is the face pair with no end rings, and its r 2
+/// fillet is recorded and rounds the edge to the closed form 12000 - (4 - pi) 10 (a quarter-round removed along 10).
 #[test]
-fn the_split_edge_of_a_self_joined_pad_mints_its_half_and_the_fillet_is_refused_by_name() {
+fn the_edge_of_a_self_joined_pad_is_one_edge_and_its_fillet_rounds_to_the_closed_form() {
     let text = format!(
         "{HEAD}sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]\npoint a sketch=s1 x=0 y=0\npoint b sketch=s1 x=40 y=0\npoint c sketch=s1 x=40 y=30\npoint d sketch=s1 x=0 y=30\n\
          line l1 sketch=s1 a=a b=b\nline l2 sketch=s1 a=b b=c\nline l3 sketch=s1 a=c b=d\nline l4 sketch=s1 a=d b=a\n\
@@ -591,15 +591,17 @@ fn the_split_edge_of_a_self_joined_pad_mints_its_half_and_the_fillet_is_refused_
         let b = &f.v.design.body.as_ref().unwrap().breps[e.brep as usize];
         vugface_core::fillet::source_word(&f.v.design.journal.doc, b, e.edge)
     };
-    println!("half: {word:?}");
+    println!("edge: {word:?}");
     assert_eq!(
         word.as_deref(),
-        Ok("[edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]] [vertex [operand 0 [extrude cap_start 0 0]] [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]] [vertex [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]]]")
+        Ok("[edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]]")
     );
     assert!(f.typed("2"));
     assert!(f.key("Return"));
-    let note = f.v.fillet.as_ref().and_then(|t| t.note.as_ref()).map(|n| n.text.clone());
-    println!("{note:?}");
-    assert_eq!(note.as_deref(), Some("Unsupported"), "brep_core's refusal by name at the tool");
-    assert_eq!((f.text(), f.v.design.journal.depth()), before, "nothing recorded");
+    println!("{:?}", f.v.fillet.as_ref().and_then(|t| t.note.as_ref()).map(|n| n.text.clone()));
+    assert_eq!(f.v.design.journal.depth(), ((before.1).0 + 1, 0), "one fillet recorded, one undo step");
+    assert!(f.text().contains("edges=[[edge [operand 0 [swept extrude l1]] [operand 0 [swept extrude l2]]]] r=2"), "{}", f.text());
+    let closed = 12000.0 - (4.0 - core::f64::consts::PI) * 10.0;
+    println!("joined-pad fillet rel {:e}", rel(f.volume(), closed));
+    assert!(rel(f.volume(), closed) <= PIN);
 }

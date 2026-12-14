@@ -1,0 +1,7 @@
+bash unaos/scripts/ledger-check.sh BEFORE the SR1348 row (rc 1):
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3745 rows:
+GATE-BRANCH: refs=945 reached=33 unreached=912 registered=46 (of them reached=1) owed=7 red=2497 strict=off (UNAOS_BRANCH_STRICT=1 arms LOST) wall=0.3s
+AFTER the SR1348 row (rc 1):
+GATE-LEDGER: RED — 2960 finding(s) across 5 file(s), 3746 rows:
+GATE-BRANCH: refs=945 reached=33 unreached=912 registered=46 (of them reached=1) owed=7 red=2497 strict=off (UNAOS_BRANCH_STRICT=1 arms LOST) wall=0.3s
+findings naming SR1348 after: 0

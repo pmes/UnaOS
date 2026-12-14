@@ -1,0 +1,95 @@
+cargo test --offline --locked --no-fail-fast -p geom_core -p sketch_core -p brep_core -p mesh_core -p doc_core -p step_core -p make_core -p scan_core -p photo_core -p pump_core -p vugface_core -p vug-view (private target, CARGO_BUILD_JOBS=2, default test threads)
+== baseline: EXIT 0 2026-12-14T12:42:30Z
+binaries 80 passed 652 failed 0 ignored 0
+vug-view 144 brep_core 91 doc_core 120
+== after: EXIT 0 2026-12-14T13:28:27Z
+binaries 81 passed 673 failed 0 ignored 0
+vug-view 144 brep_core 111 doc_core 121
+added tests (names-after minus names-before):
+> test a_boolean_that_needs_no_merge_is_bit_identical_to_before
+> test a_fillet_at_a_vertex_only_two_faces_meet_says_so
+> test a_fillet_on_a_merged_face_edge_follows_its_edge_while_the_second_pad_overlaps_touches_and_parts
+> test a_flush_boss_keeps_its_rim
+> test a_hole_through_a_merged_face_stays_one_inner_loop_and_meshes
+> test a_pad_joined_with_its_own_sketch_is_the_pad_and_its_edge_rounds
+> test a_plug_filling_a_hole_of_its_radius_gives_the_box_back
+> test a_reference_to_a_merged_face_follows_operand_zero_and_a_part_lifts_onto_the_merged_face
+> test a_rim_or_an_edge_touched_at_one_point_from_outside_is_whole_again
+> test a_source_two_faces_answer_refuses_ambiguous_with_the_count_never_the_first
+> test boxes_sharing_a_wall_are_the_shapes_a_person_counts
+> test every_entity_of_every_fixture_mints_and_resolves_back_or_refuses_ambiguous
+> test left_as_two_a_merge_that_would_pinch
+> test left_as_two_a_vertex_ring_naming_a_merged_part
+> test left_as_two_an_edge_more_than_two_faces_use
+> test left_as_two_one_operands_own_split_faces
+> test left_as_two_seams_on_different_generators
+> test left_as_two_u_adjacent_cylinder_pieces_are_refused_before_6c
+> test regularising_a_regularised_body_changes_nothing_and_the_same_operands_give_the_same_bytes
+> test stacked_coaxial_cylinders_are_one_cylinder_where_the_seams_allow
+> test the_fixed_point_needs_more_than_one_pass
+removed: 0
+vug-cube-front.png sha256 after: ca3c101ed7c4857bbc9e1456254d372ef06ecd11c63955bbf1d6d1f6f37fa1b2
+cargo check -p brep_core --no-default-features: rc 0 (EXIT 0 2026-12-14T13:11:10Z)
+
+brep_core tests/merge.rs output (6c passes / merges per fixture, measured tolerances, round trips):
+6c cube union offset cube: passes 1 face merges 0 edge merges 0
+6c cube common offset cube: passes 1 face merges 0 edge merges 0
+6c plate minus through cylinder: passes 1 face merges 0 edge merges 0
+6c disjoint union: passes 1 face merges 0 edge merges 0
+6c flush hole up: passes 1 face merges 0 edge merges 0
+6c flush pocket: passes 1 face merges 0 edge merges 0
+6c box boss: passes 1 face merges 0 edge merges 0
+6c cylinder boss: passes 1 face merges 0 edge merges 0
+6c notch: passes 1 face merges 0 edge merges 0
+6c stacked seams apart: passes 1 face merges 0 edge merges 0
+6c cylinder boss: passes 1 face merges 0 edge merges 0
+holed plate joined: volume 11214.601836602553 rel 1.6219830450056505e-16, area 3957.0796326794825 rel 1.7237990883388061e-15, V E F (10, 15, 7)
+6c plates joined: passes 2 face merges 4 edge merges 4
+joined plates holed: volume 11214.601836602553 rel 1.6219830450056505e-16, area 3957.0796326794825 rel 1.7237990883388061e-15, V E F (10, 15, 7)
+joined plates holed over the old wall: volume 11214.601836602553 rel 1.6219830450056505e-16, area 3957.0796326794907 rel 3.447598176677612e-16, V E F (10, 15, 7)
+pad joined: volume 11999.999999999996 rel 3.0316490059097607e-16, area 3800.0000000000005 rel 1.1967035549643792e-16, V E F (8, 12, 6)
+pad joined, fillet r 2: V 11991.415926535896 rel 1.5169096082478472e-16
+6c cylinder pad joined with its own circle: passes 2 face merges 0 edge merges 1
+cylinder pad joined: volume 785.3981633974495 rel 1.592256352533558e-15, area 471.23889803847055 rel 3.3775134750711834e-15, V E F (2, 3, 3)
+plug: volume 11999.999999999996 rel 3.0316490059097607e-16, area 3800.0000000000005 rel 1.1967035549643792e-16, V E F (8, 12, 6)
+rim touched: volume 785.3981633974495 rel 1.592256352533558e-15, area 471.23889803847055 rel 3.3775134750711834e-15, V E F (2, 3, 3)
+rim touched: circles [(0.0, 6.283185307179586, 0, 0), (0.0, 6.283185307179586, 1, 1)] (operand [(0.0, 6.283185307179586, 0, 0), (0.0, 6.283185307179586, 1, 1)])
+6c edge touched: passes 2 face merges 0 edge merges 1
+edge touched: volume 63.99999999999999 rel 1.1102230246251565e-16, area 95.99999999999999 rel 1.4802973661668753e-16, V E F (8, 12, 6)
+full wall: volume 1.9999999999999996 rel 2.220446049250313e-16, area 9.999999999999998 rel 1.7763568394002506e-16, V E F (8, 12, 6)
+6c full wall: passes 2 face merges 4 edge merges 4
+6c partial wall: passes 2 face merges 2 edge merges 0
+partial wall: volume 15.999999999999998 rel 1.1102230246251565e-16, area 43.99999999999997 rel 6.459479416000911e-16, V E F (16, 24, 10)
+6c partial wall: passes 2 face merges 2 edge merges 0
+6c L: passes 2 face merges 3 edge merges 2
+L: volume 2.999999999999999 rel 2.9605947323337506e-16, area 13.999999999999996 rel 2.5376526277146434e-16, V E F (12, 18, 8)
+6c L: passes 2 face merges 3 edge merges 2
+own split: volume 2.9999999999999996 rel 1.4802973661668753e-16, area 13.999999999999998 rel 1.2688263138573217e-16, V E F (10, 15, 7)
+6c R n big box: passes 1 face merges 0 edge merges 0
+6c R u far box: passes 1 face merges 0 edge merges 0
+6c full wall B u A: passes 2 face merges 4 edge merges 4
+stacked: volume 87.96459430051442 rel 2.4232797573055366e-15, area 113.0973355292331 rel 4.9004101758845295e-15, V E F (2, 3, 3)
+6c coaxial overlap: passes 3 face merges 1 edge merges 2
+coaxial overlap: volume 188.49555921538803 rel 2.4125096250508455e-15, area 213.628300444106 rel 2.660856204100197e-16, V E F (2, 3, 3)
+all four union: volume 16.000000000000004 rel 2.220446049250313e-16, area 40 rel 0e0, V E F (12, 18, 8)
+round trip pad joined: V E F (8, 12, 6), merged faces 0, refused Ambiguous 0
+round trip cylinder pad joined: V E F (2, 3, 3), merged faces 0, refused Ambiguous 0
+round trip full wall: V E F (8, 12, 6), merged faces 4, refused Ambiguous 0
+round trip partial wall: V E F (16, 24, 10), merged faces 2, refused Ambiguous 0
+round trip L: V E F (12, 18, 8), merged faces 3, refused Ambiguous 0
+round trip stacked: V E F (2, 3, 3), merged faces 1, refused Ambiguous 0
+round trip coaxial overlap: V E F (2, 3, 3), merged faces 1, refused Ambiguous 0
+round trip box boss: V E F (16, 24, 11), merged faces 0, refused Ambiguous 0
+round trip cylinder boss: V E F (10, 15, 8), merged faces 0, refused Ambiguous 0
+round trip holed plate joined: V E F (10, 15, 7), merged faces 4, refused Ambiguous 0
+round trip joined plates holed: V E F (10, 15, 7), merged faces 4, refused Ambiguous 0
+round trip plug: V E F (8, 12, 6), merged faces 2, refused Ambiguous 0
+round trip rim touched: V E F (2, 3, 3), merged faces 0, refused Ambiguous 0
+round trip edge touched: V E F (8, 12, 6), merged faces 0, refused Ambiguous 0
+round trip stacked seams apart: V E F (4, 6, 4), merged faces 0, refused Ambiguous 2
+round trip pinch: V E F (18, 28, 12), merged faces 3, refused Ambiguous 0
+round trip own split: V E F (10, 15, 7), merged faces 4, refused Ambiguous 0
+round trip all four union: V E F (12, 18, 8), merged faces 4, refused Ambiguous 0
+round trip L operand: V E F (16, 24, 10), merged faces 2, refused Ambiguous 0
+refused Ambiguous over every fixture: 2
+merge.rs re-run after the index-word assertion (the last edit after the full suite): test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s

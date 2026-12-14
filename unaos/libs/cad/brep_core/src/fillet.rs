@@ -25,7 +25,8 @@
 //!    is convex when n1 . w2 < 0, concave when > 0. phi = acos(w1 . w2). A fillet of radius r sets each face back by
 //!    r / tan(phi / 2) and its ball centre sits on the bisector at r / sin(phi / 2) (the cylinder blend: its axis
 //!    parallel to the edge); a chamfer sets F1 back by d1 and F2 by d2 and joins the trim lines with a plane.
-//! 4. Per end vertex: exactly three edges (more is VUG-BREP-3-DEGREE, owed); the end face E (the third face) a plane;
+//! 4. Per end vertex: exactly three edges (more is VUG-BREP-3-DEGREE, owed; two refuse "only two faces meet",
+//!    SR1348); the end face E (the third face) a plane;
 //!    for a fillet E perpendicular to the edge (an oblique end is an ellipse on a trimmed curved face: VUG-BREP-SSI);
 //!    the neighbours a (in F1) and b (in F2) lines. The trim points lie on a and b.
 //! 5. `RadiusTooLarge { edge, max }`, `max` in the operation's own parameter (r; for a chamfer d1 at the given d2/d1),
@@ -255,8 +256,14 @@ fn plan(
     let mut ends: Vec<End> = Vec::new();
     for j in 0..2 {
         let v = edge.v[j];
-        if degree[v as usize] != 3 {
+        // VUGMERGEEDGE (SR1348): the text says what is true at each degree. A degree-2 vertex (two edges of one run,
+        // two faces) no longer comes out of a boolean (bool.rs step 6c re-merges its edges); a hand-built or imported
+        // body can still carry one.
+        if degree[v as usize] > 3 {
             return Err(Refusal::Unsupported("fillet end vertex where more than three faces meet"));
+        }
+        if degree[v as usize] < 3 {
+            return Err(Refusal::Unsupported("fillet end vertex where only two faces meet"));
         }
         let mut adj = [0u32; 2];
         let mut dir = [Vec3::ZERO; 2];
