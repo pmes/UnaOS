@@ -167,6 +167,9 @@ pub struct Design {
     pub pull_text: String,
     // VUGFACETREE (SR513): the document, its snapshots and the tree panel (journal.rs).
     pub journal: crate::journal::Journal,
+    /// VUGFACECUT (SR1343): the open pull's operation (cut.rs): what its profile touches, the person's override, the
+    /// last refusal of its candidate document; read only while `pull` is Some.
+    pub combine: Option<crate::cut::Combine>,
 }
 
 /// The three world planes as right-handed sketch frames: XY (normal +Z), XZ (the front plane, normal -Y), YZ (the
@@ -532,6 +535,7 @@ impl Design {
         let tool = match k {
             _ if FieldKey::of(k) == Some(FieldKey::Escape) => { // VUGFACEFIELDKEYSREST (SR605): the table's Escape
                 if self.pull.take().is_some() {
+                    self.combine = None; // VUGFACECUT (SR1343): the pull's operation goes with it
                     return Some(true);
                 }
                 let face = self.face.as_mut()?;
@@ -587,6 +591,9 @@ impl Design {
         let profile = face.profiles[pick].clone();
         let c = centroid(&polygon(&profile.outer));
         let centroid = face.world(c);
+        // VUGFACECUT (SR1343): THE rule (cut.rs `touch`) over the document's bodies decides the pull's operation.
+        let bodies = crate::journal::live_bodies(&self.journal.doc, &self.journal.faults, None);
+        self.combine = Some(crate::cut::Combine::new(crate::cut::touch(&bodies, &face.plane, &profile, self.journal.doc.tol)));
         self.pull = Some(Pull { profile, plane: face.plane, centroid, distance: 0.0, start: (x, y), preview: None });
         self.pull_text.clear(); // VUGFACEDIMENSION (SR494)
         Some(true)
@@ -639,6 +646,13 @@ impl Design {
         let (b, dd, e) = (dot(d, n), dot(d, w), dot(n, w));
         let denom = 1.0 - b * b;
         pull.distance = if denom > 1e-3 { (e - b * dd) / denom } else { -(y - pull.start.1) * face_mm.unwrap_or(1.0) };
+        if let Some(c) = self.combine.as_ref() {
+            // VUGFACECUT (SR1343): the through snap: a cut dragged past the far face stops at it.
+            let (len, through) = c.depth(pull.distance, self.journal.doc.tol);
+            if through {
+                pull.distance = pull.distance.signum() * len;
+            }
+        }
         self.pull_preview();
         true
     }
@@ -1450,6 +1464,18 @@ impl Design {
                 self.commit_pull();
                 return Some(true);
             }
+            if matches!(k, "o" | "O") {
+                // VUGFACECUT (SR1343): the override cycles the operation (refused by name on no body or several).
+                let d = self.pull.as_ref().map_or(0.0, |p| p.distance);
+                if let Some(c) = self.combine.as_mut() {
+                    match c.cycle(d) {
+                        Ok(_) => c.refused = None,
+                        Err(e) => c.refused = Some(e),
+                    }
+                }
+                self.pull_preview();
+                return Some(true);
+            }
             if !type_into(&mut self.pull_text, ch, back) {
                 return None;
             }
@@ -1514,6 +1540,27 @@ impl Design {
     /// The pull's preview at its distance: every Brep of the design plus this extrude (`pull_motion` and the typed
     /// pull, the one extrude road).
     fn pull_preview(&mut self) {
+        if self.combining() {
+            // VUGFACECUT (SR1343): a combine previews the candidate document's replay (measured ~5 ms on the plate in the
+            // dev profile, against 23.5 ms for the swept-solid road below); a refusal keeps the body and names it.
+            let got = match (self.face.as_ref(), self.pull.as_ref(), self.combine.as_ref()) {
+                (Some(f), Some(p), Some(c)) => self.journal.candidate_combined(f, p, c).and_then(|d| crate::journal::regenerate(&d)),
+                _ => return,
+            };
+            let (body, refused) = match got {
+                Ok(r) => (r.body, None),
+                Err(e) => (None, Some(e)),
+            };
+            if let Some(p) = self.pull.as_mut() {
+                p.preview = body;
+            }
+            if let Some(c) = self.combine.as_mut() {
+                if refused.is_some() || c.refused.as_deref().is_some_and(|r| r.starts_with("line ")) {
+                    c.refused = refused;
+                }
+            }
+            return;
+        }
         let mut all: Vec<brep_core::Brep> = self.body.as_ref().map(|b| b.breps.clone()).unwrap_or_default();
         let Some(pull) = self.pull.as_mut() else { return };
         pull.preview = match extrude::extrude(&pull.profile, &pull.plane, pull.distance, geom_core::Tol::DEFAULT) {
@@ -1527,7 +1574,38 @@ impl Design {
 
     /// Commit the pull (a click or Enter): its preview becomes the body and the sketch closes; a pull that never left
     /// the plane is dropped.
+    /// VUGFACECUT (SR1343): the open pull combines into a body (its operation, by the rule or the override, is not new).
+    fn combining(&self) -> bool {
+        match (self.pull.as_ref(), self.combine.as_ref()) {
+            (Some(p), Some(c)) => c.target().is_some() && c.op(p.distance) != crate::cut::PullOp::New,
+            _ => false,
+        }
+    }
+
     fn commit_pull(&mut self) {
+        if self.combining() {
+            // VUGFACECUT (SR1343): ONE statement set through `Journal::adopt` (regenerated first); a refusal keeps the
+            // pull open with its name shown, nothing recorded.
+            let (Some(face), Some(pull), Some(c)) = (self.face.as_ref(), self.pull.as_ref(), self.combine.as_ref()) else { return };
+            let (face, pull, c) = (face.clone(), pull.clone(), c.clone());
+            match self.journal.try_record_combined(&face, &pull, &c) {
+                Ok(r) => {
+                    self.body = r.body;
+                    self.face = r.face;
+                    self.pull = None;
+                    self.combine = None;
+                    self.refusal = None;
+                    self.pull_text.clear();
+                }
+                Err(e) => {
+                    if let Some(c) = self.combine.as_mut() {
+                        c.refused = Some(e);
+                    }
+                }
+            }
+            return;
+        }
+        self.combine = None;
         if let Some(pull) = self.pull.take() {
             if pull.preview.is_some() && !self.record_face(Some(&pull)) { self.pull_text.clear(); return; } // VUGFACETREE (SR513): the pull's extrude; VUGFACEBODIES (SR1340): a refused record commits nothing
             if let Some(b) = pull.preview {
@@ -1576,7 +1654,31 @@ fn dimension_overlay<X: Face>(view: &View<X>, face: &SketchFace, fr: &mut Raster
                 raster::text(fr, &view.design.pull_text, x as f32 + 6.0, y as f32 - 14.0, rgba(ACTIVE));
             }
         }
+        // VUGFACECUT (SR1343): the operation beside the pull (a profile on a body, or on several), a refusal after it.
+        if let Some(t) = pull_label(view) {
+            if let Some((x, y)) = view.project_f64(p.centroid) {
+                let refused = view.design.combine.as_ref().is_some_and(|c| c.refused.is_some());
+                raster::text(fr, &t, x as f32 + 6.0, y as f32 - 28.0, rgba(if refused { REFUSED } else { ACTIVE }));
+            }
+        }
     }
+}
+
+/// VUGFACECUT (SR1343): the label beside an open pull, as drawn (upper case: the bitmap font's): the operation, its body
+/// and depth (`CUT INTO PLATE 4`, `CUT THROUGH INTO PLATE`, `JOIN INTO PLATE 6`, `ON 2 BODIES NEW 4`), then ` ! <refusal>`;
+/// None for a profile on no body with nothing refused (today's pull, unlabelled).
+pub fn pull_label<X: Face>(view: &View<X>) -> Option<String> {
+    let p = view.design.pull.as_ref()?;
+    let c = view.design.combine.as_ref()?;
+    if c.touch == crate::cut::Touch::Free && c.refused.is_none() {
+        return None;
+    }
+    let mut t = c.label(p.distance, view.design.journal.doc.tol);
+    if let Some(r) = &c.refused {
+        t.push_str(" ! ");
+        t.push_str(r);
+    }
+    Some(t.to_uppercase())
 }
 
 // ---- VUGFACEPHOTO (SR506): the photo face's door — a measured sketch opened whole, the apply_as road named ----

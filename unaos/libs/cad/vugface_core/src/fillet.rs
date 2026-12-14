@@ -216,7 +216,7 @@ fn commit<X: Face>(view: &mut View<X>) {
     };
     match outcome {
         Ok(b) => {
-            view.design.body = Some(b); record(view, mode, &edge, &vals, word); // VUGFACETREEFILLET (SR518): the committed edit is a statement; VUGFACECUT (SR1343): its source word
+            view.design.body = Some(b); if record(view, mode, &edge, &vals, word) { redraw(view); } // VUGFACETREEFILLET (SR518): the committed edit is a statement; VUGFACECUT (SR1343): its source word, and the body drawn is the document's replay
             view.picked = None;
             view.fillet = None;
         }
@@ -278,8 +278,8 @@ pub fn source_word(doc: &doc_core::Doc, b: &Brep, id: Id) -> Result<String, Stri
 
 /// The committed fillet / chamfer as a doc_core statement on the picked edge (its source word, else its Name), handed
 /// to the journal, which names its id and its `on` feature from the edge's Body index.
-fn record<X: Face>(view: &mut View<X>, mode: Mode, edge: &Picked, vals: &[f64], word: Result<String, String>) {
-    let Some(&d1) = vals.first() else { return };
+fn record<X: Face>(view: &mut View<X>, mode: Mode, edge: &Picked, vals: &[f64], word: Result<String, String>) -> bool {
+    let Some(&d1) = vals.first() else { return false };
     let edit = |edges: Vec<Name>| match mode {
         Mode::Fillet => doc_core::Stmt::Fillet { id: String::new(), on: String::new(), edges, r: d1 },
         Mode::Chamfer => doc_core::Stmt::Chamfer { id: String::new(), on: String::new(), edges, d1, d2: *vals.get(1).unwrap_or(&d1) },
@@ -288,9 +288,25 @@ fn record<X: Face>(view: &mut View<X>, mode: Mode, edge: &Picked, vals: &[f64], 
         Ok(w) => (doc_core::Stmt::Referenced { edit: alloc::boxed::Box::new(edit(Vec::new())), edges: vec![w] }, None),
         Err(why) => (edit(vec![edge.name]), Some(why)),
     };
-    if view.design.journal.record_edit(edge.brep, stmt).is_some() {
-        if let Some(why) = why {
-            view.design.journal.note = Some(format!("index word: {why}"));
-        }
+    if view.design.journal.record_edit(edge.brep, stmt).is_none() {
+        return false;
+    }
+    if let Some(why) = why {
+        view.design.journal.note = Some(format!("index word: {why}"));
+    }
+    true
+}
+
+/// VUGFACECUT (SR1343): after a commit through the face the bodies drawn are doc_core's `Replay::bodies` of the document
+/// (the journal's regenerate), so every slot id a later edit reads is the document's; the edit's own Brep stays drawn
+/// when the document does not regenerate (it then names the refusal in the note).
+fn redraw<X: Face>(view: &mut View<X>) {
+    let note = view.design.journal.note.clone();
+    match view.design.journal.restore() {
+        Ok(r) => view.design.body = r.body,
+        Err(e) => view.design.journal.note = Some(e),
+    }
+    if view.design.journal.note.is_none() {
+        view.design.journal.note = note;
     }
 }

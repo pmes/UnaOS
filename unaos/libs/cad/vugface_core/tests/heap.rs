@@ -100,6 +100,27 @@ const DOC_CEILING: usize = 7274496; // 5,775,389 x 1.25 -> 7274496 B (111 x 64 K
 /// opened and drawn at 800 x 600, the face now drawing doc_core's body table. MEASURED on the first run; pinned x 1.25.
 const PLATE_CEILING: usize = 7274496; // 5,794,015 x 1.25 -> 7274496 B (111 x 64 KiB); the cube document re-measured 5,775,485 B (was 5,775,389), under its pin
 
+/// VUGFACECUT (SR1343): the pocket a face pull writes (a circle r 5 sketched ON the plate's top face, `as=cut into=plate`
+/// 4 deep, exact: SR1337's flush booleans) opened and drawn at 800 x 600, plus one regenerate of it (the pull's preview
+/// is one candidate document's replay a motion). MEASURED on the first run; pinned x 1.25.
+const POCKET_CEILING: usize = 7340032; // 5,854,165 x 1.25 -> 7340032 B (112 x 64 KiB)
+const POCKET: &str = "vug-doc version=1 lin=1e-6 ang=1e-9
+sketch s1 o=[0 0 0] z=[0 0 1] x=[1 0 0]
+point s1a sketch=s1 x=0 y=0
+point s1b sketch=s1 x=40 y=0
+point s1c sketch=s1 x=40 y=30
+point s1d sketch=s1 x=0 y=30
+line s1l1 sketch=s1 a=s1a b=s1b
+line s1l2 sketch=s1 a=s1b b=s1c
+line s1l3 sketch=s1 a=s1c b=s1d
+line s1l4 sketch=s1 a=s1d b=s1a
+extrude plate sketch=s1 outer=s1l1 dir=[0 0 1] length=10
+sketch s o=[0 0 10] z=[0 0 1] x=[1 0 0]
+point e0 sketch=s x=20 y=15
+circle e1 sketch=s centre=e0 r=5
+extrude x0 sketch=s outer=e1 dir=[0 0 -1] length=4 as=cut into=plate
+";
+
 const PLATE: &str = "vug-doc version=1 lin=1e-6 ang=1e-9
 param w value=40
 param h value=(w*0.75)
@@ -171,6 +192,26 @@ fn peak_heap_for_the_cube_mesh_and_the_cube_document() {
     assert!((pvol - pwant).abs() <= 1e-14 * pwant, "PLATE volume {pvol}");
     println!("VUGFACE HEAP: param plate 800x600 peak={plate800} B (cube document before this arc 5,775,389 B, now {doc800} B)");
     assert!(plate800 <= PLATE_CEILING, "param plate at 800x600: {plate800} B over the ceiling {PLATE_CEILING} B");
+    // Case 4 (VUGFACECUT, SR1343): the face-made pocket opened, drawn at 800 x 600, and one regenerate (a preview's work).
+    let (kvol, pocket800) = peak_of(|| {
+        let doc = doc_core::read(POCKET).expect("POCKET reads");
+        let g = 50.0;
+        let ground = Model::from_triangles(&[[-g, -g, 0.0], [g, -g, 0.0], [g, g, 0.0], [-g, g, 0.0]], &[[0, 1, 2], [0, 2, 3]]).unwrap();
+        let mut v: View = View::new(&ground, (800, 600), Preset::Una);
+        let r = v.design.journal.load(doc.clone()).expect("the journal loads it");
+        v.design.face = r.face;
+        v.design.body = r.body;
+        let shown = v.design.shown().expect("the body");
+        v.home(&shown);
+        let f = raster::render(&ground, &v);
+        assert_eq!(f.rgba.len(), 800 * 600 * 4);
+        let again = vugface_core::journal::regenerate(&doc).expect("regenerates");
+        again.body.unwrap().volume().unwrap()
+    });
+    let kwant = 12000.0 - std::f64::consts::PI * 25.0 * 4.0;
+    assert!((kvol - kwant).abs() <= 1e-14 * kwant, "POCKET volume {kvol}");
+    println!("VUGFACE HEAP: face-made pocket 800x600 + one regenerate peak={pocket800} B");
+    assert!(pocket800 <= POCKET_CEILING, "pocket at 800x600: {pocket800} B over the ceiling {POCKET_CEILING} B");
     println!("VUGFACE HEAP: cube mesh 160x120 peak={mesh160} B; cube mesh 800x600 peak={mesh800} B; cube document 800x600 peak={doc800} B (text {} B)", text.len());
     // The frame alone is w * h * 12 bytes (RGBA + the f32 1/z buffer + the u32 id buffer): 800 x 600 -> 5,760,000 B.
     assert!(mesh800 >= 800 * 600 * 12 && doc800 >= 800 * 600 * 12, "a frame's three buffers are counted");

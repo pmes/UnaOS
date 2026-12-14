@@ -308,6 +308,14 @@ fn with_value(s: &Stmt, v: f64) -> Option<Stmt> {
     Some(s)
 }
 
+/// VUGFACECUT (SR1343): how a committed pull closes its sketch: its length as written, and `into` its operation and
+/// body for a combine (None: a new body).
+struct Close<'a> {
+    pull: &'a Pull,
+    length: f64,
+    into: Option<(brep_core::Op, String)>,
+}
+
 /// The document, its snapshots and the panel.
 #[derive(Clone, Debug)]
 pub struct Journal {
@@ -380,19 +388,43 @@ impl Journal {
     /// `Open::base` under the document's Tol.
     pub fn try_record(&mut self, face: Option<&SketchFace>, pull: Option<&Pull>) -> Result<(), String> {
         let Some(f) = face else { return Ok(()) };
+        let close = pull.map(|p| Close { pull: p, length: p.distance.abs(), into: None });
+        let composed = self.compose(f, close);
+        let (stmts, open, closing) = match composed {
+            Ok(c) => c,
+            Err(e) => {
+                // The open sketch's slot names stand as `compose` named them (the caller restores the face).
+                if self.open.is_none() {
+                    self.open = Some(Open::fresh(free(&self.doc.stmts, sketch_id)));
+                }
+                return Err(e);
+            }
+        };
+        if closing {
+            self.closed = stmts.len();
+            self.open = None;
+        } else {
+            self.open = Some(open);
+        }
+        self.commit(Doc { tol: self.doc.tol, stmts, lines: Vec::new() });
+        Ok(())
+    }
+
+    /// VUGFACECUT (SR1343): THE writer of a committed face action, pure: the frozen statements, the tail statements
+    /// that are not the open sketch's own (byte-identical), the face's sketch statements (an unmoved driven one kept as
+    /// the document's, a moved one refused `driven by (<expr>): edit the row`), and, closing it, the pull's feature: a
+    /// bare `extrude x<n>` (a new body) or, with `into`, a `Stmt::Combined` of it into that body. Returns the
+    /// statements, the open sketch's maps as they now stand and whether the sketch closed.
+    fn compose(&self, f: &SketchFace, close: Option<Close>) -> Result<(Vec<Stmt>, Open, bool), String> {
         let at = self.closed.min(self.doc.stmts.len());
         let mut stmts: Vec<Stmt> = self.doc.stmts[..at].to_vec();
         let tail: Vec<Stmt> = self.doc.stmts[at..].to_vec();
-        if self.open.is_none() {
-            let id = free(&self.doc.stmts, sketch_id);
-            self.open = Some(Open::fresh(id));
-        }
+        let mut open = self.open.clone().unwrap_or_else(|| Open::fresh(free(&self.doc.stmts, sketch_id)));
         let tol = self.doc.tol;
-        let Some(open) = self.open.as_mut() else { return Ok(()) };
         open.name_slots(f);
         stmts.extend(tail.iter().filter(|s| sketch_of(bare(s)) != Some(open.sketch.as_str())).cloned());
         let mut written = Vec::new();
-        write_face(open, f, &mut written);
+        write_face(&open, f, &mut written);
         for w in &written {
             let held = w.id().and_then(|id| tail.iter().find(|s| s.id() == Some(id))).filter(|s| matches!(s, Stmt::Driven { .. }));
             match (held, open.base.iter().find(|b| b.id().is_some() && b.id() == w.id())) {
@@ -403,21 +435,39 @@ impl Journal {
         }
         open.base = written;
         let mut closing = false;
-        if let Some(p) = pull {
+        if let Some(c) = close {
+            let p = c.pull;
             if let Some(src) = p.profile.outer.edges.first().map(|e| e.src()) {
                 let z = [p.plane.z.x, p.plane.z.y, p.plane.z.z];
                 let dir = if p.distance < 0.0 { z.map(|c| -c) } else { z };
                 let id = free(&stmts, |n| format!("x{n}"));
-                stmts.push(Stmt::Extrude { id, sketch: open.sketch.clone(), outer: open.ent(src), dir, length: p.distance.abs() });
+                let feature = Stmt::Extrude { id, sketch: open.sketch.clone(), outer: open.ent(src), dir, length: c.length };
+                stmts.push(match c.into {
+                    Some((op, into)) => Stmt::Combined { feature: alloc::boxed::Box::new(feature), op, into },
+                    None => feature,
+                });
                 closing = true;
             }
         }
-        if closing {
-            self.closed = stmts.len();
-            self.open = None;
-        }
-        self.commit(Doc { tol: self.doc.tol, stmts, lines: Vec::new() });
-        Ok(())
+        Ok((stmts, open, closing))
+    }
+
+    /// VUGFACECUT (SR1343): the document a combining pull would make (the face's sketch on its face, the pull's
+    /// feature `as=<op> into=<body>` at its written length: the depth, or THROUGH the far extent): the preview's
+    /// candidate; the journal unchanged. Err for a pull that combines into nothing.
+    pub fn candidate_combined(&self, face: &SketchFace, pull: &Pull, c: &crate::cut::Combine) -> Result<Doc, String> {
+        let t = c.target().ok_or_else(|| String::from("no body under the profile"))?;
+        let op = c.op(pull.distance).op().ok_or_else(|| String::from("a new body"))?;
+        let (length, _) = c.depth(pull.distance, self.doc.tol);
+        let (stmts, _, _) = self.compose(face, Some(Close { pull, length, into: Some((op, t.body.clone())) }))?;
+        Ok(Doc { tol: self.doc.tol, stmts, lines: Vec::new() })
+    }
+
+    /// VUGFACECUT (SR1343): commit a combining pull: [`Journal::candidate_combined`] through [`Journal::adopt`]
+    /// (regenerated first: a refusal is `Err(line N: <fault> <id>)` and nothing changes); one snapshot.
+    pub fn try_record_combined(&mut self, face: &SketchFace, pull: &Pull, c: &crate::cut::Combine) -> Result<Regen, String> {
+        let cand = self.candidate_combined(face, pull, c)?;
+        self.adopt(cand)
     }
 
     /// VUGFACEBODIES (SR1340): the document regenerated as it stands (a refused record's face put back): the open sketch
