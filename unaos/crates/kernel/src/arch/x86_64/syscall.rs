@@ -30732,28 +30732,7 @@ fn sys_pathread(a0: u64, a1: u64, a2: u64, a3: u64) -> i64 { let _park = crate::
     let cap = (a3 as usize).min(una_abi::PATH_IO_MAX);
     let who = attrsurf_principal(caller_row());
     #[cfg(feature = "sonde")] if !list && path == crate::sonde::DEPTH0_PATH { return match crate::sonde::depth0_read(off, cap) { Ok((b, k)) => match copy_to_user(a2, &b) { Ok(()) => k, Err(e) => e }, Err(e) => e }; } let mt = crate::shell::vfs_mount_table(); // SONDE3 (SR108): selfdiag::path_fulfil's SONDE2 hook, here for a kernel without `selfdiag` — the published depth frame, read by name before any volume walk. LINE-NEUTRAL append, before this comment.
-    let errno = |e: crate::fs::vfs::VfsError| crate::fs::attrsys::errno_of(&e);
-    let out = if list {
-        match mt.list_as(path, &who) {
-            Ok(ents) => crate::fs::vfs::listing_window(&ents, off, cap),
-            Err(e) => return errno(e),
-        }
-    } else {
-        let st = match mt.open_read(path, &who) {
-            Ok(s) => s,
-            Err(e) => return errno(e),
-        };
-        if st.kind == crate::fs::vfs::NodeKind::Dir {
-            return una_abi::EISDIR;
-        }
-        if off >= st.size || cap == 0 {
-            return 0;
-        }
-        match mt.read(path, off, ((st.size - off) as usize).min(cap)) {
-            Ok(b) => b,
-            Err(e) => return errno(e),
-        }
-    };
+    let out = match path_read_as(&mt, path, list, off, cap, &who) { Ok(b) => b, Err(e) => return e }; // BLKBUSY (SR10274): the body, callable by the fixture (file tail; no behaviour change)
     if !out.is_empty() {
         if let Err(e) = copy_to_user(a2, &out) {
             return e;
@@ -30896,15 +30875,16 @@ fn spawn_path_checked(path: &str, words: &[alloc::string::String], who: &str, ro
 /// offset 0), `PATH_W_MKDIRS` (each missing parent created as `who`), `PATH_W_TRUNC` (offset 0: truncate in place,
 /// or create when missing, then write), else a write at `off` into an existing file (`off <= size`). Bytes written,
 /// or a negative errno. Never the installer grant: `who` is whoever the caller is.
-pub fn path_write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64 {
+pub fn path_write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64 { path_write_in(&crate::shell::vfs_mount_table(), path, flags, off, data, who) } // BLKBUSY (SR10274): [`path_write_as`] over `mt` (the fixture passes its own table). LINE-NEUTRAL
+pub(crate) fn path_write_in(mt: &crate::fs::vfs::MountTable, path: &str, flags: u16, off: u64, data: &[u8], who: &str) -> i64 {
     use crate::fs::vfs::{NodeKind, VfsError};
     if !ring3_path_ok(path) || data.len() > una_abi::PATH_IO_MAX {
         return EINVAL;
     }
-    if flags == una_abi::PATH_W_RENAME { return crate::fs::vfs::ring3_rename(&crate::shell::vfs_mount_table(), path, off, data, who); } if flags & !(una_abi::PATH_W_TRUNC | una_abi::PATH_W_MKDIRS | una_abi::PATH_W_UNLINK) != 0 { // RING3RENAME (B608): `PATH_W_RENAME` alone — `from` = the path, `to` = the data — through the one body `selfdiag::path_fulfil` calls on both arches (fs/vfs.rs tail). LINE-NEUTRAL append, before this comment.
+    if flags == una_abi::PATH_W_RENAME { return crate::fs::vfs::ring3_rename(mt, path, off, data, who); } if flags & !(una_abi::PATH_W_TRUNC | una_abi::PATH_W_MKDIRS | una_abi::PATH_W_UNLINK) != 0 { // RING3RENAME (B608): `PATH_W_RENAME` alone — `from` = the path, `to` = the data — through the one body `selfdiag::path_fulfil` calls on both arches (fs/vfs.rs tail). LINE-NEUTRAL append, before this comment.
         return EINVAL;
     }
-    let mt = crate::shell::vfs_mount_table();
+    let mt = mt; // BLKBUSY (SR10274): the caller's table (was `crate::shell::vfs_mount_table()`, now in `path_write_as`). LINE-NEUTRAL
     let errno = |e: VfsError| crate::fs::attrsys::errno_of(&e);
     if flags & una_abi::PATH_W_UNLINK != 0 {
         if !data.is_empty() || off != 0 || flags != una_abi::PATH_W_UNLINK {
@@ -30937,8 +30917,8 @@ pub fn path_write_as(path: &str, flags: u16, off: u64, data: &[u8], who: &str) -
         }
         let made = match mt.stat(path) {
             Ok(st) if st.kind == NodeKind::Dir => return una_abi::EISDIR,
-            Ok(_) => mt.truncate(path, 0, who).map(|_| ()),
-            Err(_) => mt.create(path, NodeKind::File, who).map(|_| ()),
+            Ok(_) => match crate::fs::vfs::swap_answer(&mt.replace(path, data, who, crate::fs::vfs::ReplaceOpts::default()), path, "pathwrite") { Some(Ok(())) => return data.len() as i64, Some(Err(e)) => return errno(e), None => mt.truncate(path, 0, who).map(|_| ()) }, // BLKBUSY (SR10274): an existing file through the chain swap first — Replaced: the bytes are in, the write loop skipped; Kept(Unsupported/NoSuchPath): today's truncate + write; any other Kept: its errno, the old file intact; Unsure: -EIO + one line. LINE-NEUTRAL
+            Err(e) if crate::fs::vfs::is_busy(&e) => return errno(e), Err(_) => mt.create(path, NodeKind::File, who).map(|_| ()), // BLKBUSY (SR10274): a busy stat is not a missing file. LINE-NEUTRAL
         };
         if let Err(e) = made {
             return errno(e);
@@ -32609,4 +32589,26 @@ pub fn end_bus_row(row: usize, rgen: u64) -> Option<(u64, usize, &'static str, b
 /// ARMLATE-KNOBOFF — `row`'s current generation (`u64::MAX` for a row outside the table, which no stamp equals).
 pub fn slot_gen(row: usize) -> u64 {
     if row < SLOT_GEN.len() { SLOT_GEN[row].load(Ordering::Acquire) } else { u64::MAX }
+}
+
+// ══════════ BLKBUSY (LEDGER SR10274) — `SYS_PATH_READ`'s body over a given mount table ══════════
+//
+// TAIL-APPENDED. `sys_pathread` (no `selfdiag`) parses and copies; this is its VFS body, unchanged, so the BLKBUSY fixture
+// runs the syscall's own read path inside a `ParkScope` against its own table.
+
+/// BLKBUSY: the bytes of `path` from `off` (at most `cap`) as `who`, or the listing window with `list`; `Err(-errno)`.
+#[cfg_attr(feature = "selfdiag", allow(dead_code))]
+pub(crate) fn path_read_as(mt: &crate::fs::vfs::MountTable, path: &str, list: bool, off: u64, cap: usize, who: &str) -> Result<alloc::vec::Vec<u8>, i64> {
+    let errno = |e: crate::fs::vfs::VfsError| crate::fs::attrsys::errno_of(&e);
+    if list {
+        return mt.list_as(path, who).map(|ents| crate::fs::vfs::listing_window(&ents, off, cap)).map_err(errno);
+    }
+    let st = mt.open_read(path, who).map_err(errno)?;
+    if st.kind == crate::fs::vfs::NodeKind::Dir {
+        return Err(una_abi::EISDIR);
+    }
+    if off >= st.size || cap == 0 {
+        return Ok(alloc::vec::Vec::new());
+    }
+    mt.read(path, off, ((st.size - off) as usize).min(cap)).map_err(errno)
 }
