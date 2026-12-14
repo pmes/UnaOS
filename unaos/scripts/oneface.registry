@@ -39,6 +39,11 @@ stria | word | export_line export_line_passes       # census: 0
 stria | word | find_marker_refusal marker_move_refusal preset_name_refusal recover_refusal straddle_refusal razor_locked_text close_gaps_all_refusal # census: 0
 # STRIANOSEL (LEDGER SR1338, R136): the nothing-selected rule's names live in timeline_core::editor (one resolver, one table).
 stria | distinct | acting_clip cut_tracks nosel_kind NOSEL  # census: 0 (3644fd3ee)
+# STRIAWORDROAD (LEDGER SR1345): THE word table and THE face word road live in timeline_core::face::words. `class_of` is NOT
+# registered: an unrelated allocator size-class fn of that name is declared in unaos/crates/user-stria/src/heap.rs (the
+# app's scope) and in kernel sync.rs / video/lag.rs. `WORDS` is a `word` (the kernel declares untied WORDS statics).
+stria | distinct | word_road not_here_note  # census: 0 (6c5b1b124)
+stria | word | WORDS refit                 # census: 3 untied WORDS (tests.rs, ring3abi.rs, hsp_tegra.rs), 0 refit in the kernel
 
 aether | core | owed                # the ONE paint core under unaos/libs/web/ (QUEUE.md 2026-12-01 row), not built yet
 aether | charter | Aether

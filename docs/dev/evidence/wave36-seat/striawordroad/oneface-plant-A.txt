@@ -1,0 +1,3 @@
+clean rc=0 ONEFACE: apps=2 stria=8 aether=12 files=673 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS
+plant not_here_note in nle_face.rs rc=1 ONEFACE: NEW   oneface|handlers/stria/src/nle_face.rs|not_here_note  — the word has a home (its core): use it there, never a second table (a NEW key never gets a baseline row) ONEFACE: apps=2 stria=9 aether=12 files=673 kernel_decls=36098 findings=21 baseline=20 new=1 stale=0 -> FAIL 
+removed rc=0 ONEFACE: apps=2 stria=8 aether=12 files=673 kernel_decls=36098 findings=20 baseline=20 new=0 stale=0 -> PASS

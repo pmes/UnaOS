@@ -1,0 +1,27 @@
+# content census of the host face word literals: nle_face.rs at 6c5b1b124, #[cfg(test)] modules dropped
+# patterns: (v|word|w0|head|first) ==/!= "w"; next() ==/!= Some("w"); (v|word).strip_prefix/starts_with("w"); matches!(v|word|w0|head, "w" | ..); match arms "w" (| "w")* =>
+# literals: 196; word-like: 194; with a row (exact, head or family) in the 394-word population: 170; without: 24
+MISS	all
+MISS	aq
+MISS	drop
+MISS	export-preset
+MISS	fade-
+MISS	find-clip
+MISS	goto-
+MISS	hrd
+MISS	keys-load
+MISS	keys-save
+MISS	keys-save!
+MISS	reel-length
+MISS	relink
+MISS	run
+MISS	scenecut
+MISS	select-
+MISS	select-gaps-short
+MISS	select-label
+MISS	select-short
+MISS	snapshot-drop
+MISS	thumbs
+MISS	title-style
+MISS	title-style 
+MISS	two-pass

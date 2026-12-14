@@ -208,29 +208,29 @@ pub fn word<S: AsRef<str>>(input: &Input, overlay: &Keymap, table: &[(S, &'stati
     }
 }
 
-/// The road that answers `act` (a word [`word`] gave), in the face's order: the help shown dismisses; `help`; the entry
-/// line; the face's word road (a [`VERBS`] word, a slip / slide / nudge / roll word, a `crop-` word, `pip key` /
-/// `pip unkey`, a top / tail / extend word, a sync swap word); the transport; the editor's words; cancel. `None`: not taken.
+/// The road that answers `act` (a word [`word`] gave), in the face's order: the help shown dismisses; else THE word table's
+/// class ([`words::class_of`], STRIAWORDROAD SR1345: the key road is that table entered at a key's word): the entry line
+/// opens; the transport's shuttle / stop and the cancel road; an editor word the face's word road does not wrap goes to the
+/// editor's dispatch; every other word to the face's word road (a [`VERBS`] word, a slip / slide / nudge / roll word, a
+/// `crop-` word, `pip key` / `pip unkey`, a top / tail / extend word, a sync swap word, and every face word). `None`: no row.
 pub fn route(act: &'static str, help_shown: bool) -> Option<Route> {
     if help_shown {
         return Some(Route::Dismiss);
     }
-    if act == "help" {
-        return Some(Route::Verb(act));
-    }
-    if let Some(t) = entry_text(act) {
-        return Some(Route::Entry(t));
-    }
-    if VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey" | "close-gaps sync") || toptail_key(act) || swap_sync_key(act) { // STRIAKEYSDEFAULT (SR1312): `close-gaps sync` (the G key) through the word road, its note
-        return Some(Route::Verb(act));
-    }
-    Some(match act {
-        "shuttle+" | "shuttle-" => Route::Shuttle(act),
-        "stop" => Route::Stop,
-        "mark-in" | "mark-out" | "home" | "end" | "nudge-" | "nudge+" | "prev 10" | "next 10" | "mark in" | "mark out" | "mark clear" | "point prev" | "point next" | "zoom0" => Route::Editor(act), // STRIAKEYSDEFAULT (SR1312): `zoom0` (the 0 key)
-        "cancel" => Route::Cancel,
-        _ => return None,
+    Some(match words::class_of(act)?.1 {
+        words::Class::Core(words::Own::Entry) => Route::Entry(entry_text(act)?),
+        words::Class::Platform(words::Plat::Shuttle(_)) => Route::Shuttle(act),
+        words::Class::Platform(words::Plat::Stop) => Route::Stop,
+        words::Class::Platform(words::Plat::Cancel) => Route::Cancel,
+        words::Class::Editor if !face_road(act) => Route::Editor(act),
+        _ => Route::Verb(act),
     })
+}
+
+/// The editor words the face's word road wraps with its notes when a key fires them ([`Route::Verb`], not
+/// [`Route::Editor`]): a [`VERBS`] word and the key word families (STRIAKEYSDEFAULT SR1312: `close-gaps sync`).
+fn face_road(act: &str) -> bool {
+    VERBS.contains(&act) || slipslide_word(act).is_some() || act.starts_with("crop-") || matches!(act, "pip key" | "pip unkey" | "close-gaps sync") || toptail_key(act) || swap_sync_key(act)
 }
 
 /// A KEYS action `enter <text>` opens the entry line holding `<text> `; `enter` opens it empty. `None` for any other action.
@@ -446,6 +446,9 @@ pub struct State {
     pub xform_cursor: &'static str,
     /// STRIAUNITEDK (SR10259): the `(commits, peaks generation)` the editor's `magnets` were filled under ([`perform::magnets`]).
     pub magnets_at: Option<(usize, u64)>,
+    /// STRIAWORDROAD (SR1345): the last fit word's `(sel, scale, view)` (STRIAZOOMFITKEYS SR907, the host's former `zoom_fit`
+    /// and the kernel's `Edit.fit`), read by [`words::refit`] after a width change.
+    pub fit: Option<(bool, (u32, u32), Option<(i64, i64)>)>,
 }
 
 impl Default for State {
@@ -476,6 +479,7 @@ impl Default for State {
             xform_at: None,
             xform_cursor: "default",
             magnets_at: None,
+            fit: None,
         }
     }
 }
@@ -495,6 +499,8 @@ pub use help::{help_field_word, help_filter, help_input, help_search, no_match_n
 pub mod source;
 pub mod perform; // STRIAUNITEDK (SR10259): what a face performs after an answer (both faces read it)
 pub mod info; // STRIAFACENOTES (SR1319): the info lines (4c-iv)
+pub mod words; // STRIAWORDROAD (SR1345): THE word table and THE face word road (both faces)
+pub use words::{class_of, not_here_note, word_road, Class, Faced, Own, Plat, Worded, WORDS};
 pub mod notes; // STRIAFACENOTES (SR1319 .. SR1322): the message row's text and storage (4c-iv .. 4c-vi)
 pub use notes::{NoFacts, NoteFacts, NoteState, Said};
 pub use source::{source_drag, source_ruler, source_scrub, src_ruler_band, SourceAt, SourceDragged, Sourced, SrcSnap, SRC_RULER_H};

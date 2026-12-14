@@ -16442,9 +16442,16 @@ pub const NOSEL: &[(&str, NoSel)] = &[
 /// STRIANOSEL: a word's kind: the exact word, else its first token, else the row whose word less a trailing `-` / `+` it is
 /// (`nudge` for `nudge-`, `gain 3` takes `gain-`'s row); `None`: no row (unchanged).
 pub fn nosel_kind(word: &str) -> Option<NoSel> {
-    let find = |w: &str| NOSEL.iter().find(|r| r.0 == w).map(|r| r.1);
+    lookup(NOSEL, word).map(|r| r.1)
+}
+
+/// THE word-table lookup (STRIANOSEL's shape, shared by STRIAWORDROAD SR1345's `face::words::class_of`): the row naming the
+/// exact word, else its first token, else the row whose word less a trailing `-` / `+` is that token. Here beside NOSEL
+/// because the editor may not read `face` (face.rs's charter); `None`: no row.
+pub(crate) fn lookup<T: Copy>(table: &[(&'static str, T)], word: &str) -> Option<(&'static str, T)> {
+    let find = |w: &str| table.iter().find(|r| r.0 == w).copied();
     let head = word.split_ascii_whitespace().next()?;
-    find(word).or_else(|| find(head)).or_else(|| NOSEL.iter().find(|r| r.0 != head && r.0.trim_end_matches(['-', '+']) == head).map(|r| r.1))
+    find(word).or_else(|| find(head)).or_else(|| table.iter().find(|r| r.0 != head && r.0.trim_end_matches(['-', '+']) == head).copied())
 }
 
 impl Aim {
