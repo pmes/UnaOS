@@ -121,7 +121,7 @@ impl<S: Sink> Out for SinkOut<'_, S> {
 }
 
 /// Open box `kind`: its header with a 0 size; the header's position for [`close`].
-fn open<O: Out>(o: &mut O, kind: &[u8; 4]) -> Result<u64, O::E> {
+pub(crate) fn open<O: Out>(o: &mut O, kind: &[u8; 4]) -> Result<u64, O::E> {
     let at = o.at();
     let mut h = [0u8; 8];
     h[4..].copy_from_slice(kind);
@@ -130,7 +130,7 @@ fn open<O: Out>(o: &mut O, kind: &[u8; 4]) -> Result<u64, O::E> {
 }
 
 /// Open full box `kind` (version, 24-bit flags).
-fn open_full<O: Out>(o: &mut O, kind: &[u8; 4], version: u8, flags: u32) -> Result<u64, O::E> {
+pub(crate) fn open_full<O: Out>(o: &mut O, kind: &[u8; 4], version: u8, flags: u32) -> Result<u64, O::E> {
     let at = open(o, kind)?;
     let f = flags.to_be_bytes();
     o.put(&[version, f[1], f[2], f[3]])?;
@@ -138,12 +138,12 @@ fn open_full<O: Out>(o: &mut O, kind: &[u8; 4], version: u8, flags: u32) -> Resu
 }
 
 /// Close the box opened at `at`: its size, `at` to here.
-fn close<O: Out>(o: &mut O, at: u64) -> Result<(), O::E> {
+pub(crate) fn close<O: Out>(o: &mut O, at: u64) -> Result<(), O::E> {
     let n = (o.at() - at) as u32;
     o.patch(at, n.to_be_bytes())
 }
 
-fn u32s<O: Out>(o: &mut O, xs: &[u32]) -> Result<(), O::E> {
+pub(crate) fn u32s<O: Out>(o: &mut O, xs: &[u32]) -> Result<(), O::E> {
     let mut b = [0u8; 16];
     for (k, x) in xs.iter().enumerate() {
         b[k * 4..k * 4 + 4].copy_from_slice(&x.to_be_bytes());

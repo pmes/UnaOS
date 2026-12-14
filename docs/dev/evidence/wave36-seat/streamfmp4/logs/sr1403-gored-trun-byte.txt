@@ -1,0 +1,62 @@
+   Compiling demux_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/demux_core)
+   Compiling audio_core v0.1.0 (/home/user/exec/striaexport/unaos/libs/media/audio_core)
+    Finished `test` profile [unoptimized] target(s) in 4.36s
+     Running tests/moov_bytes.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-striaX/debug/build/demux_core/6b4d42ce1f16e1cf/out/moov_bytes-6b4d42ce1f16e1cf)
+
+running 5 tests
+test demuxstreamtable_past_4g_offsets_at_the_escape_boundary ... ok
+test demuxstreamtable_stream_bytes_unchanged ... ok
+test streamfmp4_one_shot_fragmented_bytes_unchanged ... FAILED
+test demuxstreamtable_one_shot_bytes_unchanged ... FAILED
+test demuxstreamtable_two_hour_finish_writes ... ok
+
+failures:
+
+---- streamfmp4_one_shot_fragmented_bytes_unchanged stdout ----
+("frag_b_pcm", 0x2fd5c45d1215bb9c),
+("frag_no_b_aac", 0x4dd9e4d263fa440a),
+("frag_aac_edit", 0x8d2d3390cf298f26),
+("frag_colour_btrt", 0x4d9651e6f7073ecf),
+("frag_chapters", 0x3df5c4d41fe19d53),
+("frag_sdtp", 0x0c2724796ac6093e),
+("frag_sidx", 0x086a3fe24be45ecc),
+("frag_mfra", 0xfa48731293068364),
+("frag_movie_ts", 0x0db7329fb161417d),
+("frag_video_only", 0x64eb5d4a742e73b5),
+("frag_1", 0x98846b1a6a4de8f7),
+("frag_7", 0x3eae6c694ad7bb7e),
+
+thread 'streamfmp4_one_shot_fragmented_bytes_unchanged' (12008) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:369:5:
+assertion `left == right` failed: a fragmented one-shot file moved
+  left: [("frag_b_pcm", 3446876993836399516), ("frag_no_b_aac", 5609766403138274314), ("frag_aac_edit", 10172843830343733030), ("frag_colour_btrt", 5590746039855824591), ("frag_chapters", 4464691020954705235), ("frag_sdtp", 875708756447856958), ("frag_sidx", 606367341003169484), ("frag_mfra", 18034791231418434404), ("frag_movie_ts", 988314304688243069), ("frag_video_only", 7272008597677962165), ("frag_1", 10990026751887665399), ("frag_7", 4516666675782204286)]
+ right: [("frag_b_pcm", 7296233129685225118), ("frag_no_b_aac", 388379463746575796), ("frag_aac_edit", 3091125043373122576), ("frag_colour_btrt", 16544659701846366713), ("frag_chapters", 14766837430432244669), ("frag_sdtp", 15489162804192447026), ("frag_sidx", 7846364384933549202), ("frag_mfra", 16108236090566983554), ("frag_movie_ts", 2901191639976838043), ("frag_video_only", 6297245370016387593), ("frag_1", 11819393743627698708), ("frag_7", 5379932524005367668)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- demuxstreamtable_one_shot_bytes_unchanged stdout ----
+("progressive", 0x14580b65201a7142),
+("no_b", 0x7453d59d7b7c853e),
+("chunk3", 0x7bf3ed0bb8897e02),
+("co64", 0xc4a0b38191580acb),
+("movie_ts", 0x36122ef05a758889),
+("edits", 0x207fef9ae153e046),
+("edit_lists", 0xea7f222f4e2f0d41),
+("sdtp", 0x961417ea53fea1e5),
+("colour_btrt", 0x5043c98343e788e5),
+("chapters", 0xdd7f6c1aa1bb9d8d),
+("empty", 0xc2b529055a7d0e0f),
+("fragmented", 0xdd515d4e5ddd9d62),
+("fragmented_sidx_mfra", 0x314596d5f595ee24),
+
+thread 'demuxstreamtable_one_shot_bytes_unchanged' (12004) panicked at unaos/libs/media/demux_core/tests/moov_bytes.rs:96:5:
+assertion `left == right` failed: a one-shot file moved
+  left: [("progressive", 1465934207667302722), ("no_b", 8382278203824964926), ("chunk3", 8931743120602267138), ("co64", 14168521796778199755), ("movie_ts", 3896228237473581193), ("edits", 2341853779740319814), ("edit_lists", 16897261913487904065), ("sdtp", 10814294900422386149), ("colour_btrt", 5783687912090994917), ("chapters", 15960594466062704013), ("empty", 14030165317112368655), ("fragmented", 15947630346659274082), ("fragmented_sidx_mfra", 3550409726943948324)]
+ right: [("progressive", 1465934207667302722), ("no_b", 8382278203824964926), ("chunk3", 8931743120602267138), ("co64", 14168521796778199755), ("movie_ts", 3896228237473581193), ("edits", 2341853779740319814), ("edit_lists", 16897261913487904065), ("sdtp", 10814294900422386149), ("colour_btrt", 5783687912090994917), ("chapters", 15960594466062704013), ("empty", 14030165317112368655), ("fragmented", 10455521371338541155), ("fragmented_sidx_mfra", 52892865464204157)]
+
+
+failures:
+    demuxstreamtable_one_shot_bytes_unchanged
+    streamfmp4_one_shot_fragmented_bytes_unchanged
+
+test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+error: test failed, to rerun pass `-p demux_core --test moov_bytes`
