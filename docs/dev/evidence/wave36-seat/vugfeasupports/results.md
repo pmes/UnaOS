@@ -106,3 +106,65 @@ the fits are now allocated at the first fitted cylinder only.
 `./arroyo gates`: GATES: 25 run 24 green -> FAIL, the one red row deps ("deps-audit --check (policy any): 90 crates, 34
 failing"), red at the cut (this diff changes no Cargo.toml or Cargo.lock). ledger-check: GATE-LEDGER RED 2960 before and
 2960 after. `cargo check -p fea_core --no-default-features` rc 0.
+
+## 2. Part 2: loads through a pin and off the face (Bearing, Remote, Moment)
+
+### 2.1 (b) Torsion by a `Moment` on the end face (tests/torsion.rs)
+
+Round bar r 5, L 50, root Fixed, T 10,000 N mm. Reference (Saint-Venant, Timoshenko & Goodier §101): J 981.7477 mm⁴,
+G 76,923.077 MPa, twist T L / (G J) 6.620846e-3 rad, τ = T r / J 50.9296 MPa.
+
+| h | DOF | twist / closed − 1 | τ (mid-length surface) / closed − 1 | applied force / T | applied moment / T − 1 |
+|---|---|---|---|---|---|
+| 5 (4 / quarter turn) | 8,568 | −0.0650 % | +0.0065 % | 3.9e-17 | −3.3e-16 |
+| 2.5 | 18,204 | −0.0093 % | +0.1618 % | 9.3e-18 | −8.9e-16 |
+
+Target 1 % at the finer level: MET. Roads 2.31e-11 (h 5).
+
+### 2.2 (d) The pin-loaded lug (tests/bearing.rs)
+
+Lug 60 x 20 x 2, hole d 10 at (10, 10), x = 60 Fixed, Bearing (−2000, 0, 0); σ_net 100 MPa; p0 = 4 F / (π d t)
+127.3240 MPa (recalled). PCG runs on block-Jacobi here: the default IC(0) breaks down on this lug (h 5: pivot −1.65e6 at
+row 1472, refused `IcBreakdown` by name with its way out) — a measured fact, owed below.
+
+| level | h | per quarter turn | DOF | p0 / closed − 1 | p1 / p0 | resultant error / F | axial moment / (F r) | Kt_net |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 10 | 2 | 2,115 | +3.82e-4 | −1.5e-16 | 1.9e-16 | 7.4e-17 | 2.21541 |
+| 1 | 5 | 4 | 6,246 | +2.43e-5 | 2.6e-6 | 1.4e-16 | −1.7e-17 | 2.73243 |
+| 2 | 2.5 | 8 | 18,270 | +9.40e-7 | 4.3e-7 | 2.6e-16 | 1.5e-16 | 2.86702 |
+| (once) | 1.25 | 16 | 104,505 | +8.93e-8 | −4.7e-9 | 4.7e-16 | 1.0e-15 | 2.89332 |
+
+Resultant and axial moment: rounding on every level (MET). No published lug factor quoted (none recalled with
+confidence: said, not invented). By convergence (SR1335 `extrapolate`, observed p): the suite triple 10 / 5 / 2.5:
+observed p 3.4288, extrapolated Kt_net 2.91885, estimate 1.808 % on the finest, monotone: **MET** (p in 1.5..3.5,
+estimate < 2 %). The finer triple 5 / 2.5 / 1.25 (measured once, 475 s at its finest): observed p 4.7475, extrapolated
+2.89457, estimate 0.043 %: **MISS** of the rate band (not widened): the observed rate is not settled over these levels.
+The finest value 2.89332 lies inside the suite triple's bound (|2.91885 − 2.89332| = 0.0255 against 0.0518, asserted).
+
+### 2.3 (e) A force beyond the tip, and a couple (tests/remote.rs)
+
+Cantilever 10 x 10 x 100, root Fixed; Remote (0, −100, 0) at (5, 5, 150): closed 0.351560 mm (P L³ / 3EI + P a L² / 2EI +
+P L / kGA); Moment (5000, 0, 0): 0.150000 mm.
+
+| h | Remote / closed − 1 | Moment / closed − 1 | SR1333 force-only band | resultant errors (force, moment about `at`) |
+|---|---|---|---|---|
+| 5 | −0.9218 % | −0.7075 % | −1.0813 % | 2.6e-13, 2.5e-13 |
+| 10/3 | −0.7519 % | −0.5769 % | −0.8821 % | 3.4e-13, 3.4e-13 |
+
+Within the band at both levels: MET. Roads 8.5e-12 (Remote), 1.2e-11 (Moment).
+
+### 2.4 Refusals (tests/loads_refuse.rs)
+
+FaceSingular ("load 0 on [extrude side 1 0] cannot be carried by that face (no area faces it)": a half hole facing away;
+the half facing the force carries −1000 N exactly), BearingAlongAxis ("pushes 10 N along the pin's axis; put that part on
+the shoulder face as a force"), NotCylindrical (a bearing on a plane; `bearing_pressure` on the cone, 1.0 mm),
+LoadOnSupport (Bearing, Remote, Moment on a pinned face), NonFinite (a bearing's force, a remote point, a moment).
+
+### 2.5 Go-red (gored/)
+
+| table | mutation | rc | restored |
+|---|---|---|---|
+| torsion | the remote traction without its rotational part (b = 0) | 101 | byte-identical |
+| remote | the moment arm reversed ((c − at) × F) | 101 | byte-identical |
+| bearing | the bearing traction without its asymmetry term p1 | 101 | byte-identical |
+| loads_refuse | the singular 2 x 2 accepted | 101 | byte-identical |

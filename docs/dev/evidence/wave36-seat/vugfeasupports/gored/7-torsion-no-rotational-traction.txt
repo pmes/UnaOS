@@ -1,0 +1,13 @@
+mutation of /home/user/exec/vugfeasupports/unaos/libs/cad/fea_core/src/load.rs
+--- old
+    Some((force * (1.0 / area), Vec3::new(b[0], b[1], b[2]), c))
+--- new
+    Some((force * (1.0 / area), Vec3::ZERO, c))
+command: cargo test --offline --locked -p fea_core --test torsion
+rc=101
+thread 'a_round_bar_twisted_by_a_moment_on_its_end_face_is_saint_venant' (30719) panicked at unaos/libs/cad/fea_core/tests/bench/mod.rs:172:39:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+error: test failed, to rerun pass `-p fea_core --test torsion`
+sha256 before 50f8ad0f9e6983f825b4a63d14cb04c7437280450718bbef492d47c685777af0
+sha256 after  50f8ad0f9e6983f825b4a63d14cb04c7437280450718bbef492d47c685777af0
+restored byte-identical: True

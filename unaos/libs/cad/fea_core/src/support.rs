@@ -214,6 +214,8 @@ impl NodeFrame {
 /// The boundary triangles (indices into `Active::faces`) each support and load names.
 pub(crate) struct Faces {
     pub loads: Vec<Vec<usize>>,
+    /// The fitted cylinder of each Bearing load (None for every other load), by index (VUGFEASUPPORTS).
+    pub fits: Vec<Option<Cylinder>>,
 }
 
 /// The per-node frames of a study and its resolved faces.
@@ -434,6 +436,27 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
             None => load_tris.push(Vec::new()),
         }
     }
+    // A bearing names a cylinder and pushes across its axis only: both refused here, before any solve.
+    // Allocated at the first bearing only (no study without one allocates a byte more than SR1342's).
+    let mut load_fits: Vec<Option<Cylinder>> = Vec::new();
+    for (li, load) in s.loads.iter().enumerate() {
+        if let crate::study::Load::Bearing { face, total } = *load {
+            if !total.is_finite() {
+                return Err(FeaError::NonFinite { what: "load", index: li });
+            }
+            let (pts, tr) = tri_points(a, &load_tris[li]);
+            let c = cylinder::fit(&pts, &tr, tol)
+                .map_err(|deviation| FeaError::NotCylindrical { name: face, item: "load", index: li, deviation })?;
+            let axial = total.dot(c.axis);
+            if !(axial.abs() <= tol.ang * total.mag()) {
+                return Err(FeaError::BearingAlongAxis { load: li, name: face, axial });
+            }
+            if load_fits.is_empty() {
+                load_fits = vec![None; s.loads.len()];
+            }
+            load_fits[li] = Some(c);
+        }
+    }
     // Prescribed values exist only when some support moves (a homogeneous study allocates nothing for them).
     let mut moved: Option<Vec<[f64; 3]>> = None;
     for (si, sup) in s.supports.iter().enumerate() {
@@ -589,7 +612,7 @@ pub(crate) fn frames(s: &Study, a: &Active) -> Result<Frames, FeaError> {
             }
         }
     }
-    Ok(Frames { nodes, faces: Faces { loads: load_tris }, moved, fits })
+    Ok(Frames { nodes, faces: Faces { loads: load_tris, fits: load_fits }, moved, fits })
 }
 
 /// Refuse `Disconnected { pieces }` when the elements form more than one body (union-find over shared nodes).

@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 use geom_core::{Tol, Vec3};
 
 use crate::FeaError;
+use crate::cylinder::Cylinder;
 use crate::element::{b_at, check_coords, is_straight};
 use crate::quad::{Rule, TET4, TET11, TRI3, TRI6};
 use crate::shape::{Order, face_shape};
@@ -105,4 +106,193 @@ pub fn face_pressure(coords: &[Vec3], p: f64) -> Result<Vec<f64>, FeaError> {
         }
     }
     Ok(f)
+}
+
+// ---- VUGFEASUPPORTS (LEDGER SR1349): loads carried by a face as a traction FIELD ----
+
+/// Visit the face's quadrature points on TRI6 (degree 4) with the point x = Σ N_k x_k (isoparametric), the unit outward
+/// normal, the weight w dA (= w |x_s × x_t| / 2) and the shape values. ONE rule for the field loads AND for every
+/// resultant they are built against, so the nodal loads reproduce those resultants to rounding: Σ_i f_i = Σ_q w dA t_q
+/// (Σ N_i = 1) and Σ_i x_i × f_i = Σ_q w dA x_q × t_q (x_q = Σ N_i x_i), an algebraic identity of the rule, whatever
+/// the mesh. A degenerate point (|x_s × x_t| = 0) carries no area and is skipped.
+pub(crate) fn face_quadrature(coords: &[Vec3], visit: &mut dyn FnMut(Vec3, Vec3, f64, &[f64; 6])) -> Result<(), FeaError> {
+    let quadratic = check_face(coords)?;
+    for (p, w) in TRI6.points {
+        let (xs, xt, n) = tangents(quadratic, coords, p);
+        let nv = xs.cross(xt);
+        let da = nv.mag();
+        if !(da > 0.0) {
+            continue;
+        }
+        let mut x = Vec3::ZERO;
+        for (k, c) in coords.iter().enumerate() {
+            x += *c * n[k];
+        }
+        visit(x, nv * (1.0 / da), w * da * 0.5, &n);
+    }
+    Ok(())
+}
+
+/// The load of a traction FIELD `t(x, n)` (MPa; x the point, n the unit outward normal) on a 3- or 6-node face:
+/// f_i = ∫ N_i t dA on TRI6 ([`face_quadrature`]). A non-finite traction refuses `NonFinite { "load" }`.
+pub fn face_traction_field(coords: &[Vec3], t: &dyn Fn(Vec3, Vec3) -> Vec3) -> Result<Vec<f64>, FeaError> {
+    let m = coords.len();
+    let mut f = vec![0.0f64; 3 * m];
+    let mut bad = false;
+    face_quadrature(coords, &mut |x, n, wda, sh| {
+        let tv = t(x, n);
+        if !tv.is_finite() {
+            bad = true;
+            return;
+        }
+        for i in 0..m {
+            f[3 * i] += wda * sh[i] * tv.x;
+            f[3 * i + 1] += wda * sh[i] * tv.y;
+            f[3 * i + 2] += wda * sh[i] * tv.z;
+        }
+    })?;
+    if bad {
+        return Err(FeaError::NonFinite { what: "load", index: 0 });
+    }
+    Ok(f)
+}
+
+/// The unit normal pointing INTO the body at x on the fitted cylinder `c`: the radial direction, signed against the
+/// face's own outward normal n (a hole's wall faces the axis, a shaft's faces away: both work).
+fn inward(c: &Cylinder, x: Vec3, n: Vec3) -> Vec3 {
+    let e = c.radial(x);
+    if e.dot(n) > 0.0 { -e } else { e }
+}
+
+/// THE BEARING TRACTION at x: t = q m, m the inward unit normal, q = (m · F̂)₊ (p0 + p1 m · Ĝ), Ĝ = a × F̂.
+///
+/// The standard cosine (sinusoidal) bearing distribution: a pin pressing with the force F loads the half of the wall
+/// facing F with p(θ) = p0 cos θ, θ measured from F's direction, |θ| < 90 degrees (RECALLED, not checked against the
+/// document: Crews, Hong & Ramamurthy, NASA TP-1862, 1981, p = (4 P / (π d t)) cos θ, and the bolted-joint literature that
+/// uses it). (m · F̂)₊ = cos θ on the contact half and 0 on the other. The traction is RADIAL everywhere, so its moment
+/// about the fitted axis is zero pointwise: (x − o) × m has no component along the axis. p1 m · Ĝ = p1 sin θ is the
+/// one extra term that makes the resultant EXACTLY F on a mesh that is not symmetric about F (zero by symmetry).
+pub(crate) fn bearing_traction(c: &Cylinder, total: Vec3, p0: f64, p1: f64, x: Vec3, n: Vec3) -> Vec3 {
+    let fm = total.mag();
+    if !(fm > 0.0) {
+        return Vec3::ZERO;
+    }
+    let fh = total * (1.0 / fm);
+    let g = c.axis.cross(fh);
+    let m = inward(c, x, n);
+    let cf = m.dot(fh).max(0.0);
+    m * (cf * (p0 + p1 * m.dot(g)))
+}
+
+/// (p0, p1) of [`bearing_traction`] on the face's triangles (each its 3 or 6 node coordinates): the 2 x 2 system
+/// "∫ t dA = F" in the plane normal to the axis on [`face_quadrature`]'s rule, [R0·F̂ R1·F̂; R0·Ĝ R1·Ĝ] (p0, p1) =
+/// (|F|, 0), R0 = ∫ (m·F̂)₊ m dA, R1 = ∫ (m·F̂)₊ (m·Ĝ) m dA. None when the system is singular (|det| at most `Tol.ang`
+/// times the squared face area: no area of the face faces the force). A zero force gives (0, 0).
+pub(crate) fn bearing_coefficients(tris: &[Vec<Vec3>], c: &Cylinder, total: Vec3, tol: geom_core::Tol) -> Option<(f64, f64)> {
+    let fm = total.mag();
+    if !(fm > 0.0) {
+        return Some((0.0, 0.0));
+    }
+    let fh = total * (1.0 / fm);
+    let g = c.axis.cross(fh);
+    let (mut r0, mut r1, mut area) = (Vec3::ZERO, Vec3::ZERO, 0.0f64);
+    for t in tris {
+        face_quadrature(t, &mut |x, n, wda, _| {
+            let m = inward(c, x, n);
+            let cf = m.dot(fh).max(0.0);
+            r0 += m * (wda * cf);
+            r1 += m * (wda * cf * m.dot(g));
+            area += wda;
+        })
+        .ok()?;
+    }
+    let (a11, a12, a21, a22) = (r0.dot(fh), r1.dot(fh), r0.dot(g), r1.dot(g));
+    let det = a11 * a22 - a12 * a21;
+    if !(det.abs() > tol.ang * area * area) {
+        return None;
+    }
+    Some((fm * a22 / det, -fm * a21 / det))
+}
+
+/// What a face shows for a bearing on a picked hole or shaft: the fitted cylinder and the pressure's peak p0 (MPa,
+/// at θ = 0) and asymmetry term p1 (MPa).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BearingPressure {
+    pub cylinder: Cylinder,
+    pub p0: f64,
+    pub p1: f64,
+}
+
+/// The bearing pressure a force `total` puts on the face `face` of `mesh` (six-node boundary triangles): the same fit,
+/// the same refusals (`NoSuchFace`, `NotCylindrical`, `BearingAlongAxis`, `FaceSingular`, `NonFinite`) and the same
+/// (p0, p1) a study's `Load::Bearing` assembles. Refusals name load 0.
+pub fn bearing_pressure(mesh: &volmesh_core::VolMesh, face: volmesh_core::Name, total: Vec3, tol: geom_core::Tol) -> Result<BearingPressure, FeaError> {
+    if !total.is_finite() {
+        return Err(FeaError::NonFinite { what: "load", index: 0 });
+    }
+    let c = crate::cylinder::cylinder(mesh, face, tol).map_err(|e| match e {
+        FeaError::NotCylindrical { name, deviation, .. } => FeaError::NotCylindrical { name, item: "load", index: 0, deviation },
+        FeaError::NoSuchFace { name, .. } => FeaError::NoSuchFace { name, item: "load", index: 0 },
+        e => e,
+    })?;
+    let axial = total.dot(c.axis);
+    if !(axial.abs() <= tol.ang * total.mag()) {
+        return Err(FeaError::BearingAlongAxis { load: 0, name: face, axial });
+    }
+    let tris: Vec<Vec<Vec3>> =
+        mesh.boundary.iter().filter(|b| b.name == face).map(|b| b.nodes.iter().map(|&i| mesh.nodes[i as usize]).collect()).collect();
+    let (p0, p1) = bearing_coefficients(&tris, &c, total, tol).ok_or(FeaError::FaceSingular { load: 0, name: face })?;
+    Ok(BearingPressure { cylinder: c, p0, p1 })
+}
+
+/// THE REMOTE TRACTION t(x) = a + b × (x − c) on a face (its triangles' 3 or 6 node coordinates), c the face's area
+/// centroid, carrying the resultant force `force` and, about c, the moment M_c: (at − c) × force for a force acting at
+/// `at` (`couple` = Err(at)), or the couple M itself (`couple` = Ok(M), with `force` zero). Returns (a, b, c); None when
+/// the area second-moment tensor is not positive definite (a face of no area).
+///
+/// Why this field (the least-squares one): among all tractions with ∫ t dA = F and ∫ (x − c) × t dA = M_c, minimise
+/// ∫ |t|² dA. Both constraints are linear functionals of t, ∫ t · e_i dA and ∫ t · (e_i × (x − c)) dA (since
+/// (r × t) · e_i = t · (e_i × r)), so the minimiser lies in their span: t = λ + μ × (x − c) (Lagrange; the Riesz
+/// representers of the constraints). With r = x − c and ∫ r dA = 0 (the centroid): ∫ t dA = λ A, so a = F / A; and
+/// ∫ r × (μ × r) dA = ∫ (|r|² I − r rᵀ) dA μ = J_c μ, so b = J_c⁻¹ M_c, J_c the face area's polar second-moment
+/// tensor (positive definite for any face of area: on a plane its eigenvalues are ∫ |r|², ∫ r_1², ∫ r_2²). A, c and J_c
+/// are summed on [`face_quadrature`]'s points, so the assembled nodal loads carry F and M_c to rounding (its identity).
+/// For a uniform section loaded by a remote force this is the beam theory end load: uniform shear plus the linear
+/// bending and torsion stresses (a circular section's torsion: τ = T r / J, the exact Saint-Venant end traction).
+pub(crate) fn remote_traction(tris: &[Vec<Vec3>], force: Vec3, couple: Result<Vec3, Vec3>) -> Option<(Vec3, Vec3, Vec3)> {
+    let (mut area, mut first) = (0.0f64, Vec3::ZERO);
+    for t in tris {
+        face_quadrature(t, &mut |x, _, wda, _| {
+            area += wda;
+            first += x * wda;
+        })
+        .ok()?;
+    }
+    if !(area > 0.0) {
+        return None;
+    }
+    let c = first * (1.0 / area);
+    let mut j = [0.0f64; 9];
+    for t in tris {
+        face_quadrature(t, &mut |x, _, wda, _| {
+            let r = x - c;
+            let rr = [r.x, r.y, r.z];
+            let r2 = r.dot(r);
+            for p in 0..3 {
+                for q in 0..3 {
+                    j[3 * p + q] += wda * (if p == q { r2 } else { 0.0 } - rr[p] * rr[q]);
+                }
+            }
+        })
+        .ok()?;
+    }
+    let mc = match couple {
+        Ok(m) => m,
+        Err(at) => (at - c).cross(force),
+    };
+    let mut b = [mc.x, mc.y, mc.z];
+    if !geom_core::linalg::cholesky_solve(&mut j, 3, &mut b) {
+        return None;
+    }
+    Some((force * (1.0 / area), Vec3::new(b[0], b[1], b[2]), c))
 }

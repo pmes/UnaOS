@@ -18,6 +18,9 @@
 //!   (`crate::cylinder`), `NotCylindrical` otherwise. PRESCRIBED (FEA-PRESCRIBED, SR1349): `Moved` (a face translated
 //!   rigidly), `CylinderMoved` (a cylinder face slid along its axis), `PointMoved`; through the same elimination
 //!   (crate::solve), with the reactions, the balance and the energy identity restated for them (crate::result).
+//! * VUGFEASUPPORTS (LEDGER SR1349): `Bearing` (a pin's force on the half of a hole wall facing it, the cosine pressure),
+//!   `Remote` (a force acting at a point off the face) and `Moment` (a couple), each carried by the face as a traction
+//!   whose resultants the nodal loads reproduce to rounding (crate::load).
 //! * `Force` is a total vector spread as a UNIFORM traction over the face (its area by the same quadrature the traction
 //!   integrates, so the assembled total equals the given vector to rounding); a uniform traction applies no moment about
 //!   the face's centroid. `Pressure` is the follower load, positive INTO the body. `Gravity` is the body force ρ g with
@@ -36,7 +39,7 @@ use volmesh_core::{Name, VolMesh};
 
 use crate::FeaError;
 use crate::assemble::constitutive;
-use crate::load::{body_force, face_pressure, face_traction};
+use crate::load::{bearing_coefficients, bearing_traction, body_force, face_pressure, face_traction, face_traction_field, remote_traction};
 use crate::result::{self, StudyResult};
 use crate::shape::Order;
 use crate::solve;
@@ -123,13 +126,26 @@ pub enum Load {
     Pressure { face: Name, p: f64 },
     /// An acceleration (mm/s²); the body force is ρ g.
     Gravity { g: Vec3 },
+    /// A force (N) carried through a pin or a shaft by the half of a CYLINDRICAL face facing it: the cosine bearing
+    /// pressure p0 cos θ over |θ| < 90 degrees about the force (crate::load `bearing_pressure`), its resultant exactly
+    /// `total` and its moment about the fitted axis zero. A component along the axis refuses `BearingAlongAxis`.
+    Bearing { face: Name, total: Vec3 },
+    /// A force (N) acting at the point `at` (a lever, a bracket arm), carried by the face as the least-squares traction
+    /// with the same resultant force and moment about any point (crate::load `remote_traction`).
+    Remote { face: Name, force: Vec3, at: Vec3 },
+    /// A couple (N mm) carried by the face as the least-squares traction with zero resultant force.
+    Moment { face: Name, moment: Vec3 },
 }
 
 impl Load {
     /// The face a face load names (None for gravity).
     pub fn face(&self) -> Option<Name> {
         match *self {
-            Load::Force { face, .. } | Load::Pressure { face, .. } => Some(face),
+            Load::Force { face, .. }
+            | Load::Pressure { face, .. }
+            | Load::Bearing { face, .. }
+            | Load::Remote { face, .. }
+            | Load::Moment { face, .. } => Some(face),
             Load::Gravity { .. } => None,
         }
     }
@@ -339,6 +355,44 @@ fn loads(s: &Study, a: &Active, faces: &support::Faces) -> Result<(Vec<f64>, boo
                 for &t in &faces.loads[li] {
                     let fnodes = &a.faces[t].1[..a.face_nodes];
                     let fe = face_pressure(&a.face_coords(&a.faces[t].1), p)?;
+                    add(&mut f, fnodes, &fe);
+                }
+            }
+            Load::Bearing { total, face } => {
+                if !total.is_finite() {
+                    return Err(FeaError::NonFinite { what: "load", index: li });
+                }
+                // The fit and the axial refusal ran in `support::frames`.
+                let c = faces.fits.get(li).copied().flatten().ok_or(FeaError::NotCylindrical { name: face, item: "load", index: li, deviation: f64::INFINITY })?;
+                let tris: Vec<Vec<Vec3>> = faces.loads[li].iter().map(|&t| a.face_coords(&a.faces[t].1)).collect();
+                let (p0, p1) = bearing_coefficients(&tris, &c, total, s.tol).ok_or(FeaError::FaceSingular { load: li, name: face })?;
+                for (k, &t) in faces.loads[li].iter().enumerate() {
+                    let fnodes = &a.faces[t].1[..a.face_nodes];
+                    let fe = face_traction_field(&tris[k], &|x, n| bearing_traction(&c, total, p0, p1, x, n))?;
+                    add(&mut f, fnodes, &fe);
+                }
+            }
+            Load::Remote { .. } | Load::Moment { .. } => {
+                let (face, force, couple) = match *load {
+                    Load::Remote { face, force, at } => {
+                        if !(force.is_finite() && at.is_finite()) {
+                            return Err(FeaError::NonFinite { what: "load", index: li });
+                        }
+                        (face, force, Err(at))
+                    }
+                    Load::Moment { face, moment } => {
+                        if !moment.is_finite() {
+                            return Err(FeaError::NonFinite { what: "load", index: li });
+                        }
+                        (face, Vec3::ZERO, Ok(moment))
+                    }
+                    _ => unreachable!(),
+                };
+                let tris: Vec<Vec<Vec3>> = faces.loads[li].iter().map(|&t| a.face_coords(&a.faces[t].1)).collect();
+                let (lin, rot, c) = remote_traction(&tris, force, couple).ok_or(FeaError::FaceSingular { load: li, name: face })?;
+                for (k, &t) in faces.loads[li].iter().enumerate() {
+                    let fnodes = &a.faces[t].1[..a.face_nodes];
+                    let fe = face_traction_field(&tris[k], &|x, _| lin + rot.cross(x - c))?;
                     add(&mut f, fnodes, &fe);
                 }
             }
