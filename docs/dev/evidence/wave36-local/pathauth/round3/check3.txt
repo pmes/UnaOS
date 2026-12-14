@@ -43,3 +43,15 @@ cargo test -p pathauth_core -p trash_core (once):
 test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+Rev1 at 55fdc64e7: eight compile legs (adds x86img: witness,wc,selfdiag,unafs,ahci,ahci-write,ahciroot,login,holocron,linuxabi,busreg,una; armd; armimg: baremetal,pi,desktop_firmware,login,holocron,unafs,una,witness):
+x86t rc=0
+x86s rc=0
+x86w rc=0
+x86img rc=0
+armt rc=0
+arms rc=0
+armd rc=0
+armimg rc=0
+legsrc=0
+./arroyo gates (before the rev1 commits, same code): GATES: 25 run 24 green -> FAIL  (logs: target/gates/)

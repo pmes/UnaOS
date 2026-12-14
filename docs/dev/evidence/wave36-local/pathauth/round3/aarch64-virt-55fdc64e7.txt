@@ -1,0 +1,21 @@
+# aarch64 lane at 55fdc64e7 — QEMU virt: UNAOS_SELFDIAG=1 UNAOS_LOGIN=1 UNAOS_HOLOCRON=1 ./arroyo test-arm 600
+arm runrc=0
+[0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,holocron,login,tests-at-boot,census,smolnet,selfdiag,sdwrite[0m
+--- .run
+mode=full
+completion_at=-
+grace=20
+wall=600.0
+cap=600
+spec=-
+sha=55fdc64e
+label=test-arm
+artifact=/home/pmes/src/github.com/pmes/exec/pathauth/unaos/target/aarch64_esp
+log_bytes=256700
+log_sha256=58af2db4a306905ce1a41effa181acc7dea45a5b8b5b20216032ffe44256ce6f
+--- awk [pathauth] / :: PATHAUTH / step=tree / [users] (no [pathauth] or :: PATHAUTH line exists in this log)
+[boot] step=users-load begin at_ms=7208 budget_ms=249
+[boot] step=users-load end ms=16558 budget_ms=249 over=1 blocks_read=0 blocks_written=0 cmds=0 store=none passes=4096
+[users] stage-resolve sub=stage-witness why=no-store at_ms=23768
+[users] stage-resolve sub=published why=no-store at_ms=23770
+[users] el0-fat volume did not mount after 4096 passes — last=NotFat — store unavailable this boot

@@ -1,0 +1,67 @@
+# x86 native lane at 55fdc64e7 — excerpt by awk: .run, [pathauth], :: PATHAUTH, [users] home, [boot] step=tree-stamp, [notice]
+# card: ./arroyo test 30 (stage) then ./arroyo twoboot --build-card, at 55fdc64e7
+# command: UNAOS_QEMU_FULL=1 UNAOS_UNAFS=1 UNAOS_SELFDIAG=1 UNAOS_AHCI=1 UNAOS_AHCI_WRITE=1 UNAOS_AHCIROOT=1 UNAOS_LOGIN=1 UNAOS_HOLOCRON=1 UNAOS_AHCI_DISK=<card> ./arroyo test 900
+x86 runrc=1
+[0;33m⚡ kernel features: witness,ehcihid,kbdwit,sdw,sdhcblk,holocron,login,tests-at-boot,census,smolnet,selfdiag,sdwrite,ahci,ahci-write,unafs,ahciroot[0m
+--- .run
+mode=full
+completion_at=-
+grace=20
+wall=900.7
+cap=900
+spec=/home/pmes/src/github.com/pmes/exec/pathauth/unaos/scripts/specs/x86-test.spec
+sha=55fdc64e
+label=test
+completion=complete
+complete_line=2267
+artifact=/home/pmes/src/github.com/pmes/exec/pathauth/unaos/target/x86_64_esp
+log_bytes=601867
+log_sha256=b6e421c337a9687c42d2aca6177b3ddc7c96341998cfdce548146576eea00903
+---
+[boot] step=tree-stamp begin at_ms=3911 budget_ms=5000
+[pathauth] trees owner=machine dirs=4 stamped=1 scratch=/var/tmp varlog_rows=0 varlog_held=0 healed=0
+[boot] step=tree-stamp end ms=158 budget_ms=5000 over=0 blocks_read=0 blocks_written=0 cmds=0 ok
+[users] home=/home/una created volume=unafs
+[users] home=una owner=set uid=13023868 was=created
+[pathauth] store=users made-by=kernel (users::create_user uid=13023869 admin=false)
+[pathauth] store=bond made-by=kernel (holocron::put + flush_if_dirty, dirty=true)
+[pathauth] probe=users op=r path=/system/USERS.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=users op=r path=/system/USERS.DAT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=bond path=/system/BTBOND.DAT absent
+[pathauth] probe=leaf-read op=r path=/system/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=leaf-write op=w path=/system/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=leaf-adopt path=/system/PAWIT.DAT sysleaf=kernel-bytes
+[pathauth] probe=leaf-unlink op=u path=/system/PAWIT.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=sys-create op=c path=/system/pawit-new.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=trust-write op=w path=/system/trust/roots.pem as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=trust-read op=r path=/system/trust/roots.pem as=anon -> rc=32768 bytes=32768 served
+[pathauth] probe=src-write op=c path=/boot/SRC/pawit.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=fat-users path=/boot/USERS.DAT absent
+[pathauth] probe=fat-bond path=/boot/HCRON/BTBOND.DAT absent
+[pathauth] probe=app-read op=r path=/apps/MIDDEN.ELF as=anon -> rc=32768 bytes=32768 served
+[pathauth] foreign-fat read refused volume=UNAOS SDHC4 path=/USERS.DAT principal=anon
+[pathauth] probe=vol-users op=r path=/volumes/UNAOS SDHC4/USERS.DAT as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-users op=r path=/volumes/UNAOS SDHC4/USERS.DAT as=user:pawit#4242 -> rc=-13 bytes=0 refused
+[pathauth] probe=vol-* mounts=5 stores-found=1
+[pathauth] probe=oracle-size present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=anon -> rc=-13,-13 refused
+[pathauth] probe=oracle-empty present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=anon -> rc=-13,-13 refused
+[pathauth] probe=oracle-mkdirs present=/system/USERS.DAT/x/y absent=/system/PAWITNO.DAT/x/y as=anon -> rc=-13,-13 refused
+[pathauth] probe=oracle-size present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=user:pawit#4242 -> rc=-13,-13 refused
+[pathauth] probe=oracle-empty present=/system/USERS.DAT absent=/system/PAWITNO.DAT as=user:pawit#4242 -> rc=-13,-13 refused
+[pathauth] probe=oracle-mkdirs present=/system/USERS.DAT/x/y absent=/system/PAWITNO.DAT/x/y as=user:pawit#4242 -> rc=-13,-13 refused
+[pathauth] probe=home-squat op=c path=/home/pawitf/x as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=home-rename op=m path=/home as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=root-create op=c path=/pawit-root.txt as=anon -> rc=-13 bytes=0 refused
+[users] home=pawitu held=/home/.held-pawitu-0 row=user:pawit#4242 inside_foreign=true -> fresh home
+[users] home=/home/pawitu created volume=unafs
+[users] home=pawitu owner=set uid=13023869 was=created
+[pathauth] probe=home-held path=/home/pawitu ensure=Ok(()) owner=user:pawitu#13023869 planted_in_new_home=false -> refused (held aside, fresh home)
+[pathauth] probe=varlog-plant op=c path=/var/log/panic.last as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=admin-* skip (no administrator made on this boot)
+[pathauth] probe=trash-forge op=a path=/var/tmp/pawit-own.txt as=anon -> rc=-13 bytes=0 refused
+[pathauth] probe=trash-own-stamp op=a value=its-own-path -> served
+[pathauth] probe=trash-restore origin=/apps/PAWITR.ELF -> Err("origin /apps/PAWITR.ELF is outside /home") moved=false refused
+[pathauth] trees NOT stamped reason=forced latched=boot (every ring-3 write refuses until the next boot)
+[pathauth] write refused reason=unstamped:forced notice=no-glass (shown once per boot)
+[pathauth] probe=stamp-latch first_refused=true second_refused=true stamp_runs=1 latched=true -> refused
+:: PATHAUTH: root=native holes=0 refused=24 public_ok=3 public_bad=0 absent=3 served=[] -> PASS ::

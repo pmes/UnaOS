@@ -888,8 +888,10 @@ written with more authority than that program; the kernel's own directories and 
 ordinary ACL protects them; on doubt, refusal. A row is `[x]` only where a capture at the tip shows it on that arch.
 Every capture in `dev/evidence/wave36-local/pathauth/round2/` was taken at 9c3c37ccc (the x86 code; 0cc722203 only
 moved a cfg on the aarch64 witness), NOT at the branch tip: PATHAUTH3 (below) changed the code under these rows after
-it, so no row of this section is `[x]` until a capture at the tip shows it. "Shown" below names that commit.
-- [ ] **MEDIUM — the path door was a size and existence oracle (1e; x86 QEMU-shown on the native root, aarch64 compiled only).** `write_as` asked `mt.stat` before any
+it. The x86 native-root lane ran again at 55fdc64e7 (`dev/evidence/wave36-local/pathauth/round3/x86-native-55fdc64e7.txt`,
+`:: PATHAUTH: root=native holes=0 refused=24 … -> PASS ::`); a row is `[x]` again only where that capture shows it, on
+x86 only. The FAT-root lane and every aarch64 lane have not run at the tip.
+- [x] **(x86 at 55fdc64e7: oracle-size / oracle-empty / oracle-mkdirs, `anon` and the stranger, all `rc=-13,-13 refused`) MEDIUM — the path door was a size and existence oracle (1e; x86 QEMU-shown on the native root, aarch64 compiled only).** `write_as` asked `mt.stat` before any
   authorization: a non-TRUNC write past the end answered `-EINVAL`, an absent path `-ENOENT`, an empty write `0` with no
   authorization at all, and MKDIRS leaked the same way, so any program learned the size and existence of the accounts
   file, the pairing store and files in other homes. Now the door AUTHORIZES FIRST (`fs::pathauth::may_write_at`: WRITE
@@ -903,7 +905,7 @@ it, so no row of this section is `[x]` until a capture at the tip shows it. "Sho
   `oracle-mkdirs … rc=-20,-13` for `anon` and the stranger; after, all six `rc=-13,-13 refused`. On a FAT root the
   oracle probe found no store at `/USERS.DAT` (the store is on another volume, row below) and did not run there.
 - [ ] aarch64 half of the item above: the same `fs::pathauth` body; compiled, no run on aarch64.
-- [ ] **HIGH — a program could take a future user's home, or `/home` itself (4a, native root; x86 QEMU-shown, aarch64 compiled only).**
+- [x] **(x86 at 55fdc64e7: home-squat, home-rename, root-create `rc=-13 refused`; home-held held aside) HIGH — a program could take a future user's home, or `/home` itself (4a, native root; x86 QEMU-shown, aarch64 compiled only).**
   `/home` was kernel-made with no row and `/` carried none, and a create asks only the parent: any program
   `PATH_W_MKDIRS`'d `/home/<future user>` (HOMEPRIV's `home_owner_row` never rewrote an existing row, so the new user's
   home stayed the program's), or renamed `/home` away and recreated it. Now the kernel's own directories
@@ -928,7 +930,7 @@ it, so no row of this section is `[x]` until a capture at the tip shows it. "Sho
   it is given a row — public to READ, to WRITE (overwrite, truncate, retag) and to QUERY (its tags and name answer any
   program's `SYS_QUERY`), not only readable; the inherited-row design that closes this is PATHAUTH3 §6, not coded; a FAT root has no owner attribute: a user recreated under the same NAME reads the old user's FAT home
   (owed: `delete_user` holding the FAT home aside); with no session, UNA's workspace `/` can no longer create there.
-- [ ] **HIGH — `/var/log` was any program's (1c, the directory half; native root; x86 QEMU-shown).** It was kernel-made and row-less, so a
+- [x] **(x86 at 55fdc64e7: varlog-plant `rc=-13 refused`) HIGH — `/var/log` was any program's (1c, the directory half; native root; x86 QEMU-shown).** It was kernel-made and row-less, so a
   program wrote `/var/log/panic.last` (the next boot's "Last session" notice then opened the path it named) and the boot
   witness logs, and could fill the volume through it. Now `/var` and `/var/log` are `machine`, the kernel's files there
   are `machine` (create_row; row-less ones stamped at the first stamp), so no program creates, writes, renames or
@@ -946,7 +948,7 @@ it, so no row of this section is `[x]` until a capture at the tip shows it. "Sho
   record, said; the kernel no longer appends the next boot's outcome into a program's record (bootwit's
   `fill_next_boot` reads only `/var/log`, where no program writes). Host test `the_panic_notice_acts_only_on_the_kernels_marker_and_log`;
   witness `varlog-plant` (the plant itself is refused).
-- [ ] **HIGH — one Restore click moved a program's file wherever it named (1d; x86 QEMU-shown on the native root, host-tested).** `trash_core::restore` renamed
+- [x] **(x86 at 55fdc64e7: trash-forge `rc=-13 refused`, trash-restore refused, trash-own-stamp served) HIGH — one Restore click moved a program's file wherever it named (1d; x86 QEMU-shown on the native root, host-tested).** `trash_core::restore` renamed
   `<home>/.Trash/<name>` to the item's `una:trash-origin` as KERNEL_PRINCIPAL, and that key was not reserved, so a
   program stamped its own file `una:trash-origin=/apps/X.ELF` (or `/system/types/…`, `/lib/…`) and the restore moved
   it there. Now: (a) `trash_core::restore` puts an item back only under the restoring person's home
@@ -1025,7 +1027,7 @@ it, so no row of this section is `[x]` until a capture at the tip shows it. "Sho
   are data the kernel rebuilds owner rows from, so no principal but the kernel touches them). Witness
   `admin-rename-system`, `admin-unlink-store` — compiled; they ran on no lane in this arc (the witness's made user was
   not the administrator on either lane: `probe=admin-* skip (no administrator made on this boot)`).
-- [ ] **HIGH — the accounts file could sit on a world-readable volume (the store on another FAT mount; x86 QEMU-shown on both roots).**
+- [x] **(x86 at 55fdc64e7: vol-users on `/volumes/UNAOS SDHC4` as `anon` and the stranger `rc=-13 refused` — native root only) HIGH — the accounts file could sit on a world-readable volume (the store on another FAT mount; x86 QEMU-shown on both roots).**
   PATHAUTH refused the kernel-only set (`USERS.DAT`, `USERS.NEW`, `UNAFS.ATR`, the `HCRON` tree) on the six boot-FAT
   mounts only; the users service may pin its store to another FAT volume (the QEMU FAT-root lane pins it to the SD card,
   `[users] seat store=fat:/USERS.DAT … via=sdhc`), mounted at `/volumes/<name>` with the foreign posture, world-readable
@@ -1073,7 +1075,12 @@ shipped) and run on NO lane; none is `[x]`.
   secured at startup. Restart; if this repeats, the disk needs repair." (not remembered across boots, unlike
   `refused_by`: a disk that fails every boot says so every boot). A caller that finds the stamp running waits, bounded
   at 5000 ms of `arch::ms()`, then `stamp-busy` for that call. Witness `probe=stamp-latch` (test images): the next
-  stamp forced to fail, two `anon` creates → both refused, `stamp_runs=1`, latched. Open: a build without `login` has
+  stamp forced to fail, two `anon` creates → both refused, `stamp_runs=1`, latched. At 55fdc64e7 (x86 native lane):
+  `[boot] step=tree-stamp … ok`, the forced leg's one line `trees NOT stamped reason=forced latched=boot`, `write
+  refused reason=unstamped:forced notice=no-glass` (that lane's image has no `wc`: the glass notice is NOT shown on
+  any capture), `probe=stamp-latch first_refused=true second_refused=true stamp_runs=1 latched=true`; the healing arms
+  ran on no capture. The run at 49c35d749 showed the defect this row's rev1 fixed: `trees NOT stamped
+  reason=scratch-row` 26 times on a fresh card, and no PATHAUTH verdict. Open: a build without `login` has
   no boot step; its first mutating verb stamps.
 - [ ] **x86 `irqstorage` dynamic `SYS_OPEN` asks the boot-FAT posture first.** `open_dynamic_ondisk` asks
   `boot_fat_read` / `boot_fat_write` / `boot_fat_create` as the caller before any `submit_stat` / `submit_create`.
