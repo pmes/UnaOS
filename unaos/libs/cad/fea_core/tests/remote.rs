@@ -53,10 +53,10 @@ fn a_force_beyond_the_tip_and_a_couple_load_the_cantilever_as_beam_theory_says()
         let force = Vec3::new(0.0, -P, 0.0);
         let at = Vec3::new(5.0, 5.0, L + A);
         let mut s = Study::new(&m, &mat, T);
-        s.supports = vec![Support::Fixed { face: root }];
-        s.loads = vec![Load::Remote { face: tip, force, at }];
+        s.supports = vec![Support::Fixed { face: root.clone() }];
+        s.loads = vec![Load::Remote { face: tip.clone(), force, at }];
         let mut sm = s.clone();
-        sm.loads = vec![Load::Moment { face: tip, moment: Vec3::new(P * A, 0.0, 0.0) }];
+        sm.loads = vec![Load::Moment { face: tip.clone(), moment: Vec3::new(P * A, 0.0, 0.0) }];
         let (rr, rm) = if k == 0 {
             let (re, _, x) = both_roads("remote h 5", &s);
             assert!(x <= PIN_ROADS, "roads {x}");
@@ -68,8 +68,8 @@ fn a_force_beyond_the_tip_and_a_couple_load_the_cantilever_as_beam_theory_says()
             sm.road = Road::Pcg;
             (timed("remote h 3.333", &s).0, timed("moment h 3.333", &sm).0)
         };
-        let wr = -face_mean(&m, tip, &rr).y;
-        let wm = -face_mean(&m, tip, &rm).y;
+        let wr = -face_mean(&m, &tip, &rr).y;
+        let wm = -face_mean(&m, &tip, &rm).y;
         let (fr, mr) = resultants(&rr, force, at);
         let (fm, mm) = resultants(&rm, Vec3::ZERO, at);
         println!(

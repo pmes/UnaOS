@@ -1,0 +1,183 @@
+   Compiling volmesh_core v0.1.0 (/home/user/exec/vugstudy/unaos/libs/cad/volmesh_core)
+    Finished `test` profile [unoptimized] target(s) in 0.48s
+     Running tests/durable.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/volmesh_core/215f02194b4cc364/out/durable-215f02194b4cc364)
+
+running 3 tests
+NoSuchFace: the size field names the face [swept extrude 77], which the body does not carry as a side or cap face ([swept extrude 77] is on no face of the body)
+test an_unresolved_size_word_refuses_by_name ... ok
+swept: 900 triangles on 7 caller faces, heap 189032 bytes
+general: 96 triangles, heap 28844 bytes
+test every_road_tags_against_the_body_it_was_asked_to_mesh ... ok
+hole sized by [swept extrude 4]: 4263 nodes (unsized 2787)
+AmbiguousFace: the size field names the face [extrude side 0 1], which is 2 faces of the body; name one of them by its source word
+test a_size_field_names_its_face_by_the_durable_word ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+     Running tests/general_refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/volmesh_core/846fdfb99047690b/out/general_refuse-846fdfb99047690b)
+
+running 4 tests
+MultipleSolids: the body is 2 separate solids; a mesh for analysis is one solid
+UnsupportedSurface: face Id(39) is a Cone; the general mesher takes planes and cylinders
+test bodies_outside_the_road_refuse_by_name ... ok
+MeshTooCoarse: Edge { id: Id(10) } at h 5 spans more than 45 degrees per element edge; h 3.926991 passes
+test size_field_refusals_name_what ... ok
+SharpFaceCorner: face Id(16) has a 50.00 degree corner at vertex Id(1), under 60
+SharpEdge: the faces at edge Id(12) meet at 73.30 degrees, under 90
+test sharp_corners_and_edges_refuse_by_name ... ok
+NotConforming: the mesh did not conform to the body within 1 rounds; last at (0.833, 0.833, 0.000)
+test the_round_bound_refuses_not_conforming ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+
+     Running tests/graded.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/volmesh_core/6a3b5bc4d6939c2b/out/graded-6a3b5bc4d6939c2b)
+
+running 4 tests
+quarter annulus toward r_i n 2 h_far 5: mesh: 510 nodes (93 corners), 246 T10, min 2D angle 31.09 deg, min dihedral 17.45 deg, volume 2356.198501 mm3 (body 2356.194490); 2 layers; 100 ms
+  volume 2356.198501059144 vs quadratic closed form 2356.1985010591416 (rel 9.650022073311083e-16); vs exact (rel 1.7022647390656883e-6)
+  total area 1142.4757263135314 vs brep 1142.4777960769375 (rel 1.8116443165943221e-6)
+  size conformance edge / h(mid) 0.497 .. 1.075; gradation: field 1.2448 (grade 1.3), boundary consecutive 1.990, interior adjacent 1.271; dihedral 17.45 .. 144.78
+quarter plate n 2 h_far 10: mesh: 2562 nodes (454 corners), 1203 T10, min 2D angle 24.74 deg, min dihedral 10.63 deg, volume 19843.042621 mm3 (body 19842.920367); 1 layers; 107 ms
+  volume 19843.04262148439 vs quadratic closed form 19843.04262148439 (rel 0e0); vs exact (rel 6.161097339252454e-6)
+  total area 20634.446632595475 vs brep 20634.336293856402 (rel 5.347336473576244e-6)
+  size conformance edge / h(mid) 0.455 .. 1.135; gradation: field 1.2372 (grade 1.3), boundary consecutive 2.000, interior adjacent 1.491; dihedral 10.63 .. 117.69
+revolved wall n 2 h_far 8: mesh: 1248 nodes (208 corners), 672 T10, min 2D angle 43.83 deg, min dihedral 24.92 deg, volume 18848.626300 mm3 (body 18849.555922); 16 layers; 138 ms
+  estimate 1557 vs 1203 elements: ratio 1.294
+  volume 18848.62630022292 vs quadratic closed form 18848.626300222983 (rel 3.2811749108648558e-15); vs exact (rel 4.9317942539721804e-5)
+  total area 5654.681407230351 vs brep 5654.86677646164 (rel 3.2780477174185325e-5)
+  size conformance edge / h(mid) 0.621 .. 0.902; gradation: field 1.0000 (grade 1.3), boundary consecutive 1.000, interior adjacent 1.261; dihedral 24.92 .. 130.90
+  estimate 1200 vs 672 elements: ratio 1.786
+  estimate 396 vs 246 elements: ratio 1.610
+revolved wall n 4 h_far 8: mesh: 1248 nodes (208 corners), 672 T10, min 2D angle 43.83 deg, min dihedral 24.92 deg, volume 18848.626300 mm3 (body 18849.555922); 16 layers; 147 ms
+  volume 18848.62630022292 vs quadratic closed form 18848.626300222983 (rel 3.2811749108648558e-15); vs exact (rel 4.9317942539721804e-5)
+  total area 5654.681407230351 vs brep 5654.86677646164 (rel 3.2780477174185325e-5)
+  size conformance edge / h(mid) 0.621 .. 0.902; gradation: field 1.0000 (grade 1.3), boundary consecutive 1.000, interior adjacent 1.261; dihedral 24.92 .. 130.90
+  estimate 1200 vs 672 elements: ratio 1.786
+quarter plate n 4 h_far 10: mesh: 2787 nodes (496 corners), 1302 T10, min 2D angle 24.67 deg, min dihedral 10.43 deg, volume 19842.926299 mm3 (body 19842.920367); 1 layers; 209 ms
+  volume 19842.92629891558 vs quadratic closed form 19842.926298915587 (rel 3.6667765150047734e-16); vs exact (rel 2.9892752466474236e-7)
+  total area 20634.341635938337 vs brep 20634.336293856402 (rel 2.588928404996369e-7)
+  size conformance edge / h(mid) 0.459 .. 1.139; gradation: field 1.2947 (grade 1.3), boundary consecutive 2.000, interior adjacent 1.584; dihedral 10.43 .. 125.99
+  estimate 1680 vs 1302 elements: ratio 1.290
+quarter annulus toward r_i n 4 h_far 5: mesh: 1060 nodes (183 corners), 546 T10, min 2D angle 23.99 deg, min dihedral 8.92 deg, volume 2356.186152 mm3 (body 2356.194490); 2 layers; 197 ms
+  volume 2356.186152023889 vs quadratic closed form 2356.1861520238863 (rel 1.1580087180187809e-15); vs exact (rel 3.5388286028598673e-6)
+  total area 1142.4754764395063 vs brep 1142.4777960769375 (rel 2.0303566853495984e-6)
+  size conformance edge / h(mid) 0.453 .. 1.076; gradation: field 1.2918 (grade 1.3), boundary consecutive 1.998, interior adjacent 1.730; dihedral 8.92 .. 154.15
+revolved wall n 8 h_far 8: mesh: 2496 nodes (416 corners), 1344 T10, min 2D angle 43.83 deg, min dihedral 15.77 deg, volume 18849.497620 mm3 (body 18849.555922); 32 layers; 193 ms
+  volume 18849.497619851623 vs quadratic closed form 18849.49761985141 (rel 1.1387080650487017e-14); vs exact (rel 3.0930005660494002e-6)
+  total area 5654.855124928568 vs brep 5654.86677646164 (rel 2.060443425550914e-6)
+  size conformance edge / h(mid) 0.621 .. 0.902; gradation: field 1.0000 (grade 1.3), boundary consecutive 1.000, interior adjacent 1.261; dihedral 15.77 .. 119.54
+  estimate 2400 vs 1344 elements: ratio 1.786
+  estimate 774 vs 546 elements: ratio 1.418
+annulus n 2 h_far 8: mesh: 700 nodes (123 corners), 348 T10, min 2D angle 36.34 deg, min dihedral 27.52 deg, volume 9426.603297 mm3 (body 9424.777961); 2 layers; 691 ms
+quarter plate n 8 h_far 10: mesh: 3399 nodes (604 corners), 1590 T10, min 2D angle 23.76 deg, min dihedral 10.53 deg, volume 19842.920796 mm3 (body 19842.920367); 1 layers; 293 ms
+  volume 9426.603296503079 vs quadratic closed form 9426.603296503083 (rel 3.859267959691554e-16); vs exact (rel 1.936741365470664e-4)
+  total area 3770.006729272075 vs brep 3769.9111843077544 (rel 2.53440889319509e-5)
+  size conformance edge / h(mid) 0.580 .. 1.115; gradation: field 1.0186 (grade 1.3), boundary consecutive 1.000, interior adjacent 1.371; dihedral 27.52 .. 127.48
+  volume 19842.92079623593 vs quadratic closed form 19842.920796235925 (rel 1.833388765922915e-16); vs exact (rel 2.1615538880648176e-8)
+  total area 20634.336679946264 vs brep 20634.336293856402 (rel 1.8711038529358068e-8)
+  size conformance edge / h(mid) 0.453 .. 1.154; gradation: field 1.2939 (grade 1.3), boundary consecutive 2.683, interior adjacent 1.638; dihedral 10.53 .. 134.10
+  estimate 2007 vs 1590 elements: ratio 1.262
+revolved wall n 16 h_far 8: mesh: 4992 nodes (832 corners), 2688 T10, min 2D angle 43.83 deg, min dihedral 8.54 deg, volume 18849.552275 mm3 (body 18849.555922); 64 layers; 241 ms
+  volume 18849.552274546197 vs quadratic closed form 18849.552274546146 (rel 2.7020113028393033e-15); vs exact (rel 1.9347896453789285e-7)
+  total area 5654.866047201174 vs brep 5654.86677646164 (rel 1.2896156439886662e-7)
+  size conformance edge / h(mid) 0.621 .. 0.902; gradation: field 1.0000 (grade 1.3), boundary consecutive 1.000, interior adjacent 1.261; dihedral 8.54 .. 107.39
+  estimate 4800 vs 2688 elements: ratio 1.786
+  revolved wall: n 2 -> 4: volume error 4.9317942539721804e-5 -> 4.9317942539721804e-5, observed rate 0.000 (curvature count binding at both: false)
+  revolved wall: n 4 -> 8: volume error 4.9317942539721804e-5 -> 3.0930005660494002e-6, observed rate 3.995 (curvature count binding at both: true)
+  revolved wall: n 8 -> 16: volume error 3.0930005660494002e-6 -> 1.9347896453789285e-7, observed rate 3.999 (curvature count binding at both: true)
+quarter annulus toward r_i n 8 h_far 5: mesh: 4203 nodes (645 corners), 2520 T10, min 2D angle 23.01 deg, min dihedral 8.44 deg, volume 2356.191721 mm3 (body 2356.194490); 4 layers; 438 ms
+  volume 2356.191721424674 vs quadratic closed form 2356.191721424667 (rel 3.0880159487972533e-15); vs exact (rel 1.1751014961558288e-6)
+  total area 1142.4770866515012 vs brep 1142.4777960769375 (rel 6.209533688394645e-7)
+  size conformance edge / h(mid) 0.434 .. 1.108; gradation: field 1.2879 (grade 1.3), boundary consecutive 2.646, interior adjacent 1.558; dihedral 8.44 .. 153.75
+  estimate 576 vs 348 elements: ratio 1.655
+  estimate 3480 vs 2520 elements: ratio 1.381
+quarter plate n 16 h_far 10: mesh: 4140 nodes (734 corners), 1941 T10, min 2D angle 24.64 deg, min dihedral 10.48 deg, volume 19842.920394 mm3 (body 19842.920367); 1 layers; 256 ms
+  volume 19842.92039415071 vs quadratic closed form 19842.920394150664 (rel 2.383405443995714e-15); vs exact (rel 1.3521295609225792e-9)
+  total area 20634.336318004578 vs brep 20634.336293856402 (rel 1.17029088708335e-9)
+  size conformance edge / h(mid) 0.453 .. 1.141; gradation: field 1.2991 (grade 1.3), boundary consecutive 2.684, interior adjacent 1.530; dihedral 10.48 .. 143.55
+  estimate 2736 vs 1941 elements: ratio 1.410
+  quarter plate: n 2 -> 4: volume error 6.161097339252454e-6 -> 2.9892752466474236e-7, observed rate 4.365 (curvature count binding at both: true)
+  quarter plate: n 4 -> 8: volume error 2.9892752466474236e-7 -> 2.1615538880648176e-8, observed rate 3.790 (curvature count binding at both: true)
+  quarter plate: n 8 -> 16: volume error 2.1615538880648176e-8 -> 1.3521295609225792e-9, observed rate 3.999 (curvature count binding at both: true)
+  n 2: hole face nodes largest |r - 10| = 0e0; 2 element edges on the quarter circle
+SEEN revolved wall: min 2D angle 43.831; conformance 0.6211 .. 0.9025; gradation field 1.0000 boundary 1.0000 interior 1.2607; dihedral 8.536 .. 130.900; estimate ratio >= 1.786
+WALL graded_revolved_wall 1.6 s
+test graded_revolved_wall ... ok
+annulus n 4 h_far 8: mesh: 1760 nodes (300 corners), 912 T10, min 2D angle 26.94 deg, min dihedral 17.07 deg, volume 9424.723081 mm3 (body 9424.777961); 2 layers; 507 ms
+  volume 9424.723080561333 vs quadratic closed form 9424.723080561318 (rel 1.5440151507878753e-15); vs exact (rel 5.822970925685073e-6)
+  total area 3769.879777005619 vs brep 3769.9111843077544 (rel 8.3310456400622e-6)
+  size conformance edge / h(mid) 0.478 .. 1.100; gradation: field 1.2966 (grade 1.3), boundary consecutive 1.993, interior adjacent 1.782; dihedral 17.07 .. 145.34
+  n 4: hole face nodes largest |r - 10| = 0e0; 5 element edges on the quarter circle
+  n 8: hole face nodes largest |r - 10| = 0e0; 9 element edges on the quarter circle
+  estimate 1176 vs 912 elements: ratio 1.289
+  n 16: hole face nodes largest |r - 10| = 1.7763568394002505e-15; 18 element edges on the quarter circle
+quarter annulus toward r_i n 16 h_far 5: mesh: 15990 nodes (2296 corners), 10353 T10, min 2D angle 23.52 deg, min dihedral 8.05 deg, volume 2356.194033 mm3 (body 2356.194490); 7 layers; 775 ms
+  volume 2356.1940329268105 vs quadratic closed form 2356.1940329267554 (rel 2.3353097702617195e-14); vs exact (rel 1.9406952025999904e-7)
+  total area 1142.4776805535012 vs brep 1142.4777960769375 (rel 1.0111657023315191e-7)
+  size conformance edge / h(mid) 0.449 .. 1.097; gradation: field 1.2921 (grade 1.3), boundary consecutive 2.678, interior adjacent 1.700; dihedral 8.05 .. 154.75
+  estimate 14217 vs 10353 elements: ratio 1.373
+  quarter annulus toward r_i: n 2 -> 4: volume error 1.7022647390656883e-6 -> 3.5388286028598673e-6, observed rate -1.056 (curvature count binding at both: false)
+  quarter annulus toward r_i: n 4 -> 8: volume error 3.5388286028598673e-6 -> 1.1751014961558288e-6, observed rate 1.590 (curvature count binding at both: false)
+  quarter annulus toward r_i: n 8 -> 16: volume error 1.1751014961558288e-6 -> 1.9406952025999904e-7, observed rate 2.598 (curvature count binding at both: false)
+annulus n 8 h_far 8: mesh: 3820 nodes (630 corners), 2064 T10, min 2D angle 23.43 deg, min dihedral 7.86 deg, volume 9424.745394 mm3 (body 9424.777961); 2 layers; 642 ms
+  volume 9424.745394007314 vs quadratic closed form 9424.745394007305 (rel 9.650071845455132e-16); vs exact (rel 3.4554407754782502e-6)
+  total area 3769.9021014518107 vs brep 3769.9111843077544 (rel 2.40930236804941e-6)
+  size conformance edge / h(mid) 0.499 .. 1.122; gradation: field 1.2961 (grade 1.3), boundary consecutive 1.998, interior adjacent 1.559; dihedral 7.86 .. 154.65
+  n 8: r_i arc 20 pieces, r_o arc 14 pieces
+SEEN quarter annulus: min 2D angle 23.007; conformance 0.4336 .. 1.1076; gradation field 1.2921 boundary 2.6784 interior 1.7296; dihedral 8.051 .. 154.749; estimate ratio >= 1.373
+WALL graded_quarter_annulus_toward_the_bore 2.9 s
+test graded_quarter_annulus_toward_the_bore ... ok
+  estimate 3120 vs 2064 elements: ratio 1.512
+  uniform h 3.93 interior adjacent ratio 1.621
+SEEN quarter plate: min 2D angle 23.764; conformance 0.4529 .. 1.1540; gradation field 1.2991 boundary 2.6842 interior 1.6379; dihedral 10.433 .. 143.554; estimate ratio >= 1.262
+WALL graded_quarter_plate 3.0 s
+test graded_quarter_plate ... ok
+annulus n 16 h_far 8: mesh: 18558 nodes (2755 corners), 11520 T10, min 2D angle 22.86 deg, min dihedral 7.05 deg, volume 9424.776146 mm3 (body 9424.777961); 4 layers; 808 ms
+  volume 9424.776146176688 vs quadratic closed form 9424.776146176762 (rel 7.913033093696715e-15); vs exact (rel 1.9253426436887695e-7)
+  total area 3769.910654240556 vs brep 3769.9111843077544 (rel 1.4060469129244694e-7)
+  size conformance edge / h(mid) 0.499 .. 1.115; gradation: field 1.2978 (grade 1.3), boundary consecutive 1.999, interior adjacent 1.668; dihedral 7.05 .. 153.00
+  estimate 17040 vs 11520 elements: ratio 1.479
+  annulus: n 2 -> 4: volume error 1.936741365470664e-4 -> 5.822970925685073e-6, observed rate 5.056 (curvature count binding at both: false)
+  annulus: n 4 -> 8: volume error 5.822970925685073e-6 -> 3.4554407754782502e-6, observed rate 0.753 (curvature count binding at both: false)
+  annulus: n 8 -> 16: volume error 3.4554407754782502e-6 -> 1.9253426436887695e-7, observed rate 4.166 (curvature count binding at both: true)
+SEEN annulus: min 2D angle 22.861; conformance 0.4783 .. 1.1216; gradation field 1.2978 boundary 1.9994 interior 1.7822; dihedral 7.047 .. 154.651; estimate ratio >= 1.289
+WALL graded_annulus 4.3 s
+test graded_annulus ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.35s
+
+     Running tests/graded_refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/volmesh_core/47a4bb999890771f/out/graded_refuse-47a4bb999890771f)
+
+running 6 tests
+NoSuchFace: the size field names the face [extrude side 0 99], which the body does not carry as a side or cap face (no face of the body is where the word says)
+test a_face_the_body_does_not_carry_refuses_no_such_face ... ok
+BadParam: per_quarter_turn is outside its domain
+SizeBelowTol: a size of 7.853981633974483e-7 mm is at or below the linear tolerance
+Aspect: element 0 at (7.500, 5.000, 0.050) has a 1.15 degree dihedral angle, outside [5, 175]; use a finer far field (a smaller h) where a thin layer lies under coarse elements, or more layers (a smaller size at that column) where the elements are taller than wide
+test bad_parameters_refuse_by_name ... ok
+test a_revolve_without_the_curvature_rule_keeps_mesh_too_coarse ... ok
+test a_size_at_or_below_tol_lin_refuses ... ok
+far field 8: Aspect: element 384 at (6.244, 15.938, -0.123) has a 4.66 degree dihedral angle, outside [5, 175]; use a finer far field (a smaller h) where a thin layer lies under coarse elements, or more layers (a smaller size at that column) where the elements are taller than wide (radius 6.245)
+far field 2: Aspect: element 1664 at (1.871, 9.953, -0.028) has a 3.83 degree dihedral angle, outside [5, 175]; use a finer far field (a smaller h) where a thin layer lies under coarse elements, or more layers (a smaller size at that column) where the elements are taller than wide (radius 1.872)
+the finer field: mesh: 2706 nodes (482 corners), 1263 T10, min 2D angle 26.57 deg, min dihedral 10.43 deg, volume 20.000000 mm3 (body 20.000000)
+test a_flat_element_refuses_aspect ... ok
+test thin_revolve_layers_refuse_aspect ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/refuse.rs (/root/unaos-bench/scratch/cloud/wave36/tgt-vugS/debug/build/volmesh_core/ba2a4d387cc253d5/out/refuse-ba2a4d387cc253d5)
+
+running 7 tests
+test brep_refusals_come_back_by_name ... ok
+test mesh_too_coarse_names_the_entity ... ok
+test profile_refusals_name_what_and_where ... ok
+bar at h 1e-4: estimate 69283232304000000 elements against 1000000
+test too_large_refuses_with_its_count ... ok
+crowded profile at h 0.5: 5056 triangles, min angle 20.01
+test crowded_curves_refuse_and_a_smaller_h_meshes ... ok
+kite revolved: mesh: 13453 nodes (1939 corners), 8626 T10, min 2D angle 29.45 deg, min dihedral 6.78 deg, volume 3015.925112 mm3 (body 3015.928947); volume rel 1.271630058190682e-6
+test a_vertex_on_the_axis_is_collapsed_and_conforms ... ok
+test not_swept_names_the_fillet_face_and_the_boolean_edge ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.54s
+

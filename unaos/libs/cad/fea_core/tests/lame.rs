@@ -40,7 +40,7 @@ fn ur(u: Vec3, x: Vec3) -> f64 {
     (u.x * x.x + u.y * x.y) / (x.x * x.x + x.y * x.y).sqrt()
 }
 
-fn on_r(m: &VolMesh, r: f64) -> fea_core::Name {
+fn on_r(m: &VolMesh, r: f64) -> fea_core::Ref {
     name_where(m, |x| ((x.x * x.x + x.y * x.y).sqrt() - r).abs() <= 1e-9)
 }
 
@@ -67,8 +67,8 @@ struct Lame {
 }
 
 fn sample(m: &VolMesh, r: &StudyResult) -> Lame {
-    let ni = face_nodes(m, on_r(m, RI), Order::T10);
-    let no = face_nodes(m, on_r(m, RO), Order::T10);
+    let ni = face_nodes(m, &on_r(m, RI), Order::T10);
+    let no = face_nodes(m, &on_r(m, RO), Order::T10);
     Lame {
         hoop_i: mean(&ni, |k| hoop(&r.nodal_stress[k], m.nodes[k])),
         hoop_o: mean(&no, |k| hoop(&r.nodal_stress[k], m.nodes[k])),

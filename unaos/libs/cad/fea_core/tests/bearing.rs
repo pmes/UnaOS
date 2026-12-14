@@ -52,13 +52,13 @@ fn a_pin_loaded_lug_carries_its_bearing_load_exactly_and_its_kt_converges() {
         let m = extrude_sized(&lug(), TH, h, Some(n));
         let hole = hole_at(&m, 10.0, 10.0, D / 2.0);
         let total = Vec3::new(-F, 0.0, 0.0);
-        let bp = bearing_pressure(&m, hole, total, T).unwrap();
+        let bp = bearing_pressure(&m, &hole, total, T).unwrap();
         let mut s = Study::new(&m, &mat, T);
         // IC(0) breaks down on this thin lug (measured at h 5: a pivot −1.65e6 at row 1472, refused `IcBreakdown` by
         // name with the way out it names); the lean preconditioner it names is the PCG road here.
         s.precond = fea_core::Precond::Jacobi3;
         s.supports = vec![Support::Fixed { face: name_where(&m, |x| x.x == 60.0) }];
-        s.loads = vec![Load::Bearing { face: hole, total }];
+        s.loads = vec![Load::Bearing { face: hole.clone(), total }];
         let r = if k == 0 {
             let (re, _, x) = both_roads("lug h 10", &s);
             assert!(x <= PIN_ROADS, "roads {x}");
@@ -73,7 +73,7 @@ fn a_pin_loaded_lug_carries_its_bearing_load_exactly_and_its_kt_converges() {
         // The applied moment about the hole's axis: M_o = M_c + (c − o) × F, its component along the axis.
         let mo = r.balance.applied_moment + (r.balance.centre - bp.cylinder.point).cross(fa);
         let axial = mo.dot(bp.cylinder.axis) / (F * D / 2.0);
-        let net: Vec<usize> = bench::face_nodes(&m, hole, Order::T10)
+        let net: Vec<usize> = bench::face_nodes(&m, &hole, Order::T10)
             .into_iter()
             .filter(|&i| (m.nodes[i].x - 10.0).abs() <= 1e-9 && ((m.nodes[i].y - 10.0).abs() - 5.0).abs() <= 1e-9)
             .collect();

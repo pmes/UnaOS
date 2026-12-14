@@ -11,7 +11,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::time::Instant;
 
-use fea_core::{Name, Order, Road, Study, StudyResult, VolMesh, face_traction, run};
+use fea_core::{Order, Ref, Road, Study, StudyResult, VolMesh, face_traction, run};
 use geom_core::{Arc2, Tol, Vec2, Vec3};
 use material_core::{Basis, Isotropic, Material, Model, Provenance, Sourced, Transverse, Unit};
 use sketch_core::{Edge, EntityId, Loop, Profile};
@@ -71,26 +71,41 @@ pub fn mesh(p: &Profile, length: f64, h: f64) -> VolMesh {
     mesh_sweep(&sw, &MeshParams { h, max_elements: 10_000_000 }, T).expect("mesh").mesh
 }
 
-/// The one face Name whose boundary triangles' corners all satisfy `on` (asserting exactly one name does).
-pub fn name_where(m: &VolMesh, on: impl Fn(Vec3) -> bool) -> Name {
-    let mut names: Vec<Name> = Vec::new();
+/// The durable word (VUGSTUDYNAMES, SR1364: `VolMesh::face_ref`) of the one body face whose boundary triangles'
+/// corners all satisfy `on` (asserting exactly one face does).
+pub fn name_where(m: &VolMesh, on: impl Fn(Vec3) -> bool) -> Ref {
+    let mut ids: Vec<fea_core::Id> = Vec::new();
     for b in &m.boundary {
-        if b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize])) && !names.contains(&b.name) {
-            names.push(b.name);
+        if b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize])) && !ids.contains(&b.face) {
+            ids.push(b.face);
         }
     }
-    let whole: Vec<Name> = names
+    let whole: Vec<fea_core::Id> = ids
         .into_iter()
-        .filter(|n| m.boundary.iter().filter(|b| b.name == *n).all(|b| b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize]))))
+        .filter(|n| m.boundary.iter().filter(|b| b.face == *n).all(|b| b.nodes[..3].iter().all(|&i| on(m.nodes[i as usize]))))
         .collect();
     assert_eq!(whole.len(), 1, "expected one face, got {:?}", whole);
-    whole[0]
+    m.face_ref(whole[0]).expect("the face's durable word mints")
+}
+
+/// The body face Id the durable word names on the mesh.
+pub fn id_of(m: &VolMesh, r: &Ref) -> fea_core::Id {
+    m.body.faces[m.face(r).expect("the word resolves") as usize].id
+}
+
+/// A word naming no face: the index word `r` with its segment index set to 99 (a cap's or a side's).
+pub fn ghost_of(r: &Ref) -> Ref {
+    match r {
+        Ref::Name(n) => Ref::Name(fea_core::Name { b: 99, ..*n }),
+        other => panic!("ghost_of takes an index word, got {:?}", other),
+    }
 }
 
 /// Every node index on the face `name` (corners and mids for T10, corners for T4).
-pub fn face_nodes(m: &VolMesh, name: Name, order: Order) -> Vec<usize> {
+pub fn face_nodes(m: &VolMesh, name: &Ref, order: Order) -> Vec<usize> {
     let k = if order == Order::T10 { 6 } else { 3 };
-    let mut v: Vec<usize> = m.boundary.iter().filter(|b| b.name == name).flat_map(|b| b.nodes[..k].iter().map(|&i| i as usize)).collect();
+    let id = id_of(m, name);
+    let mut v: Vec<usize> = m.boundary.iter().filter(|b| b.face == id).flat_map(|b| b.nodes[..k].iter().map(|&i| i as usize)).collect();
     v.sort();
     v.dedup();
     v
@@ -98,10 +113,11 @@ pub fn face_nodes(m: &VolMesh, name: Name, order: Order) -> Vec<usize> {
 
 /// The area-weighted mean displacement over the face (consistent weights ∫ N_k dA from `face_traction` with a unit
 /// traction: the displacement work-conjugate to a uniform traction).
-pub fn face_mean(m: &VolMesh, name: Name, r: &StudyResult) -> Vec3 {
+pub fn face_mean(m: &VolMesh, name: &Ref, r: &StudyResult) -> Vec3 {
     let k = if r.order == Order::T10 { 6 } else { 3 };
     let (mut s, mut w) = (Vec3::ZERO, 0.0);
-    for b in m.boundary.iter().filter(|b| b.name == name) {
+    let id = id_of(m, name);
+    for b in m.boundary.iter().filter(|b| b.face == id) {
         let coords: Vec<Vec3> = b.nodes[..k].iter().map(|&i| m.nodes[i as usize]).collect();
         let fe = face_traction(&coords, Vec3::X).unwrap();
         for j in 0..k {
@@ -245,7 +261,7 @@ pub fn cone_ring(h: f64) -> VolMesh {
 }
 
 /// The cone face of [`cone_ring`].
-pub fn cone_face(m: &VolMesh) -> Name {
+pub fn cone_face(m: &VolMesh) -> Ref {
     name_where(m, |x| ((x.x * x.x + x.z * x.z).sqrt() - (10.0 - x.y / 5.0)).abs() <= 1e-9)
 }
 
@@ -258,7 +274,7 @@ pub fn two_hole_plate() -> Profile {
 }
 
 /// The face of the cylinder of radius `r` about the axis through (cx, cy) along z.
-pub fn hole_at(m: &VolMesh, cx: f64, cy: f64, r: f64) -> Name {
+pub fn hole_at(m: &VolMesh, cx: f64, cy: f64, r: f64) -> Ref {
     name_where(m, |x| (((x.x - cx).powi(2) + (x.y - cy).powi(2)).sqrt() - r).abs() <= 1e-9)
 }
 

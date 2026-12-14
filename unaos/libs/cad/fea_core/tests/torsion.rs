@@ -48,8 +48,8 @@ fn a_round_bar_twisted_by_a_moment_on_its_end_face_is_saint_venant() {
         let root = name_where(&m, |x| x.z == 0.0);
         let tip = name_where(&m, |x| x.z == L);
         let mut s = Study::new(&m, &mat, T);
-        s.supports = vec![Support::Fixed { face: root }];
-        s.loads = vec![Load::Moment { face: tip, moment: Vec3::new(0.0, 0.0, TQ) }];
+        s.supports = vec![Support::Fixed { face: root.clone() }];
+        s.loads = vec![Load::Moment { face: tip.clone(), moment: Vec3::new(0.0, 0.0, TQ) }];
         let r = if k == 0 {
             let (re, _, x) = both_roads("torsion h 5", &s);
             assert!(x <= PIN_ROADS, "roads {x}");
@@ -60,7 +60,7 @@ fn a_round_bar_twisted_by_a_moment_on_its_end_face_is_saint_venant() {
             timed("torsion h 2.5", &p).0
         };
         // The twist: least-squares rotation of the tip face's nodes about z.
-        let tipn = bench::face_nodes(&m, tip, Order::T10);
+        let tipn = bench::face_nodes(&m, &tip, Order::T10);
         let (num, den) = tipn.iter().fold((0.0, 0.0), |(a, b), &i| {
             let x = m.nodes[i];
             let u = r.displacement[i];
@@ -69,7 +69,7 @@ fn a_round_bar_twisted_by_a_moment_on_its_end_face_is_saint_venant() {
         let tw = num / den;
         // tau at mid-length on the surface.
         let side = hole_at(&m, 0.0, 0.0, R);
-        let mids: Vec<usize> = bench::face_nodes(&m, side, Order::T10).into_iter().filter(|&i| (m.nodes[i].z - 25.0).abs() <= 1e-9).collect();
+        let mids: Vec<usize> = bench::face_nodes(&m, &side, Order::T10).into_iter().filter(|&i| (m.nodes[i].z - 25.0).abs() <= 1e-9).collect();
         assert!(!mids.is_empty());
         let tm = mids.iter().map(|&i| (r.nodal_stress[i][3].powi(2) + r.nodal_stress[i][4].powi(2)).sqrt()).sum::<f64>() / mids.len() as f64;
         // The applied resultants: the balance's applied force and moment about its centre (the load alone).

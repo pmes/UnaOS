@@ -16,7 +16,7 @@
 //!   s = sign(ε32 / ε21)); an oscillating sequence (s < 0), a non-finite or non-positive p keeps the theoretical p
 //!   (`observed: false`).
 //! * A quantity at a singular-suspect point on either level says [`Extrapolated::OnSupport`]; one whose two locations are
-//!   farther apart than the coarse h AND share no boundary face Name says [`Extrapolated::Moved`]; neither is a number,
+//!   farther apart than the coarse h AND share no boundary face (by its body Id, SR1364) says [`Extrapolated::Moved`]; neither is a number,
 //!   because no bound exists there.
 //! * `unconverged`: the factor of safety's relative e exceeds the caller's threshold ([`UNCONVERGED`] 10 %, plan §3.3), or
 //!   the factor of safety has no bound (`OnSupport` / `Moved`); `NoValue` (no factor exists) is not unconverged.
@@ -24,7 +24,7 @@
 use alloc::vec::Vec;
 
 use geom_core::Vec3;
-use volmesh_core::Name;
+use volmesh_core::Id;
 
 use crate::FeaError;
 use crate::StudyResult;
@@ -137,17 +137,22 @@ fn differs(a: &Study, b: &Study) -> Option<&'static str> {
     if a.loads != b.loads {
         return Some("loads");
     }
+    // VUGSTUDYNAMES (SR1364): the face ties below compare body face Ids, which only one body gives meaning to.
+    if a.mesh.body != b.mesh.body {
+        return Some("body");
+    }
     None
 }
 
 /// One value of one level: (value, where, singular-suspect, node).
 type At = Option<(f64, Vec3, bool, usize)>;
 
-fn names_of(s: &Study, node: usize) -> Vec<Name> {
-    let mut v: Vec<Name> = Vec::new();
+/// The body faces (by Id, VUGSTUDYNAMES SR1364) whose boundary triangles hold `node`.
+fn names_of(s: &Study, node: usize) -> Vec<Id> {
+    let mut v: Vec<Id> = Vec::new();
     for b in &s.mesh.boundary {
-        if b.nodes.iter().any(|&n| n as usize == node) && !v.contains(&b.name) {
-            v.push(b.name);
+        if b.nodes.iter().any(|&n| n as usize == node) && !v.contains(&b.face) {
+            v.push(b.face);
         }
     }
     v

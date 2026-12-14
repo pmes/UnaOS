@@ -26,10 +26,10 @@ fn study_on(label: &str, m: &VolMesh, timo: f64, sigma: f64) -> (f64, f64, usize
     let tip = name_where(m, |x| x.z == L);
     let mut s = Study::new(m, &mat, T);
     s.road = Road::Pcg;
-    s.supports = vec![Support::Fixed { face: root }];
-    s.loads = vec![Load::Force { face: tip, total: Vec3::new(0.0, -P, 0.0) }];
+    s.supports = vec![Support::Fixed { face: root.clone() }];
+    s.loads = vec![Load::Force { face: tip.clone(), total: Vec3::new(0.0, -P, 0.0) }];
     let (r, ms) = timed(label, &s);
-    let w = -face_mean(m, tip, &r).y;
+    let w = -face_mean(m, &tip, &r).y;
     let mids: Vec<usize> = (0..r.displacement.len()).filter(|&k| m.nodes[k].z == 50.0 && m.nodes[k].y == H).collect();
     assert!(!mids.is_empty(), "{label}: a node at z = 50 on y = 10");
     let szz = mean(&mids, |k| r.nodal_stress[k][2]);

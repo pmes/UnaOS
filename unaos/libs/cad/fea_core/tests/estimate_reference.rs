@@ -71,7 +71,7 @@ fn cantilever_against_its_finest_mesh() {
     assert!(rows[0].1.abs() > rows[0].0.abs(), "h 10 mid-span: the recovered field is worse than the average (the decision table)");
 
     // Richardson on the tip mean against Timoshenko: the 3D clamped limit is not the beam's, which the factor carries.
-    let tips: Vec<f64> = meshes.iter().zip(&results).map(|(m, r)| -face_mean(m, name_where(m, |x| x.z == l), r).y).collect();
+    let tips: Vec<f64> = meshes.iter().zip(&results).map(|(m, r)| -face_mean(m, &name_where(m, |x| x.z == l), r).y).collect();
     let sz: Vec<f64> = results.iter().map(|r| r.size).collect();
     for (label, x) in [
         ("two levels (h 5, 10/3)", extrapolate((tips[2], sz[2]), (tips[1], sz[1]), None, 2.0)),

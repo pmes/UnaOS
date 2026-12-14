@@ -106,7 +106,7 @@ fn lame_effectivity_rates_recovery_and_richardson() {
     let mut rows = Vec::new();
     for (i, (m, r)) in meshes.iter().zip(&results).enumerate() {
         let on_r = |rr: f64| name_where(m, |x| ((x.x * x.x + x.y * x.y).sqrt() - rr).abs() <= 1e-9);
-        let (ni, no) = (face_nodes(m, on_r(RI), Order::T10), face_nodes(m, on_r(RO), Order::T10));
+        let (ni, no) = (face_nodes(m, &on_r(RI), Order::T10), face_nodes(m, &on_r(RO), Order::T10));
         for (label, f) in [("average", &r.nodal_stress), ("recovered", &r.estimate.recovered)] {
             let v = [
                 mean(&ni, |k| hoop(&f[k], m.nodes[k])) / st(RI) - 1.0,
@@ -172,7 +172,7 @@ fn hanging_bars_on_their_own_and_on_a_roller_top() {
             Support::Point { at: Vec3::new(10.0, 0.0, l), axes: [false, true, true] },
             Support::Point { at: Vec3::new(0.0, 10.0, l), axes: [false, false, true] },
         ];
-        s.loads = vec![Load::Gravity { g: Vec3::new(0.0, 0.0, -G) }, Load::Force { face: top, total: Vec3::new(0.0, 0.0, weight) }];
+        s.loads = vec![Load::Gravity { g: Vec3::new(0.0, 0.0, -G) }, Load::Force { face: top.clone(), total: Vec3::new(0.0, 0.0, weight) }];
         let (r, _) = timed(&format!("traction-hung h {}", h), &s);
         let (tr, _) = true_error(&s, &r, &exact);
         let e = &r.estimate;
@@ -188,7 +188,7 @@ fn hanging_bars_on_their_own_and_on_a_roller_top() {
         s.supports = vec![
             Support::Point { at: Vec3::new(0.0, 0.0, l), axes: [true, true, false] },
             Support::Point { at: Vec3::new(10.0, 0.0, l), axes: [false, true, false] },
-            Support::Roller { face: top },
+            Support::Roller { face: top.clone() },
         ];
         s.loads = vec![Load::Gravity { g: Vec3::new(0.0, 0.0, -G) }];
         let (r, _) = timed(&format!("hanging h {:.3}", h), &s);

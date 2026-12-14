@@ -66,11 +66,14 @@ mod surface;
 mod sweep;
 mod tag;
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::f64::consts::{FRAC_PI_4, TAU};
 use core::fmt;
 
 pub use brep_core::{Brep, Frame, Id, Name, OpKind};
+// VUGSTUDYNAMES (SR1364): THE durable face name and its refusal, brep_core's own (no volmesh copy).
+pub use brep_core::{NameRefusal, Ref, RefKind};
 // VUGVOLGENERAL (SR1341): the crate itself, so a caller building the body it meshes (fea_core's tests) needs no second
 // dependency (brep_core re-exports geom_core and sketch_core the same way).
 pub use brep_core;
@@ -129,11 +132,12 @@ pub const QUALITY_DIHEDRAL_DEG: f64 = 10.0;
 /// floor): a sliver is never returned silently.
 pub const MIN_GENERAL_DIHEDRAL_DEG: f64 = 5.0;
 
-/// One face's target size (mm), the face named by the replayed brep `Name` it carries: a side face sizes its profile
-/// segment's edges; a cap face (the profile triangulation itself) lowers the far field.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One face's target size (mm), the face named by its durable brep_core [`Ref`] (VUGSTUDYNAMES, SR1364: resolved by
+/// `Brep::resolve_face` on the body the mesh is tagged against): a side face sizes its profile segment's edges; a cap
+/// face (the profile triangulation itself) lowers the far field.
+#[derive(Clone, Debug, PartialEq)]
 pub struct FaceSize {
-    pub name: Name,
+    pub face: Ref,
     pub h: f64,
 }
 
@@ -213,7 +217,7 @@ pub enum Entity {
 }
 
 /// Every way volmesh_core says no.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Refusal {
     /// A parameter outside its domain (named): h, the budget, the length, the angle, a direction.
     BadParam(&'static str),
@@ -261,9 +265,13 @@ pub enum Refusal {
     /// brep_core's own refusal for the replayed sweep (ObliqueArc, ProfileCrossesAxis, "arc touching the axis
     /// inside its sweep", ...).
     Brep(brep_core::Refusal),
-    /// VUGVOLGRADED (SR1336): a [`FaceSize`] names a face the replayed body does not carry (or one that is neither a
-    /// side nor a cap face of the sweep).
-    NoSuchFace { name: Name },
+    /// VUGVOLGRADED (SR1336): a [`FaceSize`] names a face the body does not carry (or one that is neither a side nor a
+    /// cap face of the sweep). VUGSTUDYNAMES (SR1364): `face` is the word as given, `why` brep_core's own refusal
+    /// (`NoSuch`, `SourceGone`, `WrongKind`).
+    NoSuchFace { face: Ref, why: NameRefusal },
+    /// VUGSTUDYNAMES (SR1364): a [`FaceSize`]'s face word names `count` faces of the body (a face a boolean split, or
+    /// an index word two operands share): none is picked.
+    AmbiguousFace { face: Ref, count: u32 },
     /// A size the field asks for (the far field, a face size, or a curvature size r (pi / 2) / n) is at or below
     /// `Tol.lin`: no edge can be that short and still be told apart from a point.
     SizeBelowTol { size: f64 },
@@ -318,10 +326,16 @@ impl fmt::Display for Refusal {
             Refusal::NotSwept { id, op } => write!(f, "NotSwept: entity {:?} was made by {:?}, not by this sweep", id, op),
             Refusal::Untagged { triangle } => write!(f, "Untagged: boundary triangle {triangle} resolves to no single face"),
             Refusal::Brep(r) => write!(f, "Brep: {:?}", r),
-            Refusal::NoSuchFace { name } => write!(
+            Refusal::NoSuchFace { face, why } => write!(
                 f,
-                "NoSuchFace: the body carries no side or cap face named [{:?} {:?} {} {}]",
-                name.op, name.role, name.a, name.b
+                "NoSuchFace: the size field names the face {}, which the body does not carry as a side or cap face ({})",
+                face.to_word(),
+                why_words(why)
+            ),
+            Refusal::AmbiguousFace { face, count } => write!(
+                f,
+                "AmbiguousFace: the size field names the face {}, which is {count} faces of the body; name one of them by its source word",
+                face.to_word()
             ),
             Refusal::SizeBelowTol { size } => write!(f, "SizeBelowTol: a size of {size:e} mm is at or below the linear tolerance"),
             Refusal::Aspect { element, degrees, centroid } => write!(
@@ -388,14 +402,14 @@ pub struct Tri2 {
     pub min_angle_deg: f64,
 }
 
-/// One boundary triangle (six nodes, the order in the crate doc), the element it belongs to, and the replayed brep
-/// face it lies on (`name` is that face's own Name, `face` its Id); `src` is the profile segment's sketch entity for
-/// a side face (none on a cap).
+/// One boundary triangle (six nodes, the order in the crate doc), the element it belongs to, and the face it lies on:
+/// `face` is the Id of that face OF [`VolMesh::body`] on every road; `src` is the profile segment's sketch entity for a
+/// side face (none on a cap). VUGSTUDYNAMES (SR1364): the triangle carries no generator `Name`, so nothing selects a
+/// face by the old index name; a face is selected by its durable [`Ref`] through [`VolMesh::face`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoundaryTri {
     pub nodes: [u32; 6],
     pub element: u32,
-    pub name: Name,
     pub face: Id,
     pub src: Option<EntityId>,
 }
@@ -407,6 +421,10 @@ pub struct VolMesh {
     pub corners: u32,
     pub tets: Vec<[u32; 10]>,
     pub boundary: Vec<BoundaryTri>,
+    /// VUGSTUDYNAMES (SR1364): the body the boundary is tagged against (the caller's body on [`mesh_body`] and
+    /// [`mesh_general`], the sweep's replay on [`mesh_sweep`]): every `BoundaryTri::face` is one of its face Ids, and
+    /// its faces' sources are the durable names [`VolMesh::face`] resolves.
+    pub body: Brep,
 }
 
 impl VolMesh {
@@ -415,14 +433,107 @@ impl VolMesh {
         let t = &self.tets[e];
         core::array::from_fn(|i| self.nodes[t[i] as usize])
     }
+
+    /// VUGSTUDYNAMES (SR1364): the face slot of [`VolMesh::body`] the durable word `r` names: brep_core's
+    /// `Brep::resolve_face`, THE resolver (`SourceGone`, `NoSuch`, `Ambiguous` with the count, `WrongKind` by name).
+    pub fn face(&self, r: &Ref) -> Result<u32, NameRefusal> {
+        self.body.resolve_face(r)
+    }
+
+    /// VUGSTUDYNAMES (SR1364): the durable word of the body face carrying `id` (brep_core's `Brep::face_ref`), for a
+    /// result that names a face by its Id (`Ambiguous` for a face a boolean split, `NoSuch` for an Id the body lacks).
+    pub fn face_ref(&self, id: Id) -> Result<Ref, NameRefusal> {
+        let slot = self.body.faces.iter().position(|f| f.id == id).ok_or(NameRefusal::NoSuch { kind: RefKind::Face })?;
+        self.body.face_ref(slot as u32)
+    }
+
+    /// VUGSTUDYNAMES (SR1364): the boundary triangles on the body face `slot`, in boundary order.
+    pub fn tris_on(&self, slot: u32) -> impl Iterator<Item = &BoundaryTri> + '_ {
+        let id = self.body.faces.get(slot as usize).map(|f| f.id);
+        self.boundary.iter().filter(move |b| Some(b.face) == id)
+    }
+
+    /// VUGSTUDYNAMES (SR1364): the heap this mesh holds, in bytes: every Vec's capacity times its element size, the
+    /// body's arena included (its loops' and faces' own lists, each face source's boxes). A caller's byte budget takes
+    /// the mesh off before the study's own allocations (doc_core `solve_study`).
+    pub fn heap_bytes(&self) -> usize {
+        use core::mem::size_of;
+        let b = &self.body;
+        let v = |cap: usize, sz: usize| cap.saturating_mul(sz);
+        let mut n = v(self.nodes.capacity(), size_of::<Vec3>())
+            + v(self.tets.capacity(), size_of::<[u32; 10]>())
+            + v(self.boundary.capacity(), size_of::<BoundaryTri>())
+            + v(b.vertices.capacity(), size_of::<brep_core::Vertex>())
+            + v(b.edges.capacity(), size_of::<brep_core::Edge>())
+            + v(b.coedges.capacity(), size_of::<brep_core::CoEdge>())
+            + v(b.loops.capacity(), size_of::<brep_core::Loop>())
+            + v(b.faces.capacity(), size_of::<brep_core::Face>())
+            + v(b.shells.capacity(), size_of::<brep_core::Shell>())
+            + v(b.solids.capacity(), size_of::<brep_core::Solid>());
+        n += b.loops.iter().map(|l| v(l.coedges.capacity(), size_of::<u32>())).sum::<usize>();
+        n += b.shells.iter().map(|s| v(s.faces.capacity(), size_of::<u32>())).sum::<usize>();
+        n += b.solids.iter().map(|s| v(s.shells.capacity(), size_of::<u32>())).sum::<usize>();
+        for f in &b.faces {
+            n += v(f.inner.capacity(), size_of::<u32>()) + v(f.also.capacity(), size_of::<brep_core::Source>());
+            n += source_heap(&f.src) + f.also.iter().map(source_heap).sum::<usize>();
+        }
+        n
+    }
 }
 
-/// A swept mesh: the volume mesh, the 2D mesh it was swept from, and the replayed body it is tagged against.
+/// The heap a brep_core `Source` owns behind its boxes (and the lists inside an edge or vertex reference).
+fn source_heap(s: &brep_core::Source) -> usize {
+    use brep_core::Source;
+    use core::mem::size_of;
+    let edge = |e: &brep_core::EdgeRef| -> usize {
+        let mut n = e.faces.iter().map(source_heap).sum::<usize>();
+        if let Some(ends) = &e.ends {
+            n += ends.iter().map(vertex_heap).sum::<usize>();
+        }
+        n
+    };
+    match s {
+        Source::Name(_) | Source::Swept { .. } => 0,
+        Source::Operand { of, .. } | Source::Instance { of, .. } | Source::Mirror { of } => size_of::<Source>() + source_heap(of),
+        Source::Blend { edge: e, .. } => size_of::<brep_core::EdgeRef>() + edge(e),
+        Source::Corner { vertex, .. } => size_of::<brep_core::VertexRef>() + vertex_heap(vertex),
+    }
+}
+
+fn vertex_heap(v: &brep_core::VertexRef) -> usize {
+    v.ring.capacity().saturating_mul(core::mem::size_of::<brep_core::Source>()) + v.ring.iter().map(source_heap).sum::<usize>()
+}
+
+/// VUGSTUDYNAMES (SR1364): brep_core's refusal of a face word in a person's words.
+pub fn why_words(why: &NameRefusal) -> String {
+    match why {
+        NameRefusal::SourceGone { src } => alloc::format!("{} is on no face of the body", Ref::Face(src.clone()).to_word()),
+        NameRefusal::NoSuch { .. } => String::from("no face of the body is where the word says"),
+        NameRefusal::Ambiguous { count, .. } => alloc::format!("it names {count} faces"),
+        NameRefusal::WrongKind { got, .. } => alloc::format!("the word names {}, not a face", match got {
+            RefKind::Vertex => "a vertex",
+            RefKind::Edge => "an edge",
+            RefKind::Face => "a face",
+        }),
+        NameRefusal::NotManifold { .. } => String::from("the walk around a vertex it needs does not close"),
+    }
+}
+
+/// VUGSTUDYNAMES (SR1364): THE face lookup of a size field's word on the tag body: `Ambiguous` is [`Refusal::AmbiguousFace`]
+/// with the count, every other refusal [`Refusal::NoSuchFace`] with brep_core's reason.
+pub(crate) fn face_slot(body: &Brep, r: &Ref) -> Result<u32, Refusal> {
+    body.resolve_face(r).map_err(|why| match why {
+        NameRefusal::Ambiguous { count, .. } => Refusal::AmbiguousFace { face: r.clone(), count },
+        why => Refusal::NoSuchFace { face: r.clone(), why },
+    })
+}
+
+/// A swept mesh: the volume mesh (its `body` the body it is tagged against) and the 2D mesh it was swept from.
+/// VUGSTUDYNAMES (SR1364): the former `body` field is `mesh.body` (one copy).
 #[derive(Clone, Debug)]
 pub struct SweptMesh {
     pub mesh: VolMesh,
     pub plane: Tri2,
-    pub body: Brep,
     stats: Stats,
     /// The far-field h and, for a graded mesh, the resolved size field.
     h: f64,
@@ -483,6 +594,13 @@ pub fn mesh_sweep(sweep: &Sweep, params: &MeshParams, tol: Tol) -> Result<SweptM
 /// triangles x 3 x layers), the sweep, GRADED: every corner tetrahedron's dihedral band (Aspect); the quadratic nodes
 /// (ElementInverted) and the names (Untagged).
 pub fn mesh_sweep_sized(sweep: &Sweep, params: &MeshParams, field: &SizeField, tol: Tol) -> Result<SweptMesh, Refusal> {
+    sweep_sized(sweep, params, field, None, tol)
+}
+
+/// THE swept road. `tag`: the caller's body (VUGSTUDYNAMES, SR1364: [`mesh_body_sized`]'s, whose faces are the replay's
+/// by (Name, surface)): the size field's words resolve on it and the boundary is tagged with its face Ids; None: the
+/// replay is the tag body.
+fn sweep_sized(sweep: &Sweep, params: &MeshParams, field: &SizeField, tag: Option<&Brep>, tol: Tol) -> Result<SweptMesh, Refusal> {
     let h = params.h;
     check_h(h)?;
     if params.max_elements == 0 {
@@ -538,7 +656,8 @@ pub fn mesh_sweep_sized(sweep: &Sweep, params: &MeshParams, field: &SizeField, t
         (None, layers, profile::uniform_params(&segs, &counts), body)
     } else {
         let body = replay(sweep, tol)?;
-        let f = size::resolve(&segs, &map, &body, field, h, tol)?;
+        let named = replay_sizes(tag.unwrap_or(&body), &body, field)?;
+        let f = size::resolve(&segs, &map, &body, field, &named, h, tol)?;
         let outline: Vec<Vec2> = segs.iter().flat_map(|l| profile::sampled(l)).collect();
         let layers = map.layers_sized(&segs, &f, &outline, tol)?;
         let counts = f.counts(&segs, tol);
@@ -573,11 +692,31 @@ pub fn mesh_sweep_sized(sweep: &Sweep, params: &MeshParams, field: &SizeField, t
         aspect(&built)?;
     }
     let (nodes, tets, vols) = quadratic::complete(&plane, &map, &built)?;
-    let boundary = tag::boundary(&plane, &map, &built, &nodes, &tets, &segs, &body, tol)?;
+    let mut boundary = tag::boundary(&plane, &map, &built, &nodes, &tets, &segs, &body, tol)?;
+    let body = match tag {
+        None => body,
+        Some(t) => {
+            tag::retag(&mut boundary, &body, t)?;
+            t.clone()
+        }
+    };
     let corners = built.nodes.len() as u32;
-    let mesh = VolMesh { nodes, corners, tets, boundary };
+    let mesh = VolMesh { nodes, corners, tets, boundary, body };
     let stats = stats::measure(&mesh, &plane, &vols, body_volume);
-    Ok(SweptMesh { mesh, plane, body, stats, h, field: resolved })
+    Ok(SweptMesh { mesh, plane, stats, h, field: resolved })
+}
+
+/// VUGSTUDYNAMES (SR1364): each size-field word resolved on the tag body ([`face_slot`]), then that face found on the
+/// sweep's replay by its (Name, surface): the replay Name size.rs reads, one per entry of `field.faces`.
+fn replay_sizes(tag: &Brep, replay: &Brep, field: &SizeField) -> Result<Vec<Name>, Refusal> {
+    let mut out = Vec::with_capacity(field.faces.len());
+    for fs in &field.faces {
+        let f = &tag.faces[face_slot(tag, &fs.face)? as usize];
+        let hit = replay.faces.iter().find(|x| x.name == f.name && x.surface == f.surface);
+        let none = || Refusal::NoSuchFace { face: fs.face.clone(), why: NameRefusal::NoSuch { kind: RefKind::Face } };
+        out.push(hit.ok_or_else(none)?.name);
+    }
+    Ok(out)
 }
 
 /// The graded mesh's element judge: every corner tetrahedron's six dihedral angles (stats.rs `dihedrals`) inside
@@ -611,7 +750,7 @@ pub fn mesh_body_sized(body: &Brep, sweep: &Sweep, params: &MeshParams, field: &
     let op = sweep.op();
     let swept = tag::check_ops(body, op).is_ok() && tag::check_names(body, &replay(sweep, tol)?, op).is_ok();
     if swept {
-        Ok(BodyMesh::Swept(mesh_sweep_sized(sweep, params, field, tol)?))
+        Ok(BodyMesh::Swept(sweep_sized(sweep, params, field, Some(body), tol)?))
     } else {
         Ok(BodyMesh::General(mesh_general(body, params, field, tol)?))
     }

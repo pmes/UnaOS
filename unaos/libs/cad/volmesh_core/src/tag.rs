@@ -92,9 +92,27 @@ pub(crate) fn boundary(
         if six.iter().any(|&n| !(face.surface.distance(nodes[n as usize]) <= tol.lin)) {
             return Err(Refusal::Untagged { triangle: tri });
         }
-        out.push(BoundaryTri { nodes: six, element: e, name: face.name, face: face.id, src });
+        out.push(BoundaryTri { nodes: six, element: e, face: face.id, src });
     }
     Ok(out)
+}
+
+/// VUGSTUDYNAMES (SR1364): the boundary tagged on the replay re-tagged on the caller's body `to`: each replay face is
+/// the one face of `to` with its (Name, surface), matched one-to-one as `check_names` matches them; a replay face with
+/// no partner leaves its triangles `Untagged` (never a nearest guess).
+pub(crate) fn retag(boundary: &mut [BoundaryTri], replay: &Brep, to: &Brep) -> Result<(), Refusal> {
+    let mut used = vec![false; to.faces.len()];
+    let mut map: BTreeMap<u64, brep_core::Id> = BTreeMap::new();
+    for f in &replay.faces {
+        if let Some(j) = (0..to.faces.len()).find(|&j| !used[j] && to.faces[j].name == f.name && to.faces[j].surface == f.surface) {
+            used[j] = true;
+            map.insert(f.id.0, to.faces[j].id);
+        }
+    }
+    for (t, b) in boundary.iter_mut().enumerate() {
+        b.face = *map.get(&b.face.0).ok_or(Refusal::Untagged { triangle: t as u32 })?;
+    }
+    Ok(())
 }
 
 /// Every face, then edge, then vertex of `body` made by `op`, else NotSwept naming the first that is not.

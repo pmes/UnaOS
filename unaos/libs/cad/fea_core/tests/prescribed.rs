@@ -47,7 +47,7 @@ fn a_bar_stretched_by_a_moved_face_is_uniform_and_its_reactions_do_the_work() {
     let root = name_where(&m, |x| x.z == 0.0);
     let tip = name_where(&m, |x| x.z == L);
     let mut s = Study::new(&m, &mat, T);
-    s.supports = vec![Support::Fixed { face: root }, Support::Moved { face: tip, by: Vec3::new(0.0, 0.0, DELTA) }];
+    s.supports = vec![Support::Fixed { face: root.clone() }, Support::Moved { face: tip.clone(), by: Vec3::new(0.0, 0.0, DELTA) }];
     let (r, rp, x) = both_roads("bar moved 0.1", &s);
     let sigma = 200000.0 * DELTA / L;
     let szz = r.nodal_stress.iter().fold(0.0f64, |m, st| m.max((st[2] / sigma - 1.0).abs()));
@@ -66,7 +66,8 @@ fn a_bar_stretched_by_a_moved_face_is_uniform_and_its_reactions_do_the_work() {
     assert_eq!(r.work.loads, 0.0, "no load: no load work");
     assert!(x <= PIN_ROADS && rp.work.supports > 0.0);
     // The tip nodes sit exactly at the prescribed displacement.
-    for b in m.boundary.iter().filter(|b| b.name == tip) {
+    let tip_id = bench::id_of(&m, &tip);
+    for b in m.boundary.iter().filter(|b| b.face == tip_id) {
         for &n in &b.nodes {
             assert_eq!(r.displacement[n as usize], Vec3::new(0.0, 0.0, DELTA), "node {n}");
         }
@@ -146,7 +147,7 @@ fn a_guided_cantilever_tip_moved_by_delta_and_superposition() {
     assert!(du <= PIN_SUPER && dr <= PIN_SUPER && de <= PIN_SUPER && betti <= PIN_SUPER);
     // The tip mean of B is the prescribed motion exactly.
     let tip = name_where(&m, |x| x.z == L);
-    assert!((face_mean(&m, tip, &bb) - by).mag() <= 1e-15);
+    assert!((face_mean(&m, &tip, &bb) - by).mag() <= 1e-15);
 }
 
 /// Uniform bar: measured (printed), pinned with margin.

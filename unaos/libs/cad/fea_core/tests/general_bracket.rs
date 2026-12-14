@@ -23,17 +23,9 @@ fn boxb(x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> brep_core::Brep
     brep_core::extrude(&p, &volmesh_core::Frame::WORLD.moved(Vec3::new(x0, y0, z0)), Vec3::Z, z1 - z0, T).unwrap()
 }
 
-/// brep_core names a face by its place in its own operation (`Side(loop, edge)`, `CapStart`, ...) and a boolean keeps
-/// the operands' Names, so two boxes extruded from one rectangle give two faces each Name (measured at this base: the
-/// x = 40 end of one box and the x = 10 side of the other are both `Extrude Side(0, 1)`). A study addresses a face by
-/// Name, so each operand's face Names are tagged `a += 100 k` before the boolean (operand k), making the faces the
-/// study loads and holds one face each.
-fn tagged(mut b: brep_core::Brep, k: u32) -> brep_core::Brep {
-    for f in &mut b.faces {
-        f.name.a += 100 * k;
-    }
-    b
-}
+// VUGSTUDYNAMES (SR1364): the operands' faces are told apart by their durable sources (`[operand k ..]`, brep_core
+// names.rs); the former `tagged` rename of each operand's Names (`a += 100 k`) is gone, a study names each face by its
+// `Ref` (bench::name_where -> `VolMesh::face_ref`).
 
 /// Distance from p to the re-entrant edge x = 10, y = 10, z in [2, 18].
 fn to_edge(p: Vec3) -> f64 {
@@ -43,7 +35,7 @@ fn to_edge(p: Vec3) -> f64 {
 
 #[test]
 fn bracket_study_runs_and_reports_its_re_entrant_corner() {
-    let body = brep_core::union(&boxb(0.0, 0.0, 0.0, 40.0, 10.0, 20.0), &tagged(boxb(-5.0, 5.0, 2.0, 10.0, 40.0, 18.0), 1), T).unwrap();
+    let body = brep_core::union(&boxb(0.0, 0.0, 0.0, 40.0, 10.0, 20.0), &boxb(-5.0, 5.0, 2.0, 10.0, 40.0, 18.0), T).unwrap();
     let mg = mesh_general(&body, &MeshParams { h: 4.0, max_elements: 2_000_000 }, &SizeField::new(), T).unwrap();
     println!("bracket general mesh: {}", mg.stats);
     let m = &mg.mesh;

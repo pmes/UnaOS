@@ -84,7 +84,7 @@ pub use richardson::{Extrapolated, Level, MIN_RATIO, Richardson, UNCONVERGED, ex
 pub use coarse::{Measure, MeshTooCoarse, coarse};
 pub use support::{FreeMode, RollerEdge};
 pub use cylinder::{Cylinder, cylinder};
-pub use volmesh_core::{Name, VolMesh};
+pub use volmesh_core::{Id, Name, NameRefusal, Ref, RefKind, VolMesh}; // VUGSTUDYNAMES (SR1364): Ref, the one face name
 
 pub use geom_core::linalg::{Precond, SolveRefusal};
 use geom_core::Vec3;
@@ -121,19 +121,24 @@ pub enum FeaError {
     /// free residual and its moment): a residual that is self-equilibrated passes it, so it does not prove the field
     /// accurate; `Cost::residual` is the true relative residual that bounds the rest.
     Unbalanced { force_rel: f64, moment_rel: f64, tolerance: f64 },
-    /// A support or a load (`item`, its index in the study) names a face no boundary triangle of the mesh carries.
-    NoSuchFace { name: Name, item: &'static str, index: usize },
+    /// A support or a load (`item`, its index in the study) names a face the mesh's body does not resolve to one face
+    /// carrying boundary triangles. VUGSTUDYNAMES (SR1364): `face` is the durable word as given, `why` brep_core's own
+    /// refusal (`SourceGone` naming the gone source, `NoSuch`, `WrongKind`).
+    NoSuchFace { face: Ref, item: &'static str, index: usize, why: NameRefusal },
+    /// VUGSTUDYNAMES (SR1364): a support or a load names `count` faces of the mesh's body (a face a boolean split, or an
+    /// index word two operands share): none is picked.
+    AmbiguousFace { face: Ref, item: &'static str, index: usize, count: u32 },
     /// Load `load` (a force or pressure) is on a face support `support` holds: the load would go straight into the
     /// reaction.
-    LoadOnSupport { load: usize, support: usize, name: Name },
+    LoadOnSupport { load: usize, support: usize, face: Ref },
     /// Roller `support` is on a face that is NEITHER planar NOR cylindrical: a node lies `deviation` mm off the plane of
     /// its first triangle, past `Tol.lin`, and no cylinder fits its nodes within `Tol.lin` (a cone, a sphere, a torus).
     /// A roller on a cylinder holds the radial direction (VUGFEASUPPORTS).
-    RollerNotPlanar { support: usize, name: Name, deviation: f64 },
+    RollerNotPlanar { support: usize, face: Ref, deviation: f64 },
     /// A support or a load (`item` "support", "load" or "face", `index` its place in the study) needs a cylindrical face
     /// and `name` is not one: `deviation` is the largest distance (mm) of a face node from the best-fit cylinder, past
     /// `Tol.lin`, or infinity for a planar face (a plane's fit runs off to an infinite radius).
-    NotCylindrical { name: Name, item: &'static str, index: usize, deviation: f64 },
+    NotCylindrical { face: Ref, item: &'static str, index: usize, deviation: f64 },
     /// Supports `other` (first) and `support` prescribe different displacements at node `node`: along a direction both
     /// hold they differ by `gap` mm, past `Tol.lin` (a moved face sharing nodes with a fixed one).
     SupportsConflict { node: usize, support: usize, other: usize, gap: f64 },
@@ -144,11 +149,11 @@ pub enum FeaError {
     /// Bearing `load` on `name` pushes along the fitted axis by `axial` N, past `Tol.ang` x |F|: a pin carries an axial
     /// force through a shoulder, a collar, a nut or friction, never by the hole wall's bearing pressure, so it is refused
     /// rather than invented as a wall shear (put the axial part on the shoulder face as a Force).
-    BearingAlongAxis { load: usize, name: Name, axial: f64 },
+    BearingAlongAxis { load: usize, face: Ref, axial: f64 },
     /// The traction load `load` on `name` cannot be built: a Bearing whose face has no area facing the force (the
     /// half of the wall it would press is not part of the face), or a Remote / Moment face whose area second-moment
     /// tensor is not positive definite (a face of no area).
-    FaceSingular { load: usize, name: Name },
+    FaceSingular { load: usize, face: Ref },
     /// Point support `support` names a point no mesh node lies within `Tol.lin` of.
     NoSuchNode { support: usize, at: Vec3 },
     /// The study has no load, or every load assembles to zero.
@@ -163,26 +168,6 @@ pub enum FeaError {
     NotSameStudy { what: &'static str },
     /// A Richardson level is refined by `ratio` (h_coarse / h_fine from the meshes), below `richardson::MIN_RATIO`.
     NotRefined { ratio: f64 },
-}
-
-/// The doc_core-style words of a face name: `[extrude side 0 3]`.
-pub(crate) fn name_words(n: &Name) -> String {
-    use volmesh_core::OpKind;
-    let op = match n.op {
-        OpKind::Extrude => "extrude",
-        OpKind::Revolve => "revolve",
-        OpKind::Boolean => "boolean",
-        OpKind::Import => "import",
-        OpKind::Fillet => "fillet",
-        OpKind::Chamfer => "chamfer",
-    };
-    let role = alloc::format!("{:?}", n.role);
-    let role = match role.as_str() {
-        "CapStart" => String::from("cap_start"),
-        "CapEnd" => String::from("cap_end"),
-        r => r.to_lowercase(),
-    };
-    alloc::format!("[{} {} {} {}]", op, role, n.a, n.b)
 }
 
 impl From<MaterialError> for FeaError {
@@ -236,25 +221,38 @@ impl fmt::Display for FeaError {
                 "Unbalanced: reactions miss the applied loads by {:e} (force) and {:e} (moment), relative, past {:e}",
                 force_rel, moment_rel, tolerance
             ),
-            FeaError::NoSuchFace { name, item, index } => {
-                write!(f, "NoSuchFace: {} {} names {}, which the mesh does not carry", item, index, name_words(name))
+            FeaError::NoSuchFace { face, item, index, why } => write!(
+                f,
+                "NoSuchFace: {} {} names the face {}, which the body does not resolve: {}",
+                item,
+                index,
+                face.to_word(),
+                volmesh_core::why_words(why)
+            ),
+            FeaError::AmbiguousFace { face, item, index, count } => write!(
+                f,
+                "AmbiguousFace: {} {} names the face {}, which is {} faces of the body; name one of them by its source word",
+                item,
+                index,
+                face.to_word(),
+                count
+            ),
+            FeaError::LoadOnSupport { load, support, face } => {
+                write!(f, "LoadOnSupport: load {} is on {}, held by support {}", load, face.to_word(), support)
             }
-            FeaError::LoadOnSupport { load, support, name } => {
-                write!(f, "LoadOnSupport: load {} is on {}, held by support {}", load, name_words(name), support)
-            }
-            FeaError::RollerNotPlanar { support, name, deviation } => write!(
+            FeaError::RollerNotPlanar { support, face, deviation } => write!(
                 f,
                 "RollerNotPlanar: roller {} on {}: a node lies {} mm off the face's plane",
                 support,
-                name_words(name),
+                face.to_word(),
                 deviation
             ),
-            FeaError::NotCylindrical { name, item, index, deviation } => write!(
+            FeaError::NotCylindrical { face, item, index, deviation } => write!(
                 f,
                 "NotCylindrical: {} {} names {}, which is not a cylinder: {}",
                 item,
                 index,
-                name_words(name),
+                face.to_word(),
                 if deviation.is_finite() {
                     alloc::format!("a node lies {:e} mm off the best-fit cylinder", deviation)
                 } else {
@@ -275,18 +273,18 @@ impl fmt::Display for FeaError {
                 support,
                 ["x", "y", "z"][(*axis).min(2)]
             ),
-            FeaError::BearingAlongAxis { load, name, axial } => write!(
+            FeaError::BearingAlongAxis { load, face, axial } => write!(
                 f,
                 "BearingAlongAxis: bearing {} on {} pushes {} N along the pin's axis; put that part on the shoulder face as a force",
                 load,
-                name_words(name),
+                face.to_word(),
                 axial
             ),
-            FeaError::FaceSingular { load, name } => write!(
+            FeaError::FaceSingular { load, face } => write!(
                 f,
                 "FaceSingular: load {} on {} cannot be carried by that face (no area faces it)",
                 load,
-                name_words(name)
+                face.to_word()
             ),
             FeaError::NoSuchNode { support, at } => {
                 write!(f, "NoSuchNode: point support {} at ({}, {}, {}) is on no mesh node", support, at.x, at.y, at.z)

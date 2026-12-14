@@ -29,7 +29,7 @@ use alloc::vec::Vec;
 
 use geom_core::linalg::{cholesky_solve, jacobi_sym};
 use geom_core::{Tol, Vec3};
-use volmesh_core::{Name, VolMesh};
+use volmesh_core::{Id, Ref, VolMesh};
 
 use crate::FeaError;
 
@@ -208,27 +208,29 @@ pub(crate) fn fit(points: &[Vec3], tris: &[[usize; 3]], tol: Tol) -> Result<Cyli
     Ok(Cylinder { deviation, ..c })
 }
 
-/// The distinct nodes (corners and mids) of the boundary triangles named `face` and their corner triangles re-indexed.
-pub(crate) fn face_points(mesh: &VolMesh, face: Name) -> (Vec<Vec3>, Vec<[usize; 3]>) {
-    let mut ids: Vec<u32> = mesh.boundary.iter().filter(|b| b.name == face).flat_map(|b| b.nodes.iter().copied()).collect();
+/// The distinct nodes (corners and mids) of the boundary triangles on the body face `face` and their corner triangles
+/// re-indexed.
+pub(crate) fn face_points(mesh: &VolMesh, face: Id) -> (Vec<Vec3>, Vec<[usize; 3]>) {
+    let mut ids: Vec<u32> = mesh.boundary.iter().filter(|b| b.face == face).flat_map(|b| b.nodes.iter().copied()).collect();
     ids.sort_unstable();
     ids.dedup();
     let at = |n: u32| ids.binary_search(&n).unwrap_or(0);
-    let tris = mesh.boundary.iter().filter(|b| b.name == face).map(|b| [at(b.nodes[0]), at(b.nodes[1]), at(b.nodes[2])]).collect();
+    let tris = mesh.boundary.iter().filter(|b| b.face == face).map(|b| [at(b.nodes[0]), at(b.nodes[1]), at(b.nodes[2])]).collect();
     let pts = ids.iter().map(|&i| mesh.nodes.get(i as usize).copied().unwrap_or(Vec3::splat(f64::NAN))).collect();
     (pts, tris)
 }
 
 /// The cylinder the face `face` of `mesh` lies on (what a face draws when a pin or a bearing is picked), or the refusal:
-/// `NoSuchFace` (no boundary triangle carries the name), `NonFinite { "node" }`, `NotCylindrical { item: "face" }` with
-/// the fit's deviation (infinity for a planar face).
-pub fn cylinder(mesh: &VolMesh, face: Name, tol: Tol) -> Result<Cylinder, FeaError> {
-    let (pts, tris) = face_points(mesh, face);
+/// `NoSuchFace` / `AmbiguousFace` (VUGSTUDYNAMES, SR1364: the durable word resolved on the mesh's body; a face with no
+/// boundary triangle is `NoSuchFace`), `NonFinite { "node" }`, `NotCylindrical { item: "face" }` with the fit's deviation
+/// (infinity for a planar face).
+pub fn cylinder(mesh: &VolMesh, face: &Ref, tol: Tol) -> Result<Cylinder, FeaError> {
+    let (pts, tris) = face_points(mesh, crate::support::face_id(mesh, face, "face", 0)?);
     if tris.is_empty() {
-        return Err(FeaError::NoSuchFace { name: face, item: "face", index: 0 });
+        return Err(FeaError::NoSuchFace { face: face.clone(), item: "face", index: 0, why: crate::NameRefusal::NoSuch { kind: crate::RefKind::Face } });
     }
     if let Some(i) = pts.iter().position(|p| !p.is_finite()) {
         return Err(FeaError::NonFinite { what: "node", index: i });
     }
-    fit(&pts, &tris, tol).map_err(|deviation| FeaError::NotCylindrical { name: face, item: "face", index: 0, deviation })
+    fit(&pts, &tris, tol).map_err(|deviation| FeaError::NotCylindrical { face: face.clone(), item: "face", index: 0, deviation })
 }

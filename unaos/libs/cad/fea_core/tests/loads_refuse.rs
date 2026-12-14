@@ -41,53 +41,53 @@ fn every_new_load_refusal_names_what_and_where() {
         s.loads = loads;
         s
     };
-    let held = vec![Support::Fixed { face: fixed }];
+    let held = vec![Support::Fixed { face: fixed.clone() }];
     // The half facing away from the force: no area faces it.
-    let e = run(&study(held.clone(), vec![Load::Bearing { face: right, total: Vec3::new(-1000.0, 0.0, 0.0) }])).unwrap_err();
+    let e = run(&study(held.clone(), vec![Load::Bearing { face: right.clone(), total: Vec3::new(-1000.0, 0.0, 0.0) }])).unwrap_err();
     show("bearing on the half facing away", &e);
-    assert_eq!(e, FeaError::FaceSingular { load: 0, name: right });
-    assert_eq!(bearing_pressure(&m, right, Vec3::new(-1000.0, 0.0, 0.0), T).unwrap_err(), FeaError::FaceSingular { load: 0, name: right });
+    assert_eq!(e, FeaError::FaceSingular { load: 0, face: right.clone() });
+    assert_eq!(bearing_pressure(&m, &right, Vec3::new(-1000.0, 0.0, 0.0), T).unwrap_err(), FeaError::FaceSingular { load: 0, face: right.clone() });
     // The half facing it carries it, exactly.
-    let r = run(&study(held.clone(), vec![Load::Bearing { face: left, total: Vec3::new(-1000.0, 0.0, 0.0) }])).unwrap();
+    let r = run(&study(held.clone(), vec![Load::Bearing { face: left.clone(), total: Vec3::new(-1000.0, 0.0, 0.0) }])).unwrap();
     println!("bearing on the half facing the force: applied {:?}", r.balance.applied_force);
     assert!((r.balance.applied_force - Vec3::new(-1000.0, 0.0, 0.0)).mag() <= 1e-12 * 1000.0);
     // Along the axis: refused before any solve (free_modes runs the same checks).
-    let e = free_modes(&study(held.clone(), vec![Load::Bearing { face: left, total: Vec3::new(-1000.0, 0.0, 10.0) }])).unwrap_err();
+    let e = free_modes(&study(held.clone(), vec![Load::Bearing { face: left.clone(), total: Vec3::new(-1000.0, 0.0, 10.0) }])).unwrap_err();
     show("bearing with an axial part", &e);
-    assert_eq!(e, FeaError::BearingAlongAxis { load: 0, name: left, axial: 10.0 });
+    assert_eq!(e, FeaError::BearingAlongAxis { load: 0, face: left.clone(), axial: 10.0 });
     // On a plane and on the cone.
     let cap = name_where(&m, |x| x.z == 0.0);
-    let e = free_modes(&study(held.clone(), vec![Load::Bearing { face: cap, total: Vec3::new(-1000.0, 0.0, 0.0) }])).unwrap_err();
+    let e = free_modes(&study(held.clone(), vec![Load::Bearing { face: cap.clone(), total: Vec3::new(-1000.0, 0.0, 0.0) }])).unwrap_err();
     show("bearing on a plane", &e);
-    assert_eq!(e, FeaError::NotCylindrical { name: cap, item: "load", index: 0, deviation: f64::INFINITY });
+    assert_eq!(e, FeaError::NotCylindrical { face: cap.clone(), item: "load", index: 0, deviation: f64::INFINITY });
     let ring = cone_ring(5.0);
     let cone = cone_face(&ring);
-    let e = bearing_pressure(&ring, cone, Vec3::new(1.0, 0.0, 0.0), T).unwrap_err();
+    let e = bearing_pressure(&ring, &cone, Vec3::new(1.0, 0.0, 0.0), T).unwrap_err();
     show("bearing_pressure on the cone", &e);
-    assert!(matches!(e, FeaError::NotCylindrical { name, item: "load", index: 0, deviation } if name == cone && deviation > 0.5));
+    assert!(matches!(e, FeaError::NotCylindrical { face: name, item: "load", index: 0, deviation } if name == cone && deviation > 0.5));
     // On a held face.
-    let pinned = vec![Support::Fixed { face: fixed }, Support::Cylinder { face: left, radial: true, axial: false, tangential: false }];
+    let pinned = vec![Support::Fixed { face: fixed.clone() }, Support::Cylinder { face: left.clone(), radial: true, axial: false, tangential: false }];
     for (k, load) in [
-        Load::Bearing { face: left, total: Vec3::new(-1.0, 0.0, 0.0) },
-        Load::Remote { face: left, force: Vec3::new(-1.0, 0.0, 0.0), at: Vec3::ZERO },
-        Load::Moment { face: left, moment: Vec3::new(0.0, 0.0, 1.0) },
+        Load::Bearing { face: left.clone(), total: Vec3::new(-1.0, 0.0, 0.0) },
+        Load::Remote { face: left.clone(), force: Vec3::new(-1.0, 0.0, 0.0), at: Vec3::ZERO },
+        Load::Moment { face: left.clone(), moment: Vec3::new(0.0, 0.0, 1.0) },
     ]
     .into_iter()
     .enumerate()
     {
-        let e = run(&study(pinned.clone(), vec![load])).unwrap_err();
+        let e = run(&study(pinned.clone(), vec![load.clone()])).unwrap_err();
         if k == 0 {
             show("a load on a pinned face", &e);
         }
-        assert_eq!(e, FeaError::LoadOnSupport { load: 0, support: 1, name: left });
+        assert_eq!(e, FeaError::LoadOnSupport { load: 0, support: 1, face: left.clone() });
     }
     // Non-finite inputs.
     for load in [
-        Load::Bearing { face: left, total: Vec3::new(f64::NAN, 0.0, 0.0) },
-        Load::Remote { face: cap, force: Vec3::new(1.0, 0.0, 0.0), at: Vec3::new(0.0, f64::INFINITY, 0.0) },
-        Load::Moment { face: cap, moment: Vec3::new(0.0, f64::NAN, 0.0) },
+        Load::Bearing { face: left.clone(), total: Vec3::new(f64::NAN, 0.0, 0.0) },
+        Load::Remote { face: cap.clone(), force: Vec3::new(1.0, 0.0, 0.0), at: Vec3::new(0.0, f64::INFINITY, 0.0) },
+        Load::Moment { face: cap.clone(), moment: Vec3::new(0.0, f64::NAN, 0.0) },
     ] {
-        let e = run(&study(held.clone(), vec![load])).unwrap_err();
+        let e = run(&study(held.clone(), vec![load.clone()])).unwrap_err();
         assert_eq!(e, FeaError::NonFinite { what: "load", index: 0 }, "{load:?}");
     }
     show("a non-finite moment", &FeaError::NonFinite { what: "load", index: 0 });

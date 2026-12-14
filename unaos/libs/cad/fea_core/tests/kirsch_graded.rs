@@ -29,7 +29,7 @@ use bench::{T, both_roads, face_nodes, iso_fixture, mean, name_where, quarter_an
 use fea_core::{Load, Order, Road, Study, StudyResult, Support, VolMesh};
 use geom_core::Vec3;
 use sketch_core::Profile;
-use volmesh_core::{FaceSize, MeshParams, Name, OpKind, Refusal, SizeField, Sweep, mesh_sweep_sized};
+use volmesh_core::{FaceSize, MeshParams, OpKind, Refusal, SizeField, Sweep, mesh_sweep_sized};
 
 const SIGMA: f64 = 100.0;
 
@@ -69,7 +69,7 @@ fn kt_of(m: &VolMesh, r: &StudyResult) -> f64 {
 
 fn level(label: &str, m: &VolMesh, mat: &material_core::Material, cross: bool) -> Level {
     let hole = name_where(m, |x| ((x.x * x.x + x.y * x.y).sqrt() - 10.0).abs() <= 1e-9);
-    let on_circle = face_nodes(m, hole, Order::T10)
+    let on_circle = face_nodes(m, &hole, Order::T10)
         .iter()
         .map(|&k| ((m.nodes[k].x.powi(2) + m.nodes[k].y.powi(2)).sqrt() - 10.0).abs())
         .fold(0.0f64, f64::max);
@@ -202,9 +202,9 @@ fn graded_lame_toward_the_bore() {
     let p = quarter_annulus(RI, RO);
     // The bore's Name, read off a mesh by where its nodes lie (the way a face picks it), then sized.
     let plain = graded(&p, 10.0, 5.0, 8, vec![]).unwrap();
-    let bore: Name = name_where(&plain, |x| ((x.x * x.x + x.y * x.y).sqrt() - RI).abs() <= 1e-9);
-    assert_eq!(bore.op, OpKind::Extrude);
-    let m = graded(&p, 10.0, 5.0, 8, vec![FaceSize { name: bore, h: RI * FRAC_PI_2 / 16.0 }]).unwrap();
+    let bore: fea_core::Ref = name_where(&plain, |x| ((x.x * x.x + x.y * x.y).sqrt() - RI).abs() <= 1e-9);
+    assert!(matches!(&bore, fea_core::Ref::Face(volmesh_core::brep_core::Source::Swept { op: OpKind::Extrude, .. })), "{bore:?}");
+    let m = graded(&p, 10.0, 5.0, 8, vec![FaceSize { face: bore.clone(), h: RI * FRAC_PI_2 / 16.0 }]).unwrap();
     let on_r = |r: f64| name_where(&m, |x| ((x.x * x.x + x.y * x.y).sqrt() - r).abs() <= 1e-9);
     let mut s = Study::new(&m, &mat, T);
     s.supports = vec![
@@ -216,8 +216,8 @@ fn graded_lame_toward_the_bore() {
     assert_eq!(on_r(RI), bore, "the sized face is the bore");
     s.road = Road::Pcg;
     let (r, ms) = timed("lame graded (pcg)", &s);
-    let ni = face_nodes(&m, on_r(RI), Order::T10);
-    let no = face_nodes(&m, on_r(RO), Order::T10);
+    let ni = face_nodes(&m, &on_r(RI), Order::T10);
+    let no = face_nodes(&m, &on_r(RO), Order::T10);
     let e = [
         mean(&ni, |k| hoop(&r.nodal_stress[k], m.nodes[k])) / st(RI) - 1.0,
         mean(&no, |k| hoop(&r.nodal_stress[k], m.nodes[k])) / st(RO) - 1.0,
