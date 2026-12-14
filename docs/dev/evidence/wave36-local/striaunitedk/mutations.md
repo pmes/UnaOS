@@ -47,3 +47,17 @@ Run A (scratch/striaunitedk/mutA.diff, serial-mutA.log, sidecar completion=compl
 - A3, the press's `Pressed::Verb(w) => press_word_post(*w)` replaced by `{}` (review A6):
   `[nleplan] badge press: taken=1 posted=0 snap_off=1 release: snap_on=0` and `badge=0`.
 - Verdict: `:: NLEPLAN: help=1 seek=1 shuttle=1 scrub=0 point=1 entry=0 history=1 badge=0 -> FAIL ::`.
+
+Run B (scratch/striaunitedk/mutB.diff, serial-mutB.log, sidecar completion=complete, sha=5b1e3a63 + the mutation):
+- B, `edit_typing` answers `false` (review A5b: the TYPING door reached by no fixture):
+  `[nleplan] help door t: quiet=1 taken=0 query=-` and `help=0`. The entry and history legs go red with it (their
+  non-word bytes no longer pass the door: `tab=spl_ ... clips=2->2`), and the seek leg too (not traced: a knock-on
+  of the help leg's state).
+- Verdict: `:: NLEPLAN: help=0 seek=0 shuttle=1 scrub=1 point=1 entry=0 history=0 badge=1 -> FAIL ::`.
+- Restored: vplay.rs copied back from vplay.rs.keep; `git status` clean.
+
+Lane on the clean tip 5b1e3a63f (2026-12-03; scratch/striaunitedk/serial-tip3.log, sidecar completion=complete,
+sha=5b1e3a63): `:: NLEPLAN: help=1 seek=1 shuttle=1 scrub=1 point=1 entry=1 history=1 badge=1 -> PASS ::`; rc=1 from 26 FAIL
+families. Against the part-2 base capture (serial-p2.log, 27 families): DESKTOPCRAFT and DOCK no longer fail; STARFIELD now
+fails. Its fields are equal to the base's except `gen_ms` (base 348 PASS; this round's four runs 456-593 FAIL), a time bound;
+the machine was shared with other jobs' builds and QEMU. Not shown to be load; nothing in this round touches the starfield.
