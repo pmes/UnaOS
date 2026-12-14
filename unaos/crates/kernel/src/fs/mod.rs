@@ -202,3 +202,5 @@ pub mod nameindex;
 pub mod sysleaf;
 /// APPTRUST (B467): a program sighted on a removable volume is not a registrant until the user says so.
 pub mod apptrust;
+/// FIXTURESAFE (SR10275): the one way a `tests` fixture touches a volume a person owns (its own fresh folder, exclusive creates, removes only what it made).
+pub mod fixture;

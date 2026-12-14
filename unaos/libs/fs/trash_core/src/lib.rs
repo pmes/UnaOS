@@ -419,3 +419,29 @@ pub fn empty(fs: &mut impl TrashFs, home: &str) -> Result<usize, String> {
     }
     Ok(n)
 }
+
+/// FIXTURESAFE (LEDGER SR10275): delete ONLY the named items from the Trash of `home` — the items a caller put there
+/// itself, by the names the Trash gave them — and leave every other item (and, on the index store, every other index
+/// line) as it was. [`empty`] deletes everything; this is the one way a fixture exercises a delete-from-the-Trash on
+/// the person's own Trash. A name not in the listing is skipped. Returns how many items were deleted.
+pub fn purge(fs: &mut impl TrashFs, home: &str, names: &[String]) -> Result<usize, String> {
+    let td = trash_dir(home);
+    let s = store(fs, home);
+    let ci = fs.case_insensitive();
+    let mut es = entries(fs, home);
+    let mut n = 0usize;
+    for name in names {
+        let Some(i) = es.iter().position(|e| eq(ci, &e.name, name)) else { continue };
+        let p = join(&td, &es[i].name);
+        if s == Store::Attrs {
+            strip(fs, &p);
+        }
+        delete_tree(fs, &p, 0)?;
+        es.remove(i);
+        n += 1;
+    }
+    if s == Store::Index && n > 0 {
+        fs.write_file(&index_path(home), render_index(&es).as_bytes())?;
+    }
+    Ok(n)
+}

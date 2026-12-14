@@ -60,10 +60,6 @@ pub fn trash_dir() -> String {
     trash_core::trash_dir(&home_base())
 }
 
-fn index_path() -> String {
-    trash_core::join(&trash_dir(), INDEX)
-}
-
 use trash_core::{join, leaf, parent};
 
 /// `trash_core`'s I/O seam over the kernel mount table (FAT and UnaFS homes alike).
@@ -183,9 +179,14 @@ pub fn count() -> usize {
 
 /// Move `path` into the Trash. Returns the trashed name.
 pub fn trash(path: &str) -> Result<String, String> {
-    let home = home_base();
+    trash_at(&home_base(), path)
+}
+
+/// FIXTURESAFE (SR10275): [`trash`] into the Trash of `home` (the session home for every caller but the `tests
+/// trash` fixture, which works in a home of its own inside its own folder).
+fn trash_at(home: &str, path: &str) -> Result<String, String> {
     let user = session_user().unwrap_or_else(|| String::from(KERNEL_PRINCIPAL));
-    let cx = Ctx { home: &home, user: &user, now: crate::clock::unix_now().unwrap_or(0) };
+    let cx = Ctx { home, user: &user, now: crate::clock::unix_now().unwrap_or(0) };
     let r = trash_core::trash(&mut Mt(mt()), &cx, path);
     log("trash", path, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
@@ -193,15 +194,26 @@ pub fn trash(path: &str) -> Result<String, String> {
 
 /// Move the trashed `name` back to its original path.
 pub fn restore(name: &str) -> Result<String, String> {
-    let r = trash_core::restore(&mut Mt(mt()), &home_base(), name);
+    restore_at(&home_base(), name)
+}
+
+/// FIXTURESAFE (SR10275): [`restore`] out of the Trash of `home`.
+fn restore_at(home: &str, name: &str) -> Result<String, String> {
+    let r = trash_core::restore(&mut Mt(mt()), home, name);
     log("restore", name, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
 }
 
 /// Unlink everything in the Trash. Returns how many items were emptied.
 pub fn empty() -> Result<usize, String> {
-    let td = trash_dir();
-    let r = trash_core::empty(&mut Mt(mt()), &home_base());
+    empty_at(&home_base())
+}
+
+/// FIXTURESAFE (SR10275): [`empty`] on the Trash of `home`. The fixture calls it only on the Trash inside its own
+/// folder, never on the person's.
+fn empty_at(home: &str) -> Result<usize, String> {
+    let td = trash_core::trash_dir(home);
+    let r = trash_core::empty(&mut Mt(mt()), home);
     log("empty", &td, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed); // HIDSTALL (B485): the Dock reads the Trash on this change, not on a clock
     r
 }
@@ -292,31 +304,44 @@ pub fn rm_to_trash(console: &mut crate::console::Console, verb: &str, paths: &[S
 /// both must appear in ONE listing ([`entries`]) with their original paths, both restore to those paths with their
 /// bytes, and a third file given to `rm -P`'s body (`shell::fs_rm`, the arm's immediate delete) is gone from its
 /// folder AND absent from the Trash. Runs after the TRASH legs above, on the same home.
+///
+/// FIXTURESAFE (SR10275): the three files are made inside the fixture's own fresh folder `<home>/RMFX`
+/// ([`crate::fs::fixture::Fx`]); a taken name SKIPs. The person's Trash is never emptied: the two files go into it and
+/// come back out by the names the Trash gave them (items already there before the fixture are never looked at), and
+/// "nothing left" means none of the fixture's own items is left.
 fn rm_selftest() {
     let t = mt();
     let base = home_base();
-    let q = join(&base, "QRMFX.TXT");
-    let m = join(&base, "MRMFX.TXT");
-    let now = join(&base, "NOWFX.TXT");
-    let _ = empty();
-    for p in [&q, &m, &now] {
-        if t.stat(p).is_ok() {
-            let _ = t.unlink(p, P);
+    let mut fx = match crate::fs::fixture::Fx::open(&t, &base, "RMFX") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: TRASH: quarry=0 midden=0 listed=0 restored=0 paths=- now_flag=- -> SKIP reason={} ::", why);
+            return;
         }
-        let _ = t.create(p, NodeKind::File, P).and_then(|_| t.write(p, 0, p.as_bytes(), P));
+    };
+    let q = fx.at("QRMFX.TXT");
+    let m = fx.at("MRMFX.TXT");
+    let now = fx.at("NOWFX.TXT");
+    for p in [&q, &m, &now] {
+        let _ = fx.file_at(&t, p, p.as_bytes());
     }
+    let before: Vec<String> = entries().into_iter().map(|e| e.name).collect();
     let mut c = crate::console::Console::new();
     let quarry = trash(&q).is_ok() as u32; // Quarry's Delete: `ops::do_trash` -> `fs::trash::trash(&path)`
     let midden = rm_to_trash(&mut c, "rm", &[m.clone()], false, false, false) as u32; // Midden's `rm` arm without -P
-    let names: Vec<String> = entries().into_iter().filter(|e| e.orig == q || e.orig == m).map(|e| e.name).collect();
+    let names: Vec<String> = entries().into_iter().filter(|e| (e.orig == q || e.orig == m) && !before.contains(&e.name)).map(|e| e.name).collect();
     let in_list = names.len();
     let restored = names.iter().filter(|n| restore(n).is_ok()).count();
     let back = |p: &str| t.read(p, 0, 256).map(|b| b == p.as_bytes()).unwrap_or(false);
-    let paths_ok = back(&q) && back(&m) && entries().is_empty();
+    let paths_ok = back(&q) && back(&m) && !entries().iter().any(|e| names.contains(&e.name));
     crate::shell::fs_rm(&mut c, &now, false); // `rm -P` / `rm --now`: the arm's immediate delete
     let destroyed = t.stat(&now).is_err() && !entries().iter().any(|e| e.orig == now) && !listed(&t, &trash_dir(), "NOWFX.TXT");
-    let _ = t.unlink(&q, P);
-    let _ = t.unlink(&m, P);
+    fx.forget(&now);
+    let left_in_trash: Vec<String> = entries().into_iter().filter(|e| names.contains(&e.name)).map(|e| e.name).collect();
+    if !left_in_trash.is_empty() {
+        serial_println!("[trash] the fixture's own items left in the Trash: {:?} (the person's items were not touched)", left_in_trash);
+    }
+    let _ = fx.close(&t);
     let pass = quarry == 1 && midden == 1 && in_list == 2 && restored == 2 && paths_ok && destroyed;
     serial_println!(
         ":: TRASH: quarry={} midden={} listed={} restored={} paths={} now_flag={} -> {} ::",
@@ -332,6 +357,12 @@ fn listed(t: &MountTable, dir: &str, name: &str) -> bool {
 /// scratch file under home, trash it, (attrs: rename it inside the Trash,) restore it, trash it
 /// again, empty; the listing and the store (the query by inode id, or the `.index`) are verified at
 /// each step. Runs the UNAFSTIME fixture first (same home, same registration).
+///
+/// FIXTURESAFE (SR10275): every leg runs in a home of the fixture's own, the fresh folder `<home>/TRASHFX`
+/// ([`crate::fs::fixture::Fx`]; a taken name SKIPs), so the Trash it fills, renames inside and EMPTIES is
+/// `<home>/TRASHFX/.Trash`, which it made. The person's Trash is never emptied, read or written by these legs. The
+/// store is the same one the person's home gets: it is chosen by the volume (object ids or not), and the folder is on
+/// the home's volume.
 pub fn selftest() {
     let t = mt();
     let base = home_base();
@@ -340,26 +371,36 @@ pub fn selftest() {
         return;
     }
     crate::fs::unafstime::selftest(&base);
-    let s = store();
-    let td = trash_dir();
+    let mut fx = match crate::fs::fixture::Fx::open(&t, &base, "TRASHFX") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: TRASH: base={} -> SKIP reason={} ::", base, why);
+            rm_selftest();
+            return;
+        }
+    };
+    let home = String::from(fx.dir());
+    let s = trash_core::store(&mut Mt(mt()), &home);
+    let td = trash_core::trash_dir(&home);
+    let ix = trash_core::join(&td, INDEX);
+    let ents = || trash_core::entries(&mut Mt(mt()), &home);
     let name = "TRASHFX.TXT";
     let moved = "TRASHFX2.TXT";
-    let path = join(&base, name);
-    let _ = empty(); // a clean slate (also creates nothing when absent)
-    if t.stat(&path).is_ok() {
-        let _ = t.unlink(&path, P);
-    }
-    let _ = t.create(&path, NodeKind::File, P).and_then(|_| t.write(&path, 0, b"trash me", P));
+    let path = join(&home, name);
+    let _ = fx.file_at(&t, &path, b"trash me");
+    // the Trash the core makes inside the fixture's folder, and its index, are the fixture's own (made below)
+    fx.own(&td, true);
+    fx.own(&ix, false);
     let id0 = t.stat(&path).ok().and_then(|st| st.id);
     let (mut trashed, mut restored, mut emptied, mut query_ok) = (0u32, 0u32, 0u32, 0u32);
     // trash
-    let mut tn = trash(&path);
+    let mut tn = trash_at(&home, &path);
     if let Ok(n) = &tn {
-        let es = entries();
-        let shape = !listed(&t, &base, name) && listed(&t, &td, n) && es.len() == 1 && es[0].orig == path && es[0].name == *n;
+        let es = ents();
+        let shape = !listed(&t, &home, name) && listed(&t, &td, n) && es.len() == 1 && es[0].orig == path && es[0].name == *n;
         let store_ok = match s {
             // found by the query, as the SAME object, and no index file written
-            Store::Attrs => es.first().and_then(|e| e.id) == id0 && id0.is_some() && t.stat(&index_path()).is_err(),
+            Store::Attrs => es.first().and_then(|e| e.id) == id0 && id0.is_some() && t.stat(&ix).is_err(),
             Store::Index => true,
         };
         if shape && store_ok {
@@ -371,7 +412,7 @@ pub fn selftest() {
     if s == Store::Attrs {
         if let Ok(n) = &tn {
             let ok = t.rename(&join(&td, n), &join(&td, moved), P).is_ok()
-                && entries().iter().any(|e| e.name.eq_ignore_ascii_case(moved) && e.id == id0);
+                && ents().iter().any(|e| e.name.eq_ignore_ascii_case(moved) && e.id == id0);
             if ok {
                 tn = Ok(String::from(moved));
             } else {
@@ -381,8 +422,8 @@ pub fn selftest() {
     }
     // restore
     if let Ok(n) = &tn {
-        let rs = restore(n);
-        let back = rs.is_ok() && listed(&t, &base, name) && !listed(&t, &td, n) && entries().is_empty() && t.read(&path, 0, 16).map(|b| b == b"trash me").unwrap_or(false);
+        let rs = restore_at(&home, n);
+        let back = rs.is_ok() && listed(&t, &home, name) && !listed(&t, &td, n) && ents().is_empty() && t.read(&path, 0, 16).map(|b| b == b"trash me").unwrap_or(false);
         let same = match s {
             Store::Attrs => t.stat(&path).ok().and_then(|st| st.id) == id0 && t.get_attr(&path, ATTR_KEY_TRASH_ORIGIN, P).is_err(),
             Store::Index => true,
@@ -391,32 +432,33 @@ pub fn selftest() {
             restored += 1;
         }
     }
-    // trash again, then empty
-    let tn2 = trash(&path);
-    if tn2.is_ok() && count() == 1 {
+    // trash again, then empty (the fixture's own Trash)
+    let tn2 = trash_at(&home, &path);
+    if tn2.is_ok() && ents().len() == 1 {
         trashed += 1;
     }
-    let em = empty();
+    let em = empty_at(&home);
     if let (Ok(n), Ok(n2)) = (&em, &tn2) {
-        if *n == 1 && !listed(&t, &td, n2) && !listed(&t, &base, name) && count() == 0 {
+        if *n == 1 && !listed(&t, &td, n2) && !listed(&t, &home, name) && ents().is_empty() {
             emptied += 1;
             query_ok += 1;
         }
     }
     // a collision gets ~1
-    let _ = t.create(&path, NodeKind::File, P);
-    let c1 = trash(&path);
-    let _ = t.create(&path, NodeKind::File, P);
-    let c2 = trash(&path);
+    let _ = fx.file_at(&t, &path, b"");
+    let c1 = trash_at(&home, &path);
+    let _ = fx.file_at(&t, &path, b"");
+    let c2 = trash_at(&home, &path);
     let coll = matches!((&c1, &c2), (Ok(a), Ok(b)) if a != b && b.contains("~1")); // TESTFIX3: `TRASHF~1.TXT` on FAT
-    let _ = empty();
+    let _ = empty_at(&home);
     let none_left = match s {
         Store::Attrs => !t.query(TRASH_QUERY, P).unwrap_or_default().iter().any(|(_, p)| parent(p).eq_ignore_ascii_case(&td)),
-        Store::Index => count() == 0,
+        Store::Index => ents().is_empty(),
     };
     if none_left {
         query_ok += 1;
     }
+    let _ = fx.close(&t);
     let pass = trashed == 2 && restored == 1 && emptied == 1 && query_ok == 3 && coll;
     serial_println!(
         ":: TRASH: store={} trashed={} restored={} emptied={} query_ok={} -> {} ::",
@@ -499,4 +541,22 @@ pub(crate) fn write_whole(mt: &MountTable, path: &str, bytes: &[u8]) -> Result<&
         ReplaceOutcome::Kept(e) => Err(err_s(e)),
         ReplaceOutcome::Unsure(w) => Err(alloc::format!("unsure:{}", w)),
     }
+}
+
+// ── FIXTURESAFE (LEDGER SR10275) — TAIL-APPENDED ─────────────────────────────────────────────────────────────────────
+
+/// [`empty_counted`] for ONLY the named items (`trash_core::purge`): the Dock's Empty Trash fixture deletes the items it
+/// trashed itself, by the names the Trash gave them, and nothing the person put there. Same one line, same answer
+/// shape: `(items, bytes, ms)`.
+pub fn purge_counted(names: &[String]) -> Result<(usize, u64, u64), String> {
+    let t0 = crate::arch::ms();
+    let t = mt();
+    let td = trash_dir();
+    let bytes = names.iter().map(|n| tree_bytes(&t, &join(&td, n), 0)).sum();
+    let r = trash_core::purge(&mut Mt(mt()), &home_base(), names);
+    log("purge", &td, &r.clone().map(|_| ())); TRASH_GEN.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let n = r?;
+    let ms = crate::arch::ms().saturating_sub(t0);
+    serial_println!("[trash] emptied items={} bytes={} ms={}", n, bytes, ms);
+    Ok((n, bytes, ms))
 }

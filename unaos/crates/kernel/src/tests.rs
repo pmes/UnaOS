@@ -4576,14 +4576,24 @@ fn trashtoast_selftest() {
     if t.stat(&home).is_err() {
         let _ = t.create(&home, NodeKind::Dir, P);
     }
-    let base = format!("{}/TrashToastTest", home);
-    let _ = ops::op_delete(&base);
+    // FIXTURESAFE (SR10275): the scratch folder is the fixture's own, made fresh by an exclusive create; a taken name
+    // SKIPs and is left as it is (before, any folder of this name was deleted, tree and all).
+    let fx = match crate::fs::fixture::Fx::open(&t, &home, "TrashToastTest") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!(":: TRASHTOAST: items=0 toasts=0 undone=0 empty=- -> SKIP reason={} ::", why);
+            return;
+        }
+    };
+    let base = String::from(fx.dir());
+    // the person's Trash as it was: an item already there is never restored, deleted or counted by this fixture
+    let before: Vec<String> = crate::fs::trash::entries().into_iter().map(|e| e.name).collect();
     let saved = undo::fixture_take();
     let files: Vec<String> = ["ONE.TXT", "TWO.TXT", "THREE.TXT"].iter().map(|n| format!("{}/{}", base, n)).collect();
     let solo = format!("{}/SOLO.TXT", base);
     let mk = |p: &str| t.create(p, NodeKind::File, P).and_then(|_| t.write(p, 0, p.as_bytes(), P)).is_ok();
     let at = |p: &str| t.stat(p).is_ok();
-    let made = ops::op_mkdir(&base).is_ok() && files.iter().all(|p| mk(p)) && mk(&solo);
+    let made = files.iter().all(|p| mk(p)) && mk(&solo); // inside the fresh folder: every name was free
     // the batch of three: one toast, one entry, all gone
     let t0 = undo::trash_toasts();
     undo::batch_begin();
@@ -4618,15 +4628,16 @@ fn trashtoast_selftest() {
     let (_, s_ok) = crate::video::dnd::deliver(&pl(alloc::vec![dnd_files[0].clone()]), &crate::video::dnd::Target::Trash, false);
     let d_single = s_ok && undo::trash_toasts() - t3 == 1 && !at(&dnd_files[0]) && undo::undo().is_ok() && at(&dnd_files[0]);
     let dnd = dnd_made && d_ok && d_toasts == 1 && d_entries == 1 && d_gone && d_undone && d_single;
-    // clean-up: anything still in the Trash from the scratch folder, then the folder
-    for e in crate::fs::trash::entries().into_iter().filter(|e| e.orig.starts_with(&base)) {
-        if crate::fs::trash::restore(&e.name).is_ok() {
-            let _ = ops::op_delete(&e.orig);
-        }
+    // clean-up: the fixture's own items still in the Trash (from its folder, and not there before it ran) come back
+    // into its folder, and then the folder goes (its contents are the fixture's own files)
+    let own = |e: &crate::fs::trash::Entry| e.orig.starts_with(&base) && !before.contains(&e.name);
+    for e in crate::fs::trash::entries().into_iter().filter(|e| own(e)) {
+        let _ = crate::fs::trash::restore(&e.name);
     }
     let _ = ops::op_delete(&base);
-    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| e.orig.starts_with(&base)).count();
-    let empty = trashtoast_empty_leg(&base); // TRASHBATCHDOCK (B762): the dock's Empty Trash, at the END (file tail)
+    let _ = fx.close(&t);
+    let leftovers = at(&base) as usize + crate::fs::trash::entries().iter().filter(|e| own(e)).count();
+    let empty = trashtoast_empty_leg(&home, &before); // TRASHBATCHDOCK (B762): the dock's Empty Trash, at the END (file tail)
     undo::fixture_put(saved);
     serial_println!("[trashtoast] made={} entries={} gone={} pressed={} single={} leftovers={} base={} dnd_toasts={} dnd_entries={} dnd_gone={} dnd_undone={} dnd_single={}", made, entries, gone, pressed, single, leftovers, base, d_toasts, d_entries, d_gone, d_undone, d_single);
     let pass = made && items == 3 && toasts == 1 && entries == 1 && gone && pressed == "quarry-undone" && undone == 3 && single && leftovers == 0 && dnd && empty;
@@ -5359,30 +5370,41 @@ fn usbsuspend_selftest() {
 /// exactly one `Trash emptied` toast was posted. Runs on `trashtoast_selftest`'s set-aside journal; the scratch folder
 /// is removed. `[trashtoast] empty before=3 items=3 bytes=<n> ms=<n> after=0 journal=1->0 toasts=1`.
 #[cfg(all(feature = "quarry", feature = "witness", any(all(target_arch = "x86_64", feature = "wc"), all(target_arch = "aarch64", feature = "desktop_firmware"))))]
-fn trashtoast_empty_leg(base: &str) -> bool {
+fn trashtoast_empty_leg(home: &str, before: &[alloc::string::String]) -> bool {
     use alloc::{string::String, vec::Vec};
-    use crate::fs::vfs::{NodeKind, KERNEL_PRINCIPAL as P};
     use crate::video::quarry::live::ops;
     use crate::video::quarry::undo;
+    // FIXTURESAFE (SR10275): the Dock's Empty Trash after-part (journal, toast, counters) over a delete of ONLY the
+    // fixture's own three items, by the names the Trash gave them (`fs::trash::purge_counted`); the person's Trash is
+    // never emptied. "before" and "after" count the fixture's own items. Its own fresh folder; a taken name fails the leg.
     let t = crate::shell::vfs_mount_table();
-    let _ = ops::op_delete(base);
-    let _ = crate::fs::trash::empty();
+    let mut fx = match crate::fs::fixture::Fx::open(&t, home, "TTEMPTY") {
+        Ok(f) => f,
+        Err(why) => {
+            serial_println!("[trashtoast] empty leg not run: {}", why);
+            return false;
+        }
+    };
+    let base = String::from(fx.dir());
     let files: Vec<String> = ["E1.TXT", "E2.TXT", "E3.TXT"].iter().map(|n| format!("{}/{}", base, n)).collect();
-    let made = ops::op_mkdir(base).is_ok() && files.iter().all(|p| t.create(p, NodeKind::File, P).and_then(|_| t.write(p, 0, p.as_bytes(), P)).is_ok());
+    let made = files.iter().all(|p| fx.file_at(&t, p, p.as_bytes()));
     undo::batch_begin();
     let trashed = files.iter().filter(|p| undo::trash(p).is_ok()).count();
     let _ = undo::batch_end();
-    let before = crate::fs::trash::count();
+    let mine = || -> Vec<String> { crate::fs::trash::entries().into_iter().filter(|e| e.orig.starts_with(&base) && !before.contains(&e.name)).map(|e| e.name).collect() };
+    let names = mine();
+    let before_n = names.len();
     let j0 = undo::depth().0;
     let t0 = crate::video::dock::emptied_toasts();
-    let r = crate::video::dock::empty_trash_now();
+    let r = crate::video::dock::empty_trash_finish(crate::fs::trash::purge_counted(&names));
     let toasts = crate::video::dock::emptied_toasts() - t0;
-    let after = crate::fs::trash::count();
+    let after = mine().len();
     let j1 = undo::depth().0;
-    let _ = ops::op_delete(base);
+    let _ = ops::op_delete(&base);
+    let _ = fx.close(&t);
     let (n, bytes, ms) = r.as_ref().map(|&(n, b, ms, _)| (n, b, ms)).unwrap_or((0, 0, 0));
-    serial_println!("[trashtoast] empty before={} items={} bytes={} ms={} after={} journal={}->{} toasts={}", before, n, bytes, ms, after, j0, j1, toasts);
-    made && trashed == 3 && before == 3 && r.is_ok() && n == 3 && after == 0 && j0 == 1 && j1 == 0 && toasts == 1 && t.stat(base).is_err()
+    serial_println!("[trashtoast] empty before={} items={} bytes={} ms={} after={} journal={}->{} toasts={}", before_n, n, bytes, ms, after, j0, j1, toasts);
+    made && trashed == 3 && before_n == 3 && r.is_ok() && n == 3 && after == 0 && j0 == 1 && j1 == 0 && toasts == 1 && t.stat(&base).is_err()
 }
 
 // SINKALL (rmbp-ledger B767; BP-audio-14/15/16) — TAIL-APPENDED. `tests sinkall`: the Player, the video's sound and the

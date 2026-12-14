@@ -4503,7 +4503,14 @@ static EMPTIED_TOASTS: AtomicU64 = AtomicU64::new(0);
 /// entries that reach into the Trash (nothing there can be undone), zero the tile's state, and post ONE toast
 /// `Trash emptied` with no action. Returns `(items, bytes, ms, journal entries dropped)`.
 pub(crate) fn empty_trash_now() -> Result<(usize, u64, u64, usize), alloc::string::String> {
-    let (n, bytes, ms) = crate::fs::trash::empty_counted()?;
+    empty_trash_finish(crate::fs::trash::empty_counted())
+}
+
+/// FIXTURESAFE (SR10275): the Empty Trash's after-part — the undo entries dropped, the tile's counters, the one toast —
+/// over the delete's own answer. [`empty_trash_now`] hands it the whole Trash emptied; the `tests trashtoast` fixture
+/// hands it `fs::trash::purge_counted` over only its own items, so the person's Trash is never emptied by a fixture.
+pub(crate) fn empty_trash_finish(r: Result<(usize, u64, u64), alloc::string::String>) -> Result<(usize, u64, u64, usize), alloc::string::String> {
+    let (n, bytes, ms) = r?;
     #[cfg(feature = "quarry")]
     let dropped = crate::video::quarry::undo::drop_trash_entries();
     #[cfg(not(feature = "quarry"))]

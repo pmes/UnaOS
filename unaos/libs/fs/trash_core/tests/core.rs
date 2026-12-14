@@ -272,3 +272,24 @@ fn restore_refuses_occupied_or_gone_origin() {
     m.unlink("/home/una/d").unwrap();
     assert!(restore(&mut m, H, "f").unwrap_err().contains("is gone"));
 }
+
+/// FIXTURESAFE (SR10275): `purge` deletes only the named items, on both stores; every other item and index line stays.
+#[test]
+fn purge_deletes_only_the_named_items() {
+    for (attrs, ci) in [(true, false), (false, true)] {
+        let mut m = Mem::new(attrs, ci);
+        m.file("/home/una/MINE.TXT", b"person");
+        m.file("/home/una/FX1.TXT", b"fx");
+        m.file("/home/una/FX2.TXT", b"fx");
+        trash(&mut m, &cx(1), "/home/una/MINE.TXT").unwrap();
+        let a = trash(&mut m, &cx(2), "/home/una/FX1.TXT").unwrap();
+        let b = trash(&mut m, &cx(3), "/home/una/FX2.TXT").unwrap();
+        assert_eq!(purge(&mut m, H, &[a, b, "ABSENT.TXT".into()]).unwrap(), 2);
+        let es = entries(&mut m, H);
+        assert_eq!(es.len(), 1, "attrs={attrs}");
+        assert_eq!(es[0].orig, "/home/una/MINE.TXT");
+        assert!(m.has("/home/una/.Trash/MINE.TXT") && !m.has("/home/una/.Trash/FX1.TXT") && !m.has("/home/una/.Trash/FX2.TXT"));
+        assert_eq!(restore(&mut m, H, "MINE.TXT").unwrap(), "/home/una/MINE.TXT");
+        assert_eq!(m.read_file("/home/una/MINE.TXT").unwrap(), b"person");
+    }
+}
