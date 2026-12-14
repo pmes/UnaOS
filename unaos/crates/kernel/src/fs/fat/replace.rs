@@ -2516,3 +2516,24 @@ pub(crate) fn slot_names(fs: &FatFs, lba: u64, off: usize, first: u32) -> Option
     Some(slot_entry_is(&buf, off, None, Some(first)))
 }
 
+/// MOVEWIN R2: the order of the resolve's steps per pair (`m` row copy, `e` 0xE5, `c` retired row clear), recorded in
+/// witness builds for the x86 `rorder` leg (M-R4's red); nothing elsewhere.
+pub(crate) mod rtrace {
+    #[cfg(feature = "witness")]
+    static STEPS: crate::sync::Mutex<alloc::vec::Vec<u8>> = crate::sync::Mutex::new(alloc::vec::Vec::new());
+    #[cfg(feature = "witness")]
+    pub fn step(c: u8) {
+        let mut s = STEPS.lock();
+        if s.len() < 256 {
+            s.push(c);
+        }
+    }
+    #[cfg(not(feature = "witness"))]
+    #[inline(always)]
+    pub fn step(_c: u8) {}
+    /// Take (and clear) the recorded steps.
+    #[cfg(feature = "witness")]
+    pub fn take() -> alloc::vec::Vec<u8> {
+        core::mem::take(&mut *STEPS.lock())
+    }
+}

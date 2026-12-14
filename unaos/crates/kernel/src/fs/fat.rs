@@ -7391,3 +7391,311 @@ impl FatFs {
     }
 }
 
+// ─────────── MOVEWIN R2 §4 — the resolve at mount: two live names on one chain become one; nothing is freed ───────────
+//
+// A cut between a move's W2 (the destination names the chain) and W3 (the source is retired), or between a relocating
+// long-name rename's R1 and R2, leaves two live short entries naming one first cluster with the same size. The resolve
+// walks every directory once, groups the live short entries by first cluster, and retires ONE name of a group of exactly
+// two whose bytes 11..32 are equal except the access date (18..19) — the pair a UnaOS cut leaves, since W2 copies 11..32
+// and R1 writes the old entry whole under the new name. Anything else (three names, two sizes, other fields, owner rows
+// that differ on the EL0 volume, an open descriptor) is LEFT for a checker and said on the wire. It never calls
+// `free_chain` and never writes a FAT entry: the only writes are directory sectors and, on the aarch64 EL0 volume, the
+// owner store. Lock order: the volume slot (`vol_lock`) for the whole run, then per pair NAMESPACE (EL0 volume), then DIR.
+// On the EL0 volume a pair is retired in the move's own order (M1): the owner row is copied to the kept slot, then the
+// retired name gets `0xE5` (and its earlier-sector LFN slots), then the retired slot's row is cleared.
+//
+// A card written on another machine can carry a planted second name on a chain at a lower (lba, off); the resolve then
+// keeps the planted name and retires the real one (and on the EL0 volume the owner row follows to the planted name).
+// That gives nothing that write access to the card does not already give: such a writer can delete the name or
+// cross-link the chain directly.
+
+/// What one resolve run did.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Resolve {
+    /// Live short entries walked (files and folders, `.`/`..`, LFN slots and labels not counted).
+    pub scanned: u32,
+    /// Groups of exactly two names with equal size and kind (candidates).
+    pub pairs: u32,
+    /// Names retired.
+    pub retired: u32,
+    /// Groups left for a checker (logged).
+    pub left: u32,
+    /// Nothing was resolved: a read failed, the entry cap was passed, or the volume slot was busy.
+    pub skipped: bool,
+    /// The smallest first cluster of any record (`u32::MAX` = none): the fixture's witness that the `first < 2`
+    /// skip held.
+    pub min_first: u32,
+}
+
+/// One live short entry, as walked.
+#[derive(Clone, Copy)]
+struct ResRec {
+    first: u32,
+    size: u32,
+    lba: u64,
+    off: usize,
+    is_dir: bool,
+    parent: u32,
+    name: [u8; 11],
+}
+
+/// More records than this: resolve nothing (about 48 B per record, 3 MiB at the cap).
+const RESOLVE_CAP: usize = 65_536;
+
+/// M4: two 32-byte entries are one file's if bytes 11..32 agree except the access date (18..19).
+fn resolve_fields_match(x: &[u8], y: &[u8]) -> bool {
+    x[11..18] == y[11..18] && x[20..32] == y[20..32]
+}
+
+/// The 8.3 display of an 11-byte name field (`NAME.EXT`), the owner rebuild's key for a root entry.
+fn resolve_name83(n: &[u8; 11]) -> String {
+    let base = core::str::from_utf8(&n[0..8]).unwrap_or("").trim_end();
+    let ext = core::str::from_utf8(&n[8..11]).unwrap_or("").trim_end();
+    if ext.is_empty() { String::from(base) } else { alloc::format!("{}.{}", base, ext) }
+}
+
+impl FatFs {
+    /// MOVEWIN R2: resolve two-name pairs on this volume (see the block above). `why` is `dirty`, `boot` or `fixture`.
+    pub fn resolve_duplicates(&self, why: &str) -> Resolve {
+        let vol = self.source.name();
+        let mut out = Resolve { min_first: u32::MAX, ..Default::default() };
+        let Some(_vl) = replace::vol_lock("resolve", self.source) else {
+            serial_println!("[fat] resolve: vol={} skipped busy ::", vol);
+            out.skipped = true;
+            return out;
+        };
+        let root_key = match self.kind {
+            FatKind::Fat32 => self.root_cluster,
+            FatKind::Fat16 => 0,
+        };
+        // Walk: breadth-first from the root, every directory chain read once.
+        let mut recs: alloc::vec::Vec<ResRec> = alloc::vec::Vec::new();
+        let mut queue: alloc::collections::VecDeque<(u32, Option<u32>)> = alloc::collections::VecDeque::new();
+        let mut seen: alloc::collections::BTreeSet<u32> = alloc::collections::BTreeSet::new();
+        queue.push_back((root_key, self.dir_start(0)));
+        seen.insert(root_key);
+        let mut over = false;
+        let mut read_err = false;
+        while let Some((key, start)) = queue.pop_front() {
+            let r = self.walk_dir_sectors(start, |lba, sec| {
+                for i in 0..(SECTOR_SIZE / 32) {
+                    let o = i * 32;
+                    let b0 = sec[o];
+                    if b0 == 0x00 {
+                        return true; // the directory's end marker
+                    }
+                    let attr = sec[o + 11];
+                    if b0 == 0xE5 || attr & 0x3F == 0x0F || attr & 0x08 != 0 {
+                        continue;
+                    }
+                    if &sec[o..o + 11] == b".          " || &sec[o..o + 11] == b"..         " {
+                        continue;
+                    }
+                    out.scanned += 1;
+                    let first = replace::slot_first(sec, o);
+                    let is_dir = attr & 0x10 != 0;
+                    if is_dir && self.valid_cluster(first) && seen.insert(first) {
+                        queue.push_back((first, Some(first)));
+                    }
+                    if first < 2 || first >= self.count_of_clusters + 2 {
+                        continue; // empty files all share first 0 and are never touched; an out-of-volume head is a checker's
+                    }
+                    if recs.len() >= RESOLVE_CAP {
+                        over = true;
+                        return true;
+                    }
+                    let mut name = [0u8; 11];
+                    name.copy_from_slice(&sec[o..o + 11]);
+                    out.min_first = out.min_first.min(first);
+                    recs.push(ResRec { first, size: u32le(sec, o + 28), lba, off: o, is_dir, parent: key, name });
+                }
+                false
+            });
+            if r.is_err() {
+                read_err = true;
+                break;
+            }
+            if over {
+                break;
+            }
+        }
+        if read_err {
+            serial_println!("[fat] resolve: vol={} skipped read-error ::", vol);
+            out.skipped = true;
+            return out;
+        }
+        if over {
+            serial_println!("[fat] resolve: vol={} skipped entries>{} ::", vol, RESOLVE_CAP);
+            out.skipped = true;
+            return out;
+        }
+        // Group by first cluster.
+        recs.sort_unstable_by_key(|r| (r.first, r.lba, r.off));
+        let mut i = 0usize;
+        while i < recs.len() {
+            let mut j = i + 1;
+            while j < recs.len() && recs[j].first == recs[i].first {
+                j += 1;
+            }
+            let g = &recs[i..j];
+            i = j;
+            if g.len() < 2 {
+                continue;
+            }
+            let first = g[0].first;
+            match self.fat_entry_copy(first, 0) {
+                Ok(e) if e == 0 || self.is_bad(e) => continue, // a free or bad head: a broken entry, never a candidate
+                Ok(_) => {}
+                Err(_) => {
+                    out.left += 1;
+                    serial_println!("[fat] resolve: first={} names={} left for a checker reason=fat-read", first, g.len());
+                    continue;
+                }
+            }
+            let sizes = g.iter().map(|r| alloc::format!("{}", r.size)).collect::<alloc::vec::Vec<_>>().join(",");
+            if g.len() != 2 || g[0].size != g[1].size || g[0].is_dir != g[1].is_dir {
+                out.left += 1;
+                serial_println!("[fat] resolve: first={} names={} sizes={} left for a checker reason=group", first, g.len(), sizes);
+                continue;
+            }
+            out.pairs += 1;
+            match self.resolve_pair(&g[0], &g[1], root_key) {
+                Ok((k, r)) => {
+                    out.retired += 1;
+                    serial_println!("[fat] resolve: first={} kept={}:{} retired={}:{} kind={}", first, k.lba, k.off, r.lba, r.off, if k.is_dir { "dir" } else { "file" });
+                }
+                Err(why) => {
+                    out.left += 1;
+                    serial_println!("[fat] resolve: first={} names=2 sizes={} left for a checker reason={}", first, sizes, why);
+                }
+            }
+        }
+        serial_println!("[fat] resolve: vol={} why={} scanned={} pairs={} retired={} left={} freed=0 ::", vol, why, out.scanned, out.pairs, out.retired, out.left);
+        out
+    }
+
+    /// The `..` entry of the folder whose chain starts at `first` (the second slot of its first sector): the first cluster
+    /// it names, `None` when that slot is not a `..` entry or does not read.
+    fn resolve_dotdot(&self, first: u32) -> Option<u32> {
+        let mut b = [0u8; SECTOR_SIZE];
+        self.rd_sector(self.cluster_lba(first), &mut b).ok()?;
+        if &b[32..43] != b"..         " {
+            return None;
+        }
+        Some(replace::slot_first(&b, 32))
+    }
+
+    /// One candidate pair (`a` is the lower (lba, off)): retire one name, or say why it is left.
+    fn resolve_pair(&self, a: &ResRec, b: &ResRec, root_key: u32) -> Result<(ResRec, ResRec), &'static str> {
+        // M4: the fields, read now (the walk kept only the name, head and size).
+        let (mut sa, mut sb) = ([0u8; SECTOR_SIZE], [0u8; SECTOR_SIZE]);
+        self.rd_sector(a.lba, &mut sa).map_err(|_| "read")?;
+        self.rd_sector(b.lba, &mut sb).map_err(|_| "read")?;
+        if !resolve_fields_match(&sa[a.off..a.off + 32], &sb[b.off..b.off + 32]) {
+            return Err("fields");
+        }
+        // Which name: a file keeps the lower (lba, off); a folder keeps the name whose parent its `..` names (M5: a `..` of 0
+        // is the root), else the lower.
+        let (kept, ret) = if a.is_dir {
+            match self.resolve_dotdot(a.first) {
+                Some(d) => {
+                    let d = if d == 0 { root_key } else { d };
+                    match (a.parent == d, b.parent == d) {
+                        (false, true) => (*b, *a),
+                        _ => (*a, *b),
+                    }
+                }
+                None => (*a, *b),
+            }
+        } else {
+            (*a, *b)
+        };
+        let src = self.source;
+        let _ns = replace::ns_hold(src); // M6: the volume slot, then NAMESPACE, then DIR
+        if replace::slot_open(src, a.lba, a.off) || replace::slot_open(src, b.lba, b.off) {
+            return Err("open");
+        }
+        let rows = replace::acl_rows(src, (kept.lba, kept.off), (ret.lba, ret.off));
+        if rows == 4 {
+            return Err("rows"); // M4: both slots owned, by different rows
+        }
+        // M1: the row to the kept slot first (only when the kept slot has none), then the 0xE5, then the retired row.
+        if rows == 0 || rows == 2 {
+            replace::rtrace::step(b'm');
+            let key = if kept.parent == root_key { Some(resolve_name83(&kept.name)) } else { None };
+            if !replace::acl_move(src, ret.lba, ret.off, kept.lba, kept.off, key.as_deref(), kept.first) {
+                return Err("acl");
+            }
+        }
+        replace::rtrace::step(b'e');
+        self.resolve_retire_if(&kept, &ret).map_err(|_| "stale")?;
+        replace::rtrace::step(b'c');
+        let _ = replace::acl_clear(src, ret.lba, ret.off);
+        Ok((kept, ret))
+    }
+
+    /// The retire under DIR: both slots must still be the live entries walked (name, head) with fields equal (M4); then the
+    /// retired short entry gets `0xE5` with its same-sector LFN slots in one write, then its earlier-sector LFN slots.
+    fn resolve_retire_if(&self, kept: &ResRec, ret: &ResRec) -> Result<(), FatError> {
+        let trail = with_dir_lock_src(self.source, "resolve_retire", || {
+            let mut rb = [0u8; SECTOR_SIZE];
+            self.rd_sector(ret.lba, &mut rb)?;
+            let mut kb = [0u8; SECTOR_SIZE];
+            if kept.lba == ret.lba {
+                kb = rb;
+            } else {
+                self.rd_sector(kept.lba, &mut kb)?;
+            }
+            if !replace::slot_entry_is(&kb, kept.off, Some(&kept.name), Some(kept.first))
+                || !replace::slot_entry_is(&rb, ret.off, Some(&ret.name), Some(ret.first))
+                || !resolve_fields_match(&kb[kept.off..kept.off + 32], &rb[ret.off..ret.off + 32])
+            {
+                return Err(FatError::Stale);
+            }
+            let t = lfn_retire_in_sector(&mut rb, ret.off, None);
+            self.wr_sector(ret.lba, &rb)?;
+            Ok(t)
+        })?;
+        self.lfn_retire_prior(ret.lba, trail);
+        Ok(())
+    }
+}
+
+/// MOVEWIN R2 (M2): the aarch64 EL0 volume's resolve, once per boot, after the owner rows are rebuilt and before the EL0
+/// fixture chain runs (`u7_launcher`). That volume has no managed clean bit, so every boot is treated as dirty.
+pub fn resolve_boot_once() {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    if let Ok(fs) = mount() {
+        let _ = fs.resolve_duplicates("boot");
+    }
+}
+
+impl FatFs {
+    /// MOVEWIN R2 (M11, the aarch64 planted-pair leg): plant a two-name pair in the root — `a` a live file with `data`,
+    /// `b` a second entry carrying `a`'s bytes 11..32 (its head, size and fields) — the state another OS's cross-link,
+    /// or a cut move, leaves. Answers `(a_lba, a_off, b_lba, b_off, first)`. Leftovers of an earlier boot are removed
+    /// first. Witness builds only.
+    #[cfg(feature = "witness")]
+    pub fn fx_plant_pair(&self, a: &str, b: &str, data: &[u8]) -> Option<(u64, usize, u64, usize, u32)> {
+        if let Ok((_, l, o)) = self.find_located(b) {
+            let _ = self.mark_dir_deleted(l, o);
+        }
+        if let Ok((d, l, o)) = self.find_located(a) {
+            let _ = self.delete_located(l, o, d.first_cluster());
+        }
+        let (_, la, oa) = self.create_in_dir(0, a, 0x20).ok()?;
+        self.write_grow(0, 0, la, oa, 0, data).ok()?;
+        let (ade, la, oa) = self.find_located(a).ok()?;
+        let (_, lb, ob) = self.create_in_dir(0, b, 0x20).ok()?;
+        let mut sa = [0u8; SECTOR_SIZE];
+        self.rd_sector(la, &mut sa).ok()?;
+        let mut f = [0u8; 21];
+        f.copy_from_slice(&sa[oa + 11..oa + 32]);
+        let raw = format_83(b)?;
+        self.write_dir_entry_copy_if(lb, ob, Some(&raw), 0, &f).ok()?;
+        Some((la, oa, lb, ob, ade.first_cluster()))
+    }
+}

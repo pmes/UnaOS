@@ -16309,6 +16309,7 @@ pub fn u7_launcher(demo_cpu: usize) {
     // ZERO rows and the battery stays byte-identical; its live effect is on metal (a real power-cycle where a prior
     // boot left a real row). The mechanism is proven by the M3 kernel-side proof + the K2 real-program launcher.
     atr_maybe_boot_rebuild();
+    #[cfg(feature = "witness")] let mvplant = movewin_plant(); crate::fs::fat::resolve_boot_once(); #[cfg(feature = "witness")] movewin_plant_check(mvplant); // MOVEWIN R2 (M2, SR10271): the EL0 volume's resolve runs HERE, after the owner rows are rebuilt (above) and before the fixture chain below; witness builds plant an owned pair first and read the owner on the kept slot after (M11, owed to kernel8-test)
     u7stk!("after:atr_boot_rebuild");
     u7_run(demo_cpu);
     u7stk!("after:u7_run");
@@ -28219,5 +28220,55 @@ pub(crate) fn fat_acl_rows(a_lba: u64, a_off: u32, b_lba: u64, b_off: u32) -> u8
 /// descriptor's later size publish). Asked under the caller's NAMESPACE hold, which every open takes.
 pub(crate) fn fat_slot_open(dir_lba: u64, dir_off: u32) -> bool {
     OPEN_FILES.lock().iter().any(|r| r.refcount > 0 && r.dir_lba == dir_lba && r.dir_off == dir_off)
+}
+
+/// MOVEWIN R2 (M11): plant a two-name pair in the EL0 volume's root whose RETIRED slot (the higher one) is owned, so the
+/// boot resolve must copy the row to the kept slot. `(kept_lba, kept_off, retired_lba, retired_off)`; `None` = the plant
+/// failed (the check says SKIP).
+#[cfg(feature = "witness")]
+#[inline(never)]
+fn movewin_plant() -> Option<(u64, u32, u64, u32)> {
+    let fs = crate::fs::fat::mount().ok()?;
+    let (la, oa, lb, ob, _first) = fs.fx_plant_pair("MVPLNTA.TXT", "MVPLNTB.TXT", b"movewin planted pair\n")?;
+    if (lb, ob) < (la, oa) {
+        return None; // the planted name must be the higher slot (the one the resolve retires)
+    }
+    if !owned_set_owner(lb, ob as u32, MOVEWIN_OWNER, 1, PrincipalRecord::NONE) {
+        return None;
+    }
+    Some((la, oa as u32, lb, ob as u32))
+}
+
+#[cfg(feature = "witness")]
+const MOVEWIN_OWNER: u64 = 0x00F0_0D0D;
+
+/// MOVEWIN R2 (M11): after the boot resolve, the owner must read on the kept slot and the retired name must be gone.
+/// Cleans the plant (rows, the kept file and its chain) whatever the verdict.
+#[cfg(feature = "witness")]
+#[inline(never)]
+fn movewin_plant_check(p: Option<(u64, u32, u64, u32)>) {
+    let Some((la, oa, lb, ob)) = p else {
+        serial_println!(":: MOVEWIN-OWN: plant failed -> SKIP ::");
+        return;
+    };
+    let kept_owner = owned_row_at(la, oa).map_or(false, |r| r.owner_asid == MOVEWIN_OWNER);
+    let mut gone = false;
+    if let Ok(fs) = crate::fs::fat::mount() {
+        gone = fs.find_located("MVPLNTB.TXT").is_err();
+        if !gone {
+            let _ = fs.mark_dir_deleted(lb, ob as usize);
+        }
+        if let Ok((d, l, o)) = fs.find_located("MVPLNTA.TXT") {
+            let _ = fs.delete_located(l, o, d.first_cluster());
+        }
+    }
+    owned_clear(la, oa);
+    owned_clear(lb, ob);
+    serial_println!(
+        ":: MOVEWIN-OWN: kept_owner={} retired={} -> {} ::",
+        if kept_owner { "yes" } else { "no" },
+        if gone { "gone" } else { "live" },
+        if kept_owner && gone { "PASS" } else { "FAIL" }
+    );
 }
 
