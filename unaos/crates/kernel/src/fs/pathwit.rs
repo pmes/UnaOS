@@ -777,6 +777,28 @@ fn doors(t: &mut Tally, mt: &MountTable, native: bool, made: &Made) {
         let _ = mt.unlink(f, KERNEL_PRINCIPAL);
         let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
     }
+    // PATHAUTH3 R2.5 (SR10269) lnx-mmap-shared-after-logout: a MAP_SHARED writeback goes through the mapping's pin as
+    // the principal that opened it, whoever holds the glass now. The owner's write pin lands its bytes in its private
+    // file with the witness's session (or none) at the glass; a read-only pin writes nothing.
+    {
+        const OTHER: &str = "user:pawito#4343";
+        let d = "/var/tmp/pawit-md";
+        let f = "/var/tmp/pawit-md/map";
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
+        if mt.create(d, NodeKind::Dir, OTHER).is_ok() && mt.put_file(f, b"aaaa", OTHER).is_ok() {
+            let wrote = crate::fs::openobj::open_obj(f, true, true, OTHER).ok().is_some_and(|p| crate::fs::openobj::write_obj(&p, 0, b"bb").is_ok());
+            let landed = mt.read(f, 0, 4).ok().is_some_and(|b| b == b"bbaa");
+            let ro = crate::fs::openobj::open_obj(f, true, false, OTHER).ok().is_some_and(|p| crate::fs::openobj::write_obj(&p, 0, b"cc").is_err());
+            let ok = wrote && landed && ro;
+            serial_println!("[pathauth] probe=lnx-mmap-shared-after-logout wrote={} landed={} read-only-refused={} -> {}", wrote, landed, ro, if ok { "served (as its opener)" } else { "REFUSED (control broken)" });
+            control(t, "lnx-mmap-shared-after-logout", ok, "op=writeback");
+        } else {
+            serial_println!("[pathauth] probe=lnx-mmap-shared-after-logout skip (could not make the file)");
+        }
+        let _ = mt.unlink(f, KERNEL_PRINCIPAL);
+        let _ = mt.remove_dir(d, KERNEL_PRINCIPAL);
+    }
     #[cfg(all(target_arch = "x86_64", feature = "linuxabi"))]
     {
         let rc = crate::arch::linuxabi::sys::mkdir_as(crate::fs::pathauth::SCRATCH_LINUX, ANON);

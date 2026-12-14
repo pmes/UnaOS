@@ -141,7 +141,7 @@ pub fn load(asp: &mut AddrSpace, img: &Image) -> Result<(), &'static str> {
             Kind::Eager
         }
     };
-    let file = Arc::new(img.full.clone());
+    let file = img.pin.clone(); // PATHAUTH3 R2.5: the image's file VMAs hold the bound object
     let (mut lazy, mut eager, mut vmas) = (0u64, 0u64, 0u64);
     let mut run: Option<(Kind, u64, u64)> = None; // (kind, start, end)
     let flush_run = |asp: &mut AddrSpace, run: &mut Option<(Kind, u64, u64)>, vmas: &mut u64| {

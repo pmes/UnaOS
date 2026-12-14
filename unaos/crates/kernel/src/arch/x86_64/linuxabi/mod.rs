@@ -1185,7 +1185,7 @@ fn fault_line(i: &proc::ProcInfo, vec: u8, err: u64, cr2: u64) {
     };
     let (vma, rvma, path) = match i.lp.try_lock() {
         Some(p) => {
-            let path = p.asp.vm.find(cr2).and_then(|v| v.file.as_ref().map(|f| f.as_str().into())).unwrap_or_else(|| p.exe.clone());
+            let path = p.asp.vm.find(cr2).and_then(|v| v.file.as_ref().map(|f| f.path.as_str().into())).unwrap_or_else(|| p.exe.clone());
             (desc(&p, cr2), desc(&p, rip), path)
         }
         None => (String::from("locked"), String::from("locked"), String::from("?")),

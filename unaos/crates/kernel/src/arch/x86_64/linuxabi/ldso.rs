@@ -47,7 +47,7 @@ pub static DLSYMS: AtomicU64 = AtomicU64::new(0);
 /// 1 = the last refusal was the image window (`skip(window)`).
 pub static LAST_WINDOW_REFUSAL: AtomicU64 = AtomicU64::new(0);
 
-type KLoader = Loader<Arc<String>>;
+type KLoader = Loader<crate::fs::openobj::ObjRef>; // PATHAUTH3 R2.5: every loaded object is held by its pin
 
 /// The loader of every dynamic address space of the session, by PML4.
 static LOADERS: crate::sync::Mutex<BTreeMap<u64, KLoader>> = crate::sync::Mutex::new(BTreeMap::new());
@@ -62,7 +62,7 @@ pub struct KSpace<'a> {
 }
 
 impl KSpace<'_> {
-    fn vma(&mut self, va: u64, len: u64, prot: u32, file: Option<Arc<String>>, foff: u64) -> bool {
+    fn vma(&mut self, va: u64, len: u64, prot: u32, file: Option<crate::fs::openobj::ObjRef>, foff: u64) -> bool {
         let (r, w, x) = (prot & PROT_R != 0, prot & PROT_W != 0, prot & PROT_X != 0);
         if w && x || len == 0 || va & (PAGE - 1) != 0 || len & (PAGE - 1) != 0 {
             return false;
@@ -86,9 +86,9 @@ impl KSpace<'_> {
 }
 
 impl Space for KSpace<'_> {
-    type File = Arc<String>;
+    type File = crate::fs::openobj::ObjRef;
 
-    fn open(&mut self, path: &[u8]) -> Option<(Arc<String>, u64)> {
+    fn open(&mut self, path: &[u8]) -> Option<(crate::fs::openobj::ObjRef, u64)> {
         let p = core::str::from_utf8(path).ok()?;
         let full = crate::shell::vfs_path(p);
         // PATHAUTH3 R2.4 (SR10269): the main image is the object bound before the reset; any other object is opened
@@ -101,15 +101,14 @@ impl Space for KSpace<'_> {
         if dir {
             return None;
         }
-        Some((Arc::new(full), size))
+        Some((pin, size))
     }
 
-    fn read_file(&mut self, f: &Arc<String>, off: u64, buf: &mut [u8]) -> bool {
-        let mt = crate::shell::vfs_mount_table();
+    fn read_file(&mut self, f: &crate::fs::openobj::ObjRef, off: u64, buf: &mut [u8]) -> bool {
         let mut done = 0usize;
         while done < buf.len() {
             let want = (buf.len() - done).min(1 << 20);
-            let Ok(b) = mt.read(f, off + done as u64, want) else { return false };
+            let Ok(b) = crate::fs::openobj::read_obj(f, off + done as u64, want) else { return false };
             if b.is_empty() || b.len() > want {
                 return false;
             }
@@ -147,7 +146,7 @@ impl Space for KSpace<'_> {
         }
     }
 
-    fn map_file(&mut self, va: u64, len: u64, f: &Arc<String>, off: u64, prot: u32) -> bool {
+    fn map_file(&mut self, va: u64, len: u64, f: &crate::fs::openobj::ObjRef, off: u64, prot: u32) -> bool {
         self.vma(va, len, prot, Some(f.clone()), off)
     }
 
