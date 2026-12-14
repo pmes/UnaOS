@@ -5402,6 +5402,6 @@ pub fn menu_key(ev: crate::pal::Event) -> bool {
 pub(crate) fn card_no_trash(path: &str, toast: bool) {
     serial_println!("[dock] drop path={} -> refused card-no-trash", path);
     if toast {
-        let _ = crate::video::notify(b"dock", b"The card has no Trash", b"Not moved, nothing deleted. In Quarry, Delete Immediately deletes it.", b"", 0, b"");
+        let _ = crate::video::notify(b"dock", b"The card has no Trash", crate::fs::trash::card_refusal_line(path).as_bytes(), b"", 0, b""); // REMFAT C3: the line true for this card (read-only, its root, or writable)
     }
 }

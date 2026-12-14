@@ -77,8 +77,9 @@ FORBID :: \[fatverb\] storage settle: .* settled=ceiling
 # RUN-BY (this block): UNAOS_LOGIN=1 UNAOS_USB2=sf UNAOS_WC=1 UNAOS_QUARRY=1 UNAOS_QEMU_FULL=1 ./arroyo test-fat sf 300 —
 # the Quarry legs need `quarry`; `login` because a `wc` image without it stops at banner-cert (QUEUE WCBARENOLOGIN). On a
 # `tests-at-boot` build the fixture runs once at the first removable mount (`removable::remtrash_at_mount`). The second stick is mounted by `fs::removable` under `/volumes/<leaf>` and is the card. The
-# fields are words, not numbers; `mixed=` and `home=` SKIP only where no home folder can be made (a SKIP of the whole
-# fixture is FORBIDden: on this leg a card is attached by construction).
-REQUIRE :: REMTRASH: card=.+ trash=refused,kept norm=refused notcard=passthrough nosession=(refused|live) label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted rearm=kept perm=armed dock=refused mixed=(\[trashed=1 refused=1 deleted=0\]|skip) home=(trashed|skip) -> PASS ::
+# fields are words, not numbers; `mixed=` and `home=` SKIP only where the fixture's own home folder cannot be made (a
+# SKIP of the whole fixture, no card or its card folder name already taken, is FORBIDden: on this leg a fresh card is
+# attached by construction). The fixture works only inside its own fresh folder `RMTRSHFX` (review R1 blocker).
+REQUIRE :: REMTRASH: card=.+ clobber=refused trash=refused,kept norm=refused notcard=passthrough nosession=(refused|live) label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted clickkey=deleted swap=rearmed,kept rearm=kept perm=armed dock=refused mixed=(\[trashed=1 refused=1 deleted=0\]|skip) home=(trashed|skip) -> PASS ::
 FORBID :: REMTRASH: .* -> FAIL
-FORBID :: REMTRASH: card=- -> SKIP
+FORBID :: REMTRASH: .* -> SKIP

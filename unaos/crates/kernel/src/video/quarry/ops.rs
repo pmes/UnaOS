@@ -265,8 +265,6 @@ const ITEMS: [Item; 13] = [Item::Open, Item::OpenWith, Item::Rename, Item::Delet
 /// first press arms it (uptime ms + 1), a second within [`EMPTY_WINDOW_S`] empties — REMFAT F3: at least
 /// [`ARM_MIN_MS`] after the first, by a pointer click or a fresh key-down ([`second_press`]).
 static EMPTY_ARMED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-/// REMFAT F3: [`KEYUP_GEN`] when Empty Trash was armed.
-static EMPTY_KEYUP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 const EMPTY_WINDOW_S: u64 = 5;
 /// TRASH (R75) — Shift+Delete = permanent. Quarry's key stream is bare bytes (no modifier), so whatever
 /// owns the modifier state sets this (`ops::set_shift`); until wired, `D` (Shift+d) and the menu row do it.
@@ -728,7 +726,7 @@ fn do_delete() {
         Some(m) => super::dragdrop::selected_paths(m),
         None => return,
     };
-    if paths.iter().any(|p| crate::fs::removable::on_removable(p)) {
+    if perm_takes_card_road(&paths) {
         return do_delete_card(paths); // REMFAT F1: Delete Permanently, Shift+Delete and `D` on a card take the same two presses, never one
     }
     let Some((_, path, _)) = selection() else { return };
@@ -755,25 +753,26 @@ fn do_trash() {
         return;
     }
     let o = trash_paths(&paths); // REMFAT (SR10272): the body, one undo batch; card items are refused and kept
-    let (moved, refused) = (o.moved, o.other);
+    let (moved, refused) = (o.moved.clone(), o.other.clone());
     if !moved.is_empty() {
         super::dragdrop::marks_clear();
     }
     let on_card = o.card + o.card_roots;
-    if o.card > 0 {
-        refuse_notice(if moved.is_empty() && refused.is_none() { CARD_NOT_MOVED_ALL } else { CARD_NOT_MOVED_MIXED }); // REMFAT F4
-    } else if o.card_roots > 0 {
-        refuse_notice(CARD_ROOT_NOT_MOVED);
-    } else if let Some(e) = &refused {
-        refuse_notice(e);
+    let notice = trash_notice(&o); // REMFAT F4, C3, C6: every kind left in place is said, true for the card as it is
+    if !notice.is_empty() {
+        refuse_notice(&notice);
     }
-    let line = match (moved.len(), refused) {
-        (0, Some(e)) => alloc::format!("trash refused ({})", e),
-        (0, None) if on_card > 0 => String::from("nothing moved to Trash"),
-        (0, None) => String::new(),
-        (1, _) => alloc::format!("moved to Trash as {}", moved[0]),
-        (k, _) => alloc::format!("moved {} items to Trash", k),
+    let mut line = match moved.len() {
+        0 => String::new(),
+        1 => alloc::format!("moved to Trash as {}", moved[0]),
+        k => alloc::format!("moved {} items to Trash", k),
     };
+    if let Some(e) = &refused {
+        line = if line.is_empty() { alloc::format!("trash refused ({})", e) } else { alloc::format!("{}; trash refused ({})", line, e) }; // REMFAT C6
+    }
+    if line.is_empty() && on_card > 0 {
+        line = String::from("nothing moved to Trash");
+    }
     match on_card {
         0 if line.is_empty() => {}
         0 => say(line),
@@ -817,7 +816,7 @@ fn do_restore() {
 /// Two-step Empty: the first press arms (a NOTICE says so), a second within 5 s empties.
 fn do_empty_trash() {
     if empty_armed() {
-        if let Err(why) = second_press(EMPTY_ARMED.load(Ordering::Relaxed) - 1, EMPTY_KEYUP.load(Ordering::Relaxed), PICK_POINTER.load(Ordering::Relaxed), crate::arch::ms()) {
+        if let Err(why) = second_press(EMPTY_ARMED.load(Ordering::Relaxed) - 1, press_is_repeat(), crate::arch::ms()) {
             serial_println!("[quarry] empty-trash ignored reason={}", why); // REMFAT F3: too soon, or a held key's repeat
             say(String::from(ignored_line(why)));
             return;
@@ -833,7 +832,6 @@ fn do_empty_trash() {
         refresh(None);
     } else {
         EMPTY_ARMED.store(crate::arch::ms() + 1, Ordering::Relaxed);
-        EMPTY_KEYUP.store(KEYUP_GEN.load(Ordering::Relaxed), Ordering::Relaxed);
         let msg = alloc::format!("Empty Trash again within {} s to delete {} items for good", EMPTY_WINDOW_S, crate::fs::trash::count());
         #[cfg(feature = "login")]
         let _ = crate::video::dialog::notice(b"Trash", msg.as_bytes()); // DIALOG2 (B404): THE router — sorted error -> dialog, information -> toast
@@ -1747,17 +1745,20 @@ fn hover_probe(g: &Geom, info: &wm::WindowInfo) -> bool {
     ok
 }
 
-// ── REMFAT (LEDGER SR10272, REMFAT-R2 with conditions F1-F11) — a removable card has no Trash — TAIL-APPENDED ─────
-// A path on a removable card (`fs::removable::on_removable`, decided by the mount record) is never moved to a Trash.
-// Quarry's Delete on a selection that lies wholly on one card is `Delete Immediately`: two presses. The first ARMS and
-// says what will happen; the second deletes, and only if (F2) the selection is the exact path list that was armed,
-// every path is still on that card, and the card's identity (leaf + FAT fingerprint) is the one armed; and only if
-// (F3) it came at least [`ARM_MIN_MS`] after the first, within [`ARM_WINDOW_MS`], by a pointer click or by a key-down
-// that followed a key release (a held key's repeats carry no release, so they never confirm). The Delete key (0x7F)
-// still goes to `do_trash`, which refuses a card item; Delete Permanently, Shift+Delete and `D` on a card path take
-// this same two-press road (F1). The delete's authority is its OWN check ([`card_check`]), never `ns_check` (which stays
-// home-only): every path is on a card and normalised, and a session is live. It acts as KERNEL_PRINCIPAL, as every
-// Quarry op does. No undo entry: nothing on a card can be restored, and the toast offers no Undo.
+// ── REMFAT (LEDGER SR10272, REMFAT-R2 with conditions F1-F11, review R1 C1-C7) — a removable card has no Trash ──
+// TAIL-APPENDED. A path on a removable card (`fs::removable::on_removable`, decided by the mount record) is never
+// moved to a Trash. Quarry's Delete on a selection that lies wholly on one card is `Delete Immediately`: two presses.
+// The first ARMS and says what will happen; the second deletes, and only if (F2) the selection is the exact path list
+// that was armed, every path is still on that card, the card's identity (leaf, FAT fingerprint, and C4 the mount's
+// own number) is the one armed, and (C4) each path still names the same entry (first cluster and size) — otherwise the
+// second press arms again and deletes nothing; and only if (F3) it came at least [`ARM_MIN_MS`] after the first, within
+// [`ARM_WINDOW_MS`], by a pointer click or by a key press that is not a held key's repeat (C2: a key is held from its
+// own key-down to its own key-up, [`KEY_HELD`]; no other key's release counts). The Delete key (0x7F) still goes to
+// `do_trash`, which refuses a card item; Delete Permanently, Shift+Delete and `D` on a card path take this same
+// two-press road (F1). The delete's authority is its OWN check ([`card_check`]), never `ns_check` (which stays
+// home-only): every path is on a card and normalised, and (with `login`) a session is live. Without `login` there is
+// no session to ask: anyone at the glass may delete from a card with two presses (C5). It acts as KERNEL_PRINCIPAL, as
+// every Quarry op does. No undo entry: nothing on a card can be restored, and the toast offers no Undo.
 // Lock order: CARD_ARMED is a leaf, released before any file op.
 
 /// REMFAT F3: the least time between the two presses of a two-press verb (Delete Immediately, Empty Trash).
@@ -1765,10 +1766,13 @@ const ARM_MIN_MS: u64 = 500;
 /// REMFAT F3: the two-press window, in ms (Empty Trash's 5 s).
 const ARM_WINDOW_MS: u64 = EMPTY_WINDOW_S * 1000;
 
-/// REMFAT F3: key releases seen by Quarry's key door (`live::key_route` counts every `Event::KeyUp`). A key-down
-/// is FRESH when this moved since the press that armed: the typematic repeat (`pal::typematic_tick`) re-sends
-/// `Event::Key` with no `KeyUp` between, so a held key never reads fresh.
-static KEYUP_GEN: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+/// REMFAT C2: which keys are down, by the byte their press carried (`Event::KeyUp` carries the same byte). pal's
+/// typematic re-sends a held key's `Event::Key` with no `KeyUp` between, so a press of a key already down is its
+/// repeat. A lost `KeyUp` leaves the key reading held: that key cannot confirm until it is released (a click still
+/// can), the safe side.
+static KEY_HELD: [AtomicBool; 256] = [const { AtomicBool::new(false) }; 256];
+/// REMFAT C2: the key press being run is a held key's repeat ([`note_key_down`]).
+static KEY_REPEAT: AtomicBool = AtomicBool::new(false);
 /// REMFAT F3: the press being run came from a pointer click (`menu_press`), not a key (`menu_key`, `key_pre`).
 static PICK_POINTER: AtomicBool = AtomicBool::new(false);
 /// REMFAT: the Delete row's kind for the selection the open menu was raised on ([`del_kind`]): 0 Move to Trash,
@@ -1776,15 +1780,24 @@ static PICK_POINTER: AtomicBool = AtomicBool::new(false);
 /// from `paint_overlay`, so it must not read the selection itself).
 static MENU_DEL: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
-/// `live::key_route`: a key went up.
-pub(super) fn note_key_up() {
-    KEYUP_GEN.fetch_add(1, Ordering::Relaxed);
+/// `live::key_route`: the key whose press carried `c` went down (every key, before the focus gate).
+pub(super) fn note_key_down(c: u8) {
+    KEY_REPEAT.store(KEY_HELD[c as usize].swap(true, Ordering::Relaxed), Ordering::Relaxed);
 }
 
-/// REMFAT F3: may a second press, now, confirm a verb armed at `at_ms` (with [`KEYUP_GEN`] reading `keyup` then)?
-/// `Err("too-soon")` under [`ARM_MIN_MS`], `Err("expired")` past [`ARM_WINDOW_MS`], `Err("repeat")` for a key
-/// with no release since the arming press.
-fn second_press(at_ms: u64, keyup: u64, by_pointer: bool, now: u64) -> Result<(), &'static str> {
+/// `live::key_route`: the key whose press carried `c` went up.
+pub(super) fn note_key_up(c: u8) {
+    KEY_HELD[c as usize].store(false, Ordering::Relaxed);
+}
+
+/// Is the press being run a held key's repeat? Never for a pointer click.
+fn press_is_repeat() -> bool {
+    !PICK_POINTER.load(Ordering::Relaxed) && KEY_REPEAT.load(Ordering::Relaxed)
+}
+
+/// REMFAT F3: may a second press, now, confirm a verb armed at `at_ms`? `Err("too-soon")` under [`ARM_MIN_MS`],
+/// `Err("expired")` past [`ARM_WINDOW_MS`], `Err("repeat")` for a held key's repeat (C2).
+fn second_press(at_ms: u64, repeat: bool, now: u64) -> Result<(), &'static str> {
     let age = now.saturating_sub(at_ms);
     if age > ARM_WINDOW_MS {
         return Err("expired");
@@ -1792,7 +1805,7 @@ fn second_press(at_ms: u64, keyup: u64, by_pointer: bool, now: u64) -> Result<()
     if age < ARM_MIN_MS {
         return Err("too-soon");
     }
-    if !by_pointer && KEYUP_GEN.load(Ordering::Relaxed) == keyup {
+    if repeat {
         return Err("repeat");
     }
     Ok(())
@@ -1801,16 +1814,19 @@ fn second_press(at_ms: u64, keyup: u64, by_pointer: bool, now: u64) -> Result<()
 /// The status line for an ignored second press.
 fn ignored_line(why: &str) -> &'static str {
     match why {
-        "too-soon" => "nothing deleted: the second press came too soon; press again",
+        "too-soon" => "nothing deleted: the second press came under half a second after the first; press again",
         "repeat" => "nothing deleted: a held key does not confirm; release it and press again",
         _ => "nothing deleted",
     }
 }
 
-/// REMFAT F4: the notice when some items were moved to the Trash and the card's were not.
+/// REMFAT F4: the notice when some items were moved to the Trash (or refused for their own reason) and a writable
+/// card's were not.
 pub const CARD_NOT_MOVED_MIXED: &str = "Not moved: the card has no Trash. Select only the card's items and use Delete Immediately.";
-/// REMFAT: the notice when only card items were asked (the Delete key, a drop): nothing moved, nothing deleted.
+/// REMFAT: the notice when only a writable card's items were asked (the Delete key): nothing moved, nothing deleted.
 pub const CARD_NOT_MOVED_ALL: &str = "Not moved: the card has no Trash. Nothing was deleted. Delete Immediately in the menu deletes it.";
+/// REMFAT C3: the same on a read-only card, where nothing deletes.
+pub const CARD_NOT_MOVED_RO: &str = "Not moved: the card has no Trash, and it is read-only. Nothing on it was deleted.";
 /// REMFAT: the card's own root (`/volumes/<leaf>`) is never trashed nor deleted.
 pub const CARD_ROOT_NOT_MOVED: &str = "Not moved: a card cannot go to the Trash. Use Eject in the sidebar to remove it.";
 /// REMFAT F7: a read-only card (exFAT) offers no delete.
@@ -1830,17 +1846,15 @@ fn del_kind(paths: &[String]) -> u8 {
     if cards.iter().flatten().any(|c| c.read_only) { 2 } else { 1 }
 }
 
-/// The armed immediate delete (F2): what was shown, on which card, when, and the key-release count then.
+/// The armed immediate delete (F2, C4): what was shown, what each path named then (first cluster and size), on which
+/// mount of which card, and when.
 struct CardArm {
     paths: Vec<String>,
+    keys: Vec<Option<(u32, u64)>>,
     card: crate::fs::removable::CardId,
     at_ms: u64,
-    keyup: u64,
 }
 static CARD_ARMED: crate::sync::Mutex<Option<CardArm>> = crate::sync::Mutex::new(None);
-/// `tests remtrash` only: stands in for a live session while its legs run (a `login` boot reaches the fixture with no
-/// session open; a person at Quarry always has one). Set and cleared inside [`remtrash_legs`], nowhere else.
-static FIXTURE_SESSION: AtomicBool = AtomicBool::new(false);
 
 /// Is an immediate delete armed and inside its window (the label reads `Click again: Delete`)?
 fn card_armed_live() -> bool {
@@ -1858,22 +1872,26 @@ fn delete_label() -> String {
 
 /// REMFAT F1: the immediate delete's OWN authority (never `ns_check`, which stays home-only). Every path is on a
 /// removable card, normalised (no empty, `.` or `..` component: `card_of` answers `None` for those, and they are
-/// refused here by name too), not the card's root, on ONE card that takes writes; and a session is live — a
-/// logged-in user's, or the root session (R63: in root a card is reachable through the kernel's own faces only).
-/// Returns the card's identity.
+/// refused here by name too), not the card's root, on ONE card that takes writes; and, with `login`, a session is
+/// live — a logged-in user's, or the root session (R63). `fixture_session` is `true` only from `tests remtrash`
+/// (C1: its caller is compiled only into test builds), where a `login` boot has no session open. Returns the card's
+/// identity.
 // CARDPRINCIPAL (QUEUE row): once the PATHAUTH design3 branch is merged, the card's bound principal (the session
 // principal present at mount) must ALSO equal the session principal here; today the act runs as KERNEL_PRINCIPAL
 // under this check alone.
-fn card_check(paths: &[String]) -> Result<crate::fs::removable::CardId, String> {
+fn card_check(paths: &[String], fixture_session: bool) -> Result<crate::fs::removable::CardId, String> {
     use crate::fs::removable::{card_of, is_card_root};
     if paths.is_empty() {
         return Err(String::from("nothing is selected"));
     }
     #[cfg(feature = "login")]
-    if session_user().is_none() && !crate::fs::users::root_session() && !FIXTURE_SESSION.load(Ordering::Acquire) {
+    if session_user().is_none() && !crate::fs::users::root_session() && !fixture_session {
         return Err(String::from("no session is open"));
     }
-    // without `login` there is no user session at all: the machine's one session is root's (R63), always live
+    // C5: without `login` there is no session to ask; the machine's one session is root's (R63), always live, so
+    // anyone at the glass may delete from a card with two presses
+    #[cfg(not(feature = "login"))]
+    let _ = fixture_session;
     let mut id: Option<crate::fs::removable::CardId> = None;
     for p in paths {
         if p.split('/').skip(1).any(|c| c.is_empty() || c == "." || c == "..") {
@@ -1898,63 +1916,98 @@ fn card_check(paths: &[String]) -> Result<crate::fs::removable::CardId, String> 
 /// What one press of Delete Immediately did.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum CardPress {
-    /// The first press: `n` items armed, nothing deleted.
-    Armed(usize),
-    /// The second press: `ok` deleted of `n`, the first failure's reason.
-    Deleted { ok: usize, n: usize, first_err: Option<String> },
+    /// A first press: `n` items armed, nothing deleted. `changed`: a second press found the card or an armed entry
+    /// changed since the first (C4), so it armed again instead of deleting.
+    Armed { n: usize, changed: bool },
+    /// The second press: `ok` items deleted whole of `n`; `partial`: the first item (its name) of which some entries
+    /// inside were deleted before an error stopped it, with that error; `first_err`: the first item not touched.
+    Deleted { ok: usize, n: usize, partial: Option<(String, String)>, first_err: Option<String> },
     /// A second press that does not count (too soon, a key repeat): nothing deleted, still armed.
     Ignored(&'static str),
-    /// Refused by [`card_check`] (or the armed card changed): nothing deleted, disarmed.
+    /// Refused by [`card_check`]: nothing deleted, disarmed.
     Refused(String),
 }
 
-/// REMFAT: one press of Delete Immediately over `paths` (the pure body the menu and `tests remtrash` drive).
-pub(crate) fn card_press(paths: &[String], by_pointer: bool) -> CardPress {
+/// [`delete_tree`] for a card item, counting what it removed, so a folder stopped part way is told as partly deleted.
+fn card_delete_tree(t: &MountTable, path: &str, depth: usize, removed: &mut usize) -> Result<(), String> {
+    let st = t.stat(path).map_err(err_s)?;
+    if matches!(st.kind, NodeKind::File) {
+        t.unlink(path, P).map_err(err_s)?;
+        *removed += 1;
+        return Ok(());
+    }
+    if depth > MAX_TREE_DEPTH {
+        return Err(String::from("too-deep"));
+    }
+    for e in t.read_dir(path).map_err(err_s)? {
+        if e.name == "." || e.name == ".." {
+            continue;
+        }
+        card_delete_tree(t, &join(path, &e.name), depth + 1, removed)?;
+    }
+    t.remove_dir(path, P).map_err(err_s)?;
+    *removed += 1;
+    Ok(())
+}
+
+/// REMFAT: one press of Delete Immediately over `paths` (the body the menu drives; `tests remtrash` drives it with
+/// `fixture_session`). `repeat`: the press is a held key's repeat (C2).
+fn card_press_in(paths: &[String], repeat: bool, by_key: bool, fixture_session: bool) -> CardPress {
+    use crate::fs::removable::card_file_key;
     let now = crate::arch::ms();
+    let mut changed = false;
     {
         let mut g = CARD_ARMED.lock();
-        let live = g.as_ref().filter(|a| now.saturating_sub(a.at_ms) <= ARM_WINDOW_MS).map(|a| (a.paths == paths, a.at_ms, a.keyup, a.card.clone()));
+        let live = g.as_ref().filter(|a| now.saturating_sub(a.at_ms) <= ARM_WINDOW_MS).map(|a| (a.paths == paths, a.at_ms, a.card.clone(), a.keys.clone()));
         match live {
-            Some((true, at, keyup, card)) => {
-                if let Err(why) = second_press(at, keyup, by_pointer, now) {
+            Some((true, at, card, keys)) => {
+                if let Err(why) = second_press(at, repeat, now) {
                     serial_println!("[quarry] card-delete ignored reason={} n={}", why, paths.len());
                     return CardPress::Ignored(why);
                 }
                 *g = None;
                 drop(g);
-                match card_check(paths) {
-                    Ok(c) if c == card => {}
+                match card_check(paths, fixture_session) {
+                    Ok(c) if c == card && paths.iter().map(|p| card_file_key(p)).collect::<Vec<_>>() == keys => {
+                        let t = mt();
+                        let (mut ok, mut partial, mut first_err) = (0usize, None, None);
+                        for p in paths {
+                            let mut removed = 0usize;
+                            let r = card_delete_tree(&t, p, 0, &mut removed);
+                            log_op("delete", p, "-", &r);
+                            match r {
+                                Ok(()) => ok += 1,
+                                Err(e) if removed > 0 => {
+                                    partial.get_or_insert((leaf(p), e));
+                                }
+                                Err(e) => {
+                                    first_err.get_or_insert(e);
+                                }
+                            }
+                        }
+                        return CardPress::Deleted { ok, n: paths.len(), partial, first_err };
+                    }
                     Ok(_) => {
-                        serial_println!("[quarry] card-delete refused reason=card-changed n={}", paths.len());
-                        return CardPress::Refused(String::from("the card was changed since the first press"));
+                        // C4: the card was remounted (a clone, or the same card back) or a different entry now sits at
+                        // an armed path: nothing is deleted; this press arms afresh over what is there now
+                        serial_println!("[quarry] card-delete rearmed reason=changed n={}", paths.len());
+                        changed = true;
                     }
                     Err(why) => {
                         serial_println!("[quarry] card-delete refused reason={} n={}", why, paths.len());
                         return CardPress::Refused(why);
                     }
                 }
-                let t = mt();
-                let (mut ok, mut first_err) = (0usize, None);
-                for p in paths {
-                    let r = delete_tree(&t, p, 0);
-                    log_op("delete", p, "-", &r);
-                    match r {
-                        Ok(()) => ok += 1,
-                        Err(e) => {
-                            first_err.get_or_insert(e);
-                        }
-                    }
-                }
-                return CardPress::Deleted { ok, n: paths.len(), first_err };
             }
             _ => *g = None, // nothing armed, expired, or a DIFFERENT selection (F2): this press arms afresh
         }
     }
-    match card_check(paths) {
+    match card_check(paths, fixture_session) {
         Ok(card) => {
-            serial_println!("[quarry] card-delete armed n={} path={}", paths.len(), paths.first().map(|p| p.as_str()).unwrap_or("-"));
-            *CARD_ARMED.lock() = Some(CardArm { paths: paths.to_vec(), card, at_ms: now, keyup: KEYUP_GEN.load(Ordering::Relaxed) });
-            CardPress::Armed(paths.len())
+            let keys = paths.iter().map(|p| card_file_key(p)).collect();
+            serial_println!("[quarry] card-delete armed n={} path={} by={}", paths.len(), paths.first().map(|p| p.as_str()).unwrap_or("-"), if by_key { "key" } else { "click" });
+            *CARD_ARMED.lock() = Some(CardArm { paths: paths.to_vec(), keys, card, at_ms: now });
+            CardPress::Armed { n: paths.len(), changed }
         }
         Err(why) => {
             serial_println!("[quarry] card-delete refused reason={} n={}", why, paths.len());
@@ -1963,9 +2016,10 @@ pub(crate) fn card_press(paths: &[String], by_pointer: bool) -> CardPress {
     }
 }
 
-/// Forget an armed immediate delete (the fixture between legs).
-pub(crate) fn card_disarm() {
-    *CARD_ARMED.lock() = None;
+/// REMFAT F1: Delete Permanently, Shift+Delete and `D` (`do_delete`) take the two-press road when any selected path is
+/// on a card (a mixed selection is then refused by [`card_check`]); otherwise `op_delete`, home only.
+fn perm_takes_card_road(paths: &[String]) -> bool {
+    paths.iter().any(|p| crate::fs::removable::on_removable(p))
 }
 
 /// The menu's Delete row: a card's items to [`do_delete_card`], a read-only card refused, everything else `do_trash`.
@@ -1984,31 +2038,64 @@ fn do_delete_item() {
     }
 }
 
-/// Delete Immediately (and Delete Permanently / Shift+Delete / `D` on a card path): [`card_press`], then what the
+/// The arm notice (C3): what will happen, and which press confirms, with the half-second floor said.
+fn armed_notice(n: usize, changed: bool, by_key: bool) -> String {
+    let pre = if changed { "The card or a selected item changed since the first press, so nothing was deleted. " } else { "" };
+    let what = if n == 1 { String::from("This will be deleted immediately.") } else { alloc::format!("These {} items will be deleted immediately.", n) };
+    let how = if by_key { "press the key again or choose Click again: Delete" } else { "choose Click again: Delete" };
+    alloc::format!("{}{} The card has no Trash. Nothing is deleted until you {}, from half a second to 5 seconds after this press.", pre, what, how)
+}
+
+/// The toast and status line for a second press that deleted (C3: a partly deleted folder is said, never hidden).
+fn deleted_lines(paths: &[String], ok: usize, n: usize, partial: &Option<(String, String)>, first_err: &Option<String>) -> (String, String, String) {
+    let title = if partial.is_some() {
+        String::from("Partly deleted")
+    } else if ok == n {
+        String::from("Deleted")
+    } else if ok == 0 {
+        String::from("Not deleted")
+    } else {
+        alloc::format!("Deleted {} of {}", ok, n)
+    };
+    let line = match (partial, first_err) {
+        (Some((name, e)), _) => alloc::format!("Partly deleted: {}. Some items inside were deleted before the error: {}.", name, e),
+        (None, Some(e)) => alloc::format!("Not deleted: {}", e),
+        (None, None) if n == 1 => leaf(&paths[0]),
+        (None, None) => alloc::format!("{} items", n),
+    };
+    let mut status = if ok == n {
+        alloc::format!("deleted {} item(s) from the card", ok)
+    } else if ok == 0 {
+        String::from("no item was deleted whole")
+    } else {
+        alloc::format!("deleted {} of {} item(s) from the card", ok, n)
+    };
+    if let Some((name, e)) = partial {
+        status.push_str(&alloc::format!("; {} partly deleted ({})", name, e));
+    }
+    if let Some(e) = first_err {
+        status.push_str(&alloc::format!("; not deleted ({})", e));
+    }
+    (title, line, status)
+}
+
+/// Delete Immediately (and Delete Permanently / Shift+Delete / `D` on a card path): [`card_press_in`], then what the
 /// person is told.
 fn do_delete_card(paths: Vec<String>) {
     if paths.is_empty() {
         return;
     }
-    match card_press(&paths, PICK_POINTER.load(Ordering::Relaxed)) {
-        CardPress::Armed(n) => {
-            let what = if n == 1 { String::from("This will be deleted immediately.") } else { alloc::format!("These {} items will be deleted immediately.", n) };
-            refuse_notice(&alloc::format!("{} The card has no Trash. Nothing is deleted until you choose Click again: Delete.", what));
-            say(String::from("nothing deleted yet: choose Click again: Delete within 5 s"));
+    let by_key = !PICK_POINTER.load(Ordering::Relaxed);
+    match card_press_in(&paths, press_is_repeat(), by_key, false) {
+        CardPress::Armed { n, changed } => {
+            refuse_notice(&armed_notice(n, changed, by_key));
+            say(String::from("nothing deleted yet: press again from half a second to 5 seconds after this press"));
         }
-        CardPress::Deleted { ok, n, first_err } => {
-            let title = if ok == n { String::from("Deleted") } else { alloc::format!("Deleted {} of {}", ok, n) };
-            let line = match (&first_err, n) {
-                (Some(e), _) => alloc::format!("Not deleted: {}", e),
-                (None, 1) => leaf(&paths[0]),
-                (None, k) => alloc::format!("{} items", k),
-            };
+        CardPress::Deleted { ok, n, partial, first_err } => {
+            let (title, line, status) = deleted_lines(&paths, ok, n, &partial, &first_err);
             let _ = crate::video::notify::post_full(b"Quarry", title.as_bytes(), line.as_bytes(), b"", crate::video::notify::ACT_NONE, &[]); // no Undo: nothing on a card can be restored
             super::dragdrop::marks_clear();
-            say(match first_err {
-                None => alloc::format!("deleted {} item(s) from the card", ok),
-                Some(e) => alloc::format!("deleted {} of {} item(s) from the card; not deleted ({})", ok, n, e),
-            });
+            say(status);
             refresh(None);
         }
         CardPress::Ignored(why) => say(String::from(ignored_line(why))),
@@ -2020,10 +2107,11 @@ fn do_delete_card(paths: Vec<String>) {
 }
 
 /// REMFAT F4: what one Trash verb over `paths` did, in ONE undo batch: the trashed names, the card items refused
-/// (kept, not deleted), card roots refused, and the first other refusal.
+/// (kept, not deleted; `card_ro` of them on a read-only card), card roots refused, and the first other refusal.
 pub(crate) struct TrashOut {
     pub moved: Vec<String>,
     pub card: usize,
+    pub card_ro: usize,
     pub card_roots: usize,
     pub other: Option<String>,
 }
@@ -2032,12 +2120,19 @@ pub(crate) struct TrashOut {
 pub(crate) fn trash_paths(paths: &[String]) -> TrashOut {
     use crate::video::quarry::undo;
     undo::batch_begin();
-    let mut o = TrashOut { moved: Vec::new(), card: 0, card_roots: 0, other: None };
+    let mut o = TrashOut { moved: Vec::new(), card: 0, card_ro: 0, card_roots: 0, other: None };
     for p in paths.iter() {
         match undo::trash(p) {
             Ok(n) => o.moved.push(n),
             Err(e) if e == crate::fs::trash::NO_TRASH_REASON => {
-                if crate::fs::removable::is_card_root(p) { o.card_roots += 1 } else { o.card += 1 }
+                if crate::fs::removable::is_card_root(p) {
+                    o.card_roots += 1
+                } else {
+                    o.card += 1;
+                    if crate::fs::removable::card_of(p).is_some_and(|c| c.read_only) {
+                        o.card_ro += 1;
+                    }
+                }
             }
             Err(e) => {
                 o.other.get_or_insert(e);
@@ -2048,37 +2143,53 @@ pub(crate) fn trash_paths(paths: &[String]) -> TrashOut {
     o
 }
 
-/// REMFAT: Delete Permanently's road for `paths` (`do_delete`'s rule, F1): `Some(press)` when any path is on a card
-/// (the two-press body), `None` when it would take `op_delete` (home only).
-pub(crate) fn delete_perm_press(paths: &[String], by_pointer: bool) -> Option<CardPress> {
-    if paths.iter().any(|p| crate::fs::removable::on_removable(p)) { Some(card_press(paths, by_pointer)) } else { None }
+/// REMFAT C3/C6: the notice for a Trash verb that left items in place: each kind that was not moved is said (a card's
+/// items, a card's root, and a home item's own refusal), and only what is true for that card.
+fn trash_notice(o: &TrashOut) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if o.card > 0 {
+        parts.push(String::from(if o.card_ro > 0 {
+            CARD_NOT_MOVED_RO
+        } else if !o.moved.is_empty() || o.other.is_some() {
+            CARD_NOT_MOVED_MIXED
+        } else {
+            CARD_NOT_MOVED_ALL
+        }));
+    }
+    if o.card_roots > 0 {
+        parts.push(String::from(CARD_ROOT_NOT_MOVED));
+    }
+    if let Some(e) = &o.other {
+        parts.push(if parts.is_empty() { e.clone() } else { alloc::format!("Also not moved: {}.", e) });
+    }
+    parts.join(" ")
 }
 
-/// REMFAT F9: `tests remtrash`'s `label` leg — the menu's own `Item::Delete.label()` over `paths` (MENU_DEL put back).
-pub(crate) fn delete_label_for(paths: &[String]) -> String {
-    let was = MENU_DEL.swap(del_kind(paths), Ordering::Relaxed);
-    let l = Item::Delete.label();
-    MENU_DEL.store(was, Ordering::Relaxed);
-    l
+// ── `tests remtrash`'s Quarry legs (REMFAT C1: compiled only into `tests-at-boot` or `witness` builds) ────────────
+
+/// Forget an armed immediate delete (the fixture between legs).
+#[cfg(any(feature = "tests-at-boot", feature = "witness"))]
+fn card_disarm() {
+    *CARD_ARMED.lock() = None;
 }
 
-/// REMFAT F3: `tests remtrash`'s key legs — a key-down (`by_pointer` false) after this counts as fresh.
-pub(crate) fn note_key_up_for_test() {
-    note_key_up();
-}
-
-/// REMFAT F9: `tests remtrash`'s Quarry legs, here where `Item::label` and the two-press body live. `dir` is the card's
-/// mount point; `home` a folder trash_core accepts (`None`: the `mixed` leg SKIPs). Each leg makes its own file
-/// (`RT2`..`RT7`), arms/presses through the same bodies the menu runs, and reads the result by `stat`. Returns the
-/// legs' fields and whether every leg that ran read its expected word.
-pub(crate) fn remtrash_legs(dir: &str, home: Option<&str>) -> (String, bool) {
+/// REMFAT F9: `tests remtrash`'s Quarry legs, here where `Item::label` and the two-press body live. `dir` is the
+/// fixture's OWN fresh folder on the card; `home` its own fresh folder in the home (`None`: the `mixed` leg SKIPs).
+/// Every file is made with an exclusive create inside those folders and pushed on `made` (the fixture removes only
+/// those); nothing is unlinked before it is made. Presses go through the same body the menu runs ([`card_press_in`]),
+/// key state through the same [`note_key_down`] / [`note_key_up`] the key door calls, and results are read by `stat`.
+#[cfg(any(feature = "tests-at-boot", feature = "witness"))]
+pub(crate) fn remtrash_legs(dir: &str, home: Option<&str>, made: &mut Vec<String>) -> (String, bool) {
+    use crate::fs::trash::fixture_new;
     let t = mt();
-    let mk = |n: &str| -> String {
+    let mut mk = |n: &str| -> String {
         let p = join(dir, n);
-        let _ = t.unlink(&p, P);
-        let _ = t.put_file(&p, n.as_bytes(), P);
+        if fixture_new(&t, &p, n.as_bytes()) {
+            made.push(p.clone());
+        }
         p
     };
+    let (r2, r3, r4, r5, r6, r7, r8, r9) = (mk("RT2.TXT"), mk("RT3.TXT"), mk("RT4.TXT"), mk("RT5.TXT"), mk("RT6.TXT"), mk("RT7.TXT"), mk("RT8.TXT"), mk("RT9.TXT"));
     let here = |p: &str| t.stat(p).is_ok();
     let wait_past_min = || {
         let until = crate::arch::ms() + ARM_MIN_MS + 100;
@@ -2087,44 +2198,70 @@ pub(crate) fn remtrash_legs(dir: &str, home: Option<&str>) -> (String, bool) {
         }
     };
     let one = |p: &String| alloc::vec![p.clone()];
-    // label: the menu's own Delete row over a card file
-    let (r2, r3, r4, r5, r6, r7) = (mk("RT2.TXT"), mk("RT3.TXT"), mk("RT4.TXT"), mk("RT5.TXT"), mk("RT6.TXT"), mk("RT7.TXT"));
-    // nosession: with no session open the first press is refused and nothing is armed or deleted (F1); then the
-    // fixture stands in for a session for the legs below
+    let click = |paths: &[String], fx: bool| card_press_in(paths, false, false, fx);
+    // a key press through the key door's own bookkeeping: `note_key_down` decides whether it is a repeat
+    let key = |c: u8, paths: &[String]| {
+        note_key_down(c);
+        card_press_in(paths, KEY_REPEAT.load(Ordering::Relaxed), true, true)
+    };
+    // nosession: with no session open the first press is refused and nothing is armed or deleted (F1); the legs
+    // below pass the fixture's stand-in for a session
     card_disarm();
     #[cfg(feature = "login")]
     let nosession = if session_user().is_none() && !crate::fs::users::root_session() {
-        if matches!(card_press(&one(&r2), true), CardPress::Refused(ref w) if w == "no session is open") && here(&r2) && !card_armed_live() { "refused" } else { "BAD" }
+        if matches!(click(&one(&r2), false), CardPress::Refused(ref w) if w == "no session is open") && here(&r2) && !card_armed_live() { "refused" } else { "BAD" }
     } else {
         "live"
     };
     #[cfg(not(feature = "login"))]
     let nosession = "live";
-    FIXTURE_SESSION.store(true, Ordering::Release);
-    let label = if delete_label_for(&one(&r2)) == "Delete Immediately" { "immediate" } else { "other" };
+    let label = {
+        let was = MENU_DEL.swap(del_kind(&one(&r2)), Ordering::Relaxed);
+        let l = Item::Delete.label();
+        MENU_DEL.store(was, Ordering::Relaxed);
+        if l == "Delete Immediately" { "immediate" } else { "other" }
+    };
     // quarry: the first press arms and deletes nothing; an at-once second press is too soon; a click past 500 ms deletes
     card_disarm();
-    let p1 = card_press(&one(&r2), true);
-    let armed = matches!(p1, CardPress::Armed(1)) && here(&r2);
-    let soon = matches!(card_press(&one(&r2), true), CardPress::Ignored("too-soon")) && here(&r2);
+    let armed = matches!(click(&one(&r2), true), CardPress::Armed { n: 1, changed: false }) && here(&r2);
+    let soon = matches!(click(&one(&r2), true), CardPress::Ignored("too-soon")) && here(&r2);
     wait_past_min();
-    let deleted = matches!(card_press(&one(&r2), true), CardPress::Deleted { ok: 1, n: 1, first_err: None }) && !here(&r2);
+    let deleted = matches!(click(&one(&r2), true), CardPress::Deleted { ok: 1, n: 1, partial: None, first_err: None }) && !here(&r2);
     let quarry = alloc::format!("{},{}", if armed { "armed" } else { "unarmed" }, if deleted { "deleted" } else { "kept" });
-    // repeat: a key press with no key release since the arming press does not confirm; after a release it does
+    // repeat (C2): `D` held — its repeats, and another key's press and release meanwhile, never confirm; after `D`'s
+    // own release, its next press does
     card_disarm();
-    let k1 = matches!(card_press(&one(&r3), false), CardPress::Armed(1));
+    note_key_up(b'D');
+    let k1 = matches!(key(b'D', &one(&r3)), CardPress::Armed { n: 1, .. });
     wait_past_min();
-    let ign = k1 && matches!(card_press(&one(&r3), false), CardPress::Ignored("repeat")) && here(&r3);
-    note_key_up_for_test();
-    let kdel = matches!(card_press(&one(&r3), false), CardPress::Deleted { ok: 1, .. }) && !here(&r3);
+    let held = matches!(key(b'D', &one(&r3)), CardPress::Ignored("repeat"));
+    note_key_down(b'x');
+    note_key_up(b'x');
+    let other = matches!(key(b'D', &one(&r3)), CardPress::Ignored("repeat")) && here(&r3);
+    note_key_up(b'D');
+    let kdel = matches!(key(b'D', &one(&r3)), CardPress::Deleted { ok: 1, .. }) && !here(&r3);
+    note_key_up(b'D');
+    let ign = k1 && held && other;
+    // clickkey (C2/C3): armed by a click, confirmed by a fresh key press
+    card_disarm();
+    let ck1 = matches!(click(&one(&r8), true), CardPress::Armed { n: 1, .. });
+    wait_past_min();
+    let clickkey = ck1 && matches!(key(b'D', &one(&r8)), CardPress::Deleted { ok: 1, .. }) && !here(&r8);
+    note_key_up(b'D');
+    // swap (C4): a different file put at the armed path between the presses — nothing deleted, armed again
+    card_disarm();
+    let sw1 = matches!(click(&one(&r9), true), CardPress::Armed { n: 1, .. });
+    let swapped = t.unlink(&r9, P).is_ok() && fixture_new(&t, &r9, b"a different file, longer than the first");
+    wait_past_min();
+    let swap = sw1 && swapped && matches!(click(&one(&r9), true), CardPress::Armed { n: 1, changed: true }) && here(&r9);
     // rearm: the selection changed between the presses — nothing deleted, the new selection armed
     card_disarm();
-    let a4 = matches!(card_press(&one(&r4), true), CardPress::Armed(1));
+    let a4 = matches!(click(&one(&r4), true), CardPress::Armed { n: 1, .. });
     wait_past_min();
-    let rearm = a4 && matches!(card_press(&[r4.clone(), r5.clone()], true), CardPress::Armed(2)) && here(&r4) && here(&r5);
+    let rearm = a4 && matches!(click(&[r4.clone(), r5.clone()], true), CardPress::Armed { n: 2, changed: false }) && here(&r4) && here(&r5);
     card_disarm();
-    // perm: Delete Permanently on a card path takes the two-press road (F1): one press arms, nothing deleted
-    let perm = matches!(delete_perm_press(&one(&r5), true), Some(CardPress::Armed(1))) && here(&r5);
+    // perm: Delete Permanently on a card path takes the two-press road (`do_delete`'s rule, F1): one press arms
+    let perm = perm_takes_card_road(&one(&r5)) && matches!(click(&one(&r5), true), CardPress::Armed { n: 1, .. }) && here(&r5);
     card_disarm();
     // dock: a drop on the Trash tile is refused with the reason and the file kept
     let dock = matches!(crate::video::dock::dnd_drop(&r6), Err(e) if e == crate::fs::trash::NO_TRASH_REASON) && here(&r6);
@@ -2132,8 +2269,9 @@ pub(crate) fn remtrash_legs(dir: &str, home: Option<&str>) -> (String, bool) {
     let mixed = match home {
         Some(h) => {
             let hp = join(h, "RTMIX.TXT");
-            let _ = t.unlink(&hp, P);
-            let _ = t.put_file(&hp, b"mixed", P);
+            if fixture_new(&t, &hp, b"mixed") {
+                made.push(hp.clone());
+            }
             let o = trash_paths(&[r7.clone(), hp.clone()]);
             let deleted = !here(&r7) as usize;
             let line = alloc::format!("[trashed={} refused={} deleted={}]", o.moved.len(), o.card, deleted);
@@ -2141,19 +2279,15 @@ pub(crate) fn remtrash_legs(dir: &str, home: Option<&str>) -> (String, bool) {
             for n in o.moved.iter() {
                 let _ = crate::fs::trash::restore(n);
             }
-            let _ = t.unlink(&hp, P);
             (line, ok)
         }
         None => (String::from("skip"), true),
     };
-    FIXTURE_SESSION.store(false, Ordering::Release);
-    for p in [&r2, &r3, &r4, &r5, &r6, &r7] {
-        let _ = t.unlink(p, P);
-    }
-    let ok = nosession != "BAD" && label == "immediate" && armed && soon && deleted && ign && kdel && rearm && perm && dock && mixed.1;
+    let ok = nosession != "BAD" && label == "immediate" && armed && soon && deleted && ign && kdel && clickkey && swap && rearm && perm && dock && mixed.1;
     let s = alloc::format!(
-        "nosession={} label={} quarry={} soon={} repeat={},{} rearm={} perm={} dock={} mixed={}",
+        "nosession={} label={} quarry={} soon={} repeat={},{} clickkey={} swap={} rearm={} perm={} dock={} mixed={}",
         nosession, label, quarry, if soon { "kept" } else { "BAD" }, if ign { "ignored" } else { "BAD" }, if kdel { "deleted" } else { "kept" },
+        if clickkey { "deleted" } else { "BAD" }, if swap { "rearmed,kept" } else { "BAD" },
         if rearm { "kept" } else { "BAD" }, if perm { "armed" } else { "BAD" }, if dock { "refused" } else { "BAD" }, mixed.0
     );
     (s, ok)

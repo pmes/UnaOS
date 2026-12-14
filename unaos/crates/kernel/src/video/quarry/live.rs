@@ -2148,10 +2148,10 @@ pub fn key_route(ev: crate::pal::Event) -> bool {
     if let crate::pal::Event::Action(a) = ev {
         return is_open() && wm::focus_asid() == OWNER && on_glass() && ops::action(a);
     }
-    if let crate::pal::Event::KeyUp(_) = ev { ops::note_key_up(); return false; } if let crate::pal::Event::Char(ch) = ev { return is_open() && wm::focus_asid() == OWNER && on_glass() && ops::key_char(ch); } let crate::pal::Event::Key(c) = ev else { // KEYCHARS (B718): a layout character goes to the open edit field (rename, new folder, attribute cell) under the same focus+glass gate as a key; LINE-NEUTRAL, code first · REMFAT F3 (SR10272): a key RELEASE is counted (`ops::KEYUP_GEN`, the two-press verbs' fresh key-down rule) and still falls through as before
+    if let crate::pal::Event::KeyUp(k) = ev { ops::note_key_up(k); return false; } if let crate::pal::Event::Char(ch) = ev { return is_open() && wm::focus_asid() == OWNER && on_glass() && ops::key_char(ch); } let crate::pal::Event::Key(c) = ev else { // KEYCHARS (B718): a layout character goes to the open edit field (rename, new folder, attribute cell) under the same focus+glass gate as a key; LINE-NEUTRAL, code first · REMFAT F3 (SR10272): a key RELEASE clears that key's held bit (`ops::KEY_HELD`, review C2: only the key's own release) and still falls through as before
         return false;
     };
-    // SO9 — the two facts, read once each, in the order that makes the witness readable.
+    ops::note_key_down(c); // REMFAT C2 (SR10272): every key press marks its key held, before the focus gate; a press of a key already held is its repeat // SO9 — the two facts, read once each, in the order that makes the witness readable.
     let live = is_open();
     let focused = wm::focus_asid() == OWNER;
     if !(focused && on_glass()) {
