@@ -24894,7 +24894,12 @@ pub fn dirns_witness() {
             return;
         }
     };
-    dirns_scrub(&fs); // a card that kept the tree from a prior boot starts clean
+    // FIXTURESAFE (SR10275): a card that holds /DIRNS.TXT or /DIRNSD (the person's, or a prior boot's) SKIPs the witness
+    // and keeps them; before, they were deleted first. The closing scrub then removes only the tree this run made.
+    if fs.locate_in_dir(0, DIRNS_DIR).is_ok() || fs.locate_in_dir(0, DIRNS_ROOTFILE.trim_start_matches('/')).is_ok() {
+        serial_println!(":: DIRNS: -> SKIP reason=name-exists name=/{} or {} ::", DIRNS_DIR, DIRNS_ROOTFILE);
+        return;
+    }
 
     // --- leg 1: abs — create a ROOT file and open it by its ABSOLUTE name. -----------------------
     let mut created_abs = false;

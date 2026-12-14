@@ -24149,7 +24149,12 @@ fn dirns_witness() {
         st::submit_rmdir(DIR2.as_bytes());
         st::submit_rmdir(DIR1.as_bytes());
     };
-    scrub(); // a card that kept the tree from a prior boot starts clean
+    // FIXTURESAFE (SR10275): a card that holds /DIRNSD (the person's, or a prior boot's) SKIPs the witness and keeps it;
+    // before, its DEEP.TXT and NEW.TXT were deleted and the folders removed first. The closing scrub is of this run's tree.
+    if crate::fs::fat::mount().map(|fs| fs.locate_in_dir(0, "DIRNSD").is_ok()).unwrap_or(false) {
+        serial_println!(":: DIRNS: -> SKIP reason=name-exists name={} ::", DIR1);
+        return;
+    }
     let md1 = unsafe { st::submit_mkdir(DIR1.as_bytes()) };
     let md2 = unsafe { st::submit_mkdir(DIR2.as_bytes()) };
     let cr = unsafe { st::submit_create(NESTED.as_bytes()) };
