@@ -5,8 +5,10 @@ Quick stage: fault_kinds, zz_review4_faults, zz_review5_bench, replace_review2, 
 reviewer's file r5_inside_contract_every, r5_two_faults, r5_result_ops, r5_one_read_error (the excluded
 r5_notlanded_after_a_version_drop_landed is not selected by those filters; the runner does not print that).
 
-STATE AT HAND-BACK: the pass was STILL RUNNING; the rows below are every mutation it had finished. The rest
-(N5..N17, G8, G9, G10) are NOT FINISHED here.
+FINAL STATE (seat decision after the first hand-back): the mutation in flight (N5) was let finish; the runner (pid
+210872, cwd checked = the scratch worktree) was then stopped by its pid before it started another, and the scratch
+tree restored. RESULT: X2..N5 in the table below. NOT RUN: N6, N7, N8, N9, N10, N11, N12, N13, N14, N15, N16, N17,
+G8, G9, G10 (G8 and G9 as the gate's own self-test plants did run, green, in the crate suite).
 
 # worktree /home/pmes/src/github.com/pmes/exec/scratch/unafs5/mut at e75c471b5 2026-12-14T07:57:47-07:00
 == X2-notlanded-without-identity: RED (quick) :: b0_rewrite_put_back_fails_is_at_risk incomplete_identity_never_settles resolve_through_another_volume_is_unknown r4_doubt_resolved_through_an_older_copy_of_the_volume 
@@ -45,6 +47,7 @@ STATE AT HAND-BACK: the pass was STILL RUNNING; the rows below are every mutatio
 == N2-whole-without-root-check: RED (heavy) :: fault_kinds_every_write_and_read_index  :: [fk] TOTAL runs=17854 Landed=1636 NotLanded=15406 Unknown=812 at-risk answers=604 unmountable-and-said=352 FALSE=134 
 == N3-whole-without-flush: RED (quick) :: drop_commit_doubt_answers_mustremount m16_a_held_block_is_in_the_doubts_identity resolve_through_another_volume_is_unknown r4_a_write_that_lands_after_its_error_under_the_device_contract r5_a_failed_flush_on_a_write_back_device_is_never_landed_by_the_cache x10_read_view_never_serves_an_unflushed_slot_from_the_cache r4_doubt_resolved_through_an_older_copy_of_the_volume 
 == N4-whole-ignores-block0: SURVIVED (quick and heavy green)
+== N5-classify-no-put-back: SURVIVED (quick and heavy green)
 
 Survivors and reasons:
 - X16: equivalent now. Every VolumeAtRisk leaves commit_answer with fate Unknown (answer() after hold_at_risk), so it
@@ -62,3 +65,7 @@ Survivors and reasons:
   r5_at_risk_is_answered_for_a_volume_that_is_whole, which passes unedited on the tip (r5heavy run) but is in neither
   stage of runmut5.sh — a gap in the runner, not run under the mutation.
 - N4 (WHOLE look ignores block 0): equivalent under F — a failed root-slot write cannot reach block 0.
+- N5 (no put-back inside the classifying looks): the doubt stays UNCHECKED/DAMAGED where it could have read WHOLE
+  after the put-back — more conservative, no FALSE; like N1, no test in either stage asserts WHOLE after a put-back.
+- runmut5.sh's quick stage now also runs r5_at_risk_is_answered_for_a_volume_that_is_whole (N1's killer) and prints
+  that the excluded test is never selected. Added after the pass; the pass was NOT re-run with it (R143).

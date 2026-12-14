@@ -68,3 +68,44 @@ which Landed=10,773 NotLanded=10,606 settle once it answers. FALSE=0 in every pa
 thread 'r5_notlanded_after_a_version_drop_landed' (178554) panicked at unaos/libs/fs/unafs/tests/zz_review5_faults.rs:1642:5:
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.13s
 rc=101
+
+## fault_kinds.rs once more, with the formerly uncommitted patch (WHOLE counter, left-out breakdown, X14 killer)
+# tip 2e449f9d4 dirty=3 2026-12-14T10:35:45-07:00
+# cmd: cargo test --offline --release -p unafs --test fault_kinds -- --test-threads=2 --nocapture
+(dirty=3: fault_kinds.rs itself, and mutations.txt / runmut5.sh in this evidence directory)
+test drop_commit_doubt_answers_mustremount ... ok
+test b0_rewrite_put_back_fails_is_at_risk ... ok
+test incomplete_identity_never_settles ... ok
+test m16_a_held_block_is_in_the_doubts_identity ... ok
+test migration_second_commit_at_risk_resolves_landed ... ok
+test one_read_fault_is_one_call ... ok
+test open_transaction_keeps_its_work_and_its_fault ... ok
+test resolve_through_another_volume_is_unknown ... ok
+test slot_repair_write_fails_is_at_risk ... ok
+test stale_slot_after_a_failed_rmw_slot_write_is_put_back ... ok
+[fk5] STATE Landed: answers=1636 FALSE=0 every-image-mounts=1636
+[fk5] STATE NotLanded: answers=15302 FALSE=0 every-image-mounts=15302
+[fk5] STATE NotLanded drop-in-doubt (not at risk): answers=24 FALSE=0 every-image-mounts=24
+[fk5] STATE NotLanded drop-in-doubt DAMAGED: answers=4 FALSE=0 every-image-mounts=0
+[fk5] STATE NotLanded drop-in-doubt UNCHECKED: answers=24 FALSE=0 every-image-mounts=20
+[fk5] STATE NotLanded split drop flip in doubt: answers=24 FALSE=0 every-image-mounts=24
+[fk5] STATE NotLanded split drop flip in doubt, VolumeAtRisk: answers=28 FALSE=0 every-image-mounts=20
+[fk5] STATE Unknown DAMAGED: answers=92 FALSE=0 every-image-mounts=0
+[fk5] STATE Unknown UNCHECKED: answers=456 FALSE=0 every-image-mounts=380
+[fk5] STATE Unknown WHOLE: answers=264 FALSE=0 every-image-mounts=264
+[fk5] LEFT OUT of the version identity (drop in doubt): told NotLanded drop-in-doubt (not at risk): 24
+[fk5] LEFT OUT of the version identity (drop in doubt): told NotLanded drop-in-doubt UNCHECKED: 20
+[fk5] LEFT OUT of the version identity (drop in doubt): told NotLanded split drop flip in doubt: 24
+[fk5] LEFT OUT of the version identity (drop in doubt): told NotLanded split drop flip in doubt, VolumeAtRisk: 20
+[fk5] LEFT OUT of the version identity (image unmountable): told NotLanded drop-in-doubt DAMAGED: 4
+[fk5] LEFT OUT of the version identity (image unmountable): told NotLanded drop-in-doubt UNCHECKED: 4
+[fk5] LEFT OUT of the version identity (image unmountable): told NotLanded split drop flip in doubt, VolumeAtRisk: 8
+[fk5] RESOLVE Unknown DAMAGED: resolves=276 certain-and-a-fresh-mount-agrees=0
+[fk5] RESOLVE Unknown UNCHECKED: resolves=1368 certain-and-a-fresh-mount-agrees=1156
+[fk5] RESOLVE Unknown WHOLE: resolves=792 certain-and-a-fresh-mount-agrees=792
+[fk5] AT-RISK answers=604, of them on a volume every image of which mounts=420 (review 5: 5,315 of 5,798 at review-4 code)
+[fk5] VERSION identity checked=16938 left out: image unmountable (only under an at-risk answer)=16 NotLanded with the drop in doubt (the count is the drop doubt's to settle)=88 Unknown (the call's own commit in doubt; not part of the identity)=812
+[fk] TOTAL runs=17854 Landed=1636 NotLanded=15406 Unknown=812 at-risk answers=604 unmountable-and-said=352 FALSE=0
+test fault_kinds_every_write_and_read_index ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 257.51s
+rc=0
