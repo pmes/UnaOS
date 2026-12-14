@@ -37,6 +37,8 @@ stria | word | clip_info_note track_info_line transition_info_line marks_info_no
 stria | word | drag_note_text drag_note_len gain_env_drag_note track_drag_words track_drag_text track_moved_note # census: 0
 stria | word | export_line export_line_passes       # census: 0
 stria | word | find_marker_refusal marker_move_refusal preset_name_refusal recover_refusal straddle_refusal razor_locked_text close_gaps_all_refusal # census: 0
+# STRIANOSEL (LEDGER SR1338, R136): the nothing-selected rule's names live in timeline_core::editor (one resolver, one table).
+stria | distinct | acting_clip cut_tracks nosel_kind NOSEL  # census: 0 (3644fd3ee)
 
 aether | core | owed                # the ONE paint core under unaos/libs/web/ (QUEUE.md 2026-12-01 row), not built yet
 aether | charter | Aether

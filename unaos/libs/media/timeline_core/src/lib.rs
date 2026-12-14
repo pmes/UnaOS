@@ -5276,7 +5276,7 @@ mod striaspeedreverse_tests {
     fn striaspeedreverse_editor_word_is_one_undo_step_and_trims_refuse() {
         let base = tl(alloc::vec![a(0, 10, 0), a(20, 30, 10)]);
         let mut st = EditorState::new(base.clone());
-        assert_eq!(st.verb("reverse"), Some(Err(EditError::NoClip)));
+        assert_eq!(st.verb("reverse"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); assert!(st.undo());
         st.select(0, 0).unwrap();
         assert_eq!(st.verb("reverse"), Some(Ok(())));
         assert_eq!((st.selected().map(|c| c.reverse), st.undo_depth()), (Some(true), 1));

@@ -972,7 +972,7 @@ fn striatracklock_word_and_guard() {
     use timeline_core::editor::EditorState;
     let tl0 = cut();
     let mut st = EditorState::new(tl0.clone());
-    assert_eq!(st.verb("track-lock"), Some(Err(EditError::NoTrack)), "nothing selected");
+    assert_eq!(st.verb("track-lock"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the track of the clip under the playhead"); assert!(st.undo()); // STRIANOSEL (SR1338)
     st.select(2, 1).unwrap();
     assert_eq!(st.verb("track-lock"), Some(Ok(())));
     assert!(st.timeline.tracks[2].locked && !st.timeline.tracks[0].locked);
@@ -1061,7 +1061,7 @@ fn striatracklockall_all_none_others() {
     let tl0 = cut();
     let mut st = EditorState::new(tl0.clone());
     let flags = |st: &EditorState| st.timeline.tracks.iter().map(|t| t.locked).collect::<Vec<_>>();
-    assert_eq!(st.verb("track-lock others"), Some(Err(EditError::NoTrack)), "nothing selected");
+    assert_eq!(st.verb("track-lock others"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, every track but the one under the playhead"); assert!(st.undo()); // STRIANOSEL (SR1338)
     assert_eq!(st.verb("track-lock none"), Some(Ok(())));
     assert_eq!(st.undo_depth(), 0, "nothing to unlock: no commit");
     assert_eq!(st.verb("track-lock all"), Some(Ok(())));

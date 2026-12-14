@@ -125,7 +125,12 @@ impl core::fmt::Display for ScheduleError {
 
 /// The winner at tick `t` for `kind`: (track index, clip index).
 pub fn top(tl: &Timeline, kind: Kind, t: i64) -> Option<(usize, usize)> { // STRIAFREEZEFRAME (SR880): pub(crate), `Timeline::freeze` reads the same winner; STRIAKMUTE (SR9017): pub, the kernel Player's shown clip (vplay.rs `shown_clip`); STRIAKPANKEYS (SR9189): public, the kernel Player aims its pan keys at the heard audio clip through it
-    tl.active_tracks().rev().filter(|&i| tl.tracks[i].kind == kind).find_map(|i| tl.clip_at(i, t).filter(|&c| !tl.tracks[i].clips[c].off).map(|c| (i, c))) // STRIATRACKMUTESOLO (SR837): a muted / unsoloed track never wins; STRIACLIPSATTOP (SR9830): an off clip is never the winner (file tail)
+    top_in(tl, kind, t, |_| true) // STRIANOSEL (SR1338): THE predicate is `top_in`'s
+}
+
+/// STRIANOSEL (LEDGER SR1338): [`top`] over the tracks `on` keeps (the editor's target tracks): THE winner predicate.
+pub fn top_in(tl: &Timeline, kind: Kind, t: i64, on: impl Fn(usize) -> bool) -> Option<(usize, usize)> {
+    tl.active_tracks().rev().filter(|&i| tl.tracks[i].kind == kind && on(i)).find_map(|i| tl.clip_at(i, t).filter(|&c| !tl.tracks[i].clips[c].off).map(|c| (i, c))) // STRIATRACKMUTESOLO (SR837): a muted / unsoloed track never wins; STRIACLIPSATTOP (SR9830): an off clip is never the winner (file tail)
 }
 
 /// The schedule for output ticks `range` (see the module docs).

@@ -1,0 +1,198 @@
+mark-in	Cut(Top)	Ok	true	V1, A1	tail:	history: 1 mark-in
+mark-out	Cut(Tail)	Ok	true	V1, A1	tail:	history: 1 mark-out
+zoom+	Same(View)	Ok	false	-	tail:	history: nothing to undo
+zoom-	Same(View)	Ok	false	-	tail:	history: nothing to undo
+redo	Same(Undo)	Ok	false	-	tail:	history: nothing to undo
+delete	Need	Err(NoClip)	false	-	delete: no such clip; select the clip it acts on	history: nothing to undo
+home	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+end	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+undo	Same(Undo)	Ok	false	-	tail:	history: nothing to undo
+prev	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+next	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+prev 10	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+next 10	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+nudge-	Need	Err(NoClip)	false	-	nudge-: no such clip; select the clip it acts on	history: nothing to undo
+nudge+	Need	Err(NoClip)	false	-	nudge+: no such clip; select the clip it acts on	history: nothing to undo
+[	Need	Err(NoClip)	false	-	[: no such clip; select the clip it acts on	history: nothing to undo
+]	Need	Err(NoClip)	false	-	]: no such clip; select the clip it acts on	history: nothing to undo
+mark in	Same(Marks)	Ok	true	-	tail:	history: 1 mark in
+mark out	Same(Marks)	Ok	true	-	tail:	history: 1 mark out
+mark clear	Same(Marks)	Ok	false	-	tail:	history: nothing to undo
+slip-	Need	Err(NoClip)	false	-	slip-: no such clip; select the clip it acts on	history: nothing to undo
+slip+	Need	Err(NoClip)	false	-	slip+: no such clip; select the clip it acts on	history: nothing to undo
+slide-	Need	Err(NoClip)	false	-	slide-: no such clip; select the clip it acts on	history: nothing to undo
+slide+	Need	Err(NoClip)	false	-	slide+: no such clip; select the clip it acts on	history: nothing to undo
+slip-10	Need	Err(NoClip)	false	-	slip-10: no such clip; select the clip it acts on	history: nothing to undo
+slip+10	Need	Err(NoClip)	false	-	slip+10: no such clip; select the clip it acts on	history: nothing to undo
+slide-10	Need	Err(NoClip)	false	-	slide-10: no such clip; select the clip it acts on	history: nothing to undo
+slide+10	Need	Err(NoClip)	false	-	slide+10: no such clip; select the clip it acts on	history: nothing to undo
+mark	Same(Marks)	Ok	true	-	tail:	history: 1 mark
+roll-	Need	Err(NoClip)	false	-	roll-: no such clip; select the clip it acts on	history: nothing to undo
+roll+	Need	Err(NoClip)	false	-	roll+: no such clip; select the clip it acts on	history: nothing to undo
+copy	Need	Err(NoClip)	false	-	copy: no such clip; select the clip it acts on	history: nothing to undo
+cut	Need	Err(NoClip)	false	-	cut: no such clip; select the clip it acts on	history: nothing to undo
+paste	Same(Source)	Err(NoClip)	false	-	paste: no such clip	history: nothing to undo
+paste-insert	Same(Source)	Err(NoClip)	false	-	paste-insert: no such clip	history: nothing to undo
+track-up	Need	Err(NoClip)	false	-	track-up: no such clip; select the clip it acts on	history: nothing to undo
+track-down	Need	Err(NoClip)	false	-	track-down: no such clip; select the clip it acts on	history: nothing to undo
+cut-	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+cut+	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+marker-	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+marker+	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+insert	Same(Source)	Err(NoClip)	false	-	insert: no such clip	history: nothing to undo
+overwrite	Same(Source)	Err(NoClip)	false	-	overwrite: no such clip	history: nothing to undo
+insert-marked	Same(Marks)	Err(NoMarks(Both))	false	-	insert-marked: no in or out mark is set	history: nothing to undo
+overwrite-marked	Same(Marks)	Err(NoMarks(Both))	false	-	overwrite-marked: no in or out mark is set	history: nothing to undo
+xfade	Transition	Err(NoClip)	false	-	xfade: no such clip	history: nothing to undo
+xfade-curve	Transition	Err(NoClip)	false	-	xfade-curve: no such clip	history: nothing to undo
+gain-	Attr(Audio)	Ok	true	A1 clip 1	tail: on A1 clip 1	history: 1 gain step -1.0 dB (A1 clip 1)
+gain+	Attr(Audio)	Ok	true	A1 clip 1	tail: on A1 clip 1	history: 1 gain step +1.0 dB (A1 clip 1)
+track-gain-	Track(Audio)	Ok	true	A1 clip 1	tail: on A1 clip 1	history: 1 track-gain step -1.0 dB (A1 clip
+track-gain+	Track(Audio)	Ok	true	A1 clip 1	tail: on A1 clip 1	history: 1 track-gain step +1.0 dB (A1 clip
+mute	Track(Either)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 mute (V1 clip 1)
+solo	Track(Either)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 solo (V1 clip 1)
+bright-	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 bright step -50 (V1 clip 1)
+bright+	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 bright step +50 (V1 clip 1)
+contrast-	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 contrast step -50 (V1 clip 1)
+contrast+	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 contrast step +50 (V1 clip 1)
+sat-	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 sat step -50 (V1 clip 1)
+sat+	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 sat step +50 (V1 clip 1)
+opacity-	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 opacity step -10 % (V1 clip 1)
+opacity+	Attr(Video)	Ok	false	V1 clip 1	tail: on V1 clip 1	history: nothing to undo
+clip-off	Attr(Either)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 clip-off (V1 clip 1)
+select-fwd	Same(Select)	Ok	false	-	tail:	history: nothing to undo
+select-back	Same(Select)	Err(Select)	false	-	select-back: no clip to select there (from the playhead on the track, or every track)	history: nothing to undo
+select-track	Same(Select)	Err(NoClip)	false	-	select-track: no such clip	history: nothing to undo
+select-invert	Same(Select)	Ok	false	-	tail:	history: nothing to undo
+select-under	Same(Select)	Ok	false	-	tail:	history: nothing to undo
+select-same	Same(Select)	Err(NoClip)	false	-	select-same: no such clip	history: nothing to undo
+pan-	Attr(Audio)	Ok	true	A1 clip 1	tail: on A1 clip 1	history: 1 pan L 13 (A1 clip 1)
+pan	Attr(Audio)	Ok	false	A1 clip 1	tail: on A1 clip 1	history: nothing to undo
+pan+	Attr(Audio)	Ok	true	A1 clip 1	tail: on A1 clip 1	history: 1 pan R 13 (A1 clip 1)
+unmark all	Same(Markers)	Err(Marker)	false	-	unmark all: one marker per tick (one is already there, or none is there to remove)	history: nothing to undo
+crop-l+	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 crop l step +10 (V1 clip 1)
+crop-l-	Attr(Video)	Ok	false	V1 clip 1	tail: on V1 clip 1	history: nothing to undo
+crop-t+	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 crop t step +10 (V1 clip 1)
+crop-t-	Attr(Video)	Ok	false	V1 clip 1	tail: on V1 clip 1	history: nothing to undo
+crop-r+	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 crop r step +10 (V1 clip 1)
+crop-r-	Attr(Video)	Ok	false	V1 clip 1	tail: on V1 clip 1	history: nothing to undo
+crop-b+	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 crop b step +10 (V1 clip 1)
+crop-b-	Attr(Video)	Ok	false	V1 clip 1	tail: on V1 clip 1	history: nothing to undo
+link-av	Same(WholeTimeline)	Ok	true	-	tail:	history: 1 link-av
+unlink	Need	Err(NoClip)	false	-	unlink: no such clip; select the clip it acts on	history: nothing to undo
+link	Need	Err(NoClip)	false	-	link: no such clip; select the clip it acts on	history: nothing to undo
+unlink-all	Same(WholeTimeline)	Ok	false	-	tail:	history: nothing to undo
+pip key	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 pip key (V1 clip 1)
+pip unkey	Attr(Video)	Err(XKey)	false	-	pip unkey: a placement key needs the playhead on the selected clip, at most 8 points, and a point there to remove, and a keyed clip for an ease (linear|in|out|inout)	history: nothing to undo
+source	Same(Source)	Err(NoClip)	false	-	source: no such clip	history: nothing to undo
+unload	Same(Source)	Ok	false	-	tail:	history: nothing to undo
+src-prev	Same(Source)	Err(NoSource)	false	-	src-prev: no such source	history: nothing to undo
+src-next	Same(Source)	Err(NoSource)	false	-	src-next: no such source	history: nothing to undo
+src-in	Same(Source)	Err(NoSource)	false	-	src-in: no such source	history: nothing to undo
+src-out	Same(Source)	Err(NoSource)	false	-	src-out: no such source	history: nothing to undo
+match	Same(Source)	Ok	false	-	tail:	history: nothing to undo
+match-back	Same(Source)	Err(NoSource)	false	-	match-back: no such source	history: nothing to undo
+dur-	Transition	Err(Transition)	false	-	dur-: transition is not on a cut of a video track	history: nothing to undo
+dur+	Transition	Err(Transition)	false	-	dur+: transition is not on a cut of a video track	history: nothing to undo
+env	Attr(Audio)	Ok	true	A1 clip 1	tail: on A1 clip 1	history: 1 env (A1 clip 1)
+env-del	Attr(Audio)	Err(Gain)	false	-	env-del: gain out of range	history: nothing to undo
+env-	Attr(Audio)	Ok	true	A1 clip 1	tail: on A1 clip 1	history: 1 env- (A1 clip 1)
+env+	Attr(Audio)	Ok	true	A1 clip 1	tail: on A1 clip 1	history: 1 env+ (A1 clip 1)
+reverse	Attr(Either)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 reverse (V1 clip 1)
+opacity-key	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 opacity-key (V1 clip 1)
+opacity-unkey	Attr(Video)	Err(OpacityKey)	false	-	opacity-unkey: no opacity key here: a selected video clip under the playhead, at most 8 keys, an ease linear|hold|in|out|inout	history: nothing to undo
+point prev	Attr(Either)	Err(NoPoint)	false	-	point prev: no point that way	history: nothing to undo
+point next	Attr(Either)	Err(NoPoint)	false	-	point next: no point that way	history: nothing to undo
+target	Same(View)	Ok	false	-	tail:	history: nothing to undo
+pan-key	Attr(Audio)	Ok	true	A1 clip 1	tail: on A1 clip 1	history: 1 pan-key (A1 clip 1)
+pan-unkey	Attr(Audio)	Err(PanKey)	false	-	pan-unkey: pan points full, or no pan point there	history: nothing to undo
+track-lock	Track(Either)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 track-lock (V1 clip 1)
+split-all	Cut(AllTracks)	Ok	true	-	tail:	history: 1 split-all
+label	Attr(Either)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 label (V1 clip 1)
+top	Cut(Top)	Ok	true	V1, A1	tail:	history: 1 top
+tail	Cut(Tail)	Ok	true	V1, A1	tail:	history: 1 tail
+top-ripple	Cut(TopRipple)	Ok	true	V1, A1	tail:	history: 1 top-ripple
+tail-ripple	Cut(TailRipple)	Ok	true	V1, A1	tail:	history: 1 tail-ripple
+extend-in	Need	Err(NoClip)	false	-	extend-in: no such clip; select the clip it acts on	history: nothing to undo
+extend-out	Need	Err(NoClip)	false	-	extend-out: no such clip; select the clip it acts on	history: nothing to undo
+dup	Need	Err(NoClip)	false	-	dup: no such clip; select the clip it acts on	history: nothing to undo
+dup-ripple	Need	Err(NoClip)	false	-	dup-ripple: no such clip; select the clip it acts on	history: nothing to undo
+split-marks	Same(Marks)	Err(NoMarks(Both))	false	-	split-marks: no in or out mark is set	history: nothing to undo
+swap-prev	Need	Err(NoClip)	false	-	swap-prev: no such clip; select the clip it acts on	history: nothing to undo
+swap-next	Need	Err(NoClip)	false	-	swap-next: no such clip; select the clip it acts on	history: nothing to undo
+fade-both	Attr(Audio)	Ok	false	A1 clip 1	tail: on A1 clip 1	history: nothing to undo
+extend-in-ripple	Need	Err(NoClip)	false	-	extend-in-ripple: no such clip; select the clip it acts on	history: nothing to undo
+extend-out-ripple	Need	Err(NoClip)	false	-	extend-out-ripple: no such clip; select the clip it acts on	history: nothing to undo
+reverse-order	Need	Err(NoClip)	false	-	reverse-order: no such clip; select the clip it acts on	history: nothing to undo
+select-marks	Same(Select)	Err(NoMarks(Both))	false	-	select-marks: no in or out mark is set	history: nothing to undo
+snapshot	Same(WholeTimeline)	Ok	false	-	tail:	history: nothing to undo
+snapshot-restore	Same(WholeTimeline)	Err(Snapshot)	false	-	snapshot-restore: no such snapshot (snapshot <name> keeps one)	history: nothing to undo
+trim-marks	Same(Marks)	Err(NoMarks(Both))	false	-	trim-marks: no in or out mark is set	history: nothing to undo
+crop-marks	Same(Marks)	Err(NoMarks(Both))	false	-	crop-marks: no in or out mark is set	history: nothing to undo
+lift-marks	Same(Marks)	Err(NoMarks(Both))	false	-	lift-marks: no in or out mark is set	history: nothing to undo
+extract-marks	Same(Marks)	Err(NoMarks(Both))	false	-	extract-marks: no in or out mark is set	history: nothing to undo
+replace	Need	Err(NoClip)	false	-	replace: no such clip; select the clip it acts on	history: nothing to undo
+heal	Same(WholeTimeline)	Err(Heal)	false	-	heal: not a through edit: one source continuing on the next tick, every other field equal, no transition on the cut	history: nothing to undo
+swap-prev sync	Need	Err(NoClip)	false	-	swap-prev sync: no such clip; select the clip it acts on	history: nothing to undo
+swap-next sync	Need	Err(NoClip)	false	-	swap-next sync: no such clip; select the clip it acts on	history: nothing to undo
+gap-next	Same(Navigation)	Err(Gap)	false	-	gap-next: no gap on the track here	history: nothing to undo
+gap-prev	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+gap-close	Same(WholeTimeline)	Ok	true	-	tail:	history: 1 gap-close
+transition-next	Same(Navigation)	Err(NoTransition)	false	-	transition-next: no transition on the timeline	history: nothing to undo
+transition-prev	Same(Navigation)	Err(NoTransition)	false	-	transition-prev: no transition on the timeline	history: nothing to undo
+transition-first	Same(Navigation)	Err(NoTransition)	false	-	transition-first: no transition on the timeline	history: nothing to undo
+transition-last	Same(Navigation)	Err(NoTransition)	false	-	transition-last: no transition on the timeline	history: nothing to undo
+clips-up	Need	Err(NoClip)	false	-	clips-up: no such clip; select the clip it acts on	history: nothing to undo
+clips-down	Need	Err(NoClip)	false	-	clips-down: no such clip; select the clip it acts on	history: nothing to undo
+marker-left	Same(Markers)	Err(Marker)	false	-	marker-left: one marker per tick (one is already there, or none is there to remove)	history: nothing to undo
+marker-right	Same(Markers)	Err(Marker)	false	-	marker-right: one marker per tick (one is already there, or none is there to remove)	history: nothing to undo
+align-start	Need	Err(Align)	false	-	align-start: align needs the primary clip and a selected clip on another track	history: nothing to undo
+align-end	Need	Err(Align)	false	-	align-end: align needs the primary clip and a selected clip on another track	history: nothing to undo
+align-here	Need	Err(AlignNone)	false	-	align-here: align-end-here or align-here needs a selected clip, butt two on one track	history: nothing to undo
+align-end-here	Need	Err(AlignNone)	false	-	align-end-here: align-end-here or align-here needs a selected clip, butt two on one track	history: nothing to undo
+purge-unused	Same(WholeTimeline)	Err(NothingUnused)	false	-	purge-unused: every reel is used	history: nothing to undo
+in-	Same(Marks)	Err(MarkUnset)	false	-	in-: that mark is not set	history: nothing to undo
+in+	Same(Marks)	Err(MarkUnset)	false	-	in+: that mark is not set	history: nothing to undo
+out-	Same(Marks)	Err(MarkUnset)	false	-	out-: that mark is not set	history: nothing to undo
+out+	Same(Marks)	Err(MarkUnset)	false	-	out+: that mark is not set	history: nothing to undo
+marks-here	Same(Marks)	Err(MarkUnset)	false	-	marks-here: that mark is not set	history: nothing to undo
+marks-all	Same(Marks)	Ok	true	-	tail:	history: 1 marks-all
+goto-edit	Same(Navigation)	Err(NoUndo)	false	-	goto-edit: no edit to go to: the undo stack is empty	history: nothing to undo
+goto-redo	Same(Navigation)	Err(NoRedo)	false	-	goto-redo: no edit to go to: the redo stack is empty	history: nothing to undo
+clip-center	Need	Err(Center)	false	-	clip-center: clip-center needs a selected clip	history: nothing to undo
+mark-selection	Same(Marks)	Err(NoClip)	false	-	mark-selection: no such clip	history: nothing to undo
+mark-clip	Same(Marks)	Ok	true	-	tail:	history: 1 mark-clip
+mark-track	Same(Marks)	Ok	true	-	tail:	history: 1 mark-track
+select-linked	Same(Select)	Err(NoClip)	false	-	select-linked: no such clip	history: nothing to undo
+alone	Same(Select)	Err(NoClip)	false	-	alone: no such clip	history: nothing to undo
+undo-all	Same(Undo)	Ok	false	-	tail:	history: nothing to undo
+redo-all	Same(Undo)	Ok	false	-	tail:	history: nothing to undo
+marker-first	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+marker-last	Same(Navigation)	Ok	false	-	tail:	history: nothing to undo
+copy-here	Need	Err(NoClip)	false	-	copy-here: no such clip; select the clip it acts on	history: nothing to undo
+attrs-copy	Need	Err(Attrs)	false	-	attrs-copy: attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)	history: nothing to undo
+attrs-paste	Need	Err(Attrs)	false	-	attrs-paste: attrs: attrs-copy one selected clip, then attrs-paste onto selected clips (gain, fades, opacity)	history: nothing to undo
+mark-markers	Same(Marks)	Err(Marker)	false	-	mark-markers: one marker per tick (one is already there, or none is there to remove)	history: nothing to undo
+gap-close-all	Same(WholeTimeline)	Ok	true	-	tail:	history: 1 gap-close-all
+gap-close-tracks	Same(WholeTimeline)	Ok	true	-	tail:	history: 1 gap-close-tracks
+gap-close-sync	Same(WholeTimeline)	Ok	true	-	tail:	history: 1 gap-close-sync
+fill-gap	Need	Err(NoClip)	false	-	fill-gap: no such clip; select the clip it acts on	history: nothing to undo
+fill-gap-before	Need	Err(NoClip)	false	-	fill-gap-before: no such clip; select the clip it acts on	history: nothing to undo
+butt	Need	Err(AlignNone)	false	-	butt: align-end-here or align-here needs a selected clip, butt two on one track	history: nothing to undo
+track-dup	Need	Err(TrackDup)	false	-	track-dup: no track to duplicate: select a clip on it, at most 9 tracks of a kind	history: nothing to undo
+goto-in	Same(Navigation)	Err(MarkUnset)	false	-	goto-in: that mark is not set	history: nothing to undo
+goto-out	Same(Navigation)	Err(MarkUnset)	false	-	goto-out: that mark is not set	history: nothing to undo
+clip-center-marks	Same(Marks)	Err(CenterMarks)	false	-	clip-center-marks: clip-center-marks needs the in and out marks	history: nothing to undo
+marker-clips	Same(Markers)	Ok	true	-	tail:	history: 1 marker-clips
+marker-selection	Same(Markers)	Err(NoClip)	false	-	marker-selection: no such clip	history: nothing to undo
+split	Cut(Split)	Ok	true	V1, A1	tail:	history: 1 split
+{	Need	Err(NoClip)	false	-	{: no such clip; select the clip it acts on	history: nothing to undo
+}	Need	Err(NoClip)	false	-	}: no such clip; select the clip it acts on	history: nothing to undo
+zoom0	Same(View)	Ok	false	-	tail:	history: nothing to undo
+size	Attr(Video)	Ok	true	V1 clip 1	tail: on V1 clip 1	history: 1 size A fill
+unmark	Same(Markers)	Err(Marker)	false	-	unmark: one marker per tick (one is already there, or none is there to remove)	history: nothing to undo
+gap	Need	Err(NoClip)	false	-	gap: no such clip; select the clip it acts on	history: nothing to undo
+close-gaps sync	Same(WholeTimeline)	Ok	true	-	tail:	history: 1 close-gaps sync
+track+ video	Same(WholeTimeline)	Ok	true	-	tail:	history: 1 track+ video
+track-	Need	Err(NoTrack)	false	-	track-: no such track	history: nothing to undo
+freeze	Same(WholeTimeline)	Ok	true	-	tail:	history: 1 freeze

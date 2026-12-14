@@ -973,7 +973,7 @@ fn striaopacity_opacity_word_is_one_undo_step() {
     let (mut tl, a, _) = base();
     tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
     let mut st = EditorState::new(tl.clone());
-    assert_eq!(st.verb("opacity 50"), Some(Err(EditError::NoClip)), "nothing selected");
+    { let d = st.undo_depth(); assert_eq!(st.verb("opacity 50"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
     st.select(0, 0).unwrap();
     st.select_add(0, 1).unwrap();
     let d0 = st.undo_depth();
@@ -1356,7 +1356,7 @@ fn striaopacityface_step_words_clamp_and_commit_once() {
     let (mut tl, a, _) = base();
     tl.tracks[1].clips = vec![Clip::new(a, 0, 10, 0)];
     let mut st = EditorState::new(tl.clone());
-    assert_eq!(st.verb("opacity-"), Some(Err(EditError::NoClip)), "nothing selected");
+    { let d = st.undo_depth(); assert_eq!(st.verb("opacity-"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
     st.select(0, 0).unwrap();
     assert_eq!(st.verb("opacity-"), Some(Ok(())));
     assert_eq!((st.selected().map(|c| c.opacity), st.undo_depth()), (Some(90), 1));
@@ -1446,7 +1446,7 @@ fn striagradeface_step_words_one_commit_each() {
     let (tl, a, _) = base();
     let mut st = EditorState::new(tl.clone());
     assert_eq!(GRADE_STEP, 50);
-    assert_eq!(st.verb("bright+"), Some(Err(EditError::NoClip)));
+    { let d = st.undo_depth(); assert_eq!(st.verb("bright+"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
     st.select(0, 1).unwrap();
     assert_eq!(st.verb("bright+"), Some(Ok(())));
     assert_eq!((st.timeline.tracks[0].clips[1].grade.brightness, st.undo_depth()), (50, 1));
@@ -3660,7 +3660,7 @@ mod striaxformkeys {
     fn striaxformkeys_key_words_one_undo_step_each() {
         let (tl, _, _) = base();
         let mut st = EditorState::new(tl.clone());
-        assert_eq!(st.verb("pip key"), Some(Err(EditError::NoClip)));
+        { let d = st.undo_depth(); assert_eq!(st.verb("pip key"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
         st.select(0, 1).unwrap();
         st.playhead = 10;
         assert_eq!(st.verb("pip key"), Some(Ok(())));
@@ -3728,7 +3728,7 @@ fn striaopacitykeys_words_are_one_undo_step() {
     use timeline_core::editor::EditorState;
     let (tl, _, _) = base();
     let mut st = EditorState::new(tl.clone());
-    assert_eq!(st.verb("opacity-key 50"), Some(Err(EditError::NoClip)), "nothing selected");
+    { let d = st.undo_depth(); assert_eq!(st.verb("opacity-key 50"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
     st.select(0, 0).unwrap();
     st.seek(5);
     let d0 = st.undo_depth();
@@ -4367,7 +4367,7 @@ fn striakpointnav_kernel_road() {
     assert_eq!(st.verb("point prev"), Some(Err(EditError::NoPoint)), "before the first shown");
     assert_eq!((st.undo_depth(), &st.timeline), (d0, &tl), "view-only throughout");
     st.deselect();
-    assert_eq!(st.verb("point next"), Some(Err(EditError::NoClip)), "no clip shown at the playhead");
+    assert_eq!(st.verb("point next"), Some(Err(EditError::NoPoint)), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead: it has no point that way"); // STRIANOSEL (SR1338)
 }
 // ---- STRIAOPACITYRATE (LEDGER SR9175): the one source-tick pair (named tail block) ----
 
@@ -4502,7 +4502,7 @@ fn striaclipdisable_toggle_is_one_commit() {
     use timeline_core::editor::EditorState;
     let (tl, _, _) = base();
     let mut st = EditorState::new(tl.clone());
-    assert_eq!(st.verb("clip-off"), Some(Err(EditError::NoClip)), "nothing selected");
+    { let d = st.undo_depth(); assert_eq!(st.verb("clip-off"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
     st.select(0, 0).unwrap();
     assert_eq!(st.verb("clip-off"), Some(Ok(())));
     assert_eq!((st.selected().map(|c| c.off), st.undo_depth()), (Some(true), 1));
@@ -4715,7 +4715,7 @@ fn striacliplabel_word_one_commit_and_cycle() {
     use timeline_core::editor::EditorState;
     let (tl, _, _) = base();
     let mut st = EditorState::new(tl.clone());
-    assert_eq!(st.verb("label red"), Some(Err(EditError::NoClip)), "nothing selected");
+    { let d = st.undo_depth(); assert_eq!(st.verb("label red"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
     st.select_all();
     let d0 = st.undo_depth();
     assert_eq!(st.verb("label red"), Some(Ok(())));
@@ -5478,7 +5478,7 @@ fn striacliplabelkernel_bare_label_note_as_the_player_reads_it() {
     assert_eq!(st.verb("label"), Some(Ok(())));
     assert_eq!(st.label_note("label").as_deref(), Some("label: red on 1 clip"));
     st.deselect();
-    assert_eq!(st.verb("label"), Some(Err(EditError::NoClip)));
+    { let d = st.undo_depth(); assert_eq!(st.verb("label"), Some(Ok(())), "R136 (STRIANOSEL SR1338): nothing selected, the word acts on the clip under the playhead"); if st.undo_depth() > d { assert!(st.undo()); } } // STRIANOSEL (SR1338)
     println!("striacliplabelkernel: N -> {:?}", st.label_note("label"));
 }
 // ---- STRIAEXTENDRIPPLE (LEDGER SR9249): extend-in-ripple / extend-out-ripple through the ripple trims (named tail block) ----
@@ -5641,7 +5641,7 @@ fn striaclipoffkernel_edits_counts_the_undo_road() {
     let (tl, _, _) = base();
     let mut st = EditorState::new(tl);
     assert_eq!(st.edits(), 0);
-    assert!(matches!(st.verb("clip-off"), Some(Err(EditError::NoClip))), "no selection: refused");
+    assert_eq!(st.verb("delete"), Some(Err(EditError::NoClip)), "no selection: refused (R136, STRIANOSEL SR1338: clip-off now acts on the clip under the playhead, so the refused word is a kind-2 word)"); // STRIANOSEL (SR1338)
     st.seek(5);
     st.select(0, 1).unwrap();
     assert!(matches!(st.verb("zoom+"), Some(Ok(()))));

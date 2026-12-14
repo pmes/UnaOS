@@ -1293,3 +1293,87 @@ mod facenotes_export_tests {
         assert_eq!(find_marker_refusal(&Timeline::new(25), ""), Some(String::from(FIND_CLIP_USAGE)));
     }
 }
+
+// ---- STRIANOSEL (LEDGER SR1338, R136): the nothing-selected rule's words (named tail block) ----
+// ONE clip phrase ([`clip_words`], `<track> clip <n>`, the phrase `link_split_text` already writes), read by the history name
+// (`EditorState::verb`'s armed word) and by the note tail a face adds after a word that acted with nothing selected
+// ([`acted_tail`]); the kind-2 refusal ([`needs_selection_note`]) and the kind-1 one ([`nothing_to_cut_note`]), both
+// composed by `editor::refusal_note`, the refusal text both faces show.
+
+/// STRIANOSEL: what a kind-2 word refused `NoClip` needs (true with or without a selection).
+pub const SELECT_THE_CLIP: &str = "select the clip it acts on";
+
+/// STRIANOSEL: a clip as the notes name it, `V1 clip 1` (`?` parts for no such clip are the track label's `-`).
+pub fn clip_words(tl: &Timeline, (t, i): (usize, usize)) -> String {
+    format!("{} clip {}", tl.track_label(t), i + 1)
+}
+
+/// STRIANOSEL: a kind-2 word's `NoClip` refusal, `<word>: no such clip; select the clip it acts on`.
+pub fn needs_selection_note(word: &str) -> String {
+    format!("{word}: {}; {SELECT_THE_CLIP}", EditError::NoClip)
+}
+
+/// STRIANOSEL: a kind-1 word's `NoClip` refusal: nothing strictly under the playhead to cut (on an edit, or in a gap).
+pub fn nothing_to_cut_note(word: &str) -> String {
+    format!("{word}: {}; nothing to cut at the playhead (it is on an edit or in a gap)", EditError::NoClip)
+}
+
+/// STRIANOSEL: the tail a face appends to its note after a word that acted with nothing selected: ` on V1 clip 1` (with
+/// ` and A1 clip 1` for each linked mate the word changed too), or `; V2 locked: left as is` for each locked track a cut
+/// passed over; empty after any other word.
+pub fn acted_tail(st: &EditorState) -> String {
+    let tl = &st.timeline;
+    match st.acted() {
+        Some(editor::Acted::Clip { at, mates }) => {
+            let mut s = format!(" on {}", clip_words(tl, *at));
+            for &m in mates {
+                s.push_str(&format!(" and {}", clip_words(tl, m)));
+            }
+            s
+        }
+        Some(editor::Acted::Cut { skipped, .. }) => skipped.iter().map(|&k| format!("; {} locked: left as is", tl.track_label(k))).collect(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod strianosel_notes_tests {
+    use super::*;
+    use crate::{Clip, Kind};
+
+    fn state() -> EditorState {
+        let mut tl = Timeline::new(25);
+        let a = tl.add_source("A", 50);
+        tl.add_track(Kind::Video);
+        tl.add_track(Kind::Audio);
+        tl.add_track(Kind::Video);
+        for t in 0..3 {
+            tl.tracks[t].clips = alloc::vec![Clip::new(a, 0, 20, 0)];
+        }
+        let mut st = EditorState::new(tl);
+        st.seek(5);
+        st
+    }
+
+    #[test]
+    fn strianosel_note_texts() {
+        let st = state();
+        assert_eq!(clip_words(&st.timeline, (2, 0)), "V2 clip 1");
+        assert_eq!(clip_words(&st.timeline, (1, 0)), "A1 clip 1");
+        assert_eq!(needs_selection_note("delete"), "delete: no such clip; select the clip it acts on");
+        assert_eq!(nothing_to_cut_note("split"), "split: no such clip; nothing to cut at the playhead (it is on an edit or in a gap)");
+        assert_eq!(acted_tail(&st), "");
+    }
+
+    #[test]
+    fn strianosel_acted_tail() {
+        let mut st = state();
+        assert_eq!(st.verb("opacity-"), Some(Ok(())));
+        assert_eq!(acted_tail(&st), " on V2 clip 1");
+        st.timeline.tracks[2].locked = true;
+        assert_eq!(st.verb("split"), Some(Ok(())));
+        assert_eq!(acted_tail(&st), "; V2 locked: left as is");
+        assert_eq!(st.verb("zoom+"), Some(Ok(())));
+        assert_eq!(acted_tail(&st), "");
+    }
+}

@@ -1,0 +1,24 @@
+== go-red 1: rc=101
+test strianosel_boundaries ... FAILED
+test strianosel_history_names_the_clip ... FAILED
+test strianosel_kind3_stacked_takes_the_shown_clip ... FAILED
+test strianosel_linked_pair_is_click_then_word ... FAILED
+test strianosel_per_word_table ... FAILED
+test strianosel_through_the_face ... FAILED
+test strianosel_target_tracks ... FAILED
+test result: FAILED. 3 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+== go-red 2: rc=101
+test strianosel_target_tracks ... FAILED
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+== go-red 3: rc=101
+test strianosel_per_word_table ... FAILED
+test strianosel_boundaries ... FAILED
+test strianosel_through_the_face ... FAILED
+test result: FAILED. 7 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+== go-red 4: rc=101
+test strianosel_per_word_table ... FAILED
+test strianosel_table_covers_keys_rows ... FAILED
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+== go-red 5: rc=101
+error[E0433]: cannot find module or crate `std` in this scope
+restore: RESTORED-IDENTICAL (sha256 of editor.rs equal before and after each)

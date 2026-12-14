@@ -1,0 +1,200 @@
+# words=198
+# word	nosel	ch	sel_after	ph	|V1c1 sel	ch	|A1c1 sel	ch	|hist(V1)
+mark-in	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 trim in +5
+mark-out	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 trim out -15
+zoom+	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+zoom-	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+redo	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+delete	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 delete
+home	Ok	false	None	0	|Ok	false	|Ok	false	|history: nothing to undo
+end	Ok	false	None	40	|Ok	false	|Ok	false	|history: nothing to undo
+undo	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+prev	Ok	false	None	4	|Ok	false	|Ok	false	|history: nothing to undo
+next	Ok	false	None	6	|Ok	false	|Ok	false	|history: nothing to undo
+prev 10	Ok	false	None	0	|Ok	false	|Ok	false	|history: nothing to undo
+next 10	Ok	false	None	15	|Ok	false	|Ok	false	|history: nothing to undo
+nudge-	Err(NoClip)	false	None	5	|Err(Negative)	false	|Err(Negative)	false	|history: nothing to undo
+nudge+	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 nudge +1
+[	Err(NoClip)	false	None	5	|Err(Negative)	false	|Err(Negative)	false	|history: nothing to undo
+]	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 trim in +1
+mark in	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 mark in
+mark out	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 mark out
+mark clear	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+slip-	Err(NoClip)	false	None	5	|Err(OutOfSource)	false	|Err(OutOfSource)	false	|history: nothing to undo
+slip+	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 slip +1
+slide-	Err(NoClip)	false	None	5	|Err(Negative)	false	|Err(Negative)	false	|history: nothing to undo
+slide+	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 slide +1
+slip-10	Err(NoClip)	false	None	5	|Err(OutOfSource)	false	|Err(OutOfSource)	false	|history: nothing to undo
+slip+10	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 slip +10
+slide-10	Err(NoClip)	false	None	5	|Err(Negative)	false	|Err(Negative)	false	|history: nothing to undo
+slide+10	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 slide +10
+mark	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 mark
+roll-	Err(NoClip)	false	None	5	|Err(NoClip)	false	|Err(NoClip)	false	|history: nothing to undo
+roll+	Err(NoClip)	false	None	5	|Err(NoClip)	false	|Err(NoClip)	false	|history: nothing to undo
+copy	Err(NoClip)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+cut	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 cut
+paste	Err(NoClip)	false	None	5	|Err(NoClip)	false	|Err(NoClip)	false	|history: nothing to undo
+paste-insert	Err(NoClip)	false	None	5	|Err(NoClip)	false	|Err(NoClip)	false	|history: nothing to undo
+track-up	Err(NoClip)	false	None	5	|Err(NoTrack)	false	|Err(NoTrack)	false	|history: nothing to undo
+track-down	Err(NoClip)	false	None	5	|Ok	true	|Err(NoTrack)	false	|history: 1 track-down
+cut-	Ok	false	None	0	|Ok	false	|Ok	false	|history: nothing to undo
+cut+	Ok	false	None	20	|Ok	false	|Ok	false	|history: nothing to undo
+marker-	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+marker+	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+insert	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 insert
+overwrite	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 overwrite
+insert-marked	Err(NoMarks(Both))	false	None	5	|Err(NoMarks(Both))	false	|Err(NoMarks(Both))	false	|history: nothing to undo
+overwrite-marked	Err(NoMarks(Both))	false	None	5	|Err(NoMarks(Both))	false	|Err(NoMarks(Both))	false	|history: nothing to undo
+xfade	Err(NoClip)	false	None	5	|Err(Transition)	false	|Err(Transition)	false	|history: nothing to undo
+xfade-curve	Err(NoClip)	false	None	5	|Err(Transition)	false	|Err(Transition)	false	|history: nothing to undo
+gain-	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 gain step -1.0 dB
+gain+	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 gain step +1.0 dB
+track-gain-	Err(NoTrack)	false	None	5	|Ok	true	|Ok	true	|history: 1 track-gain step -1.0 dB
+track-gain+	Err(NoTrack)	false	None	5	|Ok	true	|Ok	true	|history: 1 track-gain step +1.0 dB
+mute	Err(NoTrack)	false	None	5	|Ok	true	|Ok	true	|history: 1 mute
+solo	Err(NoTrack)	false	None	5	|Ok	true	|Ok	true	|history: 1 solo
+bright-	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 bright step -50
+bright+	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 bright step +50
+contrast-	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 contrast step -50
+contrast+	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 contrast step +50
+sat-	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 sat step -50
+sat+	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 sat step +50
+opacity-	Err(NoClip)	false	None	5	|Ok	true	|Err(Opacity)	false	|history: 1 opacity step -10 %
+opacity+	Err(NoClip)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+clip-off	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 clip-off
+select-fwd	Ok	false	Some((0, 1))	5	|Ok	false	|Ok	false	|history: nothing to undo
+select-back	Err(Select)	false	None	5	|Err(Select)	false	|Err(Select)	false	|history: nothing to undo
+select-track	Err(NoClip)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+select-invert	Ok	false	Some((0, 0))	5	|Ok	false	|Ok	false	|history: nothing to undo
+select-under	Ok	false	Some((0, 0))	5	|Ok	false	|Ok	false	|history: nothing to undo
+select-same	Err(NoClip)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+pan-	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 pan L 13
+pan	Err(NoClip)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+pan+	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 pan R 13
+unmark all	Err(Marker)	false	None	5	|Err(Marker)	false	|Err(Marker)	false	|history: nothing to undo
+crop-l+	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 crop l step +10
+crop-l-	Err(NoClip)	false	None	5	|Ok	false	|Err(Kind)	false	|history: nothing to undo
+crop-t+	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 crop t step +10
+crop-t-	Err(NoClip)	false	None	5	|Ok	false	|Err(Kind)	false	|history: nothing to undo
+crop-r+	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 crop r step +10
+crop-r-	Err(NoClip)	false	None	5	|Ok	false	|Err(Kind)	false	|history: nothing to undo
+crop-b+	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 crop b step +10
+crop-b-	Err(NoClip)	false	None	5	|Ok	false	|Err(Kind)	false	|history: nothing to undo
+link-av	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 link-av
+unlink	Err(NoClip)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+link	Err(NoClip)	false	None	5	|Err(NoClip)	false	|Err(NoClip)	false	|history: nothing to undo
+unlink-all	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+pip key	Err(NoClip)	false	None	5	|Ok	true	|Err(Kind)	false	|history: 1 pip key
+pip unkey	Err(NoClip)	false	None	5	|Err(XKey)	false	|Err(Kind)	false	|history: nothing to undo
+source	Err(NoClip)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+unload	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+src-prev	Err(NoSource)	false	None	5	|Err(NoSource)	false	|Err(NoSource)	false	|history: nothing to undo
+src-next	Err(NoSource)	false	None	5	|Err(NoSource)	false	|Err(NoSource)	false	|history: nothing to undo
+src-in	Err(NoSource)	false	None	5	|Err(NoSource)	false	|Err(NoSource)	false	|history: nothing to undo
+src-out	Err(NoSource)	false	None	5	|Err(NoSource)	false	|Err(NoSource)	false	|history: nothing to undo
+match	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+match-back	Err(NoSource)	false	None	5	|Err(NoSource)	false	|Err(NoSource)	false	|history: nothing to undo
+dur-	Err(Transition)	false	None	5	|Err(Transition)	false	|Err(Transition)	false	|history: nothing to undo
+dur+	Err(Transition)	false	None	5	|Err(Transition)	false	|Err(Transition)	false	|history: nothing to undo
+env	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 env
+env-del	Err(NoClip)	false	None	5	|Err(Gain)	false	|Err(Gain)	false	|history: nothing to undo
+env-	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 env-
+env+	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 env+
+reverse	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 reverse
+opacity-key	Err(NoClip)	false	None	5	|Ok	true	|Err(Opacity)	false	|history: 1 opacity-key
+opacity-unkey	Err(NoClip)	false	None	5	|Err(OpacityKey)	false	|Err(OpacityKey)	false	|history: nothing to undo
+point prev	Err(NoClip)	false	None	5	|Err(NoPoint)	false	|Err(NoPoint)	false	|history: nothing to undo
+point next	Err(NoClip)	false	None	5	|Err(NoPoint)	false	|Err(NoPoint)	false	|history: nothing to undo
+target	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+pan-key	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 pan-key
+pan-unkey	Err(NoClip)	false	None	5	|Err(PanKey)	false	|Err(PanKey)	false	|history: nothing to undo
+track-lock	Err(NoTrack)	false	None	5	|Ok	true	|Ok	true	|history: 1 track-lock
+split-all	Ok	true	Some((0, 1))	5	|Ok	true	|Ok	true	|history: 1 split-all
+label	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 label
+top	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 top
+tail	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 tail
+top-ripple	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 top-ripple
+tail-ripple	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 tail-ripple
+extend-in	Err(NoClip)	false	None	5	|Err(NoClip)	false	|Err(NoClip)	false	|history: nothing to undo
+extend-out	Err(NoClip)	false	None	5	|Err(NoClip)	false	|Err(NoClip)	false	|history: nothing to undo
+dup	Err(NoClip)	false	None	5	|Err(Overlap)	false	|Err(Overlap)	false	|history: nothing to undo
+dup-ripple	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 dup-ripple
+split-marks	Err(NoMarks(Both))	false	None	5	|Err(NoMarks(Both))	false	|Err(NoMarks(Both))	false	|history: nothing to undo
+swap-prev	Err(NoClip)	false	None	5	|Err(Swap)	false	|Err(Swap)	false	|history: nothing to undo
+swap-next	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 swap-next
+fade-both	Err(NoClip)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+extend-in-ripple	Err(NoClip)	false	None	5	|Err(NoClip)	false	|Err(NoClip)	false	|history: nothing to undo
+extend-out-ripple	Err(NoClip)	false	None	5	|Err(NoClip)	false	|Err(NoClip)	false	|history: nothing to undo
+reverse-order	Err(NoClip)	false	None	5	|Err(Swap)	false	|Err(Swap)	false	|history: nothing to undo
+select-marks	Err(NoMarks(Both))	false	None	5	|Err(NoMarks(Both))	false	|Err(NoMarks(Both))	false	|history: nothing to undo
+snapshot	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+snapshot-restore	Err(Snapshot)	false	None	5	|Err(Snapshot)	false	|Err(Snapshot)	false	|history: nothing to undo
+trim-marks	Err(NoMarks(Both))	false	None	5	|Err(NoMarks(Both))	false	|Err(NoMarks(Both))	false	|history: nothing to undo
+crop-marks	Err(NoMarks(Both))	false	None	5	|Err(NoMarks(Both))	false	|Err(NoMarks(Both))	false	|history: nothing to undo
+lift-marks	Err(NoMarks(Both))	false	None	5	|Err(NoMarks(Both))	false	|Err(NoMarks(Both))	false	|history: nothing to undo
+extract-marks	Err(NoMarks(Both))	false	None	5	|Err(NoMarks(Both))	false	|Err(NoMarks(Both))	false	|history: nothing to undo
+replace	Err(NoClip)	false	None	5	|Err(NoSource)	false	|Err(NoSource)	false	|history: nothing to undo
+heal	Err(Heal)	false	None	5	|Err(Heal)	false	|Err(Heal)	false	|history: nothing to undo
+swap-prev sync	Err(NoClip)	false	None	5	|Err(Swap)	false	|Err(Swap)	false	|history: nothing to undo
+swap-next sync	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 swap-next sync
+gap-next	Err(Gap)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+gap-prev	Ok	false	None	0	|Err(Gap)	false	|Err(Gap)	false	|history: nothing to undo
+gap-close	Ok	true	None	5	|Err(Gap)	false	|Err(Gap)	false	|history: nothing to undo
+transition-next	Err(NoTransition)	false	None	5	|Err(NoTransition)	false	|Err(NoTransition)	false	|history: nothing to undo
+transition-prev	Err(NoTransition)	false	None	5	|Err(NoTransition)	false	|Err(NoTransition)	false	|history: nothing to undo
+transition-first	Err(NoTransition)	false	None	5	|Err(NoTransition)	false	|Err(NoTransition)	false	|history: nothing to undo
+transition-last	Err(NoTransition)	false	None	5	|Err(NoTransition)	false	|Err(NoTransition)	false	|history: nothing to undo
+clips-up	Err(NoClip)	false	None	5	|Ok	true	|Err(NoTrack)	false	|history: 1 clips-up to V2
+clips-down	Err(NoClip)	false	None	5	|Err(NoTrack)	false	|Err(NoTrack)	false	|history: nothing to undo
+marker-left	Err(Marker)	false	None	5	|Err(Marker)	false	|Err(Marker)	false	|history: nothing to undo
+marker-right	Err(Marker)	false	None	5	|Err(Marker)	false	|Err(Marker)	false	|history: nothing to undo
+align-start	Err(Align)	false	None	5	|Err(Align)	false	|Err(Align)	false	|history: nothing to undo
+align-end	Err(Align)	false	None	5	|Err(Align)	false	|Err(Align)	false	|history: nothing to undo
+align-here	Err(AlignNone)	false	None	5	|Ok	true	|Ok	true	|history: 1 align-here
+align-end-here	Err(AlignNone)	false	None	5	|Err(Negative)	false	|Err(Negative)	false	|history: nothing to undo
+purge-unused	Err(NothingUnused)	false	None	5	|Err(NothingUnused)	false	|Err(NothingUnused)	false	|history: nothing to undo
+in-	Err(MarkUnset)	false	None	5	|Err(MarkUnset)	false	|Err(MarkUnset)	false	|history: nothing to undo
+in+	Err(MarkUnset)	false	None	5	|Err(MarkUnset)	false	|Err(MarkUnset)	false	|history: nothing to undo
+out-	Err(MarkUnset)	false	None	5	|Err(MarkUnset)	false	|Err(MarkUnset)	false	|history: nothing to undo
+out+	Err(MarkUnset)	false	None	5	|Err(MarkUnset)	false	|Err(MarkUnset)	false	|history: nothing to undo
+marks-here	Err(MarkUnset)	false	None	5	|Err(MarkUnset)	false	|Err(MarkUnset)	false	|history: nothing to undo
+marks-all	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 marks-all
+goto-edit	Err(NoUndo)	false	None	5	|Err(NoUndo)	false	|Err(NoUndo)	false	|history: nothing to undo
+goto-redo	Err(NoRedo)	false	None	5	|Err(NoRedo)	false	|Err(NoRedo)	false	|history: nothing to undo
+clip-center	Err(Center)	false	None	5	|Err(Negative)	false	|Err(Negative)	false	|history: nothing to undo
+mark-selection	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 mark-selection
+mark-clip	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 mark-clip
+mark-track	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 mark-track
+select-linked	Err(NoClip)	false	None	5	|Err(NoLink)	false	|Err(NoLink)	false	|history: nothing to undo
+alone	Err(NoClip)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+undo-all	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+redo-all	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+marker-first	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+marker-last	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+copy-here	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 copy-here
+attrs-copy	Err(Attrs)	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+attrs-paste	Err(Attrs)	false	None	5	|Err(Attrs)	false	|Err(Attrs)	false	|history: nothing to undo
+mark-markers	Err(Marker)	false	None	5	|Err(Marker)	false	|Err(Marker)	false	|history: nothing to undo
+gap-close-all	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 gap-close-all
+gap-close-tracks	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 gap-close-tracks
+gap-close-sync	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 gap-close-sync
+fill-gap	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 fill-gap
+fill-gap-before	Err(NoClip)	false	None	5	|Err(NoGap)	false	|Err(NoGap)	false	|history: nothing to undo
+butt	Err(AlignNone)	false	None	5	|Err(AlignNone)	false	|Err(AlignNone)	false	|history: nothing to undo
+track-dup	Err(TrackDup)	false	None	5	|Ok	true	|Ok	true	|history: 1 track-dup
+goto-in	Err(MarkUnset)	false	None	5	|Err(MarkUnset)	false	|Err(MarkUnset)	false	|history: nothing to undo
+goto-out	Err(MarkUnset)	false	None	5	|Err(MarkUnset)	false	|Err(MarkUnset)	false	|history: nothing to undo
+clip-center-marks	Err(CenterMarks)	false	None	5	|Err(CenterMarks)	false	|Err(CenterMarks)	false	|history: nothing to undo
+marker-clips	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 marker-clips
+marker-selection	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 marker-selection
+split	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 split
+{	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 trim out -1
+}	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 trim out +1
+zoom0	Ok	false	None	5	|Ok	false	|Ok	false	|history: nothing to undo
+size	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 size A fill
+unmark	Err(Marker)	false	None	5	|Err(Marker)	false	|Err(Marker)	false	|history: nothing to undo
+gap	Err(NoClip)	false	None	5	|Ok	true	|Ok	true	|history: 1 gap
+close-gaps sync	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 close-gaps sync
+track+ video	Ok	true	None	5	|Ok	true	|Ok	true	|history: 1 track+ video
+track-	Err(NoTrack)	false	None	5	|Ok	true	|Ok	true	|history: 1 track-
+freeze	Ok	true	Some((0, 1))	5	|Ok	true	|Ok	true	|history: 1 freeze
