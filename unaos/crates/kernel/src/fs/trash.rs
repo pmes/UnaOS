@@ -533,7 +533,7 @@ pub fn card_refusal_line(path: &str) -> &'static str {
 // folder that is not empty, because something else wrote into it, is left and named).
 //
 // `:: REMTRASH: card=<leaf> clobber=refused trash=refused,kept norm=refused notcard=passthrough nosession=refused|live
-// label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted clickkey=deleted swap=rearmed,kept rearm=kept
+// label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted clickkey=deleted focus=kept swap=rearmed,kept rearm=kept
 // perm=armed dock=refused mixed=[trashed=1 refused=1 deleted=0]|skip home=trashed|skip -> PASS ::`
 
 /// The fixture's own folder name, on the card and in the home.
@@ -551,12 +551,12 @@ pub fn fixture_new(t: &MountTable, path: &str, data: &[u8]) -> bool {
 pub fn remtrash_selftest() {
     let t = mt();
     // the card: the main loop mounts it (x86 `removable::service`); wait for it a bounded while, and only when the USB
-    // registry holds a second disk (one disk is the boot stick on the QEMU lanes: no wait there, the fixture SKIPs)
+    // registry holds a second disk (one disk is the boot stick on the QEMU lanes: no wait there, the fixture SKIPs).
+    // REMFAT C7a: the fixture never calls `removable::service` itself — it may run on a worker core, and two
+    // reconciles at once could mount one stick twice; it only reads what the main loop mounted
     let disks = (0..crate::drivers::block::MAX_USB_DISKS).filter(|&ix| crate::drivers::block::usb_info_ix(ix).is_some()).count();
     let until = crate::arch::ms() + if disks >= 2 { 10_000 } else { 0 };
     let card = loop {
-        #[cfg(target_arch = "x86_64")]
-        crate::fs::removable::service();
         if let Some((name, _)) = crate::fs::removable::unplug_target() {
             break Some(name);
         }

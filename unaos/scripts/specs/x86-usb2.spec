@@ -80,6 +80,6 @@ FORBID :: \[fatverb\] storage settle: .* settled=ceiling
 # fields are words, not numbers; `mixed=` and `home=` SKIP only where the fixture's own home folder cannot be made (a
 # SKIP of the whole fixture, no card or its card folder name already taken, is FORBIDden: on this leg a fresh card is
 # attached by construction). The fixture works only inside its own fresh folder `RMTRSHFX` (review R1 blocker).
-REQUIRE :: REMTRASH: card=.+ clobber=refused trash=refused,kept norm=refused notcard=passthrough nosession=(refused|live) label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted clickkey=deleted swap=rearmed,kept rearm=kept perm=armed dock=refused mixed=(\[trashed=1 refused=1 deleted=0\]|skip) home=(trashed|skip) -> PASS ::
+REQUIRE :: REMTRASH: card=.+ clobber=refused trash=refused,kept norm=refused notcard=passthrough nosession=(refused|live) label=immediate quarry=armed,deleted soon=kept repeat=ignored,deleted clickkey=deleted focus=kept swap=rearmed,kept rearm=kept perm=armed dock=refused mixed=(\[trashed=1 refused=1 deleted=0\]|skip) home=(trashed|skip) -> PASS ::
 FORBID :: REMTRASH: .* -> FAIL
 FORBID :: REMTRASH: .* -> SKIP
