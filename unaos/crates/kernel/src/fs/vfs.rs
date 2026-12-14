@@ -1478,7 +1478,7 @@ impl VfsBackend for FatBackend {
             foreign_store_refused(&self.volume, &self.on_volume(_rel), principal, "read");
             return Err(VfsError::Denied);
         }
-        // FOREIGN-VOLUME POSTURE (doc §5): no per-file owners. The whole volume
+        if let Some(v) = self.foreign_home_read(_rel, principal) { return v; } // PATHAUTH3 R1c (SR10269): HOME on a foreign FAT reads only for the session's user; the store volume's for its owner. FOREIGN-VOLUME POSTURE (doc §5): no per-file owners. The whole volume
         // shares one mount capability — permit the volume principal, kernel
         // authority always, and everyone iff the mount is world-readable.
         if self.world_readable
@@ -4254,5 +4254,34 @@ fn foreign_store_refused(volume: &str, vol_path: &str, principal: &str, op: &'st
     let bit = if op == "read" { 1 } else { 2 };
     if SAID.fetch_or(bit, Ordering::AcqRel) & bit == 0 {
         serial_println!("[pathauth] foreign-fat {} refused volume={} path={} principal={}", op, volume, vol_path, principal);
+    }
+}
+
+// PATHAUTH3 R1c (LEDGER SR10269): the HOME tree of a FAT volume that is not the boot FAT.
+impl FatBackend {
+    /// `None` = the mount's own posture answers. Under `HOME`: on the users store's own volume (the pinned source and
+    /// fingerprint) the boot posture (own home by name, bound to the uid by its record); on any other FAT volume
+    /// `pathauth_core::foreign_fat_read` (the active session's user only).
+    fn foreign_home_read(&self, rel: &str, principal: &str) -> Option<Result<(), VfsError>> {
+        if principal == KERNEL_PRINCIPAL {
+            return None;
+        }
+        let vol = self.on_volume(rel);
+        let under_home = pathauth_core::foreign_fat_read(&vol, "-", None).is_some_and(|v| v.reason() == "foreign-home");
+        if !under_home {
+            return None;
+        }
+        #[cfg(feature = "login")]
+        if crate::fs::fat::mount_source(self.source).is_ok_and(|fs| crate::fs::users::is_store_volume(&fs)) {
+            return Some(self.boot_read(rel, principal));
+        }
+        let session = crate::fs::pathauth::session_principal();
+        let v = pathauth_core::foreign_fat_read(&vol, principal, session.as_deref())?;
+        if v.permitted() {
+            Some(Ok(()))
+        } else {
+            serial_println!("[pathauth] foreign-fat read refused volume={} path={} principal={} reason={}", self.volume, vol, principal, v.reason());
+            Some(Err(VfsError::Denied))
+        }
     }
 }

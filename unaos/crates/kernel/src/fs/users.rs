@@ -916,17 +916,23 @@ pub fn ensure_home(name: &[u8]) -> Result<&'static str, UsersError> {
         Err(e) => return Err(map_fat(e)),
     };
     let leaf = core::str::from_utf8(name).map_err(|_| UsersError::BadName)?;
-    let verdict = match fs.locate_in_dir(home_fc, leaf) {
-        Ok((de, _, _)) if de.is_dir => "exists",
+    let uid = id_of(name).ok_or(UsersError::Refused)?; // PATHAUTH3 R1c (SR10269): the home is bound to this uid
+    let found = match fs.locate_in_dir(home_fc, leaf) {
+        Ok((de, _, _)) if de.is_dir => fat_home_judge(&fs, home_fc, leaf, uid)?, // "exists" (kept / adopted) or "held" (parked)
         Ok(_) => return Err(UsersError::Volume),
-        Err(FatError::NotFound) => {
+        Err(FatError::NotFound) => "absent",
+        Err(e) => return Err(map_fat(e)),
+    };
+    let verdict = match found {
+        "exists" => "exists",
+        held => {
             if fs.write_veto().is_some() {
                 return Err(UsersError::Volume);
             }
             fs.create_dir(home_fc, leaf).map_err(map_fat)?;
-            "created"
+            homeuid_write(&fs, leaf, uid)?; // the fresh home's record, before it is handed over
+            if held == "held" { "held-fresh" } else { "created" }
         }
-        Err(e) => return Err(map_fat(e)),
     };
     serial_println!("[users] home=/home/{} {} volume={:08x}", leaf, verdict, fs.volume_fingerprint().0); // SECLOGIN M6: the DEVICE (the FAT volume serial the formatter stamped), not the role — a flight capture tells the card from a stick without cross-reading the block registry
     Ok(verdict)
@@ -2742,7 +2748,7 @@ fn usersready_fixture() { if crate::tests::defer("usersready", usersready_fixtur
 
 /// The ladder rung the users store mounts from. `None` is "nowhere to ask" — `store_ready` false.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum StoreVia { Global, Sdhc, Ahci, None } static STORE_PIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0); static STORE_PIN_FP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); static STORE_MOVE_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false); fn store_fp(fs: &FatFs) -> u64 { let (id, n) = fs.volume_fingerprint(); ((id as u64) << 32) | n as u64 } fn store_pin_via() -> Option<StoreVia> { match STORE_PIN.load(core::sync::atomic::Ordering::Acquire) { 1 => Some(StoreVia::Global), 2 => Some(StoreVia::Sdhc), 3 => Some(StoreVia::Ahci), _ => None } } fn store_pin(fs: &FatFs) { use core::sync::atomic::Ordering::{Acquire, Release}; if STORE_PIN.load(Acquire) != 0 { return; } let v = store_via_ladder(); let code = match v { StoreVia::Global => 1, StoreVia::Sdhc => 2, StoreVia::Ahci => 3, StoreVia::None => return }; STORE_PIN_FP.store(store_fp(fs), Release); STORE_PIN.store(code, Release); serial_println!("[users] store pinned via={} vol={:#x} (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)", v.name(), store_fp(fs)); } fn store_pin_holds(fs: &FatFs) -> bool { let want = STORE_PIN_FP.load(core::sync::atomic::Ordering::Acquire); let got = store_fp(fs); if want == 0 || got == want { return true; } let pin = store_pin_via().map_or("none", |v| v.name()); serial_println!("[users] store={}:{:#x} write-to={}:{:#x} -> refused (STOREMOVE B530: the store's volume is pinned at its first load; ladder={})", pin, want, pin, got, store_via_ladder().name()); false } // STOREMOVE (rmbp-ledger B530): the store's rung AND volume (FAT serial + cluster count) pinned at the first load (`try_load`), read by every later `store_via`; a mount on the pinned rung that finds ANOTHER volume is refused by name
+pub enum StoreVia { Global, Sdhc, Ahci, None } static STORE_PIN: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0); static STORE_PIN_FP: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0); static STORE_MOVE_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false); fn store_fp(fs: &FatFs) -> u64 { let (id, n) = fs.volume_fingerprint(); ((id as u64) << 32) | n as u64 } fn store_pin_via() -> Option<StoreVia> { match STORE_PIN.load(core::sync::atomic::Ordering::Acquire) { 1 => Some(StoreVia::Global), 2 => Some(StoreVia::Sdhc), 3 => Some(StoreVia::Ahci), _ => None } } fn store_pin(fs: &FatFs) { use core::sync::atomic::Ordering::{Acquire, Release}; if STORE_PIN.load(Acquire) != 0 { return; } let v = store_via_ladder(); let code = match v { StoreVia::Global => 1, StoreVia::Sdhc => 2, StoreVia::Ahci => 3, StoreVia::None => return }; STORE_PIN_FP.store(store_fp(fs), Release); STORE_PIN.store(code, Release); store_src_note(fs); serial_println!("[users] store pinned via={} vol={:#x} (STOREMOVE B530: every later mount of the store asks this rung and this volume, for the boot)", v.name(), store_fp(fs)); } fn store_pin_holds(fs: &FatFs) -> bool { let want = STORE_PIN_FP.load(core::sync::atomic::Ordering::Acquire); let got = store_fp(fs); if want == 0 || got == want { return true; } let pin = store_pin_via().map_or("none", |v| v.name()); serial_println!("[users] store={}:{:#x} write-to={}:{:#x} -> refused (STOREMOVE B530: the store's volume is pinned at its first load; ladder={})", pin, want, pin, got, store_via_ladder().name()); false } // STOREMOVE (rmbp-ledger B530): the store's rung AND volume (FAT serial + cluster count) pinned at the first load (`try_load`), read by every later `store_via`; a mount on the pinned rung that finds ANOTHER volume is refused by name
 
 impl StoreVia {
     pub fn name(self) -> &'static str {
@@ -4220,4 +4226,212 @@ fn home_inside_rows(mt: &crate::fs::vfs::MountTable, home: &str) -> (alloc::vec:
         }
     }
     (rows, HomeWalk::Done)
+}
+
+// =====================================================================================================================
+// PATHAUTH3 R1c (LEDGER SR10269) — a FAT home is bound to the uid, by a kernel record `HCRON/HOMEUID/<NAME>` (the uid,
+// little-endian). `HCRON` is kernel-only on every FAT mount, so no program reads or forges a record. A home whose record
+// names another uid (or none, after the one-time migration) is parked IN PLACE as `HOME/<uid as 8 hex>.<NNN>` (a FAT
+// directory cannot move to another parent; a user name has no `.`, so a parked leaf never names a live home and
+// `boot_fat_read`'s own-home match never admits it) and a fresh home is made.
+// =====================================================================================================================
+
+/// The record directory's leaf, and the migration's flag in it (`$` is never in a user name).
+const HOMEUID_DIR: &str = "HOMEUID";
+const HOMEUID_DONE: &str = "$DONE";
+
+/// The first cluster of directory `name` under `parent_fc`, made when `create` and absent.
+fn fat_dir_fc(fs: &FatFs, parent_fc: u32, name: &str, create: bool) -> Result<Option<u32>, UsersError> {
+    match fs.locate_in_dir(parent_fc, name) {
+        Ok((de, _, _)) if de.is_dir => Ok(Some(de.first_cluster())),
+        Ok(_) => Err(UsersError::Volume),
+        Err(FatError::NotFound) if create => {
+            if fs.write_veto().is_some() {
+                return Err(UsersError::Volume);
+            }
+            Ok(Some(fs.create_dir(parent_fc, name).map_err(map_fat)?.0.first_cluster()))
+        }
+        Err(FatError::NotFound) => Ok(None),
+        Err(e) => Err(map_fat(e)),
+    }
+}
+
+/// `HCRON/HOMEUID`'s first cluster (made when `create`).
+fn homeuid_fc(fs: &FatFs, create: bool) -> Result<Option<u32>, UsersError> {
+    let Some(h) = fat_dir_fc(fs, 0, pathauth_core::HCRON_DIR, create)? else { return Ok(None) };
+    fat_dir_fc(fs, h, HOMEUID_DIR, create)
+}
+
+/// The bytes of file `leaf` in directory `fc` (`Ok(None)` = absent; an unreadable one is an error: on doubt, refuse).
+fn fat_read_in(fs: &FatFs, fc: u32, leaf: &str, max: usize) -> Result<Option<alloc::vec::Vec<u8>>, UsersError> {
+    match fs.locate_in_dir(fc, leaf) {
+        Ok((de, _, _)) if !de.is_dir && de.size as usize <= max => {
+            let mut out = alloc::vec::Vec::new();
+            fs.read_at(de.first_cluster(), de.size, 0, &mut out, de.size as usize).map_err(map_fat)?;
+            if out.len() != de.size as usize {
+                return Err(UsersError::Volume);
+            }
+            Ok(Some(out))
+        }
+        Ok(_) => Err(UsersError::Volume),
+        Err(FatError::NotFound) => Ok(None),
+        Err(e) => Err(map_fat(e)),
+    }
+}
+
+/// File `leaf` in directory `fc`, made fresh (any prior one deleted first) with `data`.
+fn fat_write_in(fs: &FatFs, fc: u32, leaf: &str, data: &[u8]) -> Result<(), UsersError> {
+    if fs.write_veto().is_some() {
+        return Err(UsersError::Volume);
+    }
+    match fs.locate_in_dir(fc, leaf) {
+        Ok((de, dl, doff)) if !de.is_dir => {
+            fs.delete_located(dl, doff, de.first_cluster()).map_err(map_fat)?;
+        }
+        Ok(_) => return Err(UsersError::Volume),
+        Err(FatError::NotFound) => {}
+        Err(e) => return Err(map_fat(e)),
+    }
+    let (_, l, o) = fs.create_in_dir(fc, leaf, 0x20).map_err(map_fat)?;
+    if data.is_empty() {
+        return Ok(());
+    }
+    let (written, _, _) = fs.write_grow(0, 0, l, o, 0, data).map_err(map_fat)?;
+    if written != data.len() { Err(UsersError::Volume) } else { Ok(()) }
+}
+
+/// The record's file name for home `leaf` (the 8.3 spelling the home's own name takes).
+fn homeuid_leaf(leaf: &str) -> alloc::string::String {
+    leaf.to_ascii_uppercase()
+}
+
+/// The uid `HCRON/HOMEUID/<NAME>` holds (`Ok(None)` = no record).
+fn homeuid_read(fs: &FatFs, leaf: &str) -> Result<Option<u32>, UsersError> {
+    let Some(fc) = homeuid_fc(fs, false)? else { return Ok(None) };
+    match fat_read_in(fs, fc, &homeuid_leaf(leaf), 64)? {
+        None => Ok(None),
+        Some(b) => homeuid_parse(&b).map(Some).ok_or(UsersError::Volume),
+    }
+}
+
+/// A record's uid (`None` = not a record this kernel wrote).
+fn homeuid_parse(b: &[u8]) -> Option<u32> {
+    (b.len() >= 4).then(|| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// Write home `leaf`'s record: `uid`.
+fn homeuid_write(fs: &FatFs, leaf: &str, uid: u32) -> Result<(), UsersError> {
+    let fc = homeuid_fc(fs, true)?.ok_or(UsersError::Volume)?;
+    fat_write_in(fs, fc, &homeuid_leaf(leaf), &homeuid_record(uid))
+}
+
+/// The record's bytes for `uid`.
+fn homeuid_record(uid: u32) -> alloc::vec::Vec<u8> {
+    uid.to_le_bytes().to_vec()
+}
+
+/// Park home `leaf` (in `HOME`, first cluster `home_fc`) as `<uid 8 hex>.<NNN>`, the first free; its record goes.
+/// The parked leaf, or `UsersError::Volume` (all 1000 taken, or the rename refused): nothing is parked then.
+fn fat_park_home(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<alloc::string::String, UsersError> {
+    let to = (0..1000u32)
+        .map(|n| alloc::format!("{:08X}.{:03}", uid, n))
+        .find(|t| matches!(fs.locate_in_dir(home_fc, t), Err(FatError::NotFound)))
+        .ok_or_else(|| {
+            serial_println!("[users] park refused home={} reason=homes-full", leaf);
+            UsersError::Volume
+        })?;
+    if fs.write_veto().is_some() {
+        return Err(UsersError::Volume);
+    }
+    fs.rename_entry(home_fc, leaf, &to).map_err(map_fat)?;
+    if let Ok(Some(fc)) = homeuid_fc(fs, false) {
+        if let Ok((de, dl, doff)) = fs.locate_in_dir(fc, &homeuid_leaf(leaf)) {
+            let _ = fs.delete_located(dl, doff, de.first_cluster());
+        }
+    }
+    serial_println!("[users] home=HOME/{} parked=HOME/{} uid={} (the home's record names another user)", leaf, to, uid);
+    Ok(to)
+}
+
+/// The one-time migration (R1c decision 2): every home in `HOME` whose name is a live user gets that user's record;
+/// a home with no live user is parked (uid 0); then the `$DONE` flag. `Ok(true)` once it has run on this volume.
+fn homeuid_migrate(fs: &FatFs, home_fc: u32) -> Result<bool, UsersError> {
+    let fc = homeuid_fc(fs, true)?.ok_or(UsersError::Volume)?;
+    if fat_read_in(fs, fc, HOMEUID_DONE, 16)?.is_some() {
+        return Ok(true);
+    }
+    let ents = fs.read_dir(home_fc).map_err(map_fat)?;
+    let (mut bound, mut parked) = (0u32, 0u32);
+    for de in ents.iter().filter(|d| d.is_dir) {
+        let name = alloc::string::String::from(de.name());
+        if name == "." || name == ".." || name.contains('.') {
+            continue; // the dot entries, and homes already parked
+        }
+        if homeuid_read(fs, &name)?.is_some() {
+            continue;
+        }
+        match id_of(name.to_ascii_lowercase().as_bytes()) {
+            Some(uid) => {
+                homeuid_write(fs, &name, uid)?;
+                bound += 1;
+            }
+            None => {
+                fat_park_home(fs, home_fc, &name, 0)?;
+                parked += 1;
+            }
+        }
+    }
+    fat_write_in(fs, fc, HOMEUID_DONE, b"1")?;
+    serial_println!("[users] homeuid migrated bound={} parked={} (the one-time FAT home binding)", bound, parked);
+    Ok(true)
+}
+
+/// `ensure_home`'s FAT judgement of an existing home `leaf` for the live `uid`: `"exists"` (kept or adopted) or
+/// `"held"` (parked; the caller makes a fresh one). An error refuses this login's home setup.
+fn fat_home_judge(fs: &FatFs, home_fc: u32, leaf: &str, uid: u32) -> Result<&'static str, UsersError> {
+    let migrated = homeuid_migrate(fs, home_fc)?;
+    if fs.locate_in_dir(home_fc, leaf).is_err() {
+        return Ok("held"); // the migration parked it: a fresh one is made
+    }
+    let rec = homeuid_read(fs, leaf)?;
+    match pathauth_core::fat_home_verdict(rec, uid, migrated) {
+        pathauth_core::FatHome::Keep => Ok("exists"),
+        pathauth_core::FatHome::Adopt => homeuid_write(fs, leaf, uid).map(|_| "exists"),
+        pathauth_core::FatHome::Hold => fat_park_home(fs, home_fc, leaf, rec.unwrap_or(0)).map(|_| "held"),
+    }
+}
+
+/// PATHAUTH3 R1c (SR10269): the pinned store volume's block source (set with the pin).
+static STORE_SRC: Mutex<Option<crate::fs::fat::BlockSource>> = Mutex::new(None);
+
+fn store_src_note(fs: &FatFs) {
+    *STORE_SRC.lock() = Some(fs.source());
+}
+
+/// PATHAUTH3 R1c / R2.0 answer 2 (SR10269): is `fs` the ONE mount instance holding the users store — the pinned block
+/// source AND the pinned FAT fingerprint? Its homes follow the boot posture, not the foreign one. A clone of the store
+/// card in another reader has another source: foreign.
+pub fn is_store_volume(fs: &FatFs) -> bool {
+    let want = STORE_PIN_FP.load(core::sync::atomic::Ordering::Acquire);
+    let src = store_src();
+    want != 0 && store_fp(fs) == want && src == Some(fs.source())
+}
+
+fn store_src() -> Option<crate::fs::fat::BlockSource> {
+    *STORE_SRC.lock()
+}
+
+/// PATHAUTH3 R1c (SR10269): the witness's `fat-home-recreated` leg — plant `HCRON/HOMEUID/<NAME>` naming `uid` on the
+/// store volume (a home left by an earlier user of the same name). Test images only.
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_homeuid_plant(name: &str, uid: u32) -> bool {
+    store_mount().ok().is_some_and(|fs| homeuid_write(&fs, name, uid).is_ok())
+}
+
+/// PATHAUTH3 R1c (SR10269): remove the parked homes `HOME/<uid 8 hex>.<NNN>` the witness's leg made (empty ones).
+#[cfg(all(feature = "witness", feature = "tests-at-boot"))]
+pub fn pathwit_unpark(uid: u32) -> usize {
+    let Ok(fs) = store_mount() else { return 0 };
+    let Ok(Some(home)) = fat_dir_fc(&fs, 0, "HOME", false) else { return 0 };
+    (0..1000u32).filter(|n| fs.remove_dir(home, &alloc::format!("{:08X}.{:03}", uid, n)).is_ok()).take(4).count()
 }

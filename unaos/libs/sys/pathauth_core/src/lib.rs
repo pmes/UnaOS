@@ -461,6 +461,52 @@ pub fn nearest_row(levels: impl IntoIterator<Item = Result<bool, ()>>, max: usiz
     Eff::None
 }
 
+/// PATHAUTH3 R1c (SR10269): what `ensure_home` does with a FAT home it found, given the uid its HOMEUID record holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FatHome {
+    /// The record names this user: the home is theirs.
+    Keep,
+    /// No record, during the one-time migration: the live user's record is written.
+    Adopt,
+    /// The record names another uid (or there is none after the migration): the home is parked, a fresh one made.
+    Hold,
+}
+
+/// PATHAUTH3 R1c (SR10269): a FAT home is bound to the uid its kernel record holds (a name alone is reissued).
+pub fn fat_home_verdict(record_uid: Option<u32>, live_uid: u32, migrated: bool) -> FatHome {
+    match record_uid {
+        Some(r) if r == live_uid => FatHome::Keep,
+        Some(_) => FatHome::Hold,
+        None if !migrated => FatHome::Adopt,
+        None => FatHome::Hold,
+    }
+}
+
+/// PATHAUTH3 R1c (SR10269): `principal` is the session's own principal (the exact `user:<n>#<uid>`; never a name).
+pub fn session_only(principal: &str, session: Option<&str>) -> bool {
+    session == Some(principal)
+}
+
+/// PATHAUTH3 R1c (SR10269): a read on a foreign (not the boot, not the store) FAT volume. `None` = the mount's own
+/// posture answers. The kernel-only set refuses; anything under `HOME` (any case) reads only for the active session's
+/// user (a name on another card names another machine's user).
+pub fn foreign_fat_read(vol_path: &str, principal: &str, session: Option<&str>) -> Option<Verdict> {
+    if principal == "kernel" {
+        return Some(Verdict::Permit("kernel"));
+    }
+    if kernel_only(vol_path) {
+        return Some(Verdict::Deny("kernel-only"));
+    }
+    match comps(vol_path).next() {
+        Some(f) if f.eq_ignore_ascii_case(HOME_DIR) => Some(if session_only(principal, session) {
+            Verdict::Permit("session-home")
+        } else {
+            Verdict::Deny("foreign-home")
+        }),
+        _ => None,
+    }
+}
+
 /// PATHAUTH3 R2.9 (SR10269): may a row-cache entry filled at root generation `entry_gen` be used now (`now_gen`), or a
 /// fill be made? Only with nothing staged and the same generation: every committed change flips the generation, so a
 /// direct writer cannot leave a stale holder behind. The same predicate guards a fill (`cache_use(g, g, staged)`).
@@ -927,6 +973,26 @@ mod tests2 {
         assert!(!cache_use(7, 8, false));
         assert!(!cache_use(7, 7, true));
         assert!(!cache_use(8, 8, true)); // never filled while staged
+    }
+
+    #[test]
+    fn a_fat_home_is_bound_to_its_uid_and_a_foreign_home_to_the_session() {
+        // PATHAUTH3 R1c (SR10269). Go-red: Adopt a mismatched record; compare names instead of the principal.
+        assert_eq!(fat_home_verdict(Some(7), 7, true), FatHome::Keep);
+        assert_eq!(fat_home_verdict(Some(7), 7, false), FatHome::Keep);
+        assert_eq!(fat_home_verdict(Some(6), 7, true), FatHome::Hold);
+        assert_eq!(fat_home_verdict(Some(6), 7, false), FatHome::Hold);
+        assert_eq!(fat_home_verdict(None, 7, false), FatHome::Adopt);
+        assert_eq!(fat_home_verdict(None, 7, true), FatHome::Hold);
+        let a = "user:alice#5";
+        assert!(foreign_fat_read("/HOME/ALICE/F.TXT", a, Some(a)).unwrap().permitted());
+        assert!(!foreign_fat_read("/HOME/ALICE/F.TXT", "user:alice#9", Some(a)).unwrap().permitted());
+        assert!(!foreign_fat_read("/home/bob/x", "anon", Some(a)).unwrap().permitted());
+        assert!(!foreign_fat_read("/HOME/ALICE/F.TXT", a, None).unwrap().permitted());
+        assert!(!foreign_fat_read("/USERS.DAT", a, Some(a)).unwrap().permitted());
+        assert!(foreign_fat_read("/HOME/X", "kernel", None).unwrap().permitted());
+        assert!(foreign_fat_read("/PHOTOS/A.JPG", a, Some(a)).is_none());
+        assert!(session_only(a, Some(a)) && !session_only(a, None));
     }
 
     #[test]

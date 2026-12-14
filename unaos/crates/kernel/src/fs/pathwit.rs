@@ -268,6 +268,21 @@ pub fn selftest() {
         if !had_dir {
             let _ = mt.remove_dir(hdir, KERNEL_PRINCIPAL);
         }
+        // PATHAUTH3 R1c (SR10269) fat-home-recreated: a FAT home is bound to its uid by the kernel's record. A record
+        // naming another uid (a home left by an earlier user of the same name) makes the next ensure_home park it and
+        // hand over a fresh home.
+        #[cfg(feature = "login")]
+        if stores.user {
+            let uid = crate::fs::users::id_of(WIT_USER).unwrap_or(0);
+            let other = uid ^ 0x005a_5a00;
+            let first = crate::fs::users::ensure_home(WIT_USER);
+            let planted = crate::fs::users::pathwit_homeuid_plant("pawitu", other);
+            let second = crate::fs::users::ensure_home(WIT_USER);
+            let ok = first.is_ok() && planted && second == Ok("held-fresh");
+            serial_println!("[pathauth] probe=fat-home-recreated first={:?} planted={} second={:?} -> {}", first.map(|_| ()), planted, second, if ok { "refused (parked, fresh home)" } else { "SERVED (hole: the old home was adopted)" });
+            if ok { t.refused += 1 } else { t.hole("fat-home-recreated") }
+            let _ = crate::fs::users::pathwit_unpark(other);
+        }
         let pp = "/OTHER.BIN";
         let fresh = !exists(&mt, pp);
         if fresh && mt.put_file(pp, LEAF_BYTES, KERNEL_PRINCIPAL).is_ok() && owner_row("OTHER.BIN", true) {
