@@ -16,17 +16,16 @@ measured at run time.
 | PCM16 carry (the frames short of a 1024-frame packet) | at most 4 KiB | no |
 | PCM met before the first video unit (the encoder's reorder delay, b frames) | b x 7.5 KiB | no |
 | coded units | 0: each written as it comes out (`MuxStream::push`); `Export::held()` reads (0, < 1024) (test `striaexport_stream_holds_no_unit`) | no |
-| **MP4 index: `build::Mp4Stream`'s per-sample entry** (`SampleSpec` with its data emptied, 48 B, + its size u32 + its offset u64 = 60 B) | 2 h at 25 fps + AAC 48 kHz: 180,000 + 337,500 = 517,500 samples, about 31 MB (up to 2x while its Vecs double) | **YES: the one term that grows** |
+| **MP4 index: `build::Mp4Stream`'s sample table** | 2 h at 25 fps + AAC 48 kHz (180,000 + 337,500 = 517,500 samples). BEFORE, MEASURED at c14639468 (a counting allocator, DEMUX-STREAM-TABLE SR1396): 47.2 MB held after the pushes (91.2 B/sample: a whole `SampleSpec` 48 B + size 4 B + offset 8 B, times the Vecs' doubling), 59.8 MB at the push peak, **69.1 MB at finish** (70.5 MB with B pictures: the moov built in RAM and copied box by box). The earlier "about 31 MB" here was wrong. AFTER, DESIGNED (SR1397 replaces this with its measure): about 8 B/sample, 4.17 MB held, finish peak under 4.5 MB (under 6 MB with B pictures) | **YES: the one term that grows** (after: linear, 8 B/sample) |
 | Matroska index: one CuePoint per video keyframe (24 B) | 2 h, 1 s GOP: about 173 KiB | yes, small |
 | the encoder's `PicStat` per picture (`h264enc_core/src/rc.rs:544`, 32 B) | 2 h: 5.8 MB | yes (the two-pass records; kept on every stream today) |
 | the names of the files created (`Export::abandon`) | one per file: the muxed file, the WAV; a PNG sequence one per frame | per file |
 
-The MP4 index is the one term that grows with the film: the `moov` written at the end must list every sample. Owed
-**DEMUX-STREAM-TABLE** (demux_core, not this arc's files). There are two ways down:
-1. **Several audio samples per chunk / per sample.** About 2/3 of the entries are the 1024-frame audio samples. Larger
-   PCM16 packets (or AAC samples grouped in chunks, keeping a per-chunk offset only) cut the entries and the `stco` with them.
-2. **A compact entry.** Keep the size (u32), a delta-coded duration, the composition offset (i32) and a flag bit instead
-   of a whole `SampleSpec` (about 13 B instead of 60 B): about 7 MB for 2 h.
+The MP4 index is the one term that grows with the film: the `moov` written at the end must list every sample.
+**DEMUX-STREAM-TABLE** (demux_core, SR1396-SR1398, `docs/dev/evidence/wave36-seat/demuxstream/`) takes it down by a compact
+entry (u32 size, u32 offset delta, durations and composition offsets as runs, keyframe indices only when some sample is
+not one, fixed blocks with no doubling) and a moov written straight to the sink at finish; the file is byte-identical.
+Several audio samples per chunk: measured not needed. Constant memory needs fragmented MP4: owed STREAM-FMP4.
 
 Two-pass without holding the film:
 - Pass 1 is `drive` into an `Export` over `export_core::Discard`, which writes nothing. It keeps only the encoder's
