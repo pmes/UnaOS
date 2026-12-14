@@ -124,6 +124,9 @@ Named since earlier rounds:
 - A second crates.io version of a registered crate (rows key on name and source).
 - crates/bootloader, the builder and dev-dependencies (ring 0 is the kernel crate); `~/.cargo` and the shell
   environment.
+- A tree that is not a git work tree's top (a tarball, `git archive`, a CI export without `.git`) is judged against the
+  seed as its base, so a KERNEL size= lowered on trunk can be raised back to its seed size there without a ledger row,
+  and MERGE REVIEW prints against the seed. A real checkout never takes this branch.
 - A row equal to the merge base's prints no more in MERGE REVIEW, so the reviewer of the earlier merge is trusted for it.
 - Items of crate roots (lib.rs, main.rs) are not item rows; items named only from MIXED files are held by their seeded
   (file, item) pairs (1,290 of them), not classified.
